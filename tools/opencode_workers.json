@@ -28,7 +28,8 @@
       "find *": "allow",
       "sed -n *": "allow",
       "pwd": "allow",
-      "python3 tools/generate_*": "allow"
+      "python3 tools/generate_*": "allow",
+      "cargo run*": "allow"
     }
   }
 }

@@ -453,6 +453,9 @@ pub struct ThingTemplate {
     /// `m_moduleBeingReplacedName` and `m_moduleBeingReplacedTag`, empty
     /// outside `ReplaceModule`.
     pub module_being_replaced: (Vec<u8>, Vec<u8>),
+    /// `Overridable::m_isOverride`: a template map.ini created or copied for
+    /// an override, which `reset` would delete.
+    pub is_override: bool,
 }
 
 impl Default for ThingTemplate {
@@ -527,6 +530,7 @@ impl Default for ThingTemplate {
             crushable_level: 255,
             module_parse_mode: ModuleParseMode::Normal,
             module_being_replaced: (Vec::new(), Vec::new()),
+            is_override: false,
         }
     }
 }
@@ -553,6 +557,11 @@ impl ThingTemplate {
                 nugget.copied_from_default = true;
             }
         }
+    }
+
+    /// `Overridable::markAsOverride`.
+    fn mark_as_override(&mut self) {
+        self.is_override = true;
     }
 
     fn module_lists_mut(&mut self) -> [&mut Vec<ModuleNugget>; 3] {
@@ -642,13 +651,20 @@ impl ThingTemplate {
 }
 
 /// `ThingFactory`: templates in definition order (the original links each
-/// new one at the front of its list), found by case-sensitive name.
+/// new one at the front of its list), found by case-sensitive name. Map
+/// overrides are extra templates linked after their master: `find` returns
+/// the end of that chain, as object creation does
+/// (`reference/ea-Object.cpp:236`), while `m_templateHashMap` keeps naming
+/// the master for `newOverride` (`reference/ea-ThingFactory.cpp:169-196`).
 #[derive(Debug)]
 pub struct ThingFactory {
     pub templates: Vec<ThingTemplate>,
     pub module_data: Vec<ModuleDataEntry>,
     pub next_template_id: u16,
+    /// `m_templateHashMap`: each name's master template.
     index: HashMap<Vec<u8>, usize>,
+    /// Each name's final override (`Overridable::getFinalOverride`).
+    final_index: HashMap<Vec<u8>, usize>,
 }
 
 impl Default for ThingFactory {
@@ -658,27 +674,44 @@ impl Default for ThingFactory {
             module_data: Vec::new(),
             next_template_id: 1,
             index: HashMap::new(),
+            final_index: HashMap::new(),
         }
     }
 }
 
 impl ThingFactory {
-    /// `ThingFactory::findTemplate`.
+    /// `ThingFactory::findTemplate`, returning the end of the override chain
+    /// (the original's callers final-override before use, e.g.
+    /// `reference/ea-Object.cpp:236`).
     pub fn find(&self, name: &[u8]) -> Option<&ThingTemplate> {
-        self.index.get(name).map(|&index| &self.templates[index])
+        self.find_index(name).map(|index| &self.templates[index])
     }
 
     /// [`ThingFactory::find`], as an index into `templates`.
     pub fn find_index(&self, name: &[u8]) -> Option<usize> {
+        self.final_index.get(name).copied()
+    }
+
+    /// `ThingFactory::findTemplateInternal`: the master template in
+    /// `m_templateHashMap`, before any overrides.
+    fn find_master_index(&self, name: &[u8]) -> Option<usize> {
         self.index.get(name).copied()
+    }
+
+    /// The final override of a template index (`Overridable::getFinalOverride`).
+    /// Creation from an index stored before map.ini must resolve it, as
+    /// `Object::Object` does (`reference/ea-Object.cpp:236`).
+    pub fn resolve(&self, index: usize) -> usize {
+        let name = &self.templates[index].name;
+        self.final_index.get(name).copied().unwrap_or(index)
     }
 
     /// `ThingFactory::newTemplate`: a copy of `DefaultThingTemplate` (if
     /// defined, marked as copied from it) with the next ID and `name`.
     fn new_template(&mut self, name: &[u8]) -> usize {
-        let mut template = match self.find(DEFAULT_THING_TEMPLATE) {
-            Some(default) => {
-                let mut copy = default.clone();
+        let mut template = match self.find_master_index(DEFAULT_THING_TEMPLATE) {
+            Some(index) => {
+                let mut copy = self.templates[index].clone();
                 copy.set_copied_from_default();
                 copy
             }
@@ -688,8 +721,28 @@ impl ThingFactory {
         self.next_template_id = self.next_template_id.wrapping_add(1);
         template.name = name.to_vec();
         self.templates.push(template);
-        self.index.insert(name.to_vec(), self.templates.len() - 1);
-        self.templates.len() - 1
+        let index = self.templates.len() - 1;
+        self.index.insert(name.to_vec(), index);
+        self.final_index.insert(name.to_vec(), index);
+        index
+    }
+
+    /// `ThingFactory::newOverride`: a copy of the final override of `name`,
+    /// marked as copied from default and as an override, linked after that
+    /// final override. The master list and its hash entry are unchanged.
+    fn new_override(&mut self, name: &[u8]) -> usize {
+        let child = self
+            .final_index
+            .get(name)
+            .copied()
+            .expect("newOverride needs a master template");
+        let mut template = self.templates[child].clone();
+        template.set_copied_from_default();
+        template.mark_as_override();
+        self.templates.push(template);
+        let index = self.templates.len() - 1;
+        self.final_index.insert(name.to_vec(), index);
+        index
     }
 }
 
@@ -942,10 +995,19 @@ fn module(ini: &mut Ini<'_>, parse: &mut Parse<'_, '_>, field: ModuleField) -> I
         };
         return Err(invalid(ini, detail));
     }
-    parse
-        .template
-        .clear_copied_from_default_entries(interfaces, &name);
     let mode = parse.template.module_parse_mode;
+    if ini.load_type() == LoadType::CreateOverrides {
+        // `parseModuleName`: a map.ini override may only add modules through
+        // `AddModule`/`ReplaceModule`; the copied default entries are kept
+        // instead of being cleared by interface.
+        if mode != ModuleParseMode::AddRemoveReplace {
+            return Err(invalid(ini, "modules in an override need AddModule"));
+        }
+    } else {
+        parse
+            .template
+            .clear_copied_from_default_entries(interfaces, &name);
+    }
     if mode == ModuleParseMode::AddRemoveReplace {
         let (replaced_name, replaced_tag) = &parse.template.module_being_replaced;
         if !replaced_name.is_empty() && *replaced_name != name {
@@ -1227,10 +1289,12 @@ fn reskin_field(ini: &mut Ini<'_>, parse: &mut Parse<'_, '_>, field: &[u8]) -> I
 /// `reskin_from`, `ObjectReskin <name> <source>`. A new template is a copy
 /// of `DefaultThingTemplate` stored before its block is read, so a failed
 /// block keeps it as read so far. Defining a name again reads over the
-/// stored template (a debug-build assertion only). A reskin copies its
-/// source (which must already be defined) except name and ID, and reads
-/// only the reskin fields. `validate` runs after a successful block. Map
-/// overrides are not ported.
+/// stored template (a debug-build assertion only). With
+/// `INI_LOAD_CREATE_OVERRIDES`, an existing name gets a new template copied
+/// from its final override and linked after it (`newOverride`), while a new
+/// name is created and marked as an override. A reskin copies its source
+/// (which must already be defined) except name and ID, and reads only the
+/// reskin fields. `validate` runs after a successful block.
 pub fn parse_definition(
     ini: &mut Ini<'_>,
     factory: &mut ThingFactory,
@@ -1243,16 +1307,26 @@ pub fn parse_definition(
     } else {
         None
     };
-    if ini.load_type() == LoadType::CreateOverrides {
-        return Err(ini.error(IniErrorKind::NotPorted, "object overrides"));
-    }
-    let index = match factory.index.get(&name) {
-        Some(&index) => index,
-        None => factory.new_template(&name),
+    let is_override = ini.load_type() == LoadType::CreateOverrides;
+    let index = match factory.find_master_index(&name) {
+        Some(_) if is_override => factory.new_override(&name),
+        Some(index) => index,
+        None => {
+            let index = factory.new_template(&name);
+            if is_override {
+                factory.templates[index].mark_as_override();
+            }
+            index
+        }
     };
     let source = match &reskin_from {
-        Some(from) => match factory.find(from) {
-            Some(source) => Some(source.clone()),
+        // `parseObjectDefinition` looks the reskin source up with
+        // `findTemplate` (the master, before any overrides).
+        Some(from) => match factory
+            .find_master_index(from)
+            .map(|index| factory.templates[index].clone())
+        {
+            Some(source) => Some(source),
             None => {
                 let detail = format!(
                     "ObjectReskin {} before its source {}",

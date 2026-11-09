@@ -2,7 +2,7 @@
 """Run a batch of opencode workers from <batch>/tasks.json in parallel (up to 18).
 
 usage: python3 tools/opencode_batch.py /abs/.deepseek/batches/<name> [task ...]
-Task: {name, write(bool), prompt, cwd?(repo-relative checkout), timeout?, session?}
+Task: {name, write(bool), prompt, cwd?(repo-relative checkout), timeout?, session?, env?}
 Read-only tasks run opencode's `plan` agent, writers its `build` agent, with the scoped
 permissions in tools/opencode_workers.json (no blanket --auto).
 Env: OPENCODE_CLI (binary), OPENCODE_MODEL (default opencode-go/deepseek-v4.1-flash#max).
@@ -24,12 +24,19 @@ COMMON = ('Work only on Iron Dunes in the current directory. Read AGENTS.md. Pre
   'Finish with a concise submission: files changed, behaviour changed, source evidence (file:line), tests run '
   'with results, unresolved differences.\n\n')
 
-def env_for(cwd):
+def env_for(cwd, extra=None):
     tc = cwd / 'target/agent-toolchain'
     if not tc.exists(): tc = ROOT / 'target/agent-toolchain'
     e = dict(os.environ, CARGO_HOME=str(tc/'cargo'), RUSTUP_HOME=str(tc/'rustup'),
              CARGO_TARGET_DIR=str(cwd/'target/codex'))
-    e['PATH'] = f"{tc/'cargo/bin'}:{e['PATH']}"
+    # tc/limit/cargo (when present) caps concurrent cargo runs across all
+    # workers (CARGO_SLOTS, default 6): 18 parallel builds exhausted memory.
+    e['PATH'] = f"{tc/'limit'}:{tc/'cargo/bin'}:{e['PATH']}"
+    e.setdefault('CARGO_BUILD_JOBS', os.environ.get('DS_CARGO_JOBS', '4'))
+    # A task's `env` (e.g. the opt-in IRON_DUNES_INSTALL gates): the permission
+    # allowlist only matches commands starting with `cargo`, so workers cannot
+    # prefix environment variables themselves.
+    e.update(extra or {})
     e['OPENCODE_CONFIG'] = str(ROOT/'tools/opencode_workers.json')  # scoped permissions, no --auto
     return e
 
@@ -67,7 +74,7 @@ def run_once(t):
         try:
             where = (f'YOUR CHECKOUT is {cwd}. Every file you read or edit must be under that directory; '
                      f'use paths relative to it, never {ROOT} paths outside it.\n\n') if cwd != ROOT else ''
-            p = subprocess.run(cmd + [COMMON + where + t['prompt']], cwd=cwd, env=env_for(cwd), stdout=so,
+            p = subprocess.run(cmd + [COMMON + where + t['prompt']], cwd=cwd, env=env_for(cwd, t.get('env')), stdout=so,
                                stderr=se, stdin=subprocess.DEVNULL, timeout=t.get('timeout', 2400))
             code = p.returncode
         except subprocess.TimeoutExpired:
@@ -94,7 +101,7 @@ def run_once(t):
 tasks = json.loads((OUT/'tasks.json').read_text())
 only = set(sys.argv[2:])
 if only: tasks = [t for t in tasks if t['name'] in only]
-with concurrent.futures.ThreadPoolExecutor(max_workers=18) as pool:
+with concurrent.futures.ThreadPoolExecutor(max_workers=int(os.environ.get('DS_MAX_WORKERS', '18'))) as pool:
     results = list(pool.map(run, tasks))
 prev = OUT/'submissions.json'
 old = {r['task']: r for r in json.loads(prev.read_text())} if prev.exists() else {}

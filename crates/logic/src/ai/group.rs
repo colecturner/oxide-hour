@@ -8,12 +8,13 @@
 
 use super::locomotion::current_locomotor_priority;
 use super::moving::{ai_follow_path, ai_move_to_position};
-use super::{ai, layer_height};
+use super::{ai, ai_mut, ai_tighten_to_position, layer_height};
 use crate::game_logic::is_kind_of;
 use crate::minefield::bounding_circle_radius;
-use crate::module::{CommandSource, GuardMode, GuardTarget, ModuleKind, ModuleState};
+use crate::module::{AiStateId, CommandSource, GuardMode, GuardTarget, ModuleKind, ModuleState};
 use crate::object::{
     layer_for_destination, NewObjectContext, ObjectId, ObjectList, INVALID_ID, LAYER_GROUND,
+    NO_FORMATION_ID,
 };
 use crate::partition::active_extent_hi;
 use crate::pathfind::destination::{adjust_destination, adjust_destination_for_group};
@@ -116,17 +117,38 @@ impl AiGroup {
 }
 
 /// `AI`'s group registry: `m_groupList` in creation order, `m_nextGroupID`,
-/// and each object's single `Object::m_group` membership. `AI::reset` clears
-/// the list and rewinds the id counter, so the first group of a game has id 1
-/// (`AI.h:294`, `AI.cpp:322,336-348,447-474`).
-#[derive(Debug, Clone, Default, PartialEq)]
+/// `m_nextFormationID`, and each object's single `Object::m_group`
+/// membership. `AI::reset` clears the list and rewinds the id counters, so
+/// the first group of a game has id 1 and the first formation id 1
+/// (`AI.h:294,304`, `AI.cpp:322,336-350,447-474,498-503`).
+#[derive(Debug, Clone, PartialEq)]
 pub struct AiGroups {
     groups: Vec<AiGroup>,
     next_group_id: u32,
+    /// `AI::m_nextFormationID`. `AI::reset` calls `getNextFormationID` once
+    /// past `NO_FORMATION_ID`, so a fresh registry starts here at 1
+    /// (`reference/ea-AI.cpp:349-350`).
+    next_formation_id: u32,
     /// `Object::m_group`, by object id. An object is in at most one group, as
     /// `Object::enterGroup` calls `leaveGroup` first
     /// (`reference/ea-Object.cpp:6306-6335`).
     membership: HashMap<ObjectId, u32>,
+}
+
+impl Default for AiGroups {
+    /// The registry `AI::reset` leaves: group ids start at 0 (the first
+    /// `createGroup` increments to 1), and the formation counter has already
+    /// consumed `NO_FORMATION_ID`.
+    fn default() -> Self {
+        Self {
+            groups: Vec::new(),
+            next_group_id: 0,
+            // `AI::reset` consumed `NO_FORMATION_ID`; the first formation
+            // is therefore 1.
+            next_formation_id: 1,
+            membership: HashMap::new(),
+        }
+    }
 }
 
 impl AiGroups {
@@ -134,12 +156,29 @@ impl AiGroups {
         Self::default()
     }
 
-    /// `AI::reset`: drop every group and rewind `m_nextGroupID` to 0, so the
-    /// next `createGroup` hands out 1 (`reference/ea-AI.cpp:336-348`).
+    /// `AI::reset`: drop every group, rewind `m_nextGroupID` to 0, and reset
+    /// `m_nextFormationID` to `NO_FORMATION_ID` before consuming it once, so
+    /// the next `createGroup` hands out 1 and the next formation 1
+    /// (`reference/ea-AI.cpp:336-350`).
     pub fn reset(&mut self) {
         self.groups.clear();
         self.next_group_id = 0;
         self.membership.clear();
+        self.next_formation_id = NO_FORMATION_ID;
+        self.get_next_formation_id();
+    }
+
+    /// `AI::m_nextFormationID` as it stands.
+    pub fn next_formation_id(&self) -> u32 {
+        self.next_formation_id
+    }
+
+    /// `AI::getNextFormationID`: return the current id and advance
+    /// (`reference/ea-AI.cpp:498-503`).
+    pub fn get_next_formation_id(&mut self) -> u32 {
+        let next = self.next_formation_id;
+        self.next_formation_id = next.wrapping_add(1);
+        next
     }
 
     /// `AI::m_nextGroupID` as it stands.
@@ -403,11 +442,16 @@ pub(crate) fn team_group(list: &ObjectList, ctx: &NewObjectContext<'_>, team: us
         .collect()
 }
 
-/// `getMinMaxAndCenter`: of members with an AI who are not held.
-fn min_max_and_center(list: &ObjectList, group: &[usize]) -> ([f32; 2], [f32; 2], [f32; 3]) {
+/// `getMinMaxAndCenter`: of members with an AI who are not held, and
+/// whether the first of them belongs to a user formation. Retail only
+/// remembers that first member's `m_formationID`, and a group of fewer
+/// than two AI members is never a formation
+/// (`reference/.../AIGroup.cpp:344-395`).
+fn min_max_and_center(list: &ObjectList, group: &[usize]) -> ([f32; 2], [f32; 2], [f32; 3], bool) {
     let (mut min, mut max) = ([1e10f32; 2], [-1e10f32; 2]);
     let mut center = [0.0f32; 3];
     let mut count = 0;
+    let mut formation_id = NO_FORMATION_ID;
     for &member in group {
         let o = &list.objects[member];
         if o.disabled_mask & DISABLED_HELD != 0 || ai_at(list, member).is_none() {
@@ -420,9 +464,16 @@ fn min_max_and_center(list: &ObjectList, group: &[usize]) -> ([f32; 2], [f32; 2]
             min[axis] = min[axis].min(o.position[axis]);
             max[axis] = max[axis].max(o.position[axis]);
         }
+        if count == 0 {
+            formation_id = o.formation_id;
+        }
         count += 1;
     }
-    (min, max, center.map(|v| v / count as f32))
+    let mut is_formation = formation_id != NO_FORMATION_ID;
+    if count < 2 {
+        is_formation = false;
+    }
+    (min, max, center.map(|v| v / count as f32), is_formation)
 }
 
 /// `friend_computeGroundPath`: a path from the unit nearest the center, for a
@@ -434,7 +485,7 @@ fn compute_ground_path(
     group: &[usize],
     pos: [f32; 3],
 ) -> io::Result<Option<Path>> {
-    let (min, max, group_center) = min_max_and_center(list, group);
+    let (min, max, group_center, _) = min_max_and_center(list, group);
     let data = ctx.ai_data;
     let sqr = |v: f32| v * v;
     let mut dist_sqr = 4.0 * sqr(data.distance_requires_group);
@@ -903,6 +954,249 @@ fn compute_individual_destination(
     Ok(dest)
 }
 
+/// `AIGroup::groupCreateFormation`: make the current selection a user
+/// formation, or dissolve it when the members already are one
+/// (`reference/.../AIGroup.cpp:2593-2630`). Every member with an AI gets the
+/// new id (or `NO_FORMATION_ID`) and its offset from the group's center; the
+/// id is allocated whether or not the group is already a formation.
+pub fn group_create_formation(list: &mut ObjectList, group: &[usize]) {
+    let (_, _, center, mut is_formation) = min_max_and_center(list, group);
+    let id = list.ai_groups.get_next_formation_id();
+
+    let mut count = 0;
+    let mut count_id = NO_FORMATION_ID;
+    for &member in group {
+        count += 1;
+        count_id = list.objects[member].formation_id;
+    }
+    if count == 1 && count_id != NO_FORMATION_ID {
+        is_formation = true;
+    }
+    let id = if is_formation { NO_FORMATION_ID } else { id };
+
+    for &member in group {
+        if ai_at(list, member).is_none() {
+            continue;
+        }
+        let pos = list.objects[member].position;
+        let offset = [pos[0] - center[0], pos[1] - center[1]];
+        let o = &mut list.objects[member];
+        o.formation_id = id;
+        o.formation_offset = offset;
+    }
+}
+
+/// `AIGroup::friend_moveFormationToPos` (`reference/.../AIGroup.cpp:1040-1138`):
+/// every member keeps its formation offset from the destination, along the
+/// group's ground path when one exists (the path's first and last nodes more
+/// than `PATH_DIAMETER_IN_CELLS` apart), or straight to the destination
+/// otherwise. A member without an AI is a NULL dereference in retail; the
+/// port stops by name instead.
+fn move_formation_to_position(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    group: &[usize],
+    pos: [f32; 3],
+    source: CommandSource,
+    ground_path: Option<&Path>,
+) -> io::Result<()> {
+    // `getCenter` returns false when every member is held.
+    if group
+        .iter()
+        .all(|&member| list.objects[member].disabled_mask & DISABLED_HELD != 0)
+    {
+        return Ok(());
+    }
+
+    // `AIMoveToState::onEnter` and `AIFollowPathState::onEnter` give a
+    // formation member its group's slowest speed
+    // (`reference/.../AIStates.cpp:2059-2065,3280-3286`).
+    let formation_speed = group_speed(list, ctx, group);
+
+    let far_enough_sqr = (PATH_DIAMETER_IN_CELLS as f32 * PATHFIND_CELL_SIZE_F).powi(2);
+    let mut start_node = None;
+    let mut end_node = None;
+    let mut end_point = pos;
+    if let Some(path) = ground_path {
+        if let (Some(first), Some(last)) = (path.first(), path.last()) {
+            let start_point = path.nodes[first].position;
+            let mut node = Some(first);
+            while let Some(n) = node {
+                let (dx, dy) = (
+                    path.nodes[n].position[0] - start_point[0],
+                    path.nodes[n].position[1] - start_point[1],
+                );
+                if dx * dx + dy * dy > far_enough_sqr {
+                    start_node = Some(n);
+                    break;
+                }
+                node = path.nodes[n].next_optimized;
+            }
+            end_point = path.nodes[last].position;
+            let mut node = Some(first);
+            while let Some(n) = node {
+                let (dx, dy) = (
+                    path.nodes[n].position[0] - end_point[0],
+                    path.nodes[n].position[1] - end_point[1],
+                );
+                if dx * dx + dy * dy > far_enough_sqr {
+                    end_node = Some(n);
+                }
+                node = path.nodes[n].next_optimized;
+            }
+            if let Some(end) = end_node {
+                let mut node = Some(end);
+                while let Some(n) = node {
+                    if Some(n) == start_node {
+                        end_node = None;
+                    }
+                    node = path.nodes[n].next_optimized;
+                }
+            }
+            if start_node.is_none() || end_node.is_none() {
+                start_node = None;
+                end_node = None;
+            }
+        }
+    }
+
+    for &member in group {
+        if list.objects[member].disabled_mask & DISABLED_HELD != 0 {
+            continue;
+        }
+        let offset = list.objects[member].formation_offset;
+        let Some(module) = ai_at(list, member) else {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "a formation move with a member that has no AI is not ported",
+            ));
+        };
+        if let (Some(start), Some(end), Some(path)) = (start_node, end_node, ground_path) {
+            let mut points = Vec::new();
+            let mut node = Some(start);
+            while let Some(n) = node {
+                let mut point = path.nodes[n].position;
+                point[0] += offset[0];
+                point[1] += offset[1];
+                points.push(point);
+                if n == end {
+                    break;
+                }
+                node = path.nodes[n].next_optimized;
+            }
+            let mut dest = end_point;
+            dest[0] += offset[0];
+            dest[1] += offset[1];
+            adjust_destination(list, ctx, member, &mut dest)?;
+            update_goal(list, ctx, member, dest, LAYER_GROUND)?;
+            points.push(dest);
+            ai_follow_path(list, ctx, member, module, points, INVALID_ID, source, false)?;
+        } else {
+            let mut dest = end_point;
+            dest[0] += offset[0];
+            dest[1] += offset[1];
+            ai_move_to_position(list, ctx, member, module, dest, source)?;
+        }
+        if list.objects[member].formation_id != NO_FORMATION_ID
+            && matches!(
+                ai(list, member, module).machine.as_ref().map(|m| &m.state),
+                Some(AiStateId::MoveTo(_) | AiStateId::FollowPath(_))
+            )
+        {
+            ai_mut(list, member, module).desired_speed = formation_speed;
+        }
+    }
+    Ok(())
+}
+
+/// `getHelicopterOffset` (`reference/.../AIGroup.cpp:1821-1850`): the first
+/// helicopter goes to the point itself, each later one around a circle of
+/// 70-unit steps, widening a ring at a time.
+fn helicopter_offset(pos: [f32; 3], index: i32) -> [f32; 3] {
+    if index == 0 {
+        return pos;
+    }
+    const CIRCLE: f32 = 2.0 * std::f32::consts::PI;
+    let assumed_heli_diameter = 70.0f32;
+    let mut radius = assumed_heli_diameter;
+    let mut circumference = radius * CIRCLE;
+    let mut angle = 0.0f32;
+    let mut angle_between_each_chopper = assumed_heli_diameter / circumference * CIRCLE;
+    for _ in 1..index {
+        angle += angle_between_each_chopper;
+        if angle > CIRCLE {
+            radius += assumed_heli_diameter;
+            circumference = radius * CIRCLE;
+            angle_between_each_chopper = assumed_heli_diameter / circumference * CIRCLE;
+            angle -= CIRCLE;
+        }
+    }
+    [
+        pos[0] + angle.sin() * radius,
+        pos[1] + angle.cos() * radius,
+        pos[2],
+    ]
+}
+
+/// `AIGroup::groupTightenToPosition` (`reference/.../AIGroup.cpp:1856-1936`):
+/// the nearest to the point first, each told to tighten there; a helicopter
+/// takes its place from [`helicopter_offset`] (and the AI's command source),
+/// and the pathfinder's positions are updated after every order.
+pub fn group_tighten_to_position(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    group: &[usize],
+    pos: [f32; 3],
+    source: CommandSource,
+) -> io::Result<()> {
+    let mut movers = Vec::new();
+    for &member in group {
+        let o = &list.objects[member];
+        if o.disabled_mask & DISABLED_HELD != 0
+            || is_kind_of(&ctx.things.templates[o.template], "IMMOBILE")
+            || ai_at(list, member).is_none()
+        {
+            continue;
+        }
+        let (dx, dy) = (o.position[0] - pos[0], o.position[1] - pos[1]);
+        movers.push((dx * dx + dy * dy, member));
+    }
+    movers.reverse();
+    movers.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+    let mut helicopter_index = 0;
+    for &(_, member) in &movers {
+        let module = ai_at(list, member).expect("a mover has an AI");
+        if is_kind_of(
+            &ctx.things.templates[list.objects[member].template],
+            "PRODUCED_AT_HELIPAD",
+        ) {
+            let offset = helicopter_offset(pos, helicopter_index);
+            helicopter_index += 1;
+            ai_tighten_to_position(list, ctx, member, module, offset, CommandSource::Ai)?;
+        } else {
+            ai_tighten_to_position(list, ctx, member, module, pos, source)?;
+        }
+    }
+    for &(_, member) in &movers {
+        let position = list.objects[member].position;
+        crate::pathfind::update_pos(list, ctx, member, position)?;
+    }
+    Ok(())
+}
+
+/// `ScaleRect2D` (`reference/checkouts/ea/GeneralsMD/Code/GameEngine/Source/GameClient/Line2D.cpp:354-366`):
+/// grow (or shrink) a rectangle around its center by a factor.
+fn scale_rect(min: &mut [f32; 2], max: &mut [f32; 2], factor: f32) {
+    let factor = factor - 1.0;
+    let delta_width = (max[0] - min[0]) * factor * 0.5;
+    let delta_height = (max[1] - min[1]) * factor * 0.5;
+    min[0] -= delta_width;
+    min[1] -= delta_height;
+    max[0] += delta_width;
+    max[1] += delta_height;
+}
+
 /// `AIGroup::groupMoveToPosition` without a waypoint to add to: the nearest
 /// to the destination first, each to its own place there. A script's group is
 /// never told to tighten.
@@ -938,7 +1232,11 @@ fn group_move_to_position_internal(
     source: CommandSource,
     add_waypoint: bool,
 ) -> io::Result<()> {
-    let (did_infantry, did_vehicles) = if add_waypoint {
+    let (mut min, mut max, _center, mut is_formation) = min_max_and_center(list, group);
+    if add_waypoint {
+        is_formation = false;
+    }
+    let (did_infantry, did_vehicles) = if add_waypoint || is_formation {
         (false, false)
     } else {
         let mut ground_path = compute_ground_path(list, ctx, group, pos)?;
@@ -948,19 +1246,55 @@ fn group_move_to_position_internal(
             move_column_to_position(list, ctx, group, pos, source, &mut ground_path, false)?;
         (did_infantry, did_vehicles)
     };
+    let mut tighten_group = false;
+    if !is_formation
+        && source == CommandSource::Player
+        && list.group_move_click_to_gather_factor > 0.0
+    {
+        scale_rect(&mut min, &mut max, list.group_move_click_to_gather_factor);
+        if pos[0] >= min[0] && pos[0] <= max[0] && pos[1] >= min[1] && pos[1] <= max[1] {
+            tighten_group = true;
+        }
+    }
     let mut extra_margin = 0.0f32;
     for &member in group {
         let o = &list.objects[member];
         let thing = &ctx.things.templates[o.template];
         if is_kind_of(thing, "PRODUCED_AT_HELIPAD") {
+            is_formation = false;
             extra_margin = extra_margin.max(o.geometry.major_radius);
         } else if is_kind_of(thing, "AIRCRAFT") {
+            if let Some(module) = ai_at(list, member) {
+                if !is_doing_ground_movement(list, ctx, member, ai(list, member, module))? {
+                    tighten_group = false;
+                    is_formation = false;
+                }
+            }
             extra_margin = extra_margin.max(STD_AIRCRAFT_EXTRA_MARGIN);
         }
     }
     let mut goal = pos;
     let margin = (STD_WAYPOINT_CLAMP_MARGIN as f32 + extra_margin) as i32;
     clamp_waypoint_position(list, ctx, &mut goal, margin);
+    if tighten_group {
+        is_formation = false;
+        if !add_waypoint {
+            // `AIGroup.cpp:1622-1635` measures both sides from x (retail's
+            // typo), truncating to cells.
+            let dx = ((max[0] - min[0]) / PATHFIND_CELL_SIZE_F) as i32;
+            let dy = ((max[0] - min[0]) / PATHFIND_CELL_SIZE_F) as i32;
+            let cells = dx.wrapping_mul(dy);
+            if cells < 2000 {
+                group_tighten_to_position(list, ctx, group, goal, source)?;
+                return Ok(());
+            }
+        }
+    }
+    if is_formation {
+        let ground_path = compute_ground_path(list, ctx, group, goal)?;
+        move_formation_to_position(list, ctx, group, goal, source, ground_path.as_ref())?;
+        return Ok(());
+    }
     let mut movers = Vec::new();
     for &member in group {
         let o = &list.objects[member];
@@ -981,6 +1315,9 @@ fn group_move_to_position_internal(
         {
             continue;
         }
+        // `AIGroup.cpp:1705`: an ordinary move takes the unit out of its
+        // user formation.
+        list.objects[member].formation_id = NO_FORMATION_ID;
         remove_goal(list, ctx, member)?;
         let o = &list.objects[member];
         let (dx, dy) = (o.position[0] - goal[0], o.position[1] - goal[1]);
@@ -1599,7 +1936,7 @@ pub fn group_scatter(
     group: &[usize],
     source: CommandSource,
 ) -> io::Result<()> {
-    let (_, _, mut center) = min_max_and_center(list, group);
+    let (_, _, mut center, _) = min_max_and_center(list, group);
     let mut movers: Vec<(f32, usize)> = Vec::new();
     for &member in group {
         let o = &list.objects[member];

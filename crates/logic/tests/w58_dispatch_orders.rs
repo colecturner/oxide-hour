@@ -432,17 +432,20 @@ fn override_destination_falls_through_into_attack_object() {
 }
 
 #[test]
-fn the_unported_formation_order_is_an_explicit_error() {
+fn create_formation_sets_the_group_and_an_unported_type_is_not_consumed() {
     with_game(|list, ctx, human, _enemy| {
-        let _first = spawn(list, ctx, b"Rifleman", human, [40.0, 40.0, 0.0]);
+        let unit = spawn(list, ctx, b"Rifleman", human, [40.0, 40.0, 0.0]);
         let id = list.create_team_ai_group(ctx, human);
         let mut transient = Some(id);
 
-        // Formation state (MSG_CREATE_FORMATION).
+        // `AI::reset` consumed `NO_FORMATION_ID`, so the first formation id
+        // is 1. A single member is not an existing formation, so it takes
+        // the new id; its offset from the one-member center is zero.
         let formation = GameMessage::new(1094, 1);
-        let error = orders::handle(list, ctx, &formation, &mut transient).unwrap_err();
-        assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
-        assert!(error.to_string().contains("formation"));
+        assert!(orders::handle(list, ctx, &formation, &mut transient).unwrap());
+        assert_eq!(list.objects[unit].formation_id, 1);
+        assert_eq!(list.objects[unit].formation_offset, [0.0, 0.0]);
+        assert_eq!(list.ai_groups.next_formation_id(), 2);
 
         // An unported type is not consumed.
         let other = GameMessage::new(1044, 1);

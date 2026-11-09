@@ -6,6 +6,7 @@
 //! the retail replay corpus. Skips when the corpus is not present.
 use iron_dunes_data::map_cache::{scan_user_maps, DisplayName, MapCache};
 use iron_dunes_data::GameData;
+use iron_dunes_formats::ini::LoadType;
 use iron_dunes_formats::vfs::{
     portable_map_path_to_real_map_path, replay_value_to_portable_map_path, FileSystem, USER_MAP_DIR,
 };
@@ -129,13 +130,37 @@ fn user_map_scan_derives_retail_metadata() {
 }
 
 #[test]
-fn arctic_map_ini_stops_at_the_first_unported_override() {
+fn arctic_map_ini_loads_overrides_before_the_map_string_stop() {
     let Some(root) = corpus() else {
         return;
     };
     let mut fs = FileSystem::open(&root, None).unwrap();
     fs.set_user_data_root(&root);
     let mut data = GameData::default();
+    // The masters the map overrides, as the stock INI files define them.
+    data.load_ini(
+        b"\
+Weather
+  SnowEnabled = no
+  SnowMaxPointSize = 32
+End
+WaterTransparency
+  TransparentWaterDepth = 3
+End
+Object Crane
+  RadarPriority = UNIT
+End
+Object TreePine2
+  Behavior = DestroyDie ModuleTag_01
+  End
+End
+",
+        LoadType::Overwrite,
+        None,
+    )
+    .unwrap();
+    let crane_master = data.things.find_index(b"Crane").unwrap();
+    let tree_master = data.things.find_index(b"TreePine2").unwrap();
     let key = find(
         &{
             let mut cache = MapCache::new();
@@ -145,16 +170,45 @@ fn arctic_map_ini_stops_at_the_first_unported_override() {
         "arctic arena",
     );
     let error = load_map_ini(&mut fs, &mut data, &key).unwrap_err();
+    // The Object overrides load now; the next real stop is the map string
+    // file, which needs GameText.
     match error {
         MapIniError::Unsupported { what, line } => {
-            assert!(what.contains("object overrides"), "{what}");
-            assert_eq!(line, 28);
+            assert!(what.contains("map string file"), "{what}");
+            assert_eq!(line, 0);
         }
-        other => panic!("expected an unsupported stop, got {other:?}"),
+        other => panic!("expected the map string stop, got {other:?}"),
     }
-    // The Weather and WaterTransparency blocks before it were applied.
-    assert!(data.water.weather.is_some());
-    assert!(data.water.transparency.is_some());
+    // The Weather and WaterTransparency overrides copied their masters and
+    // were applied; fields the map omits keep the master values.
+    let weather = data.water.weather.as_ref().unwrap();
+    assert!(weather.snow_enabled);
+    assert_eq!(weather.snow_max_point_size, 32.0);
+    assert!(!data.water.weather_base.as_ref().unwrap().snow_enabled);
+    let transparency = data.water.transparency.as_ref().unwrap();
+    assert_eq!(transparency.transparent_water_depth, 1.0);
+    assert_eq!(
+        data.water
+            .transparency_base
+            .as_ref()
+            .unwrap()
+            .transparent_water_depth,
+        3.0
+    );
+    // `Object Crane` overrides its master; `Object TreePine2` removes
+    // ModuleTag_01 and adds the map's tree draw module.
+    let crane = data.things.find_index(b"Crane").unwrap();
+    assert_ne!(crane, crane_master);
+    assert!(data.things.templates[crane].is_override);
+    assert_eq!(data.things.templates[crane].radar_priority, 1);
+    assert_eq!(data.things.templates[crane_master].radar_priority, 3);
+    let tree = data.things.find_index(b"TreePine2").unwrap();
+    assert_ne!(tree, tree_master);
+    assert!(data.things.templates[tree].behavior_modules.is_empty());
+    assert!(data.things.templates[tree]
+        .draw_modules
+        .iter()
+        .any(|nugget| nugget.name == b"W3DTreeDraw" && nugget.tag == b"ModuleTag_Lyo01"));
 }
 
 #[test]

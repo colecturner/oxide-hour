@@ -44,6 +44,12 @@ pub type ObjectId = u32;
 /// `INVALID_ID`.
 pub const INVALID_ID: ObjectId = 0;
 
+/// `FormationID` (`reference/ea-GameType.h:55-59`).
+pub type FormationId = u32;
+
+/// `NO_FORMATION_ID`: the unit is not a member of any formation.
+pub const NO_FORMATION_ID: FormationId = 0;
+
 /// `BuildAssistant::ObjectSellInfo`: a structure waiting to finish selling.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SellInfo {
@@ -145,6 +151,11 @@ pub struct Object {
     /// `m_safeOcclusionFrame`.
     pub safe_occlusion_frame: u32,
     pub position: [f32; 3],
+    /// `m_formationID`: the user formation the object belongs to, or
+    /// [`NO_FORMATION_ID`].
+    pub formation_id: FormationId,
+    /// `m_formationOffset`: its offset from the formation's center.
+    pub formation_offset: [f32; 2],
     /// The `OFF_MAP` private status: the last move left the object
     /// outside the map's extent.
     pub off_map: bool,
@@ -284,6 +295,12 @@ pub struct ObjectList {
     /// assistant updates from the object list rather than from the global
     /// data the original reads.
     pub sell_percentage: f32,
+    /// `GlobalData::m_groupMoveClickToGatherFactor`, copied here for the
+    /// same reason: `AIGroup::groupMoveToPosition` reads it, and the
+    /// object list is what its ported callers have. The stock default is
+    /// 1.0; a caller loading global data sets it from
+    /// `GameData::global_data`.
+    pub group_move_click_to_gather_factor: f32,
     /// `TheAI`'s `m_groupList` and `m_nextGroupID`: the persistent
     /// `AIGroup`s whose members, sizes, speeds and ids the logic CRC
     /// hashes. A fresh list is `AI::reset`'s empty registry.
@@ -328,6 +345,7 @@ impl Default for ObjectList {
             objects_to_destroy: Vec::new(),
             sell_list: Vec::new(),
             sell_percentage: 1.0,
+            group_move_click_to_gather_factor: 1.0,
             ai_groups: AiGroups::new(),
             selections: Selections::new(),
         }
@@ -721,6 +739,8 @@ pub fn new_object(
             .is_none_or(|e| e.objects_should_receive_difficulty_bonus),
         safe_occlusion_frame: ctx.frame.wrapping_add(thing.occlusion_delay),
         position: [0.0; 3],
+        formation_id: NO_FORMATION_ID,
+        formation_offset: [0.0; 2],
         off_map: false,
         i_pos: [0, 0],
         trigger_info: Vec::new(),

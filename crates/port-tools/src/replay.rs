@@ -21,7 +21,7 @@ use iron_dunes_formats::ini::LoadType;
 use iron_dunes_formats::ini::XferCrc;
 use iron_dunes_formats::replay::{parse_replay_strict, ReplayArgument, ReplayCommand};
 use iron_dunes_formats::vfs::{portable_map_path_to_real_map_path, FileSystem, USER_MAP_DIR};
-use iron_dunes_logic::ai_crc::crc_ai_groups;
+use iron_dunes_logic::ai_crc::crc_ai_groups_with_debug;
 use iron_dunes_logic::ai_player;
 use iron_dunes_logic::art::object_crc::crc_object_list;
 use iron_dunes_logic::art::{time_and_weather, ArtLibrary};
@@ -30,6 +30,7 @@ use iron_dunes_logic::command_list::{CommandList, GameMessage, MessageArgument, 
 use iron_dunes_logic::dispatch::misc::{self, CrcMismatch};
 use iron_dunes_logic::frame::{update_frame, FrameHooks, LogicCrc};
 use iron_dunes_logic::game_logic::{place_map_objects, PlacementOptions};
+use iron_dunes_logic::logic_crc::{set_crc_debug, take_crc_debug, CrcDebug, ObjectCrcHeader};
 use iron_dunes_logic::map_ini::load_map_ini;
 use iron_dunes_logic::minefield::MinefieldGlobals;
 use iron_dunes_logic::network_start::{place_network_buildings_for_player, NetworkStartSlot};
@@ -60,6 +61,9 @@ pub struct ReplayOptions {
     /// `<root>` for `<root>\Maps`, when the replay uses user maps. The
     /// retail corpus root (`.../GeneralsZH/1.04`) is such a root.
     pub user_data_root: Option<PathBuf>,
+    /// Write the community build's CRC debug text for each CRC frame to
+    /// this directory as `DebugFrame_%06d.txt`.
+    pub crc_dump: Option<PathBuf>,
 }
 
 /// One interval's expected-versus-computed comparison.
@@ -211,9 +215,48 @@ fn section_crcs(
         iron_dunes_logic::logic_crc::write_taidata(data, &mut crc);
     }
     iron_dunes_logic::logic_crc::write_taidata(ctx.ai_data, &mut crc);
-    crc_ai_groups(&list.ai_groups, &mut crc);
+    crc_ai_groups_with_debug(&list.ai_groups, &mut crc, None);
     sections.push(("AI", crc.crc()));
     sections
+}
+
+/// The header fields `Object::crc` logs, read from the stores the object
+/// list itself does not carry. Objects made during the frame (after this
+/// snapshot) fall back to empty placeholders in the dump.
+fn crc_object_headers(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+) -> BTreeMap<u32, ObjectCrcHeader> {
+    list.iter_list()
+        .map(|object| {
+            let template = &ctx.things.templates[object.template];
+            let team = &ctx.teams.teams[object.team];
+            let player = ctx.teams.prototypes[team.prototype].owner;
+            (
+                object.id,
+                ObjectCrcHeader {
+                    template_name: template.name.clone(),
+                    player_index: player as i32,
+                    team_id: team.id as i32,
+                },
+            )
+        })
+        .collect()
+}
+
+/// Write one `DebugFrame_%06d.txt` in the community build's
+/// `frame:index text` format (`reference/checkouts/community/Core/GameEngine/Source/Common/CRCDebug.cpp:147-203`).
+fn write_crc_debug_frame(dir: &Path, debug: &CrcDebug) -> io::Result<()> {
+    let path = dir.join(format!("DebugFrame_{:06}.txt", debug.frame));
+    let mut text = String::new();
+    for (index, line) in debug.lines.iter().enumerate() {
+        let line: String = line
+            .chars()
+            .map(|c| if c == '\r' || c == '\n' { ' ' } else { c })
+            .collect();
+        text.push_str(&format!("{}:{:05} {}\n", debug.frame, index, line));
+    }
+    std::fs::write(path, text)
 }
 
 /// Load and start one retail replay, run its frames and CRC-check every
@@ -468,6 +511,9 @@ pub fn run_replay(
     let mut scheduled: VecDeque<ScheduledCommand> =
         replay.commands.iter().map(scheduled_command).collect();
     let mut crc_hook = LogicCrc::new(interval);
+    if let Some(dir) = &options.crc_dump {
+        std::fs::create_dir_all(dir)?;
+    }
 
     let mut summary = ReplaySummary {
         map_name,
@@ -488,7 +534,17 @@ pub fn run_replay(
         // Frame 0's CRC is computed so it can be reported, then discarded:
         // retail's `startNewGame` runs inside frame 0 after that frame's CRC
         // point has passed with no game (the first interval the recorder
-        // writes is the one computed on `interval`).
+        // writes is the one computed on `interval`). The retail trace has no
+        // CRC lines on frame 0, so the dump starts at the first interval.
+        let dump_frame = options.crc_dump.is_some()
+            && ctx.frame != 0
+            && interval != 0
+            && ctx.frame.is_multiple_of(interval);
+        if dump_frame {
+            let mut debug = CrcDebug::new(ctx.frame);
+            debug.object_headers = crc_object_headers(&list, &ctx);
+            set_crc_debug(Some(debug));
+        }
         let crc = Some(&mut crc_hook);
         let mut hooks = FrameHooks {
             commands: Some(&mut command_list),
@@ -497,6 +553,15 @@ pub fn run_replay(
             ai_overrides: &data.ai_data_overrides,
         };
         let result = update_frame(&mut list, &mut ctx, Some(&mut hooks));
+        if dump_frame {
+            if let Some(debug) = take_crc_debug() {
+                if !debug.lines.is_empty() {
+                    if let Some(dir) = &options.crc_dump {
+                        write_crc_debug_frame(dir, &debug)?;
+                    }
+                }
+            }
+        }
         summary.frames_run += 1;
         if let Err(error) = result {
             summary.stop = Some((ctx.frame, error));
@@ -578,6 +643,24 @@ pub fn layout_for_meta(
 mod tests {
     use super::*;
 
+    #[test]
+    fn crc_debug_frame_uses_the_community_line_prefix() {
+        let mut debug = CrcDebug::new(7);
+        debug.log("first".to_string());
+        debug.log("second\nline".to_string());
+        let dir = std::env::temp_dir().join(format!(
+            "iron-dunes-crc-dump-{}-{}",
+            std::process::id(),
+            line!()
+        ));
+        std::fs::create_dir_all(&dir).expect("create the dump directory");
+        write_crc_debug_frame(&dir, &debug).expect("write the frame");
+        let text =
+            std::fs::read_to_string(dir.join("DebugFrame_000007.txt")).expect("read the frame");
+        assert_eq!(text, "7:00000 first\n7:00001 second line\n");
+        std::fs::remove_dir_all(&dir).expect("remove the dump directory");
+    }
+
     /// Opt-in corpus run: `IRON_DUNES_INSTALL` (and the corpus checkout)
     /// must exist, otherwise this is a skip. The first target is the small
     /// Kana 2v2 replay.
@@ -609,6 +692,7 @@ mod tests {
             &ReplayOptions {
                 frames: None,
                 user_data_root: Some(root),
+                crc_dump: None,
             },
         )
         .expect("run the Kana replay");

@@ -14,12 +14,15 @@ Usage:
   iron-dunes-tools vfs-read <game dir> <name> [base game dir]
   iron-dunes-tools ini-crc <game dir> [base game dir]
   iron-dunes-tools object-coverage <game dir> [base game dir]
-  iron-dunes-tools replay <replay.rep>   (IRON_DUNES_INSTALL names the game)
+  iron-dunes-tools replay <replay.rep> [--crc-dump <dir>] [--until <frame>]
+  (IRON_DUNES_INSTALL names the game; --until is inclusive)
 
 big-read and vfs-read write raw stored bytes to stdout; redirect them to a file.
 vfs-find reports which loose file or archive entry the original would open.
 ini-crc recomputes the INI CRC the engine uses to compare game data.
-object-coverage reports how much of the Object directory the port parses.";
+object-coverage reports how much of the Object directory the port parses.
+replay --crc-dump writes DebugFrame_%06d.txt for each CRC frame in the
+community build's frame:index text format.";
 
 fn open_vfs(args: &[std::ffi::OsString], base: usize) -> std::io::Result<FileSystem> {
     let base = args.get(base).map(std::path::Path::new);
@@ -113,16 +116,40 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             writeln!(stdout, "after Object\t{:08X}", report.after_objects)?;
             writeln!(stdout, "INI CRC\t{:08X}", report.total)?;
         }
-        Some("replay") if args.len() == 2 => {
+        Some("replay") if args.len() >= 2 => {
             let paths = iron_dunes_tools::headless::InstallPaths::from_env()?;
             let user_data_root = std::env::var_os("IRON_DUNES_REPLAY_CORPUS")
                 .map(std::path::PathBuf::from)
                 .filter(|root| root.join("Maps").is_dir());
+            let mut frames = std::env::var("IRON_DUNES_REPLAY_FRAMES")
+                .ok()
+                .and_then(|value| value.parse().ok());
+            let mut crc_dump = None;
+            let mut index = 2;
+            while index < args.len() {
+                match args[index].to_str() {
+                    Some("--crc-dump") => {
+                        index += 1;
+                        let dir = args.get(index).ok_or("--crc-dump needs a directory")?;
+                        crc_dump = Some(std::path::PathBuf::from(dir));
+                    }
+                    Some("--until") => {
+                        index += 1;
+                        let until = args
+                            .get(index)
+                            .and_then(|value| value.to_str())
+                            .ok_or("--until needs a frame number")?
+                            .parse::<u32>()?;
+                        frames = Some(until.saturating_add(1));
+                    }
+                    _ => return Err(USAGE.into()),
+                }
+                index += 1;
+            }
             let options = iron_dunes_tools::replay::ReplayOptions {
-                frames: std::env::var("IRON_DUNES_REPLAY_FRAMES")
-                    .ok()
-                    .and_then(|value| value.parse().ok()),
+                frames,
                 user_data_root,
+                crc_dump,
             };
             let summary = iron_dunes_tools::replay::run_replay(
                 &paths,

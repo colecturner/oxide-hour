@@ -11,7 +11,12 @@
 //! The caller writes the pathfinder first, then calls [`crc_ai`]; the AI
 //! section is the last part of the frame digest. `AIPlayer`, `Team`,
 //! `TerrainLogic` and the script engine add no bytes.
+//!
+//! With a [`CrcDebug`] sink the community build's section lines are
+//! recorded (`reference/community-AI.cpp:962-1035`,
+//! `reference/checkouts/community/GeneralsMD/Code/GameEngine/Source/GameLogic/AI/AIGroup.cpp:3322-3347`).
 use crate::ai::group::AiGroups;
+use crate::logic_crc::{with_crc_debug, CrcDebug};
 use crate::object::INVALID_ID;
 use iron_dunes_data::ai_data::AiData;
 use iron_dunes_formats::ini::XferCrc;
@@ -21,6 +26,11 @@ use iron_dunes_formats::ini::XferCrc;
 /// `m_skirmishGroupFudgeValue` and the remaining non-CRC fields are absent,
 /// and `m_enableRepulsors` is the single trailing `Bool`.
 pub fn crc_ai_data(data: &AiData, crc: &mut XferCrc) {
+    crc_ai_data_with_debug(data, crc, None);
+}
+
+/// [`crc_ai_data`] with the community build's TAiData line.
+pub fn crc_ai_data_with_debug(data: &AiData, crc: &mut XferCrc, mut debug: Option<&mut CrcDebug>) {
     crc.xfer_f32(data.structure_seconds);
     crc.xfer_f32(data.team_seconds);
     crc.xfer_i32(data.resources_wealthy);
@@ -45,6 +55,13 @@ pub fn crc_ai_data(data: &AiData, crc: &mut XferCrc) {
     crc.xfer_f32(data.skirmish_base_defense_extra_distance);
     crc.xfer_f32(data.repulsed_distance);
     crc.xfer_bool(data.enable_repulsors);
+    if let Some(debug) = debug.as_mut() {
+        debug.log(format!(
+            "CRC after AI TAiData for frame {} is 0x{:08X}",
+            debug.frame,
+            crc.crc()
+        ));
+    }
 }
 
 /// The `TAiData` chain in `AI::crc` order: `m_aiData` first, each
@@ -52,9 +69,18 @@ pub fn crc_ai_data(data: &AiData, crc: &mut XferCrc) {
 /// merged `AiData` for a stock game; a map's `AIData` overrides push links on
 /// the head, so callers with overrides pass them newest first.
 pub fn crc_ai_data_chain(chain: &[AiData], crc: &mut XferCrc) {
+    crc_ai_data_chain_with_debug(chain, crc, None);
+}
+
+/// [`crc_ai_data_chain`] with the community build's TAiData lines.
+pub fn crc_ai_data_chain_with_debug(
+    chain: &[AiData],
+    crc: &mut XferCrc,
+    mut debug: Option<&mut CrcDebug>,
+) {
     for data in chain {
         crc.xfer_ascii_string(b"MARKER:TAiData");
-        crc_ai_data(data, crc);
+        crc_ai_data_with_debug(data, crc, debug.as_deref_mut());
     }
 }
 
@@ -63,22 +89,83 @@ pub fn crc_ai_data_chain(chain: &[AiData], crc: &mut XferCrc) {
 /// and `m_id` (`AIGroup.cpp:3276-3300`). A member id is transferred as an
 /// `ObjectID`, four bytes, not a snapshot.
 pub fn crc_ai_group(group: &crate::ai::group::AiGroup, crc: &mut XferCrc) {
+    crc_ai_group_with_debug(group, crc, None);
+}
+
+/// [`crc_ai_group`] with the community build's per-field lines.
+pub fn crc_ai_group_with_debug(
+    group: &crate::ai::group::AiGroup,
+    crc: &mut XferCrc,
+    mut debug: Option<&mut CrcDebug>,
+) {
     crc.xfer_ascii_string(b"MARKER:AIGroup");
     for &member in group.members() {
         crc.xfer_u32(member);
+        if let Some(debug) = debug.as_mut() {
+            debug.log(format!(
+                "CRC after AI AIGroup m_memberList for frame {} is 0x{:08X}",
+                debug.frame,
+                crc.crc()
+            ));
+        }
     }
     crc.xfer_u32(group.member_list_size());
+    if let Some(debug) = debug.as_mut() {
+        debug.log(format!(
+            "CRC after AI AIGroup m_memberListSize for frame {} is 0x{:08X}",
+            debug.frame,
+            crc.crc()
+        ));
+    }
     crc.xfer_u32(INVALID_ID);
+    if let Some(debug) = debug.as_mut() {
+        debug.log(format!(
+            "CRC after AI AIGroup m_leader for frame {} is 0x{:08X}",
+            debug.frame,
+            crc.crc()
+        ));
+    }
     crc.xfer_f32(group.speed());
+    if let Some(debug) = debug.as_mut() {
+        debug.log(format!(
+            "CRC after AI AIGroup m_speed for frame {} is 0x{:08X}",
+            debug.frame,
+            crc.crc()
+        ));
+    }
     crc.xfer_bool(group.dirty());
+    if let Some(debug) = debug.as_mut() {
+        debug.log(format!(
+            "CRC after AI AIGroup m_dirty for frame {} is 0x{:08X}",
+            debug.frame,
+            crc.crc()
+        ));
+    }
     crc.xfer_u32(group.id());
+    if let Some(debug) = debug.as_mut() {
+        debug.log(format!(
+            "CRC after AI AIGroup m_id ({}) for frame {} is 0x{:08X}",
+            group.id(),
+            debug.frame,
+            crc.crc()
+        ));
+    }
 }
 
 /// Every live group in `m_groupList` order; `AI::crc` skips null entries, and
 /// the port has none.
 pub fn crc_ai_groups(groups: &AiGroups, crc: &mut XferCrc) {
+    with_crc_debug(|debug| crc_ai_groups_with_debug(groups, crc, debug));
+}
+
+/// [`crc_ai_groups`] with an explicit sink.
+pub fn crc_ai_groups_with_debug(
+    groups: &AiGroups,
+    crc: &mut XferCrc,
+    mut debug: Option<&mut CrcDebug>,
+) {
     for group in groups.list() {
-        crc_ai_group(group, crc);
+        crc_ai_group_with_debug(group, crc, debug.as_deref_mut());
     }
 }
 

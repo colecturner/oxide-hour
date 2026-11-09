@@ -22,6 +22,7 @@ pub mod zone;
 
 use crate::game_logic::is_kind_of;
 use crate::locomotor::surface;
+use crate::logic_crc::CrcDebug;
 use crate::minefield::bounding_circle_radius;
 use crate::module::{AiState, ModuleState};
 use crate::object::{
@@ -807,15 +808,31 @@ impl Pathfinder {
     /// `RETAIL_COMPATIBLE_CRC`, and so does this method. A non-empty wall list
     /// therefore affects this digest only through its length.
     pub fn crc(&self, crc: &mut XferCrc) -> u32 {
+        self.crc_with_debug(crc, None)
+    }
+
+    /// [`Pathfinder::crc`] with the community build's field-by-field lines
+    /// (`reference/community-AIPathfind.cpp:7440-7493`).
+    pub fn crc_with_debug(&self, crc: &mut XferCrc, mut debug: Option<&mut CrcDebug>) -> u32 {
+        if let Some(debug) = debug.as_deref_mut() {
+            let frame = debug.frame;
+            debug.log(format!("Pathfinder::crc() on frame {frame}"));
+            debug.log(format!("beginning CRC: {:08X}", crc.crc()));
+        }
+
         // `m_extent` is an `IRegion2D`: low, then high, x before y. The low
         // corner is the origin.
         for value in [0, 0, self.extent_hi[0], self.extent_hi[1]] {
             crc.xfer(&value.to_le_bytes());
         }
+        log_pathfinder_field(&mut debug, "m_extent", crc);
         crc.xfer(&[u8::from(self.map_ready)]);
+        log_pathfinder_field(&mut debug, "m_isMapReady", crc);
         crc.xfer(&[u8::from(self.is_tunneling)]);
+        log_pathfinder_field(&mut debug, "m_isTunneling", crc);
         crc.xfer(&0i32.to_le_bytes());
         crc.xfer(&self.ignore_obstacle.to_le_bytes());
+        log_pathfinder_field(&mut debug, "m_ignoreObstacleID", crc);
         // Retail hashes the whole 512-slot ring, including the cleared slots
         // before the head and after the tail.
         let ring_len = PATHFIND_QUEUE_LEN as i32;
@@ -825,18 +842,31 @@ impl Pathfinder {
             let id = self.queue.get(offset).copied().unwrap_or(INVALID_ID);
             crc.xfer(&id.to_le_bytes());
         }
+        log_pathfinder_field(&mut debug, "m_queuedPathfindRequests", crc);
         crc.xfer(&head.to_le_bytes());
+        log_pathfinder_field(&mut debug, "m_queuePRHead", crc);
         crc.xfer(&((head + self.queue.len() as i32) % ring_len).to_le_bytes());
+        log_pathfinder_field(&mut debug, "m_queuePRTail", crc);
         let wall_pieces = self.wall_pieces.len() as i32;
         crc.xfer(&wall_pieces.to_le_bytes());
+        log_pathfinder_field(&mut debug, "m_numWallPieces", crc);
         // Retail reads `m_wallPieces[MAX_WALL_PIECES]`, which is
         // `m_numWallPieces`, once per loop iteration.
         for _ in 0..MAX_WALL_PIECES {
             crc.xfer(&wall_pieces.to_le_bytes());
         }
+        log_pathfinder_field(&mut debug, "m_wallPieces", crc);
         crc.xfer(&self.wall_height.to_bits().to_le_bytes());
+        log_pathfinder_field(&mut debug, "m_wallHeight", crc);
         crc.xfer(&self.cumulative_cells_allocated.to_le_bytes());
+        log_pathfinder_field(&mut debug, "m_cumulativeCellsAllocated", crc);
         crc.crc()
+    }
+}
+
+fn log_pathfinder_field(debug: &mut Option<&mut CrcDebug>, name: &str, crc: &XferCrc) {
+    if let Some(debug) = debug.as_deref_mut() {
+        debug.log(format!("{name}: {:08X}", crc.crc()));
     }
 }
 

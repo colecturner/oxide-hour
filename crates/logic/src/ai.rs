@@ -41,8 +41,8 @@ use crate::locomotor::{
     NO_SLOW_DOWN_AS_APPROACHING_DEST, PRECISE_Z_POS, ULTRA_ACCURATE,
 };
 use crate::module::{
-    AiState, AiStateId, AssaultMember, CommandSource, LocomotorGoalType, ModuleKind, ModuleState,
-    SupplyTruckState, Turret, TurretState, FAST_AS_POSSIBLE, IDLE_COUNTDOWN_DELAY,
+    AiCommand, AiState, AiStateId, AssaultMember, CommandSource, LocomotorGoalType, ModuleKind,
+    ModuleState, SupplyTruckState, Turret, TurretState, FAST_AS_POSSIBLE, IDLE_COUNTDOWN_DELAY,
     WEAPONSET_MINE_CLEARING_DETAIL,
 };
 use crate::object::{
@@ -50,7 +50,9 @@ use crate::object::{
     OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
 use crate::partition::{closest_object, objects_in_range_of_position_2d};
-use crate::pathfind::{goal_position, update_goal, PATHFIND_CELL_SIZE_F};
+use crate::pathfind::{
+    goal_position, queue_for_path, remove_goal, update_goal, PATHFIND_CELL_SIZE_F,
+};
 use crate::physics::{
     is_doing_ground_movement, physics_module, relative_angle_2d, APPLY_FRICTION2D_WHEN_AIRBORNE,
     STICK_TO_GROUND,
@@ -2697,4 +2699,205 @@ pub(crate) fn update_railed_transport(
         }
     }
     Ok(UPDATE_SLEEP_NONE)
+}
+
+/// `RailedTransportAIUpdate::aiDoCommand`: a player's command is ignored
+/// before the base command. The port has the same filter in
+/// [`moving`](crate::ai::moving); tightening takes the base command
+/// directly, so it repeats the small name test.
+fn railed_transport_ignores_player_command(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    source: CommandSource,
+) -> bool {
+    if source != CommandSource::Player {
+        return false;
+    }
+    let o = &list.objects[object];
+    let ModuleKind::Behavior(i) = o.modules[module].kind else {
+        unreachable!("an AI behavior module");
+    };
+    ctx.things.templates[o.template].behavior_modules[i]
+        .name
+        .as_slice()
+        == b"RailedTransportAIUpdate"
+}
+
+/// `AIUpdateInterface::setGoalPositionClipped`: a player's position is kept
+/// half a partition cell inside the map's extent, or an aircraft above the
+/// terrain its locomotor's preferred height from the edge
+/// (`reference/.../AIUpdate.cpp:352-394`). This is the same rule as
+/// [`moving`](crate::ai::moving)'s private helper, repeated because the
+/// tighten command enters its state without going through `aiMoveToPosition`.
+fn tighten_goal_position_clipped(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    pos: [f32; 3],
+    source: CommandSource,
+) -> [f32; 3] {
+    let mut pos = pos;
+    if source == CommandSource::Player {
+        let mut fudge = list.partition.cell_size * 0.5;
+        if is_kind_of(
+            &ctx.things.templates[list.objects[object].template],
+            "AIRCRAFT",
+        ) && chase::is_significantly_above_terrain(list, ctx, object)
+        {
+            if let Some(current) = ai(list, object, module).current_locomotor {
+                let preferred =
+                    ai(list, object, module).locomotor_set.locomotors[current].preferred_height;
+                fudge = fudge.max(preferred);
+            }
+        }
+        let [hi_x, hi_y] =
+            crate::partition::active_extent_hi(list.partition.active_boundary, ctx.terrain);
+        // The low corner is the origin; the original checks the low edge
+        // before the high one, so the high edge wins where they cross.
+        pos[0] = pos[0].max(fudge).min(hi_x - fudge);
+        pos[1] = pos[1].max(fudge).min(hi_y - fudge);
+    }
+    pos
+}
+
+/// `AIUpdateInterface::aiTightenToPosition`, through `aiDoCommand` and
+/// `privateTightenToPosition` (`reference/.../AIUpdate.cpp:2664-2665,
+/// 3166-3175`): a dead, sleeping or command-forbidden unit stays; an
+/// immobile or disabled one does too; otherwise the machine is cleared,
+/// its goal object dropped and its goal position the clipped one, and the
+/// unit enters `AI_MOVE_AND_TIGHTEN`.
+///
+/// The port has no separate `AI_MOVE_AND_TIGHTEN` state. It enters
+/// `AI_MOVE_TO` with the unadjusted clipped goal and asks for a final-goal
+/// path, which is what the original state does once its approach path
+/// arrives. The original's first search is `findClosestPath` with a 0.2
+/// tolerance; `computePath` falls back to the closest path when the
+/// destination cannot be stood on, and the ordinary search is used
+/// otherwise.
+pub(crate) fn ai_tighten_to_position(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    pos: [f32; 3],
+    source: CommandSource,
+) -> io::Result<()> {
+    // `DozerAIUpdate::aiDoCommand` and `WorkerAIUpdate::aiDoCommand` clear
+    // this before they ask whether the command is allowed.
+    let ModuleKind::Behavior(i) = list.objects[object].modules[module].kind else {
+        unreachable!("an AI behavior module");
+    };
+    let name = ctx.things.templates[list.objects[object].template].behavior_modules[i]
+        .name
+        .as_slice();
+    let dozer = name == b"DozerAIUpdate" || name == b"WorkerAIUpdate";
+    if dozer {
+        list.objects[object].module_conditions &=
+            !crate::art::condition_bit("ACTIVELY_CONSTRUCTING");
+    }
+
+    // `AIUpdateInterface::aiDoCommand` -> `isAllowedToRespondToAiCommands`.
+    if list.objects[object].effectively_dead {
+        return Ok(());
+    }
+    if moving::is_computer_controlled(list, ctx, object)
+        && ai(list, object, module).attitude == AI_SLEEP
+    {
+        return Ok(());
+    }
+    if source == CommandSource::Player
+        && module_data(list, ctx, object, module)
+            .and_then(ModuleData::ai_update)
+            .is_some_and(|data| data.forbid_player_commands)
+    {
+        return Ok(());
+    }
+    if railed_transport_ignores_player_command(list, ctx, object, module, source) {
+        return Ok(());
+    }
+    if dozer && source == CommandSource::Player {
+        crate::ai::dozer::cancel_current_task(list, ctx, object)?;
+    }
+    // `Object::isMobile`.
+    let o = &list.objects[object];
+    if is_kind_of(&ctx.things.templates[o.template], "IMMOBILE") || o.disabled_mask != 0 {
+        return Ok(());
+    }
+    let goal = tighten_goal_position_clipped(list, ctx, object, module, pos, source);
+    // The port's `AiCommand` has no tighten variant, so a module that
+    // defers commands (a jet, Chinook, hacker or flight deck) takes the
+    // base move and replays that instead.
+    if jet::intercept_command(list, ctx, object, module, AiCommand::MoveTo(goal), source)? {
+        return Ok(());
+    }
+
+    // `StateMachine::clear` and `setState` are refused while the machine is
+    // locked; `setGoalPosition` is not.
+    let locked = ai(list, object, module).chinook.is_none()
+        && matches!(
+            ai(list, object, module).machine.as_ref().map(|m| &m.state),
+            Some(AiStateId::MoveAndEvacuate(_) | AiStateId::MoveAndDelete(_))
+        );
+    if locked {
+        let machine = moving::machine(list, object, module);
+        machine.goal_object = INVALID_ID;
+        machine.goal_position = goal;
+        ai_mut(list, object, module).last_command_source = source;
+        return Ok(());
+    }
+
+    moving::exit_state_to_clear(list, ctx, object, module)?;
+    {
+        let machine = moving::machine(list, object, module);
+        machine.goal_position = [0.0; 3];
+        machine.goal_object = INVALID_ID;
+    }
+    moving::wake_up_now(list, ctx, object, module);
+    moving::machine(list, object, module).goal_position = goal;
+    // `AIMoveAndTightenState::onEnter` gives up the old goal before it asks
+    // for the approach path.
+    remove_goal(list, ctx, object)?;
+
+    // `AIUpdateInterface::requestApproachPath`: a final goal, not an attack
+    // or safe path; asking again within three frames waits two seconds.
+    {
+        let state = ai_mut(list, object, module);
+        state.requested_destination = goal;
+        state.is_final_goal = true;
+        state.is_attack_path = false;
+        state.requested_victim = INVALID_ID;
+        state.is_safe_path = false;
+        state.waiting_for_path = true;
+        if state.path_timestamp > ctx.frame.wrapping_sub(3) {
+            state.queue_for_path_frame = ctx.frame + 2 * moving::LOGICFRAMES_PER_SECOND;
+        } else {
+            let id = list.objects[object].id;
+            queue_for_path(list, id);
+        }
+    }
+
+    // `AIInternalMoveToState::onEnter`: start the locomotor and the move.
+    let now = ctx.frame;
+    if let Some(current) = ai(list, object, module).current_locomotor {
+        let locomotor = &mut ai_mut(list, object, module).locomotor_set.locomotors[current];
+        locomotor.donut_timer = now + DONUT_TIME_DELAY_FRAMES;
+    }
+    let state = ai_mut(list, object, module);
+    state.movement_complete = false;
+    state.is_moving = true;
+    state.blocked_frames = 0;
+    state.is_blocked_and_stuck = false;
+    state.last_command_source = source;
+    let move_to = moving::new_move_to(list, object, module, goal, true);
+    moving::machine(list, object, module).state = AiStateId::MoveTo(move_to);
+    moving::wake_up_now(list, ctx, object, module);
+    if dozer && source == CommandSource::Player {
+        // When a player issues commands, the dozer re-evaluates what it is
+        // doing (`DozerAIUpdate::aiDoCommand`'s default arm).
+        crate::ai::dozer::reset_primary_machine(list, ctx, object);
+    }
+    Ok(())
 }

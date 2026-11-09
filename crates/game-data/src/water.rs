@@ -108,12 +108,19 @@ impl Default for WeatherSetting {
 }
 
 /// `WaterSettings`, `TheWaterTransparency` and `TheWeatherSetting`: the
-/// latter two exist once their first block is read.
+/// latter two exist once their first block is read. A map.ini
+/// `INI_LOAD_CREATE_OVERRIDES` block copies the master setting (not the
+/// previous override) and links the copy after the final override
+/// (`reference/ea-INIWater.cpp:89-109`, `reference/ea-Snow.cpp:126-146`), so
+/// the `*_base` fields keep the master while the plain fields are the
+/// effective final override.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Water {
     pub settings: [WaterSetting; TIME_OF_DAY_NAMES.len()],
     pub transparency: Option<WaterTransparencySetting>,
+    pub transparency_base: Option<WaterTransparencySetting>,
     pub weather: Option<WeatherSetting>,
+    pub weather_base: Option<WeatherSetting>,
 }
 
 macro_rules! fields {
@@ -178,27 +185,40 @@ pub fn parse_water_setting(ini: &mut Ini<'_>, water: &mut Water) -> IniResult<()
     ini.init_from_ini(&mut water.settings[index], fields)
 }
 
-/// The first block of a setting creates it; a later one is invalid unless
-/// it creates overrides, which are not ported.
-fn first_only<'a, T: Default>(
+/// The first block of a setting creates it (and becomes the master); a
+/// later block is invalid unless it creates overrides, which copy the master
+/// setting and become the new final override. The bool is true when this
+/// block created the master, which the caller then fills in after parsing.
+fn first_or_override<'a, T: Clone + Default>(
     ini: &Ini<'_>,
     setting: &'a mut Option<T>,
+    base: &'a mut Option<T>,
     what: &str,
-) -> IniResult<&'a mut T> {
-    if setting.is_some() {
-        return Err(match ini.load_type() {
-            LoadType::CreateOverrides => {
-                ini.error(IniErrorKind::NotPorted, format!("{what} overrides"))
+) -> IniResult<(&'a mut T, bool)> {
+    match ini.load_type() {
+        LoadType::CreateOverrides => {
+            let created = base.is_none();
+            let copy = base.get_or_insert_with(T::default).clone();
+            Ok((setting.insert(copy), created))
+        }
+        _ => {
+            if setting.is_some() {
+                return Err(ini.error(IniErrorKind::InvalidData, format!("a second {what}")));
             }
-            _ => ini.error(IniErrorKind::InvalidData, format!("a second {what}")),
-        });
+            *base = Some(T::default());
+            Ok((setting.insert(T::default()), true))
+        }
     }
-    Ok(setting.insert(T::default()))
 }
 
 /// `INI::parseWaterTransparencyDefinition`.
 pub fn parse_water_transparency(ini: &mut Ini<'_>, water: &mut Water) -> IniResult<()> {
-    let setting = first_only(ini, &mut water.transparency, "WaterTransparency")?;
+    let (setting, created) = first_or_override(
+        ini,
+        &mut water.transparency,
+        &mut water.transparency_base,
+        "WaterTransparency",
+    )?;
     let fields: &[(&[u8], FieldParser<WaterTransparencySetting>)] = fields!(
         WaterTransparencySetting,
         (b"TransparentWaterDepth", transparent_water_depth, real),
@@ -213,12 +233,17 @@ pub fn parse_water_transparency(ini: &mut Ini<'_>, water: &mut Water) -> IniResu
         (b"SkyboxTextureW", skybox_texture_w, ascii),
         (b"SkyboxTextureT", skybox_texture_t, ascii),
     );
-    ini.init_from_ini(setting, fields)
+    ini.init_from_ini(setting, fields)?;
+    if created {
+        water.transparency_base = water.transparency.clone();
+    }
+    Ok(())
 }
 
 /// `INI::parseWeatherDefinition`.
 pub fn parse_weather(ini: &mut Ini<'_>, water: &mut Water) -> IniResult<()> {
-    let setting = first_only(ini, &mut water.weather, "Weather")?;
+    let (setting, created) =
+        first_or_override(ini, &mut water.weather, &mut water.weather_base, "Weather")?;
     let fields: &[(&[u8], FieldParser<WeatherSetting>)] = fields!(
         WeatherSetting,
         (b"SnowTexture", snow_texture, ascii),
@@ -235,5 +260,9 @@ pub fn parse_weather(ini: &mut Ini<'_>, water: &mut Water) -> IniResult<()> {
         (b"SnowPointSprites", use_point_sprites, boolean),
         (b"SnowEnabled", snow_enabled, boolean),
     );
-    ini.init_from_ini(setting, fields)
+    ini.init_from_ini(setting, fields)?;
+    if created {
+        water.weather_base = water.weather.clone();
+    }
+    Ok(())
 }

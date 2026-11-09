@@ -17,27 +17,164 @@
 //! caller keeps in load order: the original's `AI::newOverride` pushes each
 //! parsed override ahead of the link it copied, so the chain is the overrides
 //! newest first, then `ai_data` (`reference/ea-AI.cpp:383-410,421-437`).
-//! AIGroups have no home in the port yet; the caller appends their
-//! `MARKER:AIGroup` transfers after every `TAiData` link through the
-//! `ai_groups` closure.
+//! AIGroups are appended by the caller through the `ai_groups` closure, which
+//! keeps this function independent of the group registry and lets tests inject
+//! arbitrary transfers.
 //!
 //! `XferCRC` adds each transfer's whole 4-byte words and its 0-3 trailing
 //! bytes separately, so the closure must make the same separate transfers
 //! the original makes; concatenating a section into one slice would change
 //! the digest. The final value is `XferCRC::getCRC`'s byte-swapped `htonl`.
-use crate::art::object_crc::crc_object_list;
+//!
+//! The community build's `-LogObjectCRCs` debug text is reproduced when a
+//! [`CrcDebug`] sink is installed (see [`set_crc_debug`]). The sink records
+//! the exact `CRCDEBUG_LOG`/`CRCGEN_LOG` lines of
+//! `reference/community-GameLogic.cpp:4184-4254`,
+//! `reference/community-Object.cpp:3975-4085`,
+//! `reference/community-Weapon.cpp:3255-3450`,
+//! `reference/community-AIPathfind.cpp:7440-7493`,
+//! `reference/community-AI.cpp:962-1035`,
+//! `reference/community-Player.cpp:4010-4037` and
+//! `reference/checkouts/community/GeneralsMD/Code/GameEngine/Source/GameLogic/AI/AIGroup.cpp:3322-3347`.
+//! The sink is ambient because `frame::update_frame` owns the CRC call site
+//! and is outside this change's file ownership; a later change can thread it
+//! through `FrameHooks` instead.
+use crate::ai_crc::crc_ai_data_with_debug;
+use crate::art::object_crc::crc_object_list_with_debug;
 use crate::object::ObjectList;
 use crate::player::PlayerList;
-use crate::team::player_crc::crc_player_list;
+use crate::team::player_crc::crc_player_list_with_debug;
 use iron_dunes_core::random::Random;
 use iron_dunes_data::ai_data::AiData;
 use iron_dunes_data::weapon::WeaponStore;
 use iron_dunes_formats::ini::XferCrc;
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 
 /// The marker before every linked `TAiData` (`reference/ea-AI.cpp:1012`).
 pub const MARKER_TAI_DATA: &[u8] = b"MARKER:TAiData";
 /// The marker before every persistent `AIGroup` (`reference/ea-AI.cpp:1023`).
 pub const MARKER_AI_GROUP: &[u8] = b"MARKER:AIGroup";
+
+/// One object's header text in the community build's object CRC line.
+///
+/// `Object::crc` logs the template name, controlling player and team before
+/// the fields. The logic CRC only carries the object list, so a caller that
+/// has the `ThingFactory` and `TeamFactory` fills these in for the dump.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ObjectCrcHeader {
+    pub template_name: Vec<u8>,
+    pub player_index: i32,
+    pub team_id: i32,
+}
+
+/// One CRC frame's community-build debug lines.
+///
+/// Lines are stored without the `frame:index ` prefix; the replay dump adds
+/// it (`reference/checkouts/community/Core/GameEngine/Source/Common/CRCDebug.cpp:194-203`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CrcDebug {
+    pub frame: u32,
+    pub lines: Vec<String>,
+    /// Header fields for the object lines, by `m_id`.
+    pub object_headers: BTreeMap<u32, ObjectCrcHeader>,
+}
+
+impl CrcDebug {
+    pub fn new(frame: u32) -> Self {
+        Self {
+            frame,
+            ..Self::default()
+        }
+    }
+
+    pub fn log(&mut self, line: String) {
+        self.lines.push(line);
+    }
+}
+
+thread_local! {
+    /// The sink `frame::update_frame` reaches through [`logic_crc`]. Only the
+    /// replay driver installs one; absent, the CRC path is unchanged.
+    static CRC_DEBUG_SINK: RefCell<Option<CrcDebug>> = const { RefCell::new(None) };
+}
+
+/// Install (or clear) the ambient CRC debug sink, returning the previous one.
+pub fn set_crc_debug(debug: Option<CrcDebug>) -> Option<CrcDebug> {
+    CRC_DEBUG_SINK.with(|sink| std::mem::replace(&mut *sink.borrow_mut(), debug))
+}
+
+/// Take the ambient CRC debug sink, leaving none installed.
+pub fn take_crc_debug() -> Option<CrcDebug> {
+    CRC_DEBUG_SINK.with(|sink| sink.borrow_mut().take())
+}
+
+/// Run `f` with the ambient sink, if any.
+pub fn with_crc_debug<R>(f: impl FnOnce(Option<&mut CrcDebug>) -> R) -> R {
+    CRC_DEBUG_SINK.with(|sink| f(sink.borrow_mut().as_mut()))
+}
+
+/// C `printf("%g", value)` for the health and damage-scalar fields.
+///
+/// `%g` uses six significant digits and switches to scientific notation
+/// below 1e-4 or at 1e6 and above. Rust's `Display` is not `%g`, so the
+/// trace would differ for fractional or large health without this.
+pub fn format_real_g(value: f32) -> String {
+    let value = f64::from(value);
+    if value.is_nan() {
+        return "nan".to_string();
+    }
+    if value.is_infinite() {
+        return if value.is_sign_negative() {
+            "-inf".to_string()
+        } else {
+            "inf".to_string()
+        };
+    }
+    if value == 0.0 {
+        return if value.is_sign_negative() {
+            "-0".to_string()
+        } else {
+            "0".to_string()
+        };
+    }
+    const PRECISION: usize = 6;
+    let scientific = format!("{:.*e}", PRECISION - 1, value);
+    let (mantissa, exponent) = scientific
+        .split_once('e')
+        .expect("Rust's scientific formatting has an exponent");
+    let exponent: i32 = exponent.parse().expect("a decimal exponent");
+    if exponent < -4 || exponent >= PRECISION as i32 {
+        let mantissa = trim_decimal_zeros(mantissa);
+        format!(
+            "{}e{}{:02}",
+            mantissa,
+            if exponent < 0 { '-' } else { '+' },
+            exponent.abs()
+        )
+    } else {
+        let decimals = (PRECISION as i32 - 1 - exponent).max(0) as usize;
+        trim_decimal_zeros(&format!("{value:.decimals$}")).to_string()
+    }
+}
+
+fn trim_decimal_zeros(text: &str) -> &str {
+    if text.contains('.') {
+        text.trim_end_matches('0').trim_end_matches('.')
+    } else {
+        text
+    }
+}
+
+fn log_section(debug: &mut Option<CrcDebug>, label: &str, crc: &XferCrc) {
+    if let Some(debug) = debug.as_mut() {
+        debug.log(format!(
+            "{label} for frame {} is 0x{:08X}",
+            debug.frame,
+            crc.crc()
+        ));
+    }
+}
 
 /// `GameLogic::getCRC` in CRC mode: objects, seed, partition manager,
 /// player list and AI, in retail order, and `XferCRC::getCRC`'s `htonl` of
@@ -48,6 +185,10 @@ pub const MARKER_AI_GROUP: &[u8] = b"MARKER:AIGroup";
 /// original's list is newest first, so they are written in reverse and then
 /// `ai_data`. `ai_groups` appends the AIGroup transfers after the
 /// `TAiData` chain, each `MARKER:AIGroup` followed by the group's fields.
+///
+/// When a [`CrcDebug`] sink is installed, this records the community
+/// build's CRC lines. The sink is installed by [`set_crc_debug`] and left in
+/// place for the caller to collect with [`take_crc_debug`].
 pub fn logic_crc(
     list: &ObjectList,
     weapons: &WeaponStore,
@@ -57,38 +198,70 @@ pub fn logic_crc(
     ai_overrides: &[AiData],
     ai_groups: &mut dyn FnMut(&mut XferCrc),
 ) -> u32 {
+    let mut debug = take_crc_debug();
     let mut crc = XferCrc::new();
+
+    if let Some(debug) = debug.as_mut() {
+        debug.log(format!(
+            "CRC at start of frame {} is 0x{:08X}",
+            debug.frame,
+            crc.crc()
+        ));
+    }
 
     // "MARKER:Objects", then m_objList newest first
     // (`reference/ea-GameLogic.cpp:4054-4059`).
-    crc_object_list(list, weapons, &mut crc);
+    crc_object_list_with_debug(list, weapons, &mut crc, debug.as_mut());
+    log_section(&mut debug, "CRC after objects", &crc);
 
     // GetGameLogicRandomSeedCRC, then xferUnsignedInt under XFER_CRC
     // (`reference/ea-GameLogic.cpp:4060-4073`).
-    crc.xfer_u32(random.seed_crc());
+    let seed = random.seed_crc();
+    if let Some(debug) = debug.as_mut() {
+        debug.log(format!("RandomSeed: {}", seed as i32));
+    }
+    crc.xfer_u32(seed);
 
     // "MARKER:ThePartitionManager" + PartitionManager::crc
     // (`reference/ea-GameLogic.cpp:4074-4076`).
     crc.xfer_ascii_string(b"MARKER:ThePartitionManager");
     list.partition.crc(&mut crc);
+    log_section(&mut debug, "CRC after partition manager", &crc);
 
     // "MARKER:ThePlayerList" + PlayerList::crc
     // (`reference/ea-GameLogic.cpp:4096-4098`).
     crc.xfer_ascii_string(b"MARKER:ThePlayerList");
-    crc_player_list(players, &mut crc);
+    crc_player_list_with_debug(players, &mut crc, debug.as_mut());
+    log_section(&mut debug, "CRC after PlayerList", &crc);
 
     // "MARKER:TheAI", AI::crc's pathfinder snapshot, then the TAiData chain
     // and the AIGroups (`reference/ea-GameLogic.cpp:4104-4106`,
     // `reference/ea-AI.cpp:1001-1027`).
     crc.xfer_ascii_string(b"MARKER:TheAI");
-    list.pathfinder.crc(&mut crc);
+    list.pathfinder.crc_with_debug(&mut crc, debug.as_mut());
+    log_section(&mut debug, "CRC after AI pathfinder", &crc);
     // `m_aiData` is newest first: each override was copied ahead of the
     // link it overrode. The slice keeps load order, so walk it backwards.
     for override_data in ai_overrides.iter().rev() {
-        write_taidata(override_data, &mut crc);
+        write_taidata_with_debug(override_data, &mut crc, debug.as_mut());
     }
-    write_taidata(ai_data, &mut crc);
+    write_taidata_with_debug(ai_data, &mut crc, debug.as_mut());
+    // The group closure's `crc_ai_groups` reads the ambient sink itself; put
+    // it back for the duration so the closure needs no extra argument.
+    set_crc_debug(debug.take());
     ai_groups(&mut crc);
+    debug = take_crc_debug();
+    log_section(&mut debug, "CRC after AI", &crc);
+    if let Some(debug) = debug.as_mut() {
+        debug.log(format!(
+            "CRC for frame {} is 0x{:08X}",
+            debug.frame,
+            crc.crc()
+        ));
+    }
+
+    // Leave the sink installed for the replay driver to collect.
+    set_crc_debug(debug);
 
     // `XferCRC::getCRC` returns htonl(m_crc) (`reference/ea-XferCRC.cpp:179-184`).
     crc.crc()
@@ -98,29 +271,11 @@ pub fn logic_crc(
 /// fields in the original's order. `m_wallHeight`, the side info, the build
 /// lists and the other non-CRC fields are not transferred.
 pub fn write_taidata(data: &AiData, crc: &mut XferCrc) {
+    write_taidata_with_debug(data, crc, None);
+}
+
+/// [`write_taidata`] with the community build's TAiData line.
+pub fn write_taidata_with_debug(data: &AiData, crc: &mut XferCrc, debug: Option<&mut CrcDebug>) {
     crc.xfer_ascii_string(MARKER_TAI_DATA);
-    crc.xfer_f32(data.structure_seconds);
-    crc.xfer_f32(data.team_seconds);
-    crc.xfer_i32(data.resources_wealthy);
-    crc.xfer_i32(data.resources_poor);
-    crc.xfer_u32(data.force_idle_frames_count);
-    crc.xfer_f32(data.structures_wealthy_mod);
-    crc.xfer_f32(data.team_wealthy_mod);
-    crc.xfer_f32(data.structures_poor_mod);
-    crc.xfer_f32(data.team_poor_mod);
-    crc.xfer_f32(data.team_resources_to_build);
-    crc.xfer_f32(data.guard_inner_modifier_ai);
-    crc.xfer_f32(data.guard_outer_modifier_ai);
-    crc.xfer_f32(data.guard_inner_modifier_human);
-    crc.xfer_f32(data.guard_outer_modifier_human);
-    crc.xfer_u32(data.guard_chase_unit_frames);
-    crc.xfer_u32(data.guard_enemy_scan_rate);
-    crc.xfer_u32(data.guard_enemy_return_scan_rate);
-    crc.xfer_f32(data.alert_range_modifier);
-    crc.xfer_f32(data.aggressive_range_modifier);
-    crc.xfer_f32(data.attack_priority_distance_modifier);
-    crc.xfer_f32(data.max_recruit_distance);
-    crc.xfer_f32(data.skirmish_base_defense_extra_distance);
-    crc.xfer_f32(data.repulsed_distance);
-    crc.xfer_bool(data.enable_repulsors);
+    crc_ai_data_with_debug(data, crc, debug);
 }

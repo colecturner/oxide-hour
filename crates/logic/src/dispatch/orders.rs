@@ -18,8 +18,8 @@ use std::io;
 use super::Message;
 use crate::ai::group::{
     group_attack_move_to_position, group_attack_object, group_attack_position, group_combat_drop,
-    group_dock, group_enter, group_force_attack_object, group_get_repaired, group_guard_position,
-    group_hack_internet, group_idle, group_is_idle, group_move_to_position,
+    group_create_formation, group_dock, group_enter, group_force_attack_object, group_get_repaired,
+    group_guard_position, group_hack_internet, group_idle, group_is_idle, group_move_to_position,
     group_move_to_position_append, group_override_special_power_destination,
     group_release_weapon_lock, group_repair, group_resume_construction, group_scatter,
     group_set_mine_clearing_detail, group_set_weapon_lock,
@@ -626,11 +626,10 @@ pub fn handle(
             do_attack_object(list, ctx, msg, group)?;
         }
         MSG_CREATE_FORMATION => {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "MSG_CREATE_FORMATION: AI::getNextFormationID and per-object \
-                 formation id/offset state are not ported",
-            ));
+            if let Some(id) = *group {
+                let order = members(list, id);
+                group_create_formation(list, &order);
+            }
         }
         MSG_SET_MINE_CLEARING_DETAIL => {
             if let Some(id) = *group {

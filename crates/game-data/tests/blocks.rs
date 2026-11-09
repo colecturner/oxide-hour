@@ -2039,11 +2039,34 @@ fn object_errors_follow_the_original() {
     // Names match with case.
     assert_eq!(load(&mut data, "Object o\nEnd\n"), Ok(()));
     assert_eq!(data.things.find(b"o").unwrap().template_id, 20);
+    // An override of an existing name copies the master, links the copy
+    // after it, and lookups see the chain end; the master keeps its values.
+    let master = data.things.find_index(b"O0").unwrap();
+    let master_id = data.things.templates[master].template_id;
+    assert_eq!(
+        data.load_ini(
+            b"Object O0\n  BuildCost = 9\nEnd\n",
+            LoadType::CreateOverrides,
+            None
+        )
+        .map_err(|error| error.kind),
+        Ok(())
+    );
+    let overridden = data.things.find_index(b"O0").unwrap();
+    assert_ne!(overridden, master);
+    assert!(data.things.templates[overridden].is_override);
+    assert_eq!(data.things.templates[overridden].template_id, master_id);
+    assert_eq!(data.things.templates[master].build_cost, 7);
+    assert_eq!(data.things.templates[overridden].build_cost, 9);
+    // A name no master file defines is created and marked as an override.
     assert_eq!(
         data.load_ini(b"Object O\nEnd\n", LoadType::CreateOverrides, None)
             .map_err(|error| error.kind),
-        Err(IniErrorKind::NotPorted)
+        Ok(())
     );
+    let created = data.things.find(b"O").unwrap();
+    assert!(created.is_override);
+    assert_eq!(created.template_id, 21);
 }
 
 #[test]
