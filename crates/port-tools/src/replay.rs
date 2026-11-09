@@ -312,6 +312,10 @@ pub fn run_replay(
         fs.set_user_data_root(root.clone());
     }
     let mut data = load_game_data(&mut fs)?;
+    if let Some(path) = std::env::var_os("IRON_DUNES_NAME_KEY_LOG") {
+        data.name_keys
+            .write_key_sequence(&mut std::fs::File::create(path)?)?;
+    }
 
     // `TheMapCache` is filled from `Maps\MapCache.ini`; stock replays rely on
     // its `numPlayers` and `Player_<n>_Start` entries
@@ -566,6 +570,11 @@ pub fn run_replay(
             .max(last_expected_frame)
             .saturating_add(1)
     });
+
+    if let Some(path) = std::env::var_os("IRON_DUNES_NAME_KEY_LOG_FINAL") {
+        ctx.name_keys
+            .write_key_sequence(&mut std::fs::File::create(path)?)?;
+    }
 
     misc::reset_crc_info(replay.header.local_player_index);
     let mut command_list = CommandList::default();

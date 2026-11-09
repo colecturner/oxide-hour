@@ -5676,6 +5676,22 @@ validation are not ported.
     sequence. All three bridges in the corpus and the `366648` traps match
     the oracle's raw transform bits; `00-31-22` matches its recorded CRCs
     through frame 700 and `366648` through 900.
+24. Name keys are allocated in first-use order
+    (`reference/ea-NameKeyGenerator.cpp:126-146`), so the engine's code
+    registrations before the INI stores shift every later id: the
+    file-existence cache names, `TheFunctionLexicon`'s window, input,
+    init, update, shutdown and draw handlers, and the decorated module
+    factory names, created before `TheRankInfoStore`
+    (`reference/ea-GameEngine.cpp:446-448`); then the stock mapped images,
+    which `TheGameClient` loads after `TheUpgradeCenter`
+    (`reference/ea-Image.cpp:231-259`). The port's key ids now match the
+    oracle's `createNameKey` log through 3674, including retail's asserted
+    `DefaultUpgrade` 2265, so recorded `MSG_QUEUE_UPGRADE` keys resolve.
+    The oracle's lowercase lookup stores lowercased names where retail
+    1.04 stores them as written; only the ids reach the game. From 3675 the
+    order still differs: window-layout control names and the script
+    condition and action names come earlier in retail.
+    `!Golden Replay #1` matches its recorded CRCs through frame 1500.
 
 ## Evidence and limitations
 

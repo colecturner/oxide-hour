@@ -98,6 +98,19 @@ impl NameKeyGenerator {
             .find(|(_, existing)| *existing == key)
             .map(|(name, _)| name.as_slice())
     }
+
+    /// Write every key in allocation order as `NameKey <id> <name>`, the
+    /// format the retail `createNameKey` trace uses. Reading the ids back
+    /// through [`Self::key_to_name`] makes this free unless a caller asks
+    /// for it, so ordinary runs do not keep a second copy of every name.
+    pub fn write_key_sequence(&self, out: &mut impl std::io::Write) -> std::io::Result<()> {
+        for key in 1..self.next_id {
+            if let Some(name) = self.key_to_name(key) {
+                writeln!(out, "NameKey {key} {}", String::from_utf8_lossy(name))?;
+            }
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]

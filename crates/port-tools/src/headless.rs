@@ -17,7 +17,7 @@ use iron_dunes_core::random::Random;
 use iron_dunes_data::GameData;
 use iron_dunes_formats::big::Archive;
 use iron_dunes_formats::compression::read_chunk_file;
-use iron_dunes_formats::ini::{engine_ini_crc, LoadType};
+use iron_dunes_formats::ini::{engine_ini_crc, ini_directory_files, LoadType};
 use iron_dunes_formats::vfs::{find_archives, FileSystem};
 use iron_dunes_logic::ai_player;
 use iron_dunes_logic::art::{time_and_weather, ArtLibrary};
@@ -264,6 +264,29 @@ fn ini_error(name: &[u8], error: impl std::fmt::Display) -> io::Error {
     )
 }
 
+/// `ImageCollection::load(512)`: the stock mapped images
+/// (`reference/ea-Image.cpp:231-259`). The user-data images are not loaded:
+/// the replay path has no user INI tree.
+fn load_mapped_images(fs: &mut FileSystem, data: &mut GameData) -> io::Result<()> {
+    let mut files = ini_directory_files(fs, b"Data\\INI\\MappedImages\\TextureSize_512")?;
+    files.extend(ini_directory_files(
+        fs,
+        b"Data\\INI\\MappedImages\\HandCreated",
+    )?);
+    for name in files {
+        let mut bytes = Vec::new();
+        if fs.copy(&name, &mut bytes)?.is_none() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("cannot open {}", String::from_utf8_lossy(&name)),
+            ));
+        }
+        data.load_ini(&bytes, LoadType::Overwrite, None)
+            .map_err(|error| ini_error(&name, error))?;
+    }
+    Ok(())
+}
+
 /// The engine's startup game data: every file of the INI CRC in its order,
 /// with the upgrade center initialized before `Default\Upgrade.ini`, then
 /// the stock command button and command set overrides.
@@ -272,6 +295,20 @@ pub fn load_game_data(fs: &mut FileSystem) -> io::Result<GameData> {
     for name in engine_ini_crc(fs)?.files {
         if name.eq_ignore_ascii_case(b"Data\\INI\\Default\\Upgrade.ini") {
             data.init_upgrade_center();
+        }
+        // `GameEngine::init` creates TheFunctionLexicon and TheModuleFactory
+        // after the stores through Roads and before TheRankInfoStore
+        // (`reference/ea-GameEngine.cpp:446-448`). Those code registrations
+        // own keys 97-605; without them `Rank.ini` and every later store
+        // shift down and the upgrade keys are wrong.
+        if name.eq_ignore_ascii_case(b"Data\\INI\\Rank.ini") {
+            iron_dunes_data::startup_keys::register_startup_keys(&mut data.name_keys);
+        }
+        // `TheGameClient` loads the mapped images after `TheUpgradeCenter`
+        // and before `TheAI` and `TheCrateSystem`
+        // (`reference/ea-GameEngine.cpp:492-494`).
+        if name.eq_ignore_ascii_case(b"Data\\INI\\Default\\AIData.ini") {
+            load_mapped_images(fs, &mut data)?;
         }
         let mut bytes = Vec::new();
         if fs.copy(&name, &mut bytes)?.is_none() {

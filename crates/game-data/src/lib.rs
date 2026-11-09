@@ -52,6 +52,7 @@ pub mod roads;
 pub mod science;
 pub mod shell_menu;
 pub mod special_power;
+pub mod startup_keys;
 pub mod terrain;
 pub mod thing;
 pub mod upgrade;
