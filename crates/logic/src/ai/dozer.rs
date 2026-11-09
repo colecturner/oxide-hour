@@ -698,10 +698,16 @@ fn pick_action_position(
     let task = task_data(list, object, module, kind);
     let goal = task.and_then(|task| list.find(task.0));
     let Some((task, goal)) = task.zip(goal) else {
-        clear_task(list, object, module, kind);
-        ai_idle(list, ctx, object)?;
-        enter_primary_idle(list, ctx, object, module);
-        return Ok(());
+        // `cancelTask(m_task)`: `internalCancelTask` stops the AI the way
+        // its kind does (a worker moves to where it stands, a dozer
+        // idles), then the primary machine resets to idle.  The original
+        // does not merely clear the task here; 05-01-50's worker 426
+        // needs the worker's move-to-self order at frame 5129
+        // (`ea-WorkerAIUpdate.cpp:774-801`, `ea-DozerAIUpdate.cpp:175-185`).
+        return match kind {
+            TaskKind::Build => cancel_build_task(list, ctx, object),
+            TaskKind::Repair => cancel_repair_task(list, ctx, object),
+        };
     };
     let goal_id = list.objects[goal].id;
     let (_, start, _, _) = task;

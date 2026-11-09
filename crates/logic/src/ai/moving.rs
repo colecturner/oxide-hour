@@ -2237,11 +2237,25 @@ pub(crate) fn exit_state_to_clear(
                 };
                 super::enter_attack_idle(list, ctx, object, module, which);
             }
-            exit_follow_waypoint_path(list, ctx, object, module);
+            // `StateMachine::clear` calls the state's `onExit` only; it does
+            // not enter the main AI_IDLE (that draw belongs to a real
+            // transition). Keep the port's Idle placeholder without
+            // `enter_idle`'s mood check and idle-offset draw.
+            end_follow_waypoint_path(list, object, module);
+            ai_mut(list, object, module)
+                .machine
+                .as_mut()
+                .expect("a machine")
+                .state = AiStateId::Idle;
             Ok(())
         }
         AiStateId::Wander(_) => {
-            exit_follow_waypoint_path(list, ctx, object, module);
+            end_follow_waypoint_path(list, object, module);
+            ai_mut(list, object, module)
+                .machine
+                .as_mut()
+                .expect("a machine")
+                .state = AiStateId::Idle;
             Ok(())
         }
         AiStateId::ChinookFlight { .. } => {

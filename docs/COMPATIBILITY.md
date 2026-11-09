@@ -6146,6 +6146,24 @@ validation are not ported.
     `12-11-35`, debris 237 against 234 at frame 3186 gets the retail
     distance `3F9B18A4`, and the replay matches its recorded CRCs through
     frame 4000.
+79. `DozerActionPickActionPosState::update` cancels a task whose goal object
+    is gone through `dozerAI->cancelTask(m_task)` (`ea-DozerAIUpdate.cpp`
+    170-185), not by clearing the task and idling. For a `WorkerAIUpdate`
+    worker, `cancelTask` reaches `internalCancelTask`
+    (`ea-WorkerAIUpdate.cpp` 697-706, 774-801), which issues
+    `aiMoveToPosition` to the worker's own position; because the worker is
+    not idle, `privateMoveToPosition` installs the temporary 20-second
+    `AI_MOVE_TO` (`ea-AIUpdate.cpp` 2896-2910). In `05-01-50` worker 426's
+    build target 578 disappears at frame 5129, and the replay matches its
+    recorded CRCs through frame 5200.
+80. `StateMachine::clear` calls the current state's `onExit(EXIT_RESET)` and
+    leaves no current state (`ea-StateMachine.cpp` 351-370); it does not
+    enter the main `AI_IDLE`. `AIFollowWaypointPathState::onExit` and the
+    wander state's exit only end the move (`ea-AIStates.cpp` 4100-4110), so
+    clearing them draws no idle offset; that draw belongs to a real
+    transition to `AI_IDLE`. In `05-01-50` the extra draw for object 495 at
+    frame 5229 changed object 511's wander goal at 5237; without it the
+    random stream matches the oracle through frame 5250.
 
 ## Evidence and limitations
 
