@@ -443,6 +443,22 @@ fn deselect_object(
     }
 }
 
+/// `GameLogic::deselectObject` with `PLAYERMASK_ALL`: every player slot in
+/// the mask gets its own temporary group, including empty or inactive ones
+/// (`reference/ea-GameLogic.cpp:2670-2726`). Selling a structure reaches it
+/// from `BuildAssistant::sellObject` (`reference/ea-BuildAssistant.cpp:
+/// 1549`), and filling each group moves the player's selected objects out
+/// of their persistent AI groups.
+pub(crate) fn deselect_object_from_all_players(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) {
+    for player in 0..MAX_PLAYER_COUNT {
+        deselect_object(list, ctx, object, player);
+    }
+}
+
 /// `AIGroup::removeAnyObjectsNotOwnedByPlayer`
 /// (`reference/.../AIGroup.cpp:259-286`): TRUE only when a removal emptied
 /// and destroyed the group.

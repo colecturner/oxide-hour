@@ -145,8 +145,12 @@ pub fn sell_object(
         },
     );
     list.objects[object].status |= OBJECT_STATUS_SOLD | OBJECT_STATUS_UNSELECTABLE;
-    // The client deselects the object; the scaffold model conditions follow
-    // `SOLD` and the construction percent in `art::model_condition`.
+    // For everybody, unselect it now: selection is a logic property, and
+    // each player's temporary selection group takes its selected objects out
+    // of their persistent AI groups before being destroyed
+    // (`reference/ea-BuildAssistant.cpp:1548-1550`,
+    // `reference/ea-GameLogic.cpp:2670-2726`).
+    crate::dispatch::selection::deselect_object_from_all_players(list, ctx, object);
 
     // Refund anything this structure was producing at the start of the
     // sale, and again when the sale completes.

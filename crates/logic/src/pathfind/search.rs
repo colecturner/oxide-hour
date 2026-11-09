@@ -2580,11 +2580,16 @@ pub(crate) fn get_move_away_from_path(
     if !check_for_movement(list, ctx, &s, layer, start, false, &mut info) || info.enemy_fixed {
         list.pathfinder.is_tunneling = true;
     }
+    // `allocateInfo` keeps an existing cell info's own coordinates; only a
+    // newly allocated one takes the adjusted start cell. A unit standing on
+    // the start cell therefore searches from that cell, not from the
+    // half-cell offset the original adds for a unit between cells.
+    let first_had_info = list.pathfinder.c(first).info.is_some();
     let pf = &mut list.pathfinder;
     if !pf.allocate(first) {
         return Ok(None);
     }
-    pf.start_alias = (start != cell).then_some((first, start));
+    pf.start_alias = (!first_had_info && start != cell).then_some((first, start));
     pf.start_pathfind(first, None);
     pf.open_list = Some(first);
     pf.closed_list = None;

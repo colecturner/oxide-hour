@@ -5739,6 +5739,23 @@ validation are not ported.
     `HealthBonus_Veteran = 120%` as `0x3F999999` (`120 * 0.01f`), where a true
     division gives `0x3F99999A`. The port's scanner multiplies, and the INI
     fixture generator compiles that one expression as the multiply.
+30. `BuildAssistant::sellObject` deselects the sold object for every player
+    (`reference/ea-BuildAssistant.cpp:1548-1550`). `deselectObject` with
+    `PLAYERMASK_ALL` builds a temporary selection group for each player slot
+    (`reference/ea-GameLogic.cpp:2670-2726`), and `AIGroup::add` calls
+    `Object::enterGroup`, which leaves the previous group, so the player's
+    selected objects end up in no group once the temporary group is
+    destroyed (`reference/ea-AIGroup.cpp:91-115,170-231`,
+    `reference/ea-Object.cpp:6306-6335`). The oracle's group log confirms the
+    sequence.
+31. `Pathfinder::getMoveAwayFromPath` allocates the start cell's info with
+    the half-cell-shifted start index, but `PathfindCell::allocateInfo` keeps
+    an existing info and its coordinates (`reference/ea-AIPathfind.cpp:1283-1290`,
+    `:10215-10256`), so the shifted index applies only to a newly allocated
+    info. With both, the corpus replays match their recorded CRCs through:
+    Kana 1000, `00-03-45` and `05-01-50` 900, `00-31-22` 1100, `00-41-30`,
+    `15-07-24` and `18-13-02` 800, `12-11-35` 700, `366648` 1300 and
+    `!Golden Replay #1` 1500.
 
 ## Evidence and limitations
 
