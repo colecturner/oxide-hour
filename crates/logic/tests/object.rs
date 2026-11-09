@@ -16046,3 +16046,77 @@ fn a_battle_bus_lives_again_as_a_hulk_until_left_empty() {
     let died = died.expect("it died");
     assert!(died >= 30, "{died}");
 }
+
+#[test]
+fn completing_a_structure_clears_friendly_mines_under_it() {
+    use iron_dunes_logic::object::{
+        finish_structure_construction, set_position, CONSTRUCTION_COMPLETE,
+        OBJECT_STATUS_DESTROYED, OBJECT_STATUS_UNDER_CONSTRUCTION,
+    };
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let depot = data.things.find_index(b"Depot").unwrap();
+    let mine = data.things.find_index(b"ClearableMine").unwrap();
+    let player = players.players[1].default_team.unwrap();
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, None);
+    let mut random = Random::new(0);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        fx_lists: &data.fx_lists,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: None,
+        art: None,
+    };
+    let structure = new_object(
+        &mut list,
+        &mut ctx,
+        depot,
+        Some(player),
+        OBJECT_STATUS_UNDER_CONSTRUCTION,
+    )
+    .unwrap();
+    let mine = new_object(&mut list, &mut ctx, mine, Some(player), 0).unwrap();
+    set_position(&mut list, &ctx, structure, [0.5, 0.5, 0.0]).unwrap();
+    set_position(&mut list, &ctx, mine, [0.5, 0.5, 0.0]).unwrap();
+    iron_dunes_logic::partition::update(&mut list, &mut ctx).unwrap();
+
+    finish_structure_construction(&mut list, &mut ctx, structure).unwrap();
+
+    assert_ne!(list.objects[mine].status & OBJECT_STATUS_DESTROYED, 0);
+    assert_eq!(
+        list.objects[structure].construction_percent,
+        CONSTRUCTION_COMPLETE
+    );
+    assert_eq!(
+        list.objects[structure].status & OBJECT_STATUS_UNDER_CONSTRUCTION,
+        0
+    );
+}

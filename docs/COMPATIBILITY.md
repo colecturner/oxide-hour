@@ -6064,6 +6064,17 @@ validation are not ported.
     `(N.Y*P1.Y + N.Z*P1.Z) + N.X*P1.X` on the x87 stack with no stores
     (`0x4e9850`-`0x4e986a`), so the port adds in that order. Kana then
     matches every recorded CRC of its oracle trace, through frame 3000.
+69. A dozer finishing a structure clears `OBJECT_STATUS_UNDER_CONSTRUCTION`
+    and then `OBJECT_STATUS_RECONSTRUCTING` through `Object::clearStatus`
+    (`ea-DozerAIUpdate.cpp` 564-565). Leaving the under-construction status
+    goes through `Object::setStatus`, which detonates enemy mines and
+    deletes friendly ones under the new footprint (`ea-Object.cpp`
+    1012-1030). In `00-41-30` the Gattling cannon 454 completes at frame
+    2736 over the bunker's mine 471, which retail removes in that frame; the
+    replay then matches its recorded CRCs through frame 3400. The oracle
+    evidence came from the or16 build with per-frame object CRCs
+    (`-SaveDebugCRCPerFrame` with `-LogObjectCRCs`) and the mismatch pause
+    skipped.
 
 ## Evidence and limitations
 

@@ -27,8 +27,8 @@ use crate::module::{
     WEAPONSET_MINE_CLEARING_DETAIL,
 };
 use crate::object::{
-    clear_weapon_set_flag, set_weapon_set_flag, NewObjectContext, ObjectId, ObjectList,
-    CONSTRUCTION_COMPLETE, INVALID_ID, OBJECT_STATUS_UNDER_CONSTRUCTION,
+    clear_weapon_set_flag, set_weapon_set_flag, NewObjectContext, ObjectId, ObjectList, INVALID_ID,
+    OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
 use crate::partition::{
     boundary_distance_2d_from, closest_object_by_center, handle_partition_cell_maintenance,
@@ -48,8 +48,6 @@ use std::io;
 
 /// `MIN_ACTION_TOLERANCE`.
 const MIN_ACTION_TOLERANCE: f32 = 70.0;
-/// `OBJECT_STATUS_RECONSTRUCTING`.
-const OBJECT_STATUS_RECONSTRUCTING: u128 = 1 << 21;
 /// `DISABLED_UNMANNED`.
 const DISABLED_UNMANNED: u32 = 1 << 5;
 /// `LOGICFRAMES_PER_SECOND`, the divisor of the repair rate.
@@ -894,9 +892,7 @@ fn finish_structure(
     goal: usize,
     player: usize,
 ) -> io::Result<()> {
-    let o = &mut list.objects[goal];
-    o.status &= !(OBJECT_STATUS_UNDER_CONSTRUCTION | OBJECT_STATUS_RECONSTRUCTING);
-    o.construction_percent = CONSTRUCTION_COMPLETE;
+    crate::object::finish_structure_construction(list, ctx, goal)?;
     // `Player::onStructureConstructionComplete` first tells the script
     // engine the object counts changed now that the structure is real
     // (`reference/checkouts/community/GeneralsMD/Code/GameEngine/Source/

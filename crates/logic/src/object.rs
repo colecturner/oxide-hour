@@ -64,6 +64,9 @@ pub const CONSTRUCTION_COMPLETE: f32 = -1.0;
 /// `OBJECT_STATUS_DESTROYED` and `OBJECT_STATUS_UNDER_CONSTRUCTION`.
 pub const OBJECT_STATUS_DESTROYED: u128 = 1 << 1;
 pub const OBJECT_STATUS_UNDER_CONSTRUCTION: u128 = 1 << 3;
+/// `OBJECT_STATUS_RECONSTRUCTING`, cleared with the construction bit when a
+/// rebuild completes.
+pub const OBJECT_STATUS_RECONSTRUCTING: u128 = 1 << 21;
 
 /// `LAYER_GROUND`, the `PathfindLayerEnum` every object starts on.
 pub const LAYER_GROUND: u8 = 1;
@@ -554,6 +557,24 @@ pub(crate) fn set_vision_spied(
         o.vision_spied_mask = mask;
         crate::partition::handle_partition_cell_maintenance(list, ctx, object);
     }
+}
+
+/// The construction completion `DozerAIUpdate` and
+/// `Player::onStructureConstructionComplete` perform: clearing
+/// `OBJECT_STATUS_UNDER_CONSTRUCTION` through `Object::setStatus` destroys
+/// every friendly mine under the new structure's footprint (and kills enemy
+/// mines), then `OBJECT_STATUS_RECONSTRUCTING` is cleared and the
+/// construction percent becomes complete (`ea-DozerAIUpdate.cpp` 564-565,
+/// `ea-Object.cpp` 1070-1090).
+pub fn finish_structure_construction(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+) -> io::Result<()> {
+    crate::properties::clear_object_status(list, ctx, object, OBJECT_STATUS_UNDER_CONSTRUCTION)?;
+    crate::properties::clear_object_status(list, ctx, object, OBJECT_STATUS_RECONSTRUCTING)?;
+    list.objects[object].construction_percent = CONSTRUCTION_COMPLETE;
+    Ok(())
 }
 
 /// `ThingFactory::newObject` with the `Object` constructor and
