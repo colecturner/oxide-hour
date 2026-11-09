@@ -10,7 +10,7 @@
 
 use crate::ai::{ai, ai_mut};
 use crate::art::{condition_bit, object_transform, pristine_bone_transforms};
-use crate::build_assistant::{find_position_around, ANY_Z_DELTA};
+use crate::build_assistant::ANY_Z_DELTA;
 use crate::destroy::destroy_object;
 use crate::game_logic::is_kind_of;
 use crate::minefield::bounding_circle_radius;
@@ -231,10 +231,40 @@ fn load_if_needed(
     Ok(())
 }
 
+/// The boneless dock bias: half the dock's major radius from its center
+/// toward the docker (`reference/ea-DockUpdate.cpp:460-474`). The exact
+/// Golden frame-1191 dock is at `[170, 1700, 3.75]`, the Chinook at
+/// `[274.75449, 1609.77698, 54.92334]`, and the radius `50`, giving
+/// `[187.76474, 1684.69958, 12.428205]`.
+pub fn boneless_dock_working_position(
+    dock: [f32; 3],
+    docker: [f32; 3],
+    major_radius: f32,
+) -> [f32; 3] {
+    let v = [
+        docker[0] - dock[0],
+        docker[1] - dock[1],
+        docker[2] - dock[2],
+    ];
+    // Vector3::Normalize.
+    let len2 = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+    let scale = if len2 != 0.0 {
+        iron_dunes_core::fast_math::inv_sqrt(len2)
+    } else {
+        1.0
+    };
+    let radius = major_radius / 2.0;
+    let mut working = dock;
+    for axis in 0..3 {
+        working[axis] += v[axis] * scale * radius;
+    }
+    working
+}
+
 /// `computeApproachPosition`: the bone in the world (a dock without bones
 /// biased toward the docker by half its major radius), then a clean spot
-/// the docker can reach around it, else that place itself. Only ground
-/// units dock, so a flyer's ignoring of the dock is not needed.
+/// the docker can reach around it, else that place itself. An airborne
+/// docker may approach over the dock itself.
 fn compute_approach_position(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -249,28 +279,28 @@ fn compute_approach_position(
     let boneless = state.number_approach_position_bones == 0;
     let mut working = object_transform(list, object).transform_vector(bone);
     if boneless {
-        let ours = list.objects[object].position;
-        let theirs = list.objects[for_whom].position;
-        let v = [
-            theirs[0] - ours[0],
-            theirs[1] - ours[1],
-            theirs[2] - ours[2],
-        ];
-        // Vector3::Normalize.
-        let len2 = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
-        let scale = if len2 != 0.0 {
-            iron_dunes_core::fast_math::inv_sqrt(len2)
-        } else {
-            1.0
-        };
-        let radius = list.objects[object].geometry.major_radius / 2.0;
-        for axis in 0..3 {
-            working[axis] += v[axis] * scale * radius;
-        }
+        working = boneless_dock_working_position(
+            list.objects[object].position,
+            list.objects[for_whom].position,
+            list.objects[object].geometry.major_radius,
+        );
     }
+    // `if( forWhom->isUsingAirborneLocomotor() ) fpOptions.ignoreObject =
+    // getObject();` (reference/ea-DockUpdate.cpp:476-481): a flyer may
+    // approach right over the dock instead of being sent around it.
+    let ignore =
+        crate::ai::mood::is_using_airborne_locomotor(list, ctx, for_whom).then_some(object);
     Ok(
-        find_position_around(list, ctx, working, 100.0, ANY_Z_DELTA, Some(for_whom))?
-            .unwrap_or(working),
+        crate::build_assistant::find_position_around_ignoring_object(
+            list,
+            ctx,
+            working,
+            100.0,
+            ANY_Z_DELTA,
+            Some(for_whom),
+            ignore,
+        )?
+        .unwrap_or(working),
     )
 }
 

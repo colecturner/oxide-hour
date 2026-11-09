@@ -640,6 +640,8 @@ struct PositionOptions {
     /// `startAngle`; `None` is `RANDOM_START_ANGLE`.
     start_angle: Option<f32>,
     source: Option<usize>,
+    /// `FindPositionOptions::ignoreObject`.
+    ignore_object: Option<usize>,
     /// `FPF_IGNORE_ALLY_OR_NEUTRAL_UNITS`, with `relationshipObject`.
     relationship_object: Option<usize>,
 }
@@ -655,6 +657,7 @@ fn try_position(
     let PositionOptions {
         max_z_delta,
         source,
+        ignore_object,
         relationship_object,
         ..
     } = options;
@@ -689,7 +692,7 @@ fn try_position(
     if potential_collisions(list, geometry, pos, angle, true)?
         .into_iter()
         .any(|them| {
-            if Some(them) == source {
+            if Some(them) == source || Some(them) == ignore_object {
                 return false;
             }
             relationship_object.is_none_or(|me| {
@@ -737,10 +740,25 @@ pub(crate) fn find_position_around(
     max_z_delta: f32,
     source: Option<usize>,
 ) -> io::Result<Option<[f32; 3]>> {
+    find_position_around_ignoring_object(list, ctx, center, max_radius, max_z_delta, source, None)
+}
+
+/// `PartitionManager::findPositionAround` with `ignoreObject`: a dock lets
+/// an airborne docker approach over it (`reference/ea-DockUpdate.cpp:476-481`).
+pub fn find_position_around_ignoring_object(
+    list: &ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    center: [f32; 3],
+    max_radius: f32,
+    max_z_delta: f32,
+    source: Option<usize>,
+    ignore_object: Option<usize>,
+) -> io::Result<Option<[f32; 3]>> {
     let options = PositionOptions {
         max_z_delta,
         start_angle: None,
         source,
+        ignore_object,
         relationship_object: None,
     };
     position_around(list, ctx, center, max_radius, options)
@@ -760,6 +778,7 @@ pub(crate) fn find_position_around_from_angle(
         max_z_delta: ANY_Z_DELTA,
         start_angle: Some(start_angle),
         source: None,
+        ignore_object: None,
         relationship_object: None,
     };
     position_around(list, ctx, center, max_radius, options)
@@ -778,6 +797,7 @@ pub(crate) fn find_position_around_ignoring_allies(
         max_z_delta: ANY_Z_DELTA,
         start_angle: None,
         source: None,
+        ignore_object: None,
         relationship_object: Some(relationship_object),
     };
     position_around(list, ctx, center, max_radius, options)

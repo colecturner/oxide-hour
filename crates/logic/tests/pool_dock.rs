@@ -259,14 +259,17 @@ fn distance_sqr(a: [f32; 3], b: [f32; 3]) -> f32 {
 fn a_flying_docker_without_an_entry_bone_recenters_on_the_dock() {
     let (approach, entry, stash, _) = entry_position(b"AirTruck");
     // The entry move is adjusted to the mover's footprint, but it is at the
-    // dock object's own position, unlike the approach move: it lands within
-    // the stash's radius and far from where the flyer came from.
+    // dock object's own position: it lands within the stash's radius.
     assert!(
         distance_sqr(entry, stash) < 100.0,
         "entry {entry:?} stash {stash:?}"
     );
+    // An airborne docker's approach search ignores the dock
+    // (`reference/ea-DockUpdate.cpp:477-478`: "Flyers can ignore us, so they
+    // can approach right over us"), so the clean spot is the boneless bias
+    // point itself, over the stash and short of the flyer's start.
     assert!(
-        distance_sqr(approach, stash) > 100.0,
+        distance_sqr(approach, stash) < 100.0,
         "entry {entry:?} approach {approach:?} stash {stash:?}"
     );
     assert_ne!(entry, approach, "entry {entry:?} approach {approach:?}");

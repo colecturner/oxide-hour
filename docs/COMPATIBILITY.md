@@ -5656,6 +5656,14 @@ validation are not ported.
     oracle `amount` at an exact `f32` midpoint (Golden frame 480) differs in
     its last bit because x87 `fpatan`'s extended residual is not reproduced;
     it does not reach any CRC.
+22. `DockUpdate::computeApproachPosition` passes the dock as
+    `FindPositionOptions::ignoreObject` when the docker uses an airborne
+    locomotor (`reference/ea-DockUpdate.cpp:476-478`), so a flyer's clean
+    spot may lie over the dock itself. With it the Golden Chinook's approach
+    to its boneless supply dock matches, and `!Golden Replay #1` matches its
+    recorded CRCs through frame 1300; frame 1400 differs because the port's
+    upgrade name keys start at 1756 while retail asserts 2265
+    (`verifyNameKeyID(2265)` before `TheUpgradeCenter`).
 
 ## Evidence and limitations
 
