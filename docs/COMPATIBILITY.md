@@ -5756,6 +5756,15 @@ validation are not ported.
     Kana 1000, `00-03-45` and `05-01-50` 900, `00-31-22` 1100, `00-41-30`,
     `15-07-24` and `18-13-02` 800, `12-11-35` 700, `366648` 1300 and
     `!Golden Replay #1` 1500.
+32. Retail's state machine keeps one instance of each state in its state
+    map, so `setTemporaryState(AI_MOVE_TO)` and a later normal move share the
+    same `AIMoveToState`, and re-entering `AI_ATTACK_MOVE_TO` keeps its
+    `m_pathGoalPosition`, `m_blockedRepathTimestamp` and `m_pathTimestamp`
+    (`AIAttackMoveToState::onEnter` and `AIMoveToState::onEnter` do not reset
+    them; `reference/ea-AIStates.cpp:927-965,2023-2045,3575-3587`). The port
+    stores states by value and carries those fields across the re-entry.
+    Kana now matches its recorded CRCs through frame 1500 and `12-11-35`
+    through 900.
 
 ## Evidence and limitations
 

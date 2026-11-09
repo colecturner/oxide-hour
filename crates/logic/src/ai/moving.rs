@@ -988,7 +988,18 @@ fn enter_move_to(
     let Some(state) = move_to_on_enter(list, ctx, object, module)? else {
         return Ok(());
     };
-    machine(list, object, module).state = AiStateId::MoveTo(state);
+    let machine = machine(list, object, module);
+    machine.state = AiStateId::MoveTo(state.clone());
+    // Retail keeps one `AI_MOVE_TO` state instance in the machine's state
+    // map. A normal move that re-enters it while a temporary `AI_MOVE_TO`
+    // is running updates that same instance, so the temporary state sees
+    // the new goal and path fields (`reference/ea-AIStates.cpp:927-965,
+    // 2023-2045`).
+    if let Some(temporary) = machine.temporary.as_mut() {
+        if temporary.is_move_to && !temporary.busy {
+            temporary.move_to = state;
+        }
+    }
     Ok(())
 }
 
@@ -1396,6 +1407,21 @@ pub fn ai_attack_move_to_position(
         ai_mut(list, object, module).last_command_source = source;
         return Ok(());
     }
+    // Retail's `AI_ATTACK_MOVE_TO` state instance persists on the machine.
+    // `AIAttackMoveToState::onEnter` resets only the command source, retry
+    // count and sleep frame; `AIMoveToState::onEnter` then keeps
+    // `m_pathGoalPosition`, `m_blockedRepathTimestamp` and the state's
+    // `m_pathTimestamp` (`reference/ea-AIStates.cpp:3575-3587,2023-2045`).
+    // The port stores the state by value, so carry those fields across a
+    // re-entry from another attack move.
+    let previous_attack_move = match &machine(list, object, module).state {
+        AiStateId::AttackMoveTo(state) => Some((
+            state.move_to.path_goal_position,
+            state.move_to.blocked_repath_timestamp,
+            state.move_to.path_timestamp,
+        )),
+        _ => None,
+    };
     // AIStateMachine::clear: StateMachine::clear runs the current state's
     // onExit -- an attack move's sub-machine enters its idle, drawing --
     // then internalClear. Retail-compatible `AIStateMachine::clear` keeps
@@ -1434,6 +1460,13 @@ pub fn ai_attack_move_to_position(
         crate::module::AttackIdleMachine::AttackMove,
     );
     let mut move_to = new_move_to(list, object, module, pos, true);
+    if let Some((path_goal_position, blocked_repath_timestamp, path_timestamp)) =
+        previous_attack_move
+    {
+        move_to.path_goal_position = path_goal_position;
+        move_to.blocked_repath_timestamp = blocked_repath_timestamp;
+        move_to.path_timestamp = path_timestamp;
+    }
     internal_on_enter(list, ctx, object, module, &mut move_to)?;
     machine(list, object, module).state = AiStateId::AttackMoveTo(AttackMoveToState {
         move_to,
