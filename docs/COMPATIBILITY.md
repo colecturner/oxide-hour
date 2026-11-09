@@ -5830,6 +5830,13 @@ validation are not ported.
     `reference/community-Player.h:477`), so a structure still under
     construction does not satisfy a prerequisite. `canBuildMoreOfType`
     still counts scaffolds.
+41. `TerrainLogic::flattenTerrain` writes the lowered heights into the
+    height map with `setRawMapHeight`
+    (`reference/ea-TerrainLogic.cpp:2644,2737`), so a structure's
+    ground normal, read from the same map, sees the flattened site. The
+    port applied the flattening only to height queries; a bunker placed on
+    a slope kept the unflattened normal. `00-41-30` now matches its
+    recorded CRCs through frame 1800.
 
 ## Evidence and limitations
 

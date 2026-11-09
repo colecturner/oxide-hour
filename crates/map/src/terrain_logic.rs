@@ -74,10 +74,22 @@ pub fn ground_height_sampled(
 /// point's cell, smoothed across it, crossed and normalized
 /// (`Vector3::Normalized_Cross_Product`, with `WWMath::Inv_Sqrt`).
 pub fn ground_normal(map: Option<&WorldHeightMap>, x: f32, y: f32) -> [f32; 3] {
-    const UP: [f32; 3] = [0.0, 0.0, 1.0];
     let Some(map) = map else {
-        return UP;
+        return [0.0, 0.0, 1.0];
     };
+    ground_normal_sampled(map, x, y, |x, y| map.get_height(x, y))
+}
+
+/// `ground_normal` over a height source, as `ground_height_sampled` overlays
+/// a flattened or cratered map. The sample offsets and arithmetic are the
+/// same as the original's.
+pub fn ground_normal_sampled(
+    map: &WorldHeightMap,
+    x: f32,
+    y: f32,
+    height: impl Fn(i32, i32) -> u8,
+) -> [f32; 3] {
+    const UP: [f32; 3] = [0.0, 0.0, 1.0];
     let inv = 1.0 / MAP_XY_FACTOR;
     let (xdiv, ydiv) = (x * inv, y * inv);
     let (ixf, iyf) = (fast_float_floor(xdiv), fast_float_floor(ydiv));
@@ -87,7 +99,7 @@ pub fn ground_normal(map: Option<&WorldHeightMap>, x: f32, y: f32) -> [f32; 3] {
     if ix > map.width - 3 || iy > map.height - 3 || iy < 1 || ix < 1 {
         return UP;
     }
-    let d = |dx: i32, dy: i32| f32::from(map.get_height(ix + dx, iy + dy));
+    let d = |dx: i32, dy: i32| f32::from(height(ix + dx, iy + dy));
     let (d0, d1, d2, d3) = (d(0, 0), d(1, 0), d(1, 1), d(0, 1));
     let (d4, d5, d6, d7) = (d(0, -1), d(1, -1), d(2, 0), d(2, 1));
     let (d8, d9, d11) = (d(1, 2), d(0, 2), d(-1, 0));

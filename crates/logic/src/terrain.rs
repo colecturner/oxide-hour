@@ -670,6 +670,21 @@ impl<'a> Terrain<'a> {
         })
     }
 
+    /// `getGroundNormal`: the sampled map, including the lowered overlay
+    /// that `flattenTerrain` and craters write.
+    pub(crate) fn ground_normal(&self, x: f32, y: f32) -> [f32; 3] {
+        let lowered = self.lowered.borrow();
+        if lowered.is_empty() {
+            return terrain_logic::ground_normal(Some(self.height_map), x, y);
+        }
+        terrain_logic::ground_normal_sampled(self.height_map, x, y, |x, y| {
+            lowered
+                .get(&(x, y))
+                .copied()
+                .unwrap_or_else(|| self.height_map.get_height(x, y))
+        })
+    }
+
     /// `BaseHeightMapRenderObjClass::isClearLineOfSight`, by a Bresenham
     /// walk over the height map's cells: the line must stay above the
     /// highest corner of each, give or take a little slop. Off the map,
@@ -1440,7 +1455,7 @@ fn acosf(c: f32) -> f32 {
 
 /// The normal `getGroundHeight` reports, up without terrain.
 pub(crate) fn ground_normal(terrain: Option<&Terrain<'_>>, x: f32, y: f32) -> [f32; 3] {
-    terrain_logic::ground_normal(terrain.map(|t| t.height_map), x, y)
+    terrain.map_or([0.0, 0.0, 1.0], |t| t.ground_normal(x, y))
 }
 
 /// `getGroundHeight`, 0 without terrain.
@@ -1470,5 +1485,55 @@ mod tests {
         assert_eq!(grid.grid_space(49.0, 100.0), None);
         assert_eq!(grid.grid_space(101.0, 100.0), None);
         assert_eq!(grid.grid_space(100.0, 99.0), None);
+    }
+
+    #[test]
+    fn a_flattened_overlay_changes_the_ground_normal() {
+        // A slope rising along x. Flattening lowers the cells under a box
+        // around the sample, so the normal must follow `self.lowered` just
+        // as `ground_height` does; retail's `getGroundNormal` reads the
+        // modified height map.
+        let mut data = vec![0u8; 41 * 41];
+        for y in 0..41 {
+            for x in 0..41 {
+                data[y * 41 + x] = (x as u8).wrapping_mul(4);
+            }
+        }
+        let height_map = WorldHeightMap {
+            width: 41,
+            height: 41,
+            data,
+            boundaries: vec![(40, 40)],
+            ..WorldHeightMap::default()
+        };
+        let terrain = Terrain::new(&height_map, &[], false);
+        let pos = [200.0, 200.0, 0.0];
+        let before = terrain.ground_normal(pos[0], pos[1]);
+        let geometry = GeometryInfo {
+            geometry_type: 2, // BOX
+            is_small: false,
+            height: 10.0,
+            major_radius: 10.0,
+            minor_radius: 10.0,
+        };
+        terrain.flatten_terrain(&geometry, pos, 0.0).unwrap();
+        let after = terrain.ground_normal(pos[0], pos[1]);
+        assert_ne!(
+            before.map(f32::to_bits),
+            after.map(f32::to_bits),
+            "the flattened cells must change the normal"
+        );
+        assert_eq!(
+            after.map(f32::to_bits),
+            terrain_logic::ground_normal_sampled(&height_map, pos[0], pos[1], |x, y| {
+                terrain
+                    .lowered
+                    .borrow()
+                    .get(&(x, y))
+                    .copied()
+                    .unwrap_or_else(|| height_map.get_height(x, y))
+            })
+            .map(f32::to_bits)
+        );
     }
 }
