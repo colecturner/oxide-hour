@@ -907,6 +907,7 @@ pub(crate) fn set_turret_target_position(
             .as_mut()
             .expect("a turret");
         t.has_target = accepted;
+        t.target_is_position = accepted;
         t.target = INVALID_ID;
         t.target_was_set_by_idle_mood = false;
         t.victim_team = None;

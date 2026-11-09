@@ -6112,6 +6112,15 @@ validation are not ported.
     not `1 / sqrt`. The port's projectile normalisation uses the same
     approximation; in `05-01-50` it makes missiles 517 and 518's transforms
     match the oracle's per-frame CRCs at frames 3396-3398.
+75. `TurretAI` keeps its target as `TARGET_OBJECT`, `TARGET_POSITION` or
+    `TARGET_NONE` (`ea-TurretAI.cpp` 571-635). After a shot,
+    `AIAttackFireWeaponState::update` sets the turret machine's goal object
+    to the AI's current victim without changing that kind (5245-5260), and
+    an object attack whose goal object is gone fails and re-aims
+    (5202-5207) rather than firing at the machine's goal position. The port
+    keeps the position kind separately from an empty object target; in
+    `366648` technical 266 no longer fires at its move goal at frames 3175,
+    3181 and 3187, and its next shot is the oracle's 3191.
 
 ## Evidence and limitations
 

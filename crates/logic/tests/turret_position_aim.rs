@@ -356,6 +356,14 @@ fn attack_state(list: &ObjectList, object: usize) -> &iron_dunes_logic::module::
     }
 }
 
+fn ai_state_mut(list: &mut ObjectList, object: usize) -> &mut iron_dunes_logic::module::AiState {
+    let module = ai_module(list, object);
+    match &mut list.objects[object].modules[module].state {
+        ModuleState::Ai(ai) => ai,
+        _ => unreachable!("an AI module"),
+    }
+}
+
 fn turret(list: &ObjectList, object: usize, slot: usize) -> Turret {
     ai_state(list, object).turrets[slot]
         .clone()
@@ -552,6 +560,51 @@ fn linked_position_fire_does_not_give_away_an_undetected_defector() {
         assert_eq!(
             list.objects[shooter].defection_detection_end, detection_end,
             "linked position fire cleared the defector's timer"
+        );
+    });
+}
+
+/// `AIAttackFireWeaponState::update` with an object target whose machine
+/// goal object has been cleared (`fire_weapon`'s
+/// `getMachine()->setGoalObject(getAI()->getCurrentVictim())`) must fail and
+/// re-aim, not fall into the position-fire branch at the movement goal.
+/// This is the 366648 frame-3175 shape: a technical's turret kept an object
+/// target while the AI had no current victim, and its fire state still
+/// pointed at the object kind, then fired at the move goal.
+#[test]
+fn a_cleared_turret_object_target_does_not_become_a_position_shot() {
+    with_game(|list, ctx, own| {
+        let shooter = spawn(list, ctx, b"TurretTower", own, [100.0, 100.0, 0.0]);
+        let goal = [200.0, 100.0, 0.0];
+        {
+            let ai = ai_state_mut(list, shooter);
+            let machine = ai.machine.as_mut().expect("a machine");
+            machine.goal_object = INVALID_ID;
+            machine.goal_position = goal;
+            ai.current_victim = INVALID_ID;
+            let t = ai.turrets[0].as_mut().expect("a turret");
+            // An object target (`m_target == TARGET_OBJECT`) whose machine
+            // goal object is NULL, as the fire state leaves it after a shot
+            // when the AI's current victim is NULL.
+            t.has_target = true;
+            t.target_is_position = false;
+            t.target = INVALID_ID;
+            t.state = TurretState::Fire;
+            t.sleep_until = 0;
+        }
+        ctx.frame = 1;
+        update_objects(list, ctx).unwrap();
+        assert_eq!(
+            list.objects[shooter].weapon_set.weapons[0]
+                .as_ref()
+                .expect("a weapon")
+                .last_fire_frame,
+            0,
+            "a cleared object target fired at the machine goal position"
+        );
+        assert!(
+            !turret(list, shooter, 0).target_is_position,
+            "the cleared object target turned into the move goal"
         );
     });
 }

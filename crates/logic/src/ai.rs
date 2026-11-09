@@ -454,11 +454,19 @@ fn turret_state_update(
         // The attack's fire state, with the turret's target and notified
         // of the shot.
         TurretState::Fire => {
-            let goal = t.target;
-            let step = if goal == INVALID_ID {
+            let (goal, position_target) = {
+                let t = turret(list, object, module, slot);
+                (t.target, t.target_is_position)
+            };
+            let step = if position_target {
                 attack::fire_weapon_at_position(list, ctx, object, module, slot)?
-            } else {
+            } else if goal != INVALID_ID {
                 attack::fire_weapon(list, ctx, object, module, goal, Some(slot))?
+            } else {
+                // `m_att->isAttackingObject()` with a null goal object:
+                // `AIAttackFireWeaponState::update` fails and re-aims, it
+                // does not fire at the machine goal position.
+                attack::Step::Failure
             };
             match step {
                 attack::Step::Continue => TurretStatus::Continue,
@@ -613,6 +621,7 @@ pub(crate) fn set_turret_target(
     });
     let t = turret(list, object, module, slot);
     t.has_target = victim.is_some();
+    t.target_is_position = false;
     t.target = id;
     t.target_was_set_by_idle_mood = false;
     t.victim_team = team;
@@ -658,10 +667,11 @@ fn turret_aim_update(
     if !t.has_target {
         return Ok(TurretStatus::Failure);
     }
-    let goal = t.target;
-    if goal == INVALID_ID {
+    let position_target = t.target_is_position;
+    if position_target {
         return turret_aim_position_update(list, ctx, object, module, slot);
     }
+    let goal = t.target;
     let enemy = list
         .find(goal)
         .filter(|&v| !list.objects[v].effectively_dead);

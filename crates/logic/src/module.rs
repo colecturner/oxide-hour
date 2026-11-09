@@ -1447,8 +1447,11 @@ pub struct Turret {
     pub desired_angle: f32,
     /// The hold state's `m_timestamp`: when to recenter.
     pub hold_until: u32,
-    /// `m_target` as `TARGET_OBJECT`, with the machine's goal object.
+    /// `m_target != TARGET_NONE`: the turret has an object (`target`) or a
+    /// position (`target_is_position`) target.
     pub has_target: bool,
+    /// `m_target == TARGET_POSITION`; otherwise a target is an object.
+    pub target_is_position: bool,
     pub target: crate::object::ObjectId,
     /// `m_targetWasSetByIdleMood`.
     pub target_was_set_by_idle_mood: bool,
@@ -1513,6 +1516,7 @@ impl Turret {
             desired_angle: 0.0,
             hold_until: 0,
             has_target: false,
+            target_is_position: false,
             target: crate::object::INVALID_ID,
             target_was_set_by_idle_mood: false,
             victim_team: None,
