@@ -145,6 +145,18 @@ fn is_possible_to_build_team(
     (any_idle || !require_idle_factory, false)
 }
 
+/// Whether `IRON_DUNES_DEBUG_AI` is set: the retail `DEBUG_LOG` of
+/// `AIPlayer::isAGoodIdeaToBuildTeam` and `selectTeamToBuild`, for comparing
+/// a replay against the oracle. Read once; off by default.
+fn debug_ai() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var_os("IRON_DUNES_DEBUG_AI").is_some())
+}
+
+fn debug_team_name(ctx: &NewObjectContext<'_>, proto: usize) -> String {
+    String::from_utf8_lossy(&ctx.teams.prototypes[proto].name).into_owned()
+}
+
 /// `AIPlayer::isAGoodIdeaToBuildTeam`.
 fn is_a_good_idea_to_build_team(
     list: &mut ObjectList,
@@ -153,10 +165,32 @@ fn is_a_good_idea_to_build_team(
     proto: usize,
 ) -> io::Result<bool> {
     if !evaluate_production_condition(list, ctx, proto)? {
+        if debug_ai() {
+            eprintln!(
+                "goodIdea {} {} condition false",
+                ctx.frame,
+                debug_team_name(ctx, proto)
+            );
+        }
         return Ok(false);
     }
-    let prototype = &ctx.teams.prototypes[proto];
-    if prototype.instances.len() as i32 >= prototype.template.max_instances {
+    let (instances, max_instances, priority) = {
+        let prototype = &ctx.teams.prototypes[proto];
+        (
+            prototype.instances.len(),
+            prototype.template.max_instances,
+            prototype.template.production_priority,
+        )
+    };
+    if instances as i32 >= max_instances {
+        if debug_ai() {
+            eprintln!(
+                "goodIdea {} {} max instances {}",
+                ctx.frame,
+                debug_team_name(ctx, proto),
+                instances
+            );
+        }
         return Ok(false);
     }
     let building = ctx.players.players[player]
@@ -167,9 +201,36 @@ fn is_a_good_idea_to_build_team(
         .iter()
         .any(|team| proto_of(ctx, team.team) == proto);
     if building {
+        if debug_ai() {
+            eprintln!(
+                "goodIdea {} {} already queued",
+                ctx.frame,
+                debug_team_name(ctx, proto)
+            );
+        }
         return Ok(false);
     }
-    Ok(is_possible_to_build_team(list, ctx, player, proto, true).0)
+    let (possible, need_money) = is_possible_to_build_team(list, ctx, player, proto, true);
+    if !possible {
+        if debug_ai() {
+            eprintln!(
+                "goodIdea {} {} not possible needMoney {}",
+                ctx.frame,
+                debug_team_name(ctx, proto),
+                i32::from(need_money)
+            );
+        }
+        return Ok(false);
+    }
+    if debug_ai() {
+        eprintln!(
+            "goodIdea {} {} yes priority {}",
+            ctx.frame,
+            debug_team_name(ctx, proto),
+            priority
+        );
+    }
+    Ok(true)
 }
 
 /// `Team::hasAnyUnits`.
@@ -591,7 +652,24 @@ fn select_team_to_build(
     }
     candidates.retain(|&proto| ctx.teams.prototypes[proto].template.production_priority == hi_pri);
     let which = ctx.random.inclusive_i32(0, candidates.len() as i32 - 1) as usize;
-    build_specific_ai_team(list, ctx, player, candidates[which], false)?;
+    if debug_ai() {
+        eprintln!(
+            "selectTeam {} count {} which {} hiPri {}",
+            ctx.frame,
+            candidates.len(),
+            which,
+            hi_pri
+        );
+    }
+    let chosen = candidates[which];
+    if debug_ai() {
+        eprintln!(
+            "selectTeam {} chose {}",
+            ctx.frame,
+            debug_team_name(ctx, chosen)
+        );
+    }
+    build_specific_ai_team(list, ctx, player, chosen, false)?;
     let seconds = ctx.players.players[player]
         .ai
         .as_ref()

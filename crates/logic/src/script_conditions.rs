@@ -1018,12 +1018,18 @@ pub(crate) fn evaluate_condition(
             let [x, y] = trigger.center();
             let center = [x, y, crate::terrain::ground_height(ctx.terrain, x, y)];
             let radius = trigger.radius() + p[1].real;
+            // `PartitionFilterPlayerAffiliation(player, ALLOW_ALLIES,
+            // false)` rejects allies; neutral and enemy tech buildings pass
+            // (`PartitionManager.cpp:5090-5119`). A team relationship
+            // override wins over the player relationship
+            // (`Player::getRelationship`).
             let found = crate::partition::closest_object_to_position(list, center, radius, |o| {
                 let owner = crate::upgrade::controlling_player(list, ctx, o);
+                let relationship =
+                    ctx.players.players[player].get_relationship(ctx.teams, list.objects[o].team);
                 Ok(kind_of(list, ctx, o, "TECH_BUILDING")
                     && owner != player
-                    && ctx.players.players[player].relations.get(&owner)
-                        == Some(&crate::player::Relationship::Allies)
+                    && relationship != crate::player::Relationship::Allies
                     && !list.objects[o].off_map)
             })?;
             store_answer(list, c, found.is_some(), 0);

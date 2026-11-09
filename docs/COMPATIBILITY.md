@@ -5715,6 +5715,15 @@ validation are not ported.
     follow-up scripts early. With it Kana matches its recorded CRCs through
     frame 400, `00-03-45` and `18-13-02` through 300, `05-01-50`,
     `12-11-35` and `15-07-24` through 400, and `00-41-30` through 500.
+27. `TeamPrototype::evaluateProductionCondition` accepts the script only
+    for the controlling player's difficulty (`reference/ea-Team.cpp:1128-1178`).
+    `SKIRMISH_TECH_BUILDING_WITHIN_DISTANCE` filters with
+    `PartitionFilterPlayerAffiliation(player, ALLOW_ALLIES, false)`, which
+    rejects allied and own objects and accepts neutral and enemy ones
+    (`ScriptConditions.cpp:2257-2290`, `PartitionManager.cpp:5090-5119`); the
+    port required an allied tech building. With both, the skirmish AI's
+    team choices match the oracle's `isAGoodIdeaToBuildTeam` log through
+    frame 1100 of `00-31-22`, which matches its recorded CRCs through 1000.
 
 ## Evidence and limitations
 
