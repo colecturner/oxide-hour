@@ -19,6 +19,7 @@ use crate::locomotor::{
     surface, ALLOW_INVALID_POSITION, DONUT_TIME_DELAY_FRAMES, IS_CLOSE_ENOUGH_DIST_3D,
     PRECISE_Z_POS, ULTRA_ACCURATE,
 };
+use crate::logic_crc::with_crc_debug;
 use crate::module::{
     AiCommand, AiStateId, AttackMoveToState, AttackStage, CommandSource, DozerPrimary, EnterState,
     FollowPathState, FollowWaypointPathState, LocomotorGoalType, ModuleKind, ModuleState,
@@ -32,7 +33,9 @@ use crate::pathfind::destination::{
     adjust_destination, adjust_to_possible_destination, snap_closest_goal_position, snap_position,
     valid_movement_position, world_to_cell,
 };
-use crate::pathfind::follow::{compute_point_on_path, PATHFIND_CLOSE_ENOUGH};
+use crate::pathfind::follow::{
+    compute_point_on_path, debug_describe_object, PATHFIND_CLOSE_ENOUGH,
+};
 use crate::pathfind::path::{Path, PointOnPath};
 use crate::pathfind::search::{
     find_closest_path, find_path, get_move_away_from_path, is_line_passable, patch_path,
@@ -3111,6 +3114,14 @@ pub(crate) fn locomotor_on_path(
         return Err(unsupported("a locomotor's goal on a path it does not have"));
     }
     let (goal, dist) = if is_doing_ground_movement(list, ctx, object, state)? {
+        with_crc_debug(|debug| {
+            if let Some(debug) = debug {
+                debug.log(format!(
+                    "AIUpdateInterface::doLocomotor() - calling computePointOnPath() for {}",
+                    debug_describe_object(list, ctx, object)
+                ));
+            }
+        });
         let info = point_on_path(list, ctx, object, module)?;
         // A possible bridge in the path.
         update_layer(list, ctx, object, info.layer)?;
@@ -3312,6 +3323,14 @@ pub(crate) fn locomotor_distance_to_goal(
             dist
         });
     }
+    with_crc_debug(|debug| {
+        if let Some(debug) = debug {
+            debug.log(format!(
+                "AIUpdateInterface::getLocomotorDistanceToGoal() - calling computePointOnPath() for object {}",
+                list.objects[object].id
+            ));
+        }
+    });
     let info = point_on_path(list, ctx, object, module)?;
     let path = ai(list, object, module).path.as_ref().expect("a path");
     let goal = path.nodes[path.last().expect("a node")].position;

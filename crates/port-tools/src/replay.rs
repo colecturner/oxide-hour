@@ -587,11 +587,13 @@ pub fn run_replay(
         // retail's `startNewGame` runs inside frame 0 after that frame's CRC
         // point has passed with no game (the first interval the recorder
         // writes is the one computed on `interval`). The retail trace has no
-        // CRC lines on frame 0, so the dump starts at the first interval.
-        let dump_frame = options.crc_dump.is_some()
-            && ctx.frame != 0
-            && interval != 0
-            && ctx.frame.is_multiple_of(interval);
+        // CRC lines on frame 0, so the dump starts at the first update.
+        //
+        // The community build's `CRCDEBUG_LOG` lines are written on every
+        // frame, not only on CRC frames (`DebugFrame_*.txt` exists for each
+        // frame that logged anything), so the sink stays installed for the
+        // whole run and only empty frames are skipped below.
+        let dump_frame = options.crc_dump.is_some() && ctx.frame != 0;
         if dump_frame {
             let mut debug = CrcDebug::new(ctx.frame);
             debug.object_headers = crc_object_headers(&list, &ctx);
@@ -671,7 +673,12 @@ pub fn run_replay(
             next_group += 1;
             summary.crc_groups_unchecked = groups.len() - next_group;
         }
-        if summary.crc_mismatch.is_some() {
+        // A mismatch normally ends the run at the first bad interval. The
+        // opt-in environment variable keeps going so a later frame's
+        // per-object dumps can be compared while debugging.
+        if summary.crc_mismatch.is_some()
+            && std::env::var_os("IRON_DUNES_REPLAY_CONTINUE_ON_CRC_MISMATCH").is_none()
+        {
             break;
         }
     }

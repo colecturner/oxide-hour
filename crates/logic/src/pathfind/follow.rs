@@ -7,6 +7,7 @@
 use super::path::{Path, PointOnPath, MAX_CPOP};
 use super::search::is_line_passable;
 use super::PATHFIND_CELL_SIZE_F;
+use crate::logic_crc::with_crc_debug;
 use crate::object::{NewObjectContext, ObjectList, LAYER_GROUND};
 use std::io;
 
@@ -16,6 +17,61 @@ pub const PATHFIND_CLOSE_ENOUGH: f32 = 1.0;
 /// `isReallyClose`: within a tenth on each axis.
 fn is_really_close(a: [f32; 3], b: [f32; 3]) -> bool {
     (0..3).all(|i| (a[i] - b[i]).abs() <= 0.1)
+}
+
+/// `DebugDescribeObject`
+/// (`reference/checkouts/community/GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Object.cpp:155-177`).
+pub(crate) fn debug_describe_object(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> String {
+    let o = &list.objects[object];
+    let template = String::from_utf8_lossy(&ctx.things.templates[o.template].name);
+    let team = &ctx.teams.teams[o.team];
+    let player = ctx.teams.prototypes[team.prototype].owner;
+    let display_name = ctx
+        .players
+        .players
+        .get(player)
+        .map(|p| String::from_utf16_lossy(&p.display_name))
+        .unwrap_or_default();
+    if o.name.is_empty() {
+        format!(
+            "Object {} [{template}, owned by player {player} ({display_name})]",
+            o.id
+        )
+    } else {
+        format!(
+            "Object {} ({}) [{template}, owned by player {player} ({display_name})]",
+            o.id,
+            String::from_utf8_lossy(&o.name)
+        )
+    }
+}
+
+/// One `dumpCoord3D` line
+/// (`reference/checkouts/community/Core/GameEngine/Source/Common/CRCDebug.cpp:287-295`).
+pub(crate) fn dump_coord_3d(name: &str, value: [f32; 3], file: &str, line: u32) {
+    with_crc_debug(|debug| {
+        if let Some(debug) = debug {
+            debug.log(format!(
+                "dumpCoord3D() {file}:{line} {name} {:08X} {:08X} {:08X}",
+                value[0].to_bits(),
+                value[1].to_bits(),
+                value[2].to_bits()
+            ));
+        }
+    });
+}
+
+/// One `CRCDEBUG_LOG` line from `Path::computePointOnPath`.
+fn path_log(line: String) {
+    with_crc_debug(|debug| {
+        if let Some(debug) = debug {
+            debug.log(line);
+        }
+    });
 }
 
 /// `Path::computePointOnPath` (the start of the search is always the path's head, `CPOP_STARTS_FROM_PREV_SEG` being
@@ -40,6 +96,10 @@ pub(crate) fn compute_point_on_path(
     path: &mut Path,
     pos: [f32; 3],
 ) -> io::Result<PointOnPath> {
+    path_log(format!(
+        "Path::computePointOnPath() for {}",
+        debug_describe_object(list, ctx, object)
+    ));
     let mut out = PointOnPath {
         layer: LAYER_GROUND,
         ..PointOnPath::default()
@@ -51,6 +111,7 @@ pub(crate) fn compute_point_on_path(
     out.layer = path.nodes[head].layer;
     if path.cpop_valid && path.cpop_countdown > 0 && is_really_close(pos, path.cpop_in) {
         path.cpop_countdown -= 1;
+        path_log("Path::computePointOnPath() end because we're really close".to_string());
         return Ok(path.cpop_out);
     }
     path.cpop_countdown = MAX_CPOP;
@@ -105,6 +166,7 @@ pub(crate) fn compute_point_on_path(
         }
         total_path_length += len;
         prev = n;
+        dump_coord_3d("&pointOnPath", point, "path.cpp", 655);
         (dir, len) = segment(n);
         node = path.nodes[n].next_optimized;
     }
@@ -140,6 +202,7 @@ pub(crate) fn compute_point_on_path(
         let max_path_error_inv = (1.0 / f64::from(3.0 * PATHFIND_CELL_SIZE_F)) as f32;
         let mut k = (offset_dist * max_path_error_inv).min(1.0);
         let mut got_pos = false;
+        path_log("Path::computePointOnPath() calling isLinePassable() 1".to_string());
         if is_line_passable(
             list, ctx, object, surfaces, out.layer, pos, next_pos, false, true,
         )? {
@@ -164,6 +227,7 @@ pub(crate) fn compute_point_on_path(
                         ((f64::from(next_pos[a]) + f64::from(after_pos[a])) * 0.5) as f32
                     };
                     let try_pos = [middle(0), middle(1), next_pos[2]];
+                    path_log("Path::computePointOnPath() calling isLinePassable() 2".to_string());
                     if very_close
                         || is_line_passable(
                             list,
@@ -188,6 +252,7 @@ pub(crate) fn compute_point_on_path(
                 close_pos[1] + try_dist * dir[1],
                 close_pos[2],
             ];
+            path_log("Path::computePointOnPath() calling isLinePassable() 3".to_string());
             if is_line_passable(
                 list,
                 ctx,
@@ -232,5 +297,38 @@ pub(crate) fn compute_point_on_path(
     path.cpop_in = pos;
     path.cpop_out = out;
     path.cpop_valid = true;
+    path_log("Path::computePointOnPath() end".to_string());
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::logic_crc::{set_crc_debug, take_crc_debug, CrcDebug};
+
+    /// The community build's `dumpCoord3D` text, as the Kana trace writes it
+    /// (`DebugFrame_000004.txt`: `... &pointOnPath 45287000 44FE6000 00000000`).
+    #[test]
+    fn dump_coord_uses_the_retail_text() {
+        set_crc_debug(Some(CrcDebug::new(4)));
+        dump_coord_3d(
+            "&pointOnPath",
+            [
+                f32::from_bits(0x4528_7000),
+                f32::from_bits(0x44FE_6000),
+                0.0,
+            ],
+            "path.cpp",
+            655,
+        );
+        path_log("Path::computePointOnPath() end".to_string());
+        let debug = take_crc_debug().expect("the sink is installed");
+        assert_eq!(
+            debug.lines,
+            [
+                "dumpCoord3D() path.cpp:655 &pointOnPath 45287000 44FE6000 00000000",
+                "Path::computePointOnPath() end",
+            ]
+        );
+    }
 }
