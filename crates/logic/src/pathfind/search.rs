@@ -4060,4 +4060,34 @@ End
             assert!(blocked(list, ctx, attacker, victim));
         });
     }
+
+    #[test]
+    fn straight_runs_follow_the_originals_mutable_step_test() {
+        // `Path::optimize`'s straight-run test keeps the last checked
+        // step's difference in dx/dy for the tests after it
+        // (`reference/ea-AIPathfind.cpp:540-585`).
+        let mut path = Path::default();
+        path.prepend_node([20.0, 0.0, 0.0], LAYER_GROUND);
+        path.prepend_node([10.0, 0.0, 0.0], LAYER_GROUND);
+        path.prepend_node([0.0, 0.0, 0.0], LAYER_GROUND);
+        let first = path.first().expect("a first node");
+        let last = path.last().expect("a last node");
+        assert!(straight_run(&path, first, last), "a horizontal run");
+
+        let mut diagonal = Path::default();
+        diagonal.prepend_node([20.0, 20.0, 0.0], LAYER_GROUND);
+        diagonal.prepend_node([10.0, 10.0, 0.0], LAYER_GROUND);
+        diagonal.prepend_node([0.0, 0.0, 0.0], LAYER_GROUND);
+        let first = diagonal.first().expect("a first node");
+        let last = diagonal.last().expect("a last node");
+        assert!(straight_run(&diagonal, first, last), "a diagonal run");
+
+        let mut bent = Path::default();
+        bent.prepend_node([20.0, 10.0, 0.0], LAYER_GROUND);
+        bent.prepend_node([10.0, 10.0, 0.0], LAYER_GROUND);
+        bent.prepend_node([0.0, 0.0, 0.0], LAYER_GROUND);
+        let first = bent.first().expect("a first node");
+        let last = bent.last().expect("a last node");
+        assert!(!straight_run(&bent, first, last), "a bent run");
+    }
 }

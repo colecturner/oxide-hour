@@ -5911,6 +5911,14 @@ validation are not ported.
     equal-priority entries in the sleepy-update heap. With the fix the
     port's heap matches the oracle's entry for entry at frames 3165 and 3166
     of `05-01-50`.
+52. `TeamFactory::createInactiveTeam` runs a team's production action
+    before the team is active and with no calling team
+    (`ea-Team.cpp` 335-365, `ea-ScriptEngine.cpp` 7075-7087). A singleton
+    that is still inactive cannot be found by name then
+    (`ScriptEngine::getTeamNamed`, 5975-5982), so that first run creates no
+    `AIGroup`; `AIPlayer::buildSpecificAITeam` runs the action again with
+    the team (`ea-AIPlayer.cpp` 2513-2525). `12-11-35` matches its recorded
+    CRCs through frame 2700.
 
 ## Evidence and limitations
 

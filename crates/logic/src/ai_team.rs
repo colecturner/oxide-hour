@@ -22,8 +22,8 @@ use crate::object::{NewObjectContext, ObjectId, ObjectList, INVALID_ID};
 use crate::pathfind::{ai_module, PATHFIND_CELL_SIZE_F};
 use crate::player::{AiKind, Relationship, DIFFICULTY_EASY, DIFFICULTY_HARD, DIFFICULTY_NORMAL};
 use crate::script_engine::{
-    engine, evaluate_conditions_for_player, find_script_by_name, friend_execute_action,
-    notify_of_team_destruction,
+    engine, evaluate_conditions_for_player, execute_actions, find_script_by_name,
+    friend_execute_action, notify_of_team_destruction,
 };
 use crate::spawn::choose_locomotor_set;
 use crate::team::MAX_GENERIC_SCRIPTS;
@@ -334,7 +334,10 @@ fn try_to_recruit(
 }
 
 /// `TeamFactory::createInactiveTeam` with the actions it runs for a team that
-/// executes its production script's actions as it is made.
+/// executes its production script's actions as it is made. Retail runs that
+/// first action with no calling team (`ea-Team.cpp:335-365`), so an inactive
+/// singleton's by-name lookup fails and the action cannot create a group yet;
+/// `build_specific_ai_team` runs it again with the team.
 pub(crate) fn create_inactive_team(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -344,9 +347,23 @@ pub(crate) fn create_inactive_team(
     let team = ctx.teams.create_inactive_team(name, ctx.name_keys);
     ctx.teams.actions_on_create.truncate(before);
     if let Some(team) = team {
-        run_production_actions(list, ctx, team)?;
+        run_production_actions_on_create(list, ctx, team)?;
     }
     Ok(team)
+}
+
+/// The production-condition script a team runs as its actions, if it has one.
+fn production_action_script(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    team: usize,
+) -> Option<Rc<Script>> {
+    let template = &ctx.teams.prototypes[proto_of(ctx, team)].template;
+    if !template.execute_actions || list.scripts.is_none() {
+        return None;
+    }
+    let name = template.production_condition.clone();
+    find_script_by_name(list, &name).filter(|s| !s.actions.is_empty())
 }
 
 /// The script of the team's production condition runs its actions for the
@@ -356,15 +373,37 @@ fn run_production_actions(
     ctx: &mut NewObjectContext<'_>,
     team: usize,
 ) -> io::Result<bool> {
-    let template = &ctx.teams.prototypes[proto_of(ctx, team)].template;
-    if !template.execute_actions || list.scripts.is_none() {
-        return Ok(false);
-    }
-    let name = template.production_condition.clone();
-    let Some(script) = find_script_by_name(list, &name).filter(|s| !s.actions.is_empty()) else {
+    let Some(script) = production_action_script(list, ctx, team) else {
         return Ok(false);
     };
     friend_execute_action(list, ctx, &script.actions, team)?;
+    Ok(true)
+}
+
+/// `TeamFactory::createInactiveTeam`'s action run: retail calls
+/// `friend_executeAction(script->getAction())` with no calling team, leaving
+/// `m_callingTeam` and `m_currentPlayer` null (`ea-ScriptEngine.cpp:
+/// 7075-7087`). A team-name action therefore cannot see a singleton that is
+/// still inactive (`ScriptEngine::getTeamNamed`), which is why the first run
+/// creates no AIGroup.
+fn run_production_actions_on_create(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    team: usize,
+) -> io::Result<bool> {
+    let Some(script) = production_action_script(list, ctx, team) else {
+        return Ok(false);
+    };
+    let saved = (engine(list).calling_team, engine(list).current_player);
+    {
+        let e = engine(list);
+        e.calling_team = None;
+        e.current_player = None;
+    }
+    let result = execute_actions(list, ctx, &script.actions);
+    let e = engine(list);
+    (e.calling_team, e.current_player) = saved;
+    result?;
     Ok(true)
 }
 
@@ -1513,4 +1552,121 @@ fn assign_gatherer(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::body::BodyGlobals;
+    use crate::minefield::MinefieldGlobals;
+    use crate::player::PlayerList;
+    use crate::script_engine::new_map;
+    use crate::team::TeamFactory;
+    use iron_dunes_core::random::Random;
+    use iron_dunes_data::GameData;
+    use iron_dunes_map::script::{Parameter, Script, ScriptAction, ScriptList};
+    use iron_dunes_map::script_templates::{action, parameter};
+
+    fn team_parameter(name: &[u8]) -> Parameter {
+        Parameter {
+            parameter_type: parameter::TEAM,
+            initialized: true,
+            int: 0,
+            real: 0.0,
+            string: name.to_vec(),
+            coord: [0.0; 3],
+            object_status: 0,
+        }
+    }
+
+    #[test]
+    fn create_time_production_action_runs_without_a_calling_team() {
+        let mut data = GameData::default();
+        data.init_upgrade_center();
+        let mut name_keys = std::mem::take(&mut data.name_keys);
+        let mut players = PlayerList::new(&mut name_keys);
+        let mut teams = TeamFactory::default();
+        let template = crate::team::TeamTemplateInfo {
+            execute_actions: true,
+            production_condition: b"CreateAction".to_vec(),
+            ..Default::default()
+        };
+        let proto = teams.add_prototype(b"CreateTeam".to_vec(), 0, true, template, &mut name_keys);
+        let script = Script {
+            name: b"CreateAction".to_vec(),
+            comment: Vec::new(),
+            condition_comment: Vec::new(),
+            action_comment: Vec::new(),
+            is_active: true,
+            is_one_shot: false,
+            easy: true,
+            normal: true,
+            hard: true,
+            is_subroutine: false,
+            delay_evaluation_seconds: 0,
+            or_conditions: Vec::new(),
+            actions: vec![ScriptAction {
+                action_type: action::TEAM_HUNT,
+                parameters: vec![team_parameter(b"CreateTeam")],
+            }],
+            false_actions: Vec::new(),
+        };
+        let scripts = ScriptList {
+            scripts: vec![script],
+            groups: Vec::new(),
+        };
+        let mut random = Random::new(1);
+        let mut list = ObjectList::default();
+        list.scripts = Some(new_map(
+            &teams,
+            &mut name_keys,
+            &mut random,
+            &[Some(&scripts)],
+        ));
+        let mut ctx = NewObjectContext {
+            things: &data.things,
+            locomotors: &data.locomotors,
+            players: &mut players,
+            teams: &mut teams,
+            name_keys: &mut name_keys,
+            random: &mut random,
+            enable_repulsors: false,
+            frame: 0,
+            base_regen_health_percent_per_second: 0.0,
+            force_idle_frames: 0,
+            base_value_per_supply_box: 100,
+            max_tunnel_capacity: 10,
+            upgrades: &data.upgrades,
+            commands: &data.commands,
+            ai_data: &data.ai_data,
+            weapons: &data.weapons,
+            ocls: &data.ocls,
+            fx_lists: &data.fx_lists,
+            crates: &data.crates,
+            ranks: &data.ranks,
+            special_powers: &data.special_powers,
+            sciences: &data.sciences,
+            armors: &data.armor,
+            player_templates: &data.player_templates,
+            body: BodyGlobals::new(&data.global_data),
+            minefield: MinefieldGlobals::new(&data.global_data),
+            terrain: None,
+            art: None,
+        };
+
+        let before = list.ai_groups.len();
+        let team = create_inactive_team(&mut list, &mut ctx, b"CreateTeam")
+            .unwrap()
+            .expect("a team");
+        assert_eq!(ctx.teams.teams[team].prototype, proto);
+        assert!(!ctx.teams.teams[team].active);
+        // The create-time run has no calling team, so the inactive singleton
+        // cannot be found by name and creates no group.
+        assert_eq!(list.ai_groups.len(), before);
+
+        // `buildSpecificAITeam`'s second run passes the team, so the action
+        // finds it and creates the group.
+        run_production_actions(&mut list, &mut ctx, team).unwrap();
+        assert_eq!(list.ai_groups.len(), before + 1);
+    }
 }

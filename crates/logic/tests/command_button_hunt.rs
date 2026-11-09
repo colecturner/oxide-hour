@@ -740,6 +740,43 @@ fn a_special_power_hunt_waits_for_an_unready_power() {
 }
 
 #[test]
+fn a_team_hunt_button_on_an_unready_power_only_idles_once() {
+    with_game(|list, ctx, human, computer, _neutral| {
+        let human_team = ctx.players.players[human].default_team.unwrap();
+        let computer_team = ctx.players.players[computer].default_team.unwrap();
+        let hunter = spawn(list, ctx, b"AbilityHunter", human_team, [100.0, 100.0, 0.0]);
+        spawn(
+            list,
+            ctx,
+            b"EnemyCommandCenter",
+            computer_team,
+            [150.0, 100.0, 0.0],
+        );
+        partition::update(list, ctx).unwrap();
+
+        // `CommandButtonHuntUpdate::setCommandButton` calls `aiIdle` once,
+        // then its immediate update scans. The recharging ability is rejected,
+        // so neither `initiateIntent` nor `startFacing` calls `aiIdle` again.
+        let mut once = Random::from_state(ctx.random.state());
+        once.inclusive_i32(0, 60);
+        iron_dunes_logic::command_button::team_hunt_with_command_button(
+            list,
+            ctx,
+            human_team,
+            button(ctx, b"Command_Capture"),
+        )
+        .unwrap();
+
+        assert_eq!(ctx.random.state(), once.state());
+        assert_eq!(ability_state(list, hunter).target, INVALID_ID);
+        assert!(matches!(
+            ai_state(list, hunter).machine.as_ref().unwrap().state,
+            AiStateId::Idle
+        ));
+    });
+}
+
+#[test]
 fn a_carbomb_hunt_allows_neutrals_and_a_sabotage_hunt_enters_an_enemy_building() {
     with_game(|list, ctx, human, computer, neutral| {
         let human_team = ctx.players.players[human].default_team.unwrap();
