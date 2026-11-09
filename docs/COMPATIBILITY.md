@@ -5765,6 +5765,13 @@ validation are not ported.
     stores states by value and carries those fields across the re-entry.
     Kana now matches its recorded CRCs through frame 1500 and `12-11-35`
     through 900.
+33. `Player::onStructureConstructionComplete` first calls
+    `ScriptEngine::notifyOfObjectCreationOrDestruction`
+    (`reference/checkouts/ea/GeneralsMD/Code/GameEngine/Source/Common/RTS/Player.cpp:1668-1672`),
+    so object-count conditions cached while the structure was under
+    construction are evaluated again once it completes. With it the GLA
+    tech-building scripts fire on time and `00-41-30` matches its recorded
+    CRCs through frame 1000.
 
 ## Evidence and limitations
 

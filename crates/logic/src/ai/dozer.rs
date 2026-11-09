@@ -897,6 +897,12 @@ fn finish_structure(
     let o = &mut list.objects[goal];
     o.status &= !(OBJECT_STATUS_UNDER_CONSTRUCTION | OBJECT_STATUS_RECONSTRUCTING);
     o.construction_percent = CONSTRUCTION_COMPLETE;
+    // `Player::onStructureConstructionComplete` first tells the script
+    // engine the object counts changed now that the structure is real
+    // (`reference/checkouts/community/GeneralsMD/Code/GameEngine/Source/
+    // Common/RTS/Player.cpp:1632-1636`), which re-evaluates conditions that
+    // were cached while it was still under construction.
+    list.frame_object_count_changed = ctx.frame;
     remove_object_from_pathfind_map(list, ctx, goal)?;
     add_object_to_pathfind_map(list, ctx, goal);
     adjust_power_for_player(list, ctx, goal, player, true);
