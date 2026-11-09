@@ -5937,6 +5937,13 @@ validation are not ported.
     sat in the sleepy heap at "forever" and changed the order of
     equal-priority entries; the port's heap now matches the oracle's at
     every dumped frame of `18-13-02` through 2534.
+55. `SupplyWarehouseDockUpdate::action` twitches a docker that is too far
+    away by `GameLogicRandomValue(-range, range)` on each axis, where
+    `range` is the `Real` `0.4 * PATHFIND_CELL_SIZE_F`. That is the integer
+    overload, so each offset is a whole number in `-4..=4`, not a real draw
+    (`ea-SupplyWarehouseDockUpdate.cpp` 107-108; the oracle logs
+    `GetGameLogicRandomValue = -2 (-4 - 4)` at Golden frame 2620). Golden
+    matches its recorded CRCs through frame 3700.
 
 ## Evidence and limitations
 

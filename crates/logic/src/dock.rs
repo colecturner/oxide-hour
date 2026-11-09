@@ -521,6 +521,18 @@ fn gain_one_box(
     true
 }
 
+/// `SupplyWarehouseDockUpdate::action`'s failure twitch:
+/// `GameLogicRandomValue(-range, range)` with `range` a `Real` passed to
+/// the integer overload, so the offsets are whole `0.4 * PATHFIND_CELL_SIZE_F`
+/// cells in `-4..=4`.
+fn warehouse_twitch(random: &mut iron_dunes_core::random::Random) -> (f32, f32) {
+    let range = (0.4 * PATHFIND_CELL_SIZE_F) as i32;
+    (
+        random.inclusive_i32(-range, range) as f32,
+        random.inclusive_i32(-range, range) as f32,
+    )
+}
+
 /// `SupplyWarehouseDockUpdate::action`: a docker further than one of its
 /// bounding diameters twitches and is done. Otherwise it takes a box,
 /// and goes on while it can; the last box of a warehouse deleted when
@@ -541,10 +553,10 @@ fn warehouse_action(
     let close_enough = diameter * diameter;
     let (_, distance) = boundary_distance_2d(list, docker, object, 0.0);
     if distance > close_enough {
-        let range = 0.4 * PATHFIND_CELL_SIZE_F;
         let mut pos = list.objects[docker].position;
-        pos[0] += ctx.random.real_f32(-range, range);
-        pos[1] += ctx.random.real_f32(-range, range);
+        let (twitch_x, twitch_y) = warehouse_twitch(ctx.random);
+        pos[0] += twitch_x;
+        pos[1] += twitch_y;
         set_position(list, ctx, docker, pos)?;
         return Ok(false);
     }
@@ -640,5 +652,29 @@ pub(crate) fn action(
             center_action(list, ctx, object, docker, docker_ai, frames)
         }
         _ => unreachable!("a supply dock"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iron_dunes_core::random::Random;
+
+    /// `SupplyWarehouseDockUpdate.cpp:102-103`: the two failure-twitch
+    /// draws are the integer overload, not `GameLogicRandomValueReal`.
+    #[test]
+    fn a_failing_warehouse_dock_twitches_by_integer_cell_offsets() {
+        let range = (0.4 * PATHFIND_CELL_SIZE_F) as i32;
+        let mut random = Random::new(0x5EED);
+        let mut expected = Random::new(0x5EED);
+        for _ in 0..64 {
+            assert_eq!(
+                warehouse_twitch(&mut random),
+                (
+                    expected.inclusive_i32(-range, range) as f32,
+                    expected.inclusive_i32(-range, range) as f32
+                )
+            );
+        }
     }
 }
