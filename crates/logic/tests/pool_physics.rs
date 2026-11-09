@@ -137,6 +137,10 @@ fn spawn(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, pos: [f32; 3]) -
     let template = ctx.things.find_index(b"Bouncer").expect("a template");
     let object = new_object(list, ctx, template, None, 0).unwrap();
     set_position(list, ctx, object, pos).unwrap();
+    // `PhysicsBehavior`'s constructor wakes next frame
+    // (`reference/ea-PhysicsUpdate.cpp:72,234-236`), so let the creation
+    // frame pass before a test's own update integrates it.
+    update_objects(list, ctx).unwrap();
     object
 }
 

@@ -103,7 +103,8 @@ pub struct Physics {
 
 impl Physics {
     /// The constructor: at rest, with the data's mass, bouncing and
-    /// collide force. Physics is not sleepy, so it sets no wake frame.
+    /// collide force. The module wakes next frame in its own (physics)
+    /// phase; `Module::behavior` sets that wake frame.
     pub fn new(data: &PhysicsBehaviorModuleData) -> Self {
         let mut flags = 0;
         if data.allow_bouncing {
@@ -376,9 +377,11 @@ pub fn is_doing_ground_movement(
     Ok(false)
 }
 
-/// `Thing::getUnitDirectionVector2D`.
+/// `Thing::getUnitDirectionVector2D`: the x87 `fcos`/`fsin` pair
+/// (`reference/ea-Thing.cpp:100-112`, `reference/ea-wwmath.h:345-380`).
 pub(crate) fn unit_direction_2d(o: &Object) -> [f32; 2] {
-    [o.orientation.cos(), o.orientation.sin()]
+    let (sin, cos) = crate::art::sin_cos_x87(o.orientation);
+    [cos, sin]
 }
 
 /// `PartitionManager::getRelativeAngle2D`: the angle from the object's
@@ -1393,7 +1396,7 @@ const DISABLED_FREEFALL_INDEX: usize = 7;
 
 /// `Matrix3D::Rotate_X`, `_Y` and `_Z` of a rotation: about its own axes.
 fn rotate_x(m: &mut [[f32; 3]; 3], theta: f32) {
-    let (c, s) = (theta.cos(), theta.sin());
+    let (s, c) = crate::art::sin_cos_x87(theta);
     for row in m {
         let (t1, t2) = (row[1], row[2]);
         row[1] = c * t1 + s * t2;
@@ -1402,7 +1405,7 @@ fn rotate_x(m: &mut [[f32; 3]; 3], theta: f32) {
 }
 
 fn rotate_y(m: &mut [[f32; 3]; 3], theta: f32) {
-    let (c, s) = (theta.cos(), theta.sin());
+    let (s, c) = crate::art::sin_cos_x87(theta);
     for row in m {
         let (t1, t2) = (row[0], row[2]);
         row[0] = c * t1 - s * t2;
@@ -1411,7 +1414,7 @@ fn rotate_y(m: &mut [[f32; 3]; 3], theta: f32) {
 }
 
 fn rotate_z(m: &mut [[f32; 3]; 3], theta: f32) {
-    let (c, s) = (theta.cos(), theta.sin());
+    let (s, c) = crate::art::sin_cos_x87(theta);
     for row in m {
         let (t1, t2) = (row[0], row[1]);
         row[0] = c * t1 + s * t2;
@@ -1602,7 +1605,7 @@ pub(crate) fn update(
                     } else {
                         -FRAC_PI_2 + pitch_angle
                     };
-                    pitch *= remaining.sin();
+                    pitch *= crate::art::sin_cos_x87(remaining).0;
                 }
                 rotate_x(&mut rotation, p.roll_rate * factor);
                 rotate_y(&mut rotation, pitch);
@@ -1808,8 +1811,8 @@ pub(crate) fn update(
 /// local x axis. `handleBounce` uses roll zero for an upright z axis and PI
 /// for one at or below zero.
 fn set_angles_yaw_roll(yaw: f32, roll: f32) -> [[f32; 3]; 3] {
-    let (c, s) = (yaw.cos(), yaw.sin());
-    let (cr, sr) = (roll.cos(), roll.sin());
+    let (s, c) = crate::art::sin_cos_x87(yaw);
+    let (sr, cr) = crate::art::sin_cos_x87(roll);
     // Columns are the local x, y and z axes.
     let x = [c, s, 0.0];
     let y = [-s * cr, c * cr, sr];

@@ -3087,8 +3087,9 @@ fn new_object_follows_the_original() {
     // Helpers sleep forever in the normal phase of `ObjectHelper`, except
     // the weapon status helper, awake next frame in its final phase, and
     // the firing tracker, asleep in its own final phase. The body is no
-    // update module; physics, which set no wake frame here, wakes this
-    // frame in the physics phase.
+    // update module; physics wakes next frame in the physics phase
+    // (`PhysicsBehavior`'s constructor's `setWakeFrame(..., UPDATE_SLEEP_NONE)`,
+    // `reference/ea-PhysicsUpdate.cpp:72,234-236`).
     let (forever, normal, last) = (
         UPDATE_SLEEP_FOREVER,
         Phase::Normal as u32,
@@ -3107,7 +3108,7 @@ fn new_object_follows_the_original() {
             Some((forever, last)),
             Some((forever, normal)),
             None,
-            Some((7, Phase::Physics as u32)),
+            Some((8, Phase::Physics as u32)),
         ]
     );
     assert!(tank.is_selectable);
@@ -3727,7 +3728,7 @@ fn constructors_set_wake_frames_and_lifetimes_draw() {
             never,
             never,
             never,
-            Some((4, Phase::Physics as u32)),
+            Some((5, Phase::Physics as u32)),
         ]
     );
     assert_eq!(

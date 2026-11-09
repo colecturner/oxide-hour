@@ -197,6 +197,23 @@ fn spawn(
     let template = ctx.things.find_index(name).expect("a template");
     let object = new_object(list, ctx, template, None, 0).unwrap();
     set_position(list, ctx, object, pos).unwrap();
+    // These tests measure `PhysicsBehavior::onCollide`'s force in the first
+    // update after setup; the constructor wakes physics for the next frame
+    // (`reference/ea-PhysicsUpdate.cpp:72,234-236`), so pull that wake back
+    // to the creation frame here.
+    if let Some(module) = list.objects[object]
+        .modules
+        .iter()
+        .position(|m| matches!(m.state, ModuleState::Physics(_)))
+    {
+        list.sleepy_updates.set_wake_frame(
+            &mut list.objects,
+            iron_dunes_logic::update::UpdateRef { object, module },
+            ctx.frame,
+            0,
+            iron_dunes_logic::update::Phase::Physics,
+        );
+    }
     object
 }
 

@@ -184,6 +184,10 @@ fn a_tilted_object_moves_and_keeps_its_aligned_transform() {
         let rotation = list.objects[object].rotation.expect("an aligned rotation");
         assert_ne!(rotation[0][2], 0.0, "it is tilted to the slope");
         set_velocity(list, object, [1.0, 0.0, 0.0]);
+        // `PhysicsBehavior`'s constructor wakes next frame, as retail's
+        // `setWakeFrame(getObject(), UPDATE_SLEEP_NONE)` does; the frame the
+        // object is made in does not integrate it.
+        update_objects(list, ctx).unwrap();
 
         update_objects(list, ctx).unwrap();
 
@@ -212,6 +216,8 @@ fn an_object_at_rest_tilted_on_a_slope_sleeps_on_the_ground() {
         let object = spawn(list, ctx, [100.0, 100.0, 0.0]);
         set_orientation(list, ctx, object, 0.0).unwrap();
         let rotation = list.objects[object].rotation.expect("an aligned rotation");
+        // The physics update the constructor woke for the next frame.
+        update_objects(list, ctx).unwrap();
 
         update_objects(list, ctx).unwrap();
 
@@ -241,6 +247,8 @@ fn turning_a_tilted_object_keeps_its_ground_alignment_for_the_next_update() {
         let rotation = list.objects[object].rotation.expect("an aligned rotation");
         assert_eq!(list.objects[object].position, [100.0, 100.0, 16.25]);
         set_velocity(list, object, [1.0, 0.0, 0.0]);
+        // The physics update the constructor woke for the next frame.
+        update_objects(list, ctx).unwrap();
 
         update_objects(list, ctx).unwrap();
 

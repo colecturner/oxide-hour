@@ -2434,9 +2434,15 @@ impl Module {
                 wake(UPDATE_SLEEP_NONE);
                 ModuleState::Minefield(Box::new(Minefield::new(d)))
             }
-            // PhysicsUpdate.cpp; RailroadBehavior derives from it.
-            ModuleData::PhysicsBehavior(d) => ModuleState::Physics(Box::new(Physics::new(d))),
+            // PhysicsUpdate.cpp; RailroadBehavior derives from it. Both
+            // constructors wake next frame (`reference/ea-PhysicsUpdate.cpp:72,234-236`,
+            // `reference/ea-RailroadGuideAIUpdate.cpp:105-106`).
+            ModuleData::PhysicsBehavior(d) => {
+                wake(UPDATE_SLEEP_NONE);
+                ModuleState::Physics(Box::new(Physics::new(d)))
+            }
             ModuleData::RailroadBehavior(d) => {
+                wake(UPDATE_SLEEP_NONE);
                 ModuleState::Railroad(Box::new(crate::railroad::Railroad::new(d)))
             }
             // GenerateMinefieldBehavior.cpp: no wake frame.

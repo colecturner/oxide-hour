@@ -5615,6 +5615,20 @@ validation are not ported.
     digests (`PartitionManager cells <first>-<last>: %8.8X`). With this,
     `!Golden Replay #1` reproduces its recorded frame-100 CRC `D95AD196`,
     the first corpus `MSG_LOGIC_CRC` matched.
+18. `PhysicsBehavior` (and `RailroadBehavior`) constructors call
+    `setWakeFrame(UPDATE_SLEEP_NONE)` (`reference/ea-PhysicsUpdate.cpp:72,234-236`),
+    so a new object's physics first runs on the next frame rather than at
+    its creation frame's priority, which otherwise reorders the sleepy
+    update heap under a factory's production update. Movement uses the
+    x87 `Sin`/`Cos` (double precision rounded once to `Real`) in
+    `Thing::getUnitDirectionVector2D`, the physics rotations and
+    `Locomotor::locoUpdate_moveTowardsAngle`, whose
+    `desiredPos += Cos(goalAngle) * 1000.0f` is one extended-precision
+    multiply-add rounded once (`reference/ea-Locomotor.cpp:871-921`).
+    `!Golden Replay #1` then matches its recorded CRCs at frames 100 to 400;
+    frame 500 differs in the transforms of wheeled dozers. These trig
+    helpers use the platform `f64` sine and cosine; a platform-independent
+    implementation is still needed for cross-platform determinism.
 
 ## Evidence and limitations
 

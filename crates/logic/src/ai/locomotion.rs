@@ -422,9 +422,11 @@ pub(super) fn move_towards_angle(
     let min_speed = template(ctx, &locomotor).min_speed;
     if min_speed > 0.0 {
         let pos = list.objects[object].position;
+        let (sin, cos) = crate::art::sin_cos_x87(goal_angle);
+        // One x87 multiply-add per axis, rounded once on the store.
         let desired = [
-            pos[0] + goal_angle.cos() * min_speed * 2.0,
-            pos[1] + goal_angle.sin() * min_speed * 2.0,
+            (f64::from(pos[0]) + f64::from(cos) * f64::from(min_speed) * 2.0) as f32,
+            (f64::from(pos[1]) + f64::from(sin) * f64::from(min_speed) * 2.0) as f32,
             pos[2],
         ];
         let mut blocked = false;
@@ -441,9 +443,12 @@ pub(super) fn move_towards_angle(
         );
     }
     let pos = list.objects[object].position;
+    let (sin, cos) = crate::art::sin_cos_x87(goal_angle);
+    // `desiredPos.x += Cos(goalAngle) * 1000.0f` is one x87 multiply-add,
+    // rounded once on the store.
     let desired = [
-        pos[0] + goal_angle.cos() * 1000.0,
-        pos[1] + goal_angle.sin() * 1000.0,
+        (f64::from(pos[0]) + f64::from(cos) * 1000.0) as f32,
+        (f64::from(pos[1]) + f64::from(sin) * 1000.0) as f32,
         pos[2],
     ];
     let turn_rate = max_turn_rate(ctx, &locomotor, damage_state(list, object));
@@ -1232,7 +1237,8 @@ fn move_towards_position_wheels(
         } else {
             angle + turn_amount
         };
-        let offset = [target_angle.cos() * distance, target_angle.sin() * distance];
+        let (sin, cos) = crate::art::sin_cos_x87(target_angle);
+        let offset = [cos * distance, sin * distance];
         let next_pos = [pos[0] + offset[0], pos[1] + offset[1], pos[2]];
         let half_pos = [pos[0] + offset[0] / 2.0, pos[1] + offset[1] / 2.0, pos[2]];
         if !valid_movement_terrain_on_layer(
