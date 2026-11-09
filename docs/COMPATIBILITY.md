@@ -1876,7 +1876,21 @@ Sources: `ThingFactory::newObject`, the `Object` constructor,
     count of zero makes none; a non-empty roster naming no template is an
     error, as `ThingFactory::newObject` throws on a null template; no
     default team makes none. A `MobNexusContain` payload is not ported;
-    no stock map has one.
+    no stock map has one. Once an overlord's first rider is a portable
+    structure with its own contain (the Battle Bunker and its general
+    variants), `OverlordContain::getRedirectedContain` sends entering,
+    capacity, adding, counting, removal, the contained list and its
+    iteration, kick-out on capture and deletion to the rider's contain
+    (`reference/ea-OverlordContain.cpp:181-199`, `:232-248`,
+    `:293-362`, `:436-491`), so infantry ordered onto the overlord ride
+    in the bunker and are counted, ordered and evacuated there. Only when
+    the bunker itself is destroyed while riding does the port detach it
+    from the overlord directly; retail's forwarded `removeFromContain`
+    finds nothing to remove there. An `InternetHackContain` that takes a
+    rider through an object creation list or a special power runs its
+    `onContaining` auto-hack, and the hack order clears a rider's AI
+    even when it has no `HackInternetAIUpdate`, as `privateHackInternet`
+    does before its lookup fails.
 19. Minefields (`GenerateMinefieldBehavior::placeMines`, its upgrade
     implementation): once, with the mine template (the upgraded one once
     upgraded; a missing one places none), around the target (the

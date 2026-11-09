@@ -848,8 +848,9 @@ fn enter_aim(
             }
             Some(ModuleData::GarrisonContain(_) | ModuleData::ParachuteContain(_)) => None,
             Some(ModuleData::OverlordContain(_)) => {
-                let first = crate::contain::contained_items(list, container)
-                    .and_then(|items| items.first().copied());
+                // `isEnclosingContainerFor` asks the literal list's first
+                // rider, never a redirected one.
+                let first = crate::contain::first_contained_own(list, container);
                 (first != Some(object)).then_some(false)
             }
             Some(ModuleData::HelixContain(_)) => {

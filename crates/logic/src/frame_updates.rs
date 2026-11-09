@@ -7,7 +7,7 @@
 //! Update modules dispatched from [`crate::frame`] whose logic lives
 //! here rather than in the module's own port.
 use crate::body::{self, DamageInfo};
-use crate::contain::{contained_items, relationship};
+use crate::contain::relationship;
 use crate::module::{Helper, ModuleKind, ModuleState};
 use crate::object::{NewObjectContext, ObjectList};
 use crate::player::Relationship;
@@ -168,9 +168,7 @@ pub(crate) fn update_weapon_bonus(
     let mut targets = Vec::new();
     for other in found {
         targets.push(other);
-        if let Some(items) = contained_items(list, other) {
-            targets.extend_from_slice(items);
-        }
+        targets.extend(crate::ai::group::rider_list(list, ctx, other));
     }
     for target in targets {
         let thing = &ctx.things.templates[list.objects[target].template];

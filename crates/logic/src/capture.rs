@@ -293,6 +293,11 @@ pub(crate) fn remove_all_contained(
     object: usize,
     expose_stealth_units: bool,
 ) -> io::Result<()> {
+    // `OverlordContain::removeAllContained` forwards to the contain of its
+    // first rider while redirecting.
+    if let Some(rider) = crate::contain::redirected_rider(list, ctx, object) {
+        return remove_all_contained(list, ctx, rider, expose_stealth_units);
+    }
     let heal = (0..list.objects[object].modules.len()).any(|module| {
         matches!(
             module_data(list, ctx, object, module),
@@ -331,23 +336,39 @@ pub(crate) fn remove_all_contained(
 
 /// The `ContainModuleInterface::isKickOutOnCapture` check: `OpenContain`
 /// says yes, as does a `HealContain` that does not override it, while
-/// `CaveContain` and `TunnelContain` say no. Only the module the original's
-/// `m_contain` would select is used, so this stops after the first.
+/// `CaveContain` and `TunnelContain` say no. `OverlordContain` forwards to
+/// its first rider's contain while redirecting and otherwise says no. Only
+/// the module the original's `m_contain` would select is used.
 fn kick_out_contained_on_capture(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
 ) -> io::Result<()> {
-    let kick = (0..list.objects[object].modules.len()).any(|module| {
-        match module_data(list, ctx, object, module) {
-            Some(ModuleData::CaveContain(_) | ModuleData::TunnelContain(_)) => false,
-            Some(ModuleData::HealContain(_)) => true,
-            _ => matches!(
-                list.objects[object].modules[module].state,
-                ModuleState::Transport(_) | ModuleState::Garrison(_) | ModuleState::Overlord(_)
-            ),
-        }
-    });
+    // `OverlordContain::isKickOutOnCapture`.
+    if let Some(rider) = crate::contain::redirected_rider(list, ctx, object) {
+        return kick_out_contained_on_capture(list, ctx, rider);
+    }
+    let nuggets = &ctx.things.templates[list.objects[object].template].behavior_modules;
+    let Some(module) = list.objects[object]
+        .modules
+        .iter()
+        .position(|m| match m.kind {
+            ModuleKind::Behavior(i) => nuggets[i].name.ends_with(b"Contain"),
+            _ => false,
+        })
+    else {
+        return Ok(());
+    };
+    let kick = match module_data(list, ctx, object, module) {
+        Some(ModuleData::CaveContain(_) | ModuleData::TunnelContain(_)) => false,
+        // Not redirecting: `OverlordContain` says no.
+        Some(ModuleData::OverlordContain(_)) => false,
+        Some(ModuleData::HealContain(_)) => true,
+        _ => matches!(
+            list.objects[object].modules[module].state,
+            ModuleState::Transport(_) | ModuleState::Garrison(_)
+        ),
+    };
     if kick {
         remove_all_contained(list, ctx, object, true)?;
     }

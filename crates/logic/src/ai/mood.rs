@@ -12,8 +12,8 @@ use super::moving::FACTION_STRUCTURES;
 use super::{ai, ai_mut, OBJECT_STATUS_IS_USING_ABILITY, OBJECT_STATUS_SOLD};
 use super::{AAS_IDLE, AI_SLEEP, OBJECT_STATUS_AIRBORNE_TARGET, OBJECT_STATUS_STEALTHED};
 use crate::contain::{
-    contain_module_data, contained_items, is_contact_weapon, is_damage_weapon,
-    is_passenger_allowed_to_fire, relationship,
+    contain_module_data, is_contact_weapon, is_damage_weapon, is_passenger_allowed_to_fire,
+    relationship,
 };
 use crate::death::status_bit;
 use crate::game_logic::is_kind_of;
@@ -404,7 +404,7 @@ fn find_closest_enemy(
             continue; // Zero priority targets are not attacked.
         }
         // A rider of higher priority makes its container that.
-        for &rider in contained_items(list, enemy).unwrap_or_default() {
+        for rider in crate::ai::group::rider_list(list, ctx, enemy) {
             priority = priority.max(info.priority(list.objects[rider].template));
         }
         scored.push((enemy, priority, dist_sqr));

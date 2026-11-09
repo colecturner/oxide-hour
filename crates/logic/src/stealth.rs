@@ -2,9 +2,7 @@
 //! has passed, and is revealed while detected.
 
 use crate::ai::group::rider_list;
-use crate::contain::{
-    contain_module_data, contained_items, is_passenger_allowed_to_fire, relationship,
-};
+use crate::contain::{contain_module_data, is_passenger_allowed_to_fire, relationship};
 use crate::death::status_bit;
 use crate::game_logic::is_kind_of;
 use crate::module::{CommandSource, ModuleState};
@@ -96,7 +94,7 @@ pub fn receive_grant(
         contain_module_data(list, ctx, object),
         Some(ModuleData::RiderChangeContain(_))
     ) {
-        let rider = contained_items(list, object).and_then(|items| items.first().copied());
+        let rider = rider_list(list, ctx, object).first().copied();
         if let Some(rider) = rider {
             if let Some((rider_module, _)) = stealth_of(list, ctx, rider) {
                 receive_grant(list, ctx, rider, rider_module, active, frames)?;

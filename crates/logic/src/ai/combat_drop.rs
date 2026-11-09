@@ -19,7 +19,7 @@ use super::moving::{
 use super::{ai, ai_mut, layer_height};
 use crate::art::{object_transform, pristine_bone_transforms, Matrix3D};
 use crate::collide::max_height_above_position;
-use crate::contain::{contained_items, has_contain};
+use crate::contain::has_contain;
 use crate::game_logic::is_kind_of;
 use crate::locomotor::ULTRA_ACCURATE;
 use crate::minefield::bounding_circle_radius;
@@ -104,9 +104,8 @@ fn potential_rappeller(
     ctx: &NewObjectContext<'_>,
     object: usize,
 ) -> Option<usize> {
-    contained_items(list, object)?
-        .iter()
-        .copied()
+    crate::ai::group::rider_list(list, ctx, object)
+        .into_iter()
         .find(|&rider| {
             is_kind_of(
                 &ctx.things.templates[list.objects[rider].template],
@@ -774,13 +773,13 @@ fn land_on_building(
     const MAX_TO_KILL: usize = 2;
     let mut killed = 0;
     while killed < MAX_TO_KILL {
-        let enemy = contained_items(list, bldg).and_then(|items| {
-            items.iter().copied().find(|&e| {
+        let enemy = crate::ai::group::rider_list(list, ctx, bldg)
+            .into_iter()
+            .find(|&e| {
                 !list.objects[e].effectively_dead
                     && crate::contain::relationship(list, ctx, object, e)
                         == crate::player::Relationship::Enemies
-            })
-        });
+            });
         let Some(enemy) = enemy else {
             break;
         };

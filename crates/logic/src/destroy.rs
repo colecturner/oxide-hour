@@ -129,7 +129,14 @@ pub fn destroy_object(
         }
     }
     if let Some(container) = list.objects[object].contained_by {
-        crate::contain::remove_from_contain(list, ctx, container, object)?;
+        // An activated Overlord forwards `removeFromContain` to its first
+        // rider, which would not detach the rider itself. A destroyed host
+        // rider still leaves the Overlord's own list.
+        if crate::contain::redirected_rider(list, ctx, container) == Some(object) {
+            crate::contain::remove_from_contain_own(list, ctx, container, object)?;
+        } else {
+            crate::contain::remove_from_contain(list, ctx, container, object)?;
+        }
     }
     let riders: Vec<usize> = (0..list.objects.len())
         .filter(|&r| list.objects[r].contained_by == Some(object))

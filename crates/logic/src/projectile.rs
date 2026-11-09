@@ -555,7 +555,7 @@ pub(crate) fn clear_garrison(
     if d.immune_to_clear_building_attacks {
         return Ok(false);
     }
-    let riders = crate::contain::contained_items(list, other).map_or(Vec::new(), <[usize]>::to_vec);
+    let riders = crate::ai::group::rider_list(list, ctx, other);
     if riders.is_empty() {
         return Ok(false);
     }

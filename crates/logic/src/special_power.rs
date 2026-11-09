@@ -2158,12 +2158,11 @@ fn activate_spy_vision_power(
     d: &iron_dunes_data::module::SpyVisionSpecialPowerModuleData,
 ) {
     let mut duration = d.base_duration;
-    if let Some(contained) = crate::contain::contained_items(list, object) {
-        duration = duration
-            .wrapping_add((contained.len() as u32).wrapping_mul(d.bonus_duration_per_captured));
-        if duration > d.max_duration {
-            duration = d.max_duration;
-        }
+    let contained = crate::ai::group::rider_list(list, ctx, object);
+    duration =
+        duration.wrapping_add((contained.len() as u32).wrapping_mul(d.bonus_duration_per_captured));
+    if duration > d.max_duration {
+        duration = d.max_duration;
     }
     let found = (0..list.objects[object].modules.len()).find_map(|module| {
         match module_data(list, ctx, object, module) {

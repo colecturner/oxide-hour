@@ -842,21 +842,18 @@ pub(crate) fn add_to_contain(
         let_riders_upgrade_weapon_set(list, ctx, container, module);
     }
     transfer_combat_bike_weapon_timer(list, ctx, container, rider, true);
-    // InternetHackContain::onContaining: a rider with a
-    // `HackInternetAIUpdate` starts hacking at once. A generic AI rider
-    // is left alone, as `findUpdateModule` finds nothing in the original.
+    // InternetHackContain::onContaining: every rider with an AI is told to
+    // hack at once. `privateHackInternet` clears the machine and sets the
+    // command source before its `findUpdateModule` fails, so a rider
+    // without a `HackInternetAIUpdate` is left idle rather than skipped
+    // here (`ai_hack_internet` handles the missing data).
     if let Kind::InternetHack = kind {
         if let Some(ai) = list.objects[rider]
             .modules
             .iter()
             .rposition(|m| matches!(m.state, ModuleState::Ai(_)))
         {
-            if matches!(
-                module_data(list, ctx, rider, ai),
-                Some(ModuleData::HackInternetAiUpdate(_))
-            ) {
-                crate::ai::hack::ai_hack_internet(list, ctx, rider, ai, CommandSource::Ai)?;
-            }
+            crate::ai::hack::ai_hack_internet(list, ctx, rider, ai, CommandSource::Ai)?;
         }
     }
     // OverlordContain::onContaining: a portable structure turns on the
@@ -1824,17 +1821,8 @@ pub fn order_all_passengers_to_idle(
     ctx: &mut NewObjectContext<'_>,
     container: usize,
 ) -> io::Result<()> {
-    let riders = list.objects[container]
-        .modules
-        .iter()
-        .find_map(|m| match &m.state {
-            ModuleState::Transport(contain) | ModuleState::Overlord(contain) => {
-                Some(contain.contained.clone())
-            }
-            ModuleState::Garrison(state) => Some(state.contain.contained.clone()),
-            _ => None,
-        })
-        .unwrap_or_default();
+    // `getContainedItemsList` forwards while an overlord redirects.
+    let riders = crate::ai::group::rider_list(list, ctx, container);
     for rider in riders {
         let has_ai = list.objects[rider]
             .modules
@@ -1848,24 +1836,15 @@ pub fn order_all_passengers_to_idle(
 }
 
 /// `OpenContain::orderAllPassengersToHackInternet`: an Internet Center
-/// whose subdual has cleared tells each `MONEY_HACKER` rider with a
-/// `HackInternetAIUpdate` to hack again (`ActiveBody::onSubdualChange`).
+/// whose subdual has cleared tells each `MONEY_HACKER` rider with an AI to
+/// hack again (`ActiveBody::onSubdualChange`). `ai_hack_internet` handles a
+/// rider without a `HackInternetAIUpdate`, as `privateHackInternet` does.
 pub fn order_all_passengers_to_hack_internet(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     container: usize,
 ) -> io::Result<()> {
-    let riders = list.objects[container]
-        .modules
-        .iter()
-        .find_map(|m| match &m.state {
-            ModuleState::Transport(contain) | ModuleState::Overlord(contain) => {
-                Some(contain.contained.clone())
-            }
-            ModuleState::Garrison(state) => Some(state.contain.contained.clone()),
-            _ => None,
-        })
-        .unwrap_or_default();
+    let riders = crate::ai::group::rider_list(list, ctx, container);
     for rider in riders {
         if !is_kind_of(
             &ctx.things.templates[list.objects[rider].template],
@@ -1880,12 +1859,6 @@ pub fn order_all_passengers_to_hack_internet(
         else {
             continue;
         };
-        if !matches!(
-            module_data(list, ctx, rider, module),
-            Some(ModuleData::HackInternetAiUpdate(_))
-        ) {
-            continue;
-        }
         crate::ai::hack::ai_hack_internet(list, ctx, rider, module, CommandSource::Ai)?;
     }
     Ok(())
@@ -1928,21 +1901,8 @@ pub fn order_all_passengers_to_exit(
     if has_tunnel_contain(list, ctx, container) && tunnel_system(list, ctx, container).is_none() {
         return Ok(());
     }
-    let riders = if has_tunnel_contain(list, ctx, container) {
-        tunnel_system(list, ctx, container).map_or(Vec::new(), |tunnels| tunnels.contained.clone())
-    } else {
-        list.objects[container]
-            .modules
-            .iter()
-            .find_map(|m| match &m.state {
-                ModuleState::Transport(contain) | ModuleState::Overlord(contain) => {
-                    Some(contain.contained.clone())
-                }
-                ModuleState::Garrison(state) => Some(state.contain.contained.clone()),
-                _ => None,
-            })
-            .unwrap_or_default()
-    };
+    // `getContainedItemsList` forwards while an overlord redirects.
+    let riders = crate::ai::group::rider_list(list, ctx, container);
     for rider in riders {
         let Some(module) = ai_module(list, rider) else {
             continue;
@@ -2047,22 +2007,44 @@ fn exit_transport_module<'a>(
     bike.or_else(|| transport_module(list, ctx, container))
 }
 
-/// `OverlordContain::getRedirectedContain`, asked whether there is one: its
-/// first rider has a contain, once a portable structure has turned it on.
+/// `OverlordContain::getRedirectedContain`: the contain module of the first
+/// rider, once a portable structure has turned the redirection on. None
+/// while empty, while not redirecting, or when the first rider has no
+/// contain of its own.
+fn redirected_contain(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    container: usize,
+    module: usize,
+) -> Option<(usize, usize)> {
+    let ModuleState::Overlord(contain) = &list.objects[container].modules[module].state else {
+        return None;
+    };
+    if !contain.redirection_activated {
+        return None;
+    }
+    let &rider = contain.contained.first()?;
+    contain_module_index(list, ctx, rider).map(|rider_module| (rider, rider_module))
+}
+
+/// `OverlordContain::getRedirectedContain`, asked whether there is one.
 fn has_redirected_contain(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     container: usize,
     module: usize,
 ) -> bool {
-    let ModuleState::Overlord(contain) = &list.objects[container].modules[module].state else {
-        return false;
-    };
-    contain.redirection_activated
-        && contain
-            .contained
-            .first()
-            .is_some_and(|&rider| contain_module_data(list, ctx, rider).is_some())
+    redirected_contain(list, ctx, container, module).is_some()
+}
+
+/// The object's `OverlordContain` module, if it has one.
+fn overlord_module(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> Option<usize> {
+    (0..list.objects[object].modules.len()).find(|&module| {
+        matches!(
+            module_data(list, ctx, object, module),
+            Some(ModuleData::OverlordContain(_))
+        )
+    })
 }
 
 /// `OverlordContain::onDie`: with a contain on its rider, the rider dies before
@@ -2085,9 +2067,10 @@ pub(crate) fn overlord_on_die(
     transport_on_die(list, ctx, container, module, &d.transport, info)
 }
 
-/// `OverlordContain::onDelete`: with a contain on its rider, the rider's riders
-/// come out and then it does, so the base's deletion has nobody left to destroy.
-/// Without one, the base destroys its riders as a transport's are.
+/// `OverlordContain::onDelete`: with a contain on its rider, the rider's
+/// riders come out (through the rider's `removeAllContained`, in its list
+/// order), then the rider does, so the base's deletion has nobody left to
+/// destroy. Without one, the base destroys its riders as a transport's are.
 pub(crate) fn overlord_on_delete(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -2099,12 +2082,8 @@ pub(crate) fn overlord_on_delete(
         return Ok(());
     }
     let rider = overlord(list, container, module).contained[0];
-    let inside: Vec<usize> = (0..list.objects.len())
-        .filter(|&r| list.objects[r].contained_by == Some(rider))
-        .collect();
-    for passenger in inside {
-        remove_from_contain(list, ctx, rider, passenger)?;
-    }
+    // `getRedirectedContain()->removeAllContained()`.
+    crate::capture::remove_all_contained(list, ctx, rider, false)?;
     overlord(list, container, module).redirection_activated = false;
     while let Some(&rider) = overlord(list, container, module).contained.first() {
         remove_from_contain_via_iterator(list, ctx, container, module, rider, &d.transport)?;
@@ -2112,16 +2091,32 @@ pub(crate) fn overlord_on_delete(
     Ok(())
 }
 
-/// `getContainedItemsList`: those of a transport, none otherwise.
-pub(crate) fn contained_items(list: &ObjectList, container: usize) -> Option<&[usize]> {
-    list.objects[container]
-        .modules
-        .iter()
-        .find_map(|m| match &m.state {
-            ModuleState::Transport(contain) => Some(contain.contained.as_slice()),
-            ModuleState::Garrison(state) => Some(state.contain.contained.as_slice()),
-            _ => None,
-        })
+/// `friend_getRider`, the literal list's first rider: what
+/// `OverlordContain::isEnclosingContainerFor` asks, never a redirected one.
+pub(crate) fn first_contained_own(list: &ObjectList, container: usize) -> Option<usize> {
+    for module in &list.objects[container].modules {
+        match &module.state {
+            ModuleState::Transport(contain) | ModuleState::Overlord(contain) => {
+                return contain.contained.first().copied();
+            }
+            ModuleState::Garrison(state) => return state.contain.contained.first().copied(),
+            _ => {}
+        }
+    }
+    (0..list.objects.len())
+        .filter(|&rider| list.objects[rider].contained_by == Some(container))
+        .min_by_key(|&rider| (list.objects[rider].contained_by_frame, rider))
+}
+
+/// `OverlordContain::getRedirectedContain`'s rider: the first rider of a
+/// redirecting overlord, when that rider has a contain.
+pub(crate) fn redirected_rider(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    container: usize,
+) -> Option<usize> {
+    let module = overlord_module(list, ctx, container)?;
+    redirected_contain(list, ctx, container, module).map(|(rider, _)| rider)
 }
 
 /// `CaveContain`'s state, with `OpenContain`'s door.
@@ -2473,17 +2468,22 @@ pub(crate) fn contain_count(list: &ObjectList, ctx: &NewObjectContext<'_>, objec
             .filter(|rider| rider.contained_by == Some(object))
             .count();
     }
-    list.objects[object]
-        .modules
-        .iter()
-        .find_map(|m| match &m.state {
-            ModuleState::Transport(contain) | ModuleState::Overlord(contain) => {
-                Some(contain.contained.len())
+    for (module, m) in list.objects[object].modules.iter().enumerate() {
+        match &m.state {
+            ModuleState::Transport(contain) => return contain.contained.len(),
+            ModuleState::Overlord(contain) => {
+                // `OverlordContain::getContainCount` forwards to the contain
+                // of its first rider while redirecting.
+                if let Some((rider, _)) = redirected_contain(list, ctx, object, module) {
+                    return contain_count(list, ctx, rider);
+                }
+                return contain.contained.len();
             }
-            ModuleState::Garrison(state) => Some(state.contain.contained.len()),
-            _ => None,
-        })
-        .unwrap_or(0)
+            ModuleState::Garrison(state) => return state.contain.contained.len(),
+            _ => {}
+        }
+    }
+    0
 }
 
 /// `Team::evacuateTeam`: record every live member holding riders first, then
@@ -2664,6 +2664,11 @@ pub(crate) fn exit_object_via_door(
     // the exit still runs for it.
     if list.objects[rider].contained_by == Some(container) {
         remove_from_contain_via_iterator(list, ctx, container, module, rider, d)?;
+    } else if list.objects[rider].contained_by.is_some() {
+        // An activated Overlord's exit order names the Overlord, but the
+        // rider is on its redirected rider's list; `removeFromContain`
+        // forwards there.
+        remove_from_contain(list, ctx, container, rider)?;
     }
     overlord(list, container, module).door_close_countdown = d.open.door_open_time;
     if d.open.door_open_time != 0 {
@@ -2859,21 +2864,20 @@ fn leave_by_exit_path(
     Ok(())
 }
 
-/// `addToContain` of a transport, the capacity asked: a delivery's way in.
-pub(crate) fn add_to_transport(
+/// `addToContain` of whatever container the delivery reaches, the capacity
+/// asked: the virtual dispatch a delivery's way in takes, so an Overlord's
+/// redirection, an Internet Center's auto-hack and the other overrides all
+/// run.
+pub fn add_to_transport(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     container: usize,
     rider: usize,
 ) -> io::Result<()> {
-    let Some((module, d)) = transport_module(list, ctx, container) else {
+    if !is_valid_for_entering(list, ctx, container, rider, true)? {
         return Ok(());
-    };
-    let kind = Kind::Transport;
-    if is_valid_container_for(list, container, module, rider, d, kind, ctx, true) {
-        add_to_contain(list, container, module, rider, d, kind, ctx)?;
     }
-    Ok(())
+    add_entering(list, ctx, container, rider)
 }
 
 fn not_enterable(what: &str) -> io::Error {
@@ -2928,8 +2932,10 @@ pub(crate) fn is_valid_for_entering(
         }
         ModuleData::HealContain(d) => open_is_valid_for_rider(list, ctx, container, rider, &d.open),
         ModuleData::OverlordContain(d) => {
-            if has_redirected_contain(list, ctx, container, module) {
-                return Err(not_enterable("an overlord redirecting to its rider"));
+            // `OverlordContain::isValidContainerFor` forwards to the contain
+            // of its first rider while redirecting.
+            if let Some((rider_container, _)) = redirected_contain(list, ctx, container, module) {
+                return is_valid_for_entering(list, ctx, rider_container, rider, check_capacity);
             }
             transport(&d.transport, Kind::Overlord(d))
         }
@@ -3018,8 +3024,10 @@ pub(crate) fn get_contain_max(
         ModuleData::GarrisonContain(d) => d.open.contain_max,
         ModuleData::HealContain(d) => d.open.contain_max,
         ModuleData::OverlordContain(d) => {
-            if has_redirected_contain(list, ctx, container, module) {
-                return Err(not_enterable("an overlord redirecting to its rider"));
+            // `OverlordContain::getContainMax` forwards to the contain of its
+            // first rider while redirecting.
+            if let Some((rider, _)) = redirected_contain(list, ctx, container, module) {
+                return get_contain_max(list, ctx, rider);
             }
             d.transport.slot_capacity
         }
@@ -3074,8 +3082,10 @@ pub(crate) fn add_entering(
         ModuleData::GarrisonContain(d) => add_to_garrison(list, ctx, container, module, rider, d),
         ModuleData::HealContain(_) => add_to_heal(list, ctx, container, rider),
         ModuleData::OverlordContain(d) => {
-            if has_redirected_contain(list, ctx, container, module) {
-                return Err(not_enterable("an overlord redirecting to its rider"));
+            // `OverlordContain::addToContain` forwards to the contain of its
+            // first rider while redirecting.
+            if let Some((rider_container, _)) = redirected_contain(list, ctx, container, module) {
+                return add_entering(list, ctx, rider_container, rider);
             }
             add_to_contain(
                 list,
@@ -3860,9 +3870,28 @@ fn move_objects_with_me(
 }
 
 /// `Object::onDestroy`'s `removeFromContain`: a destroyed rider says
-/// goodbye to its container. A Helix's portable structure was never on
-/// the list, so the Helix only forgets which object it carried.
+/// goodbye to its container. An activated `OverlordContain` forwards
+/// unconditionally to the contain of its first rider.
 pub(crate) fn remove_from_contain(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+    rider: usize,
+) -> io::Result<()> {
+    // `OverlordContain::removeFromContain` forwards to the contain of its
+    // first rider while redirecting.
+    if let Some(module) = overlord_module(list, ctx, container) {
+        if let Some((rider_container, _)) = redirected_contain(list, ctx, container, module) {
+            return remove_from_contain(list, ctx, rider_container, rider);
+        }
+    }
+    remove_from_contain_own(list, ctx, container, rider)
+}
+
+/// `TransportContain::removeFromContain` apart from an Overlord's
+/// forwarding: the container's own list. A Helix's portable structure was
+/// never on the list, so the Helix only forgets which object it carried.
+pub(crate) fn remove_from_contain_own(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     container: usize,

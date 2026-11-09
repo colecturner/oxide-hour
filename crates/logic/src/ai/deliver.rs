@@ -16,8 +16,7 @@ use super::{ai, ai_mut, unsupported};
 use crate::art::{object_transform, pristine_bone_transforms};
 use crate::body;
 use crate::contain::{
-    contain_module_data, contained_items, exit_object_via_door, is_exit_busy,
-    is_specific_rider_free_to_exit,
+    contain_module_data, exit_object_via_door, is_exit_busy, is_specific_rider_free_to_exit,
 };
 use crate::locomotor::{ALLOW_INVALID_POSITION, PRECISE_Z_POS, ULTRA_ACCURATE};
 use crate::module::{AiCommand, AiStateId, CommandSource, ModuleKind, ModuleState};
@@ -711,7 +710,7 @@ fn update_delivering(
     if !is_close_enough_to_target(list, object, module) {
         return Ok(Status::Failure);
     }
-    let items_empty = contained_items(list, object).is_none_or(|items| items.is_empty());
+    let items_empty = crate::ai::group::rider_list(list, ctx, object).is_empty();
     let visible_done = {
         let d = deliver(list, object, module);
         d.visible_items_delivered == d.data.visible_num_bones
@@ -721,7 +720,10 @@ fn update_delivering(
         // have one, the other or both.
         return Ok(Status::Success);
     }
-    if let Some(&item) = contained_items(list, object).and_then(|items| items.first()) {
+    if let Some(item) = crate::ai::group::rider_list(list, ctx, object)
+        .first()
+        .copied()
+    {
         let fire = {
             let d = deliver(list, object, module);
             d.data.fire_weapon

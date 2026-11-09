@@ -673,8 +673,7 @@ fn attack_passengers(
         return Ok(());
     }
     // `getContainedItemsList`'s order, held while each rider's AI changes.
-    let riders =
-        crate::contain::contained_items(list, object).map_or(Vec::new(), <[usize]>::to_vec);
+    let riders = crate::ai::group::rider_list(list, ctx, object);
     for rider in riders {
         let Some(rider_module) = crate::pathfind::ai_module(list, rider) else {
             continue;

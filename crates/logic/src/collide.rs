@@ -1317,9 +1317,7 @@ fn execute_sabotage_internet_center_crate(
     crate::properties::set_disabled_until(list, ctx, other, DISABLED_HACKED, frame)?;
     // `ContainModuleInterface::iterateContained(disableHacker, frame, FALSE)`:
     // direct riders only, in their contained order, whatever their kind.
-    let riders = crate::contain::contained_items(list, other)
-        .map(<[usize]>::to_vec)
-        .unwrap_or_default();
+    let riders = crate::ai::group::rider_list(list, ctx, other);
     for rider in riders {
         crate::properties::set_disabled_until(list, ctx, rider, DISABLED_HACKED, frame)?;
     }

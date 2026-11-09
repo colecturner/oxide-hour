@@ -18,7 +18,6 @@ use super::moving::{
     internal_on_enter, machine, new_move_to, wake_up_now, MoveStatus,
 };
 use super::{ai, ai_mut};
-use crate::contain::contained_items;
 use crate::game_logic::is_kind_of;
 use crate::locomotor::ALLOW_INVALID_POSITION;
 use crate::module::{
@@ -228,7 +227,7 @@ pub(super) fn update_move_and_evacuate(
     let dead = dead || list.objects[object].effectively_dead;
     if !dead {
         if list.objects[object].disabled_mask & super::mood::DISABLED_SUBDUED == 0 {
-            let riders = contained_items(list, object).map_or(Vec::new(), <[usize]>::to_vec);
+            let riders = crate::ai::group::rider_list(list, ctx, object);
             for rider in riders {
                 if let Some(module) = crate::pathfind::ai_module(list, rider) {
                     ai_exit_from(list, ctx, rider, module, CommandSource::Ai, None)?;
