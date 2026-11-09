@@ -67,6 +67,17 @@ fn is_human(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> boo
     ctx.players.players[player].player_type == PlayerType::Human
 }
 
+/// `AIUpdateInterface::getCurrentStateID() == AI_GUARD_RETALIATE`: the
+/// pursue/approach states skip the human AI-command and computer-aircraft
+/// bail-outs while retaliating (`reference/ea-AIStates.cpp:2969-2982,
+/// 2607-2629`).
+fn guard_retaliating(list: &ObjectList, object: usize, module: usize) -> bool {
+    ai(list, object, module)
+        .machine
+        .as_ref()
+        .is_some_and(|machine| matches!(&machine.state, AiStateId::Guard(state) if state.retaliate))
+}
+
 /// `Thing::isSignificantlyAboveTerrain`.
 pub(crate) fn is_significantly_above_terrain(
     list: &ObjectList,
@@ -437,6 +448,7 @@ pub(super) fn enter_pursue(
     attack(list, object, module).pursue_move.adjusts_destination = false;
     if is_human(list, ctx, object)
         && ai(list, object, module).last_command_source == crate::module::CommandSource::Ai
+        && !guard_retaliating(list, object, module)
     {
         return Ok(Step::Success);
     }
@@ -746,16 +758,18 @@ pub(super) fn enter_approach(
     {
         return Ok(Step::Success);
     }
-    if is_human(list, ctx, object) {
-        let state = ai(list, object, module);
-        if state.last_command_source == crate::module::CommandSource::Ai
-            && !state.allowed_to_chase
-            && !is_contact_weapon(weapon)
-        {
+    if !guard_retaliating(list, object, module) {
+        if is_human(list, ctx, object) {
+            let state = ai(list, object, module);
+            if state.last_command_source == crate::module::CommandSource::Ai
+                && !state.allowed_to_chase
+                && !is_contact_weapon(weapon)
+            {
+                return Ok(Step::Failure);
+            }
+        } else if chases_no_aircraft(list, ctx, object, module, victim) {
             return Ok(Step::Failure);
         }
-    } else if chases_no_aircraft(list, ctx, object, module, victim) {
-        return Ok(Step::Failure);
     }
     if can_pursue(list, ctx, object, module, weapon, victim) {
         return Ok(Step::Success);

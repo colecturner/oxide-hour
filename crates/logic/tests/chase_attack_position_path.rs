@@ -9,6 +9,7 @@ use iron_dunes_data::GameData;
 use iron_dunes_formats::ini::LoadType;
 use iron_dunes_logic::ai::attack::ai_attack_object_with_max_shots;
 use iron_dunes_logic::ai::chase::{ai_attack_position, is_goal_pos_within_attack_range};
+use iron_dunes_logic::ai::guard::ai_guard_retaliate;
 use iron_dunes_logic::body::BodyGlobals;
 use iron_dunes_logic::frame::update_objects;
 use iron_dunes_logic::minefield::MinefieldGlobals;
@@ -105,6 +106,8 @@ fn new_game() -> Game {
     data.init_upgrade_center();
     data.load_ini(OBJECTS.as_bytes(), LoadType::Overwrite, None)
         .unwrap();
+    data.ai_data.guard_chase_unit_frames = 300;
+    data.ai_data.guard_outer_modifier_human = 1.0;
     let mut keys = std::mem::take(&mut data.name_keys);
     let mut sides = SidesList::default();
     for name in ["", "Player_1"] {
@@ -418,6 +421,42 @@ fn a_victim_attack_still_uses_the_victim_path() {
         assert!(
             distance(last, list.objects[shooter].position) > 0.0,
             "the victim attack path moved off the start"
+        );
+    });
+}
+#[test]
+fn a_human_ai_source_guard_retaliate_chases_its_aggressor() {
+    with_game(|list, ctx, own, theirs| {
+        let shooter = spawn(list, ctx, b"Shooter", own, [100.0, 100.0, 0.0]);
+        let victim = spawn(list, ctx, b"Victim", theirs, [300.0, 100.0, 0.0]);
+        pathfind::new_map(list, ctx);
+        partition::update(list, ctx).unwrap();
+        let module = ai_module(list, shooter);
+        let victim_id = list.objects[victim].id;
+        let position = list.objects[shooter].position;
+        ai_guard_retaliate(
+            list,
+            ctx,
+            shooter,
+            module,
+            victim_id,
+            position,
+            CommandSource::Ai,
+        )
+        .unwrap();
+
+        let AiStateId::Guard(guard) = &machine(list, shooter).state else {
+            panic!("the shooter did not enter guard");
+        };
+        assert!(guard.retaliate, "the retaliate guard flag is set");
+        let attack = guard
+            .attack
+            .as_ref()
+            .expect("retaliating against a human-owned unit ignores the AI source and chases");
+        assert!(
+            matches!(attack.stage, AttackStage::Pursue | AttackStage::Approach),
+            "the retaliate guard chases instead of bailing out: {:?}",
+            attack.stage
         );
     });
 }

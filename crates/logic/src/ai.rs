@@ -1474,7 +1474,14 @@ fn do_locomotor(
     let requires_constant_calling =
         dead || maintain_current_position(list, ctx, object, module, current)?;
     let [x, y, z] = list.objects[object].position;
-    let height = z - ground_height(ctx.terrain, x, y);
+    let height = z - clipped_layer_height(
+        &list.bridges,
+        &list.pathfinder,
+        ctx,
+        x,
+        y,
+        list.objects[object].layer,
+    )?;
     let o = &mut list.objects[object];
     if height > loco.airborne_targeting_height as f32 {
         o.status |= OBJECT_STATUS_AIRBORNE_TARGET;
@@ -1558,7 +1565,14 @@ fn maintain_current_position(
         // maintainCurrentPositionWings: a motive object above the terrain
         // circles its position.
         "WINGS" => {
-            let ground = ground_height(ctx.terrain, pos[0], pos[1]);
+            let ground = clipped_layer_height(
+                &list.bridges,
+                &list.pathfinder,
+                ctx,
+                pos[0],
+                pos[1],
+                list.objects[object].layer,
+            )?;
             if motive && pos[2] - ground > 0.0 {
                 locomotion::circle_over_position(list, ctx, object, module, current, p)?;
             }

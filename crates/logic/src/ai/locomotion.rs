@@ -645,7 +645,15 @@ pub(crate) fn move_towards_position(
         }
         on_path_dist_to_goal = dist;
     }
-    let mut height_above_surface = pos[2] - ground_height(ctx.terrain, pos[0], pos[1]);
+    let mut height_above_surface = pos[2]
+        - crate::ai::clipped_layer_height(
+            &list.bridges,
+            &list.pathfinder,
+            ctx,
+            pos[0],
+            pos[1],
+            list.objects[object].layer,
+        )?;
     if list.objects[object].status & OBJECT_STATUS_DECK_HEIGHT_OFFSET != 0 {
         height_above_surface -= crate::physics::carrier_deck_height(list, ctx, object);
     }

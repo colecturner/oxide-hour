@@ -1927,12 +1927,19 @@ pub(super) fn update_enter_move(
     let Some(goal) = list.find(goal_id) else {
         return Ok(EnterStatus::Ended);
     };
-    let above = |list: &ObjectList, at: usize| {
+    let above = |list: &ObjectList, at: usize| -> io::Result<bool> {
         let [x, y, z] = list.objects[at].position;
-        z - ground_height(ctx.terrain, x, y) > 0.0
+        Ok(z - crate::ai::clipped_layer_height(
+            &list.bridges,
+            &list.pathfinder,
+            ctx,
+            x,
+            y,
+            list.objects[at].layer,
+        )? > 0.0)
     };
-    let goal_above = above(list, goal);
-    let self_above = above(list, object);
+    let goal_above = above(list, goal)?;
+    let self_above = above(list, object)?;
     if list.objects[goal].contained_by.is_some() && goal_above && !self_above {
         return Ok(EnterStatus::Ended);
     }
@@ -3352,7 +3359,14 @@ fn finish_locomotor(
     let airborne_targeting_height =
         ctx.locomotors.templates[&locomotor.template].airborne_targeting_height;
     let [x, y, z] = list.objects[object].position;
-    let height = z - ground_height(ctx.terrain, x, y);
+    let height = z - crate::ai::clipped_layer_height(
+        &list.bridges,
+        &list.pathfinder,
+        ctx,
+        x,
+        y,
+        list.objects[object].layer,
+    )?;
     let o = &mut list.objects[object];
     if height > airborne_targeting_height as f32 {
         o.status |= OBJECT_STATUS_AIRBORNE_TARGET;

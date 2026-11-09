@@ -6039,6 +6039,30 @@ validation are not ported.
     order in reverse rather than the object vector. In `00-41-30` the
     oracle lists object 504 (the tank) before 505 (its turret) at frame
     2600, and the replay matches its recorded CRCs through frame 2700.
+66. `AIAttackApproachTargetState::onEnter` and
+    `AIAttackPursueTargetState::onEnter` skip their chase bail-outs (a human
+    player's unit on an AI-sourced order, a computer player's unit after an
+    airborne aircraft) while the AI's current state is `AI_GUARD_RETALIATE`
+    (`ea-AIStates.cpp` 2607-2629 and 2969-2982). In `366648` human-owned
+    object 249 retaliates at frame 2902 and approaches its attacker, and the
+    replay matches its recorded CRCs through frame 3100.
+67. The locomotor measures a unit's height above the surface with
+    `getLayerHeight(x, y, obj->getLayer())` (`ea-Locomotor.cpp` 1022-1029),
+    and `Object::isAboveTerrain` goes through `calculateHeightAboveTerrain`,
+    which resolves the object's layer too (`ea-Object.cpp` 2775-2782). On a
+    bridge this is the clipped bridge height, not the ground beneath. The
+    port uses it for the locomotor height, the physics airborne checks, the
+    airborne-target height, the `WINGS` maintain-position check and the
+    enter state's above-terrain checks. Kana's bulldozer 332 otherwise looks
+    airborne on a bridge at frame 2808 and skips its final small rotation.
+68. `Bridge::getBridgeHeight` builds a `PlaneClass` from three corners and
+    intersects it (`ea-TerrainLogic.cpp` 941-957). `Vector3::Dot_Product`
+    is written `a.X*b.X + a.Y*b.Y + a.Z*b.Z` (`ea-vector3.h` 293-298), but
+    only adding `Y*b.Y + Z*b.Z` before `X*b.X` reproduces the oracle: the
+    written order puts Kana's object 332 two ulps high at frame 2900
+    (`416A8D6F` against `416A8D6D`). The order is inferred from the oracle
+    and not yet confirmed in the disassembly. Kana then matches every
+    recorded CRC of its oracle trace, through frame 3000.
 
 ## Evidence and limitations
 

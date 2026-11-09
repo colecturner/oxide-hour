@@ -338,7 +338,12 @@ impl Bridge {
                 let oolen = inv_sqrt(len2);
                 n = n.map(|c| c * oolen);
             }
-            d = n[0] * p1[0] + n[1] * p1[1] + n[2] * p1[2];
+            // The retail build's inlined `Vector3::Dot_Product` keeps
+            // `Y*b.Y + Z*b.Z` together on the x87 stack and adds `X*b.X`
+            // last; under `_PC_24` that association is visible in the
+            // height. The left-associated form is two ulps high at Kana
+            // frame 2900, object 332.
+            d = n[0] * p1[0] + (n[1] * p1[1] + n[2] * p1[2]);
         } else {
             n = [0.0, 0.0, 1.0];
             d = 0.0;
@@ -1485,6 +1490,31 @@ mod tests {
         assert_eq!(grid.grid_space(49.0, 100.0), None);
         assert_eq!(grid.grid_space(101.0, 100.0), None);
         assert_eq!(grid.grid_space(100.0, 99.0), None);
+    }
+
+    /// Kana frame 2900 object 332 sits on this bridge. Retail's
+    /// `PlaneClass` dot product adds `Y*b.Y + Z*b.Z` before `X*b.X`;
+    /// the left-associated form puts the height two ulps high
+    /// (`reference/ea-TerrainLogic.cpp:941-957`,
+    /// `reference/ea-vector3.h:293-298`).
+    #[test]
+    fn a_bridge_height_uses_the_retail_dot_product_order() {
+        let bridge = Bridge::new(
+            b"TestBridge".to_vec(),
+            BridgeInfo {
+                from: [0.0; 3],
+                to: [0.0; 3],
+                bridge_width: 0.0,
+                from_left: [707.05066, 2911.3015, 14.728397],
+                from_right: [608.2975, 2808.996, 14.728397],
+                to_left: [839.3884, 2783.5588, 14.476561],
+                to_right: [0.0; 3],
+            },
+        );
+        let x = f32::from_bits(0x4435_6F1C);
+        let y = f32::from_bits(0x4532_A3C0);
+        let height = bridge.bridge_height(x, y).unwrap();
+        assert_eq!(height.to_bits(), 0x416A_8D6D);
     }
 
     #[test]

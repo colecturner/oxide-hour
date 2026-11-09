@@ -1514,7 +1514,15 @@ pub(crate) fn update(
         }
         ModuleKind::Helper(_) => false,
     });
-    let start_height = o.position[2] - ground_height(ctx.terrain, o.position[0], o.position[1]);
+    let start_height = o.position[2]
+        - crate::ai::clipped_layer_height(
+            &list.bridges,
+            &list.pathfinder,
+            ctx,
+            o.position[0],
+            o.position[1],
+            o.layer,
+        )?;
     let airborne_at_start = start_height > 0.0;
     let held = o.disabled_mask & DISABLED_HELD != 0;
     let significantly_above = start_height > -(3.0 * 3.0) * globals.gravity;
@@ -1731,7 +1739,16 @@ pub(crate) fn update(
             p.accel[2] += bounce_force * (1.0 / mass);
         }
         let end_pos = if held { pos } else { new_pos };
-        airborne_at_end = end_pos[2] - ground_height(ctx.terrain, end_pos[0], end_pos[1]) > 0.0;
+        airborne_at_end = end_pos[2]
+            - crate::ai::clipped_layer_height(
+                &list.bridges,
+                &list.pathfinder,
+                ctx,
+                end_pos[0],
+                end_pos[1],
+                layer,
+            )?
+            > 0.0;
         // Compared with last frame, since something holding the object may have
         // moved it. The speed tells how far it fell (v = sqrt(2*g*h)); a steep
         // fall hurts unless it is a projectile, and going down hills does not.
