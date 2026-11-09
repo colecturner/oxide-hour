@@ -18,6 +18,7 @@
 #   cp <static vc6-releaselog generalszh.exe> target/zh-trace/game/
 #   (build: CMake preset vc6-releaselog with CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
 #    and RTS_DEBUG_CRASHING=OFF)
+# ZH_EXE selects another exe in the game copy (e.g. a DEBUG_RANDOM_LOGIC build).
 # Corpus user maps go to the prefix's
 #   drive_c/users/steamuser/Documents/Command and Conquer Generals Zero Hour Data/Maps
 set -e
@@ -31,7 +32,7 @@ export WINEPREFIX="$Z/prefix" WINEDEBUG=-all PATH="$P/bin:$PATH" \
 U="$WINEPREFIX/drive_c/users/steamuser/Documents/Command and Conquer Generals Zero Hour Data"
 mkdir -p "$U/Replays/trace"; rm -f "$U/Replays/trace/"*.rep; cp "$REP" "$U/Replays/trace/"
 cd "$Z/game"; rm -rf crcdump
-wine generalszh.exe -headless -SaveDebugCRCPerFrame crcdump -DebugCRCUntilFrame "$UNTIL" \
+wine "${ZH_EXE:-generalszh.exe}" -headless -SaveDebugCRCPerFrame crcdump -DebugCRCUntilFrame "$UNTIL" \
   -LogObjectCRCs -replay 'trace/*.rep' | tee "$Z/last-run.log"
 mkdir -p "$OUT"; rm -rf "$OUT/frames"; mv crcdump "$OUT/frames"
 cp DebugLogFile_Instance0*.txt "$OUT/" 2>/dev/null || true

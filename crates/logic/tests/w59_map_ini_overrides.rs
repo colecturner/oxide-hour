@@ -9,7 +9,7 @@ use iron_dunes_data::module::ModuleData;
 use iron_dunes_data::GameData;
 use iron_dunes_formats::ini::{IniErrorKind, LoadType};
 use iron_dunes_formats::vfs::FileSystem;
-use iron_dunes_logic::map_ini::{load_map_ini, MapIniError};
+use iron_dunes_logic::map_ini::load_map_ini;
 use std::path::PathBuf;
 
 fn corpus() -> Option<PathBuf> {
@@ -164,7 +164,7 @@ fn arctic_map_ini_overrides_objects_and_settings() {
 }
 
 #[test]
-fn arctic_load_map_ini_passes_the_object_override() {
+fn arctic_load_map_ini_passes_overrides_and_map_string_table() {
     let Some(root) = corpus() else {
         return;
     };
@@ -173,16 +173,22 @@ fn arctic_load_map_ini_passes_the_object_override() {
     let mut data = GameData::default();
     load(&mut data, BASE, LoadType::Overwrite).unwrap();
     let key = b"userdata\\maps\\[rank] arctic arena zh v1\\[rank] arctic arena zh v1.map";
-    let error = load_map_ini(&mut fs, &mut data, key).unwrap_err();
-    // The Object overrides load now; the next explicit stop is the map
-    // string file, which needs GameText.
-    match error {
-        MapIniError::Unsupported { what, line } => {
-            assert!(what.contains("map string file"), "{what}");
-            assert_eq!(line, 0);
-        }
-        other => panic!("expected the map string stop, got {other:?}"),
-    }
+    let loaded = load_map_ini(&mut fs, &mut data, key).unwrap();
+    // The map's `map.str` is kept in the same call that loads `map.ini`
+    // (`reference/ea-GameLogic.cpp:2443-2449`, `reference/ea-GameText.cpp:1129-1260`).
+    assert!(loaded.map_ini);
+    let map_str = loaded
+        .map_strings
+        .as_ref()
+        .expect("the Arctic map.str was not parsed");
+    assert_eq!(
+        map_str.fetch(b"Intro - TKLyo & Domi").map(<[u16]>::to_vec),
+        Some(
+            "Arctic Arena, by DoMiNaToR & TKLyo"
+                .encode_utf16()
+                .collect()
+        )
+    );
     assert_eq!(data.things.find(b"Crane").unwrap().radar_priority, 1);
     assert!(data
         .things

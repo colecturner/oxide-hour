@@ -4,6 +4,7 @@
 // See LICENSE.md.
 //! `GameLogic::loadMapINI`: the per-map `map.ini`, `solo.ini` and `map.str`
 //! beside a map file, loaded before the map itself.
+use iron_dunes_data::game_text::MapStringTable;
 use iron_dunes_data::GameData;
 use iron_dunes_formats::ini::{IniError, IniErrorKind, LoadType};
 use iron_dunes_formats::vfs::FileSystem;
@@ -43,10 +44,16 @@ impl From<io::Error> for MapIniError {
 }
 
 /// Which optional per-map files existed and were loaded.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct LoadedMapIni {
     pub map_ini: bool,
     pub solo_ini: bool,
+    /// `TheGameText->initMapStringFile`'s table for `map.str`
+    /// (`reference/ea-GameLogic.cpp:2443-2449`), `None` when the file does
+    /// not exist. Retail keeps it in the game text manager; this port has
+    /// no live `GameText` in the replay path, so a later consumer can hand
+    /// it to [`iron_dunes_data::game_text::GameText::set_map_strings`].
+    pub map_strings: Option<MapStringTable>,
 }
 
 fn path_join(dir: &[u8], leaf: &[u8]) -> Vec<u8> {
@@ -109,17 +116,13 @@ pub fn load_map_ini(
     loaded.map_ini = load_ini_file(fs, data, &path_join(dir, b"map.ini"))?;
     loaded.solo_ini = load_ini_file(fs, data, &path_join(dir, b"solo.ini"))?;
 
+    // `TheGameText->initMapStringFile` is called only when the file
+    // exists; its parse result is ignored, so a truncated file keeps the
+    // strings before the truncation.
     let string_file = path_join(dir, b"map.str");
-    if fs.resolve(&string_file)?.is_some() {
-        // `GameTextManager::initMapStringFile` is not ported; loading the
-        // string file would silently drop every label it defines.
-        return Err(MapIniError::Unsupported {
-            what: format!(
-                "map string file {} (GameText::initMapStringFile)",
-                String::from_utf8_lossy(&string_file)
-            ),
-            line: 0,
-        });
+    let mut bytes = Vec::new();
+    if fs.copy(&string_file, &mut bytes)?.is_some() {
+        loaded.map_strings = Some(MapStringTable::parse(&bytes));
     }
     Ok(loaded)
 }

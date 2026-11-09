@@ -5343,9 +5343,14 @@ validation are not ported.
    waypoints. `crates/logic/src/map_ini.rs` ports `GameLogic::loadMapINI`
    (`reference/ea-GameLogic.cpp:2420-2448`): `map.ini`, then `solo.ini`,
    with `INI_LOAD_CREATE_OVERRIDES`. Override kinds the game-data loaders
-   cannot create, and any `map.str`, stop with an explicit unsupported
-   error; the corpus map `[RANK] Arctic Arena ZH v1` stops at its `Object`
-   override.
+   cannot create still stop with an explicit unsupported error. A `map.str`
+   beside the map is parsed like `GameTextManager::initMapStringFile`
+   (`reference/ea-GameText.cpp:821-859`, `:1161-1260`): labels, quoted and
+   multiline strings, escapes, `END`, the wave token and retail's ignored
+   parse failure. `LoadedMapIni.map_strings` carries the table;
+   `GameText::set_map_strings` installs it, and `GameText::fetch` then
+   consults it after the CSF table (`:1285-1290`); the corpus
+   map `[RANK] Arctic Arena ZH v1` loads its `Object` overrides and map.str.
 6b. `crates/logic/src/ai/group.rs` keeps `TheAI`'s group list on
    `ObjectList`: ids come from `++m_nextGroupID` starting at 1 and are never
    reused, `AIGroup::add` moves an object out of its previous group (an

@@ -10,7 +10,7 @@ use iron_dunes_formats::ini::LoadType;
 use iron_dunes_formats::vfs::{
     portable_map_path_to_real_map_path, replay_value_to_portable_map_path, FileSystem, USER_MAP_DIR,
 };
-use iron_dunes_logic::map_ini::{load_map_ini, MapIniError};
+use iron_dunes_logic::map_ini::load_map_ini;
 use std::path::{Path, PathBuf};
 
 fn corpus() -> Option<PathBuf> {
@@ -130,7 +130,7 @@ fn user_map_scan_derives_retail_metadata() {
 }
 
 #[test]
-fn arctic_map_ini_loads_overrides_before_the_map_string_stop() {
+fn arctic_map_ini_loads_overrides_and_map_string_table() {
     let Some(root) = corpus() else {
         return;
     };
@@ -169,16 +169,24 @@ End
         },
         "arctic arena",
     );
-    let error = load_map_ini(&mut fs, &mut data, &key).unwrap_err();
-    // The Object overrides load now; the next real stop is the map string
-    // file, which needs GameText.
-    match error {
-        MapIniError::Unsupported { what, line } => {
-            assert!(what.contains("map string file"), "{what}");
-            assert_eq!(line, 0);
-        }
-        other => panic!("expected the map string stop, got {other:?}"),
-    }
+    let loaded = load_map_ini(&mut fs, &mut data, &key).unwrap();
+    // The map's own `map.str` is parsed into `LoadedMapIni.map_strings`,
+    // which `GameText::fetch` consults after the CSF table
+    // (`reference/ea-GameText.cpp:1129-1260`, `:1285-1290`).
+    assert!(loaded.map_ini);
+    assert!(!loaded.solo_ini);
+    let map_str = loaded
+        .map_strings
+        .as_ref()
+        .expect("the Arctic map.str was not parsed");
+    assert_eq!(
+        map_str.fetch(b"Intro - TKLyo & Domi").map(<[u16]>::to_vec),
+        Some(
+            "Arctic Arena, by DoMiNaToR & TKLyo"
+                .encode_utf16()
+                .collect()
+        )
+    );
     // The Weather and WaterTransparency overrides copied their masters and
     // were applied; fields the map omits keep the master values.
     let weather = data.water.weather.as_ref().unwrap();
@@ -225,7 +233,7 @@ fn tansooo_has_no_map_ini_or_string_file() {
 }
 
 #[test]
-fn supported_override_block_loads_and_map_str_is_an_explicit_stop() {
+fn supported_override_block_loads_and_map_str_table() {
     let root = temp_root("supported");
     let mut fs = FileSystem::open(&root, None).unwrap();
     fs.set_user_data_root(&root);
@@ -248,16 +256,20 @@ fn supported_override_block_loads_and_map_str_is_an_explicit_stop() {
     std::fs::remove_file(root.join("Maps").join("tiny").join("map.ini")).unwrap();
     std::fs::write(
         root.join("Maps").join("tiny").join("map.str"),
-        b"Intro\nHello\nEnd\n",
+        b"Intro\n\"Hello\"\nEnd\n",
     )
     .unwrap();
-    let error = load_map_ini(&mut fs, &mut data, map).unwrap_err();
-    match error {
-        MapIniError::Unsupported { what, line } => {
-            assert!(what.contains("map string file"), "{what}");
-            assert_eq!(line, 0);
-        }
-        other => panic!("expected an unsupported stop, got {other:?}"),
-    }
+    let loaded = load_map_ini(&mut fs, &mut data, map).unwrap();
+    assert!(!loaded.map_ini);
+    let map_str = loaded.map_strings.as_ref().expect("map.str was not parsed");
+    assert_eq!(
+        map_str.fetch(b"intro").map(<[u16]>::to_vec),
+        Some(String::from("Hello").encode_utf16().collect())
+    );
+
+    // Without a map.str the optional table is absent, not empty.
+    std::fs::remove_file(root.join("Maps").join("tiny").join("map.str")).unwrap();
+    let loaded = load_map_ini(&mut fs, &mut data, map).unwrap();
+    assert_eq!(loaded.map_strings, None);
     let _ = temp_root("cleanup");
 }
