@@ -175,7 +175,11 @@ pub(crate) fn normalize(v: [f32; 3]) -> [f32; 3] {
     if len2 == 0.0 {
         return v;
     }
-    let inverse = 1.0 / len2.sqrt();
+    // `Vector3::Normalize` uses `WWMath::Inv_Sqrt`, not a hardware
+    // reciprocal square root: the approximation leaves the length one ulp
+    // short and the transform matrix's z axis with it
+    // (`reference/ea-vector3.h:417-428`).
+    let inverse = iron_dunes_core::fast_math::inv_sqrt(len2);
     v.map(|c| c * inverse)
 }
 

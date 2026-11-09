@@ -507,8 +507,10 @@ fn upgrade_implementation(
                 .name
                 .as_slice()
             {
-                // The weapon set chooser picks the upgraded set later.
-                b"WeaponSetUpgrade" => made.weapon_set_flags |= WEAPONSET_PLAYER_UPGRADE,
+                // `WeaponSetUpgrade::upgradeImplementation` calls
+                // `setWeaponSetFlag`, which rebuilds the set at once
+                // (`ea-WeaponSetUpgrade.cpp:56`, `ea-Object.cpp:3054-3063`).
+                b"WeaponSetUpgrade" => {}
                 // `setWeaponBonusCondition(WEAPONBONUSCONDITION_PLAYER_UPGRADE)`:
                 // applied after the borrow of `made` ends.
                 b"WeaponBonusUpgrade" => {}
@@ -539,6 +541,11 @@ fn upgrade_implementation(
                     }
                 }
                 _ => {}
+            }
+            if ctx.things.templates[list.objects[object].template].behavior_modules[i].name
+                == b"WeaponSetUpgrade"
+            {
+                crate::object::set_weapon_set_flag(list, ctx, object, WEAPONSET_PLAYER_UPGRADE);
             }
             if ctx.things.templates[list.objects[object].template].behavior_modules[i].name
                 == b"WeaponBonusUpgrade"

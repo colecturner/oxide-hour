@@ -6100,6 +6100,18 @@ validation are not ported.
     and 3280 and detonate at 3281 instead of the oracle's 3283.
     `tools/retail_per_frame_crc.sh` produces the oracle's per-frame object
     CRCs that showed it.
+73. `WeaponSetUpgrade::upgradeImplementation` calls
+    `Object::setWeaponSetFlag(WEAPONSET_PLAYER_UPGRADE)`
+    (`ea-WeaponSetUpgrade.cpp` 51-57), which sets the flag and rebuilds the
+    weapon set at once through `WeaponSet::updateWeaponSet`
+    (`ea-Object.cpp` 3054-3063). In `18-13-02` the upgraded Rangers then
+    carry their advanced rifle and flash-bang set from frame 2904, and the
+    replay matches its recorded CRCs through frame 4400.
+74. `Vector3::Normalize` scales by `WWMath::Inv_Sqrt(len2)`
+    (`ea-vector3.h` 417-428), the fast inverse square root of `wwmath.h`,
+    not `1 / sqrt`. The port's projectile normalisation uses the same
+    approximation; in `05-01-50` it makes missiles 517 and 518's transforms
+    match the oracle's per-frame CRCs at frames 3396-3398.
 
 ## Evidence and limitations
 
