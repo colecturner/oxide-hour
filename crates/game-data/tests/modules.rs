@@ -588,7 +588,7 @@ End
     };
     assert_eq!(jet.ai.locomotor_sets[0], [b]);
     assert_eq!((jet.attacking_locomotor, jet.returning_locomotor), (6, 0));
-    assert_eq!(jet.out_of_ammo_damage_per_second, 0.1);
+    assert_eq!(jet.out_of_ammo_damage_per_second, 10.0 * 0.01);
     assert!(jet.needs_runway && jet.keeps_parking_space_when_airborne);
     assert_eq!(jet.lockon_angle_spin, 720.0);
 
@@ -1083,7 +1083,7 @@ End
     };
     assert_eq!(topple.topple_fx, Some(name_key(&data, b"FX_A")));
     assert_eq!(topple.bounce_fx, None);
-    assert_eq!(topple.initial_velocity_percent, 0.4);
+    assert_eq!(topple.initial_velocity_percent, 40.0 * 0.01);
     assert!(topple.kill_when_start_toppled && topple.kill_when_toppled);
     assert_eq!(topple.stump_name, b"Stump");
     let ModuleData::VeterancyGainCreate(veterancy) = module_data(&data, b"Tree", 3) else {
@@ -1371,7 +1371,7 @@ End
     let ModuleData::CashBountyPower(bounty) = module_data(&data, b"Command", 3) else {
         panic!()
     };
-    assert_eq!(bounty.default_bounty, 0.2);
+    assert_eq!(bounty.default_bounty, 20.0 * 0.01);
     let ModuleData::SpyVisionSpecialPower(spy) = module_data(&data, b"Command", 4) else {
         panic!()
     };
@@ -1492,7 +1492,7 @@ End
     };
     assert_eq!(counter.volley_size, 2);
     assert!((counter.volley_arc_angle - std::f32::consts::FRAC_PI_2).abs() < 1e-6);
-    assert_eq!(counter.evasion_rate, 0.3);
+    assert_eq!(counter.evasion_rate, 30.0 * 0.01);
     assert_eq!(counter.volley_velocity_factor, 1.0);
     assert_eq!(
         counter.upgrade_mux.activation_upgrade_names,
@@ -1703,7 +1703,7 @@ End
     let ModuleData::DumbProjectileBehavior(projectile) = module_data(&data, b"Depot", 7) else {
         panic!()
     };
-    assert_eq!(projectile.first_percent_indent, 0.3);
+    assert_eq!(projectile.first_percent_indent, 30.0 * 0.01);
     assert_eq!(
         projectile.garrison_hit_kill_fx,
         Some(name_key(&data, b"FX_A"))
@@ -1716,7 +1716,7 @@ End
     // Values from `GameData.ini` apply only when the block leaves them out.
     assert_eq!(minefield.mines_per_square_foot(0.01), 0.02);
     assert_eq!(minefield.distance_around_object(40.0), 40.0);
-    assert_eq!(minefield.random_jitter, 0.1);
+    assert_eq!(minefield.random_jitter, 10.0 * 0.01);
     assert!(minefield.border_only && minefield.smart_border_skip_interior);
     assert_eq!(
         minefield.upgrade_mux.activation_upgrade_names,
@@ -2578,7 +2578,7 @@ End
             hole.worker_respawn_delay,
             hole.hole_health_regen_percent_per_second
         ),
-        (b"Worker".as_slice(), 30.0, 0.05)
+        (b"Worker".as_slice(), 30.0, 5.0 * 0.01)
     );
     let ModuleData::SpyVisionUpdate(spy) = module_data(&data, b"Crates", 9) else {
         panic!()
@@ -2726,7 +2726,7 @@ End
             mines.health_percent_to_drain_per_second,
             mines.ocl
         ),
-        (0b100, 0.1, ocl)
+        (0b100, 10.0 * 0.01, ocl)
     );
     let ModuleData::NeutronMissileUpdate(missile) = module_data(&data, b"Center", 4) else {
         panic!()

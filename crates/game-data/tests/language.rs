@@ -191,7 +191,7 @@ fn parses_the_stock_language_and_videos() {
     );
     assert_eq!(
         (info.offset_x, info.offset_y),
-        (Offset::Percent(-0.2), Offset::Pixel(-10))
+        (Offset::Percent(-20.0 * 0.01), Offset::Pixel(-10))
     );
     // An unquoted comment keeps its first word.
     let first = &data.videos[0];

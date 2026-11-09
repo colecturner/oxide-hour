@@ -130,6 +130,11 @@ fn token_op(ini: &mut Ini<'_>, op: &str) -> Option<String> {
 
 #[test]
 fn tokens_and_scanners_match_both_upstream_cpp_tokenizers() {
+    // `tools/generate_ini_fixtures.py` compiles both upstream tokenizers.
+    // Its percent scanner follows the retail binary, which emits
+    // `scanPercentToReal`'s `value / 100.0f` as `value * 0.01f`: the oracle
+    // logs `HealthBonus_Veteran = 120%` as 0x3F999999, where a true division
+    // gives 0x3F99999A (target/retail-traces/366648-team/DebugLogFile_Instance0*.txt).
     let mut count = 0;
     for row in include_str!("fixtures/ini_tokens.txt").lines() {
         let mut fields = row.split('|');
@@ -197,7 +202,9 @@ fn scanners_match_sscanf_and_ini_rules() {
     assert_eq!(scan_real(b"2e"), Some(2.0));
     assert_eq!(scan_real(b"-.e1"), None);
     assert_eq!(scan_percent_to_real(b"12.5%"), Some(0.125));
-    assert_eq!(scan_percent_to_real(b"10"), Some(0.1));
+    // Retail emits the source division as a multiply by the f32 0.01; see
+    // the oracle evidence on `scan_percent_to_real`.
+    assert_eq!(scan_percent_to_real(b"10"), Some(10.0 * 0.01));
     assert_eq!(scan_bool(b"YeS"), Some(true));
     assert_eq!(scan_bool(b"no"), Some(false));
     assert_eq!(scan_bool(b"1"), None);

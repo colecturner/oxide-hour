@@ -19,6 +19,10 @@ use iron_dunes_logic::upgrade::on_build_complete;
 use iron_dunes_map::sides::{SidesInfo, SidesList};
 use std::io::ErrorKind;
 
+/// `Percentage = -10%` through the retail percent scanner (a multiply by
+/// `0.01f`, not a division by `100.0f`).
+const VEHICLE_COST_CHANGE: f32 = -10.0 * 0.01;
+
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
   Side = America
@@ -190,7 +194,7 @@ fn destroying_an_upgraded_refinery_removes_its_cost_change() {
         assert_eq!(changes.len(), 1);
         assert_eq!(
             (changes[0].kind_of, changes[0].percent, changes[0].ref_count),
-            (kind_of_bit("VEHICLE"), -0.1, 1)
+            (kind_of_bit("VEHICLE"), VEHICLE_COST_CHANGE, 1)
         );
 
         let result = destroy_object(list, ctx, refinery);
@@ -228,7 +232,8 @@ fn destroying_the_same_refinery_again_leaves_an_unrelated_change() {
             ctx.players.players[1].kind_of_production_cost_changes,
             before
         );
-        ctx.players.players[1].remove_kind_of_production_cost_change(kind_of_bit("VEHICLE"), -0.1);
+        ctx.players.players[1]
+            .remove_kind_of_production_cost_change(kind_of_bit("VEHICLE"), VEHICLE_COST_CHANGE);
         assert_eq!(
             ctx.players.players[1].kind_of_production_cost_changes,
             before
@@ -256,7 +261,7 @@ fn two_refineries_count_their_change_and_each_destruction_removes_one() {
         assert_eq!(changes.len(), 1);
         assert_eq!(
             (changes[0].kind_of, changes[0].percent, changes[0].ref_count),
-            (kind_of_bit("VEHICLE"), -0.1, 2)
+            (kind_of_bit("VEHICLE"), VEHICLE_COST_CHANGE, 2)
         );
 
         destroy_object(list, ctx, first).unwrap();
@@ -264,7 +269,7 @@ fn two_refineries_count_their_change_and_each_destruction_removes_one() {
         assert_eq!(changes.len(), 1);
         assert_eq!(
             (changes[0].kind_of, changes[0].percent, changes[0].ref_count),
-            (kind_of_bit("VEHICLE"), -0.1, 1)
+            (kind_of_bit("VEHICLE"), VEHICLE_COST_CHANGE, 1)
         );
 
         destroy_object(list, ctx, second).unwrap();
@@ -314,7 +319,7 @@ fn capture_moves_the_change_and_destruction_takes_it_from_the_new_owner() {
         assert_eq!(changes.len(), 1);
         assert_eq!(
             (changes[0].kind_of, changes[0].percent, changes[0].ref_count),
-            (kind_of_bit("VEHICLE"), -0.1, 1)
+            (kind_of_bit("VEHICLE"), VEHICLE_COST_CHANGE, 1)
         );
         assert!(upgrade_executed(list, refinery));
 

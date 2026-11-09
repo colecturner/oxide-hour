@@ -375,7 +375,7 @@ fn a_shrubbery_at_the_new_position_topples_with_the_inertia() {
         let t = topple(list, shrub);
         assert_eq!(t.state, ToppleState::Falling);
         assert_eq!(t.angular_velocity, 2.375);
-        assert_eq!(t.angular_acceleration, 0.95);
+        assert_eq!(t.angular_acceleration, 4.75 * (20.0 * 0.01));
         assert_eq!(t.options, 1);
         assert!((t.topple_direction[0] - 0.6).abs() < 1e-6);
         assert!((t.topple_direction[1] - 0.8).abs() < 1e-6);

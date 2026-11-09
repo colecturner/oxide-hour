@@ -30,7 +30,10 @@ MouseCursor NotACursor
     load(&mut data, text).unwrap();
     let mouse = &data.mouse;
     assert_eq!(mouse.tooltip_font_name, b"Arial");
-    assert_eq!((mouse.tooltip_width, mouse.current_redraw_mode), (0.2, 2));
+    assert_eq!(
+        (mouse.tooltip_width, mouse.current_redraw_mode),
+        (20.0 * 0.01, 2)
+    );
     assert_eq!(mouse.drag_tolerance_3d, 5);
     assert_eq!(mouse.tooltip_color_background.alpha, 127);
     let index = Mouse::cursor_index(b"AttackMove").unwrap();

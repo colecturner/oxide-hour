@@ -453,10 +453,12 @@ pub fn scan_real(token: &[u8]) -> Option<f32> {
     std::str::from_utf8(&token[..end]).ok()?.parse().ok()
 }
 
-/// `INI::scanPercentToReal`: `scanReal(token) / 100`, in single precision as
-/// `setFPMode` sets the x87 unit to 24-bit precision before every load.
+/// `INI::scanPercentToReal`: `value / 100.0f` in the source, which the
+/// retail compiler emits as a multiply by the `Real` constant `0.01f`. The
+/// oracle's `HealthBonus_Veteran = 120%` is `0x3F999999`, the product
+/// `120 * 0.01f`, where a true division gives `0x3F99999A`.
 pub fn scan_percent_to_real(token: &[u8]) -> Option<f32> {
-    scan_real(token).map(|value| value / 100.0)
+    scan_real(token).map(|value| value * 0.01)
 }
 
 /// `INI::scanBool`: `yes` or `no`, any case.

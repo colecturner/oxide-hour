@@ -63,7 +63,7 @@ fn audio_events_follow_the_original() {
     assert_eq!(AUDIO_PRIORITY_NAMES[boom.priority], "NORMAL");
     assert_eq!((boom.sound_type_bits, boom.control), (0x106, 0x2));
     assert_eq!(boom.min_distance, 175.0);
-    assert_eq!(boom.volume, 0.8);
+    assert_eq!(boom.volume, 80.0 * 0.01);
     let speech = audio.find(b"Speech").unwrap();
     assert_eq!(speech.sound_type, AudioType::Streaming);
     assert_eq!(speech.filename, b"speech.wav");
@@ -104,7 +104,10 @@ End
         (1, 0)
     );
     assert_eq!(settings.preferred_3d_provider[4], b"Miles");
-    assert_eq!((settings.fade_audio_frames, settings.min_volume), (30, 0.4));
+    assert_eq!(
+        (settings.fade_audio_frames, settings.min_volume),
+        (30, 40.0 * 0.01)
+    );
     assert_eq!(
         data.audio.misc.sound("GUIClickSound"),
         Some(&b"GUIClick"[..])
@@ -162,7 +165,10 @@ fn parses_the_stock_audio_events() {
         (effect.limit, effect.priority, effect.sound_type_bits),
         (4, 3, 0x21)
     );
-    assert_eq!((effect.min_volume, effect.max_distance), (0.4, 800.0));
+    assert_eq!(
+        (effect.min_volume, effect.max_distance),
+        (40.0 * 0.01, 800.0)
+    );
     let settings = &audio.settings;
     assert_eq!(
         (
@@ -180,7 +186,7 @@ fn parses_the_stock_audio_events() {
         (settings.max_cache_size, settings.fade_audio_frames),
         (4_194_304, 60)
     );
-    assert_eq!(settings.relative_2d_volume, -0.1);
+    assert_eq!(settings.relative_2d_volume, -10.0 * 0.01);
     // Two of the miscellaneous sounds are left unset.
     let unset = audio.misc.sounds.iter().filter(|s| s.is_empty()).count();
     assert_eq!(unset, 2);

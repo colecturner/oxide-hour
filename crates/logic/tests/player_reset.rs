@@ -116,7 +116,7 @@ fn a_second_new_game_resets_the_previous_mission() {
         fixture.players.players[1]
             .production_cost_changes
             .get(&tank),
-        Some(&0.8)
+        Some(&(80.0 * 0.01))
     );
     assert_eq!(fixture.players.players[0].default_team, Some(0));
     assert_eq!(fixture.players.players[1].default_team, Some(1));
@@ -154,7 +154,7 @@ fn a_second_new_game_resets_the_previous_mission() {
         fixture.players.players[1]
             .production_cost_changes
             .get(&tank),
-        Some(&0.8)
+        Some(&(80.0 * 0.01))
     );
 
     // A shared power asked for after the reset starts at the current

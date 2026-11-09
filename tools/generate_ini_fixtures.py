@@ -317,6 +317,27 @@ TOKEN_FUNCTIONS = ['const char* INI::getNextToken(', 'const char* INI::getNextTo
                    'Int INI::scanInt(', 'UnsignedInt INI::scanUnsignedInt(', 'Real INI::scanReal(',
                    'Real INI::scanPercentToReal(', 'Bool INI::scanBool(']
 
+PERCENT_FUNCTION = 'Real INI::scanPercentToReal('
+
+
+def retail_percent_scanner(source):
+    """Model the retail binary's `scanPercentToReal`.
+
+    The source divides by 100.0f, but the retail compiler emits a multiply by
+    the Real reciprocal 0.01f. The oracle logs the stock
+    `HealthBonus_Veteran = 120%` as bits 0x3F999999 (120 * 0.01f); a true
+    division gives 0x3F99999A. Both upstream snapshots spell the expression
+    `value / 100.0f` (the community one inlines `scanReal(token)`).
+    """
+    if source.count('/ 100.0f') != 1:
+        raise RuntimeError('unexpected scanPercentToReal body: ' + source)
+    return source.replace('/ 100.0f', '* 0.01f')
+
+
+def token_function(ini, signature):
+    source = function(ini, signature)
+    return retail_percent_scanner(source) if signature == PERCENT_FUNCTION else source
+
 
 def compile_and_run(directory, unit, args, stdin=None):
     cpp = Path(directory) / 'oracle.cpp'
@@ -335,7 +356,7 @@ def token_fixture(directory):
     outputs = []
     for name, shim in (('ea', EA_TOKEN_INI), ('community', COMMUNITY_TOKEN_INI)):
         ini = snapshot(f'{name}-INI.cpp')
-        unit = TOKEN_COMMON + shim + '\n'.join(function(ini, f) for f in TOKEN_FUNCTIONS)
+        unit = TOKEN_COMMON + shim + '\n'.join(token_function(ini, f) for f in TOKEN_FUNCTIONS)
         outputs.append(compile_and_run(directory, unit + TOKEN_DRIVER, [], stdin))
     if outputs[0] != outputs[1]:
         raise RuntimeError('EA and community INI tokenizers disagree')

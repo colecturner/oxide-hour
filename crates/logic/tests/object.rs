@@ -3950,7 +3950,10 @@ fn granted_upgrades_reach_the_upgrade_modules() {
         .all(|m| m.upgrade.as_ref().is_none_or(|u| u.executed)));
     let changes = &ctx.players.players[1].kind_of_production_cost_changes;
     assert_eq!(changes.len(), 1);
-    assert_eq!((changes[0].percent, changes[0].ref_count), (-0.1, 2));
+    assert_eq!(
+        (changes[0].percent, changes[0].ref_count),
+        (-10.0 * 0.01, 2)
+    );
     // The radar upgrade is complete for the player, so the alternate set.
     assert_eq!(object.command_set_override, b"Fancy");
     // Both triggers, no conflict: the first command set upgrade ran too,
@@ -4751,12 +4754,14 @@ fn a_minefield_rings_its_object_once_upgraded() {
     let radius = 80.0f32;
     let pi = std::f32::consts::PI;
     let inc = 2.0 * pi / 9.0;
+    // FieldMine's bounding radius (30) times the retail-parsed 10% jitter.
+    let mine_jitter = 30.0 * (10.0 * 0.01);
     let mines: Vec<_> = list.objects[1..].iter().collect();
     assert_eq!(mines.len(), 9);
     let mut angle = 0.0f32;
     for made in &mines {
-        let x = 100.0 + radius * angle.cos() + expected.real_f32(-3.0, 3.0);
-        let y = 200.0 + radius * angle.sin() + expected.real_f32(-3.0, 3.0);
+        let x = 100.0 + radius * angle.cos() + expected.real_f32(-mine_jitter, mine_jitter);
+        let y = 200.0 + radius * angle.sin() + expected.real_f32(-mine_jitter, mine_jitter);
         let orient = expected.real_f32(-pi, pi);
         assert_eq!(made.template, mine);
         assert_eq!(made.team, player);

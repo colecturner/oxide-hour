@@ -182,7 +182,7 @@ End
     load(&mut data, "Armor Tank\n  Armor = LASER 10%\nEnd\n").unwrap();
     let tank = &data.armor.templates[&1];
     assert_eq!(tank.damage_coefficient[0], 1.0);
-    assert_eq!(tank.damage_coefficient[7], 0.1);
+    assert_eq!(tank.damage_coefficient[7], 10.0 * 0.01);
 
     let unknown = "Armor X\n  Armor = FLESHY_SNIPER 10%\nEnd\n";
     assert_eq!(
@@ -452,7 +452,7 @@ End
     assert_eq!(america.preferred_color.blue, 1.0);
     assert_eq!(america.starting_units[9], b"Dozer Unit");
     assert_eq!(america.intrinsic_sciences, [1, 3]);
-    assert_eq!(america.production_cost_changes[&21], 0.8);
+    assert_eq!(america.production_cost_changes[&21], 80.0 * 0.01);
     assert_eq!(america.production_time_changes[&21], -0.5);
     assert_eq!(america.production_veterancy_levels[&22], 1);
 
@@ -2101,7 +2101,7 @@ End
     assert_eq!(global.max_camera_height, 300.0);
     let ambient = global.terrain_lighting[2][0].ambient;
     assert_eq!((ambient.red, ambient.green, ambient.blue), (1.0, 0.0, 0.2));
-    assert_eq!(global.health_bonus[1], 1.2);
+    assert_eq!(global.health_bonus[1], 120.0 * 0.01);
     assert_eq!(global.weapon_bonus_set[1], [1.1, 1.0, 1.0, 1.5, 1.0]);
     assert_eq!(global.weapon_bonus_set[0], [1.0; 5]);
     assert_eq!(
@@ -2526,7 +2526,7 @@ fn parses_stock_files_in_engine_order() {
     );
     assert_eq!(
         human.damage_coefficient[damage_type_from_name(b"ARMOR_PIERCING").unwrap()],
-        0.1
+        10.0 * 0.01
     );
     let none_key = key(&mut data, b"NoArmor");
     let none = &data.armor.templates[&none_key];
