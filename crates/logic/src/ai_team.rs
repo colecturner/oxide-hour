@@ -20,7 +20,7 @@ use crate::module::{
 };
 use crate::object::{NewObjectContext, ObjectId, ObjectList, INVALID_ID};
 use crate::pathfind::{ai_module, PATHFIND_CELL_SIZE_F};
-use crate::player::{AiKind, Relationship};
+use crate::player::{AiKind, Relationship, DIFFICULTY_EASY, DIFFICULTY_HARD, DIFFICULTY_NORMAL};
 use crate::script_engine::{
     engine, evaluate_conditions_for_player, find_script_by_name, friend_execute_action,
     notify_of_team_destruction,
@@ -64,8 +64,9 @@ fn proto_of(ctx: &NewObjectContext<'_>, team: usize) -> usize {
 }
 
 /// `TeamPrototype::evaluateProductionCondition`: no script, or one not of the
-/// player's difficulty (normal, as the game's is not ported), is false for
-/// good; the rest is the script's conditions, as often as it asks.
+/// player's difficulty, is false for good; the rest is the script's
+/// conditions, as often as it asks (`reference/ea-Team.cpp`, the
+/// difficulty switch of `evaluateProductionCondition`).
 fn evaluate_production_condition(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -93,10 +94,16 @@ fn evaluate_production_condition(
         .template
         .production_condition
         .clone();
+    let difficulty = ctx.players.players[owner].get_player_difficulty();
     let script = (!name.is_empty())
         .then(|| find_script_by_name(list, &name))
         .flatten()
-        .filter(|script| script.normal);
+        .filter(|script| match difficulty {
+            DIFFICULTY_EASY => script.easy,
+            DIFFICULTY_NORMAL => script.normal,
+            DIFFICULTY_HARD => script.hard,
+            _ => true,
+        });
     let Some(script) = script else {
         ctx.teams.prototypes[proto].production_condition_always_false = true;
         return Ok(false);

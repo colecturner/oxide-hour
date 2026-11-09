@@ -80,11 +80,7 @@ fn set(
     dict.set(name_keys.name_to_key(name), value);
 }
 
-/// `DIFFICULTY_EASY`, `DIFFICULTY_NORMAL` and `DIFFICULTY_HARD` from
-/// `GameCommon.h:141-146`.
-const DIFFICULTY_EASY: i32 = 0;
-const DIFFICULTY_NORMAL: i32 = 1;
-const DIFFICULTY_HARD: i32 = 2;
+use crate::player::{DIFFICULTY_EASY, DIFFICULTY_HARD, DIFFICULTY_NORMAL};
 
 /// `GameLogic::startNewGame`'s replay branch. The caller has already loaded
 /// the map into `sides`/`waypoints` (retail loads it in the middle of

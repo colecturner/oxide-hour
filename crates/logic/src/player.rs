@@ -32,8 +32,11 @@ pub const NEUTRAL_PLAYER_COLOR: u32 = 0xffff_ffff;
 /// `VictoryConditions.h`'s `VICTORY_NOBUILDINGS` and `VICTORY_NOUNITS`.
 pub const VICTORY_NOBUILDINGS: i32 = 1;
 pub const VICTORY_NOUNITS: i32 = 2;
-/// `GameDifficulty::DIFFICULTY_NORMAL`.
+/// `GameDifficulty`'s `DIFFICULTY_EASY`, `DIFFICULTY_NORMAL` and
+/// `DIFFICULTY_HARD` (`GameCommon.h:141-146`).
+pub const DIFFICULTY_EASY: i32 = 0;
 pub const DIFFICULTY_NORMAL: i32 = 1;
+pub const DIFFICULTY_HARD: i32 = 2;
 /// `Handicap::HandicapType` names, as `readFromDict` keys them.
 pub const HANDICAP_TYPE_NAMES: [&str; 2] = ["BUILDCOST", "BUILDTIME"];
 /// `Handicap::ThingType` names.
