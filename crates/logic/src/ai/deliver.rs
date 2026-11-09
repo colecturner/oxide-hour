@@ -573,7 +573,8 @@ fn on_enter(
             let here = list.objects[object].position;
             ai_move_to_position(list, ctx, object, module, here, CommandSource::Ai)?;
             let (_, time) = calc_min_turn_radius(list, ctx, object, module);
-            deliver(list, object, module).re_entry_frame = ctx.frame + time.ceil() as u32;
+            deliver(list, object, module).re_entry_frame =
+                ctx.frame + crate::partition::real_to_int_ceil(time) as u32;
             reset_dynamic_physics(list, ctx, object);
             unregister_object(list, object);
         }

@@ -295,6 +295,11 @@ fn update_module(
         Some(ModuleData::OverchargeBehavior(d)) => {
             crate::frame_updates::update_overcharge(list, ctx, at.object, at.module, d)
         }
+        // PowerPlantUpdate.cpp: the rods' model condition is the drawable's;
+        // the logic only marks them extended and sleeps forever.
+        Some(ModuleData::PowerPlantUpdate(_)) => Ok(crate::frame_updates::update_power_plant(
+            list, at.object, at.module,
+        )),
         Some(ModuleData::SpyVisionUpdate(_)) => {
             crate::frame_updates::update_spy_vision(list, ctx, at.object, at.module)
         }

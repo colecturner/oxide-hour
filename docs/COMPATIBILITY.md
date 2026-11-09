@@ -5919,6 +5919,24 @@ validation are not ported.
     `AIGroup`; `AIPlayer::buildSpecificAITeam` runs the action again with
     the team (`ea-AIPlayer.cpp` 2513-2525). `12-11-35` matches its recorded
     CRCs through frame 2700.
+53. `REAL_TO_INT_CEIL(x)` is `fast_float2long_round(fast_float_ceil(x))`,
+    and `fast_float_ceil` adds the largest float below one (`0x3F7FFFFF`) to
+    a non-negative value and truncates (`ea-BaseType.h` 222-243). An exact
+    whole value above about eight therefore rounds up to the next integer:
+    a 20-point kill with modifier 1.0 awards 21 skill points, as the oracle
+    build's `addSkillPoints` log shows in `05-01-50` at frame 3185. The port
+    uses one shared helper wherever retail uses the macro (skill points,
+    script timers and counters, delivery re-entry, delayed weapon damage,
+    bounties, minefields); sites where retail calls `ceilf` or `ceil` keep
+    the standard ceiling. `05-01-50` matches its recorded CRCs through
+    frame 3200.
+54. `PowerPlantUpgrade::upgradeImplementation` calls `extendRods(TRUE)` on
+    each `PowerPlantUpdate`, which wakes the update after `RodsExtendTime`;
+    the update then marks the rods extended and sleeps forever
+    (`ea-PowerPlantUpdate.cpp` 80-123). Without the wake the plant's update
+    sat in the sleepy heap at "forever" and changed the order of
+    equal-priority entries; the port's heap now matches the oracle's at
+    every dumped frame of `18-13-02` through 2534.
 
 ## Evidence and limitations
 

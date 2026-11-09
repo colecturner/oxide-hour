@@ -2852,6 +2852,17 @@ End
     }
 
     #[test]
+    fn a_skill_award_of_twenty_at_modifier_one_becomes_twenty_one() {
+        with_game(|list, ctx, computer| {
+            ctx.players.players[computer].skill_points = 0;
+            ctx.players.players[computer].skill_points_modifier = 1.0;
+            crate::special_power::add_skill_points(list, ctx, computer, 20).unwrap();
+            // `REAL_TO_INT_CEIL(1.0 * 20)` is 21 in the retail helper.
+            assert_eq!(ctx.players.players[computer].skill_points, 21);
+        });
+    }
+
+    #[test]
     fn a_completed_rebuild_replaces_the_hole_in_its_build_list_entry() {
         with_game(|list, ctx, computer| {
             let team = player_team(ctx, computer);

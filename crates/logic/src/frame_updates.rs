@@ -272,6 +272,64 @@ pub(crate) fn update_temp_weapon_bonus(
     Ok(UPDATE_SLEEP_FOREVER)
 }
 
+/// `PowerPlantUpdate::extendRods`: extending wakes the update after the
+/// module's `RodsExtendTime`; retracting sleeps it forever. The model
+/// conditions are the drawable's. `PowerPlantUpgrade`'s upgrade
+/// implementation calls it; the overcharge toggle is not ported.
+pub(crate) fn extend_power_plant_rods(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    extend: bool,
+) {
+    let now = ctx.frame;
+    for module in 0..list.objects[object].modules.len() {
+        if !matches!(
+            list.objects[object].modules[module].state,
+            ModuleState::PowerPlant { .. }
+        ) {
+            continue;
+        }
+        let Some(ModuleData::PowerPlantUpdate(data)) = module_data(list, ctx, object, module)
+        else {
+            continue;
+        };
+        let rods_extend_time = data.rods_extend_time;
+        let extended = match list.objects[object].modules[module].state {
+            ModuleState::PowerPlant { extended } => extended,
+            _ => unreachable!("a PowerPlantUpdate"),
+        };
+        if extend && extended {
+            continue;
+        }
+        list.objects[object].modules[module].state = ModuleState::PowerPlant { extended: extend };
+        let template = &ctx.things.templates[list.objects[object].template];
+        let phase = list.objects[object].modules[module].update_phase(&template.behavior_modules);
+        let at = crate::update::UpdateRef { object, module };
+        list.sleepy_updates.set_wake_frame(
+            &mut list.objects,
+            at,
+            now,
+            if extend {
+                rods_extend_time
+            } else {
+                UPDATE_SLEEP_FOREVER
+            },
+            phase,
+        );
+    }
+}
+
+/// `PowerPlantUpdate::update`: the rods' extending condition becomes the
+/// extended one on the drawable; the logic only sets `m_extended` and
+/// sleeps forever.
+pub(crate) fn update_power_plant(list: &mut ObjectList, object: usize, module: usize) -> u32 {
+    if let ModuleState::PowerPlant { extended } = &mut list.objects[object].modules[module].state {
+        *extended = true;
+    }
+    UPDATE_SLEEP_FOREVER
+}
+
 /// `OverchargeBehavior::update`: active, it drains
 /// `MaxHealth * HealthPercentToDrainPerSecond / LOGICFRAMES_PER_SECOND`
 /// health a frame from itself as `DAMAGE_PENALTY`/`DEATH_NORMAL`, then

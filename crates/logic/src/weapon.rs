@@ -1562,7 +1562,7 @@ fn fire_template(
     list.delayed_damage.push(DelayedDamage {
         weapon: template.name_key,
         pos: damage_pos,
-        frame: ctx.frame + delay.ceil() as u32,
+        frame: ctx.frame + partition::real_to_int_ceil(delay) as u32,
         source: source_id,
         victim: damage_id,
         bonus: *bonus,

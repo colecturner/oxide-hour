@@ -395,7 +395,8 @@ fn a_missile_garrison_hit_kill_two_kills_the_first_two_eligible_riders_without_d
         // The launcher was scored for both kills.
         assert_eq!(health(list, bunker), 1000.0);
         assert!(missile(list, ctx, attacker).is_none());
-        assert_eq!(ctx.players.players[human].skill_points, 50);
+        // REAL_TO_INT_CEIL adds 0x3F7FFFFF and truncates (ea-BaseType.h:222-243), so each whole award n > 0 becomes n + 1 (two kills of 25).
+        assert_eq!(ctx.players.players[human].skill_points, 52);
     });
 }
 
@@ -434,7 +435,8 @@ fn a_missile_garrison_hit_kill_one_kills_only_the_first_eligible_rider() {
         );
         assert_eq!(health(list, bunker), 1000.0);
         assert!(missile(list, ctx, attacker).is_none());
-        assert_eq!(ctx.players.players[human].skill_points, 25);
+        // REAL_TO_INT_CEIL adds 0x3F7FFFFF and truncates (ea-BaseType.h:222-243), so each whole award n > 0 becomes n + 1.
+        assert_eq!(ctx.players.players[human].skill_points, 26);
     });
 }
 

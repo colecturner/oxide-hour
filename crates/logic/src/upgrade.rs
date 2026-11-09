@@ -292,6 +292,17 @@ fn upgrade_implementation(
     data: &ModuleData,
     ctx: &mut NewObjectContext<'_>,
 ) -> io::Result<()> {
+    // `PowerPlantUpgrade::upgradeImplementation`: an energy bonus (not
+    // modelled) and `extendRods(TRUE)` on every `PowerPlantUpdate`
+    // module of the object.
+    if let ModuleKind::Behavior(i) = list.objects[object].modules[module].kind {
+        if ctx.things.templates[list.objects[object].template].behavior_modules[i].name
+            == b"PowerPlantUpgrade"
+        {
+            crate::frame_updates::extend_power_plant_rods(list, ctx, object, true);
+            return Ok(());
+        }
+    }
     let player = controlling_player(list, ctx, object);
     match data {
         ModuleData::ExperienceScalarUpgrade(d) => {

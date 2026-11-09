@@ -2094,3 +2094,17 @@ pub(crate) fn objects_in_range_of_position_3d(
         allow,
     )?))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn real_to_int_ceil_keeps_the_almost_one_rounding() {
+        // `fast_float_ceil` adds the largest float below one and truncates;
+        // exact positive values in this range round to the next integer.
+        assert_eq!(real_to_int_ceil(20.0), 21);
+        assert_eq!(real_to_int_ceil(0.0), 0);
+        assert_eq!(real_to_int_ceil(30.0), 31);
+    }
+}

@@ -9937,7 +9937,8 @@ fn a_kill_of_a_playable_enemy_brings_experience_and_skill_points() {
     assert!(outcome.2.is_ok(), "{:?}", outcome.2);
     assert!(outcome.3 .1);
     // The victim's value at its level, the skill points being the same.
-    assert_eq!(scored, (5, 1, 5));
+    // REAL_TO_INT_CEIL adds 0x3F7FFFFF and truncates (ea-BaseType.h:222-243), so each whole award n > 0 becomes n + 1.
+    assert_eq!(scored, (5, 1, 6));
 }
 
 #[test]
@@ -13331,8 +13332,10 @@ fn scripts_run_timers_flags_and_subroutines_in_order() {
                 // Set on the first update, not yet counted down.
                 1 => {
                     assert_eq!(engine.counter(b"T"), Some(3));
-                    // Half a second is 15 frames.
-                    assert_eq!(engine.counter(b"M"), Some(15));
+                    // Half a second is 15.0 frames, and REAL_TO_INT_CEIL of an
+                    // exact 15.0 is 16 (ea-BaseType.h:222-243,
+                    // ea-ScriptEngine.cpp:6752).
+                    assert_eq!(engine.counter(b"M"), Some(16));
                     assert_eq!(c, Some(5));
                 }
                 // The timer is at 1 after the third update.

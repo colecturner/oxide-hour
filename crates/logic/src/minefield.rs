@@ -10,10 +10,11 @@ use crate::art::Matrix3D;
 use crate::game_logic::is_kind_of;
 use crate::module::ModuleState;
 use crate::object::{new_object, NewObjectContext, ObjectId, ObjectList, INVALID_ID};
+use crate::partition::real_to_int_ceil;
 use crate::terrain::ground_height;
 use crate::update::{UpdateRef, UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::{controlling_player, module_data, template_mask};
-use iron_dunes_core::fast_math::{fast_float2long_round, fast_float_ceil, fast_float_floor};
+use iron_dunes_core::fast_math::{fast_float2long_round, fast_float_floor};
 use iron_dunes_core::random::Random;
 use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
 use iron_dunes_data::global_data::GlobalData;
@@ -665,11 +666,6 @@ fn place_mines_in_footprint(
         }
     }
     Ok(())
-}
-
-/// `REAL_TO_INT_CEIL`.
-fn real_to_int_ceil(value: f32) -> i32 {
-    fast_float2long_round(fast_float_ceil(value))
 }
 
 fn invalid(message: &str) -> io::Error {

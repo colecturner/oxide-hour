@@ -405,7 +405,9 @@ fn a_garrison_hit_kill_projectile_kills_only_eligible_riders_without_detonating(
         assert_eq!(health(list, bunker), 1000.0);
         assert!(shell(list, ctx, attacker).is_none());
         assert_eq!(
-            ctx.players.players[human].skill_points, 50,
+            // REAL_TO_INT_CEIL adds 0x3F7FFFFF and truncates (ea-BaseType.h:222-243), so each whole award n > 0 becomes n + 1 (two kills of 25).
+            ctx.players.players[human].skill_points,
+            52,
             "both kills were credited to the launcher"
         );
     });

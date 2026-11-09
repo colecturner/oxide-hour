@@ -102,6 +102,10 @@ pub enum ModuleState {
     Overcharge {
         active: bool,
     },
+    /// `PowerPlantUpdate`'s `m_extended`.
+    PowerPlant {
+        extended: bool,
+    },
     /// `ProneUpdate`'s `m_proneFrames`.
     Prone {
         frames: i32,
@@ -2520,6 +2524,12 @@ impl Module {
             ModuleData::OverchargeBehavior(_) => {
                 wake(UPDATE_SLEEP_FOREVER);
                 ModuleState::Overcharge { active: false }
+            }
+            // PowerPlantUpdate.cpp: retracted and asleep until a
+            // PowerPlantUpgrade or an overcharge extends the rods.
+            ModuleData::PowerPlantUpdate(_) => {
+                wake(UPDATE_SLEEP_FOREVER);
+                ModuleState::PowerPlant { extended: false }
             }
             // ProneUpdate.cpp: no prone frames; it sets no wake frame, so
             // it starts on this frame.

@@ -378,7 +378,8 @@ fn clearing_a_garrison_kills_its_riders_in_order_and_spares_the_building() {
         assert!(!list.objects[order[2]].effectively_dead);
         assert_eq!(health(&list.objects[order[2]]), 100.0);
         assert_eq!(list.objects[attacker].experience, 10);
-        assert_eq!(ctx.players.players[human].skill_points, 10);
+        // REAL_TO_INT_CEIL adds 0x3F7FFFFF and truncates (ea-BaseType.h:222-243), so each whole award n > 0 becomes n + 1 (two kills of 5).
+        assert_eq!(ctx.players.players[human].skill_points, 12);
         // The building itself takes no health damage from a clear.
         assert_eq!(health(&list.objects[bunker]), 200.0);
         assert!(!list.objects[bunker].effectively_dead);
@@ -548,7 +549,8 @@ fn a_clear_weapon_fired_by_the_ai_clears_the_garrison_not_the_building() {
         assert_eq!(health(&list.objects[order[2]]), 100.0);
         assert_eq!(health(&list.objects[bunker]), 200.0);
         assert_eq!(list.objects[attacker].experience, 10);
-        assert_eq!(ctx.players.players[human].skill_points, 10);
+        // REAL_TO_INT_CEIL adds 0x3F7FFFFF and truncates (ea-BaseType.h:222-243), so each whole award n > 0 becomes n + 1 (two kills of 5).
+        assert_eq!(ctx.players.players[human].skill_points, 12);
     });
 }
 

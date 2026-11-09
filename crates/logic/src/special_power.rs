@@ -309,7 +309,7 @@ pub(crate) fn add_skill_points(
     player: usize,
     delta: i32,
 ) -> io::Result<()> {
-    let delta = (ctx.players.players[player].skill_points_modifier * delta as f32).ceil() as i32;
+    let delta = real_to_int_ceil(ctx.players.players[player].skill_points_modifier * delta as f32);
     if delta == 0 {
         return Ok(());
     }

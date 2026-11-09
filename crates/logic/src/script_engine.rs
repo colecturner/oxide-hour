@@ -1476,7 +1476,7 @@ fn set_timer(
             let high = a.parameters[2].real;
             value = ctx.random.inclusive_i32(value as i32, high as i32) as f32;
         }
-        msecs_to_frames(value * 1000.0).ceil() as i32
+        partition::real_to_int_ceil(msecs_to_frames(value * 1000.0))
     } else {
         let mut value = a.parameters[1].int;
         if random {
@@ -1605,7 +1605,8 @@ pub(crate) fn execute_actions(
                 }
                 let e = engine(list);
                 let at = e.allocate_counter(&a.parameters[1].string);
-                e.counters[at].value += msecs_to_frames(value * 1000.0).ceil() as i32;
+                e.counters[at].value +=
+                    partition::real_to_int_ceil(msecs_to_frames(value * 1000.0));
             }
             action::ENABLE_SCRIPT => {
                 let name = &a.parameters[0].string;
@@ -1693,4 +1694,15 @@ pub(crate) fn execute_actions(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_millisecond_counter_uses_the_almost_one_ceiling() {
+        // `REAL_TO_INT_CEIL(ConvertDurationFromMsecsToFrames(1000))`.
+        assert_eq!(partition::real_to_int_ceil(msecs_to_frames(1000.0)), 31);
+    }
 }

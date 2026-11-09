@@ -540,7 +540,8 @@ fn player_add_skillpoints_uses_the_modifier_and_rank_level_cap() {
             ],
         )]);
         run_scripts(list, ctx, &add).unwrap();
-        assert_eq!(ctx.players.players[player].skill_points, 25);
+        // REAL_TO_INT_CEIL adds 0x3F7FFFFF and truncates (ea-BaseType.h:222-243), so each whole award n > 0 becomes n + 1.
+        assert_eq!(ctx.players.players[player].skill_points, 26);
         // 25 is below the next rank's 200 points, so no level is gained.
         assert_eq!(ctx.players.players[player].rank_level, 1);
         assert_eq!(ctx.players.players[player].level_up, 200);
@@ -553,7 +554,9 @@ fn player_add_skillpoints_uses_the_modifier_and_rank_level_cap() {
             ],
         )]);
         run_scripts(list, ctx, &subtract).unwrap();
-        assert_eq!(ctx.players.players[player].skill_points, 20);
+        // A negative delta keeps its value: fast_float_ceil only offsets
+        // non-negative values (ea-BaseType.h:222-228), so 26 - 5 = 21.
+        assert_eq!(ctx.players.players[player].skill_points, 21);
         assert_eq!(ctx.players.players[player].rank_level, 1);
     });
 }
