@@ -1679,6 +1679,14 @@ pub(crate) fn ai_idle_from(
         machine.idle_initial_sleep_offset =
             ctx.random.inclusive_i32(0, IDLE_COUNTDOWN_DELAY) as u16;
     }
+    // `privateIdle` clears the machine and then `setState(AI_IDLE)`
+    // (`reference/ea-AIUpdate.cpp:3091-3116`). Even an already-idle unit
+    // therefore reaches `AIStateMachine::setState` with a different old id,
+    // and `friend_notifyStateMachineChanged` wakes it
+    // (`reference/ea-AIStates.cpp:1050-1060`,
+    // `reference/ea-AIUpdate.cpp:999-1002`). The port's `AiStateId` stays
+    // idle here, so wake explicitly to keep the same observable sleep.
+    crate::ai::moving::wake_up_now(list, ctx, object, module);
     Ok(())
 }
 
@@ -2596,6 +2604,31 @@ Object NeedsPrereq
   GeometryMinorRadius = 10
   GeometryHeight = 10
 End
+Locomotor IdleLegs
+  Surfaces = GROUND
+  Speed = 30
+  MinTurnSpeed = 0
+  TurnRate = 360
+  Acceleration = 100
+  Braking = 100
+  Appearance = TWO_LEGS
+End
+Object IdleRanger
+  KindOf = INFANTRY
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 5
+  End
+  Locomotor = SET_NORMAL IdleLegs
+  Geometry = CYLINDER
+  GeometryMajorRadius = 4
+  GeometryHeight = 8
+End
 ";
 
     fn build_entry(name: &[u8], object_id: ObjectId) -> BuildListInfo {
@@ -2739,6 +2772,48 @@ End
 
             list.objects[building].status &= !OBJECT_STATUS_UNDER_CONSTRUCTION;
             assert!(can_build(list, ctx, computer, target));
+        });
+    }
+
+    #[test]
+    fn an_idle_command_wakes_an_already_idle_ai() {
+        with_game(|list, ctx, computer| {
+            let team = player_team(ctx, computer);
+            let template = ctx.things.find_index(b"IdleRanger").unwrap();
+            let ranger = new_object(list, ctx, template, team, 0).unwrap();
+            let module = ai_module(list, ranger).unwrap();
+            list.objects[ranger].modules[module]
+                .update
+                .as_mut()
+                .unwrap()
+                .set_next_call_frame(1000, crate::update::Phase::Normal);
+
+            ai_idle_from(list, ctx, ranger, CommandSource::Ai).unwrap();
+
+            let ModuleState::Ai(state) = &list.objects[ranger].modules[module].state else {
+                unreachable!("an AI module");
+            };
+            // `AIIdleState::onEnter` resets the mood check and draws an
+            // offset even when the machine was already idle
+            // (`reference/ea-AIUpdate.cpp:3091-3116`); `setState` then
+            // wakes the module (`reference/ea-AIStates.cpp:1050-1060`).
+            assert_eq!(
+                state.next_mood_check_time,
+                ctx.frame.wrapping_add(ctx.force_idle_frames)
+            );
+            assert!(state.randomly_offset_mood_check);
+            assert_eq!(
+                state.machine.as_ref().unwrap().state,
+                crate::module::AiStateId::Idle
+            );
+            assert!(
+                list.objects[ranger].modules[module]
+                    .update
+                    .as_ref()
+                    .unwrap()
+                    .next_call_frame()
+                    <= ctx.frame.wrapping_add(1)
+            );
         });
     }
 

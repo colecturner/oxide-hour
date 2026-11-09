@@ -5837,6 +5837,15 @@ validation are not ported.
     port applied the flattening only to height queries; a bunker placed on
     a slope kept the unflattened normal. `00-41-30` now matches its
     recorded CRCs through frame 1800.
+42. `AIUpdateInterface::privateIdle` clears the machine and sets `AI_IDLE`
+    even when the unit is already idle
+    (`reference/ea-AIUpdate.cpp:3091-3116`). The state change from none to
+    idle makes `AIStateMachine::setState` call
+    `friend_notifyStateMachineChanged`, which wakes the sleeping AI update
+    (`reference/ea-AIStates.cpp:1050-1060`,
+    `reference/ea-AIUpdate.cpp:999-1002`), so an idle command on an idle
+    unit draws its idle offset, resets its mood check and lets it update on
+    the next frame. Kana now matches its recorded CRCs through frame 2000.
 
 ## Evidence and limitations
 
