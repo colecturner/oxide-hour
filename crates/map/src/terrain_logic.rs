@@ -107,9 +107,7 @@ pub fn ground_normal_sampled(
     let (x0, x1, x2, x3) = (d1 - d11, d6 - d0, d7 - d3, d6 - d0);
     let (y0, y1, y2, y3) = (d3 - d4, d2 - d5, d8 - d1, d9 - d0);
     let across = |a: f32, b: f32| a * (1.0 - fx) + fx * b;
-    let up = |left: f32, right: f32| {
-        (f64::from(left) * (1.0 - f64::from(fy)) + f64::from(fy * right)) as f32
-    };
+    let up = |left: f32, right: f32| left * (1.0 - fy) + fy * right;
     let delta_x = up(across(x0, x3), across(x1, x2));
     let delta_y = up(across(y0, y3), across(y1, y2));
     let run = 2.0 * MAP_XY_FACTOR / MAP_HEIGHT_SCALE;

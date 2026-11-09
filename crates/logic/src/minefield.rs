@@ -1054,11 +1054,12 @@ fn place_mine_at(
         .default_team
         .ok_or_else(|| invalid("a minefield's player has no default team"))?;
     let made = new_object(list, ctx, mine, Some(team), 0)?;
-    set_position(list, made, pt, ctx);
+    // `mine->setPosition(&pt); mine->setOrientation(orient);`
+    crate::object::set_position(list, ctx, made, pt)?;
+    crate::object::set_orientation(list, ctx, made, orient)?;
     let producer = list.objects[object].id;
     let producer_position = list.objects[object].position;
     let made_object = &mut list.objects[made];
-    made_object.orientation = orient;
     made_object.producer = producer;
     let land_mine = made_object
         .modules

@@ -5866,6 +5866,24 @@ validation are not ported.
 45. A hunt command button that fires a special power checks the power's
     `getPercentReady` and rejects the command while it is below 1.0, before
     any state change. Kana matches its recorded CRCs through frame 2600.
+46. `GenerateMinefieldBehavior::placeMineAt` calls `mine->setPosition` and
+    then `mine->setOrientation`, and both go through `Thing`'s setters, which
+    align a `STICK_TO_TERRAIN_SLOPE` object with
+    `TerrainLogic::alignOnTerrain` (`ea-GenerateMinefieldBehavior.cpp`
+    195-225, `ea-Thing.cpp` 169 and 198). Mines on sloped ground are
+    therefore tilted. The oracle build's transforms for the mines in
+    `00-41-30` (objects 470-474, frame 1843) match the port bit for bit.
+47. `AIUpdateInterface::computeAttackPath` returns TRUE only when it
+    produced a path; otherwise `doPathfind` falls back to `computePath` for
+    the victim's adjusted position (`ea-AIUpdate.cpp` 446-455 and
+    2010-2020). Units whose attack-path search fails therefore still move,
+    which keeps their physics awake and the sleepy-update heap in retail's
+    order (tunnel defenders in `00-03-45`, frame 2057; 366648 now matches
+    through frame 2000).
+48. The ground normal's vertical interpolation is evaluated in `Real` as
+    `left * (1 - fy) + fy * right`, left to right; a mixed double form
+    differs in the last bit for some samples, which tilted the mines in
+    entry 46. `00-41-30` matches its recorded CRCs through frame 2200.
 
 ## Evidence and limitations
 

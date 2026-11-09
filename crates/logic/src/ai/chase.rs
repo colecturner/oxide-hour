@@ -1455,6 +1455,7 @@ pub(super) fn compute_attack_path(
         update_goal(list, ctx, object, goal, layer)?;
         blocked_by_ally = found.blocked_by_ally;
     }
+    let found = path.is_some();
     ai_mut(list, object, module).path = path;
     if blocked_by_ally
         && !is_kind_of(
@@ -1469,7 +1470,9 @@ pub(super) fn compute_attack_path(
     state.path_timestamp = now;
     state.blocked_frames = 0;
     state.is_blocked_and_stuck = false;
-    Ok(true)
+    // `computeAttackPath` returns whether it has a path; a failed attack
+    // path falls back to an ordinary one in `doPathfind`.
+    Ok(found)
 }
 
 /// `AIAttackState::onEnter`'s `MM_Action_Attack` check, for a position.
