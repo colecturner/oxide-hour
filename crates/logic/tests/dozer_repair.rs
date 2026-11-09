@@ -788,7 +788,14 @@ fn an_ai_build_preserves_the_pending_repair_and_resumes_it() {
                 step(list, ctx);
                 saw_build = true;
                 frames += 1;
-                assert!(frames < 400, "the build never finished");
+                // The repair order's idle `onEnter` draws its sleep offset
+                // before the random repair-position angle
+                // (`reference/ea-AIStates.cpp:1328-1335`,
+                // `reference/ea-DozerAIUpdate.cpp:1990-1999`), so the
+                // synthetic dozer's dock can be a ring segment farther
+                // around the target than the pre-fix RNG gave. This is a
+                // liveness bound, not the build's expected duration.
+                assert!(frames < 600, "the build never finished");
                 assert_eq!(
                     health(&list.objects[damaged]),
                     before_build,

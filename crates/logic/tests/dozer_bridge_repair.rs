@@ -20,7 +20,9 @@ use iron_dunes_logic::ai_player::new_map;
 use iron_dunes_logic::body::{attempt_damage, health, BodyGlobals, DamageInfo};
 use iron_dunes_logic::frame::update_objects;
 use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{DozerAction, DozerIdle, DozerPrimary, ModuleState};
+use iron_dunes_logic::module::{
+    DozerAction, DozerIdle, DozerPrimary, ModuleState, IDLE_COUNTDOWN_DELAY,
+};
 use iron_dunes_logic::object::{
     new_object, set_position, NewObjectContext, ObjectList, CONSTRUCTION_COMPLETE, INVALID_ID,
 };
@@ -319,6 +321,47 @@ fn private_repair_rejects_a_bridge_tower() {
         assert_eq!(
             list.objects[tower].sole_healing_benefactor, INVALID_ID,
             "the rejected repair never starts healing"
+        );
+    });
+}
+
+#[test]
+fn private_repair_enters_idle_before_finding_the_position() {
+    with_game(|list, ctx, team| {
+        let damaged = spawn(list, ctx, b"Damaged", team, [100.0, 100.0, 0.0]);
+        let dozer = spawn(list, ctx, b"Dozer", team, [100.0, 115.0, 0.0]);
+        partition::update(list, ctx).unwrap();
+        assert!(!dozer_state(list, dozer).repair_task.is_some());
+
+        // `DozerAIUpdate::aiDoCommand` enters idle before `privateRepair`;
+        // the idle `onEnter` draws its sleep offset, then `newTask` draws
+        // the random start angle of the repair position search.
+        let mut expected = Random::from_state(ctx.random.state());
+        let offset = expected.inclusive_i32(0, IDLE_COUNTDOWN_DELAY);
+        expected.real_f32(0.0, std::f32::consts::TAU);
+
+        private_repair(list, ctx, dozer, damaged).unwrap();
+
+        let module = dozer_module(list, dozer);
+        let ModuleState::Ai(state) = &list.objects[dozer].modules[module].state else {
+            unreachable!("an AI module")
+        };
+        let machine = state.machine.as_ref().expect("a machine");
+        assert_eq!(
+            machine.idle_initial_sleep_offset, offset as u16,
+            "the idle onEnter draw comes before the repair position draw"
+        );
+        assert_eq!(
+            ctx.random.state(),
+            expected.state(),
+            "privateRepair consumes the idle and position draws in that order"
+        );
+        assert_eq!(
+            dozer_state(list, dozer)
+                .repair_task
+                .as_ref()
+                .map(|task| task.target),
+            Some(list.objects[damaged].id)
         );
     });
 }

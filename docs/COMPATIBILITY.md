@@ -5970,6 +5970,14 @@ validation are not ported.
     while idling therefore runs on the next frame instead of sleeping to its
     mood check; in Golden this keeps object 311's update in the heap
     position the oracle shows at frame 3672.
+59. `DozerAIUpdate::aiDoCommand`'s `AICMD_REPAIR` calls
+    `aiIdle(CMD_FROM_AI)` when the dozer has no current task, and only then
+    `privateRepair` (`ea-DozerAIUpdate.cpp` 2378-2387). The idle state's
+    `onEnter` draws its 0-60 sleep offset (`ea-AIStates.cpp` 1328-1335)
+    before `newTask` draws the start angle of `findPositionAround`
+    (`ea-DozerAIUpdate.cpp` 1990-1999). Units without a dozer AI skip the
+    idle, as the generic `privateRepair` is empty. `05-01-50` matches its
+    recorded CRCs through frame 3300.
 
 ## Evidence and limitations
 

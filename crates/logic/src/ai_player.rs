@@ -2049,6 +2049,21 @@ pub(crate) fn private_repair(
     dozer: usize,
     target: usize,
 ) -> io::Result<()> {
+    // `DozerAIUpdate::aiDoCommand`'s `AICMD_REPAIR`: with no current task
+    // the dozer enters idle first, so it can respond at once
+    // (`reference/ea-DozerAIUpdate.cpp:2378-2387`). That idle `onEnter`
+    // draws the sleep offset before `newTask` draws the repair position
+    // (`reference/ea-AIStates.cpp:1328-1335`,
+    // `reference/ea-DozerAIUpdate.cpp:1990-1999`).
+    if let Some(module) = ai_module(list, dozer) {
+        let has_dozer = matches!(
+            &list.objects[dozer].modules[module].state,
+            ModuleState::Ai(state) if state.dozer.is_some()
+        );
+        if has_dozer && !crate::ai::dozer::has_current_task(list, dozer, module) {
+            ai_idle(list, ctx, dozer)?;
+        }
+    }
     if !can_accept_new_repair(list, dozer, target) {
         return Ok(());
     }
