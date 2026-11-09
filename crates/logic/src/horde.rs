@@ -115,7 +115,7 @@ pub(crate) fn update(
         *in_horde_state = in_horde;
         *true_horde_member = true_member;
         if ai_module(list, object).is_some() {
-            evaluate_morale_bonus(list, ctx, object);
+            evaluate_morale_bonus(list, ctx, object)?;
         }
     }
     Ok(if infantry {
@@ -128,14 +128,13 @@ pub(crate) fn update(
 /// `AIUpdateInterface::evaluateMoraleBonus` (`ALLOW_DEMORALIZE` is not
 /// defined): the horde bonus while any horde module has the unit in a
 /// horde, and nationalism (with fanaticism) while its player has the
-/// upgrades, unless a horde module the unit is in disallows them. The
-/// weapons' reload times would follow a changed bonus, but no weapon has
-/// fired, so none is reloading.
+/// upgrades, unless a horde module the unit is in disallows them. Each
+/// changed condition rescans the weapon set's reload timing.
 pub(crate) fn evaluate_morale_bonus(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
-) {
+) -> io::Result<()> {
     let [nationalism_upgrade, fanaticism_upgrade] =
         *list.morale_upgrades.get_or_insert_with(|| {
             [&b"Upgrade_Nationalism"[..], b"Upgrade_Fanaticism"]
@@ -160,27 +159,36 @@ pub(crate) fn evaluate_morale_bonus(
             }
         }
     }
-    let o = &mut list.objects[object];
-    let set = |bits: &mut u32, bit: u32, on: bool| {
-        if on {
-            *bits |= bit;
-        } else {
-            *bits &= !bit;
-        }
-    };
-    set(
-        &mut o.weapon_bonus_condition,
+    crate::weapon::set_weapon_bonus_condition(
+        list,
+        ctx,
+        object,
         WEAPONBONUSCONDITION_HORDE,
         horde,
-    );
+    )?;
     if nationalism {
-        o.weapon_bonus_condition |= WEAPONBONUSCONDITION_NATIONALISM;
-        set(
-            &mut o.weapon_bonus_condition,
+        crate::weapon::set_weapon_bonus_condition(
+            list,
+            ctx,
+            object,
+            WEAPONBONUSCONDITION_NATIONALISM,
+            true,
+        )?;
+        crate::weapon::set_weapon_bonus_condition(
+            list,
+            ctx,
+            object,
             WEAPONBONUSCONDITION_FANATICISM,
             fanaticism,
-        );
+        )?;
     } else {
-        o.weapon_bonus_condition &= !WEAPONBONUSCONDITION_NATIONALISM;
+        crate::weapon::set_weapon_bonus_condition(
+            list,
+            ctx,
+            object,
+            WEAPONBONUSCONDITION_NATIONALISM,
+            false,
+        )?;
     }
+    Ok(())
 }

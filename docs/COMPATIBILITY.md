@@ -1214,8 +1214,9 @@ interface are not.
    It then clears `sciencesDisabled`, `sciencesHidden` and the
    special-power ready timers. Sciences added through `add_science` are
    noted for `PLAYER_ACQUIRED_SCIENCE` once scripts run; those a player
-   starts with are not. The `Player::init` state with no Rust field (the
-   battle-plan counters and logical-retaliation flag) is not modelled.
+   starts with are not. `Player::init` also zeroes the battle-plan counters
+   and `m_logicalRetaliationModeEnabled` (`reference/ea-Player.cpp:322-327,533`);
+   both are modelled.
 2a. The light CRC's player part (`crates/logic/src/team/player_crc.rs`)
    adds the player count as an `Int`, then each player below the count in
    order, including the neutral player 0. Each player adds a one-byte
@@ -1235,12 +1236,18 @@ interface are not.
    paralyzes the valid members. An active bombardment center idles and
    recenters its turret before packing and stays active until the turret is
    in its natural position; a center without an AI never packs, as in
-   `reference/ea-BattlePlanUpdate.cpp:364-392`. Not ported yet, and
-   reachable from stock skirmish: the weapon set's
-   `weaponSetOnWeaponBonusChange` response to the changed bonus bits. Money,
+   `reference/ea-BattlePlanUpdate.cpp:364-392`.
+   `Object::setWeaponBonusCondition`/`clearWeaponBonusCondition` change a
+   bonus bit and, when it actually changed, run
+   `WeaponSet::weaponSetOnWeaponBonusChange`
+   (`reference/ea-Object.cpp:4674-4697`): each occupied slot's
+   `Weapon::onWeaponBonusChange` recomputes its bonus and restarts a
+   reloading clip's or between-shots weapon's delay
+   (`reference/ea-Weapon.cpp:1959-1998`,
+   `reference/ea-WeaponSet.cpp:417-427`). Money,
    upgrades, sciences, `m_skillPointsModifier` and the other `Player::xfer`
-   fields are deliberately not included, as in retail 1.04. No frame-level
-   caller invokes it yet.
+   fields are deliberately not included, as in retail 1.04. The frame hook
+   invokes the whole light CRC at the recorded interval (replay finding 12).
 2b. Campaign start (`game_logic::start_campaign_game`): adds the replay
    observer side and its team, validates the sides, resets the team
    factory and runs `PlayerList::new_game`, then creates the script engine
@@ -1259,8 +1266,8 @@ interface are not.
    `RecorderClass::isMultiplayer` (false for `GAME_SINGLE_PLAYER` and
    `GAME_SHELL`; otherwise a network or skirmish game info is required)
    and requires a local slot or an observer, and `update_victory` returns
-   at once when it is false. Recorder replay slot data is still not
-   modelled.
+   at once when it is false. Recorder replay slot data is modelled by
+   `start_replay_game` (replay finding 13).
 3. Player type: `Player::initFromDict` uses the saved skirmish sides
    staged by `game_logic::prepare_skirmish_game_sides`. An occupied slot's
    side with `playerIsSkirmish` true becomes a skirmish computer only when
@@ -1347,7 +1354,11 @@ interface are not.
    unqualified name resolve to that player, not neutral. A marked side
    with no match is made human. The slot's unqualified `team<slot>` default
    team is removed and not re-added; the qualified default team is added
-   when absent. The slot's `skirmishDifficulty` is not read.
+   when absent. `Player::initFromDict` reads the slot's
+   `skirmishDifficulty` into the skirmish AI's difficulty
+   (`reference/ea-Player.cpp:908-917,1551-1558`), and
+   `Player::getPlayerDifficulty` returns it, or normal where retail reads
+   the script engine's global difficulty.
 7b. Challenge campaign relationships: `PlayerList::apply_challenge_relationships`
    runs `startNewGame`'s challenge block after `newMap`. With a `ThePlayer`
    player in use, each other player's default team is tested through
@@ -1711,9 +1722,12 @@ Sources: `ThingFactory::newObject`, the `Object` constructor,
     `RadarUpdate`, done at now plus `RadarExtendTime`, a float sum
     truncated; `CommandSetUpgrade` sets the command set override, the
     alternate when `TriggerAlt` is complete for the player or the
-    object; `WeaponSetUpgrade` sets the `PLAYER_UPGRADE` weapon set flag;
-    `WeaponBonusUpgrade` sets the `PLAYER_UPGRADE` weapon bonus condition
-    (bit 5), which the next `Weapon::computeBonus` includes;
+    object; `WeaponSetUpgrade` sets the `PLAYER_UPGRADE` weapon set flag
+    (the weapon set still loads lazily, where retail's `setWeaponSetFlag`
+    updates it at once); `WeaponBonusUpgrade` sets the
+    `PLAYER_UPGRADE` weapon bonus condition (bit 5) through the shared
+    condition setter, so an actual change rescans the weapon set's reload
+    timing;
     `ObjectCreationUpgrade` runs its `UpgradeObject` list through
     `ObjectCreationList::create` with the upgraded object as the primary
     and no secondary, so the list starts from that object's transform on
@@ -1759,8 +1773,10 @@ Sources: `ThingFactory::newObject`, the `Object` constructor,
     its minimum experience and runs `onVeterancyLevelChanged`: the
     upgrade modules run, the level's `Upgrade_Veterancy_` upgrade is
     given to the object (earlier levels' upgrades are kept), and the
-    level's weapon set flag and weapon bonus condition replace the other
-    levels'. The body responds (below); the promotion animation and
+    level's weapon set flag is set with an immediate `updateWeaponSet`, then
+    the level's weapon bonus conditions are set or cleared in level order,
+    each actual change rescanning the weapon set's reload timing. The body
+    responds (below); the promotion animation and
     sound are client effects (the sound is not logical).
 15. Bodies: the object's body is the last body module made. An
     `ActiveBody` (and `StructureBody`, `HighlanderBody`,
@@ -2419,8 +2435,9 @@ port observations, not a retail trace.
    nationalism, with fanaticism, while its controlling player has
    `Upgrade_Nationalism` (and `Upgrade_Fanaticism`), unless a horde
    module it is in disallows nationalism. The upgrades are looked up
-   once, as the original's function statics are. A changed bonus would
-   restart a reloading weapon's delay, but no weapon has fired.
+   once, as the original's function statics are. A changed bonus restarts
+   a reloading or between-shots weapon's delay through the weapon-set
+   rescan.
    `TransportContain` (and `OverlordContain`, whose payload is already
    made) makes its initial payload on its first update
    (`createPayload`): the template, that many times, on the controlling
@@ -2998,8 +3015,10 @@ port observations, not a retail trace.
    then one `MARKER:TAiData` link per `TAiData` in the chain (map.ini
    overrides first, then the loaded `AIData.ini` values; 24 fields per
    `reference/ea-AI.cpp:953-981`), then each live `AIGroup`. Markers carry no
-   length, and the result is `htonl`. The frame's CRC interval, the cached
-   CRC and replay comparison are not ported yet.
+   length, and the result is `htonl`. The frame interval, cached values and
+   replay comparison are ported through `frame::update_frame` and
+   `dispatch::misc` (replay findings 11-12); the save-game path does not
+   call this.
 
    `crates/logic/src/art/object_crc.rs` ports the object part of the light
    logic CRC. `Object::crc` adds the private-status byte (effectively dead,
@@ -3960,7 +3979,9 @@ A mob member catches up with its nexus, on its panic or wander locomotors, or di
 
 A train brakes to a stop at a station, a wall on the pathfinder while it waits, tells every car's riders to leave through their AI (not instantly) down the trailer chain (`disembark`, `CMD_FROM_AI`), and leaves again; it clears its own `disembark` flag only after the whole chain has been ordered, and a riderless train does nothing (`makeAWallOutOfThisTrain`). Every car with a contain asks its riders with an AI to leave, whatever the container kind; a contain whose rider accessor is not written leaves its occupants in place rather than stopping the frame. A winged aircraft's destination moves off the tall buildings its circling would clip (`circleClipsTallBuilding`). These two are checked by running the stock maps; the train's disembark and end of line also have `crates/logic/tests/train_disembark.rs` and `crates/logic/tests/railroad_end_and_disembark.rs`.
 
-A unit idling acts on the mood target it finds: `AIAttackState` keeps `WeaponSet`'s best weapon each frame, and `AttackStateMachine` aims and fires it (`AIAttackAimAtTargetState`, `AIAttackFireWeaponState`, `privateFireWeapon` with the clip's delay and reload, a pre-attack delay). `addTargeter` (a jet's attackers missing after it has attacked) and the `FiringTracker`'s continuous fire are not kept.
+A unit idling acts on the mood target it finds: `AIAttackState` keeps `WeaponSet`'s best weapon each frame, and `AttackStateMachine` aims and fires it (`AIAttackAimAtTargetState`, `AIAttackFireWeaponState`, `privateFireWeapon` with the clip's delay and reload, a pre-attack delay). `addTargeter` (a jet's attackers missing after it has attacked) is not kept. The object's `FiringTracker` helper is ported (`crates/logic/src/firing_tracker.rs`; `reference/ea-FiringTracker.cpp:52-348`): `shotFired` counts consecutive shots at one victim, a target switch inside the coast continuing the count; raises `CONTINUOUS_FIRE_MEAN` past `ContinuousFireOne` and `CONTINUOUS_FIRE_FAST` past `ContinuousFireTwo` as exclusive conditions; clears both after `ContinuousFireCoast` plus one final second; marks a `FAERIE_FIRE` victim with `TARGET_FAERIE_FIRE`; and reloads all ammo after `AutoReloadWhenIdle`. It lives on `WeaponSet`, sleeps through `calcTimeToSleep` and wakes its helper module, and a temporary collision weapon set copies it back after the swap. Its save/load transfer is not modelled; retail hashes that module state only in save/load, while the logic CRC hashes the resulting weapon-bonus bits.
+
+A weapon-bonus condition change (`Object::setWeaponBonusCondition`/`clearWeaponBonusCondition`, `reference/ea-Object.cpp:4674-4697`) rescans the weapon set only when the bit actually changed. Each occupied slot's `Weapon::onWeaponBonusChange` (`reference/ea-Weapon.cpp:1959-1998`) recomputes that weapon's own bonus, gives a reloading clip `floor(clipReloadTime / RATE_OF_FIRE)`, gives a between-shots weapon `floor(GameLogicRandomValue(minDelay, maxDelay) / RATE_OF_FIRE)` (no draw when the two are equal), restarts both clocks at the current frame, and with `ShareWeaponReloadTime` copies that slot's frame and `RELOADING_CLIP` status to every slot in slot order, so the last updated slot's frame wins (`reference/ea-WeaponSet.cpp:417-427`). Battle plans, veterancy, horde/nationalism/fanaticism, propaganda enthusiasm/subliminal, garrisoned/Helix riders, drone spotting, temporary weapon bonuses and `WeaponBonusUpgrade` route through this. `WeaponSet::releaseWeaponLock` (`reference/ea-WeaponSet.cpp:1090-1117`) clears a temporary lock only for a temporary release, any lock for a permanent one, and does nothing for `NotLocked`.
 
 A weapon with a positive `ContinueAttackRange` whose shot destroyed or effectively killed its victim, or masked a mine, retargets: `getClosestObject` from the attack state's original victim position, not the current victim's, within that range and `FROM_CENTER_2D`, keeping what `getAbleToAttackSpecificObject(ATTACK_NEW_TARGET, …, getLastCommandSource())` allows, the cleared victim's controlling player and the firing object's off-map status. A hit becomes both machine goals and, on the next `AIAttackState::update`, the AI's current victim, while `m_originalVictimPos` stays put; no hit finishes the shot normally. A turret's fire state has no original-victim position (`TurretAI::getOriginalVictimPos` returns `NULL`), so it never retargets.
 
@@ -4277,6 +4298,29 @@ an `AIEnterState` for that nemesis, checking capacity, until it enters or
 fails, or an enemy takes the goal and the guard attacks it; leaving
 clears the ignored obstacle, the move and the goal, and drops the team
 target.
+
+Retaliation is ported through `ActiveBody::attemptDamage`'s tail and
+`AIGuardRetaliate` (`reference/ea-ActiveBody.cpp:688-791`,
+`reference/checkouts/.../GameLogic/AI/AIGuardRetaliate.cpp:118-797`): after a damage attempt that is
+not healing and is not refused as indestructible, effectively dead or
+unsubduable subdual, an object whose controlling player is human and has
+`m_logicalRetaliationModeEnabled` on (1097) checks the damager through
+`shouldRetaliateAgainstAggressor`: not airborne, an enemy, within
+`MaxRetaliateDistance` between bounding circles, and the hit object not a
+drone. It then offers `aiGuardRetaliate` at its own position with
+`NO_MAX_SHOTS_LIMIT` to every object of that player or its allies within
+`RetaliationFriendsRadius` plus the victim's bounding circle, in
+`ITER_FASTEST` order, that is mobile, not a drone, has an idle AI, is not
+stealth-undetected and is not using an ability, and that can attack the
+damager. The retaliate machine starts at
+`AI_GUARD_RETALIATE_ATTACK_AGGRESSOR`, notices new aggressors only from
+Return and Idle, exits when Idle fails, uses 1.5× the standard guard range
+inside and 0.67× (vision + standard) outside, gives up when its own attack
+leaves the standard guard range, draws
+`GameLogicRandomValue(0, GuardEnemyReturnScanRate)` on Return entry and
+`GameLogicRandomValue(0, GuardEnemyScanRate)` on Idle entry. The
+crate-pickup simplification and the disguise path of
+`PartitionFilterRejectBuildings` remain as for the plain guard.
 
 A team attacks another team member by member (`AIAttackSquadState`), at the normal
 difficulty's choice of the closest, a computer player's asleep or passive units
@@ -5231,10 +5275,14 @@ loading side effects are not ported.
 
 ## Findings on replay files
 
-Sources: `Recorder.cpp`, `Recorder.h`, `MessageStream.h` and
-`GameNetwork/NetworkDefs.h` from both pinned trees. The port reads replay
-headers and command streams and keeps a command queue; playback scheduling is
-not ported.
+Sources: `Recorder.cpp`, `Recorder.h`, `MessageStream.h`,
+`GameNetwork/NetworkDefs.h`, `GameLogicDispatch.cpp`, `GameLogic.cpp`,
+`Player.cpp`, `Squad.cpp`, `AIGroup.cpp`, the production exits,
+`FiringTracker.cpp`, `Weapon.cpp`, `WeaponSet.cpp` and `ActiveBody.cpp` from
+both pinned trees. The port reads replay headers and command streams, starts
+the recorded game from its slots, schedules and dispatches its commands, and
+compares the recorded logic CRCs; replay recording and header version/CRC
+validation are not ported.
 
 1. The file is the Win32 serialization, not a host-native one: little-endian,
    `time_t` 4 bytes, C++ `Bool` 1 byte, `wchar_t` 2 bytes,
@@ -5260,8 +5308,8 @@ not ported.
    descriptor `(UnsignedByte argument data type, UnsignedByte count)`, then
    the values in descriptor order. The port keeps every command, so marker
    message types 1000 (`MSG_BEGIN_NETWORK_MESSAGES`) and 27
-   (`MSG_CLEAR_GAME_DATA`) are present too; playback filtering is a separate
-   scheduling concern.
+   (`MSG_CLEAR_GAME_DATA`) are present too; `append_frame_commands` keeps
+   both out of playback (finding 7).
 5. The original `readUnicodeString`/`readAsciiString` can write past their
    1,024-element buffers on an unterminated string, and truncated reads can
    leave partial values. This port stops at 1,023 units/bytes before the NUL
@@ -5280,9 +5328,9 @@ not ported.
    `populateRandomSideAndColor` (including the `seed % 7` wasted draws and
    `random(0, 1000) % count`) and `populateRandomStartPosition` (including
    the observer slot's inverted free-spot test) from
-   `reference/ea-GameLogic.cpp:682-1082`. Neither is wired into a replay
-   start yet. Version/CRC matching, playback's insertion into the game
-   loop, CRC comparison and replay recording are not ported. The tests use
+   `reference/ea-GameLogic.cpp:682-1082`. `start_replay_game` (finding 13)
+   uses both. Header version, EXE CRC and INI CRC matching against the
+   installation, and replay recording, remain unported. The tests use
    the git-ignored 1.04 corpus under `reference/checkouts/GeneralsReplays-src`
    when it is present.
 6a. Replay maps resolve through `portableMapPathToRealMapPath`
@@ -5307,9 +5355,9 @@ not ported.
    move-as-group group are created through it at retail's points and, like
    retail, never destroyed; a destroyed object leaves its group
    (`reference/ea-Object.cpp:650-651`). `crates/logic/src/ai_crc.rs` writes
-   the `MARKER:AIGroup` blocks. The message dispatcher's per-message
-   transient groups and the per-player selection are not ported yet, so a
-   replay's group ids cannot match retail until they are.
+   the `MARKER:AIGroup` blocks. The dispatcher's per-message transient
+   groups and the per-player selection are now ported (finding 8), removing
+   the dispatcher's group-id difference from retail.
 7. `crates/logic/src/command_list.rs` ports `GameMessageList::appendMessage`
    (tail append), `CommandList::reset`, `containsMessageOfType`,
    `RecorderClass::cullBadCommands` and `updatePlayback`'s per-frame advance.
@@ -5322,9 +5370,197 @@ not ported.
    whose frame equals the current frame, skips 1000 and 27, leaves later
    records queued, and does not replay records for frames already passed.
    `CommandList::signature` is a Rust-only deterministic `XferCrc` digest,
-   with a one-byte Boolean. The queue is not wired into
-   `GameLogic::processCommandList` or the end-of-frame reset, has no object
-   dispatcher, and has no adapter from `formats::replay::ReplayCommand`.
+   with a one-byte Boolean. `dispatch::process_command_list` walks the list
+   FIFO through the per-message dispatcher (finding 8);
+   `frame::update_frame` appends the current frame's records at
+   `TheRecorder->UPDATE()`'s point, dispatches, then resets, and a computed
+   `MSG_LOGIC_CRC` is appended for the next frame, matching
+   `MessageStream::propagateMessages`'s one-frame delay.
+   `crates/port-tools/src/replay.rs` adapts `formats::replay::ReplayCommand`
+   to `GameMessage` and schedules each by its recorded frame.
+8. `crates/logic/src/dispatch/selection.rs` ports
+   `GameLogic::logicMessageDispatcher`'s prologue and epilogue
+   (`GameLogicDispatch.cpp:362-402,2008-2014`): for an in-game network
+   message (1000-1999) other than `MSG_LOGIC_CRC` 1095 and
+   `MSG_SET_REPLAY_CAMERA` 1092, one transient `AIGroup` is created from the
+   issuing player's current selection (`Squad::getLiveObjects` prunes dead
+   IDs and filters `Object::isSelectable`, then `AIGroup::add`'s
+   AI/structure/always-selectable test), destroyed when empty or when
+   `AIGroup::removeAnyObjectsNotOwnedByPlayer` empties it, and destroyed
+   after the switch, so every such message consumes a group id.
+   `ObjectList::selections` holds each of 16 players' current selection and
+   ten hotkey squads; a fresh `ObjectList` starts empty and
+   `reset_selections` exists for a reused list. `Squad` keeps ordered IDs
+   without de-duplication, removes the first occurrence, and prunes dead
+   IDs. 1001/1002, 1003, 1004 and 1006-1035 port
+   `selectObject`/`deselectObject` and
+   `Player::processCreateTeamGameMessage`/`processSelectTeamGameMessage`/
+   `processAddTeamGameMessage`; arguments are read as the original's raw
+   union, so a `Boolean(false)` in an `ObjectID` position reads as
+   `INVALID_ID` and is skipped. 1058 (`MSG_AREA_SELECTION`) has no switch
+   case and 1005 (`MSG_SELECTED_GROUP_COMMAND`) is an empty case, so both
+   only run the prologue and epilogue. Selection and deselection sounds,
+   drawables and the stats collector stay client-only
+   (`GameLogicDispatch.cpp:1533-1603,1854-1926`;
+   `reference/ea-GameLogic.cpp:2619-2710`;
+   `reference/ea-Player.cpp:407-418,3661-3823`; `Squad.cpp:58-123,168-195`;
+   `AIGroup.cpp:170-234,259-286`).
+9. `crates/logic/src/dispatch/orders.rs` ports the unit-order cases of
+   `GameLogicDispatch.cpp:500-1300`: weapon fire 1037-1039, special powers
+   1040-1042 (1041's angle reaches `OCLSpecialPower`), exit 1053, evacuate
+   1054 with its command source, combat drops 1056-1057, attack object
+   1059, force attack object 1060 through the forced attack state, force
+   attack ground 1061, get repaired 1062, repair 1064, resume construction
+   1065, enter 1066, dock 1067, move 1068 and salvage 1087, attack-move
+   1069, add waypoint 1071 through `AIUpdateInterface::aiFollowPathAppend`'s
+   append/convert/dedupe, guard position 1072, stop 1074 with its
+   combat-stealth mood delay, scatter 1075's moving center and far-to-near
+   order, internet hack 1076, switch weapons 1079, override destination
+   1086 (which falls through into 1059 by re-reading argument 0 as an
+   `ObjectID`), and mine-clearing 1096. Temporary weapon locks are released
+   where retail does, and group orders walk the prologue's transient group
+   through the `AIGroup::group*` wrappers in `crates/logic/src/ai/group.rs`.
+   `MSG_CREATE_FORMATION` 1094 remains an explicit `Unsupported` because
+   `AI::getNextFormationID` and per-object formation id/offset state are not
+   ported; `groupMoveToPosition`'s tighten branch (no `GlobalData`
+   exposure) and formation branch (no formation state) are unported, 1057
+   with a missing target stops rather than reproducing retail's NULL
+   dereference, 1041's `objectInWay` is unread, and
+   `ActionManager::canDoSpecialPower*` readiness and shroud gates remain
+   unported. The forced-attack mark is carried in the attack
+   state's `victim_team` high bit rather than a separate field, so
+   turret-target validation and pending `AiCommand::AttackObject` replay do
+   not retain it, and a forced same-owner stealthed or forced disguised
+   target still takes the normal stealth filter.
+   `order_all_passengers_to_exit` now carries the command source from
+   `groupEvacuate` and `privateEvacuate`; the other retail callers keep
+   `CMD_FROM_AI` (`reference/ea-AIUpdate.cpp:2691-2692,3351-3380,3445-3460,3894-3930`;
+   `reference/ea-AIStates.cpp:286-305,980-991`; `AIGroup.cpp:1552-1755,2124-2201,2432-2468`;
+   `reference/ea-OCLSpecialPower.cpp:153-216`).
+10. `crates/logic/src/dispatch/economy.rs` ports the build, economy and
+    beacon cases (`GameLogicDispatch.cpp:137-211,504-516,1288-1498,1606-1824,1977-1998`):
+    queue unit 1047 and cancel unit 1048 (a first selected object with no
+    production module clears only the dispatcher handle, leaking the
+    transient group as retail's early return does), dozer construct 1049
+    through the template-based `BuildAssistant::buildObjectNow`, queue
+    upgrade 1045 and cancel upgrade 1046 with refund and `removeUpgrade` for
+    player upgrades only, cancel construct 1051 with its refund unless
+    `RECONSTRUCTING` then kill, sell 1052 in member order, overcharge
+    toggle 1078, purchase science 1044, set rally point 1043, place beacon
+    1089 and remove beacon 1090 (which builds its own selection group,
+    destroys the player's matching beacons and leaks a non-empty group as
+    retail does), and self-destruct 1093 with mutual-ally asset transfer.
+    `MSG_SET_RALLY_POINT` performs the `BasicHumanLocomotor` quick-path
+    rejection before storing the point on the first exit interface in
+    behavior order: `DefaultProductionExitUpdate`,
+    `QueueProductionExitUpdate`, `SupplyCenterProductionExitUpdate` and
+    `ParkingPlaceBehavior` keep it; flight-deck and spawn-point exits ignore
+    it. Default exits follow the natural point and, when one is set, the
+    locomotor-adjusted rally point; queue exits start from the snapped
+    natural point and, with a rally point, use the adjusted rally point in
+    place of the doubling; supply exits follow the transformed natural point
+    and then the rally point when one is set; produced-at-helipad units move
+    directly to the rally point with the parking space as fallback; all use
+    `CMD_FROM_AI` and a single `FollowPath` entry. `MSG_PLACE_BEACON` clamps to the active extent,
+    applies the defeat gate and `ObjectList::max_beacons_per_player` (set
+    from `MultiplayerSettings`, default 3). `MSG_DOZER_CONSTRUCT_LINE` 1050
+    remains an explicit `Unsupported`
+    (`BuildAssistant::buildObjectLineNow` is not ported; no corpus command
+    reaches it) (`reference/ea-DefaultProductionExitUpdate.cpp:65-178`;
+    `reference/ea-QueueProductionExitUpdate.cpp:71-167`;
+    `reference/ea-SupplyCenterProductionExitUpdate.cpp:65-154`;
+    `reference/ea-ParkingPlaceBehavior.cpp:743-878`;
+    `AIGroup.cpp:2791-2843,3068-3102`;
+    `reference/ea-ProductionUpdate.cpp:332-381`).
+11. `crates/logic/src/dispatch/misc.rs` ports `MSG_LOGIC_CRC` 1095 through
+    `CRCInfo`'s FIFO (`Recorder.cpp:927-1016`): a computed message
+    (`fromPlayback = true`) is queued, a recorded one pops the oldest value
+    and compares it only when it is the replay's local slot (matched by the
+    `player<n>` name, or with no local slot), and a mismatch is recorded for
+    the driver while the game keeps running as retail does. The computed
+    value is posted after dispatch for the next frame, matching
+    `MessageStream::propagateMessages`'s one-frame delay. 1097 sets
+    `Player::retaliation_mode_enabled` from argument 0's player and argument
+    1's Boolean (`GameLogicDispatch.cpp:627-641`); 1091 (`MSG_MESSAGE`) is a
+    logic no-op because only the client draws its caption (`:1755-1785`);
+    `MSG_CLEAR_GAME_DATA` 27 is skipped by playback
+    (`Recorder.cpp:1245-1254`) and remains an explicit `Unsupported` naming
+    the unported `GameLogic::clearGameData` if it is dispatched anyway
+    (`GameLogicDispatch.cpp:452-467`).
+12. `crates/logic/src/frame.rs` ports the replay hook around one
+    `GameLogic::update` (`reference/ea-GameLogic.cpp:3624-3693,3795`):
+    `FrameHooks` carries the command list, the playback schedule, the CRC
+    interval (`LogicCrc`) and the map.ini `AIData` override links.
+    `update_frame` runs the script engine, the freeze check and terrain
+    water, computes the light CRC at `m_frame % CRCInterval == 0` after
+    `TerrainLogic::UPDATE` and before the sleepy modules, records it in
+    `dispatch::misc`, then appends the current frame's recorded commands,
+    dispatches them FIFO and resets the list; the computed
+    `MSG_LOGIC_CRC(Integer, Boolean(true))` is appended after the reset for
+    the next frame, matching retail's `propagateMessages` delay. After the
+    dispatch the frame continues through the existing sleepy-module,
+    pathfinder, AI-player, sell, partition, destroy, delayed-damage,
+    victory, disabledness and frame-advance steps. The driver
+    computes frame 0's CRC too but discards it: retail's `startNewGame` runs
+    inside frame 0 after that frame's CRC point, and the first recorded
+    interval is the one computed on the first interval frame (100 for these
+    replays).
+13. `crates/logic/src/replay_start.rs` ports
+    `RecorderClass::playbackFile`/`GameLogic::startNewGame`'s recorder path:
+    `InitRandom(SD)` first (`Recorder.cpp:1156`), duplicate-color cleanup,
+    `seed % 7` and `random(0, 1000) % count` random side/color draws, random
+    start positions including the observer slot's inverted free-spot test
+    (`reference/ea-GameLogic.cpp:1214-1253`), then one dictionary per
+    occupied slot (at most eight) with `playerName`, `playerIsHuman`,
+    display name, faction (a negative template becomes `FactionObserver`),
+    allies/enemies by team, day/night color, `multiplayerStartIndex`,
+    `multiplayerIsLocal`, and `playerIsSkirmish` on every slot and
+    `skirmishDifficulty` on AI slots when any slot is AI
+    (`:1325-1455`; `GameInfo.cpp:1355-1364`). Skirmish side preparation
+    runs, the replay observer is added, sides validate, the team factory
+    resets and `PlayerList::new_game` runs (`:1460-1510`), the mode becomes
+    `GAME_REPLAY` (`:1200-1206`), the script engine is created and given the
+    header difficulty, `MultiplayerScripts.scb`'s scripts (26 in the stock
+    file) are inserted at side 0's head when more than one team is present
+    (no delay re-roll; `:1503-1560`), `VICTORY_NOBUILDINGS` is set
+    (`:1629-1630`), and the helper switches the local player to
+    `ReplayObserver` (`:2247-2254`). The driver then restores the recorded
+    local slot for the map, network-start, partition and
+    `PlayerList::newMap` steps and switches back to the observer before the
+    frame loop.
+    `Player::initFromDict` consumes `skirmishDifficulty` for the AI
+    (`reference/ea-Player.cpp:908-917,1551-1558`). The driver supplies
+    `superweapon_restriction` and `max_beacons_per_player` from the game info
+    and `MultiplayerSettings`, map.ini `AIData` override links are retained
+    by `GameData` and passed to the CRC (`reference/ea-AI.cpp:383-410,1001-1027`),
+    and recorder multiplayer forces trees and fluff-to-prop
+    (`reference/ea-GameLogic.cpp:1770-1778`). Stops: header version/EXE/INI
+    CRC matching remain unported, and `GameSlot` carries no preorder flag, so
+    the replay dictionaries never set `playerIsPreorder`.
+14. `crates/port-tools/src/replay.rs` and `main.rs` implement
+    `iron-dunes-tools replay <file.rep>`: it reads `IRON_DUNES_INSTALL`, an
+    optional `IRON_DUNES_REPLAY_CORPUS` user-map root and
+    `IRON_DUNES_REPLAY_FRAMES`, loads `Maps\MapCache.ini` and loose user
+    maps, `map.ini`, the REFPACK map, the logical map, terrain and height
+    map, starts the game with `start_replay_game`, places map objects and
+    network starts, runs the initial partition update and
+    `PlayerList::newMap`, then advances `frame::update_frame`.
+    `formats::replay::ReplayCommand`s become `GameMessage`s scheduled by
+    their recorded frame. The strict milestone comparison takes the k-th
+    distinct recorded `MSG_LOGIC_CRC` group and compares it with the CRC
+    computed on frame `100*k`, never the record's delivery frame; a mismatch
+    prints the per-section digests and stops. The current Kana 2v2 result
+    (`11-25-57_2v2_Kana_HardAI_Erbolat_Hulk.rep`, 1,125 commands) is 101
+    frames (0 through 100) with no stop and a first CRC mismatch; the last
+    measured run gives computed frame 100 `715BE48C` against the recorded
+    delivery frame 111 player 4 `52616B65`. Diagnostic frame 0 is
+    `B421E3DF`; the frame-100 sections are Objects `D1EAA360`,
+    GameLogicRandomSeed `7761892E`, PartitionManager `8EC5739F`, PlayerList
+    `B0CA6C18` and AI `8FE28841`. The divergence is
+    expected in the object, seed, partition or post-start simulation state
+    rather than the audited start path; a reference trace that localises the
+    first differing section is still needed. Replay recording and header
+    version/CRC validation remain unported.
 
 ## Evidence and limitations
 

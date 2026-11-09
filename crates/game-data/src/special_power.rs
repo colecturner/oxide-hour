@@ -149,6 +149,13 @@ impl SpecialPowerStore {
     pub fn find(&self, name: &[u8]) -> Option<&SpecialPowerTemplate> {
         self.templates.iter().find(|power| power.name == name)
     }
+
+    /// `SpecialPowerStore::findSpecialPowerTemplateByID`: the template whose
+    /// `m_id` is `id`, as `GameLogicDispatch` looks a power up from a
+    /// message's integer argument.
+    pub fn find_by_id(&self, id: u32) -> Option<&SpecialPowerTemplate> {
+        self.templates.iter().find(|power| power.id == id)
+    }
 }
 
 struct Parse<'s> {

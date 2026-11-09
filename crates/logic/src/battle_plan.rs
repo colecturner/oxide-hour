@@ -57,11 +57,10 @@ pub enum Plan {
 
 /// `BattlePlanUpdate::onObjectCreated`: without a special power
 /// template its settings are invalid. Otherwise (the special power
-/// module it finds and its sounds aside) the veteran weapon set flag,
-/// which changes the weapon set (the current weapon back to primary);
-/// with an AI, the primary weapon is locked until it is empty, as the
-/// object's weapons (not modelled) would hold; then `enableTurret`
-/// turns off the turret of the current weapon
+/// module it finds and its sounds aside) the veteran weapon set flag is
+/// set, which updates the weapon set at once (the current weapon back to
+/// primary); with an AI, the primary weapon is locked until it is empty;
+/// then `enableTurret` turns off the turret of the current weapon
 /// (`getWhichTurretForCurWeapon`: the first turret whose slots include
 /// the current weapon, if the set has a weapon there).
 pub(crate) fn on_object_created(
@@ -90,9 +89,17 @@ pub(crate) fn on_object_created(
         return;
     }
     o.weapon_set_flags |= WEAPONSET_VETERAN;
+    // `Object::setWeaponSetFlag` calls `WeaponSet::updateWeaponSet` at once,
+    // and the AI then chooses (and temporarily locks) the primary weapon.
+    crate::ai::attack::update_weapon_set(list, ctx, object);
     let Some(ai_module) = ai_module else {
         return;
     };
+    crate::weapon::set_weapon_lock(
+        &mut list.objects[object].weapon_set,
+        0,
+        crate::weapon::WeaponLock::Temporarily,
+    );
     set_turret_enabled(list, ctx, object, ai_module, false);
 }
 

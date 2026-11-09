@@ -11,7 +11,7 @@ use super::moving::{ai_follow_path, ai_move_to_position};
 use super::{ai, layer_height};
 use crate::game_logic::is_kind_of;
 use crate::minefield::bounding_circle_radius;
-use crate::module::{CommandSource, ModuleKind, ModuleState};
+use crate::module::{CommandSource, GuardMode, GuardTarget, ModuleKind, ModuleState};
 use crate::object::{
     layer_for_destination, NewObjectContext, ObjectId, ObjectList, INVALID_ID, LAYER_GROUND,
 };
@@ -913,11 +913,41 @@ pub fn group_move_to_position(
     pos: [f32; 3],
     source: CommandSource,
 ) -> io::Result<()> {
-    let mut ground_path = compute_ground_path(list, ctx, group, pos)?;
-    let did_infantry =
-        move_column_to_position(list, ctx, group, pos, source, &mut ground_path, true)?;
-    let did_vehicles =
-        move_column_to_position(list, ctx, group, pos, source, &mut ground_path, false)?;
+    group_move_to_position_internal(list, ctx, group, pos, source, false)
+}
+
+/// `AIGroup::groupMoveToPosition` with `addWaypoint` (`AIGroup.cpp:1552-1755`):
+/// the same individual destinations, appended to each moving member's current
+/// goal path rather than replacing its order. Retail skips the group ground
+/// path and column movement for this form.
+pub fn group_move_to_position_append(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    group: &[usize],
+    pos: [f32; 3],
+    source: CommandSource,
+) -> io::Result<()> {
+    group_move_to_position_internal(list, ctx, group, pos, source, true)
+}
+
+fn group_move_to_position_internal(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    group: &[usize],
+    pos: [f32; 3],
+    source: CommandSource,
+    add_waypoint: bool,
+) -> io::Result<()> {
+    let (did_infantry, did_vehicles) = if add_waypoint {
+        (false, false)
+    } else {
+        let mut ground_path = compute_ground_path(list, ctx, group, pos)?;
+        let did_infantry =
+            move_column_to_position(list, ctx, group, pos, source, &mut ground_path, true)?;
+        let did_vehicles =
+            move_column_to_position(list, ctx, group, pos, source, &mut ground_path, false)?;
+        (did_infantry, did_vehicles)
+    };
     let mut extra_margin = 0.0f32;
     for &member in group {
         let o = &list.objects[member];
@@ -966,7 +996,11 @@ pub fn group_move_to_position(
     for (_, member) in movers {
         let dest = compute_individual_destination(list, ctx, member, goal, center)?;
         let module = ai_at(list, member).expect("a mover has an AI");
-        ai_move_to_position(list, ctx, member, module, dest, source)?;
+        if add_waypoint {
+            super::moving::ai_follow_path_append(list, ctx, member, module, dest, source)?;
+        } else {
+            ai_move_to_position(list, ctx, member, module, dest, source)?;
+        }
     }
     Ok(())
 }
@@ -1159,4 +1193,575 @@ pub fn group_attack_object(
         }
     }
     Ok(())
+}
+
+/// `AIGroup::releaseWeaponLockForGroup`: every member's `Object::releaseWeaponLock`.
+pub fn group_release_weapon_lock(
+    list: &mut ObjectList,
+    group: &[usize],
+    lock: crate::weapon::WeaponLock,
+) {
+    for &member in group {
+        crate::weapon::release_weapon_lock(list, member, lock);
+    }
+}
+
+/// `AIGroup::setWeaponLockForGroup`: whether any member held a weapon in
+/// `slot` (`Object::setWeaponLock`'s return, which ignores a temporary lock
+/// meeting a permanent one).
+pub fn group_set_weapon_lock(
+    list: &mut ObjectList,
+    group: &[usize],
+    slot: usize,
+    lock: crate::weapon::WeaponLock,
+) -> bool {
+    let mut any = false;
+    for &member in group {
+        if crate::weapon::set_weapon_lock(&mut list.objects[member].weapon_set, slot, lock) {
+            any = true;
+        }
+    }
+    any
+}
+
+/// `AIGroup::isIdle`: every member with an AI is idle or effectively dead;
+/// a null or AI-less member is skipped. The original returns the last
+/// member's `isIdle || dead`, which is the same answer.
+pub fn group_is_idle(list: &ObjectList, group: &[usize]) -> bool {
+    for &member in group {
+        let o = &list.objects[member];
+        let Some(module) = ai_at(list, member) else {
+            continue;
+        };
+        let ModuleState::Ai(state) = &o.modules[module].state else {
+            unreachable!("an AI module");
+        };
+        if !(state.is_idle() || o.effectively_dead) {
+            return false;
+        }
+    }
+    true
+}
+
+/// `AIGroup::setMineClearingDetail`: `Object::setWeaponSetFlag` (or its
+/// clear) on every member, without the template-set test `setWeaponSetFlag`
+/// does elsewhere: the flag is what `findWeaponTemplateSet` then selects on.
+pub fn group_set_mine_clearing_detail(list: &mut ObjectList, group: &[usize], set: bool) {
+    for &member in group {
+        if set {
+            list.objects[member].weapon_set_flags |= crate::module::WEAPONSET_MINE_CLEARING_DETAIL;
+        } else {
+            list.objects[member].weapon_set_flags &= !crate::module::WEAPONSET_MINE_CLEARING_DETAIL;
+        }
+    }
+}
+
+/// `AIGroup::groupAttackPosition`'s slave branch:
+/// `SpawnBehavior::orderSlavesToAttackPosition`.
+fn slaves_attack_position(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    member: usize,
+    pos: [f32; 3],
+    max_shots: i32,
+    source: CommandSource,
+) -> io::Result<()> {
+    let slaves = list.objects[member]
+        .modules
+        .iter()
+        .find_map(|m| match &m.state {
+            ModuleState::Spawn(spawn) => Some(spawn.spawn_ids.clone()),
+            _ => None,
+        });
+    let Some(slaves) = slaves else {
+        return Ok(());
+    };
+    for id in slaves {
+        let Some(slave) = list.find(id) else {
+            continue;
+        };
+        if let Some(module) = ai_at(list, slave) {
+            super::chase::ai_attack_position(list, ctx, slave, module, pos, max_shots, source)?;
+        }
+    }
+    Ok(())
+}
+
+/// `AIGroup::groupAttackPosition`: each member attacks `pos` (its own place
+/// when there is none), its garrisoned riders then its slaves first. The
+/// garrisoned branch's `getAbleToUseWeaponAgainstTarget` is the position
+/// form of the weapon check, which the port has only for objects; it is
+/// reached only when such a container actually holds riders, where it is
+/// reported rather than skipped (`AIGroup.cpp:2223-2282`).
+pub fn group_attack_position(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    group: &[usize],
+    pos: Option<[f32; 3]>,
+    max_shots: i32,
+    source: CommandSource,
+) -> io::Result<()> {
+    for &member in group {
+        let attack_pos = pos.unwrap_or(list.objects[member].position);
+        if crate::contain::has_contain(list, ctx, member)
+            && crate::contain::is_passenger_allowed_to_fire(list, ctx, member, None)?
+        {
+            let riders = rider_list(list, ctx, member);
+            if !riders.is_empty() {
+                return Err(io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    "AIGroup::groupAttackPosition: the position form of \
+                     WeaponSet::getAbleToUseWeaponAgainstTarget (garrisoned riders \
+                     ordered to attack a ground position) is not ported",
+                ));
+            }
+        }
+        let free = list.objects[member]
+            .modules
+            .iter()
+            .enumerate()
+            .find_map(|(at, m)| matches!(m.state, ModuleState::Spawn(_)).then_some(at))
+            .is_some_and(|at| {
+                matches!(
+                    crate::upgrade::module_data(list, ctx, member, at),
+                    Some(iron_dunes_data::module::ModuleData::SpawnBehavior(d))
+                        if d.slaves_have_free_will
+                )
+            });
+        if !free {
+            slaves_attack_position(list, ctx, member, attack_pos, max_shots, source)?;
+        }
+        if let Some(module) = ai_at(list, member) {
+            super::chase::ai_attack_position(
+                list, ctx, member, module, attack_pos, max_shots, source,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// `AIGroup::groupForceAttackObject`: `groupAttackObjectPrivate(TRUE, ...)`
+/// (`AIGroup.cpp:2124-2201`). Riders are filtered by the forced ability check
+/// and then attacked forcibly, and a spawner's slaves and the member itself
+/// use `aiForceAttackObject`; as in retail, the victim itself is not ordered.
+pub fn group_force_attack_object(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    group: &[usize],
+    victim: usize,
+    max_shots: i32,
+    source: CommandSource,
+) -> io::Result<()> {
+    use super::attack::ai_force_attack_object_with_max_shots;
+    let victim_pos = list.objects[victim].position;
+    let mut members: Vec<(f32, usize)> = group
+        .iter()
+        .copied()
+        .filter(|&m| list.objects[m].disabled_mask & DISABLED_HELD == 0)
+        .map(|m| {
+            let p = list.objects[m].position;
+            let (dx, dy) = (p[0] - victim_pos[0], p[1] - victim_pos[1]);
+            (dx * dx + dy * dy, m)
+        })
+        .collect();
+    members.reverse();
+    members.sort_by(|a, b| a.0.total_cmp(&b.0));
+    // `ATTACK_NEW_TARGET_FORCED` selects the non-player relationship branch;
+    // the ported ability check selects it by command source.
+    let check_source = if source == CommandSource::Player {
+        CommandSource::Script
+    } else {
+        source
+    };
+    for (_, member) in members {
+        if crate::contain::has_contain(list, ctx, member)
+            && crate::contain::is_passenger_allowed_to_fire(list, ctx, member, None)?
+        {
+            let riders = rider_list(list, ctx, member);
+            for rider in riders {
+                if crate::ai::mood::is_able_to_attack_specific_object(
+                    list,
+                    ctx,
+                    rider,
+                    victim,
+                    check_source,
+                )? {
+                    if let Some(module) = ai_at(list, rider) {
+                        ai_force_attack_object_with_max_shots(
+                            list, ctx, rider, module, victim, max_shots, source,
+                        )?;
+                    }
+                }
+            }
+        }
+        let slaves = list.objects[member]
+            .modules
+            .iter()
+            .find_map(|m| match &m.state {
+                ModuleState::Spawn(spawn) => Some(spawn.spawn_ids.clone()),
+                _ => None,
+            });
+        if let Some(slaves) = slaves {
+            for id in slaves {
+                let Some(slave) = list.find(id) else {
+                    continue;
+                };
+                if let Some(module) = ai_at(list, slave) {
+                    ai_force_attack_object_with_max_shots(
+                        list, ctx, slave, module, victim, max_shots, source,
+                    )?;
+                }
+            }
+        }
+        if member != victim {
+            if let Some(module) = ai_at(list, member) {
+                ai_force_attack_object_with_max_shots(
+                    list, ctx, member, module, victim, max_shots, source,
+                )?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `AIGroup::groupAttackMoveToPosition`: a member able to attack attack
+/// moves, the others merely move (`AIGroup.cpp:2284-2301`).
+pub fn group_attack_move_to_position(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    group: &[usize],
+    pos: [f32; 3],
+    source: CommandSource,
+) -> io::Result<()> {
+    for &member in group {
+        let Some(module) = ai_at(list, member) else {
+            continue;
+        };
+        if super::mood::is_able_to_attack(list, ctx, member)? {
+            super::moving::ai_attack_move_to_position(list, ctx, member, module, pos, source)?;
+        } else {
+            ai_move_to_position(list, ctx, member, module, pos, source)?;
+        }
+    }
+    Ok(())
+}
+
+/// `AIGroup::groupEnter`: every member with an AI.
+pub fn group_enter(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    group: &[usize],
+    goal: usize,
+    source: CommandSource,
+) -> io::Result<()> {
+    for &member in group {
+        if let Some(module) = ai_at(list, member) {
+            super::moving::ai_enter(list, ctx, member, module, goal, source)?;
+        }
+    }
+    Ok(())
+}
+
+/// `AIGroup::groupDock`.
+pub fn group_dock(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    group: &[usize],
+    goal: usize,
+    source: CommandSource,
+) -> io::Result<()> {
+    for &member in group {
+        if let Some(module) = ai_at(list, member) {
+            super::docking::ai_dock(list, ctx, member, module, goal, source)?;
+        }
+    }
+    Ok(())
+}
+
+/// `AIGroup::groupGuardPosition`.
+pub fn group_guard_position(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    group: &[usize],
+    pos: [f32; 3],
+    mode: GuardMode,
+    source: CommandSource,
+) -> io::Result<()> {
+    for &member in group {
+        if let Some(module) = ai_at(list, member) {
+            super::guard::ai_guard(
+                list,
+                ctx,
+                member,
+                module,
+                GuardTarget::Position(pos),
+                mode,
+                source,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// `groupIdle`'s stealth delay: `Object::getStealth` and
+/// `StealthUpdate::getStealthDelay` for the first stealth module.
+fn stealth_delay(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> Option<u32> {
+    (0..list.objects[object].modules.len()).find_map(|module| {
+        match crate::upgrade::module_data(list, ctx, object, module) {
+            Some(iron_dunes_data::module::ModuleData::StealthUpdate(data)) => {
+                Some(data.stealth_delay)
+            }
+            _ => None,
+        }
+    })
+}
+
+/// `AIGroup::groupIdle`: `aiIdle` on every member with an AI, then the
+/// combat-stealth mood delay (`AIGroup.cpp:2064-2087`); a garrison's riders
+/// are told to stop when the member itself has no AI, and a spawner's
+/// slaves always are.
+pub fn group_idle(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    group: &[usize],
+    source: CommandSource,
+) -> io::Result<()> {
+    for &member in group {
+        if let Some(module) = ai_at(list, member) {
+            crate::ai_player::ai_idle_from(list, ctx, member, source)?;
+            let o = &list.objects[member];
+            if source == CommandSource::Player
+                && o.status & crate::death::status_bit("CAN_STEALTH") != 0
+                && crate::upgrade::module_data(list, ctx, member, module)
+                    .and_then(iron_dunes_data::module::ModuleData::ai_update)
+                    .is_some_and(|data| data.auto_acquire_enemies_when_idle != 0)
+                && o.status & crate::death::status_bit("STEALTHED") == 0
+                && o.status & crate::death::status_bit("DETECTED") == 0
+            {
+                // Not stealthed, not detected: does it auto-acquire while
+                // stealthed? A special-power grant is not modelled, so the
+                // AI data bit alone answers.
+                let auto_while_stealthed = crate::upgrade::module_data(list, ctx, member, module)
+                    .and_then(iron_dunes_data::module::ModuleData::ai_update)
+                    .is_some_and(|data| data.auto_acquire_enemies_when_idle & 0x02 != 0);
+                if !auto_while_stealthed {
+                    if let Some(delay) = stealth_delay(list, ctx, member) {
+                        let random = ctx
+                            .random
+                            .inclusive_i32(0, super::moving::LOGICFRAMES_PER_SECOND as i32)
+                            as u32;
+                        let frame = ctx.frame;
+                        let ModuleState::Ai(state) =
+                            &mut list.objects[member].modules[module].state
+                        else {
+                            unreachable!("an AI module");
+                        };
+                        state.next_mood_check_time = frame.wrapping_add(delay).wrapping_add(random);
+                        state.randomly_offset_mood_check = false;
+                    }
+                }
+            }
+        } else if crate::contain::has_contain(list, ctx, member) {
+            // `makeMemberStop` over `iterateContained`.
+            for rider in rider_list(list, ctx, member) {
+                if ai_at(list, rider).is_some() {
+                    crate::ai_player::ai_idle_from(list, ctx, rider, source)?;
+                }
+            }
+        }
+        // `orderSlavesToGoIdle`: every slave with an AI, freedom or not.
+        let slaves = list.objects[member]
+            .modules
+            .iter()
+            .find_map(|m| match &m.state {
+                ModuleState::Spawn(spawn) => Some(spawn.spawn_ids.clone()),
+                _ => None,
+            });
+        if let Some(slaves) = slaves {
+            for id in slaves {
+                let Some(slave) = list.find(id) else {
+                    continue;
+                };
+                if ai_at(list, slave).is_some() {
+                    crate::ai_player::ai_idle_from(list, ctx, slave, source)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `AIGroup::groupScatter`: each member moves four bounding radii away from
+/// the gradually moving center, far members first (`AIGroup.cpp:1762-1812`).
+pub fn group_scatter(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    group: &[usize],
+    source: CommandSource,
+) -> io::Result<()> {
+    let (_, _, mut center) = min_max_and_center(list, group);
+    let mut movers: Vec<(f32, usize)> = Vec::new();
+    for &member in group {
+        let o = &list.objects[member];
+        if o.disabled_mask & DISABLED_HELD != 0
+            || is_kind_of(&ctx.things.templates[o.template], "IMMOBILE")
+            || ai_at(list, member).is_none()
+        {
+            continue;
+        }
+        let at = o.position;
+        remove_goal(list, ctx, member)?;
+        let (dx, dy) = (at[0] - center[0], at[1] - center[1]);
+        movers.push((dx * dx + dy * dy, member));
+    }
+    // Each insertion heads the original's list, before its stable sort.
+    movers.reverse();
+    movers.sort_by(|a, b| b.0.total_cmp(&a.0));
+    for (_, member) in movers {
+        center[0] -= 0.01;
+        let unit = list.objects[member].position;
+        let mut delta = [unit[0] - center[0], unit[1] - center[1]];
+        let length = (delta[0] * delta[0] + delta[1] * delta[1]).sqrt();
+        if length != 0.0 {
+            delta = [delta[0] / length, delta[1] / length];
+        }
+        let radius = bounding_circle_radius(&list.objects[member].geometry);
+        let mut dest = unit;
+        dest[0] += delta[0] * 4.0 * radius;
+        dest[1] += delta[1] * 4.0 * radius;
+        let module = ai_at(list, member).expect("a scatterer has an AI");
+        ai_move_to_position(list, ctx, member, module, dest, source)?;
+    }
+    Ok(())
+}
+
+/// `AIGroup::groupHackInternet`.
+pub fn group_hack_internet(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    group: &[usize],
+    source: CommandSource,
+) -> io::Result<()> {
+    for &member in group {
+        if let Some(module) = ai_at(list, member) {
+            super::hack::ai_hack_internet(list, ctx, member, module, source)?;
+        }
+    }
+    Ok(())
+}
+
+/// `AIGroup::groupGetRepaired`.
+pub fn group_get_repaired(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    group: &[usize],
+    depot: usize,
+    source: CommandSource,
+) -> io::Result<()> {
+    let id = list.objects[depot].id;
+    for &member in group {
+        if let Some(module) = ai_at(list, member) {
+            super::chinook::ai_get_repaired(list, ctx, member, module, id, source)?;
+        }
+    }
+    Ok(())
+}
+
+/// `AIGroup::groupRepair`: every member with an AI is told to repair; only
+/// a dozer's shared `privateRepair` accepts. The original's `aiRepair`
+/// command source is not carried by that entry point.
+pub fn group_repair(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    group: &[usize],
+    target: usize,
+) -> io::Result<()> {
+    for &member in group {
+        if ai_at(list, member).is_some() {
+            super::dozer::private_repair(list, ctx, member, target)?;
+        }
+    }
+    Ok(())
+}
+
+/// `AIGroup::groupResumeConstruction`: every member with an AI; only a
+/// dozer's `aiResumeConstruction` accepts.
+pub fn group_resume_construction(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    group: &[usize],
+    target: usize,
+) -> io::Result<()> {
+    for &member in group {
+        // A generic AI's `privateResumeConstruction` is empty
+        // (`reference/ea-AIUpdate.cpp:3723-3729`); only a dozer's own
+        // command has work, and the ported entry point assumes one.
+        if ai_at(list, member).is_some()
+            && is_kind_of(
+                &ctx.things.templates[list.objects[member].template],
+                "DOZER",
+            )
+        {
+            super::dozer::ai_resume_construction(list, ctx, member, target)?;
+        }
+    }
+    Ok(())
+}
+
+/// `AIGroup::groupCombatDrop`.
+pub fn group_combat_drop(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    group: &[usize],
+    target: Option<usize>,
+    pos: [f32; 3],
+    source: CommandSource,
+) -> io::Result<()> {
+    for &member in group {
+        if let Some(module) = ai_at(list, member) {
+            super::combat_drop::ai_combat_drop(list, ctx, member, module, target, pos, source)?;
+        }
+    }
+    Ok(())
+}
+
+/// `AIGroup::groupOverrideSpecialPowerDestination`: `Object::
+/// findSpecialPowerWithOverridableDestinationActive` (which ignores its
+/// `type` argument in retail) then each interface's setter. The ported
+/// interfaces are the particle uplink and the spectre gunship; the first
+/// active one in module order answers, as `findBehaviorModule` would.
+pub fn group_override_special_power_destination(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    group: &[usize],
+    loc: [f32; 3],
+) {
+    for &member in group {
+        let found = (0..list.objects[member].modules.len()).find(|&module| {
+            match &list.objects[member].modules[module].state {
+                ModuleState::Uplink(uplink) => matches!(
+                    uplink.status,
+                    crate::special_power::UplinkStatus::Prefire
+                        | crate::special_power::UplinkStatus::Firing
+                        | crate::special_power::UplinkStatus::Postfire
+                ),
+                ModuleState::Spectre(gunship) => {
+                    gunship.status < crate::spectre::GunshipStatus::Departing
+                }
+                _ => false,
+            }
+        });
+        let Some(module) = found else {
+            continue;
+        };
+        match &list.objects[member].modules[module].state {
+            ModuleState::Uplink(_) => {
+                crate::particle_uplink::set_overridable_destination(list, ctx, member, module, loc)
+            }
+            ModuleState::Spectre(_) => {
+                crate::spectre::set_overridable_destination(list, member, module, loc)
+            }
+            _ => unreachable!("an overridable special power module"),
+        }
+    }
 }

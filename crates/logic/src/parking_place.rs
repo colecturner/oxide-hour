@@ -342,6 +342,77 @@ pub fn get_natural_rally_point(
     helipark_position(list, ctx, object)
 }
 
+/// `Object::getObjectExitInterface`: the first behavior module with an
+/// update exit, in `m_behaviors` order.
+pub(crate) fn exit_interface_module(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> Option<usize> {
+    (0..list.objects[object].modules.len()).find(|&module| {
+        matches!(
+            module_data(list, ctx, object, module),
+            Some(
+                ModuleData::DefaultProductionExitUpdate(_)
+                    | ModuleData::QueueProductionExitUpdate(_)
+                    | ModuleData::SupplyCenterProductionExitUpdate(_)
+                    | ModuleData::SpawnPointProductionExitUpdate(_)
+                    | ModuleData::ParkingPlaceBehavior(_)
+                    | ModuleData::FlightDeckBehavior(_)
+            )
+        )
+    })
+}
+
+/// Whether the exit interface keeps `m_rallyPoint`. `FlightDeckBehavior`
+/// and `SpawnPointProductionExitUpdate` have empty setters.
+fn exit_keeps_rally(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> bool {
+    matches!(
+        module_data(list, ctx, object, module),
+        Some(
+            ModuleData::DefaultProductionExitUpdate(_)
+                | ModuleData::QueueProductionExitUpdate(_)
+                | ModuleData::SupplyCenterProductionExitUpdate(_)
+                | ModuleData::ParkingPlaceBehavior(_)
+        )
+    )
+}
+
+/// `ExitInterface::setRallyPoint`: the first exit interface stores the
+/// point. A `FlightDeckBehavior` or `SpawnPointProductionExitUpdate` exit
+/// has an empty setter and stores nothing.
+pub fn set_rally_point(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    point: [f32; 3],
+) -> bool {
+    let Some(module) = exit_interface_module(list, ctx, object) else {
+        return false;
+    };
+    if !exit_keeps_rally(list, ctx, object, module) {
+        return false;
+    }
+    list.objects[object].modules[module].rally_point = Some(point);
+    true
+}
+
+/// `ExitInterface::getRallyPoint`: the first exit interface's point, if
+/// it has one.
+pub fn get_rally_point(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> Option<[f32; 3]> {
+    let module = exit_interface_module(list, ctx, object)?;
+    list.objects[object].modules[module].rally_point
+}
+
 /// `hasReservedSpace`.
 pub(crate) fn has_reserved_space(
     list: &ObjectList,

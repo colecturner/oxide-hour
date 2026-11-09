@@ -1563,11 +1563,15 @@ fn ai_data_errors_follow_the_original() {
         load(&mut data, "AIData\n  SideInfo\n  End\nEnd\n"),
         Err((IniErrorKind::InvalidData, 2))
     );
+    // `INI_LOAD_CREATE_OVERRIDES` (a map.ini) links a new `TAiData` copy
+    // ahead of the loaded one (`AI::newOverride`, `reference/ea-AI.cpp:383-410`).
+    let before = data.ai_data_overrides.len();
     assert_eq!(
         data.load_ini(b"AIData\nEnd\n", LoadType::CreateOverrides, None)
             .map_err(|error| error.kind),
-        Err(IniErrorKind::NotPorted)
+        Ok(())
     );
+    assert_eq!(data.ai_data_overrides.len(), before + 1);
 }
 
 #[test]

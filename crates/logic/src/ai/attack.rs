@@ -279,6 +279,72 @@ fn mood_allows_attack(
         || ai(list, object, module).attitude != AI_SLEEP
 }
 
+/// `AIAttackState::m_isForceAttacking` (`reference/ea-AIStates.cpp:5358-5366`)
+/// has no field in the ported `AttackState`. The victim's team is written and
+/// compared only in this module, so its top bit carries the flag; the rest
+/// is still the team the attack started against.
+const FORCE_ATTACK_TEAM_BIT: usize = 1usize << (usize::BITS - 1);
+
+fn stored_victim_team(team: Option<usize>, forced: bool) -> Option<usize> {
+    team.map(|team| {
+        if forced {
+            team | FORCE_ATTACK_TEAM_BIT
+        } else {
+            team
+        }
+    })
+}
+
+fn is_forced_attack(state: &AttackState) -> bool {
+    state
+        .victim_team
+        .is_some_and(|team| team & FORCE_ATTACK_TEAM_BIT != 0)
+}
+
+fn victim_team_of(state: &AttackState) -> Option<usize> {
+    state.victim_team.map(|team| team & !FORCE_ATTACK_TEAM_BIT)
+}
+
+/// `AIUpdateInterface::aiForceAttackObject` with a shot limit, through the
+/// base `aiDoCommand` (`reference/ea-AIUpdate.cpp:2700-2702,3445-3460`): the
+/// forced attack is the ordinary attack state marked as forced. The mark
+/// makes `cannot_possibly_attack` use `ATTACK_CONTINUED_TARGET_FORCED`, which
+/// ignores the player's relationship/script-targetable gate (same owner and
+/// allies are valid).
+pub fn ai_force_attack_object_with_max_shots(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    victim: usize,
+    max_shots: i32,
+    source: CommandSource,
+) -> io::Result<()> {
+    super::moving::assault_transport_command(
+        list,
+        object,
+        module,
+        source,
+        super::moving::AssaultCommand::AttackObject,
+    );
+    let command = AiCommand::AttackObject {
+        victim: list.objects[victim].id,
+        max_shots: Some(max_shots),
+    };
+    if !list.objects[object].effectively_dead
+        && super::jet::intercept_command(list, ctx, object, module, command, source)?
+    {
+        return Ok(());
+    }
+    attack_object_from_after_command(list, ctx, object, module, victim, source, true)?;
+    let set = &mut list.objects[object].weapon_set;
+    let current = set.current;
+    if let Some(weapon) = set.weapons[current].as_mut() {
+        weapon.max_shot_count = max_shots;
+    }
+    Ok(())
+}
+
 /// `AIUpdateInterface::aiAttackObject` from the AI, with no limit to its
 /// shots, then `privateAttackObject`: the machine is cleared and enters
 /// the attack; ended as it enters, it idles.
@@ -321,7 +387,7 @@ pub fn ai_attack_object_with_max_shots(
     {
         return Ok(());
     }
-    attack_object_from_after_command(list, ctx, object, module, victim, source)?;
+    attack_object_from_after_command(list, ctx, object, module, victim, source, false)?;
     let set = &mut list.objects[object].weapon_set;
     let current = set.current;
     if let Some(weapon) = set.weapons[current].as_mut() {
@@ -357,10 +423,11 @@ pub(super) fn attack_object_from(
     if super::jet::intercept_command(list, ctx, object, module, command, source)? {
         return Ok(());
     }
-    attack_object_from_after_command(list, ctx, object, module, victim, source)
+    attack_object_from_after_command(list, ctx, object, module, victim, source, false)
 }
 
-/// `privateAttackObject`, past `aiDoCommand`.
+/// `privateAttackObject`, past `aiDoCommand`. `forced` is
+/// `AI_FORCE_ATTACK_OBJECT`'s `m_isForceAttacking`.
 fn attack_object_from_after_command(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -368,6 +435,7 @@ fn attack_object_from_after_command(
     module: usize,
     victim: usize,
     source: CommandSource,
+    forced: bool,
 ) -> io::Result<()> {
     if list.objects[object].effectively_dead {
         return Ok(());
@@ -376,7 +444,7 @@ fn attack_object_from_after_command(
     super::moving::wake_up_now(list, ctx, object, module);
     ai_mut(list, object, module).last_command_source = source;
     let id = list.objects[victim].id;
-    match on_enter(list, ctx, object, module, id)? {
+    match on_enter_internal(list, ctx, object, module, id, forced)? {
         Step::Continue => {
             ai_mut(list, object, module)
                 .machine
@@ -401,6 +469,19 @@ pub(super) fn on_enter(
     module: usize,
     goal: ObjectId,
 ) -> io::Result<Step> {
+    on_enter_internal(list, ctx, object, module, goal, false)
+}
+
+/// [`on_enter`] for `AI_FORCE_ATTACK_OBJECT`'s state, whose
+/// `m_isForceAttacking` is true.
+fn on_enter_internal(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    goal: ObjectId,
+    forced: bool,
+) -> io::Result<Step> {
     let team = list.find(goal).map(|v| list.objects[v].team);
     let position = list
         .find(goal)
@@ -410,7 +491,7 @@ pub(super) fn on_enter(
     let new_state = Box::new(AttackState {
         stage: AttackStage::Aim,
         goal,
-        victim_team: team,
+        victim_team: stored_victim_team(team, forced),
         original_victim_pos: position,
         can_turn_in_place: false,
         set_locomotor: false,
@@ -1616,10 +1697,21 @@ fn cannot_possibly_attack(
     let Some(victim) = victim_of(list, object, module) else {
         return Ok(false);
     };
+    let forced = is_forced_attack(attack(list, object, module));
     let source = ai(list, object, module).last_command_source;
     let able = is_able_to_attack(list, ctx, object)?
         || helix_portable_structure_may_attack(list, ctx, object);
-    Ok(!able || !is_able_to_attack_specific_object(list, ctx, object, victim, source)?)
+    // `cannotPossiblyAttackObject` passes `ATTACK_CONTINUED_TARGET_FORCED`
+    // for a forced attack. The ported ability check selects the same
+    // relationship/script-targetable branch by command source, so a player's
+    // forced attack checks as a non-player one; the weapon, stealth and
+    // masked tests are unchanged, as they are in retail.
+    let check_source = if forced && source == CommandSource::Player {
+        CommandSource::Script
+    } else {
+        source
+    };
+    Ok(!able || !is_able_to_attack_specific_object(list, ctx, object, victim, check_source)?)
 }
 
 /// `AIAttackState::update`, every frame; its ending idles the unit.
@@ -1751,7 +1843,7 @@ pub(super) fn attack_step(
     let id = list.objects[victim].id;
     ai_mut(list, object, module).current_victim = id;
     let team = list.objects[victim].team;
-    if attack(list, object, module).victim_team != Some(team)
+    if victim_team_of(attack(list, object, module)) != Some(team)
         && relationship(list, ctx, object, victim) != Relationship::Enemies
     {
         let own_team = list.objects[object].team;

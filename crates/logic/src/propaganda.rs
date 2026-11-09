@@ -241,15 +241,38 @@ fn effect_logic(
     let player = controlling_player(list, ctx, object);
     let upgraded = ctx.players.players[player].upgrades_completed & mask != 0;
     if !giving {
-        list.objects[other].weapon_bonus_condition &=
-            !(WEAPONBONUSCONDITION_ENTHUSIASTIC | WEAPONBONUSCONDITION_SUBLIMINAL);
+        crate::weapon::set_weapon_bonus_condition(
+            list,
+            ctx,
+            other,
+            WEAPONBONUSCONDITION_ENTHUSIASTIC,
+            false,
+        )?;
+        crate::weapon::set_weapon_bonus_condition(
+            list,
+            ctx,
+            other,
+            WEAPONBONUSCONDITION_SUBLIMINAL,
+            false,
+        )?;
         return Ok(());
     }
     if has_any_damage_weapon(list, ctx, other) {
-        let o = &mut list.objects[other];
-        o.weapon_bonus_condition |= WEAPONBONUSCONDITION_ENTHUSIASTIC;
+        crate::weapon::set_weapon_bonus_condition(
+            list,
+            ctx,
+            other,
+            WEAPONBONUSCONDITION_ENTHUSIASTIC,
+            true,
+        )?;
         if upgraded {
-            o.weapon_bonus_condition |= WEAPONBONUSCONDITION_SUBLIMINAL;
+            crate::weapon::set_weapon_bonus_condition(
+                list,
+                ctx,
+                other,
+                WEAPONBONUSCONDITION_SUBLIMINAL,
+                true,
+            )?;
         }
     }
     if list.objects[other].body.is_some() {

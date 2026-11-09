@@ -1888,15 +1888,30 @@ pub fn transport_on_capture(
     }
 }
 
-/// `OpenContain::orderAllPassengersToExit`, with `TunnelContain`'s
-/// override that does nothing for a player with no tunnel system. Each
-/// rider with an AI is told to leave; the original takes the next rider
-/// before the AI can change the list, mirrored here by walking a copy.
+/// `OpenContain::orderAllPassengersToExit`, with the command source the
+/// original caller passes. Callers whose retail source is `CMD_FROM_AI`
+/// keep the plain form; the AI's `privateEvacuate` and
+/// `AIGroup::groupEvacuate` use [`order_all_passengers_to_exit_from`].
 pub fn order_all_passengers_to_exit(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     container: usize,
     instantly: bool,
+) -> io::Result<()> {
+    order_all_passengers_to_exit_from(list, ctx, container, instantly, CommandSource::Ai)
+}
+
+/// `OpenContain::orderAllPassengersToExit` with `commandSource`, with
+/// `TunnelContain`'s override that does nothing for a player with no tunnel
+/// system. Each rider with an AI is told to leave; the original takes the
+/// next rider before the AI can change the list, mirrored here by walking a
+/// copy.
+pub fn order_all_passengers_to_exit_from(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+    instantly: bool,
+    source: CommandSource,
 ) -> io::Result<()> {
     if has_tunnel_contain(list, ctx, container) && tunnel_system(list, ctx, container).is_none() {
         return Ok(());
@@ -1912,7 +1927,7 @@ pub fn order_all_passengers_to_exit(
             // directly, bypassing `isExitBusy` and the door reservation.
             exit_object_via_door(list, ctx, container, rider)?;
         } else {
-            crate::ai::deliver::ai_exit_from(list, ctx, rider, module, CommandSource::Ai, None)?;
+            crate::ai::deliver::ai_exit_from(list, ctx, rider, module, source, None)?;
         }
     }
     Ok(())

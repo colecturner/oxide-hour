@@ -912,6 +912,9 @@ pub struct GuardState {
     pub tunnel_network: bool,
     /// The tunnel its `AITNGuardReturnState` goes into.
     pub enter_goal: crate::object::ObjectId,
+    /// Whether this is an `AIGuardRetaliateMachine` (`AI_GUARD_RETALIATE`)
+    /// rather than an `AIGuardMachine`: the two machines share this state.
+    pub retaliate: bool,
 }
 
 /// `TaxiType`.
@@ -1779,6 +1782,11 @@ pub struct Module {
     /// The upgrade mux of an upgrade module.
     pub upgrade: Option<UpgradeMux>,
     pub state: ModuleState,
+    /// The exit interface's `m_rallyPoint`, on the production exits that
+    /// keep one (`DefaultProductionExitUpdate`, `QueueProductionExitUpdate`,
+    /// `SupplyCenterProductionExitUpdate` and `ParkingPlaceBehavior`).
+    /// `None` until `setRallyPoint`, as the constructors leave it.
+    pub rally_point: Option<[f32; 3]>,
 }
 
 /// What behavior module constructors read besides their data.
@@ -1880,6 +1888,7 @@ impl Module {
             update: Some(update),
             upgrade: None,
             state,
+            rally_point: None,
         }
     }
 
@@ -2581,6 +2590,7 @@ impl Module {
             update,
             upgrade,
             state,
+            rally_point: None,
         })
     }
 }

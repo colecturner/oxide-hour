@@ -223,9 +223,15 @@ fn do_temp_weapon_bonus(
         unreachable!("a TempWeaponBonusHelper");
     };
     if current_bonus >= 0 && current_bonus != condition as i32 {
-        list.objects[object].weapon_bonus_condition &= !(1 << current_bonus as u32);
+        crate::weapon::set_weapon_bonus_condition(
+            list,
+            ctx,
+            object,
+            1 << current_bonus as u32,
+            false,
+        )?;
     }
-    list.objects[object].weapon_bonus_condition |= 1 << condition as u32;
+    crate::weapon::set_weapon_bonus_condition(list, ctx, object, 1 << condition as u32, true)?;
     list.objects[object].modules[helper].state = ModuleState::TempWeaponBonus {
         current_bonus: condition as i32,
         frame_to_remove: ctx.frame.saturating_add(duration),
@@ -238,7 +244,7 @@ fn do_temp_weapon_bonus(
 /// condition it granted (if any) and sleeps forever.
 pub(crate) fn update_temp_weapon_bonus(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
 ) -> io::Result<u32> {
@@ -251,7 +257,13 @@ pub(crate) fn update_temp_weapon_bonus(
     };
     debug_assert!(frame_to_remove <= ctx.frame);
     if current_bonus >= 0 {
-        list.objects[object].weapon_bonus_condition &= !(1 << current_bonus as u32);
+        crate::weapon::set_weapon_bonus_condition(
+            list,
+            ctx,
+            object,
+            1 << current_bonus as u32,
+            false,
+        )?;
     }
     list.objects[object].modules[module].state = ModuleState::TempWeaponBonus {
         current_bonus: -1,

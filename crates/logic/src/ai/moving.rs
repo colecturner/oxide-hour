@@ -709,6 +709,57 @@ pub fn ai_follow_path(
     Ok(())
 }
 
+/// `AIUpdateInterface::aiFollowPathAppend` through `aiDoCommand` and
+/// `privateFollowPathAppend` (`reference/ea-AIUpdate.cpp:2691-2692,
+/// 3351-3380`): a mid-path follow gets the point added to its goal path (not
+/// when it is already the last one, as `AIStateMachine::addToGoalPath`
+/// does); a unit already moving keeps its goal as the path's first point and
+/// then follows on to the new one; an idle unit follows to the point alone.
+/// No ported `aiDoCommand` override handles `AICMD_FOLLOW_PATH_APPEND`, so the
+/// base dispatch is the whole of it.
+pub fn ai_follow_path_append(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    pos: [f32; 3],
+    source: CommandSource,
+) -> io::Result<()> {
+    reset_assault_transport_for_command(list, object, module, source);
+    if list.objects[object].effectively_dead {
+        return Ok(());
+    }
+    if is_computer_controlled(list, ctx, object) && ai(list, object, module).attitude == AI_SLEEP {
+        return Ok(());
+    }
+    if railed_transport_ignores_player_command(list, ctx, object, module, source) {
+        return Ok(());
+    }
+    let effectively_moving =
+        ai(list, object, module).is_moving() || ai(list, object, module).waiting_for_path;
+    let following = matches!(
+        ai(list, object, module)
+            .machine
+            .as_ref()
+            .expect("a machine")
+            .state,
+        AiStateId::FollowPath(_)
+    );
+    if following && !machine(list, object, module).goal_path.is_empty() && effectively_moving {
+        let path = &mut machine(list, object, module).goal_path;
+        if path.last() != Some(&pos) {
+            path.push(pos);
+        }
+        return Ok(());
+    }
+    let path = if effectively_moving {
+        vec![machine(list, object, module).goal_position, pos]
+    } else {
+        vec![pos]
+    };
+    ai_follow_path(list, ctx, object, module, path, INVALID_ID, source, false)
+}
+
 /// `StateMachine::internalSetState` with `AIFollowPathState::onEnter`:
 /// the state heads for the goal path's first point (a path with none
 /// fails to the idle state). The exit production path lets the unit

@@ -13,6 +13,7 @@ use crate::dict::{ascii, boolean, int, real, unicode};
 use crate::object::{NewObjectContext, ObjectId, ObjectList, INVALID_ID, OBJECT_STATUS_DESTROYED};
 use crate::team::{TeamFactory, TeamTemplateInfo};
 use crate::upgrade::{PlayerUpgrade, UpgradeMask};
+use crate::weapon::set_weapon_bonus_condition;
 use iron_dunes_core::dict::Dict;
 use iron_dunes_core::name_key::{NameKey, NameKeyGenerator, NAMEKEY_INVALID};
 use iron_dunes_data::player_template::{PlayerTemplate, PlayerTemplateStore};
@@ -31,6 +32,8 @@ pub const NEUTRAL_PLAYER_COLOR: u32 = 0xffff_ffff;
 /// `VictoryConditions.h`'s `VICTORY_NOBUILDINGS` and `VICTORY_NOUNITS`.
 pub const VICTORY_NOBUILDINGS: i32 = 1;
 pub const VICTORY_NOUNITS: i32 = 2;
+/// `GameDifficulty::DIFFICULTY_NORMAL`.
+pub const DIFFICULTY_NORMAL: i32 = 1;
 /// `Handicap::HandicapType` names, as `readFromDict` keys them.
 pub const HANDICAP_TYPE_NAMES: [&str; 2] = ["BUILDCOST", "BUILDTIME"];
 /// `Handicap::ThingType` names.
@@ -188,28 +191,6 @@ const BATTLEPLAN_BOMBARDMENT: u32 = 1 << 12;
 const BATTLEPLAN_HOLDTHELINE: u32 = 1 << 13;
 const BATTLEPLAN_SEARCHANDDESTROY: u32 = 1 << 14;
 
-/// `Object::setWeaponBonusCondition` / `clearWeaponBonusCondition`: the
-/// bit, and, when it actually changed, the weapon set rescans its reload
-/// timers through `WeaponSet::weaponSetOnWeaponBonusChange`.
-fn set_weapon_bonus_condition(
-    list: &mut ObjectList,
-    ctx: &mut NewObjectContext<'_>,
-    object: usize,
-    bit: u32,
-    set: bool,
-) -> io::Result<()> {
-    let old = list.objects[object].weapon_bonus_condition;
-    if set {
-        list.objects[object].weapon_bonus_condition |= bit;
-    } else {
-        list.objects[object].weapon_bonus_condition &= !bit;
-    }
-    if old != list.objects[object].weapon_bonus_condition {
-        crate::weapon::weapon_set_on_weapon_bonus_change(list, ctx, object)?;
-    }
-    Ok(())
-}
-
 /// `localApplyBattlePlanBonusesToObject` (`reference/ea-Player.cpp:3518-3594`):
 /// validate `object` or, for a projectile, its producer; apply the armor
 /// and sight scalars only to non-projectiles; then set or clear the three
@@ -325,6 +306,11 @@ pub struct Player {
     pub attacked_by: std::collections::BTreeSet<usize>,
     /// `m_attackedFrame`.
     pub attacked_frame: u32,
+    /// `m_logicalRetaliationModeEnabled` (`Player.h:827`): whether this
+    /// player's units answer damage by ordering idle friends to retaliate
+    /// (`reference/ea-ActiveBody.cpp:692-720`). Off until the client's
+    /// `MSG_ENABLE_RETALIATION_MODE` turns it on.
+    pub retaliation_mode_enabled: bool,
     /// Indexes into [`TeamFactory::prototypes`].
     pub team_prototypes: Vec<usize>,
     /// An index into [`TeamFactory::teams`].
@@ -452,6 +438,7 @@ impl Player {
             relations: BTreeMap::new(),
             attacked_by: std::collections::BTreeSet::new(),
             attacked_frame: 0,
+            retaliation_mode_enabled: false,
             team_prototypes: Vec::new(),
             default_team: None,
             units_should_hunt: false,
@@ -804,6 +791,30 @@ impl Player {
         self.sciences_disabled.clear();
         self.sciences_hidden.clear();
         self.special_power_ready_timers.clear();
+        // "Always off at the beginning of a game! Only GameLogic::update has
+        // the power to turn it on. Don't want to cause desyncs!"
+        self.retaliation_mode_enabled = false;
+    }
+
+    /// `setLogicalRetaliationModeEnabled` (`Player.h:667`), used by
+    /// `MSG_ENABLE_RETALIATION_MODE`.
+    pub fn set_retaliation_mode_enabled(&mut self, set: bool) {
+        self.retaliation_mode_enabled = set;
+    }
+
+    /// `isLogicalRetaliationModeEnabled` (`Player.h:666`).
+    pub fn is_retaliation_mode_enabled(&self) -> bool {
+        self.retaliation_mode_enabled
+    }
+
+    /// `Player::getPlayerDifficulty` (`reference/ea-Player.cpp:1551-1558`):
+    /// the AI's own difficulty, or the script engine's global difficulty for
+    /// a player without one. The port keeps no engine-wide difficulty on
+    /// `Player`, so normal is the fallback its consumers expect.
+    pub fn get_player_difficulty(&self) -> i32 {
+        self.ai
+            .as_ref()
+            .map_or(DIFFICULTY_NORMAL, |ai| ai.difficulty)
     }
 
     /// `setPlayerType`: a computer player gets a skirmish AI when skirmish
@@ -1575,6 +1586,15 @@ impl PlayerList {
         } else {
             player.set_player_type(PlayerType::Computer, skirmish, ctx.force_skirmish_ai);
         }
+        // `initFromDict`'s skirmish branch: the slot's `skirmishDifficulty`
+        // becomes the AI's difficulty; without it retail keeps the script
+        // engine's global difficulty, which the port's AI default (normal)
+        // stands in for.
+        if let Some(difficulty) = int(dict, key(ctx, "skirmishDifficulty")) {
+            if let Some(ai) = player.ai.as_mut() {
+                ai.difficulty = difficulty;
+            }
+        }
         if let (true, Some(qualified)) = (skirmish, qualified_name) {
             // Retail sets `m_playerName` to the qualified skirmish side's
             // name but leaves `m_playerNameKey` at the slot's `pname`, so
@@ -1672,4 +1692,61 @@ impl PlayerList {
 
 fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iron_dunes_core::dict::DictValue;
+    use iron_dunes_data::GameData;
+    use iron_dunes_formats::ini::LoadType;
+
+    /// `initFromDict`'s skirmish branch stores `skirmishDifficulty` on the
+    /// player's AI (`reference/ea-Player.cpp:908-917`), where
+    /// `getPlayerDifficulty` and the skirmish AI read it.
+    #[test]
+    fn init_from_dict_reads_the_skirmish_difficulty() {
+        let mut data = GameData::default();
+        data.load_ini(
+            b"PlayerTemplate FactionAmerica\n  Side = America\n  PlayableSide = Yes\nEnd\n",
+            LoadType::Overwrite,
+            None,
+        )
+        .unwrap();
+        let mut keys = std::mem::take(&mut data.name_keys);
+        let name = keys.name_to_key(b"playerName");
+        let faction = keys.name_to_key(b"playerFaction");
+        let is_skirmish = keys.name_to_key(b"playerIsSkirmish");
+        let difficulty = keys.name_to_key(b"skirmishDifficulty");
+        let mut dict = Dict::default();
+        dict.set(name, DictValue::AsciiString(b"AI1".to_vec()));
+        dict.set(faction, DictValue::AsciiString(b"FactionAmerica".to_vec()));
+        dict.set(is_skirmish, DictValue::Bool(true));
+        dict.set(difficulty, DictValue::Int(2));
+
+        let mut players = PlayerList::new(&mut keys);
+        let mut game = NewGameContext {
+            name_keys: &mut keys,
+            player_templates: &mut data.player_templates,
+            default_starting_cash: 0,
+            game_info_starting_cash: None,
+            force_skirmish_ai: false,
+            ranks: &data.ranks,
+            network: false,
+            waypoints: &[],
+        };
+        players.init(&mut game);
+        players.init_from_dict(1, &dict, &mut game, Some(b"AI1"));
+
+        let player = &players.players[1];
+        assert_eq!(player.player_type, PlayerType::Computer);
+        assert_eq!(player.ai.as_ref().expect("a skirmish AI").difficulty, 2);
+        assert_eq!(player.get_player_difficulty(), 2);
+
+        // A player without an AI falls back to the normal difficulty.
+        assert_eq!(
+            players.players[0].get_player_difficulty(),
+            DIFFICULTY_NORMAL
+        );
+    }
 }

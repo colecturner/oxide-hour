@@ -86,6 +86,7 @@ pub fn ai_guard_tunnel_network(
         exit: GuardExit::default(),
         tunnel_network: true,
         enter_goal: INVALID_ID,
+        retaliate: false,
     }));
     // AITunnelNetworkGuardState::onEnter: initDefaultState, then setState of
     // AI_GUARD_RETURN, whose value is AI_TN_GUARD_RETURN's.

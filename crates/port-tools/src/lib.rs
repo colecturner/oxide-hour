@@ -3,3 +3,4 @@
 // See LICENSE.md.
 //! Shared tooling for inspecting and running the port.
 pub mod headless;
+pub mod replay;

@@ -114,8 +114,29 @@ pub(crate) fn set_weapon_lock(set: &mut WeaponSet, slot: usize, lock: WeaponLock
     true
 }
 
+/// `WeaponSet::releaseWeaponLock` (`reference/ea-WeaponSet.cpp:1090-1117`):
+/// releasing permanently clears any lock, releasing temporarily clears only
+/// a temporary one, and releasing nothing is the original's debug crash with
+/// no state change. The current weapon is left selected.
+pub fn release_weapon_lock(list: &mut ObjectList, object: usize, lock_type: WeaponLock) {
+    let set = &mut list.objects[object].weapon_set;
+    if set.lock == WeaponLock::NotLocked {
+        return;
+    }
+    match lock_type {
+        WeaponLock::Permanently => set.lock = WeaponLock::NotLocked,
+        WeaponLock::Temporarily => {
+            if set.lock == WeaponLock::Temporarily {
+                set.lock = WeaponLock::NotLocked;
+            }
+        }
+        WeaponLock::NotLocked => {}
+    }
+}
+
 /// `WeaponSet`, as it is first looked at: the template set in use, its
-/// weapons, and the current one's slot.
+/// weapons, and the current one's slot. The object's `FiringTracker` state
+/// lives here, beside the weapons it tracks.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct WeaponSet {
     pub made: bool,
@@ -124,6 +145,8 @@ pub struct WeaponSet {
     pub current: usize,
     /// `m_curWeaponLockedStatus`.
     pub lock: WeaponLock,
+    /// The object's `FiringTracker` (`reference/ea-FiringTracker.cpp`).
+    pub firing_tracker: crate::firing_tracker::FiringTracker,
 }
 
 impl Weapon {
@@ -293,14 +316,38 @@ fn compute_bonus_with(
     Ok(bonus)
 }
 
+/// `Object::setWeaponBonusCondition` / `clearWeaponBonusCondition`
+/// (`reference/ea-Object.cpp:4674-4697`): the bit, and, when it actually
+/// changed, the weapon set's new reload timing.
+pub fn set_weapon_bonus_condition(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    bit: u32,
+    set: bool,
+) -> io::Result<()> {
+    let old = list.objects[object].weapon_bonus_condition;
+    if set {
+        list.objects[object].weapon_bonus_condition |= bit;
+    } else {
+        list.objects[object].weapon_bonus_condition &= !bit;
+    }
+    if old != list.objects[object].weapon_bonus_condition {
+        weapon_set_on_weapon_bonus_change(list, ctx, object)?;
+    }
+    Ok(())
+}
+
 /// `WeaponSet::weaponSetOnWeaponBonusChange` (`reference/ea-WeaponSet.cpp:417-427`):
 /// every weapon slot's `Weapon::onWeaponBonusChange`
 /// (`reference/ea-Weapon.cpp:1959-1998`). A clip that is reloading gets the
 /// new rate-of-fire bonus's clip delay; one between shots gets the new
 /// per-shot delay, including the original's random draw when the template's
 /// min and max differ. The clock restarts at this frame. With a shared
-/// reload time, the updated frame and reloading status go to every slot.
-pub(crate) fn weapon_set_on_weapon_bonus_change(
+/// reload time, the updated frame and reloading status go to every slot,
+/// in slot order, so a later slot reprocesses its own delay and overwrites
+/// the frame the earlier slot shared.
+pub fn weapon_set_on_weapon_bonus_change(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
@@ -669,6 +716,7 @@ pub fn fire_weapon_at_object(
     // The original's object constructor has already loaded its weapon set;
     // the port loads it lazily, so a direct shot loads it here.
     crate::ai::attack::update_weapon_set(list, ctx, object);
+    let victim_id = list.objects[victim].id;
     let weapons = ctx.weapons;
     let key = list.objects[object].weapon_set.weapons[slot]
         .as_ref()
@@ -689,6 +737,7 @@ pub fn fire_weapon_at_object(
         "DEPLOY" => begin_deploy_assault(list, object, Some(victim)),
         "DISARM" => {
             disarm(list, ctx, object, slot, Some(victim), template)?;
+            notify_firing_tracker(list, ctx, object, slot, template, victim_id)?;
             return Ok(());
         }
         _ => {}
@@ -773,7 +822,25 @@ pub fn fire_weapon_at_object(
             weapon.when_we_can_fire_again = frame;
         }
     }
-    Ok(())
+    notify_firing_tracker(list, ctx, object, slot, template, victim_id)
+}
+
+/// `Object::fireCurrentWeapon`'s `m_firingTracker->shotFired`, after the
+/// weapon's own timing is final so the coast starts at its new next shot.
+fn notify_firing_tracker(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    slot: usize,
+    template: &WeaponTemplate,
+    victim: ObjectId,
+) -> io::Result<()> {
+    let next = list.objects[object].weapon_set.weapons[slot]
+        .as_ref()
+        .expect("a weapon to fire")
+        .when_we_can_fire_again;
+    let info = crate::firing_tracker::ShotInfo::new(template, next);
+    crate::firing_tracker::shot_fired(list, ctx, object, victim, &info)
 }
 
 /// `Object::fireCurrentWeapon` at a position: the set's current weapon, when
@@ -819,6 +886,7 @@ pub fn fire_current_weapon_at_position(
                 set.lock = WeaponLock::NotLocked;
             }
             crate::capture::clear_undetected_defector(list, object);
+            notify_firing_tracker(list, ctx, object, slot, template, INVALID_ID)?;
             return Ok(());
         }
         _ => {}
@@ -905,7 +973,7 @@ pub fn fire_current_weapon_at_position(
         set.lock = WeaponLock::NotLocked;
     }
     crate::capture::clear_undetected_defector(list, object);
-    Ok(())
+    notify_firing_tracker(list, ctx, object, slot, template, INVALID_ID)
 }
 
 /// `privateFireWeapon`'s `DAMAGE_DISARM` effects: a mine disarmed, or a

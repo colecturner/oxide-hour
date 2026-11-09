@@ -804,7 +804,9 @@ fn ocl_create_at_owner(
 /// module's `CreateLocation`. `OCLSpecialPower::doSpecialPower` has no
 /// target: it skips the adjustment and `CreateLocation`, and creates at
 /// the source with `createOwner` false (`locationless`). The creation's
-/// angle is the caller's; the ported callers all pass `INVALID_ANGLE`.
+/// angle is the caller's (`None` is `INVALID_ANGLE`, which the creation
+/// nugget turns into zero; only the dispatcher's force-location form passes
+/// a real one).
 #[allow(clippy::too_many_arguments)]
 fn ocl_do_special_power_at_location(
     list: &mut ObjectList,
@@ -1172,6 +1174,25 @@ pub fn do_special_power_at_location_with_options(
     pos: [f32; 3],
     options: u32,
 ) -> io::Result<()> {
+    do_special_power_at_location_with_options_and_angle(
+        list, ctx, object, power, pos, None, options,
+    )
+}
+
+/// `Object::doSpecialPowerAtLocation` and
+/// `SpecialPowerModule::doSpecialPowerAtLocation`: the caller's `angle` reaches
+/// only the modules whose override uses it, which in retail 1.04 is
+/// `OCLSpecialPower` (for the created objects' orientation); every other
+/// ported module ignores it, as their overrides only forward it to the base.
+pub fn do_special_power_at_location_with_options_and_angle(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    power: &[u8],
+    pos: [f32; 3],
+    angle: Option<f32>,
+    options: u32,
+) -> io::Result<()> {
     if ctx.special_powers.find(power).is_none() {
         return Ok(());
     }
@@ -1235,7 +1256,7 @@ pub fn do_special_power_at_location_with_options(
             crate::heal::set_cleanup_area_parameters(list, ctx, object, pos, d.cleanup_move_range)
         }
         ModuleData::OclSpecialPower(d) => {
-            ocl_do_special_power_at_location(list, ctx, object, timer, power, d, pos, None, false)
+            ocl_do_special_power_at_location(list, ctx, object, timer, power, d, pos, angle, false)
         }
         ModuleData::CashHackSpecialPower(_) => Ok(()),
         ModuleData::DefectorSpecialPower(_) => Ok(()),

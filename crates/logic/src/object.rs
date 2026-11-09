@@ -8,6 +8,7 @@
 use crate::ai::group::AiGroups;
 use crate::body::{self, set_max_height_above_position, BodyGlobals};
 use crate::contain::create_payload;
+use crate::dispatch::selection::Selections;
 use crate::game_logic::is_kind_of;
 use crate::minefield::MinefieldGlobals;
 use crate::module::{BehaviorRefs, Helper, Module, ModuleState, ObjectChanges};
@@ -220,6 +221,17 @@ pub struct ObjectList {
     pub hulk_max_lifetime_override: i32,
     /// `GameLogic::m_rankLevelLimit`.
     pub rank_level_limit: i32,
+    /// `GameLogic::m_superweaponRestriction` (`GameLogic.h:354`): the
+    /// `UnsignedShort` limit `ThingTemplate::getMaxSimultaneousOfType`
+    /// returns for templates flagged
+    /// `maxSimultaneousDeterminedBySuperweaponRestriction`
+    /// (`reference/ea-ThingTemplate.cpp:1466-1472`). Set from the game info
+    /// at a new game; zero outside a multiplayer game.
+    pub superweapon_restriction: u16,
+    /// `TheMultiplayerSettings->getMaxBeaconsPerPlayer()`: the beacon cap
+    /// `MSG_PLACE_BEACON` enforces
+    /// (`reference/ea-GameLogicDispatch.cpp:1606-1698`). Stock is three.
+    pub max_beacons_per_player: i32,
     /// `GameLogic::m_thingTemplateBuildableOverrides`, by template.
     pub buildable_overrides: std::collections::HashMap<usize, u8>,
     /// `TheCaveSystem`'s `m_tunnelTrackerVector`.
@@ -276,6 +288,10 @@ pub struct ObjectList {
     /// `AIGroup`s whose members, sizes, speeds and ids the logic CRC
     /// hashes. A fresh list is `AI::reset`'s empty registry.
     pub ai_groups: AiGroups,
+    /// Every player's `m_currentSelection` and `m_squads[NUM_HOTKEY_SQUADS]`
+    /// (`reference/.../Common/RTS/Player.h:823-824`). A fresh list is
+    /// `Player::init`'s empty squads.
+    pub selections: Selections,
 }
 
 impl Default for ObjectList {
@@ -291,6 +307,8 @@ impl Default for ObjectList {
             scripts: None,
             hulk_max_lifetime_override: -1,
             rank_level_limit: 1000,
+            superweapon_restriction: 0,
+            max_beacons_per_player: 3,
             buildable_overrides: std::collections::HashMap::new(),
             cave_trackers: Vec::new(),
             control_bar_overrides: std::collections::HashMap::new(),
@@ -311,6 +329,7 @@ impl Default for ObjectList {
             sell_list: Vec::new(),
             sell_percentage: 1.0,
             ai_groups: AiGroups::new(),
+            selections: Selections::new(),
         }
     }
 }
@@ -929,7 +948,7 @@ const WEAPONBONUSCONDITION_VETERANCY: [u32; 3] = [1 << 9, 1 << 10, 1 << 11];
 
 /// `ExperienceTracker::setVeterancyLevel`: a new level brings its minimum
 /// experience.
-pub(crate) fn set_veterancy_level(
+pub fn set_veterancy_level(
     list: &mut ObjectList,
     index: usize,
     level: usize,
@@ -1043,8 +1062,10 @@ fn change_veterancy_level(
 /// `Object::onVeterancyLevelChanged`:
 /// the upgrade modules run, the new level's veterancy upgrade is given
 /// (the old one is kept), the body responds, and the level's weapon set
-/// flag and bonus condition replace the others. The weapons' response is
-/// not modelled; the promotion animation and sound are client effects.
+/// flag and bonus condition replace the others. The set flag update
+/// reloads the weapons at once, and each condition change rescans their
+/// reload timing as retail's `setWeaponBonusCondition` does. The promotion
+/// animation and sound are client effects.
 fn on_veterancy_level_changed(
     list: &mut ObjectList,
     index: usize,
@@ -1060,10 +1081,20 @@ fn on_veterancy_level_changed(
     let object = &mut list.objects[index];
     body::on_veterancy_level_changed(object, thing, &ctx.body, old, level);
     object.weapon_set_flags &= !WEAPONSET_VETERANCY.iter().sum::<u32>();
-    object.weapon_bonus_condition &= !WEAPONBONUSCONDITION_VETERANCY.iter().sum::<u32>();
     if level > 0 {
         object.weapon_set_flags |= WEAPONSET_VETERANCY[level - 1];
-        object.weapon_bonus_condition |= WEAPONBONUSCONDITION_VETERANCY[level - 1];
+    }
+    // `setWeaponSetFlag`/`clearWeaponSetFlag` call `updateWeaponSet`, so the
+    // condition rescans below see the new set's weapons.
+    crate::ai::attack::update_weapon_set(list, ctx, index);
+    for (i, &bit) in WEAPONBONUSCONDITION_VETERANCY.iter().enumerate() {
+        crate::weapon::set_weapon_bonus_condition(
+            list,
+            ctx,
+            index,
+            bit,
+            level > 0 && i == level - 1,
+        )?;
     }
     Ok(())
 }

@@ -445,11 +445,8 @@ fn upgrade_implementation(
                 // The weapon set chooser picks the upgraded set later.
                 b"WeaponSetUpgrade" => made.weapon_set_flags |= WEAPONSET_PLAYER_UPGRADE,
                 // `setWeaponBonusCondition(WEAPONBONUSCONDITION_PLAYER_UPGRADE)`:
-                // the weapons themselves pick up the new damage through
-                // `computeBonus` when they next fire.
-                b"WeaponBonusUpgrade" => {
-                    made.weapon_bonus_condition |= WEAPONBONUSCONDITION_PLAYER_UPGRADE
-                }
+                // applied after the borrow of `made` ends.
+                b"WeaponBonusUpgrade" => {}
                 // The object's AI module (the last one) chooses its normal
                 // set again, drawing for each upgraded locomotor.
                 b"LocomotorSetUpgrade" => {
@@ -477,6 +474,17 @@ fn upgrade_implementation(
                     }
                 }
                 _ => {}
+            }
+            if ctx.things.templates[list.objects[object].template].behavior_modules[i].name
+                == b"WeaponBonusUpgrade"
+            {
+                crate::weapon::set_weapon_bonus_condition(
+                    list,
+                    ctx,
+                    object,
+                    WEAPONBONUSCONDITION_PLAYER_UPGRADE,
+                    true,
+                )?;
             }
         }
         // `SpyVisionUpdate::upgradeImplementation`: a `NeedsUpgrade`

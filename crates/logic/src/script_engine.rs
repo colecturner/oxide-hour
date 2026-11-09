@@ -224,6 +224,10 @@ pub struct ScriptEngine {
     pub topple_directions: HashMap<Vec<u8>, [f32; 3]>,
     /// `m_objectsShouldReceiveDifficultyBonus`.
     pub objects_should_receive_difficulty_bonus: bool,
+    /// `ScriptEngine::m_globalDifficulty` (`ScriptEngine.cpp:8820`): the
+    /// game's difficulty (0 easy, 1 normal, 2 hard). `prepareNewGame` sets
+    /// it from `MSG_NEW_GAME`'s second argument.
+    pub global_difficulty: i32,
     /// `m_allObjectTypeLists`, by name.
     pub object_type_lists: HashMap<Vec<u8>, Vec<Vec<u8>>>,
     /// Each player parameter's resolved player, by its address.
@@ -309,6 +313,19 @@ fn running(script: &Script) -> RunningScript {
     }
 }
 
+/// `ScriptList::addScript(script, 0)`: put each script at the head of a
+/// side's list, in iteration order (so the last one ends up first). Retail
+/// uses this for `MultiplayerScripts.scb` after `newMap`, so the new scripts
+/// never went through `checkConditionsForTeamNames` and keep frame zero.
+pub fn add_scripts_at_side_head(engine: &mut ScriptEngine, side: usize, scripts: &[Script]) {
+    if side >= engine.sides.len() {
+        engine.sides.resize_with(side + 1, SideScripts::default);
+    }
+    for script in scripts {
+        engine.sides[side].scripts.insert(0, running(script));
+    }
+}
+
 /// `ScriptEngine::newMap`, as a new game starts, before the map's objects
 /// are made, given the sides' scripts in order: `m_firstUpdate`, and for
 /// every script, even inactive ones, its first time to evaluate, drawn if
@@ -323,6 +340,7 @@ pub fn new_map(
         end_game_timer: -1,
         first_update: true,
         objects_should_receive_difficulty_bonus: true,
+        global_difficulty: 1,
         attack_infos: vec![AttackPriorityInfo::new(b"")],
         ..ScriptEngine::default()
     };
@@ -1203,13 +1221,31 @@ fn execute_script(
     ctx: &mut NewObjectContext<'_>,
     at: ScriptAt,
 ) -> io::Result<()> {
+    // `executeScript`: the side's player difficulty, else the engine's
+    // global one (`reference/ea-ScriptEngine.cpp:6958-6976`), selects the
+    // easy/normal/hard flag the script must carry.
+    let difficulty = {
+        let engine = engine(list);
+        let mut difficulty = engine.global_difficulty;
+        if let Some(player) = engine.current_player {
+            if let Some(player) = ctx.players.players.get(player) {
+                difficulty = player.ai.as_ref().map_or(difficulty, |ai| ai.difficulty);
+            }
+        }
+        difficulty
+    };
     let s = script_at(list, at);
     if !s.active {
         return Ok(());
     }
     let script = Rc::clone(&s.script);
     let (frame_to_evaluate, team_name) = (s.frame_to_evaluate, s.condition_team_name.clone());
-    if !script.normal || ctx.frame < frame_to_evaluate {
+    let matches_difficulty = match difficulty {
+        0 => script.easy,
+        2 => script.hard,
+        _ => script.normal,
+    };
+    if !matches_difficulty || ctx.frame < frame_to_evaluate {
         return Ok(());
     }
     if script.delay_evaluation_seconds > 0 {

@@ -35,6 +35,7 @@ use crate::pathfind::PATHFIND_CELL_SIZE_F;
 use crate::physics::is_doing_ground_movement;
 use crate::player::Relationship;
 use crate::upgrade::{controlling_player, module_data};
+use crate::weapon::NO_MAX_SHOTS_LIMIT;
 use iron_dunes_data::module::ModuleData;
 use std::io;
 
@@ -123,6 +124,7 @@ pub fn ai_guard(
         exit: GuardExit::default(),
         tunnel_network: false,
         enter_goal: INVALID_ID,
+        retaliate: false,
     }));
     // AIGuardState::onEnter: initDefaultState, then setState(AI_GUARD_RETURN).
     let first = enter_stage(list, ctx, object, module)?;
@@ -134,6 +136,71 @@ pub fn ai_guard(
         leave(list, ctx, object, module)?;
     }
     wake_up_now(list, ctx, object, module);
+    Ok(())
+}
+
+/// `aiGuardRetaliate` (`reference/ea-AI.h:579`), through `aiDoCommand`,
+/// then `AIUpdateInterface::privateGuardRetaliate`
+/// (`reference/checkouts/ea/GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate.cpp:3463-3474`)
+/// and `AIGuardRetaliateState::onEnter` (`AIStates.cpp:6845-6866`): the
+/// machine is cleared and enters `AI_GUARD_RETALIATE`, whose default state
+/// is `AI_GUARD_RETALIATE_ATTACK_AGGRESSOR`; the victim is its nemesis and
+/// the object's position is what it guards. The current weapon is left
+/// with no shot limit, as the command asks for `NO_MAX_SHOTS_LIMIT`.
+pub fn ai_guard_retaliate(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    victim: crate::object::ObjectId,
+    position: [f32; 3],
+    source: CommandSource,
+) -> io::Result<()> {
+    if !super::combat_drop::allowed_to_respond_to_ai_commands(list, ctx, object, module, source) {
+        return Ok(());
+    }
+    let Some(victim) = list.find(victim) else {
+        return Ok(());
+    };
+    exit_state_to_clear(list, ctx, object, module)?;
+    let victim_id = list.objects[victim].id;
+    wake_up_now(list, ctx, object, module);
+    let move_to = new_move_to(list, object, module, [0.0; 3], true);
+    let m = machine(list, object, module);
+    m.goal_position = position;
+    m.goal_object = victim_id;
+    m.sleep_till = 0;
+    m.state = AiStateId::Guard(Box::new(GuardState {
+        target_to_guard: INVALID_ID,
+        area: None,
+        position,
+        nemesis: victim_id,
+        mode: GuardMode::Normal,
+        stage: GuardStage::AttackAggressor,
+        next_scan_time: 0,
+        guardee_pos: [0.0; 3],
+        move_to,
+        attack: None,
+        exit: GuardExit::default(),
+        tunnel_network: false,
+        enter_goal: INVALID_ID,
+        retaliate: true,
+    }));
+    ai_mut(list, object, module).last_command_source = source;
+    // `AIGuardRetaliateState::onEnter`'s `initDefaultState`.
+    let step = enter_stage(list, ctx, object, module)?;
+    let step = transitions(list, ctx, object, module, step)?;
+    if step != Step::Continue {
+        leave(list, ctx, object, module)?;
+    }
+    wake_up_now(list, ctx, object, module);
+    // `privateGuardRetaliate` sets it after the state so that the attack
+    // state's `onEnter` cannot reset it.
+    let set = &mut list.objects[object].weapon_set;
+    let current = set.current;
+    if let Some(weapon) = set.weapons[current].as_mut() {
+        weapon.max_shot_count = NO_MAX_SHOTS_LIMIT;
+    }
     Ok(())
 }
 
@@ -223,7 +290,7 @@ fn look_for_inner_target(
     let mut pos = guarded_position(list, object, module);
     let mut range = std_guard_range(list, ctx, object, module)?;
     let state = guard(list, object, module);
-    let (area, mode) = (state.area, state.mode);
+    let (area, mode, retaliate) = (state.area, state.mode, state.retaliate);
     if let Some(area) = area {
         let check = list.frame_objects_changed_trigger_areas + ctx.ai_data.guard_enemy_scan_rate;
         if ctx.frame > check {
@@ -235,6 +302,8 @@ fn look_for_inner_target(
     let flying_only = mode == GuardMode::FlyingUnitsOnly;
     let target = if enter_guard {
         find_enter_target(list, ctx, object, pos, range, area, flying_only)?
+    } else if retaliate {
+        find_retaliate_target(list, ctx, object, pos, range)?
     } else {
         find_guard_target(list, ctx, object, pos, range, area, flying_only)?
     };
@@ -287,6 +356,62 @@ fn find_enter_target(
         }
         Ok(!flying_only || is_using_airborne_locomotor(list, ctx, other))
     })
+}
+
+/// `AIGuardRetaliateMachine::lookForInnerTarget`'s attack branch: like the
+/// ordinary guard's search but with `PartitionFilterRejectBuildings`
+/// (`reference/ea-AIGuardRetaliate.cpp:225-310`,
+/// `PartitionManager.cpp:4922-4977`). Structures are only enemies the
+/// human owner may attack when they are base defenses or garrisoned and
+/// able to attack.
+fn find_retaliate_target(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    pos: [f32; 3],
+    range: f32,
+) -> io::Result<Option<usize>> {
+    crate::partition::closest_object_to_position(list, pos, range, |other| {
+        if crate::contain::relationship(list, ctx, object, other) != Relationship::Enemies
+            || list.objects[other].off_map != list.objects[object].off_map
+        {
+            return Ok(false);
+        }
+        if !super::mood::is_able_to_attack_specific_object(
+            list,
+            ctx,
+            object,
+            other,
+            CommandSource::Ai,
+        )? {
+            return Ok(false);
+        }
+        retaliate_allow_building(list, ctx, object, other)
+    })
+}
+
+/// `PartitionFilterRejectBuildings::allow` for a retaliating guard.
+fn retaliate_allow_building(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    other: usize,
+) -> io::Result<bool> {
+    let thing = &ctx.things.templates[list.objects[other].template];
+    if !is_kind_of(thing, "STRUCTURE") {
+        return Ok(true);
+    }
+    let mine = controlling_player(list, ctx, object);
+    let theirs = controlling_player(list, ctx, other);
+    if crate::partition::relationship_to_default_team(ctx, mine, theirs) != Relationship::Enemies {
+        return Ok(false);
+    }
+    if ctx.players.players[mine].player_type == crate::player::PlayerType::Computer
+        || is_kind_of(thing, "FS_BASE_DEFENSE")
+    {
+        return Ok(true);
+    }
+    Ok(has_contain(list, ctx, other) && super::mood::is_able_to_attack(list, ctx, other)?)
 }
 
 /// `ActionManager::canHijackVehicle`: a live, enemy vehicle that is not an
@@ -499,23 +624,29 @@ pub(super) fn has_attacked_me(
     super::mood::is_able_to_attack_specific_object(list, ctx, object, target, CommandSource::Ai)
 }
 
-/// The states' transitions: on success and on failure.
-fn next_stage(stage: GuardStage, step: Step) -> GuardStage {
+/// The states' transitions: on success and on failure. `None` is
+/// `EXIT_MACHINE_WITH_SUCCESS`, only `AIGuardRetaliateIdleState`'s failure.
+fn next_stage(stage: GuardStage, step: Step, retaliate: bool) -> Option<GuardStage> {
     let success = step == Step::Success;
-    match stage {
+    let next = match stage {
         GuardStage::Inner => GuardStage::Outer,
         GuardStage::Return if success => GuardStage::Idle,
         GuardStage::Return => GuardStage::Inner,
         GuardStage::Idle if success => GuardStage::Inner,
+        GuardStage::Idle if retaliate => return None,
         GuardStage::Idle => GuardStage::Return,
         GuardStage::Outer => GuardStage::GetCrate,
         GuardStage::GetCrate => GuardStage::Return,
+        GuardStage::AttackAggressor if retaliate => GuardStage::Return,
         GuardStage::AttackAggressor => GuardStage::Inner,
-    }
+    };
+    Some(next)
 }
 
 /// `friend_checkForTransitions`: a state that ended goes on to its next,
-/// and one that goes on looks for an attacker, if it is one that does.
+/// and one that goes on looks for an attacker, if it is one that does. The
+/// retaliate machine only checks for one from its return and idle states,
+/// and its idle state's failure exits the machine (`EXIT_MACHINE_WITH_SUCCESS`).
 fn transitions(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -524,19 +655,27 @@ fn transitions(
     mut step: Step,
 ) -> io::Result<Step> {
     for _ in 0..MAX_TRANSITIONS {
-        let stage = guard(list, object, module).stage;
+        let state = guard(list, object, module);
+        let (stage, retaliate) = (state.stage, state.retaliate);
         let next = if step == Step::Continue {
-            let notices = matches!(
-                stage,
-                GuardStage::Inner | GuardStage::Return | GuardStage::Idle
-            );
+            let notices = if retaliate {
+                matches!(stage, GuardStage::Return | GuardStage::Idle)
+            } else {
+                matches!(
+                    stage,
+                    GuardStage::Inner | GuardStage::Return | GuardStage::Idle
+                )
+            };
             let attacked = notices && has_attacked_me(list, ctx, object)?;
             if !attacked {
                 return Ok(Step::Continue);
             }
             GuardStage::AttackAggressor
         } else {
-            next_stage(stage, step)
+            let Some(next) = next_stage(stage, step, retaliate) else {
+                return Ok(Step::Success);
+            };
+            next
         };
         exit_stage(list, ctx, object, module)?;
         guard(list, object, module).stage = next;
@@ -587,7 +726,13 @@ fn enter_stage(
     let now = ctx.frame;
     let data = ctx.ai_data;
     let state = guard(list, object, module);
-    let (stage, nemesis, mode, area) = (state.stage, state.nemesis, state.mode, state.area);
+    let (stage, nemesis, mode, area, retaliate) = (
+        state.stage,
+        state.nemesis,
+        state.mode,
+        state.area,
+        state.retaliate,
+    );
     match stage {
         GuardStage::Inner => {
             if ctx.things.templates[list.objects[object].template].enter_guard {
@@ -616,6 +761,39 @@ fn enter_stage(
                 return Ok(Step::Success);
             }
             let range = std_guard_range(list, ctx, object, module)?;
+            // `AIGuardRetaliateInnerState` uses 1.5 times the standard
+            // guard range; the plain guard uses it as is.
+            let radius = if retaliate { 1.5 * range } else { range };
+            enter_attack(
+                list,
+                ctx,
+                object,
+                module,
+                GuardExit {
+                    center,
+                    radius_sqr: radius * radius,
+                    give_up_frame: 0,
+                    expires: false,
+                },
+            )
+        }
+        GuardStage::Outer => {
+            // The retaliate machine's pursuit check is commented out in
+            // the original, so a WithoutPursuit mode does not end it.
+            if !retaliate && mode == GuardMode::WithoutPursuit {
+                return Ok(Step::Success);
+            }
+            let mut center = guarded_position(list, object, module);
+            if list.find(nemesis).is_none() {
+                return Ok(Step::Success);
+            }
+            let mut range = adjusted_vision_range(list, ctx, object, module, false)?;
+            if retaliate {
+                range = 0.67 * (range + std_guard_range(list, ctx, object, module)?);
+            } else if let Some(area) = area {
+                range = range.max(area_radius(ctx, area));
+                center = area_center(ctx, area).unwrap_or(center);
+            }
             enter_attack(
                 list,
                 ctx,
@@ -624,24 +802,40 @@ fn enter_stage(
                 GuardExit {
                     center,
                     radius_sqr: range * range,
-                    give_up_frame: 0,
-                    expires: false,
+                    give_up_frame: now + data.guard_chase_unit_frames,
+                    expires: true,
                 },
             )
         }
-        GuardStage::Outer => {
-            if mode == GuardMode::WithoutPursuit {
-                return Ok(Step::Success);
+        GuardStage::AttackAggressor if retaliate => {
+            // `AIGuardRetaliateAttackAggressorState::onEnter`: only when
+            // the nemesis is gone does the last damage source replace it,
+            // and only if that damage was not healing and its source is an
+            // enemy.
+            let mut nemesis = nemesis;
+            if list.find(nemesis).is_none() {
+                if let Some(body) = crate::body::active_body_data(&list.objects[object]) {
+                    if body.last_damage_source != INVALID_ID
+                        && iron_dunes_data::armor::DAMAGE_TYPE_NAMES[body.last_damage_type]
+                            != "HEALING"
+                    {
+                        if let Some(source) = list.find(body.last_damage_source) {
+                            if crate::contain::relationship(list, ctx, object, source)
+                                == Relationship::Enemies
+                            {
+                                nemesis = list.objects[source].id;
+                                guard(list, object, module).nemesis = nemesis;
+                            }
+                        }
+                    }
+                }
             }
-            let mut center = guarded_position(list, object, module);
             if list.find(nemesis).is_none() {
                 return Ok(Step::Success);
             }
-            let mut range = adjusted_vision_range(list, ctx, object, module, false)?;
-            if let Some(area) = area {
-                range = range.max(area_radius(ctx, area));
-                center = area_center(ctx, area).unwrap_or(center);
-            }
+            let center = guarded_position(list, object, module);
+            let range = adjusted_vision_range(list, ctx, object, module, false)?
+                + std_guard_range(list, ctx, object, module)?;
             enter_attack(
                 list,
                 ctx,
@@ -741,23 +935,44 @@ fn exit_stage(
     Ok(())
 }
 
-/// `ExitConditions::shouldExit`.
-fn should_exit(list: &mut ObjectList, now: u32, object: usize, module: usize) -> bool {
+/// `ExitConditions::shouldExit`, or `GuardRetaliateExitConditions::
+/// shouldExit`: no goal ends the attack, as does an expiry, going outside
+/// the radius, or, for the retaliate machine, the attacker itself moving
+/// beyond the standard guard range from the center.
+fn should_exit(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    now: u32,
+    object: usize,
+    module: usize,
+) -> io::Result<bool> {
     let state = guard(list, object, module);
     let Some(attack) = state.attack.as_ref() else {
-        return false;
+        return Ok(false);
     };
     let goal = attack.goal;
     let exit = state.exit;
+    let retaliate = state.retaliate;
     let Some(goal) = list.find(goal) else {
-        return true;
+        return Ok(true);
     };
     if exit.expires && now >= exit.give_up_frame {
-        return true;
+        return Ok(true);
     }
     let [x, y, _] = list.objects[goal].position;
     let (dx, dy) = (x - exit.center[0], y - exit.center[1]);
-    dx * dx + dy * dy > exit.radius_sqr
+    if dx * dx + dy * dy > exit.radius_sqr {
+        return Ok(true);
+    }
+    if retaliate {
+        let [x, y, _] = list.objects[object].position;
+        let (dx, dy) = (x - exit.center[0], y - exit.center[1]);
+        let range = std_guard_range(list, ctx, object, module)?;
+        if dx * dx + dy * dy > range * range {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// The stage's `update`.
@@ -810,7 +1025,7 @@ fn update_stage(
                     }
                 }
             }
-            if should_exit(list, now, object, module) {
+            if should_exit(list, ctx, now, object, module)? {
                 return Ok(Status::Step(Step::Success));
             }
             Ok(Status::Step(attack_step(list, ctx, object, module)?))

@@ -14,6 +14,7 @@ Usage:
   iron-dunes-tools vfs-read <game dir> <name> [base game dir]
   iron-dunes-tools ini-crc <game dir> [base game dir]
   iron-dunes-tools object-coverage <game dir> [base game dir]
+  iron-dunes-tools replay <replay.rep>   (IRON_DUNES_INSTALL names the game)
 
 big-read and vfs-read write raw stored bytes to stdout; redirect them to a file.
 vfs-find reports which loose file or archive entry the original would open.
@@ -111,6 +112,62 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             )?;
             writeln!(stdout, "after Object\t{:08X}", report.after_objects)?;
             writeln!(stdout, "INI CRC\t{:08X}", report.total)?;
+        }
+        Some("replay") if args.len() == 2 => {
+            let paths = iron_dunes_tools::headless::InstallPaths::from_env()?;
+            let user_data_root = std::env::var_os("IRON_DUNES_REPLAY_CORPUS")
+                .map(std::path::PathBuf::from)
+                .filter(|root| root.join("Maps").is_dir());
+            let options = iron_dunes_tools::replay::ReplayOptions {
+                frames: std::env::var("IRON_DUNES_REPLAY_FRAMES")
+                    .ok()
+                    .and_then(|value| value.parse().ok()),
+                user_data_root,
+            };
+            let summary = iron_dunes_tools::replay::run_replay(
+                &paths,
+                std::path::Path::new(&args[1]),
+                &options,
+            )?;
+            writeln!(stdout, "map\t{}", summary.map_name)?;
+            writeln!(stdout, "commands\t{}", summary.command_count)?;
+            writeln!(stdout, "frames\t{}", summary.frames_run)?;
+            if let Some(value) = summary.crc_frame_0 {
+                writeln!(stdout, "crc frame 0\t{value:08X}")?;
+            }
+            if let Some(value) = summary.crc_frame_100 {
+                writeln!(stdout, "crc frame 100\t{value:08X}")?;
+            }
+            writeln!(stdout, "crc checks\t{}", summary.crc_checks)?;
+            writeln!(
+                stdout,
+                "crc groups unchecked\t{}",
+                summary.crc_groups_unchecked
+            )?;
+            if let Some(check) = &summary.crc_mismatch {
+                writeln!(
+                    stdout,
+                    "CRC MISMATCH computed frame {}\trecorded frame {}\tplayer {}\texpected {:08X}\tactual {:08X}",
+                    check.computed_frame,
+                    check.recorded_frame,
+                    check.player,
+                    check.expected,
+                    check.actual
+                )?;
+                for (section, value) in &check.sections {
+                    writeln!(stdout, "section\t{section}\t{value:08X}")?;
+                }
+            }
+            if let Some(mismatch) = summary.fifo_mismatch {
+                writeln!(
+                    stdout,
+                    "CRCInfo mismatch at frame {}\tcomputed {:08X}\trecorded {:08X}\tplayer {}",
+                    mismatch.frame, mismatch.computed, mismatch.recorded, mismatch.player
+                )?;
+            }
+            if let Some((frame, error)) = &summary.stop {
+                writeln!(stdout, "stopped\tframe {frame}\t{error}")?;
+            }
         }
         Some("object-coverage") if (2..=3).contains(&args.len()) => {
             let report = object_coverage(&mut open_vfs(&args, 2)?)?;

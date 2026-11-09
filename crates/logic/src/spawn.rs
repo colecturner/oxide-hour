@@ -410,10 +410,19 @@ fn exit_via(
 ) -> io::Result<()> {
     match exit {
         Exit::SpawnPoint(exit) => exit_via_door(list, ctx, object, exit, made),
-        Exit::SupplyCenter(exit) => exit_supply_center(list, ctx, object, exit, made),
+        Exit::SupplyCenter(exit) => {
+            let rally = list.objects[object].modules[exit].rally_point;
+            exit_supply_center(list, ctx, object, exit, made, rally)
+        }
         Exit::Contain(module) => exit_contain(list, ctx, object, module, made),
-        Exit::Queue(exit) => exit_queue(list, ctx, object, exit, made),
-        Exit::Default(exit) => exit_default(list, ctx, object, exit, made),
+        Exit::Queue(exit) => {
+            let rally = list.objects[object].modules[exit].rally_point;
+            exit_queue(list, ctx, object, exit, made, rally)
+        }
+        Exit::Default(exit) => {
+            let rally = list.objects[object].modules[exit].rally_point;
+            exit_default(list, ctx, object, exit, made, rally)
+        }
         Exit::FlightDeck(exit) => {
             crate::flight_deck::exit_object_via_door(list, ctx, object, exit, made)
         }
@@ -914,14 +923,16 @@ fn natural_rally_point(
 /// `DefaultProductionExitUpdate::exitObjectViaDoor`: the new object stands
 /// at the create point on the layer's ground, the factory's way and on its
 /// layer, and is added to the pathfinder's map. Its AI follows the exit
-/// production path to the natural rally point, ignoring the factory. No
-/// rally point is set yet.
+/// production path to the natural rally point, with the interface's set
+/// rally point appended when the unit's locomotor can reach it, ignoring
+/// the factory.
 fn exit_default(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
     made: usize,
+    rally: Option<[f32; 3]>,
 ) -> io::Result<()> {
     let Some(ModuleData::DefaultProductionExitUpdate(d)) = module_data(list, ctx, object, module)
     else {
@@ -939,19 +950,29 @@ fn exit_default(
     set_orientation(list, ctx, made, angle)?;
     crate::object::set_layer(list, ctx, made, layer)?;
     add_object_to_pathfind_map(list, ctx, made);
-    let rally = natural_rally_point(list, object, d.natural_rally_point);
+    let natural = natural_rally_point(list, object, d.natural_rally_point);
     if let Some(ai) = ai_module(list, made) {
+        let mut path = vec![natural];
+        if let Some(rally) = rally {
+            if crate::physics::is_doing_ground_movement(
+                list,
+                ctx,
+                made,
+                crate::ai::ai(list, made, ai),
+            )? {
+                let mut destination = rally;
+                if crate::pathfind::destination::adjust_destination(
+                    list,
+                    ctx,
+                    made,
+                    &mut destination,
+                )? {
+                    path.push(destination);
+                }
+            }
+        }
         let id = list.objects[object].id;
-        ai_follow_path(
-            list,
-            ctx,
-            made,
-            ai,
-            vec![rally],
-            id,
-            CommandSource::Ai,
-            true,
-        )?;
+        ai_follow_path(list, ctx, made, ai, path, id, CommandSource::Ai, true)?;
     }
     Ok(())
 }
@@ -961,14 +982,16 @@ fn exit_default(
 /// in the air, and the factory's way. Made in the air, it takes the speed
 /// of a producer with physics. It is added to the pathfinder's map, and its
 /// AI follows the exit production path to the natural rally point, snapped
-/// to its cell and doubled to keep units from stacking. The exit's delay
-/// starts, and one fewer unit is left to burst. No rally point is set yet.
+/// to its cell and doubled to keep units from stacking; a set rally point
+/// replaces the doubled point when the unit's locomotor can reach it. The
+/// exit's delay starts, and one fewer unit is left to burst.
 fn exit_queue(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
     made: usize,
+    rally: Option<[f32; 3]>,
 ) -> io::Result<()> {
     /// `STARTING_PITCH_COEFF`.
     const STARTING_PITCH_COEFF: f32 = 0.04;
@@ -994,11 +1017,32 @@ fn exit_queue(
         crate::contain::take_velocity_of(list, ctx, object, made, STARTING_PITCH_COEFF);
     }
     add_object_to_pathfind_map(list, ctx, made);
-    let rally = natural_rally_point(list, object, d.natural_rally_point);
-    let rally = crate::pathfind::destination::snap_position(list, ctx, made, rally)?;
+    let natural = natural_rally_point(list, object, d.natural_rally_point);
+    let natural = crate::pathfind::destination::snap_position(list, ctx, made, natural)?;
     if let Some(ai) = ai_module(list, made) {
+        let mut path = vec![natural];
+        match rally {
+            Some(rally) => {
+                if crate::physics::is_doing_ground_movement(
+                    list,
+                    ctx,
+                    made,
+                    crate::ai::ai(list, made, ai),
+                )? {
+                    let mut destination = rally;
+                    if crate::pathfind::destination::adjust_destination(
+                        list,
+                        ctx,
+                        made,
+                        &mut destination,
+                    )? {
+                        path.push(destination);
+                    }
+                }
+            }
+            None => path.push(natural),
+        }
         let id = list.objects[object].id;
-        let path = vec![rally, rally];
         ai_follow_path(list, ctx, made, ai, path, id, CommandSource::Ai, true)?;
     }
     let exit_delay = d.exit_delay;
@@ -1019,15 +1063,16 @@ fn exit_queue(
 /// the spawner's transform and on the ground, facing the spawner's way,
 /// and is added to the pathfinder's map. Its AI follows the exit
 /// production path (`aiFollowExitProductionPath`) to the natural rally
-/// point through the transform (no rally point is set as a game
-/// starts), ignoring the spawner; a supply truck's forced wanting state
-/// is not ported.
+/// point through the transform, then the interface's set rally point if
+/// one exists, ignoring the spawner; a supply truck's forced wanting
+/// state is not ported.
 fn exit_supply_center(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
     made: usize,
+    rally: Option<[f32; 3]>,
 ) -> io::Result<()> {
     let Some(ModuleData::SupplyCenterProductionExitUpdate(d)) =
         module_data(list, ctx, object, module)
@@ -1041,7 +1086,7 @@ fn exit_supply_center(
         d.unit_create_point.z,
     ];
     let angle = list.objects[object].orientation;
-    let rally = [
+    let natural = [
         d.natural_rally_point.x,
         d.natural_rally_point.y,
         d.natural_rally_point.z,
@@ -1055,7 +1100,10 @@ fn exit_supply_center(
     let Some(ai) = ai_module(list, made) else {
         return Ok(());
     };
-    let path = vec![transform.transform_vector(rally)];
+    let mut path = vec![transform.transform_vector(natural)];
+    if let Some(rally) = rally {
+        path.push(rally);
+    }
     let id = list.objects[object].id;
     ai_follow_path(list, ctx, made, ai, path, id, CommandSource::Ai, true)?;
     // setForceWantingState, on a supply truck or worker.

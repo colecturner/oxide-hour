@@ -159,6 +159,9 @@ fn update_module(
         // reads each weapon's status, which refreshes it once it can fire
         // again.
         "WeaponStatus helper" => return Ok(UPDATE_SLEEP_NONE),
+        // FiringTracker.cpp: the consecutive-shot conditions and the idle
+        // reload timer run in the final phase.
+        "FiringTracker helper" => return crate::firing_tracker::update(list, ctx, at.object),
         // TempWeaponBonusHelper.cpp: one that wakes has reached its timer
         // and clears the condition it granted.
         "TempWeaponBonus helper" => {
@@ -875,13 +878,54 @@ pub fn update_victory(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> 
     Ok(())
 }
 
-/// The objects' part of one `GameLogic::update`: the sleepy updates, the
-/// pathfinder's queue (`TheAI->UPDATE`, without the players' AI), the
-/// partition manager, the destroy list, the weapon store, the victory
-/// conditions and the disabledness check, and the next frame. The terrain,
-/// CRC, recorder, commands, the rest of the build assistant and the locomotor
-/// store that run around them are not ported yet.
-pub fn update_objects(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> io::Result<()> {
+/// The replay frame hook: the recorder's command queue and the logic-CRC
+/// interval. Retail runs the CRC at `m_frame % TheGameInfo->getCRCInterval()
+/// == 0`, then `TheRecorder->UPDATE()` appends this frame's commands, then
+/// `processCommandList` dispatches them (`reference/ea-GameLogic.cpp:
+/// 3651-3693`).
+pub struct FrameHooks<'a> {
+    /// `TheCommandList`: messages to dispatch this frame, in FIFO order. The
+    /// hook clears it after dispatch, as retail does at `:3795`.
+    pub commands: Option<&'a mut crate::command_list::CommandList>,
+    /// The playback schedule `RecorderClass::updatePlayback` advances.
+    pub scheduled:
+        Option<&'a mut std::collections::VecDeque<crate::command_list::ScheduledCommand>>,
+    /// The CRC interval and history hook, `None` to skip the CRC.
+    pub crc: Option<&'a mut LogicCrc>,
+    /// `AI::m_aiData`'s `map.ini` override links, oldest first, for the AI
+    /// section of the logic CRC (`reference/ea-AI.cpp:1001-1027`).
+    pub ai_overrides: &'a [iron_dunes_data::ai_data::AiData],
+}
+
+/// `TheGameInfo->getCRCInterval()` for the frame hook.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LogicCrc {
+    pub interval: u32,
+}
+
+impl LogicCrc {
+    pub fn new(interval: u32) -> Self {
+        Self { interval }
+    }
+}
+
+/// One `GameLogic::update`: scripts, the freeze check, terrain water, the
+/// logic CRC and command dispatch, the sleepy updates, the pathfinder, the
+/// players' AI, the build assistant's sell list, the partition manager, the
+/// destroy list, delayed damage, victory, disabledness and the next frame.
+///
+/// The CRC is computed at retail's point, after the terrain update and
+/// before the sleepy module updates (`reference/ea-GameLogic.cpp:3646-3693`).
+/// A computed CRC is recorded in [`crate::dispatch::misc`] and posted as
+/// `MSG_LOGIC_CRC(Integer, Boolean(playback=TRUE))`; it reaches the command
+/// list for the next frame, matching `MessageStream::propagateMessages`'s
+/// one-frame delay. The recorded `MSG_LOGIC_CRC` values from the replay file
+/// are dispatched FIFO and compared by the `1095` handler.
+pub fn update_frame(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    hooks: Option<&mut FrameHooks<'_>>,
+) -> io::Result<()> {
     crate::script_engine::update(list, ctx)?;
     // Time frozen by a script: nothing else runs, and the frame stays.
     if list.scripts.as_ref().is_some_and(|e| e.freeze_by_script) {
@@ -891,6 +935,50 @@ pub fn update_objects(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> 
     list.bridge_damage_states_changed = false;
     // `TerrainLogic::update`'s changing water tables.
     crate::terrain::update_water(list, ctx)?;
+
+    let mut computed_crc = None;
+    if let Some(hooks) = hooks {
+        if let Some(crc) = hooks.crc.as_deref_mut() {
+            if crc.interval != 0 && ctx.frame.is_multiple_of(crc.interval) {
+                let value = crate::logic_crc::logic_crc(
+                    list,
+                    ctx.weapons,
+                    ctx.random,
+                    ctx.players,
+                    ctx.ai_data,
+                    hooks.ai_overrides,
+                    &mut |crc| crate::ai_crc::crc_ai_groups(&list.ai_groups, crc),
+                );
+                crate::dispatch::misc::record_crc(ctx.frame, value);
+                computed_crc = Some(value);
+            }
+        }
+        // `TheRecorder->UPDATE()` -> `updatePlayback`: queue this frame's
+        // recorded commands, then dispatch the list (`GameLogic.cpp:3688-3693`).
+        if let (Some(commands), Some(scheduled)) = (
+            hooks.commands.as_deref_mut(),
+            hooks.scheduled.as_deref_mut(),
+        ) {
+            crate::command_list::append_frame_commands(commands, scheduled, ctx.frame);
+        }
+        if let Some(commands) = hooks.commands.as_deref_mut() {
+            crate::dispatch::process_command_list(list, ctx, commands)?;
+            // `TheCommandList->reset()` at the end of the frame
+            // (`reference/ea-GameLogic.cpp:3795`).
+            commands.reset();
+            if let Some(value) = computed_crc {
+                let mut message = crate::command_list::GameMessage::new(
+                    crate::command_list::MSG_LOGIC_CRC,
+                    ctx.players.local as i32,
+                );
+                message
+                    .append_integer_argument(value as i32)
+                    .append_boolean_argument(true);
+                commands.append(message);
+            }
+        }
+    }
+
     // `ObjectDefectionHelper::update`: the helper is a Normal-phase sleepy
     // module, so it updates in its own phase, not after the whole loop.
     update_sleepy_modules(list, ctx)?;
@@ -906,4 +994,11 @@ pub fn update_objects(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> 
     check_disabled_status(list, ctx)?;
     ctx.frame += 1;
     Ok(())
+}
+
+/// The objects' part of one `GameLogic::update` without the replay hooks:
+/// [`update_frame`] with no command list and no CRC. Existing scenario
+/// callers keep this entry point.
+pub fn update_objects(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> io::Result<()> {
+    update_frame(list, ctx, None)
 }

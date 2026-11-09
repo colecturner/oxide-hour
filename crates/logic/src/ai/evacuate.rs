@@ -476,3 +476,61 @@ fn exit_move_and_delete(
     ending_move(state);
     enter_idle(list, ctx, object, module);
 }
+
+/// `AIUpdateInterface::privateEvacuate` with `exposeStealthUnits` false: a
+/// subdued object stays, and its container empties. This is the
+/// `aiEvacuate(FALSE, cmdSource)` of `AIGroup::groupEvacuate`'s
+/// non-aircraft branch (`reference/ea-AIUpdate.cpp:3894-3910`).
+fn ai_evacuate(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    source: CommandSource,
+) -> io::Result<()> {
+    if list.objects[object].disabled_mask & super::mood::DISABLED_SUBDUED != 0 {
+        return Ok(());
+    }
+    if crate::contain::has_contain(list, ctx, object) {
+        // `AIUpdateInterface::privateEvacuate` passes its command source on.
+        crate::contain::order_all_passengers_to_exit_from(list, ctx, object, false, source)?;
+    }
+    Ok(())
+}
+
+/// `AIGroup::groupEvacuate`: an airborne aircraft flies to the highest
+/// ground under it and lets its riders out there, any other member with an
+/// AI empties its container in place, and a structure without one empties
+/// its contain directly (`AIGroup.cpp:2432-2468`).
+pub fn group_evacuate(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    group: &[usize],
+    source: CommandSource,
+) -> io::Result<()> {
+    for &member in group {
+        let module = list.objects[member]
+            .modules
+            .iter()
+            .rposition(|m| matches!(m.state, crate::module::ModuleState::Ai(_)));
+        if let Some(module) = module {
+            let o = &list.objects[member];
+            let thing = &ctx.things.templates[o.template];
+            if is_kind_of(thing, "AIRCRAFT") && o.status & super::OBJECT_STATUS_AIRBORNE_TARGET != 0
+            {
+                let mut pos = o.position;
+                let layer = super::highest_layer_for_destination(list, ctx, pos)?;
+                pos[2] = super::layer_height(list, ctx, pos[0], pos[1], layer)?;
+                ai_move_to_and_evacuate(list, ctx, member, module, pos, false)?;
+            } else {
+                ai_evacuate(list, ctx, member, source)?;
+            }
+        } else if is_kind_of(
+            &ctx.things.templates[list.objects[member].template],
+            "STRUCTURE",
+        ) && crate::contain::has_contain(list, ctx, member)
+        {
+            crate::contain::order_all_passengers_to_exit_from(list, ctx, member, false, source)?;
+        }
+    }
+    Ok(())
+}

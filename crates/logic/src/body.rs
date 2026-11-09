@@ -819,10 +819,11 @@ fn hive_taker(
 /// of the last, only one from a known attacker that is a unit or faction
 /// structure replaces another's), its attacker's player attacks the
 /// object's. Damage modules hear of it. A quarter-health drop draws for the
-/// fear sound. Any damage at all scares a repulsable object. The
-/// damage effects and sounds are the client's; no player retaliates (only
-/// a human one with retaliation on, which a message from the client turns
-/// on after the game starts). If it dies, its killer scores it and its die
+/// fear sound. Any damage at all scares a repulsable object. A human
+/// player with retaliation mode on then has every idle friend near the
+/// object (itself included) order a guard-retaliate on the attacker
+/// ([`retaliate_against_aggressor`]). The damage effects and sounds are the
+/// client's. If it dies, its killer scores it and its die
 /// modules run; a body that has none takes unresistable damage as that. A hive's and an undead
 /// body's own handling is ported (below); status damage and damage
 /// modifiers from battle plans are not ported. A clear-building weapon kills
@@ -1338,7 +1339,146 @@ fn attempt_damage_out(
     {
         list.objects[object].status |= crate::physics::OBJECT_STATUS_REPULSOR;
     }
+    retaliate_against_aggressor(list, ctx, object, info)?;
     Ok(out)
+}
+
+/// `ActiveBody::shouldRetaliateAgainstAggressor`
+/// (`reference/ea-ActiveBody.cpp:730-757`): a damager that is not an
+/// airborne target, is an enemy of the object, is within
+/// `m_maxRetaliateDistance` measured between the bounding circles, and the
+/// object's player is a human. Drones never retaliate.
+fn should_retaliate_against_aggressor(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    damager: usize,
+) -> bool {
+    let d = &list.objects[damager];
+    if d.status & crate::death::status_bit("AIRBORNE_TARGET") != 0 {
+        return false;
+    }
+    if crate::contain::relationship(list, ctx, damager, object)
+        != crate::player::Relationship::Enemies
+    {
+        return false;
+    }
+    let max = ctx.ai_data.max_retaliate_distance;
+    let (_, distance_sqr) = crate::partition::boundary_distance_2d(list, object, damager, f32::MAX);
+    if distance_sqr > max * max {
+        return false;
+    }
+    let player = crate::upgrade::controlling_player(list, ctx, object);
+    if ctx.players.players[player].player_type != crate::player::PlayerType::Human {
+        return false;
+    }
+    !is_kind_of(
+        &ctx.things.templates[list.objects[object].template],
+        "DRONE",
+    )
+}
+
+/// `ActiveBody::shouldRetaliate` (`reference/ea-ActiveBody.cpp:761-791`):
+/// a mobile object that is not a drone, that has an AI and is idle, that is
+/// not stealthed and undetected, and that is not using an ability.
+fn should_retaliate(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> bool {
+    let o = &list.objects[object];
+    let thing = &ctx.things.templates[o.template];
+    if is_kind_of(thing, "CANNOT_RETALIATE")
+        || is_kind_of(thing, "IMMOBILE")
+        || is_kind_of(thing, "DRONE")
+    {
+        return false;
+    }
+    let Some(module) = crate::pathfind::ai_module(list, object) else {
+        return false;
+    };
+    if !crate::ai::ai(list, object, module).is_idle() {
+        return false;
+    }
+    let stealthed = crate::death::status_bit("STEALTHED");
+    let detected = crate::death::status_bit("DETECTED");
+    if o.status & stealthed != 0 && o.status & detected == 0 {
+        return false;
+    }
+    o.status & crate::death::status_bit("USING_ABILITY") == 0
+}
+
+/// `ActiveBody::attemptDamage`'s retaliation tail
+/// (`reference/ea-ActiveBody.cpp:688-726`): when the object's controlling
+/// player is human and has retaliation mode on, every object of that
+/// player (or its allies) within `m_retaliateFriendsRadius` plus the
+/// object's bounding circle, in `ITER_FASTEST` order, that
+/// [`should_retaliate`] accepts and that can attack the damager, gets an
+/// `aiGuardRetaliate` order from the AI against the damager at its own
+/// position.
+fn retaliate_against_aggressor(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    info: &DamageInfo,
+) -> io::Result<()> {
+    let Some(damager) = info.source else {
+        return Ok(());
+    };
+    let player = crate::upgrade::controlling_player(list, ctx, object);
+    {
+        let p = &ctx.players.players[player];
+        if !p.retaliation_mode_enabled || p.player_type != crate::player::PlayerType::Human {
+            return Ok(());
+        }
+    }
+    if !should_retaliate_against_aggressor(list, ctx, object, damager) {
+        return Ok(());
+    }
+    let distance = ctx.ai_data.retaliate_friends_radius
+        + crate::minefield::bounding_circle_radius(&list.objects[object].geometry);
+    let position = list.objects[object].position;
+    // `PartitionFilterPlayerAffiliation(controllingPlayer, ALLOW_ALLIES,
+    // true)` and `PartitionFilterOnMap`.
+    let friends =
+        crate::partition::objects_in_range_of_position(list, position, distance, |other| {
+            let o = &list.objects[other];
+            if o.off_map {
+                return Ok(false);
+            }
+            let ally = ctx.players.players[player].get_relationship(ctx.teams, o.team)
+                == crate::player::Relationship::Allies;
+            Ok(ally || crate::upgrade::controlling_player(list, ctx, other) == player)
+        })?;
+    for them in friends {
+        if !should_retaliate(list, ctx, them) {
+            continue;
+        }
+        let Some(module) = crate::pathfind::ai_module(list, them) else {
+            continue;
+        };
+        if is_kind_of(
+            &ctx.things.templates[list.objects[them].template],
+            "IMMOBILE",
+        ) {
+            continue;
+        }
+        if !crate::ai::mood::is_able_to_attack_specific_object(
+            list,
+            ctx,
+            them,
+            damager,
+            crate::module::CommandSource::Ai,
+        )? {
+            continue;
+        }
+        crate::ai::guard::ai_guard_retaliate(
+            list,
+            ctx,
+            them,
+            module,
+            list.objects[damager].id,
+            list.objects[them].position,
+            crate::module::CommandSource::Ai,
+        )?;
+    }
+    Ok(())
 }
 
 /// `DISABLED_SUBDUED`.

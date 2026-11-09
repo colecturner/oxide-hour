@@ -75,6 +75,9 @@ fn unsupported(message: &str) -> io::Error {
 #[derive(Debug, Clone, PartialEq)]
 pub struct AiPlayer {
     pub kind: AiKind,
+    /// `AIPlayer::m_aiDifficulty` (`GameDifficulty`: 0 easy, 1 normal,
+    /// 2 hard), set from the slot's `skirmishDifficulty` at a new game.
+    pub difficulty: i32,
     pub build_delay: i32,
     pub team_delay: i32,
     /// `m_teamSeconds`, once a script sets it; until then, `AIData`'s.
@@ -168,6 +171,7 @@ impl AiPlayer {
     pub fn new(kind: AiKind) -> Self {
         Self {
             kind,
+            difficulty: 1,
             build_delay: 0,
             team_delay: 0,
             team_seconds: None,
@@ -2465,11 +2469,12 @@ fn can_build(list: &ObjectList, ctx: &NewObjectContext<'_>, player: usize, plan:
     if !satisfied {
         return false;
     }
-    // `canBuildMoreOfType`, counting the living of its kind and, unless a
-    // structure, what the player's living factories have queued. The game's superweapon restriction,
-    // which limits some templates, is 0 outside a multiplayer game.
+    // `canBuildMoreOfType` -> `ThingTemplate::getMaxSimultaneousOfType`
+    // (`reference/ea-ThingTemplate.cpp:1466-1472`): a template flagged
+    // `MaxSimultaneousDeterminedBySuperweaponRestriction` uses
+    // `TheGameLogic->getSuperweaponRestriction()` instead of its own limit.
     let max = if thing.max_simultaneous_determined_by_superweapon_restriction {
-        0
+        usize::from(list.superweapon_restriction)
     } else {
         usize::from(thing.max_simultaneous_of_type)
     };

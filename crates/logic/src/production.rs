@@ -719,14 +719,15 @@ pub(crate) fn exit_parking(
     crate::pathfind::add_object_to_pathfind_map(list, ctx, made);
     if let Some(ai) = crate::pathfind::ai_module(list, made) {
         if produced_at_helipad {
-            // No rally point is set, so the original's fallback moves to the
-            // parking space.
+            // `getRallyPoint`: a helipad unit moves to the set point; with
+            // none, the original's fallback moves to the parking space.
+            let rally = list.objects[object].modules[module].rally_point;
             crate::ai::moving::ai_move_to_position(
                 list,
                 ctx,
                 made,
                 ai,
-                parking_space,
+                rally.unwrap_or(parking_space),
                 crate::module::CommandSource::Ai,
             )?;
         } else {
@@ -906,6 +907,47 @@ pub fn cancel_unit_create(
         unreserve_parking_door(list, factory, door);
     }
     state(list, factory, module).queue.remove(index);
+}
+
+/// `ProductionUpdate::cancelUpgrade`: a player upgrade not in production
+/// anywhere does nothing; otherwise the queue entry for it is refunded at
+/// the template's current cost and removed, and a player upgrade is no
+/// longer in production. An object upgrade's in-production mark is the
+/// queue entry itself, so it is not cleared here either.
+pub fn cancel_upgrade(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    factory: usize,
+    module: usize,
+    upgrade: usize,
+) {
+    let player = controlling_player(list, ctx, factory);
+    let template = &ctx.upgrades.templates[upgrade];
+    let object_type = template.upgrade_type == UPGRADE_TYPE_OBJECT;
+    let mask = template_mask(template);
+    let cost = template.cost;
+    if !object_type && ctx.players.players[player].upgrades_in_progress & mask != mask {
+        return;
+    }
+    let index = {
+        let ModuleState::Production(production) = &list.objects[factory].modules[module].state
+        else {
+            unreachable!("a production module");
+        };
+        production
+            .queue
+            .iter()
+            .position(|e| e.upgrade == Some(upgrade))
+    };
+    let Some(index) = index else {
+        return;
+    };
+    state(list, factory, module).queue.remove(index);
+    let p = &mut ctx.players.players[player];
+    p.money = p.money.wrapping_add(cost as u32);
+    if !object_type {
+        remove_upgrade_in_production(ctx, player, upgrade);
+    }
 }
 
 /// `cancelAndRefundAllProduction`: the cost of each unit and upgrade in the

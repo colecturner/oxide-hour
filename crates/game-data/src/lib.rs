@@ -156,6 +156,12 @@ pub struct GameData {
     pub things: thing::ThingFactory,
     pub upgrades: upgrade::UpgradeCenter,
     pub ai_data: ai_data::AiData,
+    /// `AI::m_aiData`'s override links from `map.ini`'s `AIData` blocks
+    /// (`INI_LOAD_CREATE_OVERRIDES`), oldest first. Each is a copy of the
+    /// link ahead of it at parse time, parsed over; `logic_crc` writes them
+    /// newest first, as the original's linked list is
+    /// (`reference/ea-AI.cpp:383-410`, `:1001-1027`).
+    pub ai_data_overrides: Vec<ai_data::AiData>,
     pub crates: crate_data::CrateSystem,
     /// `TheWritableGlobalData`.
     pub global_data: global_data::GlobalData,
@@ -210,12 +216,26 @@ impl GameData {
     ) -> IniResult<()> {
         let mut ini = Ini::new(data, load_type, crc);
         ini.parse_blocks(|block, ini| match block {
-            b"AIData" => ai_data::parse_definition(
-                ini,
-                &mut self.ai_data,
-                &self.sciences,
-                &mut self.name_keys,
-            ),
+            b"AIData" => {
+                if ini.load_type() == LoadType::CreateOverrides {
+                    let previous = self.ai_data_overrides.last().unwrap_or(&self.ai_data);
+                    let link = ai_data::parse_override_definition(
+                        ini,
+                        previous,
+                        &self.sciences,
+                        &mut self.name_keys,
+                    )?;
+                    self.ai_data_overrides.push(link);
+                    Ok(())
+                } else {
+                    ai_data::parse_definition(
+                        ini,
+                        &mut self.ai_data,
+                        &self.sciences,
+                        &mut self.name_keys,
+                    )
+                }
+            }
             b"Armor" => armor::parse_definition(ini, &mut self.armor, &mut self.name_keys),
             b"Bridge" => roads::parse_bridge(ini, &mut self.roads),
             b"CrateData" => crate_data::parse_definition(

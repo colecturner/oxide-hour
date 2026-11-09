@@ -1687,10 +1687,13 @@ fn fire_persistent_collide_weapon(
         weapons: [Some(collision_weapon), None, None],
         current: 0,
         lock: crate::weapon::WeaponLock::NotLocked,
+        firing_tracker: list.objects[object].weapon_set.firing_tracker.clone(),
     };
     let saved = std::mem::replace(&mut list.objects[object].weapon_set, installed);
     let result = crate::weapon::fire_weapon_at_object(list, ctx, object, 0, other);
-    let fired = std::mem::replace(&mut list.objects[object].weapon_set, saved);
+    let mut fired = std::mem::replace(&mut list.objects[object].weapon_set, saved);
+    // The firing tracker belongs to the object, not to the temporary set.
+    list.objects[object].weapon_set.firing_tracker = std::mem::take(&mut fired.firing_tracker);
     let [collision_weapon, _, _] = fired.weapons;
     let ModuleState::FireWeapon { weapon, .. } = &mut list.objects[object].modules[module].state
     else {

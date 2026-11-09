@@ -940,9 +940,9 @@ fn check_for_overlap_collision(
 /// the minor damage effects: an inactive body, an indestructible or
 /// effectively dead one take none. Otherwise armor leaves it nothing, so
 /// no health changes, and a repulsable object (when repulsors are on)
-/// becomes a repulsor. The damage effects are the client's, and no
-/// player retaliates (only a human one with retaliation on, which a
-/// message from the client turns on after the game starts). A hive
+/// becomes a repulsor. The damage effects are the client's; the hive path
+/// below reaches `body::attempt_damage`, so a human player with
+/// retaliation mode on retaliates for it exactly as for any other damage. A hive
 /// structure passes it to the slave or rider nearest the crusher, or,
 /// when its swallowed types include crush, swallows it without one,
 /// through `body::attempt_damage`'s port of
