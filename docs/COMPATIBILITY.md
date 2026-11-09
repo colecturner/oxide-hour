@@ -5801,6 +5801,13 @@ validation are not ported.
     there too. A victim set on an idle object before that first update is
     therefore cleared, so the bunker buster and Chinook tests set theirs
     after it.
+37. `StateMachine::clear` calls the current state's `onExit` and leaves the
+    machine without a state; it does not enter the idle state
+    (`reference/community-StateMachine.cpp:344-363`). `AIDockState::onExit`
+    only cancels the dock and clears the pathing flags
+    (`reference/ea-AIStates.cpp:6133-6152`), so clearing a docking unit for
+    a new command draws no idle sleep offset. With it `00-03-45` matches its
+    recorded CRCs through frame 1700 and `00-41-30` through 1400.
 
 ## Evidence and limitations
 

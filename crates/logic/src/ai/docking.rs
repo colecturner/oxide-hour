@@ -172,13 +172,21 @@ pub(super) fn exit_dock_state(
     object: usize,
     module: usize,
 ) {
+    exit_dock_on_exit(list, object, module);
+    enter_idle(list, ctx, object, module);
+}
+
+/// `AIDockState::onExit` alone, as `StateMachine::clear` calls it: the dock
+/// is released and the flags cleared, but the idle state is not entered and
+/// draws no sleep offset. `clear` leaves the machine stateless until the
+/// command that cleared it sets its new state.
+pub(super) fn exit_dock_on_exit(list: &mut ObjectList, object: usize, module: usize) {
     if let Some((goal, dock_at)) = goal_dock(list, object, module) {
         cancel_dock(list, goal, dock_at, object);
     }
     let ai_state = ai_mut(list, object, module);
     ai_state.can_path_through_units = false;
     ai_state.ignore_obstacle = INVALID_ID;
-    enter_idle(list, ctx, object, module);
 }
 
 /// `StateMachine::internalSetState` with `friend_checkForTransitions`.

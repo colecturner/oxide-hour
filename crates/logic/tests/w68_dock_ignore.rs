@@ -4,11 +4,17 @@ use iron_dunes_core::dict::{Dict, DictValue};
 use iron_dunes_core::random::Random;
 use iron_dunes_data::GameData;
 use iron_dunes_formats::ini::LoadType;
+use iron_dunes_logic::ai::moving::ai_follow_path;
 use iron_dunes_logic::body::BodyGlobals;
 use iron_dunes_logic::build_assistant::find_position_around_ignoring_object;
 use iron_dunes_logic::dock::boneless_dock_working_position;
 use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use iron_dunes_logic::module::{
+    AiStateId, CommandSource, DockStage, DockState, ModuleState, MoveToState,
+};
+use iron_dunes_logic::object::{
+    new_object, set_position, NewObjectContext, ObjectList, INVALID_ID,
+};
 use iron_dunes_logic::partition;
 use iron_dunes_logic::pathfind;
 use iron_dunes_logic::player::{NewGameContext, PlayerList, Relationship};
@@ -248,5 +254,70 @@ fn the_golden_dock_approach_point_ignores_the_dock_for_a_flyer() {
             (p[0] - working[0]) * (p[0] - working[0]) + (p[1] - working[1]) * (p[1] - working[1])
                 > 1.0
         }));
+    });
+}
+
+/// `StateMachine::clear` calls `AIDockState::onExit` only
+/// (`reference/ea-AIStates.cpp:6133-6152`): it cancels the dock and clears
+/// the pathing flags, but does not enter the idle state, whose `onEnter`
+/// draws an idle sleep offset (`reference/ea-AIStates.cpp:1331-1332`).
+/// `privateFollowPath` clears a non-idle machine before setting
+/// `AI_FOLLOW_PATH`, so that draw must not happen there.
+#[test]
+fn clearing_a_dock_state_does_not_draw_an_idle_offset() {
+    with_game(|list, ctx, player, _enemy| {
+        let dozer = spawn(list, ctx, b"Dozer", player, [100.0, 100.0, 0.0]);
+        let module = list.objects[dozer]
+            .modules
+            .iter()
+            .position(|m| matches!(m.state, ModuleState::Ai(_)))
+            .expect("an AI module");
+        {
+            let ModuleState::Ai(state) = &mut list.objects[dozer].modules[module].state else {
+                unreachable!("an AI module")
+            };
+            state.can_path_through_units = true;
+            state.machine.as_mut().expect("a machine").state =
+                AiStateId::Dock(Box::new(DockState {
+                    stage: DockStage::Approach,
+                    goal: INVALID_ID,
+                    approach_position: 0,
+                    move_to: MoveToState {
+                        goal_position: [0.0; 3],
+                        path_goal_position: [0.0; 3],
+                        blocked_repath_timestamp: 0,
+                        adjusts_destination: false,
+                        waiting_for_path: false,
+                        try_one_more_repath: false,
+                        path_timestamp: 0,
+                    },
+                    enter_frame: 0,
+                    next_dock_action_frame: 0,
+                }));
+        }
+        let before = ctx.random.clone();
+        ai_follow_path(
+            list,
+            ctx,
+            dozer,
+            module,
+            vec![[200.0, 200.0, 0.0], [200.0, 200.0, 0.0]],
+            INVALID_ID,
+            CommandSource::Ai,
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            *ctx.random, before,
+            "clearing a dock state must not draw the idle offset"
+        );
+        let ModuleState::Ai(state) = &list.objects[dozer].modules[module].state else {
+            unreachable!("an AI module")
+        };
+        assert!(!state.can_path_through_units);
+        assert!(matches!(
+            state.machine.as_ref().expect("a machine").state,
+            AiStateId::FollowPath(_)
+        ));
     });
 }

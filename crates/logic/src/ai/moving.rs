@@ -2255,7 +2255,16 @@ pub(crate) fn exit_state_to_clear(
             Ok(())
         }
         AiStateId::Dock(_) => {
-            super::docking::exit_dock_state(list, ctx, object, module);
+            // `StateMachine::clear` runs `AIDockState::onExit` only; it does
+            // not enter the idle state, which would draw an idle sleep
+            // offset (`reference/ea-AIStates.cpp:6133-6152`). The command
+            // that cleared the machine sets the next state.
+            super::docking::exit_dock_on_exit(list, object, module);
+            ai_mut(list, object, module)
+                .machine
+                .as_mut()
+                .expect("a machine")
+                .state = AiStateId::Idle;
             Ok(())
         }
         // `AIDeadState::onExit` only clears `MODELCONDITION_DYING`, which
