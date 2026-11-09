@@ -14,6 +14,7 @@
 //! display and radar's shroud are client state.
 use crate::collide::{collides_with, on_collide, CollideLocAndNormal, OBJECT_STATUS_NO_COLLISIONS};
 use crate::game_logic::is_kind_of;
+use crate::logic_crc::CrcDebug;
 use crate::minefield::bounding_circle_radius;
 use crate::module::{ModuleKind, ModuleState};
 use crate::object::{
@@ -850,6 +851,19 @@ impl PartitionManager {
     /// order, which is the port's x-major array. The cell coordinates come
     /// from the array index; the original stores them at initialization.
     pub fn crc(&self, crc: &mut XferCrc) {
+        self.crc_with_debug(crc, None);
+    }
+
+    /// [`PartitionManager::crc`] with the debug trace's per-row shroud
+    /// digests.
+    ///
+    /// The oracle build logs one line per run of `m_cellCountX` consecutive
+    /// cells, each a fresh `XferCRC` over exactly the bytes
+    /// [`PartitionCell::crc`] transfers, so the `--crc-dump` text can be
+    /// diffed cell row by cell row. The lines sit between the `RandomSeed`
+    /// line and `CRC after partition manager`, where `PartitionManager::crc`
+    /// runs in `GameLogic::getCRC`.
+    pub fn crc_with_debug(&self, crc: &mut XferCrc, mut debug: Option<&mut CrcDebug>) {
         let [count_x, count_y] = self.cell_count;
         assert_eq!(
             self.cells.len(),
@@ -862,6 +876,23 @@ impl PartitionManager {
                 (i / count_x as usize) as i16,
                 crc,
             );
+        }
+        if let Some(debug) = debug.as_mut() {
+            if debug.partition_cells {
+                for y in 0..count_y {
+                    let first = y * count_x;
+                    let mut row = XferCrc::new();
+                    for x in 0..count_x {
+                        let cell = &self.cells[(first + x) as usize];
+                        cell.crc(x as i16, y as i16, &mut row);
+                    }
+                    debug.log(format!(
+                        "PartitionManager cells {first}-{}: {:08X}",
+                        first + count_x - 1,
+                        row.crc()
+                    ));
+                }
+            }
         }
     }
 }

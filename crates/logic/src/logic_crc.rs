@@ -78,6 +78,9 @@ pub struct CrcDebug {
     pub lines: Vec<String>,
     /// Header fields for the object lines, by `m_id`.
     pub object_headers: BTreeMap<u32, ObjectCrcHeader>,
+    /// Record the oracle build's per-row partition shroud digests. The
+    /// replay `--crc-dump` sets this; other debug sinks leave it off.
+    pub partition_cells: bool,
 }
 
 impl CrcDebug {
@@ -225,7 +228,7 @@ pub fn logic_crc(
     // "MARKER:ThePartitionManager" + PartitionManager::crc
     // (`reference/ea-GameLogic.cpp:4074-4076`).
     crc.xfer_ascii_string(b"MARKER:ThePartitionManager");
-    list.partition.crc(&mut crc);
+    list.partition.crc_with_debug(&mut crc, debug.as_mut());
     log_section(&mut debug, "CRC after partition manager", &crc);
 
     // "MARKER:ThePlayerList" + PlayerList::crc

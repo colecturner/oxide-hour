@@ -447,10 +447,32 @@ pub fn run_replay(
     list.superweapon_restriction = game_info.superweapon_restriction;
     list.max_beacons_per_player = data.multiplayer.max_beacons_per_player;
     list.partition.init(&data.global_data, Some(&terrain));
-    // `refreshShroudForLocalPlayer` is a drawing refresh only
-    // (`reference/.../PartitionManager.cpp:3030-3046`); it does not reveal
-    // cells for logic or for the CRC. The replay starts with the shroud the
-    // recorded game had.
+    // `startNewGame` reveals the map permanently for `ReplayObserver` after
+    // the pathfinder's new map and before the map objects load
+    // (`reference/ea-GameLogic.cpp:1727-1728`). `refreshShroudForLocalPlayer`
+    // is only a drawing refresh (`reference/ea-PartitionManager.cpp:3030-3046`);
+    // it does not reveal cells for logic or for the CRC.
+    list.partition.reveal_map_for_player_permanently(observer);
+    // `GameLogic::startNewGame`'s slot loop (`reference/ea-GameLogic.cpp:1731-1756`):
+    // an occupied observer slot is revealed permanently; with shroud off in
+    // multiplayer, every other player gets a one-time reveal that leaves the
+    // map fogged rather than shrouded.
+    for index in 0..MAX_SLOTS {
+        let slot = &game_info.slots[index];
+        if !slot.is_occupied() {
+            continue;
+        }
+        let name = format!("player{index}");
+        let key = data.name_keys.name_to_key(name.as_bytes());
+        let Some(player) = players.find_player_with_name_key(key) else {
+            continue;
+        };
+        if slot.player_template == PLAYERTEMPLATE_OBSERVER {
+            list.partition.reveal_map_for_player_permanently(player);
+        } else if !data.multiplayer.shroud_in_multiplayer {
+            list.partition.reveal_map_for_player(player);
+        }
+    }
     list.scripts = Some(scripts);
 
     let mut ctx = NewObjectContext {
@@ -573,6 +595,7 @@ pub fn run_replay(
         if dump_frame {
             let mut debug = CrcDebug::new(ctx.frame);
             debug.object_headers = crc_object_headers(&list, &ctx);
+            debug.partition_cells = true;
             set_crc_debug(Some(debug));
         }
         let crc = Some(&mut crc_hook);

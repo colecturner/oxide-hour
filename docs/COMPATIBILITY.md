@@ -5607,6 +5607,14 @@ validation are not ported.
     `!Golden Replay #1` matches every object field there, leaving the
     partition (shroud) section, and the other replays also differ in
     moving-unit transforms.
+17. Replay start applies `startNewGame`'s initial shroud: a permanent
+    reveal for `ReplayObserver` (`reference/ea-GameLogic.cpp:1727-1728`),
+    then for each occupied slot a permanent reveal for observer templates
+    or, with `MultiplayerSettings` `UseShroud = No`, `revealMapForPlayer`
+    (`:1731-1756`). `--crc-dump` writes retail-oracle per-row partition
+    digests (`PartitionManager cells <first>-<last>: %8.8X`). With this,
+    `!Golden Replay #1` reproduces its recorded frame-100 CRC `D95AD196`,
+    the first corpus `MSG_LOGIC_CRC` matched.
 
 ## Evidence and limitations
 
