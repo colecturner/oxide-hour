@@ -34,6 +34,27 @@ use std::sync::OnceLock;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Matrix3D(pub [[f32; 4]; 3]);
 
+/// VC6's inlined `In_Place_Pre_Rotate_X/Y` keeps the `fsin` result on the
+/// x87 stack (64-bit significand) but stores `fcos` to a 32-bit float and
+/// reloads it.  Each product is rounded to `Real` (precision control 24)
+/// before the add/sub.  `reference` disassembly of `ToppleUpdate::update`:
+/// X `0x6beb12 fcos` / `0x6beb61 fstp dword` / `0x6beb65 fsin`, then
+/// `0x6beb67-0x6bebdb`; Y `0x6bebe4 fcos` / `0x6bebe6 fstp dword` /
+/// `0x6bebee fsin`, then `0x6bebf3-0x6bec6f`.  The Z block at
+/// `0x6be9e0-0x6bea3c` stores both trig results to dwords.
+fn sin_x87_cos_f32(angle: f32) -> (iron_dunes_core::fast_math::X87Dd, f32) {
+    let (sin, cos) = iron_dunes_core::fast_math::x87_sin_cos_dd(angle);
+    (
+        sin.round_to_x87(),
+        iron_dunes_core::fast_math::x87_round_to_f32(cos.hi, cos.lo),
+    )
+}
+
+fn mul_x87_f32(value: f32, extended: iron_dunes_core::fast_math::X87Dd) -> f32 {
+    let product = iron_dunes_core::fast_math::X87Dd::from_f64(f64::from(value)).mul(extended);
+    iron_dunes_core::fast_math::x87_round_to_f32(product.hi, product.lo)
+}
+
 impl Matrix3D {
     pub const IDENTITY: Self = Self([
         [1.0, 0.0, 0.0, 0.0],
@@ -119,14 +140,15 @@ impl Matrix3D {
     }
 
     /// `In_Place_Pre_Rotate_X`, `_Y` and `_Z`: the rotation part
-    /// pre-multiplied by a rotation about the axis (single precision
-    /// `cosf` and `sinf`); the translation stays.
+    /// pre-multiplied by a rotation about the axis; the translation stays.
+    /// X and Y keep `fsin` extended as the retail call site does; Z's block
+    /// stores both trig results as `Real`.
     pub fn pre_rotate_x(&mut self, theta: f32) {
-        let (s, c) = sin_cos_x87(theta);
+        let (s, c) = sin_x87_cos_f32(theta);
         for j in 0..3 {
             let (a, b) = (self.0[1][j], self.0[2][j]);
-            self.0[1][j] = c * a - s * b;
-            self.0[2][j] = s * a + c * b;
+            self.0[1][j] = c * a - mul_x87_f32(b, s);
+            self.0[2][j] = mul_x87_f32(a, s) + c * b;
         }
     }
 
@@ -151,11 +173,11 @@ impl Matrix3D {
     }
 
     pub fn pre_rotate_y(&mut self, theta: f32) {
-        let (s, c) = sin_cos_x87(theta);
+        let (s, c) = sin_x87_cos_f32(theta);
         for j in 0..3 {
             let (a, b) = (self.0[0][j], self.0[2][j]);
-            self.0[0][j] = c * a + s * b;
-            self.0[2][j] = -s * a + c * b;
+            self.0[0][j] = c * a + mul_x87_f32(b, s);
+            self.0[2][j] = c * b - mul_x87_f32(a, s);
         }
     }
 
@@ -1990,4 +2012,82 @@ pub(crate) fn object_transform(list: &ObjectList, object: usize) -> Matrix3D {
         [r[1][0], r[1][1], r[1][2], p[1]],
         [r[2][0], r[2][1], r[2][2], p[2]],
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn f(bits: u32) -> f32 {
+        f32::from_bits(bits)
+    }
+
+    fn bits(m: &Matrix3D) -> [u32; 12] {
+        [
+            m.0[0][0].to_bits(),
+            m.0[0][1].to_bits(),
+            m.0[0][2].to_bits(),
+            m.0[0][3].to_bits(),
+            m.0[1][0].to_bits(),
+            m.0[1][1].to_bits(),
+            m.0[1][2].to_bits(),
+            m.0[1][3].to_bits(),
+            m.0[2][0].to_bits(),
+            m.0[2][1].to_bits(),
+            m.0[2][2].to_bits(),
+            m.0[2][3].to_bits(),
+        ]
+    }
+
+    /// The first `ToppleUpdate::update` of 00-31-22's object 86: the Z
+    /// pre-rotation stores both trig results as `Real`, then the inlined
+    /// X/Y pre-rotations keep the `fsin` result extended.  The expected
+    /// bits are the oracle's `topl 1985 obj 86 update` matrix.
+    #[test]
+    fn topple_update_keeps_sine_extended() {
+        let mut m = Matrix3D([
+            [f(0xBF7B_3E76), f(0x3E44_779D), 0.0, f(0x435B_FAF6)],
+            [f(0xBE44_779D), f(0xBF7B_3E76), 0.0, f(0x44A1_A526)],
+            [0.0, 0.0, f(0x3F80_0000), f(0x423B_8000)],
+        ]);
+        m.pre_rotate_z(f(0x3EE7_A658));
+        assert_eq!(
+            bits(&m),
+            [
+                0xBF4C_7E12,
+                0x3F1A_025A,
+                0,
+                0x435B_FAF6,
+                0xBF1A_025A,
+                0xBF4C_7E12,
+                0,
+                0x44A1_A526,
+                0,
+                0,
+                0x3F80_0000,
+                0x423B_8000,
+            ]
+        );
+        let vel = f(0x3E83_C5AF);
+        let dir = [f(0xBF63_E8DC), f(0x3EE9_2E0B)];
+        m.pre_rotate_x(-vel * dir[1]);
+        m.pre_rotate_y(vel * dir[0]);
+        assert_eq!(
+            bits(&m),
+            [
+                0xBF4B_3D1E,
+                0x3F10_8D75,
+                0xBE66_FB96,
+                0x435B_FAF6,
+                0xBF18_F3D3,
+                0xBF4B_16DE,
+                0x3DEF_80A0,
+                0x44A1_A526,
+                0xBDE7_3F91,
+                0x3E69_1378,
+                0x3F77_994B,
+                0x423B_8000,
+            ]
+        );
+    }
 }

@@ -5846,6 +5846,16 @@ validation are not ported.
     `reference/ea-AIUpdate.cpp:999-1002`), so an idle command on an idle
     unit draws its idle offset, resets its mood check and lets it update on
     the next frame. Kana now matches its recorded CRCs through frame 2000.
+43. The VC6 build inlines `Matrix3D` rotations, and where it keeps the
+    `FSIN`/`FCOS` results depends on the call site. In
+    `ToppleUpdate::update` the disassembly of the oracle build shows the
+    `fcos` result stored to a 32-bit float while the `fsin` result stays on
+    the x87 stack for the products; in `PhysicsBehavior::update`'s
+    `Rotate_X/Y/Z` both stay extended, and every product and sum is
+    rounded to `Real` by the 24-bit precision control. The port evaluates
+    each site that way (oracle matrices for a toppling tree in `00-31-22`
+    and debris in Golden match bit for bit). Golden now matches its
+    recorded CRCs through frame 1600.
 
 ## Evidence and limitations
 

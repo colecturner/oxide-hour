@@ -26,6 +26,7 @@ use crate::pathfind::destination::{
 use crate::terrain::ground_height;
 use crate::update::{UpdateRef, UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::module_data;
+use iron_dunes_core::fast_math::{x87_round_to_f32, x87_sin_cos_dd, X87Dd};
 use iron_dunes_data::module::{ModuleData, PhysicsBehaviorModuleData};
 use iron_dunes_data::thing::{GeometryInfo, GEOMETRY_NAMES};
 use iron_dunes_data::weapon::WeaponTemplate;
@@ -1400,31 +1401,48 @@ const OBJECT_STATUS_DECK_HEIGHT_OFFSET: u128 = 1 << 29;
 const DISABLED_FREEFALL: u32 = 1 << DISABLED_FREEFALL_INDEX;
 const DISABLED_FREEFALL_INDEX: usize = 7;
 
-/// `Matrix3D::Rotate_X`, `_Y` and `_Z` of a rotation: about its own axes.
+/// The rotations of `Matrix3D::Rotate_X`, `_Y` and `_Z`
+/// (`reference/ea-matrix3d.h`), as the vc6 build evaluates them.
+///
+/// `FSIN`/`FCOS` keep a 64-bit significand; the FPU precision control
+/// rounds only the arithmetic to `Real` (24 bits), so each product and
+/// sum is rounded to `f32` while the sine and cosine are not. The
+/// original compiled the trig inline and kept it on the x87 stack; see
+/// `crates/engine-core/src/fast_math.rs` for the instruction model.
+fn x87_mul_to_f32(value: X87Dd, factor: f32) -> f32 {
+    let product = value.mul(X87Dd::from_f64(f64::from(factor)));
+    x87_round_to_f32(product.hi, product.lo)
+}
+
+fn rotate_sin_cos(theta: f32) -> (X87Dd, X87Dd) {
+    let (sin, cos) = x87_sin_cos_dd(theta);
+    (sin.round_to_x87(), cos.round_to_x87())
+}
+
 fn rotate_x(m: &mut [[f32; 3]; 3], theta: f32) {
-    let (s, c) = crate::art::sin_cos_x87(theta);
+    let (s, c) = rotate_sin_cos(theta);
     for row in m {
         let (t1, t2) = (row[1], row[2]);
-        row[1] = c * t1 + s * t2;
-        row[2] = -s * t1 + c * t2;
+        row[1] = x87_mul_to_f32(c, t1) + x87_mul_to_f32(s, t2);
+        row[2] = x87_mul_to_f32(c, t2) - x87_mul_to_f32(s, t1);
     }
 }
 
 fn rotate_y(m: &mut [[f32; 3]; 3], theta: f32) {
-    let (s, c) = crate::art::sin_cos_x87(theta);
+    let (s, c) = rotate_sin_cos(theta);
     for row in m {
         let (t1, t2) = (row[0], row[2]);
-        row[0] = c * t1 - s * t2;
-        row[2] = s * t1 + c * t2;
+        row[0] = x87_mul_to_f32(c, t1) - x87_mul_to_f32(s, t2);
+        row[2] = x87_mul_to_f32(s, t1) + x87_mul_to_f32(c, t2);
     }
 }
 
 fn rotate_z(m: &mut [[f32; 3]; 3], theta: f32) {
-    let (s, c) = crate::art::sin_cos_x87(theta);
+    let (s, c) = rotate_sin_cos(theta);
     for row in m {
         let (t1, t2) = (row[0], row[1]);
-        row[0] = c * t1 + s * t2;
-        row[1] = -s * t1 + c * t2;
+        row[0] = x87_mul_to_f32(c, t1) + x87_mul_to_f32(s, t2);
+        row[1] = x87_mul_to_f32(c, t2) - x87_mul_to_f32(s, t1);
     }
 }
 
@@ -1867,5 +1885,38 @@ fn set_flag(p: &mut Physics, flag: u32, on: bool) {
         p.flags |= flag;
     } else {
         p.flags &= !flag;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bits(m: &[[f32; 3]; 3]) -> [[u32; 3]; 3] {
+        m.map(|row| row.map(f32::to_bits))
+    }
+
+    /// The Golden Replay's debris 287 at frame 1594: the initial yaw from
+    /// object creation, then the first `PhysicsBehavior::update`'s
+    /// `Rotate_X`/`_Y`/`_Z`. The trig keeps its extended 64-bit
+    /// significand while the products and sums round to `Real`, as the
+    /// vc6 build's 24-bit precision control does (`reference/ea-matrix3d.h`,
+    /// `reference/ea-PhysicsUpdate.cpp:743-751`).
+    #[test]
+    fn debris_rotation_matches_retail_frame_1594() {
+        let c = f32::from_bits(0xBF3C_449F);
+        let s = f32::from_bits(0xBF2D_77CE);
+        let mut m = [[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]];
+        rotate_x(&mut m, f32::from_bits(0xBF29_1549));
+        rotate_y(&mut m, f32::from_bits(0x3ED6_F614));
+        rotate_z(&mut m, f32::from_bits(0x3F70_84FC));
+        assert_eq!(
+            bits(&m),
+            [
+                [0xBD83_CB94, 0x3F7E_A68A, 0x3DA3_8050],
+                [0xBF39_B882, 0x3C07_FB60, 0xBF30_2E02],
+                [0xBF2F_6BAF, 0xBDD1_5134, 0x3F38_9AE2],
+            ]
+        );
     }
 }
