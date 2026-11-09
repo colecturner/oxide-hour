@@ -6014,6 +6014,12 @@ validation are not ported.
     against 3283, inferred from object 57's `BaseRegenerateUpdate` wake);
     the oracle trace has no per-frame missile positions, so the cause is
     still open.
+63. `DozerAIUpdate::aiDoCommand` ignores `AICMD_MOVE_AWAY_FROM_UNIT` when
+    the dozer has a current task and the unit asking is not a dozer
+    (`ea-DozerAIUpdate.cpp` 2360-2375); `WorkerAIUpdate` has no such case.
+    In `00-31-22` dozer 874 is building at frame 2597 when a unit's path
+    asks it to move aside; it stays put, and the replay then matches its
+    recorded CRCs through the end of the oracle trace at frame 3369.
 
 ## Evidence and limitations
 

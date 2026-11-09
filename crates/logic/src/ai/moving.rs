@@ -3883,6 +3883,21 @@ pub fn ai_move_away_from_unit(
     if is_computer_controlled(list, ctx, object) && ai(list, object, module).attitude == AI_SLEEP {
         return Ok(());
     }
+    // `DozerAIUpdate::aiDoCommand`'s `AICMD_MOVE_AWAY_FROM_UNIT`: a dozer
+    // with a current task ignores it unless the other unit is a dozer too
+    // (`reference/ea-DozerAIUpdate.cpp` 2360-2375). `WorkerAIUpdate` has no
+    // such case and moves away.
+    let other_is_dozer = is_kind_of(&ctx.things.templates[list.objects[unit].template], "DOZER");
+    let ModuleKind::Behavior(i) = list.objects[object].modules[module].kind else {
+        unreachable!("an AI behavior module");
+    };
+    let is_dozer_ai = ctx.things.templates[list.objects[object].template].behavior_modules[i]
+        .name
+        .as_slice()
+        == b"DozerAIUpdate";
+    if is_dozer_ai && !other_is_dozer && crate::ai::dozer::has_current_task(list, object, module) {
+        return Ok(());
+    }
     let id = list.objects[unit].id;
     if intercept_command(
         list,
