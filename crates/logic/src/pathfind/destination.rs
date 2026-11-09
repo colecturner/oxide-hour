@@ -101,7 +101,11 @@ pub(crate) fn adjust_coord_to_cell(
         }
     };
     let (x, y) = (to_world(cell[0]), to_world(cell[1]));
-    Ok([x, y, crate::ai::layer_height(list, ctx, x, y, layer)?])
+    Ok([
+        x,
+        y,
+        crate::ai::clipped_layer_height(&list.bridges, &list.pathfinder, ctx, x, y, layer)?,
+    ])
 }
 
 /// `Object::canCrushOrSquish(TEST_CRUSH_OR_SQUISH)`: an unmanned
@@ -904,4 +908,91 @@ pub fn snap_closest_goal_position(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::body::BodyGlobals;
+    use crate::minefield::MinefieldGlobals;
+    use crate::object::ObjectList;
+    use crate::player::PlayerList;
+    use crate::team::TeamFactory;
+    use crate::terrain::{Bridge, BridgeInfo, Terrain};
+    use iron_dunes_core::name_key::NameKeyGenerator;
+    use iron_dunes_core::random::Random;
+    use iron_dunes_data::GameData;
+    use iron_dunes_map::height_map::WorldHeightMap;
+
+    /// `adjustCoordToCell` calls `getLayerHeight` clipped: a bridge layer
+    /// outside the bridge's footprint is ground, not the bridge plane's
+    /// height (`reference/ea-W3DTerrainLogic.cpp:321-349`,
+    /// `reference/ea-TerrainLogic.cpp:1671-1684`).
+    #[test]
+    fn a_bridge_layer_outside_the_bridge_uses_the_ground_height() {
+        let data = GameData::default();
+        let mut keys = NameKeyGenerator::default();
+        let mut players = PlayerList::new(&mut keys);
+        let mut teams = TeamFactory::default();
+        let mut random = Random::new(1);
+        let height_map = WorldHeightMap {
+            width: 20,
+            height: 20,
+            data: vec![0; 20 * 20],
+            ..WorldHeightMap::default()
+        };
+        let terrain = Terrain::new(&height_map, &[], false);
+        let info = BridgeInfo {
+            from: [0.0, 0.0, 10.0],
+            to: [10.0, 10.0, 10.0],
+            bridge_width: 10.0,
+            from_left: [0.0, 0.0, 10.0],
+            from_right: [10.0, 0.0, 10.0],
+            to_left: [0.0, 10.0, 10.0],
+            to_right: [10.0, 10.0, 10.0],
+        };
+        let mut bridge = Bridge::new(b"TestBridge".to_vec(), info);
+        bridge.layer = 3;
+        let mut list = ObjectList::default();
+        list.bridges.push(bridge);
+        let ctx = NewObjectContext {
+            things: &data.things,
+            locomotors: &data.locomotors,
+            players: &mut players,
+            teams: &mut teams,
+            name_keys: &mut keys,
+            random: &mut random,
+            enable_repulsors: false,
+            frame: 0,
+            base_regen_health_percent_per_second: 0.0,
+            force_idle_frames: 1000,
+            base_value_per_supply_box: 100,
+            max_tunnel_capacity: 10,
+            upgrades: &data.upgrades,
+            commands: &data.commands,
+            ai_data: &data.ai_data,
+            weapons: &data.weapons,
+            ocls: &data.ocls,
+            fx_lists: &data.fx_lists,
+            crates: &data.crates,
+            ranks: &data.ranks,
+            special_powers: &data.special_powers,
+            sciences: &data.sciences,
+            armors: &data.armor,
+            player_templates: &data.player_templates,
+            body: BodyGlobals::new(&data.global_data),
+            minefield: MinefieldGlobals::new(&data.global_data),
+            terrain: Some(&terrain),
+            art: None,
+        };
+
+        assert_eq!(
+            adjust_coord_to_cell(&list, &ctx, [0, 0], true, 3).unwrap(),
+            [5.0, 5.0, 10.0]
+        );
+        assert_eq!(
+            adjust_coord_to_cell(&list, &ctx, [50, 50], true, 3).unwrap(),
+            [505.0, 505.0, 0.0]
+        );
+    }
 }

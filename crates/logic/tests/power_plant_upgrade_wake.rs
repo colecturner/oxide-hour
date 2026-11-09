@@ -4,7 +4,10 @@
 // forever (`reference/community-PowerPlantUpgrade.cpp:118-137`,
 // `reference/community-PowerPlantUpdate.cpp:75-120`). The 18-13-02 replay
 // depends on the wake: its frame-2500 heap has the plant's update at
-// 2513 rather than forever.
+// 2513 rather than forever. Golden's frame-1858 heap shape also depends
+// on it: object 206's upgrade at 1733 wakes its rods, and without that
+// entry the equal-priority AI updates at 1858 pop the turret (object 134)
+// before the worker (object 232) that draws `findPositionAround`.
 use iron_dunes_core::dict::{Dict, DictValue};
 use iron_dunes_core::random::Random;
 use iron_dunes_data::GameData;

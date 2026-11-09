@@ -5995,6 +5995,25 @@ validation are not ported.
     `12-11-35`'s frame-3042 guard attack, which matches its recorded CRCs
     through frame 3100, and keeps a deploy-style unit on a follow path
     packing up after its attack.
+61. `Pathfinder::adjustCoordToCell` takes the cell's height from
+    `TerrainLogic::getLayerHeight` with its default `clip = true`
+    (`ea-AIPathfind.cpp` 8960-8969), which only uses a bridge whose
+    `isPointOnBridge` contains the point (`ea-W3DTerrainLogic.cpp` 321-349,
+    `ea-TerrainLogic.cpp` 1671-1684). A path cell on a bridge layer but
+    outside the bridge's footprint therefore has the ground height. Kana's
+    frames 491 and 2445 then match the oracle's path point for object 332.
+62. `Weapon::calcProjectileLaunchPosition` uses the launcher's own transform
+    when the launcher is an enclosed rider, and otherwise the condition
+    state's `WeaponLaunchBone` (`ea-Weapon.cpp` 2945-3016). A THRUST missile
+    gets its `InitialVelocity` as a motive force and then
+    `thrustDir * maxAccel - velocity * maxAccel / maxSpeed` each frame
+    (`ea-Locomotor.cpp` 1915-2030, `ea-PhysicsUpdate.cpp` 419-424); the
+    TunnelDefenderMissiles of `05-01-50` (launched from a tunnel) fly at
+    5.75 units on their first frame in the port as in this formula. They
+    detonate by collision two frames before the oracle's (frame 3281
+    against 3283, inferred from object 57's `BaseRegenerateUpdate` wake);
+    the oracle trace has no per-frame missile positions, so the cause is
+    still open.
 
 ## Evidence and limitations
 
