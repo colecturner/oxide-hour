@@ -1522,6 +1522,9 @@ pub(crate) fn update(
     let rotation = o
         .rotation
         .unwrap_or_else(|| crate::art::orientation_rotation(o.orientation));
+    // `handleBounce` reads the object's transform matrix, which the update
+    // has not written yet: it is the previous frame's rotation.
+    let previous_rotation = rotation;
     // applyFrictionalForces: taxiing on a deck with a height offset.
     let on_deck = status & OBJECT_STATUS_DECK_HEIGHT_OFFSET != 0;
     let deck_taxiing = on_deck
@@ -1538,6 +1541,10 @@ pub(crate) fn update(
     let dir = unit_direction_2d(&list.objects[object]);
     let mut entered_freefall = false;
     let mut bounced = false;
+    // The matrix `handleBounce` sets internally; the update's final
+    // writeback overwrites it with the local spun matrix unless a bounce
+    // force was produced.
+    let mut bounce_righted: Option<[[f32; 3]; 3]> = None;
     let mut ground_z = 0.0;
     let mut new_pos = pos;
     // `activeVelZ` and handleBounce's force.
@@ -1658,16 +1665,23 @@ pub(crate) fn update(
                 apply_ypr_damping(p, 0.7);
                 bounce_force = mass * desired_accel_z;
                 if vz < 0.0 {
-                    let yaw = iron_dunes_core::fast_math::x87_atan2(rotation[1][0], rotation[0][0]);
-                    let roll = if rotation[2][2] > 0.0 {
+                    let yaw = iron_dunes_core::fast_math::x87_atan2(
+                        previous_rotation[1][0],
+                        previous_rotation[0][0],
+                    );
+                    let roll = if previous_rotation[2][2] > 0.0 {
                         0.0
                     } else {
                         std::f32::consts::PI
                     };
-                    rotation = set_angles_yaw_roll(yaw, roll);
+                    bounce_righted = Some(set_angles_yaw_roll(yaw, roll));
                 }
                 if bounce_force <= 0.0 {
-                    set_flag(p, ALLOW_BOUNCE, data.allow_bouncing);
+                    // `handleBounce` restores `m_originalAllowBounce`,
+                    // which the original never assigns; the pool leaves it
+                    // false. So the first zero-force bounce clears the
+                    // flag, and later frames do not damp or right again.
+                    set_flag(p, ALLOW_BOUNCE, false);
                 }
             }
             bounced = bounce_force > 0.0;
@@ -1678,9 +1692,10 @@ pub(crate) fn update(
     // bounce force, before the ground-slam adjustment. A stunned object
     // that is upside down, off the map, or on a cliff or in water it has
     // no locomotor for is killed.
+    let bounce_matrix = bounce_righted.unwrap_or(previous_rotation);
     if bounced
         && physics(list, ctx, object).is_some_and(|p| p.flags & IS_STUNNED != 0)
-        && stunned_unit_illegal(list, ctx, object, &rotation)?
+        && stunned_unit_illegal(list, ctx, object, &bounce_matrix)?
     {
         crate::death::kill(list, ctx, object)?;
     }
@@ -1753,7 +1768,7 @@ pub(crate) fn update(
         // `handleBounce` set, then zeroes pitch and roll. This is after
         // `handleBounce`'s stunned destruction test, which still saw the
         // upside-down matrix.
-        let (c, s) = (rotation[0][0], rotation[1][0]);
+        let (c, s) = (bounce_matrix[0][0], bounce_matrix[1][0]);
         let yaw = iron_dunes_core::fast_math::x87_atan2(s, c);
         rotation = set_angles_yaw_roll(yaw, 0.0);
     }
@@ -1835,13 +1850,21 @@ pub(crate) fn update(
 /// local x axis. `handleBounce` uses roll zero for an upright z axis and PI
 /// for one at or below zero.
 fn set_angles_yaw_roll(yaw: f32, roll: f32) -> [[f32; 3]; 3] {
-    let (s, c) = crate::art::sin_cos_x87(yaw);
-    let (sr, cr) = crate::art::sin_cos_x87(roll);
-    // Columns are the local x, y and z axes.
-    let x = [c, s, 0.0];
-    let y = [-s * cr, c * cr, sr];
-    let z = [s * sr, -c * sr, cr];
-    [[x[0], y[0], z[0]], [x[1], y[1], z[1]], [x[2], y[2], z[2]]]
+    // `PhysicsBehavior::setAngles`: identity, then `In_Place_Pre_Rotate_X`,
+    // `_Y` and `_Z` (`reference/ea-PhysicsUpdate.cpp:1082-1093`). The
+    // pre-rotations are not just algebraically equivalent: their operand
+    // and signed-zero order is observable in the transform CRC, and the
+    // X/Y blocks keep only `fsin` extended (the `fcos` is a `Real`).
+    let mut m = crate::art::Matrix3D::IDENTITY;
+    m.pre_rotate_x(-roll);
+    m.pre_rotate_y(0.0);
+    m.pre_rotate_z(yaw);
+    let r = m.0;
+    [
+        [r[0][0], r[0][1], r[0][2]],
+        [r[1][0], r[1][1], r[1][2]],
+        [r[2][0], r[2][1], r[2][2]],
+    ]
 }
 
 /// `PhysicsBehavior::testStunnedUnitForDestruction`, after its
@@ -1894,6 +1917,23 @@ mod tests {
 
     fn bits(m: &[[f32; 3]; 3]) -> [[u32; 3]; 3] {
         m.map(|row| row.map(f32::to_bits))
+    }
+
+    /// Golden 287's first bounce, frame 1630: `setAngles`'s pre-rotation
+    /// order leaves the two zero cells of the Z column positive, and the
+    /// transform CRC sees the sign. The orientation is the one the
+    /// oracle logs for that frame.
+    #[test]
+    fn bounce_righting_matches_retail_frame_1630() {
+        let righted = set_angles_yaw_roll(f32::from_bits(0xBFA0_40D9), 0.0);
+        assert_eq!(
+            bits(&righted),
+            [
+                [0x3EA0_7BB2, 0x3F73_196E, 0x0000_0000],
+                [0xBF73_196E, 0x3EA0_7BB2, 0x0000_0000],
+                [0x0000_0000, 0x0000_0000, 0x3F80_0000],
+            ]
+        );
     }
 
     /// The Golden Replay's debris 287 at frame 1594: the initial yaw from

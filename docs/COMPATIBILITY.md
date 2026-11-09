@@ -5884,6 +5884,17 @@ validation are not ported.
     `left * (1 - fy) + fy * right`, left to right; a mixed double form
     differs in the last bit for some samples, which tilted the mines in
     entry 46. `00-41-30` matches its recorded CRCs through frame 2200.
+49. `PhysicsBehavior::handleBounce` reads the object's stored transform,
+    which is still the previous frame's while the update spins its local
+    matrix, and rights it with `setAngles(yaw, 0, roll)`, built as
+    `In_Place_Pre_Rotate_X(-roll)`, `_Y(0)`, `_Z(yaw)`
+    (`community-PhysicsUpdate.cpp` 500-550, `ea-PhysicsUpdate.cpp`
+    1082-1093). The update writes its local matrix back unless the bounce
+    produced a force, so the righting is discarded on zero-force bounces.
+    `m_originalAllowBounce` is never assigned and the pool zeroes it, so the
+    first zero-force ground contact clears `ALLOW_BOUNCE`. Golden's debris
+    matches the oracle bit for bit from frame 1594 to 1686, and Golden
+    matches its recorded CRCs through frame 1900.
 
 ## Evidence and limitations
 
