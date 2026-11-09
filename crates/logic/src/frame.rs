@@ -510,11 +510,29 @@ fn update_module(
         Some(ModuleData::HijackerUpdate(d)) => {
             crate::collide::update_hijacker(list, ctx, at.object, at.module, d)
         }
-        // BunkerBusterBehavior.cpp: every frame it would record the AI's
-        // current victim and, on the crash-through frequency, play the
-        // crashing FX on the client. The port takes the AI's current victim
-        // at death instead, so there is no logic state to keep here.
-        Some(ModuleData::BunkerBusterBehavior(_)) => Ok(UPDATE_SLEEP_NONE),
+        // BunkerBusterBehavior.cpp: record the AI's current victim in its
+        // own `m_victimID` the first time it has one; the crash-through FX
+        // on the frequency is the client's.
+        Some(ModuleData::BunkerBusterBehavior(_)) => {
+            let current = crate::pathfind::ai_module(list, at.object)
+                .and_then(
+                    |module| match &list.objects[at.object].modules[module].state {
+                        crate::module::ModuleState::Ai(ai) => list.find(ai.current_victim),
+                        _ => None,
+                    },
+                )
+                .map(|victim| list.objects[victim].id);
+            let stored = match &mut list.objects[at.object].modules[at.module].state {
+                crate::module::ModuleState::BunkerBuster { victim } => victim,
+                _ => unreachable!("a BunkerBusterBehavior module"),
+            };
+            if *stored == crate::object::INVALID_ID {
+                if let Some(current) = current {
+                    *stored = current;
+                }
+            }
+            Ok(UPDATE_SLEEP_NONE)
+        }
         Some(ModuleData::MobMemberSlavedUpdate(_)) => {
             spawn::update_mob_member(list, ctx, at.object, at.module)
         }

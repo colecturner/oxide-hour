@@ -199,7 +199,7 @@ pub(crate) fn compute_point_on_path(
         } else {
             offset_dist_sq.sqrt()
         };
-        let max_path_error_inv = (1.0 / f64::from(3.0 * PATHFIND_CELL_SIZE_F)) as f32;
+        let max_path_error_inv = 1.0 / (3.0 * PATHFIND_CELL_SIZE_F);
         let mut k = (offset_dist * max_path_error_inv).min(1.0);
         let mut got_pos = false;
         path_log("Path::computePointOnPath() calling isLinePassable() 1".to_string());
@@ -208,7 +208,7 @@ pub(crate) fn compute_point_on_path(
         )? {
             out.pos_on_path = next_pos;
             got_pos = true;
-            let mut try_ahead = f64::from(along) > f64::from(len) * 0.5;
+            let mut try_ahead = along > len * 0.5;
             if !path.nodes[next].can_optimize
                 || path.nodes[close].layer != path.nodes[next].layer
                 || list.objects[object].layer != LAYER_GROUND
@@ -223,9 +223,7 @@ pub(crate) fn compute_point_on_path(
             if try_ahead {
                 if let Some(after) = path.nodes[next].next_optimized {
                     let after_pos = at(after);
-                    let middle = |a: usize| {
-                        ((f64::from(next_pos[a]) + f64::from(after_pos[a])) * 0.5) as f32
-                    };
+                    let middle = |a: usize| (next_pos[a] + after_pos[a]) * 0.5;
                     let try_pos = [middle(0), middle(1), next_pos[2]];
                     path_log("Path::computePointOnPath() calling isLinePassable() 2".to_string());
                     if very_close
@@ -246,7 +244,7 @@ pub(crate) fn compute_point_on_path(
                 }
             }
         } else if k > 0.5 {
-            let try_dist = (f64::from(along) + 0.5 * f64::from(len - along)) as f32;
+            let try_dist = along + 0.5 * (len - along);
             out.pos_on_path = [
                 close_pos[0] + try_dist * dir[0],
                 close_pos[1] + try_dist * dir[1],

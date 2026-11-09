@@ -217,12 +217,14 @@ pub fn build_ai_base_defense_structure(
         }
         let s = iron_dunes_core::fast_math::x87_sin(angle);
         let c = iron_dunes_core::fast_math::x87_cos(angle);
+        // `buildPos.x += offset.x*c - offset.y*s` evaluates the offset
+        // expression first and rounds the sum once when added to the
+        // base center (`reference/ea-AISkirmishPlayer.cpp:690-692`).
         let build_pos = [
-            base_center[0] + offset[0] * c - offset[1] * s,
-            base_center[1] + offset[1] * c + offset[0] * s,
+            base_center[0] + (offset[0] * c - offset[1] * s),
+            base_center[1] + (offset[1] * c + offset[0] * s),
             0.0,
         ];
-
         let can_build = is_location_legal_to_build(
             list,
             ctx,

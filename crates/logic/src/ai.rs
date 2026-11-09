@@ -1318,24 +1318,27 @@ fn do_init_idle_state(
     let ultra_accurate = state
         .current_locomotor
         .is_some_and(|i| state.locomotor_set.locomotors[i].flags & ULTRA_ACCURATE != 0);
-    if !is_doing_ground_movement(list, ctx, object, state)? {
-        return Ok(());
-    }
-    let pos = list.objects[object].position;
-    if pos == [0.0; 3] {
-        return Ok(());
-    }
-    let layer = list.objects[object].layer;
-    update_goal(list, ctx, object, pos, layer)?;
-    if ultra_accurate {
-        return Ok(());
-    }
-    if let Some(goal) = goal_position(list, ctx, object) {
-        if ctx.frame <= 1 {
-            set_position(list, ctx, object, goal)?;
+    if state.is_idle() && is_doing_ground_movement(list, ctx, object, state)? {
+        let pos = list.objects[object].position;
+        if pos != [0.0; 3] {
+            let layer = list.objects[object].layer;
+            update_goal(list, ctx, object, pos, layer)?;
+            if !ultra_accurate {
+                if let Some(goal) = goal_position(list, ctx, object) {
+                    if ctx.frame <= 1 {
+                        set_position(list, ctx, object, goal)?;
+                    }
+                    update_goal(list, ctx, object, goal, layer)?;
+                }
+            }
         }
-        update_goal(list, ctx, object, goal, layer)?;
     }
+    // `AIIdleState::doInitIdleState` always ends by clearing the locomotor
+    // goal and current victim (`reference/ea-AIStates.cpp:1385-1386`),
+    // whatever the ground-movement branch did.
+    let state = ai_mut(list, object, module);
+    state.locomotor_goal = LocomotorGoalType::None;
+    state.current_victim = INVALID_ID;
     Ok(())
 }
 

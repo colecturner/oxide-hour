@@ -123,6 +123,11 @@ pub enum ModuleState {
     /// perhaps object status) and draws nothing: its schedule is ported,
     /// its own state is not.
     Scheduled,
+    /// `BunkerBusterBehavior`'s `m_victimID`: the victim the update first
+    /// saw, kept after the idle state clears the AI's current victim.
+    BunkerBuster {
+        victim: crate::object::ObjectId,
+    },
     Production(Box<crate::production::Production>),
     /// `CaveContain`'s state, with `OpenContain`'s door.
     Cave(crate::contain::CaveState),
@@ -467,11 +472,7 @@ const OBJECT_STATUS_NO_ATTACK_FROM_AI: u128 = 1 << 26;
 /// Behavior modules whose constructors only set a wake frame: next frame
 /// or never. (`MinefieldBehavior` also wakes next frame, and the slow
 /// death modules never.)
-const WAKE_NEXT_FRAME_MODULES: [&[u8]; 3] = [
-    b"BunkerBusterBehavior",
-    b"TechBuildingBehavior",
-    b"WeaponBonusUpdate",
-];
+const WAKE_NEXT_FRAME_MODULES: [&[u8]; 2] = [b"TechBuildingBehavior", b"WeaponBonusUpdate"];
 const SLEEP_FOREVER_MODULES: [&[u8]; 7] = [
     b"DefaultProductionExitUpdate",
     b"FireSpreadUpdate",
@@ -2523,6 +2524,14 @@ impl Module {
             // ProneUpdate.cpp: no prone frames; it sets no wake frame, so
             // it starts on this frame.
             ModuleData::ProneUpdate(_) => ModuleState::Prone { frames: 0 },
+            // BunkerBusterBehavior.cpp: records the AI's current victim in
+            // its own `m_victimID`, awake every frame.
+            ModuleData::BunkerBusterBehavior(_) => {
+                wake(UPDATE_SLEEP_NONE);
+                ModuleState::BunkerBuster {
+                    victim: crate::object::INVALID_ID,
+                }
+            }
             _ if WAKE_NEXT_FRAME_MODULES.contains(&nugget.name.as_slice()) => {
                 wake(UPDATE_SLEEP_NONE);
                 ModuleState::Scheduled

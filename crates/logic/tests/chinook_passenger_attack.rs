@@ -324,6 +324,33 @@ fn run_until_the_rider_attacks(
     }
 }
 
+/// A reachable Chinook victim: the first AI update runs `doInitIdleState`
+/// at frame 1 and clears the current victim
+/// (`reference/ea-AIStates.cpp:1335-1342,1386`), so set it afterwards and
+/// advance to the next frame where the tenth-frame passenger loop runs
+/// (`frame % 10 == 1`). The rider's attack copy may need the following
+/// frame, as in [`run_until_the_rider_attacks`].
+fn run_after_idle_init_until_the_rider_attacks(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    chinook: usize,
+    rider: usize,
+    victim: ObjectId,
+) {
+    // Frame 0, then frame 1 where the Chinook's first AI update runs the
+    // idle init and clears the victim.
+    frame(list, ctx);
+    frame(list, ctx);
+    set_current_victim(list, chinook, victim);
+    while ctx.frame % 10 != 1 {
+        frame(list, ctx);
+    }
+    frame(list, ctx);
+    if current_victim(list, rider) == INVALID_ID {
+        frame(list, ctx);
+    }
+}
+
 #[test]
 fn a_chinooks_victim_reaches_a_rider_with_no_victim() {
     with_game(|list, ctx, human, computer| {
@@ -334,9 +361,10 @@ fn a_chinooks_victim_reaches_a_rider_with_no_victim() {
         let enemy = spawn(list, ctx, b"Trooper", enemy_team, [160.0, 100.0, 0.0]);
         contain(list, ctx, chinook, rider);
         let enemy_id = list.objects[enemy].id;
-        set_current_victim(list, chinook, enemy_id);
-
-        run_until_the_rider_attacks(list, ctx, rider);
+        // The Chinook's first AI update runs the idle init and clears the
+        // current victim (`reference/ea-AIStates.cpp:1335-1342,1386`); set
+        // it afterwards, before the next `frame % 10 == 1` passenger loop.
+        run_after_idle_init_until_the_rider_attacks(list, ctx, chinook, rider, enemy_id);
 
         assert_eq!(
             current_victim(list, rider),

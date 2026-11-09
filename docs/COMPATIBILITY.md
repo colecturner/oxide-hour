@@ -5784,6 +5784,23 @@ validation are not ported.
     longer depend on the host (a bridge angle in `w61_transform_crc` used
     to differ by one ULP on Linux CI). `00-31-22` now matches its recorded
     CRCs through frame 1300.
+35. `AISkirmishPlayer::buildAIBaseDefenseStructure` places a defense with
+    `buildPos.x += offset.x*c - offset.y*s` (and the same for y,
+    `reference/ea-AISkirmishPlayer.cpp:690-692`): the rotated offset is
+    rounded before it is added to the base center. The port now keeps that
+    grouping; `15-07-24` matches its recorded CRCs through frame 1200 and
+    `00-03-45` through 1100. `Path::computePointOnPath` also keeps its
+    `maxPathErrorInv`, look-ahead, midpoint and distance intermediates in
+    single precision as the retail `Real` locals do.
+36. `BunkerBusterBehavior::update` stores the AI's current victim in
+    `m_victimID` and `onDie` uses that stored id
+    (`reference/ea-BunkerBusterBehavior.cpp:135-148,198`), because
+    `AIIdleState::doInitIdleState` clears the current victim
+    unconditionally on an idle object's first idle update
+    (`reference/ea-AIStates.cpp:1335-1342,1386`). The port now clears it
+    there too. A victim set on an idle object before that first update is
+    therefore cleared, so the bunker buster and Chinook tests set theirs
+    after it.
 
 ## Evidence and limitations
 

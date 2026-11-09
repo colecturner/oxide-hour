@@ -361,6 +361,15 @@ fn run_frames(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) {
     update_objects(list, ctx).unwrap();
 }
 
+/// The first awake frame of a fresh object, where `AIIdleState::onEnter`'s
+/// `m_inited` makes `doInitIdleState` run once and clear the current victim
+/// (`reference/ea-AIStates.cpp:1335-1342,1386`). A victim a test wants the
+/// behavior module to keep must be set after this.
+fn run_idle_init(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) {
+    update_objects(list, ctx).unwrap();
+    update_objects(list, ctx).unwrap();
+}
+
 fn lethal(death: &str) -> DamageInfo {
     DamageInfo {
         damage_type: DAMAGE_TYPE_NAMES
@@ -533,6 +542,10 @@ fn an_occupied_garrison_takes_the_occupant_weapons_types_at_100() {
         );
         contain_in_garrison(list, garrison, &[rider, fragile]);
         let before = list.objects.len();
+        // The first AI update runs the idle init and clears the victim
+        // (`reference/ea-AIStates.cpp:1335-1342,1386`); set it afterwards so
+        // BunkerBusterBehavior::update records it.
+        run_idle_init(list, ctx);
         set_current_victim(list, buster, garrison);
         run_frames(list, ctx);
 
@@ -571,13 +584,17 @@ fn a_bunker_buster_updates_through_the_frame_loop_before_it_dies() {
         let garrison = spawn(list, ctx, b"Garrison", computer_team, [150.0, 100.0, 0.0]);
         let rider = spawn(list, ctx, b"Rider", computer_team, [150.0, 100.0, 0.0]);
         contain_in_garrison(list, garrison, &[rider]);
-        set_current_victim(list, buster, garrison);
 
-        // The object's update modules wake on frame 1; the second frame
-        // runs BunkerBusterBehavior's update, which must not be Unsupported.
+        // The object's update modules wake on frame 1; the second frame runs
+        // the AI idle init, which clears the current victim
+        // (`reference/ea-AIStates.cpp:1335-1342,1386`). The next frame's
+        // BunkerBusterBehavior::update, which must not be Unsupported,
+        // records the victim set after the init.
         update_objects(list, ctx).unwrap();
         update_objects(list, ctx).unwrap();
         assert_eq!(ctx.frame, 2);
+        set_current_victim(list, buster, garrison);
+        update_objects(list, ctx).unwrap();
 
         attempt_damage(list, ctx, buster, &lethal("NORMAL")).unwrap();
         assert!(garrison_riders(list, garrison).is_empty());
@@ -596,6 +613,9 @@ fn the_upgrade_gates_busting_and_the_shockwave_fires_at_the_victim() {
         contain_in_garrison(list, garrison, &[rider]);
         let near = spawn(list, ctx, b"Witness", human_team, [150.0, 100.0, 0.0]);
         let far = spawn(list, ctx, b"Witness", human_team, [20.0, 20.0, 0.0]);
+        // The first AI update clears the victim in its idle init
+        // (`reference/ea-AIStates.cpp:1335-1342,1386`); set it afterwards.
+        run_idle_init(list, ctx);
         set_current_victim(list, buster, garrison);
         run_frames(list, ctx);
 
@@ -612,6 +632,9 @@ fn the_upgrade_gates_busting_and_the_shockwave_fires_at_the_victim() {
         let lab = spawn(list, ctx, b"UpgradeLab", human_team, [80.0, 80.0, 0.0]);
         on_build_complete(list, lab, ctx).unwrap();
         let upgraded = spawn(list, ctx, b"Buster", human_team, [100.0, 100.0, 0.0]);
+        // The upgraded buster's first AI update also clears the victim in
+        // its idle init (`reference/ea-AIStates.cpp:1335-1342,1386`).
+        run_idle_init(list, ctx);
         set_current_victim(list, upgraded, garrison);
         run_frames(list, ctx);
 
@@ -641,6 +664,9 @@ fn an_occupied_tunnel_is_busted_through_its_shared_tracker() {
         let tunnel = spawn(list, ctx, b"Tunnel", computer_team, [150.0, 100.0, 0.0]);
         let rider = spawn(list, ctx, b"Rider", computer_team, [150.0, 100.0, 0.0]);
         contain_in_tunnel(list, ctx, computer, tunnel, rider);
+        // The first AI update clears the victim in its idle init
+        // (`reference/ea-AIStates.cpp:1335-1342,1386`); set it afterwards.
+        run_idle_init(list, ctx);
         set_current_victim(list, buster, tunnel);
         run_frames(list, ctx);
 
@@ -728,6 +754,9 @@ fn without_an_occupant_weapon_each_rider_is_killed_in_place() {
         let garrison = spawn(list, ctx, b"Garrison", computer_team, [150.0, 100.0, 0.0]);
         let rider = spawn(list, ctx, b"Rider", computer_team, [150.0, 100.0, 0.0]);
         contain_in_garrison(list, garrison, &[rider]);
+        // The first AI update clears the victim in its idle init
+        // (`reference/ea-AIStates.cpp:1335-1342,1386`); set it afterwards.
+        run_idle_init(list, ctx);
         set_current_victim(list, buster, garrison);
         run_frames(list, ctx);
 
@@ -797,6 +826,9 @@ fn a_non_bustable_victim_keeps_its_riders_but_still_takes_the_shockwave() {
         contain_in_transport(list, transport, &[transport_rider]);
         let near = spawn(list, ctx, b"Witness", human_team, [150.0, 100.0, 0.0]);
         let far = spawn(list, ctx, b"Witness", human_team, [20.0, 20.0, 0.0]);
+        // The first AI update clears the victim in its idle init
+        // (`reference/ea-AIStates.cpp:1335-1342,1386`); set it afterwards.
+        run_idle_init(list, ctx);
         set_current_victim(list, transport_buster, transport);
         run_frames(list, ctx);
         attempt_damage(list, ctx, transport_buster, &lethal("NORMAL")).unwrap();
@@ -809,6 +841,9 @@ fn a_non_bustable_victim_keeps_its_riders_but_still_takes_the_shockwave() {
         let body_buster = spawn(list, ctx, b"Buster", human_team, [100.0, 100.0, 0.0]);
         let plain = spawn(list, ctx, b"Witness", computer_team, [200.0, 100.0, 0.0]);
         let plain_near = spawn(list, ctx, b"Witness", human_team, [200.0, 100.0, 0.0]);
+        // The body buster's first AI update also clears the victim in its
+        // idle init (`reference/ea-AIStates.cpp:1335-1342,1386`).
+        run_idle_init(list, ctx);
         set_current_victim(list, body_buster, plain);
         run_frames(list, ctx);
         attempt_damage(list, ctx, body_buster, &lethal("NORMAL")).unwrap();

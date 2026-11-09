@@ -539,13 +539,13 @@ fn is_bustable_contain(list: &ObjectList, ctx: &NewObjectContext<'_>, object: us
 /// keeps its riders off the base contain list, so its rider loop finds no
 /// one. Then the detonation FX (the client's) and the shockwave weapon at
 /// the victim's position, or the buster's when there is no victim. The
-/// original records `m_victimID` in `update`; the port has no module state
-/// for it and uses the AI's current victim at death, which differs only if
-/// the AI cleared its victim before the buster died.
+/// module records the AI's current victim in `update` (`m_victimID`), which
+/// survives the idle state clearing the AI's current victim.
 fn bunker_buster_on_die(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
+    module: usize,
     data: &BunkerBusterBehaviorModuleData,
 ) -> io::Result<()> {
     if let Some(upgrade) = ctx.upgrades.find(&data.upgrade_required, ctx.name_keys) {
@@ -555,12 +555,10 @@ fn bunker_buster_on_die(
             return Ok(());
         }
     }
-    let target = crate::pathfind::ai_module(list, object).and_then(|module| {
-        match &list.objects[object].modules[module].state {
-            ModuleState::Ai(ai) => list.find(ai.current_victim),
-            _ => None,
-        }
-    });
+    let target = match &list.objects[object].modules[module].state {
+        ModuleState::BunkerBuster { victim } => list.find(*victim),
+        _ => None,
+    };
     let object_for_fx = target.unwrap_or(object);
     if let Some(target) = target {
         // `CaveContain` is bustable, but it inherits `OpenContain`'s
@@ -1189,7 +1187,7 @@ pub(crate) fn on_die(
             fire_weapon_when_dead(list, ctx, object, module, d, info)?;
         }
         if let Some(ModuleData::BunkerBusterBehavior(d)) = module_data(list, ctx, object, module) {
-            bunker_buster_on_die(list, ctx, object, d)?;
+            bunker_buster_on_die(list, ctx, object, module, d)?;
         }
         if let Some(ModuleData::CreateObjectDie(d)) = module_data(list, ctx, object, module) {
             create_object_die(list, ctx, object, d, info)?;
