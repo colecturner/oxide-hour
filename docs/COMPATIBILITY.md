@@ -5808,6 +5808,28 @@ validation are not ported.
     (`reference/ea-AIStates.cpp:6133-6152`), so clearing a docking unit for
     a new command draws no idle sleep offset. With it `00-03-45` matches its
     recorded CRCs through frame 1700 and `00-41-30` through 1400.
+38. The retail build defines `INFANTRY_MOVES_THROUGH_INFANTRY`
+    (`reference/ea-AIPathfind.h:51`), so `AIUpdateInterface::blockedBy`
+    never reports one infantry unit as blocked by another
+    (`reference/ea-AIUpdate.cpp:1332-1340`); the crossing dot test in the
+    `#else` branch is not compiled. `blockedBy` also returns false when the
+    other unit's AI is in its dead state. A collision-state oracle shows
+    retail returning unblocked for every logged infantry pair. With this,
+    `05-01-50` matches its recorded CRCs through frame 3100, `18-13-02`
+    through 2500, `12-11-35` through 2300, `00-03-45` through 2000,
+    `00-31-22` through 1900 and `15-07-24` through 1700.
+39. `Locomotor::moveTowardsPositionLegs` computes
+    `fabs(relAngle) / QUARTERPI`; the retail binary evaluates this
+    constant divide as a multiply by its reciprocal (`00-31-22` object
+    889, frame 1301: `rel` `BEFF6C7A` gives `coeff` `3F229B98`, where a
+    divide gives `3F229B99`).
+40. `ProductionPrerequisite::isSatisfied` counts its prerequisite objects
+    with `Player::countObjectsByThingTemplate`, whose
+    `ignoreUnderConstruction` argument defaults to true
+    (`reference/community-ProductionPrerequisite.cpp:103-113,150-187`,
+    `reference/community-Player.h:477`), so a structure still under
+    construction does not satisfy a prerequisite. `canBuildMoreOfType`
+    still counts scaffolds.
 
 ## Evidence and limitations
 

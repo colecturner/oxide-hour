@@ -27,3 +27,14 @@ fn towards_angle_keeps_the_extended_sin_cos_product() {
     assert_eq!(desired[0].to_bits(), 0x437E_1354);
     assert_eq!(desired[1].to_bits(), 0x44C9_4142);
 }
+
+#[test]
+fn legs_angle_coefficient_uses_the_reciprocal_multiply() {
+    // 00-31-22 object 889, frame 1301: rel BEFF6C7A.  `rel / (pi/4)`
+    // rounds to 3F229B99; the retail binary's reciprocal multiply gives
+    // 3F229B98, which then changes the goal speed and the movement.
+    let rel = f32::from_bits(0xBEFF_6C7A).abs();
+    let quarter_pi = std::f32::consts::PI / 4.0;
+    assert_eq!((rel * (1.0 / quarter_pi)).to_bits(), 0x3F22_9B98);
+    assert_eq!((rel / quarter_pi).to_bits(), 0x3F22_9B99);
+}

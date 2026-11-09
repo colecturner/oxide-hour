@@ -1076,7 +1076,10 @@ fn move_towards_position_legs(
     let rel_angle = normalize_angle(desired_angle - angle)?;
     move_towards_angle(list, ctx, object, module, current, desired_angle)?;
     let quarter_pi = PI / 4.0;
-    let mut angle_coeff = rel_angle.abs() / quarter_pi;
+    // The retail binary's `relAngle / QUARTERPI` is the reciprocal
+    // multiply: 00-31-22 object 889 frame 1301 has rel BEFF6C7A and
+    // coeff 3F229B98, where an f32 division gives 3F229B99.
+    let mut angle_coeff = rel_angle.abs() * (1.0 / quarter_pi);
     if angle_coeff > 1.0 {
         angle_coeff = 1.0;
     }

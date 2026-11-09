@@ -2467,12 +2467,20 @@ fn can_build(list: &ObjectList, ctx: &NewObjectContext<'_>, player: usize, plan:
         (0..list.objects.len())
             .filter(|&i| list.is_live(i) && controlling_player(list, ctx, i) == player)
     };
+    // `ProductionPrerequisite::isSatisfied` counts through
+    // `Player::countObjectsByThingTemplate` with its default
+    // `ignoreUnderConstruction = TRUE`, so a scaffold does not satisfy a
+    // prerequisite (`reference/ea-ProductionPrerequisite.cpp:108-117,155-191`;
+    // `reference/ea-Player.h:449`). `canBuildMoreOfType` counts scaffolds,
+    // so the limit check below keeps using `mine()`.
+    let completed =
+        || mine().filter(|&i| list.objects[i].status & OBJECT_STATUS_UNDER_CONSTRUCTION == 0);
     let satisfied = thing.prerequisites.iter().all(|pre| {
         pre.sciences.iter().all(|&s| p.has_science(s))
             && (pre.units.is_empty()
                 || pre.units.iter().any(|name| {
                     ctx.things.find_index(name).is_some_and(|unit| {
-                        mine().any(|i| is_equivalent_to(ctx, list.objects[i].template, unit))
+                        completed().any(|i| is_equivalent_to(ctx, list.objects[i].template, unit))
                     })
                 }))
     });
@@ -2563,6 +2571,30 @@ Object Dozer
   Body = ActiveBody ModuleTag_Body
     MaxHealth = 100
   End
+End
+Object Prereq
+  KindOf = STRUCTURE IMMOBILE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+  End
+  Geometry = BOX
+  GeometryMajorRadius = 10
+  GeometryMinorRadius = 10
+  GeometryHeight = 10
+End
+Object NeedsPrereq
+  KindOf = STRUCTURE
+  Prerequisites
+    Object = Prereq
+  End
+  BuildCost = 100
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+  End
+  Geometry = BOX
+  GeometryMajorRadius = 10
+  GeometryMinorRadius = 10
+  GeometryHeight = 10
 End
 ";
 
@@ -2689,6 +2721,25 @@ End
 
     fn player_team(ctx: &NewObjectContext<'_>, player: usize) -> Option<usize> {
         ctx.players.players[player].default_team
+    }
+
+    #[test]
+    fn an_under_construction_building_does_not_satisfy_a_prerequisite() {
+        with_game(|list, ctx, computer| {
+            let team = player_team(ctx, computer);
+            let prereq = ctx.things.find_index(b"Prereq").unwrap();
+            let target = ctx.things.find_index(b"NeedsPrereq").unwrap();
+            let building =
+                new_object(list, ctx, prereq, team, OBJECT_STATUS_UNDER_CONSTRUCTION).unwrap();
+
+            // `ProductionPrerequisite::isSatisfied` counts through
+            // `Player::countObjectsByThingTemplate` with
+            // `ignoreUnderConstruction = TRUE`.
+            assert!(!can_build(list, ctx, computer, target));
+
+            list.objects[building].status &= !OBJECT_STATUS_UNDER_CONSTRUCTION;
+            assert!(can_build(list, ctx, computer, target));
+        });
     }
 
     #[test]

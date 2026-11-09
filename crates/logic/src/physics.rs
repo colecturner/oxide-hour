@@ -530,7 +530,11 @@ fn blocked_by(
     let (ours, theirs) = (unit_direction_2d(o), unit_direction_2d(t));
     let dot = ours[0] * theirs[0] + ours[1] * theirs[1];
     let kind = |x: &Object, name| is_kind_of(&ctx.things.templates[x.template], name);
-    if kind(o, "INFANTRY") && kind(t, "INFANTRY") && dot <= 0.25 {
+    // The retail build defines INFANTRY_MOVES_THROUGH_INFANTRY: infantry
+    // never impedes infantry.  The collision oracle logs the infantry pair
+    // and returns blocked 0 without reaching the crossing dot test in all
+    // three replays (18-13-02 844, 05-01-50 931, 00-31-22 1351).
+    if kind(o, "INFANTRY") && kind(t, "INFANTRY") {
         return Ok(false);
     }
     if cur_d_sqr < PATHFIND_CELL_SIZE_F * PATHFIND_CELL_SIZE_F * 0.0001 {
@@ -563,7 +567,9 @@ fn blocked_by(
             return Ok(false);
         }
     }
-    Ok(true)
+    // `blockedBy` ends with the other's AI dead state: a dead unit does not
+    // block a living one.
+    Ok(!ai(list, other).expect("an AI").is_ai_dead)
 }
 
 /// `AIUpdateInterface::needToRotate`: a unit waiting for its path will
