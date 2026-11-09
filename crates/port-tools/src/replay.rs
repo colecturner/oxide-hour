@@ -271,6 +271,16 @@ fn write_crc_debug_frame(dir: &Path, debug: &CrcDebug) -> io::Result<()> {
     std::fs::write(path, text)
 }
 
+/// The frame interval [`LogicCrc`] computes on: the replay's own interval,
+/// or 1 for the `IRON_DUNES_REPLAY_CRC_EVERY_FRAME` diagnostic.
+fn logic_crc_interval(interval: u32, every_frame: bool) -> u32 {
+    if every_frame {
+        1
+    } else {
+        interval
+    }
+}
+
 /// Load and start one retail replay, run its frames and CRC-check every
 /// recorded interval. `options.user_data_root` enables `<root>\Maps` user
 /// maps and the matching `MapCache` scan.
@@ -561,7 +571,12 @@ pub fn run_replay(
     let mut command_list = CommandList::default();
     let mut scheduled: VecDeque<ScheduledCommand> =
         replay.commands.iter().map(scheduled_command).collect();
-    let mut crc_hook = LogicCrc::new(interval);
+    // Diagnostic: compute the full CRC (and its per-frame object debug
+    // lines) on every frame, as a replay whose GameInfo `C=` is 1 makes the
+    // retail build do. The recorded CRC groups are still compared on the
+    // replay's own interval.
+    let every_frame = std::env::var_os("IRON_DUNES_REPLAY_CRC_EVERY_FRAME").is_some();
+    let mut crc_hook = LogicCrc::new(logic_crc_interval(interval, every_frame));
     if let Some(dir) = &options.crc_dump {
         std::fs::create_dir_all(dir)?;
     }
@@ -702,6 +717,12 @@ pub fn layout_for_meta(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_every_frame_diagnostic_uses_a_one_frame_crc_interval() {
+        assert_eq!(logic_crc_interval(100, false), 100);
+        assert_eq!(logic_crc_interval(100, true), 1);
+    }
 
     #[test]
     fn crc_debug_frame_uses_the_community_line_prefix() {

@@ -5629,6 +5629,15 @@ validation are not ported.
     frame 500 differs in the transforms of wheeled dozers. These trig
     helpers use the platform `f64` sine and cosine; a platform-independent
     implementation is still needed for cross-platform determinism.
+19. `HeightMap` triangle interpolation is evaluated as the compiled
+    retail build does, `(correctionA + correctionB) + base`
+    (`reference/ea-BaseHeightMap.cpp:935,941`), and map objects at angle
+    `-0.0` keep `setOrientation`'s `+0.0` off-diagonal terms. These fix the
+    remaining one-ULP static map-object transforms on the corpus except the
+    terrain-slope-aligned `GLATrap`s and one bridge. `replay` with
+    `IRON_DUNES_REPLAY_CRC_EVERY_FRAME=1` computes the logic CRC on every
+    frame; patching a replay copy's `C=` interval to 1 makes the oracle build
+    log per-frame object CRCs to compare against it.
 
 ## Evidence and limitations
 

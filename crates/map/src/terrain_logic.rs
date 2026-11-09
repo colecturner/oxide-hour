@@ -55,12 +55,17 @@ pub fn ground_height_sampled(
     }
     let p0 = sample(ix, iy);
     let p2 = sample(ix + 1, iy + 1);
+    // The retail build's x87 compiler adds the two weighted triangle
+    // corrections before the base sample: `(A + B) + base`, not the
+    // C++ source order's `(base + A) + B`.  The Kana/floodedplains
+    // frame-100 CRC for TreePalm1 object 755 (55CF6743 vs 55CF6742)
+    // is the one-ULP difference between these two orders.
     if fy > fx {
         let p3 = sample(ix, iy + 1);
-        (p3 + (1.0 - fy) * (p0 - p3) + fx * (p2 - p3)) * MAP_HEIGHT_SCALE
+        ((1.0 - fy) * (p0 - p3) + fx * (p2 - p3) + p3) * MAP_HEIGHT_SCALE
     } else {
         let p1 = sample(ix + 1, iy);
-        (p1 + fy * (p2 - p1) + (1.0 - fx) * (p0 - p1)) * MAP_HEIGHT_SCALE
+        (fy * (p2 - p1) + (1.0 - fx) * (p0 - p1) + p1) * MAP_HEIGHT_SCALE
     }
 }
 

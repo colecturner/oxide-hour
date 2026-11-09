@@ -758,6 +758,22 @@ fn create_tower(
     Ok(())
 }
 
+/// `Thing::setOrientation`'s rotation for a map object, whose cross
+/// products the MSVC x87 build folds with `z = (0, 0, 1)` and `u.z = 0`.
+/// `y.x` is `+0 - Sin(angle)` and `x.y` is `+0 - y.x`: the first keeps
+/// the unary negated sine's signed zero, while the second produces a
+/// positive zero for either sign of a zero sine (the trace's two
+/// `Amb_WinterNatureWindCold` objects have the map angle `-0.0` and
+/// retail's rotation is `[1, +0; +0, 1]`). This repeats the signed-zero
+/// work of [`crate::art::orientation_rotation`] for map objects without
+/// changing the shared drawable/movement path, which another change owns.
+pub fn map_object_rotation(angle: f32) -> [[f32; 3]; 3] {
+    let (sin, cos) = crate::art::sin_cos_x87(angle);
+    let neg_sin = -sin;
+    let x_y = 0.0 - neg_sin;
+    [[cos, neg_sin, 0.0], [x_y, cos, 0.0], [0.0, 0.0, 1.0]]
+}
+
 /// `startNewGame`'s two passes over the map objects for a new game (not
 /// a saved one), after the terrain logic's `newMap`, which adds the
 /// terrain's bridges ([`add_bridge_to_logic`]): bridge-like objects
@@ -806,6 +822,7 @@ pub fn place_map_objects(
         let (position, angle) = at(object)?;
         let made = &mut list.objects[created];
         made.orientation = angle;
+        made.rotation = Some(map_object_rotation(angle));
         made.position = position;
         if position.iter().any(|p| p.abs() > 0.01) {
             set_trigger_area_flags_for_change_in_position(list, ctx, created)?;
@@ -878,6 +895,7 @@ pub fn place_map_objects(
         let draws_in_mirror = object.flags & FLAG_DRAWS_IN_MIRROR != 0
             || is_kind_of(made_thing, "CAN_CAST_REFLECTIONS");
         made.orientation = angle;
+        made.rotation = Some(map_object_rotation(angle));
         made.position = position;
         // setOrientation and setPosition move a payload's riders with it,
         // and the position puts a unit on the pathfinder's cells.
