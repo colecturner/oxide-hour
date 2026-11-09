@@ -2794,9 +2794,12 @@ pub(crate) fn update_follow_waypoint_path(
             .as_ref()
             .is_some_and(|ai| ai.kind == crate::player::AiKind::Skirmish);
         if skirmish {
-            // `AIInternalMoveToState::update` creates a fresh team group each
-            // update and never destroys it (`reference/.../AIStates.cpp:4172-4186`);
-            // it also uses `getCount`, the separately kept member size.
+            // `AIFollowWaypointPathState::update` creates a fresh team group
+            // each update and never destroys it
+            // (`reference/.../AIStates.cpp:4166-4186`); `AIGroup::add`'s
+            // `enterGroup` moves each member out of its previous group, so
+            // that group empties and dies while this one stays. It also uses
+            // `getCount`, the separately kept member size.
             let group = list.create_team_ai_group(ctx, team);
             let members = list.ai_group_members(group);
             let center = super::group::group_center(list, &members);
@@ -3001,7 +3004,9 @@ fn update_internal_move_to(
     Ok(internal_move_status(list, ctx, object, module)? != MoveStatus::Continue)
 }
 
-/// `AIInternalMoveToState::update`: see [`update_move_to`].
+/// `AIInternalMoveToState::update`: see [`update_move_to`]. The temporary
+/// skirmish team group is in `AIFollowWaypointPathState::update`, not this
+/// base state; see [`update_follow_waypoint_path`].
 pub(super) fn internal_move_status(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,

@@ -451,6 +451,20 @@ fn set_hunt(list: &mut ObjectList, object: usize, button: usize) {
     };
 }
 
+/// A freshly created pre-built object starts its special power recharging
+/// (`SpecialPowerModule::SpecialPowerModule`), so the hunt's
+/// `ActionManager::canDoSpecialPowerAtObject` readiness gate rejects it until
+/// the timer expires. Tests that want the ability to start make it ready.
+fn make_power_ready(list: &mut ObjectList, object: usize, power: &[u8]) {
+    for module in &mut list.objects[object].modules {
+        if let ModuleState::SpecialPower(timer) = &mut module.state {
+            if timer.power == power {
+                timer.available_on_frame = 0;
+            }
+        }
+    }
+}
+
 fn ai_state(list: &ObjectList, object: usize) -> &iron_dunes_logic::module::AiState {
     let module = list.objects[object]
         .modules
@@ -615,6 +629,7 @@ fn a_special_power_hunt_targets_the_best_visible_enemy_with_its_ability() {
         let human_team = ctx.players.players[human].default_team.unwrap();
         let computer_team = ctx.players.players[computer].default_team.unwrap();
         let hunter = spawn(list, ctx, b"AbilityHunter", human_team, [100.0, 100.0, 0.0]);
+        make_power_ready(list, hunter, b"CaptureBuilding");
         // The nearest object is friendly; the filter rejects it before the
         // attack-priority scan. The stealthed enemy is nearer than the
         // visible one but undetected, so it is skipped too.
@@ -686,6 +701,36 @@ fn a_special_power_hunt_with_no_target_only_sleeps() {
         set_hunt(list, hunter, button(ctx, b"Command_Capture"));
         assert_eq!(hunt_once(list, ctx, hunter), SCAN_RATE);
         assert_eq!(list.objects.len(), before);
+        assert_eq!(ability_state(list, hunter).target, INVALID_ID);
+        assert!(matches!(
+            ai_state(list, hunter).machine.as_ref().unwrap().state,
+            AiStateId::Idle
+        ));
+    });
+}
+
+#[test]
+fn a_special_power_hunt_waits_for_an_unready_power() {
+    with_game(|list, ctx, human, computer, _neutral| {
+        let human_team = ctx.players.players[human].default_team.unwrap();
+        let computer_team = ctx.players.players[computer].default_team.unwrap();
+        let hunter = spawn(list, ctx, b"AbilityHunter", human_team, [100.0, 100.0, 0.0]);
+        spawn(
+            list,
+            ctx,
+            b"EnemyCommandCenter",
+            computer_team,
+            [150.0, 100.0, 0.0],
+        );
+        partition::update(list, ctx).unwrap();
+
+        // A newly created pre-built object is still recharging, so
+        // `ActionManager::canDoSpecialPowerAtObject` rejects the candidate.
+        // Nothing starts and the hunt takes no idle-offset draw.
+        set_hunt(list, hunter, button(ctx, b"Command_Capture"));
+        let before = ctx.random.state();
+        assert_eq!(hunt_once(list, ctx, hunter), SCAN_RATE);
+        assert_eq!(ctx.random.state(), before);
         assert_eq!(ability_state(list, hunter).target, INVALID_ID);
         assert!(matches!(
             ai_state(list, hunter).machine.as_ref().unwrap().state,
@@ -805,6 +850,7 @@ fn a_special_power_hunt_prefers_a_priority_target_over_a_nearer_one() {
         ];
         list.scripts = Some(Box::new(scripts));
         let hunter = spawn(list, ctx, b"AbilityHunter", human_team, [100.0, 100.0, 0.0]);
+        make_power_ready(list, hunter, b"CaptureBuilding");
         let ai = list.objects[hunter]
             .modules
             .iter()
@@ -987,6 +1033,7 @@ fn a_hidden_stealth_garrison_is_not_a_capture_target() {
             .relations
             .insert(human, Relationship::Enemies);
         let hunter = spawn(list, ctx, b"AbilityHunter", human_team, [100.0, 100.0, 0.0]);
+        make_power_ready(list, hunter, b"CaptureBuilding");
         let garrison = spawn(
             list,
             ctx,

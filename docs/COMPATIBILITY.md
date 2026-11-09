@@ -5856,6 +5856,16 @@ validation are not ported.
     each site that way (oracle matrices for a toppling tree in `00-31-22`
     and debris in Golden match bit for bit). Golden now matches its
     recorded CRCs through frame 1600.
+44. `Object` death, slow death, structure topple, rebuild holes, script
+    removals and selection messages call
+    `TheGameLogic->deselectObject(obj, PLAYERMASK_ALL, ...)`, which builds a
+    temporary AI group per player from that player's current selection
+    before removing the object. The groups consume group IDs, so the port
+    makes the same calls at the same sites; Kana's recorded group IDs match
+    through frame 2400 and `00-31-22`'s at frame 2000.
+45. A hunt command button that fires a special power checks the power's
+    `getPercentReady` and rejects the command while it is below 1.0, before
+    any state change. Kana matches its recorded CRCs through frame 2600.
 
 ## Evidence and limitations
 

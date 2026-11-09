@@ -1397,6 +1397,21 @@ fn module_is_ready(
     timer.is_ready(power, Some(&mut ctx.players.players[player]), now)
 }
 
+/// `SpecialPowerModule::getPercentReady() >= 1.0` for the object's timer of
+/// `power`, the check `ActionManager::canDoSpecialPowerAtObject` makes
+/// before a hunted ability may start. A missing timer is not ready.
+pub(crate) fn module_fully_ready(
+    list: &ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    power: &[u8],
+) -> io::Result<bool> {
+    let Some(template) = ctx.special_powers.find(power).cloned() else {
+        return Ok(false);
+    };
+    module_is_ready(list, ctx, object, &template)
+}
+
 /// `Thing::isKindOf` over the object's template.
 fn object_is_kind_of(
     list: &ObjectList,

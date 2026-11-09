@@ -459,6 +459,23 @@ pub(crate) fn deselect_object_from_all_players(
     }
 }
 
+/// `GameLogic::deselectObject` with `~controllingPlayer->getPlayerMask()`:
+/// every player slot except the controlling one (`reference/ea-Object.cpp:
+/// 3447`, `Object::maskObject`). Masking is the only caller; the owning
+/// player may keep the object selected.
+pub(crate) fn deselect_object_from_all_players_except(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    controlling_player: usize,
+) {
+    for player in 0..MAX_PLAYER_COUNT {
+        if player != controlling_player {
+            deselect_object(list, ctx, object, player);
+        }
+    }
+}
+
 /// `AIGroup::removeAnyObjectsNotOwnedByPlayer`
 /// (`reference/.../AIGroup.cpp:259-286`): TRUE only when a removal emptied
 /// and destroyed the group.

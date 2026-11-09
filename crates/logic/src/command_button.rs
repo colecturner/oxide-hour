@@ -991,24 +991,28 @@ fn scan_enter_target(
 /// `ActionManager::canDoSpecialPowerAtObject` allows it: the module's
 /// readiness, whether the target is shrouded, and the power's own target
 /// rules (`canCaptureBuilding`, `canDisableVehicleViaHacking` and the rest).
-/// That predicate is not pinned or ported yet, so this scan keeps only
-/// `can_use_special_power`'s module and science checks.
+/// This scan keeps `can_use_special_power`'s module and science checks and
+/// the module readiness the original checks with `getPercentReady() >= 1`;
+/// the shrouding and per-power target predicates are not ported yet.
 fn scan_special_power_target(
     list: &ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     button: usize,
     data: &CommandButtonHuntUpdateModuleData,
 ) -> io::Result<Option<usize>> {
-    let Some(power) = ctx.commands.buttons[button].special_power.as_deref() else {
+    let Some(power) = ctx.commands.buttons[button].special_power.clone() else {
         return Ok(None);
     };
-    if !can_use_special_power(list, ctx, object, power) {
+    if !can_use_special_power(list, ctx, object, &power) {
+        return Ok(None);
+    }
+    if !crate::special_power::module_fully_ready(list, ctx, object, &power)? {
         return Ok(None);
     }
     let kind = ctx
         .special_powers
-        .find(power)
+        .find(&power)
         .and_then(|template| SPECIAL_POWER_NAMES.get(template.power_type).copied())
         .unwrap_or("SPECIAL_INVALID");
     let capture = kind == "SPECIAL_INFANTRY_CAPTURE_BUILDING";
@@ -1062,7 +1066,7 @@ fn scan_special_power_target(
 /// hunt, if there is one.
 fn scan_closest_target(
     list: &ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     button: usize,
     data: &CommandButtonHuntUpdateModuleData,

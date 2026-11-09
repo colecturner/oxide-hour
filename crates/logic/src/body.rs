@@ -981,10 +981,9 @@ fn kill_garrisoned(
 /// `ActiveBody::attemptDamage`'s `DAMAGE_KILLPILOT`: a vehicle's pilot dies,
 /// not the vehicle. A combat bike (`RiderChangeContain`) is scuttled by
 /// sending its rider out at once, or destroyed with its rider if it was
-/// moving. Any other vehicle is left unmanned: disabled, idle, on the
-/// neutral player's team and without veterancy; a carbomb blows itself up
-/// instead. The client's deselection, sounds and academy statistics are
-/// not ported.
+/// moving. Any other vehicle is left unmanned: disabled, deselected, idle,
+/// on the neutral player's team and without veterancy; a carbomb blows itself
+/// up instead. The client's sounds and academy statistics are not ported.
 fn kill_pilot(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1053,6 +1052,10 @@ fn kill_pilot(
     }
     let disabled = crate::physics::DISABLED_UNMANNED.trailing_zeros() as usize;
     crate::properties::set_disabled_result(list, object, disabled, ctx)?;
+    // `ActiveBody::attemptDamage` deselects the unmanned vehicle for every
+    // player before idling it and making it neutral
+    // (`reference/ea-ActiveBody.cpp:427`).
+    crate::dispatch::selection::deselect_object_from_all_players(list, ctx, object);
     // `Object::setDisabledUntil(DISABLED_UNMANNED)` on a non-drone: a
     // carbomb has a dead-man's trigger; otherwise the vehicle loses its
     // veterancy and any auto-heal upgrade.

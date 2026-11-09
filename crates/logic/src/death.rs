@@ -1097,8 +1097,8 @@ fn neutron_blast_on_die(
 
 /// `NeutronBlastBehavior::neutronBlastToObject`: dead infantry and every
 /// rider it holds; a vehicle's non-drone crew, or a combat bike whole. The
-/// vehicle whose crew is gone stays, unmanned, idle and neutral. Selection
-/// and the terrain decal it loses are the client's.
+/// vehicle whose crew is gone stays, unmanned, idle and neutral. The terrain
+/// decal it loses is the client's.
 fn neutron_blast_to_object(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1125,6 +1125,10 @@ fn neutron_blast_to_object(
             kill(list, ctx, object)?;
         } else {
             crate::properties::set_disabled(list, object, DISABLED_UNMANNED_INDEX, ctx);
+            // `NeutronBlastBehavior::neutronBlastToObject` deselects the
+            // vehicle for every player before idling it and making it
+            // neutral (`reference/ea-NeutronBlastBehavior.cpp:151`).
+            crate::dispatch::selection::deselect_object_from_all_players(list, ctx, object);
             crate::ai_player::ai_idle(list, ctx, object)?;
             if let Some(team) = ctx.players.players[0].default_team {
                 crate::capture::set_team(list, ctx, object, team)?;
@@ -1565,7 +1569,7 @@ fn structure_collapse_begin(
 }
 
 /// `StructureCollapseUpdate::onDie`: an applicable death marks the object's
-/// AI dead, deselects it (the client's) and begins the collapse. A second
+/// AI dead, deselects it for every player and begins the collapse. A second
 /// call after the module has started is a no-op; the original relies on
 /// `Object::onDie` running once, which is the same observable behavior.
 pub(crate) fn structure_collapse_on_die(
@@ -1588,6 +1592,10 @@ pub(crate) fn structure_collapse_on_die(
     if let Some(ai) = crate::pathfind::ai_module(list, object) {
         crate::ai::mark_as_dead(list, ctx, object, ai);
     }
+    // `StructureCollapseUpdate::onDie` deselects the object for every
+    // player before beginning the collapse
+    // (`reference/ea-StructureCollapseUpdate.cpp:163`).
+    crate::dispatch::selection::deselect_object_from_all_players(list, ctx, object);
     structure_collapse_begin(list, ctx, object, module, d)
 }
 

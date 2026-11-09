@@ -231,7 +231,7 @@ fn begin_structure_topple(
 }
 
 /// `StructureToppleUpdate::onDie`: an applicable death marks the object's
-/// AI dead, deselects it (the client's) and begins the topple. A second
+/// AI dead, deselects it for every player and begins the topple. A second
 /// call after the module has started is a no-op; the original relies on
 /// `Object::onDie` running once, which is the same observable behavior.
 pub(crate) fn on_die(
@@ -255,6 +255,10 @@ pub(crate) fn on_die(
     if let Some(ai) = crate::pathfind::ai_module(list, object) {
         crate::ai::mark_as_dead(list, ctx, object, ai);
     }
+    // `StructureToppleUpdate::onDie` deselects the object for every player
+    // before beginning the topple
+    // (`reference/ea-StructureToppleUpdate.cpp:203`).
+    crate::dispatch::selection::deselect_object_from_all_players(list, ctx, object);
     begin_structure_topple(list, ctx, object, module, d, info)
 }
 

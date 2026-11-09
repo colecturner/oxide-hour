@@ -394,14 +394,17 @@ fn group_evacuate(
     Ok(())
 }
 
-/// `ScriptActions::doNamedSetUnmanned`: disabled, and gone to the neutral team so
-/// that it looks abandoned. Deselecting it is the client's.
+/// `ScriptActions::doNamedSetUnmanned`: disabled, deselected for every
+/// player, and gone to the neutral team so that it looks abandoned
+/// (`reference/ea-ScriptActions.cpp:3613-3618`). `doTeamSetUnmanned` reaches
+/// the same sequence per member (`ScriptActions.cpp:3642-3647`).
 pub fn set_unmanned(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
 ) -> io::Result<()> {
     crate::properties::set_disabled(list, object, DISABLED_UNMANNED, ctx);
+    crate::dispatch::selection::deselect_object_from_all_players(list, ctx, object);
     if let Some(neutral) = ctx.players.players[0].default_team {
         crate::capture::set_team(list, ctx, object, neutral)?;
     }

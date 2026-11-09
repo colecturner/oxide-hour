@@ -381,6 +381,10 @@ pub(crate) fn on_die(
         }
         crate::ai::mark_as_dead(list, ctx, object, ai);
     }
+    // `SlowDeathBehavior::onDie` deselects the dying object for every
+    // player before it rolls among the applicable slow deaths
+    // (`reference/ea-SlowDeathBehavior.cpp:497`).
+    crate::dispatch::selection::deselect_object_from_all_players(list, ctx, object);
     begin_by_roll(list, ctx, object, info, out)
 }
 

@@ -48,12 +48,20 @@ fn state(list: &mut ObjectList, object: usize, module: usize) -> &mut RebuildHol
     }
 }
 
-/// `Object::maskObject`: only `OBJECT_STATUS_MASKED` changes. The original
-/// also deselects the object, but this headless core keeps no selection;
-/// masking does not unregister it from the partition.
-fn mask_object(list: &mut ObjectList, object: usize, mask: bool) {
+/// `Object::maskObject`: sets or clears `OBJECT_STATUS_MASKED`; masking also
+/// deselects the hole for every player except the one controlling it
+/// (`reference/ea-Object.cpp:3336-3355`). Masking does not unregister it from
+/// the partition.
+fn mask_object(list: &mut ObjectList, ctx: &NewObjectContext<'_>, object: usize, mask: bool) {
     if mask {
         list.objects[object].status |= OBJECT_STATUS_MASKED;
+        let controlling = controlling_player(list, ctx, object);
+        crate::dispatch::selection::deselect_object_from_all_players_except(
+            list,
+            ctx,
+            object,
+            controlling,
+        );
     } else {
         list.objects[object].status &= !OBJECT_STATUS_MASKED;
     }
@@ -108,7 +116,7 @@ fn new_worker_respawn_process(
     let s = state(list, object, module);
     s.worker_id = INVALID_ID;
     s.worker_wait_counter = d.worker_respawn_delay as u32;
-    mask_object(list, object, false);
+    mask_object(list, ctx, object, false);
     Ok(())
 }
 
@@ -212,7 +220,7 @@ fn spawn_worker(
     state(list, object, module).reconstructing_id = reconstruction_id;
     list.objects[reconstructing].producer = hole_id;
     list.objects[worker].status |= OBJECT_STATUS_UNSELECTABLE;
-    mask_object(list, object, true);
+    mask_object(list, ctx, object, true);
     transfer_bombs(list, ctx, object, reconstructing);
     Ok((worker, Some(reconstructing)))
 }
