@@ -626,6 +626,8 @@ fn the_list_is_newest_first_and_skips_invalid_ids() {
 
     let mut list = ObjectList::default();
     list.objects.extend([a, b, c]);
+    // `registerObject` order: each joins the front of the original's list.
+    list.registered = vec![0, 1, 2];
     assert_eq!(actual_list(&list, &weapons), digest_list(&list, &weapons));
 
     let mut expected = XferCrc::new();

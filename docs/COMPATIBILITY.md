@@ -6029,6 +6029,16 @@ validation are not ported.
     replacement's power therefore counts twice, once on joining its team and
     again on completion, as in retail. In `366648` the GLA fake arms dealer
     (object 234) becomes a real one (object 256) at frame 2060.
+65. `GameLogic::registerObject` puts each object at the front of `m_objList`
+    (`ea-GameLogic.cpp` 3887-3892) and `GameLogic::getCRC` walks that list
+    (4054-4059). A payload made by its container's `onObjectCreated`
+    registers before the container, so it comes after it in the list
+    although its ID is higher: `OverlordContain::createPayload` makes the
+    `AmericaTankAvengerLaserTurret` while the Avenger is being constructed
+    (`ea-OverlordContain.cpp` 112-146). The port walks its registration
+    order in reverse rather than the object vector. In `00-41-30` the
+    oracle lists object 504 (the tank) before 505 (its turret) at frame
+    2600, and the replay matches its recorded CRCs through frame 2700.
 
 ## Evidence and limitations
 

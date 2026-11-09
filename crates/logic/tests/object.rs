@@ -4305,6 +4305,11 @@ fn an_overlords_turret_rides_its_fire_point() {
         .iter()
         .position(|o| o.contained_by == Some(tank))
         .unwrap();
+    // The payload registers from the tank's `onObjectCreated`, before the
+    // tank itself; retail prepends each registration, so its list has the
+    // tank first even though the turret was registered first.
+    let listed: Vec<_> = list.iter_list().map(|o| o.id).collect();
+    assert_eq!(listed, [list.objects[tank].id, list.objects[turret].id]);
     let close = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-4);
     // Made at the origin: the fire point's own transform, as the tank's
     // first rider is not enclosed.

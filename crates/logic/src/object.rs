@@ -376,9 +376,17 @@ impl ObjectList {
         self.lookup.remove(&self.objects[object].id);
     }
 
-    /// The objects in the order the original's list holds them.
+    /// The objects in the order the original's list holds them: `registered`
+    /// is the reversed `m_objList`, since each object joins the front when
+    /// it registers. A payload made from its container's `onObjectCreated`
+    /// registers before the container, so walking the object vector instead
+    /// would put the payload first.
     pub fn iter_list(&self) -> impl Iterator<Item = &Object> {
-        self.objects.iter().rev().filter(|o| o.id != INVALID_ID)
+        self.registered
+            .iter()
+            .rev()
+            .map(|&index| &self.objects[index])
+            .filter(|o| o.id != INVALID_ID)
     }
 
     /// `TheAI->createGroup()` followed by `team->getTeamAsAIGroup(group)`:
