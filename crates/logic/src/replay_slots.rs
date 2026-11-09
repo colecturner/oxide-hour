@@ -59,6 +59,13 @@ pub fn check_for_duplicate_colors(game: &mut GameInfo, data: &GameData) {
 /// `GetGameLogicRandomSeed() % 7` wasted draws per random faction and
 /// `GameLogicRandomValue(0, 1000) % startSlots.size()`.
 ///
+/// The locked-general filter reads `data.challenge_generals`, which the
+/// caller must have loaded from `Data\INI\ChallengeMode.ini` the way
+/// `ChallengeGenerals::init` does at client startup
+/// (`reference/ea-ChallengeGenerals.cpp:60-65`). An empty store treats
+/// every general as unlocked, which changes the eligible-list length and
+/// therefore every later RNG draw.
+///
 /// `base_seed` is `GetGameLogicRandomSeed()`, the seed passed to
 /// `InitRandom`, not a value derived from the stream's current state.
 pub fn populate_random_side_and_color(

@@ -512,9 +512,19 @@ fn a_fire_weapon_power_at_a_location_reloads_its_weapons() {
     with_game(|list, ctx, player| {
         ctx.frame = 100;
         let source = spawn_for(list, ctx, player, b"FirePad", [100.0, 100.0, 0.0]);
-        // The weapon set is loaded lazily; the power's reloadAllAmmo(TRUE)
+        // initObject loads the set at creation; the power's reloadAllAmmo(TRUE)
         // must leave a whole clip, not an empty one.
-        assert!(!list.objects[source].weapon_set.made);
+        let set = &list.objects[source].weapon_set;
+        assert!(set.made, "initObject loaded the weapon set at creation");
+        assert_eq!(set.set, Some(0));
+        for slot in 0..2 {
+            let weapon = set.weapons[slot].as_ref().expect("a loaded weapon");
+            assert_eq!(weapon.ammo_in_clip, 2, "slot {slot}: a whole clip");
+            assert_eq!(
+                weapon.when_we_can_fire_again, 100,
+                "slot {slot}: loaded at the creation frame"
+            );
+        }
 
         do_special_power_at_location(list, ctx, source, b"FirePower", [200.0, 200.0, 0.0]).unwrap();
 

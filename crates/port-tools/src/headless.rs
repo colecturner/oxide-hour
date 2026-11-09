@@ -287,6 +287,10 @@ pub fn load_game_data(fs: &mut FileSystem) -> io::Result<GameData> {
         &b"Data\\INI\\Default\\CommandButton.ini"[..],
         b"Data\\INI\\CommandButton.ini",
         b"Data\\INI\\CommandSet.ini",
+        // `ChallengeGenerals::init` at client startup
+        // (`reference/ea-ChallengeGenerals.cpp:60-65`): which generals are
+        // enabled decides `populateRandomSideAndColor`'s eligible factions.
+        b"Data\\INI\\ChallengeMode.ini",
     ] {
         let mut bytes = Vec::new();
         if fs.copy(name, &mut bytes)?.is_some() {
@@ -563,6 +567,7 @@ where
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "no computer slot"))?;
 
     let mut list = ObjectList::default();
+    list.group_move_click_to_gather_factor = data.global_data.group_move_click_to_gather_factor;
     list.partition.init(&data.global_data, Some(&terrain));
     list.partition.reveal_map_for_player_permanently(observer);
     list.scripts = Some(scripts);

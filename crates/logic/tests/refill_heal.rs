@@ -1,10 +1,9 @@
 // `CleanupHazardUpdate::onObjectCreated` forces the veteran weapon set and
 // caches that set's weapon template; `fireWhenReady` always uses the cached
-// template. The object's loaded weapon set is the AI's and is empty until it
-// first attacks, then rebuilt when the veterancy flag changes. A hazard
+// template. `Object::initObject` loads the veteran set at creation, and the
+// live set is rebuilt at once when the veterancy flag changes. A hazard
 // cleaner must therefore resolve its range from the veteran set, not from
-// `weapon_set.weapons`, which is zero before the first attack and can drift
-// to another set after a promotion.
+// `weapon_set.weapons`, which can drift to another set after a promotion.
 use iron_dunes_core::dict::{Dict, DictValue};
 use iron_dunes_core::random::Random;
 use iron_dunes_data::GameData;
@@ -13,7 +12,10 @@ use iron_dunes_logic::body::BodyGlobals;
 use iron_dunes_logic::frame::update_objects;
 use iron_dunes_logic::minefield::MinefieldGlobals;
 use iron_dunes_logic::module::ModuleState;
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use iron_dunes_logic::object::{
+    clear_weapon_set_flag, new_object, set_position, set_weapon_set_flag, NewObjectContext,
+    ObjectList,
+};
 use iron_dunes_logic::player::{NewGameContext, PlayerList};
 use iron_dunes_logic::team::TeamFactory;
 use iron_dunes_logic::terrain::Terrain;
@@ -211,7 +213,7 @@ fn hazard(list: &ObjectList, object: usize) -> (bool, iron_dunes_logic::object::
 }
 
 #[test]
-fn a_cleaner_uses_the_veteran_weapon_before_its_loaded_set_exists() {
+fn a_cleaner_uses_the_veteran_weapon_loaded_at_creation() {
     with_game(|list, ctx, neutral, mine| {
         let cleaner = spawn(list, ctx, b"Cleaner", mine, [50.0, 200.0, 0.0]);
         let spill = spawn(list, ctx, b"Spill", neutral, [200.0, 200.0, 0.0]);
@@ -219,16 +221,30 @@ fn a_cleaner_uses_the_veteran_weapon_before_its_loaded_set_exists() {
             list.objects[cleaner].weapon_set_flags, 1,
             "the veteran set is forced as the module is made"
         );
-        assert!(
-            !list.objects[cleaner].weapon_set.made,
-            "no attack has loaded a weapon set yet"
+        let set = &list.objects[cleaner].weapon_set;
+        assert!(set.made, "initObject loaded the veteran set at creation");
+        assert_eq!(set.set, Some(1), "the veteran set");
+        let weapon = set.weapons[0].as_ref().expect("the primary weapon");
+        assert_eq!(
+            ctx.weapons.get(weapon.template).expect("a weapon").name,
+            b"VeteranRifle",
+            "the loaded slot is the cached veteran weapon"
         );
+        assert_eq!(
+            weapon.ammo_in_clip,
+            i32::MAX,
+            "loadAmmoNow fills a clip with no size"
+        );
+        assert_eq!(weapon.when_we_can_fire_again, 0);
 
         // Modules first wake in the initial phase of frame 1; the range is
-        // checked inside the first cleanup update, before its attack loads
-        // any weapon set.
+        // checked inside the first cleanup update.
         step(list, ctx);
-        assert!(!list.objects[cleaner].weapon_set.made);
+        assert_eq!(
+            list.objects[cleaner].weapon_set.set,
+            Some(1),
+            "the set is already loaded and unchanged"
+        );
         step(list, ctx);
         let (in_range, target) = hazard(list, cleaner);
         assert!(
@@ -237,7 +253,7 @@ fn a_cleaner_uses_the_veteran_weapon_before_its_loaded_set_exists() {
         );
         assert_eq!(target, list.objects[spill].id);
 
-        // The attack is real: it loads the veteran set and cleans the spill.
+        // The attack is real: it uses the veteran set and cleans the spill.
         for _ in 0..300 {
             if list.objects[spill].effectively_dead {
                 break;
@@ -254,17 +270,21 @@ fn a_promotion_rebuilds_the_ai_set_but_not_the_cached_cleanup_weapon() {
     with_game(|list, ctx, neutral, mine| {
         let cleaner = spawn(list, ctx, b"Cleaner", mine, [50.0, 200.0, 0.0]);
         let spill = spawn(list, ctx, b"Spill", neutral, [200.0, 200.0, 0.0]);
+        assert_eq!(
+            list.objects[cleaner].weapon_set.set,
+            Some(1),
+            "initObject loaded the veteran set at creation"
+        );
 
-        // What `onVeterancyLevelChanged(0 -> 1)` leaves: the veteran bit is
-        // replaced by elite. The original still holds the veteran template.
-        list.objects[cleaner].weapon_set_flags = 1 << 1;
-        step(list, ctx);
-        assert!(!list.objects[cleaner].weapon_set.made);
-        step(list, ctx);
+        // What `onVeterancyLevelChanged(regular -> elite)` does: clear the
+        // veteran bit, then set elite. Each change reloads the live set at
+        // once; the original still holds the creation-time veteran template.
+        clear_weapon_set_flag(list, ctx, cleaner, 1 << 0);
+        set_weapon_set_flag(list, ctx, cleaner, 1 << 1);
         assert_eq!(
             list.objects[cleaner].weapon_set.set,
             Some(2),
-            "the attack loaded the elite set"
+            "the elite set loaded at once"
         );
         let weapon = list.objects[cleaner].weapon_set.weapons[0]
             .as_ref()
@@ -275,6 +295,10 @@ fn a_promotion_rebuilds_the_ai_set_but_not_the_cached_cleanup_weapon() {
             "the live elite weapon cannot reach the spill"
         );
 
+        // The update module first wakes on frame 1; the scan then fills in
+        // the cached veteran range.
+        step(list, ctx);
+        step(list, ctx);
         for frame in 0..3 {
             step(list, ctx);
             let (in_range, target) = hazard(list, cleaner);

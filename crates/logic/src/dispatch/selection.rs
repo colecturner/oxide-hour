@@ -367,6 +367,55 @@ fn select_object(
     list.ai_groups.destroy_group(group);
 }
 
+/// The command-centre selection `GameLogic::startNewGame` makes for a
+/// multiplayer or skirmish game (`reference/ea-GameLogic.cpp:2289-2305`).
+/// The caller runs it only when `TheRecorder->isMultiplayer()` is true; in a
+/// replay that is any occupied recorded slot (`Recorder.cpp:1589-1600`).
+///
+/// Players are visited in index order (`for (Int i = 0; i < MAX_PLAYER_COUNT;
+/// ++i)`), and a player that is an observer or dead is skipped
+/// (`Player::isPlayerActive`, `Player.cpp:3955-3959`). Each active player's
+/// objects are walked through `Player::iterateObjects` (`Player.cpp:1798-1805`)
+/// -- the player's team prototypes in list order, each prototype's team
+/// instances newest first, each team's members newest first -- and
+/// `findAndSelectCommandCenter` (`GameLogic.cpp:2373-2381`) selects the first
+/// object that is `KINDOF_COMMANDCENTER`. That is one temporary `AIGroup` per
+/// player with a command centre (`selectObject`, `GameLogic.cpp:2619-2666`),
+/// created and destroyed immediately, so the group ids are consumed in player
+/// order (retail's first four are ids 1-4). `selectObject` selects for the
+/// object's controlling player (`obj->getControllingPlayer()->getPlayerMask()`),
+/// not necessarily the player being iterated; `affectClient` only refreshes
+/// the client's drawable selection and has no logic effect.
+pub fn select_command_centers_at_start(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+) -> io::Result<()> {
+    for player in 0..MAX_PLAYER_COUNT {
+        let p = &ctx.players.players[player];
+        if p.observer || p.is_player_dead {
+            continue;
+        }
+        let mut command_center = None;
+        'objects: for &prototype in &p.team_prototypes {
+            let prototype = &ctx.teams.prototypes[prototype];
+            for &team in &prototype.instances {
+                for &member in &ctx.teams.teams[team].members {
+                    let template = list.objects[member].template;
+                    if is_kind_of(&ctx.things.templates[template], "COMMANDCENTER") {
+                        command_center = Some(member);
+                        break 'objects;
+                    }
+                }
+            }
+        }
+        if let Some(object) = command_center {
+            let controlling = controlling_player(list, ctx, object);
+            select_object(list, ctx, object, true, controlling);
+        }
+    }
+    Ok(())
+}
+
 /// `GameLogic::deselectObject` (`reference/.../GameLogic.cpp:2670-2710`):
 /// snapshot the selection into a temporary group, `remove` the object, then
 /// replace the selection with the (possibly pruned) group or clear it when

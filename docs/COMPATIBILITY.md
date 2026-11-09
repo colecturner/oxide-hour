@@ -5561,6 +5561,29 @@ validation are not ported.
     rather than the audited start path; a reference trace that localises the
     first differing section is still needed. Replay recording and header
     version/CRC validation remain unported.
+15. Retail reference traces: `tools/retail_crc_trace.sh` replays a `.rep`
+    with the community `vc6-releaselog` build linked against the static VC6
+    runtime (Wine's `msvcrt.dll` changes floating-point results, so the DLL
+    build mismatches retail) and writes `-SaveDebugCRCPerFrame` frames;
+    `replay --crc-dump <dir>` writes the port's frames in the same format and
+    `tools/crc_trace_diff.py` compares them. All 10 corpus traces reproduce
+    their recorded CRCs. Start-of-game parity fixes from these traces:
+    `Data\INI\ChallengeMode.ini` is loaded at startup
+    (`ChallengeGenerals::init`, `reference/ea-ChallengeGenerals.cpp:60-65`),
+    so locked generals (the boss general) leave the random-faction pool and
+    `populateRandomSideAndColor` draws the retail templates and colors;
+    `GameSlot::setState` keeps the stock GUI labels (`Open`, `Easy Army`,
+    `Medium Army`, `Hard Army`, `Closed`) as the slot name, which feeds
+    `playerDisplayName`; recorder-multiplayer `startNewGame` selects each
+    active player's first `KINDOF_COMMANDCENTER` through `selectObject`,
+    consuming one temporary `AIGroup` id per player
+    (`reference/ea-GameLogic.cpp:2289-2305,2373-2381,2619-2666`); and
+    `Object` construction ends with `updateWeaponSet`, so units carry their
+    weapons at the first CRC. With these, the Kana frame-100 object list
+    (327 objects, templates, owners and weapons) matches retail; the
+    remaining differences are `getTransformMatrix()` bits on 195 objects
+    (static map objects included), one construction health, the random
+    seed, and the partition, player-list and AI sections downstream of them.
 
 ## Evidence and limitations
 

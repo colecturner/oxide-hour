@@ -560,11 +560,12 @@ pub(crate) fn set_vision_spied(
 /// `registerObject` schedules every update module. The name keys the
 /// original allocates on the way are allocated in the same order, and
 /// the AI module's `onObjectCreated` enters its idle state. The object
-/// joins the partition manager after the create modules. Not ported
-/// yet: the other modules' constructors, `onObjectCreated` and
-/// `onCreate`, template overrides, power, the drawable (and the ghost
-/// object an immobile one gets), battle plans and single player
-/// difficulty bonuses.
+/// joins the partition manager after the create modules, and `initObject`
+/// finally loads the weapon set its flags select, after the upgrade
+/// modules. Not ported yet: the other modules' constructors,
+/// `onObjectCreated` and `onCreate`, template overrides, power, the
+/// drawable (and the ghost object an immobile one gets), battle plans and
+/// single player difficulty bonuses.
 pub fn new_object(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -847,9 +848,9 @@ pub fn new_object(
         }
         // CleanupHazardUpdate::onObjectCreated: the veteran weapon set
         // flag, then its weapon slot's template, which the object's
-        // weapons, not yet modelled, would hold.
+        // weapons hold (`reference/ea-CleanupHazardUpdate.cpp:101-115`).
         if let ModuleData::CleanupHazardUpdate(_) = data {
-            list.objects[index].weapon_set_flags |= crate::demo_trap::WEAPONSET_VETERAN;
+            set_weapon_set_flag(list, ctx, index, crate::demo_trap::WEAPONSET_VETERAN);
             continue;
         }
         // TunnelContain::onObjectCreated: the tunnel joins its
@@ -921,7 +922,35 @@ pub fn new_object(
     if ctx.players.players[controller].num_battle_plans_active() > 0 {
         crate::player::apply_battle_plan_bonuses_for_object(list, ctx, controller, index)?;
     }
+    // `Object::initObject`: everything (like weapon set flags) is inited,
+    // so load the weapon set the flags now select
+    // (`reference/ea-Object.cpp:589-593`).
+    crate::ai::attack::update_weapon_set(list, ctx, index);
     Ok(index)
+}
+
+/// `Object::setWeaponSetFlag` (`reference/ea-Object.cpp:3054-3063`): the
+/// bit, then `WeaponSet::updateWeaponSet` at once.
+pub fn set_weapon_set_flag(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    bit: u32,
+) {
+    list.objects[object].weapon_set_flags |= bit;
+    crate::ai::attack::update_weapon_set(list, ctx, object);
+}
+
+/// `Object::clearWeaponSetFlag` (`reference/ea-Object.cpp:3065-3073`): the
+/// bit, then `WeaponSet::updateWeaponSet` at once.
+pub fn clear_weapon_set_flag(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    bit: u32,
+) {
+    list.objects[object].weapon_set_flags &= !bit;
+    crate::ai::attack::update_weapon_set(list, ctx, object);
 }
 
 /// `GarrisonContain::onObjectCreated`: the initial roster is resolved once,
@@ -1100,13 +1129,16 @@ fn on_veterancy_level_changed(
     }
     let object = &mut list.objects[index];
     body::on_veterancy_level_changed(object, thing, &ctx.body, old, level);
-    object.weapon_set_flags &= !WEAPONSET_VETERANCY.iter().sum::<u32>();
-    if level > 0 {
-        object.weapon_set_flags |= WEAPONSET_VETERANCY[level - 1];
+    // The original's switch sets or clears each level's flag in order, and
+    // every `setWeaponSetFlag`/`clearWeaponSetFlag` reloads the weapon set
+    // at once (`reference/ea-Object.cpp:3108-3146`).
+    for (i, &bit) in WEAPONSET_VETERANCY.iter().enumerate() {
+        if level > 0 && i == level - 1 {
+            set_weapon_set_flag(list, ctx, index, bit);
+        } else {
+            clear_weapon_set_flag(list, ctx, index, bit);
+        }
     }
-    // `setWeaponSetFlag`/`clearWeaponSetFlag` call `updateWeaponSet`, so the
-    // condition rescans below see the new set's weapons.
-    crate::ai::attack::update_weapon_set(list, ctx, index);
     for (i, &bit) in WEAPONBONUSCONDITION_VETERANCY.iter().enumerate() {
         crate::weapon::set_weapon_bonus_condition(
             list,

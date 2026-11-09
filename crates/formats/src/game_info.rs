@@ -57,6 +57,38 @@ pub enum SlotState {
     Player,
 }
 
+/// The labels `GameSlot::setState` fetches from `TheGameText` for the
+/// non-player states (`GameInfo.cpp:221-249`). Retail always has the
+/// string table loaded; this crate has no game-data dependency, so the
+/// stock English labels are the default and a caller with a localized
+/// table can supply its own through
+/// [`parse_ascii_string_to_game_info_with_labels`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SlotLabels {
+    pub open: Vec<u16>,
+    pub easy_ai: Vec<u16>,
+    pub medium_ai: Vec<u16>,
+    pub brutal_ai: Vec<u16>,
+    pub closed: Vec<u16>,
+}
+
+impl Default for SlotLabels {
+    /// The stock `generals.csf` strings: `GUI:Open`, `GUI:EasyAI`,
+    /// `GUI:MediumAI`, `GUI:BrutalAI` and `GUI:Closed`.
+    fn default() -> Self {
+        fn text(value: &str) -> Vec<u16> {
+            value.encode_utf16().collect()
+        }
+        Self {
+            open: text("Open"),
+            easy_ai: text("Easy Army"),
+            medium_ai: text("Medium Army"),
+            brutal_ai: text("Hard Army"),
+            closed: text("Closed"),
+        }
+    }
+}
+
 /// One `GameSlot`. `GameSlot::reset` initialises every field to these values.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GameSlot {
@@ -145,11 +177,10 @@ impl GameSlot {
         self.orig_color = self.color;
     }
 
-    /// `GameSlot::setState` for the states the replay parser uses. The
-    /// original fetches a localized name for open and AI slots; this port
-    /// leaves those labels to the presentation layer and keeps the human
-    /// name only.
-    fn set_state(&mut self, state: SlotState, name: Vec<u16>, ip: u32) {
+    /// `GameSlot::setState`. A player slot resets the slot and keeps the
+    /// human name; every other state stores the localized label the original
+    /// fetches from `TheGameText` (`GameInfo.cpp:221-249`).
+    fn set_state(&mut self, state: SlotState, name: Vec<u16>, ip: u32, labels: &SlotLabels) {
         if !(self.is_ai()
             && matches!(
                 state,
@@ -169,7 +200,13 @@ impl GameSlot {
             self.state = state;
             self.is_accepted = true;
             self.has_map = true;
-            self.name.clear();
+            self.name = match state {
+                SlotState::Open => labels.open.clone(),
+                SlotState::EasyAi => labels.easy_ai.clone(),
+                SlotState::MedAi => labels.medium_ai.clone(),
+                SlotState::BrutalAi => labels.brutal_ai.clone(),
+                SlotState::Closed | SlotState::Player => labels.closed.clone(),
+            };
         }
         self.ip = ip;
     }
@@ -557,6 +594,17 @@ pub fn parse_ascii_string_to_game_info_with(
     limits: GameInfoLimits,
     paths: &GameInfoPaths,
 ) -> Option<GameInfo> {
+    parse_ascii_string_to_game_info_with_labels(options, limits, paths, &SlotLabels::default())
+}
+
+/// `ParseAsciiStringToGameInfo` with caller-supplied store sizes, map
+/// directories and `TheGameText` labels for open and AI slots.
+pub fn parse_ascii_string_to_game_info_with_labels(
+    options: &[u8],
+    limits: GameInfoLimits,
+    paths: &GameInfoPaths,
+    labels: &SlotLabels,
+) -> Option<GameInfo> {
     let mut slots: [GameSlot; MAX_SLOTS] = std::array::from_fn(|_| GameSlot::default());
     let mut options_ok = true;
     let mut map = Vec::new();
@@ -638,7 +686,7 @@ pub fn parse_ascii_string_to_game_info_with(
             saw_old_factions = true;
         } else if key == b"S" {
             saw_slot_list = true;
-            if !parse_slots(value, &mut slots, limits) {
+            if !parse_slots(value, &mut slots, limits, labels) {
                 options_ok = false;
             }
         } else {
@@ -682,7 +730,12 @@ pub fn parse_ascii_string_to_game_info_with(
 /// The `S=` slot list. Returns `false` when the original sets `optionsOk`
 /// false. Parsing continues after some malformed fields, like the original's
 /// `break` out of the switch, because the overall result is a failure anyway.
-fn parse_slots(value: &[u8], slots: &mut [GameSlot; MAX_SLOTS], limits: GameInfoLimits) -> bool {
+fn parse_slots(
+    value: &[u8],
+    slots: &mut [GameSlot; MAX_SLOTS],
+    limits: GameInfoLimits,
+    labels: &SlotLabels,
+) -> bool {
     let mut tokens = Tokens::new(value);
     let mut ok = true;
     for (index, slot) in slots.iter_mut().enumerate() {
@@ -695,24 +748,29 @@ fn parse_slots(value: &[u8], slots: &mut [GameSlot; MAX_SLOTS], limits: GameInfo
         let state = raw.first().copied().unwrap_or(0);
         match state {
             b'H' => {
-                if !parse_human_slot(raw, slot, limits) {
+                if !parse_human_slot(raw, slot, limits, labels) {
                     ok = false;
                 }
             }
             b'C' => {
-                if !parse_ai_slot(raw, slot, index, limits) {
+                if !parse_ai_slot(raw, slot, index, limits, labels) {
                     ok = false;
                 }
             }
-            b'O' => slot.set_state(SlotState::Open, Vec::new(), 0),
-            b'X' => slot.set_state(SlotState::Closed, Vec::new(), 0),
+            b'O' => slot.set_state(SlotState::Open, Vec::new(), 0, labels),
+            b'X' => slot.set_state(SlotState::Closed, Vec::new(), 0, labels),
             _ => ok = false,
         }
     }
     ok
 }
 
-fn parse_human_slot(raw: &[u8], slot: &mut GameSlot, limits: GameInfoLimits) -> bool {
+fn parse_human_slot(
+    raw: &[u8],
+    slot: &mut GameSlot,
+    limits: GameInfoLimits,
+    labels: &SlotLabels,
+) -> bool {
     let mut fields = Tokens::new(raw);
     let Some(name_field) = fields.next(b",") else {
         return false;
@@ -723,7 +781,7 @@ fn parse_human_slot(raw: &[u8], slot: &mut GameSlot, limits: GameInfoLimits) -> 
         return false;
     };
     let ip = sscanf_hex(ip_field).unwrap_or(0);
-    slot.set_state(SlotState::Player, name, ip);
+    slot.set_state(SlotState::Player, name, ip, labels);
 
     let Some(port_field) = fields.next(b",") else {
         return false;
@@ -795,6 +853,7 @@ fn parse_ai_slot(
     slot: &mut GameSlot,
     slot_index: usize,
     limits: GameInfoLimits,
+    labels: &SlotLabels,
 ) -> bool {
     let mut fields = Tokens::new(raw);
     let Some(ai_field) = fields.next(b",") else {
@@ -806,7 +865,7 @@ fn parse_ai_slot(
         Some(b'H') => SlotState::BrutalAi,
         _ => return false,
     };
-    slot.set_state(ai_state, Vec::new(), 0);
+    slot.set_state(ai_state, Vec::new(), 0, labels);
 
     let Some(color_field) = fields.next(b",") else {
         return false;

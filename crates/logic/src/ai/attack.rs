@@ -100,22 +100,31 @@ fn victim_of(list: &mut ObjectList, object: usize, module: usize) -> Option<usiz
     list.find(goal)
 }
 
-/// `WeaponSet::updateWeaponSet`, looked at when the weapons are: the set
-/// for the object's flags, its weapons loaded as it is first looked at.
+/// `WeaponSet::updateWeaponSet` (`reference/ea-WeaponSet.cpp:299-346`):
+/// the set the object's flags select, its weapons loaded at once when the
+/// set changes. A template that selects no set leaves the weapons as they
+/// are, as the original's `if (set && ...)` does. A changed set releases
+/// its lock and starts at the primary weapon unless the new set shares
+/// weapon locks across sets.
 pub(crate) fn update_weapon_set(list: &mut ObjectList, ctx: &NewObjectContext<'_>, object: usize) {
     let o = &list.objects[object];
     let thing = &ctx.things.templates[o.template];
-    let set = find_weapon_template_set(thing, o.weapon_set_flags);
-    if o.weapon_set.set == set && o.weapon_set.made {
+    let Some(set) = find_weapon_template_set(thing, o.weapon_set_flags) else {
+        return;
+    };
+    if o.weapon_set.set == Some(set) {
         return;
     }
     let templates = current_weapons(list, ctx, object);
     let now = ctx.frame;
+    let shared_lock = thing.weapon_sets[set].weapon_lock_shared_across_sets;
     let weapons = &mut list.objects[object].weapon_set;
     weapons.made = true;
-    weapons.set = set;
-    weapons.current = 0;
-    weapons.lock = WeaponLock::NotLocked;
+    weapons.set = Some(set);
+    if !shared_lock {
+        weapons.current = 0;
+        weapons.lock = WeaponLock::NotLocked;
+    }
     weapons.weapons = templates.map(|t| t.map(|t| Weapon::loaded(t, now)));
 }
 

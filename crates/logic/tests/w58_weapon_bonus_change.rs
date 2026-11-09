@@ -167,6 +167,15 @@ Object TargetDummy
   Geometry = CYLINDER
   GeometryMajorRadius = 5
 End
+Object NoWeapons
+  KindOf = VEHICLE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5
+End
 ";
 
 fn with_game<F>(f: F)
@@ -335,11 +344,15 @@ fn a_reloading_clip_rescales_its_clip_reload_time() {
 }
 
 #[test]
-fn an_unloaded_weapon_set_is_a_no_op() {
+fn an_object_without_a_weapon_set_ignores_bonus_conditions() {
     with_game(|list, ctx, player| {
         let team = ctx.players.players[player].default_team.unwrap();
-        let firer = spawn(list, ctx, b"Reloader", team);
-        assert!(!list.objects[firer].weapon_set.made);
+        let firer = spawn(list, ctx, b"NoWeapons", team);
+        assert!(
+            !list.objects[firer].weapon_set.made,
+            "a template with no weapon sets never selects one"
+        );
+        assert_eq!(list.objects[firer].weapon_set.set, None);
         ctx.frame = 5;
         let before = ctx.random.state();
         set_weapon_bonus_condition(list, ctx, firer, VETERAN, true).unwrap();

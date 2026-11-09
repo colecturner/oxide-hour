@@ -134,11 +134,14 @@ pub fn release_weapon_lock(list: &mut ObjectList, object: usize, lock_type: Weap
     }
 }
 
-/// `WeaponSet`, as it is first looked at: the template set in use, its
-/// weapons, and the current one's slot. The object's `FiringTracker` state
-/// lives here, beside the weapons it tracks.
+/// `WeaponSet`: the template set the object's flags select, its weapons,
+/// and the current one's slot. `Object::initObject` and every weapon set
+/// flag change rebuild it (`reference/ea-WeaponSet.cpp:299-346`). The
+/// object's `FiringTracker` state lives here, beside the weapons it
+/// tracks.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct WeaponSet {
+    /// `m_curWeaponTemplateSet` is non-null: a set has been selected.
     pub made: bool,
     pub set: Option<usize>,
     pub weapons: [Option<Weapon>; 3],
@@ -713,8 +716,8 @@ pub fn fire_weapon_at_object(
     slot: usize,
     victim: usize,
 ) -> io::Result<()> {
-    // The original's object constructor has already loaded its weapon set;
-    // the port loads it lazily, so a direct shot loads it here.
+    // `Object::initObject` already loaded the weapon set; refresh it in case
+    // a caller changed the flags without the set-flag helpers.
     crate::ai::attack::update_weapon_set(list, ctx, object);
     let victim_id = list.objects[victim].id;
     let weapons = ctx.weapons;
@@ -855,8 +858,8 @@ pub fn fire_current_weapon_at_position(
     object: usize,
     pos: [f32; 3],
 ) -> io::Result<()> {
-    // The weapon set is loaded lazily here, as the original's constructor
-    // loads it.
+    // `Object::initObject` already loaded the weapon set; refresh it in case
+    // a caller changed the flags without the set-flag helpers.
     crate::ai::attack::update_weapon_set(list, ctx, object);
     let now = ctx.frame;
     let slot = list.objects[object].weapon_set.current;

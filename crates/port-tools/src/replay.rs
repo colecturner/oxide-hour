@@ -421,6 +421,7 @@ pub fn run_replay(
     terrain.waypoints = &logic.waypoints;
 
     let mut list = ObjectList::default();
+    list.group_move_click_to_gather_factor = data.global_data.group_move_click_to_gather_factor;
     list.superweapon_restriction = game_info.superweapon_restriction;
     list.max_beacons_per_player = data.multiplayer.max_beacons_per_player;
     list.partition.init(&data.global_data, Some(&terrain));
@@ -491,6 +492,12 @@ pub fn run_replay(
     partition::update(&mut list, &mut ctx)?;
     ai_player::new_map(&mut list, &mut ctx)?;
     ctx.players.local = observer;
+    // `TheRecorder->isMultiplayer()` block of `GameLogic::startNewGame`
+    // (`reference/ea-GameLogic.cpp:2289-2305`): select each active player's
+    // first command center, consuming one temporary AIGroup id per player.
+    if is_multiplayer {
+        iron_dunes_logic::dispatch::selection::select_command_centers_at_start(&mut list, &ctx)?;
+    }
 
     let interval = game_info.crc_interval.max(1) as u32;
     let groups = recorded_crc_groups(
