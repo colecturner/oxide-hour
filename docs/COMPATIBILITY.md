@@ -5692,6 +5692,19 @@ validation are not ported.
     order still differs: window-layout control names and the script
     condition and action names come earlier in retail.
     `!Golden Replay #1` matches its recorded CRCs through frame 1500.
+25. `AIAttackMoveToState` and the attack-follow states reset their
+    attack sub-machine on entry and exit, and each reset enters that
+    sub-machine's `AIIdleState`, which resets the mood check and draws its
+    sleep offset (`reference/ea-AIStates.cpp:1314-1336`, `:3575-3594`,
+    `:4421-4432`, `:4499-4503`). Where retail's sub-machine exit runs before
+    a main-machine idle entry the port has already drawn, the port exchanges
+    the two stored offsets: both draw `GameLogicRandomValue(0,
+    IDLE_COUNTDOWN_DELAY)`, so the values and the stream match retail, but
+    the order of the two draws in a random-number log differs. Kana's
+    random draws now match retail through frame 451 (from 347). Clearing an
+    attack-follow move still enters the main idle state where retail's
+    `StateMachine::clear` does not, and the attack-move command button path
+    does not yet make the sub-machine draw.
 
 ## Evidence and limitations
 

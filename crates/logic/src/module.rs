@@ -993,6 +993,18 @@ pub struct AiMachine {
     pub temporary: Option<TemporaryState>,
 }
 
+/// Which `AIAttackMoveStateMachine` an attack state owns, whose idle
+/// state's `AIIdleState::onEnter` resets the mood check and draws its
+/// `m_initialSleepOffset`: `AI_ATTACK_MOVE_TO`'s machine, or the one of
+/// `AI_ATTACKFOLLOW_WAYPOINT_PATH_AS_TEAM` or
+/// `AI_ATTACKFOLLOW_WAYPOINT_PATH_AS_INDIVIDUALS`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AttackIdleMachine {
+    AttackMove,
+    FollowTeam,
+    FollowIndividuals,
+}
+
 /// `AIMoveOutOfTheWayState`, an `AIInternalMoveToState` in the machine's
 /// temporary state, which updates in place of the current state until it
 /// ends, or until the frame it runs out of time.
@@ -1722,6 +1734,50 @@ impl AiState {
     pub(crate) fn reset_next_mood_check_time(&mut self, now: u32, force_idle_frames: u32) {
         self.next_mood_check_time = now.wrapping_add(force_idle_frames);
         self.randomly_offset_mood_check = true;
+    }
+
+    /// An `AIAttackMoveStateMachine`'s `AIIdleState::onEnter`: the sub-
+    /// machine's idle state resets the AI's mood check, then draws its own
+    /// sleep offset into the sub-machine's `m_initialSleepOffset`, which
+    /// the machine keeps for its later idle updates. Returns the draw.
+    pub(crate) fn enter_attack_idle(
+        &mut self,
+        random: &mut Random,
+        now: u32,
+        force_idle_frames: u32,
+        which: AttackIdleMachine,
+    ) -> u16 {
+        self.reset_next_mood_check_time(now, force_idle_frames);
+        let offset = random.inclusive_i32(0, IDLE_COUNTDOWN_DELAY) as u16;
+        let machine = self.machine.as_mut().expect("a machine");
+        match which {
+            AttackIdleMachine::AttackMove => machine.attack_move_idle_sleep_offset = offset,
+            AttackIdleMachine::FollowTeam => machine.attack_follow_team_idle_sleep_offset = offset,
+            AttackIdleMachine::FollowIndividuals => {
+                machine.attack_follow_individuals_idle_sleep_offset = offset
+            }
+        }
+        offset
+    }
+
+    /// The sub-machine's offset just drawn, exchanged with the main idle
+    /// state's when both idles were entered in the same transition: the
+    /// port draws the main state's offset before it can see that the
+    /// submachine's `onExit` ran first, so it swaps the two values to keep
+    /// the offsets the original keeps. Both idles reset the mood check to
+    /// the same time, so only the offsets differ.
+    pub(crate) fn swap_attack_idle_offset_with_main(&mut self, which: AttackIdleMachine) {
+        let machine = self.machine.as_mut().expect("a machine");
+        let main = machine.idle_initial_sleep_offset;
+        let sub = match which {
+            AttackIdleMachine::AttackMove => &mut machine.attack_move_idle_sleep_offset,
+            AttackIdleMachine::FollowTeam => &mut machine.attack_follow_team_idle_sleep_offset,
+            AttackIdleMachine::FollowIndividuals => {
+                &mut machine.attack_follow_individuals_idle_sleep_offset
+            }
+        };
+        machine.idle_initial_sleep_offset = *sub;
+        *sub = main;
     }
 }
 

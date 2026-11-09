@@ -1789,7 +1789,7 @@ pub fn group_attack_move_to_position(
             continue;
         };
         if super::mood::is_able_to_attack(list, ctx, member)? {
-            super::moving::ai_attack_move_to_position(list, ctx, member, module, pos, source)?;
+            crate::ai::ai_attack_move_to_position(list, ctx, member, module, pos, source)?;
         } else {
             ai_move_to_position(list, ctx, member, module, pos, source)?;
         }

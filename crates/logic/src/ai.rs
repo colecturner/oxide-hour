@@ -41,9 +41,9 @@ use crate::locomotor::{
     NO_SLOW_DOWN_AS_APPROACHING_DEST, PRECISE_Z_POS, ULTRA_ACCURATE,
 };
 use crate::module::{
-    AiCommand, AiState, AiStateId, AssaultMember, CommandSource, LocomotorGoalType, ModuleKind,
-    ModuleState, SupplyTruckState, Turret, TurretState, FAST_AS_POSSIBLE, IDLE_COUNTDOWN_DELAY,
-    WEAPONSET_MINE_CLEARING_DETAIL,
+    AiCommand, AiState, AiStateId, AssaultMember, AttackIdleMachine, CommandSource,
+    LocomotorGoalType, ModuleKind, ModuleState, SupplyTruckState, Turret, TurretState,
+    FAST_AS_POSSIBLE, IDLE_COUNTDOWN_DELAY, WEAPONSET_MINE_CLEARING_DETAIL,
 };
 use crate::object::{
     set_position, set_weapon_set_flag, NewObjectContext, ObjectList, INVALID_ID, LAYER_GROUND,
@@ -952,6 +952,91 @@ fn check_for_idle_mood_target(
     Ok(())
 }
 
+/// Which `AIAttackMoveStateMachine` the current state owns and has in its
+/// idle state: `AI_ATTACK_MOVE_TO`'s machine, or the one of an attack-
+/// follow waypoint path. `None` for any other state or while its
+/// sub-machine is attacking.
+pub(super) fn attack_idle_machine(
+    list: &ObjectList,
+    object: usize,
+    module: usize,
+) -> Option<AttackIdleMachine> {
+    let ModuleState::Ai(ai) = &list.objects[object].modules[module].state else {
+        return None;
+    };
+    let machine = ai.machine.as_ref()?;
+    match machine.state {
+        AiStateId::AttackMoveTo(_) => Some(AttackIdleMachine::AttackMove),
+        AiStateId::FollowWaypointPath(ref follow) if follow.attack_follow => {
+            Some(if follow.as_group {
+                AttackIdleMachine::FollowTeam
+            } else {
+                AttackIdleMachine::FollowIndividuals
+            })
+        }
+        _ => None,
+    }
+}
+
+/// An attack sub-machine's `AIIdleState::onEnter`: reset the object's mood
+/// check and draw the sub-machine's `m_initialSleepOffset`.
+pub(super) fn enter_attack_idle(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    which: AttackIdleMachine,
+) -> u16 {
+    let (now, force_idle_frames) = (ctx.frame, ctx.force_idle_frames);
+    ai_mut(list, object, module).enter_attack_idle(ctx.random, now, force_idle_frames, which)
+}
+
+/// `AIUpdateInterface::aiAttackMoveToPosition` from a command: the command
+/// enters `AI_ATTACK_MOVE_TO`, whose `onEnter` puts its sub-machine in
+/// idle (resetting the mood check and drawing) whenever it takes effect.
+/// A command the unit ignores leaves the machine alone and draws nothing.
+pub(crate) fn ai_attack_move_to_position(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    pos: [f32; 3],
+    source: CommandSource,
+) -> io::Result<()> {
+    let before = attack_idle_machine(list, object, module);
+    moving::ai_attack_move_to_position(list, ctx, object, module, pos, source)?;
+    if before != Some(AttackIdleMachine::AttackMove)
+        && attack_idle_machine(list, object, module) == Some(AttackIdleMachine::AttackMove)
+    {
+        enter_attack_idle(list, ctx, object, module, AttackIdleMachine::AttackMove);
+    }
+    Ok(())
+}
+
+/// A main state leaving an attack state whose move already entered the
+/// main idle state: the original ran the sub-machine's idle `onEnter`
+/// first and the main idle's second, so exchange the two offsets. An
+/// attack that ended earlier in this same update already drew the
+/// sub-machine's offset first, in the original's order, so its values
+/// need no exchange.
+fn leave_attack_idle(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    which: AttackIdleMachine,
+    sub_drew_before_main: bool,
+) {
+    enter_attack_idle(list, ctx, object, module, which);
+    let main_idle = matches!(
+        ai(list, object, module).machine.as_ref().map(|m| &m.state),
+        Some(AiStateId::Idle)
+    );
+    if main_idle && !sub_drew_before_main {
+        ai_mut(list, object, module).swap_attack_idle_offset_with_main(which);
+    }
+}
+
 /// `AIStateMachine::updateStateMachine`: a temporary state updates in
 /// place of the current state until it ends
 /// ([`moving::update_temporary_state`]). Then
@@ -969,9 +1054,35 @@ fn update_state_machine(
     let Some(machine) = &mut ai_mut(list, object, module).machine else {
         return Err(unsupported("an AI without its state machine"));
     };
-    if machine.temporary.is_some() && !moving::update_temporary_state(list, ctx, object, module)? {
-        return Ok(None);
+    if machine.temporary.is_some() {
+        let before = attack_idle_machine(list, object, module);
+        let continue_state = moving::update_temporary_state(list, ctx, object, module)?;
+        // A temporary move the mood turns into an attack move enters
+        // `AI_ATTACK_MOVE_TO`, whose `onEnter` puts its sub-machine in
+        // idle: the mood check is reset and a sleep offset drawn.
+        if before.is_none()
+            && attack_idle_machine(list, object, module) == Some(AttackIdleMachine::AttackMove)
+        {
+            enter_attack_idle(list, ctx, object, module, AttackIdleMachine::AttackMove);
+        }
+        if !continue_state {
+            return Ok(None);
+        }
     }
+    let attack_idle_before = attack_idle_machine(list, object, module);
+    let attack_move_attacking = matches!(
+        ai(list, object, module).machine.as_ref().map(|m| &m.state),
+        Some(AiStateId::AttackMoveTo(state)) if state.attack.is_some()
+    );
+    let follow_attacking = matches!(
+        ai(list, object, module).machine.as_ref().map(|m| &m.state),
+        Some(AiStateId::FollowWaypointPath(state)) if state.attack.is_some()
+    );
+    // A jet out of special reload ammunition ends the state before its
+    // attack sub-machine updates, so that attack's onExit runs only with
+    // this state's onExit.
+    let early_jet_end = ai(list, object, module).jet.is_some()
+        && jet::is_out_of_special_reload_ammo(list, ctx, object);
     let machine = ai_mut(list, object, module)
         .machine
         .as_mut()
@@ -982,7 +1093,15 @@ fn update_state_machine(
     machine.sleep_till = 0;
     match machine.state {
         AiStateId::MoveTo(_) => {
+            let before = attack_idle_before;
             moving::update_move_to(list, ctx, object, module)?;
+            // `AIMoveToState::update`'s mood: the attack move replaces the
+            // move, and its onEnter enters the attack sub-machine's idle.
+            if before.is_none()
+                && attack_idle_machine(list, object, module) == Some(AttackIdleMachine::AttackMove)
+            {
+                enter_attack_idle(list, ctx, object, module, AttackIdleMachine::AttackMove);
+            }
             return Ok(None);
         }
         AiStateId::Attack(_) => {
@@ -1007,11 +1126,46 @@ fn update_state_machine(
             return Ok(None);
         }
         AiStateId::FollowWaypointPath(_) => {
+            let before = attack_idle_before;
+            let attacking = follow_attacking;
             moving::update_follow_waypoint_path(list, ctx, object, module)?;
+            let after = attack_idle_machine(list, object, module);
+            match (before, after) {
+                // A mood turns the waypoint path into an attack-follow one:
+                // `AIAttackFollowWaypointPathState::onEnter` enters its
+                // sub-machine's idle, which resets the mood check and draws.
+                (None, Some(which)) => {
+                    enter_attack_idle(list, ctx, object, module, which);
+                }
+                // The path ends, or another state replaces it. Its
+                // sub-machine's `onExit` enters its idle; when the main
+                // idle was entered too, the sub-machine's draw came first.
+                (Some(which), None) => {
+                    leave_attack_idle(list, ctx, object, module, which, attacking);
+                }
+                _ => {}
+            }
             return Ok(None);
         }
         AiStateId::AttackMoveTo(_) => {
+            let before = attack_idle_before;
+            let attacking = attack_move_attacking;
             moving::update_attack_move_to(list, ctx, object, module)?;
+            if before == Some(AttackIdleMachine::AttackMove)
+                && attack_idle_machine(list, object, module).is_none()
+            {
+                // `AIAttackMoveToState::onExit`: its sub-machine goes to
+                // its idle, resetting the mood check and drawing, before
+                // the main state's next `onEnter`.
+                leave_attack_idle(
+                    list,
+                    ctx,
+                    object,
+                    module,
+                    AttackIdleMachine::AttackMove,
+                    attacking && !early_jet_end,
+                );
+            }
             return Ok(None);
         }
         AiStateId::Hunt(_) => {
@@ -2066,7 +2220,7 @@ fn give_assault_final_orders(
                 CommandSource::Player,
             )?;
         } else if orders.is_attack_move {
-            crate::ai::moving::ai_attack_move_to_position(
+            ai_attack_move_to_position(
                 list,
                 ctx,
                 id,
@@ -2231,7 +2385,7 @@ pub(crate) fn update_assault_transport(
             .is_some_and(|machine| matches!(machine.state, AiStateId::AttackMoveTo(_)));
         if !moving {
             // Continue towards the attack-move area.
-            crate::ai::moving::ai_attack_move_to_position(
+            ai_attack_move_to_position(
                 list,
                 ctx,
                 object,

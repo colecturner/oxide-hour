@@ -1740,13 +1740,16 @@ pub(super) fn enter_attack_of_attack_move(
     Ok(())
 }
 
-/// `m_attackMoveMachine`'s `setState(AI_IDLE)`.
+/// `m_attackMoveMachine`'s `setState(AI_IDLE)`: the attack state's
+/// `onExit` runs first, then the sub-machine's idle `onEnter`, which
+/// resets the mood check and draws its sleep offset.
 pub(super) fn exit_attack_of_attack_move(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
 ) -> io::Result<()> {
+    let idle = super::attack_idle_machine(list, object, module);
     exit_attack(list, ctx, object, module)?;
     match &mut ai_mut(list, object, module)
         .machine
@@ -1757,6 +1760,9 @@ pub(super) fn exit_attack_of_attack_move(
         AiStateId::AttackMoveTo(state) => state.attack = None,
         AiStateId::FollowWaypointPath(state) => state.attack = None,
         _ => {}
+    }
+    if let Some(which) = idle {
+        super::enter_attack_idle(list, ctx, object, module, which);
     }
     Ok(())
 }
