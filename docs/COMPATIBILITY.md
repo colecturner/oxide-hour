@@ -5944,6 +5944,16 @@ validation are not ported.
     (`ea-SupplyWarehouseDockUpdate.cpp` 107-108; the oracle logs
     `GetGameLogicRandomValue = -2 (-4 - 4)` at Golden frame 2620). Golden
     matches its recorded CRCs through frame 3700.
+56. `StealthUpgrade::upgradeImplementation` sets `OBJECT_STATUS_CAN_STEALTH`
+    on the object and, for a `SPAWNS_ARE_THE_WEAPONS` spawner, on its
+    slaves. `SupplyCenterProductionExitUpdate::exitObjectViaDoor` gives a
+    new object the building's `GrantTemporaryStealth` frames when the
+    building is stealthed (`ea-SupplyCenterProductionExitUpdate.cpp`
+    138-150), and `StealthUpdate::update` returns `calcSleepTime()`, so a
+    grant cancelled during the update leaves the module asleep forever
+    (`ea-StealthUpdate.cpp` 584-587, 731-737). In `15-07-24` a camouflaged
+    supply stash's new worker wakes at frame 1487 as in retail, and the
+    sleepy-update heap matches the oracle's at frames 1480-1490.
 
 ## Evidence and limitations
 

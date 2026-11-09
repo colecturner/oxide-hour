@@ -302,6 +302,36 @@ fn upgrade_implementation(
             crate::frame_updates::extend_power_plant_rods(list, ctx, object, true);
             return Ok(());
         }
+        // `StealthUpgrade::upgradeImplementation`: the object gains
+        // `CAN_STEALTH`, which its (already awake) `StealthUpdate` notices
+        // on its next update. A `SPAWNS_ARE_THE_WEAPONS` spawner gives the
+        // same status to each slave it still lists.
+        if ctx.things.templates[list.objects[object].template].behavior_modules[i].name
+            == b"StealthUpgrade"
+        {
+            let can_stealth = crate::death::status_bit("CAN_STEALTH");
+            set_object_status(list, ctx, object, can_stealth, true)?;
+            if crate::game_logic::is_kind_of(
+                &ctx.things.templates[list.objects[object].template],
+                "SPAWNS_ARE_THE_WEAPONS",
+            ) {
+                let slaves = list.objects[object]
+                    .modules
+                    .iter()
+                    .find_map(|m| match &m.state {
+                        ModuleState::Spawn(spawn) => Some(spawn.spawn_ids.clone()),
+                        _ => None,
+                    });
+                if let Some(slaves) = slaves {
+                    for id in slaves {
+                        if let Some(slave) = list.find(id) {
+                            set_object_status(list, ctx, slave, can_stealth, true)?;
+                        }
+                    }
+                }
+            }
+            return Ok(());
+        }
     }
     let player = controlling_player(list, ctx, object);
     match data {

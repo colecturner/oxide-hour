@@ -19,7 +19,9 @@ use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, Objec
 use iron_dunes_logic::pathfind;
 use iron_dunes_logic::player::{NewGameContext, PlayerList};
 use iron_dunes_logic::spawn::Spawn;
+use iron_dunes_logic::stealth::receive_grant;
 use iron_dunes_logic::team::TeamFactory;
+use iron_dunes_logic::update::UPDATE_SLEEP_FOREVER;
 use iron_dunes_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
@@ -315,6 +317,32 @@ fn slaved(list: &ObjectList, object: usize) -> (ObjectId, [f32; 3]) {
             _ => None,
         })
         .expect("a SlavedUpdate")
+}
+
+#[test]
+fn a_temporary_grant_ending_this_update_sleeps_forever() {
+    with_game(|list, ctx| {
+        let site = spawn(list, ctx, b"Slth_GLAStingerSite");
+        let module = stealth_module(list, site).expect("a StealthUpdate");
+        receive_grant(list, ctx, site, module, true, 1).unwrap();
+        assert_eq!(frames_granted(list, site), 1);
+
+        // The last granted frame is used up now; `calcSleepTime` must see
+        // the module disabled and sleep forever rather than wake next frame.
+        ctx.frame = 1;
+        update_objects(list, ctx).unwrap();
+        assert!(!matches!(
+            list.objects[site].modules[module].state,
+            ModuleState::Stealth { enabled: true, .. }
+        ));
+        assert_eq!(
+            list.objects[site].modules[module]
+                .update
+                .expect("a schedule")
+                .next_call_frame(),
+            UPDATE_SLEEP_FOREVER
+        );
+    });
 }
 
 #[test]

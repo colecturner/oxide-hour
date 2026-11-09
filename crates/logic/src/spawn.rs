@@ -1112,6 +1112,28 @@ fn exit_supply_center(
             state.force_wanting = true;
         }
     }
+    // `SupplyCenterProductionExitUpdate::exitObjectViaDoor`: a stealthed
+    // supply center gives the new object a temporary stealth grant, unless
+    // its own stealth (a GPS scrambler's, say) should take precedence.
+    let frames = d.grant_temporary_stealth_frames;
+    if frames > 0 && list.objects[object].status & OBJECT_STATUS_STEALTHED != 0 {
+        let stealth = (0..list.objects[made].modules.len()).find(|&m| {
+            matches!(
+                module_data(list, ctx, made, m),
+                Some(ModuleData::StealthUpdate(_))
+            )
+        });
+        if let Some(stealth) = stealth {
+            let temporary = matches!(
+                list.objects[made].modules[stealth].state,
+                ModuleState::Stealth { frames_granted, .. } if frames_granted > 0
+            );
+            if temporary || list.objects[made].status & crate::death::status_bit("CAN_STEALTH") == 0
+            {
+                crate::stealth::receive_grant(list, ctx, made, stealth, true, frames)?;
+            }
+        }
+    }
     Ok(())
 }
 

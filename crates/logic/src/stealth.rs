@@ -224,7 +224,18 @@ pub(crate) fn update(
             }
         }
     }
-    Ok(UPDATE_SLEEP_NONE)
+    // `calcSleepTime`: a temporary grant cancelled during this update
+    // (a player order, or the last granted frame) turns the module off
+    // now, so this update must sleep forever rather than wake next frame.
+    let enabled = matches!(
+        list.objects[object].modules[module].state,
+        ModuleState::Stealth { enabled: true, .. }
+    );
+    Ok(if enabled {
+        UPDATE_SLEEP_NONE
+    } else {
+        UPDATE_SLEEP_FOREVER
+    })
 }
 
 /// `GarrisonContain::recalcApparentControllingPlayer` for a container a
