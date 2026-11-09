@@ -6092,6 +6092,14 @@ validation are not ported.
     demo traps, slow death and parked aircraft as well as in the places of
     finding 67; the call sites that retail writes with `getGroundHeight`
     keep the ground.
+72. `PhysicsBehavior::update` does not integrate a braking projectile's
+    velocity at all; only a braking non-projectile still moves in z
+    (`ea-PhysicsUpdate.cpp` 673-687), as the locomotor's braking cheat moves
+    a projectile straight to its goal. In `05-01-50` the TunnelDefender
+    missiles 504 and 505 otherwise sink by their z velocity from frames 3279
+    and 3280 and detonate at 3281 instead of the oracle's 3283.
+    `tools/retail_per_frame_crc.sh` produces the oracle's per-frame object
+    CRCs that showed it.
 
 ## Evidence and limitations
 

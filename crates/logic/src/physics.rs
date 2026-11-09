@@ -1488,6 +1488,21 @@ pub(crate) fn carrier_deck_height(
     0.0
 }
 
+/// `PhysicsBehavior::update`'s position integration. A braking object does
+/// not move by its velocity in x and y; a non-projectile braking object is
+/// still adjusted in z, while a braking projectile is not moved at all
+/// because the locomotor cheats it straight to the goal
+/// (`reference/ea-PhysicsUpdate.cpp:673-687`).
+fn integrate_position(status: u128, projectile: bool, pos: &mut [f32; 3], vel: [f32; 3]) {
+    if status & OBJECT_STATUS_BRAKING == 0 {
+        for i in 0..3 {
+            pos[i] += vel[i];
+        }
+    } else if !projectile {
+        pos[2] += vel[2];
+    }
+}
+
 /// `PhysicsBehavior::update` for an object not spinning, pushed or
 /// moving across the ground: gravity pulls it, the ground stops it (or
 /// keeps it, if it sticks to the ground), and the transform is set again,
@@ -1625,12 +1640,7 @@ pub(crate) fn update(
             }
             p.vel_mag = INVALID_VEL_MAG;
             let old_z = pos[2];
-            // Braking keeps x and y, which no velocity moves yet.
-            if status & OBJECT_STATUS_BRAKING == 0 {
-                new_pos[0] += p.vel[0];
-                new_pos[1] += p.vel[1];
-            }
-            new_pos[2] += p.vel[2];
+            integrate_position(status, projectile, &mut new_pos, p.vel);
             // Check when to clear the stunned status.
             if p.flags & IS_STUNNED != 0
                 && (p.vel.iter().all(|v| v.abs() < STUN_RELIEF_EPSILON) || !significantly_above)
@@ -1960,6 +1970,26 @@ mod tests {
                 [0x0000_0000, 0x0000_0000, 0x3F80_0000],
             ]
         );
+    }
+
+    /// A braking projectile keeps its position: retail adjusts only z for
+    /// a braking non-projectile, and no axis for a projectile, whose
+    /// locomotor cheats it to the goal (`reference/ea-PhysicsUpdate.cpp:673-687`).
+    /// 05-01-50's missiles 504/505 made the port's extra z step visible at
+    /// frame 3279.
+    #[test]
+    fn a_braking_projectile_keeps_its_position() {
+        let mut pos = [1.0, 2.0, 3.0];
+        integrate_position(OBJECT_STATUS_BRAKING, true, &mut pos, [4.0, 5.0, 6.0]);
+        assert_eq!(pos, [1.0, 2.0, 3.0]);
+
+        let mut pos = [1.0, 2.0, 3.0];
+        integrate_position(OBJECT_STATUS_BRAKING, false, &mut pos, [4.0, 5.0, 6.0]);
+        assert_eq!(pos, [1.0, 2.0, 9.0]);
+
+        let mut pos = [1.0, 2.0, 3.0];
+        integrate_position(0, true, &mut pos, [4.0, 5.0, 6.0]);
+        assert_eq!(pos, [5.0, 7.0, 9.0]);
     }
 
     /// The Golden Replay's debris 287 at frame 1594: the initial yaw from
