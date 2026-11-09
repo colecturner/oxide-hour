@@ -935,11 +935,22 @@ fn exit_stage(
     Ok(())
 }
 
-/// `ExitConditions::shouldExit`, or `GuardRetaliateExitConditions::
-/// shouldExit`: no goal ends the attack, as does an expiry, going outside
-/// the radius, or, for the retaliate machine, the attacker itself moving
-/// beyond the standard guard range from the center.
-fn should_exit(
+/// `ExitConditions::shouldExit`, `GuardRetaliateExitConditions::shouldExit`
+/// and `TunnelNetworkExitConditions::shouldExit`: a guard attack gives up
+/// when its goal is gone (`ATTACK_ExitIfNoUnitFound`), its duration is over
+/// (`ATTACK_ExitIfExpiredDuration`, which the port keeps as `expires`), its
+/// target leaves the stage's radius (`ATTACK_ExitIfOutsideRadius`), or, for
+/// the retaliate machine, the unit itself passes the standard guard range.
+/// The tunnel network guard gives up only when its time is over. Retail's
+/// `m_conditionsToConsider` mask is not in `GuardExit`: every non-tunnel
+/// guard stage includes the no-unit and outside-radius conditions, `expires`
+/// is its expired-duration flag, and the tunnel network machine tests only
+/// the expiry.
+///
+/// The guard state's update and `AIAttackState::onEnter` both call this; the
+/// latter installs the attack it is about to enter first, so the exit
+/// conditions read that attack's goal.
+pub(super) fn should_exit(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     now: u32,
@@ -952,19 +963,30 @@ fn should_exit(
     };
     let goal = attack.goal;
     let exit = state.exit;
-    let retaliate = state.retaliate;
+    let (retaliate, tunnel) = (state.retaliate, state.tunnel_network);
+
+    // `TunnelNetworkExitConditions::shouldExit`: the expiry alone, whatever
+    // the goal is doing.
+    if tunnel {
+        return Ok(now >= exit.give_up_frame);
+    }
+    // `ATTACK_ExitIfNoUnitFound`.
     let Some(goal) = list.find(goal) else {
         return Ok(true);
     };
+    // `ATTACK_ExitIfExpiredDuration`.
     if exit.expires && now >= exit.give_up_frame {
         return Ok(true);
     }
+    // `ATTACK_ExitIfOutsideRadius`.
     let [x, y, _] = list.objects[goal].position;
     let (dx, dy) = (x - exit.center[0], y - exit.center[1]);
     if dx * dx + dy * dy > exit.radius_sqr {
         return Ok(true);
     }
     if retaliate {
+        // `GuardRetaliateExitConditions`: never go beyond the standard
+        // guard radius.
         let [x, y, _] = list.objects[object].position;
         let (dx, dy) = (x - exit.center[0], y - exit.center[1]);
         let range = std_guard_range(list, ctx, object, module)?;

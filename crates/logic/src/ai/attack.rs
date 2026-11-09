@@ -491,11 +491,46 @@ fn on_enter_internal(
     goal: ObjectId,
     forced: bool,
 ) -> io::Result<Step> {
+    // `AIAttackState::onEnter`'s `m_attackParameters`, when a guard stage
+    // supplies its exit conditions: `AIGuardInnerState`'s already-true
+    // radius ends that stage's attack before it starts, and the guard goes
+    // on to the outer stage. The state is installed below so the guard's
+    // `should_exit` reads this attack's goal.
+    let guard_attack = matches!(
+        ai(list, object, module)
+            .machine
+            .as_ref()
+            .expect("a machine")
+            .state,
+        AiStateId::Guard(_)
+    );
     let team = list.find(goal).map(|v| list.objects[v].team);
     let position = list
         .find(goal)
         .map_or([0.0; 3], |v| list.objects[v].position);
-    let pursue_move = new_move_to(list, object, module, [0.0; 3], true);
+    // `AIAttackPursueTargetState` and `AIAttackApproachTargetState` are
+    // `AIInternalMoveToState`s whose constructor leaves `m_waitingForPath`
+    // unset (`reference/ea-AIStateMachine.h:250-258`); only the base
+    // `onEnter` sets it from `ai->isWaitingForPath()`, after the attack
+    // state's own `computePath()` has run. An attack that owns its move
+    // (a guard stage through its discard/re-enter transition, or a plain
+    // attack state replacing the machine's state) starts clear, so the first
+    // compute can ask for its own path even while the AI waits for the
+    // discarded move's path, as `12-11-35`'s frame 3042 does. An attack
+    // embedded in an attack-move, hunt or follow path shares that state's
+    // move, so it keeps the AI's pending wait.
+    let owns_move = !matches!(
+        ai(list, object, module)
+            .machine
+            .as_ref()
+            .expect("a machine")
+            .state,
+        AiStateId::AttackMoveTo(_) | AiStateId::Hunt(_) | AiStateId::FollowWaypointPath(_)
+    );
+    let mut pursue_move = new_move_to(list, object, module, [0.0; 3], true);
+    if owns_move {
+        pursue_move.waiting_for_path = false;
+    }
     let approach_move = pursue_move.clone();
     let new_state = Box::new(AttackState {
         stage: AttackStage::Aim,
@@ -525,6 +560,17 @@ fn on_enter_internal(
         state => *state = AiStateId::Attack(new_state),
     }
     if !mood_allows_attack(list, ctx, object, module) {
+        return Ok(Step::Success);
+    }
+    // `AIAttackState::onEnter`: "if we've met the conditions specified by
+    // m_attackParameters, we consider ourselves successful." A guard's
+    // attack carries the stage's `ExitConditions`; one whose target already
+    // lies outside the stage's radius succeeds without asking for a path.
+    // The next stage's attack (see `AIGuardOuterState`) then asks for the
+    // path once, and the old locomotor goal and path keep the unit moving
+    // while that search is queued. `AIGuardRetaliate...` also gives up once
+    // it is beyond the standard guard range itself.
+    if guard_attack && super::guard::should_exit(list, ctx, ctx.frame, object, module)? {
         return Ok(Step::Success);
     }
     let thing = &ctx.things.templates[list.objects[object].template];

@@ -5978,6 +5978,23 @@ validation are not ported.
     (`ea-DozerAIUpdate.cpp` 1990-1999). Units without a dozer AI skip the
     idle, as the generic `privateRepair` is empty. `05-01-50` matches its
     recorded CRCs through frame 3300.
+60. `AIAttackState::onEnter` first asks its attack parameters' `shouldExit`
+    and succeeds at once when the conditions already hold
+    (`ea-AIStates.cpp` 5494-5508). A guard stage passes its exit conditions
+    (no unit, expired duration, outside the radius, and for retaliation the
+    standard guard range; the tunnel network guard tests only the expiry),
+    so an inner guard attack whose target already lies outside the inner
+    radius goes straight on to the outer stage without asking for a path.
+    The pursue and approach states are `AIInternalMoveToState`s whose
+    constructor does not set `m_waitingForPath` (`ea-AIStateMachine.h`
+    250-259); only the base `onEnter` copies `ai->isWaitingForPath()`, after
+    the attack's own `computePath`. The port starts that flag clear for an
+    attack that owns its move (a guard stage or an attack replacing the
+    machine's state) and keeps the AI's pending wait for an attack inside an
+    attack-move, hunt or follow path. The split is inferred: it reproduces
+    `12-11-35`'s frame-3042 guard attack, which matches its recorded CRCs
+    through frame 3100, and keeps a deploy-style unit on a follow path
+    packing up after its attack.
 
 ## Evidence and limitations
 
