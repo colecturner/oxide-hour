@@ -1394,12 +1394,37 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
         ]
     );
     assert_eq!(connected, 6_232);
-    assert_eq!(max_infos, 29_515);
+    // 2d88d1f added the three idle offsets AIStateMachine's constructor
+    // draws for its attack-move sub-machines before the main machine's
+    // (reference/ea-AIStates.cpp:690-696, :1328, :3518-3519, :4373-4374).
+    // The shifted stream changes later objects' build-variation picks
+    // (ThingFactory::newObject, reference/ea-ThingFactory.cpp:310-317);
+    // their footprints lower the pathfinder's peak cell-info use, on
+    // MD_USA01_CINE from 29,515 to 29,492.
+    assert_eq!(max_infos, 29_492);
     assert!(unknown_cells.is_empty());
     assert_eq!(current_locomotors, [10_796, 966, 0]);
     // After the frames: the objects off the map, and the units in a
-    // horde (with its weapon bonus).
-    assert_eq!((off_map, hordes), (8195, 15));
+    // horde (with its weapon bonus). The same shift moves each
+    // HordeUpdate's constructor wake, drawn from 1 to its update rate
+    // (reference/ea-HordeUpdate.cpp:160-171), so different units have
+    // counted their horde by these three frames.
+    //
+    // The 66 fewer off-map objects are one fewer slave on each of 66
+    // GLAStingerSite, GC_Chem_GLAStingerSite and GLATunnelNetwork
+    // producers (41 GLAInfantryStingerSoldier, 24
+    // GLAInfantryTunnelDefender and 1 GC_Chem_GLAInfantryStingerSoldier
+    // across USA05_EndsConflict, its INTRO and INTRO_N variants, USA04
+    // and USA06). The old same-frame physics wake let those spawners'
+    // first update slip from frame 1 to frame 2, where two replacement
+    // times were due and `SpawnBehavior` spawned two slaves at once
+    // (crates/logic/src/spawn.rs:154-179). Retail's PhysicsBehavior
+    // constructor wakes next frame (reference/ea-PhysicsUpdate.cpp:234-236),
+    // which `friend_awakenUpdateModule` stores as now + 1 while the object
+    // is still being made (reference/ea-GameLogic.cpp:3034-3045); the
+    // spawners then first update on frame 1, when only the first
+    // replacement time is due.
+    assert_eq!((off_map, hordes), (8129, 9));
     // Progress of the frame loop: the module update each map first needs.
     let blocked: Vec<_> = blocked
         .iter()
