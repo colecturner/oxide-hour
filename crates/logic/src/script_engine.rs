@@ -1456,9 +1456,13 @@ impl ScriptEngine {
     }
 }
 
-/// `ConvertDurationFromMsecsToFrames`.
-fn msecs_to_frames(msecs: f32) -> f32 {
-    msecs * LOGICFRAMES_PER_MSEC
+/// `REAL_TO_INT_CEIL(ConvertDurationFromMsecsToFrames(seconds*1000))` as
+/// retail compiles it in `setTimer` and `adjustTimer` (0x57c990 and
+/// 0x57cb70): the seconds times `LOGICFRAMES_PER_MSEC_REAL` first, then
+/// times 1000, each product a float. 97 seconds are 2910 frames this way,
+/// not the 2911 of `97000 * 0.03`.
+fn seconds_timer_frames(seconds: f32) -> i32 {
+    partition::real_to_int_ceil((seconds * LOGICFRAMES_PER_MSEC) * 1000.0)
 }
 
 /// `setTimer`: real seconds become frames, rounded up; a random one draws
@@ -1476,7 +1480,7 @@ fn set_timer(
             let high = a.parameters[2].real;
             value = ctx.random.inclusive_i32(value as i32, high as i32) as f32;
         }
-        partition::real_to_int_ceil(msecs_to_frames(value * 1000.0))
+        seconds_timer_frames(value)
     } else {
         let mut value = a.parameters[1].int;
         if random {
@@ -1605,8 +1609,7 @@ pub(crate) fn execute_actions(
                 }
                 let e = engine(list);
                 let at = e.allocate_counter(&a.parameters[1].string);
-                e.counters[at].value +=
-                    partition::real_to_int_ceil(msecs_to_frames(value * 1000.0));
+                e.counters[at].value += seconds_timer_frames(value);
             }
             action::ENABLE_SCRIPT => {
                 let name = &a.parameters[0].string;
@@ -1703,6 +1706,15 @@ mod tests {
     #[test]
     fn a_millisecond_counter_uses_the_almost_one_ceiling() {
         // `REAL_TO_INT_CEIL(ConvertDurationFromMsecsToFrames(1000))`.
-        assert_eq!(partition::real_to_int_ceil(msecs_to_frames(1000.0)), 31);
+        assert_eq!(seconds_timer_frames(1.0), 31);
+    }
+
+    #[test]
+    fn a_seconds_timer_scales_by_the_frame_rate_before_the_thousand() {
+        // 97 * 0.03f rounds below 2.91, so the product stays below 2910
+        // and the almost-one ceiling gives 2910 (00-03-45's GLA
+        // expansion timer, retail frame 2910).
+        assert_eq!(seconds_timer_frames(97.0), 2910);
+        assert_eq!(seconds_timer_frames(120.0), 3601);
     }
 }

@@ -6464,6 +6464,14 @@ validation are not ported.
      00-41-30's TreePalm03 394 started two ulps slow, which showed after its
      bounce at frame 4197; the replay now matches its recorded CRCs through
      frame 4400.
+114. `ScriptEngine::setTimer` and `adjustTimer` turn seconds into frames
+     as (seconds × `LOGICFRAMES_PER_MSEC_REAL`) × 1000, each product a
+     float (`0x57c990`, `0x57cb70`), before the almost-one ceiling. A
+     97-second timer is then 2910 frames rather than the 2911 of
+     97000 × 0.03. 00-03-45's "GLA Random Initial Expansion4" expired a
+     frame late, which moved the GLA AI's expansion checks one frame and
+     shifted a supply stash's random approach angle at frame 4170; the
+     replay now matches its recorded CRCs through frame 4300.
 
 ## Evidence and limitations
 
