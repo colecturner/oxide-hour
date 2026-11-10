@@ -498,7 +498,7 @@ fn a_follow_path_reentry_keeps_the_previous_adjusts_flag() {
             panic!("not a follow path: {:?}", state_of(list, unit));
         };
         assert!(!state.move_to.adjusts_destination);
-        assert!(!machine(list, unit).follow_path_adjusts);
+        assert!(!machine(list, unit).follow_path_adjusts[0]);
 
         // The second path starts at a non-cell point. The reused state
         // object still has `m_adjustDestinations == false`, so the first

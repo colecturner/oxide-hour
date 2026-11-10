@@ -972,17 +972,23 @@ pub struct AiMachine {
     pub idle_initial_sleep_offset: u16,
     pub idle_inited: bool,
     /// `AIInternalMoveToState::m_adjustDestinations` of the machine's
-    /// `AIFollowPathState` object. Retail makes that state once and reuses
-    /// it, so entering a new follow path inherits whether the previous one
-    /// could still adjust its destination. `AIInternalMoveToState`'s
-    /// constructor starts it true.
-    pub follow_path_adjusts: bool,
+    /// `AI_FOLLOW_PATH` and `AI_FOLLOW_EXITPRODUCTION_PATH` objects (two
+    /// `AIFollowPathState`s), indexed by whether it is the exit production
+    /// path. Retail makes each state once and reuses it, so entering a new
+    /// follow path inherits whether the previous one could still adjust its
+    /// destination. `AIInternalMoveToState`'s constructor starts it true.
+    pub follow_path_adjusts: [bool; 2],
     /// The machine's one `AIAttackMoveToState` object keeps
     /// `m_pathGoalPosition`, `m_blockedRepathTimestamp` and
     /// `m_pathTimestamp` from its last use, whatever states ran since: the
     /// values as it was last updated or left, or `None` before its first
     /// use (the constructor's zeros).
     pub attack_move_instance: Option<([f32; 3], u32, u32)>,
+    /// `AIFollowPathState::m_retryCount` of the machine's `AI_FOLLOW_PATH`
+    /// and `AI_FOLLOW_EXITPRODUCTION_PATH` objects. The constructor sets 10
+    /// and `onEnter` never resets it, so a machine has ten failed points in
+    /// all, not ten per path.
+    pub follow_path_retry_count: [i32; 2],
     /// `AI_ATTACK_MOVE_TO`'s `AIAttackMoveStateMachine` idle state's
     /// `m_initialSleepOffset`, drawn when `AIStateMachine`'s constructor
     /// defines that state. Retail reads it through the sub-machine's
@@ -1839,8 +1845,9 @@ impl Module {
             state.machine = Some(AiMachine {
                 idle_initial_sleep_offset: offset as u16,
                 idle_inited: true,
-                follow_path_adjusts: true,
+                follow_path_adjusts: [true; 2],
                 attack_move_instance: None,
+                follow_path_retry_count: [10; 2],
                 attack_move_idle_sleep_offset,
                 attack_follow_team_idle_sleep_offset,
                 attack_follow_individuals_idle_sleep_offset,

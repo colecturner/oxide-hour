@@ -794,10 +794,11 @@ fn enter_follow_path(
         enter_idle(list, ctx, object, module);
         return Ok(());
     }
-    let adjusts = machine(list, object, module).follow_path_adjusts;
-    let state = follow_path_on_enter(list, ctx, object, module, exit_production, adjusts)?;
+    let adjusts = machine(list, object, module).follow_path_adjusts[usize::from(exit_production)];
+    let mut state = follow_path_on_enter(list, ctx, object, module, exit_production, adjusts)?;
     let machine = machine(list, object, module);
-    machine.follow_path_adjusts = state.move_to.adjusts_destination;
+    state.retry_count = machine.follow_path_retry_count[usize::from(exit_production)];
+    machine.follow_path_adjusts[usize::from(exit_production)] = state.move_to.adjusts_destination;
     machine.state = AiStateId::FollowPath(state);
     Ok(())
 }
@@ -909,9 +910,16 @@ pub(super) fn follow_path_status(
     let state = follow_state(list, object, module);
     if status == MoveStatus::Failed && state.retry_count > 0 {
         state.retry_count -= 1;
+        // The retries belong to the machine's state object, not this entry.
+        let (retries, exit_production) = (state.retry_count, state.exit_production);
+        let machine = machine(list, object, module);
+        if matches!(machine.state, AiStateId::FollowPath(_)) {
+            machine.follow_path_retry_count[usize::from(exit_production)] = retries;
+        }
     } else {
         state.index += 1;
     }
+    let state = follow_state(list, object, module);
     let mut index = state.index as usize;
     while let Some(pos) = path.get(index) {
         let (dx, dy) = (pos[0] - x, pos[1] - y);
@@ -959,11 +967,9 @@ pub(super) fn follow_path_status(
     // The machine's `AIFollowPathState` object is made once, so the flag
     // it leaves here is the one the next follow path inherits. A jet's
     // wrapped follow path is a different state object and does not touch it.
-    if matches!(
-        &machine(list, object, module).state,
-        AiStateId::FollowPath(_)
-    ) {
-        machine(list, object, module).follow_path_adjusts = adjusts;
+    if let AiStateId::FollowPath(state) = &machine(list, object, module).state {
+        let kind = usize::from(state.exit_production);
+        machine(list, object, module).follow_path_adjusts[kind] = adjusts;
     }
     request_path(list, ctx, object, module, goal, adjusts)?;
     Ok(MoveStatus::Continue)

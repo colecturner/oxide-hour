@@ -6333,6 +6333,15 @@ validation are not ported.
      move failed instead of retrying, the dozer went idle, and it started
      building. The full logic CRC now matches every frame through 5300,
      and the first recorded mismatch moves from 5300 to 5500.
+101. `AI_FOLLOW_PATH` and `AI_FOLLOW_EXITPRODUCTION_PATH` are two
+     `AIFollowPathState` objects. Each keeps its own `m_adjustDestinations`
+     and `m_retryCount`: the constructor sets 10 retries and `onEnter`
+     never resets them, so a machine gets ten failed points in all, not ten
+     per path (`reference/ea-AIStateMachine.h:814-819`,
+     `reference/ea-AIStates.cpp:3342-3344`). The port's one shared adjust
+     flag became one per state object. `!Golden Replay #1`'s first recorded
+     mismatch moves from 4400 to 7900. A jet's wrapped follow path is still
+     made fresh.
 
 ## Evidence and limitations
 
