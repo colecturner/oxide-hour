@@ -781,8 +781,11 @@ fn turret_aim_update(
             let z = position[2] - o.position[2] - max_height_above_position(o) / 2.0;
             let (x, y) = (position[0] - o.position[0], position[1] - o.position[1]);
             let length = (x * x + y * y + z * z).sqrt();
+            // The `asin` argument's `v.length()` adds y² and z² before x²
+            // (0x77ff7a-0x77ff91); the test and the ground pitch's add
+            // x² and y² first.
             let actual = if length > 0.0 {
-                iron_dunes_core::fast_math::x87_asin(z / length)
+                iron_dunes_core::fast_math::x87_asin(z / ((y * y + z * z) + x * x).sqrt())
             } else {
                 0.0
             };
@@ -855,8 +858,11 @@ fn turret_aim_position_update(
             let z = position[2] - o.position[2] - max_height_above_position(o) / 2.0;
             let (x, y) = (position[0] - o.position[0], position[1] - o.position[1]);
             let length = (x * x + y * y + z * z).sqrt();
+            // The `asin` argument's `v.length()` adds y² and z² before x²
+            // (0x77ff7a-0x77ff91); the test and the ground pitch's add
+            // x² and y² first.
             let actual = if length > 0.0 {
-                iron_dunes_core::fast_math::x87_asin(z / length)
+                iron_dunes_core::fast_math::x87_asin(z / ((y * y + z * z) + x * x).sqrt())
             } else {
                 0.0
             };

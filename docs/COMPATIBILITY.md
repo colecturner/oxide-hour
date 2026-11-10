@@ -6422,6 +6422,12 @@ validation are not ported.
      only raise health to a positive value discard the flag. In `00-03-45`
      frame 4168 a scaffold airfield killed by tunnel defenders still
      blocked their guard point, and their goal cells moved.
+108. `TurretAIAimTurretState::update` divides the pitch's `v.z` by a
+     `v.length()` that adds y² and z² before x² (`0x77ff7a`-`0x77ff91`);
+     the length tested against zero and the ground pitch's length add x²
+     and y² first. Kana's first Dragon tank flame projectile, 421, otherwise
+     leaves one ulp off at frame 3538, and Kana matches its recorded CRCs
+     through frame 4800.
 
 ## Evidence and limitations
 
