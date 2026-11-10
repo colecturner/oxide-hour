@@ -4344,6 +4344,26 @@ fn find_closest_free_point(
     closest.map(|(i, _)| i)
 }
 
+/// `GarrisonContain::calcBestGarrisonPosition` of an enclosing garrison: the
+/// free point, for the building's damage, closest to the target. Points not
+/// yet loaded are all at the origin, as the constructor zeroes them.
+pub(crate) fn calc_best_garrison_position(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    container: usize,
+    target: [f32; 3],
+) -> Option<[f32; 3]> {
+    let (module, _) = garrison_module(list, ctx, container)?;
+    let ModuleState::Garrison(state) = &list.objects[container].modules[module].state else {
+        return None;
+    };
+    let condition = find_condition_index(list, container);
+    match state.points.as_deref() {
+        Some(p) => find_closest_free_point(p, condition, target).map(|i| p.positions[condition][i]),
+        None => Some([0.0; 3]),
+    }
+}
+
 fn dist_sqr_3d(a: [f32; 3], b: [f32; 3]) -> f32 {
     let d = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
     d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
@@ -4561,10 +4581,9 @@ fn match_objects_to_garrison_points(
             };
             let mut valid = true;
             if let Some(ai) = crate::pathfind::ai_module(list, rider) {
-                let goal = crate::ai::ai(list, rider, ai)
-                    .machine
-                    .as_ref()
-                    .map_or(crate::object::INVALID_ID, |m| m.goal_object);
+                // `ai->getGoalObject()`: an attack keeps its victim in the
+                // port's attack state, not on the machine.
+                let goal = crate::ai::attack::goal_object(list, rider, ai);
                 if let Some(goal) = list.find(goal) {
                     valid = match crate::ai::attack::current_weapon_template(list, ctx, rider) {
                         Some(weapon) => {

@@ -578,6 +578,37 @@ pub fn is_within_attack_range(
     Ok(true)
 }
 
+/// `Weapon::isSourceObjectWithGoalPositionWithinAttackRange` at a victim:
+/// the bounding-circle distance across the ground as if the source stood at
+/// the goal (`getGoalDistanceSquared`), between the minimum and the range.
+fn is_within_attack_range_from(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    source: usize,
+    goal: [f32; 3],
+    target: usize,
+    weapon: &WeaponTemplate,
+) -> io::Result<bool> {
+    let (s, t) = (&list.objects[source], &list.objects[target]);
+    let dx = t.position[0] - goal[0];
+    let dy = t.position[1] - goal[1];
+    let actual = dx * dx + dy * dy;
+    let total = bounding_circle_radius(&s.geometry) + bounding_circle_radius(&t.geometry);
+    let mut dist_sqr = actual;
+    if total > 0.0 {
+        let shrunken = actual.sqrt() - total;
+        dist_sqr = if shrunken <= 0.0 {
+            0.0
+        } else {
+            shrunken * shrunken
+        };
+    }
+    let bonus = compute_bonus(list, ctx, source, weapon)?;
+    let range = attack_range(weapon, &bonus);
+    let minimum = (weapon.minimum_attack_range - RANGE_UNDERSIZE).max(0.0);
+    Ok(dist_sqr >= minimum * minimum && dist_sqr <= range * range)
+}
+
 /// `PartitionManager::iteratePotentialCollisions` at a source, asked whether
 /// it may hit one target: the source's geometry at its position, unrotated,
 /// against the target's at its own.
@@ -766,8 +797,30 @@ fn able_to_use_weapon_against(
     let thing = &ctx.things.templates[o.template];
     let mut within_range = false;
     if let Some(weapon) = weapons[0] {
-        within_range =
-            total_anti & anti != 0 && is_within_attack_range(list, ctx, source, victim, weapon)?;
+        if total_anti & anti != 0 {
+            // A rider of an enclosing garrison is tested as if at the free
+            // fire point closest to the victim; with none free, as never
+            // in range.
+            let enclosing_garrison = o.contained_by.filter(|&container| {
+                matches!(
+                    crate::contain::contain_module_data(list, ctx, container),
+                    Some(ModuleData::GarrisonContain(d)) if d.is_enclosing_container
+                )
+            });
+            within_range = match enclosing_garrison {
+                Some(container) => {
+                    let target = list.objects[victim].position;
+                    match crate::contain::calc_best_garrison_position(list, ctx, container, target)
+                    {
+                        Some(goal) => {
+                            is_within_attack_range_from(list, ctx, source, goal, victim, weapon)?
+                        }
+                        None => false,
+                    }
+                }
+                None => is_within_attack_range(list, ctx, source, victim, weapon)?,
+            };
+        }
         if !within_range
             && (is_kind_of(thing, "IMMOBILE")
                 || is_kind_of(thing, "SPAWNS_ARE_THE_WEAPONS")

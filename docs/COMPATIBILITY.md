@@ -6173,6 +6173,22 @@ validation are not ported.
     locomotor goal from frame 1742 to 1787. The port cleared only the path
     and kept moving on the old goal; with `destroy_path` the replay matches
     its recorded CRCs through frame 2200.
+82. `WeaponSet::getAbleToUseWeaponAgainstTarget` tests a rider of an
+    enclosing garrison from the free fire point closest to the victim
+    (`calcBestGarrisonPosition`, `community-WeaponSet.cpp` 703-714), with
+    the victim's bounding-circle distance as if the rider stood there
+    (`isSourceObjectWithGoalPositionWithinAttackRange`,
+    `community-Weapon.cpp` 2226; `getGoalDistanceSquared`). The rider's own
+    point is occupied, so it is never the one tested. Unloaded points are
+    all at the origin, as the constructor zeroes them. A contained rider out
+    of range there gets `ATTACKRESULT_INVALID_SHOT`. In Kana, tank hunter
+    383 at point 29 fails `cannotPossiblyAttackObject` at frame 3469
+    (from point 2 the victim is 231.3 away, range 230.25) and idles,
+    drawing its idle offset as retail does; the replay matches its recorded
+    CRCs through frame 3500. `outOfWeaponRangeObject` also logs to
+    `CRCDEBUG_LOG` before its victim and weapon checks, and the garrison's
+    `removeInvalidObjectsFromGarrisonPoints` reads the attack's victim as
+    `getGoalObject`.
 
 ## Evidence and limitations
 

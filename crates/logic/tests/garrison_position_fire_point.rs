@@ -659,3 +659,31 @@ fn an_object_victim_still_selects_and_keeps_its_best_fire_point() {
         assert!(close(position(list, gi), [130.0, 100.0, 0.0]));
     });
 }
+
+/// `WeaponSet::getAbleToUseWeaponAgainstTarget` tests a rider of an
+/// enclosing garrison as if at the free fire point closest to the victim
+/// (`calcBestGarrisonPosition`, `isSourceObjectWithGoalPositionWithinAttackRange`),
+/// not at its own position, and a contained rider out of range there cannot
+/// attack. The circles' radii are 4 and 4√2, the range 100 less a quarter
+/// cell.
+#[test]
+fn a_garrisoned_riders_range_is_from_the_closest_free_fire_point() {
+    use iron_dunes_logic::ai::mood::is_able_to_attack_specific_object;
+    with_game(|list, ctx, own, theirs| {
+        let bunker = spawn(list, ctx, b"Bunker", own, [100.0, 100.0, 0.0]);
+        let gi = spawn(list, ctx, b"GI", own, [110.0, 100.0, 0.0]);
+        // 95.5 from the east point, 125.5 from the bunker's center.
+        let near = spawn(list, ctx, b"Victim", theirs, [235.157, 100.0, 0.0]);
+        // 120.3 from the east point.
+        let far = spawn(list, ctx, b"Victim", theirs, [260.0, 100.0, 0.0]);
+        enter(list, ctx, bunker, gi);
+        assert!(garrison_points(list, bunker).is_some());
+        assert!(!at_point(list, bunker, gi));
+        assert!(close(position(list, gi), [100.0, 100.0, 0.0]));
+        let can = |list: &ObjectList, ctx: &NewObjectContext<'_>, victim| {
+            is_able_to_attack_specific_object(list, ctx, gi, victim, CommandSource::Script).unwrap()
+        };
+        assert!(can(list, ctx, near));
+        assert!(!can(list, ctx, far));
+    });
+}

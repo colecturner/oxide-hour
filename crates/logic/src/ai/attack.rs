@@ -1507,6 +1507,12 @@ pub(super) fn out_of_weapon_range(
     module: usize,
     goal: ObjectId,
 ) -> io::Result<bool> {
+    // Logged before the victim and weapon checks, as `AIStates.cpp` does.
+    crate::logic_crc::with_crc_debug(|debug| {
+        if let Some(debug) = debug {
+            debug.log("outOfWeaponRangeObject()".to_string());
+        }
+    });
     let Some(victim) = list.find(goal) else {
         return Ok(false);
     };
