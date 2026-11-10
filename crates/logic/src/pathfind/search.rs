@@ -2456,8 +2456,9 @@ fn internal_find_path(
     let mut zone1 = zones.effective_zone(surfaces, s.crusher, pf.c(parent).zone);
     let mut zone2 = zones.effective_zone(surfaces, s.crusher, pf.c(goal).zone);
     if (layer == LAYER_WALL && zone1 == 0) || (destination_layer == LAYER_WALL && zone2 == 0) {
-        pf.release(goal);
-        pf.release(parent);
+        // Retail returns here without releasing either cell, whose infos
+        // stay out of the pool (the community's fixed pathfinding releases
+        // them).
         return Ok(None);
     }
     // Into or out of a building, its terrain's zones.

@@ -6618,6 +6618,15 @@ validation are not ported.
      object only partly out of the fog is `OBJECTSHROUD_PARTIAL_CLEAR` and
      is rejected, so a human's idle unit skips an enemy at the fog's edge
      for one wholly in sight.
+136. `State::friend_checkForTransitions` keeps one static nesting counter
+     and fails once it reaches 20. Within one attack machine the first
+     check is at depth 1, so only 19 nested checks run. A unit that cycles
+     aim, pursue and approach in a single frame fails out before its
+     seventh range test, not after it (replay 366648, frame 3947).
+137. `Pathfinder::internalFindPath`'s wall-layer exits (`LAYER_WALL` with
+     zone 0 at the start or the goal) return without releasing the goal
+     and start cells' infos. Those infos stay out of the 30000-info pool,
+     as in retail; the community's fixed pathfinding releases them.
 
 ## Evidence and limitations
 

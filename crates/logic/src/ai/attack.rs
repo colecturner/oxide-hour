@@ -736,6 +736,11 @@ fn init_sub_state(
 /// into aim and fails out of the machine. An immobile unit's chase fails;
 /// a mobile portable structure that can attack only waits in aim, since a
 /// rider cannot steer its container.
+///
+/// Each step here is one nested `friend_checkForTransitions`, whose shared
+/// depth counter starts at 1 and fails the machine once it reaches 20: so
+/// 19 steps are checked, and a unit bouncing between aim and the chase
+/// within one frame fails out on the twentieth before testing its range.
 fn sub_transitions(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -743,7 +748,7 @@ fn sub_transitions(
     module: usize,
     mut step: Step,
 ) -> io::Result<Step> {
-    for _ in 0..20 {
+    for _ in 0..19 {
         let stage = attack(list, object, module).stage;
         match (step, stage) {
             (Step::Continue, AttackStage::Pursue | AttackStage::Approach) => {
