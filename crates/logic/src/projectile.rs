@@ -211,15 +211,26 @@ fn split_segment(p: &[[f32; 3]; 4]) -> ([[f32; 3]; 4], [[f32; 3]; 4]) {
     ([p[0], p0p1, left, middle], [middle, right, p2p3, p[3]])
 }
 
+/// `D3DXVec4Transform(v, s_bezBasisMatrix)`. D3DX picks its
+/// implementation by processor; with SSE it is `sse_D3DXVec4Transform`
+/// (0x8de730), which sums each column as
+/// `(v.x * row0 + v.y * row1) + (v.z * row2 + v.w * row3)` in single
+/// precision.
+fn bezier_basis_transform(v: [f32; 4]) -> [f32; 4] {
+    const BASIS: [[f32; 4]; 4] = [
+        [-1.0, 3.0, -3.0, 1.0],
+        [3.0, -6.0, 3.0, 0.0],
+        [-3.0, 3.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0, 0.0],
+    ];
+    std::array::from_fn(|i| {
+        (v[0] * BASIS[0][i] + v[1] * BASIS[1][i]) + (v[2] * BASIS[2][i] + v[3] * BASIS[3][i])
+    })
+}
+
 /// `BezierSegment::evaluateBezSegmentAtT`.
 fn evaluate_at(p: &[[f32; 3]; 4], t: f32) -> [f32; 3] {
-    let v = [t * t * t, t * t, t, 1.0];
-    let result = [
-        -v[0] + v[1] * 3.0 + v[2] * -3.0 + v[3],
-        v[0] * 3.0 + v[1] * -6.0 + v[2] * 3.0,
-        v[0] * -3.0 + v[1] * 3.0,
-        v[0],
-    ];
+    let result = bezier_basis_transform([t * t * t, t * t, t, 1.0]);
     let mut out = [0.0; 3];
     for (axis, o) in out.iter_mut().enumerate() {
         *o = p[0][axis] * result[0]
@@ -257,13 +268,13 @@ fn segment_points(p: &[[f32; 3]; 4], steps: i32) -> Vec<[f32; 3]> {
     let d3 = d * d2;
     let (mut current, mut dq, mut ddq, mut dddq) = (p[0], [0.0; 3], [0.0; 3], [0.0; 3]);
     for axis in 0..3 {
-        let [x, y, z, w] = [p[0][axis], p[1][axis], p[2][axis], p[3][axis]];
-        let a = -x + y * 3.0 + z * -3.0 + w;
-        let b = x * 3.0 + y * -6.0 + z * 3.0;
-        let c = x * -3.0 + y * 3.0;
-        dq[axis] = a * d3 + b * d2 + c * d;
-        ddq[axis] = 6.0 * a * d3 + 2.0 * b * d2;
-        dddq[axis] = 6.0 * a * d3;
+        let [a, b, c, _] = bezier_basis_transform([p[0][axis], p[1][axis], p[2][axis], p[3][axis]]);
+        // The compiled `start` (0x7ca930) adds the first two terms last to
+        // first and scales `a * d3` by 6 after the product.
+        let (bd2, ad3) = (b * d2, a * d3);
+        dq[axis] = (c * d + bd2) + ad3;
+        ddq[axis] = (bd2 + bd2) + ad3 * 6.0;
+        dddq[axis] = ad3 * 6.0;
     }
     for _ in 0..steps {
         out.push(current);
@@ -689,7 +700,9 @@ pub(crate) fn update(
             let moved_sqr = delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2];
             if moved_sqr > 0.1 {
                 let moved = moved_sqr.sqrt().min(data.flight_path_adjust_dist_per_frame);
-                let delta = normalize(delta);
+                // `Coord3D::normalize`: over the square root, not
+                // `Vector3`'s inverse square root.
+                let delta = crate::terrain::normalize(delta);
                 let state = dumb_mut(list, object, module);
                 for (end, d) in state.flight_path_end.iter_mut().zip(delta) {
                     *end += moved * d;
@@ -897,6 +910,15 @@ pub(crate) fn update_height_die(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `sse_D3DXVec4Transform` adds the first two and the last two
+    /// products before the pair; summed left to right, the first basis
+    /// coefficient is one ulp further from zero (0xC3C7ED68).
+    #[test]
+    fn bezier_basis_sums_its_products_in_pairs() {
+        let v = [0xC4CB_6DA7, 0x4526_F9FD, 0x4516_8909, 0xC530_075D].map(f32::from_bits);
+        assert_eq!(bezier_basis_transform(v)[0].to_bits(), 0xC3C7_ED60);
+    }
 
     /// 05-01-50 object 517's launch transform at frame 3396. The oracle
     /// prints the 3x4 `Matrix3D`; the x axis is the normalized launch

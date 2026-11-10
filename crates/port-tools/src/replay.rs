@@ -458,6 +458,7 @@ pub fn run_replay(
 
     let mut list = ObjectList::default();
     list.group_move_click_to_gather_factor = data.global_data.group_move_click_to_gather_factor;
+    list.sell_percentage = data.global_data.sell_percentage;
     list.superweapon_restriction = game_info.superweapon_restriction;
     list.max_beacons_per_player = data.multiplayer.max_beacons_per_player;
     list.partition.init(&data.global_data, Some(&terrain));

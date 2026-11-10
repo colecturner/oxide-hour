@@ -296,7 +296,9 @@ pub struct ObjectList {
     pub sell_list: Vec<SellInfo>,
     /// `GlobalData::m_sellPercentage`, copied here because the sell
     /// assistant updates from the object list rather than from the global
-    /// data the original reads.
+    /// data the original reads. A fresh list has the stock 1.0; a caller
+    /// loading global data sets it from `GameData::global_data` (retail's
+    /// GameData.ini makes it 50%).
     pub sell_percentage: f32,
     /// `GlobalData::m_groupMoveClickToGatherFactor`, copied here for the
     /// same reason: `AIGroup::groupMoveToPosition` reads it, and the

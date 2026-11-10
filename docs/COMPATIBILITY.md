@@ -6221,6 +6221,24 @@ validation are not ported.
     column 3 first and third first. `Weapon::calcProjectileLaunchPosition`
     uses all three. `MissileAIUpdate::projectileFireAtObjectOrPosition`'s
     second inlined `Normalize`, after raising z, adds z² last.
+87. `BuildAssistant::update` refunds a sold structure with no `RefundValue`
+    at `calcCostToBuild × GlobalData::m_sellPercentage`, and retail's
+    GameData.ini sets `SellPercentage = 50%`. Money is not in the logic CRC,
+    so a full refund went unnoticed until it paid for production retail
+    refused: in 12-11-35, player 3 sells its 2000-cost command center at
+    frame 668, and with 1000 rather than 2000 back it cannot afford the
+    second Gattling queued at 3245.
+88. `DumbProjectileBehavior`'s constructor sets no wake frame, so
+    `registerObject` lists it for the current frame and a shell fired from
+    an earlier module's update takes its first flight step in the frame it
+    is made (12-11-35 shell 285, frame 4101).
+89. D3DX chooses `D3DXVec4Transform` by processor; on any SSE machine it is
+    `sse_D3DXVec4Transform` (0x8de730), which sums
+    `(x·row0 + y·row1) + (z·row2 + w·row3)` in single precision.
+    `BezFwdIterator::start` (0x7ca930) then sets
+    `dq = (c·d + b·d²) + a·d³`, `ddq = 2·(b·d²) + (a·d³)·6` and
+    `dddq = (a·d³)·6`. A dumb projectile's victim-following path shift uses
+    `Coord3D::normalize` (divide by the square root).
 
 ## Evidence and limitations
 

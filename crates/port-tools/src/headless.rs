@@ -639,6 +639,7 @@ where
 
     let mut list = ObjectList::default();
     list.group_move_click_to_gather_factor = data.global_data.group_move_click_to_gather_factor;
+    list.sell_percentage = data.global_data.sell_percentage;
     list.partition.init(&data.global_data, Some(&terrain));
     // `startNewGame`'s shroud, after the pathfinder's new map and before the
     // map objects load (`reference/ea-GameLogic.cpp:1727-1756`). A skirmish

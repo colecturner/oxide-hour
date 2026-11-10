@@ -2478,11 +2478,10 @@ impl Module {
                 });
                 ModuleState::Scheduled
             }
-            // DumbProjectileBehavior.cpp: it must not sleep.
-            ModuleData::DumbProjectileBehavior(_) => {
-                wake(UPDATE_SLEEP_NONE);
-                ModuleState::DumbProjectile(Box::default())
-            }
+            // DumbProjectileBehavior.cpp: its constructor sets no wake
+            // frame, so `registerObject` lists it for the frame it is made
+            // in, and a shell fired from an earlier update moves that frame.
+            ModuleData::DumbProjectileBehavior(_) => ModuleState::DumbProjectile(Box::default()),
             // HeightDieUpdate.cpp: its constructor sets no wake frame, so
             // it starts on the first frame with no timer and no last
             // position.
