@@ -38,6 +38,11 @@ Inspect `git status` and `git diff` first. Preserve all pre-existing edits and
 do not reset, stash, commit, or push them without explicit instructions. The
 live status, not a remembered file list, says what is pending.
 
-Use focused regression tests for a subsystem, then the relevant CI checks in
-.github/workflows: formatting, Clippy, reference-fixture regeneration and debug
-and release workspace tests. Record missing prerequisites or baseline failures.
+Use focused regression tests for a subsystem, then the local CI gate,
+`tools/ci_local.sh`: formatting, Clippy, reference-fixture regeneration and
+debug and release workspace tests (the same steps as
+.github/workflows/check.yml, which only runs when started by hand). For replay
+parity also run `tools/replay_progress.sh`, and for broad behaviour changes
+`tools/skirmish_matrix.sh`. Do not rely on GitHub Actions: push only work that
+passed the local gate, and batch pushes. Record missing prerequisites or
+baseline failures.

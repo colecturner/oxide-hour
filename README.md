@@ -49,6 +49,13 @@ dependencies.
 cargo test --workspace
 ```
 
+The full gate (formatting, Clippy, fixture regeneration, debug and release
+tests) runs locally; GitHub Actions only runs it when started by hand:
+
+```sh
+tools/ci_local.sh
+```
+
 To also run the tests that read your own installation (read-only):
 
 ```sh

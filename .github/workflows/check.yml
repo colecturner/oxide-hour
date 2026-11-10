@@ -1,5 +1,7 @@
 name: Compatibility checks
-on: [push, pull_request]
+# The gate is tools/ci_local.sh, run locally before pushing; this workflow
+# runs the same checks only when started by hand from the Actions tab.
+on: workflow_dispatch
 jobs:
   check:
     runs-on: ubuntu-24.04
