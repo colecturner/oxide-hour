@@ -88,7 +88,9 @@ pub(crate) fn is_in_attack_state(list: &ObjectList, object: usize, module: usize
 /// unit only if it may. Called by the AI, a team's common target comes first;
 /// before the next mood check, nothing; at it, the check after is set, with a
 /// random offset the first time. Then the closest enemy in the mood's range is
-/// looked for. A passive computer unit looks only at whoever last damaged it.
+/// looked for, a human's unit asked by the AI only within attack range and
+/// out of the fog. A passive computer unit looks only at whoever last
+/// damaged it.
 pub(crate) fn next_mood_target(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -184,7 +186,10 @@ pub(crate) fn next_mood_target(
         EnemySearch {
             range,
             attack_buildings,
-            within_range_and_clear: is_human,
+            // `AI::WITHIN_ATTACK_RANGE` and `AI::UNFOGGED` are only for a
+            // human's unit asked by the AI: a forced retarget searches the
+            // whole mood range.
+            within_range_and_clear: called_by_ai && is_human,
             can_see: ctx.ai_data.attack_uses_line_of_sight
                 && is_kind_of(thing, "ATTACK_NEEDS_LINE_OF_SIGHT"),
             ignore_insignificant: ctx.ai_data.attack_ignore_insignificant_buildings,

@@ -6597,6 +6597,17 @@ validation are not ported.
      never considers, and went for the arms dealer instead (both scored 19,
      but the palace won on priority). The replay now matches through frame
      6600.
+132. `AIUpdateInterface::privateAttackMoveToPosition` gives the command's
+     shot limit to the weapon that is current once the state is entered.
+     Every caller passes no limit except `Object::doCommandButtonAtPosition`,
+     which passes its button's `MaxShotsToFire`.
+133. `getNextMoodTarget` adds `AI::WITHIN_ATTACK_RANGE` and `AI::UNFOGGED`
+     for a human's unit only when `calledByAI` is set. An attack-move whose
+     victim has just died retargets with `calledByAI` false, so it searches
+     its whole mood range. In Golden at frame 8312, six of a human player's
+     attack-moving GLA infantry lost their ranger target. In retail they
+     picked new victims outside weapon range, and `AIAttackState::onEnter`
+     reset their shot limits. The replay now matches through frame 9500.
 
 ## Evidence and limitations
 
