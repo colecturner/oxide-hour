@@ -118,7 +118,18 @@ pub(crate) fn can_crush_or_squish(
     object: usize,
     other: usize,
 ) -> bool {
-    can_crush_or_squish_test(list, ctx, object, other, true)
+    can_crush_or_squish_test(list, ctx, object, other, true, true)
+}
+
+/// `Object::canCrushOrSquish` with `TEST_SQUISH_ONLY`: a crusher that is
+/// not unmanned nor an ally squishes anything with `SquishCollide`.
+pub(crate) fn can_squish(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    other: usize,
+) -> bool {
+    can_crush_or_squish_test(list, ctx, object, other, true, false)
 }
 
 /// `Object::canCrushOrSquish` with `TEST_CRUSH_ONLY`: squishing aside.
@@ -128,7 +139,7 @@ pub(crate) fn can_crush(
     object: usize,
     other: usize,
 ) -> bool {
-    can_crush_or_squish_test(list, ctx, object, other, false)
+    can_crush_or_squish_test(list, ctx, object, other, false, true)
 }
 
 fn can_crush_or_squish_test(
@@ -137,6 +148,7 @@ fn can_crush_or_squish_test(
     object: usize,
     other: usize,
     squish: bool,
+    crush: bool,
 ) -> bool {
     let o = &list.objects[object];
     let crusher = ctx.things.templates[o.template].crusher_level;
@@ -153,7 +165,7 @@ fn can_crush_or_squish_test(
             ModuleKind::Behavior(i) => thing.behavior_modules[i].name == b"SquishCollide",
             _ => false,
         });
-    squishable || crusher > thing.crushable_level
+    squishable || crush && crusher > thing.crushable_level
 }
 
 /// `Pathfinder::checkDestination`: whether the unit can claim the cells around one. An aircraft that adjusts its

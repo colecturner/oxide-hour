@@ -6544,6 +6544,19 @@ validation are not ported.
      two-way path turns back instead of stopping. In 05-01-50, quad cannon
      548 reached the end of its path at frame 5825 without the draw; the
      replay now matches its recorded CRCs through frame 5900.
+125. `AIUpdateInterface::processCollision` has two branches the port
+     lacked. Panicking infantry (`AI_PANIC`) blocked by another unit bounce
+     off it. A unit at rest whose AI is dead, if it is infantry the other
+     unit can squish (`TEST_SQUISH_ONLY`: a crusher that is neither ally
+     nor unmanned, against a `SquishCollide`), lets physics push it, so
+     crushers shove corpses aside. In 00-03-45, quad cannon 524 drove into
+     dead tunnel defender 399 at frame 4414 and slid it west.
+126. `SalvageCrateCollide::doWeaponSet` sets and clears weapon-set flags
+     through `Object::setWeaponSetFlag` and `clearWeaponSetFlag`, which
+     reload the weapon set at once, so a salvager carries its upgraded
+     weapons into the next frame's CRC. Quad cannon 627 picked up crate
+     809 at 4438. With both fixes, 00-03-45 matches its recorded CRCs
+     through frame 4600.
 
 ## Evidence and limitations
 

@@ -1097,16 +1097,17 @@ fn salvage_do_armor_set(list: &mut ObjectList, other: usize) {
     }
 }
 
-/// `SalvageCrateCollide::doWeaponSet`: the first upgrade, then the second.
-fn salvage_do_weapon_set(list: &mut ObjectList, other: usize) {
+/// `SalvageCrateCollide::doWeaponSet`: the first upgrade, then the second,
+/// each flag change through `Object::setWeaponSetFlag` or
+/// `clearWeaponSetFlag`, which reload the weapon set at once.
+fn salvage_do_weapon_set(list: &mut ObjectList, ctx: &NewObjectContext<'_>, other: usize) {
     let one = set_flag_bit(&WEAPON_SET_NAMES, "CRATEUPGRADE_ONE");
     let two = set_flag_bit(&WEAPON_SET_NAMES, "CRATEUPGRADE_TWO");
-    let flags = &mut list.objects[other].weapon_set_flags;
-    if *flags & one != 0 {
-        *flags &= !one;
-        *flags |= two;
+    if list.objects[other].weapon_set_flags & one != 0 {
+        crate::object::clear_weapon_set_flag(list, ctx, other, one);
+        crate::object::set_weapon_set_flag(list, ctx, other, two);
     } else {
-        *flags |= one;
+        crate::object::set_weapon_set_flag(list, ctx, other, one);
     }
 }
 
@@ -1145,7 +1146,7 @@ fn execute_salvage_crate(
     } else if salvage_eligible_for_weapon_set(list, ctx, other)
         && salvage_test_weapon_chance(ctx, d)
     {
-        salvage_do_weapon_set(list, other);
+        salvage_do_weapon_set(list, ctx, other);
     } else if salvage_eligible_for_level(list, ctx, other) && salvage_test_level_chance(ctx, d) {
         crate::object::gain_exp_for_level(list, other, 1, true, ctx)?;
     } else {

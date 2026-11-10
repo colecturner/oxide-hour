@@ -13,8 +13,8 @@ use crate::ai::moving::{ai_move_to_position, point_on_path};
 use crate::game_logic::is_kind_of;
 use crate::locomotor::surface;
 use crate::minefield::bounding_circle_radius;
-use crate::module::CommandSource;
 use crate::module::{AiState, LocomotorGoalType, ModuleKind, ModuleState, LOCOMOTORSET_TAXIING};
+use crate::module::{AiStateId, CommandSource};
 use crate::object::{
     set_transform, NewObjectContext, Object, ObjectId, ObjectList, INVALID_ID, LAYER_GROUND,
     OBJECT_STATUS_DESTROYED,
@@ -642,8 +642,18 @@ fn process_collision(
         if !blocked_by(list, ctx, object, other)? {
             return Ok(false);
         }
-        // No unit panics as a game starts.
+        let kind = |list: &ObjectList, x: usize, name| {
+            is_kind_of(&ctx.things.templates[list.objects[x].template], name)
+        };
         let module = ai_module(list, object).expect("an AI module");
+        // Panicking infantry just bounce off others.
+        let panicking = matches!(
+            ai(list, object).and_then(|me| me.machine.as_ref()).map(|m| &m.state),
+            Some(AiStateId::Wander(w)) if w.panic
+        );
+        if kind(list, object, "INFANTRY") && panicking {
+            return Ok(true);
+        }
         ai_mut(list, object, module).is_blocked = true;
         let waiting = ai(list, other).is_some_and(|them| them.waiting_for_path);
         if other_moving && waiting {
@@ -658,9 +668,7 @@ fn process_collision(
         let id = list.objects[object].id;
         let moving_away =
             crate::ai::moving::is_moving_away_from(crate::ai::ai(list, other, other_module), id);
-        let kind =
-            |x: usize, name| is_kind_of(&ctx.things.templates[list.objects[x].template], name);
-        if !moving_away && kind(other, "INFANTRY") && !kind(object, "INFANTRY") {
+        if !moving_away && kind(list, other, "INFANTRY") && !kind(list, object, "INFANTRY") {
             // Patch 1.01: a busy unit is not told to move out of the way.
             if list.objects[other].status & OBJECT_STATUS_IS_USING_ABILITY != 0
                 || ai(list, other).is_some_and(|them| them.is_busy())
@@ -694,7 +702,16 @@ fn process_collision(
         // Otherwise it waits.
         return Ok(false);
     }
-    // No unit is dead as a game starts.
+    // Dead infantry get pushed around by crushers.
+    if ai(list, object).is_some_and(|me| me.is_ai_dead)
+        && is_kind_of(
+            &ctx.things.templates[list.objects[object].template],
+            "INFANTRY",
+        )
+        && crate::pathfind::destination::can_squish(list, ctx, other, object)
+    {
+        return Ok(true);
+    }
     let (a, b) = (list.objects[object].position, list.objects[other].position);
     let (dx, dy) = (a[0] - b[0], a[1] - b[1]);
     if other_moving || dx * dx + dy * dy >= PATHFIND_CELL_SIZE_F * PATHFIND_CELL_SIZE_F * 0.25 {
