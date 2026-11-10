@@ -167,8 +167,14 @@ fn trace_object(
     let mut text = machine.unwrap_or_default();
     text.truncate(700);
     eprintln!(
-        "trace {} {} {} victim {:?} {}",
-        ctx.frame, list.objects[object].id, when, state.current_victim, text
+        "trace {} {} {} victim {:?} source {:?} weapon {} {}",
+        ctx.frame,
+        list.objects[object].id,
+        when,
+        state.current_victim,
+        state.last_command_source,
+        list.objects[object].weapon_set.current,
+        text
     );
 }
 
