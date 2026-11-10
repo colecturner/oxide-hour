@@ -144,6 +144,109 @@ pub(super) fn is_out_of_ammo(
         .all(|w| w.get_status(now) == WeaponStatus::OutOfAmmo)
 }
 
+/// `WeaponSetConditionType`: `WSF_INVALID` (-1), then `WSF_NONE`,
+/// `WSF_FIRING`, `WSF_BETWEEN`, `WSF_RELOADING` and `WSF_PREATTACK`.
+pub(crate) const WSF_INVALID: u8 = u8::MAX;
+const WSF_NONE: u8 = 0;
+const WSF_FIRING: u8 = 1;
+const WSF_BETWEEN: u8 = 2;
+const WSF_RELOADING: u8 = 3;
+const WSF_PREATTACK: u8 = 4;
+
+const SLOT_LETTERS: [&str; 3] = ["A", "B", "C"];
+
+/// `s_allWeaponFireFlags[slot]`: the slot's firing, between-shots,
+/// reloading, pre-attack and using-weapon conditions.
+fn all_weapon_fire_flags(slot: usize) -> u128 {
+    let l = SLOT_LETTERS[slot];
+    [
+        "FIRING_",
+        "BETWEEN_FIRING_SHOTS_",
+        "RELOADING_",
+        "PREATTACK_",
+        "USING_WEAPON_",
+    ]
+    .iter()
+    .map(|p| crate::art::condition_bit(&format!("{p}{l}")))
+    .fold(0, |a, b| a | b)
+}
+
+/// `WeaponSet::getModelConditionForWeaponSlot`: the slot's condition for
+/// `a`, and `USING_WEAPON` for any but `WSF_NONE`.
+fn model_condition_for_weapon_slot(slot: usize, a: u8) -> u128 {
+    let l = SLOT_LETTERS[slot];
+    let prefix = match a {
+        WSF_FIRING => Some("FIRING_"),
+        WSF_BETWEEN => Some("BETWEEN_FIRING_SHOTS_"),
+        WSF_RELOADING => Some("RELOADING_"),
+        WSF_PREATTACK => Some("PREATTACK_"),
+        _ => None,
+    };
+    let mut flags = prefix.map_or(0, |p| crate::art::condition_bit(&format!("{p}{l}")));
+    if a != WSF_NONE {
+        flags |= crate::art::condition_bit(&format!("USING_WEAPON_{l}"));
+    }
+    flags
+}
+
+/// `Object::setFiringConditionForCurrentWeapon` (`ea-Object.cpp:1288-1296`):
+/// the current slot's fire conditions become firing.
+pub(crate) fn set_firing_condition_for_current_weapon(list: &mut ObjectList, object: usize) {
+    let o = &mut list.objects[object];
+    let slot = o.weapon_set.current;
+    o.module_conditions = (o.module_conditions & !all_weapon_fire_flags(slot))
+        | model_condition_for_weapon_slot(slot, WSF_FIRING);
+}
+
+/// `Object::adjustModelConditionForWeaponStatus` (`ea-Object.cpp:4707-4787`):
+/// each held slot's fire conditions follow its weapon, firing on the frame
+/// it shot, its status while attacking, and none otherwise or for any but
+/// the current slot. A slot changes only when its condition does.
+pub(crate) fn adjust_model_condition_for_weapon_status(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) {
+    let now = ctx.frame;
+    let o = &mut list.objects[object];
+    for slot in 0..3 {
+        let (status_bits, current) = (o.status, o.weapon_set.current);
+        let Some(weapon) = o.weapon_set.weapons[slot].as_mut() else {
+            o.last_weapon_condition[slot] = WSF_NONE;
+            continue;
+        };
+        let attacking = status_bits & status_bit("IS_ATTACKING") != 0;
+        let condition = if slot != current {
+            WSF_NONE
+        } else if weapon.last_fire_frame == now {
+            WSF_FIRING
+        } else if !attacking {
+            WSF_NONE
+        } else {
+            let status = weapon.get_status(now);
+            let mut condition = match status {
+                WeaponStatus::ReadyToFire | WeaponStatus::OutOfAmmo => WSF_NONE,
+                WeaponStatus::BetweenFiringShots => WSF_BETWEEN,
+                WeaponStatus::ReloadingClip => WSF_RELOADING,
+                WeaponStatus::PreAttack => WSF_PREATTACK,
+            };
+            if status == WeaponStatus::ReadyToFire
+                && condition == WSF_NONE
+                && status_bits & (status_bit("IS_AIMING_WEAPON") | status_bit("IS_FIRING_WEAPON"))
+                    != 0
+            {
+                condition = WSF_BETWEEN;
+            }
+            condition
+        };
+        if condition != o.last_weapon_condition[slot] {
+            o.last_weapon_condition[slot] = condition;
+            o.module_conditions = (o.module_conditions & !all_weapon_fire_flags(slot))
+                | model_condition_for_weapon_slot(slot, condition);
+        }
+    }
+}
+
 /// `WeaponSet::chooseBestWeaponForTarget`, preferring the most damage,
 /// the ready above the unready, and the primary on a tie. A locked weapon
 /// is kept.
@@ -585,7 +688,11 @@ fn on_enter_internal(
         return Ok(Step::Failure);
     };
     let source = ai(list, object, module).last_command_source;
-    if !choose_best_weapon(list, ctx, object, victim, source)? {
+    // `AIAttackState::chooseWeapon` adjusts the weapon conditions whether
+    // or not a weapon was found.
+    let found = choose_best_weapon(list, ctx, object, victim, source)?;
+    adjust_model_condition_for_weapon_status(list, ctx, object);
+    if !found {
         return Ok(Step::Failure);
     }
     let set = &mut list.objects[object].weapon_set;
@@ -602,6 +709,7 @@ fn on_enter_internal(
     let step = init_sub_state(list, ctx, object, module)?;
     if step == Step::Continue {
         list.objects[object].status |= status_bit("IS_ATTACKING");
+        list.objects[object].module_conditions |= crate::art::condition_bit("ATTACKING");
     }
     Ok(step)
 }
@@ -1300,6 +1408,9 @@ pub(super) fn fire_weapon(
             return Ok(Step::Failure);
         }
     }
+    // "must adjust the state BEFORE calling fireWeapon, for FX to work
+    // correctly" (`ea-AIStates.cpp:5234-5235`).
+    set_firing_condition_for_current_weapon(list, object);
     let continue_range =
         current_template(list, ctx, object).map_or(0.0, |w| w.continue_attack_range);
     fire_weapon_at_object(list, ctx, object, current, victim)?;
@@ -1431,6 +1542,7 @@ pub(super) fn fire_weapon_at_position(
     if !is_weapon_slot_ok_to_fire(list, ctx, object, module, turret) {
         return Ok(Step::Failure);
     }
+    set_firing_condition_for_current_weapon(list, object);
     let position = goal_position(list, object, module);
     if turrets_linked(list, ctx, object, module) {
         for slot in 0..3 {
@@ -1862,6 +1974,7 @@ pub(super) fn attack_step(
     // primary weapon (or the locked one), and the same sub-machine.
     if attack(list, object, module).goal == INVALID_ID {
         choose_best_weapon_for_position(list, ctx, object);
+        adjust_model_condition_for_weapon_status(list, ctx, object);
         let current = list.objects[object].weapon_set.current;
         if attack(list, object, module)
             .locked_weapon_on_enter
@@ -1922,7 +2035,9 @@ pub(super) fn attack_step(
         return Ok(Step::Failure);
     }
     let source = ai(list, object, module).last_command_source;
-    if !choose_best_weapon(list, ctx, object, victim, source)? {
+    let found = choose_best_weapon(list, ctx, object, victim, source)?;
+    adjust_model_condition_for_weapon_status(list, ctx, object);
+    if !found {
         return Ok(Step::Failure);
     }
     let current = list.objects[object].weapon_set.current;
@@ -1976,6 +2091,7 @@ pub(super) fn exit_attack(
         | status_bit("IS_AIMING_WEAPON")
         | status_bit("IS_ATTACKING")
         | status_bit("IGNORING_STEALTH"));
+    o.module_conditions &= !crate::art::condition_bit("ATTACKING");
     // `Object::clearLeechRangeModeForAllWeapons`: an aborted attack must not
     // leave a weapon with unlimited range.
     for weapon in o.weapon_set.weapons.iter_mut().flatten() {

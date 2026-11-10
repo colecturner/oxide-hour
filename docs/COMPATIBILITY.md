@@ -6369,6 +6369,28 @@ validation are not ported.
      damage lines, `classifyFence` steps, `get2DBounds`, `isPointOnWall`, the
      rectangle-collision helpers, the particle uplink swath and slow-death
      rotations.
+103. Pristine bones follow the compiled `HTreeClass` updates.
+     `Matrix3D::Multiply` (`0x8b7b40`) groups each row's sums as
+     `Matrix3D::mul` does, `Anim_Update` (`0x842680`) inlines the motion's
+     translate with the z and y products added before the x one
+     (`0x84277a`-`0x8427e3`), and turns the pivot with the out-of-line
+     `postMul` (`0x5e8df0`). `AdaptiveDeltaMotionChannelClass::Get_QuatVector`
+     always slerps towards the next frame, even with a ratio of 0
+     (`motchan.cpp:1245-1272`); raw channels at a whole frame return the
+     stored quaternion (`HRawAnimClass::Get_Orientation`, `0x8948d0`).
+104. A unit's weapon fire conditions are kept (`Object.cpp:125-148`,
+     `1288-1296`, `4707-4787`). `AIAttackState::chooseWeapon` calls
+     `adjustModelConditionForWeaponStatus` after choosing, found or not;
+     `AIAttackFireWeaponState::update` sets the current slot's `FIRING` and
+     `USING_WEAPON` conditions before it fires; the attack state sets
+     `ATTACKING` on entry and clears it on exit; and `AIDeadState::onEnter`
+     clears the fire conditions and `MOVING` (`DYING` is still not kept).
+     The drawable's state, and so the launch bone `getProjectileLaunchOffset`
+     reads, then matches retail's. A tunnel defender's missile in
+     `00-03-45` launched from its idle pose's bone, a few ULP from the
+     firing pose's; the replay's first recorded mismatch moves from 2500
+     to 3600. The mob-member, slaved, hack-internet and garrison-effect
+     uses of these conditions are not ported yet.
 
 ## Evidence and limitations
 

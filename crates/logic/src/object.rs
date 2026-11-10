@@ -149,6 +149,10 @@ pub struct Object {
     /// (`clearAndSetModelConditionState`), as far as they are kept: an
     /// open container's door and an animation-steered turn.
     pub module_conditions: u128,
+    /// `m_lastWeaponCondition`: each slot's last `WeaponSetConditionType`
+    /// that `adjustModelConditionForWeaponStatus` set, `WSF_INVALID` at
+    /// first (see [`crate::ai::attack::WSF_INVALID`]).
+    pub last_weapon_condition: [u8; 3],
     pub is_selectable: bool,
     pub is_receiving_difficulty_bonus: bool,
     /// `m_safeOcclusionFrame`.
@@ -762,6 +766,7 @@ pub fn new_object(
         weapon_bonus_condition: 0,
         time_and_weather: ctx.art.map_or(0, |art| art.borrow().time_and_weather),
         module_conditions: 0,
+        last_weapon_condition: [crate::ai::attack::WSF_INVALID; 3],
         is_selectable: is_kind_of(thing, "SELECTABLE"),
         // initObject: the script engine wants difficulty bonuses from the
         // start of every game.

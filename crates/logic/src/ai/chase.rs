@@ -1681,6 +1681,7 @@ pub fn ai_attack_position(
         }
         (set.current, set.lock)
     };
+    super::attack::adjust_model_condition_for_weapon_status(list, ctx, object);
     if locked != WeaponLock::NotLocked && list.objects[object].weapon_set.weapons[current].is_some()
     {
         attack(list, object, module).locked_weapon_on_enter = Some(current);
@@ -1712,6 +1713,7 @@ pub fn ai_attack_position(
     set_max_shot_count(list, object, max_shots);
     if step == Step::Continue {
         list.objects[object].status |= status_bit("IS_ATTACKING");
+        list.objects[object].module_conditions |= crate::art::condition_bit("ATTACKING");
     } else {
         exit_attack(list, ctx, object, module)?;
         super::moving::enter_idle(list, ctx, object, module);

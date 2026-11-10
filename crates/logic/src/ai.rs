@@ -186,6 +186,21 @@ pub(crate) fn update(
         machine.goal_path.clear();
         machine.sleep_till = 0;
         machine.state = AiStateId::Dead;
+        // `AIDeadState::onEnter`: dying objects are never firing or moving
+        // (`ea-AIStates.cpp:1484-1507`). `MODELCONDITION_DYING` is not kept.
+        let mut clear = crate::art::condition_bit("MOVING");
+        for name in [
+            "USING_WEAPON_",
+            "FIRING_",
+            "BETWEEN_FIRING_SHOTS_",
+            "RELOADING_",
+            "PREATTACK_",
+        ] {
+            for slot in ["A", "B", "C"] {
+                clear |= crate::art::condition_bit(&format!("{name}{slot}"));
+            }
+        }
+        list.objects[object].module_conditions &= !clear;
         sleep = UPDATE_SLEEP_NONE;
     }
     Ok(sleep.min(do_locomotor(list, ctx, object, module)?))
