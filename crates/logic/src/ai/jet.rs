@@ -661,8 +661,7 @@ pub(crate) fn intercept_command(
         list.objects[object].module_conditions &=
             !crate::art::condition_bit("ACTIVELY_CONSTRUCTING");
         if source == CommandSource::Player {
-            super::dozer::cancel_current_task(list, ctx, object)?;
-            super::dozer::reset_primary_machine(list, ctx, object);
+            super::dozer::player_command_cancels_task(list, ctx, object, module)?;
         }
     }
     if !super::deliver::is_accepting_commands(list, object, module) {

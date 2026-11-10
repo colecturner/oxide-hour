@@ -530,6 +530,31 @@ fn enter_primary_idle(
     check_idle_transitions(list, object, module);
 }
 
+/// The default arm of `DozerAIUpdate::aiDoCommand` and
+/// `WorkerAIUpdate::aiDoCommand` for a player's command, before the base
+/// command: `cancelTask(getCurrentTask())` and `resetToDefaultState`. The
+/// reset enters the idle state but checks no transitions; the machine's
+/// next update does, once the command has made the AI busy.
+pub(crate) fn player_command_cancels_task(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    if let Some(kind) = current_kind(list, object, module) {
+        clear_task(list, object, module, kind);
+        stop_cancelled_task(list, ctx, object, module)?;
+    }
+    let now = ctx.frame;
+    let d = dozer_mut(list, object, module);
+    d.primary = DozerPrimary::Idle;
+    d.goal = INVALID_ID;
+    d.idle_too_long_timestamp = now;
+    d.is_marked_as_idle = false;
+    set_weapon_set_flag(list, ctx, object, WEAPONSET_MINE_CLEARING_DETAIL);
+    Ok(())
+}
+
 /// `cancelTask(DOZER_TASK_BUILD)`, if it is pending: `internalCancelTask`,
 /// which stops the AI the way its kind does (a worker moves to where it
 /// stands, a dozer idles), and the machine's reset. The task to go back to
