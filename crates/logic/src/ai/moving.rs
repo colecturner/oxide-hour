@@ -1389,8 +1389,9 @@ pub(crate) fn update_move_to(
 /// (`AIInternalMoveToState::onExit` ends the move, and an ultra-accurate
 /// unit's final position is only for a saved game), its goal set where
 /// it is told, the command's source kept, and it enters
-/// `AI_ATTACK_MOVE_TO`. The current weapon's shots are left unlimited,
-/// as they are until an attack limits them. An assault transport's attack
+/// `AI_ATTACK_MOVE_TO`. The weapon current after that entry then gets the
+/// command's shot limit, no limit from everything but a command button
+/// ([`ai_attack_move_to_position_limited`]). An assault transport's attack
 /// move is not ported: its own `m_isAttackMove` re-issue state is not
 /// modelled.
 pub fn ai_attack_move_to_position(
@@ -1399,6 +1400,21 @@ pub fn ai_attack_move_to_position(
     object: usize,
     module: usize,
     pos: [f32; 3],
+    source: CommandSource,
+) -> io::Result<()> {
+    let unlimited = crate::weapon::NO_MAX_SHOTS_LIMIT;
+    ai_attack_move_to_position_limited(list, ctx, object, module, pos, unlimited, source)
+}
+
+/// [`ai_attack_move_to_position`] with the command's shot limit, as
+/// `Object::doCommandButtonAtPosition` passes its button's.
+pub fn ai_attack_move_to_position_limited(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    pos: [f32; 3],
+    max_shots: i32,
     source: CommandSource,
 ) -> io::Result<()> {
     // `AssaultTransportAIUpdate::aiDoCommand` resets its own state for a
@@ -1448,8 +1464,10 @@ pub fn ai_attack_move_to_position(
     }
     if locked_into_reinforcement_run(list, object, module) {
         // `privateAttackMoveToPosition`'s clear, goal and state are refused
-        // while the machine is locked; the command's source is still kept.
+        // while the machine is locked; the command's source and the
+        // weapon's shot limit are still set.
         ai_mut(list, object, module).last_command_source = source;
+        super::chase::set_max_shot_count(list, object, max_shots);
         return Ok(());
     }
     // Retail's `AI_ATTACK_MOVE_TO` state instance persists on the machine.
@@ -1485,6 +1503,7 @@ pub fn ai_attack_move_to_position(
             crate::module::AttackIdleMachine::AttackMove,
         );
         enter_idle(list, ctx, object, module);
+        super::chase::set_max_shot_count(list, object, max_shots);
         return Ok(());
     }
     // `AIAttackMoveToState::onEnter`'s `m_attackMoveMachine->clear();
@@ -1514,6 +1533,8 @@ pub fn ai_attack_move_to_position(
         attack: None,
     });
     wake_up_now(list, ctx, object, module);
+    // After the state is set, as `AIAttackState::onEnter` resets the limit.
+    super::chase::set_max_shot_count(list, object, max_shots);
     Ok(())
 }
 

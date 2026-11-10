@@ -1547,7 +1547,7 @@ fn position_mood_allows_attack(
 
 /// `privateAttackPosition`'s last step: the shot limit goes on the weapon
 /// that is current after the attack's entry, whether or not it ended there.
-fn set_max_shot_count(list: &mut ObjectList, object: usize, max_shots: i32) {
+pub(crate) fn set_max_shot_count(list: &mut ObjectList, object: usize, max_shots: i32) {
     let set = &mut list.objects[object].weapon_set;
     let current = set.current;
     if let Some(weapon) = set.weapons.get_mut(current).and_then(Option::as_mut) {

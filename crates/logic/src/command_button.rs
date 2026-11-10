@@ -331,7 +331,15 @@ pub fn do_command_button_at_position(
             crate::special_power::do_special_power_at_location(list, ctx, object, power, pos)?;
         }
         ("ATTACK_MOVE", Some(ai)) => {
-            crate::ai::moving::ai_attack_move_to_position(list, ctx, object, ai, pos, source)?;
+            crate::ai::moving::ai_attack_move_to_position_limited(
+                list,
+                ctx,
+                object,
+                ai,
+                pos,
+                b.max_shots_to_fire,
+                source,
+            )?;
         }
         ("STOP", Some(_)) => crate::ai_player::ai_idle_from(list, ctx, object, source)?,
         ("DOZER_CONSTRUCT", _) => {
