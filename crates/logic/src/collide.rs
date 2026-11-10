@@ -876,7 +876,8 @@ fn execute_hijack_crate(
         list.objects[object].status |=
             OBJECT_STATUS_NO_COLLISIONS | status_bit("MASKED") | status_bit("UNSELECTABLE");
     }
-    // `obj->leaveGroup()`: groups are not kept.
+    // `obj->leaveGroup()`.
+    list.leave_ai_group(object);
     if crate::pathfind::ai_module(list, object).is_some() {
         // By idling, the hijacker does not re-enter the target after this.
         crate::ai_player::ai_idle_from(list, ctx, object, CommandSource::Ai)?;

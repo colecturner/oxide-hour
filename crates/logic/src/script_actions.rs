@@ -751,8 +751,7 @@ fn merge_team(
     Ok(())
 }
 
-/// `aiFollowWaypointPath` with the normal locomotor set a script asks for
-/// (`leaveGroup` has no effect as groups are not kept).
+/// `aiFollowWaypointPath` with the normal locomotor set a script asks for.
 fn follow_waypoints(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1510,6 +1509,10 @@ pub(crate) fn execute_action(
             let unit = unit_named(list, &p[0].string);
             let goal = unit_named(list, &p[1].string);
             if let (Some(unit), Some(goal)) = (unit, goal) {
+                // doNamedEnterNamed leaves the unit's group first.
+                if ai_module_of(list, unit).is_some() {
+                    list.leave_ai_group(unit);
+                }
                 enter_with_normal_locomotors(list, ctx, unit, goal)?;
             }
             Ok(())
@@ -1524,10 +1527,10 @@ pub(crate) fn execute_action(
             Ok(())
         }
         action::NAMED_EXIT_ALL => {
-            // `doNamedExitAll`; `leaveGroup` has no effect as groups are
-            // not kept.
+            // `doNamedExitAll`: the transport leaves its group first.
             if let Some(transport) = unit_named(list, &p[0].string) {
                 if let Some(module) = ai_module_of(list, transport) {
+                    list.leave_ai_group(transport);
                     crate::spawn::choose_locomotor_set(
                         list,
                         ctx,
@@ -1763,6 +1766,7 @@ pub(crate) fn execute_action(
         action::NAMED_GUARD => {
             if let Some(unit) = unit_named(list, &p[0].string) {
                 if let Some(module) = ai_module_of(list, unit) {
+                    list.leave_ai_group(unit);
                     crate::spawn::choose_locomotor_set(
                         list,
                         ctx,
@@ -1983,6 +1987,8 @@ pub(crate) fn execute_action(
                         {
                             continue;
                         }
+                        // It leaves its group before the AI is looked up.
+                        list.leave_ai_group(member);
                         if let Some(module) = ai_module_of(list, member) {
                             crate::ai::hunt::ai_hunt(
                                 list,
@@ -2013,6 +2019,7 @@ pub(crate) fn execute_action(
             let area = crate::script_conditions::trigger_named(list, ctx, &p[1].string);
             if let (Some(unit), Some(area)) = (unit, area) {
                 if let Some(module) = ai_module_of(list, unit) {
+                    list.leave_ai_group(unit);
                     crate::spawn::choose_locomotor_set(
                         list,
                         ctx,
@@ -2065,6 +2072,7 @@ pub(crate) fn execute_action(
                 waypoint_location(ctx, &p[1].string),
             ) {
                 if let Some(module) = ai_module_of(list, unit) {
+                    list.leave_ai_group(unit);
                     crate::spawn::choose_locomotor_set(
                         list,
                         ctx,
@@ -2159,7 +2167,7 @@ pub(crate) fn execute_action(
         | action::TEAM_FACE_NAMED
         | action::TEAM_FACE_WAYPOINT => {
             // doNamedFaceNamed and the like; no waypoint queue is kept to
-            // clear, nor group to leave.
+            // clear. Each unit with an AI leaves its group.
             let units = match a.action_type {
                 action::NAMED_FACE_NAMED | action::NAMED_FACE_WAYPOINT => {
                     unit_named(list, &p[0].string).into_iter().collect()
@@ -2184,6 +2192,7 @@ pub(crate) fn execute_action(
             };
             for unit in units {
                 if let Some(module) = ai_module_of(list, unit) {
+                    list.leave_ai_group(unit);
                     crate::spawn::choose_locomotor_set(
                         list,
                         ctx,
@@ -2211,6 +2220,7 @@ pub(crate) fn execute_action(
             let victim = unit_named(list, &p[1].string);
             if let (Some(attacker), Some(victim)) = (attacker, victim) {
                 if let Some(module) = ai_module_of(list, attacker) {
+                    list.leave_ai_group(attacker);
                     crate::spawn::choose_locomotor_set(
                         list,
                         ctx,
@@ -2603,6 +2613,10 @@ pub(crate) fn execute_action(
             if let Some(unit) = unit_named(list, &p[0].string) {
                 let pos = list.objects[unit].position;
                 if let Some(way) = closest_waypoint_on_path(ctx, pos, &p[1].string) {
+                    // doNamedFollowWaypoints leaves the unit's group first.
+                    if ai_module_of(list, unit).is_some() {
+                        list.leave_ai_group(unit);
+                    }
                     follow_waypoints(list, ctx, unit, way, true)?;
                 }
             }
@@ -2843,6 +2857,7 @@ pub(crate) fn execute_action(
                 let pos = list.objects[unit].position;
                 if let Some(way) = closest_waypoint_on_path(ctx, pos, &p[1].string) {
                     if let Some(module) = ai_module_of(list, unit) {
+                        list.leave_ai_group(unit);
                         crate::spawn::choose_locomotor_set(
                             list,
                             ctx,
@@ -3185,8 +3200,8 @@ pub(crate) fn execute_action(
             Ok(())
         }
         action::NAMED_ATTACK_TEAM => {
-            // doNamedAttackTeam: the named unit leaves its group (not kept
-            // here), takes its normal locomotors and hunts the team.
+            // doNamedAttackTeam: the named unit leaves its group, takes its
+            // normal locomotors and hunts the team.
             let (Some(unit), Some(team)) = (
                 unit_named(list, &p[0].string),
                 team_named(list, ctx, &p[1].string),
@@ -3196,6 +3211,7 @@ pub(crate) fn execute_action(
             let Some(module) = ai_module_of(list, unit) else {
                 return Ok(());
             };
+            list.leave_ai_group(unit);
             crate::spawn::choose_locomotor_set(list, ctx, unit, module, LOCOMOTORSET_NORMAL);
             crate::ai::hunt::ai_attack_team(
                 list,

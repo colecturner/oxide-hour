@@ -6309,6 +6309,17 @@ validation are not ported.
     stayed in its one-member group 2698 after entering a container at
     15-07-24 frame 5083. Its first recorded mismatch moves from 5100 to
     5300, and the full CRC matches every frame through 5120.
+99. Script orders to a named unit leave its AI group before its
+    locomotor set is chosen, as retail's `leaveGroup` calls do:
+    - move to a waypoint, attack a unit, attack an area or a team;
+    - enter, exit all, guard;
+    - follow waypoints, plain or exact;
+    - the four face actions.
+
+    `Player::setUnitsShouldHunt` makes each unit leave its group before
+    the AI is looked up, and a hijacker leaves its group on entering the
+    vehicle. No corpus first mismatch moves. `doNamedFireWeaponFollowingWaypointPath`
+    is still not ported.
 
 ## Evidence and limitations
 
