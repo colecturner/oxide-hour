@@ -532,7 +532,7 @@ fn allowed_to_stealth(
             // getVelocityMagnitude caches the magnitude.
             if physics.vel_mag == INVALID_VEL_MAG {
                 let [x, y, z] = physics.vel;
-                physics.vel_mag = (x * x + y * y + z * z).sqrt();
+                physics.vel_mag = crate::physics::vel_magnitude_of([x, y, z]);
             }
             if physics.vel_mag > data.stealth_speed {
                 return Ok(false);

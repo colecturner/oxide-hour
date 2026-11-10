@@ -6277,6 +6277,19 @@ validation are not ported.
     force; `processCollision` does not tell busy infantry
     (`AIUpdateInterface::isBusy`) to move out of a vehicle's way
     (`reference/ea-AIUpdate.cpp:1486`, patch 1.01).
+96. A braking projectile's 3-D distance is summed as `(dz² + dx²) + dy²`
+    (`0x60590b-0x60591d`). `dz` comes from the position before the move
+    (`reference/ea-Locomotor.cpp:1004-1006`).
+    `getVelocityMagnitude` sums `(z² + y²) + x²`, both out of line
+    (`0x5a66c0`) and inlined in `onCollide`. `getAerodynamicFriction` adds
+    the extra friction and clamps it to [0, 0.99]. This adds 0.5
+    (ultra-accurate) to the air friction of a flyer without
+    `Apply2DFrictionWhenAirborne`. The test Chinooks' `Rotor` now sets that
+    flag, as the retail `ChinookLocomotor` does. A copy of the oracle
+    logging physics velocity in place of the transform showed that the
+    missile velocities matched, so the fault lay in the distance. With
+    these changes 15-07-24's full logic CRC matches every frame through
+    5000, and its first recorded mismatch moves from 4000 to 5100.
 
 ## Evidence and limitations
 

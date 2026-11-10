@@ -1245,7 +1245,7 @@ fn collide_force(
         let stiffness = ctx.minefield.structure_stiffness.clamp(0.01, 0.99);
         if p.vel_mag == INVALID_VEL_MAG {
             let [x, y, z] = p.vel;
-            p.vel_mag = (x * x + y * y + z * z).sqrt();
+            p.vel_mag = crate::physics::vel_magnitude_of([x, y, z]);
         }
         // MINBOUNCESPEED, in single precision.
         let min_bounce_speed = 1.0f32 / (30.0f32 * 5.0f32);
@@ -1293,12 +1293,20 @@ fn collide_force(
 }
 
 /// `getVelocityMagnitude`.
+/// The magnitude `getVelocityMagnitude` caches. Its compiled body, out of
+/// line (0x5a66c0) and inlined in `onCollide` (0x5a7026), sums
+/// `(z² + y²) + x²`, not the source's `x² + y² + z²`.
+pub(crate) fn vel_magnitude_of(vel: [f32; 3]) -> f32 {
+    let [x, y, z] = vel;
+    (z * z + y * y + x * x).sqrt()
+}
+
 pub(crate) fn velocity_magnitude(list: &mut ObjectList, object: usize, module: usize) -> f32 {
     let ModuleState::Physics(p) = &mut list.objects[object].modules[module].state else {
         unreachable!("a physics module");
     };
     if p.vel_mag == INVALID_VEL_MAG {
-        p.vel_mag = (p.vel[0] * p.vel[0] + p.vel[1] * p.vel[1] + p.vel[2] * p.vel[2]).sqrt();
+        p.vel_mag = vel_magnitude_of(p.vel);
     }
     p.vel_mag
 }
@@ -1643,7 +1651,10 @@ pub(crate) fn update(
                     }
                 }
             } else {
-                let aerodynamics = -data.aerodynamic_friction;
+                // `getAerodynamicFriction` adds the extra friction and clamps
+                // to [MIN_AERO_FRICTION, MAX_FRICTION] = [0, 0.99]
+                // (`reference/ea-PhysicsUpdate.cpp:283-289`).
+                let aerodynamics = -(data.aerodynamic_friction + p.extra_friction).clamp(0.0, 0.99);
                 for i in 0..3 {
                     p.accel[i] += p.vel[i] * aerodynamics;
                 }

@@ -176,7 +176,7 @@ fn physics_mut(list: &mut ObjectList, object: usize, p: usize) -> &mut Physics {
 pub(crate) fn velocity_magnitude(physics: &mut Physics) -> f32 {
     if physics.vel_mag == crate::physics::INVALID_VEL_MAG {
         let [x, y, z] = physics.vel;
-        physics.vel_mag = (x * x + y * y + z * z).sqrt();
+        physics.vel_mag = crate::physics::vel_magnitude_of([x, y, z]);
     }
     physics.vel_mag
 }
@@ -638,7 +638,8 @@ pub(crate) fn move_towards_position(
         return Ok(());
     }
     let thing = &ctx.things.templates[list.objects[object].template];
-    let (dx, dy) = (goal[0] - pos[0], goal[1] - pos[1]);
+    // `dz` too is taken here, before the move: projectiles brake with it.
+    let (dx, dy, dz) = (goal[0] - pos[0], goal[1] - pos[1], goal[2] - pos[2]);
     let dist = (dx * dx + dy * dy).sqrt();
     if dist > on_path_dist_to_goal {
         if !is_kind_of(thing, "PROJECTILE") && dist > 2.0 * on_path_dist_to_goal {
@@ -787,8 +788,9 @@ pub(crate) fn move_towards_position(
             // Projectiles never stop braking once they start, and cheat in
             // three dimensions.
             list.objects[object].status |= OBJECT_STATUS_BRAKING;
-            let dz = goal[2] - pos[2];
-            let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+            // The compiled sum adds dz² to the stored dx² before dy²
+            // (`0x60590b-0x60591d`): `(dz² + dx²) + dy²`.
+            let dist = (dz * dz + dx * dx + dy * dy).sqrt();
             let mut vel = velocity_magnitude(physics_mut(list, object, p));
             let min_vel = PATHFIND_CELL_SIZE_F / LOGICFRAMES_PER_SECOND;
             if vel < min_vel {

@@ -262,6 +262,7 @@ End
 Locomotor Rotor
   Surfaces = AIR
   Appearance = HOVER
+  Apply2DFrictionWhenAirborne = Yes
   ZAxisBehavior = SURFACE_RELATIVE_HEIGHT
   PreferredHeight = 10
   PreferredHeightDamping = 0.5

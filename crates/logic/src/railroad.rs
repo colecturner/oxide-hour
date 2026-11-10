@@ -986,7 +986,7 @@ pub(crate) fn on_collide(
     // leaves it standing.
     if p.vel_mag == INVALID_VEL_MAG {
         let [x, y, z] = p.vel;
-        p.vel_mag = (x * x + y * y + z * z).sqrt();
+        p.vel_mag = crate::physics::vel_magnitude_of([x, y, z]);
     }
     // It won't hurl infantry clear across the map.
     if !(infantry && p.vel_mag > 5.0) {
