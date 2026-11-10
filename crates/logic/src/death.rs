@@ -930,7 +930,13 @@ fn transport_on_removing_for_kill(
         module_data(list, ctx, container, module),
         Some(ModuleData::HelixContain(_))
     ) {
-        crate::weapon::set_weapon_bonus_condition(list, ctx, rider, WEAPONBONUSCONDITION_GARRISONED, false)?;
+        crate::weapon::set_weapon_bonus_condition(
+            list,
+            ctx,
+            rider,
+            WEAPONBONUSCONDITION_GARRISONED,
+            false,
+        )?;
     }
     Ok(())
 }

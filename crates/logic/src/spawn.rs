@@ -1993,7 +1993,13 @@ fn do_attack_logic(
     }
     let bonus_range = data.dist_to_target_to_grant_range_bonus as f32;
     if distance < bonus_range * bonus_range {
-        crate::weapon::set_weapon_bonus_condition(list, ctx, master, WEAPONBONUSCONDITION_DRONE_SPOTTING, true)?;
+        crate::weapon::set_weapon_bonus_condition(
+            list,
+            ctx,
+            master,
+            WEAPONBONUSCONDITION_DRONE_SPOTTING,
+            true,
+        )?;
     }
     Ok(())
 }
@@ -2185,7 +2191,13 @@ pub(crate) fn update_slaved(
     if data.stay_on_same_layer_as_master {
         set_slaved_layer(list, ctx, object, master)?;
     }
-    crate::weapon::set_weapon_bonus_condition(list, ctx, master, WEAPONBONUSCONDITION_DRONE_SPOTTING, false)?;
+    crate::weapon::set_weapon_bonus_condition(
+        list,
+        ctx,
+        master,
+        WEAPONBONUSCONDITION_DRONE_SPOTTING,
+        false,
+    )?;
     let target = ai_module(list, master)
         .map(|m| ai(list, master, m).current_victim)
         .filter(|&id| id != INVALID_ID)

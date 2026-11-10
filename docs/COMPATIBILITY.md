@@ -6459,6 +6459,11 @@ validation are not ported.
      own CRC at frame 4000 (`0x5EFD3840`) differs from the one all three
      players recorded (`0x527B134F`): the community build itself leaves
      1.04 somewhere in frames 3901-4000, and the port follows it there.
+113. `ToppleUpdate::onCollide` topples at the crusher's `vel.length()`,
+     inlined as (y² + z²) + x² (`0x6bf0e0`-`0x6bf0fc`). With x² first,
+     00-41-30's TreePalm03 394 started two ulps slow, which showed after its
+     bounce at frame 4197; the replay now matches its recorded CRCs through
+     frame 4400.
 
 ## Evidence and limitations
 

@@ -1767,8 +1767,9 @@ pub(crate) fn on_collide(
                         _ => unreachable!("a physics module"),
                     }
                 });
-                let speed =
-                    f64::from(vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]).sqrt() as f32;
+                // The inlined `Coord3D::length` adds y² and z² before x²
+                // (`0x6bf0e0`-`0x6bf0fc`).
+                let speed = ((vel[1] * vel[1] + vel[2] * vel[2]) + vel[0] * vel[0]).sqrt();
                 crate::topple::topple_object(list, ctx, object, direction, speed, 0)?;
             }
             continue;
