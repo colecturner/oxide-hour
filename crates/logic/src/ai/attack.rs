@@ -330,8 +330,10 @@ pub(super) fn choose_best_weapon(
     }
 }
 
-/// `CMD_DEFAULT_SWITCH_WEAPON`, the bit in a weapon set's sources.
-const CMD_DEFAULT_SWITCH_WEAPON: u32 = 1 << 4;
+/// `okSrcs & CMD_DEFAULT_SWITCH_WEAPON` in `chooseBestWeaponForTarget`
+/// masks with the enum's value, 4, not its bit (`1 << 4`): it tests the
+/// `FROM_AI` bit, so a slot the AI may choose is open to every source.
+const CMD_DEFAULT_SWITCH_WEAPON: u32 = 4;
 
 /// `StateMachine::getGoalPosition`.
 pub(super) fn goal_position(list: &ObjectList, object: usize, module: usize) -> [f32; 3] {

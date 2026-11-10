@@ -6608,6 +6608,11 @@ validation are not ported.
      attack-moving GLA infantry lost their ranger target. In retail they
      picked new victims outside weapon range, and `AIAttackState::onEnter`
      reset their shot limits. The replay now matches through frame 9500.
+134. `WeaponSet::chooseBestWeaponForTarget` tests a slot's command-source
+     mask with `okSrcs & CMD_DEFAULT_SWITCH_WEAPON`. That is the enum value
+     4, not the bit `1 << 4`, so it really tests `FROM_AI`. A slot the AI
+     may choose is therefore open to every command source, a player's
+     included.
 
 ## Evidence and limitations
 
