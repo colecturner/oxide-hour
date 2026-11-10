@@ -6436,6 +6436,14 @@ validation are not ported.
      garrison at frame 3884 restarts its machine gun's delay there. The CRC
      dump's `%g` rounds an exact tie away from zero, as the retail CRT does
      (`1945.625` prints `1945.63`).
+110. `DozerAIUpdate::aiDoCommand` and `WorkerAIUpdate::aiDoCommand` cancel
+     the task a dozer or worker is doing when any command other than
+     repair or resume construction comes from a player, and reset the
+     dozer machine, whose idle state turns mine clearing back on. The port
+     did this only for moves and paths; it is now in the shared command
+     hook. In `366648` a worker repairing a building is told to enter a
+     tunnel at frame 3890; it stops repairing and gets its mine-disarming
+     weapon at once.
 
 ## Evidence and limitations
 

@@ -652,6 +652,19 @@ pub(crate) fn intercept_command(
     command: AiCommand,
     source: CommandSource,
 ) -> io::Result<bool> {
+    if ai(list, object, module).dozer.is_some() {
+        // `DozerAIUpdate::aiDoCommand` and `WorkerAIUpdate::aiDoCommand`:
+        // any command stops it showing it builds. The default arm (repair
+        // and resume construction have their own and never come here) from
+        // a player cancels the task it is doing and resets its dozer
+        // machine; the base command follows.
+        list.objects[object].module_conditions &=
+            !crate::art::condition_bit("ACTIVELY_CONSTRUCTING");
+        if source == CommandSource::Player {
+            super::dozer::cancel_current_task(list, ctx, object)?;
+            super::dozer::reset_primary_machine(list, ctx, object);
+        }
+    }
     if !super::deliver::is_accepting_commands(list, object, module) {
         return Ok(true);
     }
