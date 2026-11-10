@@ -143,7 +143,13 @@ pub(crate) fn template<'a>(
 /// The object `IRON_DUNES_TRACE_OBJECT` names, if set: a development aid
 /// that prints its AI machine state on each AI update, for comparing a
 /// replay's divergence against the oracle's per-frame dump. Off by default.
-fn trace_object(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize, module: usize, when: &str) {
+fn trace_object(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    when: &str,
+) {
     static ID: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
     let id = ID.get_or_init(|| {
         std::env::var("IRON_DUNES_TRACE_OBJECT")
@@ -154,7 +160,10 @@ fn trace_object(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize, mo
         return;
     }
     let state = ai(list, object, module);
-    let machine = state.machine.as_ref().map(|m| format!("{:?} temp {:?}", m.state, m.temporary));
+    let machine = state
+        .machine
+        .as_ref()
+        .map(|m| format!("{:?} temp {:?}", m.state, m.temporary));
     let mut text = machine.unwrap_or_default();
     text.truncate(700);
     eprintln!(
