@@ -1752,7 +1752,13 @@ pub(crate) fn construct(
     list.objects[made].construction_percent = 0.0;
     let thing = &ctx.things.templates[plan];
     let health = crate::body::health(&list.objects[made]);
-    crate::body::internal_change_health(&mut list.objects[made], thing, &ctx.body, -health + 1.0);
+    // One hit point is not rubble.
+    let _ = crate::body::internal_change_health(
+        &mut list.objects[made],
+        thing,
+        &ctx.body,
+        -health + 1.0,
+    );
     new_build_task(list, ctx, dozer, made)?;
     Ok(made)
 }

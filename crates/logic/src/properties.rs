@@ -85,12 +85,13 @@ pub fn update_obj_values_from_map_properties(
     if let Some(name) = name {
         object.name = name;
     }
+    let mut rubble = false;
     if let Some(max) = max_hps.filter(|&max| max >= 0) {
         let change = MaxHealthChange::SameCurrentHealth;
-        body::set_max_health(object, thing, &ctx.body, max as f32, change);
+        rubble = body::set_max_health(object, thing, &ctx.body, max as f32, change);
     }
     if let Some(percent) = initial_health {
-        body::set_initial_health(object, thing, &ctx.body, percent);
+        rubble = body::set_initial_health(object, thing, &ctx.body, percent);
     }
     if let Some(level) = veterancy {
         if thing.is_trainable {
@@ -183,7 +184,9 @@ pub fn update_obj_values_from_map_properties(
     let weather = int(properties, ctx.name_keys.name_to_key(b"objectWeather"));
     let object = &mut list.objects[index];
     crate::art::apply_object_time_and_weather(&mut object.time_and_weather, time, weather);
-    Ok(())
+    // `setCorrectDamageState` ran in the health changes above; the
+    // pathfinder's half waits until the object is no longer borrowed.
+    body::reclassify_rubble(list, ctx, index, rubble)
 }
 
 /// `setScriptStatus`: a change of the disabled or unpowered bit disables or

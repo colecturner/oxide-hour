@@ -840,7 +840,8 @@ fn do_build_action(
         list.objects[goal].construction_percent += percent;
         let thing = &ctx.things.templates[plan];
         let health = max_health(&list.objects[goal]) / frames as f32;
-        internal_change_health(&mut list.objects[goal], thing, &ctx.body, health);
+        // Construction adds positive health, which is never rubble.
+        let _ = internal_change_health(&mut list.objects[goal], thing, &ctx.body, health);
         let id = list.objects[object].id;
         list.objects[goal].producer = id;
         list.objects[goal].builder = id;

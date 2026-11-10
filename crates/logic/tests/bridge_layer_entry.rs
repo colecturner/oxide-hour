@@ -435,7 +435,10 @@ PlayerTemplate FactionAmerica
 End
 ; The stock `GenericBridge` damage object is `ImmortalBody`, so this test's
 ; deck takes an `ActiveBody`; the rubble/repaired layer classification is the
-; same code either way.
+; same code either way. Its geometry is the stock one-unit box: an `ActiveBody`
+; structure turned to rubble is classified again as a rubble footprint
+; (`ActiveBody::setCorrectDamageState`), which a wide box would lay over the
+; ground at both ends.
 Object BridgeDeck
   KindOf = STRUCTURE IMMOBILE BRIDGE
   Body = ActiveBody ModuleTag_Body
@@ -445,8 +448,8 @@ Object BridgeDeck
   Behavior = BridgeBehavior ModuleTag_Bridge
   End
   Geometry = BOX
-  GeometryMajorRadius = 100.0
-  GeometryMinorRadius = 20.0
+  GeometryMajorRadius = 1.0
+  GeometryMinorRadius = 1.0
 End
 ";
     let mut data = GameData::default();

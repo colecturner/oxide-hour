@@ -240,9 +240,9 @@ fn compute_aggregate_states(
     };
     let thing = &ctx.things.templates[list.objects[object].template];
     let o = &mut list.objects[object];
-    body::set_initial_health(o, thing, &ctx.body, percent);
+    let rubble = body::set_initial_health(o, thing, &ctx.body, percent);
     o.status |= OBJECT_STATUS_MASKED;
-    Ok(())
+    body::reclassify_rubble(list, ctx, object, rubble)
 }
 
 /// `SpawnBehavior::createSpawn`: through the spawner's exit, if it has a

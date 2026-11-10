@@ -145,7 +145,7 @@ pub(crate) fn set_max_height_above_position(geometry: &mut GeometryInfo, z: f32)
 
 /// The rubble a structure's body becomes: its geometry drops to the
 /// rubble height (the template's, or the default when not positive) and
-/// nothing collides with it. The pathfinder's update is not ported.
+/// nothing collides with it; [`reclassify_rubble`] updates the pathfinder.
 fn rubble_height(thing: &ThingTemplate, globals: &BodyGlobals) -> f32 {
     let height = f32::from(thing.structure_rubble_height);
     if height <= 0.0 {
@@ -268,14 +268,15 @@ pub fn apply_damage_scalar(object: &mut Object, scalar: f32) {
 /// keeps one hit point), then `setCorrectDamageState` and the effectively
 /// dead flag. The visual damage state and the radar are client and
 /// unported effects.
+#[must_use = "a rubble structure is reclassified in the pathfinder"]
 pub(crate) fn internal_change_health(
     object: &mut Object,
     thing: &ThingTemplate,
     globals: &BodyGlobals,
     delta: f32,
-) {
+) -> bool {
     let Some(body) = active_body(object) else {
-        return;
+        return false;
     };
     let mut delta = delta;
     if body.immortal {
@@ -291,24 +292,45 @@ pub(crate) fn internal_change_health(
     }
     body.damage_state = calc_damage_state(body.current_health, body.max_health, globals);
     let (rubble, dead) = (body.damage_state == BODY_RUBBLE, body.current_health <= 0.0);
-    if rubble && is_kind_of(thing, "STRUCTURE") {
+    let rubble = rubble && is_kind_of(thing, "STRUCTURE");
+    if rubble {
         set_max_height_above_position(&mut object.geometry, rubble_height(thing, globals));
         object.status |= OBJECT_STATUS_NO_COLLISIONS;
     }
     object.effectively_dead = dead;
+    rubble
+}
+
+/// The pathfinder half of `setCorrectDamageState`: a structure that is
+/// rubble after a health change leaves the pathfind map and is added
+/// again, as rubble pathfinds differently (`ActiveBody.cpp:222-224`).
+/// `rubble` is what [`internal_change_health`] returned.
+pub(crate) fn reclassify_rubble(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    rubble: bool,
+) -> io::Result<()> {
+    if rubble {
+        crate::pathfind::remove_object_from_pathfind_map(list, ctx, object)?;
+        crate::pathfind::add_object_to_pathfind_map(list, ctx, object);
+    }
+    Ok(())
 }
 
 /// `setMaxHealth`: the initial health follows the maximum, and the current
-/// health changes as asked, then is clipped to the new maximum.
+/// health changes as asked, then is clipped to the new maximum. Returns
+/// [`internal_change_health`]'s rubble flag.
+#[must_use = "a rubble structure is reclassified in the pathfinder"]
 pub(crate) fn set_max_health(
     object: &mut Object,
     thing: &ThingTemplate,
     globals: &BodyGlobals,
     max_health: f32,
     change: MaxHealthChange,
-) {
+) -> bool {
     let Some(body) = active_body(object) else {
-        return;
+        return false;
     };
     let prev_max_health = body.max_health;
     body.max_health = max_health;
@@ -320,32 +342,36 @@ pub(crate) fn set_max_health(
         MaxHealthChange::SameCurrentHealth => None,
         MaxHealthChange::FullyHeal => Some(max_health - current),
     };
+    let mut rubble = false;
     if let Some(delta) = delta {
-        internal_change_health(object, thing, globals, delta);
+        rubble = internal_change_health(object, thing, globals, delta);
     }
     let Some(body) = active_body(object) else {
-        return;
+        return rubble;
     };
     if body.current_health > max_health {
         let delta = max_health - body.current_health;
-        internal_change_health(object, thing, globals, delta);
+        rubble = internal_change_health(object, thing, globals, delta);
     }
+    rubble
 }
 
-/// `setInitialHealth`: a percentage of the initial health.
+/// `setInitialHealth`: a percentage of the initial health. Returns
+/// [`internal_change_health`]'s rubble flag.
+#[must_use = "a rubble structure is reclassified in the pathfinder"]
 pub(crate) fn set_initial_health(
     object: &mut Object,
     thing: &ThingTemplate,
     globals: &BodyGlobals,
     percent: i32,
-) {
+) -> bool {
     let Some(body) = active_body(object) else {
-        return;
+        return false;
     };
     body.prev_health = body.current_health;
     let new_health = percent as f32 / 100.0 * body.initial_health;
     let delta = new_health - body.current_health;
-    internal_change_health(object, thing, globals, delta);
+    internal_change_health(object, thing, globals, delta)
 }
 
 /// `setIndestructible`. A bridge mirrors it on its towers.
@@ -405,7 +431,8 @@ pub(crate) fn on_veterancy_level_changed(
     };
     let mult = globals.health_bonus[level] / globals.health_bonus[old];
     let max_health = body.max_health * mult;
-    set_max_health(
+    // The health ratio is kept, so a living object never turns to rubble.
+    let _ = set_max_health(
         object,
         thing,
         globals,
@@ -918,7 +945,8 @@ fn start_second_life(
     if let Some(body) = active_body(o) {
         body.is_second_life = true;
     }
-    set_max_health(
+    // Fully healed to a positive maximum, it is never rubble.
+    let _ = set_max_health(
         o,
         thing,
         &ctx.body,
@@ -1291,8 +1319,9 @@ fn attempt_damage_out(
             .source
             .map(|s| crate::upgrade::controlling_player(list, ctx, s));
         let o = &mut list.objects[object];
+        let mut rubble = false;
         if !already_handled {
-            internal_change_health(o, thing, &ctx.body, -amount);
+            rubble = internal_change_health(o, thing, &ctx.body, -amount);
         }
         let body = active_body(o).expect("an active body");
         if replaces {
@@ -1310,6 +1339,7 @@ fn attempt_damage_out(
         };
         let new_state = body.damage_state;
         let last_source = body.last_damage_source;
+        reclassify_rubble(list, ctx, object, rubble)?;
         // Notify the player that they have been attacked by this player.
         if let Some(attacker) = list.find(last_source) {
             let attacker = crate::upgrade::controlling_player(list, ctx, attacker);
@@ -1759,7 +1789,8 @@ pub fn attempt_healing(
     }
     let old_state = body.damage_state;
     let o = &mut list.objects[object];
-    internal_change_health(o, thing, &ctx.body, amount);
+    // A positive amount leaves positive health, which is never rubble.
+    let _ = internal_change_health(o, thing, &ctx.body, amount);
     let body = active_body(o).expect("an active body");
     body.last_damage_source = source_id;
     body.last_damage_type = healing;
@@ -1929,15 +1960,15 @@ fn transition_damage_fx(
 /// under the state's threshold, and it takes the state, telling no module.
 pub(crate) fn set_damage_state(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     state: usize,
-) {
+) -> io::Result<()> {
     let thing = &ctx.things.templates[list.objects[object].template];
     let globals = &ctx.body;
     let o = &mut list.objects[object];
     let Some(body) = active_body(o) else {
-        return;
+        return Ok(());
     };
     let ratio = match state {
         0 => 1.0,
@@ -1947,7 +1978,11 @@ pub(crate) fn set_damage_state(
     };
     let desired = (body.max_health * ratio - 1.0).max(0.0);
     let delta = desired - body.current_health;
-    internal_change_health(o, thing, globals, delta);
+    let rubble = internal_change_health(o, thing, globals, delta);
+    reclassify_rubble(list, ctx, object, rubble)?;
+    // `setDamageState` calls `setCorrectDamageState` again after
+    // `internalChangeHealth` (`reference/community-ActiveBody.cpp:257-259`).
+    reclassify_rubble(list, ctx, object, rubble)
 }
 
 /// The damage modules' `onBodyDamageStateChange`, in order. An Overlord's
@@ -1990,7 +2025,7 @@ fn on_body_damage_state_change(
             b"OverlordContain" => {
                 let riders = riders();
                 if new_state != RUBBLE && riders.len() == 1 {
-                    set_damage_state(list, ctx, riders[0], new_state);
+                    set_damage_state(list, ctx, riders[0], new_state)?;
                 }
             }
             b"HelixContain" => {
@@ -1998,7 +2033,7 @@ fn on_body_damage_state_change(
                 // structure it carries follows its state, short of rubble.
                 if new_state != RUBBLE {
                     if let Some(portable) = crate::contain::helix_portable_structure(list, object) {
-                        set_damage_state(list, ctx, portable, new_state);
+                        set_damage_state(list, ctx, portable, new_state)?;
                     }
                 }
             }

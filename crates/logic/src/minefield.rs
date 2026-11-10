@@ -406,7 +406,8 @@ pub(crate) fn on_damage(
         if regenerates && health < MIN_HEALTH {
             let o = &mut list.objects[object];
             let thing = &ctx.things.templates[o.template];
-            crate::body::internal_change_health(o, thing, &ctx.body, MIN_HEALTH - health);
+            // Raised to a positive minimum, it is not rubble.
+            let _ = crate::body::internal_change_health(o, thing, &ctx.body, MIN_HEALTH - health);
         }
     }
     set_masked(list, object, left == 0);

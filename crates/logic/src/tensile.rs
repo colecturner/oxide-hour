@@ -167,7 +167,7 @@ fn init_links(
 /// `enabled` parameter and its commented-out `setEnabled` do nothing.
 fn propagate_dislodgement(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
 ) -> io::Result<()> {
@@ -182,7 +182,7 @@ fn propagate_dislodgement(
     // retail's `iter->first()..next()` loop does.
     for other in candidates {
         if list.objects[other].body.is_some() {
-            set_damage_state(list, ctx, other, BODY_DAMAGED as usize);
+            set_damage_state(list, ctx, other, BODY_DAMAGED as usize)?;
         }
     }
     let links = tensile(list, object, module).links.clone();
@@ -191,7 +191,7 @@ fn propagate_dislodgement(
             continue;
         };
         if list.objects[other].body.is_some() {
-            set_damage_state(list, ctx, other, BODY_DAMAGED as usize);
+            set_damage_state(list, ctx, other, BODY_DAMAGED as usize)?;
         }
     }
     Ok(())
@@ -234,7 +234,7 @@ pub(crate) fn update(
         let clear =
             condition_bit("MOVING") | condition_bit("FREEFALL") | condition_bit("POST_COLLAPSE");
         o.module_conditions &= !clear;
-        set_damage_state(list, ctx, object, BODY_RUBBLE as usize);
+        set_damage_state(list, ctx, object, BODY_RUBBLE as usize)?;
         // Temporarily treat this object as an obstacle.
         wall_from_footprint(list, ctx, object, true);
         return Ok(UPDATE_SLEEP_FOREVER);

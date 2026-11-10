@@ -376,13 +376,14 @@ fn upgrade_implementation(
             };
             let max_health = body::max_health(&list.objects[object]) + d.add_max_health;
             let thing = &ctx.things.templates[list.objects[object].template];
-            body::set_max_health(
+            let rubble = body::set_max_health(
                 &mut list.objects[object],
                 thing,
                 &ctx.body,
                 max_health,
                 change,
             );
+            body::reclassify_rubble(list, ctx, object, rubble)?;
         }
         // `GrantScienceUpgrade`: the module's science is looked up from
         // its name (the original caches the result, as the name cannot

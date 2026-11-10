@@ -143,7 +143,8 @@ fn scale_center_max_health(
 ) {
     let thing = &ctx.things.templates[list.objects[object].template];
     let max = crate::body::max_health(&list.objects[object]) * scalar;
-    crate::body::set_max_health(
+    // A living center keeps positive health, which is never rubble.
+    let _ = crate::body::set_max_health(
         &mut list.objects[object],
         thing,
         &ctx.body,

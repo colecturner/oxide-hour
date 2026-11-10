@@ -385,13 +385,14 @@ pub(crate) fn expose_on_die(
     crate::script_engine::transfer_object_name(list, &name, hole);
     crate::pathfind::add_object_to_pathfind_map(list, ctx, hole);
     let thing = &ctx.things.templates[template];
-    body::set_max_health(
+    let rubble = body::set_max_health(
         &mut list.objects[hole],
         thing,
         &ctx.body,
         d.hole_max_health,
         MaxHealthChange::SameCurrentHealth,
     );
+    body::reclassify_rubble(list, ctx, hole, rubble)?;
     // startRebuildProcess: the building it replaces and the object that
     // spawned the hole.
     let (rebuild, spawner) = (list.objects[us].template, list.objects[us].id);

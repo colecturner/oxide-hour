@@ -933,7 +933,9 @@ fn do_stuff_to_obj(
     let health_percent = ctx.random.real_f32(nugget.min_health, nugget.max_health);
     let thing = &ctx.things.templates[list.objects[object].template];
     let percent = (health_percent * 100.0) as i32;
-    crate::body::set_initial_health(&mut list.objects[object], thing, &ctx.body, percent);
+    let rubble =
+        crate::body::set_initial_health(&mut list.objects[object], thing, &ctx.body, percent);
+    crate::body::reclassify_rubble(list, ctx, object, rubble)?;
     crate::spawn::enslave(list, ctx, object, source)?;
     let thing = &ctx.things.templates[list.objects[object].template];
     if nugget.inherits_veterancy && thing.is_trainable {

@@ -6413,6 +6413,15 @@ validation are not ported.
      footprint, the inlined `getRadiusAndCenter` (`0x507305`) and
      `validMovementPosition`. Divides by the cell size outside the
      pathfinder keep the divide until their compiled code is checked.
+107. `ActiveBody::setCorrectDamageState` runs on every health change. A
+     structure that is then rubble is removed from the pathfind map and
+     added again (`reference/community-ActiveBody.cpp:205-231`), so its
+     footprint becomes rubble cells at once, not when it is destroyed.
+     `internal_change_health` returns that rubble flag, and each caller
+     reclassifies the structure through `reclassify_rubble`. Callers that
+     only raise health to a positive value discard the flag. In `00-03-45`
+     frame 4168 a scaffold airfield killed by tunnel defenders still
+     blocked their guard point, and their goal cells moved.
 
 ## Evidence and limitations
 
