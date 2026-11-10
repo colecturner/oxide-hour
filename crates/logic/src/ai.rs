@@ -277,7 +277,7 @@ pub(crate) fn transfer_attack(
 /// it, and an infantry slowing quickly (to 4% of its speed over a second).
 /// The model conditions are the drawable's.
 fn dead_update(list: &mut ObjectList, ctx: &NewObjectContext<'_>, object: usize, module: usize) {
-    ai_mut(list, object, module).locomotor_goal = LocomotorGoalType::None;
+    jet::set_locomotor_goal_none(list, object, module);
     list.objects[object].effectively_dead = true;
     if !is_kind_of(
         &ctx.things.templates[list.objects[object].template],
@@ -313,7 +313,7 @@ fn complete_movement(
     ai.queue_for_path_frame = 0;
     ai.path = None;
     ai.waiting_for_path = false;
-    ai.locomotor_goal = LocomotorGoalType::None;
+    jet::set_locomotor_goal_none(list, object, module);
     if let Some(mut goal) = goal_position(list, ctx, object) {
         let pos = list.objects[object].position;
         let (dx, dy) = (goal[0] - pos[0], goal[1] - pos[1]);
@@ -1384,9 +1384,8 @@ fn do_init_idle_state(
     // `AIIdleState::doInitIdleState` always ends by clearing the locomotor
     // goal and current victim (`reference/ea-AIStates.cpp:1385-1386`),
     // whatever the ground-movement branch did.
-    let state = ai_mut(list, object, module);
-    state.locomotor_goal = LocomotorGoalType::None;
-    state.current_victim = INVALID_ID;
+    jet::set_locomotor_goal_none(list, object, module);
+    ai_mut(list, object, module).current_victim = INVALID_ID;
     Ok(())
 }
 

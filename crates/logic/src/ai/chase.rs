@@ -742,7 +742,7 @@ pub(super) fn enter_approach(
     if goal == INVALID_ID {
         // For a variety of reasons, an existing path must go or the state
         // spins.
-        destroy_path(ai_mut(list, object, module));
+        destroy_path(list, object, module);
         // Attacking a position: a turret whose current weapon is on it aims
         // at the position as the unit goes.
         if let Some(slot) = turret_for_current_weapon(list, ctx, object, module) {
@@ -1284,17 +1284,17 @@ pub(super) fn compute_attack_path(
         if is_within_attack_range(list, ctx, object, victim, weapon)?
             && !view_blocked(list, ctx, object, module, victim)?
         {
-            destroy_path(ai_mut(list, object, module));
+            destroy_path(list, object, module);
             return Ok(true);
         }
     } else if is_within_attack_range_at(list, ctx, object, destination, weapon)?
         && !position_view_blocked(list, ctx, object, module)?
     {
-        destroy_path(ai_mut(list, object, module));
+        destroy_path(list, object, module);
         return Ok(true);
     }
     if is_contact_weapon(weapon) {
-        destroy_path(ai_mut(list, object, module));
+        destroy_path(list, object, module);
         let state = ai_mut(list, object, module);
         if let Some(current) = state.current_locomotor {
             state.locomotor_set.locomotors[current].flags |= NO_SLOW_DOWN_AS_APPROACHING_DEST;
@@ -1313,7 +1313,7 @@ pub(super) fn compute_attack_path(
         let last = path.nodes[path.last().expect("a node")].position;
         let (dx, dy) = (at[0] - last[0], at[1] - last[1]);
         if dx * dx + dy * dy < PATHFIND_CELL_SIZE_F * PATHFIND_CELL_SIZE_F {
-            destroy_path(ai_mut(list, object, module));
+            destroy_path(list, object, module);
             return Ok(false);
         }
         return Ok(true);
@@ -1352,7 +1352,7 @@ pub(super) fn compute_attack_path(
                     }
                 }
             }
-            destroy_path(ai_mut(list, object, module));
+            destroy_path(list, object, module);
             let mut path = crate::pathfind::path::Path {
                 cpop_countdown: crate::pathfind::path::MAX_CPOP,
                 ..crate::pathfind::path::Path::default()
@@ -1371,7 +1371,7 @@ pub(super) fn compute_attack_path(
             state.is_blocked_and_stuck = false;
             return Ok(true);
         }
-        destroy_path(ai_mut(list, object, module));
+        destroy_path(list, object, module);
         list.pathfinder.ignore_obstacle = ai(list, object, module).ignore_obstacle;
         let from = list.objects[object].position;
         let mut path =
@@ -1460,7 +1460,7 @@ pub(super) fn compute_attack_path(
                 }
             }
         }
-        destroy_path(ai_mut(list, object, module));
+        destroy_path(list, object, module);
         let mut path = crate::pathfind::path::Path {
             cpop_countdown: crate::pathfind::path::MAX_CPOP,
             ..crate::pathfind::path::Path::default()
@@ -1479,7 +1479,7 @@ pub(super) fn compute_attack_path(
         state.is_blocked_and_stuck = false;
         return Ok(true);
     }
-    destroy_path(ai_mut(list, object, module));
+    destroy_path(list, object, module);
     list.pathfinder.ignore_obstacle = ai(list, object, module).ignore_obstacle;
     let from = list.objects[object].position;
     let mut path = find_attack_path(list, ctx, object, surfaces, from, victim, local, weapon)?;
@@ -1628,7 +1628,7 @@ pub fn ai_attack_position(
         }
     }
     exit_state_to_clear(list, ctx, object, module)?;
-    destroy_path(ai_mut(list, object, module));
+    destroy_path(list, object, module);
     local = set_goal_position_clipped(list, ctx, object, module, local, source);
     wake_up_now(list, ctx, object, module);
     let pursue_move = new_move_to(list, object, module, [0.0; 3], true);

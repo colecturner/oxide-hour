@@ -42,7 +42,7 @@ pub fn destroy_object(
     list.objects[object].status |= OBJECT_STATUS_DESTROYED;
     for module in &mut list.objects[object].modules {
         if let ModuleState::Ai(ai) = &mut module.state {
-            crate::ai::moving::destroy_path(ai);
+            crate::ai::moving::clear_path(ai);
         }
     }
     list.objects_to_destroy.push(object);

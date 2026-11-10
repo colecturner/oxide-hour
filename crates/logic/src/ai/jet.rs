@@ -468,11 +468,14 @@ pub(super) fn set_max_lift(list: &mut ObjectList, object: usize, module: usize, 
 
 /// `setLocomotorGoalNone`: taking off or landing with its air locomotors
 /// and not allowed to circle, it flies on ahead instead.
-fn set_locomotor_goal_none(list: &mut ObjectList, object: usize, module: usize) {
-    let jet = jet_state(list, object, module);
-    let onward = (jet.takeoff_in_progress || jet.landing_in_progress)
-        && jet.allow_air_loco
-        && !jet.allow_circling;
+/// Every unit's `setLocomotorGoalNone` goes through this, as it is virtual;
+/// any other unit just has no goal.
+pub(crate) fn set_locomotor_goal_none(list: &mut ObjectList, object: usize, module: usize) {
+    let onward = ai(list, object, module).jet.as_ref().is_some_and(|jet| {
+        (jet.takeoff_in_progress || jet.landing_in_progress)
+            && jet.allow_air_loco
+            && !jet.allow_circling
+    });
     let goal = if onward {
         let o = &list.objects[object];
         let dir = unit_direction_2d(o);
@@ -1415,7 +1418,7 @@ fn update_awaiting(
                     jet.allow_air_loco = false;
                     choose_set(list, ctx, object, module, LOCOMOTORSET_TAXIING);
                     let pos = list.objects[object].position;
-                    super::moving::destroy_path(ai_mut(list, object, module));
+                    super::moving::destroy_path(list, object, module);
                     ai_mut(list, object, module).path = Some(taxi_path(pos, &[best.pos]));
                     set_locomotor_flags(
                         list,
@@ -1824,7 +1827,7 @@ fn enter_taxi(
         TaxiMode::FromHangar => points.push(info.parking_space),
     }
     let pos = list.objects[object].position;
-    super::moving::destroy_path(ai_mut(list, object, module));
+    super::moving::destroy_path(list, object, module);
     ai_mut(list, object, module).path = Some(taxi_path(pos, &points));
     set_locomotor_flags(
         list,

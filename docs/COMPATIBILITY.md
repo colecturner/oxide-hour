@@ -6523,6 +6523,18 @@ validation are not ported.
      attacking tunnel defender out of its way. 00-03-45's defender 464
      stepped aside mid-fire at frame 4373; the replay now matches its
      recorded CRCs through frame 4400.
+122. `JetAIUpdate::getTreatAsAircraftForLocoDistToGoal` never treats a
+     taxiing jet as an aircraft, so a jet taxiing to its runway measures
+     its distance to the goal along its ground path. 00-41-30's Raptor 566
+     stopped short of the runway start; it now taxis as retail does.
+123. `setLocomotorGoalNone` is virtual, and `JetAIUpdate`'s override aims a
+     jet that is taking off or landing on its air locomotors, and may not
+     circle, 1000 units ahead instead. Every place that drops the goal goes
+     through it: `destroyPath`, a completed move, the idle and dead
+     states. Entering its takeoff path destroys the old one, so the jet
+     rolls on the frame its pause ends. 00-41-30's Raptor 566 left a frame
+     late at 4570; the replay now matches its recorded CRCs through frame
+     4600.
 
 ## Evidence and limitations
 

@@ -3542,10 +3542,13 @@ pub(crate) fn locomotor_distance_to_goal(
         .templates
         .get(&locomotor.template)
         .is_some_and(|t| APPEARANCE_NAMES[t.appearance] == "HOVER");
-    if !is_doing_ground_movement(list, ctx, object, state)?
+    // `JetAIUpdate::getTreatAsAircraftForLocoDistToGoal`: a taxiing jet
+    // never measures as an aircraft does.
+    let taxiing = state.jet.as_ref().is_some_and(|jet| jet.taxi_in_progress);
+    let treat_as_aircraft = !is_doing_ground_movement(list, ctx, object, state)?
         || state.path_extra_distance > PATHFIND_CLOSE_ENOUGH
-        || hover
-    {
+        || hover;
+    if treat_as_aircraft && !taxiing {
         let pos = list.objects[object].position;
         let path = ai_mut(list, object, module).path.as_mut().expect("a path");
         let (_, dist) = path.compute_flight_dist_to_goal(pos);
@@ -3657,7 +3660,7 @@ pub(crate) fn do_pathfind(
     }
     ai_mut(list, object, module).waiting_for_path = false;
     if ai(list, object, module).is_safe_path {
-        destroy_path(ai_mut(list, object, module));
+        destroy_path(list, object, module);
         let [first, second] = ai(list, object, module).repulsors;
         let mut pos1 = [-1000.0, -1000.0, 0.0];
         if let Some(repulsor) = list.find(first) {
@@ -3735,7 +3738,7 @@ pub(super) fn compute_path(
     destination: [f32; 3],
 ) -> io::Result<()> {
     if !ai(list, object, module).is_blocked_and_stuck {
-        destroy_path(ai_mut(list, object, module));
+        destroy_path(list, object, module);
     }
     let state = ai(list, object, module);
     let surfaces = state.locomotor_set.valid_surfaces;
@@ -3843,11 +3846,8 @@ pub(super) fn compute_path(
         // Keep using the old path: give it up, wait a second for another,
         // snap the final position and stop.
         let goal = list.objects[object].position;
-        {
-            let state = ai_mut(list, object, module);
-            destroy_path(state);
-            state.queue_for_path_frame = ctx.frame + LOGICFRAMES_PER_SECOND;
-        }
+        destroy_path(list, object, module);
+        ai_mut(list, object, module).queue_for_path_frame = ctx.frame + LOGICFRAMES_PER_SECOND;
         // `setFinalPosition` keeps the snapped position, which the move
         // states have no field for yet.
         snap_position(list, ctx, object, goal)?;
@@ -3887,7 +3887,7 @@ fn compute_quick_path(
             }
         }
     }
-    destroy_path(ai_mut(list, object, module));
+    destroy_path(list, object, module);
     let o = &list.objects[object];
     let thing = &ctx.things.templates[o.template];
     if is_kind_of(thing, "AIRCRAFT") && !is_kind_of(thing, "PROJECTILE") {
@@ -3987,8 +3987,16 @@ fn source_ai() -> CommandSource {
     CommandSource::Ai
 }
 
-/// `AIUpdateInterface::destroyPath`.
-pub(crate) fn destroy_path(state: &mut crate::module::AiState) {
+/// `AIUpdateInterface::destroyPath`, its goal cleared through the virtual
+/// `setLocomotorGoalNone` (a jet taking off flies on ahead).
+pub(crate) fn destroy_path(list: &mut ObjectList, object: usize, module: usize) {
+    clear_path(ai_mut(list, object, module));
+    super::jet::set_locomotor_goal_none(list, object, module);
+}
+
+/// [`destroy_path`] of an object being destroyed, whose goal no longer
+/// matters.
+pub(crate) fn clear_path(state: &mut crate::module::AiState) {
     state.path = None;
     state.waiting_for_path = false;
     state.locomotor_goal = LocomotorGoalType::None;
@@ -4093,9 +4101,8 @@ pub fn ai_move_away_from_unit(
     let Some(new_path) = new_path else {
         return Ok(());
     };
-    let state = ai_mut(list, object, module);
-    destroy_path(state);
-    state.path = Some(new_path);
+    destroy_path(list, object, module);
+    ai_mut(list, object, module).path = Some(new_path);
     wake_up_now(list, ctx, object, module);
     set_temporary_move_out_of_the_way(list, ctx, object, module)?;
     if ai(list, object, module).path.is_some() && !no_collide {
@@ -4173,7 +4180,8 @@ pub(super) fn exit_out_of_the_way(list: &mut ObjectList, object: usize, module: 
     let state = ai_mut(list, object, module);
     state.movement_complete = true;
     state.is_moving = false;
-    destroy_path(state);
+    destroy_path(list, object, module);
+    let state = ai_mut(list, object, module);
     state.can_path_through_units = false;
     state.move_out_of_way = [INVALID_ID; 2];
 }
