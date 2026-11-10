@@ -6613,6 +6613,11 @@ validation are not ported.
      4, not the bit `1 << 4`, so it really tests `FROM_AI`. A slot the AI
      may choose is therefore open to every command source, a player's
      included.
+135. `PartitionFilterFreeOfFog` passes only `OBJECTSHROUD_CLEAR`: every
+     cell the object covers must be clear for the searcher's player. An
+     object only partly out of the fog is `OBJECTSHROUD_PARTIAL_CLEAR` and
+     is rejected, so a human's idle unit skips an enemy at the fog's edge
+     for one wholly in sight.
 
 ## Evidence and limitations
 

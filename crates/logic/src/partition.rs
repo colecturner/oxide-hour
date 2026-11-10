@@ -1380,6 +1380,53 @@ pub fn is_shrouded_for(
     Ok(!(immobile && ever_seen.get()))
 }
 
+/// Whether `Object::getShroudedStatus` is `OBJECTSHROUD_CLEAR` for the
+/// viewer's controlling player: always visible, out of the partition, or
+/// every cell the object is on is clear. An object only partly clear is
+/// `OBJECTSHROUD_PARTIAL_CLEAR`, and before the partition's first update
+/// the status is invalid. The player has seen what is at least partly
+/// clear, and never what is off the map or wholly shrouded.
+pub(crate) fn is_clear_for(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    viewer: usize,
+    object: usize,
+) -> bool {
+    let thing = &ctx.things.templates[list.objects[object].template];
+    if is_kind_of(thing, "ALWAYS_VISIBLE") {
+        return true;
+    }
+    let pm = &list.partition;
+    let Some(data) = pm.data.get(object).and_then(Option::as_ref) else {
+        return true;
+    };
+    if !pm.updated_since_last_reset {
+        return false;
+    }
+    let player = crate::upgrade::controlling_player(list, ctx, viewer);
+    let ever_seen = &data.ever_seen_by_player[player];
+    let status = |cell: &usize| pm.cells[*cell].shroud_status(player);
+    if data.cells.is_empty()
+        || data
+            .cells
+            .iter()
+            .all(|c| status(c) == CellShroudStatus::Shrouded)
+    {
+        ever_seen.set(false);
+        return false;
+    }
+    if data
+        .cells
+        .iter()
+        .any(|c| status(c) == CellShroudStatus::Clear)
+    {
+        ever_seen.set(true);
+    }
+    data.cells
+        .iter()
+        .all(|c| status(c) == CellShroudStatus::Clear)
+}
+
 /// Whether `Object::getShroudedStatus` is `OBJECTSHROUD_FOGGED` or worse
 /// for the viewer's controlling player: on the map, no cell the object is
 /// on is clear.

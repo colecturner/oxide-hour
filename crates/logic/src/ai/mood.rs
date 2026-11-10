@@ -25,7 +25,7 @@ use crate::object::{
 };
 use crate::partition::{
     boundary_distance_2d, boundary_distance_2d_to_position, closest_object, is_garrisonable,
-    objects_in_range, relationship_to_default_team, CellShroudStatus, DistanceCalc,
+    objects_in_range, relationship_to_default_team, DistanceCalc,
 };
 use crate::pathfind::search::is_view_blocked_by_obstacle;
 use crate::pathfind::PATHFIND_CELL_SIZE_F;
@@ -1075,17 +1075,11 @@ fn is_immune_to_clear_building_attacks(
     }
 }
 
-/// `PartitionFilterFreeOfFog`: an object is clear for a player if a cell
-/// it covers is, once the partition has updated.
+/// `PartitionFilterFreeOfFog`: the object's shrouded status for the
+/// searcher's player is `OBJECTSHROUD_CLEAR`, every cell it is on clear;
+/// one partly in fog is rejected.
 fn is_clear_of_fog(list: &ObjectList, ctx: &NewObjectContext<'_>, me: usize, other: usize) -> bool {
-    let player = controlling_player(list, ctx, me);
-    let pm = &list.partition;
-    let cells = pm.data[other].as_ref().map(|p| p.cells.as_slice());
-    pm.updated_since_last_reset
-        && cells
-            .unwrap_or_default()
-            .iter()
-            .any(|&cell| pm.cells[cell].shroud_status(player) == CellShroudStatus::Clear)
+    crate::partition::is_clear_for(list, ctx, me, other)
 }
 
 /// `PartitionFilterInsignificantBuildings(true, false)`, inverted: a

@@ -563,6 +563,8 @@ fn a_human_unit_uses_the_normal_search_even_with_a_passive_attitude() {
         );
         ctx.frame = 1;
         iron_dunes_logic::partition::update(list, ctx).unwrap();
+        // The search asks a human's unit for targets wholly out of the fog.
+        list.partition.reveal_map_for_player_permanently(human);
         ai_mut(list, unit).attitude = -1;
         set_next_check(list, unit, false);
 
