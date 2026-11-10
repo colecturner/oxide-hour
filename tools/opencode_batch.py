@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run a batch of opencode workers from <batch>/tasks.json in parallel (up to 18).
+"""Run a batch of opencode workers from <batch>/tasks.json in parallel (DS_MAX_WORKERS, default 6).
 
 usage: python3 tools/opencode_batch.py /abs/.deepseek/batches/<name> [task ...]
 Task: {name, write(bool), prompt, cwd?(repo-relative checkout), timeout?, session?, env?}
@@ -101,7 +101,7 @@ def run_once(t):
 tasks = json.loads((OUT/'tasks.json').read_text())
 only = set(sys.argv[2:])
 if only: tasks = [t for t in tasks if t['name'] in only]
-with concurrent.futures.ThreadPoolExecutor(max_workers=int(os.environ.get('DS_MAX_WORKERS', '18'))) as pool:
+with concurrent.futures.ThreadPoolExecutor(max_workers=int(os.environ.get('DS_MAX_WORKERS', '6'))) as pool:
     results = list(pool.map(run, tasks))
 prev = OUT/'submissions.json'
 old = {r['task']: r for r in json.loads(prev.read_text())} if prev.exists() else {}

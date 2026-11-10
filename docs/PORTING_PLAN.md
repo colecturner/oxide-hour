@@ -47,10 +47,10 @@ a retail oracle.
 | 0 — done | Provenance, compatibility policy, integer RNG, oracle harness | Both pinned C++ sources and Rust agree on committed fixtures |
 | 1 — nearly done | BIG archive reader, virtual file resolution, RefPack, INI reader and INI CRC, INI block parsing of every CRC-tracked file and most client files (done); `ParticleSystem`, `CommandMap`, `ControlBarScheme`, `InGameUI`, `WebpageURL`; zlib if needed | List/read files from owned installation; synthetic malformed-input tests; original override behavior fixtures |
 | 2 | Map chunks and terrain data (done, logic side); W3D models, textures, camera, minimal rendering | Load an unmodified stock map and show its terrain and a unit; compare captures |
-| 3 — started | Headless 30 Hz simulation with stable IDs, commands and snapshot diagnostics: new game players, teams and map object placement (done), object creation (started) | Repeated command streams produce identical state; subsystems match reference traces |
-| 4 | Movement, pathfinding, combat, economy, construction, upgrades and powers | One complete faction can finish a skirmish with reference scenario outcomes |
-| 5 | All factions, scripts, AI, campaigns, General's Challenge, UI and audio/video | Scenario matrix and visual/event comparisons cover the original game modes |
-| 6 | Saves, replays, LAN/network behavior and original mod formats | Corpus round trips and deterministic replay checks; stock peer interoperability tested separately |
+| 3 — largely done | Headless 30 Hz simulation with stable IDs, commands and snapshot diagnostics: new game players, teams, map object placement, object creation and the frame loop (done); retail CRC parity in progress (see Current milestone) | Repeated command streams produce identical state; subsystems match reference traces |
+| 4 — in progress | Movement, pathfinding, combat, economy, construction, upgrades and powers (a two-player skirmish runs headless to victory) | One complete faction can finish a skirmish with reference scenario outcomes |
+| 5 — started | All factions, scripts, AI, campaigns, General's Challenge, UI and audio/video | Scenario matrix and visual/event comparisons cover the original game modes |
+| 6 — started | Saves, replays (header, command reader and logic CRC checks done), LAN/network behavior and original mod formats | Corpus round trips and deterministic replay checks; stock peer interoperability tested separately |
 | 7 | Packaging, performance and platform support | Owned-install discovery, no bundled proprietary assets, reproducible builds and regression suite |
 
 Stages may overlap, but a visible demo is not evidence of simulation parity.
@@ -60,7 +60,35 @@ them.
 Map editor and other authoring tools should be tracked as additional deliverables
 if full toolchain replacement becomes part of the intended scope.
 
-## Next concrete task
+## Current milestone: retail replay CRC parity
+
+Reproduce every recorded `MSG_LOGIC_CRC` in the ten 1.04 corpus replays
+(`reference/checkouts/GeneralsReplays-src/GeneralsZH/1.04`). This is the first
+evidence of agreement with the retail executable rather than with the source.
+`tools/replay_progress.sh` prints each replay's first mismatching CRC frame; a
+change must not move any replay's first mismatch earlier. The live per-replay
+table, the next lead for each replay and the interrupted workers' saved patches
+are in the supervisor handoff (`.deepseek/HANDOFF.md`, ignored).
+
+Method for one divergence:
+
+1. Find the first mismatching frame with `tools/replay_progress.sh`, then the
+   first differing object with the per-frame retail oracle
+   (`tools/retail_per_frame_crc.sh`) and `tools/crc_trace_diff.py`.
+2. Read the upstream symbol, then the retail disassembly
+   (`target/zh-trace/game/or8-sym/generalszh.exe` with its PDB): several fixes
+   came from compiled term order or x87 sequences that differ from the source.
+3. Port the smallest change, record it in `COMPATIBILITY.md` when it departs
+   from the source, and add a focused regression test.
+4. Gate: `tools/ci_local.sh`, `tools/replay_progress.sh` (no regression) and
+   `tools/skirmish_matrix.sh` (only the expected Hovercraft map error).
+
+Unported modules still stop by name; when a replay reaches one, port it under
+the same rules rather than skipping it.
+
+## Progress log
+
+The rounds below record what each wave ported, oldest first.
 
 The read-only BIG reader and virtual file resolution (`crates/formats/src/vfs.rs`)
 are done, tested against synthetic archives and a Steam 1.04 installation
@@ -719,5 +747,6 @@ For each subsystem, record the exact upstream symbols, inspect community changes
 create reference traces, port the smallest coherent interface, and compare
 output and state. Record unresolved differences rather than weakening expected
 results. Add new crates when a real boundary emerges: formats, simulation,
-rendering, platform services, and the game executable. Currently the core, file
-formats and diagnostic tool crates exist.
+rendering, platform services, and the game executable. Currently the
+`engine-core`, `formats`, `game-data`, `map`, `logic` and `port-tools` crates
+exist.

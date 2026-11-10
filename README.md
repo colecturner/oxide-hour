@@ -37,8 +37,10 @@ EA's released `GeneralsMD` source is the reference. The community
 modernization by TheSuperHackers is a second reference, and community
 changes are adopted only after individual review. Tests compare the port
 with C++ functions compiled from both pinned upstream sources. Optional
-tests run against a real installation. This shows agreement with the
-source, not yet with the retail executable.
+tests run against a real installation. Agreement with the retail
+executable is measured against the logic CRCs recorded in a corpus of ten
+1.04 replays: each currently matches retail for its first 2,000 to 5,000
+frames (`tools/replay_progress.sh`).
 
 ## Build and test
 

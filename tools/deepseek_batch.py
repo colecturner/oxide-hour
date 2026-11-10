@@ -36,7 +36,7 @@ def run(t):
 tasks = json.loads((OUT/'tasks.json').read_text())
 only = set(sys.argv[2:])
 if only: tasks = [t for t in tasks if t['name'] in only]
-with concurrent.futures.ThreadPoolExecutor(max_workers=int(os.environ.get('DS_MAX_WORKERS', '18'))) as pool:
+with concurrent.futures.ThreadPoolExecutor(max_workers=int(os.environ.get('DS_MAX_WORKERS', '6'))) as pool:
     results = list(pool.map(run, tasks))
 prev = OUT/'submissions.json'
 old = {r['task']: r for r in json.loads(prev.read_text())} if prev.exists() else {}

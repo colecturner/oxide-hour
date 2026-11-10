@@ -1,6 +1,7 @@
 # Iron Dunes agent handoff
 
-Work only in this repository. Read README.md, docs/PORTING_PLAN.md and the
+Work only in this repository. Read README.md, docs/PORTING_PLAN.md (start with
+its Current milestone), the supervisor handoff `.deepseek/HANDOFF.md` and the
 relevant sections of docs/COMPATIBILITY.md before choosing an implementation.
 This is a faithful Rust port: inspect the pinned upstream symbols and community
 changes, preserve observable ordering and arithmetic, and compare reference
@@ -10,8 +11,9 @@ assets outside version control and never write into the game installation.
 GPT (Codex) owns milestone selection, compatibility decisions, task boundaries
 and review of final submissions; it does not need to poll every worker step.
 DeepSeek-V4.1-Flash workers run through `python3 tools/deepseek_agent.py` (see
-docs/DEEPSEEK_AGENTS.md). A pool of up to 18 workers may run at once, but only
-with disjoint file ownership: each file has one writer, source reviewers stay
+docs/DEEPSEEK_AGENTS.md). A pool of up to 6 workers may run at once (more
+exhausted memory; `DS_MAX_WORKERS` defaults to 6), but only with disjoint
+file ownership: each file has one writer, source reviewers stay
 read-only, and exactly one final validator owns full workspace checks. Default
 to one implementation worker and one independent source reviewer; add workers
 only for independent work that shortens the critical path. Reuse worker sessions
