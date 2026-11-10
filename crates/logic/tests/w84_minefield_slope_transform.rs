@@ -49,6 +49,39 @@ Object TestMine
   GeometryMajorRadius = 10.0
   GeometryHeight = 1.0
 End
+Object TestScootMine
+  KindOf = STICK_TO_TERRAIN_SLOPE IMMOBILE MINE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  Behavior = MinefieldBehavior ModuleTag_Mines
+    DetonationWeapon = TestMineBlast
+    NumVirtualMines = 8
+    ScootFromStartingPointTime = 1000
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 10.0
+  GeometryHeight = 1.0
+End
+Object TestScootLayer
+  KindOf = STRUCTURE IMMOBILE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  Behavior = GenerateMinefieldBehavior ModuleTag_Field
+    TriggeredBy = Upgrade_ChinaMines
+    MineName = TestScootMine
+    SmartBorder = Yes
+    AlwaysCircular = Yes
+    Upgradable = Yes
+    SkipIfThisMuchUnderStructure = 50%
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 30.0
+  GeometryHeight = 10.0
+End
 Object TestLayer
   KindOf = STRUCTURE IMMOBILE
   Body = ActiveBody ModuleTag_Body
@@ -213,6 +246,59 @@ fn a_generated_mine_keeps_the_slope_aligned_transform() {
                 z.map(f32::to_bits),
                 [0.0f32, 0.0, 1.0].map(f32::to_bits),
                 "mine {id} is not left upright"
+            );
+        }
+    });
+}
+
+/// `MinefieldBehavior::setScootParms` puts a scooting mine at its start with
+/// `Thing::setPosition`, which aligns a STICK_TO_TERRAIN_SLOPE mine on the
+/// slope there: on flat ground under its producer it is upright, even where
+/// the point it scoots to is on a slope.
+#[test]
+fn a_scooting_mine_is_aligned_at_its_start() {
+    let mut height_map = WorldHeightMap {
+        width: 41,
+        height: 41,
+        data: vec![0; 41 * 41],
+        boundaries: vec![(40, 40)],
+        ..WorldHeightMap::default()
+    };
+    // Flat to x = 120, a slope beyond.
+    for y in 0..41 {
+        for x in 12..41 {
+            height_map.data[(y * 41 + x) as usize] = ((x - 12) * 4) as u8;
+        }
+    }
+
+    with_slope_game(&height_map, |list, ctx, map| {
+        let template = ctx
+            .things
+            .find_index(b"TestScootLayer")
+            .expect("TestScootLayer");
+        let team = ctx.players.players[1].default_team.unwrap();
+        let layer = new_object(list, ctx, template, Some(team), 0).unwrap();
+        set_position(list, ctx, layer, [80.0, 200.0, 0.0]).unwrap();
+        pathfind::new_map(list, ctx);
+        partition::update(list, ctx).unwrap();
+
+        grant_china_mines(list, ctx, layer).unwrap();
+        let mines = generate(list, layer).mine_list.clone();
+        assert!(!mines.is_empty(), "the minefield placed no mines");
+        for id in mines {
+            let mine = &list.objects[list.find(id).expect("a generated mine")];
+            assert_eq!(
+                &mine.position[..2],
+                &[80.0, 200.0],
+                "mine {id} starts at its producer"
+            );
+            let rotation = mine.rotation.expect("an aligned rotation");
+            let z = [rotation[0][2], rotation[1][2], rotation[2][2]];
+            let expected = iron_dunes_map::terrain_logic::ground_normal(Some(map), 80.0, 200.0);
+            assert_eq!(
+                z.map(f32::to_bits),
+                expected.map(f32::to_bits),
+                "mine {id} is aligned where it starts"
             );
         }
     });

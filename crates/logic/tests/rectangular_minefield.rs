@@ -358,7 +358,15 @@ fn rectangular_jitter_is_two_draws_before_the_orientation() {
                 assert!((mine.position[0] - (x + jx)).abs() < 1e-4);
                 assert!((mine.position[1] - (y + jy)).abs() < 1e-4);
                 assert_eq!(mine.position[2], 0.0);
-                assert_eq!(mine.orientation, orient);
+                // `setPosition` re-aligns a slope sticker and `setTransformMatrix`
+                // takes the angle back from the matrix (`Get_Z_Rotation`), which
+                // can differ from the drawn angle in the last place.
+                let r = mine.rotation.expect("an aligned rotation");
+                assert_eq!(
+                    mine.orientation,
+                    iron_dunes_core::fast_math::x87_atan2(r[1][0], r[0][0])
+                );
+                assert!((mine.orientation - orient).abs() < 1e-6);
                 made += 1;
                 place += inc;
             }

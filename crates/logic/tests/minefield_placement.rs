@@ -265,7 +265,15 @@ fn an_upgraded_minefield_rings_after_the_partition_updates() {
         for &mine in &mines {
             let orient = expected.real_f32(-pi, pi);
             let made = &list.objects[mine];
-            assert_eq!(made.orientation, orient);
+            // `setPosition` re-aligns a slope sticker and `setTransformMatrix`
+            // takes the angle back from the matrix (`Get_Z_Rotation`), which
+            // can differ from the drawn angle in the last place.
+            let r = made.rotation.expect("an aligned rotation");
+            assert_eq!(
+                made.orientation,
+                iron_dunes_core::fast_math::x87_atan2(r[1][0], r[0][0])
+            );
+            assert!((made.orientation - orient).abs() < 1e-6);
             assert_eq!(made.layer, LAYER_GROUND);
             assert_eq!(made.team, team);
             assert_eq!(made.producer, layer_id);

@@ -3068,6 +3068,13 @@ fn new_object_follows_the_original() {
     assert_eq!((rock.veterancy_level, rock.experience), (0, 0));
     // The default occlusion delay of three seconds.
     assert_eq!(rock.safe_occlusion_frame, 97);
+    // `Thing::Thing` makes the transform the identity, whose m01 is +0;
+    // `setOrientation(0)` would build -0 there.
+    let identity = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0f32]];
+    assert_eq!(
+        rock.rotation.map(|r| r.map(|row| row.map(f32::to_bits))),
+        Some(identity.map(|row| row.map(f32::to_bits)))
+    );
 
     let tank = &list.objects[b];
     assert_eq!((tank.id, tank.team, tank.status), (2, player, 1 << 3));
@@ -10572,6 +10579,8 @@ fn physics_rests_objects_on_the_ground_and_lets_others_fall() {
     let resting = new_object(&mut list, &mut ctx, tank, player, 0).unwrap();
     list.objects[resting].position = [50.0, 50.0, 0.0];
     list.objects[resting].orientation = 0.7;
+    // The transform is the angle's, as `setOrientation` builds it.
+    list.objects[resting].rotation = None;
     let falling = new_object(&mut list, &mut ctx, tank, player, 0).unwrap();
     list.objects[falling].position = [150.0, 150.0, 5.0];
     let physics = |list: &ObjectList, object: usize| {

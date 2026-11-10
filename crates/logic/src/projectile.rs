@@ -186,6 +186,18 @@ pub(crate) fn normalize(v: [f32; 3]) -> [f32; 3] {
     v.map(|c| c * inverse)
 }
 
+/// The out-of-line `Vector3::Normalize` (0x42eaa0): `Length2` as
+/// (x² + y²) + z². Copies inlined into callers such as
+/// `tryToRotateVector3D` add z² + y² before x² ([`normalize`]).
+pub(crate) fn normalize_out_of_line(v: [f32; 3]) -> [f32; 3] {
+    let len2 = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+    if len2 == 0.0 {
+        return v;
+    }
+    let inverse = iron_dunes_core::fast_math::inv_sqrt(len2);
+    v.map(|c| c * inverse)
+}
+
 /// `BezierSegment::splitSegmentAtT`, at the middle.
 fn split_segment(p: &[[f32; 3]; 4]) -> ([[f32; 3]; 4], [[f32; 3]; 4]) {
     const T: f32 = 0.5;

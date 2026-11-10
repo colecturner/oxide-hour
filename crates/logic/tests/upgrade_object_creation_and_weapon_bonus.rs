@@ -332,6 +332,8 @@ fn object_creation_upgrade_makes_the_list_once_at_the_upgraded_object() {
         let lab = spawn(list, ctx, b"DroneLab", team);
         list.objects[host].position = [12.5, 7.5, 0.0];
         list.objects[host].orientation = 1.25;
+        // The transform is the angle's, as `setOrientation` builds it.
+        list.objects[host].rotation = None;
         let host_id = list.objects[host].id;
         assert_eq!(produced_by(list, host_id), Vec::<usize>::new());
         assert!(!upgrade_executed(list, ctx, host, b"ModuleTag_Drone"));

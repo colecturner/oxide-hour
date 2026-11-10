@@ -2245,10 +2245,11 @@ fn calc_projectile_launch_position_for(
         turn.pre_rotate_z(turret_angle);
         turn.translate(turn_pos.map(|c| -c));
         let tmp = attach;
-        attach = Matrix3D::multiply(&turn, &pitch);
-        attach.post_mul(&tmp);
+        attach = Matrix3D::multiply_retail(&turn, &pitch);
+        attach.post_mul_retail(&tmp);
     }
-    Ok(Matrix3D::multiply(
+    // `convertBonePosToWorldPos`, with `Matrix3D::mul`'s grouping inlined.
+    Ok(Matrix3D::multiply_retail(
         &object_transform(list, launcher),
         &attach,
     ))

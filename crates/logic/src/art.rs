@@ -56,6 +56,17 @@ pub(crate) fn mul_x87_f32(value: f32, extended: iron_dunes_core::fast_math::X87D
 }
 
 impl Matrix3D {
+    /// `Matrix3D::Rotate_Vector` (0x8b7150): row 0 adds its z and y
+    /// products before x, rows 1 and 2 their z and x products before y.
+    pub fn rotate_vector(&self, v: [f32; 3]) -> [f32; 3] {
+        let r = &self.0;
+        [
+            (r[0][2] * v[2] + r[0][1] * v[1]) + r[0][0] * v[0],
+            (r[1][2] * v[2] + r[1][0] * v[0]) + r[1][1] * v[1],
+            (r[2][2] * v[2] + r[2][0] * v[0]) + r[2][1] * v[1],
+        ]
+    }
+
     pub const IDENTITY: Self = Self([
         [1.0, 0.0, 0.0, 0.0],
         [0.0, 1.0, 0.0, 0.0],
@@ -71,6 +82,29 @@ impl Matrix3D {
         for (i, row) in out.iter_mut().enumerate() {
             for (j, cell) in row.iter_mut().enumerate() {
                 *cell = a[i][0] * b[0][j] + a[i][1] * b[1][j] + a[i][2] * b[2][j];
+                if j == 3 {
+                    *cell += a[i][3];
+                }
+            }
+        }
+        Self(out)
+    }
+
+    /// `Matrix3D::mul` (0x443070) as compiled, and the same product inlined
+    /// into `Thing::convertBonePosToWorldPos` (0x55cdc0): row 0 adds the
+    /// first and third products before the second, rows 1 and 2 the second
+    /// and third before the first; the translation comes last.
+    pub fn multiply_retail(a: &Self, b: &Self) -> Self {
+        let (a, b) = (&a.0, &b.0);
+        let mut out = [[0.0; 4]; 3];
+        for (i, row) in out.iter_mut().enumerate() {
+            for (j, cell) in row.iter_mut().enumerate() {
+                let k = [a[i][0] * b[0][j], a[i][1] * b[1][j], a[i][2] * b[2][j]];
+                *cell = if i == 0 {
+                    (k[0] + k[2]) + k[1]
+                } else {
+                    (k[1] + k[2]) + k[0]
+                };
                 if j == 3 {
                     *cell += a[i][3];
                 }
@@ -122,6 +156,30 @@ impl Matrix3D {
         let b = &that.0;
         for row in &mut self.0 {
             let sub = |j: usize| row[0] * b[0][j] + row[1] * b[1][j] + row[2] * b[2][j];
+            let (x, y, z, w) = (sub(0), sub(1), sub(2), sub(3));
+            row[0] = x;
+            row[1] = y;
+            row[2] = z;
+            row[3] += w;
+        }
+    }
+
+    /// `Matrix3D::postMul` (0x5e8df0) as compiled: row 0 adds column 0's
+    /// products in order, columns 1 and 2's second and third before the
+    /// first, and column 3's first and third before the second; rows 1 and 2
+    /// add every column's second and third products before the first.
+    pub fn post_mul_retail(&mut self, that: &Self) {
+        let b = &that.0;
+        for (i, row) in self.0.iter_mut().enumerate() {
+            let k = |j: usize| [row[0] * b[0][j], row[1] * b[1][j], row[2] * b[2][j]];
+            let sub = |j: usize| {
+                let k = k(j);
+                match (i, j) {
+                    (0, 0) => (k[0] + k[1]) + k[2],
+                    (0, 3) => (k[0] + k[2]) + k[1],
+                    _ => (k[1] + k[2]) + k[0],
+                }
+            };
             let (x, y, z, w) = (sub(0), sub(1), sub(2), sub(3));
             row[0] = x;
             row[1] = y;

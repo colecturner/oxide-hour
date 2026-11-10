@@ -24,7 +24,7 @@ use crate::object::{
 use crate::partition::real_to_int_floor;
 use crate::pathfind::{valid_surfaces_for_cell_type, PATHFIND_CELL_SIZE_F};
 use crate::physics::{physics_module, unit_direction_2d, Physics, IS_STUNNED};
-use crate::projectile::{build_transform_matrix, normalize};
+use crate::projectile::{build_transform_matrix, normalize, normalize_out_of_line};
 use crate::terrain::ground_height;
 use iron_dunes_data::locomotor::APPEARANCE_NAMES;
 use iron_dunes_map::map_object::normalize_angle;
@@ -864,9 +864,17 @@ fn try_to_rotate_vector_3d(max_angle: f32, cur: [f32; 3], goal: [f32; 3]) -> (f3
         [zx - ys, yz + xs, z * z + mul_x87_f32(1.0 - z * z, cos)],
     ];
     // `Matrix3D::Rotate_Vector` (0x8b7150) adds the z and x products
-    // before the y product: `(R02*vz + R00*vx) + R01*vy`. The association
-    // is visible in 05-01-50's missile 517 transform at frame 3399.
-    let actual = rows.map(|r| (r[2] * cur_dir[2] + r[0] * cur_dir[0]) + r[1] * cur_dir[1]);
+    // before the y product for rows 1 and 2, `(R12*vz + R10*vx) + R11*vy`,
+    // but the z and y products before the x product for row 0,
+    // `(R02*vz + R01*vy) + R00*vx`. The rows 1-2 association is visible in
+    // 05-01-50's missile 517 transform at frame 3399, the row 0 one in
+    // Kana's missile 413 at frame 3517.
+    let [r0, r1, r2] = rows;
+    let actual = [
+        (r0[2] * cur_dir[2] + r0[1] * cur_dir[1]) + r0[0] * cur_dir[0],
+        (r1[2] * cur_dir[2] + r1[0] * cur_dir[0]) + r1[1] * cur_dir[1],
+        (r2[2] * cur_dir[2] + r2[0] * cur_dir[0]) + r2[1] * cur_dir[1],
+    ];
     (max_angle, actual)
 }
 
@@ -902,11 +910,13 @@ fn calc_direction_to_apply_thrust(
                 t = t2;
             }
             if t.abs() >= TINY_EPSILON {
-                return normalize([0, 1, 2].map(|i| to_goal[i] / t - cur_vel[i]));
+                return normalize_out_of_line([0, 1, 2].map(|i| to_goal[i] / t - cur_vel[i]));
             }
         }
     }
-    normalize(to_goal)
+    // Both results go through the out-of-line `Vector3::Normalize`
+    // (`call 0x42eaa0` at 0x6078d6), not an inlined copy.
+    normalize_out_of_line(to_goal)
 }
 
 /// `Locomotor::moveTowardsPositionThrust`: a missile keeps its speed
@@ -1700,6 +1710,24 @@ mod tests {
     use super::*;
     use crate::pathfind::layer::PathfindLayer;
     use crate::pathfind::{CellType, PathfindCell, Pathfinder};
+
+    /// `Matrix3D::Rotate_Vector` (0x8b7150) adds row 0's z and y products
+    /// before its x product: Kana's missile 413 turning at frame 3516 has
+    /// retail's x axis only with that association.
+    #[test]
+    fn rotate_vector_row_0_adds_the_x_product_last() {
+        let v = |b: [u32; 3]| b.map(f32::from_bits);
+        let (angle, actual) = try_to_rotate_vector_3d(
+            f32::from_bits(0x3D6E4BAE),
+            v([0xBF7ED6FB, 0x3DBB3044, 0x3CD7209A]),
+            v([0xC0C83FF6, 0x3E2A329A, 0x3ED91EA5]),
+        );
+        assert_eq!(angle.to_bits(), 0x3D6E4BAE);
+        assert_eq!(
+            actual.map(f32::to_bits),
+            [0xBF7F5888, 0x3D2D97E4, 0x3D6B956C]
+        );
+    }
 
     /// `Locomotor::validMovementTerrain` reads the layer the unit is on:
     /// a wheeled unit on a bridge deck must not be pushed off because the

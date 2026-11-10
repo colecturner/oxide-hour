@@ -917,9 +917,9 @@ fn do_stuff_to_obj(
         }
     }
     let mut offset = [nugget.offset.x, nugget.offset.y, nugget.offset.z];
+    // `adjustVector`: the out-of-line `Matrix3D::Rotate_Vector`.
     if let Some(m) = mtx {
-        offset = [0, 1, 2]
-            .map(|i| m.0[i][0] * offset[0] + m.0[i][1] * offset[1] + m.0[i][2] * offset[2]);
+        offset = m.rotate_vector(offset);
     }
     let mut chunk_pos = [pos[0] + offset[0], pos[1] + offset[1], pos[2] + offset[2]];
     let physics = physics_module(list, ctx, object);

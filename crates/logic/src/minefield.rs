@@ -1062,36 +1062,13 @@ fn place_mine_at(
         .iter()
         .position(|m| matches!(m.state, ModuleState::Minefield(_)));
     if let Some(land_mine) = land_mine {
-        set_scoot_parms(list, made, land_mine, producer_position, pt, ctx);
+        set_scoot_parms(list, made, land_mine, producer_position, pt, ctx)?;
     }
     if data.upgradable {
         let id = list.objects[made].id;
         generate(list, object, module).mine_list.push(id);
     }
     Ok(Some(made))
-}
-
-/// `Thing::setPosition`: an object that sticks to the terrain's slope
-/// (`alignOnTerrain`, on the ground) is put on the ground; its tilt is
-/// not modelled. A move dirties the partition cells and sets the off-map
-/// status.
-fn set_position(list: &mut ObjectList, index: usize, pos: [f32; 3], ctx: &NewObjectContext<'_>) {
-    let object = &mut list.objects[index];
-    let old = object.position;
-    object.position = pos;
-    if is_kind_of(
-        &ctx.things.templates[object.template],
-        "STICK_TO_TERRAIN_SLOPE",
-    ) {
-        object.position[2] = ground_height(ctx.terrain, pos[0], pos[1]);
-    }
-    let new = list.objects[index].position;
-    if (0..3).any(|i| (old[i] - new[i]).abs() > 0.01) {
-        if list.partition.data.get(index).is_some_and(Option::is_some) {
-            list.partition.make_dirty(index, true);
-        }
-        crate::object::set_off_map(list, ctx, index);
-    }
 }
 
 /// `MinefieldBehavior::setScootParms`: a mine lower than its start falls
@@ -1105,9 +1082,9 @@ fn set_scoot_parms(
     start: [f32; 3],
     end: [f32; 3],
     ctx: &NewObjectContext<'_>,
-) {
+) -> io::Result<()> {
     let Some(ModuleData::MinefieldBehavior(d)) = module_data(list, ctx, index, module) else {
-        return;
+        return Ok(());
     };
     let mut scoot_time = d.scoot_from_starting_point_time;
     let end_on_ground = [end[0], end[1], ground_height(ctx.terrain, end[0], end[1])];
@@ -1123,11 +1100,12 @@ fn set_scoot_parms(
     );
     let dist = (dx * dx + dy * dy).sqrt();
     if scoot_time == 0 || (dist <= 0.1 && dz.abs() <= 0.1) {
-        set_position(list, index, end_on_ground, ctx);
+        // `Thing::setPosition`, which aligns a mine on the slope there.
+        crate::object::set_position(list, ctx, index, end_on_ground)?;
         if let ModuleState::Minefield(m) = &mut list.objects[index].modules[module].state {
             m.scoot_frames_left = 0;
         }
-        return;
+        return Ok(());
     }
     let t = scoot_time as f32;
     let speed = dist / t;
@@ -1137,7 +1115,7 @@ fn set_scoot_parms(
     } else {
         (dx / dist, dy / dist)
     };
-    set_position(list, index, start, ctx);
+    crate::object::set_position(list, ctx, index, start)?;
     let made = &mut list.objects[index];
     if let ModuleState::Minefield(m) = &mut made.modules[module].state {
         m.scoot_vel[0] = dx_norm * speed;
@@ -1160,4 +1138,5 @@ fn set_scoot_parms(
             phase,
         );
     }
+    Ok(())
 }

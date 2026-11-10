@@ -775,7 +775,13 @@ pub fn new_object(
         i_pos: [0, 0],
         trigger_info: Vec::new(),
         entered_or_exited_frame: 0,
-        rotation: None,
+        // `Thing::Thing` makes the transform the identity: until something
+        // orients it, m01 is +0, not the -0 `setOrientation(0)` builds.
+        rotation: changes.orientation.is_none().then_some([
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+        ]),
         orientation: match changes.orientation {
             Some(angle) => normalize_angle(angle)?,
             None => 0.0,
@@ -1286,7 +1292,12 @@ fn align_on_terrain(
     let mut x = [cos, sin, 0.0];
     if z[2] != 0.0 {
         x[2] = -(x[0] * z[0] + x[1] * z[1]) / z[2];
-        x = normalize(x);
+        // `x.normalize()` compiles here (0x4ea499-0x4ea4b1) with the new z
+        // part squared first: (z² + y²) + x². The y axis's adds x first.
+        let len = ((x[2] * x[2] + x[1] * x[1]) + x[0] * x[0]).sqrt();
+        if len != 0.0 {
+            x = x.map(|c| c / len);
+        }
     }
     let y = normalize([
         z[1] * x[2] - z[2] * x[1],

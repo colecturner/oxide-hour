@@ -6189,6 +6189,38 @@ validation are not ported.
     `CRCDEBUG_LOG` before its victim and weapon checks, and the garrison's
     `removeInvalidObjectsFromGarrisonPoints` reads the attack's victim as
     `getGoalObject`.
+83. `Matrix3D::Rotate_Vector` (0x8b7150) does not associate its rows alike:
+    rows 1 and 2 are `(R·2·vz + R·0·vx) + R·1·vy`, row 0 is
+    `(R02·vz + R01·vy) + R00·vx`. `tryToRotateVector3D` uses it for a
+    thrust locomotor's turn. With row 0 associated as the others, Kana's
+    missile 413 has its x axis one ulp low at frame 3517.
+    `NeutronMissileUpdate::doAttack` calls the same function. The
+    out-of-line `Vector3::Normalize` (0x42eaa0) adds (x² + y²) + z², while
+    copies inlined into `tryToRotateVector3D` add z² + y² before x²;
+    `moveTowardsPositionThrust` normalizes its thrust direction with the
+    out-of-line one (`call 0x42eaa0` at 0x6078d6).
+84. `Thing::Thing` makes the transform the identity (`ea-Thing.cpp` 74).
+    An object nothing orients keeps +0 at m01, where `setOrientation(0)`
+    builds -0: Kana's flamethrower stream 422, which `Weapon::newProjectileFired`
+    creates and `ProjectileStreamUpdate` only moves, has the identity's
+    transform CRC at frame 3538.
+85. `makeAlignToNormalMatrix` (0x4ea430) normalizes the x axis with the
+    slope term it has just computed squared first, (z² + y²) + x²
+    (0x4ea499-0x4ea4b1), and the y axis x first. `MinefieldBehavior::setScootParms`
+    puts a scooting mine at its start, and on the ground at its end, with
+    `Thing::setPosition`, which aligns a STICK_TO_TERRAIN_SLOPE object on the
+    slope there; the port moved the mine without re-aligning it, keeping the
+    slope of the point it was made at. With both, 00-41-30's China mines
+    match retail on every frame from 3700 to 3800 and the replay matches its
+    recorded CRCs through frame 4100.
+86. `Matrix3D::mul` (0x443070) and the product inlined into
+    `Thing::convertBonePosToWorldPos` (0x55cdc0) add row 0's first and third
+    products before the second and rows 1 and 2's second and third before
+    the first; `Matrix3D::postMul` (0x5e8df0) adds row 0 column 0 in order,
+    row 0 columns 1 and 2 and rows 1 and 2 second and third first, and row 0
+    column 3 first and third first. `Weapon::calcProjectileLaunchPosition`
+    uses all three. `MissileAIUpdate::projectileFireAtObjectOrPosition`'s
+    second inlined `Normalize`, after raising z, adds z² last.
 
 ## Evidence and limitations
 

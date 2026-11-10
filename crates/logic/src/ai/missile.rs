@@ -242,7 +242,9 @@ fn fire_at_object_or_position(
     };
     let mut dir = normalize(physics::x_vector(&list.objects[object]));
     dir[2] += 2.0 * z_factor;
-    let dir = normalize(dir);
+    // The second inlined `Normalize` adds the raised z² last
+    // (0x6a4638-0x6a464c), unlike the first (0x6a4598-0x6a45a8).
+    let dir = crate::projectile::normalize_out_of_line(dir);
     if let Some(p) = physics_module(list, ctx, object) {
         if initial_vel > 0.0 {
             let ModuleState::Physics(physics) = &list.objects[object].modules[p].state else {
@@ -789,16 +791,6 @@ fn rotation_about_axis(axis: [f32; 3], angle: f32) -> Matrix3D {
     ])
 }
 
-/// `Matrix3D::Rotate_Vector`.
-fn rotate_vector(m: &Matrix3D, v: [f32; 3]) -> [f32; 3] {
-    let r = &m.0;
-    [
-        r[0][0] * v[0] + r[0][1] * v[1] + r[0][2] * v[2],
-        r[1][0] * v[0] + r[1][1] * v[1] + r[1][2] * v[2],
-        r[2][0] * v[0] + r[2][1] * v[1] + r[2][2] * v[2],
-    ]
-}
-
 /// `Matrix3D::Rotate_X`: post-multiply the rotation by an X rotation.
 fn rotate_x(m: &mut Matrix3D, theta: f32) {
     let (s, c) = (
@@ -837,7 +829,7 @@ fn calc_transform(list: &ObjectList, object: usize, pos: [f32; 3], max_turn_rate
             obj_dir[0] * other_dir[1] - obj_dir[1] * other_dir[0],
         ];
         let axis = normalize_vector(cross);
-        rotate_vector(&rotation_about_axis(axis, angle), obj_dir)
+        rotation_about_axis(axis, angle).rotate_vector(obj_dir)
     };
     build_transform_matrix(obj_pos, new_dir)
 }
@@ -1059,7 +1051,7 @@ fn do_attack(
                 // The original rotates this offset by the missile's
                 // transform and hands it to the drawable; the logic random
                 // draws are what matter here.
-                let _offset = rotate_vector(&mx, jitter);
+                let _offset = mx.rotate_vector(jitter);
             }
         }
     }
