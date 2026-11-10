@@ -2459,13 +2459,7 @@ fn idle_with_riders(
     {
         return Ok(());
     }
-    crate::ai_player::ai_idle_from(list, ctx, object, source)?;
-    for rider in group::rider_list(list, ctx, object) {
-        if crate::pathfind::ai_module(list, rider).is_some() {
-            idle_with_riders(list, ctx, rider, source)?;
-        }
-    }
-    Ok(())
+    crate::ai_player::ai_idle_from(list, ctx, object, source)
 }
 
 /// `setAllowedToChase`, on what still exists and has an AI.

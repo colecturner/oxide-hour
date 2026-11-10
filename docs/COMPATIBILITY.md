@@ -6491,6 +6491,13 @@ validation are not ported.
      member following its team on has recomputed it. 00-31-22's GLA team
      15 reached waypoint 33 a frame late; the replay now matches its
      recorded CRCs through frame 5400.
+117. Every `aiIdle` that reaches `AIUpdateInterface::privateIdle` also
+     tells each contained object with an AI to `aiIdle` from the same
+     source, so a script stopping a team idles a combat bike's rider too
+     and draws its idle sleep offset after the bike's. A projectile's
+     `privateIdle` does nothing. 15-07-24's GLA bike 450 drew one offset
+     per team order instead of two; the replay now matches its recorded
+     CRCs through frame 5800.
 
 ## Evidence and limitations
 

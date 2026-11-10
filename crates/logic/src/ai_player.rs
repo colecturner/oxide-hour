@@ -1672,6 +1672,13 @@ pub(crate) fn ai_idle_from(
     if crate::ai::jet::intercept_command(list, ctx, object, module, command, source)? {
         return Ok(());
     }
+    // `privateIdle` leaves a projectile alone.
+    if crate::game_logic::is_kind_of(
+        &ctx.things.templates[list.objects[object].template],
+        "PROJECTILE",
+    ) {
+        return Ok(());
+    }
     crate::ai::moving::exit_state_to_clear(list, ctx, object, module)?;
     // `privateIdle` calls `clear()` and then `setState(AI_IDLE)`; the port's
     // `exit_state_to_clear` leaves a current Busy state alone, so set it
@@ -1701,6 +1708,14 @@ pub(crate) fn ai_idle_from(
     // `reference/ea-AIUpdate.cpp:999-1002`). The port's `AiStateId` stays
     // idle here, so wake explicitly to keep the same observable sleep.
     crate::ai::moving::wake_up_now(list, ctx, object, module);
+    // `privateIdle`'s contain loop: each contained object with an AI, a
+    // combat bike's rider among them, is told `aiIdle` from the same source
+    // (`reference/ea-AIUpdate.cpp:3100-3114`).
+    for rider in crate::ai::group::rider_list(list, ctx, object) {
+        if crate::pathfind::ai_module(list, rider).is_some() {
+            ai_idle_from(list, ctx, rider, source)?;
+        }
+    }
     Ok(())
 }
 
