@@ -594,11 +594,8 @@ fn create_deliver_payload(
                         crate::body::damage_state(list, transport),
                     )
                 });
-                let ModuleState::Physics(p) = &list.objects[transport].modules[physics].state
-                else {
-                    unreachable!("a physics module");
-                };
-                let factor = speed * p.mass;
+                // `physics->getMass()`, with the transport's contents.
+                let factor = speed * crate::physics::get_mass(list, ctx, transport);
                 crate::ai::apply_motive_force(
                     list,
                     ctx,

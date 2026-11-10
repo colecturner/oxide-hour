@@ -1408,7 +1408,8 @@ pub(crate) fn on_die(
 }
 
 /// `InstantDeathBehavior::onDie`: an object with AI is marked dead, once;
-/// then a random one of each list. The effects are the client's.
+/// then a random one of each list (the effects are the client's), and the
+/// object is destroyed.
 fn instant_death(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1440,7 +1441,8 @@ fn instant_death(
             crate::weapon::fire_temp_weapon_at_self(list, ctx, object, template)?;
         }
     }
-    Ok(())
+    // reference/ea-InstantDeathBehavior.cpp:174.
+    destroy_object(list, ctx, object)
 }
 
 /// `StructureCollapseUpdate`'s state.

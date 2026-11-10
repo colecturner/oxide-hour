@@ -85,7 +85,9 @@ Object Airlifter
     Slots = 2
     AllowInsideKindOf = INFANTRY
   End
-  Behavior = InstantDeathBehavior ModuleTag_Die
+  ; A Chinook dies slowly; an InstantDeathBehavior would destroy it at once.
+  Behavior = SlowDeathBehavior ModuleTag_Die
+    DestructionDelay = 100000
   End
   Locomotor = SET_NORMAL Rotor
   Geometry = CYLINDER

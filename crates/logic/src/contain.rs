@@ -4121,7 +4121,9 @@ pub(crate) fn take_velocity_of(
     let ModuleState::Physics(physics) = &list.objects[rider].modules[child].state else {
         unreachable!("a physics module");
     };
-    let (mass, yaw, roll) = (physics.mass, physics.yaw_rate, physics.roll_rate);
+    let (yaw, roll) = (physics.yaw_rate, physics.roll_rate);
+    // `child->getMass()`, which adds what the rider itself contains.
+    let mass = crate::physics::get_mass(list, ctx, rider);
     let force = velocity.map(|v| v * mass);
     apply_motive_force(list, ctx, rider, child, force);
     let Some(ModuleData::PhysicsBehavior(data)) = module_data(list, ctx, rider, child) else {

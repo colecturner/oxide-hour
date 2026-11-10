@@ -661,7 +661,10 @@ fn process_collision(
         let kind =
             |x: usize, name| is_kind_of(&ctx.things.templates[list.objects[x].template], name);
         if !moving_away && kind(other, "INFANTRY") && !kind(object, "INFANTRY") {
-            if list.objects[other].status & OBJECT_STATUS_IS_USING_ABILITY != 0 {
+            // Patch 1.01: a busy unit is not told to move out of the way.
+            if list.objects[other].status & OBJECT_STATUS_IS_USING_ABILITY != 0
+                || ai(list, other).is_some_and(|them| them.is_busy())
+            {
                 return Ok(false);
             }
             crate::ai::moving::ai_move_away_from_unit(list, ctx, other, other_module, object)?;

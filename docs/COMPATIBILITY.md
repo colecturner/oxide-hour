@@ -6267,6 +6267,16 @@ validation are not ported.
     unit is moved aside. In 15-07-24 a busy rebel (222) touching one that
     had just been idled by its ability's preparation (210, frame 3645)
     left it in place.
+94. `InstantDeathBehavior::onDie` ends with `TheGameLogic->destroyObject`
+    once its die mux applies and the AI was not already dead, so the object
+    leaves the list at the end of that frame. A Patriot EMP missile
+    (`MissileCallsOnDie`) dies on detonating and is gone the same frame
+    rather than after `KillSelfDelay` (15-07-24 missile 325, frame 3778).
+95. Contained mass also counts for a rider keeping its container's
+    velocity on exit (`TransportContain`) and an OCL transport's starting
+    force; `processCollision` does not tell busy infantry
+    (`AIUpdateInterface::isBusy`) to move out of a vehicle's way
+    (`reference/ea-AIUpdate.cpp:1486`, patch 1.01).
 
 ## Evidence and limitations
 
