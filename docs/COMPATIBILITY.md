@@ -6253,6 +6253,14 @@ validation are not ported.
     bomb crate, so a combat bike built with its terrorist rider carries the
     rider's weapon (loaded on its creation frame) from that frame on
     (15-07-24 bike 292, frame 3059).
+92. The locomotors' motive forces (`accelForce = mass·acceleration`, the
+    clamp `mass·speedDelta`, the Z behaviour and the stuck correction), the
+    missile launch and payload delivery forces, and `applyMotiveForce`'s
+    division all take `PhysicsBehavior::getMass`, which adds the contained
+    items' mass. A combat bike carries its rider's mass, so its first motive
+    acceleration rounds differently; the oracle's pivot amounts showed the
+    turn rate scaled by a forward speed a few ULP slower (15-07-24 bike 292,
+    frames 3193-3197).
 
 ## Evidence and limitations
 

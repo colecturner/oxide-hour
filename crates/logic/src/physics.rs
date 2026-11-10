@@ -1391,7 +1391,7 @@ fn friction(f: f32) -> f32 {
 /// so that link is the same set its list would walk, in creation order; a
 /// contained object without physics adds nothing, as the original's null
 /// check does.
-fn get_mass(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> f32 {
+pub(crate) fn get_mass(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> f32 {
     let o = &list.objects[object];
     let Some(module) = physics_module(list, ctx, object) else {
         return 0.0;

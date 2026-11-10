@@ -1626,7 +1626,8 @@ pub(crate) fn handle_behavior_z(
     let ModuleState::Physics(physics) = &list.objects[object].modules[p].state else {
         unreachable!("a physics module");
     };
-    let (vel_z, mass) = (physics.vel[2], physics.mass);
+    let vel_z = physics.vel[2];
+    let mass = crate::physics::get_mass(list, ctx, object);
     let mut requires_constant_calling = false;
     let precise = locomotor.flags & PRECISE_Z_POS != 0;
     match BEHAVIOR_Z_NAMES[loco.behavior_z] {
@@ -1942,11 +1943,12 @@ pub(crate) fn apply_motive_force(
     force: [f32; 3],
 ) {
     let now = ctx.frame;
+    // `applyForce` divides by `getMass`, which adds the contained mass.
+    let mass_inv = 1.0 / crate::physics::get_mass(list, ctx, object);
     let ModuleState::Physics(p) = &mut list.objects[object].modules[module].state else {
         unreachable!("a physics module");
     };
     p.motive_force_expires = 0;
-    let mass_inv = 1.0 / p.mass;
     for (a, f) in p.accel.iter_mut().zip(force) {
         *a += f * mass_inv;
     }

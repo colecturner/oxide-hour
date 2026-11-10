@@ -956,10 +956,7 @@ fn inherit_visible_velocity(
     let Some(module) = physics_module(list, ctx, payload) else {
         return Ok(());
     };
-    let mass = match &list.objects[payload].modules[module].state {
-        ModuleState::Physics(physics) => physics.mass,
-        _ => return Ok(()),
-    };
+    let mass = crate::physics::get_mass(list, ctx, payload);
     crate::ai::apply_motive_force(list, ctx, payload, module, velocity.map(|v| v * mass));
     let pos = list.objects[payload].position;
     set_position(

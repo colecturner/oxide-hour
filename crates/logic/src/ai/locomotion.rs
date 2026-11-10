@@ -321,7 +321,7 @@ fn fix_invalid_position(
     if dx == 0 && dy == 0 {
         return false;
     }
-    let mass = physics(list, object, p).mass;
+    let mass = crate::physics::get_mass(list, ctx, object);
     let correction = [dx as f32 * mass / 5.0, dy as f32 * mass / 5.0, 0.0];
     let len = (correction[0] * correction[0] + correction[1] * correction[1]).sqrt();
     let mut normalized = correction;
@@ -1029,7 +1029,7 @@ fn move_towards_position_thrust(
         }
         let damping = (max_accel / max_forward).clamp(0.0, 1.0);
         let vel = physics(list, object, p).vel;
-        let mass = physics(list, object, p).mass;
+        let mass = crate::physics::get_mass(list, ctx, object);
         let force = [0, 1, 2].map(|i| mass * (thrust_dir[i] * max_accel - vel[i] * damping));
         apply_motive_force(list, ctx, object, p, force);
     }
@@ -1118,7 +1118,7 @@ fn move_towards_position_legs(
     }
     let speed_delta = goal_speed - actual_speed;
     if speed_delta != 0.0 {
-        let mass = physics(list, object, p).mass;
+        let mass = crate::physics::get_mass(list, ctx, object);
         let acceleration = if speed_delta > 0.0 { max_accel } else { -brake };
         let mut accel_force = mass * acceleration;
         let max_force_needed = mass * speed_delta;
@@ -1230,7 +1230,7 @@ fn move_towards_position_climb(
         speed_delta = -goal_speed + actual_speed;
     }
     if speed_delta != 0.0 {
-        let mass = physics(list, object, p).mass;
+        let mass = crate::physics::get_mass(list, ctx, object);
         let acceleration = if move_backwards {
             if speed_delta < 0.0 {
                 -max_accel
@@ -1273,7 +1273,7 @@ pub(super) fn stop_hovering(
     let actual_speed = forward_speed_2d(list, object, physics(list, object, p));
     let speed_delta = min_speed - actual_speed;
     if speed_delta.abs() > min_speed {
-        let mass = physics(list, object, p).mass;
+        let mass = crate::physics::get_mass(list, ctx, object);
         let acceleration = if speed_delta > 0.0 { max_accel } else { -brake };
         let mut accel_force = mass * acceleration;
         let max_force_needed = mass * speed_delta;
@@ -1464,7 +1464,7 @@ fn move_towards_position_wheels(
         goal_speed - actual_speed
     };
     if speed_delta != 0.0 {
-        let mass = physics(list, object, p).mass;
+        let mass = crate::physics::get_mass(list, ctx, object);
         let acceleration = if move_backwards {
             if speed_delta < 0.0 {
                 -max_accel
@@ -1596,7 +1596,7 @@ fn move_towards_position_other(
     }
     let speed_delta = goal_speed - actual_speed;
     if speed_delta != 0.0 {
-        let mass = physics(list, object, p).mass;
+        let mass = crate::physics::get_mass(list, ctx, object);
         let acceleration = if speed_delta > 0.0 { max_accel } else { -brake };
         let mut accel_force = mass * acceleration;
         let max_force_needed = mass * speed_delta;
@@ -1687,7 +1687,7 @@ fn move_towards_position_treads(
     let braking_factor = locomotor.braking_factor;
     let speed_delta = goal_speed - actual_speed;
     if speed_delta != 0.0 {
-        let mass = physics(list, object, p).mass;
+        let mass = crate::physics::get_mass(list, ctx, object);
         let acceleration = if speed_delta > 0.0 {
             max_accel
         } else {

@@ -247,10 +247,7 @@ fn fire_at_object_or_position(
     let dir = crate::projectile::normalize_out_of_line(dir);
     if let Some(p) = physics_module(list, ctx, object) {
         if initial_vel > 0.0 {
-            let ModuleState::Physics(physics) = &list.objects[object].modules[p].state else {
-                unreachable!("a physics module");
-            };
-            let force_mag = physics.mass * initial_vel;
+            let force_mag = crate::physics::get_mass(list, ctx, object) * initial_vel;
             let force = dir.map(|c| force_mag * c);
             apply_motive_force(list, ctx, object, p, force);
         }
