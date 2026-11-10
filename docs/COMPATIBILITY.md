@@ -6581,6 +6581,12 @@ validation are not ported.
      group's slowest speed. In Golden Replay, the two terrorists of an
      attack-moving formation at frame 8242 ran ahead of their rebels; the
      replay now matches through frame 8300.
+130. `AIGroup::groupMoveToPosition`, like `groupIdle`, puts off a combat
+     stealth unit's next mood check when a player orders it: one neither
+     stealthed nor detected, that does not auto-acquire while stealthed,
+     waits out its stealth delay plus `GameLogicRandomValue(0, 30)`, drawn
+     before its move. In 00-03-45 a player's group move at frame 4786
+     drew four such values; the replay now matches through frame 4800.
 
 ## Evidence and limitations
 

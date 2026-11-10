@@ -586,6 +586,10 @@ pub fn run_replay(
     // retail build do. The recorded CRC groups are still compared on the
     // replay's own interval.
     let every_frame = std::env::var_os("IRON_DUNES_REPLAY_CRC_EVERY_FRAME").is_some();
+    // Diagnostic: print each logic CRC as it is computed ("crc N VALUE" on
+    // stderr), to compare with the oracle log's "Appended Playback CRC" lines.
+    let print_crcs = std::env::var_os("IRON_DUNES_REPLAY_PRINT_CRCS").is_some();
+    let mut printed = 0usize;
     let mut crc_hook = LogicCrc::new(logic_crc_interval(interval, every_frame));
     if let Some(dir) = &options.crc_dump {
         std::fs::create_dir_all(dir)?;
@@ -671,6 +675,12 @@ pub fn run_replay(
         }
 
         let history = misc::crc_history();
+        if print_crcs {
+            for (frame, value) in history.iter().skip(printed) {
+                eprintln!("crc {frame} {value:08X}");
+            }
+            printed = history.len();
+        }
         summary.crc_frame_100 = summary.crc_frame_100.or_else(|| {
             history
                 .iter()

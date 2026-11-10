@@ -1336,6 +1336,7 @@ fn group_move_to_position_internal(
     for (_, member) in movers {
         let dest = compute_individual_destination(list, ctx, member, goal, center)?;
         let module = ai_at(list, member).expect("a mover has an AI");
+        delay_stealth_mood_check(list, ctx, member, module, source);
         if add_waypoint {
             super::moving::ai_follow_path_append(list, ctx, member, module, dest, source)?;
         } else {
@@ -1882,6 +1883,50 @@ fn stealth_delay(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -
     })
 }
 
+/// The combat-stealth mood delay of `groupIdle` (`AIGroup.cpp:2064-2087`)
+/// and `groupMoveToPosition` (`AIGroup.cpp:1759-1779`): a player's order
+/// to a combat stealth unit that is neither stealthed nor detected, and
+/// does not auto-acquire while stealthed, puts off its next mood check
+/// until it can stealth again, plus up to a second.
+fn delay_stealth_mood_check(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    member: usize,
+    module: usize,
+    source: CommandSource,
+) {
+    let o = &list.objects[member];
+    if source == CommandSource::Player
+        && o.status & crate::death::status_bit("CAN_STEALTH") != 0
+        && crate::upgrade::module_data(list, ctx, member, module)
+            .and_then(iron_dunes_data::module::ModuleData::ai_update)
+            .is_some_and(|data| data.auto_acquire_enemies_when_idle != 0)
+        && o.status & crate::death::status_bit("STEALTHED") == 0
+        && o.status & crate::death::status_bit("DETECTED") == 0
+    {
+        // Not stealthed, not detected: does it auto-acquire while
+        // stealthed? A special-power grant is not modelled, so the
+        // AI data bit alone answers.
+        let auto_while_stealthed = crate::upgrade::module_data(list, ctx, member, module)
+            .and_then(iron_dunes_data::module::ModuleData::ai_update)
+            .is_some_and(|data| data.auto_acquire_enemies_when_idle & 0x02 != 0);
+        if !auto_while_stealthed {
+            if let Some(delay) = stealth_delay(list, ctx, member) {
+                let random = ctx
+                    .random
+                    .inclusive_i32(0, super::moving::LOGICFRAMES_PER_SECOND as i32)
+                    as u32;
+                let frame = ctx.frame;
+                let ModuleState::Ai(state) = &mut list.objects[member].modules[module].state else {
+                    unreachable!("an AI module");
+                };
+                state.next_mood_check_time = frame.wrapping_add(delay).wrapping_add(random);
+                state.randomly_offset_mood_check = false;
+            }
+        }
+    }
+}
+
 /// `AIGroup::groupIdle`: `aiIdle` on every member with an AI, then the
 /// combat-stealth mood delay (`AIGroup.cpp:2064-2087`); a garrison's riders
 /// are told to stop when the member itself has no AI, and a spawner's
@@ -1895,38 +1940,7 @@ pub fn group_idle(
     for &member in group {
         if let Some(module) = ai_at(list, member) {
             crate::ai_player::ai_idle_from(list, ctx, member, source)?;
-            let o = &list.objects[member];
-            if source == CommandSource::Player
-                && o.status & crate::death::status_bit("CAN_STEALTH") != 0
-                && crate::upgrade::module_data(list, ctx, member, module)
-                    .and_then(iron_dunes_data::module::ModuleData::ai_update)
-                    .is_some_and(|data| data.auto_acquire_enemies_when_idle != 0)
-                && o.status & crate::death::status_bit("STEALTHED") == 0
-                && o.status & crate::death::status_bit("DETECTED") == 0
-            {
-                // Not stealthed, not detected: does it auto-acquire while
-                // stealthed? A special-power grant is not modelled, so the
-                // AI data bit alone answers.
-                let auto_while_stealthed = crate::upgrade::module_data(list, ctx, member, module)
-                    .and_then(iron_dunes_data::module::ModuleData::ai_update)
-                    .is_some_and(|data| data.auto_acquire_enemies_when_idle & 0x02 != 0);
-                if !auto_while_stealthed {
-                    if let Some(delay) = stealth_delay(list, ctx, member) {
-                        let random = ctx
-                            .random
-                            .inclusive_i32(0, super::moving::LOGICFRAMES_PER_SECOND as i32)
-                            as u32;
-                        let frame = ctx.frame;
-                        let ModuleState::Ai(state) =
-                            &mut list.objects[member].modules[module].state
-                        else {
-                            unreachable!("an AI module");
-                        };
-                        state.next_mood_check_time = frame.wrapping_add(delay).wrapping_add(random);
-                        state.randomly_offset_mood_check = false;
-                    }
-                }
-            }
+            delay_stealth_mood_check(list, ctx, member, module, source);
         } else if crate::contain::has_contain(list, ctx, member) {
             // `makeMemberStop` over `iterateContained`.
             for rider in rider_list(list, ctx, member) {

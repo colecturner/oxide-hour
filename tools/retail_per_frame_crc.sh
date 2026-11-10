@@ -14,7 +14,7 @@
 # Nothing is written into the game installation.  Set IRON_DUNES_TRACE_ROOT
 # to use another target/zh-trace tree (for example the main checkout's when
 # running from a worktree).  ZH_EXE names the oracle executable in the game
-# copy; the pause patch is validated against generalszh-or16.exe.
+# copy; the pause branch is located by signature (or16 and the rng build).
 #
 # Output: <out dir>/frames/DebugFrame_%06d.txt and the instance logs.
 set -euo pipefail
@@ -64,23 +64,23 @@ data = data.replace(old, b"C=001;", 1)
 open(dst, "wb").write(data)
 PY
 
-# The oracle build's RecorderClass::handleCRCMessage:
+# The oracle build's RecorderClass::handleCRCMessage (or16 addresses):
+#   005f7232  mov edx,[ecx]; call [edx+0x100]   ; winGetFocus()
 #   005f723a  test eax,eax
-#   005f723c  75 13   jne 0x5f7251   ; winGetFocus() != null: no pause
-# Change jne to jmp so a mismatch never calls setGamePaused.  File offset
-# is the virtual address minus .text's 0x401000 VMA plus its 0x1000 file
-# offset (0x5f723c - 0x401000 + 0x1000).
+#   005f723c  75 13   jne +0x13             ; focused: no pause
+# Change jne to jmp so a mismatch never calls setGamePaused.  The branch is
+# found by its byte signature, which is unique in each oracle build (or16,
+# and the rng build that matches retail), rather than by address.
 cp -f "$GAME/$ZH_EXE" "$PATCHED_EXE"
 python3 - "$PATCHED_EXE" <<'PY'
 import sys
 path = sys.argv[1]
 data = bytearray(open(path, "rb").read())
-off = 0x5F723C - 0x401000 + 0x1000
-if data[off:off + 2] != b"\x75\x13":
-    raise SystemExit(
-        "oracle exe does not have the expected CRC-pause branch at 0x5f723c"
-    )
-data[off] = 0xEB
+sig = b"\x8b\x11\xff\x92\x00\x01\x00\x00\x85\xc0\x75\x13"
+at = data.find(sig)
+if at < 0 or data.find(sig, at + 1) >= 0:
+    raise SystemExit("oracle exe does not have exactly one CRC-pause branch signature")
+data[at + len(sig) - 2] = 0xEB
 open(path, "wb").write(data)
 PY
 
