@@ -1137,6 +1137,7 @@ fn update_state_machine(
             let before = attack_idle_before;
             let attacking = attack_move_attacking;
             moving::update_attack_move_to(list, ctx, object, module)?;
+            moving::remember_attack_move(list, object, module);
             if before == Some(AttackIdleMachine::AttackMove)
                 && attack_idle_machine(list, object, module).is_none()
             {

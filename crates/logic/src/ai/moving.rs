@@ -1308,7 +1308,7 @@ fn can_compute_quick_path(
 /// missile, its goal ([`update_move_to_goal`]). Then
 /// `AIInternalMoveToState::update`:
 /// waiting, the state notes the frame and continues while the AI waits.
-/// A wait that ended without a path fails, which is not ported; with
+/// A wait that ended without a path fails; with
 /// one, the state stops waiting, keeps the goal the path is for, claims
 /// the path's end (or, not adjusting its destination, gives up its
 /// claim), and gives up its one more repath unless the path is only the
@@ -1423,17 +1423,10 @@ pub fn ai_attack_move_to_position(
     // `AIAttackMoveToState::onEnter` resets only the command source, retry
     // count and sleep frame; `AIMoveToState::onEnter` then keeps
     // `m_pathGoalPosition`, `m_blockedRepathTimestamp` and the state's
-    // `m_pathTimestamp` (`reference/ea-AIStates.cpp:3575-3587,2023-2045`).
-    // The port stores the state by value, so carry those fields across a
-    // re-entry from another attack move.
-    let previous_attack_move = match &machine(list, object, module).state {
-        AiStateId::AttackMoveTo(state) => Some((
-            state.move_to.path_goal_position,
-            state.move_to.blocked_repath_timestamp,
-            state.move_to.path_timestamp,
-        )),
-        _ => None,
-    };
+    // `m_pathTimestamp` (`reference/ea-AIStates.cpp:3575-3587,2023-2045`),
+    // from its last use however long ago ([`remember_attack_move`]).
+    remember_attack_move(list, object, module);
+    let previous_attack_move = machine(list, object, module).attack_move_instance;
     // AIStateMachine::clear: StateMachine::clear runs the current state's
     // onExit -- an attack move's sub-machine enters its idle, drawing --
     // then internalClear. Retail-compatible `AIStateMachine::clear` keeps
@@ -2091,8 +2084,24 @@ pub(super) fn exit_move_to_idle(
     object: usize,
     module: usize,
 ) {
+    remember_attack_move(list, object, module);
     ending_move(ai_mut(list, object, module));
     enter_idle(list, ctx, object, module);
+}
+
+/// Note the fields the machine's `AIAttackMoveToState` object keeps while
+/// it is the current state, for its next entry.
+pub(crate) fn remember_attack_move(list: &mut ObjectList, object: usize, module: usize) {
+    let Some(machine) = ai_mut(list, object, module).machine.as_mut() else {
+        return;
+    };
+    if let AiStateId::AttackMoveTo(state) = &machine.state {
+        machine.attack_move_instance = Some((
+            state.move_to.path_goal_position,
+            state.move_to.blocked_repath_timestamp,
+            state.move_to.path_timestamp,
+        ));
+    }
 }
 
 /// The current state's `onExit` as `AIStateMachine::clear` calls it: a
@@ -2105,6 +2114,7 @@ pub(crate) fn exit_state_to_clear(
     object: usize,
     module: usize,
 ) -> io::Result<()> {
+    remember_attack_move(list, object, module);
     let state = ai_mut(list, object, module);
     let machine = state.machine.as_ref().expect("a machine");
     if machine.temporary.as_ref().is_some_and(|t| t.busy) {

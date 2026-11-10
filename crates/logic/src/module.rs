@@ -977,6 +977,12 @@ pub struct AiMachine {
     /// could still adjust its destination. `AIInternalMoveToState`'s
     /// constructor starts it true.
     pub follow_path_adjusts: bool,
+    /// The machine's one `AIAttackMoveToState` object keeps
+    /// `m_pathGoalPosition`, `m_blockedRepathTimestamp` and
+    /// `m_pathTimestamp` from its last use, whatever states ran since: the
+    /// values as it was last updated or left, or `None` before its first
+    /// use (the constructor's zeros).
+    pub attack_move_instance: Option<([f32; 3], u32, u32)>,
     /// `AI_ATTACK_MOVE_TO`'s `AIAttackMoveStateMachine` idle state's
     /// `m_initialSleepOffset`, drawn when `AIStateMachine`'s constructor
     /// defines that state. Retail reads it through the sub-machine's
@@ -1834,6 +1840,7 @@ impl Module {
                 idle_initial_sleep_offset: offset as u16,
                 idle_inited: true,
                 follow_path_adjusts: true,
+                attack_move_instance: None,
                 attack_move_idle_sleep_offset,
                 attack_follow_team_idle_sleep_offset,
                 attack_follow_individuals_idle_sleep_offset,

@@ -6320,6 +6320,19 @@ validation are not ported.
     the AI is looked up, and a hijacker leaves its group on entering the
     vehicle. No corpus first mismatch moves. `doNamedFireWeaponFollowingWaypointPath`
     is still not ported.
+100. The machine's one `AIAttackMoveToState` object keeps
+     `m_pathGoalPosition`, `m_blockedRepathTimestamp` and `m_pathTimestamp`
+     from its last use, whatever states ran since. Before, the port
+     carried them only from an attack move straight into another.
+
+     At 15-07-24 frame 4641, a Hard AI dozer's move to its build dock
+     became an attack move after a plain move. The attack move then waited
+     600 frames behind a temporary move out of the way, and its path came
+     back empty at 5243. Retail kept the path goal of the dozer's previous
+     attack move, a cell from the dock. The dozer was close enough, so the
+     move failed instead of retrying, the dozer went idle, and it started
+     building. The full logic CRC now matches every frame through 5300,
+     and the first recorded mismatch moves from 5300 to 5500.
 
 ## Evidence and limitations
 
