@@ -6247,6 +6247,12 @@ validation are not ported.
     it skips its production action, so its infantry's path requests start
     a frame later. The full per-frame logic CRCs in the oracle's debug log
     ("Appended Playback CRC") hash the pathfinder queue, which showed it.
+91. `Object::setWeaponSetFlag` and `clearWeaponSetFlag` call
+    `WeaponSet::updateWeaponSet` at once. That covers rider changes
+    (`RiderChangeContain`), the transport's `PLAYER_UPGRADE` set and the car
+    bomb crate, so a combat bike built with its terrorist rider carries the
+    rider's weapon (loaded on its creation frame) from that frame on
+    (15-07-24 bike 292, frame 3059).
 
 ## Evidence and limitations
 

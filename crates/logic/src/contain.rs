@@ -980,6 +980,8 @@ fn rider_change_on_containing(
     let o = &mut list.objects[bike];
     o.weapon_set_flags |= 1 << info.weapon_set_flag;
     o.status |= 1 << info.object_status;
+    // `Object::setWeaponSetFlag` updates the weapon set at once.
+    crate::ai::attack::update_weapon_set(list, ctx, bike);
     if let Some(ai) = crate::pathfind::ai_module(list, bike) {
         let Some(ai_data) = module_data(list, ctx, bike, ai).and_then(ModuleData::ai_update) else {
             return Err(unsupported("a bike's special AI is not ported"));
@@ -1032,6 +1034,8 @@ fn rider_change_on_removing(
         let o = &mut list.objects[bike];
         o.weapon_set_flags &= !(1 << info.weapon_set_flag);
         o.status &= !(1 << info.object_status);
+        // `Object::clearWeaponSetFlag` updates the weapon set at once.
+        crate::ai::attack::update_weapon_set(list, ctx, bike);
         // Transfer experience from the bike to the rider; a null player is
         // game teardown in the original and is not modelled.
         let level = list.objects[bike].veterancy_level;
@@ -1097,6 +1101,9 @@ fn let_riders_upgrade_weapon_set(
     } else {
         o.weapon_set_flags &= !bit;
     }
+    // `setWeaponSetFlag` and `clearWeaponSetFlag` update the weapon set at
+    // once.
+    crate::ai::attack::update_weapon_set(list, ctx, container);
 }
 
 /// `WeaponTemplate::isContactWeapon` (`RATIONALIZE_ATTACK_RANGE`): its

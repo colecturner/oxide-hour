@@ -757,7 +757,8 @@ fn execute_car_bomb_crate(
     {
         return Ok(false);
     }
-    list.objects[other].weapon_set_flags |= car_bomb_weapon_set();
+    // `Object::setWeaponSetFlag` updates the weapon set at once.
+    crate::object::set_weapon_set_flag(list, ctx, other, car_bomb_weapon_set());
     // `Player::getDefaultTeam` returns null in the original. A null team has
     // no representation here, so it stands in as the neutral player's default
     // team, as `Object`'s constructor does for a null creation team.
