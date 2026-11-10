@@ -50,6 +50,23 @@ pub fn crc_object_with_debug(
     header: Option<&ObjectCrcHeader>,
     mut debug: Option<&mut CrcDebug>,
 ) {
+    // The per-frame oracle (`tools/retail_per_frame_crc.sh`) also logs each
+    // object's matrix; IRON_DUNES_CRC_TRANSFORMS adds the same line here.
+    if let Some(debug) = debug.as_deref_mut() {
+        if std::env::var_os("IRON_DUNES_CRC_TRANSFORMS").is_some() {
+            let bytes = transform_bytes(o);
+            let rows: Vec<String> = bytes
+                .chunks(16)
+                .map(|row| {
+                    row.chunks(4)
+                        .map(|f| format!("{:08X}", u32::from_le_bytes([f[0], f[1], f[2], f[3]])))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                })
+                .collect();
+            debug.log(format!("transform of {}: {}", o.id, rows.join(" | ")));
+        }
+    }
     let mut line = debug.is_some().then(|| object_line_start(o, header));
 
     // m_privateStatus (`reference/ea-Object.h:686-693`).
