@@ -6239,6 +6239,14 @@ validation are not ported.
     `dq = (c·d + b·d²) + a·d³`, `ddq = 2·(b·d²) + (a·d³)·6` and
     `dddq = (a·d³)·6`. A dumb projectile's victim-following path shift uses
     `Coord3D::normalize` (divide by the square root).
+90. `AIPlayer::checkQueuedTeams` and `checkReadyTeams` restart their
+    `DLINK_ITERATOR` after moving or removing a team
+    (`iter = iterate_TeamBuildQueue()`), and the `for` loop's `advance()`
+    then skips the new head, which waits a frame. In 15-07-24, frame 2234,
+    a team finishing moves to the ready queue and the garrison team behind
+    it skips its production action, so its infantry's path requests start
+    a frame later. The full per-frame logic CRCs in the oracle's debug log
+    ("Appended Playback CRC") hash the pathfinder queue, which showed it.
 
 ## Evidence and limitations
 

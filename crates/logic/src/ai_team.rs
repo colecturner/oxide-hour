@@ -1234,7 +1234,9 @@ pub(crate) fn check_queued_teams(
                 clear_team_flags(list);
             }
         }
-        at = 0;
+        // `iter = iterate_TeamBuildQueue()` restarts the list, and the for
+        // loop's `advance()` then passes over its new head.
+        at = 1;
     }
     let mut at = 0;
     while at < ai_of(ctx, player).team_build_queue.len() {
@@ -1243,7 +1245,9 @@ pub(crate) fn check_queued_teams(
             let ai = ai_of(ctx, player);
             let entry = ai.team_build_queue.remove(at);
             ai.team_ready_queue.insert(0, entry);
-            at = 0;
+            // `iter = iterate_TeamBuildQueue()` restarts the list, and the for
+            // loop's `advance()` then passes over its new head.
+            at = 1;
             continue;
         }
         if any_idle(list, ctx, queued.team) {
@@ -1321,7 +1325,9 @@ pub(crate) fn check_ready_teams(
                 clear_team_flags(list);
             }
         }
-        at = 0;
+        // `iter = iterate_TeamReadyQueue()` restarts the list, and the for
+        // loop's `advance()` then passes over its new head.
+        at = 1;
     }
     Ok(())
 }
