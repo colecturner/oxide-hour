@@ -1356,10 +1356,13 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!((created, variations), (91_943, 139));
     // 28be27d ported SpectreGunshipDeploymentUpdate (65 modules on the
     // command centers) and SpectreGunshipUpdate (the gunship's one), moving
-    // them from the unported count to the ported one.
+    // them from the unported count to the ported one. 3db6183 gave
+    // PowerPlantUpdate its m_extended state and 93050b9 gave
+    // BunkerBusterBehavior its m_victimID, moving 440 modules from the
+    // scheduled count to the ported one.
     assert_eq!(
         (heap, ported, scheduled, unported),
-        (637_964, 454_296, 17_438, 166_804)
+        (637_964, 454_736, 16_998, 166_804)
     );
     assert_eq!((locomotors, turrets, idle), (11_420, 3_810, 11_762));
     assert_eq!(upgraded, 2_170);
