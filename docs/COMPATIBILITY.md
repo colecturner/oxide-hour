@@ -6568,6 +6568,14 @@ validation are not ported.
      runs only its `onExit`, entering no idle state and drawing no idle
      offset. Golden Replay's tighten order at 7838 now matches retail's
      paths, and the replay matches its recorded CRCs through frame 8200.
+128. `PowerPlantUpgrade::upgradeImplementation` adds the template's
+     `EnergyBonus` to the controlling player's production
+     (`Player::addPowerBonus`) before extending the rods; `onDelete` and a
+     disabled edge already took it away. Without it an American skirmish
+     AI with Advanced Control Rods counted itself underpowered and forced
+     a power plant: in 00-03-45, player 9 built one at frame 4621 instead
+     of retail's War Factory. 00-03-45 now matches through frame 4700 and
+     15-07-24 through 6000.
 
 ## Evidence and limitations
 

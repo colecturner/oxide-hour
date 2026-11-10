@@ -97,10 +97,19 @@ cp "$PATCHED_REP" "$U/Replays/perframe/perframe.rep"
 
 cd "$GAME"
 rm -rf crcdump-perframe
+# The game plays the replay to its end; once the last requested frame is
+# written there is nothing more to log, so stop this prefix's Wine server
+# then (unless IRON_DUNES_TRACE_FULL is set).
+if [ -z "${IRON_DUNES_TRACE_FULL:-}" ]; then
+  LAST=$(printf 'crcdump-perframe/DebugFrame_%06d.txt' $((UNTIL - 1)))
+  ( until [ -f "$LAST" ]; do sleep 5; done; sleep 15; wineserver -k ) &
+  WATCH=$!
+fi
 wine "$(basename "$PATCHED_EXE")" -headless \
   -SaveDebugCRCPerFrame crcdump-perframe \
   -DebugCRCFromFrame "$FROM" -DebugCRCUntilFrame "$UNTIL" \
-  -LogObjectCRCs -replay 'perframe/*.rep'
+  -LogObjectCRCs -replay 'perframe/*.rep' || true
+[ -n "${WATCH:-}" ] && kill "$WATCH" 2>/dev/null || true
 
 rm -rf "$OUT/frames"
 mv crcdump-perframe "$OUT/frames"
