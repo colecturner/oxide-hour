@@ -6587,6 +6587,16 @@ validation are not ported.
      waits out its stealth delay plus `GameLogicRandomValue(0, 30)`, drawn
      before its move. In 00-03-45 a player's group move at frame 4786
      drew four such values; the replay now matches through frame 4800.
+131. `CommandButtonHuntUpdate::scanClosestTarget` passes each candidate
+     through `ActionManager::canDoSpecialPowerAtObject` before weighing it.
+     A capture hunt skips garrisoned buildings, ones under construction or
+     sold, hidden ones, those immune to capture and anything not a
+     structure. Every other power has its own case in that switch, and kinds
+     the switch does not list are never chosen. In 15-07-24 a minigunner
+     hunting captures at frame 6039 rejected a GLA palace, which retail
+     never considers, and went for the arms dealer instead (both scored 19,
+     but the palace won on priority). The replay now matches through frame
+     6600.
 
 ## Evidence and limitations
 

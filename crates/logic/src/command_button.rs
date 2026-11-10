@@ -1042,6 +1042,9 @@ fn scan_special_power_target(
                 continue;
             }
         }
+        if !can_do_special_power_at_object(list, ctx, object, other, kind) {
+            continue;
+        }
         let (_, dist_sqr) = boundary_distance_2d(list, object, other, f32::MAX);
         let dist = dist_sqr.sqrt();
         let mut priority = (data.scan_range - dist) as i32;
@@ -1060,6 +1063,240 @@ fn scan_special_power_target(
         }
     }
     Ok(best)
+}
+
+/// `ActionManager::isObjectShroudedForAction`: a human player's object,
+/// asked by anything but a script, cannot act on a target fogged or worse
+/// for it.
+fn shrouded_for_action(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    me: usize,
+    target: usize,
+    source: CommandSource,
+) -> bool {
+    let player = controlling_player(list, ctx, me);
+    ctx.players.players[player].player_type == crate::player::PlayerType::Human
+        && source != CommandSource::Script
+        && crate::partition::is_fogged_for(list, ctx, me, target)
+}
+
+/// `appearsToContainFriendlies`: a container whose apparent controller the
+/// object's team does not consider an enemy. Only a garrison has an
+/// apparent controller.
+fn appears_to_contain_friendlies(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    me: usize,
+    other: usize,
+) -> bool {
+    let observer = controlling_player(list, ctx, me);
+    apparent_controlling_player(list, ctx, other, observer).is_some_and(|apparent| {
+        team_relationship_to_default_team(ctx, list.objects[me].team, apparent)
+            != Relationship::Enemies
+    })
+}
+
+/// Stealthed and neither detected nor disguised.
+fn hidden_for_special_power(list: &ObjectList, other: usize) -> bool {
+    let status = list.objects[other].status;
+    status & OBJECT_STATUS_STEALTHED != 0
+        && status & crate::death::status_bit("DETECTED") == 0
+        && status & crate::death::status_bit("DISGUISED") == 0
+}
+
+/// `ActionManager::canCaptureBuilding` past the source checks the hunt has
+/// already made (the power's module, fully ready): a live structure not
+/// immune to capture, built and not sold, not shrouded for the action, an
+/// enemy's or capturable and not an ally's, not hidden by stealth, with no
+/// visible garrison riders and not appearing to hold friendlies.
+fn can_capture_building(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    me: usize,
+    other: usize,
+    source: CommandSource,
+) -> bool {
+    let thing = &ctx.things.templates[list.objects[other].template];
+    if is_kind_of(thing, "IMMUNE_TO_CAPTURE") || list.objects[other].effectively_dead {
+        return false;
+    }
+    if !is_kind_of(thing, "STRUCTURE") {
+        return false;
+    }
+    let status = list.objects[other].status;
+    if status & (crate::death::status_bit("UNDER_CONSTRUCTION") | crate::death::status_bit("SOLD"))
+        != 0
+    {
+        return false;
+    }
+    if shrouded_for_action(list, ctx, me, other, source) {
+        return false;
+    }
+    let r = relationship(list, ctx, me, other);
+    if !(r == Relationship::Enemies
+        || (is_kind_of(thing, "CAPTURABLE") && r != Relationship::Allies))
+    {
+        return false;
+    }
+    if hidden_for_special_power(list, other) {
+        return false;
+    }
+    if crate::partition::is_garrisonable(list, ctx, other) {
+        if let Some(state) = garrison_state(list, other) {
+            let contain = &state.contain;
+            if contain.contained.len() as i32 - contain.stealth_units_contained > 0 {
+                return false;
+            }
+        }
+    }
+    !appears_to_contain_friendlies(list, ctx, me, other)
+}
+
+/// `SpecialAbilityUpdate::findSpecialObjectWithProducerID`: whether one of
+/// the ability's live special objects was produced by (stuck to) the
+/// target.
+fn has_special_object_on(
+    list: &ObjectList,
+    ability: &crate::special_ability::SpecialAbility,
+    target: usize,
+) -> bool {
+    let id = list.objects[target].id;
+    ability
+        .special_object_ids
+        .iter()
+        .filter_map(|&special| list.find(special))
+        .any(|special| list.objects[special].producer == id)
+}
+
+/// `Object::findSpecialAbilityUpdate`: the object's `SpecialAbilityUpdate`
+/// state for the power type, if it has one.
+fn special_ability_for_type<'a>(
+    list: &'a ObjectList,
+    ctx: &NewObjectContext<'a>,
+    object: usize,
+    kind: &str,
+) -> Option<(
+    &'a crate::special_ability::SpecialAbility,
+    &'a iron_dunes_data::module::SpecialAbilityUpdateModuleData,
+)> {
+    (0..list.objects[object].modules.len()).find_map(|m| {
+        let Some(ModuleData::SpecialAbilityUpdate(d)) = module_data(list, ctx, object, m) else {
+            return None;
+        };
+        let power = ctx.special_powers.find(d.special_power.as_deref()?)?;
+        if SPECIAL_POWER_NAMES.get(power.power_type).copied() != Some(kind) {
+            return None;
+        }
+        match &list.objects[object].modules[m].state {
+            ModuleState::SpecialAbility(s) => Some((&**s, d)),
+            _ => None,
+        }
+    })
+}
+
+/// `ActionManager::canDoSpecialPowerAtObject(me, other, CMD_FROM_AI,
+/// spTemplate, 0)` as the hunt asks it, past the source checks the hunt
+/// has made already (the power's module, fully ready). Location powers,
+/// and every kind the switch does not name, are never done at an object.
+fn can_do_special_power_at_object(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    me: usize,
+    other: usize,
+    kind: &str,
+) -> bool {
+    let source = CommandSource::Ai;
+    let o = &list.objects[other];
+    if o.effectively_dead || shrouded_for_action(list, ctx, me, other, source) {
+        return false;
+    }
+    let thing = &ctx.things.templates[o.template];
+    let kind_of = |name| is_kind_of(thing, name);
+    let r = relationship(list, ctx, me, other);
+    match kind {
+        "SPECIAL_BATTLESHIP_BOMBARDMENT" => r != Relationship::Allies,
+        "SPECIAL_TANKHUNTER_TNT_ATTACK" => {
+            kind_of("STRUCTURE") || (kind_of("VEHICLE") && !kind_of("AIRCRAFT"))
+        }
+        "SPECIAL_BOOBY_TRAP" => {
+            kind_of("STRUCTURE") && matches!(r, Relationship::Neutral | Relationship::Allies)
+        }
+        "SPECIAL_MISSILE_DEFENDER_LASER_GUIDED_MISSILES" => {
+            kind_of("VEHICLE") && r == Relationship::Enemies
+        }
+        "SPECIAL_HACKER_DISABLE_BUILDING" => {
+            kind_of("STRUCTURE")
+                && r == Relationship::Enemies
+                && kind_of("CAPTURABLE")
+                && !kind_of("REBUILD_HOLE")
+        }
+        "SPECIAL_INFANTRY_CAPTURE_BUILDING" | "SPECIAL_BLACKLOTUS_CAPTURE_BUILDING" => {
+            can_capture_building(list, ctx, me, other, source)
+        }
+        "SPECIAL_BLACKLOTUS_DISABLE_VEHICLE_HACK" => {
+            !kind_of("AIRCRAFT")
+                && o.status & crate::death::status_bit("AIRBORNE_TARGET") == 0
+                && r == Relationship::Enemies
+                && kind_of("VEHICLE")
+                && !hidden_for_special_power(list, other)
+                && !appears_to_contain_friendlies(list, ctx, me, other)
+        }
+        "SPECIAL_BLACKLOTUS_STEAL_CASH_HACK" => {
+            o.status & crate::death::status_bit("UNDER_CONSTRUCTION") == 0
+                && r == Relationship::Enemies
+                && kind_of("CASH_GENERATOR")
+                && kind_of("CAPTURABLE")
+                && !kind_of("REBUILD_HOLE")
+                && !hidden_for_special_power(list, other)
+                && !appears_to_contain_friendlies(list, ctx, me, other)
+        }
+        "SPECIAL_CASH_HACK" => {
+            kind_of("STRUCTURE")
+                && r == Relationship::Enemies
+                && kind_of("CAPTURABLE")
+                && !kind_of("REBUILD_HOLE")
+                && o.status & crate::death::status_bit("UNDER_CONSTRUCTION") == 0
+                && kind_of("CASH_GENERATOR")
+        }
+        "SPECIAL_DISGUISE_AS_VEHICLE" => {
+            kind_of("VEHICLE")
+                && !kind_of("AIRCRAFT")
+                && !kind_of("BOAT")
+                && !kind_of("CLIFF_JUMPER")
+                && !has_behavior(list, ctx, other, b"RailroadBehavior")
+        }
+        // `canMakeObjectDefector`: a live enemy, not shrouded.
+        "SPECIAL_DEFECTOR" => !kind_of("STRUCTURE") && r == Relationship::Enemies,
+        "SPECIAL_REMOTE_CHARGES" | "SPECIAL_TIMED_CHARGES" | "SPECIAL_HELIX_NAPALM_BOMB" => {
+            if kind_of("BRIDGE") || kind_of("BRIDGE_TOWER") {
+                return false;
+            }
+            if !kind_of("STRUCTURE") && !kind_of("VEHICLE") {
+                return false;
+            }
+            let Some((ability, data)) = special_ability_for_type(list, ctx, me, kind) else {
+                return false;
+            };
+            if ability.special_object_ids.len() >= data.max_special_objects as usize {
+                return false;
+            }
+            if has_special_object_on(list, ability, other) {
+                return false;
+            }
+            // Neither charge may go on a target the other has charged.
+            let other_kind = match kind {
+                "SPECIAL_REMOTE_CHARGES" => Some("SPECIAL_TIMED_CHARGES"),
+                "SPECIAL_TIMED_CHARGES" => Some("SPECIAL_REMOTE_CHARGES"),
+                _ => None,
+            };
+            match other_kind.and_then(|k| special_ability_for_type(list, ctx, me, k)) {
+                Some((ability, _)) => !has_special_object_on(list, ability, other),
+                None => true,
+            }
+        }
+        _ => false,
+    }
 }
 
 /// `CommandButtonHuntUpdate::scanClosestTarget`: the victim of the button's
