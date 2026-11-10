@@ -6303,6 +6303,12 @@ validation are not ported.
 
     A Haiku sweep found these candidates, and each was checked against
     the disassembly. No corpus first-mismatch moves.
+98. `OpenContain::addOrRemoveObjFromWorld` makes an entering rider leave
+    its AI group (`OpenContain.cpp:253-254`). A group left empty is
+    destroyed, which removes it from `TheAI`'s CRC. A Hard AI team's rebel
+    stayed in its one-member group 2698 after entering a container at
+    15-07-24 frame 5083. Its first recorded mismatch moves from 5100 to
+    5300, and the full CRC matches every frame through 5120.
 
 ## Evidence and limitations
 

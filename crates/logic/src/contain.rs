@@ -649,9 +649,10 @@ fn contained_for_world(
 /// partition and the pathfinder's map (`removeUnitFromPathfindMap`: a
 /// unit's position and goal; the original only warns about a structure, a
 /// wall walker or a fence). Then every contained object its container
-/// does not enclose, such as the rider of a parachute, leaves too. A new
-/// rider is in no group. This port keeps no ghost objects, so a structure
-/// leaves the partition like anything else.
+/// does not enclose, such as the rider of a parachute, leaves too. The
+/// rider first leaves its AI group, which is destroyed if it was the last
+/// member (`OpenContain.cpp:253-254`). This port keeps no ghost objects, so
+/// a structure leaves the partition like anything else.
 fn remove_obj_from_world(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -659,6 +660,7 @@ fn remove_obj_from_world(
 ) -> io::Result<()> {
     let thing = &ctx.things.templates[list.objects[rider].template];
     let contained = contained_for_world(list, ctx, rider);
+    list.leave_ai_group(rider);
     unregister_object(list, rider);
     if !is_kind_of(thing, "MINE")
         && !is_kind_of(thing, "PROJECTILE")
