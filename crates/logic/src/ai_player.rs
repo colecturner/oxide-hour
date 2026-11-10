@@ -1944,7 +1944,7 @@ pub(crate) fn new_build_task(
         crate::module::WEAPONSET_MINE_CLEARING_DETAIL,
     );
     crate::ai::dozer::check_idle_transitions(list, dozer, module);
-    Ok(())
+    crate::ai::supply::worker_new_task_acts_as_dozer(list, ctx, dozer, module)
 }
 
 /// `DozerAIUpdate::newTask(DOZER_TASK_REPAIR)` and the worker's: the same
@@ -2011,7 +2011,7 @@ pub(crate) fn new_repair_task(
         crate::module::WEAPONSET_MINE_CLEARING_DETAIL,
     );
     crate::ai::dozer::check_idle_transitions(list, dozer, module);
-    Ok(())
+    crate::ai::supply::worker_new_task_acts_as_dozer(list, ctx, dozer, module)
 }
 
 /// `DozerAIUpdate::canAcceptNewRepair`: a dozer already working on this

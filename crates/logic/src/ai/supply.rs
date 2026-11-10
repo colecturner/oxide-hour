@@ -140,6 +140,26 @@ fn set_state(
     check_transitions(list, ctx, object, module, status)
 }
 
+/// `WorkerAIUpdate::newTask`'s end: a worker acting as a supply truck is
+/// given a dozer's order the truck machine does not see as busy, so it is
+/// told to idle and set to act as a dozer at once. Leaving
+/// `ActAsSupplyTruckState` resets the truck machine to `ST_BUSY`.
+pub(crate) fn worker_new_task_acts_as_dozer(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    if !ai(list, object, module).worker_as_supply_truck {
+        return Ok(());
+    }
+    ai_idle(list, ctx, object)?;
+    let state = ai_mut(list, object, module);
+    state.worker_as_supply_truck = false;
+    state.supply_truck = Some(SupplyTruckState::Busy);
+    Ok(())
+}
+
 /// `WorkerAIUpdate::exitingSupplyTruckState`: a worker acting as a truck
 /// is told to idle and acts as a dozer, unless at once it wants supplies
 /// again.

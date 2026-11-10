@@ -6450,6 +6450,15 @@ validation are not ported.
      and `onContaining` never run for it. The gattling cannon is not held,
      takes no slots and has no GARRISONED weapon bonus. In `366648` the
      port gave Helix 330's cannon the bonus at frame 3904.
+112. `WorkerAIUpdate::newTask` ends by switching a worker that acts as a
+     supply truck back to a dozer: `aiIdle(CMD_FROM_AI)`, then
+     `setState(AS_DOZER)`, whose exit from `ActAsSupplyTruckState` resets
+     the truck machine to `ST_BUSY`. In `366648` a docking worker told to
+     build at frame 4003 otherwise kept docking. With this the port matches
+     the community oracle on every frame from 3790 to 4003, but the oracle's
+     own CRC at frame 4000 (`0x5EFD3840`) differs from the one all three
+     players recorded (`0x527B134F`): the community build itself leaves
+     1.04 somewhere in frames 3901-4000, and the port follows it there.
 
 ## Evidence and limitations
 
