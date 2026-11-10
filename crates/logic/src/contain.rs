@@ -873,7 +873,7 @@ pub(crate) fn add_to_contain(
 
     // HelixContain::onContaining: the garrisoned version of its weapon.
     if helix {
-        list.objects[rider].weapon_bonus_condition |= WEAPONBONUSCONDITION_GARRISONED;
+        crate::weapon::set_weapon_bonus_condition(list, ctx, rider, WEAPONBONUSCONDITION_GARRISONED, true)?;
     }
 
     on_contained_by(list, ctx, container, rider, enclosing);
@@ -3720,7 +3720,7 @@ fn add_to_garrison(
     }
     set_disabled(list, rider, DISABLED_HELD, ctx);
     list.objects[container].status |= crate::death::status_bit("CAN_ATTACK");
-    list.objects[rider].weapon_bonus_condition |= WEAPONBONUSCONDITION_GARRISONED;
+    crate::weapon::set_weapon_bonus_condition(list, ctx, rider, WEAPONBONUSCONDITION_GARRISONED, true)?;
     if enclosing {
         let position = list.objects[container].position;
         set_position(list, ctx, rider, position)?;
@@ -3810,7 +3810,7 @@ fn remove_from_garrison(
         let ground = ground_height(ctx.terrain, x, y);
         set_position(list, ctx, rider, [x, y, ground])?;
     }
-    list.objects[rider].weapon_bonus_condition &= !WEAPONBONUSCONDITION_GARRISONED;
+    crate::weapon::set_weapon_bonus_condition(list, ctx, rider, WEAPONBONUSCONDITION_GARRISONED, false)?;
     clear_disabled(list, rider, DISABLED_HELD, ctx);
     if empty {
         if let Some(team) = garrison(list, container, module).original_team.take() {
@@ -4039,7 +4039,7 @@ fn remove_from_contain_via_iterator(
         module_data(list, ctx, container, module),
         Some(ModuleData::HelixContain(_))
     ) {
-        list.objects[rider].weapon_bonus_condition &= !WEAPONBONUSCONDITION_GARRISONED;
+        crate::weapon::set_weapon_bonus_condition(list, ctx, rider, WEAPONBONUSCONDITION_GARRISONED, false)?;
     }
     if !d.exit_bone.is_empty() {
         let bones = pristine_bone_transforms(list, ctx, container, &d.exit_bone, 0, 1)?;

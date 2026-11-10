@@ -142,23 +142,58 @@ pub fn format_real_g(value: f32) -> String {
         };
     }
     const PRECISION: usize = 6;
-    let scientific = format!("{:.*e}", PRECISION - 1, value);
-    let (mantissa, exponent) = scientific
-        .split_once('e')
-        .expect("Rust's scientific formatting has an exponent");
-    let exponent: i32 = exponent.parse().expect("a decimal exponent");
+    let (digits, exponent) = significant_digits_half_away(value.abs(), PRECISION);
+    let sign = if value < 0.0 { "-" } else { "" };
     if exponent < -4 || exponent >= PRECISION as i32 {
-        let mantissa = trim_decimal_zeros(mantissa);
+        let mantissa = format!("{}.{}", &digits[..1], &digits[1..]);
         format!(
-            "{}e{}{:02}",
-            mantissa,
+            "{sign}{}e{}{:02}",
+            trim_decimal_zeros(&mantissa),
             if exponent < 0 { '-' } else { '+' },
             exponent.abs()
         )
     } else {
-        let decimals = (PRECISION as i32 - 1 - exponent).max(0) as usize;
-        trim_decimal_zeros(&format!("{value:.decimals$}")).to_string()
+        let point = exponent + 1;
+        let fixed = if point <= 0 {
+            format!("0.{}{}", "0".repeat((-point) as usize), digits)
+        } else {
+            let point = point as usize;
+            format!("{}.{}", &digits[..point], &digits[point..])
+        };
+        format!("{sign}{}", trim_decimal_zeros(&fixed))
     }
+}
+
+/// The first `precision` significant decimal digits of a positive finite
+/// `value` and its decimal exponent, rounded as the retail CRT's `printf`
+/// does: an exact tie rounds away from zero (`1945.625` prints `1945.63`),
+/// where Rust's formatting rounds it to even.
+fn significant_digits_half_away(value: f64, precision: usize) -> (String, i32) {
+    // Every f64 has a finite decimal expansion; 1100 digits hold it exactly.
+    let exact = format!("{value:.1100e}");
+    let (mantissa, exponent) = exact.split_once('e').expect("an exponent");
+    let mut exponent: i32 = exponent.parse().expect("a decimal exponent");
+    let all: Vec<u8> = mantissa.bytes().filter(u8::is_ascii_digit).collect();
+    let mut kept: Vec<u8> = all[..precision].to_vec();
+    if all[precision] >= b'5' {
+        let mut i = precision;
+        loop {
+            if i == 0 {
+                kept.insert(0, b'1');
+                kept.pop();
+                exponent += 1;
+                break;
+            }
+            i -= 1;
+            if kept[i] == b'9' {
+                kept[i] = b'0';
+            } else {
+                kept[i] += 1;
+                break;
+            }
+        }
+    }
+    (String::from_utf8(kept).expect("ASCII digits"), exponent)
 }
 
 fn trim_decimal_zeros(text: &str) -> &str {

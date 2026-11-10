@@ -33,6 +33,10 @@ fn real_g_matches_c_printf() {
     assert_eq!(format_real_g(1_000_000.0), "1e+06");
     assert_eq!(format_real_g(1_234_567.0), "1.23457e+06");
     assert_eq!(format_real_g(-0.0), "-0");
+    // The retail CRT rounds an exact tie away from zero (366648 frame 3816).
+    assert_eq!(format_real_g(1945.625), "1945.63");
+    assert_eq!(format_real_g(-0.125), "-0.125");
+    assert_eq!(format_real_g(999_999.5), "1e+06");
     assert_eq!(format_real_g(1.0 / 3.0), "0.333333");
 }
 

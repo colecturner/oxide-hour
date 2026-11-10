@@ -6428,6 +6428,14 @@ validation are not ported.
      and y² first. Kana's first Dragon tank flame projectile, 421, otherwise
      leaves one ulp off at frame 3538, and Kana matches its recorded CRCs
      through frame 4800.
+109. `GarrisonContain`, `HelixContain` and `SlavedUpdate` change the
+     GARRISONED and DRONE_SPOTTING bits through
+     `Object::setWeaponBonusCondition` and `clearWeaponBonusCondition`, so a
+     changed bit restarts a reloading or between-shots weapon's delay at
+     once (`Weapon::onWeaponBonusChange`). In `366648` a Redguard leaving a
+     garrison at frame 3884 restarts its machine gun's delay there. The CRC
+     dump's `%g` rounds an exact tie away from zero, as the retail CRT does
+     (`1945.625` prints `1945.63`).
 
 ## Evidence and limitations
 
