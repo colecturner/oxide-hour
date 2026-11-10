@@ -1537,8 +1537,16 @@ pub(crate) fn circle_over_position(
     }
     angle += aim_dir;
     let desired = [
-        maintain[0] + (iron_dunes_core::fast_math::x87_cos(angle)) * turn_radius,
-        maintain[1] + (iron_dunes_core::fast_math::x87_sin(angle)) * turn_radius,
+        maintain[0]
+            + iron_dunes_core::fast_math::x87_mul_ext(
+                turn_radius,
+                iron_dunes_core::fast_math::x87_sin_cos_ext(angle).1,
+            ),
+        maintain[1]
+            + iron_dunes_core::fast_math::x87_mul_ext(
+                turn_radius,
+                iron_dunes_core::fast_math::x87_sin_cos_ext(angle).0,
+            ),
         maintain[2],
     ];
     let min_speed = loco.min_speed;

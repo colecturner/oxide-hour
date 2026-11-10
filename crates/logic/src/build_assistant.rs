@@ -154,7 +154,12 @@ fn is_location_clear_of_objects(
     let mut my_exit = pos;
     if check_my_exit {
         let offset = own.major_radius + my_exit_width / 2.0;
-        my_exit[0] += iron_dunes_core::fast_math::x87_cos(angle) * offset;
+        // The cosine stays on the x87 stack; the sine is stored first
+        // (`0x5ffeaf`-`0x5fff01`).
+        my_exit[0] += iron_dunes_core::fast_math::x87_mul_ext(
+            offset,
+            iron_dunes_core::fast_math::x87_sin_cos_ext(angle).1,
+        );
         my_exit[1] += iron_dunes_core::fast_math::x87_sin(angle) * offset;
     }
     let collide = |a: ([f32; 3], GeometryInfo, f32), b: ([f32; 3], GeometryInfo, f32)| {
@@ -195,7 +200,10 @@ fn is_location_clear_of_objects(
         let mut his_exit = o.position;
         if check_his_exit {
             let offset = o.geometry.major_radius + his_exit_width / 2.0;
-            his_exit[0] += iron_dunes_core::fast_math::x87_cos(o.orientation) * offset;
+            his_exit[0] += iron_dunes_core::fast_math::x87_mul_ext(
+                offset,
+                iron_dunes_core::fast_math::x87_sin_cos_ext(o.orientation).1,
+            );
             his_exit[1] += iron_dunes_core::fast_math::x87_sin(o.orientation) * offset;
         }
         let him = (o.position, his_bounds, o.orientation);
@@ -665,8 +673,14 @@ fn try_position(
         ..
     } = options;
     let (x, y) = (
-        dist * iron_dunes_core::fast_math::x87_cos(angle) + center[0],
-        dist * iron_dunes_core::fast_math::x87_sin(angle) + center[1],
+        iron_dunes_core::fast_math::x87_mul_ext(
+            dist,
+            iron_dunes_core::fast_math::x87_sin_cos_ext(angle).1,
+        ) + center[0],
+        iron_dunes_core::fast_math::x87_mul_ext(
+            dist,
+            iron_dunes_core::fast_math::x87_sin_cos_ext(angle).0,
+        ) + center[1],
     );
     let pos = [x, y, ground_height(ctx.terrain, x, y)];
     if (pos[2] - center[2]).abs() > max_z_delta {

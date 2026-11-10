@@ -475,8 +475,14 @@ pub(crate) fn reserve_space(
     }
     let mut info = calc_pp_info(list, ctx, object, module, id).expect("the space just reserved");
     if parking_offset != 0.0 {
-        info.parking_space[0] += parking_offset * iron_dunes_core::fast_math::x87_cos(orientation);
-        info.parking_space[1] += parking_offset * iron_dunes_core::fast_math::x87_sin(orientation);
+        info.parking_space[0] += iron_dunes_core::fast_math::x87_mul_ext(
+            parking_offset,
+            iron_dunes_core::fast_math::x87_sin_cos_ext(orientation).1,
+        );
+        info.parking_space[1] += iron_dunes_core::fast_math::x87_mul_ext(
+            parking_offset,
+            iron_dunes_core::fast_math::x87_sin_cos_ext(orientation).0,
+        );
     }
     set_hold_door_open(list, ctx, object, door, true);
     Ok(Some(info))

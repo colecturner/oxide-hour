@@ -871,15 +871,19 @@ impl<'a> Terrain<'a> {
         let is_box = GEOMETRY_NAMES[geometry.geometry_type] == "BOX";
         let (min, max, inside): ([f32; 2], [f32; 2], InShape) = if is_box {
             let (hx, hy) = (geometry.major_radius, geometry.minor_radius);
-            let (c, s) = (
-                iron_dunes_core::fast_math::x87_cos(angle),
-                iron_dunes_core::fast_math::x87_sin(angle),
-            );
+            // `flattenTerrain` stores the cosine but multiplies the sine on
+            // the x87 stack, and sums two corners in its own order
+            // (`0x4ec36e`-`0x4ec40f`).
+            let c = iron_dunes_core::fast_math::x87_cos(angle);
+            let (s, _) = iron_dunes_core::fast_math::x87_sin_cos_ext(angle);
+            let (hx_c, hy_c) = (hx * c, hy * c);
+            let hy_s = iron_dunes_core::fast_math::x87_mul_ext(hy, s);
+            let hx_s = iron_dunes_core::fast_math::x87_mul_ext(hx, s);
             let corners = [
-                [pos[0] - hx * c - hy * s, pos[1] + hy * c - hx * s, 0.0],
-                [pos[0] + hx * c - hy * s, pos[1] + hy * c + hx * s, 0.0],
-                [pos[0] + hx * c + hy * s, pos[1] - hy * c + hx * s, 0.0],
-                [pos[0] - hx * c + hy * s, pos[1] - hy * c - hx * s, 0.0],
+                [pos[0] - hx_c - hy_s, pos[1] + hy_c - hx_s, 0.0],
+                [pos[0] + hx_c - hy_s, (hx_s + hy_c) + pos[1], 0.0],
+                [(hy_s + pos[0]) + hx_c, pos[1] - hy_c + hx_s, 0.0],
+                [pos[0] - hx_c + hy_s, pos[1] - hy_c - hx_s, 0.0],
             ];
             let [top_left, top_right, bottom_right, bottom_left] = corners;
             let bound = |pick: fn(f32, f32) -> f32, axis: usize| {

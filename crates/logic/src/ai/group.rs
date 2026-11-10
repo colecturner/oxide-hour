@@ -1131,9 +1131,12 @@ fn helicopter_offset(pos: [f32; 3], index: i32) -> [f32; 3] {
             angle -= CIRCLE;
         }
     }
+    // `FSIN` and `FCOS` stay on the x87 stack for the multiply
+    // (`0x651d7f`-`0x651dab`).
+    let (sin, cos) = iron_dunes_core::fast_math::x87_sin_cos_ext(angle);
     [
-        pos[0] + iron_dunes_core::fast_math::x87_sin(angle) * radius,
-        pos[1] + iron_dunes_core::fast_math::x87_cos(angle) * radius,
+        pos[0] + iron_dunes_core::fast_math::x87_mul_ext(radius, sin),
+        pos[1] + iron_dunes_core::fast_math::x87_mul_ext(radius, cos),
         pos[2],
     ]
 }

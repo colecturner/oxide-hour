@@ -1064,7 +1064,13 @@ fn move_objects_for_construction(
             let varied_radius = ctx.random.real_f32(0.5, 1.5) * radius;
             let dir = ctx.random.real_f32(-PI, PI);
             let destination = [
-                location[0] + iron_dunes_core::fast_math::x87_cos(dir) * varied_radius,
+                // `moveObjectsForConstruction` multiplies the cosine on the x87 stack
+                // and stores the sine first (`0x601879`-`0x6018a8`).
+                location[0]
+                    + iron_dunes_core::fast_math::x87_mul_ext(
+                        varied_radius,
+                        iron_dunes_core::fast_math::x87_sin_cos_ext(dir).1,
+                    ),
                 location[1] + iron_dunes_core::fast_math::x87_sin(dir) * varied_radius,
                 location[2],
             ];

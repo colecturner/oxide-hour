@@ -791,15 +791,16 @@ fn rotation_about_axis(axis: [f32; 3], angle: f32) -> Matrix3D {
 }
 
 /// `Matrix3D::Rotate_X`: post-multiply the rotation by an X rotation.
+///
+/// `0x8b77e0` keeps `FSIN` and `FCOS` on the x87 stack, so each product
+/// takes the extended sine and cosine.
 fn rotate_x(m: &mut Matrix3D, theta: f32) {
-    let (s, c) = (
-        iron_dunes_core::fast_math::x87_sin(theta),
-        iron_dunes_core::fast_math::x87_cos(theta),
-    );
+    use iron_dunes_core::fast_math::x87_mul_ext as mul;
+    let (s, c) = iron_dunes_core::fast_math::x87_sin_cos_ext(theta);
     for row in &mut m.0 {
         let (t1, t2) = (row[1], row[2]);
-        row[1] = c * t1 + s * t2;
-        row[2] = -s * t1 + c * t2;
+        row[1] = mul(t1, c) + mul(t2, s);
+        row[2] = mul(t2, c) - mul(t1, s);
     }
 }
 

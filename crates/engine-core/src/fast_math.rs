@@ -407,6 +407,22 @@ pub fn x87_sin_cos_dd(angle: f32) -> (X87Dd, X87Dd) {
     sin_cos_dd(angle)
 }
 
+/// `FSIN`/`FCOS` as the x87 stack holds them: the 64-bit significand,
+/// which precision control does not round. The retail `Sin` and `Cos`
+/// (`0x8cc040`, `0x8cc050`) are `flds; fsin; ret`, so a caller that
+/// multiplies the result before storing it uses this value.
+pub fn x87_sin_cos_ext(angle: f32) -> (X87Dd, X87Dd) {
+    let (sin, cos) = sin_cos_dd(angle);
+    (sin.round_to_x87(), cos.round_to_x87())
+}
+
+/// `FMUL` of an extended stack value by a `Real`, with precision control
+/// rounding the product to `Real`.
+pub fn x87_mul_ext(value: f32, extended: X87Dd) -> f32 {
+    let product = X87Dd::from_f64(f64::from(value)).mul(extended);
+    x87_round_to_f32(product.hi, product.lo)
+}
+
 fn sin_cos_dd(angle: f32) -> (X87Dd, X87Dd) {
     let x = f64::from(angle);
     // `FSIN`/`FCOS` at a signed zero keep the sign of the argument; the

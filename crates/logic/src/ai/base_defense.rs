@@ -215,14 +215,18 @@ pub fn build_ai_base_defense_structure(
         if angle > PI / 3.0 {
             break;
         }
-        let s = iron_dunes_core::fast_math::x87_sin(angle);
-        let c = iron_dunes_core::fast_math::x87_cos(angle);
         // `buildPos.x += offset.x*c - offset.y*s` evaluates the offset
         // expression first and rounds the sum once when added to the
-        // base center (`reference/ea-AISkirmishPlayer.cpp:690-692`).
+        // base center (`reference/ea-AISkirmishPlayer.cpp:690-692`). The
+        // compiled code keeps `FSIN` and `FCOS` on the x87 stack
+        // (`0x76f042`, `0x76f07f`-`0x76f0a7`), and precision control does
+        // not round them, so each product takes the extended sine and
+        // cosine.
+        let (s, c) = iron_dunes_core::fast_math::x87_sin_cos_ext(angle);
+        let mul = iron_dunes_core::fast_math::x87_mul_ext;
         let build_pos = [
-            base_center[0] + (offset[0] * c - offset[1] * s),
-            base_center[1] + (offset[1] * c + offset[0] * s),
+            base_center[0] + (mul(offset[0], c) - mul(offset[1], s)),
+            base_center[1] + (mul(offset[1], c) + mul(offset[0], s)),
             0.0,
         ];
         let can_build = is_location_legal_to_build(

@@ -140,8 +140,14 @@ fn try_starting_position(
     angle: f32,
 ) -> io::Result<Option<[f32; 3]>> {
     let (x, y) = (
-        dist * iron_dunes_core::fast_math::x87_cos(angle) + center[0],
-        dist * iron_dunes_core::fast_math::x87_sin(angle) + center[1],
+        iron_dunes_core::fast_math::x87_mul_ext(
+            dist,
+            iron_dunes_core::fast_math::x87_sin_cos_ext(angle).1,
+        ) + center[0],
+        iron_dunes_core::fast_math::x87_mul_ext(
+            dist,
+            iron_dunes_core::fast_math::x87_sin_cos_ext(angle).0,
+        ) + center[1],
     );
     let pos = [x, y, ground_height(ctx.terrain, x, y)];
     if (pos[2] - center[2]).abs() > ANY_Z_DELTA {

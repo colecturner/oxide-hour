@@ -2748,11 +2748,23 @@ fn exit_garrison_via_door(
         if let Some(surfaces) = current_locomotor_surfaces(list, ctx, rider, ai) {
             if !valid_movement_terrain(list, surfaces, start) {
                 let offset = list.objects[container].geometry.major_radius;
-                start[0] -= offset * iron_dunes_core::fast_math::x87_cos(angle);
-                start[1] -= offset * iron_dunes_core::fast_math::x87_sin(angle);
+                start[0] -= iron_dunes_core::fast_math::x87_mul_ext(
+                    offset,
+                    iron_dunes_core::fast_math::x87_sin_cos_ext(angle).1,
+                );
+                start[1] -= iron_dunes_core::fast_math::x87_mul_ext(
+                    offset,
+                    iron_dunes_core::fast_math::x87_sin_cos_ext(angle).0,
+                );
                 if !valid_movement_terrain(list, surfaces, start) {
-                    start[0] += 2.0 * offset * iron_dunes_core::fast_math::x87_cos(angle);
-                    start[1] += 2.0 * offset * iron_dunes_core::fast_math::x87_sin(angle);
+                    start[0] += iron_dunes_core::fast_math::x87_mul_ext(
+                        2.0 * offset,
+                        iron_dunes_core::fast_math::x87_sin_cos_ext(angle).1,
+                    );
+                    start[1] += iron_dunes_core::fast_math::x87_mul_ext(
+                        2.0 * offset,
+                        iron_dunes_core::fast_math::x87_sin_cos_ext(angle).0,
+                    );
                     if !valid_movement_terrain(list, surfaces, start) {
                         start = list.objects[container].position;
                     }
@@ -4150,8 +4162,14 @@ fn scatter_to_nearby_position(
     let center = list.objects[container].position;
     let dist = ctx.random.real_f32(min_radius, max_radius);
     let (x, y) = (
-        dist * iron_dunes_core::fast_math::x87_cos(angle) + center[0],
-        dist * iron_dunes_core::fast_math::x87_sin(angle) + center[1],
+        iron_dunes_core::fast_math::x87_mul_ext(
+            dist,
+            iron_dunes_core::fast_math::x87_sin_cos_ext(angle).1,
+        ) + center[0],
+        iron_dunes_core::fast_math::x87_mul_ext(
+            dist,
+            iron_dunes_core::fast_math::x87_sin_cos_ext(angle).0,
+        ) + center[1],
     );
     let z = layer_height(list, ctx, x, y, list.objects[container].layer)?;
     set_orientation(list, ctx, rider, angle)?;

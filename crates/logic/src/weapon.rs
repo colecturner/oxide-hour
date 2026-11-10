@@ -1500,8 +1500,14 @@ fn fire_template(
         }
         scatter = ctx.random.real_f32(0.0, scatter);
         let angle = ctx.random.real_f32(0.0, 2.0 * PI);
-        destination[0] += scatter * iron_dunes_core::fast_math::x87_cos(angle);
-        destination[1] += scatter * iron_dunes_core::fast_math::x87_sin(angle);
+        destination[0] += iron_dunes_core::fast_math::x87_mul_ext(
+            scatter,
+            iron_dunes_core::fast_math::x87_sin_cos_ext(angle).1,
+        );
+        destination[1] += iron_dunes_core::fast_math::x87_mul_ext(
+            scatter,
+            iron_dunes_core::fast_math::x87_sin_cos_ext(angle).0,
+        );
         destination[2] =
             crate::ai::layer_height(list, ctx, destination[0], destination[1], target_layer)?;
     }

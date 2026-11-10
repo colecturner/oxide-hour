@@ -6342,6 +6342,33 @@ validation are not ported.
      flag became one per state object. `!Golden Replay #1`'s first recorded
      mismatch moves from 4400 to 7900. A jet's wrapped follow path is still
      made fresh.
+102. Precision control rounds the x87 arithmetic to `Real` but not `FSIN`
+     and `FCOS`. `AISkirmishPlayer::buildAIBaseDefenseStructure` keeps both
+     on the stack and multiplies the offset by them there
+     (`0x76f042`, `0x76f07f`-`0x76f0a7`), so each product takes the extended
+     sine and cosine; `adjustBuildList` stores them to `Real` first
+     (`0x76fdde`, `0x76fde4`) and keeps the rounded values. A script-built
+     ChinaPowerPlant in `00-03-45` was one ULP off in Y; the replay's
+     first recorded mismatch moves from 2100 to 2500. The retail `Sin` and
+     `Cos` (`0x8cc040`, `0x8cc050`) are `flds; fsin; ret`, so every caller
+     that multiplies the returned value before storing it does the same.
+     `fast_math::x87_sin_cos_ext` and `x87_mul_ext` model those callers, each
+     checked in the disassembly: `PartitionManager::tryPosition` (and its
+     network-start and build-assistant copies), `DeliverPayloadNugget::create`
+     (which also folds `dx*c + dy*-s + dx` into `dx*(c + 1) - s*dy`), the
+     weapon scatter, `maintainCurrentPositionWings`, the rappel start,
+     parking places and flight decks, minefield rings, container scatter,
+     `GarrisonContain::exitObjectViaDoor`, the `SlavedUpdate` wander and
+     guard points, `getHelicopterOffset`, `Matrix3D::Rotate_X` (`0x8b77e0`),
+     the cosine in `moveObjectsForConstruction` and
+     `isLocationClearOfObjects`, and the sine in `flattenTerrain`, which also
+     sums two box corners in its own order. Callers that store the value
+     first (topple direction, countermeasure volleys, `doRectFill`,
+     `iterateFootprint`, helicopter slow death) keep the rounded sine and
+     cosine. Still to do from the same audit: the structure-topple crush and
+     damage lines, `classifyFence` steps, `get2DBounds`, `isPointOnWall`, the
+     rectangle-collision helpers, the particle uplink swath and slow-death
+     rotations.
 
 ## Evidence and limitations
 

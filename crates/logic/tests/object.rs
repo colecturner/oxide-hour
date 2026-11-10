@@ -4773,8 +4773,15 @@ fn a_minefield_rings_its_object_once_upgraded() {
     assert_eq!(mines.len(), 9);
     let mut angle = 0.0f32;
     for made in &mines {
-        let x = 100.0 + radius * angle.cos() + expected.real_f32(-mine_jitter, mine_jitter);
-        let y = 200.0 + radius * angle.sin() + expected.real_f32(-mine_jitter, mine_jitter);
+        // `placeMinesAroundCircle` multiplies by the extended `Cos`/`Sin`
+        // on the x87 stack (0x66f2ce-0x66f2e4).
+        let (sin, cos) = iron_dunes_core::fast_math::x87_sin_cos_ext(angle);
+        let x = 100.0
+            + iron_dunes_core::fast_math::x87_mul_ext(radius, cos)
+            + expected.real_f32(-mine_jitter, mine_jitter);
+        let y = 200.0
+            + iron_dunes_core::fast_math::x87_mul_ext(radius, sin)
+            + expected.real_f32(-mine_jitter, mine_jitter);
         let orient = expected.real_f32(-pi, pi);
         assert_eq!(made.template, mine);
         assert_eq!(made.team, player);

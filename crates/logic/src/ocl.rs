@@ -26,6 +26,7 @@ use crate::physics::{
 use crate::terrain::ground_height;
 use crate::update::{UpdateRef, UPDATE_SLEEP_NONE};
 use crate::upgrade::{controlling_player, module_data};
+use iron_dunes_core::fast_math::{x87_mul_ext, x87_sin_cos_ext};
 use iron_dunes_core::name_key::NameKey;
 use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
 use iron_dunes_data::module::{ModuleData, OclUpdateModuleData};
@@ -381,8 +382,10 @@ fn try_formation_position(
     angle: f32,
 ) -> io::Result<Option<[f32; 3]>> {
     let (x, y) = (
-        dist * iron_dunes_core::fast_math::x87_cos(angle) + center[0],
-        dist * iron_dunes_core::fast_math::x87_sin(angle) + center[1],
+        // `Sin`/`Cos` leave the extended result on the x87 stack for the
+        // multiply (`PartitionManager::tryPosition`, `0x51f035`-`0x51f05f`).
+        x87_mul_ext(dist, x87_sin_cos_ext(angle).1) + center[0],
+        x87_mul_ext(dist, x87_sin_cos_ext(angle).0) + center[1],
     );
     let mut pos = [x, y, 99999.0];
     let layer = highest_layer_for_destination(list, ctx, pos)?;
@@ -500,16 +503,18 @@ fn create_deliver_payload(
         dx /= length;
         dy /= length;
         let radians = 90.0_f32 * std::f32::consts::PI / 180.0;
-        let (s, c) = (
-            iron_dunes_core::fast_math::x87_sin(radians),
-            iron_dunes_core::fast_math::x87_cos(radians),
-        );
-        ccw = [dx * c + dy * -s + dx, dx * s + dy * c + dy];
-        let (s, c) = (
-            iron_dunes_core::fast_math::x87_sin(-radians),
-            iron_dunes_core::fast_math::x87_cos(-radians),
-        );
-        cw = [dx * c + dy * -s + dx, dx * s + dy * c + dy];
+        // The compiled code folds `dx*c + dy*-s + dx` into
+        // `dx*(c + 1) - s*dy`, adding 1 to the extended cosine on the x87
+        // stack; the sine is stored first (`0x60add7`-`0x60ae59`).
+        let side = |radians: f32| {
+            let s = iron_dunes_core::fast_math::x87_sin(radians);
+            let (_, c) = x87_sin_cos_ext(radians);
+            let c1 = c.add(iron_dunes_core::fast_math::X87Dd::ONE);
+            let c1 = iron_dunes_core::fast_math::x87_round_to_f32(c1.hi, c1.lo);
+            [dx * c1 - s * dy, dy * c1 + s * dx]
+        };
+        ccw = side(radians);
+        cw = side(-radians);
     }
     let mut first_transport = None;
     for index in 0..nugget.formation_size {
@@ -529,16 +534,16 @@ fn create_deliver_payload(
         if nugget.error_radius > 1.0 && index > 0 {
             let radius = ctx.random.real_f32(0.0, nugget.error_radius);
             let angle = ctx.random.real_f32(0.0, TAU);
-            target[0] += radius * iron_dunes_core::fast_math::x87_cos(angle);
-            target[1] += radius * iron_dunes_core::fast_math::x87_sin(angle);
+            let (s, c) = x87_sin_cos_ext(angle);
+            target[0] += x87_mul_ext(radius, c);
+            target[1] += x87_mul_ext(radius, s);
         }
         let orient =
             iron_dunes_core::fast_math::x87_atan2(move_to[1] - start[1], move_to[0] - start[0]);
         if nugget.data.dist_to_target > 0.0 {
-            start[0] -=
-                iron_dunes_core::fast_math::x87_cos(orient) * nugget.data.dist_to_target * 1.5;
-            start[1] -=
-                iron_dunes_core::fast_math::x87_sin(orient) * nugget.data.dist_to_target * 1.5;
+            let (s, c) = x87_sin_cos_ext(orient);
+            start[0] -= x87_mul_ext(nugget.data.dist_to_target, c) * 1.5;
+            start[1] -= x87_mul_ext(nugget.data.dist_to_target, s) * 1.5;
         }
         let Some(template) = ctx.things.find_index(&nugget.transport_name) else {
             return Ok(None);
