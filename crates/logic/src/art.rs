@@ -151,6 +151,15 @@ impl Matrix3D {
         }
     }
 
+    /// `Matrix3D::Translate` as `HTreeClass::Anim_Update` inlines it
+    /// (`0x84277a`-`0x8427e3`): each row adds the z and y products before
+    /// the x one, then the old translation.
+    pub fn translate_z_first(&mut self, t: [f32; 3]) {
+        for row in &mut self.0 {
+            row[3] += (row[2] * t[2] + row[1] * t[1]) + row[0] * t[0];
+        }
+    }
+
     /// `Matrix3D::postMul` (without a temporary matrix).
     pub fn post_mul(&mut self, that: &Self) {
         let b = &that.0;
@@ -314,12 +323,15 @@ fn pose(
         let parent = pivot.parent.filter(|&p| p < i).ok_or_else(|| {
             io::Error::new(io::ErrorKind::InvalidData, "a pivot before its parent")
         })?;
-        let mut m = Matrix3D::multiply(&out[parent], &base);
+        // `Matrix3D::Multiply` (0x8b7b40) groups its sums as
+        // `multiply_retail` does; `Anim_Update` then inlines the translate
+        // and calls `postMul` (0x5e8df0).
+        let mut m = Matrix3D::multiply_retail(&out[parent], &base);
         if let Some((anim, frame)) = anim.filter(|(a, _)| i < a.num_pivots) {
             let motion = &anim.motion[i];
             let factor = scale.unwrap_or(1.0);
-            m.translate(motion.translation(frame).map(|t| t * factor));
-            m.post_mul(&Matrix3D::from_quaternion(motion.orientation(frame)));
+            m.translate_z_first(motion.translation(frame).map(|t| t * factor));
+            m.post_mul_retail(&Matrix3D::from_quaternion(motion.orientation(frame)));
         }
         out.push(m);
     }
@@ -618,7 +630,14 @@ impl Channel {
         match self {
             Channel::Raw(c) => raw_orientation(c, frame),
             Channel::TimeCoded(c) => c.quaternion(frame as f32),
-            Channel::AdaptiveDelta(c) => c.values(frame as f32),
+            // `AdaptiveDeltaMotionChannelClass::Get_QuatVector` always
+            // slerps the frame towards the next (`getframe` clamps it to
+            // the last), even at a whole frame, where the ratio is 0
+            // (`motchan.cpp:1245-1272`).
+            Channel::AdaptiveDelta(c) => {
+                let next = (frame as u32).saturating_add(1);
+                fast_slerp(c.values(frame as f32), c.values(next as f32), 0.0)
+            }
         }
     }
 }
