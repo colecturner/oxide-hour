@@ -10,7 +10,6 @@ use iron_dunes_data::GameData;
 use iron_dunes_formats::ini::LoadType;
 use iron_dunes_logic::body::BodyGlobals;
 use iron_dunes_logic::destroy::{destroy_object, process_destroy_list};
-use iron_dunes_logic::energy;
 use iron_dunes_logic::minefield::MinefieldGlobals;
 use iron_dunes_logic::object::{
     new_object, NewObjectContext, ObjectList, OBJECT_STATUS_UNDER_CONSTRUCTION,
@@ -262,18 +261,10 @@ fn an_executed_power_plant_upgrade_removes_its_bonus_on_delete() {
 
         // `PowerPlantUpgrade::upgradeImplementation` calls
         // `Player::addPowerBonus` (`PowerPlantUpgrade.cpp:110-117` ->
-        // `Energy::addPowerBonus`, `Energy.cpp:189-196`, which adds the
-        // template's `EnergyBonus`); that path is not ported in this
-        // checkout (`upgrade.rs`'s upgrade implementation handles only the
-        // weapon-set and locomotor-set modules, and `capture.rs:482` notes
-        // the bonus is not given yet), so seed the same production through
-        // the real `Energy::adjustPower` entry point. The grant above
-        // supplies the real `executed` state. Remove this seeding when
-        // `upgradeImplementation` is ported and assert 10 immediately after
-        // `build`.
+        // `Energy::addPowerBonus`, `Energy.cpp:189-196`), which adds the
+        // template's `EnergyBonus`.
         let bonus = ctx.things.templates[list.objects[plant].template].energy_bonus;
         assert_eq!(bonus, 5);
-        energy::adjust_power(list, ctx, player, bonus, true);
         assert_eq!(ctx.players.players[player].energy_production, 10);
 
         // `PowerPlantUpgrade::onDelete`: `removePowerBonus`, then clear the
