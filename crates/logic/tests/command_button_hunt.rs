@@ -672,6 +672,9 @@ fn a_special_power_hunt_targets_the_best_visible_enemy_with_its_ability() {
             [350.0, 100.0, 0.0],
         );
         partition::update(list, ctx).unwrap();
+        // `isObjectShroudedForAction`: a human's hunt passes over fogged
+        // targets, so the human sees the whole map here.
+        list.partition.reveal_map_for_player_permanently(human);
 
         set_hunt(list, hunter, button(ctx, b"Command_Capture"));
         assert_eq!(hunt_once(list, ctx, hunter), SCAN_RATE);
@@ -902,6 +905,9 @@ fn a_special_power_hunt_prefers_a_priority_target_over_a_nearer_one() {
         let nearest = spawn(list, ctx, b"LowMarker", computer_team, [130.0, 100.0, 0.0]);
         let priority = spawn(list, ctx, b"HighMarker", computer_team, [180.0, 100.0, 0.0]);
         partition::update(list, ctx).unwrap();
+        // `isObjectShroudedForAction`: a human's hunt passes over fogged
+        // targets, so the human sees the whole map here.
+        list.partition.reveal_map_for_player_permanently(human);
 
         set_hunt(list, hunter, button(ctx, b"Command_Capture"));
         assert_eq!(hunt_once(list, ctx, hunter), SCAN_RATE);
@@ -1103,6 +1109,9 @@ fn a_hidden_stealth_garrison_is_not_a_capture_target() {
         list.objects[garrison].team = computer_team;
         list.objects[rider].contained_by = Some(garrison);
         partition::update(list, ctx).unwrap();
+        // `isObjectShroudedForAction`: a human's hunt passes over fogged
+        // targets, so the human sees the whole map here.
+        list.partition.reveal_map_for_player_permanently(human);
 
         set_hunt(list, hunter, button(ctx, b"Command_Capture"));
         assert_eq!(hunt_once(list, ctx, hunter), SCAN_RATE);
