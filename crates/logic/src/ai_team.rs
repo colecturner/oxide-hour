@@ -1337,24 +1337,6 @@ fn reinforcement(list: &ObjectList, id: ObjectId) -> Option<(usize, usize)> {
     ai_module(list, object).map(|module| (object, module))
 }
 
-/// `AIUpdateInterface::getGoalObject`: `StateMachine::getGoalObject` returns
-/// the object the machine's goal was set to. The port keeps it in the state
-/// for an attack, an exit, an enter and a dock; every other state keeps it on
-/// the machine.
-fn goal_object(list: &ObjectList, object: usize, module: usize) -> ObjectId {
-    let machine = crate::ai::ai(list, object, module)
-        .machine
-        .as_ref()
-        .expect("a machine");
-    match &machine.state {
-        AiStateId::Attack(attack) => attack.goal,
-        AiStateId::Exit { goal } => *goal,
-        AiStateId::Enter(enter) => enter.goal,
-        AiStateId::Dock(dock) => dock.goal,
-        _ => machine.goal_object,
-    }
-}
-
 /// `AIUpdateInterface::joinTeam`: it goes where the first other member able to
 /// stands, if that one is idle. Otherwise it adopts the busy member's goal
 /// object (or its goal position, when it has none) and command source, and
@@ -1406,7 +1388,7 @@ fn join_team(
         // setGoalPosition(ai->getGoalPosition())`. `getGoalObject` resolves
         // the ID now, so a goal that is gone leaves the position branch;
         // `setGoalObject` also takes the object's position with its ID.
-        let their_goal_object = goal_object(list, other, their_module);
+        let their_goal_object = crate::ai::machine_goal_object(list, other, their_module);
         let their_goal_position = crate::ai::ai(list, other, their_module)
             .machine
             .as_ref()

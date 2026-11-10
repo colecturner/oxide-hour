@@ -3076,3 +3076,25 @@ pub(crate) fn ai_tighten_to_position(
     }
     Ok(())
 }
+
+/// `AIUpdateInterface::getGoalObject`: `StateMachine::getGoalObject` returns
+/// the object the machine's goal was set to. The port keeps it in the state
+/// for an attack, an exit, an enter and a dock; every other state keeps it on
+/// the machine.
+pub(crate) fn machine_goal_object(
+    list: &ObjectList,
+    object: usize,
+    module: usize,
+) -> crate::object::ObjectId {
+    let machine = ai(list, object, module)
+        .machine
+        .as_ref()
+        .expect("a machine");
+    match &machine.state {
+        AiStateId::Attack(attack) => attack.goal,
+        AiStateId::Exit { goal } => *goal,
+        AiStateId::Enter(enter) => enter.goal,
+        AiStateId::Dock(dock) => dock.goal,
+        _ => machine.goal_object,
+    }
+}

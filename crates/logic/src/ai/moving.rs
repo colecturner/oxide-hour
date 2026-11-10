@@ -1037,8 +1037,10 @@ fn move_to_on_enter(
         enter_idle(list, ctx, object, module);
         return Ok(None);
     }
-    let m = machine(list, object, module);
-    let (goal_object, mut goal) = (m.goal_object, m.goal_position);
+    // `getMachineGoalObject`: a temporary move keeps the current state's
+    // goal object, such as a dock's.
+    let goal_object = super::machine_goal_object(list, object, module);
+    let mut goal = machine(list, object, module).goal_position;
     let mut adjusts = true;
     if let Some(g) = list.find(goal_object) {
         adjusts = goal_object != ai(list, object, module).ignore_obstacle;
@@ -1072,7 +1074,7 @@ pub(super) fn update_move_to_goal(
     let thing = &ctx.things.templates[list.objects[object].template];
     let is_missile = is_kind_of(thing, "PROJECTILE");
     let pos = list.objects[object].position;
-    let goal_object = machine(list, object, module).goal_object;
+    let goal_object = super::machine_goal_object(list, object, module);
     let goal = if let Some(g) = list.find(goal_object) {
         let target = &list.objects[g];
         let mut goal = target.position;
