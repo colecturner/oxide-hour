@@ -166,7 +166,7 @@ pub fn ai_wander(
     let group_offset = wander_offset(list, ctx, object, module, [0.0; 2]);
     let id = list.objects[object].id;
     let (goal, adjusts, _) =
-        compute_waypoint_goal(list, ctx, object, module, waypoint, None, group_offset)?;
+        compute_waypoint_goal(list, ctx, object, module, waypoint, group_offset)?;
     let mut move_to = new_move_to(list, object, module, goal, adjusts);
     internal_on_enter(list, ctx, object, module, &mut move_to)?;
     ai_mut(list, object, module).path_extra_distance = calc_extra_path_distance(ctx, waypoint);
@@ -196,7 +196,7 @@ fn wander(list: &mut ObjectList, object: usize, module: usize) -> &mut WanderSta
 /// `ALLOW_BACKTRACK`: a link chosen uniformly from all of them, including
 /// the one just used. The machine's goal is left at the waypoint just
 /// reached, as `setGoalPosition` sets it before returning the next.
-fn next_waypoint_allow_backtrack(
+pub(super) fn next_waypoint_allow_backtrack(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
@@ -248,8 +248,7 @@ pub(super) fn update_wander(
     };
     let old = wander(list, object, module).group_offset;
     let group_offset = wander_offset(list, ctx, object, module, old);
-    let (goal, adjusts, _) =
-        compute_waypoint_goal(list, ctx, object, module, next, None, group_offset)?;
+    let (goal, adjusts, _) = compute_waypoint_goal(list, ctx, object, module, next, group_offset)?;
     let state = wander(list, object, module);
     state.prior_waypoint = Some(current);
     state.current_waypoint = next;

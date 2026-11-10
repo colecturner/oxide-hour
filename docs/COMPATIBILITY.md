@@ -6535,6 +6535,15 @@ validation are not ported.
      rolls on the frame its pause ends. 00-41-30's Raptor 566 left a frame
      late at 4570; the replay now matches its recorded CRCs through frame
      4600.
+124. `AIStates.cpp` is compiled with `ALLOW_BACKTRACK`, for
+     `AIFollowWaypointPathState` as well as for wandering:
+     `hasNextWaypoint` is any link at all, and `getNextWaypoint` always
+     draws one uniformly from all its links (a single link draws 0 to 0),
+     even the one straight back to the prior waypoint, and leaves the
+     machine's goal at the waypoint reached. A team at the end of a
+     two-way path turns back instead of stopping. In 05-01-50, quad cannon
+     548 reached the end of its path at frame 5825 without the draw; the
+     replay now matches its recorded CRCs through frame 5900.
 
 ## Evidence and limitations
 
