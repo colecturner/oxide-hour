@@ -622,13 +622,15 @@ fn a_battle_bus_first_death_throws_spins_and_hurts_its_riders() {
         // undead body is clamped to one hit point; `beginByRoll` draws the
         // death roll; the start list's one-name pick and its default
         // `ON_GROUND_ALIGNED` angle draw; `aiIdle` draws its initial sleep
-        // offset; then `applyRandomRotation` draws the three modifiers.
+        // offset, and `privateIdle` idles the rider, which draws its own;
+        // then `applyRandomRotation` draws the three modifiers.
         let mut expected = ctx.random.clone();
         let _yellow_damage = expected.inclusive_i32(0, 99);
         let _roll = expected.inclusive_i32(1, d.slow_death.probability_modifier.max(1));
         let _initial_ocl_pick = expected.inclusive_i32(0, 0);
         let _initial_ocl_angle = expected.real_f32(0.0, std::f32::consts::TAU);
         let _idle_offset = expected.inclusive_i32(0, 60);
+        let _rider_idle_offset = expected.inclusive_i32(0, 60);
         let expected_rates = [
             before[0] + expected.inclusive_i32(-1, 1) as f32 * physics_data.shock_max_yaw,
             before[1] + expected.inclusive_i32(-1, 1) as f32 * physics_data.shock_max_pitch,

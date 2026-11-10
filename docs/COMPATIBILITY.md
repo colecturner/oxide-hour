@@ -6498,6 +6498,12 @@ validation are not ported.
      `privateIdle` does nothing. 15-07-24's GLA bike 450 drew one offset
      per team order instead of two; the replay now matches its recorded
      CRCs through frame 5800.
+118. `AIUpdateInterface::transferAttack` moves the AI machine's goal object
+     from the destroyed victim to its replacement, and an `AIAttackState`
+     in that machine attacks that goal, so attackers of a GLA building go on
+     firing at its rebuild hole instead of going idle. 12-11-35's China
+     tank hunters in a bunker kept shooting barracks 110's hole; the replay
+     now matches its recorded CRCs through frame 4700.
 
 ## Evidence and limitations
 

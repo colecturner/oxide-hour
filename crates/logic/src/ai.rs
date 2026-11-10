@@ -220,8 +220,8 @@ pub(crate) fn mark_as_dead(
 }
 
 /// `AIUpdateInterface::transferAttack` of every object with AI: its victim,
-/// its machine's goal object (with its goal position) and its turrets'
-/// targets. The attack state keeps its own victim until it next looks.
+/// its machine's goal object (with its goal position), which for an attack
+/// state of that machine is the attack's goal, and its turrets' targets.
 pub(crate) fn transfer_attack(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -246,6 +246,19 @@ pub(crate) fn transfer_attack(
                 machine.goal_object = to;
                 if let Some(position) = new_position {
                     machine.goal_position = position;
+                }
+            }
+            // An `AIAttackState` of the AI's own machine attacks that
+            // machine's goal object, which the port keeps as the attack's
+            // goal; `AIAttackState::update` hands the new one to its attack
+            // sub-machine, so the attack goes on at what replaced the victim
+            // (a GLA building's rebuild hole, say).
+            if let AiStateId::Attack(attack) = &mut machine.state {
+                if attack.goal == from {
+                    attack.goal = to;
+                    if let Some(position) = new_position {
+                        machine.goal_position = position;
+                    }
                 }
             }
         }
