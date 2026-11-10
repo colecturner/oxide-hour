@@ -4438,9 +4438,12 @@ fn move_allies_on_path(
                     continue;
                 };
                 let theirs = ai(list, other, their_module);
-                // No attacking or busy state is ported.
+                // Zero Hour leaves alone allies that are attacking (8/14/2003),
+                // using an ability or busy (Patch 1.01's Black Lotus fix).
                 if theirs.is_moving()
+                    || super::mood::is_in_attack_state(list, other, their_module)
                     || list.objects[other].status & OBJECT_STATUS_IS_USING_ABILITY != 0
+                    || ai(list, other, their_module).is_busy()
                 {
                     continue;
                 }

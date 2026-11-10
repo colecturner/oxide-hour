@@ -67,7 +67,7 @@ const RANGE_UNDERSIZE: f32 = PATHFIND_CELL_SIZE_F * 0.25;
 
 /// `AIStateMachine::isInAttackState`: the current state, or the attack its
 /// machine is in, is an attack.
-fn is_in_attack_state(list: &ObjectList, object: usize, module: usize) -> bool {
+pub(crate) fn is_in_attack_state(list: &ObjectList, object: usize, module: usize) -> bool {
     match ai(list, object, module)
         .machine
         .as_ref()

@@ -6517,6 +6517,12 @@ validation are not ported.
      of the tunnel each rider went in by. 05-01-50's tunnel defender 558
      came out of the wrong tunnel at frame 5238; the replay now matches
      its recorded CRCs through frame 5800.
+121. Zero Hour's `Pathfinder::moveAllies` leaves alone an ally that is
+     attacking (its machine `isInAttackState`) or busy, as well as one
+     moving or using an ability, so another unit's path does not push an
+     attacking tunnel defender out of its way. 00-03-45's defender 464
+     stepped aside mid-fire at frame 4373; the replay now matches its
+     recorded CRCs through frame 4400.
 
 ## Evidence and limitations
 
