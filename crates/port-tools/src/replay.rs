@@ -589,6 +589,15 @@ pub fn run_replay(
     // Diagnostic: print each logic CRC as it is computed ("crc N VALUE" on
     // stderr), to compare with the oracle log's "Appended Playback CRC" lines.
     let print_crcs = std::env::var_os("IRON_DUNES_REPLAY_PRINT_CRCS").is_some();
+    if std::env::var_os("IRON_DUNES_REPLAY_PRINT_COMMANDS").is_some() {
+        // A development aid: every recorded command, in file order.
+        for command in &replay.commands {
+            eprintln!(
+                "command {} player {} type {} {:?}",
+                command.frame, command.player_index, command.message_type, command.arguments
+            );
+        }
+    }
     let mut printed = 0usize;
     let mut crc_hook = LogicCrc::new(logic_crc_interval(interval, every_frame));
     if let Some(dir) = &options.crc_dump {

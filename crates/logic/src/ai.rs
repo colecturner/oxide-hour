@@ -140,12 +140,36 @@ pub(crate) fn template<'a>(
 /// Units sleep for as long as each part allows. No path is queued or
 /// completed as a game starts, and no AI is dead yet (dying does not
 /// mark it).
+/// The object `IRON_DUNES_TRACE_OBJECT` names, if set: a development aid
+/// that prints its AI machine state on each AI update, for comparing a
+/// replay's divergence against the oracle's per-frame dump. Off by default.
+fn trace_object(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize, module: usize, when: &str) {
+    static ID: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+    let id = ID.get_or_init(|| {
+        std::env::var("IRON_DUNES_TRACE_OBJECT")
+            .ok()
+            .and_then(|v| v.parse().ok())
+    });
+    if *id != Some(list.objects[object].id) {
+        return;
+    }
+    let state = ai(list, object, module);
+    let machine = state.machine.as_ref().map(|m| format!("{:?} temp {:?}", m.state, m.temporary));
+    let mut text = machine.unwrap_or_default();
+    text.truncate(700);
+    eprintln!(
+        "trace {} {} {} victim {:?} {}",
+        ctx.frame, list.objects[object].id, when, state.current_victim, text
+    );
+}
+
 pub(crate) fn update(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
 ) -> io::Result<u32> {
+    trace_object(list, ctx, object, module, "before");
     let mut sleep = UPDATE_SLEEP_FOREVER;
     if let Some(frames) = update_state_machine(list, ctx, object, module)? {
         sleep = sleep.min(frames);
