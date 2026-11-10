@@ -330,11 +330,12 @@ fn a_gather_click_inside_the_scaled_box_tightens_the_group() {
         assert!(orders::handle(list, ctx, &move_message, &mut transient).unwrap());
 
         // `groupTightenToPosition` sends every ground unit to the clicked
-        // point itself, not to a spread individual destination.
+        // point itself, not to a spread individual destination, each in
+        // `AI_MOVE_AND_TIGHTEN`.
         for member in [second, first] {
             assert!(matches!(
                 ai_state(list, member).machine.as_ref().unwrap().state,
-                AiStateId::MoveTo(_)
+                AiStateId::MoveAndTighten(_)
             ));
             assert_eq!(machine_goal(list, member), [90.0, 100.0, 0.0]);
             assert_eq!(
