@@ -614,8 +614,9 @@ fn need_to_rotate(
 /// it does not block, and when deadlocked the one without path priority
 /// moves out of the other's way. Two
 /// units at rest half a pathfinding cell or more apart ignore each
-/// other; closer, unless using an ability, each that is idle moves to
-/// the nearest place it can stand (`adjustToPossibleDestination`).
+/// other; closer, unless the unit is busy (`AI_BUSY`) or using an
+/// ability, each that is idle moves to the nearest place it can stand
+/// (`adjustToPossibleDestination`).
 fn process_collision(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -696,7 +697,10 @@ fn process_collision(
     if other_moving || dx * dx + dy * dy >= PATHFIND_CELL_SIZE_F * PATHFIND_CELL_SIZE_F * 0.25 {
         return Ok(false);
     }
-    // No unit is busy as a game starts.
+    // A busy unit, or one using an ability, leaves both where they are.
+    if ai(list, object).is_some_and(|me| me.is_busy()) {
+        return Ok(false);
+    }
     if list.objects[object].status & OBJECT_STATUS_IS_USING_ABILITY != 0 {
         return Ok(false);
     }

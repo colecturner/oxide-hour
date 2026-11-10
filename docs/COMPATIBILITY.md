@@ -6261,6 +6261,12 @@ validation are not ported.
     acceleration rounds differently; the oracle's pivot amounts showed the
     turn rate scaled by a forward speed a few ULP slower (15-07-24 bike 292,
     frames 3193-3197).
+93. `AIUpdateInterface::processCollision`, for two units at rest less than
+    half a pathfinding cell apart, returns first if the colliding unit's
+    state is `AI_BUSY` (then if it is using an ability), before either idle
+    unit is moved aside. In 15-07-24 a busy rebel (222) touching one that
+    had just been idled by its ability's preparation (210, frame 3645)
+    left it in place.
 
 ## Evidence and limitations
 
