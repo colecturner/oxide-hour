@@ -6511,6 +6511,12 @@ validation are not ported.
      instead of turning it on its pad to fight. 00-41-30's parked Raptor
      566 turned at frame 4472; the replay now matches its recorded CRCs
      through frame 4500.
+120. `OpenContain::orderAllPassengersToExit` tells each rider to
+     `aiExit` the container being emptied, so evacuating one tunnel of a
+     network brings everyone in the network out of that tunnel, not out
+     of the tunnel each rider went in by. 05-01-50's tunnel defender 558
+     came out of the wrong tunnel at frame 5238; the replay now matches
+     its recorded CRCs through frame 5800.
 
 ## Evidence and limitations
 

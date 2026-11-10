@@ -1922,7 +1922,7 @@ pub fn order_all_passengers_to_exit(
 
 /// `OpenContain::orderAllPassengersToExit` with `commandSource`, with
 /// `TunnelContain`'s override that does nothing for a player with no tunnel
-/// system. Each rider with an AI is told to leave; the original takes the
+/// system. Each rider with an AI is told to leave by this container; the original takes the
 /// next rider before the AI can change the list, mirrored here by walking a
 /// copy.
 pub fn order_all_passengers_to_exit_from(
@@ -1946,7 +1946,11 @@ pub fn order_all_passengers_to_exit_from(
             // directly, bypassing `isExitBusy` and the door reservation.
             exit_object_via_door(list, ctx, container, rider)?;
         } else {
-            crate::ai::deliver::ai_exit_from(list, ctx, rider, module, source, None)?;
+            // `aiExit(getObject(), ...)`: out through this container, which
+            // for a tunnel network is the tunnel told to evacuate rather
+            // than the one the rider went in by.
+            let id = list.objects[container].id;
+            crate::ai::deliver::ai_exit_from(list, ctx, rider, module, source, Some(id))?;
         }
     }
     Ok(())
