@@ -254,15 +254,14 @@ fn a_helix_designates_a_portable_structure_off_its_contained_list() {
         );
         assert!(contain.contained.is_empty());
         assert_eq!(list.objects[portable].contained_by, Some(helix));
-        // `HelixContain::onContaining` holds it and gives the weapon bonus.
-        assert_ne!(
+        // `HelixContain::addToContain` takes it without `onContaining`: it
+        // is not held, has no garrisoned weapon bonus and takes no slots.
+        assert_eq!(
             list.objects[portable].disabled_mask & (1 << DISABLED_HELD),
             0
         );
-        assert_ne!(list.objects[portable].weapon_bonus_condition & 1, 0);
-        // `TransportContain::onContaining` counts its two slots, less the
-        // one a list entry itself stands for, although it is off the list.
-        assert_eq!(contain.extra_slots_in_use, 1);
+        assert_eq!(list.objects[portable].weapon_bonus_condition & 1, 0);
+        assert_eq!(contain.extra_slots_in_use, 0);
     });
 }
 
@@ -294,8 +293,8 @@ fn a_second_portable_structure_falls_back_to_the_contained_list() {
         // it, as `TransportContain::addToContain` puts it.
         assert_eq!(contain.contained, vec![second]);
         assert_eq!(list.objects[second].contained_by, Some(helix));
-        // Both take their extra slot: the freight and the list entry.
-        assert_eq!(contain.extra_slots_in_use, 2);
+        // Only the second, which `onContaining` saw, takes its extra slot.
+        assert_eq!(contain.extra_slots_in_use, 1);
     });
 }
 

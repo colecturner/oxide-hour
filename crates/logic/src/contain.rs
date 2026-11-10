@@ -783,10 +783,10 @@ fn transfer_combat_bike_weapon_timer(
 /// `OpenContain::addToContain`, while an overlord is not redirecting:
 /// the rider joins the list, leaves the world if the container encloses
 /// it, the riders are redeployed, then `onContaining` and the rider's
-/// `onContainedBy`. `HelixContain::addToContainList` instead designates a
+/// `onContainedBy`. `HelixContain::addToContain` instead designates a
 /// portable structure when the Helix carries none: it rides on top, off
-/// the list, with the Helix as its container; a second portable structure
-/// falls back to the transport's list. The drawable's `LOADED` follows the
+/// the list, with the Helix as its container, and nothing else happens; a
+/// second portable structure falls back to the transport's list. The drawable's `LOADED` follows the
 /// list; the load sounds are off.
 pub(crate) fn add_to_contain(
     list: &mut ObjectList,
@@ -797,6 +797,22 @@ pub(crate) fn add_to_contain(
     kind: Kind<'_>,
     ctx: &mut NewObjectContext<'_>,
 ) -> io::Result<()> {
+    let helix = matches!(
+        module_data(list, ctx, container, module),
+        Some(ModuleData::HelixContain(_))
+    );
+    if helix
+        && is_kind_of(&ctx.things.templates[list.objects[rider].template], "PORTABLE_STRUCTURE")
+        && helix_portable_id(list, container, module).is_none()
+    {
+        // `HelixContain::addToContain` takes its first portable structure
+        // itself: it fools the structure into thinking the Helix is its
+        // container, and nothing else. The structure joins no list and
+        // `onContaining` never runs, so it is not held or garrisoned.
+        set_helix_portable_id(list, container, module, Some(list.objects[rider].id));
+        list.objects[rider].contained_by = Some(container);
+        return Ok(());
+    }
     if crate::sticky_bomb::stopped_by_booby_trap(list, ctx, container, rider)? {
         return Ok(());
     }
@@ -805,25 +821,10 @@ pub(crate) fn add_to_contain(
     }
     let thing = &ctx.things.templates[list.objects[rider].template];
     let player = controlling_player(list, ctx, rider);
-    let helix = matches!(
-        module_data(list, ctx, container, module),
-        Some(ModuleData::HelixContain(_))
-    );
-    let portable = helix
-        && is_kind_of(thing, "PORTABLE_STRUCTURE")
-        && helix_portable_id(list, container, module).is_none();
-    if portable {
-        // `HelixContain::addToContainList`: fool the portable structure
-        // into thinking the Helix is its container; it does not join the
-        // contained list.
-        set_helix_portable_id(list, container, module, Some(list.objects[rider].id));
-        list.objects[rider].contained_by = Some(container);
-    } else {
-        let contain = overlord(list, container, module);
-        contain.contained.push(rider);
-        if is_kind_of(thing, "STEALTH_GARRISON") {
-            contain.stealth_units_contained += 1;
-        }
+    let contain = overlord(list, container, module);
+    contain.contained.push(rider);
+    if is_kind_of(thing, "STEALTH_GARRISON") {
+        contain.stealth_units_contained += 1;
     }
     overlord(list, container, module).player_entered_mask = 1 << player;
     let enclosing = is_enclosing_container_for(list, container, module, rider);

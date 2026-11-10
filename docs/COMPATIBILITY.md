@@ -6444,6 +6444,12 @@ validation are not ported.
      hook. In `366648` a worker repairing a building is told to enter a
      tunnel at frame 3890; it stops repairing and gets its mine-disarming
      weapon at once.
+111. `HelixContain::addToContain` takes the first portable structure itself
+     (`ea-HelixContain.cpp` 268-283): it records the structure and makes the
+     Helix its container, and nothing else, so `OpenContain::addToContain`
+     and `onContaining` never run for it. The gattling cannon is not held,
+     takes no slots and has no GARRISONED weapon bonus. In `366648` the
+     port gave Helix 330's cannon the bonus at frame 3904.
 
 ## Evidence and limitations
 
