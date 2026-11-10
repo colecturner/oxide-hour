@@ -1787,6 +1787,10 @@ pub fn group_attack_move_to_position(
     pos: [f32; 3],
     source: CommandSource,
 ) -> io::Result<()> {
+    // `AIAttackMoveToState` enters through `AIMoveToState::onEnter`, which
+    // gives a formation member its group's slowest speed
+    // (`reference/.../AIStates.cpp:2059-2065`).
+    let formation_speed = group_speed(list, ctx, group);
     for &member in group {
         let Some(module) = ai_at(list, member) else {
             continue;
@@ -1795,6 +1799,14 @@ pub fn group_attack_move_to_position(
             crate::ai::ai_attack_move_to_position(list, ctx, member, module, pos, source)?;
         } else {
             ai_move_to_position(list, ctx, member, module, pos, source)?;
+        }
+        if list.objects[member].formation_id != NO_FORMATION_ID
+            && matches!(
+                ai(list, member, module).machine.as_ref().map(|m| &m.state),
+                Some(AiStateId::MoveTo(_) | AiStateId::AttackMoveTo(_))
+            )
+        {
+            ai_mut(list, member, module).desired_speed = formation_speed;
         }
     }
     Ok(())

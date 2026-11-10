@@ -6576,6 +6576,11 @@ validation are not ported.
      a power plant: in 00-03-45, player 9 built one at frame 4621 instead
      of retail's War Factory. 00-03-45 now matches through frame 4700 and
      15-07-24 through 6000.
+129. `AIAttackMoveToState` enters through `AIMoveToState::onEnter`, so a
+     formation member told to attack-move by its group also takes the
+     group's slowest speed. In Golden Replay, the two terrorists of an
+     attack-moving formation at frame 8242 ran ahead of their rebels; the
+     replay now matches through frame 8300.
 
 ## Evidence and limitations
 
