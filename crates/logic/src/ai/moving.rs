@@ -2734,9 +2734,11 @@ fn update_attack_follow(
 
 /// `AIFollowWaypointPathState::update`: asleep, it counts down. The
 /// machine's goal is its waypoint; a computer's alert unit turns to the
-/// attacking state, and its old state's move runs once more (the rest of
-/// that update's work, on what has just been left, is not done, nor does it
-/// count). Then the move updates ([`update_move_to`]'s
+/// attacking state (its sub-machine's idle entered at once), and its old
+/// state's update goes on: the move runs once more and, if it ends there,
+/// the old state still draws its next waypoint, moves the team on and asks
+/// for that path, though what it returns does not count. Whether the
+/// attacking state's idle was entered so. Then the move updates ([`update_move_to`]'s
 /// internal part). A move that ends goes on to a random next waypoint,
 /// its goal computed as on entering, the last one to be adjusted to a
 /// place it can reach; with no next waypoint or none reachable, the unit
@@ -2747,20 +2749,20 @@ pub(crate) fn update_follow_waypoint_path(
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
-) -> io::Result<u32> {
+) -> io::Result<bool> {
     let AiStateId::FollowWaypointPath(state) = &mut machine(list, object, module).state else {
         unreachable!("a follow waypoint path state");
     };
     if state.attack_follow && !update_attack_follow(list, ctx, object, module)? {
-        return Ok(UPDATE_SLEEP_NONE);
+        return Ok(false);
     }
     let AiStateId::FollowWaypointPath(state) = &mut machine(list, object, module).state else {
         // An attack's end can end the path: it is over.
-        return Ok(UPDATE_SLEEP_NONE);
+        return Ok(false);
     };
     if state.frames_sleeping > 0 {
         state.frames_sleeping -= 1;
-        return Ok(UPDATE_SLEEP_NONE);
+        return Ok(false);
     }
     let current = state.current_waypoint.expect("a waypoint");
     let (as_group, group_offset, append) = (
@@ -2790,6 +2792,13 @@ pub(crate) fn update_follow_waypoint_path(
             AiStateId::FollowWaypointPath(state) if !state.attack_follow
         );
         if moved_on {
+            // `AIAttackFollowWaypointPathState::onEnter` enters its
+            // sub-machine's idle inside the command, before the old update
+            // goes on, so its draw comes first.
+            let drew = super::attack_idle_machine(list, object, module);
+            if let Some(which) = drew {
+                super::enter_attack_idle(list, ctx, object, module, which);
+            }
             let entered = std::mem::replace(&mut machine(list, object, module).state, old);
             // `AIFollowWaypointPathState::update` changes the machine's state
             // through `aiAttackFollowWaypointPathAsTeam` but keeps running the
@@ -2798,9 +2807,45 @@ pub(crate) fn update_follow_waypoint_path(
             // work is the skirmish group check below, which creates a fresh
             // team group on this frame.
             let status = internal_move_status(list, ctx, object, module)?;
-            skirmish_group_check(list, ctx, object, as_group, goal, status);
+            let status = skirmish_group_check(list, ctx, object, as_group, goal, status);
+            if status != MoveStatus::Continue {
+                // The old update goes on to the next waypoint: its draw,
+                // the team's waypoint and the unit's path are kept, though
+                // the machine ignores what the old state returns.
+                let AiStateId::FollowWaypointPath(state) = &machine(list, object, module).state
+                else {
+                    unreachable!("a follow waypoint path state");
+                };
+                let prior = state.prior_waypoint;
+                let next = next_waypoint(ctx, current, prior);
+                let AiStateId::FollowWaypointPath(state) = &mut machine(list, object, module).state
+                else {
+                    unreachable!("a follow waypoint path state");
+                };
+                state.prior_waypoint = Some(current);
+                state.current_waypoint = next;
+                match next {
+                    None => ai_mut(list, object, module).completed_waypoint = Some(current),
+                    Some(next) => {
+                        if as_group {
+                            let team = list.objects[object].team;
+                            ctx.teams.teams[team].current_waypoint = Some(next);
+                        }
+                        set_next_goal(
+                            list,
+                            ctx,
+                            object,
+                            module,
+                            next,
+                            Some(current),
+                            group_offset,
+                            true,
+                        )?;
+                    }
+                }
+            }
             machine(list, object, module).state = entered;
-            return Ok(UPDATE_SLEEP_NONE);
+            return Ok(drew.is_some());
         }
     }
     if append {
@@ -2830,22 +2875,37 @@ pub(crate) fn update_follow_waypoint_path(
             state.prior_waypoint = Some(prior);
             state.current_waypoint = None;
             exit_follow_waypoint_path(list, ctx, object, module);
-            return Ok(UPDATE_SLEEP_NONE);
+            return Ok(false);
         };
         let AiStateId::FollowWaypointPath(state) = &mut machine(list, object, module).state else {
             unreachable!("a follow waypoint path state");
         };
         state.prior_waypoint = Some(prior);
         state.current_waypoint = Some(next);
-        if !set_next_goal(list, ctx, object, module, next, Some(prior), group_offset)? {
-            return Ok(UPDATE_SLEEP_NONE);
+        if !set_next_goal(
+            list,
+            ctx,
+            object,
+            module,
+            next,
+            Some(prior),
+            group_offset,
+            false,
+        )? {
+            return Ok(false);
         }
         current = next;
     }
     let status = internal_move_status(list, ctx, object, module)?;
+    // The group check measures from `m_goalPosition` as it is now: a
+    // member following its team on has just computed the new waypoint's.
+    let goal = match &machine(list, object, module).state {
+        AiStateId::FollowWaypointPath(state) => state.move_to.goal_position,
+        _ => goal,
+    };
     let status = skirmish_group_check(list, ctx, object, as_group, goal, status);
     if status == MoveStatus::Continue {
-        return Ok(UPDATE_SLEEP_NONE);
+        return Ok(false);
     }
     let AiStateId::FollowWaypointPath(state) = &machine(list, object, module).state else {
         unreachable!("a follow waypoint path state");
@@ -2860,13 +2920,22 @@ pub(crate) fn update_follow_waypoint_path(
     let Some(next) = next else {
         ai_mut(list, object, module).completed_waypoint = Some(current);
         exit_follow_waypoint_path(list, ctx, object, module);
-        return Ok(UPDATE_SLEEP_NONE);
+        return Ok(false);
     };
     if as_group {
         ctx.teams.teams[team].current_waypoint = Some(next);
     }
-    set_next_goal(list, ctx, object, module, next, Some(current), group_offset)?;
-    Ok(UPDATE_SLEEP_NONE)
+    set_next_goal(
+        list,
+        ctx,
+        object,
+        module,
+        next,
+        Some(current),
+        group_offset,
+        false,
+    )?;
+    Ok(false)
 }
 
 /// `AIFollowWaypointPathState::update`'s temporary skirmish team `AIGroup`:
@@ -2908,7 +2977,9 @@ fn skirmish_group_check(
 
 /// `computeGoal(false)` for a next waypoint and what follows it in the state's
 /// update: adjusting to the last, failing which the state ends, and asking for
-/// a path. Whether the state goes on.
+/// a path. Whether the state goes on. A state already `replaced` by another
+/// (its update running on after it switched the machine) does not end.
+#[allow(clippy::too_many_arguments)]
 fn set_next_goal(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -2917,6 +2988,7 @@ fn set_next_goal(
     next: usize,
     prior: Option<usize>,
     offset: [f32; 2],
+    replaced: bool,
 ) -> io::Result<bool> {
     let (mut goal, adjusts, append) =
         compute_waypoint_goal(list, ctx, object, module, next, prior, offset)?;
@@ -2925,7 +2997,9 @@ fn set_next_goal(
         && is_doing_ground_movement(list, ctx, object, ai(list, object, module))?
         && !adjust_destination(list, ctx, object, &mut goal)?
     {
-        exit_follow_waypoint_path(list, ctx, object, module);
+        if !replaced {
+            exit_follow_waypoint_path(list, ctx, object, module);
+        }
         return Ok(false);
     }
     let AiStateId::FollowWaypointPath(state) = &mut machine(list, object, module).state else {

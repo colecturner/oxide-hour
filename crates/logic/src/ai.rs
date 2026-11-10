@@ -1135,14 +1135,17 @@ fn update_state_machine(
         AiStateId::FollowWaypointPath(_) => {
             let before = attack_idle_before;
             let attacking = follow_attacking;
-            moving::update_follow_waypoint_path(list, ctx, object, module)?;
+            let entered_idle = moving::update_follow_waypoint_path(list, ctx, object, module)?;
             let after = attack_idle_machine(list, object, module);
             match (before, after) {
                 // A mood turns the waypoint path into an attack-follow one:
                 // `AIAttackFollowWaypointPathState::onEnter` enters its
-                // sub-machine's idle, which resets the mood check and draws.
+                // sub-machine's idle, which resets the mood check and draws
+                // (inside the update when it went on past the change).
                 (None, Some(which)) => {
-                    enter_attack_idle(list, ctx, object, module, which);
+                    if !entered_idle {
+                        enter_attack_idle(list, ctx, object, module, which);
+                    }
                 }
                 // The path ends, or another state replaces it. Its
                 // sub-machine's `onExit` enters its idle; when the main

@@ -6479,6 +6479,18 @@ validation are not ported.
      12-11-35's AI GLA worker 122 repaired a barracks outside its own range
      at frame 4385; the replay now matches its recorded CRCs through frame
      4600.
+116. When a skirmish AI's mood turns a team's waypoint walk into an
+     attack-follow (`aiAttackFollowWaypointPathAsTeam` inside
+     `AIFollowWaypointPathState::update`), the new state's `onEnter`
+     enters its sub-machine's idle (resetting the mood check and drawing
+     its sleep offset) at once. The old state's update then runs to its
+     end: a move it finds over, or a team centre close enough, still
+     draws its next waypoint, moves the team's current waypoint on and
+     asks for that path, though the machine ignores what it returns. The
+     group's "close enough" test measures from `m_goalPosition` after a
+     member following its team on has recomputed it. 00-31-22's GLA team
+     15 reached waypoint 33 a frame late; the replay now matches its
+     recorded CRCs through frame 5400.
 
 ## Evidence and limitations
 
