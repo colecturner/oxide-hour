@@ -6391,6 +6391,28 @@ validation are not ported.
      firing pose's; the replay's first recorded mismatch moves from 2500
      to 3600. The mob-member, slaved, hack-internet and garrison-effect
      uses of these conditions are not ported yet.
+105. A temporary `AI_MOVE_TO` heads for the machine's goal object.
+     `privateMoveToPosition` from the AI on a busy unit only sets the goal
+     position and starts the temporary state
+     (`reference/community-AIUpdate.cpp:2904-2913`), and `privateDock` set
+     the goal object with `setGoalObject` (`3805-3814`). `AIMoveToState`'s
+     `onEnter` and `update` take `getMachineGoalObject` before the goal
+     position, so a supply truck docked at a warehouse and moved for a
+     construction drives to the dock. The port keeps the goal object in
+     the attack, exit, enter and dock states, so the move reads it through
+     `machine_goal_object`. In `00-03-45` frame 3563, supply truck 390 had
+     driven to the construction point instead of on its supply run.
+106. `classifyFence` and `internal_classifyObjectFootprint` store the
+     cosine as a `Real` but multiply the half-cell step by the extended
+     sine (`0x4fa296`-`0x4fa2bd`, `0x4fa9fa`-`0x4faa26`), and compute every
+     cell index as `(x + 0.5f) * 0.1f`, the compiler's reciprocal of the
+     divide by `PATHFIND_CELL_SIZE_F` (`0x948c0c`). Every other pathfinder
+     divide by the cell size compiles the same way: `worldToCell`
+     (`0x4fe3dd`), `allocateCells`, `classifyCells`, `isPointOnWall`,
+     `newMap`, `processPathfindQueue`, `clip`, `updateGoal`, the circle
+     footprint, the inlined `getRadiusAndCenter` (`0x507305`) and
+     `validMovementPosition`. Divides by the cell size outside the
+     pathfinder keep the divide until their compiled code is checked.
 
 ## Evidence and limitations
 

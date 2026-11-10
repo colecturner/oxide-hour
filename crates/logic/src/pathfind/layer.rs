@@ -7,7 +7,7 @@
 //! connect to the ground's, which connect back; a ground cell under a
 //! bridge too low to pass beneath is impassable. The walls' layer holds
 //! the cells on top of the wall pieces, which connect to no other layer.
-use super::{CellType, PathfindCell, Pathfinder, PATHFIND_CELL_SIZE_F};
+use super::{CellType, PathfindCell, Pathfinder, INV_PATHFIND_CELL_SIZE_F, PATHFIND_CELL_SIZE_F};
 use crate::body::BODY_RUBBLE;
 use crate::object::{NewObjectContext, Object, ObjectList, LAYER_GROUND, LAYER_WALL};
 use crate::partition::{real_to_int_ceil, real_to_int_floor};
@@ -205,8 +205,8 @@ impl PathfindLayer {
     /// within the map's cells, the high edge left out.
     fn allocate_cells(&mut self, bounds: [[f32; 2]; 2], hi: [i32; 2]) {
         let [lo, top] = bounds;
-        let mut origin = lo.map(|v| real_to_int_floor(v / PATHFIND_CELL_SIZE_F) - 1);
-        let mut max = top.map(|v| real_to_int_ceil(v / PATHFIND_CELL_SIZE_F) + 1);
+        let mut origin = lo.map(|v| real_to_int_floor(v * INV_PATHFIND_CELL_SIZE_F) - 1);
+        let mut max = top.map(|v| real_to_int_ceil(v * INV_PATHFIND_CELL_SIZE_F) + 1);
         self.size = [0; 2];
         for k in 0..2 {
             origin[k] = origin[k].max(0);
@@ -308,8 +308,8 @@ impl Pathfinder {
         if self.wall_pieces.is_empty() || wall.is_unused() {
             return false;
         }
-        let i = real_to_int_floor(x / PATHFIND_CELL_SIZE_F) - wall.origin[0];
-        let j = real_to_int_floor(y / PATHFIND_CELL_SIZE_F) - wall.origin[1];
+        let i = real_to_int_floor(x * INV_PATHFIND_CELL_SIZE_F) - wall.origin[0];
+        let j = real_to_int_floor(y * INV_PATHFIND_CELL_SIZE_F) - wall.origin[1];
         if i < 0 || i >= wall.size[0] || j < 0 || j >= wall.size[1] {
             return false;
         }
@@ -436,7 +436,7 @@ impl Pathfinder {
             ]);
             dir[0] *= PATHFIND_CELL_SIZE_F * 0.7;
             dir[1] *= PATHFIND_CELL_SIZE_F * 0.7;
-            let cell = |v: f32| real_to_int_floor(v / PATHFIND_CELL_SIZE_F);
+            let cell = |v: f32| real_to_int_floor(v * INV_PATHFIND_CELL_SIZE_F);
             let layer = &mut self.layers[index];
             layer.start_cell = [cell(info.from[0] - dir[0]), cell(info.from[1] - dir[1])];
             layer.end_cell = [cell(info.to[0] + dir[0]), cell(info.to[1] + dir[1])];

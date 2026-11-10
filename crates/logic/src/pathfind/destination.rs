@@ -11,7 +11,7 @@
 use super::zone::UNINITIALIZED_ZONE;
 use super::{
     ai_module, radius_and_center, unsupported, valid_surfaces_for_cell_type, CellFlags, CellType,
-    PathfindCell, PATHFIND_CELL_SIZE_F,
+    PathfindCell, INV_PATHFIND_CELL_SIZE_F, PATHFIND_CELL_SIZE_F,
 };
 use crate::contain::relationship;
 use crate::game_logic::is_kind_of;
@@ -67,7 +67,7 @@ pub(crate) fn world_to_cell(list: &ObjectList, pos: [f32; 3]) -> ([i32; 2], bool
     let mut overflow = false;
     let mut cell = [0; 2];
     for axis in 0..2 {
-        let v = real_to_int_floor(pos[axis] / PATHFIND_CELL_SIZE_F);
+        let v = real_to_int_floor(pos[axis] * INV_PATHFIND_CELL_SIZE_F);
         let hi = list.pathfinder.extent_hi[axis];
         cell[axis] = if v < 0 {
             overflow = true;
@@ -494,8 +494,8 @@ pub(crate) fn valid_movement_position(
     surfaces: u32,
     pos: [f32; 3],
 ) -> bool {
-    let x = real_to_int(pos[0] / PATHFIND_CELL_SIZE_F);
-    let y = real_to_int(pos[1] / PATHFIND_CELL_SIZE_F);
+    let x = real_to_int(pos[0] * INV_PATHFIND_CELL_SIZE_F);
+    let y = real_to_int(pos[1] * INV_PATHFIND_CELL_SIZE_F);
     let Some(cell) = list.pathfinder.cell_on(layer, x, y) else {
         return false;
     };

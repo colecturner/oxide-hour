@@ -17,7 +17,7 @@ use super::path::Path;
 use super::zone::ZONE_BLOCK_SIZE;
 use super::{
     ai_module, radius_and_center, valid_surfaces_for_cell_type, CellFlags, CellType, PathfindCell,
-    Pathfinder, PATHFIND_CELL_SIZE_F,
+    Pathfinder, INV_PATHFIND_CELL_SIZE_F, PATHFIND_CELL_SIZE_F,
 };
 use crate::ai::attack::{
     attack_distance_to_position, goal_pos_within_attack_range_to_position,
@@ -634,7 +634,7 @@ fn clip_line_2d(
 /// clipped start and destination.
 fn clip(list: &ObjectList, from: [f32; 3], to: [f32; 3]) -> ([f32; 3], [f32; 3]) {
     let hi = list.pathfinder.extent_hi;
-    let cell = |pos: [f32; 3]| [0, 1].map(|a| real_to_int_floor(pos[a] / PATHFIND_CELL_SIZE_F));
+    let cell = |pos: [f32; 3]| [0, 1].map(|a| real_to_int_floor(pos[a] * INV_PATHFIND_CELL_SIZE_F));
     let (from_cell, to_cell) = (cell(from), cell(to));
     let (mut from, mut to) = (from, to);
     if let Some((clip_from, clip_to, _)) = clip_line_2d(from_cell, to_cell, [0, 0], hi) {

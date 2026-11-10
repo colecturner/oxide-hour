@@ -42,6 +42,10 @@ use zone::{ZoneManager, UNINITIALIZED_ZONE};
 /// `PATHFIND_CELL_SIZE_F`.
 pub const PATHFIND_CELL_SIZE_F: f32 = 10.0;
 
+/// `1/PATHFIND_CELL_SIZE_F`: the compiler folds the pathfinder's constant
+/// divides by the cell size into a multiply by `0x948c0c` (`0x3DCCCCCD`).
+pub(crate) const INV_PATHFIND_CELL_SIZE_F: f32 = 0.1;
+
 /// `CELL_INFOS_TO_ALLOCATE`: the pool of `PathfindCellInfo`s, which
 /// obstacle cells hold one of.
 pub const CELL_INFOS_TO_ALLOCATE: usize = 30_000;
@@ -259,8 +263,8 @@ impl Pathfinder {
         if !self.map_ready {
             return None;
         }
-        let x = real_to_int_floor(x / PATHFIND_CELL_SIZE_F);
-        let y = real_to_int_floor(y / PATHFIND_CELL_SIZE_F);
+        let x = real_to_int_floor(x * INV_PATHFIND_CELL_SIZE_F);
+        let y = real_to_int_floor(y * INV_PATHFIND_CELL_SIZE_F);
         let kind = self.cell(x, y).map_or(CellType::Clear, |c| c.kind);
         Some(valid_surfaces_for_cell_type(kind))
     }
@@ -614,8 +618,8 @@ impl Pathfinder {
             return;
         }
         let mut lo = [
-            real_to_int_floor((x + 0.5) / PATHFIND_CELL_SIZE_F),
-            real_to_int_floor((y + 0.5) / PATHFIND_CELL_SIZE_F),
+            real_to_int_floor((x + 0.5) * INV_PATHFIND_CELL_SIZE_F),
+            real_to_int_floor((y + 0.5) * INV_PATHFIND_CELL_SIZE_F),
         ];
         for (cx, cy) in touched {
             lo = [lo[0].min(cx), lo[1].min(cy)];
@@ -638,12 +642,17 @@ impl Pathfinder {
         is_fence: bool,
         insert: bool,
     ) -> (Vec<(i32, i32)>, bool) {
-        let (c, s) = (
-            iron_dunes_core::fast_math::x87_cos(obstacle.angle),
-            iron_dunes_core::fast_math::x87_sin(obstacle.angle),
-        );
+        let c = iron_dunes_core::fast_math::x87_cos(obstacle.angle);
         let step = PATHFIND_CELL_SIZE_F * 0.5;
-        let (ydx, ydy, xdx, xdy) = (s * step, -c * step, c * step, s * step);
+        // `classifyFence` (`0x4fa296`-`0x4fa2a7`) and
+        // `internal_classifyObjectFootprint` (`0x4fa9fa`-`0x4faa26`) store
+        // the cosine but multiply the step by the sine still on the x87
+        // stack, which precision control leaves unrounded.
+        let s_step = iron_dunes_core::fast_math::x87_mul_ext(
+            step,
+            iron_dunes_core::fast_math::x87_sin_cos_ext(obstacle.angle).0,
+        );
+        let (ydx, ydy, xdx, xdy) = (s_step, -c * step, c * step, s_step);
         let steps_x = real_to_int_ceil(2.0 * half_x / step);
         let steps_y = real_to_int_ceil(2.0 * half_y / step);
         let [mut row_x, mut row_y] = top_left;
@@ -652,8 +661,8 @@ impl Pathfinder {
         for _ in 0..steps_y {
             let (mut x, mut y) = (row_x, row_y);
             for _ in 0..steps_x {
-                let cx = real_to_int_floor((x + 0.5) / PATHFIND_CELL_SIZE_F);
-                let cy = real_to_int_floor((y + 0.5) / PATHFIND_CELL_SIZE_F);
+                let cx = real_to_int_floor((x + 0.5) * INV_PATHFIND_CELL_SIZE_F);
+                let cy = real_to_int_floor((y + 0.5) * INV_PATHFIND_CELL_SIZE_F);
                 if cx >= 0 && cy >= 0 && cx < hx && cy < hy {
                     changed |= if insert {
                         self.mark_obstacle(cx, cy, obstacle, is_fence)
@@ -683,8 +692,8 @@ impl Pathfinder {
         self.zones.mark_zones_dirty(frame);
         let pos = obstacle.position;
         let start = [
-            real_to_int_floor((pos[0] + 0.5) / PATHFIND_CELL_SIZE_F),
-            real_to_int_floor((pos[1] + 0.5) / PATHFIND_CELL_SIZE_F),
+            real_to_int_floor((pos[0] + 0.5) * INV_PATHFIND_CELL_SIZE_F),
+            real_to_int_floor((pos[1] + 0.5) * INV_PATHFIND_CELL_SIZE_F),
         ];
         let [hx, hy] = self.extent_hi;
         let touched = match obstacle.geometry_type {
@@ -705,11 +714,14 @@ impl Pathfinder {
             _ => {
                 let radius = obstacle.major_radius;
                 let top_left = [
-                    real_to_int_floor(0.5 + (pos[0] - radius) / PATHFIND_CELL_SIZE_F) - 1,
-                    real_to_int_floor(0.5 + (pos[1] - radius) / PATHFIND_CELL_SIZE_F) - 1,
+                    real_to_int_floor(0.5 + (pos[0] - radius) * INV_PATHFIND_CELL_SIZE_F) - 1,
+                    real_to_int_floor(0.5 + (pos[1] - radius) * INV_PATHFIND_CELL_SIZE_F) - 1,
                 ];
-                let center = [pos[0] / PATHFIND_CELL_SIZE_F, pos[1] / PATHFIND_CELL_SIZE_F];
-                let size = radius / PATHFIND_CELL_SIZE_F + 0.4;
+                let center = [
+                    pos[0] * INV_PATHFIND_CELL_SIZE_F,
+                    pos[1] * INV_PATHFIND_CELL_SIZE_F,
+                ];
+                let size = radius * INV_PATHFIND_CELL_SIZE_F + 0.4;
                 let r2 = size * size;
                 // An int plus floats, truncated back to an int.
                 let bottom_right = top_left.map(|v| (v as f32 + 2.0 * size + 2.0) as i32);
@@ -887,7 +899,7 @@ fn log_pathfinder_field(debug: &mut Option<&mut CrcDebug>, name: &str, crc: &Xfe
 /// classified, the reason is kept and the cells stay unknown.
 pub fn new_map(list: &mut ObjectList, ctx: &NewObjectContext<'_>) {
     let extent = maximum_pathfind_extent(ctx);
-    let hi = extent.map(|v| real_to_int_floor(v / PATHFIND_CELL_SIZE_F) - 1);
+    let hi = extent.map(|v| real_to_int_floor(v * INV_PATHFIND_CELL_SIZE_F) - 1);
     let walls: Vec<_> = list
         .pathfinder
         .wall_pieces
@@ -1099,7 +1111,7 @@ pub fn process_pathfind_queue(
         });
     pathfinder.logical_extent = [
         [0, 0],
-        hi.map(|v| real_to_int_floor(v / PATHFIND_CELL_SIZE_F) - 1),
+        hi.map(|v| real_to_int_floor(v * INV_PATHFIND_CELL_SIZE_F) - 1),
     ];
     pathfinder.cumulative_cells_allocated = 0;
     while list.pathfinder.cumulative_cells_allocated < search::PATHFIND_CELLS_PER_FRAME {
@@ -1358,7 +1370,7 @@ pub fn radius_and_center(geometry: &GeometryInfo) -> (i32, bool) {
     if diameter > PATHFIND_CELL_SIZE_F && diameter < 2.0 * PATHFIND_CELL_SIZE_F {
         diameter = 2.0 * PATHFIND_CELL_SIZE_F;
     }
-    let mut radius = real_to_int_floor(diameter / PATHFIND_CELL_SIZE_F + 0.3);
+    let mut radius = real_to_int_floor(diameter * INV_PATHFIND_CELL_SIZE_F + 0.3);
     if radius == 0 {
         radius += 1;
     }
@@ -1376,8 +1388,8 @@ pub fn radius_and_center(geometry: &GeometryInfo) -> (i32, bool) {
 fn goal_cell(pos: [f32; 3], center: bool) -> [i32; 2] {
     let offset = if center { 0.0 } else { 0.5 };
     [
-        real_to_int_floor(offset + pos[0] / PATHFIND_CELL_SIZE_F),
-        real_to_int_floor(offset + pos[1] / PATHFIND_CELL_SIZE_F),
+        real_to_int_floor(offset + pos[0] * INV_PATHFIND_CELL_SIZE_F),
+        real_to_int_floor(offset + pos[1] * INV_PATHFIND_CELL_SIZE_F),
     ]
 }
 
