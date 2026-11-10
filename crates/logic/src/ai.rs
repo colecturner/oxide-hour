@@ -2063,6 +2063,7 @@ pub(crate) fn update_dozer(
     if !dozer::has_current_task(list, object, module) {
         set_weapon_set_flag(list, ctx, object, WEAPONSET_MINE_CLEARING_DETAIL);
     }
+    let bored_range = dozer::dozer_bored_range(list, ctx, object, data.bored_range);
     dozer::update_primary(
         list,
         ctx,
@@ -2070,7 +2071,7 @@ pub(crate) fn update_dozer(
         module,
         data.repair_health_percent_per_second,
         data.bored_time,
-        data.bored_range,
+        bored_range,
     )?;
     Ok(UPDATE_SLEEP_NONE)
 }

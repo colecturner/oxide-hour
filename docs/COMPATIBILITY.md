@@ -6472,6 +6472,13 @@ validation are not ported.
      frame late, which moved the GLA AI's expansion checks one frame and
      shifted a supply stash's random approach angle at frame 4170; the
      replay now matches its recorded CRCs through frame 4300.
+115. A bored dozer's search for something to repair or a mine to clear
+     reaches `getBoredRange()`. `DozerAIUpdate`'s doubles the range for a
+     computer player (`AIDozerBoredRadiusModifier`), but
+     `WorkerAIUpdate::getBoredRange` is the module's `BoredRange` alone.
+     12-11-35's AI GLA worker 122 repaired a barracks outside its own range
+     at frame 4385; the replay now matches its recorded CRCs through frame
+     4600.
 
 ## Evidence and limitations
 

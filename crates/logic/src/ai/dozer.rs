@@ -338,6 +338,23 @@ fn most_recent_task(list: &ObjectList, object: usize, module: usize) -> Option<T
     most_recent
 }
 
+/// `DozerAIUpdate::getBoredRange`: a computer player's dozer looks
+/// `AIDozerBoredRadiusModifier` times as far. `WorkerAIUpdate::getBoredRange`
+/// is the module's range alone, so a worker passes that instead.
+pub(crate) fn dozer_bored_range(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    bored_range: f32,
+) -> f32 {
+    let player = controlling_player(list, ctx, object);
+    if ctx.players.players[player].player_type == PlayerType::Computer {
+        ctx.ai_data.ai_dozer_bored_radius_modifier * bored_range
+    } else {
+        bored_range
+    }
+}
+
 /// `DozerPrimaryIdleState::update`: with the AI idle, listed as an idle
 /// worker once; busy, taken off the list, its idle time starting again.
 /// Bored after the bored time with nothing pending, it looks for something
@@ -384,19 +401,13 @@ fn primary_idle(
         && no_task
     {
         dozer_mut(list, object, module).idle_too_long_timestamp = now;
-        let player = controlling_player(list, ctx, object);
-        let range = if ctx.players.players[player].player_type == PlayerType::Computer {
-            ctx.ai_data.ai_dozer_bored_radius_modifier * bored_range
-        } else {
-            bored_range
-        };
-        if let Some(target) = find_object_to_repair(list, ctx, object, range)? {
+        if let Some(target) = find_object_to_repair(list, ctx, object, bored_range)? {
             // `aiRepair(target, CMD_FROM_AI)` through `privateRepair`.
             private_repair(list, ctx, object, target)?;
             return Ok(());
         }
         set_weapon_set_flag(list, ctx, object, WEAPONSET_MINE_CLEARING_DETAIL);
-        if let Some(mine) = find_mine(list, ctx, object, range)? {
+        if let Some(mine) = find_mine(list, ctx, object, bored_range)? {
             ai_attack_object_with_max_shots(
                 list,
                 ctx,
