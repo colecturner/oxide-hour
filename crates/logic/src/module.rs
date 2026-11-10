@@ -562,6 +562,9 @@ pub struct AiState {
     /// `m_isSafePath`, and `m_repulsor1` and `m_repulsor2`, the path's latest
     /// repulsor and the one before it.
     pub is_safe_path: bool,
+    /// `m_isApproachPath`: the queued search is `findClosestPath`'s, to
+    /// the cell nearest the destination.
+    pub is_approach_path: bool,
     pub repulsors: [crate::object::ObjectId; 2],
     pub path_timestamp: u32,
     pub queue_for_path_frame: u32,
@@ -1150,6 +1153,8 @@ pub enum AiStateId {
     /// `AI_WANDER_IN_PLACE`.
     WanderInPlace(Box<WanderInPlaceState>),
     MoveAwayFromRepulsors(Box<MoveAwayFromRepulsorsState>),
+    /// `AI_MOVE_AND_TIGHTEN`.
+    MoveAndTighten(Box<MoveAndTightenState>),
     /// `AI_FOLLOW_WAYPOINT_PATH_AS_INDIVIDUALS_EXACT` and `_AS_TEAM_EXACT`.
     FollowWaypointExact(Box<FollowExactState>),
     /// `AI_ENTER`.
@@ -1225,6 +1230,15 @@ pub struct WanderInPlaceState {
 /// `AIMoveAwayFromRepulsorsState`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MoveAwayFromRepulsorsState {
+    pub move_to: MoveToState,
+    pub ok_to_repath_times: i32,
+    pub check_for_path: bool,
+}
+
+/// `AIMoveAndTightenState`: one repath allowed if stuck, and whether it
+/// still waits for its approach path before adjusting its destination.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MoveAndTightenState {
     pub move_to: MoveToState,
     pub ok_to_repath_times: i32,
     pub check_for_path: bool,
@@ -1592,6 +1606,7 @@ impl AiState {
             is_attack_path: false,
             requested_victim: crate::object::INVALID_ID,
             is_safe_path: false,
+            is_approach_path: false,
             repulsors: [crate::object::INVALID_ID; 2],
             path_timestamp: 0,
             queue_for_path_frame: 0,

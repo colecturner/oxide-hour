@@ -1231,6 +1231,10 @@ fn update_state_machine(
             wander::update_move_away_from_repulsors(list, ctx, object, module)?;
             return Ok(None);
         }
+        AiStateId::MoveAndTighten(_) => {
+            moving::update_move_and_tighten(list, ctx, object, module)?;
+            return Ok(None);
+        }
         AiStateId::FollowWaypointExact(_) => {
             wander::update_follow_exact(list, ctx, object, module)?;
             return Ok(None);
@@ -2961,13 +2965,9 @@ fn tighten_goal_position_clipped(
 /// its goal object dropped and its goal position the clipped one, and the
 /// unit enters `AI_MOVE_AND_TIGHTEN`.
 ///
-/// The port has no separate `AI_MOVE_AND_TIGHTEN` state. It enters
-/// `AI_MOVE_TO` with the unadjusted clipped goal and asks for a final-goal
-/// path, which is what the original state does once its approach path
-/// arrives. The original's first search is `findClosestPath` with a 0.2
-/// tolerance; `computePath` falls back to the closest path when the
-/// destination cannot be stood on, and the ordinary search is used
-/// otherwise.
+/// `AIMoveAndTightenState::onEnter` gives up the old goal and asks for an
+/// approach path (`findClosestPath`, its cost counted at 0.2) to the
+/// unadjusted goal.
 pub(crate) fn ai_tighten_to_position(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -3060,6 +3060,7 @@ pub(crate) fn ai_tighten_to_position(
         state.is_final_goal = true;
         state.is_attack_path = false;
         state.requested_victim = INVALID_ID;
+        state.is_approach_path = true;
         state.is_safe_path = false;
         state.waiting_for_path = true;
         if state.path_timestamp > ctx.frame.wrapping_sub(3) {
@@ -3070,20 +3071,20 @@ pub(crate) fn ai_tighten_to_position(
         }
     }
 
-    // `AIInternalMoveToState::onEnter`: start the locomotor and the move.
-    let now = ctx.frame;
-    if let Some(current) = ai(list, object, module).current_locomotor {
-        let locomotor = &mut ai_mut(list, object, module).locomotor_set.locomotors[current];
-        locomotor.donut_timer = now + DONUT_TIME_DELAY_FRAMES;
-    }
-    let state = ai_mut(list, object, module);
-    state.movement_complete = false;
-    state.is_moving = true;
-    state.blocked_frames = 0;
-    state.is_blocked_and_stuck = false;
-    state.last_command_source = source;
-    let move_to = moving::new_move_to(list, object, module, goal, true);
-    moving::machine(list, object, module).state = AiStateId::MoveTo(move_to);
+    // `AIInternalMoveToState::onEnter`, the destination not adjusted until
+    // the approach path arrives; `AIMoveAndTightenState::computePath` keeps
+    // the path asked for rather than asking again.
+    let mut move_to = moving::new_move_to(list, object, module, goal, false);
+    moving::internal_on_enter_before_path(list, ctx, object, module, &mut move_to)?;
+    moving::internal_on_enter_after_path(list, object, module);
+    ai_mut(list, object, module).last_command_source = source;
+    let machine = moving::machine(list, object, module);
+    machine.sleep_till = 0;
+    machine.state = AiStateId::MoveAndTighten(Box::new(crate::module::MoveAndTightenState {
+        move_to,
+        ok_to_repath_times: 1,
+        check_for_path: true,
+    }));
     moving::wake_up_now(list, ctx, object, module);
     if dozer && source == CommandSource::Player {
         // When a player issues commands, the dozer re-evaluates what it is

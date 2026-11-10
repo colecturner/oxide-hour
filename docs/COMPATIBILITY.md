@@ -6557,6 +6557,17 @@ validation are not ported.
      weapons into the next frame's CRC. Quad cannon 627 picked up crate
      809 at 4438. With both fixes, 00-03-45 matches its recorded CRCs
      through frame 4600.
+127. `aiTightenToPosition` enters its own `AI_MOVE_AND_TIGHTEN` state.
+     Its `onEnter` gives up the old goal and asks for an approach path
+     (`requestApproachPath`), the destination unadjusted. `doPathfind`
+     answers it with `findClosestPath`, its cost counted at 0.2, updating
+     the goal and requested destination but not waking the AI. Once the
+     path is in, the state adjusts its destination; its `computePath` keeps
+     the path, repaths once when blocked and stuck, then fails. Like any
+     `setState`, entering it ends the machine's sleep. `StateMachine::clear`
+     runs only its `onExit`, entering no idle state and drawing no idle
+     offset. Golden Replay's tighten order at 7838 now matches retail's
+     paths, and the replay matches its recorded CRCs through frame 8200.
 
 ## Evidence and limitations
 

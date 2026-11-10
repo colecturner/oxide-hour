@@ -1226,6 +1226,29 @@ fn starting_move(ai: &mut crate::module::AiState) {
     ai.is_blocked_and_stuck = false;
 }
 
+/// `AIMoveAndTightenState::update`: once its approach path is in, the
+/// destination adjusts; then it moves as `AIInternalMoveToState` does,
+/// going idle when the move ends.
+pub(crate) fn update_move_and_tighten(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    let state = ai(list, object, module);
+    let arrived = state.path.is_some() && !state.waiting_for_path;
+    if let AiStateId::MoveAndTighten(tighten) = &mut machine(list, object, module).state {
+        if tighten.check_for_path && arrived {
+            tighten.move_to.adjusts_destination = true;
+            tighten.check_for_path = false;
+        }
+    }
+    if internal_move_status(list, ctx, object, module)? != MoveStatus::Continue {
+        exit_move_to_idle(list, ctx, object, module);
+    }
+    Ok(())
+}
+
 /// `AIUpdateInterface::requestSafePath`: away from this repulsor and the one
 /// before it, if another. One asking again within three frames of its last
 /// path waits two seconds to be queued.
@@ -1244,6 +1267,7 @@ pub(super) fn request_safe_path(
     state.is_final_goal = false;
     state.is_attack_path = false;
     state.requested_victim = INVALID_ID;
+    state.is_approach_path = false;
     state.is_safe_path = true;
     state.waiting_for_path = true;
     if state.path_timestamp > ctx.frame.wrapping_sub(3) {
@@ -1271,6 +1295,7 @@ pub(super) fn request_path(
     state.requested_destination = destination;
     state.is_final_goal = is_final_goal;
     state.is_attack_path = false;
+    state.is_approach_path = false;
     state.is_safe_path = false;
     state.requested_victim = INVALID_ID;
     if can_compute_quick_path(list, ctx, object, module)? {
@@ -2186,7 +2211,8 @@ pub(crate) fn exit_state_to_clear(
             state.machine.as_mut().expect("a machine").state = AiStateId::Idle;
             Ok(())
         }
-        AiStateId::MoveTo(_) => {
+        // `AIMoveAndTightenState` has no `onExit` of its own.
+        AiStateId::MoveTo(_) | AiStateId::MoveAndTighten(_) => {
             ending_move(state);
             state.machine.as_mut().expect("a machine").state = AiStateId::Idle;
             Ok(())
@@ -3029,6 +3055,7 @@ fn internal(list: &mut ObjectList, object: usize, module: usize) -> &mut MoveToS
         AiStateId::Wander(state) => &mut state.move_to,
         AiStateId::WanderInPlace(state) => &mut state.move_to,
         AiStateId::MoveAwayFromRepulsors(state) => &mut state.move_to,
+        AiStateId::MoveAndTighten(state) => &mut state.move_to,
         AiStateId::FollowWaypointExact(state) => &mut state.move_to,
         AiStateId::AttackMoveTo(state) => match &mut state.attack {
             Some(attack) => match attack.stage {
@@ -3190,9 +3217,37 @@ pub(super) fn internal_move_status(
         if moving_away == Some(false) {
             return Ok(MoveStatus::Failed);
         }
+        // AIMoveAndTightenState::computePath: the approach path stays; a
+        // stuck unit asks once for an ordinary path to its goal, and fails
+        // when stuck again.
+        let stuck = ai(list, object, module).is_blocked_and_stuck;
+        let tightening = (!temporary)
+            .then(|| match &mut machine(list, object, module).state {
+                AiStateId::MoveAndTighten(tighten) => {
+                    if !stuck {
+                        return Some(true);
+                    }
+                    let ok = tighten.ok_to_repath_times > 0;
+                    if ok {
+                        tighten.ok_to_repath_times -= 1;
+                    }
+                    Some(ok)
+                }
+                _ => None,
+            })
+            .flatten();
+        if tightening == Some(false) {
+            return Ok(MoveStatus::Failed);
+        }
         let state = internal(list, object, module);
         if moving_away.is_some() {
             // No request: what it asked for is on its way or here.
+        } else if tightening.is_some() {
+            if stuck {
+                state.waiting_for_path = true;
+                let goal = state.goal_position;
+                request_path(list, ctx, object, module, goal, true)?;
+            }
         } else if out_of_the_way {
             state.waiting_for_path = true;
             // AIMoveOutOfTheWayState::computePath: the path it has stays, a
@@ -3610,6 +3665,36 @@ pub(crate) fn do_pathfind(
         let radius = list.objects[object].vision_range + ctx.ai_data.repulsed_distance;
         let path = crate::pathfind::search::find_safe_path(list, ctx, object, pos1, pos2, radius)?;
         ai_mut(list, object, module).path = path;
+        return Ok(());
+    }
+    let state = ai(list, object, module);
+    if state.is_approach_path && !is_doing_ground_movement(list, ctx, object, state)? {
+        ai_mut(list, object, module).is_approach_path = false;
+    }
+    if ai(list, object, module).is_approach_path {
+        destroy_path(list, object, module);
+        let state = ai(list, object, module);
+        let (surfaces, downhill, blocked) = (
+            state.locomotor_set.valid_surfaces,
+            state.locomotor_set.downhill_only,
+            state.is_blocked_and_stuck,
+        );
+        let mut to = state.requested_destination;
+        let pos = list.objects[object].position;
+        let path = crate::pathfind::search::find_closest_path(
+            list, ctx, object, surfaces, downhill, pos, &mut to, blocked, 0.2,
+        )?;
+        let state = ai_mut(list, object, module);
+        state.requested_destination = to;
+        state.path = path;
+        let state = ai(list, object, module);
+        if is_doing_ground_movement(list, ctx, object, state)? {
+            if let Some(path) = &state.path {
+                let last = &path.nodes[path.last().expect("a node")];
+                let (position, layer) = (last.position, last.layer);
+                update_goal(list, ctx, object, position, layer)?;
+            }
+        }
         return Ok(());
     }
     let mut destination = ai(list, object, module).requested_destination;
