@@ -6504,6 +6504,13 @@ validation are not ported.
      firing at its rebuild hole instead of going idle. 12-11-35's China
      tank hunters in a bunker kept shooting barracks 110's hole; the replay
      now matches its recorded CRCs through frame 4700.
+119. A human player's retaliation order (`aiGuardRetaliate` from
+     `ActiveBody::attemptDamage`) goes through `aiDoCommand` like any other
+     command, so `JetAIUpdate::aiDoCommand` keeps it for a parked jet that
+     may not fly yet and sends the jet to wait for takeoff clearance
+     instead of turning it on its pad to fight. 00-41-30's parked Raptor
+     566 turned at frame 4472; the replay now matches its recorded CRCs
+     through frame 4500.
 
 ## Evidence and limitations
 

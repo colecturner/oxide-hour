@@ -820,6 +820,9 @@ pub(super) fn do_command(
         AiCommand::Guard(target, mode) => {
             super::guard::ai_guard(list, ctx, object, module, target, mode, source)
         }
+        AiCommand::GuardRetaliate { victim, position } => {
+            super::guard::ai_guard_retaliate(list, ctx, object, module, victim, position, source)
+        }
         AiCommand::GuardTunnelNetwork(mode) => {
             super::tunnel_guard::ai_guard_tunnel_network(list, ctx, object, module, mode, source)
         }

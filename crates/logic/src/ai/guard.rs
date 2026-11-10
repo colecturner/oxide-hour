@@ -159,6 +159,12 @@ pub fn ai_guard_retaliate(
     if !super::combat_drop::allowed_to_respond_to_ai_commands(list, ctx, object, module, source) {
         return Ok(());
     }
+    // `JetAIUpdate::aiDoCommand`: a parked jet keeps the order for after
+    // it takes off.
+    let command = AiCommand::GuardRetaliate { victim, position };
+    if intercept_command(list, ctx, object, module, command, source)? {
+        return Ok(());
+    }
     let Some(victim) = list.find(victim) else {
         return Ok(());
     };

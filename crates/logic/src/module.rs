@@ -834,6 +834,11 @@ pub enum AiCommand {
     },
     MoveAwayFromUnit(crate::object::ObjectId),
     Guard(GuardTarget, GuardMode),
+    /// `AICMD_GUARD_RETALIATE`: the aggressor and the position to guard.
+    GuardRetaliate {
+        victim: crate::object::ObjectId,
+        position: [f32; 3],
+    },
     /// `AICMD_ATTACK_TEAM`, an index among the teams.
     AttackTeam {
         team: usize,
