@@ -6290,6 +6290,19 @@ validation are not ported.
     missile velocities matched, so the fault lay in the distance. With
     these changes 15-07-24's full logic CRC matches every frame through
     5000, and its first recorded mismatch moves from 4000 to 5100.
+97. More three-term sums follow the compiled order:
+    - `getForwardSpeed3D` sums z, y, then x, for both the speed and the
+      dot (0x5a6792-0x5a67b8).
+    - The thrust braking target check sums `z² + y² + x²` (0x6079a6).
+    - The missile's no-turn distance sums `(z² + y²) + x²` (0x6a51ed).
+      So does the neutron missile's (0x6a6981).
+    - `projectileHandleCollision`'s height check sums `(y² + z²) + x²`
+      (0x6a48e8).
+    - The neutron missile's straight-down speed sums `(z² + x²) + y²`
+      (0x6a68c8).
+
+    A Haiku sweep found these candidates, and each was checked against
+    the disassembly. No corpus first-mismatch moves.
 
 ## Evidence and limitations
 

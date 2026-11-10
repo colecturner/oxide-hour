@@ -345,7 +345,8 @@ pub(crate) fn handle_collision(
             let pos = list.objects[object].position;
             let delta = [0, 1, 2].map(|i| pos[i] - goal[i]);
             if delta[2] > PATHFIND_CELL_SIZE_F
-                && (delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]).sqrt()
+                // Summed (y² + z²) + x² (0x6a48e8-0x6a48fc).
+                && (delta[1] * delta[1] + delta[2] * delta[2] + delta[0] * delta[0]).sqrt()
                     > 3.0 * PATHFIND_CELL_SIZE_F
             {
                 return Ok(());
@@ -601,7 +602,8 @@ pub(crate) fn update(
     let m = missile_mut(list, object, module);
     if m.no_turn_dist_left > 0.0 && m.state >= MissileState::Ignition {
         let d = [0, 1, 2].map(|i| new_pos[i] - m.prev_pos[i]);
-        m.no_turn_dist_left -= (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        // Summed (z² + y²) + x² (0x6a51ed-0x6a51fd).
+        m.no_turn_dist_left -= (d[2] * d[2] + d[1] * d[1] + d[0] * d[0]).sqrt();
         m.prev_pos = new_pos;
     }
     // Marked to divert to countermeasures, it goes when the time comes.
@@ -1143,9 +1145,10 @@ pub fn update_neutron_missile(
         if dist_sqr <= bound * bound {
             state.reached_intermediate_pos = true;
             set_position(list, ctx, object, state.intermed_pos)?;
-            let vel = (state.vel[0] * state.vel[0]
-                + state.vel[1] * state.vel[1]
-                + state.vel[2] * state.vel[2])
+            // Summed (z² + x²) + y² (0x6a68c8-0x6a68e9).
+            let vel = (state.vel[2] * state.vel[2]
+                + state.vel[0] * state.vel[0]
+                + state.vel[1] * state.vel[1])
                 .sqrt();
             state.vel = [0.0, 0.0, -vel * STRAIGHT_DOWN_SLOW_FACTOR];
         }
@@ -1166,8 +1169,9 @@ pub fn update_neutron_missile(
             new_pos[1] - old_pos[1],
             new_pos[2] - old_pos[2],
         ];
+        // Summed (z² + y²) + x² (0x6a6981-0x6a6991).
         state.no_turn_dist_left -=
-            (delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]).sqrt();
+            (delta[2] * delta[2] + delta[1] * delta[1] + delta[0] * delta[0]).sqrt();
     }
 
     if state.state != NeutronMissileState::Prelaunch && state.state != NeutronMissileState::Dead {

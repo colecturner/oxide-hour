@@ -958,8 +958,10 @@ fn move_towards_position_thrust(
         vel[2] * forward[2],
     );
     let actual_forward = {
-        let speed = (vx * vx + vy * vy + vz * vz).sqrt();
-        if vx + vy + vz >= 0.0 {
+        // `getForwardSpeed3D` (0x5a6792-0x5a67b8) sums z, y, then x, for
+        // both the speed and the dot.
+        let speed = (vz * vz + vy * vy + vx * vx).sqrt();
+        if vz + vy + vx >= 0.0 {
             speed
         } else {
             -speed
@@ -1009,9 +1011,10 @@ fn move_towards_position_thrust(
         if list.objects[object].status & OBJECT_STATUS_BRAKING != 0 {
             // It aligns to the target, as that is where it is going anyway.
             direction = [0, 1, 2].map(|i| goal[i] - pos[i]);
-            let length2 = direction[0] * direction[0]
+            // Summed z² + y² + x² (0x6079a6-0x6079c7).
+            let length2 = direction[2] * direction[2]
                 + direction[1] * direction[1]
-                + direction[2] * direction[2];
+                + direction[0] * direction[0];
             if length2.abs() < TINY_EPSILON {
                 adjust = false;
             }
