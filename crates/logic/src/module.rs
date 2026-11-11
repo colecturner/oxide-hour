@@ -748,14 +748,16 @@ pub struct Jet {
     /// `m_returnToBaseFrame`, 0 for none.
     pub return_to_base_frame: u32,
     /// The `TAKEOFF_IN_PROGRESS`, `LANDING_IN_PROGRESS`,
-    /// `TAXI_IN_PROGRESS`, `ALLOW_CIRCLING`, `USE_SPECIAL_RETURN_LOCO` and
-    /// `HAS_PENDING_COMMAND` flags.
+    /// `TAXI_IN_PROGRESS`, `ALLOW_CIRCLING`, `USE_SPECIAL_RETURN_LOCO`,
+    /// `HAS_PENDING_COMMAND` and
+    /// `ALLOW_INTERRUPT_AND_RESUME_OF_CUR_STATE_FOR_RELOAD` flags.
     pub takeoff_in_progress: bool,
     pub landing_in_progress: bool,
     pub taxi_in_progress: bool,
     pub allow_circling: bool,
     pub use_special_return_loco: bool,
     pub has_pending_command: bool,
+    pub allow_interrupt_for_reload: bool,
     /// A helicopter landed, whose `onExit` chooses its taxiing locomotors,
     /// which are drawn when its caller has the random numbers to hand.
     pub choose_taxi_set: bool,
@@ -2214,6 +2216,7 @@ impl Module {
                         allow_circling: false,
                         use_special_return_loco: false,
                         has_pending_command: false,
+                        allow_interrupt_for_reload: false,
                         choose_taxi_set: false,
                         most_recent_command: None,
                         attack_loco_expire_frame: 0,

@@ -6675,6 +6675,18 @@ validation are not ported.
      replay 15-07-24 takes force z 4157DA98, not 4157DA99. The or16
      oracle (DLL runtime) rounds the sine and agrees with the old port.
      This was the "or16 artifact" in 00-31-22, Kana, 18-13-02 and 366648.
+146. `JetTakeoffOrLandingState::update` ramps a jet's lift with the
+     distance to the runway's end, an inlined `Coord3D::length` whose
+     compiled sum adds z² + y² before x². Replay 00-31-22's MIG 1000
+     takes max lift 3DD958DA at frame 6873, not 3DD958D8.
+147. `JetAIUpdate::aiDoCommand` sets
+     `ALLOW_INTERRUPT_AND_RESUME_OF_CUR_STATE_FOR_RELOAD` for guard
+     (position, object, area, retaliate) and hunt commands and clears it
+     for any other; returning to an airfield clears it too. A busy jet
+     with the flag that runs out of special-reload ammo goes straight to
+     `RETURNING_FOR_LANDING` with its command pending, never through the
+     guard's failure into idle (whose countdown draws a random number).
+     Replay 00-41-30's Raptor 566 at frame 4731.
 
 ## Evidence and limitations
 

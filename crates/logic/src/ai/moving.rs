@@ -1856,6 +1856,11 @@ fn private_enter_jet(
         .as_mut()
         .expect("a jet's state")
         .use_special_return_loco = false;
+    ai_mut(list, object, module)
+        .jet
+        .as_mut()
+        .expect("a jet's state")
+        .allow_interrupt_for_reload = false;
     ai_mut(list, object, module).last_command_source = source;
     // `StateMachine::setState(RETURNING_FOR_LANDING)` and its onEnter.
     exit_state_to_clear(list, ctx, object, module)?;

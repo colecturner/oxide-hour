@@ -572,6 +572,18 @@ pub(crate) fn update_jet(
     } else {
         set_healee(list, pp, id, false, now);
         jet_state_mut(list, object, module).return_to_base_frame = 0;
+        // Out of ammo in a guard or hunt, it returns to reload at once and
+        // resumes the command after.
+        let jet = jet_state(list, object, module);
+        let (interruptible, allow_air) = (jet.allow_interrupt_for_reload, jet.allow_air_loco);
+        if interruptible && is_out_of_special_reload_ammo(list, ctx, object) && allow_air {
+            let jet = jet_state_mut(list, object, module);
+            jet.use_special_return_loco = true;
+            jet.has_pending_command = true;
+            jet.allow_interrupt_for_reload = false;
+            ai_mut(list, object, module).last_command_source = CommandSource::Ai;
+            set_state(list, ctx, object, module, Next::ReturningForLanding)?;
+        }
     }
     let attacking = list.objects[object].status & status_bit("IS_ATTACKING") != 0;
     let jet = jet_state_mut(list, object, module);
@@ -713,6 +725,7 @@ pub(crate) fn intercept_command(
             ..
         }
     );
+    let command_kind = command.clone();
     let jet = jet_state_mut(list, object, module);
     jet.most_recent_command = Some((command, source));
     if jet.takeoff_in_progress || jet.landing_in_progress {
@@ -745,7 +758,14 @@ pub(crate) fn intercept_command(
         )?;
         return Ok(true);
     }
-    jet_state_mut(list, object, module).has_pending_command = false;
+    // A guard or a hunt may be interrupted to reload and resumed after.
+    let interruptible = matches!(
+        command_kind,
+        AiCommand::Guard(..) | AiCommand::Hunt | AiCommand::GuardRetaliate { .. }
+    );
+    let jet = jet_state_mut(list, object, module);
+    jet.allow_interrupt_for_reload = interruptible;
+    jet.has_pending_command = false;
     Ok(false)
 }
 
@@ -1554,7 +1574,9 @@ fn update_jet_flight(
             if let Some(info) = pp_info(list, ctx, pp, id, 0.0)? {
                 let pos = list.objects[object].position;
                 let d = [0, 1, 2].map(|i| info.runway_end[i] - pos[i]);
-                let dist = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+                // The inlined `Coord3D::length` adds z² + y² before x²
+                // (replay 00-31-22's MIG 1000 at frame 6873).
+                let dist = (d[2] * d[2] + d[1] * d[1] + d[0] * d[0]).sqrt();
                 let mut ratio = 1.0 - dist / info.runway_takeoff_dist;
                 ratio *= ratio;
                 let ratio = ratio.clamp(0.0, 1.0);
