@@ -6627,6 +6627,11 @@ validation are not ported.
      zone 0 at the start or the goal) return without releasing the goal
      and start cells' infos. Those infos stay out of the 30000-info pool,
      as in retail; the community's fixed pathfinding releases them.
+138. `PathfindCellInfo::m_costSoFar` and `m_totalCost` are `UnsignedShort`.
+     A search adds its costs in `UnsignedInt` but stores them wrapped to 16
+     bits, so a search whose costs pass 65535 wraps them and the cell
+     sorts to the open list's head. Replay 12-11-35 frame 4665 (a 12658-cell
+     search, against 14659 unwrapped) depends on it.
 
 ## Evidence and limitations
 

@@ -82,8 +82,11 @@ pub struct CellInfo {
     pub next_open: Option<usize>,
     pub prev_open: Option<usize>,
     pub path_parent: Option<usize>,
-    pub cost_so_far: u32,
-    pub total_cost: u32,
+    /// `m_costSoFar` and `m_totalCost` are `UnsignedShort`: a search's
+    /// costs are summed wide but stored wrapped to 16 bits, so a cell
+    /// past 65535 sorts to the front of the open list.
+    pub cost_so_far: u16,
+    pub total_cost: u16,
     pub open: bool,
     pub closed: bool,
     pub blocked_by_ally: bool,

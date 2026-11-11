@@ -237,7 +237,7 @@ impl Pathfinder {
         info.prev_open = None;
         info.path_parent = None;
         info.cost_so_far = 0;
-        info.total_cost = total;
+        info.total_cost = total as u16;
         info.open = true;
         info.closed = false;
     }
@@ -390,7 +390,7 @@ impl Pathfinder {
     fn cost_so_far(&self, at: usize, parent: usize) -> u32 {
         let ([x, y], [px, py]) = (self.xy(at), self.xy(parent));
         let prev_dir = [px - x, py - y];
-        let parent_cost = self.info(parent).cost_so_far;
+        let parent_cost = u32::from(self.info(parent).cost_so_far);
         let mut cost = if prev_dir[0] == 0 || prev_dir[1] == 0 {
             parent_cost + COST_ORTHOGONAL
         } else {
@@ -2014,8 +2014,8 @@ fn find_hierarchical_path(
                 let cur_cost = pf.cost_to_hier_goal(end, parent);
                 let rem_cost = pf.cost_to_hier_goal(end, goal);
                 let info = pf.info_mut(end);
-                info.cost_so_far = cur_cost;
-                info.total_cost = rem_cost;
+                info.cost_so_far = cur_cost as u16;
+                info.total_cost = rem_cost as u16;
                 pf.set_parent(end, parent);
                 pf.put_on_sorted_open_list(end);
             }
@@ -2089,10 +2089,10 @@ fn find_hierarchical_path(
                 }
                 let cur_cost = pf.cost_to_hier_goal(to_cell, start_cell);
                 let rem_cost = pf.cost_to_hier_goal(to_cell, goal);
-                let cost = pf.info(start_cell).cost_so_far + cur_cost;
+                let cost = u32::from(pf.info(start_cell).cost_so_far) + cur_cost;
                 let info = pf.info_mut(to_cell);
-                info.cost_so_far = cost;
-                info.total_cost = cost + rem_cost;
+                info.cost_so_far = cost as u16;
+                info.total_cost = (cost + rem_cost) as u16;
                 pf.set_parent(to_cell, start_cell);
                 pf.put_on_sorted_open_list(to_cell);
             }
@@ -2261,10 +2261,10 @@ fn process_hierarchical_cell(
     } else {
         examined.push(new_zone);
     }
-    let cost = pf.info(parent).cost_so_far + cur_cost;
+    let cost = u32::from(pf.info(parent).cost_so_far) + cur_cost;
     let info = pf.info_mut(adj);
-    info.cost_so_far = cost;
-    info.total_cost = cost + rem_cost;
+    info.cost_so_far = cost as u16;
+    info.total_cost = (cost + rem_cost) as u16;
     pf.set_parent(adj, parent);
     pf.put_on_sorted_open_list(adj);
 }
@@ -2901,12 +2901,12 @@ fn examine_neighboring_cells(
         {
             new_cost += 10 * COST_ORTHOGONAL;
         }
-        pf.info_mut(new).cost_so_far = new_cost;
+        pf.info_mut(new).cost_so_far = new_cost as u16;
         pf.set_parent(new, parent);
         if pf.is_tunneling {
             cost_remaining = 0;
         }
-        pf.info_mut(new).total_cost = new_cost + cost_remaining;
+        pf.info_mut(new).total_cost = (new_cost + cost_remaining) as u16;
         if pf.info(new).closed {
             pf.remove_from_closed_list(new);
         }
@@ -2962,7 +2962,7 @@ fn examine_cell_on_line(
         return 1;
     }
     let pf = &mut list.pathfinder;
-    let new_cost = (pf.info(from).cost_so_far as f32 + 0.5 * COST_ORTHOGONAL as f32) as u32;
+    let new_cost = (f32::from(pf.info(from).cost_so_far) + 0.5 * COST_ORTHOGONAL as f32) as u32;
     if pf.c(at).kind == CellType::Cliff || info.ally_fixed_count != 0 {
         return 1;
     }
@@ -2971,12 +2971,12 @@ fn examine_cell_on_line(
     }
     pf.info_mut(at).blocked_by_ally = false;
     let cost_remaining = pf.cost_to_goal(at, goal);
-    if on_list && pf.info(at).cost_so_far <= new_cost {
+    if on_list && u32::from(pf.info(at).cost_so_far) <= new_cost {
         return 0;
     }
-    pf.info_mut(at).cost_so_far = new_cost;
+    pf.info_mut(at).cost_so_far = new_cost as u16;
     pf.set_parent(at, from);
-    pf.info_mut(at).total_cost = new_cost + cost_remaining;
+    pf.info_mut(at).total_cost = (new_cost + cost_remaining) as u16;
     if pf.info(at).closed {
         pf.remove_from_closed_list(at);
     }
@@ -3161,12 +3161,12 @@ fn examine_ground_cell_on_line(
     if !pf.allocate(at) {
         return 1;
     }
-    let cost = (pf.info(from).cost_so_far as f32 + 0.5 * COST_ORTHOGONAL as f32) as u32;
+    let cost = (f32::from(pf.info(from).cost_so_far) + 0.5 * COST_ORTHOGONAL as f32) as u32;
     let remaining = pf.cost_to_goal(at, goal);
     let info = pf.info_mut(at);
     info.blocked_by_ally = false;
-    info.cost_so_far = cost;
-    info.total_cost = cost + remaining;
+    info.cost_so_far = cost as u16;
+    info.total_cost = (cost + remaining) as u16;
     pf.set_parent(at, from);
     pf.put_on_sorted_open_list(at);
     0
@@ -3445,12 +3445,12 @@ pub fn find_ground_path(
             }
             let pf = &mut list.pathfinder;
             let remaining = pf.cost_to_goal(new, goal);
-            if on_list && pf.info(new).cost_so_far <= new_cost_so_far {
+            if on_list && u32::from(pf.info(new).cost_so_far) <= new_cost_so_far {
                 continue;
             }
-            pf.info_mut(new).cost_so_far = new_cost_so_far;
+            pf.info_mut(new).cost_so_far = new_cost_so_far as u16;
             pf.set_parent(new, parent);
-            pf.info_mut(new).total_cost = new_cost_so_far + remaining;
+            pf.info_mut(new).total_cost = (new_cost_so_far + remaining) as u16;
             if pf.info(new).closed {
                 pf.remove_from_closed_list(new);
             }
@@ -3686,14 +3686,14 @@ pub(crate) fn check_path_cost(
             }
             cell_count += 1;
             let cost_so_far = pf.cost_so_far(new_cell, parent);
-            if on_list && pf.info(new_cell).cost_so_far <= cost_so_far {
+            if on_list && u32::from(pf.info(new_cell).cost_so_far) <= cost_so_far {
                 continue;
             }
             pf.set_parent(new_cell, parent);
             let total = cost_so_far + pf.cost_to_goal(new_cell, goal);
             let info = pf.info_mut(new_cell);
-            info.cost_so_far = cost_so_far;
-            info.total_cost = total;
+            info.cost_so_far = cost_so_far as u16;
+            info.total_cost = total as u16;
             if pf.info(new_cell).closed {
                 pf.remove_from_closed_list(new_cell);
             }
@@ -3956,6 +3956,43 @@ End
             list.objects[victim].position,
         )
         .expect("line of sight")
+    }
+
+    /// Retail keeps a search's costs in `UnsignedShort`s: a step past
+    /// 65535 wraps, and the cheap-looking cell goes to the open list's
+    /// head ahead of every honest cost (replay 12-11-35 frame 4665).
+    #[test]
+    fn search_costs_wrap_at_sixteen_bits() {
+        with_game(|list, ctx| {
+            build_map(list, ctx);
+            let object = spawn_cell(list, ctx, b"Victim", [2, 5], 0.0);
+            let pf = &mut list.pathfinder;
+            pf.set_all_passable(true);
+            let (from, to) = (pf.index(2, 5).unwrap(), pf.index(3, 5).unwrap());
+            let (goal, other) = (pf.index(10, 5).unwrap(), pf.index(15, 5).unwrap());
+            for cell in [from, goal, other] {
+                assert!(pf.allocate(cell));
+            }
+            pf.info_mut(from).cost_so_far = 65_530;
+            pf.info_mut(other).total_cost = 100;
+            pf.put_on_sorted_open_list(other);
+            let s = Searcher {
+                object,
+                ignore: INVALID_ID,
+                surfaces: surface("GROUND"),
+                crusher: false,
+                is_human: false,
+                radius: 0,
+                center: true,
+            };
+            let ret = examine_cell_on_line(list, ctx, &s, LAYER_GROUND, Some([2, 5]), [3, 5], goal);
+            assert_eq!(ret, 0);
+            let pf = &list.pathfinder;
+            // 65530 + 5 for the half step, then 70 to the goal.
+            assert_eq!(pf.info(to).cost_so_far, 65_535);
+            assert_eq!(pf.info(to).total_cost, (65_535u32 + 70) as u16);
+            assert_eq!(pf.open_list, Some(to));
+        });
     }
 
     #[test]
