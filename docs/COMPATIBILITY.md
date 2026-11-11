@@ -6776,6 +6776,22 @@ validation are not ported.
      heap, and the different update order showed up in the random draws
      at frame 7408. The evidence is a hook in the rng build's sleepy loop
      (0x4ba7eb) that logs each module it updates.
+161. The move states keep `MODELCONDITION_MOVING`, `CLIMBING` and
+     `RAPPELLING` up to date, and some logic reads them: a weapon's launch
+     bone comes from the condition state that is current. In
+     `AIInternalMoveToState::onEnter` a unit whose physics is still motive
+     takes MOVING, or CLIMBING on a cliff cell. A dozer that is also a
+     harvester takes MOVING. Each `update`, an unpinched cliff cell gives
+     CLIMBING, or RAPPELLING if the locomotor moves backwards; more than
+     7 blocked frames clears MOVING; otherwise MOVING is set, and when not
+     on a cliff CLIMBING and RAPPELLING are cleared
+     (`ea-AIStates.cpp:1638-1658,1830-1866`). Movement completion clears
+     MOVING (`ea-AIUpdate.cpp:1050`), as do the attack-move and
+     attack-follow states while their attack runs (`ea-AIStates.cpp:3615,
+     4446`). In 12-11-35 at frame 6611, infantry tank hunter 631 fired
+     missile 741 while moving. Retail launched it from the
+     `ATTACKING|FIRING_A|MOVING` state's bone; the port used the
+     FIRING_A state's bone, and the missile's transform differed at 6612.
 
 ## Evidence and limitations
 

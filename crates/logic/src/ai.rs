@@ -353,6 +353,7 @@ fn complete_movement(
     ai.path = None;
     ai.waiting_for_path = false;
     jet::set_locomotor_goal_none(list, object, module);
+    list.objects[object].module_conditions &= !crate::art::condition_bit("MOVING");
     if let Some(mut goal) = goal_position(list, ctx, object) {
         let pos = list.objects[object].position;
         let (dx, dy) = (goal[0] - pos[0], goal[1] - pos[1]);

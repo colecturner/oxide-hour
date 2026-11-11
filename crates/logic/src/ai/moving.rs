@@ -17,7 +17,7 @@ use crate::contain::relationship;
 use crate::game_logic::is_kind_of;
 use crate::locomotor::{
     surface, ALLOW_INVALID_POSITION, DONUT_TIME_DELAY_FRAMES, IS_CLOSE_ENOUGH_DIST_3D,
-    PRECISE_Z_POS, ULTRA_ACCURATE,
+    MOVING_BACKWARDS, PRECISE_Z_POS, ULTRA_ACCURATE,
 };
 use crate::logic_crc::with_crc_debug;
 use crate::module::{
@@ -42,7 +42,7 @@ use crate::pathfind::search::{
 };
 use crate::pathfind::{
     ai_module, maximum_pathfind_extent, queue_for_path, radius_and_center, remove_goal,
-    update_goal, PATHFIND_CELL_SIZE_F,
+    update_goal, CellType, PATHFIND_CELL_SIZE_F,
 };
 use crate::physics::is_doing_ground_movement;
 use crate::player::{PlayerType, Relationship};
@@ -1150,8 +1150,9 @@ pub(super) fn new_move_to(
 /// starts moving. A destination it may adjust (not while parachuting or
 /// for `RIDER8`) moves to the nearest place the unit can claim and reach,
 /// or snaps to the nearest goal, and is claimed. The path is requested;
-/// the state stops at the path's end and goes as fast as possible. The
-/// moving and climbing model conditions are the drawable's, not kept.
+/// the state stops at the path's end and goes as fast as possible. A unit
+/// already under motive force takes the moving (or, on a cliff, climbing)
+/// model condition at once.
 pub(super) fn internal_on_enter(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -1206,6 +1207,7 @@ pub(super) fn internal_on_enter_before_path(
         }
     }
     starting_move(ai_mut(list, object, module));
+    set_moving_condition_on_enter(list, ctx, object);
     let adjusts = status & OBJECT_STATUS_PARACHUTING == 0 && state.adjusts_destination;
     if adjusts && status & OBJECT_STATUS_RIDER8 == 0 {
         if !adjust_destination(list, ctx, object, &mut state.goal_position)? {
@@ -1222,6 +1224,70 @@ pub(super) fn internal_on_enter_after_path(list: &mut ObjectList, object: usize,
     let ai_state = ai_mut(list, object, module);
     ai_state.path_extra_distance = 0.0;
     ai_state.desired_speed = FAST_AS_POSSIBLE;
+}
+
+/// The cell under the object (`getCell` of its layer at its position).
+fn cell_under(list: &ObjectList, object: usize) -> Option<crate::pathfind::PathfindCell> {
+    let o = &list.objects[object];
+    let x = crate::partition::real_to_int(o.position[0] / PATHFIND_CELL_SIZE_F);
+    let y = crate::partition::real_to_int(o.position[1] / PATHFIND_CELL_SIZE_F);
+    list.pathfinder.cell_on(o.layer, x, y).copied()
+}
+
+/// `AIInternalMoveToState::onEnter` (`ea-AIStates.cpp:1638-1658`): a unit
+/// already under motive force goes straight to its moving animation, or
+/// climbing on a cliff cell, so a redirected unit does not pop into idle
+/// for a frame; a dozer that is also a harvester (the worker) moves.
+fn set_moving_condition_on_enter(list: &mut ObjectList, ctx: &NewObjectContext<'_>, object: usize) {
+    let motive = crate::physics::physics(list, ctx, object)
+        .is_some_and(|p| p.motive_force_expires > ctx.frame);
+    let flag = if motive {
+        // Retail takes CLIMBING when there is no cell, too.
+        let open = cell_under(list, object).is_some_and(|c| c.kind != CellType::Cliff);
+        Some(if open { "MOVING" } else { "CLIMBING" })
+    } else {
+        let thing = &ctx.things.templates[list.objects[object].template];
+        (is_kind_of(thing, "DOZER") && is_kind_of(thing, "HARVESTER")).then_some("MOVING")
+    };
+    if let Some(flag) = flag {
+        list.objects[object].module_conditions |= crate::art::condition_bit(flag);
+    }
+}
+
+/// `AIInternalMoveToState::update` (`ea-AIStates.cpp:1830-1866`): climbing
+/// or rappelling (moving backwards) on an unpinched cliff cell; a unit
+/// blocked for over a quarter second is not moving; otherwise it moves.
+fn update_moving_conditions(list: &mut ObjectList, object: usize, module: usize) {
+    let (climbing, rappelling, moving) = (
+        crate::art::condition_bit("CLIMBING"),
+        crate::art::condition_bit("RAPPELLING"),
+        crate::art::condition_bit("MOVING"),
+    );
+    let mut set = moving;
+    if cell_under(list, object).is_some_and(|c| c.kind == CellType::Cliff && !c.pinched) {
+        let state = ai(list, object, module);
+        let backwards = state
+            .current_locomotor
+            .is_some_and(|i| state.locomotor_set.locomotors[i].flags & MOVING_BACKWARDS != 0);
+        let conditions = &mut list.objects[object].module_conditions;
+        if backwards {
+            set = rappelling;
+            *conditions &= !climbing;
+        } else {
+            set = climbing;
+            *conditions &= !rappelling;
+        }
+    }
+    let blocked = ai(list, object, module).blocked_frames > LOGICFRAMES_PER_SECOND / 4;
+    let conditions = &mut list.objects[object].module_conditions;
+    if blocked {
+        *conditions &= !moving;
+    } else {
+        if set == moving {
+            *conditions &= !(climbing | rappelling);
+        }
+        *conditions |= moving | set;
+    }
 }
 
 /// `AIUpdateInterface::friend_startingMove`.
@@ -2080,6 +2146,7 @@ pub(crate) fn update_attack_move_to(
     let (attacking, command_source) = (state.attack.is_some(), state.command_source);
     if attacking {
         ai_mut(list, object, module).locomotor_goal = LocomotorGoalType::None;
+        list.objects[object].module_conditions &= !crate::art::condition_bit("MOVING");
         if !super::attack::update_attack_of_attack_move(list, ctx, object, module)? {
             return Ok(UPDATE_SLEEP_NONE);
         }
@@ -2752,6 +2819,7 @@ fn update_attack_follow(
     };
     if state.attack.is_some() {
         ai_mut(list, object, module).locomotor_goal = LocomotorGoalType::None;
+        list.objects[object].module_conditions &= !crate::art::condition_bit("MOVING");
         if !super::attack::update_attack_of_attack_move(list, ctx, object, module)? {
             return Ok(false);
         }
@@ -3207,6 +3275,7 @@ pub(super) fn internal_move_status(
         let state = internal(list, object, module);
         state.blocked_repath_timestamp = now;
     }
+    update_moving_conditions(list, object, module);
     let thing = &ctx.things.templates[list.objects[object].template];
     if can_compute_quick_path(list, ctx, object, module)? && is_kind_of(thing, "PROJECTILE") {
         // Paths are cheap to compute, so do not delay recomputing them.

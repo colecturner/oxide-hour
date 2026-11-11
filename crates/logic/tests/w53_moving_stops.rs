@@ -55,6 +55,23 @@ Object Trooper
   GeometryHeight = 10.0
   GeometryIsSmall = No
 End
+Object Rover
+  KindOf = VEHICLE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 200.0
+    InitialHealth = 200.0
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+  End
+  Locomotor = SET_NORMAL Wheels
+  Geometry = BOX
+  GeometryMajorRadius = 10.0
+  GeometryMinorRadius = 8.0
+  GeometryHeight = 10.0
+  GeometryIsSmall = No
+End
 Object Airfield
   KindOf = STRUCTURE
   Body = ActiveBody ModuleTag_Body
@@ -418,5 +435,42 @@ fn an_ai_move_of_a_busy_unit_does_not_wake_it() {
         );
         assert!(matches!(state_of(list, unit), AiStateId::Busy));
         assert_eq!(next(list), 110, "the module keeps sleeping");
+    });
+}
+
+#[test]
+fn a_unit_already_under_motive_force_takes_the_moving_condition_as_its_move_begins() {
+    let moving = iron_dunes_logic::art::condition_bit("MOVING");
+    with_game(|list, ctx, team| {
+        let still = spawn(list, ctx, b"Rover", team, [55.0, 205.0, 0.0]);
+        let pushed = spawn(list, ctx, b"Rover", team, [55.0, 255.0, 0.0]);
+        ctx.frame = 10;
+        for module in &mut list.objects[pushed].modules {
+            if let ModuleState::Physics(physics) = &mut module.state {
+                physics.motive_force_expires = 12;
+            }
+        }
+        for (unit, y) in [(still, 205.0), (pushed, 255.0)] {
+            let module = ai_module(list, unit);
+            ai_move_to_position(
+                list,
+                ctx,
+                unit,
+                module,
+                [355.0, y, 0.0],
+                CommandSource::Player,
+            )
+            .unwrap();
+        }
+        assert_eq!(
+            list.objects[pushed].module_conditions & moving,
+            moving,
+            "a unit already moving goes straight to its moving animation"
+        );
+        assert_eq!(
+            list.objects[still].module_conditions & moving,
+            0,
+            "a standing unit waits for its first move update"
+        );
     });
 }
