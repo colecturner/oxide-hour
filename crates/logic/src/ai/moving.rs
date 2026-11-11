@@ -1100,8 +1100,10 @@ pub(super) fn update_move_to_goal(
                 is_kind_of(target_thing, "IMMOBILE"),
             ) {
                 let delta = [0, 1, 2].map(|i| goal[i] - pos[i]);
+                // `delta.length()` inlined (0x5ce91d-0x5ce940) adds y² and
+                // z² before x².
                 let length =
-                    (delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]).sqrt();
+                    (delta[1] * delta[1] + delta[2] * delta[2] + delta[0] * delta[0]).sqrt();
                 let my_speed = super::locomotion::velocity_magnitude_of(list, object, p).max(5.0);
                 let goal_speed = super::locomotion::velocity_magnitude_of(list, g, q);
                 let lead = missile_lead(length, goal_speed, my_speed);
@@ -2547,6 +2549,20 @@ pub(super) fn check_can_follow(
     command: AiCommand,
     source: CommandSource,
 ) -> io::Result<bool> {
+    check_can_follow_limited(list, ctx, object, module, command, None, source)
+}
+
+/// [`check_can_follow`] for a command with a shot limit, which a locked
+/// machine still puts on the current weapon.
+fn check_can_follow_limited(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    command: AiCommand,
+    max_shots: Option<i32>,
+    source: CommandSource,
+) -> io::Result<bool> {
     if railed_transport_ignores_player_command(list, ctx, object, module, source) {
         return Ok(false);
     }
@@ -2576,8 +2592,12 @@ pub(super) fn check_can_follow(
     }
     if locked_into_reinforcement_run(list, object, module) {
         // `privateFollowWaypointPath`'s clear and state are refused while
-        // the machine is locked; the command source is still kept.
+        // the machine is locked; the command source is still kept, and an
+        // attack-follow's shot limit still set.
         ai_mut(list, object, module).last_command_source = source;
+        if let Some(max_shots) = max_shots {
+            super::chase::set_max_shot_count(list, object, max_shots);
+        }
         return Ok(false);
     }
     Ok(!(is_kind_of(thing, "IMMOBILE") || o.disabled_mask != 0))
@@ -2781,6 +2801,10 @@ fn enter_follow_waypoint_path(
 
 /// `aiAttackFollowWaypointPath` and `aiAttackFollowWaypointPathAsTeam`:
 /// as [`ai_follow_waypoint_path`], to the state that attacks along the way.
+/// `privateAttackFollowWaypointPath` then puts the command's shot limit on
+/// the current weapon (`ea-AIUpdate.cpp:3608-3628`), even when a locked
+/// machine refused the clear and the state.
+#[allow(clippy::too_many_arguments)]
 pub fn ai_attack_follow_waypoint_path(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -2788,10 +2812,15 @@ pub fn ai_attack_follow_waypoint_path(
     module: usize,
     waypoint: usize,
     as_team: bool,
+    max_shots: i32,
     source: CommandSource,
 ) -> io::Result<()> {
-    let command = AiCommand::AttackFollowWaypointPath { waypoint, as_team };
-    if !check_can_follow(list, ctx, object, module, command, source)? {
+    let command = AiCommand::AttackFollowWaypointPath {
+        waypoint,
+        as_team,
+        max_shots,
+    };
+    if !check_can_follow_limited(list, ctx, object, module, command, Some(max_shots), source)? {
         return Ok(());
     }
     clear_for_command(list, ctx, object, module, source)?;
@@ -2800,6 +2829,7 @@ pub fn ai_attack_follow_waypoint_path(
         state.attack_follow = true;
     }
     wake_up_now(list, ctx, object, module);
+    super::chase::set_max_shot_count(list, object, max_shots);
     Ok(())
 }
 
@@ -2905,6 +2935,7 @@ pub(crate) fn update_follow_waypoint_path(
             module,
             current,
             as_group,
+            crate::weapon::NO_MAX_SHOTS_LIMIT,
             CommandSource::Ai,
         )?;
         let moved_on = !matches!(

@@ -7054,6 +7054,39 @@ validation are not ported.
      its neighbour, Red Guard 361, retaliated at the touch and turned
      towards the Technical two frames before the port's. The replay's
      first recorded mismatch moves from 6000 to 7100.
+178. `ArmorUpgrade::upgradeImplementation` sets `ARMORSET_PLAYER_UPGRADE`
+     on the object's body (`ArmorUpgrade.cpp:87-105`,
+     `ea-ActiveBody.h:100`), and the next damage takes its armor from the
+     set those flags pick (`ea-ActiveBody.cpp:269`). The port parsed the
+     module but its upgrade did nothing, so an upgraded unit kept its
+     plain armor. In `18-13-02` Raptor 634 had the Countermeasures
+     upgrade (`CountermeasuresAirplaneArmor`); at frame 8974 a tunnel
+     defender's 50-point `INFANTRY_MISSILE` rocket took 50 health in
+     retail and 60 in the port, through `AirplaneArmor`'s 120%. The
+     chemical-suit terrain decal the module also sets is drawing only.
+     The replay's first recorded mismatch moves from 9000 to 9100; the
+     other replays are unchanged. Past that, `AIMoveToState::update`'s
+     missile lead takes `delta.length()` inlined
+     (`0x5ce91d`-`0x5ce940`), which adds y² and z² before x²; the port
+     summed x² first, so at frame 9053 missile 1426's goal was one ulp
+     off in x and its heading drifted from frame 9055. With retail's
+     order the objects match through frame 9073; missile 1437, diverted
+     to countermeasure flare 1441 at frame 9073, still differs from 9074.
+179. `AIUpdateInterface::privateAttackFollowWaypointPath` ends by putting
+     the command's shot limit on the current weapon, after entering the
+     state (`ea-AIUpdate.cpp:3608-3628`), as the other attack commands do.
+     A locked machine refuses the clear and the state but still sets the
+     limit. `AIFollowWaypointPathState::update` turns a computer's
+     waypoint path into an attack-follow one with
+     `NO_MAX_SHOTS_LIMIT` when its mood matrix asks for an attack move
+     (`ea-AIStates.cpp:4126-4131`), so a limit left by an earlier attack
+     is lifted. The port's attack-follow command took no shot limit and
+     left the weapon's as it was. In `00-41-30` a script sent rebel 1288
+     along a waypoint path at frame 6516, and at 6517 its mood turned
+     that into an attack-follow path. In retail, its gun's
+     `m_maxShotCount` went from 2147483608 back to 2147483647; the port
+     kept 2147483608. The replay's first recorded mismatch moves from
+     6600 to 8800.
 
 ## Evidence and limitations
 

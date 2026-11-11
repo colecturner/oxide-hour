@@ -519,6 +519,12 @@ fn upgrade_implementation(
                 // `setWeaponBonusCondition(WEAPONBONUSCONDITION_PLAYER_UPGRADE)`:
                 // applied after the borrow of `made` ends.
                 b"WeaponBonusUpgrade" => {}
+                // `ArmorUpgrade::upgradeImplementation` flags the body with
+                // `ARMORSET_PLAYER_UPGRADE` (`ArmorUpgrade.cpp:87-105`); the
+                // chemical-suit terrain decal is drawing only.
+                b"ArmorUpgrade" => {
+                    crate::body::set_armor_set_flag(made, crate::body::ARMORSET_PLAYER_UPGRADE);
+                }
                 // The object's AI module (the last one) chooses its normal
                 // set again, drawing for each upgraded locomotor.
                 b"LocomotorSetUpgrade" => {

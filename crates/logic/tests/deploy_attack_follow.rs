@@ -242,6 +242,7 @@ fn an_attack_follow_deploy_style_unit_unpacks_in_range_and_packs_again() {
         module,
         0,
         false,
+        i32::MAX, // `NO_MAX_SHOTS_LIMIT`
         CommandSource::Script,
     )
     .unwrap();
@@ -331,4 +332,124 @@ fn an_attack_follow_deploy_style_unit_unpacks_in_range_and_packs_again() {
         list.objects[unit].position[0] > before + 10.0,
         "the waypoint path resumes"
     );
+}
+
+/// `privateAttackFollowWaypointPath` puts the command's shot limit on the
+/// current weapon after entering the state (`ea-AIUpdate.cpp:3608-3628`).
+/// A mood turning a waypoint path into an attack-follow one passes
+/// `NO_MAX_SHOTS_LIMIT` (`ea-AIStates.cpp:4126-4131`), so a limit left
+/// by an earlier attack is lifted. In 00-41-30 at frame 6517 rebel 1288's
+/// gun went from 2147483608 back to `NO_MAX_SHOTS_LIMIT` that way.
+#[test]
+fn an_attack_follow_command_sets_the_current_weapon_s_shot_limit() {
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game();
+    players.players[1]
+        .relations
+        .insert(0, Relationship::Enemies);
+    data.ai_data.guard_outer_modifier_ai = 2.0;
+    data.ai_data.alert_range_modifier = 1.0;
+    let height_map = WorldHeightMap {
+        width: 81,
+        height: 41,
+        data: vec![0; 81 * 41],
+        boundaries: vec![(80, 40)],
+        ..WorldHeightMap::default()
+    };
+    let waypoint = |id: u32, x: f32, links: Vec<usize>| Waypoint {
+        id,
+        name: Vec::new(),
+        location: [x, 200.0, 0.0],
+        path_labels: Default::default(),
+        bi_directional: false,
+        links,
+    };
+    let waypoints = [waypoint(1, 300.0, vec![1]), waypoint(2, 500.0, Vec::new())];
+    let mut terrain = Terrain::new(&height_map, &[], false);
+    terrain.waypoints = &waypoints;
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let mine = players.players[1].default_team;
+    let theirs = players.players[0].default_team;
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        fx_lists: &data.fx_lists,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let rocketeer = data.things.find_index(b"Rocketeer").unwrap();
+    let rookie = data.things.find_index(b"Rookie").unwrap();
+    let unit = new_object(&mut list, &mut ctx, rocketeer, mine, 0).unwrap();
+    let victim = new_object(&mut list, &mut ctx, rookie, theirs, 0).unwrap();
+    set_position(&mut list, &ctx, unit, [100.0, 200.0, 0.0]).unwrap();
+    // Far outside the weapon's range, but within the unit's vision.
+    set_position(&mut list, &ctx, victim, [360.0, 200.0, 0.0]).unwrap();
+    iron_dunes_logic::partition::update(&mut list, &mut ctx).unwrap();
+    update_objects(&mut list, &mut ctx).unwrap();
+    let module = pathfind::ai_module(&list, unit).unwrap();
+    let shots = |list: &ObjectList| {
+        let set = &list.objects[unit].weapon_set;
+        set.weapons[set.current].as_ref().unwrap().max_shot_count
+    };
+    let set_shots = |list: &mut ObjectList, n: i32| {
+        let set = &mut list.objects[unit].weapon_set;
+        let current = set.current;
+        set.weapons[current].as_mut().unwrap().max_shot_count = n;
+    };
+    let _ = (victim, module);
+    set_shots(&mut list, 2_147_483_608);
+    ai_attack_follow_waypoint_path(
+        &mut list,
+        &mut ctx,
+        unit,
+        module,
+        0,
+        false,
+        i32::MAX, // `NO_MAX_SHOTS_LIMIT`
+        CommandSource::Ai,
+    )
+    .unwrap();
+    assert_eq!(shots(&list), i32::MAX, "the limit is lifted");
+    ai_attack_follow_waypoint_path(
+        &mut list,
+        &mut ctx,
+        unit,
+        module,
+        0,
+        true,
+        3,
+        CommandSource::Script,
+    )
+    .unwrap();
+    assert_eq!(shots(&list), 3, "the command's limit is set");
 }

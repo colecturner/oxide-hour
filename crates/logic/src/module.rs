@@ -858,6 +858,8 @@ pub enum AiCommand {
     AttackFollowWaypointPath {
         waypoint: usize,
         as_team: bool,
+        /// `m_intValue`, the shot limit.
+        max_shots: i32,
     },
     /// `AICMD_FACE_OBJECT`: the target's ID, as `AICommandParmsStorage`
     /// keeps it; a target that is gone when the command is reconstituted

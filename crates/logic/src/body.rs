@@ -46,6 +46,9 @@ const ARMORSET_VETERANCY: [u32; 3] = [1 << 0, 1 << 1, 1 << 2];
 /// `ARMORSET_SECOND_LIFE`.
 const ARMORSET_SECOND_LIFE: u32 = 1 << 5;
 
+/// `ARMORSET_PLAYER_UPGRADE`.
+pub(crate) const ARMORSET_PLAYER_UPGRADE: u32 = 1 << 3;
+
 /// The `GlobalData` values bodies and their damage callbacks read.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BodyGlobals {
@@ -229,6 +232,15 @@ fn active_body(object: &mut Object) -> Option<&mut ActiveBody> {
     match &mut object.modules[module].state {
         ModuleState::ActiveBody(body) => Some(body),
         _ => None,
+    }
+}
+
+/// `BodyModuleInterface::setArmorSetFlag`: `ActiveBody` sets the bit in
+/// `m_curArmorSetFlags` (`ea-ActiveBody.h:100`); the next damage picks
+/// its armor set from them. Other bodies ignore it.
+pub(crate) fn set_armor_set_flag(object: &mut Object, flag: u32) {
+    if let Some(body) = active_body(object) {
+        body.armor_set_flags |= flag;
     }
 }
 
