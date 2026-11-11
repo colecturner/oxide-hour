@@ -141,6 +141,9 @@ pub struct GarrisonState {
     /// container whose riders stay in sight.
     pub stations: Vec<([f32; 3], crate::object::ObjectId)>,
     pub stations_loaded: bool,
+    /// `OpenContain::m_conditionState`: the model condition last seen by
+    /// `monitorConditionChanges`, empty to begin with.
+    pub condition_state: u128,
     /// An enclosing garrison's fire points, loaded once someone is inside.
     pub points: Option<Box<GarrisonPoints>>,
     /// `m_evacDisposition`: `EVAC_BURST_FROM_CENTER` unless a script sets
@@ -157,6 +160,7 @@ impl Default for GarrisonState {
             original_team: None,
             stations: Vec::new(),
             stations_loaded: false,
+            condition_state: 0,
             points: None,
             evac_disposition: EVAC_BURST_FROM_CENTER,
         }
@@ -3732,6 +3736,8 @@ fn add_to_garrison(
     if enclosing {
         remove_obj_from_world(list, ctx, rider)?;
     }
+    // `OpenContain::addToContain` redeploys before `onContaining`.
+    redeploy_garrison(list, ctx, container, module, d)?;
     set_disabled(list, rider, DISABLED_HELD, ctx);
     list.objects[container].status |= crate::death::status_bit("CAN_ATTACK");
     crate::weapon::set_weapon_bonus_condition(
@@ -3864,6 +3870,12 @@ pub(crate) fn update_garrison(
     d: &GarrisonContainModuleData,
 ) -> io::Result<u32> {
     garrison(list, object, module).contain.player_entered_mask = 0;
+    // monitorConditionChanges: a changed model redeploys the riders.
+    let condition = crate::art::model_condition(list, ctx, object)?;
+    if condition != garrison(list, object, module).condition_state {
+        redeploy_garrison(list, ctx, object, module, d)?;
+        garrison(list, object, module).condition_state = condition;
+    }
     update_door(list, object, module);
     let riders = garrison(list, object, module).contain.contained.clone();
     for &rider in &riders {
@@ -3871,12 +3883,7 @@ pub(crate) fn update_garrison(
             remove_from_garrison(list, ctx, object, module, rider)?;
         }
     }
-    // matchObjectsToGarrisonPoints.
-    if !d.is_enclosing_container {
-        position_objects_at_stations(list, ctx, object, module, d)?;
-    } else {
-        match_objects_to_garrison_points(list, ctx, object, module)?;
-    }
+    match_garrison(list, ctx, object, module, d)?;
     if d.heal_objects {
         heal_garrison_objects(list, ctx, object, module, d.frames_for_full_heal)?;
     }
@@ -3886,6 +3893,60 @@ pub(crate) fn update_garrison(
         move_objects_with_me(list, ctx, object, module)?;
     }
     Ok(UPDATE_SLEEP_NONE)
+}
+
+/// `GarrisonContain::matchObjectsToGarrisonPoints`: riders of a container
+/// that keeps them in sight stay at their stations; an enclosing one's move
+/// between its fire points.
+fn match_garrison(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+    module: usize,
+    d: &GarrisonContainModuleData,
+) -> io::Result<()> {
+    if !d.is_enclosing_container {
+        position_objects_at_stations(list, ctx, container, module, d)
+    } else {
+        match_objects_to_garrison_points(list, ctx, container, module)
+    }
+}
+
+/// `GarrisonContain::redeployOccupants`, as a rider enters and as the
+/// model changes: the station points are forgotten and reloaded from the
+/// current art, every rider is matched again, and each fire point's rider
+/// keeps the frame it was first placed. A turret's turn or a move of the
+/// building (`containReactToTransformChange`) redeploys in the original
+/// too; the port does not, since stations reload unchanged from the same
+/// art and every rider takes back its own.
+fn redeploy_garrison(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+    module: usize,
+    d: &GarrisonContainModuleData,
+) -> io::Result<()> {
+    let placed: Vec<GarrisonPoint> = garrison(list, container, module)
+        .points
+        .as_ref()
+        .map(|p| p.data.iter().flatten().copied().collect())
+        .unwrap_or_default();
+    garrison(list, container, module).stations_loaded = false;
+    match_garrison(list, ctx, container, module, d)?;
+    if garrison(list, container, module).points.is_none() {
+        return Ok(());
+    }
+    for point in placed {
+        let Some(rider) = list.find(point.object) else {
+            continue;
+        };
+        if let Some(index) = point_index_of(list, container, module, rider) {
+            if let Some(data) = points(list, container, module).data[index].as_mut() {
+                data.place_frame = point.place_frame;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// `GarrisonContain::healObjects`.

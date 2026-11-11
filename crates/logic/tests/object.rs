@@ -8434,6 +8434,7 @@ fn a_garrison_that_does_not_enclose_keeps_riders_at_its_stations() {
     assert_eq!(list.objects[unit].contained_by, Some(building));
     // It stays where it stood, in sight, until it has a station.
     assert_ne!(list.objects[unit].position, [200.0, 200.0, 0.0]);
+    update_objects(&mut list, &mut ctx).unwrap();
     let garrison = list.objects[building]
         .modules
         .iter()
@@ -8443,11 +8444,27 @@ fn a_garrison_that_does_not_enclose_keeps_riders_at_its_stations() {
         unreachable!();
     };
     assert!(state.stations_loaded);
+    // The test has no art, so it gives the building a station once its
+    // garrisoned model has been seen: `monitorConditionChanges` redeploys
+    // the riders, reloading the stations, whenever the model changes.
+    let garrisoned = state.condition_state;
+    assert_ne!(garrisoned, 0);
     state.stations = vec![([230.0, 200.0, 30.0], 0)];
     for _ in 0..3 {
         update_objects(&mut list, &mut ctx).unwrap();
     }
     assert_eq!(list.objects[unit].position, [230.0, 200.0, 30.0]);
+    // Any other model seen next reloads them from the art: none.
+    let ModuleState::Garrison(state) = &mut list.objects[building].modules[garrison].state else {
+        unreachable!();
+    };
+    state.condition_state = 0;
+    update_objects(&mut list, &mut ctx).unwrap();
+    let ModuleState::Garrison(state) = &list.objects[building].modules[garrison].state else {
+        unreachable!();
+    };
+    assert!(state.stations.is_empty());
+    assert_eq!(state.condition_state, garrisoned);
     // Dead, it leaves, down on the ground.
     let info = DamageInfo {
         damage_type: 0,

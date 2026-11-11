@@ -6637,6 +6637,14 @@ validation are not ported.
      choice until a switch-weapons command changes the slot. Without it, the
      port's AirF ranger 321 in replay 18-13-02 chose its flashbang over its
      rifle at frame 4858. Golden also passed its frame-9565 divergence.
+140. `GarrisonContain::redeployOccupants` runs as a rider enters
+     (`OpenContain::addToContain`) and whenever `monitorConditionChanges`
+     sees a new model condition. It marks the station points unloaded, so
+     they reload from the current art. A firebase first loads its stations
+     while it is awaiting construction, from a model with no `STATION`
+     bones; only the redeploy at completion gives it stations. In replay
+     18-13-02, missile defender 453 enters firebase 333 at frame 4914 and
+     moves to a station at 4915.
 
 ## Evidence and limitations
 
