@@ -110,22 +110,23 @@ fn diff_2d(a: &[f32; 3], b: &[f32; 3]) -> [f32; 3] {
     [a[0] - b[0], a[1] - b[1], 0.0]
 }
 
-/// `rectToFourPoints`: the box's corners.
+/// `rectToFourPoints`: the box's corners. Retail (`0x51a520`) stores the
+/// cosine as a `Real` but multiplies the sine straight off the x87 stack,
+/// unrounded, and adds two of the corners in its own order.
 fn rect_to_four_points(a: &CollideInfo) -> [[f32; 2]; 4] {
-    let (c, s) = (
-        iron_dunes_core::fast_math::x87_cos(a.angle),
-        iron_dunes_core::fast_math::x87_sin(a.angle),
-    );
+    use iron_dunes_core::fast_math::{x87_cos, x87_mul_ext, x87_sin_cos_ext};
+    let c = x87_cos(a.angle);
+    let (s, _) = x87_sin_cos_ext(a.angle);
     let exc = a.geom.major_radius * c;
     let eyc = a.geom.minor_radius * c;
-    let exs = a.geom.major_radius * s;
-    let eys = a.geom.minor_radius * s;
+    let exs = x87_mul_ext(a.geom.major_radius, s);
+    let eys = x87_mul_ext(a.geom.minor_radius, s);
     let [x, y, _] = a.position;
     [
-        [x - exc - eys, y + eyc - exs],
-        [x + exc - eys, y + eyc + exs],
+        [x - exc - eys, eyc + y - exs],
+        [exc + x - eys, exs + eyc + y],
         [x - exc + eys, y - eyc - exs],
-        [x + exc + eys, y - eyc + exs],
+        [eys + x + exc, y - eyc + exs],
     ]
 }
 
@@ -143,15 +144,16 @@ fn test_rotated_points_against_rect(
     } else {
         a.geom.minor_radius
     };
-    let (c, s) = (
-        iron_dunes_core::fast_math::x87_cos(-a.angle),
-        iron_dunes_core::fast_math::x87_sin(-a.angle),
-    );
+    // Retail (`0x51a460`) stores the cosine as a `Real` but keeps the
+    // sine on the x87 stack, unrounded, for both products.
+    let c = iron_dunes_core::fast_math::x87_cos(-a.angle);
+    let (s, _) = iron_dunes_core::fast_math::x87_sin_cos_ext(-a.angle);
+    let mul_s = |v: f32| iron_dunes_core::fast_math::x87_mul_ext(v, s);
     for pt in pts {
         let x = pt[0] - a.position[0];
         let y = pt[1] - a.position[1];
-        let x_new = (x * c - y * s).abs();
-        let y_new = (x * s + y * c).abs();
+        let x_new = (x * c - mul_s(y)).abs();
+        let y_new = (mul_s(x) + y * c).abs();
         if x_new <= major && y_new <= minor {
             avg[0] += pt[0];
             avg[1] += pt[1];
@@ -2050,4 +2052,36 @@ pub(crate) fn on_collide(
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn boxed(x: u32, y: u32, angle: u32, major: f32, minor: f32) -> CollideInfo {
+        CollideInfo {
+            position: [f32::from_bits(x), f32::from_bits(y), 78.0],
+            geom: GeometryInfo {
+                geometry_type: 2,
+                is_small: false,
+                height: 10.0,
+                major_radius: major,
+                minor_radius: minor,
+            },
+            angle: f32::from_bits(angle),
+        }
+    }
+
+    /// In 12-11-35 at frame 9627 Technical 584 trails Scorpion 683, one
+    /// corner a hair inside the Scorpion's box with `Real` sines. Retail
+    /// multiplies the unrounded `FSIN` (`0x51a460`, `0x51a520`), so the
+    /// corner falls just outside and the two do not collide.
+    #[test]
+    fn rect_rect_uses_the_unrounded_sine_like_retail() {
+        let scorpion = boxed(0x4503_C2FB, 0x4500_913C, 0x3EEC_7903, 14.0, 9.0);
+        let technical = boxed(0x4502_153B, 0x44FF_76D5, 0x3EEC_7653, 16.0, 8.0);
+        let mut cinfo = CollideLocAndNormal::default();
+        assert!(!xy_rect_rect(&scorpion, &technical, &mut cinfo));
+        assert!(!xy_rect_rect(&technical, &scorpion, &mut cinfo));
+    }
 }

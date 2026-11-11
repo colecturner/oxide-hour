@@ -606,6 +606,14 @@ fn need_to_rotate(
     }
     let mut delta_angle = 0.0;
     if state.path.is_some() {
+        crate::logic_crc::with_crc_debug(|debug| {
+            if let Some(debug) = debug {
+                debug.log(format!(
+                    "AIUpdateInterface::needToRotate() - calling computePointOnPath() for object {}",
+                    list.objects[object].id
+                ));
+            }
+        });
         let info = point_on_path(list, ctx, object, module)?;
         delta_angle = relative_angle_2d(&list.objects[object], info.pos_on_path);
     }

@@ -7087,6 +7087,34 @@ validation are not ported.
      `m_maxShotCount` went from 2147483608 back to 2147483647; the port
      kept 2147483608. The replay's first recorded mismatch moves from
      6600 to 8800.
+180. `Pathfinder::moveAllies` reads the cells around each path node on that
+     node's own layer (`getCell(node->getLayer(), i, j)`,
+     `ea-AIPathfind.cpp:10143`). A unit standing on a bridge deck is
+     marked on the bridge layer's cells, so an ally whose path crosses the
+     deck tells it to move out of the way there as on the ground. The port
+     read only the ground layer's cells, found nobody on a bridge and moved
+     no one. In `00-31-22` at frame 7312 Battlemaster 976's attack path ran
+     along a bridge past the idle Battlemaster 999. Retail moved 999 aside,
+     a 17-cell move-away search, so it started moving at frame 7314; the
+     port left it standing. The replay's first recorded mismatch moves from
+     7400 to 8000.
+181. `xy_collideTest_Rect_Rect` tests each box's corners against the
+     other box. Retail's `rectToFourPoints` (`0x51a520`) and
+     `testRotatedPointsAgainstRect` (`0x51a460`) store `Cos` as a
+     `Real` but multiply `Sin` straight off the x87 stack: `Sin` and
+     `Cos` are bare `FSIN` and `FCOS` (`0x8cc040`, `0x8cc050`), whose
+     results precision control does not round. So `exs`, `eys` and both
+     products with the inverse sine take the unrounded sine. The compiled
+     corners also add `exs + eyc + y` and `eys + x + exc` in that order.
+     The port rounded the sine first. In `12-11-35` at frame 9627
+     Technical 584 trailed Scorpion 683 with one corner 9.4e-5, about one
+     ulp, inside the Scorpion's box in the port and just outside in
+     retail. The port reported a collision, so 584's `processCollision`
+     asked `needToRotate`, a `computePointOnPath` that retail never
+     made, and the two units' blocked state drifted from there. The port
+     now also logs `needToRotate`'s CRC debug line as retail does. The
+     replay's first recorded mismatch moves from 9700 to 11400; the
+     other replays are unchanged.
 
 ## Evidence and limitations
 

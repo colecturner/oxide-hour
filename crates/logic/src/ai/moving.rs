@@ -4580,7 +4580,7 @@ fn move_allies_on_path(
         let (cell, _) = world_to_cell(list, path.nodes[n].position);
         for i in cell[0] - radius..cell[0] + above {
             for j in cell[1] - radius..cell[1] + above {
-                let Some(c) = list.pathfinder.cell(i, j) else {
+                let Some(c) = list.pathfinder.cell_on(path.nodes[n].layer, i, j) else {
                     continue;
                 };
                 let pos_unit = c.info.map_or(INVALID_ID, |info| info.pos_unit);
