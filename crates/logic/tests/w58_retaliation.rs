@@ -660,3 +660,51 @@ fn run_until_stage_change(
     }
     panic!("the guard never left {from:?}");
 }
+
+/// `AIGuardRetaliateState::isAttack` asks its `AIGuardRetaliateMachine`,
+/// none of whose states override `State::isAttack` (`AIGuardRetaliate.h`),
+/// so a retaliating unit is never attacking, even while it fires on its
+/// aggressor, and `Pathfinder::moveAllies` moves it out of an ally's way
+/// (`ea-AIPathfind.cpp:10171-10181`). The tunnel network's `AITNGuardMachine`
+/// is the same (`AITNGuard.h`); only a plain `AIGuardMachine`'s attacking
+/// states say they attack. In 00-03-45 at frame 9363 quad cannon 1711's
+/// path moved the retaliating quad cannon 1990 out of its way.
+#[test]
+fn a_retaliating_or_tunnel_guard_is_not_in_an_attack_state() {
+    use iron_dunes_logic::ai::mood::is_in_attack_state;
+    with_game(|list, ctx, human, computer| {
+        set_enemies(ctx, human, computer);
+        ctx.players.players[human].set_retaliation_mode_enabled(true);
+        let human_team = team(ctx, human);
+        let computer_team = team(ctx, computer);
+        let bunker = spawn(list, ctx, b"HumanBunker", human_team, [100.0, 100.0, 0.0]);
+        let friend = spawn(list, ctx, b"Rifleman", human_team, [110.0, 100.0, 0.0]);
+        let aggressor = spawn(list, ctx, b"Raider", computer_team, [200.0, 100.0, 0.0]);
+        partition::update(list, ctx).unwrap();
+        damage(list, ctx, bunker, aggressor);
+        let module = pathfind::ai_module(list, friend).unwrap();
+        let guard = guard_of(list, friend).expect("the friend retaliates");
+        assert_eq!(guard.stage, GuardStage::AttackAggressor);
+        assert!(guard.retaliate);
+        assert!(guard.attack.is_some(), "it attacks its aggressor");
+        assert!(!is_in_attack_state(list, friend, module));
+
+        let set = |list: &mut ObjectList, retaliate: bool, tunnel: bool| {
+            let ModuleState::Ai(ai) = &mut list.objects[friend].modules[module].state else {
+                unreachable!("an AI module")
+            };
+            let Some(AiStateId::Guard(guard)) = ai.machine.as_mut().map(|m| &mut m.state) else {
+                unreachable!("a guard")
+            };
+            guard.retaliate = retaliate;
+            guard.tunnel_network = tunnel;
+        };
+        set(list, false, false);
+        assert!(
+            is_in_attack_state(list, friend, module),
+            "a plain guard's attack aggressor state attacks"
+        );
+        set(list, false, true);
+        assert!(!is_in_attack_state(list, friend, module));
+    });
+}

@@ -27,7 +27,11 @@ fn is_in_attack_state(list: &mut ObjectList, object: usize, module: usize) -> bo
         AiStateId::Attack(_) | AiStateId::Hunt(_) => true,
         AiStateId::AttackMoveTo(state) => state.attack.is_some(),
         AiStateId::FollowWaypointPath(state) => state.attack_follow && state.attack.is_some(),
-        AiStateId::Guard(state) => state.attack.is_some(),
+        // A retaliating or tunnel guard's states never say they attack (see
+        // `mood::is_in_attack_state`).
+        AiStateId::Guard(state) => {
+            !state.retaliate && !state.tunnel_network && state.attack.is_some()
+        }
         _ => false,
     }
 }

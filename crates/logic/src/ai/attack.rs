@@ -306,6 +306,15 @@ pub(super) fn choose_best_weapon(
         }
         let mut damage = estimate_weapon_damage_in_slot(list, ctx, object, victim, template, i)?;
         let mut ready = status == WeaponStatus::ReadyToFire;
+        // A slot whose turret is already aiming at the victim counts as
+        // not ready (`ea-WeaponSet.cpp:872-874`).
+        if let Some(module) = crate::pathfind::ai_module(list, object) {
+            if super::is_weapon_slot_on_turret_and_aiming_at_target(
+                list, ctx, object, module, i, victim,
+            ) {
+                ready = false;
+            }
+        }
         if damage <= 0.0 && DAMAGE_TYPE_NAMES[template.damage_type] != "UNRESISTABLE" {
             continue;
         }

@@ -6981,6 +6981,42 @@ validation are not ported.
      defender, 1060, was flung at frame 8199 with a yaw of about -1.85, and
      its row 1, column 2 was `-0` in retail and `+0` in the port. The
      replay's first recorded mismatch moves from 8200 to 8700.
+174. `AIUpdateInterface::isAttacking` is the state machine's
+     `isInAttackState` (`ea-AIUpdate.cpp:3130-3133`). `AIGuardRetaliateState`
+     and `AITunnelNetworkGuardState` ask their own machines
+     (`ea-AIStates.cpp:6830-6836, 6967-6973`), but no state of an
+     `AIGuardRetaliateMachine` or `AITNGuardMachine` overrides
+     `State::isAttack` (`AIGuardRetaliate.h`, `AITNGuard.h`,
+     `StateMachine.h:157`). So a retaliating or tunnel guard is never
+     attacking, even while its attack aggressor state fires. Only a plain
+     `AIGuardMachine`'s inner, outer and attack aggressor states pass on
+     their attack's answer (`AIGuard.h:148, 199, 261`). The port counted
+     any guard with an attack. `Pathfinder::moveAllies` skips allies that
+     are attacking (`ea-AIPathfind.cpp:10171-10181`, the same in the
+     community build's disassembly at 0x508786). In 00-03-45 at frame
+     9363, quad cannon 1711's path was blocked by its ally, quad cannon
+     1990, which was retaliating against Crusader 970. Retail moved 1990
+     out of the way, a 28-cell search, and the port left it firing. The
+     same answer gates `AAS_IDLE_NOT_WHILE_ATTACKING` in
+     `getNextMoodTarget` and a deploy-style unit's `isTryingToAttack`.
+     The replay's first recorded mismatch moves from 9400 to 9500;
+     the other replays are unchanged.
+175. `WeaponSet::chooseBestWeaponForTarget` counts a weapon as not ready
+     when the turret carrying its slot is already aiming at the victim
+     (`ea-WeaponSet.cpp:872-874`). That is
+     `AIUpdateInterface::isWeaponSlotOnTurretAndAimingAtTarget`: the first
+     turret with the slot answers `TurretAI::isTryingToAimAtTarget`, in
+     its aim state with this victim as its object target
+     (`ea-AIUpdate.cpp:735-745`, `ea-TurretAI.cpp:498-505`). Asking
+     through `friend_getTurretTarget` while aiming forgets a dead target.
+     With every slot on that turret unready, the most damaging one wins
+     as the backup, even while it reloads; once the turret fires it is
+     not aiming, and a ready weapon wins again. The port skipped the
+     turret test. In 00-03-45 at frame 9428 Humvee 1237's idle-mood
+     check turned its turret on Quad Cannon 1711. Retail chose the
+     reloading missile and held fire; the port chose the gun and fired at
+     9430. The replay's first recorded mismatch moves from 9500 to 9900,
+     and 05-01-50's from 8700 to 8900.
 
 ## Evidence and limitations
 

@@ -673,6 +673,45 @@ pub(super) fn turret_exit(list: &mut ObjectList, object: usize, module: usize, s
     }
 }
 
+/// `AIUpdateInterface::isWeaponSlotOnTurretAndAimingAtTarget`
+/// (`ea-AIUpdate.cpp:735-745`): the first turret carrying the slot answers
+/// `TurretAI::isTryingToAimAtTarget` (`ea-TurretAI.cpp:498-505`): aiming,
+/// with this victim as its object target. Asked while aiming,
+/// `friend_getTurretTarget` forgets a dead or vanished target first.
+pub(crate) fn is_weapon_slot_on_turret_and_aiming_at_target(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    weapon_slot: usize,
+    victim: usize,
+) -> bool {
+    let turrets = ai(list, object, module).turrets.len();
+    for slot in 0..turrets {
+        if ai(list, object, module).turrets[slot].is_none() {
+            continue;
+        }
+        if turret_data(list, ctx, object, module, slot).weapon_slots & (1 << weapon_slot) == 0 {
+            continue;
+        }
+        let t = turret(list, object, module, slot);
+        if t.state != TurretState::Aim || !t.has_target || t.target_is_position {
+            return false;
+        }
+        let target = t.target;
+        // `obj` keeps the goal even when it is dead and then cleared.
+        let found = list.find(target);
+        if found.is_none_or(|v| list.objects[v].effectively_dead) {
+            let t = turret(list, object, module, slot);
+            t.has_target = false;
+            t.target = INVALID_ID;
+            t.target_was_set_by_idle_mood = false;
+        }
+        return found == Some(victim);
+    }
+    false
+}
+
 /// `TurretAI::setTurretTargetObject`, on the object's turret if it has
 /// it. A victim that is dead or not for this turret's weapon is none,
 /// for a turret not linked to the others. A new victim sets aiming from

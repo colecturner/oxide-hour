@@ -67,7 +67,7 @@ const RANGE_UNDERSIZE: f32 = PATHFIND_CELL_SIZE_F * 0.25;
 
 /// `AIStateMachine::isInAttackState`: the current state, or the attack its
 /// machine is in, is an attack.
-pub(crate) fn is_in_attack_state(list: &ObjectList, object: usize, module: usize) -> bool {
+pub fn is_in_attack_state(list: &ObjectList, object: usize, module: usize) -> bool {
     match ai(list, object, module)
         .machine
         .as_ref()
@@ -77,7 +77,14 @@ pub(crate) fn is_in_attack_state(list: &ObjectList, object: usize, module: usize
         Some(AiStateId::Hunt(state)) => state.attack.is_some(),
         Some(AiStateId::AttackMoveTo(state)) => state.attack.is_some(),
         Some(AiStateId::FollowWaypointPath(state)) => state.attack_follow && state.attack.is_some(),
-        Some(AiStateId::Guard(state)) => state.attack.is_some(),
+        // `AIGuardState::isAttack` asks its machine's state; only an
+        // `AIGuardMachine`'s attacking states say so. No state of an
+        // `AIGuardRetaliateMachine` or `AITNGuardMachine` overrides
+        // `State::isAttack` (`AIGuardRetaliate.h`, `AITNGuard.h`), so a
+        // retaliating or tunnel guard is never attacking.
+        Some(AiStateId::Guard(state)) => {
+            !state.retaliate && !state.tunnel_network && state.attack.is_some()
+        }
         _ => false,
     }
 }
