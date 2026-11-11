@@ -7282,6 +7282,35 @@ validation are not ported.
      recorded mismatch moves from 9700 to 9900; the other replays are
      unchanged.
 
+191. A temporary `AI_MOVE_TO` runs on after its owner dies. Only
+     `AIMoveOutOfTheWayState::update` returns `STATE_SUCCESS` for an
+     effectively dead owner; `AIMoveToState::update` has no such check
+     (`reference/ea-AIStates.cpp:2076-2155, 2177-2182`). The AI's death
+     check calls `AIStateMachine::clear` and enters `AI_DEAD`, but `clear`
+     leaves the temporary state (`reference/ea-AIUpdate.cpp:1109-1117`,
+     `reference/ea-AIStates.cpp:1025-1035`). While that state returns
+     `STATE_CONTINUE`, `updateStateMachine` returns before
+     `AIDeadState::update` and its `setLocomotorGoalNone` can run
+     (`reference/ea-AIStates.cpp:868-881, 1515-1520`). The port ended
+     either kind of temporary state for a dead owner. In 18-13-02,
+     AmericaJetCargoPlane 1556 was shot down at frame 10012 during a
+     temporary move. Its B52Locomotor works when dead, and its
+     `JetSlowDeathBehavior` set its turn rate to zero. Retail kept it on
+     its path at its damaged speed of 75. The port gave it no goal, so it
+     circled toward its maintain position at its least speed of 60. Both
+     brake at the same rate from 109, so their positions agreed until the
+     plane reached 75 at frame 10064. There retail stopped braking and the
+     port braked on, and the transforms differed from frame 10065 until
+     the plane was destroyed at 10072. Only the move out of the way now
+     ends for the dead. A Chinook killed while it heads off the map
+     likewise keeps its temporary move, and keeps `OBJECT_STATUS_RIDER8`:
+     `ChinookHeadOffMapState::onExit()` takes no `StateExitType`, so it
+     does not override `State::onExit` and never runs
+     (`reference/ea-ChinookAIUpdate.cpp:185-189`,
+     `reference/ea-StateMachine.h:153`). The Chinook test that expected
+     the status to clear now expects it kept. 18-13-02's first recorded mismatch
+     moves from 10100 to 12200; the other replays are unchanged.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from

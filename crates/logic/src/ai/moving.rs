@@ -4515,13 +4515,18 @@ pub(crate) fn update_temporary_state(
         }
     };
     running(list, true);
-    let arrived = list.objects[object].effectively_dead
-        || if is_move_to {
-            update_move_to_goal(list, ctx, object, module);
-            internal_move_status(list, ctx, object, module)? != MoveStatus::Continue
-        } else {
-            update_internal_move_to(list, ctx, object, module)?
-        };
+    // Only `AIMoveOutOfTheWayState::update` ends for a dead owner;
+    // `AIMoveToState::update` has no such check (`ea-AIStates.cpp:2076-2155,
+    // 2177-2182`). A temporary `AI_MOVE_TO` therefore keeps steering a dead
+    // jet toward its goal, and as it returns `CONTINUE` the machine never
+    // reaches `AIDeadState::update`'s `setLocomotorGoalNone`
+    // (`ea-AIStates.cpp:868-881, 1515-1520`).
+    let arrived = if is_move_to {
+        update_move_to_goal(list, ctx, object, module);
+        internal_move_status(list, ctx, object, module)? != MoveStatus::Continue
+    } else {
+        list.objects[object].effectively_dead || update_internal_move_to(list, ctx, object, module)?
+    };
     running(list, false);
     if !arrived && frame_end >= ctx.frame {
         return Ok(false);

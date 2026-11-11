@@ -406,9 +406,11 @@ pub(super) fn update_move_and_delete(
             return crate::destroy::destroy_object(list, ctx, object);
         }
         // `ChinookHeadOffMapState::update` has no death check; a killed one
-        // still on the map goes on only to be cleared to `AI_DEAD`.
+        // still on the map goes on only to be cleared to `AI_DEAD`. Its
+        // `onExit()` takes no `StateExitType`, so it does not override
+        // `State::onExit` and the clear leaves `RIDER8` set
+        // (`ea-ChinookAIUpdate.cpp:185-189`, `ea-StateMachine.h:153`).
         if list.objects[object].effectively_dead {
-            list.objects[object].status &= !OBJECT_STATUS_RIDER8;
             exit_move_and_delete(list, ctx, object, module);
         }
         return Ok(());

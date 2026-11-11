@@ -9,12 +9,13 @@
 
 use iron_dunes_core::dict::{Dict, DictValue};
 use iron_dunes_core::random::Random;
+use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
 use iron_dunes_data::fields::LOGICFRAMES_PER_SECOND;
 use iron_dunes_data::GameData;
 use iron_dunes_formats::ini::LoadType;
 use iron_dunes_logic::ai::face::ai_face_command;
 use iron_dunes_logic::ai::moving::ai_move_to_position;
-use iron_dunes_logic::body::BodyGlobals;
+use iron_dunes_logic::body::{attempt_damage, max_health, BodyGlobals, DamageInfo};
 use iron_dunes_logic::frame::update_objects;
 use iron_dunes_logic::minefield::MinefieldGlobals;
 use iron_dunes_logic::module::{AiState, AiStateId, CommandSource, ModuleState};
@@ -45,6 +46,23 @@ Object Trooper
     InitialHealth = 100
   End
   Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Locomotor = SET_NORMAL Legs
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5
+  GeometryMinorRadius = 5
+  GeometryHeight = 5
+End
+Object DyingTrooper
+  KindOf = INFANTRY
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Behavior = SlowDeathBehavior ModuleTag_Death
+    DestructionDelay = 10000
   End
   Locomotor = SET_NORMAL Legs
   Geometry = CYLINDER
@@ -402,5 +420,76 @@ fn an_ignored_attack_move_leaves_the_temporary_move() {
         let temporary = machine.temporary.as_ref().expect("a temporary state");
         assert!(temporary.is_move_to);
         assert_eq!(temporary.move_to.goal_position, move_goal);
+    });
+}
+
+/// Only `AIMoveOutOfTheWayState::update` ends for a dead owner; a
+/// temporary `AI_MOVE_TO` has no such check (`reference/ea-AIStates.cpp:
+/// 2076-2155, 2177-2182`), and `AIStateMachine::clear` leaves it when the
+/// AI enters `AI_DEAD` (`reference/ea-AIUpdate.cpp:1109-1117`). So it runs
+/// on in place of the dead state until its frame limit, as it kept a
+/// shot-down cargo plane flying to its goal in 18-13-02.
+#[test]
+fn a_dead_units_temporary_move_runs_on() {
+    with_game(|list, ctx, _human, computer| {
+        let start = [100.0, 100.0, 0.0];
+        let goal = [200.0, 200.0, 0.0];
+        let unit = spawn(list, ctx, b"DyingTrooper", team(ctx, computer), start);
+        update_objects(list, ctx).unwrap();
+        let module = ai_module(list, unit);
+        set_attitude(list, unit, -1);
+
+        ai_face_command(
+            list,
+            ctx,
+            unit,
+            module,
+            None,
+            [start[0], start[1] + 100.0, 0.0],
+            CommandSource::Script,
+        )
+        .unwrap();
+        ai_move_to_position(list, ctx, unit, module, goal, CommandSource::Ai).unwrap();
+        let frame_end = ai_state(list, unit)
+            .machine
+            .as_ref()
+            .unwrap()
+            .temporary
+            .as_ref()
+            .expect("a temporary state")
+            .frame_end;
+
+        let info = DamageInfo {
+            damage_type: DAMAGE_TYPE_NAMES
+                .iter()
+                .position(|n| *n == "UNRESISTABLE")
+                .expect("a damage type"),
+            death_type: DEATH_NAMES
+                .iter()
+                .position(|n| *n == "NORMAL")
+                .expect("a death type"),
+            source: None,
+            amount: max_health(&list.objects[unit]),
+            kill: true,
+            status_type: 0,
+        };
+        attempt_damage(list, ctx, unit, &info).unwrap();
+        assert!(list.objects[unit].effectively_dead);
+        for _ in 0..3 {
+            update_objects(list, ctx).unwrap();
+        }
+
+        let machine = ai_state(list, unit).machine.as_ref().unwrap();
+        assert!(
+            matches!(machine.state, AiStateId::Dead),
+            "{:?}",
+            machine.state
+        );
+        let temporary = machine
+            .temporary
+            .as_ref()
+            .expect("the temporary move ended for the dead unit");
+        assert!(temporary.is_move_to);
+        assert_eq!(temporary.frame_end, frame_end);
     });
 }

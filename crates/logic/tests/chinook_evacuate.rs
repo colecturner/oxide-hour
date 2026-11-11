@@ -718,7 +718,20 @@ fn a_killed_chinook_heading_off_the_map_enters_the_dead_state() {
                 }
             }
             assert!(matches!(state_of(list, chinook), AiStateId::Dead));
-            assert_eq!(list.objects[chinook].status & rider8, 0);
+            // `ChinookHeadOffMapState::onExit()` takes no `StateExitType`,
+            // so it never overrides `State::onExit` and `RIDER8` stays
+            // (`reference/ea-ChinookAIUpdate.cpp:185-189`,
+            // `reference/ea-StateMachine.h:153`). The temporary move to the
+            // creation position runs on for the dead Chinook, as
+            // `AIMoveToState::update` has no death check.
+            assert_eq!(list.objects[chinook].status & rider8, rider8);
+            assert!(ai_of(list, chinook)
+                .machine
+                .as_ref()
+                .unwrap()
+                .temporary
+                .as_ref()
+                .is_some_and(|t| t.is_move_to));
             assert!(list.is_live(chinook));
         },
     );
