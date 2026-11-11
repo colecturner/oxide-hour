@@ -448,8 +448,8 @@ fn a_fire_button_with_no_target_attacks_the_object_s_position() {
         assert!(matches!(machine(list, shooter).state, AiStateId::Attack(_)));
         let attack = attack_state(list, shooter);
         assert_eq!(attack.original_victim_pos, [100.0, 100.0, 0.0]);
-        assert_eq!(attack.approach_move.goal_position, [100.0, 100.0, 0.0]);
-        assert_eq!(attack.stage, AttackStage::Approach);
+        // Its own position is in range: the machine's default aim state.
+        assert_eq!(attack.stage, AttackStage::Aim);
         assert_eq!(weapon(list, shooter).max_shot_count, 2);
     });
 }

@@ -459,8 +459,8 @@ fn an_immobile_unit_told_to_attack_a_position_stays_idle() {
 fn a_turreted_units_position_attack_aims_its_turret_and_fires() {
     with_game(|list, ctx, own, _theirs| {
         let shooter = spawn(list, ctx, b"TurretShooter", own, [100.0, 100.0, 0.0]);
-        // The point is inside the turret's range, so the turret can fire
-        // while the body is still in its approach.
+        // The point is inside the gun's range, so the attack machine stays
+        // in its default aim state and the turret fires at it.
         let target = [160.0, 100.0, 0.0];
         ai_attack_position(
             list,
@@ -472,12 +472,12 @@ fn a_turreted_units_position_attack_aims_its_turret_and_fires() {
             CommandSource::Script,
         )
         .unwrap();
-        // The unit can path, so its attack starts in the approach; its
-        // turret takes the position at once (`setTurretTargetPosition`).
+        // `AttackStateMachine` starts in `AIM_AT_TARGET`; the turret takes
+        // the position at once (`setTurretTargetPosition`).
         let attack = attack_state(list, shooter);
-        assert_eq!(attack.stage, AttackStage::Approach);
+        assert_eq!(attack.stage, AttackStage::Aim);
         assert_eq!(attack.goal, INVALID_ID);
-        assert_eq!(attack.approach_move.goal_position, target);
+        assert!(!attack.approach_move.waiting_for_path);
         assert_eq!(machine(list, shooter).goal_position, target);
         assert_eq!(machine(list, shooter).goal_object, INVALID_ID);
         let t = turret(list, shooter, 0);
@@ -485,8 +485,7 @@ fn a_turreted_units_position_attack_aims_its_turret_and_fires() {
         assert_eq!(t.target, INVALID_ID);
         assert_eq!(t.state, TurretState::Aim);
 
-        // The turret's own aim and fire states shoot at the position,
-        // before the body's approach has finished.
+        // The turret's own aim and fire states shoot at the position.
         let mut saw_fire_state = false;
         let mut fired = false;
         for _ in 0..60 {

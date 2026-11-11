@@ -438,7 +438,9 @@ fn a_continue_range_position_attack_retargets_or_limits_itself_to_one_shot() {
         .unwrap();
         assert_eq!(machine(list, lonely).goal_object, INVALID_ID);
         assert_eq!(attack_state(list, lonely).goal, INVALID_ID);
-        assert_eq!(attack_state(list, lonely).stage, AttackStage::Approach);
+        // The position is exactly at the gun's 100 range, so the machine's
+        // default aim state keeps it without an approach.
+        assert_eq!(attack_state(list, lonely).stage, AttackStage::Aim);
         assert_eq!(
             weapon(list, lonely).max_shot_count,
             1,
@@ -664,5 +666,46 @@ fn an_attack_that_ends_on_entry_still_takes_the_shot_limit() {
             7,
             "privateAttackPosition sets the limit even when the entry ended"
         );
+    });
+}
+
+/// `AttackStateMachine::initDefaultState` starts in `AIM_AT_TARGET`: a
+/// ground unit ordered to fire at a position already in range aims at once
+/// and asks the pathfinder for nothing; one out of range moves on to the
+/// approach and queues an attack path.
+#[test]
+fn a_position_attack_in_range_aims_without_a_path() {
+    with_game(|list, ctx, own, _theirs| {
+        let near = spawn(list, ctx, b"Shooter", own, [100.0, 100.0, 0.0]);
+        let far = spawn(list, ctx, b"Shooter", own, [100.0, 300.0, 0.0]);
+        pathfind::new_map(list, ctx);
+        partition::update(list, ctx).unwrap();
+        let module = ai_module(list, near);
+        ai_attack_position(
+            list,
+            ctx,
+            near,
+            module,
+            [150.0, 100.0, 0.0],
+            60,
+            CommandSource::Player,
+        )
+        .unwrap();
+        assert_eq!(attack_state(list, near).stage, AttackStage::Aim);
+        assert!(!ai_state(list, near).waiting_for_path);
+
+        let module = ai_module(list, far);
+        ai_attack_position(
+            list,
+            ctx,
+            far,
+            module,
+            [400.0, 300.0, 0.0],
+            60,
+            CommandSource::Player,
+        )
+        .unwrap();
+        assert_eq!(attack_state(list, far).stage, AttackStage::Approach);
+        assert!(ai_state(list, far).waiting_for_path);
     });
 }

@@ -399,9 +399,11 @@ fn a_scud_storm_attack_nugget_locks_primary_and_attacks_the_target_position() {
         let AiStateId::Attack(state) = &machine.state else {
             panic!("not an attack: {:?}", machine.state);
         };
-        assert_eq!(state.stage, AttackStage::Approach);
+        // The weapon's range covers the target, so the attack machine's
+        // default aim state keeps it: no approach and no path.
+        assert_eq!(state.stage, AttackStage::Aim);
         assert_eq!(state.goal, INVALID_ID);
-        assert_eq!(state.approach_move.goal_position, target);
+        assert!(!state.approach_move.waiting_for_path);
     });
 }
 
@@ -508,9 +510,9 @@ fn a_turret_position_attack_nugget_keeps_the_primary_and_fires_the_secondary() {
         let AiStateId::Attack(state) = &attack_machine.state else {
             panic!("not an attack: {:?}", attack_machine.state);
         };
-        // The source can path, so its body starts in the approach while
-        // the turret takes the position independently.
-        assert_eq!(state.stage, AttackStage::Approach);
+        // The position is in range, so the body stays in the machine's
+        // default aim state while the turret takes the position.
+        assert_eq!(state.stage, AttackStage::Aim);
         assert_eq!(state.goal, INVALID_ID);
         let t = turret(list, source, 0);
         assert!(t.has_target);

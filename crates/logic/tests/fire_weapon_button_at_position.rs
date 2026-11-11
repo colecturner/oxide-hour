@@ -272,9 +272,9 @@ fn a_location_fire_button_locks_the_slot_and_attacks_the_position() {
         let attack = attack_state(list, shooter);
         assert_eq!(attack.goal, INVALID_ID);
         assert_eq!(attack.original_victim_pos, position);
-        assert_eq!(attack.approach_move.goal_position, position);
         assert_eq!(weapon(list, shooter).max_shot_count, 2);
-        assert_eq!(attack.stage, AttackStage::Approach);
+        // 60 away with a 100 range: the machine's default aim state.
+        assert_eq!(attack.stage, AttackStage::Aim);
     });
 }
 

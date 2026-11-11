@@ -465,7 +465,7 @@ fn an_immobile_scud_storm_position_attack_aims_fires_its_clip_and_reloads() {
 }
 
 #[test]
-fn a_mobile_source_still_starts_its_position_attack_in_the_approach() {
+fn a_mobile_source_in_range_aims_at_its_position_without_a_path() {
     with_game(|list, ctx, own| {
         let source = spawn(
             list,
@@ -477,17 +477,17 @@ fn a_mobile_source_still_starts_its_position_attack_in_the_approach() {
         let target = [400.0, 100.0, 0.0];
         do_special_power_at_location(list, ctx, source, b"SuperweaponScudStorm", target).unwrap();
 
-        // Only the immobile, in-range case gains the aim fallback. A source
-        // that can path still starts in the approach and asks for its path.
+        // `AttackStateMachine` starts in `AIM_AT_TARGET` for a mobile source
+        // too; the target is in range, so it never moves to the approach.
         let attack_machine = machine(list, source);
         assert_eq!(attack_machine.goal_position, target);
         assert_eq!(attack_machine.goal_object, INVALID_ID);
         let AiStateId::Attack(state) = &attack_machine.state else {
             panic!("not an attack: {:?}", attack_machine.state);
         };
-        assert_eq!(state.stage, AttackStage::Approach);
+        assert_eq!(state.stage, AttackStage::Aim);
         assert_eq!(state.goal, INVALID_ID);
-        assert_eq!(state.approach_move.goal_position, target);
+        assert!(!state.approach_move.waiting_for_path);
         assert_eq!(
             list.objects[source].weapon_set.lock,
             WeaponLock::Temporarily
@@ -542,9 +542,9 @@ fn a_continue_range_and_a_turret_position_attack_both_take_the_secondary() {
         let attack_machine = machine(list, source);
         assert_eq!(attack_machine.goal_position, target);
         assert_eq!(attack_machine.goal_object, INVALID_ID);
-        // The source can path, so its body starts in the approach while
-        // the turret takes the position independently.
-        assert_eq!(attack_stage(list, source), Some(AttackStage::Approach));
+        // The position is in range, so the body stays in the machine's
+        // default aim state while the turret takes the position.
+        assert_eq!(attack_stage(list, source), Some(AttackStage::Aim));
         let t = turret(list, source, 0);
         assert!(t.has_target);
         assert_eq!(t.target, INVALID_ID);

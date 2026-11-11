@@ -6699,6 +6699,11 @@ validation are not ported.
      later. A defeat after frame 1 reveals the whole map to that player
      for good (`revealMapForPlayerPermanently`), which the partition CRC
      sees (Kana, frame 5931).
+150. A position attack's `AttackStateMachine` starts in `AIM_AT_TARGET`;
+     only `outOfWeaponRangePosition` moves it to the approach. A unit
+     ordered to fire at a position already in range aims without
+     destroying its path or queueing an attack path, which would
+     otherwise shift the pathfinder queue (Kana, frame 5949).
 
 ## Evidence and limitations
 

@@ -1635,9 +1635,7 @@ pub fn ai_attack_position(
     let pursue_move = new_move_to(list, object, module, [0.0; 3], true);
     let approach_move = pursue_move.clone();
     let new_state = Box::new(AttackState {
-        // The position form starts on the approach: the position aim state is
-        // not driven by the update dispatch yet.
-        stage: AttackStage::Approach,
+        stage: AttackStage::Aim,
         goal: INVALID_ID,
         victim_team: None,
         original_victim_pos: local,
@@ -1693,22 +1691,11 @@ pub fn ai_attack_position(
     if current_template(list, ctx, object).is_some_and(|w| w.continue_attack_range > 0.0) {
         list.objects[object].status |= status_bit("IGNORING_STEALTH");
     }
-    let mut step = enter_approach(list, ctx, object, module)?;
-    // EA's `AttackStateMachine` starts in `AIM_AT_TARGET`, not the approach.
-    // The port's position orders start in the approach so that a mobile unit
-    // can path, but an immobile source fails it at once. When the position is
-    // in range and in view, enter the same aim state the sub-machine's
-    // default would have entered, keeping the goal, lock and shot limit.
-    if step == Step::Failure && attack(list, object, module).goal == INVALID_ID {
-        let position = machine_goal_position(list, object, module);
-        if let Some(weapon) = current_template(list, ctx, object) {
-            if is_within_attack_range_at(list, ctx, object, position, weapon)?
-                && !position_view_blocked(list, ctx, object, module)?
-            {
-                step = super::attack::init_position_sub_state(list, ctx, object, module)?;
-            }
-        }
-    }
+    // `AttackStateMachine::initDefaultState`: the sub-machine starts in
+    // `AIM_AT_TARGET`, and only `outOfWeaponRangePosition` moves it on to
+    // the chase, which for a position is the approach. A position already
+    // in range is aimed at without asking the pathfinder for a path.
+    let step = super::attack::init_position_sub_state(list, ctx, object, module)?;
     // `privateAttackPosition` sets the limit after `setState`, on whatever
     // weapon is then current, even when the attack's entry has already ended.
     set_max_shot_count(list, object, max_shots);
