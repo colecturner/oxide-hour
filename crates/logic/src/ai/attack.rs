@@ -667,6 +667,18 @@ fn on_enter_internal(
             .state,
         AiStateId::Guard(_)
     );
+    // `m_follow`: only a plain or tunnel guard's attack-aggressor stage
+    // builds its `AIAttackState` with `follow` (`AIGuard.cpp:840`,
+    // `AITNGuard.cpp:813`); a retaliating guard's does not
+    // (`AIGuardRetaliate.cpp:802`), nor does any other attack here.
+    let follow = matches!(
+        &ai(list, object, module)
+            .machine
+            .as_ref()
+            .expect("a machine")
+            .state,
+        AiStateId::Guard(g) if g.stage == crate::module::GuardStage::AttackAggressor && !g.retaliate
+    );
     let team = list.find(goal).map(|v| list.objects[v].team);
     let position = list
         .find(goal)
@@ -697,6 +709,7 @@ fn on_enter_internal(
         approach_timestamp: 0,
         stop_if_in_range: false,
         locked_weapon_on_enter: None,
+        follow,
     });
     let machine = ai_mut(list, object, module)
         .machine

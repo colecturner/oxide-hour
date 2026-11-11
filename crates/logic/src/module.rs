@@ -1194,6 +1194,10 @@ pub struct AttackState {
     pub stop_if_in_range: bool,
     /// `m_lockedWeaponOnEnter`: the slot of the weapon locked on entering.
     pub locked_weapon_on_enter: Option<usize>,
+    /// `m_follow`: an `AIGuardAttackAggressorState` or
+    /// `AITNGuardAttackAggressorState` attack keeps approaching a mobile
+    /// victim (`AIGuard.cpp:840`, `AITNGuard.cpp:813`).
+    pub follow: bool,
 }
 
 /// `AIMoveAndEvacuateState`.

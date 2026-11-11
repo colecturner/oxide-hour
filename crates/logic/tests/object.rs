@@ -5664,6 +5664,176 @@ fn an_attack_move_stops_to_attack_what_it_finds() {
 }
 
 #[test]
+fn a_guard_follows_the_aggressor_it_answers_instead_of_stopping_in_range() {
+    use iron_dunes_logic::ai::guard::ai_guard;
+    use iron_dunes_logic::body::{attempt_damage, DamageInfo};
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::{AiStateId, CommandSource};
+    use iron_dunes_logic::module::{GuardMode, GuardStage, GuardTarget};
+    use iron_dunes_logic::player::Relationship;
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_logic::{partition, pathfind};
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    data.ai_data.guard_inner_modifier_ai = 1.0;
+    data.ai_data.guard_inner_modifier_human = 1.0;
+    data.ai_data.guard_outer_modifier_ai = 2.0;
+    data.ai_data.guard_outer_modifier_human = 2.0;
+    data.ai_data.guard_enemy_scan_rate = 5;
+    data.ai_data.guard_enemy_return_scan_rate = 5;
+    data.ai_data.guard_chase_unit_frames = 1000;
+    players.players[1]
+        .relations
+        .insert(0, Relationship::Enemies);
+    let height_map = WorldHeightMap {
+        width: 41,
+        height: 41,
+        data: vec![0; 41 * 41],
+        boundaries: vec![(40, 40)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let (mine, theirs) = (
+        players.players[1].default_team,
+        players.players[0].default_team,
+    );
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        fx_lists: &data.fx_lists,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let rookie = data.things.find_index(b"Rookie").unwrap();
+    let spotter = data.things.find_index(b"Chaser").unwrap();
+    let shooter = new_object(&mut list, &mut ctx, spotter, mine, 0).unwrap();
+    let enemy = new_object(&mut list, &mut ctx, rookie, theirs, 0).unwrap();
+    let set_position = iron_dunes_logic::object::set_position;
+    set_position(&mut list, &ctx, shooter, [100.0, 100.0, 0.0]).unwrap();
+    set_position(&mut list, &ctx, enemy, [140.0, 100.0, 0.0]).unwrap();
+    partition::update(&mut list, &mut ctx).unwrap();
+    update_objects(&mut list, &mut ctx).unwrap();
+    let module = list.objects[shooter]
+        .modules
+        .iter()
+        .rposition(|m| matches!(m.state, ModuleState::Ai(_)))
+        .unwrap();
+    let guard_of = |list: &ObjectList| {
+        let state = last_ai(&list.objects[shooter]);
+        match &state.machine.as_ref().unwrap().state {
+            AiStateId::Guard(guard) => guard.clone(),
+            _ => panic!("no longer guarding"),
+        }
+    };
+    let run = |list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, frames| {
+        for _ in 0..frames {
+            pathfind::process_pathfind_queue(list, ctx, ctx.frame).unwrap();
+            update_objects(list, ctx).unwrap();
+        }
+    };
+
+    set_position(&mut list, &ctx, enemy, [340.0, 100.0, 0.0]).unwrap();
+    partition::update(&mut list, &mut ctx).unwrap();
+    let spot = GuardTarget::Position([100.0, 100.0, 0.0]);
+    let source = CommandSource::Script;
+    ai_guard(
+        &mut list,
+        &mut ctx,
+        shooter,
+        module,
+        spot,
+        GuardMode::Normal,
+        source,
+    )
+    .unwrap();
+    run(&mut list, &mut ctx, 60);
+    assert_eq!(guard_of(&list).stage, GuardStage::Idle);
+    let info = DamageInfo {
+        damage_type: 0,
+        death_type: 0,
+        source: None,
+        amount: 1.0,
+        kill: false,
+        status_type: 0,
+    };
+
+    // An aggressor out of range is followed: `AIGuardAttackAggressorState`
+    // builds its attack with `m_follow` (`AIGuard.cpp:840`), so the
+    // approach goes on while the victim lives and can move, even in range
+    // (`ea-AIStates.cpp:2759-2774`), and never drops into the aim state.
+    let far = new_object(&mut list, &mut ctx, rookie, theirs, 0).unwrap();
+    set_position(&mut list, &ctx, far, [220.0, 100.0, 0.0]).unwrap();
+    partition::update(&mut list, &mut ctx).unwrap();
+    let info = DamageInfo {
+        source: Some(far),
+        ..info
+    };
+    attempt_damage(&mut list, &mut ctx, shooter, &info).unwrap();
+    let far_id = list.objects[far].id;
+    let (mut approached_in_range, mut aimed) = (false, false);
+    for _ in 0..400 {
+        run(&mut list, &mut ctx, 1);
+        let guard = guard_of(&list);
+        let Some(attack) = guard.attack.as_ref() else {
+            continue;
+        };
+        if guard.stage != GuardStage::AttackAggressor || attack.goal != far_id {
+            continue;
+        }
+        assert!(attack.follow, "the aggressor's attack follows");
+        let [dx, dy, _] =
+            [0, 1, 2].map(|i| list.objects[far].position[i] - list.objects[shooter].position[i]);
+        let in_range = (dx * dx + dy * dy).sqrt() < 100.0;
+        approached_in_range |=
+            in_range && attack.stage == iron_dunes_logic::module::AttackStage::Approach;
+        // The machine's default aim state runs once before the chase starts
+        // from the guard spot; past that, only an ending approach could aim.
+        aimed |= matches!(
+            attack.stage,
+            iron_dunes_logic::module::AttackStage::Aim
+                | iron_dunes_logic::module::AttackStage::Fire
+        ) && list.objects[shooter].position[0] > 110.0;
+    }
+    assert!(approached_in_range, "it went on approaching in range");
+    assert!(
+        !aimed,
+        "a followed victim is never aimed at from the approach"
+    );
+}
+
+#[test]
 fn a_guard_returns_waits_attacks_what_comes_near_or_hits_it_and_comes_back() {
     use iron_dunes_logic::ai::guard::ai_guard;
     use iron_dunes_logic::body::{attempt_damage, DamageInfo};

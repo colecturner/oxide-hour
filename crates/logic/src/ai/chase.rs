@@ -829,7 +829,26 @@ pub(super) fn update_approach(
     object: usize,
     module: usize,
 ) -> io::Result<Step> {
-    let code = approach_update_internal(list, ctx, object, module)?;
+    let mut code = approach_update_internal(list, ctx, object, module)?;
+    // `m_follow && m_isAttackingObject` (`ea-AIStates.cpp:2759-2774`): while
+    // both are alive and can move, the approach goes on, in case the victim
+    // moves; an ending only stops it being the initial approach.
+    let goal = attack(list, object, module).goal;
+    if attack(list, object, module).follow && goal != INVALID_ID {
+        if let Some(victim) = list.find(goal) {
+            let mobile = is_mobile(list, ctx, object);
+            let immobile_victim = is_kind_of(
+                &ctx.things.templates[list.objects[victim].template],
+                "IMMOBILE",
+            );
+            if mobile && !immobile_victim {
+                if code != Step::Continue {
+                    attack(list, object, module).initial_approach = false;
+                }
+                code = Step::Continue;
+            }
+        }
+    }
     if attack(list, object, module).initial_approach {
         look_for_temporary_target(list, ctx, object, module)?;
     }
@@ -1649,6 +1668,7 @@ pub fn ai_attack_position(
         approach_timestamp: 0,
         stop_if_in_range: false,
         locked_weapon_on_enter: None,
+        follow: false,
     });
     {
         let state = ai_mut(list, object, module);

@@ -457,6 +457,7 @@ fn install_position_attack(list: &mut ObjectList, object: usize, position: [f32;
         approach_timestamp: 0,
         stop_if_in_range: false,
         locked_weapon_on_enter: None,
+        follow: false,
     }));
     list.objects[object].status |= status_bit("IS_ATTACKING");
 }

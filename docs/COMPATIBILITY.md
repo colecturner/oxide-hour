@@ -7115,6 +7115,22 @@ validation are not ported.
      now also logs `needToRotate`'s CRC debug line as retail does. The
      replay's first recorded mismatch moves from 9700 to 11400; the
      other replays are unchanged.
+182. `AIGuardAttackAggressorState::onEnter` and
+     `AITNGuardAttackAggressorState::onEnter` build their `AIAttackState`
+     with `follow` true (`AIGuard.cpp:840`, `AITNGuard.cpp:813`); every
+     other attack state, a retaliating guard's included
+     (`AIGuardRetaliate.cpp:802`), passes false. With `m_follow` and an
+     object victim, `AIAttackApproachTargetState::update` turns any ending
+     of the approach into `STATE_CONTINUE` while the attacker can move and
+     the victim is not `KINDOF_IMMOBILE`; the ending only clears
+     `m_isInitialApproach` (`ea-AIStates.cpp:2759-2774`). So a guard
+     answering an aggressor keeps following it, in range or not, and does
+     not drop into the aim state from the approach. The port had no
+     `m_follow` and let the approach succeed. In `366648` at frame 7074
+     Dragon Tank 420, guarding, reached flame range of the attacking quad
+     cannon 377; the port's attack entered its aim state, and from frame
+     7077 its flame projectiles differ, while retail went on approaching. The replay's first recorded mismatch moves from 7100
+     to 8200.
 
 ## Evidence and limitations
 
