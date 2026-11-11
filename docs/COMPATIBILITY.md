@@ -7384,6 +7384,29 @@ validation are not ported.
      to 10900 in 05-01-50, from 11100 to 11700 in 00-03-45, and from
      10200 to 12500 in 00-41-30. The other replays are unchanged.
 
+196. A docking unit that is deleted gives up its dock. `~AIUpdateInterface`
+     halts the AI machine before deleting it, so the current state's
+     `onExit` does not run (`reference/ea-AIUpdate.cpp:640-661`,
+     `StateMachine::halt` in `Common/StateMachine.cpp:755-765` of the EA
+     checkout). Deleting the states runs `~AIDockState`, which halts a
+     live dock machine, and `AIDockMachine::halt` calls `cancelDock` on
+     its dock (`GameLogic/AI/AIStates.cpp:6030-6036` and
+     `GameLogic/AI/AIDock.cpp:70-86`). `cancelDock` frees the unit's
+     approach place and, if it was the active docker, the dock
+     (`reference/ea-DockUpdate.cpp:380-408`). The port released the dock
+     only when the AI's death check or another command exited the dock
+     state. In 366648, GLA worker 388 was waiting at supply dock 214's
+     first approach place when it was killed, and its slow death removed
+     it at frame 9477 before its AI ran again. `DockUpdate::update` then
+     made the deleted worker the dock's active docker, so worker 4127,
+     which reached the second place at frame 9997, never got clearance
+     (`reference/ea-DockUpdate.cpp:415-428`). In retail it was let in and
+     asked for its path at frame 9998, the extra pathfind request that
+     moved the queue head from frame 9999. `process_destroy_list` now
+     cancels the dock of an object deleted in its dock state. The first
+     recorded mismatch in 366648 moves from 10000 to 10100; the other
+     replays are unchanged.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from

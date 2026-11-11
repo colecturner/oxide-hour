@@ -211,6 +211,8 @@ pub fn process_destroy_list(
         // `onDelete` work and before the script engine hears of it: a
         // rebuild hole takes its tracked worker with it.
         crate::rebuild_hole::on_delete_instance(list, ctx, object)?;
+        // `~AIDockState` -> `AIDockMachine::halt` -> `cancelDock`.
+        crate::ai::docking::on_delete_instance(list, object);
         // `~SpecialAbilityUpdate` -> `onExit(TRUE)`: a charge whose
         // `SpecialObjectsPersistWhenOwnerDies` is false dies with its owner
         // even when the owner leaves the world without a final update.

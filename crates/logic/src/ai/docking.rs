@@ -191,6 +191,29 @@ pub(super) fn exit_dock_on_exit(list: &mut ObjectList, object: usize, module: us
     ai_state.ignore_obstacle = INVALID_ID;
 }
 
+/// `~AIDockState`, as a docking unit is deleted: `~AIUpdateInterface`
+/// halts the AI machine, so no state's `onExit` runs, but deleting the
+/// dock state halts its dock machine, and `AIDockMachine::halt` says
+/// goodbye to the dock (`reference/ea-AIUpdate.cpp:640-661`,
+/// `AIStates.cpp:6030-6036` and `AIDock.cpp:70-86` in the EA checkout).
+/// Without it a unit removed before its AI saw its death would keep its
+/// queue place, and as the dock's active docker hold it shut.
+pub(crate) fn on_delete_instance(list: &mut ObjectList, object: usize) {
+    let Some(module) = crate::pathfind::ai_module(list, object) else {
+        return;
+    };
+    let docking = ai(list, object, module)
+        .machine
+        .as_ref()
+        .is_some_and(|m| matches!(m.state, AiStateId::Dock(_)));
+    if !docking {
+        return;
+    }
+    if let Some((goal, dock_at)) = goal_dock(list, object, module) {
+        cancel_dock(list, goal, dock_at, object);
+    }
+}
+
 /// `StateMachine::internalSetState` with `friend_checkForTransitions`.
 fn set_stage(
     list: &mut ObjectList,
