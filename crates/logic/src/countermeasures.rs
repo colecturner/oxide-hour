@@ -193,6 +193,24 @@ pub(crate) fn update(
     Ok(UPDATE_SLEEP_NONE)
 }
 
+/// `launchVolley`'s flare direction: the aircraft's facing in the plane,
+/// `Vector2::Normalize`d, then `Rotate`d by the flare's angle. `Normalize`
+/// multiplies by `WWMath::Inv_Sqrt`, inlined as its fast bit-guess and
+/// Newton steps (`0x65a89e`-`0x65a926` in the community-built executable),
+/// not a divide by the length; `Rotate` takes the rounded `FCOS` and `FSIN`
+/// (`0x65a92d`-`0x65a966`).
+fn flare_direction(dir: [f32; 2], angle: f32) -> (f32, f32) {
+    let len2 = dir[0] * dir[0] + dir[1] * dir[1];
+    let (x, y) = if len2 != 0.0 {
+        let oolen = iron_dunes_core::fast_math::inv_sqrt(len2);
+        (dir[0] * oolen, dir[1] * oolen)
+    } else {
+        (dir[0], dir[1])
+    };
+    let (s, c) = iron_dunes_core::fast_math::x87_sin_cos(angle);
+    (x * c - y * s, x * s + y * c)
+}
+
 /// `launchVolley`: each flare at its angle in the arc, straight back for
 /// just one, flying out with the aircraft's velocity and more. A slow one
 /// throws them backward.
@@ -212,14 +230,7 @@ fn launch_volley(
         };
         let angle = ratio * d.volley_arc_angle;
         let dir = crate::ai::deliver::unit_direction_3d(list, object);
-        let length = (dir[0] * dir[0] + dir[1] * dir[1]).sqrt();
-        let (x, y) = if length != 0.0 {
-            (dir[0] / length, dir[1] / length)
-        } else {
-            (dir[0], dir[1])
-        };
-        let (s, c) = iron_dunes_core::fast_math::x87_sin_cos(angle);
-        let (x, y) = (x * c - y * s, x * s + y * c);
+        let (x, y) = flare_direction([dir[0], dir[1]], angle);
         let physics = physics_module(list, ctx, object).expect("an aircraft's physics");
         let mut velocity = crate::physics::velocity_magnitude(list, object, physics);
         if velocity < 1.0 {
@@ -239,7 +250,9 @@ fn launch_volley(
         set_position(list, ctx, flare, position)?;
         set_orientation(list, ctx, flare, orientation)?;
         transfer_velocity_to(list, ctx, object, flare);
-        apply_motive_force_of(list, ctx, flare, [x * factor, y * factor, 0.0]);
+        // `vel.scale` multiplies the zero z too: a slow aircraft's negative
+        // factor makes it -0.
+        apply_motive_force_of(list, ctx, flare, [x * factor, y * factor, 0.0 * factor]);
         let id = list.objects[flare].id;
         let c = state(list, object, module);
         c.active += 1;
@@ -247,4 +260,21 @@ fn launch_volley(
         c.flares.push(id);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::flare_direction;
+
+    /// In 00-41-30 a Raptor launched a three-flare volley at frame 8749; the
+    /// middle flare, 2206, flies straight back. `Inv_Sqrt` of the facing's
+    /// length, a hair under one, is 0x3F7FFFFF, so the normalized vector is
+    /// one ulp shorter than the facing; dividing by the length kept it, and
+    /// the flare's x drifted one ulp from retail's at frame 8752.
+    #[test]
+    fn a_flare_s_direction_is_normalized_by_the_fast_inverse_square_root() {
+        let dir = [f32::from_bits(0xBF22_6B79), f32::from_bits(0xBF45_E0D5)];
+        let (x, y) = flare_direction(dir, 0.0);
+        assert_eq!((x.to_bits(), y.to_bits()), (0xBF22_6B78, 0xBF45_E0D4));
+    }
 }

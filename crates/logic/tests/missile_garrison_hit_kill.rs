@@ -468,3 +468,36 @@ fn a_missile_garrison_hit_kill_with_no_eligible_rider_detonates_normally() {
         );
     });
 }
+
+#[test]
+fn a_decoyed_missile_detonates_without_damage() {
+    // A missile diverted to countermeasures sets `m_noDamage`, and `detonate`
+    // passes `!m_noDamage` as `inflictDamage`, which skips
+    // `dealDamageInternal` (`ea-MissileAIUpdate.cpp:395, 668`,
+    // `ea-Weapon.cpp:1052-1087`).
+    with_game(|list, ctx, human, computer| {
+        let mine = ctx.players.players[human].default_team.unwrap();
+        let theirs = ctx.players.players[computer].default_team.unwrap();
+        let bunker = spawn(list, ctx, b"Bunker", theirs, [250.0, 100.0, 0.0]);
+        let attacker = spawn(list, ctx, b"GarrisonTankTwo", mine, [100.0, 100.0, 0.0]);
+        fire(list, ctx, attacker, bunker);
+
+        let mut decoyed = false;
+        for _ in 0..120 {
+            update_objects(list, ctx).unwrap();
+            if let Some(m) = missile(list, ctx, attacker) {
+                let module = ai_module(list, m);
+                if let ModuleState::Ai(ai) = &mut list.objects[m].modules[module].state {
+                    ai.missile.as_mut().expect("a missile").no_damage = true;
+                    decoyed = true;
+                }
+            }
+        }
+        assert!(decoyed, "the attack fired a missile");
+        assert!(
+            missile(list, ctx, attacker).is_none(),
+            "the missile detonated"
+        );
+        assert_eq!(health(list, bunker), 1000.0);
+    });
+}

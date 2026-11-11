@@ -655,3 +655,36 @@ fn a_guard_without_enter_guard_still_attacks() {
         assert!(attacked);
     });
 }
+
+/// `DISABLED_UNDERPOWERED` (bit 6), as a power outage leaves a unit.
+const DISABLED_UNDERPOWERED: u32 = 1 << 6;
+
+#[test]
+fn a_disabled_unit_ignores_a_guard_order() {
+    // `AIUpdateInterface::privateGuardPosition` and its kin return at
+    // `!getObject()->isMobile()`, and `Object::isMobile` is false for any
+    // disabled object (`ea-AIUpdate.cpp:4040-4044`, `ea-Object.cpp:2902-2911`).
+    with_game(|list, ctx, human, computer| {
+        set_enemies(ctx, human, computer);
+        let human_team = team(ctx, human);
+        let rifleman = spawn(list, ctx, b"Rifleman", human_team, [100.0, 100.0, 0.0]);
+        list.objects[rifleman].disabled_till_frame[6] = FOREVER;
+        list.objects[rifleman].disabled_mask |= DISABLED_UNDERPOWERED;
+        partition::update(list, ctx).unwrap();
+        update_objects(list, ctx).unwrap();
+        let module = pathfind::ai_module(list, rifleman).unwrap();
+        ai_guard(
+            list,
+            ctx,
+            rifleman,
+            module,
+            GuardTarget::Position([100.0, 100.0, 0.0]),
+            GuardMode::Normal,
+            CommandSource::Script,
+        )
+        .unwrap();
+        assert!(guard_of(list, rifleman).is_none());
+        run(list, ctx, 5);
+        assert!(guard_of(list, rifleman).is_none());
+    });
+}

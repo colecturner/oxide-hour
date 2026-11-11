@@ -7149,6 +7149,40 @@ validation are not ported.
      00-03-45, whose site note 102 fixed, still matches past it.
      `05-01-50`'s first recorded mismatch moves from 8900 to 9700, and
      00-31-22's from 8000 to 8500; the other replays are unchanged.
+184. The `privateGuard*` handlers return at `!getObject()->isMobile()`
+     (`ea-AIUpdate.cpp:4040-4044, 4074-4078, 4094-4098, 4120-4124`), and
+     `Object::isMobile` is false for an `IMMOBILE` object and for one
+     disabled in any way (`ea-Object.cpp:2902-2911`). The port refused
+     only an `IMMOBILE` unit. In `18-13-02` at frame 9059 a generic script
+     started team 47's sequential attack script, which group-idles the
+     team; its four Crusaders were `DISABLED_UNDERPOWERED`, so the moves
+     did nothing, `checkReadyTeams` found the team idle and activated it,
+     and at frame 9061 its OnCreate script ordered a guard of the outer
+     perimeter. Retail ignored the order; the port started four guards
+     and drew eight more random values. Separately, a missile diverted to
+     countermeasures sets `m_noDamage` (`ea-MissileAIUpdate.cpp:668`) and
+     its `detonate` passes `!m_noDamage` as `inflictDamage`
+     (`ea-MissileAIUpdate.cpp:395`), which skips `dealDamageInternal` and
+     the delayed damage (`ea-Weapon.cpp:1052-1087`). The port dropped the
+     flag, so at frame 9097 three tunnel-defender missiles that hit the
+     same flare splashed each other down to 75 health where retail left
+     them at 100. The replay's first recorded mismatch moves from 9100 to
+     10100.
+185. `CountermeasuresBehavior::launchVolley` aims each flare along the
+     aircraft's facing in the plane, `Vector2::Normalize`d and then
+     `Rotate`d by the flare's angle in the volley's arc. `Normalize`
+     multiplies by `WWMath::Inv_Sqrt`, which the community-built executable
+     inlines as the fast bit-guess and three Newton steps (`0x65a89e`-
+     `0x65a926`, the port's `fast_math::inv_sqrt`), and `Rotate` takes the
+     rounded `FCOS` and `FSIN` (`0x65a92d`-`0x65a966`). `vel.scale` also
+     multiplies the zero z, so a slow aircraft's negative factor makes it
+     -0. The port divided by the length, which for a facing a hair under
+     unit length kept it, while `Inv_Sqrt` gives 0x3F7FFFFF and a vector
+     one ulp shorter. In `00-41-30` a Raptor launched a three-flare volley
+     at frame 8749; the middle flare, 2206, flies straight back, and its
+     x position was one ulp lower than retail's from frame 8752. The
+     replay's first recorded mismatch moves from 8800 to 10200; the other
+     replays are unchanged.
 
 ## Evidence and limitations
 

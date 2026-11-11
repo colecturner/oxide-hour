@@ -34,8 +34,10 @@ use crate::upgrade::controlling_player;
 use std::io;
 
 /// `aiGuardTunnelNetwork`, through `aiDoCommand`, then
-/// `privateGuardTunnelNetwork`: an immobile unit and a projectile ignore it. The
-/// machine is cleared and enters `AI_GUARD_TUNNEL_NETWORK`.
+/// `privateGuardTunnelNetwork`: a unit that is not `isMobile` (immobile, or
+/// disabled in any way) and a projectile ignore it
+/// (`ea-AIUpdate.cpp:4074-4078`). The machine is cleared and enters
+/// `AI_GUARD_TUNNEL_NETWORK`.
 pub fn ai_guard_tunnel_network(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -57,7 +59,10 @@ pub fn ai_guard_tunnel_network(
         return Ok(());
     }
     let thing = &ctx.things.templates[list.objects[object].template];
-    if is_immobile(list, ctx, object) || is_kind_of(thing, "PROJECTILE") {
+    if is_immobile(list, ctx, object)
+        || list.objects[object].disabled_mask != 0
+        || is_kind_of(thing, "PROJECTILE")
+    {
         return Ok(());
     }
     exit_state_to_clear(list, ctx, object, module)?;

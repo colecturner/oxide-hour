@@ -55,6 +55,12 @@ enum Status {
     AttackGoal(usize, CommandSource),
 }
 
+/// `Object::isMobile`: not `KINDOF_IMMOBILE` and not disabled in any way
+/// (`ea-Object.cpp:2902-2911`, `ea-Object.h:583`).
+fn is_mobile(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> bool {
+    !is_immobile(list, ctx, object) && list.objects[object].disabled_mask == 0
+}
+
 pub(super) fn guard(list: &mut ObjectList, object: usize, module: usize) -> &mut GuardState {
     match &mut machine(list, object, module).state {
         AiStateId::Guard(state) => state,
@@ -63,8 +69,10 @@ pub(super) fn guard(list: &mut ObjectList, object: usize, module: usize) -> &mut
 }
 
 /// `aiGuardPosition`, `aiGuardObject` and `aiGuardArea`, through
-/// `aiDoCommand`, then their `private` forms: an immobile unit and a
-/// projectile ignore it. The machine is cleared and enters `AI_GUARD`.
+/// `aiDoCommand`, then their `private` forms: a unit that is not
+/// `isMobile` (immobile, or disabled in any way) and a projectile ignore it
+/// (`ea-AIUpdate.cpp:4040-4044, 4094-4098, 4120-4124`). The machine is
+/// cleared and enters `AI_GUARD`.
 pub fn ai_guard(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -87,7 +95,7 @@ pub fn ai_guard(
         return Ok(());
     }
     let thing = &ctx.things.templates[list.objects[object].template];
-    if is_immobile(list, ctx, object) || is_kind_of(thing, "PROJECTILE") {
+    if !is_mobile(list, ctx, object) || is_kind_of(thing, "PROJECTILE") {
         return Ok(());
     }
     if let GuardTarget::Area(area) = target {

@@ -1286,6 +1286,7 @@ pub(crate) fn handle_projectile_detonation(
     source: usize,
     pos: [f32; 3],
     extra_flags: u32,
+    inflict_damage: bool,
 ) -> io::Result<()> {
     match DAMAGE_TYPE_NAMES[template.damage_type] {
         "DEPLOY" => begin_deploy_assault(list, source, None),
@@ -1298,6 +1299,7 @@ pub(crate) fn handle_projectile_detonation(
     let bonus = compute_bonus_with(list, ctx, source, template, extra_flags)?;
     let shot = Shot {
         is_projectile_detonation: true,
+        inflict_damage,
         ..Shot::new(&bonus)
     };
     let mut pos = pos;
@@ -1367,6 +1369,8 @@ struct Shot<'a> {
     bonus: &'a WeaponBonus,
     is_projectile_detonation: bool,
     ignore_ranges: bool,
+    /// `inflictDamage`: false only for a decoyed missile's detonation.
+    inflict_damage: bool,
 }
 
 impl<'a> Shot<'a> {
@@ -1378,6 +1382,7 @@ impl<'a> Shot<'a> {
             bonus,
             is_projectile_detonation: false,
             ignore_ranges: false,
+            inflict_damage: true,
         }
     }
 }
@@ -1565,6 +1570,9 @@ fn fire_template(
             id = INVALID_ID;
         }
         create_laser(list, ctx, source, template)?;
+        if !shot.inflict_damage {
+            return Ok(());
+        }
         return deal_damage(list, ctx, source_id, template, destination, id, bonus);
     }
     let d = [
@@ -1574,6 +1582,10 @@ fn fire_template(
     ];
     let delay = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() / template.weapon_speed;
     let damage_pos = if at_self { source_pos } else { victim_pos };
+    // A decoyed missile's detonation deals none (`ea-Weapon.cpp:1052-1087`).
+    if !shot.inflict_damage {
+        return Ok(());
+    }
     if delay < 1.0 {
         return deal_damage(list, ctx, source_id, template, damage_pos, damage_id, bonus);
     }

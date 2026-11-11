@@ -394,7 +394,7 @@ fn detonate(
     let (weapon, extra, no_damage) = (m.detonation_weapon, m.extra_bonus_flags, m.no_damage);
     if let Some(weapon) = weapon.and_then(|k| ctx.weapons.get(k)) {
         let pos = list.objects[object].position;
-        handle_projectile_detonation(list, ctx, weapon, object, pos, extra)?;
+        handle_projectile_detonation(list, ctx, weapon, object, pos, extra, !no_damage)?;
         if weapon.die_on_detonate {
             detonated_damage(list, ctx, object)?;
         }

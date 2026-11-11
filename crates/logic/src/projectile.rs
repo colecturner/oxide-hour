@@ -639,7 +639,7 @@ fn detonate(
     let weapon = weapon.and_then(|k| ctx.weapons.get(k));
     if let Some(weapon) = weapon {
         let pos = list.objects[object].position;
-        handle_projectile_detonation(list, ctx, weapon, object, pos, extra)?;
+        handle_projectile_detonation(list, ctx, weapon, object, pos, extra, true)?;
         if calls_kill {
             detonated_damage(list, ctx, object)?;
         } else {
