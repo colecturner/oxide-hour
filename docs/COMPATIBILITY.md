@@ -7131,6 +7131,24 @@ validation are not ported.
      cannon 377; the port's attack entered its aim state, and from frame
      7077 its flame projectiles differ, while retail went on approaching. The replay's first recorded mismatch moves from 7100
      to 8200.
+183. Note 102's placement in `AISkirmishPlayer::buildAIBaseDefenseStructure`
+     followed the community-built or8 executable, which keeps both `FSIN`
+     and `FCOS` on the x87 stack (`0x76f042`, `0x76f07f`-`0x76f0a7`). The
+     rng build, whose CRCs track the recordings longest, compiles it
+     differently (`0x76c8db`-`0x76c946`): `FSIN`'s result is stored to the
+     `Real` `s` (`fstp [esp+0x2c]`) before `FCOS` runs, and only the cosine
+     stays extended. So `offset.x*c` and `offset.y*c` take the extended
+     cosine, while `offset.y*s` and `offset.x*s` take the rounded sine. In
+     `05-01-50` at frame 8706 a script had player 5 place a power plant on
+     its right flank. With both values extended the site's y was
+     `0x4469D268`; retail's was `0x4469D269`, which only the rounded sine
+     gives. The plant appeared at frame 8860 one ulp apart in y. The
+     or16 oracle, also community-built, reproduces the port's value, so it
+     agrees with the port through frame 8930 while the recording does not.
+     Every other base-defense site in that replay keeps its bits, and
+     00-03-45, whose site note 102 fixed, still matches past it.
+     `05-01-50`'s first recorded mismatch moves from 8900 to 9700, and
+     00-31-22's from 8000 to 8500; the other replays are unchanged.
 
 ## Evidence and limitations
 

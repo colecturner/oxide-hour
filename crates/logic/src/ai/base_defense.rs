@@ -215,20 +215,7 @@ pub fn build_ai_base_defense_structure(
         if angle > PI / 3.0 {
             break;
         }
-        // `buildPos.x += offset.x*c - offset.y*s` evaluates the offset
-        // expression first and rounds the sum once when added to the
-        // base center (`reference/ea-AISkirmishPlayer.cpp:690-692`). The
-        // compiled code keeps `FSIN` and `FCOS` on the x87 stack
-        // (`0x76f042`, `0x76f07f`-`0x76f0a7`), and precision control does
-        // not round them, so each product takes the extended sine and
-        // cosine.
-        let (s, c) = iron_dunes_core::fast_math::x87_sin_cos_ext(angle);
-        let mul = iron_dunes_core::fast_math::x87_mul_ext;
-        let build_pos = [
-            base_center[0] + (mul(offset[0], c) - mul(offset[1], s)),
-            base_center[1] + (mul(offset[1], c) + mul(offset[0], s)),
-            0.0,
-        ];
+        let build_pos = circle_build_position(base_center, offset, angle);
         let can_build = is_location_legal_to_build(
             list,
             ctx,
@@ -262,4 +249,51 @@ pub fn build_ai_base_defense_structure(
         }
     }
     Ok(())
+}
+
+/// The circle placement: `buildPos = m_baseCenter; buildPos.x +=
+/// offset.x*c - offset.y*s; buildPos.y += offset.y*c + offset.x*s`. The
+/// compound assignment evaluates the offset expression first and rounds
+/// the sum once when it is added to the base center
+/// (`reference/ea-AISkirmishPlayer.cpp:690-692`). The build that tracks
+/// the recordings (`generalszh-rng.exe`, `0x76c8db`-`0x76c946`) stores
+/// `FSIN`'s result to the `Real` `s` (`fstp [esp+0x2c]`) but keeps `FCOS`'s
+/// on the x87 stack, which precision control does not round, so each
+/// product takes the rounded sine and the extended cosine.
+fn circle_build_position(base_center: [f32; 2], offset: [f32; 2], angle: f32) -> [f32; 3] {
+    use iron_dunes_core::fast_math::{x87_mul_ext, x87_round_to_f32, x87_sin_cos_ext};
+    let (s_ext, c) = x87_sin_cos_ext(angle);
+    let s = x87_round_to_f32(s_ext.hi, s_ext.lo);
+    [
+        base_center[0] + (x87_mul_ext(offset[0], c) - offset[1] * s),
+        base_center[1] + (x87_mul_ext(offset[1], c) + offset[0] * s),
+        0.0,
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::circle_build_position;
+
+    /// In 05-01-50 at frame 8706 player 5's power plant site on the right
+    /// flank: with both `FSIN` and `FCOS` extended its y would be
+    /// 0x4469D268, but retail built it at 0x4469D269, which only the
+    /// rounded sine gives. The same frame's first front site keeps its bits.
+    #[test]
+    fn the_circle_placement_rounds_the_sine_but_not_the_cosine() {
+        let bits = |v: [f32; 3]| [v[0].to_bits(), v[1].to_bits()];
+        let center = [f32::from_bits(0x451C_0BC1), f32::from_bits(0x445C_0BB4)];
+        let pos = circle_build_position(
+            center,
+            [f32::from_bits(0xC3E3_7F12), f32::from_bits(0xC367_DCFA)],
+            f32::from_bits(0xBF14_5482),
+        );
+        assert_eq!(bits(pos), [0x44F8_A1A4, 0x4469_D269]);
+        let pos = circle_build_position(
+            center,
+            [f32::from_bits(0xC3B9_AE5B), f32::from_bits(0x43AF_436E)],
+            f32::from_bits(0x3DC0_807A),
+        );
+        assert_eq!(bits(pos), [0x4502_E1CD, 0x4495_49D7]);
+    }
 }
