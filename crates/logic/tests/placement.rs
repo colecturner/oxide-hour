@@ -1361,10 +1361,11 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     // BunkerBusterBehavior its m_victimID, moving 440 modules from the
     // scheduled count to the ported one. 3e4be8e ported RepairDockUpdate
     // as a dock, moving its 690 modules from the unported count to the
-    // ported one.
+    // ported one. SpecialPowerCreate's m_needToRunOnBuildComplete moves
+    // its 52 modules from the unported count to the ported one.
     assert_eq!(
         (heap, ported, scheduled, unported),
-        (637_964, 455_426, 16_998, 166_114)
+        (637_964, 455_478, 16_998, 166_062)
     );
     assert_eq!((locomotors, turrets, idle), (11_420, 3_810, 11_762));
     assert_eq!(upgraded, 2_170);

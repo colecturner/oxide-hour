@@ -102,6 +102,22 @@ Object LockedPowerUnit
   GeometryMajorRadius = 4
   GeometryHeight = 8
 End
+Object BuiltPowerStructure
+  KindOf = STRUCTURE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Behavior = SpecialPowerCreate ModuleTag_Create
+  End
+  Behavior = CashHackSpecialPower ModuleTag_Power
+    SpecialPowerTemplate = SuperweaponTest
+  End
+  Geometry = BOX
+  GeometryMajorRadius = 10
+  GeometryMinorRadius = 10
+  GeometryHeight = 10
+End
 Object PlainUnit
   KindOf = INFANTRY
   Body = ActiveBody ModuleTag_Body
@@ -795,6 +811,52 @@ fn command_button_ready_is_false_for_an_unknown_team_or_button() {
             advance_to(list, ctx, 2);
             assert_eq!(flag(list, b"UnknownTeam"), None);
             assert_eq!(flag(list, b"UnknownButton"), None);
+        },
+    );
+}
+
+fn power_timer(list: &ObjectList, object: usize) -> (u32, u32) {
+    list.objects[object]
+        .modules
+        .iter()
+        .find_map(|module| match &module.state {
+            iron_dunes_logic::module::ModuleState::SpecialPower(timer) => {
+                Some((timer.available_on_frame, timer.paused_count))
+            }
+            _ => None,
+        })
+        .expect("a special power timer")
+}
+
+#[test]
+fn special_power_create_starts_the_countdown_when_built() {
+    // `SpecialPowerModule`'s constructor leaves the power of an object
+    // under construction ready from frame 0. `SpecialPowerCreate::
+    // onBuildComplete` calls `onSpecialPowerCreation`, whose
+    // `startPowerRecharge` makes it ready a reload time (90 frames) after
+    // completion. It runs once, so a second completion changes nothing.
+    with_game(
+        Vec::new(),
+        &[],
+        &["BuiltTeam"],
+        |_, _, _| {},
+        |list, ctx, _| {
+            let team = team_instance(ctx, b"BuiltTeam");
+            let object = spawn_with_status(
+                list,
+                ctx,
+                team,
+                b"BuiltPowerStructure",
+                OBJECT_STATUS_UNDER_CONSTRUCTION,
+            );
+            assert_eq!(power_timer(list, object), (0, 0));
+            advance_to(list, ctx, 50);
+            list.objects[object].status &= !OBJECT_STATUS_UNDER_CONSTRUCTION;
+            on_build_complete(list, object, ctx).unwrap();
+            assert_eq!(power_timer(list, object), (140, 0));
+            advance_to(list, ctx, 60);
+            on_build_complete(list, object, ctx).unwrap();
+            assert_eq!(power_timer(list, object), (140, 0));
         },
     );
 }

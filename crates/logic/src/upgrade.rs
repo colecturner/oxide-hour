@@ -766,8 +766,9 @@ pub(crate) fn grant_upgrade(
 
 /// `onBuildComplete` of an object's create modules, for map objects made
 /// as if built: each runs once. Only `GrantUpgradeCreate`'s,
-/// `LockWeaponCreate`'s and `SupplyCenterCreate`'s, adding it to every
-/// player's manager, are ported.
+/// `LockWeaponCreate`'s, `SupplyCenterCreate`'s, adding it to every
+/// player's manager, and `SpecialPowerCreate`'s, calling every special
+/// power module's `onSpecialPowerCreation`, are ported.
 pub fn on_build_complete(
     list: &mut ObjectList,
     object: usize,

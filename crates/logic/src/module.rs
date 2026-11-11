@@ -2525,6 +2525,11 @@ impl Module {
             _ if nugget.name == b"SupplyCenterCreate" => ModuleState::Create {
                 need_to_run_on_build_complete: true,
             },
+            // SpecialPowerCreate.cpp: starts its object's special powers'
+            // countdowns as it is built.
+            _ if nugget.name == b"SpecialPowerCreate" => ModuleState::Create {
+                need_to_run_on_build_complete: true,
+            },
             ModuleData::SupplyWarehouseDockUpdate(d) => ModuleState::Dock(Box::new(
                 crate::dock::Dock::new(&d.dock, true, d.starting_boxes),
             )),

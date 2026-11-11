@@ -7357,6 +7357,33 @@ validation are not ported.
      a successful attack path. The first recorded mismatch in 366648
      moves from 9900 to 10000; the other replays are unchanged.
 
+194. `SpecialPowerCreate::onBuildComplete` calls `onSpecialPowerCreation`
+     on each of its object's special-power modules, once
+     (`GeneralsMD/.../Object/Create/SpecialPowerCreate.cpp:58-73` in the
+     community checkout). The `SpecialPowerModule` constructor starts no
+     countdown for an object under construction, so with
+     `RETAIL_COMPATIBLE_CRC` its `m_availableOnFrame` stays 0
+     (`community-SpecialPowerModule.cpp:97-124`). Only
+     `onSpecialPowerCreation`'s `startPowerRecharge` makes a built
+     superweapon wait its reload time
+     (`community-SpecialPowerModule.cpp:209-225, 406-441`). The port's
+     `on_build_complete` had this branch, but the module was never given
+     the create state that marks `m_needToRunOnBuildComplete`, so the
+     branch never ran. Every structure built with a superweapon was ready
+     at once, unless a pause had held it back. In 05-01-50 the AI player's
+     Particle Cannon Uplink 861 finishes building at frame 9899. At 9900
+     the port's `SKIRMISH_SPECIAL_POWER_READY` found it ready
+     (`community-ScriptConditions.cpp:1906-1951`), and
+     `doSkirmishFireSpecialPowerAtMostCost` drew
+     `computeSuperweaponTarget`'s grid direction
+     (`community-ScriptActions.cpp:4225-4295`,
+     `community-AIPlayer.cpp:1174-1240`). Retail's RNG log has no such
+     draw, so every later draw moved by one. `SpecialPowerCreate` now
+     takes the create state. The placement census counts its 52 modules
+     as ported, not unported. The first recorded mismatch moves from 9900
+     to 10900 in 05-01-50, from 11100 to 11700 in 00-03-45, and from
+     10200 to 12500 in 00-41-30. The other replays are unchanged.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from
