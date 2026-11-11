@@ -1955,6 +1955,27 @@ pub(crate) fn update(
     })
 }
 
+/// `PhysicsBehavior::setAngles(yaw, 0, 0)` (`ea-PhysicsUpdate.cpp:1082-1093`):
+/// a fresh identity at the object's position, pre-rotated in place, set as
+/// the whole transform. Unlike `setOrientation`'s cross products, the
+/// pre-rotations leave a signed zero in the matrix that the transform CRC
+/// sees.
+pub(crate) fn set_angles_yaw(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    yaw: f32,
+) -> io::Result<()> {
+    let r = set_angles_yaw_roll(yaw, 0.0);
+    let pos = list.objects[object].position;
+    let mut m = crate::art::Matrix3D::IDENTITY;
+    for (row, (rot, t)) in m.0.iter_mut().zip(r.iter().zip(pos)) {
+        row[..3].copy_from_slice(rot);
+        row[3] = t;
+    }
+    crate::object::set_transform_matrix(list, ctx, object, &m)
+}
+
 /// `Matrix3D::setAngles` with no pitch: the yaw, then a roll about the
 /// local x axis. `handleBounce` uses roll zero for an upright z axis and PI
 /// for one at or below zero.

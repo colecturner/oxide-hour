@@ -680,3 +680,59 @@ fn a_battle_bus_first_death_throws_spins_and_hurts_its_riders() {
         }
     });
 }
+
+/// The fling turns the body with `physics->setAngles(orientation, 0, 0)`
+/// (`ea-SlowDeathBehavior.cpp:308-309`), whose in-place pre-rotations
+/// (`ea-PhysicsUpdate.cpp:1082-1093`) leave a negative zero in the z column
+/// when the yaw faces backwards; `setOrientation`'s cross products would
+/// not. The transform CRC sees it: in `05-01-50` a flung tunnel defender's
+/// `-0` at row 1, column 2 is the frame-8199 difference.
+#[test]
+fn a_flung_body_is_turned_by_set_angles_with_its_signed_zeros() {
+    with_game(|list, ctx| {
+        let team = some_team(ctx);
+        let mut backwards = [false; 2];
+        for i in 0..12 {
+            let object = spawn(
+                list,
+                ctx,
+                b"Flung",
+                team,
+                [100.0 + 10.0 * i as f32, 100.0, 0.0],
+            );
+            ctx.frame = 7 + i;
+            attempt_damage(list, ctx, object, &lethal()).unwrap();
+            let o = &list.objects[object];
+            let r = o.rotation.expect("setAngles sets the whole transform");
+            let (cos, sin) = (r[0][0], r[1][0]);
+            let back = cos < 0.0;
+            let z_column = |bits: u32| {
+                if bits == 0x8000_0000 {
+                    "-0"
+                } else if bits == 0 {
+                    "+0"
+                } else {
+                    "?"
+                }
+            };
+            assert_eq!(
+                (
+                    z_column(r[0][2].to_bits()),
+                    z_column(r[1][2].to_bits()),
+                    r[2]
+                ),
+                (
+                    if back && sin > 0.0 { "-0" } else { "+0" },
+                    if back && sin < 0.0 { "-0" } else { "+0" },
+                    [0.0, 0.0, 1.0]
+                ),
+                "yaw {}",
+                o.orientation
+            );
+            if back {
+                backwards[usize::from(sin > 0.0)] = true;
+            }
+        }
+        assert_eq!(backwards, [true, true], "both backward quadrants are flung");
+    });
+}

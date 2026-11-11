@@ -6969,6 +6969,18 @@ validation are not ported.
      port left it at 2147483630. The replay's first recorded mismatch
      moves from 4300 to 6000. `privateAttackPosition`'s matching
      forwarding is not ported yet.
+173. A flung slow death turns the body with
+     `physics->setAngles(orientation, 0, 0)` (`ea-SlowDeathBehavior.cpp`
+     308-309), not `setOrientation`. `setAngles` sets a whole new transform:
+     an identity at the object's position, then `In_Place_Pre_Rotate_X(-0)`,
+     `_Y(0)` and `_Z(yaw)` (`ea-PhysicsUpdate.cpp:1082-1093`). Those
+     pre-rotations leave a negative zero in the z column when the yaw faces
+     backwards (row 0 when its sine is positive, row 1 when negative), and
+     the transform CRC sees the sign. The port used `setOrientation`, whose
+     cross products keep both zeros positive. In `05-01-50` a tunnel
+     defender, 1060, was flung at frame 8199 with a yaw of about -1.85, and
+     its row 1, column 2 was `-0` in retail and `+0` in the port. The
+     replay's first recorded mismatch moves from 8200 to 8700.
 
 ## Evidence and limitations
 

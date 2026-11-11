@@ -14,8 +14,7 @@ use crate::destroy::destroy_object;
 use crate::game_logic::is_kind_of;
 use crate::module::{slow_death, ModuleKind, ModuleState};
 use crate::object::{
-    layer_for_destination, set_orientation, set_position, NewObjectContext, ObjectList,
-    LAYER_GROUND,
+    layer_for_destination, set_position, NewObjectContext, ObjectList, LAYER_GROUND,
 };
 use crate::physics::{apply_force, physics_module, ALLOW_BOUNCE, ALLOW_TO_FALL};
 use crate::properties::set_disabled;
@@ -269,7 +268,9 @@ fn begin_slow_death(
             p.extra_bounciness = -1.0;
             p.extra_friction = -3.0 * (1.0 / 30.0);
             p.flags |= ALLOW_BOUNCE;
-            set_orientation(
+            // `physics->setAngles(orientation, 0, 0)`
+            // (`ea-SlowDeathBehavior.cpp:308-309`), not `setOrientation`.
+            crate::physics::set_angles_yaw(
                 list,
                 ctx,
                 object,
