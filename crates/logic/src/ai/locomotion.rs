@@ -1525,17 +1525,21 @@ pub(crate) fn circle_over_position(
     let o = &list.objects[object];
     let maintain = locomotor.maintain_pos;
     let (dx, dy) = (maintain[0] - o.position[0], maintain[1] - o.position[1]);
-    let mut angle = if dx.abs() < TINY_EPSILON && dy.abs() < TINY_EPSILON {
-        o.orientation
-    } else {
-        atan2(dy, dx)
-    };
+    let near_zero = dx.abs() < TINY_EPSILON && dy.abs() < TINY_EPSILON;
     let mut aim_dir = PI - PI / 8.0;
     if turn_radius < 0.0 {
         turn_radius = -turn_radius;
         aim_dir = -aim_dir;
     }
-    angle += aim_dir;
+    // `angleTowardMaintainPos += aimDir` adds to the `FPATAN` result still
+    // on the x87 stack, so the sum rounds once (replay 15-07-24's raptor
+    // 547 at frame 6725 turns toward 409FCD47, not the twice-rounded
+    // 409FCD46).
+    let angle = if near_zero {
+        o.orientation + aim_dir
+    } else {
+        atan2_diff(dy, dx, -aim_dir)
+    };
     let desired = [
         maintain[0]
             + iron_dunes_core::fast_math::x87_mul_ext(

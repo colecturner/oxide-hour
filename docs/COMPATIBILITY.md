@@ -6657,6 +6657,11 @@ validation are not ported.
      `OpenContain::isEnclosingContainerFor`, always true, and moves its
      riders to the point's position. A Listening Outpost's first payload
      rider keeps its own orientation (replay 12-11-35, frame 5794).
+143. `Locomotor::maintainCurrentPosition` circles a hovering aircraft by
+     `angleTowardMaintainPos = atan2(dy, dx)` then `+= aimDir`. The sum
+     adds to the `FPATAN` result still in an x87 register, so it rounds
+     to `Real` once rather than after each step. Replay 15-07-24's raptor
+     547 aims at 409FCD47 at frame 6725, not 409FCD46.
 
 ## Evidence and limitations
 
