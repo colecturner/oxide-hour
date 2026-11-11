@@ -785,10 +785,12 @@ fn is_able_to_use_weapon_against(
 
 /// The full `CanAttackResult` of `WeaponSet::getAbleToUseWeaponAgainstTarget`,
 /// which its spawner branch needs: there a slave must be `Possible` now,
-/// not only after moving. The current weapon is the primary, as nothing has
-/// changed it yet, and that one alone is tested for range. A weapon set
-/// whose damage weapons can hit with one that estimates damage; else a
-/// passenger allowed to fire who can; else a spawner any of whose slaves can.
+/// not only after moving. Only the current weapon (`m_weapons[m_curWeapon]`,
+/// `ea-WeaponSet.cpp:645-677`) is tested for range: a weapon lock, such as
+/// an assisting Patriot's on its assist weapon, makes that slot the one
+/// tested. A weapon set whose damage weapons can hit with one that
+/// estimates damage; else a passenger allowed to fire who can; else a
+/// spawner any of whose slaves can.
 fn able_to_use_weapon_against(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -801,7 +803,7 @@ fn able_to_use_weapon_against(
     let o = &list.objects[source];
     let thing = &ctx.things.templates[o.template];
     let mut within_range = false;
-    if let Some(weapon) = weapons[0] {
+    if let Some(weapon) = weapons.get(o.weapon_set.current).copied().flatten() {
         if total_anti & anti != 0 {
             // A rider of an enclosing garrison is tested as if at the free
             // fire point closest to the victim; with none free, as never

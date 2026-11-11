@@ -6826,6 +6826,24 @@ validation are not ported.
      disc of radius 8 cells around cell (46,51). Retail's partition shroud
      rows 43-59 at frame 6624 match the port with that disc taken away.
      The replay's first recorded mismatch moves from 6700 to 7300.
+164. `WeaponSet::getAbleToUseWeaponAgainstTarget` tests only the current
+     weapon, `m_weapons[m_curWeapon]`, for range; an immobile shooter, a
+     weapon spawner or a contained one whose current weapon is out of
+     range cannot attack (`ea-WeaponSet.cpp:645-683`). The port always
+     tested the primary. `AssistedTargetingUpdate::assistAttack` locks
+     the assist weapon (slot 1) before its `aiAttackObject`, so an
+     assisting Patriot's attack checks the assist weapon's range. In
+     15-07-24, EMP Patriot 442 was asked at frame 6853 to assist on a
+     rebel 346 away. The assist weapon's 450 reaches it and the primary's
+     range does not. The port's attack therefore failed in
+     `cannotPossiblyAttackObject` and 442 stayed idle. Retail fired assist
+     missile 598 at 6854, so 442 was no longer free to assist the next
+     request, and the next request's objects took different IDs. The
+     replay's first recorded mismatch moves from 6900 to 8200.
+     Separately, falling `GenericDebris` z drifts by an ulp in the or16
+     oracle (576 from 6740, then 584 and 586) while the recorded CRC at
+     6800 agrees with the port, so treat that drift as an oracle artefact,
+     like the shell drift in note 162.
 
 ## Evidence and limitations
 
