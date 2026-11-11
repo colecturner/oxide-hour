@@ -3839,6 +3839,9 @@ pub(crate) fn do_pathfind(
                 let (position, layer) = (last.position, last.layer);
                 update_goal(list, ctx, object, position, layer)?;
             }
+            // `computeAttackPath` destroyed the old path, which cleared the
+            // flag; the new one is an attack path (`ea-AIUpdate.cpp:441-453`).
+            ai_mut(list, object, module).is_attack_path = true;
             return Ok(());
         }
         ai_mut(list, object, module).is_attack_path = false;
@@ -4142,7 +4145,9 @@ fn source_ai() -> CommandSource {
 }
 
 /// `AIUpdateInterface::destroyPath`, its goal cleared through the virtual
-/// `setLocomotorGoalNone` (a jet taking off flies on ahead).
+/// `setLocomotorGoalNone` (a jet taking off flies on ahead). The path it
+/// had is no longer an attack path (`ea-AIUpdate.cpp:2025-2036`), so an
+/// approach left without one stops again as soon as it can fire.
 pub(crate) fn destroy_path(list: &mut ObjectList, object: usize, module: usize) {
     clear_path(ai_mut(list, object, module));
     super::jet::set_locomotor_goal_none(list, object, module);
@@ -4153,6 +4158,7 @@ pub(crate) fn destroy_path(list: &mut ObjectList, object: usize, module: usize) 
 pub(crate) fn clear_path(state: &mut crate::module::AiState) {
     state.path = None;
     state.waiting_for_path = false;
+    state.is_attack_path = false;
     state.locomotor_goal = LocomotorGoalType::None;
 }
 

@@ -7334,6 +7334,29 @@ validation are not ported.
      00-31-22's first recorded mismatch moves from 9600 to 9800; the
      other replays are unchanged.
 
+193. `AIUpdateInterface::destroyPath` clears `m_isAttackPath` along with
+     the path (`reference/ea-AIUpdate.cpp:2025-2036`), and the movement
+     completed branch of `update` destroys the path the same way
+     (`reference/ea-AIUpdate.cpp:1040-1048`). `doPathfind` sets the flag
+     again after a successful `computeAttackPath`, which destroys the old
+     path first (`reference/ea-AIUpdate.cpp:441-453`). The port's
+     `destroy_path` and movement completion kept the flag.
+     `AIAttackApproachTargetState::updateInternal` reads it on every update
+     to choose whether to stop as soon as the weapon is in range and in
+     view (`reference/ea-AIStates.cpp:2673-2701`).
+     `privateMoveAwayFromUnit` destroys the unit's path before taking the
+     move-away path (`reference/ea-AIUpdate.cpp:3251-3256`). In 366648,
+     tunnel defender 2558 was approaching Dragon tank 1235 on an attack
+     path. At frame 9895 it was asked to move out of the way while already
+     moving away, and the temporary state's exit lost the new path. At
+     9896 retail aimed at once, since it was in range and in view, and
+     logged its `outOfWeaponRangeObject` check. The port still read an
+     attack path, asked for another one and walked on, so the pathfinder
+     queue differed from 9897. Both `destroy_path` and movement
+     completion now clear the flag, and `doPathfind` sets it again after
+     a successful attack path. The first recorded mismatch in 366648
+     moves from 9900 to 10000; the other replays are unchanged.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from

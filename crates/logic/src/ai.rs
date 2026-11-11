@@ -350,8 +350,10 @@ fn complete_movement(
 ) -> io::Result<()> {
     let ai = ai_mut(list, object, module);
     ai.queue_for_path_frame = 0;
+    // `destroyPath` (`ea-AIUpdate.cpp:1047, 2025-2036`).
     ai.path = None;
     ai.waiting_for_path = false;
+    ai.is_attack_path = false;
     jet::set_locomotor_goal_none(list, object, module);
     list.objects[object].module_conditions &= !crate::art::condition_bit("MOVING");
     if let Some(mut goal) = goal_position(list, ctx, object) {
