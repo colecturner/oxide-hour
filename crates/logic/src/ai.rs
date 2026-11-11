@@ -2064,7 +2064,11 @@ fn calc_lift_to_use(
 /// `PhysicsBehavior::applyMotiveForce`: the force is taken whole (the
 /// motive force has expired for it), as an acceleration over the mass,
 /// and wakes the physics module next frame unless it is awake; then the
-/// object is motive for `MOTIVE_FRAMES`, a third of a second.
+/// object is motive for `MOTIVE_FRAMES`, a third of a second. A force with
+/// a NaN component is dropped by `applyForce`, without waking the module,
+/// but the object still becomes motive (`ea-PhysicsUpdate.cpp:322-327,
+/// 419-424`): a tread locomotor that once stopped on its goal holds a NaN
+/// `m_brakingFactor` (0/0), and its next braking force is NaN.
 pub(crate) fn apply_motive_force(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -2073,6 +2077,13 @@ pub(crate) fn apply_motive_force(
     force: [f32; 3],
 ) {
     let now = ctx.frame;
+    if force.iter().any(|f| f.is_nan()) {
+        let ModuleState::Physics(p) = &mut list.objects[object].modules[module].state else {
+            unreachable!("a physics module");
+        };
+        p.motive_force_expires = now + MOTIVE_FRAMES;
+        return;
+    }
     // `applyForce` divides by `getMass`, which adds the contained mass.
     let mass_inv = 1.0 / crate::physics::get_mass(list, ctx, object);
     let ModuleState::Physics(p) = &mut list.objects[object].modules[module].state else {

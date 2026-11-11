@@ -7234,6 +7234,28 @@ validation are not ported.
      past zero; retail kept both at 0.1 and the port destroyed them. The
      replay's first recorded mismatch moves from 8200 to 9900, and
      12-11-35's from 11400 to 13200; the other replays are unchanged.
+189. `Locomotor::moveTowardsPositionTreads` sets `m_brakingFactor =
+     slowDownDist/onPathDistToGoal` while braking
+     (`ea-Locomotor.cpp:1231-1235`). When a tank stops exactly on its goal,
+     both are zero, so the factor becomes NaN and stays NaN on the
+     locomotor. The next time the tank brakes outside that branch,
+     `-m_brakingFactor*getBraking()` is a NaN acceleration force. Every
+     locomotor then clamps it with `if (fabs(accelForce) >
+     fabs(maxForceNeeded)) accelForce = maxForceNeeded;`
+     (`ea-Locomotor.cpp:1266, 1505, 1696, 1829, 2416, 2577`). That
+     compiles to `fcompp` of |maxForceNeeded| against |accelForce| and
+     `test ah,0x1`, which also takes the branch when the compare is
+     unordered (0x605e23 and, for `moveTowardsPositionOther`, 0x608f26 in
+     the community build; the same in the build that tracks the
+     recordings). So a NaN force becomes the finite `maxForceNeeded`. The
+     port's `>` was false for NaN and kept it, and
+     `PhysicsBehavior::applyMotiveForce` added it. Retail's `applyForce`
+     would drop a NaN force anyway (`ea-PhysicsUpdate.cpp:324-327`); the
+     port now does that too, while still marking the object motive. In
+     00-03-45 Scorpion 942, which had stopped on its goal at frame 4334,
+     braked at frame 9905. The port moved it to a NaN position, so it
+     went off the map and froze. Retail slowed it down. The replay's
+     first recorded mismatch moves from 10000 to 11100.
 
 ## Evidence and limitations
 

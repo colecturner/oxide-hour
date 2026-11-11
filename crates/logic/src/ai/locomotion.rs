@@ -1149,9 +1149,7 @@ fn move_towards_position_legs(
         let acceleration = if speed_delta > 0.0 { max_accel } else { -brake };
         let mut accel_force = mass * acceleration;
         let max_force_needed = mass * speed_delta;
-        if accel_force.abs() > max_force_needed.abs() {
-            accel_force = max_force_needed;
-        }
+        accel_force = clamp_accel_force(accel_force, max_force_needed);
         let dir = unit_direction_2d(&list.objects[object]);
         let force = [accel_force * dir[0], accel_force * dir[1], 0.0];
         apply_motive_force(list, ctx, object, p, force);
@@ -1271,9 +1269,7 @@ fn move_towards_position_climb(
         };
         let mut accel_force = mass * acceleration;
         let max_force_needed = mass * speed_delta;
-        if accel_force.abs() > max_force_needed.abs() {
-            accel_force = max_force_needed;
-        }
+        accel_force = clamp_accel_force(accel_force, max_force_needed);
         let dir = unit_direction_2d(&list.objects[object]);
         let force = [accel_force * dir[0], accel_force * dir[1], 0.0];
         apply_motive_force(list, ctx, object, p, force);
@@ -1304,9 +1300,7 @@ pub(super) fn stop_hovering(
         let acceleration = if speed_delta > 0.0 { max_accel } else { -brake };
         let mut accel_force = mass * acceleration;
         let max_force_needed = mass * speed_delta;
-        if accel_force.abs() > max_force_needed.abs() {
-            accel_force = max_force_needed;
-        }
+        accel_force = clamp_accel_force(accel_force, max_force_needed);
         let dir = unit_direction_2d(&list.objects[object]);
         let force = [accel_force * dir[0], accel_force * dir[1], 0.0];
         apply_motive_force(list, ctx, object, p, force);
@@ -1505,9 +1499,7 @@ fn move_towards_position_wheels(
         };
         let mut accel_force = mass * acceleration;
         let max_force_needed = mass * speed_delta;
-        if accel_force.abs() > max_force_needed.abs() {
-            accel_force = max_force_needed;
-        }
+        accel_force = clamp_accel_force(accel_force, max_force_needed);
         let dir = unit_direction_2d(&list.objects[object]);
         let force = [accel_force * dir[0], accel_force * dir[1], 0.0];
         apply_motive_force(list, ctx, object, p, force);
@@ -1639,9 +1631,7 @@ fn move_towards_position_other(
         let acceleration = if speed_delta > 0.0 { max_accel } else { -brake };
         let mut accel_force = mass * acceleration;
         let max_force_needed = mass * speed_delta;
-        if accel_force.abs() > max_force_needed.abs() {
-            accel_force = max_force_needed;
-        }
+        accel_force = clamp_accel_force(accel_force, max_force_needed);
         let force = [accel_force * dir[0], accel_force * dir[1], 0.0];
         apply_motive_force(list, ctx, object, p, force);
     }
@@ -1734,9 +1724,7 @@ fn move_towards_position_treads(
         };
         let mut accel_force = mass * acceleration;
         let max_force_needed = mass * speed_delta;
-        if accel_force.abs() > max_force_needed.abs() {
-            accel_force = max_force_needed;
-        }
+        accel_force = clamp_accel_force(accel_force, max_force_needed);
         let dir = unit_direction_2d(&list.objects[object]);
         let force = [accel_force * dir[0], accel_force * dir[1], 0.0];
         apply_motive_force(list, ctx, object, p, force);
@@ -1744,11 +1732,40 @@ fn move_towards_position_treads(
     Ok(())
 }
 
+/// `if (fabs(accelForce) > fabs(maxForceNeeded)) accelForce =
+/// maxForceNeeded;`, as every locomotor compiles it: `fcompp` of
+/// |maxForceNeeded| against |accelForce| and `test ah,0x1`, which also
+/// takes the branch when the compare is unordered (0x605e23, 0x608f26 in
+/// the community build; the same at 0x604850 and 0x60747a in the one
+/// tracking the recordings). So a NaN force, from the NaN `m_brakingFactor`
+/// a tread locomotor keeps after a 0/0 when it stopped on its goal, becomes
+/// `maxForceNeeded`.
+fn clamp_accel_force(accel_force: f32, max_force_needed: f32) -> f32 {
+    match max_force_needed.abs().partial_cmp(&accel_force.abs()) {
+        Some(std::cmp::Ordering::Less) | None => max_force_needed,
+        _ => accel_force,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::pathfind::layer::PathfindLayer;
     use crate::pathfind::{CellType, PathfindCell, Pathfinder};
+
+    /// In 00-03-45 Scorpion 942 had stopped on its goal earlier, leaving a
+    /// NaN `m_brakingFactor` (0/0); at frame 9905 its tread locomotor
+    /// braked with that factor. Retail's unordered compare clamps the NaN
+    /// force to `maxForceNeeded`, so the tank slows down instead of being
+    /// flung to a NaN position and off the map.
+    #[test]
+    fn a_nan_locomotor_force_is_clamped_to_the_force_needed() {
+        assert_eq!(clamp_accel_force(f32::NAN, -2.5), -2.5);
+        assert_eq!(clamp_accel_force(-3.0, -2.5), -2.5);
+        assert_eq!(clamp_accel_force(1.5, 2.5), 1.5);
+        assert_eq!(clamp_accel_force(2.5, -2.5), 2.5);
+        assert!(clamp_accel_force(1.0, f32::NAN).is_nan());
+    }
 
     /// `Matrix3D::Rotate_Vector` (0x8b7150) adds row 0's z and y products
     /// before its x product: Kana's missile 413 turning at frame 3516 has
