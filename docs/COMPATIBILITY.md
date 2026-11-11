@@ -6922,6 +6922,26 @@ validation are not ported.
      new path and its old one carried it forward with a pivot turn. The
      port braked at the end, and 552 diverged from 8002. The replay's
      first recorded mismatch moves from 8100 to 8200.
+170. `AIUpdateInterface::getGoalObject` is the AI state machine's own goal
+     (`AIUpdate.h:655`). An attack move's attack keeps its victim on the
+     attack move's sub-machine (`m_attackMoveMachine->setGoalObject`,
+     `ea-AIStates.cpp:3641-3646`), and `privateAttackMoveToPosition`
+     clears the outer machine first (`ea-AIUpdate.cpp:3593`), so the
+     outer goal names no victim. `TurretAIAimTurretState::update`'s
+     `isPrimaryEnemy` is therefore false. The turret aim fails while no
+     controlled weapon is in range (`ea-TurretAI.cpp:997-1020`). The
+     pursue state hands the turret its victim on entry, but the turret
+     stays still until the victim comes into range. The port took the
+     attack move's victim as the goal object. In 18-13-02, Scorpion 633
+     went after 350 at frame 7180, and the port's turret began turning
+     at once. Retail's turret stayed at 0 until 7214 and then turned one
+     step (-0.058178, 100 degrees a second). The Scorpion fired at 7215,
+     so missile 752's launch yaw differed by 0.002 radians from 7216
+     (the turret angle is not in the object CRC). The replay's first
+     recorded mismatch moves from 7300 to 9000, and 12-11-35's from 9300
+     to 9700. The same goal feeds the hijacker/collide, crate, minefield
+     and rider-validity checks, which now also see no goal during an
+     attack move, as retail does.
 
 ## Evidence and limitations
 

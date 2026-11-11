@@ -28,8 +28,7 @@ use crate::death::status_bit;
 use crate::game_logic::is_kind_of;
 use crate::minefield::bounding_circle_radius;
 use crate::module::{
-    AiCommand, AiStateId, AttackMoveToState, AttackStage, AttackState, CommandSource,
-    LocomotorGoalType, TurretState,
+    AiCommand, AiStateId, AttackStage, AttackState, CommandSource, LocomotorGoalType, TurretState,
 };
 use crate::object::{
     find_weapon_template_set, NewObjectContext, ObjectId, ObjectList, INVALID_ID,
@@ -79,14 +78,13 @@ pub(super) fn attack(list: &mut ObjectList, object: usize, module: usize) -> &mu
     }
 }
 
-/// `AIUpdateInterface::getGoalObject`, which only an attack sets so far.
+/// `AIUpdateInterface::getGoalObject`: the AI machine's own goal, which an
+/// attack sets. An attack move's, hunt's or guard's attack keeps its victim
+/// on its own sub-machine, so the AI machine's goal stays as the command left
+/// it (`privateAttackMoveToPosition` clears it, `AIUpdate.cpp:3593`).
 pub(crate) fn goal_object(list: &ObjectList, object: usize, module: usize) -> ObjectId {
     match ai(list, object, module).machine.as_ref().map(|m| &m.state) {
         Some(AiStateId::Attack(state)) => state.goal,
-        Some(AiStateId::AttackMoveTo(AttackMoveToState {
-            attack: Some(state),
-            ..
-        })) => state.goal,
         Some(_) => ai(list, object, module)
             .machine
             .as_ref()
