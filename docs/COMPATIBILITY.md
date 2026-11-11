@@ -6709,6 +6709,11 @@ validation are not ported.
      reads the ground beyond the deck's end, so a narrow bank cell stops
      the line and the search takes its own diagonal. That moves the path's
      nodes and every marcher's formation waypoint (Kana, frame 6877).
+152. `Locomotor::fixInvalidPosition` normalizes its correction by
+     multiplying by the length's reciprocal, not by dividing. The
+     velocity oracle (`generalszh-or16-vel.exe`) shows a fire wall
+     segment's push to the last bit only that way. With this change the
+     Kana replay matches all 78 CRC checks to its end at frame 8028.
 
 ## Evidence and limitations
 

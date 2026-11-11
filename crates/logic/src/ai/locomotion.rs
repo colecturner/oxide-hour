@@ -322,25 +322,47 @@ fn fix_invalid_position(
         return false;
     }
     let mass = crate::physics::get_mass(list, ctx, object);
+    let vel = physics(list, object, p).vel;
+    let Some((push, correction)) = invalid_position_forces(dx, dy, mass, vel) else {
+        return false;
+    };
+    if let Some(push) = push {
+        apply_motive_force(list, ctx, object, p, push);
+    }
+    apply_motive_force(list, ctx, object, p, correction);
+    true
+}
+
+/// `fixInvalidPosition`'s forces for a push of `dx`, `dy` cells: none when
+/// already moving out at more than a quarter; else first, when moving
+/// in, a push out by the root of that speed, then the correction. The
+/// compiled `Coord3D::normalize` multiplies by the length's reciprocal
+/// (the velocity oracle's bits, Kana frame 7161).
+fn invalid_position_forces(
+    dx: i32,
+    dy: i32,
+    mass: f32,
+    vel: [f32; 3],
+) -> Option<(Option<[f32; 3]>, [f32; 3])> {
     let correction = [dx as f32 * mass / 5.0, dy as f32 * mass / 5.0, 0.0];
     let len = (correction[0] * correction[0] + correction[1] * correction[1]).sqrt();
     let mut normalized = correction;
     if len != 0.0 {
-        normalized = [correction[0] / len, correction[1] / len, 0.0];
+        let inv = 1.0 / len;
+        normalized = [correction[0] * inv, correction[1] * inv, 0.0];
     }
-    let vel = physics(list, object, p).vel;
     let mut dot = vel[0] * normalized[0] + vel[1] * normalized[1];
     if dot > 0.25 {
-        return false;
+        return None;
     }
+    let mut push = None;
     if dot < 0.0 {
         dot = (-dot).sqrt();
         normalized[0] *= dot * mass;
         normalized[1] *= dot * mass;
-        apply_motive_force(list, ctx, object, p, normalized);
+        push = Some(normalized);
     }
-    apply_motive_force(list, ctx, object, p, correction);
-    true
+    Some((push, correction))
 }
 
 /// One `pivot` CRCDEBUG matrix line (`-LogObjectCRCs` oracle): the 12
@@ -1827,5 +1849,25 @@ mod tests {
                 [0xBE2C_F57E, 0x0000_0000, 0x3F7C_5264, 0x4154_F1F0],
             ]
         );
+    }
+}
+
+#[cfg(test)]
+mod invalid_position_tests {
+    use super::invalid_position_forces;
+
+    /// Kana frame 7161: a fire wall segment two cells into invalid ground
+    /// on each axis, drifting in. The push matches the velocity oracle
+    /// only with the reciprocal normalize (`41FEA41E`, not `41FEA41D`).
+    #[test]
+    fn an_invalid_position_push_normalizes_by_the_reciprocal() {
+        let vel = [f32::from_bits(0xBF52A5ED), f32::from_bits(0xBEA59653), 0.0];
+        let (push, correction) = invalid_position_forces(2, 2, 50.0, vel).expect("forces");
+        assert_eq!(correction, [20.0, 20.0, 0.0]);
+        let push = push.expect("moving in, it is pushed out first");
+        assert_eq!(push[0].to_bits(), 0x41FE_A41E);
+        assert_eq!(push[1].to_bits(), 0x41FE_A41E);
+        let accel = push[0] * (1.0 / 50.0) + correction[0] * (1.0 / 50.0);
+        assert_eq!(accel.to_bits(), 0x3F84_AF66);
     }
 }
