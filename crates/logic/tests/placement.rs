@@ -1359,10 +1359,12 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     // them from the unported count to the ported one. 3db6183 gave
     // PowerPlantUpdate its m_extended state and 93050b9 gave
     // BunkerBusterBehavior its m_victimID, moving 440 modules from the
-    // scheduled count to the ported one.
+    // scheduled count to the ported one. 3e4be8e ported RepairDockUpdate
+    // as a dock, moving its 690 modules from the unported count to the
+    // ported one.
     assert_eq!(
         (heap, ported, scheduled, unported),
-        (637_964, 454_736, 16_998, 166_804)
+        (637_964, 455_426, 16_998, 166_114)
     );
     assert_eq!((locomotors, turrets, idle), (11_420, 3_810, 11_762));
     assert_eq!(upgraded, 2_170);
