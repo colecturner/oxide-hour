@@ -332,8 +332,8 @@ pub enum ModuleState {
     },
     /// `DockUpdate` on a supply warehouse or center.
     Dock(Box<crate::dock::Dock>),
-    /// A create module's `CreateModule` part: `GrantUpgradeCreate` and
-    /// `SupplyCenterCreate`.
+    /// A create module's `CreateModule` part: `GrantUpgradeCreate`,
+    /// `LockWeaponCreate` and `SupplyCenterCreate`.
     Create {
         need_to_run_on_build_complete: bool,
     },
@@ -2491,6 +2491,10 @@ impl Module {
             },
             // GrantUpgradeCreate.cpp: granted as it is built.
             ModuleData::GrantUpgradeCreate(_) => ModuleState::Create {
+                need_to_run_on_build_complete: true,
+            },
+            // LockWeaponCreate.cpp: locks its slot as it is built.
+            ModuleData::LockWeaponCreate(_) => ModuleState::Create {
                 need_to_run_on_build_complete: true,
             },
             // SupplyCenterCreate.cpp: known to the players as it is built.

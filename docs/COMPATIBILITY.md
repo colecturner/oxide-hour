@@ -6632,6 +6632,11 @@ validation are not ported.
      bits, so a search whose costs pass 65535 wraps them and the cell
      sorts to the open list's head. Replay 12-11-35 frame 4665 (a 12658-cell
      search, against 14659 unwrapped) depends on it.
+139. `LockWeaponCreate::onBuildComplete` locks its `SlotToLock`
+     permanently, so a built ranger never runs `chooseBestWeaponForTarget`'s
+     choice until a switch-weapons command changes the slot. Without it, the
+     port's AirF ranger 321 in replay 18-13-02 chose its flashbang over its
+     rifle at frame 4858. Golden also passed its frame-9565 divergence.
 
 ## Evidence and limitations
 

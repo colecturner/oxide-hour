@@ -759,8 +759,9 @@ pub(crate) fn grant_upgrade(
 }
 
 /// `onBuildComplete` of an object's create modules, for map objects made
-/// as if built: each runs once. Only `GrantUpgradeCreate`'s and
-/// `SupplyCenterCreate`'s, adding it to every player's manager, are ported.
+/// as if built: each runs once. Only `GrantUpgradeCreate`'s,
+/// `LockWeaponCreate`'s and `SupplyCenterCreate`'s, adding it to every
+/// player's manager, are ported.
 pub fn on_build_complete(
     list: &mut ObjectList,
     object: usize,
@@ -789,6 +790,17 @@ pub fn on_build_complete(
         }
         if let Some(ModuleData::GrantUpgradeCreate(d)) = module_data(list, ctx, object, module) {
             grant_upgrade(list, object, &d.upgrade_name, ctx)?;
+        }
+        // `LockWeaponCreate::onBuildComplete`: `Object::setWeaponLock(slot,
+        // LOCKED_PERMANENTLY)`. The original's constructor had already made
+        // the weapon set; the port loads it on first use.
+        if let Some(ModuleData::LockWeaponCreate(d)) = module_data(list, ctx, object, module) {
+            crate::ai::attack::update_weapon_set(list, ctx, object);
+            crate::weapon::set_weapon_lock(
+                &mut list.objects[object].weapon_set,
+                d.slot_to_lock,
+                crate::weapon::WeaponLock::Permanently,
+            );
         }
         let o = &list.objects[object];
         let special_power_create = matches!(

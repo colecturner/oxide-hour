@@ -90,6 +90,31 @@ Object StatusTank
   Geometry = CYLINDER
   GeometryMajorRadius = 5
 End
+Weapon TestRifle
+  PrimaryDamage = 5.0
+  AttackRange = 100.0
+End
+Weapon TestGrenade
+  PrimaryDamage = 40.0
+  AttackRange = 100.0
+End
+Object LockedRanger
+  KindOf = INFANTRY
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  WeaponSet
+    Conditions = None
+    Weapon = PRIMARY TestRifle
+    Weapon = SECONDARY TestGrenade
+  End
+  Behavior = LockWeaponCreate ModuleTag_Lock
+    SlotToLock = SECONDARY
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5
+End
 Weapon TestMineBlast
   PrimaryDamage = 0.0
   DamageType = EXPLOSION
@@ -338,5 +363,29 @@ fn status_bits_upgrade_applies_set_status_side_effects() {
             CellShroudStatus::Fogged
         );
         assert!(upgrade_executed(list, ctx, tank, b"ModuleTag_SideEffects"));
+    });
+}
+
+#[test]
+fn lock_weapon_create_locks_its_slot_permanently_once_built() {
+    use iron_dunes_logic::weapon::WeaponLock;
+    with_game(|list, ctx| {
+        let team = ctx.players.players[1].default_team.unwrap();
+        let ranger = spawn(list, ctx, b"LockedRanger", team);
+        assert_eq!(list.objects[ranger].weapon_set.lock, WeaponLock::NotLocked);
+
+        // `LockWeaponCreate::onBuildComplete`: `setWeaponLock(SECONDARY,
+        // LOCKED_PERMANENTLY)` selects the slot and keeps the lock, so
+        // `chooseBestWeaponForTarget` returns at once from then on.
+        on_build_complete(list, ranger, ctx).unwrap();
+        let set = &list.objects[ranger].weapon_set;
+        assert_eq!(set.lock, WeaponLock::Permanently);
+        assert_eq!(set.current, 1);
+
+        // `m_needToRunOnBuildComplete` is cleared: a second call does not
+        // lock again after the lock is released.
+        list.objects[ranger].weapon_set.lock = WeaponLock::NotLocked;
+        on_build_complete(list, ranger, ctx).unwrap();
+        assert_eq!(list.objects[ranger].weapon_set.lock, WeaponLock::NotLocked);
     });
 }
