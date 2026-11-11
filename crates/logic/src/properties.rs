@@ -306,7 +306,8 @@ pub fn set_disabled(
     ctx: &mut NewObjectContext<'_>,
 ) {
     // `setDisabled` is void in the original. Only a slave's unported
-    // `aiIdle` can fail, so callers that can report it use the result.
+    // `aiIdle` or a dozer's task cancel can fail, so callers that can
+    // report it use the result.
     let _ = set_disabled_result(list, index, disabled, ctx);
 }
 
@@ -374,7 +375,9 @@ pub fn set_disabled_until(
         }
     }
     if edge {
-        on_disabled_edge(list, index, ctx, true);
+        if let Err(e) = on_disabled_edge(list, index, ctx, true) {
+            error.get_or_insert(e);
+        }
     }
     match error {
         Some(error) => Err(error),
@@ -642,7 +645,9 @@ pub fn clear_disabled(
     object.disabled_till_frame[disabled] = 0;
     object.disabled_mask &= !(1 << disabled);
     if object.disabled_mask == 0 {
-        on_disabled_edge(list, index, ctx, false);
+        // Only a becoming-disabled edge cancels a dozer's task, the one
+        // step that can fail.
+        on_disabled_edge(list, index, ctx, false).expect("an enabling edge cannot fail");
     }
 }
 
@@ -714,12 +719,37 @@ fn live_slaves(list: &ObjectList, index: usize) -> Vec<usize> {
 /// stops counting, or counts again, with a power plant's upgrade (no
 /// overcharge is active yet). Every `SpyVisionUpdate` takes its module edge
 /// too. Not ported: a dozer's task.
+/// `Object::onDisabledEdge` (`ea-Object.cpp:3814-3870`): the behavior
+/// modules' own edges, then a dozer or worker becoming disabled cancels
+/// its current task, then the radar and power adjustments.
 fn on_disabled_edge(
     list: &mut ObjectList,
     index: usize,
     ctx: &mut NewObjectContext<'_>,
     becoming_disabled: bool,
-) {
+) -> io::Result<()> {
+    // The behavior modules' own `onDisabledEdge`; only `SpyVisionUpdate`
+    // overrides it among the ported modules.
+    for module in 0..list.objects[index].modules.len() {
+        if let Some(ModuleData::SpyVisionUpdate(d)) = module_data(list, ctx, index, module) {
+            let d = d.clone();
+            crate::module::spy_vision::on_disabled_edge(
+                list,
+                ctx,
+                index,
+                module,
+                &d,
+                becoming_disabled,
+            );
+        }
+    }
+    // Say goodbye to what the dozer may be building or repairing so
+    // someone else can do it (`cancelTask(getCurrentTask())`). A dying
+    // worker sinking under `DISABLED_HELD` resets its machine to idle,
+    // which sets `WEAPONSET_MINE_CLEARING_DETAIL`.
+    if becoming_disabled {
+        crate::ai::dozer::disabled_cancels_current_task(list, ctx, index)?;
+    }
     ctx.name_keys.name_to_key(b"RadarUpgrade");
     let thing = &ctx.things.templates[list.objects[index].template];
     let object = &list.objects[index];
@@ -756,19 +786,5 @@ fn on_disabled_edge(
         let player = controlling_player(list, ctx, index);
         crate::energy::adjust_power(list, ctx, player, power, !becoming_disabled);
     }
-    // The behavior modules' own `onDisabledEdge`; only `SpyVisionUpdate`
-    // overrides it among the ported modules.
-    for module in 0..list.objects[index].modules.len() {
-        if let Some(ModuleData::SpyVisionUpdate(d)) = module_data(list, ctx, index, module) {
-            let d = d.clone();
-            crate::module::spy_vision::on_disabled_edge(
-                list,
-                ctx,
-                index,
-                module,
-                &d,
-                becoming_disabled,
-            );
-        }
-    }
+    Ok(())
 }

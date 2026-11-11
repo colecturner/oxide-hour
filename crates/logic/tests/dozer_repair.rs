@@ -976,3 +976,44 @@ fn a_busy_building_dozer_does_not_make_the_ai_queue_another() {
         },
     );
 }
+
+#[test]
+fn a_repairing_worker_becoming_disabled_cancels_its_task_and_goes_idle() {
+    // `Object::onDisabledEdge` (reference/ea-Object.cpp:3820-3826): a dozer
+    // or worker becoming disabled cancels its current task, and the reset
+    // to the idle state sets `WEAPONSET_MINE_CLEARING_DETAIL`. A dying
+    // worker that starts to sink under `DISABLED_HELD` does this too.
+    const MINE_CLEARING_DETAIL: u32 = 1 << 8;
+    with_game(Vec::new(), |list, ctx, team| {
+        let damaged = spawn(list, ctx, b"Damaged", team, [100.0, 100.0, 0.0]);
+        let worker = spawn(list, ctx, b"Worker", team, [100.0, 115.0, 0.0]);
+        partition::update(list, ctx).unwrap();
+        for _ in 0..40 {
+            step(list, ctx);
+            if repair_started(list, worker, damaged) {
+                break;
+            }
+        }
+        assert!(repair_started(list, worker, damaged), "the worker repairs");
+        assert!(matches!(
+            dozer_state(list, worker).primary,
+            DozerPrimary::Repair(_)
+        ));
+        list.objects[worker].weapon_set_flags &= !MINE_CLEARING_DETAIL;
+
+        iron_dunes_logic::properties::set_disabled(
+            list,
+            worker,
+            iron_dunes_logic::properties::DISABLED_HELD,
+            ctx,
+        );
+        let d = dozer_state(list, worker);
+        assert!(d.repair_task.is_none(), "the repair is cancelled");
+        assert_eq!(d.primary, DozerPrimary::Idle);
+        assert_ne!(
+            list.objects[worker].weapon_set_flags & MINE_CLEARING_DETAIL,
+            0,
+            "the idle state's entry sets the mine-clearing weapon set"
+        );
+    });
+}

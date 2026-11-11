@@ -618,6 +618,23 @@ pub(crate) fn cancel_current_task(
     }
 }
 
+/// `Object::onDisabledEdge`'s dozer step for an object becoming disabled:
+/// a dozer or worker (`getDozerAIInterface`) with a current task cancels
+/// it (`ea-Object.cpp:3820-3826`).
+pub(crate) fn disabled_cancels_current_task(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+) -> io::Result<()> {
+    let Some(module) = ai_module(list, object) else {
+        return Ok(());
+    };
+    if ai(list, object, module).dozer.is_none() || !has_current_task(list, object, module) {
+        return Ok(());
+    }
+    cancel_current_task(list, ctx, object)
+}
+
 /// `DozerPrimaryStateMachine::resetToDefaultState`: the current state's
 /// exit, the idle state's entry, and its transitions.
 pub(crate) fn reset_primary_machine(

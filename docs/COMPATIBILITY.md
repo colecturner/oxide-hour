@@ -6792,6 +6792,25 @@ validation are not ported.
      missile 741 while moving. Retail launched it from the
      `ATTACKING|FIRING_A|MOVING` state's bone; the port used the
      FIRING_A state's bone, and the missile's transform differed at 6612.
+162. `Object::onDisabledEdge` runs the behavior modules' own edges first.
+     Then a dozer or worker (`getDozerAIInterface`) that becomes disabled
+     cancels its current task (`ea-Object.cpp:3814-3826`), and only then
+     come the radar and power adjustments. The cancel resets the primary
+     machine to idle, and idle's `onEnter` sets
+     `WEAPONSET_MINE_CLEARING_DETAIL`. A worker killed while repairing
+     reaches this when `SlowDeathBehavior` starts sinking it under
+     `DISABLED_HELD`. In 05-01-50, Demo worker 430 died at 6424 while
+     repairing a tunnel network. At 6513, when it began to sink, retail
+     gave it `WorkerMineDisarmingWeapon`; the port kept the empty weapon
+     set. The replay's first recorded mismatch moves from 6600 to 7900.
+     The community `WorkerAIUpdate::onDisabledEdge` override is not in
+     the EA source, and the port follows the EA source. Separately, the
+     or16 oracle's `ScorpionTankShell` Bezier points drift by an ulp
+     from the port's from the eighth step on, while the recorded CRCs
+     agree with the port. No change to the port's `calcFlightPath`
+     arithmetic (checked against `0x65b030`) or to `BezFwdIterator`
+     (`0x7ca930`, SSE `D3DXVec4Transform`) reproduces the oracle, so
+     treat that drift as an oracle artefact.
 
 ## Evidence and limitations
 
