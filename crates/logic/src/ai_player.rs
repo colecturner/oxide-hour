@@ -1750,6 +1750,12 @@ pub(crate) fn construct(
     let dozer_id = list.objects[dozer].id;
     list.objects[made].producer = dozer_id;
     list.objects[made].builder = dozer_id;
+    // `WorkerAIUpdate::construct` calls `exitingSupplyTruckState` here: a
+    // worker acting as a supply truck idles (drawing its idle state's sleep
+    // offset) and acts as a dozer before `newTask` looks for where to work.
+    if let Some(module) = ai_module(list, dozer) {
+        crate::ai::supply::worker_new_task_acts_as_dozer(list, ctx, dozer, module)?;
+    }
     if !is_rebuild {
         // `Money::withdraw`: no more than there is.
         let cost = calc_cost_to_build(ctx, player, plan);

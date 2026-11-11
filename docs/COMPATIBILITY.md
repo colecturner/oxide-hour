@@ -6714,6 +6714,11 @@ validation are not ported.
      velocity oracle (`generalszh-or16-vel.exe`) shows a fire wall
      segment's push to the last bit only that way. With this change the
      Kana replay matches all 78 CRC checks to its end at frame 8028.
+153. `WorkerAIUpdate::construct` calls `exitingSupplyTruckState` right
+     after making the structure, before `newTask`. A worker acting as a
+     supply truck that an AI tells to build idles there, so its idle
+     sleep-offset draw comes before the build-position search's draws,
+     not after them (366648, frame 4200).
 
 ## Evidence and limitations
 

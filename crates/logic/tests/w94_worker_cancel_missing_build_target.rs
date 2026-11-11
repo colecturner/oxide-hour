@@ -342,3 +342,52 @@ fn a_worker_whose_build_target_is_gone_moves_to_where_it_stands() {
         assert!(!temporary.busy);
     });
 }
+
+#[test]
+fn a_worker_acting_as_a_supply_truck_leaves_that_state_when_told_to_build() {
+    with_game(|list, ctx, team| {
+        let worker = spawn(list, ctx, b"Dozer", team, [500.0, 500.0, 0.0]);
+        partition::update(list, ctx).unwrap();
+        new_map(list, ctx).unwrap();
+        let owner = controlling_player(list, ctx, worker);
+        ctx.players.players[owner].money = 1_000;
+        ctx.players.players[owner].energy_production = 1;
+        ctx.frame = 1;
+        let module = list.objects[worker]
+            .modules
+            .iter()
+            .position(|m| matches!(m.state, ModuleState::Ai(_)))
+            .expect("an AI module");
+        let ModuleState::Ai(state) = &mut list.objects[worker].modules[module].state else {
+            unreachable!("an AI module")
+        };
+        state.worker_as_supply_truck = true;
+
+        // `WorkerAIUpdate::construct` calls `exitingSupplyTruckState` as soon
+        // as the structure is made, before `newTask`, so the worker is a
+        // dozer again without waiting for its worker machine's update
+        // (`ea-WorkerAIUpdate.cpp` construct, :464-478).
+        make_at(
+            list,
+            ctx,
+            worker,
+            button(ctx, b"Command_ConstructSmall"),
+            [200.0, 200.0, 0.0],
+            CommandSource::Script,
+        );
+        assert!(made_structure(list, ctx, worker).is_some());
+        let ModuleState::Ai(state) = &list.objects[worker].modules[module].state else {
+            unreachable!("an AI module")
+        };
+        assert!(
+            !state.worker_as_supply_truck,
+            "the worker acts as a dozer at once"
+        );
+        assert!(dozer_state(list, worker).build_task.is_some());
+        // The idle's sleep-offset draw comes right after the structure is
+        // made, before `newTask` searches for a build position, so it takes
+        // the value that order gives (18 when it was drawn after the search).
+        let machine = state.machine.as_ref().expect("an AI machine");
+        assert_eq!(machine.idle_initial_sleep_offset, 8);
+    });
+}
