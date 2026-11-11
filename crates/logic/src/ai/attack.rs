@@ -42,7 +42,6 @@ use crate::pathfind::search::{
 use crate::pathfind::PATHFIND_CELL_SIZE_F;
 use crate::physics::{is_doing_ground_movement, relative_angle_2d};
 use crate::player::{PlayerType, Relationship};
-use crate::terrain::ground_height;
 use crate::upgrade::{controlling_player, module_data};
 use crate::weapon::{
     compute_bonus, fire_current_weapon_at_position, fire_weapon_at_object, Weapon, WeaponLock,
@@ -1734,8 +1733,9 @@ pub(super) fn out_of_weapon_range(
         }
     }
     let v = &list.objects[victim];
-    let height = v.position[2] - ground_height(ctx.terrain, v.position[0], v.position[1]);
-    let significantly_above = height > -(3.0 * 3.0) * ctx.minefield.gravity;
+    // `Object::calculateHeightAboveTerrain` measures from the victim's own
+    // layer, so a victim driving on a bridge is on the ground here.
+    let significantly_above = super::chase::is_significantly_above_terrain(list, ctx, victim);
     let view_blocked = !is_contact_weapon(weapon)
         && on_ground
         && !significantly_above

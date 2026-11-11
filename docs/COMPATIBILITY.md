@@ -7311,6 +7311,29 @@ validation are not ported.
      the status to clear now expects it kept. 18-13-02's first recorded mismatch
      moves from 10100 to 12200; the other replays are unchanged.
 
+192. `Object` overrides `Thing::calculateHeightAboveTerrain` and measures
+     from its own layer: `pos->z - TheTerrainLogic->getLayerHeight(x, y,
+     m_layer)` (`community-Object.cpp:2860-2866`). So
+     `isSignificantlyAboveTerrain` (`community-Thing.cpp:338-343`) is false
+     for a unit driving on a bridge deck, however high the deck is above
+     the ground. `outOfWeaponRangeObject` checks the attack view only for
+     a victim that is not significantly above the terrain
+     (`community-AIStates.cpp:1140-1143`). It applies the same test in
+     `Pathfinder::isViewBlockedByObstacle` (`community-AIPathfind.cpp:5626`),
+     and in an object-creation nugget's `SkipIfSignificantlyAirborne`
+     (`community-ObjectCreationList.cpp:785`). The port's helper already
+     resolved the layer, but those three sites measured from the ground
+     height, so a bridge victim counted as airborne and never had its view
+     checked. They now use the helper. In 00-31-22, Gattling Cannon 1035
+     was firing at Gattling Tank 1571 while the tank drove down a bridge
+     toward the bank. At frame 9524 the tank, on its deck, was behind an
+     obstacle. Retail's range condition failed, the immobile cannon's
+     attack ended, and it went idle (the RNG log shows its `AIIdleState`
+     draw where the port drew the shot's damage). The port kept shooting
+     until the deck was within 0.64 of the ground, three frames later.
+     00-31-22's first recorded mismatch moves from 9600 to 9800; the
+     other replays are unchanged.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from

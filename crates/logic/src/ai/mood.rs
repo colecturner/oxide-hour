@@ -30,7 +30,6 @@ use crate::partition::{
 use crate::pathfind::search::is_view_blocked_by_obstacle;
 use crate::pathfind::PATHFIND_CELL_SIZE_F;
 use crate::player::{PlayerType, Relationship};
-use crate::terrain::ground_height;
 use crate::upgrade::{controlling_player, module_data};
 use crate::weapon::{compute_bonus, Weapon, WeaponStatus, BONUS_DAMAGE, BONUS_RANGE};
 use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
@@ -513,11 +512,11 @@ pub(crate) fn has_line_of_sight(
     if !terrain.is_clear_line_of_sight(eyes(list, me), eyes(list, other)) {
         return Ok(false);
     }
-    let v = &list.objects[other];
-    let height = v.position[2] - ground_height(ctx.terrain, v.position[0], v.position[1]);
-    if height > -(3.0 * 3.0) * ctx.minefield.gravity {
+    // `Object::isSignificantlyAboveTerrain` measures from the object's layer.
+    if super::chase::is_significantly_above_terrain(list, ctx, other) {
         return Ok(true);
     }
+    let v = &list.objects[other];
     let thing = &ctx.things.templates[list.objects[me].template];
     if current_weapons(list, ctx, me)[0].is_some() && !is_kind_of(thing, "IMMOBILE") {
         let [x, y, z] = v.position;

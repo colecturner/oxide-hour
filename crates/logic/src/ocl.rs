@@ -749,9 +749,8 @@ fn create_generic(
 ) -> io::Result<Option<usize>> {
     match place {
         Primary::Object => {
-            let [x, y, z] = list.objects[primary].position;
             if nugget.skip_if_significantly_airborne
-                && z - ground_height(ctx.terrain, x, y) > -(3.0 * 3.0) * ctx.minefield.gravity
+                && crate::ai::chase::is_significantly_above_terrain(list, ctx, primary)
             {
                 return Ok(None);
             }
