@@ -699,22 +699,7 @@ fn calc_random_force(
     let angle = ctx.random.real_f32(0.0, TAU);
     let pitch = ctx.random.real_f32(min_pitch, max_pitch);
     let mag = ctx.random.real_f32(min_mag, max_mag);
-    let mut m = Matrix3D::IDENTITY;
-    m.scale(mag);
-    // Rotate_Z( angle ) and Rotate_Y( -pitch ).
-    let (s, c) = iron_dunes_core::fast_math::x87_sin_cos(angle);
-    for row in &mut m.0 {
-        let (t1, t2) = (row[0], row[1]);
-        row[0] = c * t1 + s * t2;
-        row[1] = -s * t1 + c * t2;
-    }
-    let (s, c) = iron_dunes_core::fast_math::x87_sin_cos(-pitch);
-    for row in &mut m.0 {
-        let (t1, t2) = (row[0], row[2]);
-        row[0] = c * t1 - s * t2;
-        row[2] = s * t1 + c * t2;
-    }
-    [m.0[0][0], m.0[1][0], m.0[2][0]]
+    crate::physics::random_force_vector(angle, pitch, mag)
 }
 
 /// `ApplyRandomForceNugget::create`: a force and a random spin.

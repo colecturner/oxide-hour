@@ -410,7 +410,11 @@ fn fire_at_object_or_position(
         // Some weapons want to scale their start speed to the range.
         let (dx, dy) = (target[0] - start[0], target[1] - start[1]);
         let range = (dx * dx + dy * dy).sqrt();
-        let (min_range, max_range) = (template.minimum_attack_range, template.attack_range);
+        // `getMinimumAttackRange` undersizes the range by a quarter cell
+        // (`RATIONALIZE_ATTACK_RANGE`); `getUnmodifiedAttackRange` does not.
+        let min_range =
+            (template.minimum_attack_range - crate::pathfind::PATHFIND_CELL_SIZE_F * 0.25).max(0.0);
+        let max_range = template.attack_range;
         let ratio = (range - min_range) / (max_range - min_range);
         ratio * (weapon_speed - template.min_weapon_speed) + template.min_weapon_speed
     } else {

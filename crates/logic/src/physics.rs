@@ -1497,6 +1497,17 @@ fn rotate_z(m: &mut [[f32; 3]; 3], theta: f32) {
     }
 }
 
+/// `calcRandomForce` of `ObjectCreationList.cpp` and
+/// `SlowDeathBehavior.cpp`: `Matrix3D(1)` scaled by `mag`, then
+/// `Rotate_Z(angle)` and `Rotate_Y(-pitch)`, whose X vector is the force.
+/// The out-of-line rotations multiply by the unrounded `FSIN`/`FCOS`.
+pub(crate) fn random_force_vector(angle: f32, pitch: f32, mag: f32) -> [f32; 3] {
+    let mut m = [[mag, 0.0, 0.0], [0.0, mag, 0.0], [0.0, 0.0, mag]];
+    rotate_z(&mut m, angle);
+    rotate_y(&mut m, -pitch);
+    [m[0][0], m[1][0], m[2][0]]
+}
+
 /// `applyYPRDamping`.
 fn apply_ypr_damping(p: &mut Physics, factor: f32) {
     p.pitch_rate *= factor;
@@ -1998,6 +2009,22 @@ mod tests {
 
     fn bits(m: &[[f32; 3]; 3]) -> [[u32; 3]; 3] {
         m.map(|row| row.map(f32::to_bits))
+    }
+
+    /// Replay 15-07-24's debris 576 (frame 6731): the unrounded `FSIN` of
+    /// the pitch leaves the force's z at 4157DA98, not the rounded sine's
+    /// 4157DA99, which puts the debris one ulp low at frame 6740.
+    #[test]
+    fn a_random_force_multiplies_by_the_unrounded_sine_and_cosine() {
+        let force = random_force_vector(
+            f32::from_bits(0x3F04_D1A2),
+            f32::from_bits(0x3F9F_1A24),
+            f32::from_bits(0x4163_FEA8),
+        );
+        assert_eq!(
+            force.map(f32::to_bits),
+            [0x407E_FD7F, 0x4011_9984, 0x4157_DA98]
+        );
     }
 
     /// Golden 287's first bounce, frame 1630: `setAngles`'s pre-rotation

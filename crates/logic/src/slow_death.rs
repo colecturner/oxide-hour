@@ -195,10 +195,7 @@ fn calc_random_force(
     let angle = ctx.random.real_f32(-PI, PI);
     let pitch = ctx.random.real_f32(min_pitch, max_pitch);
     let mag = ctx.random.real_f32(min_mag, max_mag);
-    let (s, c) = iron_dunes_core::fast_math::x87_sin_cos(angle);
-    let (x, y) = (c * mag, s * mag);
-    let (s, c) = iron_dunes_core::fast_math::x87_sin_cos(-pitch);
-    [c * x, c * y, -s * mag]
+    crate::physics::random_force_vector(angle, pitch, mag)
 }
 
 /// `beginSlowDeath`: once; its frames are drawn from the data, a flung

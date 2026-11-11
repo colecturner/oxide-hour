@@ -6662,6 +6662,19 @@ validation are not ported.
      adds to the `FPATAN` result still in an x87 register, so it rounds
      to `Real` once rather than after each step. Replay 15-07-24's raptor
      547 aims at 409FCD47 at frame 6725, not 409FCD46.
+144. `DumbProjectileBehavior::projectileFireAtObjectOrPosition` scales a
+     `ScaleWeaponSpeed` shell's speed between `getMinimumAttackRange` and
+     `getUnmodifiedAttackRange`. Under `RATIONALIZE_ATTACK_RANGE` the first
+     is undersized by a quarter pathfind cell, as everywhere else. Replay
+     15-07-24's firebase howitzer shell 587 (frame 6786) flies 33 segments
+     at speed 5.0556, not 34 at 5.0006.
+145. `calcRandomForce` (`ObjectCreationList.cpp` and
+     `SlowDeathBehavior.cpp`) builds its force with the out-of-line
+     `Matrix3D::Rotate_Z` and `Rotate_Y`, which multiply by the unrounded
+     `FSIN`/`FCOS` results like the physics rotations. Debris 576 in
+     replay 15-07-24 takes force z 4157DA98, not 4157DA99. The or16
+     oracle (DLL runtime) rounds the sine and agrees with the old port.
+     This was the "or16 artifact" in 00-31-22, Kana, 18-13-02 and 366648.
 
 ## Evidence and limitations
 
