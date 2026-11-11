@@ -1376,16 +1376,19 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!((zoned, zones, max_zones), (170, 265_846, 5_255));
     assert!(unknown_zones.is_empty());
     use iron_dunes_logic::pathfind::CellType;
+    // fdca5af reclassifies a structure's footprint on each health change,
+    // and removing it re-runs the pinched-cell pass, which turns 14 clear
+    // cells beside the rubble impassable (`ea-AIPathfind.cpp:4410-4464`).
     assert_eq!(
         cells.into_iter().collect::<Vec<_>>(),
         [
-            (CellType::Clear, 12_005_221),
+            (CellType::Clear, 12_005_207),
             (CellType::Water, 2_055_372),
             (CellType::Cliff, 3_460_287),
             (CellType::Rubble, 1_877),
             (CellType::Obstacle, 721_367),
             (CellType::BridgeImpassable, 32_676),
-            (CellType::Impassable, 18_889),
+            (CellType::Impassable, 18_903),
         ]
     );
     // The bridges' layers, and the ground cells leading onto them.
