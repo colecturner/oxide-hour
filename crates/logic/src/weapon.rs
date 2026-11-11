@@ -1902,7 +1902,6 @@ fn deal_damage(
         }
         primary_victim.into_iter().collect()
     };
-    let significantly_above = -(3.0 * 3.0) * ctx.minefield.gravity;
     for victim in victims {
         let amount = if radius <= 0.0
             || partition::boundary_distance_3d_from(list, pos, victim, radius * radius).1
@@ -1939,11 +1938,11 @@ fn deal_damage(
         {
             continue;
         }
-        let v = &list.objects[victim];
+        // `isSignificantlyAboveTerrain` measures from the victim's own layer
+        // (`Object::calculateHeightAboveTerrain`, `ea-Object.cpp:2775-2781`),
+        // so a unit on a bridge deck is not airborne.
         if affects & WEAPON_DOESNT_AFFECT_AIRBORNE != 0
-            && v.position[2]
-                - crate::terrain::ground_height(ctx.terrain, v.position[0], v.position[1])
-                > significantly_above
+            && crate::ai::chase::is_significantly_above_terrain(list, ctx, victim)
         {
             continue;
         }

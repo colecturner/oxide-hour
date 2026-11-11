@@ -7203,6 +7203,23 @@ validation are not ported.
      other random forces in the replay keep their bits. `15-07-24`'s first
      recorded mismatch moves from 8900 to 10400; the other replays are
      unchanged.
+187. Radius damage skips a victim whose weapon has `NOT_AIRBORNE` in
+     `RadiusDamageAffects` when `isSignificantlyAboveTerrain` holds
+     (`reference/ea-Weapon.cpp:1375`). That height comes from
+     `Object::calculateHeightAboveTerrain`, which measures from the
+     object's own layer through `TheTerrainLogic->getLayerHeight`
+     (`reference/ea-Object.cpp:2775-2781`). The port measured from the
+     ground height map instead, so a unit on a bridge deck high over water
+     counted as airborne. In 00-31-22 at frame 8446 RadiationFieldSmall
+     1508, left by NapalmMissile 1482, fired its SmallRadiationFieldWeapon
+     (5 RADIATION, radius 15, `ALLIES ENEMIES NEUTRALS NOT_AIRBORNE`) at
+     Battlemaster 1002. The tank stood on bridge layer 4 at z 46.57 over
+     ground height 0. Retail dealt it 2.5, half the damage through
+     TankArmor, while the port skipped it. The test now uses the layer
+     height, the same one the chase code already used. 00-31-22's first
+     recorded mismatch moves from 8500 to 9600; the other replays are
+     unchanged.
+
 
 ## Evidence and limitations
 
