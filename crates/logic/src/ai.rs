@@ -630,11 +630,21 @@ fn turret_enter(
         }
         TurretState::Hold => turret_enter_hold(list, ctx, object, module, slot),
         TurretState::Aim | TurretState::Recenter => TurretStatus::Continue,
-        TurretState::Fire => match attack::enter_fire_weapon(list, ctx, object, module)? {
-            attack::Step::Continue => TurretStatus::Continue,
-            attack::Step::Success => TurretStatus::Success,
-            attack::Step::Failure => TurretStatus::Failure,
-        },
+        // The turret machine's goal object is its target, none for a
+        // position.
+        TurretState::Fire => {
+            let t = turret(list, object, module, slot);
+            let goal = if t.has_target && !t.target_is_position {
+                t.target
+            } else {
+                crate::object::INVALID_ID
+            };
+            match attack::enter_fire_weapon(list, ctx, object, module, goal)? {
+                attack::Step::Continue => TurretStatus::Continue,
+                attack::Step::Success => TurretStatus::Success,
+                attack::Step::Failure => TurretStatus::Failure,
+            }
+        }
     })
 }
 

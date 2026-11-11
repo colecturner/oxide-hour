@@ -14,7 +14,9 @@ use iron_dunes_logic::destroy::{destroy_object, process_destroy_list};
 use iron_dunes_logic::frame::update_objects;
 use iron_dunes_logic::minefield::MinefieldGlobals;
 use iron_dunes_logic::module::{AiState, AiStateId, ModuleState};
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectId, ObjectList};
+use iron_dunes_logic::object::{
+    new_object, set_position, NewObjectContext, ObjectId, ObjectList, INVALID_ID,
+};
 use iron_dunes_logic::pathfind;
 use iron_dunes_logic::player::{NewGameContext, PlayerList, PlayerType, Relationship};
 use iron_dunes_logic::team::TeamFactory;
@@ -668,5 +670,63 @@ fn without_the_bit_a_pursuing_passive_unit_takes_the_last_damage_source() {
         assert_eq!(attack_goal(list, unit), Some(list.objects[victim].id));
         let turret = ai(list, unit).turrets[0].as_ref().expect("a turret");
         assert_eq!(turret.target, list.objects[attacker].id);
+    });
+}
+
+/// A turret fires through its own `TURRETAI_FIRE`, an
+/// `AIAttackFireWeaponState` whose `onEnter` gives a team that attacks in
+/// common the turret's target when the team has none
+/// (`reference/ea-AIStates.cpp:5161-5185`, `TurretAI.cpp:101`). The main
+/// attack of a turreted unit never leaves its aim state, so the turret is
+/// what sets the team's target (00-03-45, frame 5870, where a new
+/// teammate's turret takes the target a dead member's turret had set).
+#[test]
+fn a_turret_that_fires_gives_its_common_attack_team_the_target() {
+    use iron_dunes_logic::ai::attack::ai_attack_object_with_max_shots;
+    use iron_dunes_logic::module::CommandSource;
+
+    with_game(|list, ctx, human, computer| {
+        set_enemies(ctx, human, computer);
+        let own_team = team(ctx, computer);
+        let prototype = ctx.teams.teams[own_team].prototype;
+        ctx.teams.prototypes[prototype]
+            .template
+            .attack_common_target = true;
+        let unit = spawn(list, ctx, b"PatrolWatcher", own_team, [100.0, 100.0, 0.0]);
+        let victim = spawn(
+            list,
+            ctx,
+            b"Bystander",
+            team(ctx, human),
+            [150.0, 100.0, 0.0],
+        );
+        ctx.frame = 1;
+        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        ai_attack_object_with_max_shots(
+            list,
+            ctx,
+            unit,
+            ai_module(list, unit),
+            victim,
+            i32::MAX,
+            CommandSource::Ai,
+        )
+        .unwrap();
+        assert_eq!(ctx.teams.teams[own_team].common_attack_target, INVALID_ID);
+
+        for frame in 2..30 {
+            ctx.frame = frame;
+            update_objects(list, ctx).unwrap();
+            let turret = ai(list, unit).turrets[0].as_ref().expect("a turret");
+            if turret.state == iron_dunes_logic::module::TurretState::Fire {
+                break;
+            }
+        }
+        let turret = ai(list, unit).turrets[0].as_ref().expect("a turret");
+        assert_eq!(turret.state, iron_dunes_logic::module::TurretState::Fire);
+        assert_eq!(
+            ctx.teams.teams[own_team].common_attack_target, list.objects[victim].id,
+            "the turret's fire state sets the team's target"
+        );
     });
 }

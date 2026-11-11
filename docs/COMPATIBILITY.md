@@ -6756,6 +6756,16 @@ validation are not ported.
      enters idle through `friend_checkForTransitions`. The evidence is an
      idle-entry log in the or16 oracle that records the machine vtable and
      the return addresses.
+159. A turret's `TURRETAI_FIRE` state is an `AIAttackFireWeaponState`. Its
+     `onEnter` makes the same mood check and, for a team that attacks in
+     common and has no target yet, sets the turret machine's goal object
+     as the team's target. A turreted unit's main attack never leaves its
+     aim state, so its turret is what sets that target. In 00-03-45 a
+     Gattling tank's turret set team 54's target before the tank died
+     (frame 5599). A teammate built at frame 5869 then returned that
+     target from `getNextMoodTarget` without reaching the mood timer.
+     The evidence is an or16 oracle log hooked into `getNextMoodTarget`'s
+     entry, timer and team-victim return.
 
 ## Evidence and limitations
 

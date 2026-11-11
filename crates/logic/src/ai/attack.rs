@@ -1346,12 +1346,27 @@ fn enter_fire(
     module: usize,
 ) -> io::Result<Step> {
     attack(list, object, module).stage = AttackStage::Fire;
+    let goal = attack(list, object, module).goal;
+    enter_fire_weapon(list, ctx, object, module, goal)
+}
+
+/// `AIAttackFireWeaponState::onEnter`, for its machine's goal object (the
+/// attack's, or a turret's when the state is the turret machine's
+/// `TURRETAI_FIRE`): passive units come this far and no further; a team
+/// that attacks in common takes the goal as its target when it has none;
+/// `preFireCurrentWeapon` starts a weapon's pre-attack delay if it may
+/// fire next frame.
+pub(super) fn enter_fire_weapon(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    goal: crate::object::ObjectId,
+) -> io::Result<Step> {
     if !mood_allows_attack(list, ctx, object, module) {
         return Ok(Step::Failure);
     }
-    // The team's common target, when it has none.
     let team = list.objects[object].team;
-    let goal = attack(list, object, module).goal;
     if let Some(victim) = list.find(goal) {
         if ctx.teams.prototypes[ctx.teams.teams[team].prototype]
             .template
@@ -1360,21 +1375,6 @@ fn enter_fire(
         {
             super::hunt::set_team_target_object(list, ctx, team, Some(victim));
         }
-    }
-    enter_fire_weapon(list, ctx, object, module)
-}
-
-/// `AIAttackFireWeaponState::onEnter`: passive units come this far and no
-/// further; `preFireCurrentWeapon` starts a weapon's pre-attack delay if
-/// it may fire next frame.
-pub(super) fn enter_fire_weapon(
-    list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
-    object: usize,
-    module: usize,
-) -> io::Result<Step> {
-    if !mood_allows_attack(list, ctx, object, module) {
-        return Ok(Step::Failure);
     }
     list.objects[object].status |= status_bit("IS_FIRING_WEAPON");
     let Some(template) = current_template(list, ctx, object) else {
