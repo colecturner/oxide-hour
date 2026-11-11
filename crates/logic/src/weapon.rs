@@ -668,7 +668,11 @@ fn force_fire_weapon(
     fire_template(list, ctx, object, template, None, pos, &shot)?;
 
     let now = ctx.frame;
-    let reload = (template.clip_reload_time as f32 / bonus[BONUS_RATE_OF_FIRE]).floor() as u32;
+    // `reloadAmmo` computes its own bonus after the shot, whose kill may
+    // have promoted the shooter.
+    let reload_bonus = compute_bonus(list, ctx, object, template)?;
+    let reload =
+        (template.clip_reload_time as f32 / reload_bonus[BONUS_RATE_OF_FIRE]).floor() as u32;
     let weapon = weapon_slot(list, object, module, slot).expect("a weapon to fire");
     weapon.last_fire_frame = now;
     weapon.ammo_in_clip -= 1;
@@ -781,7 +785,11 @@ pub fn fire_weapon_at_object(
         weapon.num_shots_for_cur_barrel = template.shots_per_barrel;
     }
     let now = ctx.frame;
-    let reload = (template.clip_reload_time as f32 / bonus[BONUS_RATE_OF_FIRE]).floor() as u32;
+    // `reloadAmmo` computes its own bonus after the shot, whose kill may
+    // have promoted the shooter.
+    let reload_bonus = compute_bonus(list, ctx, object, template)?;
+    let reload =
+        (template.clip_reload_time as f32 / reload_bonus[BONUS_RATE_OF_FIRE]).floor() as u32;
     let share = {
         let o = &list.objects[object];
         let thing = &ctx.things.templates[o.template];
@@ -927,7 +935,11 @@ pub fn fire_current_weapon_at_position(
         weapon.cur_barrel += 1;
         weapon.num_shots_for_cur_barrel = template.shots_per_barrel;
     }
-    let reload = (template.clip_reload_time as f32 / bonus[BONUS_RATE_OF_FIRE]).floor() as u32;
+    // `reloadAmmo` computes its own bonus after the shot, whose kill may
+    // have promoted the shooter.
+    let reload_bonus = compute_bonus(list, ctx, object, template)?;
+    let reload =
+        (template.clip_reload_time as f32 / reload_bonus[BONUS_RATE_OF_FIRE]).floor() as u32;
     let share = {
         let o = &list.objects[object];
         let thing = &ctx.things.templates[o.template];

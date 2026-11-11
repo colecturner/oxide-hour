@@ -158,6 +158,39 @@ Object Tracker
   Geometry = CYLINDER
   GeometryMajorRadius = 5
 End
+; One round a clip: every kill empties it into a reload.
+Weapon PromotingRifle
+  PrimaryDamage = 10.0
+  AttackRange = 300.0
+  DelayBetweenShots = 1000
+  ClipSize = 1
+  ClipReloadTime = 1001
+  WeaponBonus = VETERAN RATE_OF_FIRE 200%
+End
+Object Promoter
+  KindOf = VEHICLE CAN_ATTACK
+  IsTrainable = Yes
+  ExperienceRequired = 0 5 100 200
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  WeaponSet
+    Weapon = PRIMARY PromotingRifle
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5
+End
+Object Fodder
+  KindOf = VEHICLE
+  ExperienceValue = 5 5 5 5
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 1
+    InitialHealth = 1
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5
+End
 Object TargetDummy
   KindOf = VEHICLE
   Body = ActiveBody ModuleTag_Body
@@ -187,7 +220,7 @@ where
         .unwrap();
     let mut keys = std::mem::take(&mut data.name_keys);
     let mut sides = SidesList::default();
-    for (name, human) in [("", false), ("Human", true)] {
+    for (name, human) in [("", false), ("Human", true), ("Enemy", false)] {
         let mut dict = Dict::default();
         let mut set = |key: &[u8], value| dict.set(keys.name_to_key(key), value);
         set(b"playerName", DictValue::AsciiString(name.into()));
@@ -215,6 +248,12 @@ where
         waypoints: &[],
     };
     players.new_game(&mut teams, &mut sides, &mut game).unwrap();
+    players.players[1]
+        .relations
+        .insert(2, iron_dunes_logic::player::Relationship::Enemies);
+    players.players[2]
+        .relations
+        .insert(1, iron_dunes_logic::player::Relationship::Enemies);
     let player = players.local;
     let mut list = ObjectList::default();
     let mut random = Random::new(1);
@@ -934,5 +973,29 @@ fn veterancy_replaces_each_weapon_condition_in_level_order() {
         );
         assert_eq!(gun.when_last_reload_started, 30);
         assert_eq!(gun.when_we_can_fire_again, 30 + clip_reload);
+    });
+}
+
+/// `privateFireWeapon` empties the clip after the shot and calls
+/// `reloadAmmo`, which computes its own bonus: a kill that promoted the
+/// shooter shortens the reload it starts (replay 18-13-02 frame 5749).
+#[test]
+fn a_promoting_kill_reloads_with_the_new_rate_of_fire() {
+    with_game(|list, ctx, player| {
+        let team = ctx.players.players[player].default_team.unwrap();
+        let enemy = ctx.players.players[2].default_team.unwrap();
+        let firer = spawn(list, ctx, b"Promoter", team);
+        let target = spawn(list, ctx, b"Fodder", enemy);
+        ctx.frame = 10;
+        load_and_fire(list, ctx, firer, target);
+
+        assert_eq!(list.objects[firer].veterancy_level, 1, "the kill promotes");
+        let gun = weapon(list, firer, 0);
+        let template = ctx.weapons.get(gun.template).expect("a weapon's template");
+        assert_eq!(template.clip_reload_time, 31);
+        assert_eq!(gun.status, WeaponStatus::ReloadingClip);
+        assert_eq!(gun.when_last_reload_started, 10);
+        // floor(31 / 2), not the 31 frames the pre-shot bonus gives.
+        assert_eq!(gun.when_we_can_fire_again, 10 + 15);
     });
 }

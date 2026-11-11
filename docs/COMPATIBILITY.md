@@ -6726,6 +6726,17 @@ validation are not ported.
      `checkDestination` and searched for its closest path instead
      (00-03-45, frame 5697). `tightenPathCallback` also seeds each
      `checkForAdjust` with the last destination it found.
+155. `State::friend_checkForTransitions` counts its nesting in one
+     function-static counter shared by every state machine, and a check
+     entered at 20 fails. An attack machine set inside a guard machine's
+     transition starts one level deeper, so it gets 18 checks, not 19.
+     The port keeps this depth on the object list; the guard,
+     tunnel-guard and attack machines read and extend it (18-13-02,
+     frame 5705).
+156. `Weapon::privateFireWeapon` reloads an emptied clip through
+     `reloadAmmo`, which computes its own bonus after the shot. A kill
+     that promotes the shooter shortens the reload it starts, while the
+     delay between shots keeps the pre-shot bonus (18-13-02, frame 5749).
 
 ## Evidence and limitations
 

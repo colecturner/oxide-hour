@@ -39,9 +39,6 @@ use crate::weapon::NO_MAX_SHOTS_LIMIT;
 use iron_dunes_data::module::ModuleData;
 use std::io;
 
-/// `friend_checkForTransitions`' limit on transitions within one call.
-const MAX_TRANSITIONS: usize = 20;
-
 /// `OBJECT_STATUS_SOLD`.
 const OBJECT_STATUS_SOLD: u128 = 1 << 19;
 /// `OBJECT_STATUS_DECK_HEIGHT_OFFSET`.
@@ -658,9 +655,27 @@ fn transitions(
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
-    mut step: Step,
+    step: Step,
 ) -> io::Result<Step> {
-    for _ in 0..MAX_TRANSITIONS {
+    let base = list.transition_depth;
+    let result = transitions_from(list, ctx, object, module, step, base);
+    list.transition_depth = base;
+    result
+}
+
+/// Each step is one nested check of the shared depth, entered inside the
+/// one before; the next stage's entering (and any machine it sets) runs
+/// at that depth.
+fn transitions_from(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    mut step: Step,
+    base: u32,
+) -> io::Result<Step> {
+    for depth in base + 1..crate::ai::attack::MAX_TRANSITION_DEPTH {
+        list.transition_depth = depth;
         let state = guard(list, object, module);
         let (stage, retaliate) = (state.stage, state.retaliate);
         let next = if step == Step::Continue {

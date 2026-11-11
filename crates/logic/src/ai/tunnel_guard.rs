@@ -33,9 +33,6 @@ use crate::player::Relationship;
 use crate::upgrade::controlling_player;
 use std::io;
 
-/// `friend_checkForTransitions`' limit on transitions within one call.
-const MAX_TRANSITIONS: usize = 20;
-
 /// `aiGuardTunnelNetwork`, through `aiDoCommand`, then
 /// `privateGuardTunnelNetwork`: an immobile unit and a projectile ignore it. The
 /// machine is cleared and enters `AI_GUARD_TUNNEL_NETWORK`.
@@ -243,9 +240,27 @@ fn transitions(
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
-    mut step: Step,
+    step: Step,
 ) -> io::Result<Step> {
-    for _ in 0..MAX_TRANSITIONS {
+    let base = list.transition_depth;
+    let result = transitions_from(list, ctx, object, module, step, base);
+    list.transition_depth = base;
+    result
+}
+
+/// Each step is one nested check of the shared depth, entered inside the
+/// one before; the next stage's entering (and any machine it sets) runs
+/// at that depth.
+fn transitions_from(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    mut step: Step,
+    base: u32,
+) -> io::Result<Step> {
+    for depth in base + 1..crate::ai::attack::MAX_TRANSITION_DEPTH {
+        list.transition_depth = depth;
         let stage = guard(list, object, module).stage;
         let next = if step == Step::Continue {
             let notices = matches!(stage, GuardStage::Inner | GuardStage::Return);

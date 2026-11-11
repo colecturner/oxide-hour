@@ -318,6 +318,12 @@ pub struct ObjectList {
     /// (`reference/.../Common/RTS/Player.h:823-824`). A fresh list is
     /// `Player::init`'s empty squads.
     pub selections: Selections,
+    /// `State::friend_checkForTransitions`'s function-static
+    /// `checkfortransitionsnum`: how many transition checks are in
+    /// progress, across every state machine. A check entered at 20 fails,
+    /// so a machine set from inside another's transition has fewer checks
+    /// left (`reference/checkouts/ea/.../Common/StateMachine.cpp:116-125`).
+    pub transition_depth: u32,
 }
 
 impl Default for ObjectList {
@@ -357,6 +363,7 @@ impl Default for ObjectList {
             group_move_click_to_gather_factor: 1.0,
             ai_groups: AiGroups::new(),
             selections: Selections::new(),
+            transition_depth: 0,
         }
     }
 }

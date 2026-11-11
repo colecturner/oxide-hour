@@ -709,3 +709,34 @@ fn a_position_attack_in_range_aims_without_a_path() {
         assert!(ai_state(list, far).waiting_for_path);
     });
 }
+
+/// `friend_checkForTransitions` shares one depth counter across every
+/// state machine and fails a check entered at 20. An attack set from
+/// inside 19 checks already in progress (another machine's transitions)
+/// has none left, so it fails out rather than aiming; from none it aims.
+#[test]
+fn an_attack_set_inside_other_transitions_has_fewer_checks() {
+    with_game(|list, ctx, own, _theirs| {
+        let shooter = spawn(list, ctx, b"Shooter", own, [100.0, 100.0, 0.0]);
+        pathfind::new_map(list, ctx);
+        partition::update(list, ctx).unwrap();
+        let module = ai_module(list, shooter);
+        list.transition_depth = 19;
+        ai_attack_position(
+            list,
+            ctx,
+            shooter,
+            module,
+            [150.0, 100.0, 0.0],
+            60,
+            CommandSource::Player,
+        )
+        .unwrap();
+        assert_eq!(list.transition_depth, 19, "the depth unwinds");
+        let state = &machine(list, shooter).state;
+        assert!(
+            !matches!(state, AiStateId::Attack(_)),
+            "no check is left to aim: {state:?}"
+        );
+    });
+}

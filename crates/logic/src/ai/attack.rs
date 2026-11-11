@@ -728,6 +728,9 @@ fn init_sub_state(
     sub_transitions(list, ctx, object, module, step)
 }
 
+/// `friend_checkForTransitions` fails a check entered at this depth.
+pub(crate) const MAX_TRANSITION_DEPTH: u32 = 20;
+
 /// `internalSetState`'s entering and `friend_checkForTransitions` of
 /// `AttackStateMachine`: aim succeeds into firing and fails out of the
 /// machine; firing goes back to aim either way. Continuing, a unit out of
@@ -738,17 +741,34 @@ fn init_sub_state(
 /// rider cannot steer its container.
 ///
 /// Each step here is one nested `friend_checkForTransitions`, whose shared
-/// depth counter starts at 1 and fails the machine once it reaches 20: so
-/// 19 steps are checked, and a unit bouncing between aim and the chase
-/// within one frame fails out on the twentieth before testing its range.
+/// depth counter fails the machine once it reaches 20: from no other
+/// machine's transition 19 steps are checked, and a unit bouncing between
+/// aim and the chase within one frame fails out on the twentieth before
+/// testing its range. An attack entered from a guard's transition starts
+/// deeper and has fewer.
 fn sub_transitions(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
-    mut step: Step,
+    step: Step,
 ) -> io::Result<Step> {
-    for _ in 0..19 {
+    let base = list.transition_depth;
+    let result = sub_transitions_from(list, ctx, object, module, step, base);
+    list.transition_depth = base;
+    result
+}
+
+fn sub_transitions_from(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    mut step: Step,
+    base: u32,
+) -> io::Result<Step> {
+    for depth in base + 1..MAX_TRANSITION_DEPTH {
+        list.transition_depth = depth;
         let stage = attack(list, object, module).stage;
         match (step, stage) {
             (Step::Continue, AttackStage::Pursue | AttackStage::Approach) => {
