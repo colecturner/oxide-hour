@@ -354,7 +354,7 @@ fn object_types(list: &ObjectList, name: &[u8]) -> Vec<Vec<u8>> {
 }
 
 /// The player's objects: every member of every team of every prototype.
-fn player_objects(ctx: &NewObjectContext<'_>, player: usize) -> Vec<usize> {
+pub(crate) fn player_objects(ctx: &NewObjectContext<'_>, player: usize) -> Vec<usize> {
     let mut objects = Vec::new();
     for &proto in &ctx.players.players[player].team_prototypes {
         for &team in &ctx.teams.prototypes[proto].instances {

@@ -5,8 +5,9 @@
 //! `AI_DOCK`: `AIDockState` and the `AIDockMachine` it runs. A unit
 //! approaches a dock, waits its turn, moves in to the dock, acts there,
 //! and leaves by the exit. The sub-machine's lock only stops others
-//! setting its state, which nothing does, and neither supply dock wants
-//! a rally point, so the last state ends at once.
+//! setting its state, which nothing does. Neither supply dock wants a
+//! rally point, so for them the last state ends at once; a repair dock
+//! sends the unit on to its exit's rally point, if it has one.
 
 use super::moving::{
     ending_move, enter_idle, internal_move_status, internal_on_enter, is_computer_controlled,
@@ -138,6 +139,7 @@ pub fn ai_dock(
         move_to,
         enter_frame: 0,
         next_dock_action_frame: 0,
+        drone: INVALID_ID,
     }));
     let status = set_stage(list, ctx, object, module, DockStage::Approach)?;
     if status != Status::Continue {
@@ -329,8 +331,18 @@ fn enter_stage(
             }
             start_move(list, ctx, object, module, position, !passthrough)
         }
-        // isRallyPointAfterDockType: false for a supply dock.
-        DockStage::MoveToRally => Ok(Status::Success),
+        // AIDock.cpp:773-799: isRallyPointAfterDockType is false for a
+        // supply dock and true for a repair dock, which sends the unit on
+        // to its exit's rally point, when it has one.
+        DockStage::MoveToRally => {
+            if !dock(list, goal, dock_at).is_repair {
+                return Ok(Status::Success);
+            }
+            match crate::parking_place::get_rally_point(list, ctx, goal) {
+                Some(rally) => start_move(list, ctx, object, module, rally, true),
+                None => Ok(Status::Success),
+            }
+        }
     }
 }
 
@@ -340,11 +352,14 @@ fn passthrough(list: &ObjectList, ctx: &NewObjectContext<'_>, goal: usize, dock_
     match crate::upgrade::module_data(list, ctx, goal, dock_at) {
         Some(ModuleData::SupplyWarehouseDockUpdate(d)) => d.dock.is_allow_passthrough,
         Some(ModuleData::SupplyCenterDockUpdate(d)) => d.dock.is_allow_passthrough,
-        _ => unreachable!("a supply dock"),
+        Some(ModuleData::RepairDockUpdate(d)) => d.dock.is_allow_passthrough,
+        _ => unreachable!("a ported dock"),
     }
 }
 
-/// `AIDockProcessDockState::setNextDockActionFrame`.
+/// `AIDockProcessDockState::setNextDockActionFrame`: a supply truck's
+/// delay for the dock (`SupplyTruckAIUpdate::getActionDelayForDock`, none
+/// at a dock neither warehouse nor center), else none.
 fn set_next_dock_action_frame(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -353,8 +368,12 @@ fn set_next_dock_action_frame(
     goal: usize,
     dock_at: usize,
 ) {
-    let is_warehouse = dock(list, goal, dock_at).is_warehouse;
-    let delay = action_delay(list, ctx, object, module, is_warehouse);
+    let state = dock(list, goal, dock_at);
+    let delay = if state.is_repair {
+        0
+    } else {
+        action_delay(list, ctx, object, module, state.is_warehouse)
+    };
     state_mut(list, object, module).next_dock_action_frame = ctx.frame + delay;
 }
 
@@ -368,6 +387,14 @@ fn update_stage(
     module: usize,
 ) -> io::Result<Status> {
     let stage = state(list, object, module).stage;
+    // AIDock.cpp:803-809: the rally move is fine with the loss of its goal.
+    if stage == DockStage::MoveToRally {
+        return Ok(match internal_move_status(list, ctx, object, module)? {
+            MoveStatus::Continue => Status::Continue,
+            MoveStatus::Arrived => Status::Success,
+            MoveStatus::Failed => Status::Failure,
+        });
+    }
     let found = goal_dock(list, object, module);
     let Some((goal, dock_at)) = found else {
         return Ok(Status::Failure);
@@ -393,16 +420,15 @@ fn update_stage(
                 return Ok(Status::Continue);
             }
             set_next_dock_action_frame(list, ctx, object, module, goal, dock_at);
-            // findMyDrone only hands a drone to a dock that wants one, and
-            // no supply dock does.
+            let drone = find_my_drone(list, ctx, object, module);
             if !dock(list, goal, dock_at).dock_open
-                || !action(list, ctx, goal, dock_at, object, module)?
+                || !action(list, ctx, goal, dock_at, object, module, drone)?
             {
                 return Ok(Status::Success);
             }
             Ok(Status::Continue)
         }
-        DockStage::MoveToRally => Ok(Status::Success),
+        DockStage::MoveToRally => unreachable!("updated above"),
         _ => {
             if stage == DockStage::MoveToDock && !dock(list, goal, dock_at).dock_open {
                 return Ok(Status::Failure);
@@ -414,6 +440,30 @@ fn update_stage(
             })
         }
     }
+}
+
+/// `AIDockProcessDockState::findMyDrone` (`AIDock.cpp:662-691`): the
+/// cached drone while it lives, else the first of the controlling
+/// player's drones this unit produced, cached.
+fn find_my_drone(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> Option<usize> {
+    if let Some(drone) = list.find(state(list, object, module).drone) {
+        return Some(drone);
+    }
+    let me = list.objects[object].id;
+    let player = crate::upgrade::controlling_player(list, ctx, object);
+    let drone = crate::script_conditions::player_objects(ctx, player)
+        .into_iter()
+        .find(|&o| {
+            list.objects[o].producer == me
+                && is_kind_of(&ctx.things.templates[list.objects[o].template], "DRONE")
+        })?;
+    state_mut(list, object, module).drone = list.objects[drone].id;
+    Some(drone)
 }
 
 /// Each state's `onExit` in the normal way, with
@@ -451,10 +501,9 @@ fn exit_stage(list: &mut ObjectList, object: usize, module: usize, stage: DockSt
             _ => {}
         }
     }
-    if !matches!(
-        stage,
-        DockStage::WaitForClearance | DockStage::ProcessDock | DockStage::MoveToRally
-    ) {
+    // AIDockMoveToRallyState::onExit is the move's, even when its onEnter
+    // found no rally point; ending a move twice changes nothing.
+    if !matches!(stage, DockStage::WaitForClearance | DockStage::ProcessDock) {
         ending_move(ai_mut(list, object, module));
     }
 }

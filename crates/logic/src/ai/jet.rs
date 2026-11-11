@@ -906,6 +906,9 @@ pub(super) fn do_command(
         AiCommand::FacePosition(pos) => {
             super::face::ai_face_position(list, ctx, object, module, pos, source)
         }
+        AiCommand::GetRepaired(depot) => {
+            super::chinook::private_get_repaired_base(list, ctx, object, module, depot, source)
+        }
     }
 }
 

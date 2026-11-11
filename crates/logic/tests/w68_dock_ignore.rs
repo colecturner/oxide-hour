@@ -293,6 +293,7 @@ fn clearing_a_dock_state_does_not_draw_an_idle_offset() {
                     },
                     enter_frame: 0,
                     next_dock_action_frame: 0,
+                    drone: INVALID_ID,
                 }));
         }
         let before = ctx.random.clone();

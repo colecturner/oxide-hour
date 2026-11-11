@@ -865,6 +865,8 @@ pub enum AiCommand {
     FaceObject(crate::object::ObjectId),
     /// `AICMD_FACE_POSITION`.
     FacePosition([f32; 3]),
+    /// `AICMD_GET_REPAIRED`: the repair depot.
+    GetRepaired(crate::object::ObjectId),
 }
 
 /// `GuardTargetType` with what is guarded: a position, an object or a trigger
@@ -1288,6 +1290,8 @@ pub struct DockState {
     pub move_to: MoveToState,
     pub enter_frame: u32,
     pub next_dock_action_frame: u32,
+    /// `AIDockProcessDockState::m_droneID`.
+    pub drone: crate::object::ObjectId,
 }
 
 /// The states of `AIDockMachine`.
@@ -2509,6 +2513,11 @@ impl Module {
             )),
             ModuleData::SupplyCenterDockUpdate(d) => {
                 ModuleState::Dock(Box::new(crate::dock::Dock::new(&d.dock, false, 0)))
+            }
+            ModuleData::RepairDockUpdate(d) => {
+                let mut dock = crate::dock::Dock::new(&d.dock, false, 0);
+                dock.is_repair = true;
+                ModuleState::Dock(Box::new(dock))
             }
             // BaseRenerateUpdate.cpp: never, without base regeneration.
             _ if nugget.name == b"BaseRegenerateUpdate" => {

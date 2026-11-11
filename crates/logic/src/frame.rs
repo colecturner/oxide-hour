@@ -203,20 +203,20 @@ fn update_module(
         // an empty container's door closes (contain::update_door) and no
         // one waits to enter or exit; its model condition changes redeploy
         // only occupants. It updates every frame.
-        Some(ModuleData::SupplyWarehouseDockUpdate(_) | ModuleData::SupplyCenterDockUpdate(_)) => {
-            Ok(crate::dock::update(list, at.object, at.module))
-        }
+        // RepairDockUpdate.cpp has no update of its own.
+        Some(
+            ModuleData::SupplyWarehouseDockUpdate(_)
+            | ModuleData::SupplyCenterDockUpdate(_)
+            | ModuleData::RepairDockUpdate(_),
+        ) => Ok(crate::dock::update(list, at.object, at.module)),
         // SupplyWarehouseCripplingBehavior.cpp: damage sleeps it for the
         // suppression interval; then it heals and sleeps a delay at a time.
         Some(ModuleData::SupplyWarehouseCripplingBehavior(_)) => {
             crate::body::update_supply_warehouse_crippling(list, ctx, at.object, at.module)
         }
-        // Nothing docks at a repair dock yet; a railed transport's dock
-        // (RailedTransportDockUpdate.cpp) unloads only once told to, which
-        // nothing does yet.
-        Some(ModuleData::RepairDockUpdate(_) | ModuleData::RailedTransportDockUpdate(_)) => {
-            Ok(UPDATE_SLEEP_NONE)
-        }
+        // A railed transport's dock (RailedTransportDockUpdate.cpp)
+        // unloads only once told to, which nothing does yet.
+        Some(ModuleData::RailedTransportDockUpdate(_)) => Ok(UPDATE_SLEEP_NONE),
         Some(ModuleData::FlightDeckBehavior(d)) => {
             crate::flight_deck::update(list, ctx, at.object, at.module, d)
         }

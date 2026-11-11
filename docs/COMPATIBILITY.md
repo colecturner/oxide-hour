@@ -2231,12 +2231,12 @@ port observations, not a retail trace.
    ignores the dock as an obstacle, and the approach clears that once it
    reserves a place. A supply truck's or worker's player dock is remembered
    even when the object is immobile or disabled, because their
-   `privateDock` sets it after the base class returns. A `RepairDockUpdate`
-   and a `RailedTransportDockUpdate` update as no-ops every frame: nothing
-   docks at them yet, and a unit still cannot enter a real repair depot. A
-   Chinook's repair airfield instead uses `aiGetRepaired` and a parking
-   place (below). `AICMD_DOCK` and `AICMD_GET_REPAIRED` have no command
-   dispatch in the port yet. Only a really damaged `SupplyWarehouseCripplingBehavior`
+   `privateDock` sets it after the base class returns. A
+   `RailedTransportDockUpdate` updates as a no-op every frame: nothing
+   docks at it yet. A `RepairDockUpdate` is a dock that units reach
+   through `aiGetRepaired` (note 167). A Chinook's repair airfield instead
+   uses `aiGetRepaired` and a parking place (below). `AICMD_DOCK` has no
+   command dispatch in the port yet. Only a really damaged `SupplyWarehouseCripplingBehavior`
    cripples its
    warehouse's dock; the flag clears when the body leaves
    `BODY_REALLYDAMAGED`. `AutoDepositUpdate` updates every
@@ -6866,6 +6866,30 @@ validation are not ported.
      which then panicked on a member with no production module. 00-31-22
      and the Golden replay reached that after their first recorded
      mismatch.
+167. `MSG_GET_REPAIRED` reaches every unit's `aiDoCommand`, not only a
+     Chinook's. The subclass runs first (a dozer's player command cancels
+     its task), then the base `privateGetRepaired` docks the unit at the
+     depot if `canGetRepairedAt` allows it (`ea-AIUpdate.cpp:2744-2745,
+     3751-3760`); a jet lands there instead (`JetAIUpdate.cpp:2368-2380`).
+     A `RepairDockUpdate` is a dock. It has the `DockUpdate` base update,
+     a supply truck's action delay is zero there, and it is neither a
+     warehouse nor a center for `canTransferSuppliesAt`
+     (`ActionManager.cpp:241-258`). Its first action fixes
+     `m_healthToAddPerFrame` as the missing health over
+     `TimeForFullHeal`. Each action then heals by that amount, with the
+     dock as source, and heals the docker's drone (`findMyDrone`, the
+     first of the player's drones it produced) by the drone's maximum.
+     The unit is released at full health
+     (`ea-RepairDockUpdate.cpp:90-158`). After the exit, the dock machine
+     moves the unit to the depot's rally point, if it has one
+     (`AIDock.cpp:773-809`). In 12-11-35 at 7656, player 3 sent dozer 120
+     (225 HP) to War Factory 150 for repair. Retail docked it and asked
+     for a path, and the dozer kept driving its old path while the
+     request waited; the port ignored the order, so the dozer's position
+     diverged from 7658. The replay's first recorded mismatch moves from
+     7700 to 9300. `JetAIUpdate::aiDoCommand`'s check that ignores an
+     enter or get-repaired order for the airfield a jet is parked at is
+     not ported yet.
 
 ## Evidence and limitations
 

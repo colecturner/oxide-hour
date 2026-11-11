@@ -36,6 +36,12 @@ const OBJECT_STATUS_STEALTHED: u128 = 1 << 16;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Dock {
     pub is_warehouse: bool,
+    /// A `RepairDockUpdate`, neither warehouse nor center.
+    pub is_repair: bool,
+    /// `RepairDockUpdate::m_lastRepair`.
+    pub last_repair: ObjectId,
+    /// `RepairDockUpdate::m_healthToAddPerFrame`.
+    pub health_to_add_per_frame: f32,
     pub boxes_stored: i32,
     /// `m_dockOpen`: nothing closes a dock yet.
     pub dock_open: bool,
@@ -65,6 +71,9 @@ impl Dock {
         };
         Self {
             is_warehouse,
+            is_repair: false,
+            last_repair: INVALID_ID,
+            health_to_add_per_frame: 0.0,
             boxes_stored,
             dock_open: true,
             positions_loaded: false,
@@ -624,6 +633,52 @@ fn center_action(
     Ok(false)
 }
 
+/// `RepairDockUpdate::action` (`RepairDockUpdate.cpp:113-158`): the
+/// first action of a repair fixes the rate at which the missing health
+/// returns over the dock's full-heal time; a docker at full health is
+/// done, and otherwise heals by that rate from the dock, and its drone,
+/// if any, by its whole maximum. `m_lastRepair` only ever compares with
+/// zero (`INVALID_ID`), as the original does, so the rate is fixed once
+/// per repair.
+fn repair_action(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    docker: usize,
+    drone: Option<usize>,
+    frames_for_full_heal: f32,
+) -> io::Result<bool> {
+    let health = |list: &ObjectList, at: usize| match list.objects[at]
+        .body
+        .map(|m| &list.objects[at].modules[m].state)
+    {
+        Some(ModuleState::ActiveBody(body)) => Some((body.current_health, body.max_health)),
+        _ => None,
+    };
+    let Some((current, max)) = health(list, docker) else {
+        return Ok(false);
+    };
+    let docker_id = list.objects[docker].id;
+    let state = dock_mut(list, object, module);
+    if state.last_repair == INVALID_ID {
+        state.last_repair = docker_id;
+        state.health_to_add_per_frame = (max - current) / frames_for_full_heal;
+    }
+    if current >= max {
+        state.last_repair = INVALID_ID;
+        return Ok(false);
+    }
+    let amount = state.health_to_add_per_frame;
+    crate::body::attempt_healing(list, ctx, docker, amount, Some(object))?;
+    if let Some(drone) = drone {
+        if let Some((_, drone_max)) = health(list, drone) {
+            crate::body::attempt_healing(list, ctx, drone, drone_max, Some(object))?;
+        }
+    }
+    Ok(true)
+}
+
 /// `DockUpdateInterface::action`: whether the docker stays for more.
 pub(crate) fn action(
     list: &mut ObjectList,
@@ -632,7 +687,12 @@ pub(crate) fn action(
     module: usize,
     docker: usize,
     docker_ai: usize,
+    drone: Option<usize>,
 ) -> io::Result<bool> {
+    if let Some(ModuleData::RepairDockUpdate(d)) = module_data(list, ctx, object, module) {
+        let frames = d.frames_for_full_heal;
+        return repair_action(list, ctx, object, module, docker, drone, frames);
+    }
     debug_assert!(ai(list, docker, docker_ai).supply_truck.is_some());
     match module_data(list, ctx, object, module) {
         Some(ModuleData::SupplyWarehouseDockUpdate(d)) => {

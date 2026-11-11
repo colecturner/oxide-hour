@@ -1838,7 +1838,7 @@ fn release_parking_place(
 /// (giving up an older one) and head back for landing. A target with no
 /// parking place, such as a heal pad, leaves the jet be. A landing
 /// already under way ignores the order.
-fn private_enter_jet(
+pub(super) fn private_enter_jet(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,

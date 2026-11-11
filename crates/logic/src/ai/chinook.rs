@@ -320,9 +320,11 @@ fn private_get_repaired(
     Ok(())
 }
 
-/// `AIUpdateInterface::aiGetRepaired` through `ChinookAIUpdate::aiDoCommand`:
-/// de-register first, as every command does, then either start the repair
-/// or keep the order while taking off, landing or combat dropping.
+/// `AIUpdateInterface::aiGetRepaired` (`AICMD_GET_REPAIRED` through
+/// `aiDoCommand`). A Chinook's `ChinookAIUpdate::aiDoCommand` de-registers
+/// first, as every command does, then either starts the repair or keeps the
+/// order while taking off, landing or combat dropping. Any other unit goes
+/// through its own `aiDoCommand` to the base `privateGetRepaired`.
 pub fn ai_get_repaired(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -331,6 +333,9 @@ pub fn ai_get_repaired(
     repair_depot: ObjectId,
     source: CommandSource,
 ) -> io::Result<()> {
+    if ai(list, object, module).chinook.is_none() {
+        return ai_get_repaired_base(list, ctx, object, module, repair_depot, source);
+    }
     set_airfield_for_healing(list, ctx, object, module, INVALID_ID);
     if list.objects[object].effectively_dead {
         return Ok(());
@@ -372,6 +377,73 @@ pub fn ai_get_repaired(
     ai_mut(list, object, module).chinook_pending = None;
     ai_mut(list, object, module).chinook_pending_repair = None;
     private_get_repaired(list, ctx, object, module, depot, source)
+}
+
+/// `aiGetRepaired` for a unit that is not a Chinook: the
+/// `isAllowedToRespondToAiCommands` gate (the dead, a computer's sleeping
+/// units and a player's command to a unit that forbids them do not listen),
+/// the subclass `aiDoCommand` (a dozer's default arm cancels a player's
+/// current task), then `AIUpdateInterface::privateGetRepaired`.
+fn ai_get_repaired_base(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    repair_depot: ObjectId,
+    source: CommandSource,
+) -> io::Result<()> {
+    if list.objects[object].effectively_dead {
+        return Ok(());
+    }
+    if is_computer_controlled(list, ctx, object)
+        && ai(list, object, module).attitude == super::AI_SLEEP
+    {
+        return Ok(());
+    }
+    if source == CommandSource::Player
+        && module_data(list, ctx, object, module)
+            .and_then(ModuleData::ai_update)
+            .is_some_and(|data| data.forbid_player_commands)
+    {
+        return Ok(());
+    }
+    if super::jet::intercept_command(
+        list,
+        ctx,
+        object,
+        module,
+        AiCommand::GetRepaired(repair_depot),
+        source,
+    )? {
+        return Ok(());
+    }
+    private_get_repaired_base(list, ctx, object, module, repair_depot, source)
+}
+
+/// `AIUpdateInterface::privateGetRepaired` (`ea-AIUpdate.cpp:2744-2745,
+/// 3751-3760`): where `canGetRepairedAt` allows it, the unit docks with the
+/// depot (`aiDock`). `JetAIUpdate::privateGetRepaired`
+/// (`JetAIUpdate.cpp:2368-2380`) instead lands a jet there, unless it is
+/// already landing (`doLandingCommand`, as its `privateEnter` does; the
+/// check has no side effect, so it may come first).
+pub(super) fn private_get_repaired_base(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    repair_depot: ObjectId,
+    source: CommandSource,
+) -> io::Result<()> {
+    let Some(depot) = list.find(repair_depot) else {
+        return Ok(());
+    };
+    if !can_get_repaired_at(list, ctx, object, depot, source)? {
+        return Ok(());
+    }
+    if ai(list, object, module).jet.is_some() {
+        return super::moving::private_enter_jet(list, ctx, object, module, depot, source);
+    }
+    super::docking::ai_dock(list, ctx, object, module, depot, source)
 }
 
 /// Whether the `MOVE_TO_AND_LAND` move has reached its goal, as

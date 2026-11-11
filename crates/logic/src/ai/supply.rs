@@ -283,6 +283,10 @@ fn can_transfer_supplies_at(
         return Ok(false);
     };
     let state = dock(list, dest, dock_at);
+    // ActionManager.cpp:241-258: neither a warehouse nor a center.
+    if state.is_repair {
+        return Ok(false);
+    }
     if state.is_warehouse {
         if state.boxes_stored == 0 || relationship(list, ctx, dest, object) == Relationship::Enemies
         {
