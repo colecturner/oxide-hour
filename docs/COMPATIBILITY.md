@@ -6858,6 +6858,14 @@ validation are not ported.
      landed. In 05-01-50, retail killed LargeParachute 975 at frame 7893
      while the chute was still about 14.8 high; the port kept it falling.
      The replay's first recorded mismatch moves from 7900 to 8100.
+166. `AIGroup::queueUpgrade` revalidates each selected member and skips
+     one without a production update ("producer must have a production
+     update", `ea-AIGroup.cpp`), as well as one that cannot afford, use or
+     produce the upgrade, or whose queue is full. The port's
+     `MSG_QUEUE_UPGRADE` dispatch handed every member to `queue_upgrade`,
+     which then panicked on a member with no production module. 00-31-22
+     and the Golden replay reached that after their first recorded
+     mismatch.
 
 ## Evidence and limitations
 

@@ -312,7 +312,13 @@ pub fn handle(
             else {
                 return Ok(true);
             };
+            // `AIGroup::queueUpgrade`: a member without a production
+            // update is skipped (`ea-AIGroup.cpp`, "producer must have a
+            // production update"); `queue_upgrade` makes the other checks.
             for member in list.ai_groups.member_indices(list, group.unwrap_or(0)) {
+                if crate::production::production_module(list, ctx, member).is_none() {
+                    continue;
+                }
                 crate::production::queue_upgrade(list, ctx, member, upgrade)?;
             }
             Ok(true)

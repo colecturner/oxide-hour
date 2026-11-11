@@ -805,3 +805,28 @@ fn set_rally_point_message_stores_after_the_quick_path_check() {
         assert_eq!(get_rally_point(list, ctx, factory), Some([20.0, 20.0, 0.0]));
     });
 }
+
+#[test]
+fn queue_upgrade_skips_a_selected_member_without_production() {
+    // `AIGroup::queueUpgrade` skips a member with no production update, so
+    // a selection of a tank and a factory queues at the factory alone.
+    with_game(|list, ctx| {
+        let tank = create(list, ctx, b"Tank", HUMAN);
+        let factory = create(list, ctx, b"Factory", HUMAN);
+        let upgrade = ctx
+            .upgrades
+            .templates
+            .iter()
+            .position(|template| template.name == b"Upgrade_A")
+            .unwrap();
+        let key = ctx.upgrades.templates[upgrade].name_key;
+        let group = group_with(list, &[tank, factory]);
+        let mut queue = GameMessage::new(MSG_QUEUE_UPGRADE, HUMAN as i32);
+        queue
+            .append_integer_argument(0)
+            .append_integer_argument(key as i32);
+        assert!(send(list, ctx, &queue, group));
+        assert_eq!(production(list, ctx, factory).unwrap().queue.len(), 1);
+        assert_eq!(ctx.players.players[HUMAN].money, 950);
+    });
+}
