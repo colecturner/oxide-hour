@@ -370,3 +370,53 @@ fn a_flight_decks_move_to_position_is_handled_by_its_own_command() {
         );
     });
 }
+
+/// `privateMoveToPosition` from the AI for a busy unit only sets
+/// `AI_MOVE_TO` as the machine's temporary state. `setTemporaryState`
+/// neither clears the machine nor sets its state, so nothing calls
+/// `friend_notifyStateMachineChanged`, and the sleeping module is not
+/// woken: it wakes when its path arrives (`setPath`), not the next frame
+/// (`reference/ea-AIUpdate.cpp:3351-3380`, `AIStates.cpp:927-970`).
+#[test]
+fn an_ai_move_of_a_busy_unit_does_not_wake_it() {
+    use iron_dunes_logic::update::{Phase, UpdateRef};
+
+    with_game(|list, ctx, team| {
+        let unit = spawn(list, ctx, b"Trooper", team, [55.0, 205.0, 0.0]);
+        let module = ai_module(list, unit);
+        ctx.frame = 10;
+        if let ModuleState::Ai(state) = &mut list.objects[unit].modules[module].state {
+            state.machine.as_mut().unwrap().state = AiStateId::Busy;
+        }
+        let at = UpdateRef {
+            object: unit,
+            module,
+        };
+        list.sleepy_updates
+            .set_wake_frame(&mut list.objects, at, 10, 100, Phase::Normal);
+        let next = |list: &ObjectList| {
+            list.objects[unit].modules[module]
+                .update
+                .expect("an update module")
+                .next_call_frame()
+        };
+        assert_eq!(next(list), 110);
+
+        ai_move_to_position(
+            list,
+            ctx,
+            unit,
+            module,
+            [355.0, 205.0, 0.0],
+            CommandSource::Ai,
+        )
+        .unwrap();
+
+        assert!(
+            machine(list, unit).temporary.is_some(),
+            "the busy unit moves in a temporary state"
+        );
+        assert!(matches!(state_of(list, unit), AiStateId::Busy));
+        assert_eq!(next(list), 110, "the module keeps sleeping");
+    });
+}

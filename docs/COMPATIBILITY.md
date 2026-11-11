@@ -6766,6 +6766,16 @@ validation are not ported.
      target from `getNextMoodTarget` without reaching the mood timer.
      The evidence is an or16 oracle log hooked into `getNextMoodTarget`'s
      entry, timer and team-victim return.
+160. An AI-sourced `privateMoveToPosition` for a unit that is not idle
+     only calls `setTemporaryState(AI_MOVE_TO)`. That neither clears the
+     machine nor sets its state, so nothing calls
+     `friend_notifyStateMachineChanged` and the sleeping AI module is not
+     woken. It wakes when its path arrives (`setPath`'s `wakeUpNow`). In
+     00-03-45 at frame 7404, guards recruited by `AIPlayer::queueUnits`
+     first updated at 7406, not 7405. That moved them in the sleepy-update
+     heap, and the different update order showed up in the random draws
+     at frame 7408. The evidence is a hook in the rng build's sleepy loop
+     (0x4ba7eb) that logs each module it updates.
 
 ## Evidence and limitations
 

@@ -467,7 +467,8 @@ pub fn ai_move_to_position_even_if_sleeping(
     if source == CommandSource::Ai && !ai(list, object, module).is_idle() {
         // Generated internally, perhaps by the state itself, which may not
         // take kindly to being booted out: it moves for 20 seconds.
-        wake_up_now(list, ctx, object, module);
+        // `setTemporaryState` neither clears nor sets the machine's state,
+        // so nothing notifies the module: it wakes when its path arrives.
         machine(list, object, module).goal_position =
             set_goal_position_clipped(list, ctx, object, module, pos, source);
         let state = ai_mut(list, object, module);
@@ -475,7 +476,6 @@ pub fn ai_move_to_position_even_if_sleeping(
         state.is_blocked = false;
         state.is_blocked_and_stuck = false;
         set_temporary_move_to(list, ctx, object, module)?;
-        wake_up_now(list, ctx, object, module);
         return Ok(());
     }
     // AIStateMachine::clear: StateMachine::clear and internalClear.
