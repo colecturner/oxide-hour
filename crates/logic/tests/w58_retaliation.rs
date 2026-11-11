@@ -592,6 +592,57 @@ fn guard_retaliate_attack_radii_follow_the_retaliate_machine() {
     });
 }
 
+/// `AIGuardRetaliateIdleState::update` fails as soon as a scan finds no
+/// one (`AIGuardRetaliate.cpp`), and its failure is
+/// `EXIT_MACHINE_WITH_SUCCESS`: the unit leaves the guard for `AI_IDLE`
+/// that frame instead of sleeping until the next scan like a plain guard.
+#[test]
+fn an_idle_retaliator_that_finds_no_one_stops_guarding() {
+    with_game(|list, ctx, human, computer| {
+        set_enemies(ctx, human, computer);
+        let human_team = team(ctx, human);
+        let computer_team = team(ctx, computer);
+        let defender = spawn(list, ctx, b"Rifleman", human_team, [100.0, 100.0, 0.0]);
+        let victim = spawn(list, ctx, b"Raider", computer_team, [130.0, 100.0, 0.0]);
+        let victim_id = list.objects[victim].id;
+        list.objects[victim].effectively_dead = true;
+        partition::update(list, ctx).unwrap();
+        let module = pathfind::ai_module(list, defender).unwrap();
+        ai_guard_retaliate(
+            list,
+            ctx,
+            defender,
+            module,
+            victim_id,
+            [100.0, 100.0, 0.0],
+            CommandSource::Ai,
+        )
+        .unwrap();
+        if let ModuleState::Ai(ai) = &mut list.objects[defender].modules[module].state {
+            let AiStateId::Guard(guard) = &mut ai.machine.as_mut().unwrap().state else {
+                unreachable!("a guard")
+            };
+            guard.stage = GuardStage::Idle;
+            guard.next_scan_time = 0;
+        }
+        for _ in 0..5 {
+            iron_dunes_logic::frame::update_objects(list, ctx).unwrap();
+            if guard_of(list, defender).is_none() {
+                break;
+            }
+            let guard = guard_of(list, defender).unwrap();
+            assert_eq!(guard.stage, GuardStage::Idle, "it never sleeps on");
+        }
+        assert!(
+            matches!(
+                ai(list, defender).machine.as_ref().map(|m| &m.state),
+                Some(AiStateId::Idle)
+            ),
+            "the empty scan ends the retaliation"
+        );
+    });
+}
+
 /// A command wakes the module on the next frame; keep updating until its
 /// stage leaves `from`.
 fn run_until_stage_change(

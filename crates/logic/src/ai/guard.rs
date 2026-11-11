@@ -1099,6 +1099,11 @@ fn update_stage(
             if look_for_inner_target(list, ctx, object, module)? {
                 return Ok(Status::Step(Step::Success));
             }
+            // `AIGuardRetaliateIdleState::update` fails as soon as its scan
+            // finds no one, ending the machine, and has no guardee to follow.
+            if guard(list, object, module).retaliate {
+                return Ok(Status::Step(Step::Failure));
+            }
             let target = guard(list, object, module).target_to_guard;
             if let Some(target) = list.find(target) {
                 let position = list.objects[target].position;

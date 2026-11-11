@@ -6747,6 +6747,15 @@ validation are not ported.
      with a garrison-point log hooked into the or16 oracle). Position
      attacks take this path too. `calcDistSqr` sums the z and y squares
      first and the x square last, in every compiled copy.
+158. `AIGuardRetaliateIdleState::update` returns failure as soon as a scan
+     finds no inner target. It does not sleep until the next scan, and it
+     never checks whether a guarded object moved. The idle state's failure
+     is `EXIT_MACHINE_WITH_SUCCESS`, so `AIGuardRetaliateState` ends and
+     the main machine enters `AI_IDLE`, drawing its idle-entry random value
+     that frame. This was seen in 12-11-35 at frame 5972, where object 599
+     enters idle through `friend_checkForTransitions`. The evidence is an
+     idle-entry log in the or16 oracle that records the machine vtable and
+     the return addresses.
 
 ## Evidence and limitations
 
