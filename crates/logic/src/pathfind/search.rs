@@ -3566,8 +3566,8 @@ fn optimize(
 
 /// `Pathfinder::tightenPath`: the last cell a move might stop at along the
 /// line from a destination to where it wants to be, if any. The callback's
-/// starting position is never set in the original; here it starts at zero, and
-/// matters only for a cell it cannot otherwise reach.
+/// starting position is uninitialized in the original until a cell is found
+/// (near zero; the community build zeroes it) and the last one found after.
 pub(crate) fn tighten_path(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -3588,7 +3588,9 @@ pub(crate) fn tighten_path(
         if pathfinder.layer_of(at) != layer {
             return Ok(0);
         }
-        let mut pos = [0.0; 3];
+        // `tightenPathCallback` starts from the last destination it found
+        // (zero before the first), which the reachability test reads.
+        let mut pos = found.unwrap_or([0.0; 3]);
         if check_for_adjust(
             list, ctx, object, true, cell, layer, radius, center, &mut pos,
         )? {
@@ -3769,6 +3771,26 @@ Object Block
     MaxHealth = 100
     InitialHealth = 100
   End
+End
+Locomotor Legs
+  Surfaces = GROUND
+  Speed = 30
+  TurnRate = 360
+  Acceleration = 100
+  Braking = 100
+End
+Object Walker
+  KindOf = VEHICLE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Locomotor = SET_NORMAL Legs
+  Geometry = CYLINDER
+  GeometryMajorRadius = 4
+  GeometryHeight = 8
 End
 Object GlassBlock
   KindOf = STRUCTURE IMMOBILE CAN_SEE_THROUGH_STRUCTURE
@@ -4048,6 +4070,36 @@ End
             let ret =
                 examine_ground_cell_on_line(list, ctx, deck, Some([5, 5]), [6, 5], false, 2, goal);
             assert_eq!(ret, 1, "the narrow ground cell stops the line");
+        });
+    }
+
+    /// `Pathfinder::adjustDestination` with a group's destination: when no
+    /// cell is cheap enough to reach from the group's destination, retail
+    /// adjusts again as for a lone unit ("Didn't work, so just do simple
+    /// adjust"), so the destination still snaps to a claimable cell
+    /// (replay 00-03-45 frame 5697).
+    #[test]
+    fn a_failed_group_adjust_falls_back_to_a_simple_one() {
+        with_game(|list, ctx| {
+            build_map(list, ctx);
+            // The group's destination is walled in, so no path from it
+            // reaches any cell outside.
+            for x in 14..=16 {
+                for y in 4..=6 {
+                    if [x, y] != [15, 5] {
+                        obstacle(list, ctx, b"Block", [x, y]);
+                    }
+                }
+            }
+            let walker = spawn_cell(list, ctx, b"Walker", [3, 5], 0.0);
+            let group_dest = cell_center([15, 5]);
+            let mut dest = [83.0, 52.0, 0.0];
+            let adjusted = super::super::destination::adjust_destination_for_group(
+                list, ctx, walker, &mut dest, group_dest,
+            )
+            .unwrap();
+            assert!(adjusted, "the simple adjust finds the destination's cell");
+            assert_eq!(dest, cell_center([8, 5]));
         });
     }
 

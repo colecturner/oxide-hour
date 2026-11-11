@@ -776,7 +776,8 @@ fn check_for_group_adjust(
 }
 
 /// `Pathfinder::adjustDestination` with a group's destination, whose layer
-/// it stays on.
+/// it stays on; failing every cell, the destination is adjusted as a lone
+/// unit's is.
 pub(crate) fn adjust_destination_for_group(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -846,7 +847,9 @@ pub(crate) fn adjust_destination_for_group(
             }
         }
     }
-    Ok(false)
+    // "Didn't work, so just do simple adjust": the spiral again without the
+    // group's destination, from the same starting destination.
+    adjust_destination(list, ctx, object, dest)
 }
 
 /// `Pathfinder::snapPosition`: the middle (or, for a unit between cells,

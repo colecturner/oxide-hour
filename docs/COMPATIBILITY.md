@@ -6719,6 +6719,13 @@ validation are not ported.
      supply truck that an AI tells to build idles there, so its idle
      sleep-offset draw comes before the build-position search's draws,
      not after them (366648, frame 4200).
+154. `Pathfinder::adjustDestination` with a group destination that
+     finds no cell close enough by path cost adjusts again as for a lone
+     unit. Without that fallback a group member kept its raw destination,
+     whose goal cells overlapped an ally's. The ally then failed
+     `checkDestination` and searched for its closest path instead
+     (00-03-45, frame 5697). `tightenPathCallback` also seeds each
+     `checkForAdjust` with the last destination it found.
 
 ## Evidence and limitations
 
