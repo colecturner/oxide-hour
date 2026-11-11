@@ -150,6 +150,9 @@ pub struct GarrisonState {
     /// it. Any value other than left or right bursts from the center, as
     /// the original's else branch does.
     pub evac_disposition: i32,
+    /// `m_rallyValid` and `m_exitRallyPoint`.
+    pub rally_valid: bool,
+    pub exit_rally_point: [f32; 3],
 }
 
 impl Default for GarrisonState {
@@ -163,8 +166,48 @@ impl Default for GarrisonState {
             condition_state: 0,
             points: None,
             evac_disposition: EVAC_BURST_FROM_CENTER,
+            rally_valid: false,
+            exit_rally_point: [0.0; 3],
         }
     }
+}
+
+/// `GarrisonContain::validateRallyPoint`: a valid rally point must still
+/// be free exactly where it is; otherwise one is sought in a ring between
+/// the garrison's bounding circle and 1.8 times it. Each search draws its
+/// random start angle. Nothing moves to the point.
+pub(crate) fn validate_rally_point(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+    module: usize,
+) -> io::Result<()> {
+    if garrison(list, container, module).rally_valid {
+        let point = garrison(list, container, module).exit_rally_point;
+        let found =
+            crate::build_assistant::find_rally_position(list, ctx, point, 0.0, 0.0, container)?;
+        if found.is_none() {
+            garrison(list, container, module).rally_valid = false;
+        }
+    }
+    if !garrison(list, container, module).rally_valid {
+        let min = crate::minefield::bounding_circle_radius(&list.objects[container].geometry);
+        let center = list.objects[container].position;
+        let found = crate::build_assistant::find_rally_position(
+            list,
+            ctx,
+            center,
+            min,
+            min * 1.8,
+            container,
+        )?;
+        let state = garrison(list, container, module);
+        state.rally_valid = found.is_some();
+        if let Some(point) = found {
+            state.exit_rally_point = point;
+        }
+    }
+    Ok(())
 }
 
 fn garrison(list: &mut ObjectList, object: usize, module: usize) -> &mut GarrisonState {
@@ -1511,8 +1554,8 @@ pub(crate) fn transport_on_die(
 /// `OpenContain::onDie` of a `GarrisonContain`: its riders take their share
 /// of damage, `killRidersWhoAreNotFreeToExit` is the base empty one, and
 /// `GarrisonContain::removeAllContained` empties it (without exposing
-/// stealth riders), each one leaving as `onRemoving` says. Validating its
-/// rally point is not modelled.
+/// stealth riders) after validating its rally point, each one leaving as
+/// `onRemoving` says.
 pub(crate) fn garrison_on_die(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1533,6 +1576,13 @@ pub(crate) fn garrison_on_die(
             d.open.damage_percentage_to_units,
             d.open.is_burned_death_to_units,
         )?;
+    }
+    if !garrison(list, container, module)
+        .contain
+        .contained
+        .is_empty()
+    {
+        validate_rally_point(list, ctx, container, module)?;
     }
     while let Some(&rider) = garrison(list, container, module).contain.contained.first() {
         remove_from_contain(list, ctx, container, rider)?;

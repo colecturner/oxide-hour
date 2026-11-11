@@ -296,7 +296,7 @@ fn becoming_team_member(
 /// left, so each removal sees the current list. `exposeStealthUnits` marks
 /// a `STEALTH_GARRISON` rider detected, as `removeFromContainViaIterator`
 /// does before `onRemoving` and `onRemovedFrom`. `GarrisonContain`'s own
-/// override validates its rally point (not modelled) and then recalcs its
+/// override validates its rally point first and then recalcs its
 /// apparent controlling player, which `remove_from_contain` does when the
 /// last rider leaves. A `HealContain` keeps no list of its own; its riders
 /// are the objects naming it as their container, in the entry order the
@@ -311,6 +311,14 @@ pub(crate) fn remove_all_contained(
     // first rider while redirecting.
     if let Some(rider) = crate::contain::redirected_rider(list, ctx, object) {
         return remove_all_contained(list, ctx, rider, expose_stealth_units);
+    }
+    // `GarrisonContain::removeAllContained` validates its rally point first
+    // when it holds anyone.
+    let garrison = list.objects[object].modules.iter().position(
+        |m| matches!(&m.state, ModuleState::Garrison(state) if !state.contain.contained.is_empty()),
+    );
+    if let Some(module) = garrison {
+        crate::contain::validate_rally_point(list, ctx, object, module)?;
     }
     let heal = (0..list.objects[object].modules.len()).any(|module| {
         matches!(

@@ -791,8 +791,10 @@ fn is_victory_player(
     if player == 0 {
         return false;
     }
+    // `cachePlayerPtrs` picks the players once, at the start: one that
+    // dies later (a self-destruct) is still checked and found defeated.
     let p = &ctx.players.players[player];
-    if p.observer || p.is_player_dead {
+    if p.observer {
         return false;
     }
     p.template.is_some() && p.template != civilian_template
@@ -895,6 +897,11 @@ pub fn update_victory(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> 
         }
         if !ctx.players.is_defeated[player] && has_single_player_been_defeated(list, ctx, player) {
             ctx.players.is_defeated[player] = true;
+            // A defeat after the first frames reveals the whole map to the
+            // defeated player for good.
+            if ctx.frame > 1 {
+                list.partition.reveal_map_for_player_permanently(player);
+            }
             crate::player::Player::kill_player(list, ctx, player)?;
         }
     }

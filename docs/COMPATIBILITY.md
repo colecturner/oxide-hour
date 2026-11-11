@@ -6687,6 +6687,18 @@ validation are not ported.
      `RETURNING_FOR_LANDING` with its command pending, never through the
      guard's failure into idle (whose countdown draws a random number).
      Replay 00-41-30's Raptor 566 at frame 4731.
+148. `GarrisonContain::removeAllContained` first validates its rally
+     point when it holds anyone: a valid point must still be free where
+     it is, else one is sought between the bounding circle and 1.8 times
+     it (`FPF_IGNORE_ALLY_OR_NEUTRAL_UNITS`, ignoring the garrison). Each
+     `findPositionAround` draws a random start angle; nothing walks to the
+     point. In replay Kana a skirmish AI sells the garrisoned bunker it
+     receives at frame 5930 and draws that angle.
+149. `VictoryConditions::cachePlayerPtrs` fixes the players it checks at
+     the start, so a player who self-destructs is still found defeated
+     later. A defeat after frame 1 reveals the whole map to that player
+     for good (`revealMapForPlayerPermanently`), which the partition CRC
+     sees (Kana, frame 5931).
 
 ## Evidence and limitations
 

@@ -647,6 +647,8 @@ pub fn calc_closest_construction_zone_location(
 /// `FindPositionOptions`, those of the searches ported.
 #[derive(Clone, Copy)]
 struct PositionOptions {
+    /// `minRadius`, the first ring searched.
+    min_radius: f32,
     max_z_delta: f32,
     /// `startAngle`; `None` is `RANDOM_START_ANGLE`.
     start_angle: Option<f32>,
@@ -772,6 +774,7 @@ pub fn find_position_around_ignoring_object(
     ignore_object: Option<usize>,
 ) -> io::Result<Option<[f32; 3]>> {
     let options = PositionOptions {
+        min_radius: 0.0,
         max_z_delta,
         start_angle: None,
         source,
@@ -792,11 +795,34 @@ pub(crate) fn find_position_around_from_angle(
     start_angle: f32,
 ) -> io::Result<Option<[f32; 3]>> {
     let options = PositionOptions {
+        min_radius: 0.0,
         max_z_delta: ANY_Z_DELTA,
         start_angle: Some(start_angle),
         source: None,
         ignore_object: None,
         relationship_object: None,
+    };
+    position_around(list, ctx, center, max_radius, options)
+}
+
+/// `GarrisonContain::validateRallyPoint`'s search: rings from `min_radius`
+/// to `max_radius` with `FPF_IGNORE_ALLY_OR_NEUTRAL_UNITS`, ignoring and
+/// relative to the garrison itself, from a random start angle.
+pub(crate) fn find_rally_position(
+    list: &ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    center: [f32; 3],
+    min_radius: f32,
+    max_radius: f32,
+    garrison: usize,
+) -> io::Result<Option<[f32; 3]>> {
+    let options = PositionOptions {
+        min_radius,
+        max_z_delta: ANY_Z_DELTA,
+        start_angle: None,
+        source: None,
+        ignore_object: Some(garrison),
+        relationship_object: Some(garrison),
     };
     position_around(list, ctx, center, max_radius, options)
 }
@@ -811,6 +837,7 @@ pub(crate) fn find_position_around_ignoring_allies(
     relationship_object: usize,
 ) -> io::Result<Option<[f32; 3]>> {
     let options = PositionOptions {
+        min_radius: 0.0,
         max_z_delta: ANY_Z_DELTA,
         start_angle: None,
         source: None,
@@ -837,9 +864,9 @@ fn position_around(
         Some(angle) => angle,
         None => ctx.random.real_f32(0.0, TAU),
     };
-    let mut dist = 0.0;
+    let mut dist = options.min_radius;
     while dist <= max_radius {
-        let angle_spacing = if dist == 0.0 {
+        let angle_spacing = if dist == options.min_radius {
             TAU
         } else {
             (RING_SPACING / (dist + 1.0)) * (TAU / 6.0)
