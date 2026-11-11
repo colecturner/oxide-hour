@@ -3154,7 +3154,10 @@ fn examine_ground_cell_on_line(
     if pf.on_list(at) {
         return 1;
     }
-    if clear_cell_for_diameter(list, ctx, crusher, to[0], to[1], layer, diameter) != diameter {
+    // The width is the cell's own layer's: a line walked on a bridge's layer
+    // that leaves the bridge reads the ground's cells, and their width.
+    let to_layer = pf.layer_of(at);
+    if clear_cell_for_diameter(list, ctx, crusher, to[0], to[1], to_layer, diameter) != diameter {
         return 1;
     }
     let pf = &mut list.pathfinder;
@@ -4015,6 +4018,36 @@ End
             // Any other obstacle still blocks.
             obstacle(list, ctx, b"Block", [9, 5]);
             assert!(blocked(list, ctx, attacker, victim));
+        });
+    }
+
+    /// `groundCellsCallback` measures a cell's width on the cell's own
+    /// layer: a line walked on a bridge's layer that steps off the deck
+    /// reads the ground, where a narrow cell stops the line (Kana, frame
+    /// 6877).
+    #[test]
+    fn a_ground_line_off_a_bridge_measures_the_grounds_width() {
+        with_game(|list, ctx| {
+            // The deck covers cells 0 to 5; the ground under its end is
+            // water, which the deck spans.
+            let deck = add_bridge(list, ctx, 2.0, 54.0);
+            let pf = &mut list.pathfinder;
+            let under = pf.index(5, 5).unwrap();
+            pf.c_mut(under).kind = CellType::Water;
+            pf.set_all_passable(true);
+            let (from, goal) = (pf.on(deck, 5, 5).unwrap(), pf.index(15, 5).unwrap());
+            assert_ne!(pf.layer_of(from), LAYER_GROUND);
+            assert!(pf.allocate(from));
+            assert!(pf.allocate(goal));
+            let to = pf.on(deck, 6, 5).expect("the ground past the deck");
+            assert_eq!(pf.layer_of(to), LAYER_GROUND);
+            // Measured on the deck the water is spanned; on the ground it
+            // narrows the cell.
+            assert_eq!(clear_cell_for_diameter(list, ctx, false, 6, 5, deck, 2), 2);
+            assert!(clear_cell_for_diameter(list, ctx, false, 6, 5, LAYER_GROUND, 2) < 2);
+            let ret =
+                examine_ground_cell_on_line(list, ctx, deck, Some([5, 5]), [6, 5], false, 2, goal);
+            assert_eq!(ret, 1, "the narrow ground cell stops the line");
         });
     }
 

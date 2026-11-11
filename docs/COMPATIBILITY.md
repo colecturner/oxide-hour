@@ -6704,6 +6704,11 @@ validation are not ported.
      ordered to fire at a position already in range aims without
      destroying its path or queueing an attack path, which would
      otherwise shift the pathfinder queue (Kana, frame 5949).
+151. `groundCellsCallback` measures each line cell's width on that cell's
+     own layer. A group's ground-path line walked from a bridge deck
+     reads the ground beyond the deck's end, so a narrow bank cell stops
+     the line and the search takes its own diagonal. That moves the path's
+     nodes and every marcher's formation waypoint (Kana, frame 6877).
 
 ## Evidence and limitations
 
