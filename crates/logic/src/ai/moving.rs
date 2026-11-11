@@ -1060,6 +1060,13 @@ fn move_to_on_enter(
     Ok(Some(state))
 }
 
+/// `AIMoveToState::update`'s lead distance, `(0.5*delta.length()) *
+/// goalSpeed / mySpeed`. The source's arithmetic is double, but the game
+/// runs the x87 at 24-bit precision, so each step rounds to `Real`.
+fn missile_lead(length: f32, goal_speed: f32, my_speed: f32) -> f32 {
+    0.5 * length * goal_speed / my_speed
+}
+
 /// `AIMoveToState::update`, before the internal move's: a goal object may
 /// have moved, so the state heads for where it is. A missile aims at its
 /// middle, as far again above that as that is above the missile (so as to
@@ -1097,8 +1104,7 @@ pub(super) fn update_move_to_goal(
                     (delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]).sqrt();
                 let my_speed = super::locomotion::velocity_magnitude_of(list, object, p).max(5.0);
                 let goal_speed = super::locomotion::velocity_magnitude_of(list, g, q);
-                let lead =
-                    (0.5 * f64::from(length) * f64::from(goal_speed) / f64::from(my_speed)) as f32;
+                let lead = missile_lead(length, goal_speed, my_speed);
                 let dir = crate::projectile::normalize(crate::physics::x_vector(&list.objects[g]));
                 for (axis, d) in goal.iter_mut().zip(dir) {
                     *axis += d * lead;
@@ -4504,4 +4510,21 @@ fn move_allies_on_path(
         node = path.nodes[n].prev;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::missile_lead;
+
+    #[test]
+    fn a_missile_lead_rounds_each_step_to_single_precision() {
+        // Replay 12-11-35, missile 602 at frame 5730: retail leads
+        // 41B303A9; the double expression would give 41B303AA.
+        let lead = missile_lead(
+            f32::from_bits(0x4345_4409),
+            f32::from_bits(0x3FB5_04C9),
+            f32::from_bits(0x40C7_7979),
+        );
+        assert_eq!(lead.to_bits(), 0x41B3_03A9);
+    }
 }

@@ -6645,6 +6645,18 @@ validation are not ported.
      bones; only the redeploy at completion gives it stations. In replay
      18-13-02, missile defender 453 enters firebase 333 at frame 4914 and
      moves to a station at 4915.
+141. `AIMoveToState::update` leads a missile's moving target by
+     `(0.5*delta.length()) * goalSpeed / mySpeed`, double arithmetic in
+     the source. The game runs the x87 at 24-bit precision, so every step
+     rounds to `Real`. Replay 12-11-35's missile 602 leads 41B303A9 at
+     frame 5730, not the double result's 41B303AA.
+142. `OpenContain::putObjAtNextFirePoint` gives a rider the fire point's
+     whole transform only when its container does not enclose it: an
+     overlord's first rider or a helix's portable structure. Every other
+     container (`TransportContain` included) inherits
+     `OpenContain::isEnclosingContainerFor`, always true, and moves its
+     riders to the point's position. A Listening Outpost's first payload
+     rider keeps its own orientation (replay 12-11-35, frame 5794).
 
 ## Evidence and limitations
 

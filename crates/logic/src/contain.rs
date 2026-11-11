@@ -1220,9 +1220,10 @@ pub(crate) fn redeploy_occupants(
     let mut next = 0;
     for &rider in riders.iter().rev() {
         let m = fire_points[next];
-        // OverlordContain::isEnclosingContainerFor: all but its first.
-        let enclosing = rider != riders[0];
-        if enclosing {
+        // `isEnclosingContainerFor`: an overlord's first rider and a
+        // helix's portable structure take the whole transform; every
+        // other container (`OpenContain`'s) encloses its riders.
+        if is_enclosing_container_for(list, container, module, rider) {
             set_position(list, ctx, rider, m.translation())?;
         } else {
             set_transform_matrix(list, ctx, rider, &m)?;
