@@ -688,18 +688,26 @@ fn special_power_completion_die(
     })
 }
 
-/// `calcRandomForce`.
+/// `calcRandomForce`. `inlined` is its copy in
+/// `ApplyRandomForceNugget::create`, compiled with a rounded `Rotate_Y`
+/// sine (see [`crate::physics::random_force_vector_inlined`]); the generic
+/// nugget calls the out-of-line rotations.
 fn calc_random_force(
     ctx: &mut NewObjectContext<'_>,
     min_mag: f32,
     max_mag: f32,
     min_pitch: f32,
     max_pitch: f32,
+    inlined: bool,
 ) -> [f32; 3] {
     let angle = ctx.random.real_f32(0.0, TAU);
     let pitch = ctx.random.real_f32(min_pitch, max_pitch);
     let mag = ctx.random.real_f32(min_mag, max_mag);
-    crate::physics::random_force_vector(angle, pitch, mag)
+    if inlined {
+        crate::physics::random_force_vector_inlined(angle, pitch, mag)
+    } else {
+        crate::physics::random_force_vector(angle, pitch, mag)
+    }
 }
 
 /// `ApplyRandomForceNugget::create`: a force and a random spin.
@@ -713,7 +721,7 @@ fn apply_random_force(
         return;
     };
     let (min, max) = (nugget.min_mag, nugget.max_mag);
-    let force = calc_random_force(ctx, min, max, nugget.min_pitch, nugget.max_pitch);
+    let force = calc_random_force(ctx, min, max, nugget.min_pitch, nugget.max_pitch, true);
     apply_force(list, ctx, primary, p, force);
     let spin = nugget.spin_rate;
     let yaw = ctx.random.real_f32(-spin, spin);
@@ -1062,6 +1070,7 @@ fn do_stuff_to_obj(
                     nugget.max_mag,
                     nugget.min_pitch,
                     nugget.max_pitch,
+                    false,
                 )
             };
             apply_force(list, ctx, object, p, force);

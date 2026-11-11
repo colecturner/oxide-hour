@@ -1497,6 +1497,26 @@ pub(crate) fn random_force_vector(angle: f32, pitch: f32, mag: f32) -> [f32; 3] 
     [m[0][0], m[1][0], m[2][0]]
 }
 
+/// [`random_force_vector`] as `ApplyRandomForceNugget::create` compiles
+/// it, with `calcRandomForce` and both rotations inlined (the build that
+/// tracks the recordings, `generalszh-rng.exe`, `0x609a38`-`0x609ac5`).
+/// `Rotate_Z` keeps `FSIN` and `FCOS` on the x87 stack, as the out-of-line
+/// one does, but the inlined `Rotate_Y` stores its `FSIN` to the `Real`
+/// `s` (`fstp [esp+0x64]`) before `FCOS` runs, so its sine products take
+/// the rounded sine and only the cosine stays extended.
+pub(crate) fn random_force_vector_inlined(angle: f32, pitch: f32, mag: f32) -> [f32; 3] {
+    let mut m = [[mag, 0.0, 0.0], [0.0, mag, 0.0], [0.0, 0.0, mag]];
+    rotate_z(&mut m, angle);
+    let (s, c) = rotate_sin_cos(-pitch);
+    let s = x87_round_to_f32(s.hi, s.lo);
+    for row in &mut m {
+        let (t1, t2) = (row[0], row[2]);
+        row[0] = x87_mul_to_f32(c, t1) - t2 * s;
+        row[2] = t1 * s + x87_mul_to_f32(c, t2);
+    }
+    [m[0][0], m[1][0], m[2][0]]
+}
+
 /// `applyYPRDamping`.
 fn apply_ypr_damping(p: &mut Physics, factor: f32) {
     p.pitch_rate *= factor;
@@ -2041,6 +2061,27 @@ mod tests {
         assert_eq!(
             force.map(f32::to_bits),
             [0x407E_FD7F, 0x4011_9984, 0x4157_DA98]
+        );
+    }
+
+    /// Replay 15-07-24's Technical chassis 480 (frame 8813):
+    /// `ApplyRandomForceNugget`'s inlined `Rotate_Y` rounds its sine to
+    /// `Real`, so the force's z is 42C5FE40, one ulp under the out-of-line
+    /// rotation's 42C5FE41, and the flung chassis is one ulp low at 8828.
+    #[test]
+    fn the_inlined_random_force_rounds_the_pitch_sine() {
+        let (angle, pitch, mag) = (
+            f32::from_bits(0x4099_8D93),
+            f32::from_bits(0x3FBE_3326),
+            f32::from_bits(0x42C6_B54E),
+        );
+        assert_eq!(
+            random_force_vector_inlined(angle, pitch, mag).map(f32::to_bits),
+            [0x3F39_7A5F, 0xC106_3CFB, 0x42C5_FE40]
+        );
+        assert_eq!(
+            random_force_vector(angle, pitch, mag).map(f32::to_bits),
+            [0x3F39_7A5F, 0xC106_3CFB, 0x42C5_FE41]
         );
     }
 

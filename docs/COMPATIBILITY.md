@@ -7183,6 +7183,26 @@ validation are not ported.
      x position was one ulp lower than retail's from frame 8752. The
      replay's first recorded mismatch moves from 8800 to 10200; the other
      replays are unchanged.
+186. The rng build inlines `calcRandomForce` and both of its rotations
+     into `ApplyRandomForceNugget::create` (`0x609a38`-`0x609ac5`).
+     `Rotate_Z` keeps `FSIN` and `FCOS` on the x87 stack, as the
+     out-of-line `Matrix3D` rotations do, but the inlined `Rotate_Y`
+     stores its `FSIN` result to the `Real` `s` (`fstp [esp+0x64]`) before
+     `FCOS` runs. Its sine products therefore take the rounded sine, and
+     only the cosine products stay extended, as in note 183. The
+     out-of-line callers keep both values extended: the generic
+     `CreateObject` force and `SlowDeathBehavior`'s fling (`0x65afc7`,
+     which calls `0x510b30`/`0x60b710`). In `15-07-24` at frame 8813 an
+     `ApplyRandomForce` flung Technical chassis wreck 480 with angle
+     `0x40998D93`, pitch `0x3FBE3326` and magnitude `0x42C6B54E`. With the
+     sine extended, the force's z was `0x42C5FE41`; retail's was
+     `0x42C5FE40`, which only the rounded sine gives. From frame 8828 the
+     wreck's transform z was one ulp apart. The debris it spawned at 8839
+     inherited the offset, and the recorded CRC at 8900 disagreed. The
+     same site's force at frame 6731 also changes by an ulp in z; the
+     other random forces in the replay keep their bits. `15-07-24`'s first
+     recorded mismatch moves from 8900 to 10400; the other replays are
+     unchanged.
 
 ## Evidence and limitations
 
