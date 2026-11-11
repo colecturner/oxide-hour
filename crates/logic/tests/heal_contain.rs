@@ -16,6 +16,7 @@ use iron_dunes_logic::frame::update_objects;
 use iron_dunes_logic::minefield::MinefieldGlobals;
 use iron_dunes_logic::module::{CommandSource, ModuleState};
 use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use iron_dunes_logic::parking_place::{get_rally_point, set_rally_point};
 use iron_dunes_logic::player::{NewGameContext, PlayerList};
 use iron_dunes_logic::team::TeamFactory;
 use iron_dunes_logic::{partition, pathfind};
@@ -272,6 +273,38 @@ fn fully_healed_rider_is_ejected_at_frames_for_full_heal() {
         assert_eq!(health(&list.objects[unit]), 100.0);
         assert_eq!(list.objects[unit].position, pad_position);
         assert_ne!(list.objects[pad].module_conditions, 0);
+    });
+}
+
+// A contain with no production exit is its object's exit interface
+// (`Object::getObjectExitInterface`, reference/ea-Object.cpp:2559-2582), so
+// `setRallyPoint` lands on `OpenContain::m_rallyPoint`, and a rider leaving
+// by the exit path follows the end point twice and then that rally point
+// (reference/ea-OpenContain.cpp:1024-1029, 1509-1513). Replay 05-01-50's
+// stale tunnel exits at frames 7958-7997 head for the tunnel's rally point.
+#[test]
+fn rider_ejected_from_a_pad_with_a_rally_point_follows_it() {
+    with_game(|list, ctx| {
+        let pad = spawn(list, ctx, b"HealPad", [100.0, 100.0, 0.0]);
+        let unit = spawn(list, ctx, b"HurtInfantry", [100.0, 105.0, 0.0]);
+        partition::update(list, ctx).unwrap();
+        let rally = [160.0, 140.0, 0.0];
+        assert!(set_rally_point(list, ctx, pad, rally));
+        assert_eq!(get_rally_point(list, ctx, pad), Some(rally));
+
+        enter_hurt_unit(list, ctx, unit, pad);
+        for _ in 0..30 {
+            step(list, ctx);
+        }
+        assert_eq!(list.objects[unit].contained_by, None);
+        let module = ai_module(list, unit);
+        let ModuleState::Ai(state) = &list.objects[unit].modules[module].state else {
+            unreachable!("an AI module");
+        };
+        let machine = state.machine.as_ref().unwrap();
+        assert_eq!(machine.goal_path.len(), 3);
+        assert_eq!(machine.goal_path[0], machine.goal_path[1]);
+        assert_eq!(machine.goal_path[2], rally);
     });
 }
 

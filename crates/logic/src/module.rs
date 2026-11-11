@@ -1926,7 +1926,9 @@ pub struct Module {
     pub state: ModuleState,
     /// The exit interface's `m_rallyPoint`, on the production exits that
     /// keep one (`DefaultProductionExitUpdate`, `QueueProductionExitUpdate`,
-    /// `SupplyCenterProductionExitUpdate` and `ParkingPlaceBehavior`).
+    /// `SupplyCenterProductionExitUpdate` and `ParkingPlaceBehavior`), and
+    /// `OpenContain`'s on a contain module that is its object's exit
+    /// interface.
     /// `None` until `setRallyPoint`, as the constructors leave it.
     pub rally_point: Option<[f32; 3]>,
 }

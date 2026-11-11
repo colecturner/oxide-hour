@@ -1698,7 +1698,7 @@ pub(crate) fn process_damage_to_contained_of(
 
 /// The first module whose name ends in `Contain`, as `Object::getContain`
 /// names one.
-fn contain_module_index(
+pub(crate) fn contain_module_index(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
@@ -1708,6 +1708,19 @@ fn contain_module_index(
     o.modules.iter().position(
         |m| matches!(m.kind, ModuleKind::Behavior(i) if nuggets[i].name.ends_with(b"Contain")),
     )
+}
+
+/// `OpenContain::m_rallyPoint` when `m_rallyPointExists`: the point
+/// `setRallyPoint` stored on the contain module, which is the object's
+/// exit interface when it has no update exit
+/// ([`crate::parking_place::set_rally_point`]).
+pub(crate) fn contain_rally_point(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    container: usize,
+) -> Option<[f32; 3]> {
+    let module = contain_module_index(list, ctx, container)?;
+    list.objects[container].modules[module].rally_point
 }
 
 /// `OpenContainModuleData`, which every container class carries (directly or
@@ -2971,7 +2984,12 @@ fn leave_by_exit_path(
     };
     set_fall(list, false);
     let id = list.objects[container].id;
-    let path = vec![end, end];
+    // Twice over in case units stack up, then `m_rallyPoint` when one was
+    // set (`OpenContain::exitObjectViaDoor`, reference/ea-OpenContain.cpp:1024-1029).
+    let mut path = vec![end, end];
+    if let Some(rally) = contain_rally_point(list, ctx, container) {
+        path.push(rally);
+    }
     ai_follow_path(list, ctx, exit, ai, path, id, CommandSource::Ai, false)?;
     let layer = crate::object::layer_for_destination(list, ctx, end)?;
     update_goal(list, ctx, exit, end, layer)?;

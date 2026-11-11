@@ -783,16 +783,13 @@ fn leave_open_contain_by_path(
     };
     set_fall(list, false);
     let id = list.objects[object].id;
-    ai_follow_path(
-        list,
-        ctx,
-        made,
-        ai,
-        vec![end, end],
-        id,
-        CommandSource::Ai,
-        false,
-    )?;
+    // `OpenContain::exitObjectViaDoor` adds `m_rallyPoint` when one was set
+    // (reference/ea-OpenContain.cpp:1024-1029).
+    let mut path = vec![end, end];
+    if let Some(rally) = crate::contain::contain_rally_point(list, ctx, object) {
+        path.push(rally);
+    }
+    ai_follow_path(list, ctx, made, ai, path, id, CommandSource::Ai, false)?;
     let layer = crate::object::layer_for_destination(list, ctx, end)?;
     update_goal(list, ctx, made, end, layer)?;
     set_fall(list, can_fall);

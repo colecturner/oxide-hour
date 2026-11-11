@@ -382,33 +382,49 @@ fn exit_keeps_rally(
     )
 }
 
-/// `ExitInterface::setRallyPoint`: the first exit interface stores the
+/// `Object::getObjectExitInterface`'s module: the first behavior's update
+/// exit interface, else the contain module's (`OpenContain` is its own
+/// `getContainExitInterface`, reference/ea-Object.cpp:2559-2582), and
+/// whether it keeps `m_rallyPoint` (reference/ea-OpenContain.cpp:1509-1513).
+fn rally_exit_module(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> Option<(usize, bool)> {
+    if let Some(module) = exit_interface_module(list, ctx, object) {
+        return Some((module, exit_keeps_rally(list, ctx, object, module)));
+    }
+    crate::contain::contain_module_index(list, ctx, object).map(|module| (module, true))
+}
+
+/// `ExitInterface::setRallyPoint`: the object's exit interface stores the
 /// point. A `FlightDeckBehavior` or `SpawnPointProductionExitUpdate` exit
-/// has an empty setter and stores nothing.
+/// has an empty setter and stores nothing; with no update exit, the
+/// contain's `OpenContain::setRallyPoint` keeps it for its exit paths.
 pub fn set_rally_point(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
     point: [f32; 3],
 ) -> bool {
-    let Some(module) = exit_interface_module(list, ctx, object) else {
+    let Some((module, keeps)) = rally_exit_module(list, ctx, object) else {
         return false;
     };
-    if !exit_keeps_rally(list, ctx, object, module) {
+    if !keeps {
         return false;
     }
     list.objects[object].modules[module].rally_point = Some(point);
     true
 }
 
-/// `ExitInterface::getRallyPoint`: the first exit interface's point, if
-/// it has one.
+/// `ExitInterface::getRallyPoint`: the object's exit interface's point,
+/// if it has one.
 pub fn get_rally_point(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
 ) -> Option<[f32; 3]> {
-    let module = exit_interface_module(list, ctx, object)?;
+    let (module, _) = rally_exit_module(list, ctx, object)?;
     list.objects[object].modules[module].rally_point
 }
 

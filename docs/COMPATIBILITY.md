@@ -6905,6 +6905,23 @@ validation are not ported.
      still driving to the door, so it made no draw, and every later draw
      shifted by one. The port has no `AI_GET_REPAIRED` state. The
      replay's first recorded mismatch moves from 9300 to 9400.
+169. `Object::getObjectExitInterface` falls back to the contain module
+     when no behavior has an update exit interface, and `OpenContain` is
+     its own `getContainExitInterface` (`ea-Object.cpp:2559-2582`,
+     `OpenContain.h:200`). `MSG_SET_RALLY_POINT` on a tunnel, bunker or
+     other container without a production exit therefore stores
+     `OpenContain::m_rallyPoint` (`ea-OpenContain.cpp:1509-1513`), and
+     `exitObjectViaDoor` appends it after the exit end point that it
+     already gives twice (`ea-OpenContain.cpp:1024-1029`). The port's
+     rally point lookup knew only the production and parking exits, so it
+     dropped such a point, and contained units and spawns leaving by an
+     exit path stopped at the end bone. In 05-01-50, player 3 set Tunnel
+     Network 547's rally point at frame 7929 and then ordered quad cannons
+     552, 574 and 602 out (7958-7997). In retail each one reached the exit
+     end and moved on to the rally point, so at 8000 it was waiting for a
+     new path and its old one carried it forward with a pivot turn. The
+     port braked at the end, and 552 diverged from 8002. The replay's
+     first recorded mismatch moves from 8100 to 8200.
 
 ## Evidence and limitations
 
