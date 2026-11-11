@@ -6811,6 +6811,21 @@ validation are not ported.
      arithmetic (checked against `0x65b030`) or to `BezFwdIterator`
      (`0x7ca930`, SSE `D3DXVec4Transform`) reproduces the oracle, so
      treat that drift as an oracle artefact.
+163. `OpenContain::removeFromContain` returns at once when the rider is
+     not contained by this container (`ea-OpenContain.cpp:393-411`).
+     `GarrisonContain::exitObjectViaDoor` calls it first
+     (`ea-GarrisonContain.cpp:1503`), so a stale exit order for a rider
+     that is already outside skips `onRemoving`. The rider is not put back
+     on the building, is not registered or looked from there again, and
+     keeps its hold, weapon bonus and the building's team. The rest of the
+     exit still runs. `MSG_EXIT` reaches `aiExit` even for a rider that is
+     no longer inside (`ea-GameLogicDispatch.cpp:1002-1028`). In 18-13-02,
+     player 3 ordered rebel 408 out of CivilianBunker01 243 at frame 6612
+     and again at 6623, after it had left. The port ran the removal again
+     and looked from the bunker, adding one looker for players 2-4 on a
+     disc of radius 8 cells around cell (46,51). Retail's partition shroud
+     rows 43-59 at frame 6624 match the port with that disc taken away.
+     The replay's first recorded mismatch moves from 6700 to 7300.
 
 ## Evidence and limitations
 

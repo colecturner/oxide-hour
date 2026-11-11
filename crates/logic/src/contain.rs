@@ -2806,7 +2806,17 @@ fn exit_garrison_via_door(
     // `removeFromContain(exitObj)`, which is `removeFromContainViaIterator`
     // plus `GarrisonContain::onRemoving`: off its point, held flags clear,
     // and the building's apparent controlling player recalculated.
-    remove_from_garrison(list, ctx, container, module, rider)?;
+    // `OpenContain::removeFromContain` returns at once for a rider this
+    // building does not contain (`ea-OpenContain.cpp:393-411`), so a stale
+    // exit order for a rider already out only runs the rest of the exit.
+    let contained = list.objects[rider].contained_by == Some(container)
+        && garrison(list, container, module)
+            .contain
+            .contained
+            .contains(&rider);
+    if contained {
+        remove_from_garrison(list, ctx, container, module, rider)?;
+    }
 
     let mut start = list.objects[container].position;
     let angle = list.objects[container].orientation;

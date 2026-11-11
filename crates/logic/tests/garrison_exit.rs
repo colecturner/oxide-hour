@@ -549,3 +549,46 @@ fn set_ground_cell(list: &mut ObjectList, pos: [f32; 3], kind: pathfind::CellTyp
     let at = (x * (list.pathfinder.extent_hi[1] + 1) + y) as usize;
     list.pathfinder.cells[at].kind = kind;
 }
+
+/// `OpenContain::removeFromContain` returns at once for a rider the
+/// building does not contain (reference/ea-OpenContain.cpp:393-411), so a
+/// stale exit order for a rider already outside skips `onRemoving`: the
+/// rider is not put back at the building, does not look from there again
+/// and keeps state `onRemoving` would clear. The rest of
+/// `GarrisonContain::exitObjectViaDoor` still runs.
+#[test]
+fn a_stale_garrison_exit_order_does_not_remove_a_rider_already_out() {
+    with_game(false, |list, ctx, human, computer| {
+        let bunker_team = ctx.players.players[human].default_team.unwrap();
+        let rider_team = ctx.players.players[computer].default_team.unwrap();
+        let bunker = spawn(list, ctx, b"Bunker", bunker_team, [100.0, 100.0, 0.0]);
+        let rider = spawn(list, ctx, b"GI", rider_team, [100.0, 100.0, 0.0]);
+        enter_garrison(list, ctx, bunker, rider);
+        let module = ai_module(list, rider);
+        ai_exit(list, ctx, rider, module).unwrap();
+        update_objects(list, ctx).unwrap();
+        assert_eq!(list.objects[rider].contained_by, None);
+        // `WEAPONBONUSCONDITION_GARRISONED` (bit 0), which `onRemoving`
+        // clears, stands in for any state the remove would touch.
+        list.objects[rider].weapon_bonus_condition |= 1;
+
+        let bunker_id = list.objects[bunker].id;
+        iron_dunes_logic::ai::deliver::ai_exit_from(
+            list,
+            ctx,
+            rider,
+            module,
+            CommandSource::Player,
+            Some(bunker_id),
+        )
+        .unwrap();
+        update_objects(list, ctx).unwrap();
+
+        assert_eq!(list.objects[rider].contained_by, None);
+        assert_eq!(
+            list.objects[rider].weapon_bonus_condition & 1,
+            1,
+            "the rider was not removed from a building it was not in"
+        );
+    });
+}
