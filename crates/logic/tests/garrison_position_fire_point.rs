@@ -599,7 +599,9 @@ fn a_fire_point_below_the_minimum_range_releases_the_rider() {
     // A position 35 east is in range from the center, but the nearest free
     // point, 30 east, is too close for a weapon whose minimum range is 20:
     // the position overload places the rider there, fails the range check
-    // and puts it back at the center.
+    // and puts it back at the center. The garrison's own update then runs
+    // `addValidObjectsToGarrisonPoints`, which puts a rider attacking a
+    // position (`getCurrentVictimPos`) back at the point nearest it.
     with_game(|list, ctx, own, _theirs| {
         let bunker = spawn(list, ctx, b"Bunker", own, [100.0, 100.0, 0.0]);
         let gi = spawn(list, ctx, b"ShortGI", own, [110.0, 100.0, 0.0]);
@@ -609,8 +611,8 @@ fn a_fire_point_below_the_minimum_range_releases_the_rider() {
         update_objects(list, ctx).unwrap();
         assert!(matches!(machine(list, gi).state, AiStateId::Attack(_)));
         assert_eq!(attack_state(list, gi).stage, AttackStage::Aim);
-        assert!(close(position(list, gi), [100.0, 100.0, 0.0]));
-        assert!(!at_point(list, bunker, gi));
+        assert!(close(position(list, gi), [130.0, 100.0, 0.0]));
+        assert!(at_point(list, bunker, gi));
     });
 }
 
@@ -685,5 +687,54 @@ fn a_garrisoned_riders_range_is_from_the_closest_free_fire_point() {
         };
         assert!(can(list, ctx, near));
         assert!(!can(list, ctx, far));
+    });
+}
+
+/// `GarrisonContain::addValidObjectsToGarrisonPoints` places a rider that
+/// has no current victim at the point nearest `getCurrentVictimPos`: while
+/// the rider is attacking with no victim recorded, the AI machine's goal
+/// position. An attack begun from idle has not yet recorded its victim (only
+/// `AIAttackState::update` does), so the garrison's own update puts the
+/// rider back on a point at the position `setGoalObject` took, with no
+/// target id.
+#[test]
+fn an_attacking_rider_without_a_victim_goes_to_the_point_nearest_its_goal() {
+    with_game(|list, ctx, own, theirs| {
+        let bunker = spawn(list, ctx, b"Bunker", own, [100.0, 100.0, 0.0]);
+        let gi = spawn(list, ctx, b"GI", own, [110.0, 100.0, 0.0]);
+        let victim = spawn(list, ctx, b"Victim", theirs, [100.0, 150.0, 0.0]);
+        enter(list, ctx, bunker, gi);
+        assert!(!at_point(list, bunker, gi));
+        let module = ai_module(list, gi);
+        // A rider idle in the center, still attacking by its status, with no
+        // victim and a goal to the north.
+        match &mut list.objects[gi].modules[module].state {
+            ModuleState::Ai(ai) => {
+                ai.current_victim = INVALID_ID;
+                ai.machine.as_mut().expect("a machine").goal_position = [100.0, 150.0, 0.0];
+            }
+            _ => unreachable!("an AI module"),
+        }
+        list.objects[gi].status |= status_bit("IS_ATTACKING");
+        update_objects(list, ctx).unwrap();
+        assert!(at_point(list, bunker, gi));
+        assert!(
+            close(position(list, gi), [100.0, 130.0, 0.0]),
+            "{:?}",
+            position(list, gi)
+        );
+        let point = garrison_points(list, bunker)
+            .unwrap()
+            .data
+            .iter()
+            .flatten()
+            .find(|d| d.object == list.objects[gi].id)
+            .copied()
+            .unwrap();
+        assert_eq!(point.target, INVALID_ID);
+        // An attack order takes the victim's position as the machine's goal.
+        ai_attack_object_with_max_shots(list, ctx, gi, module, victim, 60, CommandSource::Script)
+            .unwrap();
+        assert!(close(machine(list, gi).goal_position, [100.0, 150.0, 0.0]));
     });
 }

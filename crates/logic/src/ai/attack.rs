@@ -556,6 +556,13 @@ fn attack_object_from_after_command(
     }
     exit_state_to_clear(list, ctx, object, module)?;
     super::moving::wake_up_now(list, ctx, object, module);
+    // `setGoalObject` also takes the victim's position as the machine's goal
+    // position, which `getCurrentVictimPos` hands out until the first update
+    // records the victim. The goal object itself is kept in the attack state.
+    let position = list.objects[victim].position;
+    if let Some(machine) = ai_mut(list, object, module).machine.as_mut() {
+        machine.goal_position = position;
+    }
     ai_mut(list, object, module).last_command_source = source;
     let id = list.objects[victim].id;
     match on_enter_internal(list, ctx, object, module, id, forced)? {

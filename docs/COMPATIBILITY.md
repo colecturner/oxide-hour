@@ -6737,6 +6737,16 @@ validation are not ported.
      `reloadAmmo`, which computes its own bonus after the shot. A kill
      that promotes the shooter shortens the reload it starts, while the
      delay between shots keeps the pre-shot bonus (18-13-02, frame 5749).
+157. `GarrisonContain::addValidObjectsToGarrisonPoints` and `trackTargets`
+     fall back to `getCurrentVictimPos` when a rider has no current victim.
+     That is the AI machine's goal position while the rider is attacking
+     with no victim recorded. An object attack started from idle records
+     its victim only in its first `AIAttackState::update`, so until then
+     the garrison places the rider at the point nearest the position that
+     `setGoalObject` took, with no target ID (12-11-35, frame 5805, seen
+     with a garrison-point log hooked into the or16 oracle). Position
+     attacks take this path too. `calcDistSqr` sums the z and y squares
+     first and the x square last, in every compiled copy.
 
 ## Evidence and limitations
 

@@ -4537,9 +4537,26 @@ pub(crate) fn calc_best_garrison_position(
     }
 }
 
+/// `AIUpdateInterface::getCurrentVictimPos`: while attacking with no
+/// victim recorded (a position, or an object attack not yet updated), the
+/// machine's goal position.
+fn current_victim_pos(list: &ObjectList, rider: usize, ai: usize) -> Option<[f32; 3]> {
+    if list.objects[rider].status & crate::death::status_bit("IS_ATTACKING") == 0 {
+        return None;
+    }
+    let state = crate::ai::ai(list, rider, ai);
+    if state.current_victim != crate::object::INVALID_ID {
+        return None;
+    }
+    Some(state.machine.as_ref().map_or([0.0; 3], |m| m.goal_position))
+}
+
+/// `GarrisonContain.cpp`'s `calcDistSqr`. The compiled sum adds the z and y
+/// squares first and the x square last (`calcDistSqr` at 0x664770 and its
+/// inlined copies in the or16 build), unlike the source's x + y + z.
 fn dist_sqr_3d(a: [f32; 3], b: [f32; 3]) -> f32 {
     let d = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-    d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
+    (d[2] * d[2] + d[1] * d[1]) + d[0] * d[0]
 }
 
 /// `getObjectGarrisonPointIndex`.
@@ -4773,13 +4790,15 @@ fn match_objects_to_garrison_points(
             }
         }
     }
-    // addValidObjectsToGarrisonPoints; a victim's position (attacking the
-    // ground) is not ported.
+    // addValidObjectsToGarrisonPoints: at the victim, or else at the
+    // victim's position.
     let riders = garrison(list, container, module).contain.contained.clone();
     for &rider in &riders {
         if let Some(ai) = crate::pathfind::ai_module(list, rider) {
             if let Some(victim) = list.find(crate::ai::ai(list, rider, ai).current_victim) {
                 put_at_best_point(list, ctx, container, module, rider, Some(victim), [0.0; 3])?;
+            } else if let Some(pos) = current_victim_pos(list, rider, ai) {
+                put_at_best_point(list, ctx, container, module, rider, None, pos)?;
             }
         }
     }
@@ -4792,10 +4811,14 @@ fn match_objects_to_garrison_points(
         let Some(ai) = crate::pathfind::ai_module(list, rider) else {
             continue;
         };
-        let Some(victim) = list.find(crate::ai::ai(list, rider, ai).current_victim) else {
-            continue;
+        let victim = list.find(crate::ai::ai(list, rider, ai).current_victim);
+        let victim_pos = match victim {
+            Some(victim) => list.objects[victim].position,
+            None => match current_victim_pos(list, rider, ai) {
+                Some(pos) => pos,
+                None => continue,
+            },
         };
-        let victim_pos = list.objects[victim].position;
         let our_pos = list.objects[rider].position;
         let p = points(list, container, module);
         if let Some(new) = find_closest_free_point(p, condition, victim_pos) {
@@ -4803,7 +4826,7 @@ fn match_objects_to_garrison_points(
                 < dist_sqr_3d(victim_pos, our_pos)
             {
                 remove_from_point(list, ctx, container, module, rider, Some(ours))?;
-                let id = list.objects[victim].id;
+                let id = victim.map_or(crate::object::INVALID_ID, |v| list.objects[v].id);
                 put_at_point(list, ctx, container, module, rider, id, condition, new)?;
             }
         }

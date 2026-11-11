@@ -260,9 +260,9 @@ fn a_reinforcement_adopts_a_busy_members_goal_object() {
         let member = spawn(list, ctx, b"Raider", ours, [200.0, 200.0, 0.0]);
         let reinforcement = spawn(list, ctx, b"Raider", ours, [100.0, 200.0, 0.0]);
 
-        // Face a place first, so the member's goal position is not the
-        // joining machine's cleared one, then attack the victim: an attack
-        // keeps its victim in `AttackState`, not on the machine's goal object.
+        // Face a place first, then attack the victim: the attack order
+        // replaces the face's goal position, and an attack keeps its victim
+        // in `AttackState`, not on the machine's goal object.
         let (_, member_ai) = ai_state(list, member);
         ai_face_command(
             list,
@@ -293,9 +293,13 @@ fn a_reinforcement_adopts_a_busy_members_goal_object() {
         // The port keeps an attack's victim in its state, so this proves the
         // copy comes from the state rather than a stale machine goal.
         assert_eq!(member_machine.goal_object, INVALID_ID);
-        // The victim's position, not this stored one, must come across.
-        assert_eq!(member_machine.goal_position, [900.0, 900.0, 0.0]);
+        // `privateAttackObject` clears the machine and `setGoalObject` takes
+        // the victim's position as it stands now.
+        assert_eq!(member_machine.goal_position, [250.0, 200.0, 0.0]);
         assert!(!ai_state(list, member).0.is_idle());
+        // The victim moves on: its new position, not the member's stored
+        // one, must come across.
+        set_position(list, ctx, victim, [260.0, 200.0, 0.0]).unwrap();
 
         queue_reinforcement(ctx, computer, ours, list, reinforcement);
         update_objects(list, ctx).unwrap();
@@ -304,7 +308,7 @@ fn a_reinforcement_adopts_a_busy_members_goal_object() {
         let reinforcement_machine = machine(list, reinforcement);
         // The goal object is taken, and `setGoalObject` takes its position too.
         assert_eq!(reinforcement_machine.goal_object, victim_id);
-        assert_eq!(reinforcement_machine.goal_position, [250.0, 200.0, 0.0]);
+        assert_eq!(reinforcement_machine.goal_position, [260.0, 200.0, 0.0]);
         assert_eq!(state.last_command_source, CommandSource::Ai);
         // `joinTeam` captures `getCurrentStateID()` after `clear()`, when the
         // machine has no current state, so `setState` enters the machine's
