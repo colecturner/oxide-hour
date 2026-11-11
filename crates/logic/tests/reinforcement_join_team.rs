@@ -434,7 +434,60 @@ fn a_team_with_no_other_eligible_member_leaves_the_reinforcement_alone() {
         let reinforcement_machine = machine(list, reinforcement);
         assert_eq!(reinforcement_machine.goal_object, INVALID_ID);
         assert_eq!(reinforcement_machine.goal_position, [0.0; 3]);
-        assert_eq!(reinforcement_machine.state, AiStateId::Idle);
+        // Nothing sets a state after the clear, so the machine has none:
+        // `getCurrentStateID()` is invalid, yet a stateless machine is idle.
+        assert_eq!(reinforcement_machine.state, AiStateId::Stateless);
         assert!(state.is_idle());
+    });
+}
+
+fn ai_next_call_frame(list: &ObjectList, object: usize) -> u32 {
+    let module = ai_module(list, object).expect("an AIUpdateInterface");
+    list.objects[object].modules[module]
+        .update
+        .expect("an update module")
+        .next_call_frame()
+}
+
+#[test]
+fn a_stateless_reinforcement_updates_every_frame_until_given_a_state() {
+    with_game(|list, ctx, _human, computer| {
+        let ours = ctx.players.players[computer].default_team.unwrap();
+        let reinforcement = spawn(list, ctx, b"Raider", ours, [100.0, 200.0, 0.0]);
+        queue_reinforcement(ctx, computer, ours, list, reinforcement);
+        update_objects(list, ctx).unwrap();
+        assert_eq!(machine(list, reinforcement).state, AiStateId::Stateless);
+
+        // `updateStateMachine` fails with no current state, so
+        // `AIUpdateInterface::update` never sleeps; as an idle state the
+        // AI would sleep until its next idle check. Retail 05-01-50: the
+        // quad cannon 1395 joins its team alone at frame 9540 and its
+        // AIUpdate runs every frame from then on.
+        // `update_objects` ends by advancing the frame, so an AI that does
+        // not sleep is due on the frame now current.
+        assert_eq!(ai_next_call_frame(list, reinforcement), ctx.frame);
+        for _ in 0..12 {
+            update_objects(list, ctx).unwrap();
+            assert_eq!(machine(list, reinforcement).state, AiStateId::Stateless);
+            assert_eq!(ai_next_call_frame(list, reinforcement), ctx.frame);
+        }
+        assert!(ai_state(list, reinforcement).0.is_idle());
+
+        // A command sets a state as usual: there is no state to leave.
+        let (_, module) = ai_state(list, reinforcement);
+        ai_face_command(
+            list,
+            ctx,
+            reinforcement,
+            module,
+            None,
+            [100.0, 500.0, 0.0],
+            CommandSource::Ai,
+        )
+        .unwrap();
+        assert!(matches!(
+            machine(list, reinforcement).state,
+            AiStateId::Face { .. }
+        ));
     });
 }

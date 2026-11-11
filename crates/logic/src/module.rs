@@ -1075,6 +1075,15 @@ pub enum DeployStage {
 #[derive(Debug, Clone, PartialEq)]
 pub enum AiStateId {
     Idle,
+    /// No current state (`m_currentState == NULL`): what
+    /// `StateMachine::clear` leaves when nothing sets a state after it, as
+    /// in `AIUpdateInterface::joinTeam` with no other team member
+    /// (`ea-AIUpdate.cpp:2550-2576`). `getCurrentStateID()` is then
+    /// `INVALID_STATE_ID`, but `isInIdleState()` holds ("stateless things
+    /// are considered 'idle'", `ea-StateMachine.h:267`), and
+    /// `updateStateMachine` fails at once (`ea-StateMachine.cpp:422-474`),
+    /// so the AI never sleeps.
+    Stateless,
     /// `AI_BUSY`, `AIBusyState`: nothing, until told otherwise.
     Busy,
     /// `UNPACKING`, `UnpackingState`: a hacker setting up, its frames left.
@@ -1698,7 +1707,7 @@ impl AiState {
     pub fn is_idle_base(&self) -> bool {
         self.machine
             .as_ref()
-            .is_none_or(|m| m.state == AiStateId::Idle)
+            .is_none_or(|m| matches!(m.state, AiStateId::Idle | AiStateId::Stateless))
     }
 
     /// `AIUpdateInterface::isMoving`: not idle, and with a locomotor goal

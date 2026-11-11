@@ -7256,6 +7256,31 @@ validation are not ported.
      braked at frame 9905. The port moved it to a NaN position, so it
      went off the map and froze. Retail slowed it down. The replay's
      first recorded mismatch moves from 10000 to 11100.
+190. `AIUpdateInterface::joinTeam` clears the state machine and only sets
+     a state again when the team has another member with an AI
+     (`reference/ea-AIUpdate.cpp:2550-2591`). With no such member,
+     `StateMachine::clear` leaves `m_currentState` NULL
+     (`reference/ea-StateMachine.cpp:351-370`). `updateStateMachine` then
+     fails on every call, whether it is sleeping or not
+     (`reference/ea-StateMachine.cpp:422-474`). `AIUpdateInterface::update`
+     takes any result that is not a sleep as `UPDATE_SLEEP_NONE`
+     (`reference/ea-AIUpdate.cpp:1022-1035`), so the AI updates every
+     frame until a command sets a state. `isInIdleState` still counts the
+     stateless machine as idle (`reference/ea-StateMachine.h:267`), while
+     `getCurrentStateID()` is `INVALID_STATE_ID`. The port kept the idle
+     state instead. Its `AIIdleState` and turret sleeps backed the AI off
+     to 1, 2, 4 and then 8 frames. In 05-01-50 the AI player's
+     reinforcement Quad Cannon 1395 joins its team alone at frame 9540.
+     Hooks in the rng build show its machine cleared there with no
+     `internalSetState` after it, and its AIUpdate returning 1 on every
+     frame from 9540 on. Missing one heap entry reordered the sleepy
+     updates, and at 9601 dock 179's approach queue advanced three
+     dockers instead of two. That added a third `findPositionAround`
+     draw, which moved Chinook 503 from 9604 and broke the recorded CRC
+     at 9700. The port now has an `AiStateId::Stateless` machine that
+     fails before any state update and is idle for `isIdle`. Its first
+     recorded mismatch moves from 9700 to 9900; the other replays are
+     unchanged.
 
 ## Evidence and limitations
 

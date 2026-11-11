@@ -1186,6 +1186,17 @@ fn update_state_machine(
             return Ok(None);
         }
     }
+    // `StateMachine::updateStateMachine` with no current state fails,
+    // sleeping or not (`ea-StateMachine.cpp:422-474`), so the AI keeps
+    // updating every frame.
+    if let Some(machine) = &mut ai_mut(list, object, module).machine {
+        if machine.state == AiStateId::Stateless {
+            if machine.sleep_till == 0 || now >= machine.sleep_till {
+                machine.sleep_till = 0;
+            }
+            return Ok(None);
+        }
+    }
     let attack_idle_before = attack_idle_machine(list, object, module);
     let attack_move_attacking = matches!(
         ai(list, object, module).machine.as_ref().map(|m| &m.state),
@@ -1368,6 +1379,7 @@ fn update_state_machine(
             return Ok(None);
         }
         AiStateId::Idle => {}
+        AiStateId::Stateless => unreachable!("a stateless machine fails before its state"),
     }
     let frames = idle_update(list, ctx, object, module)?;
     let machine = ai_mut(list, object, module)

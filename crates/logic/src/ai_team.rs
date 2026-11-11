@@ -1380,6 +1380,13 @@ fn join_team(
                 && list.objects[member].disabled_mask & DISABLED_HELD == 0
         });
     let Some(other) = other else {
+        // With no other member nothing sets a state after `clear()`, so the
+        // machine is left with none (`ea-AIUpdate.cpp:2550-2591`).
+        crate::ai::ai_mut(list, object, module)
+            .machine
+            .as_mut()
+            .expect("a machine")
+            .state = AiStateId::Stateless;
         return Ok(());
     };
     let their_module = ai_module(list, other).expect("an AI");

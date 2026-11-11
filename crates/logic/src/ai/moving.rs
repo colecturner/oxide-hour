@@ -2256,7 +2256,7 @@ pub(crate) fn exit_state_to_clear(
     }
     let machine = state.machine.as_ref().expect("a machine");
     match machine.state {
-        AiStateId::Idle | AiStateId::Busy => Ok(()),
+        AiStateId::Idle | AiStateId::Busy | AiStateId::Stateless => Ok(()),
         // `StateMachine::clear` calls the current state's `onExit`; the
         // hacker states then leave the machine in its idle state.
         AiStateId::HackInternetUnpacking { .. } => {
