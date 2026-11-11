@@ -62,6 +62,18 @@ pub(super) enum Step {
     Failure,
 }
 
+/// A pursue or approach state of a new `AttackStateMachine`: a zeroed pool
+/// block, so not yet waiting for a path.
+pub(super) fn fresh_attack_move(
+    list: &mut ObjectList,
+    object: usize,
+    module: usize,
+) -> crate::module::MoveToState {
+    let mut move_to = new_move_to(list, object, module, [0.0; 3], true);
+    move_to.waiting_for_path = false;
+    move_to
+}
+
 pub(super) fn attack(list: &mut ObjectList, object: usize, module: usize) -> &mut AttackState {
     match &mut ai_mut(list, object, module)
         .machine
@@ -448,7 +460,11 @@ pub fn ai_force_attack_object_with_max_shots(
     {
         return Ok(());
     }
-    attack_object_from_after_command(list, ctx, object, module, victim, source, true)?;
+    if !attack_object_from_after_command(
+        list, ctx, object, module, victim, max_shots, source, true,
+    )? {
+        return Ok(());
+    }
     let set = &mut list.objects[object].weapon_set;
     let current = set.current;
     if let Some(weapon) = set.weapons[current].as_mut() {
@@ -499,7 +515,11 @@ pub fn ai_attack_object_with_max_shots(
     {
         return Ok(());
     }
-    attack_object_from_after_command(list, ctx, object, module, victim, source, false)?;
+    if !attack_object_from_after_command(
+        list, ctx, object, module, victim, max_shots, source, false,
+    )? {
+        return Ok(());
+    }
     let set = &mut list.objects[object].weapon_set;
     let current = set.current;
     if let Some(weapon) = set.weapons[current].as_mut() {
@@ -535,22 +555,42 @@ pub(super) fn attack_object_from(
     if super::jet::intercept_command(list, ctx, object, module, command, source)? {
         return Ok(());
     }
-    attack_object_from_after_command(list, ctx, object, module, victim, source, false)
+    attack_object_from_after_command(
+        list,
+        ctx,
+        object,
+        module,
+        victim,
+        NO_MAX_SHOTS_LIMIT,
+        source,
+        false,
+    )?;
+    Ok(())
 }
 
 /// `privateAttackObject`, past `aiDoCommand`. `forced` is
-/// `AI_FORCE_ATTACK_OBJECT`'s `m_isForceAttacking`.
+/// `AI_FORCE_ATTACK_OBJECT`'s `m_isForceAttacking`; `max_shots` is the
+/// limit a Chinook or Helix passes on to its passengers. False when a
+/// Chinook's override returned before the base attack, which then sets no
+/// shot limit either.
+#[allow(clippy::too_many_arguments)]
 fn attack_object_from_after_command(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
     victim: usize,
+    max_shots: i32,
     source: CommandSource,
     forced: bool,
-) -> io::Result<()> {
+) -> io::Result<bool> {
     if list.objects[object].effectively_dead {
-        return Ok(());
+        return Ok(true);
+    }
+    if ai(list, object, module).chinook.is_some()
+        && !chinook_attacks_with_passengers(list, ctx, object, victim, max_shots, source, forced)?
+    {
+        return Ok(false);
     }
     exit_state_to_clear(list, ctx, object, module)?;
     super::moving::wake_up_now(list, ctx, object, module);
@@ -570,12 +610,12 @@ fn attack_object_from_after_command(
                 .as_mut()
                 .expect("a machine")
                 .sleep_till = 0;
-            Ok(())
+            Ok(true)
         }
         Step::Success | Step::Failure => {
             exit_attack(list, ctx, object, module)?;
             enter_idle(list, ctx, object, module);
-            Ok(())
+            Ok(true)
         }
     }
 }
@@ -620,27 +660,14 @@ fn on_enter_internal(
         .map_or([0.0; 3], |v| list.objects[v].position);
     // `AIAttackPursueTargetState` and `AIAttackApproachTargetState` are
     // `AIInternalMoveToState`s whose constructor leaves `m_waitingForPath`
-    // unset (`reference/ea-AIStateMachine.h:250-258`); only the base
-    // `onEnter` sets it from `ai->isWaitingForPath()`, after the attack
-    // state's own `computePath()` has run. An attack that owns its move
-    // (a guard stage through its discard/re-enter transition, or a plain
-    // attack state replacing the machine's state) starts clear, so the first
-    // compute can ask for its own path even while the AI waits for the
-    // discarded move's path, as `12-11-35`'s frame 3042 does. An attack
-    // embedded in an attack-move, hunt or follow path shares that state's
-    // move, so it keeps the AI's pending wait.
-    let owns_move = !matches!(
-        ai(list, object, module)
-            .machine
-            .as_ref()
-            .expect("a machine")
-            .state,
-        AiStateId::AttackMoveTo(_) | AiStateId::Hunt(_) | AiStateId::FollowWaypointPath(_)
-    );
-    let mut pursue_move = new_move_to(list, object, module, [0.0; 3], true);
-    if owns_move {
-        pursue_move.waiting_for_path = false;
-    }
+    // unset (`reference/ea-AIStateMachine.h:257-265`), but every attack's
+    // `onEnter` builds a new `AttackStateMachine` (`ea-AIStates.cpp:5523`)
+    // whose states come from `newInstance`, which zeroes the pool block
+    // (`GameMemory.h:619`, `ea-GameMemory.cpp:1700-1704`). So the flag
+    // starts false, and the attack's first `computePath()` asks for its own
+    // path even while the AI waits for an earlier one; only the base
+    // `onEnter` then copies `ai->isWaitingForPath()`.
+    let pursue_move = fresh_attack_move(list, object, module);
     let approach_move = pursue_move.clone();
     let new_state = Box::new(AttackState {
         stage: AttackStage::Aim,
@@ -1859,6 +1886,82 @@ pub(crate) fn is_attack_view_blocked_at_position(
         }
     }
     is_view_blocked_by_obstacle_at_position(list, object, at, target)
+}
+
+/// `ChinookAIUpdate::privateAttackObject` and `privateForceAttackObject`
+/// before the base attack (`reference/ea-ChinookAIUpdate.cpp:1429-1590`):
+/// false when it cannot attack (`KINDOF_CAN_ATTACK`), and the base attack
+/// does not follow. A command from a player or a script first gives the
+/// victim, with the same shot limit and force, to each infantry passenger
+/// allowed to fire, then to a Helix's portable structure (`friend_getRider`)
+/// unless it is hacked, EMPed, subdued or paralysed.
+fn chinook_attacks_with_passengers(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    victim: usize,
+    max_shots: i32,
+    source: CommandSource,
+    forced: bool,
+) -> io::Result<bool> {
+    // `DISABLED_HACKED`, `DISABLED_EMP`, `DISABLED_PARALYZED` and
+    // `DISABLED_SUBDUED`.
+    const DISABLED_KEEPS_PORTABLE_IDLE: u32 = (1 << 1) | (1 << 2) | (1 << 4) | (1 << 10);
+    if !is_kind_of(
+        &ctx.things.templates[list.objects[object].template],
+        "CAN_ATTACK",
+    ) {
+        return Ok(false);
+    }
+    if !crate::contain::has_contain(list, ctx, object)
+        || !matches!(source, CommandSource::Player | CommandSource::Script)
+    {
+        return Ok(true);
+    }
+    let order = |list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, who: usize| {
+        let Some(who_module) = crate::pathfind::ai_module(list, who) else {
+            return Ok(());
+        };
+        if forced {
+            ai_force_attack_object_with_max_shots(
+                list, ctx, who, who_module, victim, max_shots, source,
+            )
+        } else {
+            ai_attack_object_with_max_shots(list, ctx, who, who_module, victim, max_shots, source)
+        }
+    };
+    // `getContainedItemsList`'s order, held while each passenger's AI changes.
+    for passenger in super::group::rider_list(list, ctx, object) {
+        if !crate::contain::is_passenger_allowed_to_fire(list, ctx, object, Some(passenger))? {
+            continue;
+        }
+        let thing = &ctx.things.templates[list.objects[passenger].template];
+        if !is_kind_of(thing, "INFANTRY") {
+            continue;
+        }
+        if is_kind_of(thing, "PORTABLE_STRUCTURE")
+            && list.objects[passenger].disabled_mask & DISABLED_KEEPS_PORTABLE_IDLE != 0
+        {
+            continue;
+        }
+        order(list, ctx, passenger)?;
+    }
+    let helix = matches!(
+        crate::contain::contain_module_data(list, ctx, object),
+        Some(ModuleData::HelixContain(_))
+    );
+    if let Some(rider) = helix
+        .then(|| crate::contain::helix_portable_structure(list, object))
+        .flatten()
+    {
+        let thing = &ctx.things.templates[list.objects[rider].template];
+        if is_kind_of(thing, "PORTABLE_STRUCTURE")
+            && list.objects[rider].disabled_mask & DISABLED_KEEPS_PORTABLE_IDLE == 0
+        {
+            order(list, ctx, rider)?;
+        }
+    }
+    Ok(true)
 }
 
 /// `HelixContain::isPassengerAllowedToFire`'s rider rule: a Helix's own

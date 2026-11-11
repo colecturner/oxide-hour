@@ -295,18 +295,25 @@ fn an_attack_follow_deploy_style_unit_unpacks_in_range_and_packs_again() {
     }
     assert!(damaged, "the deployed unit damages its victim");
     // Destroying the victim ends the attack; it packs up and follows on.
+    // A fresh attack's move does not wait for a path (a zeroed pool block,
+    // `reference/ea-GameMemory.cpp:1700-1704`), so the deployed unit keeps
+    // its follow path and may already pack up while the attack clears.
     destroy_object(&mut list, &mut ctx, victim).unwrap();
     let mut cleared = false;
+    let mut saw_undeploy = false;
     for _ in 0..120 {
         step(&mut list, &mut ctx);
+        saw_undeploy |= stage(&list) == DeployStage::Undeploy;
         if in_follow(&list) && !attack_is_some(&list) {
             cleared = true;
             break;
         }
     }
     assert!(cleared, "the attack clears when the victim dies");
-    let mut saw_undeploy = false;
     for _ in 0..200 {
+        if stage(&list) == DeployStage::ReadyToMove && saw_undeploy {
+            break;
+        }
         step(&mut list, &mut ctx);
         match stage(&list) {
             DeployStage::Undeploy => saw_undeploy = true,

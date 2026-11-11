@@ -18,6 +18,7 @@ use iron_dunes_data::GameData;
 use iron_dunes_formats::ini::LoadType;
 use iron_dunes_logic::ai::attack::ai_attack_object_with_max_shots;
 use iron_dunes_logic::ai::guard::ai_guard;
+use iron_dunes_logic::ai::hunt::ai_hunt;
 use iron_dunes_logic::ai_player::new_map;
 use iron_dunes_logic::body::BodyGlobals;
 use iron_dunes_logic::frame::update_objects;
@@ -395,5 +396,78 @@ fn a_new_attack_asks_for_its_path_while_the_previous_move_waits() {
         assert_eq!(state.queue_for_path_frame, 130);
         assert!(state.path.is_some());
         assert_eq!(state.locomotor_goal, LocomotorGoalType::PositionOnPath);
+    });
+}
+
+// Every attack builds a new `AttackStateMachine` in `AIAttackState::onEnter`
+// (`reference/ea-AIStates.cpp:5523`), and its pursue and approach states come
+// from `newInstance`, which zeroes the pool block
+// (`reference/checkouts/ea/GeneralsMD/Code/GameEngine/Include/Common/GameMemory.h:619`,
+// `reference/ea-GameMemory.cpp:1700-1704`). So an attack a hunt starts is not
+// yet waiting for a path either: its approach's first `computePath()` asks
+// for the attack path although the AI still waits for an earlier move's
+// path. `15-07-24`'s hunting tunnel defender 317 does so at frame 8135.
+#[test]
+fn a_hunt_attack_asks_for_its_path_while_the_previous_move_waits() {
+    with_game(|list, ctx, own, theirs| {
+        ctx.players.players[0]
+            .relations
+            .insert(1, Relationship::Enemies);
+        ctx.players.players[1]
+            .relations
+            .insert(0, Relationship::Enemies);
+        let shooter = spawn(list, ctx, b"Shooter", own, [100.0, 100.0, 0.0]);
+        let victim = spawn(list, ctx, b"Victim", theirs, [300.0, 300.0, 0.0]);
+        let (shooter_id, victim_id) = (list.objects[shooter].id, list.objects[victim].id);
+        partition::update(list, ctx).unwrap();
+        let module = pathfind::ai_module(list, shooter).expect("an AI module");
+
+        ai_hunt(list, ctx, shooter, module, CommandSource::Script).unwrap();
+
+        // The unit still moves along an old path and waits for the queued
+        // search of its previous move.
+        let mut old = Path::default();
+        old.prepend_node([100.0, 100.0, 0.0], iron_dunes_logic::object::LAYER_GROUND);
+        old.append_node(
+            old.last().expect("a node"),
+            [100.0, 300.0, 0.0],
+            iron_dunes_logic::object::LAYER_GROUND,
+        );
+        {
+            let ModuleState::Ai(state) = &mut list.objects[shooter].modules[module].state else {
+                unreachable!("an AI module")
+            };
+            state.path = Some(old);
+            state.path_timestamp = 50;
+            state.is_attack_path = false;
+            state.waiting_for_path = true;
+            state.queue_for_path_frame = 0;
+            state.locomotor_goal = LocomotorGoalType::PositionOnPath;
+        }
+
+        // The hunt's first scan comes within its scan rate and starts the
+        // attack on the victim.
+        let mut attacking = false;
+        for _ in 0..100 {
+            update_objects(list, ctx).unwrap();
+            let machine = ai(list, shooter, module)
+                .machine
+                .as_ref()
+                .expect("a machine");
+            if let AiStateId::Hunt(hunt) = &machine.state {
+                if hunt.attack.as_ref().is_some_and(|a| a.goal == victim_id) {
+                    attacking = true;
+                    break;
+                }
+            }
+            ctx.frame += 1;
+        }
+        assert!(attacking, "the hunt attacks the victim");
+        let state = ai(list, shooter, module);
+        assert!(state.is_attack_path);
+        assert_eq!(state.requested_victim, victim_id);
+        assert_eq!(state.queue_for_path_frame, 0);
+        // Queued, or already searched by a frame's pathfinder pass.
+        assert!(list.pathfinder.queue.contains(&shooter_id) || state.path_timestamp > 50);
     });
 }

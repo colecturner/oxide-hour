@@ -14,8 +14,8 @@ use super::locomotion::{current_locomotor_speed, forward_speed_of};
 use super::mood::{self, attack_range, is_within_attack_range};
 use super::moving::{
     compute_path, destroy_path, ending_move, exit_state_to_clear, internal_move_status,
-    internal_on_enter_after_path, internal_on_enter_before_path, is_same_position, new_move_to,
-    wake_up_now, MoveStatus, LOGICFRAMES_PER_SECOND, OBJECT_STATUS_IMMOBILE,
+    internal_on_enter_after_path, internal_on_enter_before_path, is_same_position, wake_up_now,
+    MoveStatus, LOGICFRAMES_PER_SECOND, OBJECT_STATUS_IMMOBILE,
 };
 use super::{ai, ai_mut, set_turret_target, OBJECT_STATUS_STEALTHED};
 use crate::build_assistant::{find_position_around, ANY_Z_DELTA};
@@ -1632,7 +1632,7 @@ pub fn ai_attack_position(
     destroy_path(list, object, module);
     local = set_goal_position_clipped(list, ctx, object, module, local, source);
     wake_up_now(list, ctx, object, module);
-    let pursue_move = new_move_to(list, object, module, [0.0; 3], true);
+    let pursue_move = super::attack::fresh_attack_move(list, object, module);
     let approach_move = pursue_move.clone();
     let new_state = Box::new(AttackState {
         stage: AttackStage::Aim,

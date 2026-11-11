@@ -5988,13 +5988,8 @@ validation are not ported.
     The pursue and approach states are `AIInternalMoveToState`s whose
     constructor does not set `m_waitingForPath` (`ea-AIStateMachine.h`
     250-259); only the base `onEnter` copies `ai->isWaitingForPath()`, after
-    the attack's own `computePath`. The port starts that flag clear for an
-    attack that owns its move (a guard stage or an attack replacing the
-    machine's state) and keeps the AI's pending wait for an attack inside an
-    attack-move, hunt or follow path. The split is inferred: it reproduces
-    `12-11-35`'s frame-3042 guard attack, which matches its recorded CRCs
-    through frame 3100, and keeps a deploy-style unit on a follow path
-    packing up after its attack.
+    the attack's own `computePath`. The flag starts clear for every attack
+    (note 171), which reproduces `12-11-35`'s frame-3042 guard attack.
 61. `Pathfinder::adjustCoordToCell` takes the cell's height from
     `TerrainLogic::getLayerHeight` with its default `clip = true`
     (`ea-AIPathfind.cpp` 8960-8969), which only uses a bridge whose
@@ -6942,6 +6937,38 @@ validation are not ported.
      to 9700. The same goal feeds the hijacker/collide, crate, minefield
      and rider-validity checks, which now also see no goal during an
      attack move, as retail does.
+171. Every `AIAttackState::onEnter` builds a new `AttackStateMachine`
+     (`ea-AIStates.cpp:5523`), and its `AIAttackPursueTargetState` and
+     `AIAttackApproachTargetState` come from `newInstance`, which takes a
+     zeroed pool block (`GameMemory.h:619`, `ea-GameMemory.cpp:1700-1704`).
+     Their `AIInternalMoveToState` constructor leaves `m_waitingForPath`
+     unset (`ea-AIStateMachine.h:257-265`), so it starts false, also for an
+     attack inside a hunt, attack-move or follow path. The approach's first
+     `computePath()` (`ea-AIStates.cpp`, `AIAttackApproachTargetState`) then
+     asks `requestAttackPath` even while the AI waits for an earlier move's
+     path. The port had kept the AI's pending wait for those embedded attacks,
+     so in `15-07-24` the hunting tunnel defender 317 skipped its frame-8135
+     request, asked at frame 8137 within three frames of its last path, waited
+     two seconds with no locomotor goal and stood still while retail kept
+     moving. The replay now matches through frame 8500 (first mismatch
+     8600, was 8200); the other replays are unchanged.
+172. `ChinookAIUpdate::privateAttackObject` and `privateForceAttackObject`
+     override the base attack (`ea-ChinookAIUpdate.cpp:1429-1590`). A
+     Chinook or Helix without `KINDOF_CAN_ATTACK` ignores the order. For
+     an order from a player or a script, it first passes the victim, the
+     shot limit and the force to each infantry passenger allowed to fire,
+     skipping a disabled portable structure. It then passes them to its rider
+     (`private___TellPortableStructureToAttackWithMe`): a Helix's portable
+     structure, unless that is hacked, EMPed, subdued or paralysed. It
+     does this even when `PassengersAllowedToFire` is off. The base attack
+     follows. The port went straight to the base attack. In 366648 at
+     4246, player 3 ordered Helix 280 to attack Technical 297. Retail
+     passed the order to Gattling Cannon 330, and the new attack state's
+     `onEnter` reset the cannon's `m_maxShotCount` from 2147483630 (17
+     shots spent) to `NO_MAX_SHOTS_LIMIT` (`ea-AIStates.cpp:5556`). The
+     port left it at 2147483630. The replay's first recorded mismatch
+     moves from 4300 to 6000. `privateAttackPosition`'s matching
+     forwarding is not ported yet.
 
 ## Evidence and limitations
 

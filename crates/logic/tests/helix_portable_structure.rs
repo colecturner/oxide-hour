@@ -12,7 +12,7 @@ use iron_dunes_logic::body::{attempt_damage, health, BodyGlobals, DamageInfo};
 use iron_dunes_logic::destroy::destroy_object;
 use iron_dunes_logic::frame::update_objects;
 use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{CommandSource, ModuleState};
+use iron_dunes_logic::module::{ChinookFlightStatus, CommandSource, ModuleState};
 use iron_dunes_logic::object::{
     new_object, set_orientation, set_position, NewObjectContext, ObjectList,
 };
@@ -55,6 +55,25 @@ Object Helix
     AllowInsideKindOf = INFANTRY VEHICLE PORTABLE_STRUCTURE
     PassengersAllowedToFire = No
   End
+  Geometry = BOX
+  GeometryMajorRadius = 10.0
+  GeometryMinorRadius = 8.0
+  GeometryHeight = 6.0
+End
+Object ArmedHelix
+  KindOf = VEHICLE CAN_ATTACK
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 300.0
+    InitialHealth = 300.0
+  End
+  Behavior = ChinookAIUpdate ModuleTag_AI
+  End
+  Behavior = HelixContain ModuleTag_Contain
+    Slots = 5
+    AllowInsideKindOf = INFANTRY VEHICLE PORTABLE_STRUCTURE
+    PassengersAllowedToFire = No
+  End
+  Locomotor = SET_NORMAL Wheels
   Geometry = BOX
   GeometryMajorRadius = 10.0
   GeometryMinorRadius = 8.0
@@ -358,6 +377,62 @@ fn a_helix_reports_its_designated_portable_structure_and_it_can_fire() {
             }
         }
         assert!(health(&list.objects[victim]) < full, "the rider fired");
+    });
+}
+
+/// `ChinookAIUpdate::privateAttackObject`'s
+/// `private___TellPortableStructureToAttackWithMe`: a player's attack order
+/// to the Helix is given to its portable structure with the same shot limit,
+/// even when the container does not let passengers fire. An attack the AI
+/// chooses for itself is not passed on.
+#[test]
+fn a_helix_passes_a_player_attack_order_to_its_portable_structure() {
+    with_game(|list, ctx, mine| {
+        let theirs = ctx.players.players[0].default_team.unwrap();
+        let helix = spawn(list, ctx, b"ArmedHelix", mine, [100.0, 100.0, 0.0]);
+        let portable = spawn(list, ctx, b"HelixGattlingCannon", mine, [100.0, 100.0, 0.0]);
+        enter(list, ctx, helix, portable);
+        // Out of the gun's range, so no shot spends the limit.
+        let victim = spawn(list, ctx, b"Target", theirs, [400.0, 100.0, 0.0]);
+        let max_shots = |list: &ObjectList| {
+            list.objects[portable].weapon_set.weapons[0]
+                .as_ref()
+                .expect("a loaded weapon")
+                .max_shot_count
+        };
+        let helix_ai = pathfind::ai_module(list, helix).unwrap();
+        // A Chinook holds a command while it lands or takes off; it is
+        // carried out once it flies.
+        let settle = |list: &mut ObjectList, ctx: &mut NewObjectContext<'_>| {
+            for _ in 0..900 {
+                let ModuleState::Ai(ai) = &list.objects[helix].modules[helix_ai].state else {
+                    panic!("the Helix's AI");
+                };
+                if ai.chinook == Some(ChinookFlightStatus::Flying) && ai.chinook_pending.is_none() {
+                    return;
+                }
+                pathfind::process_pathfind_queue(list, ctx, 0).unwrap();
+                update(list, ctx);
+            }
+            panic!("the Helix did not fly");
+        };
+        settle(list, ctx);
+        ai_attack_object_with_max_shots(list, ctx, helix, helix_ai, victim, 7, CommandSource::Ai)
+            .unwrap();
+        settle(list, ctx);
+        assert_ne!(max_shots(list), 7, "an AI attack stays with the Helix");
+        ai_attack_object_with_max_shots(
+            list,
+            ctx,
+            helix,
+            helix_ai,
+            victim,
+            5,
+            CommandSource::Player,
+        )
+        .unwrap();
+        settle(list, ctx);
+        assert_eq!(max_shots(list), 5, "the portable structure was told");
     });
 }
 
