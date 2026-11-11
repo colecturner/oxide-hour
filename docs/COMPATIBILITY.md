@@ -7017,6 +7017,29 @@ validation are not ported.
      reloading missile and held fire; the port chose the gun and fired at
      9430. The replay's first recorded mismatch moves from 9500 to 9900,
      and 05-01-50's from 8700 to 8900.
+176. `WeaponSet::chooseBestWeaponForTarget` treats a slot as preferred when
+     `victim->isKindOfMulti(preferredAgainst, KINDOFMASK_NONE)`
+     (`ea-WeaponSet.cpp:893-904`). That is `BitFlags::testSetAndClear`,
+     which needs every bit of the mask (`ea-BitFlags.h:247-261`), so the
+     Comanche's `PreferredAgainst = SECONDARY VEHICLE STRUCTURE` missile is
+     preferred against nothing. The port took any bit. While the missile
+     reloaded, it kept that "preferred" missile instead of the ready cannon.
+     In `15-07-24` Comanche 522 fired its missile at combat bike 678 at
+     frame 8529, and at 8531 retail fired the 20mm cannon, which the port
+     did not. Next, `AIBusyState::update` always returns `STATE_CONTINUE`
+     (`ea-AIStateMachine.h:350`), and `AIUpdateInterface::update` moves a
+     dead unit into `AI_DEAD` only after the machine has updated
+     (`ea-AIUpdate.cpp:1108-1117`). A deploy-style unit killed earlier in
+     the frame while it packs, unpacks or aligns its turrets therefore
+     stays busy that frame. The port ended the busy state for an
+     effectively dead owner and ran its main state. In the same replay
+     sentry drone 446 died at frame 8584 while unpacking, and its guard's
+     approach asked for an attack path that retail never queued, moving
+     the pathfinder queue one slot ahead. The replay's first recorded
+     mismatch moves from 8600 to 8800; the other replays are unchanged.
+     The next divergence is Patriot missile 1031's transform at frame
+     8751, with identical random draws; the or16 oracle has drifted from
+     this recording by then, so its transforms are unavailable.
 
 ## Evidence and limitations
 

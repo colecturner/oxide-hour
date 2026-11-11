@@ -396,3 +396,48 @@ fn an_object_attack_still_deploys_the_unit() {
         assert!(is_deployed(list, unit), "the unit is deployed");
     });
 }
+
+/// `AIBusyState::update` always continues (`ea-AIStateMachine.h:350`), and
+/// `AIUpdateInterface::update` handles death only after the machine has
+/// updated (`ea-AIUpdate.cpp:1108-1117`). So a deploy-style unit killed
+/// while it unpacks stays busy that frame, and its attack does not run:
+/// in `15-07-24` a sentry drone dying while it unpacked did not ask for an
+/// attack path to its moved victim.
+#[test]
+fn a_unit_dying_while_it_unpacks_stays_busy() {
+    with_game(|list, ctx, own, theirs| {
+        let unit = spawn(list, ctx, b"Rocketeer", own, [100.0, 200.0, 0.0]);
+        let victim = spawn(list, ctx, b"Rookie", theirs, [150.0, 200.0, 0.0]);
+        settle(list, ctx);
+        let module = pathfind::ai_module(list, unit).expect("an AI module");
+        ai_attack_object_with_max_shots(
+            list,
+            ctx,
+            unit,
+            module,
+            victim,
+            i32::MAX,
+            CommandSource::Script,
+        )
+        .unwrap();
+        for _ in 0..20 {
+            step(list, ctx);
+            if stage(list, unit) == DeployStage::Deploy {
+                break;
+            }
+        }
+        assert_eq!(stage(list, unit), DeployStage::Deploy);
+        // Effectively dead before its own update; the AI's dead state is
+        // left out so that only the busy state's update is seen.
+        list.objects[unit].effectively_dead = true;
+        step(list, ctx);
+        let ModuleState::Ai(ai) = &list.objects[unit].modules[module].state else {
+            unreachable!("an AI module")
+        };
+        let machine = ai.machine.as_ref().expect("a machine");
+        assert!(
+            machine.temporary.as_ref().is_some_and(|t| t.busy),
+            "the dead unit's busy state continues in place of its attack"
+        );
+    });
+}

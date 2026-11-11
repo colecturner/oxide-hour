@@ -4436,7 +4436,11 @@ pub(crate) fn update_temporary_state(
         temporary.move_to.goal_position,
     );
     if temporary.busy {
-        if frame_end >= ctx.frame && !list.objects[object].effectively_dead {
+        // `AIBusyState::update` continues even for a dead owner: a unit
+        // dying while it packs or unpacks keeps idling until the state's
+        // frame limit, and the main state does not run that frame
+        // (`ea-AIStateMachine.h:350`, `ea-AIStates.cpp:868-891`).
+        if frame_end >= ctx.frame {
             return Ok(false);
         }
         exit_temporary_state(list, object, module);

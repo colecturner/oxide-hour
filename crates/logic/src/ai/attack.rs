@@ -320,7 +320,11 @@ pub(super) fn choose_best_weapon(
         }
         let preferred = set.map_or(0, |s| s.preferred_against[i]);
         let kind_of = ctx.things.templates[list.objects[victim].template].kind_of;
-        if preferred != 0 && kind_of & preferred != 0 {
+        // `victim->isKindOfMulti(preferredAgainst, KINDOFMASK_NONE)` is
+        // `testSetAndClear`, which needs every bit of the mask
+        // (`ea-BitFlags.h:247-261`): the Comanche's `VEHICLE STRUCTURE`
+        // missile is preferred against nothing.
+        if preferred != 0 && kind_of & preferred == preferred {
             damage = 1e10;
             ready = status != WeaponStatus::OutOfAmmo;
         }
