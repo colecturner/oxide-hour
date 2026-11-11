@@ -3428,8 +3428,11 @@ pub fn find_ground_path(
                 if i >= 4 && !neighbor_flags[ADJACENT[i - 4]] && !neighbor_flags[ADJACENT[i - 3]] {
                     continue;
                 }
+                // The width is the neighbour's own layer's: a step off a
+                // bridge's layer onto the ground reads the ground's cells.
+                let new_layer = list.pathfinder.layer_of(new);
                 let clear = clear_cell_for_diameter(
-                    list, ctx, crusher, coord[0], coord[1], layer, diameter,
+                    list, ctx, crusher, coord[0], coord[1], new_layer, diameter,
                 );
                 let pf = &mut list.pathfinder;
                 if pf.c(new).kind != CellType::Clear || pf.c(new).pinched {

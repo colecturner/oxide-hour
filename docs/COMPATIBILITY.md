@@ -7384,6 +7384,24 @@ validation are not ported.
      to 10900 in 05-01-50, from 11100 to 11700 in 00-03-45, and from
      10200 to 12500 in 00-41-30. The other replays are unchanged.
 
+195. `Pathfinder::findGroundPath` measures each neighbour's width on the
+     neighbour's own layer: `clearCellForDiameter(crusher, x, y,
+     newCell->getLayer(), pathDiameter)`
+     (`reference/community-AIPathfind.cpp:3496`,
+     `reference/ea-AIPathfind.cpp:7232`). The port passed the parent
+     cell's layer. That made no difference on one layer, but a step from a
+     bridge's layer to a ground cell outside the deck's footprint was
+     measured on the deck's cells, where retail reads the ground's,
+     including the bridge-impassable ground under the deck. In 00-31-22,
+     frame 9009's group ground path (`AIGroup::friend_moveVehicleToPos`)
+     left the layer-4 bridge at (1550.5, 1250.5) in retail and at
+     (1550.5, 1270.5) in the port. `friend_moveVehicleToPos` offsets each
+     column goal by 10 along the corner normal of the neighbouring nodes,
+     so Gattling Tank 1345's goal turned by about 0.0006 rad, and the quick
+     path it took there at update 9739 gave it a different transform from
+     CRC frame 9740. 00-31-22's first recorded mismatch moves from 9800 to
+     9900; the other replays are unchanged.
+
 196. A docking unit that is deleted gives up its dock. `~AIUpdateInterface`
      halts the AI machine before deleting it, so the current state's
      `onExit` does not run (`reference/ea-AIUpdate.cpp:640-661`,
