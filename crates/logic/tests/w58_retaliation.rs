@@ -85,6 +85,45 @@ Object Raider
   End
   Locomotor = SET_NORMAL Legs
 End
+Object CrushingRaider
+  KindOf = VEHICLE
+  CrusherLevel = 2
+  CrushableLevel = 2
+  VisionRange = 250
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5
+  GeometryHeight = 7
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 200
+    InitialHealth = 200
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 10
+  End
+End
+Object CrushableRifleman
+  KindOf = INFANTRY
+  CrusherLevel = 0
+  CrushableLevel = 0
+  VisionRange = 250
+  Geometry = CYLINDER
+  GeometryMajorRadius = 3
+  GeometryMinorRadius = 3
+  GeometryHeight = 8
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  WeaponSet
+    Weapon = PRIMARY Rifle
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 1
+  End
+  Locomotor = SET_NORMAL Legs
+End
 Object HumanBunker
   KindOf = STRUCTURE IMMOBILE
   VisionRange = 0
@@ -706,5 +745,61 @@ fn a_retaliating_or_tunnel_guard_is_not_in_an_attack_state() {
         );
         set(list, false, true);
         assert!(!is_in_attack_state(list, friend, module));
+    });
+}
+
+/// `PhysicsBehavior::checkForOverlapCollision`'s first touch gives the
+/// crushee a zero-amount `DAMAGE_CRUSH` through the whole `attemptDamage`
+/// (`ea-PhysicsUpdate.cpp:1490-1499`), whose retaliation tail runs whatever
+/// the amount (`ea-ActiveBody.cpp:688-726`): the touched, idle infantry of
+/// a human with retaliation on goes after the crusher, unhurt.
+#[test]
+fn a_crusher_s_first_touch_makes_its_crushee_retaliate() {
+    with_game(|list, ctx, human, computer| {
+        set_enemies(ctx, human, computer);
+        ctx.players.players[human].set_retaliation_mode_enabled(true);
+        let human_team = team(ctx, human);
+        let computer_team = team(ctx, computer);
+        let crushee = spawn(
+            list,
+            ctx,
+            b"CrushableRifleman",
+            human_team,
+            [105.0, 100.0, 0.0],
+        );
+        iron_dunes_logic::frame::update_objects(list, ctx).unwrap();
+        // Touching but not past the crush point, so only the zero-amount hit.
+        let crusher = spawn(
+            list,
+            ctx,
+            b"CrushingRaider",
+            computer_team,
+            [100.0, 100.0, 0.0],
+        );
+        let crusher_id = list.objects[crusher].id;
+        let module = list.objects[crusher]
+            .modules
+            .iter()
+            .position(|m| matches!(m.state, ModuleState::Physics(_)))
+            .expect("a physics module");
+        let ModuleState::Physics(p) = &mut list.objects[crusher].modules[module].state else {
+            unreachable!("a physics module")
+        };
+        p.vel = [1.0, 0.0, 0.0];
+        assert!(guard_of(list, crushee).is_none());
+
+        iron_dunes_logic::frame::update_objects(list, ctx).unwrap();
+
+        assert_eq!(
+            iron_dunes_logic::body::health(&list.objects[crushee]),
+            100.0
+        );
+        let ModuleState::Physics(p) = &list.objects[crusher].modules[module].state else {
+            unreachable!("a physics module")
+        };
+        assert_eq!(p.current_overlap, list.objects[crushee].id, "it touched");
+        let guard = guard_of(list, crushee).expect("the crushee retaliates");
+        assert_eq!(guard.nemesis, crusher_id);
+        assert!(guard.retaliate);
     });
 }

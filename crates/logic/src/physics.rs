@@ -981,65 +981,36 @@ fn check_for_overlap_collision(
     Ok(true)
 }
 
-/// `attemptDamage` of crush damage with no amount, which only triggers
-/// the minor damage effects: an inactive body, an indestructible or
-/// effectively dead one take none. Otherwise armor leaves it nothing, so
-/// no health changes, and a repulsable object (when repulsors are on)
-/// becomes a repulsor. The damage effects are the client's; the hive path
-/// below reaches `body::attempt_damage`, so a human player with
-/// retaliation mode on retaliates for it exactly as for any other damage. A hive
-/// structure passes it to the slave or rider nearest the crusher, or,
-/// when its swallowed types include crush, swallows it without one,
-/// through `body::attempt_damage`'s port of
-/// `HiveStructureBody::attemptDamage`.
+/// `attemptDamage` of crush damage with no amount
+/// (`ea-PhysicsUpdate.cpp:1490-1499`), which only triggers the minor damage
+/// effects. It is the whole `attemptDamage`: an inactive body, an
+/// indestructible or effectively dead one take none, and armor leaves the
+/// rest nothing, so no health changes. The tail still runs
+/// (`ea-ActiveBody.cpp:680-726`): a repulsable object (when repulsors are
+/// on) becomes a repulsor, and a human player with retaliation mode on
+/// sends its idle units near the crushee after the crusher. A hive
+/// structure passes it on, or swallows it, as any other damage.
 fn attempt_no_crush_damage(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     source: usize,
 ) -> io::Result<()> {
-    let (indestructible, effectively_dead, is_hive) = {
-        let o = &list.objects[object];
-        let Some(body) = o.body else {
-            return Ok(());
-        };
-        let ModuleState::ActiveBody(state) = &o.modules[body].state else {
-            return Ok(());
-        };
-        let is_hive = match o.modules[body].kind {
-            ModuleKind::Behavior(i) => {
-                ctx.things.templates[o.template].behavior_modules[i].name == b"HiveStructureBody"
-            }
-            ModuleKind::Helper(_) => false,
-        };
-        (state.indestructible, o.effectively_dead, is_hive)
+    let name = |names: &[&str], wanted: &str| {
+        names
+            .iter()
+            .position(|&n| n == wanted)
+            .expect("a known name")
     };
-    if is_hive {
-        let name = |names: &[&str], wanted: &str| {
-            names
-                .iter()
-                .position(|&n| n == wanted)
-                .expect("a known name")
-        };
-        let info = crate::body::DamageInfo {
-            damage_type: name(&iron_dunes_data::armor::DAMAGE_TYPE_NAMES, "CRUSH"),
-            death_type: name(&iron_dunes_data::armor::DEATH_NAMES, "CRUSHED"),
-            kill: false,
-            source: Some(source),
-            amount: 0.0,
-            status_type: 0,
-        };
-        crate::body::attempt_damage(list, ctx, object, &info)?;
-        return Ok(());
-    }
-    if indestructible || effectively_dead {
-        return Ok(());
-    }
-    let o = &list.objects[object];
-    if ctx.enable_repulsors && is_kind_of(&ctx.things.templates[o.template], "CAN_BE_REPULSED") {
-        list.objects[object].status |= OBJECT_STATUS_REPULSOR;
-    }
-    Ok(())
+    let info = crate::body::DamageInfo {
+        damage_type: name(&iron_dunes_data::armor::DAMAGE_TYPE_NAMES, "CRUSH"),
+        death_type: name(&iron_dunes_data::armor::DEATH_NAMES, "CRUSHED"),
+        kill: false,
+        source: Some(source),
+        amount: 0.0,
+        status_type: 0,
+    };
+    crate::body::attempt_damage(list, ctx, object, &info)
 }
 
 /// `SpecialAbilityUpdate::createSpecialObject`'s physics setup: the pitch

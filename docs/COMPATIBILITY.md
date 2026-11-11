@@ -7040,6 +7040,20 @@ validation are not ported.
      The next divergence is Patriot missile 1031's transform at frame
      8751, with identical random draws; the or16 oracle has drifted from
      this recording by then, so its transforms are unavailable.
+177. A crusher's first touch of a crushee gives it a `DAMAGE_CRUSH` of
+     amount 0 "to trigger the minor DamageFX"
+     (`ea-PhysicsUpdate.cpp:1490-1499`), through the whole
+     `attemptDamage`. Armor leaves it nothing and no health changes, but
+     the tail after the `amount > 0` block still runs
+     (`ea-ActiveBody.cpp:680-726`): a repulsable object becomes a
+     repulsor, and a human player with retaliation mode on sends the idle
+     units near the crushee after the crusher with `aiGuardRetaliate`.
+     The port only set the repulsor bit, except for a hive structure, so
+     nobody retaliated until the crush itself. In `366648` Technical 297
+     touched Red Guard 248 at frame 5977 and crushed it at 5979. In retail
+     its neighbour, Red Guard 361, retaliated at the touch and turned
+     towards the Technical two frames before the port's. The replay's
+     first recorded mismatch moves from 6000 to 7100.
 
 ## Evidence and limitations
 
