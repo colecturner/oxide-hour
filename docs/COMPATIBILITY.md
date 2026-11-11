@@ -6844,6 +6844,20 @@ validation are not ported.
      oracle (576 from 6740, then 584 and 586) while the recorded CRC at
      6800 agrees with the port, so treat that drift as an oracle artefact,
      like the shell drift in note 162.
+165. `PhysicsBehavior::onCollide` with the ground (`other == NULL`) passes
+     the collision to a contained object's container
+     (`ea-PhysicsUpdate.cpp:1179-1187`). A parachute's rider hangs below
+     the chute, so its physics lands first: when `WAS_AIRBORNE_LAST_FRAME`
+     is set and it is no longer above the terrain
+     (`ea-PhysicsUpdate.cpp:846-855`), the rider's `Object::onCollide`
+     reaches the chute's. `ParachuteContain::onCollide` then removes the
+     rider and kills the chute (`ea-ParachuteContain.cpp:682-696`). Each
+     `Object::onCollide` stops when its object has
+     `OBJECT_STATUS_NO_COLLISIONS`, and an opened chute with a rider
+     clears that flag on both. The port acted only when the chute itself
+     landed. In 05-01-50, retail killed LargeParachute 975 at frame 7893
+     while the chute was still about 14.8 high; the port kept it falling.
+     The replay's first recorded mismatch moves from 7900 to 8100.
 
 ## Evidence and limitations
 

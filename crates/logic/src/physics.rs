@@ -73,6 +73,16 @@ pub(crate) const PROJECTILE_MODULES: [&[u8]; 3] = [
     b"NeutronMissileUpdate",
 ];
 
+/// Whether the object has a `ParachuteContain` module.
+fn is_parachute(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> bool {
+    let o = &list.objects[object];
+    let thing = &ctx.things.templates[o.template];
+    o.modules.iter().any(|m| match m.kind {
+        ModuleKind::Behavior(i) => thing.behavior_modules[i].name == b"ParachuteContain",
+        ModuleKind::Helper(_) => false,
+    })
+}
+
 fn unsupported(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::Unsupported, message.to_owned())
 }
@@ -1875,16 +1885,23 @@ pub(crate) fn update(
         // Object::onCollide with the ground: of the collide modules, only a
         // parachute acts on it. The bounce sound is the client's.
         let o = &list.objects[object];
-        let thing = &ctx.things.templates[o.template];
-        let parachute = o.modules.iter().any(|m| match m.kind {
-            ModuleKind::Behavior(i) => thing.behavior_modules[i].name == b"ParachuteContain",
-            ModuleKind::Helper(_) => false,
-        });
-        if parachute
-            && o.contained_by.is_none()
-            && o.status & crate::collide::OBJECT_STATUS_NO_COLLISIONS == 0
-        {
+        let no_collisions = o.status & crate::collide::OBJECT_STATUS_NO_COLLISIONS != 0;
+        if is_parachute(list, ctx, object) && o.contained_by.is_none() && !no_collisions {
             crate::parachute::on_collide_ground(list, ctx, object)?;
+        }
+        // `PhysicsBehavior::onCollide` with the ground tells a contained
+        // object's container, so a parachute's rider that lands empties
+        // and kills its chute (`ea-PhysicsUpdate.cpp:1179-1187`). The
+        // container's `Object::onCollide` stops if it takes no collisions.
+        let o = &list.objects[object];
+        if let Some(container) = o.contained_by.filter(|_| !no_collisions) {
+            let c = &list.objects[container];
+            if is_parachute(list, ctx, container)
+                && c.contained_by.is_none()
+                && c.status & crate::collide::OBJECT_STATUS_NO_COLLISIONS == 0
+            {
+                crate::parachute::on_collide_ground(list, ctx, container)?;
+            }
         }
         // A projectile handles the ground itself.
         if list.objects[object].status & crate::collide::OBJECT_STATUS_NO_COLLISIONS == 0 {

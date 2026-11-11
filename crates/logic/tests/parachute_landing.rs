@@ -367,3 +367,39 @@ fn an_impassable_landing_still_kills_the_released_rider() {
         assert!(list.objects[rider].effectively_dead);
     });
 }
+
+/// `PhysicsBehavior::onCollide` with the ground tells a contained object's
+/// container (reference/ea-PhysicsUpdate.cpp:1179-1187): a rider whose
+/// physics lands collides its opened chute with the ground, and
+/// `ParachuteContain::onCollide` empties and kills the chute.
+#[test]
+fn a_landing_rider_collides_its_chute_with_the_ground() {
+    with_game(true, |list, ctx| {
+        let human = ctx.players.local;
+        let team = ctx.players.players[human].default_team;
+        let (chute, rider) = airborne_pair(list, ctx, [100.0, 100.0, 0.0], team);
+        let module = parachute_module(list, chute);
+        let ModuleState::ParachuteContain(p) = &mut list.objects[chute].modules[module].state
+        else {
+            unreachable!("a parachute module")
+        };
+        p.opened = true;
+        p.start_z = 100.0;
+        for module in &mut list.objects[rider].modules {
+            if let ModuleState::Physics(physics) = &mut module.state {
+                // Not its first update, which would take the flag afresh.
+                physics.flags |= iron_dunes_logic::physics::WAS_AIRBORNE_LAST_FRAME
+                    | iron_dunes_logic::physics::UPDATE_EVER_RUN;
+            }
+        }
+
+        // A new object's physics first updates on the next frame.
+        for _ in 0..2 {
+            iron_dunes_logic::frame::update_objects(list, ctx).unwrap();
+            ctx.frame += 1;
+        }
+
+        assert!(list.objects[chute].effectively_dead, "the chute is killed");
+        assert_eq!(list.objects[rider].contained_by, None, "the rider is out");
+    });
+}
