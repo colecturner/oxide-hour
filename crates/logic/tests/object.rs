@@ -7911,6 +7911,108 @@ fn a_deploy_style_unit_unpacks_to_attack_and_packs_to_move() {
 }
 
 #[test]
+fn a_tunnel_network_guard_returning_to_its_tunnel_goes_in_when_it_touches_it() {
+    use iron_dunes_logic::ai::tunnel_guard::ai_guard_tunnel_network;
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::{AiStateId, CommandSource, GuardMode, ModuleState};
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_logic::{partition, pathfind};
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    data.ai_data.guard_outer_modifier_ai = 2.0;
+    data.ai_data.guard_outer_modifier_human = 2.0;
+    let height_map = WorldHeightMap {
+        width: 41,
+        height: 41,
+        data: vec![0; 41 * 41],
+        boundaries: vec![(40, 40)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let mine = players.players[1].default_team;
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        fx_lists: &data.fx_lists,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let set_position = iron_dunes_logic::object::set_position;
+    let warren = data.things.find_index(b"Warren").unwrap();
+    let rat = data.things.find_index(b"TunnelRat").unwrap();
+    let first = new_object(&mut list, &mut ctx, warren, mine, 0).unwrap();
+    let second = new_object(&mut list, &mut ctx, warren, mine, 0).unwrap();
+    let unit = new_object(&mut list, &mut ctx, rat, mine, 0).unwrap();
+    set_position(&mut list, &ctx, first, [100.0, 100.0, 0.0]).unwrap();
+    set_position(&mut list, &ctx, second, [600.0, 100.0, 0.0]).unwrap();
+    set_position(&mut list, &ctx, unit, [100.0, 108.0, 0.0]).unwrap();
+    partition::update(&mut list, &mut ctx).unwrap();
+    update_objects(&mut list, &mut ctx).unwrap();
+    let module = list.objects[unit]
+        .modules
+        .iter()
+        .rposition(|m| matches!(m.state, ModuleState::Ai(_)))
+        .unwrap();
+    ai_guard_tunnel_network(
+        &mut list,
+        &mut ctx,
+        unit,
+        module,
+        GuardMode::Normal,
+        CommandSource::Script,
+    )
+    .unwrap();
+    // `OpenContain::onCollide` takes a rider whose `getEnterTarget` is the
+    // container; in `AI_GUARD_TUNNEL_NETWORK` that is the machine's goal
+    // object, which the return stage's `AIEnterState` sets to the tunnel.
+    // Touching the tunnel, it goes in on the first collision pass instead
+    // of waiting for the enter state to reach the door.
+    assert!(matches!(
+        &list.objects[unit].modules[module].state,
+        ModuleState::Ai(ai) if matches!(
+            &ai.machine.as_ref().unwrap().state,
+            AiStateId::Guard(state) if state.tunnel_network
+        )
+    ));
+    // Without this the enter state walks it in some fifteen frames later.
+    partition::update(&mut list, &mut ctx).unwrap();
+    update_objects(&mut list, &mut ctx).unwrap();
+    assert_eq!(list.objects[unit].contained_by, Some(first));
+}
+
+#[test]
 fn a_unit_guarding_a_tunnel_network_waits_inside_and_comes_out_for_its_nemesis() {
     use iron_dunes_logic::ai::tunnel_guard::ai_guard_tunnel_network;
     use iron_dunes_logic::body::{attempt_damage, DamageInfo};

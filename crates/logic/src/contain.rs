@@ -3264,11 +3264,21 @@ pub(crate) fn on_collide(
     let ModuleState::Ai(state) = &list.objects[other].modules[ai].state else {
         unreachable!("an AI module");
     };
+    // `AIUpdateInterface::getEnterTarget` (`ea-AIUpdate.cpp:4292-4302`): in
+    // `AI_ENTER`, `AI_GUARD_TUNNEL_NETWORK` or `AI_GET_REPAIRED`, the
+    // machine's goal object. A tunnel guard's return stage, an
+    // `AIEnterState`, keeps the tunnel as that goal, so the guard goes in
+    // when it touches the tunnel. The port has no `AI_GET_REPAIRED` state.
     let id = list.objects[container].id;
-    if !matches!(
-        state.machine.as_ref().map(|m| &m.state),
-        Some(crate::module::AiStateId::Enter(enter)) if enter.goal == id
-    ) {
+    let enter_target = match state.machine.as_ref() {
+        Some(machine) => match &machine.state {
+            crate::module::AiStateId::Enter(enter) => enter.goal,
+            crate::module::AiStateId::Guard(guard) if guard.tunnel_network => machine.goal_object,
+            _ => crate::object::INVALID_ID,
+        },
+        None => crate::object::INVALID_ID,
+    };
+    if enter_target != id {
         return Ok(());
     }
     let them = controlling_player(list, ctx, other);

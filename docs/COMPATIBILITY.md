@@ -6890,6 +6890,21 @@ validation are not ported.
      7700 to 9300. `JetAIUpdate::aiDoCommand`'s check that ignores an
      enter or get-repaired order for the airfield a jet is parked at is
      not ported yet.
+168. `OpenContain::onCollide` contains a colliding object only when its
+     `getEnterTarget` is this container. `AIUpdateInterface::getEnterTarget`
+     (`ea-AIUpdate.cpp:4292-4302`) returns the state machine's goal object
+     in `AI_ENTER`, in `AI_GUARD_TUNNEL_NETWORK` and in `AI_GET_REPAIRED`,
+     not only in `AI_ENTER`. A tunnel-network guard's return stage is an
+     `AIEnterState` that sets the outer machine's goal to the tunnel, so a
+     returning guard goes in as soon as it touches the tunnel. It does not
+     wait for the enter state to reach the door. The port accepted only
+     the enter state. In 00-03-45, Scorpion 1183 was returning to
+     GLATunnelNetwork 466. Retail contained it on collision at the end of
+     frame 9220. At 9221 its return succeeded, and the idle stage's
+     `onEnter` drew its scan delay (`AITNGuard.cpp:676-685`). The port was
+     still driving to the door, so it made no draw, and every later draw
+     shifted by one. The port has no `AI_GET_REPAIRED` state. The
+     replay's first recorded mismatch moves from 9300 to 9400.
 
 ## Evidence and limitations
 
