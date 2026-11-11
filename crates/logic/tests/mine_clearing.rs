@@ -77,6 +77,8 @@ Object ChinaStandardMine
     StopsRegenAfterCreatorDies = Yes
     DegenPercentPerSecondAfterCreatorDies = 3.33%
   End
+  Behavior = DestroyDie ModuleTag_Die
+  End
   Geometry = CYLINDER
   GeometryMajorRadius = 30.0
   GeometryHeight = 1.0
@@ -391,5 +393,49 @@ fn an_immune_worker_refreshes_its_time_without_a_duplicate() {
             .iter()
             .filter(|&&(id, _)| id != worker_id)
             .all(|&(id, _)| id == INVALID_ID));
+    });
+}
+
+/// `ActiveBody::attemptDamage` reads `m_currentHealth` and `m_prevHealth`
+/// again after the damage modules (`ea-ActiveBody.cpp:610-673`). A
+/// regenerating mine hit for more than its health loses every virtual mine,
+/// and its `MinefieldBehavior::onDamage` raises it back to `MIN_HEALTH`
+/// (`ea-MinefieldBehavior.cpp:496-503`), so the death check finds it alive.
+#[test]
+fn a_regenerating_mine_hit_past_zero_survives_at_its_minimum_health() {
+    with_game(|list, ctx| {
+        let mine_team = ctx.players.players[1].default_team.unwrap();
+        let mine = new_object(
+            list,
+            ctx,
+            template(ctx, b"ChinaStandardMine"),
+            Some(mine_team),
+            0,
+        )
+        .unwrap();
+        set_position(list, ctx, mine, [300.0, 300.0, 0.0]).unwrap();
+        let name = |names: &[&str], wanted: &str| {
+            names
+                .iter()
+                .position(|&n| n == wanted)
+                .expect("a known name")
+        };
+        let info = body::DamageInfo {
+            damage_type: name(&iron_dunes_data::armor::DAMAGE_TYPE_NAMES, "EXPLOSION"),
+            death_type: name(&iron_dunes_data::armor::DEATH_NAMES, "NORMAL"),
+            source: None,
+            amount: 250.0,
+            kill: false,
+            status_type: 0,
+        };
+        body::attempt_damage(list, ctx, mine, &info).unwrap();
+        assert_eq!(minefield(list, mine).virtual_mines_remaining, 0);
+        assert_eq!(body::health(&list.objects[mine]), 0.1);
+        assert!(!list.objects[mine].effectively_dead, "the mine is not dead");
+        assert_eq!(
+            list.objects[mine].status & iron_dunes_logic::object::OBJECT_STATUS_DESTROYED,
+            0,
+            "its DestroyDie did not run"
+        );
     });
 }

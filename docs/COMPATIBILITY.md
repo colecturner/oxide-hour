@@ -7220,6 +7220,20 @@ validation are not ported.
      recorded mismatch moves from 8500 to 9600; the other replays are
      unchanged.
 
+188. `ActiveBody::attemptDamage` reads its members again after the damage
+     modules run: `m_curDamageState` for `onBodyDamageStateChange`, then
+     `m_prevHealth` and `m_currentHealth` for the fear-sound draw and the
+     death check (`ea-ActiveBody.cpp:610-673`). A regenerating mine hit
+     for more than its health loses every virtual mine, and its
+     `MinefieldBehavior::onDamage` raises it back to `MIN_HEALTH` through
+     `internalChangeHealth` (`ea-MinefieldBehavior.cpp:496-503`), which
+     also sets `m_prevHealth` to the zero it had. So the death check sees
+     0.1 after 0 and the mine lives on, masked. The port kept the values
+     from before the damage modules, so it killed the mine. In `366648` at
+     frame 8117 China mines 336 and 337, at 7 and 21.5 health, were hit
+     past zero; retail kept both at 0.1 and the port destroyed them. The
+     replay's first recorded mismatch moves from 8200 to 9900, and
+     12-11-35's from 11400 to 13200; the other replays are unchanged.
 
 ## Evidence and limitations
 

@@ -1363,6 +1363,20 @@ fn attempt_damage_out(
         if cur < prev {
             on_damage(list, ctx, object, info, amount)?;
         }
+        // Retail reads `m_curDamageState`, `m_prevHealth` and
+        // `m_currentHealth` again after the damage modules
+        // (`ea-ActiveBody.cpp:610-673`): a regenerating mine's `onDamage`
+        // raises its health to `MIN_HEALTH` through `internalChangeHealth`,
+        // so it neither dies nor draws the fear sound.
+        let (new_state, prev, cur, max) = match active_body(&mut list.objects[object]) {
+            Some(body) => (
+                body.damage_state,
+                body.prev_health,
+                body.current_health,
+                body.max_health,
+            ),
+            None => (new_state, prev, cur, max),
+        };
         if new_state != old_state {
             on_body_damage_state_change(list, ctx, object, old_state, new_state, info.source)?;
         }
