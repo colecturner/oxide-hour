@@ -219,6 +219,18 @@ pub(crate) fn last_damage_source(object: &Object) -> crate::object::ObjectId {
     active_body_data(object).map_or(crate::object::INVALID_ID, |body| body.last_damage_source)
 }
 
+/// The `ActiveBodyModuleData` of an `ActiveBody` or of a body built on it
+/// (`HiveStructureBody`, `UndeadBody`), which parse the same fields, the
+/// subdual cap and heal rate among them.
+fn active_body_module_data(data: Option<&ModuleData>) -> Option<&ActiveBodyModuleData> {
+    match data? {
+        ModuleData::ActiveBody(d) => Some(d),
+        ModuleData::HiveStructureBody(d) => Some(&d.body),
+        ModuleData::UndeadBody(d) => Some(&d.body),
+        _ => None,
+    }
+}
+
 pub(crate) fn active_body_data(object: &Object) -> Option<&ActiveBody> {
     let module = object.body?;
     match &object.modules[module].state {
@@ -549,10 +561,8 @@ pub fn estimate_damage(
     };
     let thing = &ctx.things.templates[o.template];
     if name.starts_with("SUBDUAL_") {
-        let cap = match crate::upgrade::module_data(list, ctx, object, module) {
-            Some(ModuleData::ActiveBody(d)) => d.subdual_damage_cap,
-            _ => 0.0,
-        };
+        let cap = active_body_module_data(crate::upgrade::module_data(list, ctx, object, module))
+            .map_or(0.0, |d| d.subdual_damage_cap);
         if cap <= 0.0 {
             return Ok(0.0);
         }
@@ -1271,8 +1281,8 @@ fn attempt_damage_out(
         _ => {}
     }
     if type_name.starts_with("SUBDUAL_") {
-        let Some(ModuleData::ActiveBody(data)) =
-            crate::upgrade::module_data(list, ctx, object, module)
+        let Some(data) =
+            active_body_module_data(crate::upgrade::module_data(list, ctx, object, module))
         else {
             return Ok(Default::default());
         };
@@ -1679,12 +1689,9 @@ pub(crate) fn update_subdual_damage_helper(
     let data = o
         .body
         .and_then(|b| crate::upgrade::module_data(list, ctx, object, b));
-    let (rate, amount) = match data {
-        Some(ModuleData::ActiveBody(d)) => {
-            (d.subdual_damage_heal_rate, d.subdual_damage_heal_amount)
-        }
-        _ => (0, 0.0),
-    };
+    let (rate, amount) = active_body_module_data(data).map_or((0, 0.0), |d| {
+        (d.subdual_damage_heal_rate, d.subdual_damage_heal_amount)
+    });
     let countdown = match &mut list.objects[object].modules[helper].state {
         ModuleState::SubdualDamageHelper {
             healing_step_countdown,

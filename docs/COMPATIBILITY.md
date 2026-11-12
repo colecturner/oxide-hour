@@ -8240,6 +8240,18 @@ validation are not ported.
      00-41-30's first recorded mismatch moves from 21700 to 22000, and
      05-01-50's from 19300 to 19600.
 
+238. `UndeadBody` and `HiveStructureBody` derive from `ActiveBody` and
+     parse its fields, the subdual damage cap, heal rate and heal amount
+     among them. The port read those three only from an `ActiveBody`'s
+     data, so subdual damage against either body estimated 0, was never
+     added, and never healed (`ActiveBody::estimateDamage`,
+     `reference/ea-ActiveBody.cpp:288-317`). The Battle Bus has an
+     `UndeadBody` with a subdual cap. In the Golden replay at frame 21888
+     guarding ECM Tank 3872 scanned for a target; retail's found Battle
+     Bus 4060 for its vehicle disabler (`SUBDUAL_VEHICLE`), while the
+     port's rejected every candidate and went on returning to its post.
+     Golden's first recorded mismatch moves from 21900 beyond 21905.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from

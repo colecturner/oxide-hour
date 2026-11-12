@@ -12,7 +12,7 @@ use iron_dunes_data::GameData;
 use iron_dunes_formats::ini::LoadType;
 use iron_dunes_logic::ai::moving::{ai_enter, ai_move_to_position};
 use iron_dunes_logic::ai_player::new_map;
-use iron_dunes_logic::body::{attempt_damage, health, BodyGlobals, DamageInfo};
+use iron_dunes_logic::body::{attempt_damage, estimate_damage, health, BodyGlobals, DamageInfo};
 use iron_dunes_logic::frame::update_objects;
 use iron_dunes_logic::minefield::MinefieldGlobals;
 use iron_dunes_logic::module::{AiStateId, CommandSource, ModuleState};
@@ -156,6 +156,19 @@ Object StingerSoldier
   Behavior = AIUpdateInterface ModuleTag_AI
   End
   Locomotor = SET_NORMAL Legs
+  Geometry = CYLINDER
+  GeometryMajorRadius = 4
+End
+Object UndeadVehicle
+  KindOf = VEHICLE
+  Body = UndeadBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+    SecondLifeMaxHealth = 50
+    SubdualDamageCap = 100
+    SubdualDamageHealRate = 500
+    SubdualDamageHealAmount = 50
+  End
   Geometry = CYLINDER
   GeometryMajorRadius = 4
 End
@@ -504,5 +517,34 @@ fn an_object_without_powers_riders_or_slaves_toggles_the_bit_once() {
         clear_disabled(list, plain, DISABLED_SUBDUED, ctx);
         assert!(!subdued(list, plain));
         assert_eq!(health(&list.objects[plain]), before);
+    });
+}
+
+/// An `UndeadBody` (the Battle Bus's) parses `ActiveBody`'s fields, its
+/// subdual cap among them, so subdual damage estimates and lands on it as on
+/// an `ActiveBody` (`ActiveBody::estimateDamage`, `ActiveBody.cpp:288-317`).
+/// In the Golden replay at frame 21888 a guarding ECM Tank's vehicle
+/// disabler estimated nothing against a Battle Bus, so the port's guard scan
+/// found no target while retail's attacked the bus.
+#[test]
+fn an_undead_body_takes_subdual_damage_like_an_active_body() {
+    with_game(|list, ctx, _human| {
+        let bus = spawn(list, ctx, b"UndeadVehicle", 0, [100.0, 100.0, 0.0]);
+        let subdual = damage_type("SUBDUAL_VEHICLE");
+        assert_eq!(
+            estimate_damage(list, ctx, bus, subdual, 60.0).unwrap(),
+            60.0
+        );
+        let info = DamageInfo {
+            damage_type: subdual,
+            death_type: 0,
+            source: None,
+            amount: 150.0,
+            kill: false,
+            status_type: 0,
+        };
+        attempt_damage(list, ctx, bus, &info).unwrap();
+        assert!(subdued(list, bus), "the cap is crossed");
+        assert_eq!(health(&list.objects[bus]), 100.0);
     });
 }
