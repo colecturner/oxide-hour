@@ -7802,6 +7802,24 @@ validation are not ported.
      from 14500 to 15500 and 00-03-45's from 12500 to 13100; the other
      replays are unchanged.
 
+214. `doTeamStop`, `doTeamStartSequentialScript` and
+     `doTeamIdleForFramecount` build a group from the team and idle it
+     with `AIGroup::groupIdle(CMD_FROM_SCRIPT)` (`ScriptActions.cpp:4568-4576`,
+     `:4783-4790` and `:4888-4897` in the EA checkout). Besides `aiIdle` on
+     each member, `groupIdle` stops the riders of a member with no AI and
+     always tells a spawner's slaves to go idle (`orderSlavesToGoIdle`,
+     `AIGroup.cpp:2051-2106`, `SpawnBehavior.cpp:362-376`). Each idle enters
+     `AIIdleState`, which draws its countdown offset
+     (`AIStates.cpp:1335`). The port idled only the team's members. In
+     05-01-50 a script stopped the angry mob nexus 2252's team and then
+     started its sequential script at frame 14403. Retail idled the ten
+     members, 2253-2262, four times each: the idle-hook oracle logs 40
+     idles, and the rng oracle shows 61 draws in that frame. The port idled
+     them twice each and drew 41, so the seed diverged from frame 14404
+     even though every object still matched. The three actions now go
+     through `group_idle`. 05-01-50's first recorded mismatch moves from
+     14500 to 14600; the other replays are unchanged.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from

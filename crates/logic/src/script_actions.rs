@@ -2377,11 +2377,11 @@ pub(crate) fn execute_action(
                 return Ok(());
             };
             // `doTeamStartSequentialScript` creates a group and idles it
-            // (`reference/.../ScriptActions.cpp:4783-4790`).
+            // with `groupIdle`, slaves and riders included
+            // (`ScriptActions.cpp:4783-4790` in the EA checkout).
             list.create_team_ai_group(ctx, team);
-            for member in ctx.teams.teams[team].members.clone() {
-                crate::ai_player::ai_idle_from(list, ctx, member, CommandSource::Script)?;
-            }
+            let group = crate::ai::group::team_group(list, ctx, team);
+            crate::ai::group::group_idle(list, ctx, &group, CommandSource::Script)?;
             append_sequential_script(
                 list,
                 &SequentialScript {
@@ -2479,11 +2479,12 @@ pub(crate) fn execute_action(
             // `doTeamIdleForFramecount`; `doTeamGuardForFramecount` exists but
             // is not dispatched.
             if let Some(team) = team_named(list, ctx, &p[0].string) {
-                // `doTeamIdleForFramecount` creates a group before idling.
+                // `doTeamIdleForFramecount` creates a group and idles it with
+                // `groupIdle`, slaves and riders included
+                // (`ScriptActions.cpp:4888-4897` in the EA checkout).
                 list.create_team_ai_group(ctx, team);
-                for member in ctx.teams.teams[team].members.clone() {
-                    crate::ai_player::ai_idle_from(list, ctx, member, CommandSource::Script)?;
-                }
+                let group = crate::ai::group::team_group(list, ctx, team);
+                crate::ai::group::group_idle(list, ctx, &group, CommandSource::Script)?;
                 set_sequential_timer(list, None, Some(team), p[1].int);
             }
             Ok(())
@@ -2576,12 +2577,13 @@ pub(crate) fn execute_action(
             let Some(team) = team_named(list, ctx, &p[0].string) else {
                 return Ok(());
             };
-            // `doTeamStop` creates a group and idles it
-            // (`reference/.../ScriptActions.cpp:4568-4576`).
+            // `doTeamStop` creates a group and idles it with `groupIdle`
+            // (`ScriptActions.cpp:4568-4576` in the EA checkout), which also
+            // idles a spawner's slaves (`orderSlavesToGoIdle`) and the riders
+            // of a member with no AI (`AIGroup.cpp:2051-2106`).
             list.create_team_ai_group(ctx, team);
-            for member in ctx.teams.teams[team].members.clone() {
-                crate::ai_player::ai_idle_from(list, ctx, member, CommandSource::Script)?;
-            }
+            let group = crate::ai::group::team_group(list, ctx, team);
+            crate::ai::group::group_idle(list, ctx, &group, CommandSource::Script)?;
             if a.action_type == action::TEAM_STOP_AND_DISBAND {
                 for member in ctx.teams.teams[team].members.clone() {
                     if let Some(module) = ai_module_of(list, member) {
