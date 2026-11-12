@@ -275,9 +275,11 @@ pub(crate) fn update_primary(
     Ok(())
 }
 
-/// `isTaskPending(DOZER_TASK_REPAIR)` as `canRepairObject` says of its
-/// target: a repair whose target was deleted, died, or is now otherwise
-/// unreparable is cancelled, resetting the machine before its update runs.
+/// The current task checked against `canRepairObject`: a repair whose
+/// target was deleted, died, or is now otherwise unreparable is cancelled,
+/// resetting the machine before its update runs. A repair already completed
+/// has no target, which `canRepairObject` refuses as well
+/// (`ea-WorkerAIUpdate.cpp:284-299`, `ea-DozerAIUpdate.cpp:1600-1617`).
 fn validate_repair_task(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -287,14 +289,12 @@ fn validate_repair_task(
     if current_kind(list, object, module) != Some(TaskKind::Repair) {
         return Ok(());
     }
-    let Some((target, _, _, _)) = task_data(list, object, module, TaskKind::Repair) else {
-        return Ok(());
-    };
-    let valid = list
-        .find(target)
+    let target = task_data(list, object, module, TaskKind::Repair).map(|task| task.0);
+    let valid = target
+        .and_then(|target| list.find(target))
         .is_some_and(|target| can_repair_object(list, ctx, object, target));
     if !valid {
-        cancel_repair_task(list, ctx, object)?;
+        cancel_task(list, ctx, object, module, TaskKind::Repair)?;
     }
     Ok(())
 }
@@ -603,8 +603,29 @@ pub(crate) fn cancel_repair_task(
     Ok(())
 }
 
+/// `cancelTask(task)` itself, which asks nothing of the task: its
+/// `internalCancelTask` clears the task and stops the AI the way its kind
+/// does (a worker moves to where it stands, a dozer idles), and the primary
+/// machine resets (`ea-WorkerAIUpdate.cpp:697-706, 774-801`,
+/// `ea-DozerAIUpdate.cpp:2040-2049, 2117-2141`). A task the machine still
+/// runs after `internalTaskComplete` cleared it, as when another dozer
+/// became its target's sole healer, is cancelled in full all the same.
+fn cancel_task(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    kind: TaskKind,
+) -> io::Result<()> {
+    clear_task(list, object, module, kind);
+    stop_cancelled_task(list, ctx, object, module)?;
+    enter_primary_idle(list, ctx, object, module);
+    Ok(())
+}
+
 /// `cancelTask(getCurrentTask())`: the task the primary machine is running
-/// is cancelled, whichever it is. A pending task it is not running stays.
+/// is cancelled, whichever it is, even one whose data is already cleared.
+/// A pending task it is not running stays.
 pub(crate) fn cancel_current_task(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -612,8 +633,7 @@ pub(crate) fn cancel_current_task(
 ) -> io::Result<()> {
     let module = ai_module(list, object).expect("a dozer's AI");
     match current_kind(list, object, module) {
-        Some(TaskKind::Build) => cancel_build_task(list, ctx, object),
-        Some(TaskKind::Repair) => cancel_repair_task(list, ctx, object),
+        Some(kind) => cancel_task(list, ctx, object, module, kind),
         None => Ok(()),
     }
 }
@@ -757,10 +777,7 @@ fn pick_action_position(
         // does not merely clear the task here; 05-01-50's worker 426
         // needs the worker's move-to-self order at frame 5129
         // (`ea-WorkerAIUpdate.cpp:774-801`, `ea-DozerAIUpdate.cpp:175-185`).
-        return match kind {
-            TaskKind::Build => cancel_build_task(list, ctx, object),
-            TaskKind::Repair => cancel_repair_task(list, ctx, object),
-        };
+        return cancel_task(list, ctx, object, module, kind);
     };
     let goal_id = list.objects[goal].id;
     let (_, start, _, _) = task;

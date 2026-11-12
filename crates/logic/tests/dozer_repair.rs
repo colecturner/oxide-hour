@@ -20,7 +20,7 @@ use iron_dunes_logic::body::{attempt_damage, health, BodyGlobals, DamageInfo};
 use iron_dunes_logic::destroy::{destroy_object, process_destroy_list};
 use iron_dunes_logic::frame::update_objects;
 use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{DozerAction, DozerIdle, DozerPrimary, ModuleState};
+use iron_dunes_logic::module::{AiStateId, DozerAction, DozerIdle, DozerPrimary, ModuleState};
 use iron_dunes_logic::object::{
     new_object, set_position, NewObjectContext, ObjectId, ObjectList, INVALID_ID,
     OBJECT_STATUS_UNDER_CONSTRUCTION,
@@ -1014,6 +1014,87 @@ fn a_repairing_worker_becoming_disabled_cancels_its_task_and_goes_idle() {
             list.objects[worker].weapon_set_flags & MINE_CLEARING_DETAIL,
             0,
             "the idle state's entry sets the mine-clearing weapon set"
+        );
+    });
+}
+
+/// `DozerActionMoveToActionPosState::update` completes a repair whose target
+/// another dozer now heals (`internalTaskComplete`) and goes back to picking.
+/// `WorkerAIUpdate::update` then finds the current task's target gone, which
+/// `canRepairObject` refuses, and calls `cancelTask`, which asks nothing of
+/// the task: its `internalCancelTask` orders the worker to its own position
+/// and the primary machine resets (`ea-WorkerAIUpdate.cpp:284-299, 697-706,
+/// 774-801`, `ea-DozerAIUpdate.cpp:296-317`). In 18-13-02 at frame 13181
+/// worker 426 requested that move-to-self path, which the port skipped,
+/// leaving the worker picking a task it no longer had.
+#[test]
+fn a_worker_beaten_to_a_repair_cancels_its_finished_task() {
+    with_game(Vec::new(), |list, ctx, team| {
+        let damaged = spawn(list, ctx, b"Damaged", team, [100.0, 100.0, 0.0]);
+        let dozer = spawn(list, ctx, b"Dozer", team, [100.0, 115.0, 0.0]);
+        let worker = spawn(list, ctx, b"Worker", team, [100.0, 400.0, 0.0]);
+        partition::update(list, ctx).unwrap();
+        let dozer_id = list.objects[dozer].id;
+
+        // Both take the repair; the dozer, close by, heals first while the
+        // worker is still on its way. (A task ordered on frame 0 is never
+        // the most recent.)
+        step(list, ctx);
+        iron_dunes_logic::ai::dozer::private_repair(list, ctx, worker, damaged).unwrap();
+        iron_dunes_logic::ai::dozer::private_repair(list, ctx, dozer, damaged).unwrap();
+        assert!(repair_started(list, worker, damaged));
+        let mut frames = 0;
+        while list.objects[damaged].sole_healing_benefactor != dozer_id {
+            step(list, ctx);
+            frames += 1;
+            assert!(frames < 200, "the dozer never healed");
+        }
+
+        // The worker's next update completes its task and returns it to
+        // picking; the one after cancels it in full.
+        let mut picked = false;
+        for _ in 0..3 {
+            let d = dozer_state(list, worker);
+            if d.primary == DozerPrimary::Idle {
+                break;
+            }
+            assert!(
+                matches!(d.primary, DozerPrimary::Repair(_)),
+                "the worker is on its repair"
+            );
+            picked |= d.primary == DozerPrimary::Repair(DozerAction::PickActionPos);
+            if picked {
+                assert_eq!(d.repair_task, None, "the task was completed");
+            }
+            step(list, ctx);
+        }
+        assert!(picked, "the worker went back to picking");
+        let d = dozer_state(list, worker);
+        assert_eq!(d.repair_task, None);
+        assert_eq!(
+            d.primary,
+            DozerPrimary::Idle,
+            "cancelTask resets the machine"
+        );
+        let module = dozer_module(list, worker);
+        let ModuleState::Ai(state) = &list.objects[worker].modules[module].state else {
+            unreachable!("an AI module")
+        };
+        // The move to where it stands asked for a path there, its cell's
+        // centre.
+        let position = list.objects[worker].position;
+        assert!(
+            matches!(
+                state.machine.as_ref().expect("a machine").state,
+                AiStateId::MoveTo(_)
+            ),
+            "the worker moves to its own position"
+        );
+        let destination = state.requested_destination;
+        assert!(
+            (destination[0] - position[0]).abs() <= 10.0
+                && (destination[1] - position[1]).abs() <= 10.0,
+            "the path asked for is the worker's own cell: {destination:?} {position:?}"
         );
     });
 }

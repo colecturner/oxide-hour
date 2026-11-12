@@ -262,16 +262,9 @@ fn cancel_player_dozer_task(
     object: usize,
     module: usize,
 ) -> io::Result<()> {
-    let primary = ai(list, object, module)
-        .dozer
-        .as_ref()
-        .expect("a dozer's primary machine")
-        .primary;
-    match primary {
-        DozerPrimary::Build(_) => super::dozer::cancel_build_task(list, ctx, object)?,
-        DozerPrimary::Repair(_) => super::dozer::cancel_repair_task(list, ctx, object)?,
-        DozerPrimary::Idle => {}
-    }
+    // `cancelTask(getCurrentTask())`, whether or not the task's data is
+    // still there.
+    cancel_current_task(list, ctx, object)?;
     // The second `m_dozerMachine->resetToDefaultState` after the base
     // command: the cancelled task's machine goes back to idle even when
     // another task is still pending for it to resume.

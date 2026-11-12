@@ -7661,6 +7661,7 @@ validation are not ported.
      lengths z² + y² + x². It only sets the number of segments through
      `ceil`, and it is not changed here.
 
+
 209. `Locomotor::locoUpdate_moveTowardsPosition` sets `IS_BRAKING` when
      the straight distance to the goal is more than twice the on-path
      distance, and only then takes its blocked branch, whose
@@ -7698,6 +7699,33 @@ validation are not ported.
      mismatch moves from 13200 to 14500 in 05-01-50, from 14500 to 15100
      in 00-41-30 and from 16700 to 17000 in 12-11-35; the other replays
      are unchanged.
+
+211. `cancelTask` asks nothing of the task it cancels. Both
+     `WorkerAIUpdate::cancelTask` and `DozerAIUpdate::cancelTask` call
+     `internalCancelTask`, which clears the task and stops the unit (a
+     worker moves to its own position, a dozer idles), then reset the
+     dozer machine (`reference/ea-WorkerAIUpdate.cpp:697-706, 774-801`,
+     `reference/ea-DozerAIUpdate.cpp:2040-2049, 2117-2141`). When another
+     dozer becomes a repair target's sole healer,
+     `DozerActionMoveToActionPosState::update` completes the task with
+     `internalTaskComplete` and returns to picking
+     (`reference/ea-DozerAIUpdate.cpp:296-317`). On the next update the
+     current task's target is gone: `WorkerAIUpdate::update` and
+     `DozerAIUpdate::update` find that `canRepairObject` refuses a null
+     target and cancel the task, and `DozerActionPickActionPosState::update`
+     would cancel it too (`reference/ea-WorkerAIUpdate.cpp:284-299`,
+     `reference/ea-DozerAIUpdate.cpp:154-187, 1600-1617`). The port's
+     cancel did nothing once the task's data was cleared, so the unit
+     stayed picking a task it no longer had, with no stop order. In
+     18-13-02, GLA worker 426 was moving to repair structure 244 when
+     another repairer took it at frame 13180. At 13181 retail's worker
+     cancelled the task and asked for a path to its own position. The
+     retail log shows the `requestPath` after its locomotor update, and the
+     pathfinder queue had one request more than the port's at 13182 (rng
+     oracle, every frame). The repair check, the pick state and a player's
+     command now cancel the current task in full. 18-13-02's first
+     recorded mismatch moves from 13200 to 15100; the other replays are
+     unchanged.
 
 ## Evidence and limitations
 
