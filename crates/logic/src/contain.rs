@@ -1351,8 +1351,8 @@ fn kill_toppled(
 /// frame from the container (`attemptHealing`); riders at full health are
 /// left alone. Then
 /// `OpenContain::update` forgets who entered and redeploys the riders if
-/// the drawable's condition changed (`monitorConditionChanges`); no door
-/// closes and none wait to enter or exit. It updates every frame. A bike
+/// the drawable's condition changed (`monitorConditionChanges`), then its
+/// door counts down; none wait to enter or exit. It updates every frame. A bike
 /// whose rider has left is killed with `DEATH_TOPPLED` once its scuttle
 /// delay passes.
 pub(crate) fn update_transport(
@@ -1400,7 +1400,16 @@ pub(crate) fn update_transport(
             }
         }
     }
-    // OpenContain::update's door.
+    // `OpenContain::update` forgets who entered and compares the art
+    // before its door counts down (`reference/ea-OpenContain.cpp:200-218`):
+    // a door an exit has just opened redeploys the riders this frame, and
+    // its closing a frame later redeploys them again.
+    overlord(list, object, module).player_entered_mask = 0;
+    let condition = model_condition(list, ctx, object)?;
+    if condition != overlord(list, object, module).condition_state {
+        redeploy_occupants(list, ctx, object)?;
+        overlord(list, object, module).condition_state = condition;
+    }
     let contain = overlord(list, object, module);
     if contain.door_close_countdown > 0 {
         contain.door_close_countdown -= 1;
@@ -1408,12 +1417,6 @@ pub(crate) fn update_transport(
             let c = &mut list.objects[object].module_conditions;
             *c = (*c & !condition_bit("DOOR_1_OPENING")) | condition_bit("DOOR_1_CLOSING");
         }
-    }
-    overlord(list, object, module).player_entered_mask = 0;
-    let condition = model_condition(list, ctx, object)?;
-    if condition != overlord(list, object, module).condition_state {
-        redeploy_occupants(list, ctx, object)?;
-        overlord(list, object, module).condition_state = condition;
     }
     Ok(UPDATE_SLEEP_NONE)
 }

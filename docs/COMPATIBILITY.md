@@ -7782,6 +7782,26 @@ validation are not ported.
      and the collide check passes over it. 15-07-24's first recorded
      mismatch moves from 13800 to 14900; the other replays are unchanged.
 
+213. `OpenContain::update` forgets who entered, then compares the
+     drawable's model condition with the one it last saw
+     (`monitorConditionChanges`) and only then counts its door down
+     (`reference/ea-OpenContain.cpp:200-218`). `exitObjectViaDoor` sets
+     `DOOR_1_OPENING` and the countdown to `DoorOpenTime`
+     (`reference/ea-OpenContain.cpp:939-955`). With a one-frame door, the
+     next update sees `DOOR_1_OPENING`, redeploys the riders still inside
+     to the fire points again (`redeployOccupants`, last in first), and
+     closes the door; the update after sees `DOOR_1_CLOSING` and redeploys
+     once more. The port's `TransportContain::update` counted the door down
+     before the comparison, so it saw `DOOR_1_CLOSING` before and after a
+     second exit and never redeployed. In 00-31-22 a Troop Crawler let a
+     second Mini-Gunner, 3777, out at frame 14421. Retail moved each of the
+     six still inside to the next fire point: from the CRC frame 14422
+     transform hashes, 3775 took 3777's old position and 3770-3774 each
+     took the next rider's. The port left them in place. The comparison
+     now comes before the door. 00-31-22's first recorded mismatch moves
+     from 14500 to 15500 and 00-03-45's from 12500 to 13100; the other
+     replays are unchanged.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from
