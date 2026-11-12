@@ -7992,6 +7992,18 @@ validation are not ported.
      mismatch moves from 15100 to 16200, and 12-11-35's from 19800 to
      22900.
 
+222. `AIUpdateInterface::aiDoCommand` drops every command for an
+     effectively dead object (`isAllowedToRespondToAiCommands`,
+     `reference/ea-AIUpdate.cpp:2596-2629`), so `privateAttackObject` and
+     its closing `setMaxShotCount` never run. The port's attack entry
+     returned early for a dead object but reported the attack as started,
+     and its callers then set the order's shot limit. In 00-03-45 at frame
+     13462 `MobMemberSlavedUpdate` ordered the dying mob member 3432 onto
+     its nexus's remembered victim with 999 shots (note 217). Retail's rock
+     weapon kept `m_maxShotCount` 2147483647; the port's took 999. The
+     entry now reports that no attack started. 00-03-45's first recorded
+     mismatch moves from 13500 to 14900.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from

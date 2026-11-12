@@ -602,8 +602,10 @@ pub(super) fn attack_object_from(
 /// `privateAttackObject`, past `aiDoCommand`. `forced` is
 /// `AI_FORCE_ATTACK_OBJECT`'s `m_isForceAttacking`; `max_shots` is the
 /// limit a Chinook or Helix passes on to its passengers. False when a
-/// Chinook's override returned before the base attack, which then sets no
-/// shot limit either.
+/// Chinook's override returned before the base attack, or when the object
+/// is effectively dead and `isAllowedToRespondToAiCommands` dropped the
+/// whole command (`reference/ea-AIUpdate.cpp:2596-2629`): neither sets a
+/// shot limit.
 #[allow(clippy::too_many_arguments)]
 fn attack_object_from_after_command(
     list: &mut ObjectList,
@@ -616,7 +618,7 @@ fn attack_object_from_after_command(
     forced: bool,
 ) -> io::Result<bool> {
     if list.objects[object].effectively_dead {
-        return Ok(true);
+        return Ok(false);
     }
     if ai(list, object, module).chinook.is_some()
         && !chinook_attacks_with_passengers(list, ctx, object, victim, max_shots, source, forced)?

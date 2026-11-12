@@ -757,6 +757,61 @@ fn attack_order_lifts_the_shot_limit_when_no_weapon_can_hurt_the_victim() {
     });
 }
 
+/// `AIUpdateInterface::isAllowedToRespondToAiCommands`: "the dead don't
+/// listen very well" (`reference/ea-AIUpdate.cpp:2596-2629`). An
+/// effectively dead object drops the whole attack command, so
+/// `privateAttackObject` never sets the order's shot limit on its weapon.
+/// Retail 00-03-45 frame 13462: a dying angry-mob member's nexus still had
+/// a victim, and the member's rock weapon kept its unlimited shots where
+/// the 999-shot order would have gone.
+#[test]
+fn a_dead_units_attack_order_sets_no_shot_limit() {
+    let scripts = ScriptList {
+        scripts: Vec::new(),
+        groups: Vec::new(),
+    };
+    with_game(scripts, |list, ctx, _| {
+        let own = ctx.players.players[1].default_team.unwrap();
+        let enemy = ctx.players.players[2].default_team.unwrap();
+        let crusader = spawn(list, ctx, b"AmericaTankCrusader", own, [100.0, 100.0, 0.0]);
+        let target = spawn(
+            list,
+            ctx,
+            b"ChinaTankBattleMaster",
+            enemy,
+            [140.0, 100.0, 0.0],
+        );
+        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        let module = ai_module(list, crusader);
+        let limit = |list: &ObjectList| {
+            list.objects[crusader].weapon_set.weapons[0]
+                .as_ref()
+                .expect("a primary weapon")
+                .max_shot_count
+        };
+        assert_eq!(limit(list), NO_MAX_SHOTS_LIMIT);
+        list.objects[crusader].effectively_dead = true;
+
+        ai_attack_object_with_max_shots(
+            list,
+            ctx,
+            crusader,
+            module,
+            target,
+            999,
+            CommandSource::Ai,
+        )
+        .unwrap();
+
+        assert_eq!(limit(list), NO_MAX_SHOTS_LIMIT);
+        assert!(
+            !matches!(state(list, crusader), AiStateId::Attack(_)),
+            "a dead unit starts no attack: {:?}",
+            state(list, crusader)
+        );
+    });
+}
+
 #[test]
 fn named_attack_team_with_a_missing_unit_or_team_does_nothing() {
     let scripts = ScriptList {
