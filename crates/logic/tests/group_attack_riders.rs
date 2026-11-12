@@ -6,6 +6,7 @@ use iron_dunes_core::dict::{Dict, DictValue};
 use iron_dunes_core::random::Random;
 use iron_dunes_data::GameData;
 use iron_dunes_formats::ini::LoadType;
+use iron_dunes_logic::ai::chase::ai_attack_position;
 use iron_dunes_logic::ai::group::group_attack_object;
 use iron_dunes_logic::ai_player::new_map;
 use iron_dunes_logic::body::BodyGlobals;
@@ -114,6 +115,42 @@ Object LoadedOverlord
 End
 Object ChinaTankOverlordGattlingCannon
   KindOf = PORTABLE_STRUCTURE SELECTABLE
+  TransportSlotCount = 1
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 200
+    InitialHealth = 200
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  WeaponSet
+    Weapon = PRIMARY GattlingGun
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 3
+  GeometryHeight = 3
+End
+Object CannonCarrier
+  KindOf = VEHICLE SELECTABLE
+  TransportSlotCount = 3
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 1000
+    InitialHealth = 1000
+  End
+  Behavior = OverlordContain ModuleTag_Contain
+    Slots = 1
+    AllowInsideKindOf = PORTABLE_STRUCTURE
+    PassengersAllowedToFire = Yes
+    PayloadTemplateName = ArmedCannon
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Locomotor = SET_NORMAL Tracks
+  Geometry = CYLINDER
+  GeometryMajorRadius = 12
+  GeometryHeight = 6
+End
+Object ArmedCannon
+  KindOf = PORTABLE_STRUCTURE CAN_ATTACK SELECTABLE
   TransportSlotCount = 1
   Body = ActiveBody ModuleTag_Body
     MaxHealth = 200
@@ -589,5 +626,57 @@ fn a_transport_passes_a_players_attack_order_to_riders_out_of_range() {
         let other_rider = transport_riders(list, other)[0];
         group_attack_object(list, ctx, &[other], victim, -1, CommandSource::Ai).unwrap();
         assert_eq!(last_command_source(list, other_rider), CommandSource::Ai);
+    });
+}
+
+fn is_attacking(list: &ObjectList, object: usize) -> bool {
+    let module = pathfind::ai_module(list, object).expect("an AI");
+    let ModuleState::Ai(ai) = &list.objects[object].modules[module].state else {
+        unreachable!("an AI module");
+    };
+    matches!(
+        ai.machine.as_ref().map(|m| &m.state),
+        Some(AiStateId::Attack(_))
+    )
+}
+
+/// A rider that can attack (`PORTABLE_STRUCTURE` and `CAN_ATTACK`) chases
+/// in a `ContinueState` whose one condition, `inWeaponRangeObject`, holds
+/// with no goal object. Told to attack a position out of range, it goes
+/// from aim to the chase and straight back until `friend_checkForTransitions`
+/// reaches its depth limit and the attack fails, the same frame. In
+/// 05-01-50 at frame 19539 a Spectre gunship's gattling went idle like
+/// this when told to strafe a spot beyond its range.
+#[test]
+fn a_rider_told_to_attack_a_position_out_of_range_gives_up_at_once() {
+    with_game(|list, ctx, human, _| {
+        let team = ctx.players.players[human].default_team.unwrap();
+        let carrier = spawn(list, ctx, b"CannonCarrier", team, [0.0; 3]);
+        let rider = overlord_riders(list, carrier)[0];
+        let module = pathfind::ai_module(list, rider).unwrap();
+
+        ai_attack_position(
+            list,
+            ctx,
+            rider,
+            module,
+            [50.0, 0.0, 0.0],
+            -1,
+            CommandSource::Ai,
+        )
+        .unwrap();
+        assert!(is_attacking(list, rider), "in range, it attacks");
+
+        ai_attack_position(
+            list,
+            ctx,
+            rider,
+            module,
+            [400.0, 0.0, 0.0],
+            -1,
+            CommandSource::Ai,
+        )
+        .unwrap();
+        assert!(!is_attacking(list, rider), "out of range, the attack fails");
     });
 }

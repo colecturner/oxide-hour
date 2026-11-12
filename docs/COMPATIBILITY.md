@@ -8279,6 +8279,21 @@ validation are not ported.
      mismatch moves from 22000 to 22900, and 15-07-24's (its Patriot
      missile one ulp off at frame 15349) from 15400 to 15500.
 
+241. A rider that chases in place (`PORTABLE_STRUCTURE` and `CAN_ATTACK`)
+     has a `ContinueState` for `CHASE_TARGET` whose one condition is
+     `inWeaponRangeObject`, the negation of `outOfWeaponRangeObject`,
+     which tests only a goal object
+     (`reference/ea-AIStates.cpp:1103-1162`, 340-350). Attacking a
+     position, the condition therefore holds: a rider out of range goes
+     from aim to the chase and straight back until
+     `friend_checkForTransitions` reaches its depth limit of 20 and the
+     attack fails, the same frame. The port left the rider waiting in
+     aim. In 05-01-50 at frame 19539 a Spectre gunship found no target
+     and told its gattling to strafe a position beyond its range; retail
+     logged nine `outOfWeaponRangeObject` checks and the gattling went
+     idle at once, drawing its idle delay that frame. 05-01-50's first
+     recorded mismatch moves from 19600 to 19700.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from

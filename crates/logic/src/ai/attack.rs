@@ -909,10 +909,16 @@ fn sub_transitions_from(
                         return Ok(Step::Failure);
                     }
                     if chases_in_place(list, ctx, object) {
-                        // The portable-structure rider cannot steer its
-                        // container; it waits in aim until in range.
-                        attack(list, object, module).stage = AttackStage::Aim;
-                        return Ok(Step::Continue);
+                        // The portable-structure rider's `CHASE_TARGET` is a
+                        // `ContinueState` whose one condition,
+                        // `inWeaponRangeObject`, is true with no goal object
+                        // (`outOfWeaponRangeObject` tests only a victim,
+                        // `reference/ea-AIStates.cpp:1103-1162`). It goes
+                        // straight back into aim, which is still out of
+                        // range of the position, until the depth limit
+                        // fails the attack.
+                        step = enter_aim(list, ctx, object, module)?;
+                        continue;
                     }
                     attack(list, object, module).stage = AttackStage::Approach;
                     step = chase::enter_approach(list, ctx, object, module)?;
