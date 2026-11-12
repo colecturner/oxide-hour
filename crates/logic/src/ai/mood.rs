@@ -867,14 +867,27 @@ fn able_to_use_weapon_against(
                 return Ok(CanAttack::InvalidShot);
             }
         }
-        for slot in (0..weapons.len()).rev() {
+        // A locked weapon is the only one checked; otherwise every slot,
+        // tertiary first (`ea-WeaponSet.cpp:706-720`). No caller here
+        // names a specific slot.
+        let current = o.weapon_set.current;
+        let slots = if o.weapon_set.lock == crate::weapon::WeaponLock::NotLocked {
+            0..weapons.len()
+        } else {
+            current..current + 1
+        };
+        for slot in slots.rev() {
             let Some(weapon) = weapons[slot] else {
                 continue;
             };
             if estimate_weapon_damage_in_slot(list, ctx, source, victim, weapon, slot)? != 0.0 {
-                // A hero's sniping needs its mode, not its primary weapon.
+                // A hero's kill-pilot weapon counts only once it is the
+                // current weapon, in its sniping mode: Jarmen Kell gets no
+                // targeting of vehicles while his primary weapon is current
+                // (`ea-WeaponSet.cpp:729-733`).
                 if DAMAGE_TYPE_NAMES[weapon.damage_type] == "KILL_PILOT"
                     && is_kind_of(thing, "HERO")
+                    && current == 0
                 {
                     continue;
                 }

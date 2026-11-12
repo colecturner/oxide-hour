@@ -7617,6 +7617,29 @@ validation are not ported.
      through 12205 with the fix. 15-07-24's first recorded mismatch moves
      from 12200 to 13800; the other replays are unchanged.
 
+206. `WeaponSet::getAbleToUseWeaponAgainstTarget` skips a hero's
+     `DAMAGE_KILLPILOT` weapon only while `m_curWeapon` is the primary
+     and no slot was named: "Surgical fix so Jarmen Kell doesn't get a
+     targeting cursor on enemy vehicles unless he is in snipe mode"
+     (`reference/ea-WeaponSet.cpp:729-733`). In snipe mode the kill-pilot
+     weapon is current and counts. The port skipped it for any hero,
+     whatever weapon was current. The same loop checks only the current
+     weapon when the set is locked (`isCurWeaponLocked`,
+     `reference/ea-WeaponSet.cpp:706-720`); the port always checked every
+     slot. In 18-13-02, Jarmen Kell 2270 was sniping Scorpion 1839 on a
+     player's order, with his kill-pilot weapon locked as current. At
+     frame 12197 he asked for a new attack path, which came back empty. At
+     12198 his approach ended with success and his aim state's
+     `cannotPossiblyAttackObject` asked `getAbleToAttackSpecificObject`.
+     Retail found the attack possible and kept him attacking. The port
+     found no weapon, ended the attack and entered idle, drawing an extra
+     `AIIdleState::onEnter` offset: an `AIIdleState::onEnter` hook in the
+     rng oracle logged idle entries at 12198 for missile 2428 and for 290,
+     but none for 2270. Both checks now follow retail. The first recorded
+     mismatch moves from 12200 to 13200 in 18-13-02, from 12600 to 13200
+     in 05-01-50 and from 13200 to 16700 in 12-11-35; the other replays
+     are unchanged.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from
