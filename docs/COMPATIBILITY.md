@@ -8294,6 +8294,15 @@ validation are not ported.
      idle at once, drawing its idle delay that frame. 05-01-50's first
      recorded mismatch moves from 19600 to 19700.
 
+242. `AIUpdateInterface::isMovingAwayFrom` and `privateMoveAwayFromUnit`'s
+     early return count the two units being made way for only while the
+     temporary state is `AI_MOVE_OUT_OF_THE_WAY`
+     (`reference/checkouts/ea/GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate.cpp:3180-3188`).
+     The port accepted any temporary state, so a unit on a temporary
+     move, busy, or leaving a tunnel by its exit path ignored another
+     request from a unit it had last made way for. No corpus replay
+     changes.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from

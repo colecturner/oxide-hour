@@ -4156,11 +4156,13 @@ fn move_allies_away_from_destination(
 /// `AIUpdateInterface::isMovingAwayFrom`: in its temporary state, away
 /// from this unit.
 pub(crate) fn is_moving_away_from(state: &crate::module::AiState, id: ObjectId) -> bool {
-    state
-        .machine
-        .as_ref()
-        .is_some_and(|m| m.temporary.is_some())
-        && state.move_out_of_way.contains(&id)
+    // Only `AI_MOVE_OUT_OF_THE_WAY` counts, not a temporary move, busy
+    // or exit-production path (`ea-AIUpdate.cpp:3180-3188`).
+    state.machine.as_ref().is_some_and(|m| {
+        m.temporary
+            .as_ref()
+            .is_some_and(|t| !t.is_move_to && !t.busy && t.follow.is_none())
+    }) && state.move_out_of_way.contains(&id)
 }
 
 /// The source of commands the AI gives its own units.
