@@ -8020,6 +8020,26 @@ validation are not ported.
      hash). With the reciprocal the Golden replay's first recorded
      mismatch moves from 14800 to 16600.
 
+224. `OpenContain::containReactToTransformChange` is
+     `redeployOccupants`, and `GarrisonContain` overrides that: it forgets
+     its station points (`m_stationGarrisonPointsInitialized = FALSE`) and
+     matches every rider again, so the stations are dealt out afresh in
+     the contain list's order (`reference/ea-GarrisonContain.cpp:785-827,
+     1007-1068`). `Object::reactToTransformChange` calls it when the
+     object moves or turns more than a hundredth, and
+     `Object::reactToTurretChange` when a turret's angle changes
+     (`reference/ea-Object.cpp:1742-1786`). The port only redeployed a
+     garrison as a rider entered and as its model condition changed, on
+     the reasoning that the stations reload unchanged and each rider takes
+     back its own. That fails once a rider has left: its station stays
+     vacant until the next redeploy, which moves every later rider up. In
+     00-41-30 the first of three Pathfinders left Fire Base 2971 at frame
+     16098; when the base's turret next turned, at 16103, retail moved
+     Pathfinder 2969 from the second station to the first and 3030 from
+     the third to the second (transforms from the rng build's logging
+     patch). A garrison's redeploy now runs on both calls. 00-41-30's
+     first recorded mismatch moves from 16200 to 17000.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from

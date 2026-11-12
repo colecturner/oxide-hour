@@ -1199,6 +1199,10 @@ pub(crate) fn redeploy_occupants(
     ctx: &NewObjectContext<'_>,
     container: usize,
 ) -> io::Result<()> {
+    // GarrisonContain::redeployOccupants replaces OpenContain's.
+    if let Some((module, d)) = garrison_module(list, ctx, container) {
+        return redeploy_garrison(list, ctx, container, module, d);
+    }
     let Some((module, data)) = (0..list.objects[container].modules.len()).find_map(|m| {
         match module_data(list, ctx, container, m) {
             Some(ModuleData::OverlordContain(d)) => Some((m, &d.transport.open)),
@@ -3828,7 +3832,7 @@ fn load_station_garrison_points(
 /// station it has, or takes a vacant one (`pickAStationForMe`), from next time on.
 fn position_objects_at_stations(
     list: &mut ObjectList,
-    ctx: &mut NewObjectContext<'_>,
+    ctx: &NewObjectContext<'_>,
     container: usize,
     module: usize,
     d: &GarrisonContainModuleData,
@@ -4007,8 +4011,8 @@ fn remove_from_garrison(
 /// `GarrisonContain::update`, with `OpenContain`'s: the entered mask clears
 /// and the door closes, and the dead leave. Riders are matched to stations or
 /// fire points (whose positions are loaded on first need rather than as the
-/// first rider enters; they depend only on the building's art). Redeploying
-/// them as the model changes is not ported. A healing garrison heals each
+/// first rider enters; they depend only on the building's art), and
+/// redeployed as the model changes. A healing garrison heals each
 /// rider from no source, and a mobile garrison whose object is mobile moves
 /// each rider to the container's position.
 pub(crate) fn update_garrison(
@@ -4049,7 +4053,7 @@ pub(crate) fn update_garrison(
 /// between its fire points.
 fn match_garrison(
     list: &mut ObjectList,
-    ctx: &mut NewObjectContext<'_>,
+    ctx: &NewObjectContext<'_>,
     container: usize,
     module: usize,
     d: &GarrisonContainModuleData,
@@ -4061,16 +4065,16 @@ fn match_garrison(
     }
 }
 
-/// `GarrisonContain::redeployOccupants`, as a rider enters and as the
-/// model changes: the station points are forgotten and reloaded from the
-/// current art, every rider is matched again, and each fire point's rider
-/// keeps the frame it was first placed. A turret's turn or a move of the
-/// building (`containReactToTransformChange`) redeploys in the original
-/// too; the port does not, since stations reload unchanged from the same
-/// art and every rider takes back its own.
+/// `GarrisonContain::redeployOccupants`, as a rider enters, as the model
+/// changes and as the building moves or its turret turns
+/// (`containReactToTransformChange`): the station points are forgotten and
+/// reloaded from the current art, every rider is matched again, and each
+/// fire point's rider keeps the frame it was first placed. Forgetting the
+/// stations deals them out again in the riders' order, so riders move up
+/// into a station someone left.
 fn redeploy_garrison(
     list: &mut ObjectList,
-    ctx: &mut NewObjectContext<'_>,
+    ctx: &NewObjectContext<'_>,
     container: usize,
     module: usize,
     d: &GarrisonContainModuleData,
@@ -4889,7 +4893,7 @@ fn heal_module<'a>(
 /// as they free up (`trackTargets`; the gun barrels are the client's).
 fn match_objects_to_garrison_points(
     list: &mut ObjectList,
-    ctx: &mut NewObjectContext<'_>,
+    ctx: &NewObjectContext<'_>,
     container: usize,
     module: usize,
 ) -> io::Result<()> {

@@ -3,7 +3,8 @@
 // A garrison scatters from the building's centre (front/back when its
 // locomotor cannot stand there), keeps a non-enclosing rider's station x/y
 // and drops it to the ground, and is never busy; a transport rider may leave
-// onto a bridge where its locomotor can stand.
+// onto a bridge where its locomotor can stand. A garrison that moves or turns
+// forgets its stations and deals them out again.
 use iron_dunes_core::dict::{Dict, DictValue};
 use iron_dunes_core::random::Random;
 use iron_dunes_data::GameData;
@@ -590,5 +591,39 @@ fn a_stale_garrison_exit_order_does_not_remove_a_rider_already_out() {
             1,
             "the rider was not removed from a building it was not in"
         );
+    });
+}
+
+/// `Object::reactToTransformChange` and `reactToTurretChange` call the
+/// container's `containReactToTransformChange`, which is
+/// `GarrisonContain::redeployOccupants` for a garrison: the station points
+/// are forgotten, reloaded from the art and dealt out again in the riders'
+/// order. Retail 00-41-30 frame 16103: a Fire Base's first rider had left,
+/// and when its turret next turned the two riders still inside each moved
+/// up a station. Without art the reload finds no station, which shows it
+/// happened.
+#[test]
+fn a_garrison_that_moves_forgets_its_stations() {
+    with_game(false, |list, ctx, human, computer| {
+        let bunker_team = ctx.players.players[human].default_team.unwrap();
+        let rider_team = ctx.players.players[computer].default_team.unwrap();
+        let bunker = spawn(list, ctx, b"OpenBunker", bunker_team, [100.0, 100.0, 0.0]);
+        let rider = spawn(list, ctx, b"GI", rider_team, [100.0, 100.0, 0.0]);
+        enter_garrison(list, ctx, bunker, rider);
+        set_station(list, bunker, rider, [110.0, 100.0, 20.0]);
+        let module = garrison_module(list, bunker);
+        let stations = |list: &ObjectList| {
+            let ModuleState::Garrison(state) = &list.objects[bunker].modules[module].state else {
+                unreachable!("a garrison");
+            };
+            (state.stations.len(), state.stations_loaded)
+        };
+
+        // Less than a hundredth is no move.
+        set_position(list, ctx, bunker, [100.005, 100.0, 0.0]).unwrap();
+        assert_eq!(stations(list), (1, true));
+
+        set_position(list, ctx, bunker, [130.0, 100.0, 0.0]).unwrap();
+        assert_eq!(stations(list), (0, true));
     });
 }
