@@ -1284,6 +1284,9 @@ pub struct PlayerList {
     pub end_frame: u32,
     /// `VictoryConditions::m_isDefeated`, by player index.
     pub is_defeated: [bool; MAX_PLAYER_COUNT],
+    /// `VictoryConditions::m_localPlayerDefeated`: set once the local slot's
+    /// own player is found defeated, and not checked again.
+    pub local_player_defeated: bool,
 }
 
 impl PlayerList {
@@ -1298,6 +1301,7 @@ impl PlayerList {
             network: false,
             skirmish_game_info: false,
             local_slot_num: -1,
+            local_player_defeated: false,
             victory_conditions: 0,
             single_alliance_remaining: false,
             end_frame: 0,
@@ -1543,6 +1547,7 @@ impl PlayerList {
         self.single_alliance_remaining = false;
         self.end_frame = 0;
         self.is_defeated = [false; MAX_PLAYER_COUNT];
+        self.local_player_defeated = false;
     }
 
     /// `Player::initFromDict`.

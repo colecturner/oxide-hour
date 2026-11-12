@@ -855,9 +855,9 @@ fn has_single_player_been_defeated(
 }
 
 /// `VictoryConditions::UPDATE`'s single-alliance scan and per-player
-/// elimination pass. The recorder's multiplayer gate, the local-player and
-/// slot bookkeeping, the client's messages and sounds, and the later
-/// `hasAchievedVictory`/`hasBeenDefeated` queries are not ported. The scan
+/// elimination pass, then the local player's own defeat. The client's
+/// messages, sounds, radar and chat changes and the AI slots' last frames
+/// are not ported. The scan
 /// runs before eliminations, as in the original, and an already-defeated
 /// player is not defeated again.
 pub fn update_victory(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> io::Result<()> {
@@ -907,7 +907,70 @@ pub fn update_victory(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> 
             crate::player::Player::kill_player(list, ctx, player)?;
         }
     }
+    // Then whether the local player has been eliminated, checked until it is.
+    if !ctx.players.local_player_defeated {
+        if let Some(local) = victory_local_player(ctx, civilian) {
+            if has_single_player_been_defeated(list, ctx, local) {
+                ctx.players.local_player_defeated = true;
+            }
+        }
+    }
     Ok(())
+}
+
+/// `VictoryConditions::m_players[m_localSlotNum]`, or `None` for
+/// `m_isObserver`: `cachePlayerPtrs` caches the local slot's player only when
+/// it is one of the victory players, and otherwise marks the local machine
+/// an observer.
+fn victory_local_player(ctx: &NewObjectContext<'_>, civilian: Option<usize>) -> Option<usize> {
+    let local = usize::try_from(ctx.players.local_slot_num).ok()?;
+    (local < ctx.players.player_count && is_victory_player(ctx, local, civilian)).then_some(local)
+}
+
+/// `VictoryConditions::hasAchievedVictory`: once a single alliance is left,
+/// a cached player still standing that is `player` or allied with it.
+fn has_achieved_victory(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    player: usize,
+    civilian: Option<usize>,
+) -> bool {
+    ctx.players.single_alliance_remaining
+        && (1..ctx.players.player_count).any(|other| {
+            is_victory_player(ctx, other, civilian)
+                && !has_single_player_been_defeated(list, ctx, other)
+                && (other == player || are_allies(ctx, other, player))
+        })
+}
+
+/// `VictoryConditions::isLocalAlliedVictory`, for the
+/// `MULTIPLAYER_ALLIED_VICTORY` script condition. An observer never wins.
+pub fn is_local_allied_victory(list: &ObjectList, ctx: &NewObjectContext<'_>) -> bool {
+    let civilian = civilian_template(ctx);
+    match victory_local_player(ctx, civilian) {
+        Some(local) => has_achieved_victory(list, ctx, local, civilian),
+        None => false,
+    }
+}
+
+/// `VictoryConditions::isLocalAlliedDefeat` (`hasBeenDefeated` of the local
+/// player), for `MULTIPLAYER_ALLIED_DEFEAT`. An observer sees a defeat as
+/// soon as a single alliance is left.
+pub fn is_local_allied_defeat(list: &ObjectList, ctx: &NewObjectContext<'_>) -> bool {
+    let civilian = civilian_template(ctx);
+    match victory_local_player(ctx, civilian) {
+        Some(local) => {
+            ctx.players.single_alliance_remaining
+                && !has_achieved_victory(list, ctx, local, civilian)
+        }
+        None => ctx.players.single_alliance_remaining,
+    }
+}
+
+/// `VictoryConditions::isLocalDefeat`: the local player was eliminated. An
+/// observer never is.
+pub fn is_local_defeat(ctx: &NewObjectContext<'_>) -> bool {
+    victory_local_player(ctx, civilian_template(ctx)).is_some() && ctx.players.local_player_defeated
 }
 
 /// The replay frame hook: the recorder's command queue and the logic-CRC

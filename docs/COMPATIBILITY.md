@@ -8399,6 +8399,20 @@ validation are not ported.
      (z 46.061). TankHunterMissile 5227 thrusts toward its goal once it
      may turn, so at 15439 its acceleration differed. 00-31-22's first
      recorded mismatch moves from 15500 to 16600.
+249. The `MULTIPLAYER_ALLIED_VICTORY`, `MULTIPLAYER_ALLIED_DEFEAT` and
+     `MULTIPLAYER_PLAYER_DEFEAT` script conditions ask `TheVictoryConditions`
+     (EA `VictoryConditions.cpp`): `isLocalAlliedVictory`,
+     `isLocalAlliedDefeat` (`hasBeenDefeated` of the local slot's player, or
+     `m_singleAllianceRemaining` for an observer), and `isLocalDefeat &&
+     !isLocalAlliedDefeat`. `m_localPlayerDefeated` is set by the local
+     elimination check at the end of `VictoryConditions::update`; a local
+     slot that is not a victory player makes the machine an observer. The
+     port had stubbed all three to false. In 05-01-50 retail's multiplayer
+     scripts run VICTORY/DEFEAT at frame 19669, starting the 120-frame end
+     game timer, after which `ScriptEngine::update` returns before scripts
+     and team states; the port kept running them, and at 19684 team 107's
+     on-create guard made an extra draw. 05-01-50 now matches all 23161
+     frames and 197 CRC checks.
 
 ## Evidence and limitations
 

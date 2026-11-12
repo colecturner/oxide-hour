@@ -969,11 +969,13 @@ pub(crate) fn evaluate_condition(
                 attacked
             }
         },
-        // TheVictoryConditions only look when TheRecorder says the game is
-        // multiplayer, which none is yet.
-        condition::MULTIPLAYER_ALLIED_VICTORY
-        | condition::MULTIPLAYER_ALLIED_DEFEAT
-        | condition::MULTIPLAYER_PLAYER_DEFEAT => false,
+        // `TheVictoryConditions`' local queries; outside a multiplayer game
+        // no single alliance is ever found and none holds.
+        condition::MULTIPLAYER_ALLIED_VICTORY => crate::frame::is_local_allied_victory(list, ctx),
+        condition::MULTIPLAYER_ALLIED_DEFEAT => crate::frame::is_local_allied_defeat(list, ctx),
+        condition::MULTIPLAYER_PLAYER_DEFEAT => {
+            crate::frame::is_local_defeat(ctx) && !crate::frame::is_local_allied_defeat(list, ctx)
+        }
         condition::PLAYER_ACQUIRED_SCIENCE => {
             let Some(player) = player_from_param(list, ctx, &p[0]) else {
                 return Ok(false);

@@ -442,3 +442,54 @@ fn a_second_new_game_clears_stale_team_relationship_overrides() {
         assert!(!destroyed(list, second_dozer));
     });
 }
+
+/// `isLocalAlliedVictory`, `isLocalAlliedDefeat` and `isLocalDefeat`, which
+/// back the `MULTIPLAYER_ALLIED_VICTORY`/`_DEFEAT`/`PLAYER_DEFEAT` script
+/// conditions: nothing holds until a single alliance is left, then the
+/// local slot's alliance wins, the rest lose, the eliminated local player
+/// is marked defeated, and an observer sees only the allied defeat.
+#[test]
+fn the_local_victory_queries_follow_the_single_alliance() {
+    use iron_dunes_logic::frame::{
+        is_local_allied_defeat, is_local_allied_victory, is_local_defeat,
+    };
+    let mut game = Fixture::new();
+    game.run(|list, ctx| {
+        ctx.players.set_victory_conditions(VICTORY_NOBUILDINGS);
+        let first = player_index(ctx, "Player_1");
+        let second = player_index(ctx, "Player_2");
+        let enemy = player_index(ctx, "Player_3");
+        make(list, ctx, b"AmericaCommandCenter", first);
+        make(list, ctx, b"AmericaCommandCenter", second);
+        let enemy_center = make(list, ctx, b"AmericaCommandCenter", enemy);
+
+        ctx.players.local_slot_num = enemy as i32;
+        update_objects(list, ctx).unwrap();
+        assert!(!is_local_allied_victory(list, ctx));
+        assert!(!is_local_allied_defeat(list, ctx));
+        assert!(!is_local_defeat(ctx));
+        assert!(!ctx.players.local_player_defeated);
+
+        iron_dunes_logic::destroy::destroy_object(list, ctx, enemy_center).unwrap();
+        update_objects(list, ctx).unwrap();
+        assert!(ctx.players.single_alliance_remaining);
+        // The eliminated local player's alliance lost.
+        assert!(ctx.players.local_player_defeated);
+        assert!(!is_local_allied_victory(list, ctx));
+        assert!(is_local_allied_defeat(list, ctx));
+        assert!(is_local_defeat(ctx));
+
+        // The ally of a player still standing shares the victory.
+        ctx.players.local_slot_num = second as i32;
+        assert!(is_local_allied_victory(list, ctx));
+        assert!(!is_local_allied_defeat(list, ctx));
+        ctx.players.local_slot_num = first as i32;
+        assert!(is_local_allied_victory(list, ctx));
+
+        // An observer never wins or is eliminated but sees the defeat.
+        ctx.players.local_slot_num = player_index(ctx, "ReplayObserver") as i32;
+        assert!(!is_local_allied_victory(list, ctx));
+        assert!(is_local_allied_defeat(list, ctx));
+        assert!(!is_local_defeat(ctx));
+    });
+}
