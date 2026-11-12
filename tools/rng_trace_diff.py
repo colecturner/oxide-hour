@@ -46,6 +46,20 @@ class Draw:
         """The fields that must agree between retail and the port."""
         return (self.frame, self.kind, self.value, self.lo, self.hi)
 
+    def matches(self, other: "Draw") -> bool:
+        """Whether two draws agree. A real is printed with six decimals, and
+        retail's printf rounds an exact tie away from zero where the port
+        rounds it to even (153.9765625 prints as ...563 and ...562), so reals
+        one unit apart in the last printed digit count as equal."""
+        if self.token() == other.token():
+            return True
+        if self.kind != "real" or other.kind != "real" or self.frame != other.frame:
+            return False
+        try:
+            return abs(float(self.value) - float(other.value)) < 1.5e-6
+        except ValueError:
+            return False
+
     def describe(self, side: str) -> str:
         if self.kind == "real":
             bounds = ""
@@ -150,7 +164,7 @@ def main(argv: list[str]) -> int:
 
     limit = min(len(retail), len(port))
     for index in range(limit):
-        if retail[index].token() != port[index].token():
+        if not retail[index].matches(port[index]):
             print(f"first divergence at draw {index + 1}")
             print("retail context:")
             context(retail, index, "R")
