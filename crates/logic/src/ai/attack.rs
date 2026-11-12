@@ -431,6 +431,20 @@ fn stored_victim_team(team: Option<usize>, forced: bool) -> Option<usize> {
     })
 }
 
+/// `ai->setTurretTargetObject(tur, victim, m_isForceAttacking)` from an
+/// attack state: the turret is told whether the attack is forced.
+pub(super) fn set_attack_turret_target(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    slot: usize,
+    victim: Option<usize>,
+) {
+    let force = is_forced_attack(attack(list, object, module));
+    super::set_turret_target_forced(list, ctx, object, module, slot, victim, force);
+}
+
 fn is_forced_attack(state: &AttackState) -> bool {
     state
         .victim_team
@@ -1253,10 +1267,10 @@ fn enter_aim(
     let victim = victim_of(list, object, module);
     if turrets_linked(list, ctx, object, module) {
         for slot in 0..2 {
-            set_turret_target(list, ctx, object, module, slot, victim);
+            set_attack_turret_target(list, ctx, object, module, slot, victim);
         }
     } else if let Some(slot) = turret_for_current_weapon(list, ctx, object, module) {
-        set_turret_target(list, ctx, object, module, slot, victim);
+        set_attack_turret_target(list, ctx, object, module, slot, victim);
     } else if let Some(victim) = victim {
         let in_range = match in_range_override {
             Some(in_range) => in_range,
@@ -1299,7 +1313,7 @@ fn update_aim(
         return Ok(Step::Failure);
     };
     if let Some(slot) = turret_for_current_weapon(list, ctx, object, module) {
-        set_turret_target(list, ctx, object, module, slot, Some(victim));
+        set_attack_turret_target(list, ctx, object, module, slot, Some(victim));
         if turret_turn_rate(list, ctx, object, module, slot) != 0.0 {
             return Ok(Step::Continue);
         }

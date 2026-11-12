@@ -1524,6 +1524,9 @@ pub struct Turret {
     pub target: crate::object::ObjectId,
     /// `m_targetWasSetByIdleMood`.
     pub target_was_set_by_idle_mood: bool,
+    /// `m_isForceAttacking`: the last object target was given by a forced
+    /// attack, so the aim state checks it as a forced, continued target.
+    pub force_attacking: bool,
     /// `m_victimInitialTeam`.
     pub victim_team: Option<usize>,
     /// `m_positiveSweep`.
@@ -1588,6 +1591,7 @@ impl Turret {
             target_is_position: false,
             target: crate::object::INVALID_ID,
             target_was_set_by_idle_mood: false,
+            force_attacking: false,
             victim_team: None,
             positive_sweep: true,
             enable_sweep_until: 0,

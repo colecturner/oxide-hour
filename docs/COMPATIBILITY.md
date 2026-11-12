@@ -8153,6 +8153,34 @@ validation are not ported.
      draw's callers). 12-11-35's first recorded mismatch moves from 22900
      to 23300.
 
+232. A turret remembers whether its target came from a forced attack:
+     the attack states call `setTurretTargetObject(tur, victim,
+     m_isForceAttacking)`, `transferAttack` passes TRUE and everything
+     else FALSE, and `TurretAIAimTurretState::update` then checks the
+     target with `ATTACK_CONTINUED_TARGET_FORCED` or
+     `ATTACK_CONTINUED_TARGET` accordingly
+     (`reference/ea-TurretAI.cpp:571-590,1004-1008`). The port's turret
+     had no such flag and always made the unforced check, which rejects a
+     player's attack on a unit that is not an enemy. In the Golden replay
+     at frame 17791 a player force-attacked his own Quad Cannon 2747 with
+     a selection; retail's Quad Cannon 2800 fired at 17793, while the
+     port's turret failed its aim every frame and the body waited on it.
+     The replay's first recorded mismatch moves from 17800 to 21200.
+
+235. `FireWeaponUpdate::isOkayToFire` holds a module with an
+     `ExclusiveWeaponDelay` until that long after
+     `Object::getLastShotFiredFrame`, the latest shot of any weapon in the
+     object's own set (`reference/ea-FireWeaponUpdate.cpp:114-134`,
+     `reference/ea-Object.cpp:1545-1559`). The port still compared against
+     a last shot at frame 0, from before weapon sets fired. The stock ECM
+     Tank pulses its missile jammer this way (`ExclusiveWeaponDelay`
+     1000), so the pulses' phase depends on when its disabler last fired.
+     In 12-11-35 ECM Tank 2726's disabler last fired at frame 21805;
+     retail's pulses then came every 20 frames from 21835 and the one at
+     23275 jammed Scorpion missile 6891, while the port's, on their
+     original phase, jammed it at 23273. 12-11-35's first recorded
+     mismatch moves from 23300 to 28900.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from

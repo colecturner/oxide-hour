@@ -17,7 +17,7 @@ use super::moving::{
     internal_on_enter_after_path, internal_on_enter_before_path, is_same_position, wake_up_now,
     MoveStatus, LOGICFRAMES_PER_SECOND, OBJECT_STATUS_IMMOBILE,
 };
-use super::{ai, ai_mut, set_turret_target, OBJECT_STATUS_STEALTHED};
+use super::{ai, ai_mut, OBJECT_STATUS_STEALTHED};
 use crate::build_assistant::{find_position_around, ANY_Z_DELTA};
 use crate::death::status_bit;
 use crate::game_logic::is_kind_of;
@@ -478,7 +478,7 @@ pub(super) fn enter_pursue(
     let Some(slot) = turret_for_current_weapon(list, ctx, object, module) else {
         return Ok(Step::Success);
     };
-    set_turret_target(list, ctx, object, module, slot, Some(victim));
+    super::attack::set_attack_turret_target(list, ctx, object, module, slot, Some(victim));
     if !compute_pursue_path(list, ctx, object, module)? {
         return Ok(Step::Success);
     }
@@ -518,7 +518,7 @@ fn look_for_temporary_target(
 ) -> io::Result<()> {
     if let Some(slot) = turret_for_current_weapon(list, ctx, object, module) {
         if let Some(target) = mood::next_mood_target(list, ctx, object, module, true, false)? {
-            set_turret_target(list, ctx, object, module, slot, Some(target));
+            super::attack::set_attack_turret_target(list, ctx, object, module, slot, Some(target));
         }
     }
     Ok(())
@@ -558,7 +558,7 @@ fn pursue_update_internal(
     let in_range = is_within_attack_range(list, ctx, object, victim, weapon)?;
     let desired = match physics {
         Some(p) if !blocked && in_range => {
-            set_turret_target(list, ctx, object, module, slot, Some(victim));
+            super::attack::set_attack_turret_target(list, ctx, object, module, slot, Some(victim));
             attack(list, object, module).initial_pursue = false;
             let mut speed = forward_speed_of(list, victim, p);
             let at = list.objects[object].position;
@@ -790,7 +790,7 @@ pub(super) fn enter_approach(
         return Ok(Step::Success);
     }
     if let Some(slot) = turret_for_current_weapon(list, ctx, object, module) {
-        set_turret_target(list, ctx, object, module, slot, Some(victim));
+        super::attack::set_attack_turret_target(list, ctx, object, module, slot, Some(victim));
     }
     if !compute_approach_path(list, ctx, object, module)? {
         return Ok(Step::Failure);

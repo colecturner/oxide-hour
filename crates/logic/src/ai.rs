@@ -306,7 +306,8 @@ pub(crate) fn transfer_attack(
                 .as_ref()
                 .is_some_and(|t| t.target == from);
             if targets_it {
-                set_turret_target(list, ctx, object, module, slot, new_target);
+                // `setTurretTargetObject(i, newTarget, TRUE)`.
+                set_turret_target_forced(list, ctx, object, module, slot, new_target, true);
             }
         }
     }
@@ -720,11 +721,7 @@ pub(crate) fn is_weapon_slot_on_turret_and_aiming_at_target(
     false
 }
 
-/// `TurretAI::setTurretTargetObject`, on the object's turret if it has
-/// it. A victim that is dead or not for this turret's weapon is none,
-/// for a turret not linked to the others. A new victim sets aiming from
-/// any other state; no victim holds an aiming turret. The state change
-/// wakes the turret.
+/// `TurretAI::setTurretTargetObject` with `forceAttacking` FALSE.
 pub(crate) fn set_turret_target(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -732,6 +729,25 @@ pub(crate) fn set_turret_target(
     module: usize,
     slot: usize,
     victim: Option<usize>,
+) {
+    set_turret_target_forced(list, ctx, object, module, slot, victim, false);
+}
+
+/// `TurretAI::setTurretTargetObject`, on the object's turret if it has
+/// it. A victim that is dead or not for this turret's weapon is none,
+/// for a turret not linked to the others. A new victim sets aiming from
+/// any other state; no victim holds an aiming turret. The state change
+/// wakes the turret. `force` is the caller's `forceAttacking`: an attack
+/// state passes whether its attack is forced, and the aim state then checks
+/// the target with `ATTACK_CONTINUED_TARGET_FORCED`.
+pub(crate) fn set_turret_target_forced(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    slot: usize,
+    victim: Option<usize>,
+    force: bool,
 ) {
     if ai(list, object, module).turrets[slot].is_none() {
         return;
@@ -749,6 +765,7 @@ pub(crate) fn set_turret_target(
     t.target_is_position = false;
     t.target = id;
     t.target_was_set_by_idle_mood = false;
+    t.force_attacking = force;
     t.victim_team = team;
     let aiming = matches!(t.state, TurretState::Aim | TurretState::Fire);
     let next = match (victim.is_some(), aiming) {
@@ -809,14 +826,19 @@ fn turret_aim_update(
     };
     attack::update_weapon_set(list, ctx, object);
     let primary = attack::goal_object(list, object, module) == goal;
+    // `turret->isForceAttacking() ? ATTACK_CONTINUED_TARGET_FORCED :
+    // ATTACK_CONTINUED_TARGET`: the forced check takes the non-player
+    // relationship branch, which the ported ability check selects by
+    // command source.
+    let source = ai(list, object, module).last_command_source;
+    let forced = turret(list, object, module, slot).force_attacking;
+    let check_source = if forced && source == CommandSource::Player {
+        CommandSource::Script
+    } else {
+        source
+    };
     let able = mood::is_able_to_attack(list, ctx, object)?
-        && mood::is_able_to_attack_specific_object(
-            list,
-            ctx,
-            object,
-            enemy,
-            ai(list, object, module).last_command_source,
-        )?;
+        && mood::is_able_to_attack_specific_object(list, ctx, object, enemy, check_source)?;
     let weapons = mood::current_weapons(list, ctx, object);
     let mut in_range = false;
     for (i, weapon) in weapons.iter().enumerate() {

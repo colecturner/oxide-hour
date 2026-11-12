@@ -92,6 +92,47 @@ Object TurretTower
   GeometryMinorRadius = 4
   GeometryHeight = 8
 End
+Weapon PulseWeapon
+  AttackRange = 15.0
+  PrimaryDamage = 1.0
+  PrimaryDamageRadius = 10.0
+  DelayBetweenShots = 100
+End
+Object PulseTower
+  KindOf = STRUCTURE IMMOBILE
+  VisionRange = 200
+  Behavior = AIUpdateInterface ModuleTag_AI
+    Turret
+      ControlledWeaponSlots = PRIMARY
+      TurretTurnRate = 1800
+      TurretPitchRate = 1800
+      NaturalTurretAngle = 0
+      NaturalTurretPitch = 0
+      AllowsPitch = Yes
+      FirePitch = 0
+      MinIdleScanInterval = 500
+      MaxIdleScanInterval = 1000
+      MinIdleScanAngle = 0
+      MaxIdleScanAngle = 60
+    End
+  End
+  WeaponSet
+    Conditions = None
+    Weapon = PRIMARY TurretGun
+  End
+  Behavior = FireWeaponUpdate ModuleTag_Pulse
+    Weapon = PulseWeapon
+    ExclusiveWeaponDelay = 1000
+  End
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  Geometry = BOX
+  GeometryMajorRadius = 4
+  GeometryMinorRadius = 4
+  GeometryHeight = 8
+End
 Object LinkedTurret
   KindOf = STRUCTURE IMMOBILE
   VisionRange = 200
@@ -606,5 +647,104 @@ fn a_cleared_turret_object_target_does_not_become_a_position_shot() {
             !turret(list, shooter, 0).target_is_position,
             "the cleared object target turned into the move goal"
         );
+    });
+}
+
+/// `TurretAIAimTurretState::update` checks its target with
+/// `ATTACK_CONTINUED_TARGET_FORCED` when the turret was given it by a
+/// forced attack (`setTurretTargetObject(tur, victim, m_isForceAttacking)`,
+/// `reference/ea-TurretAI.cpp:1004-1008`), so a player's force-attack on a
+/// friendly unit holds; an ordinary attack order on it does not get past
+/// the relationship test. Retail Golden replay, frame 17791: a player
+/// force-attacked his own Quad Cannon 2747 and Quad Cannon 2800's turret
+/// opened fire two frames later.
+#[test]
+fn a_turret_fires_on_a_friend_it_is_forced_to_attack() {
+    use iron_dunes_logic::ai::attack::ai_force_attack_object_with_max_shots;
+    with_game(|list, ctx, own| {
+        let shooter = spawn(list, ctx, b"TurretTower", own, [100.0, 100.0, 0.0]);
+        let friend = spawn(list, ctx, b"TurretTower", own, [150.0, 100.0, 0.0]);
+        let module = ai_module(list, shooter);
+        ai_force_attack_object_with_max_shots(
+            list,
+            ctx,
+            shooter,
+            module,
+            friend,
+            i32::MAX,
+            CommandSource::Player,
+        )
+        .unwrap();
+        let t = turret(list, shooter, 0);
+        assert_eq!(t.target, list.objects[friend].id);
+        assert!(t.force_attacking);
+
+        for _ in 0..60 {
+            update_objects(list, ctx).unwrap();
+        }
+        assert!(
+            weapon_fired(list, shooter, 0),
+            "the turret dropped the friend it was forced to attack"
+        );
+    });
+}
+
+/// `FireWeaponUpdate::isOkayToFire`: a module with an
+/// `ExclusiveWeaponDelay` holds its fire until that long after the latest
+/// shot of any weapon in the object's own set (`getLastShotFiredFrame`,
+/// `reference/ea-FireWeaponUpdate.cpp:129-131`). Retail 12-11-35: an ECM
+/// Tank whose disabler last fired at frame 21805 pulsed its missile jammer
+/// from 21835 on, every 20 frames, so at 23275; without the wait the pulses
+/// kept another phase and one jammed a missile at 23273.
+#[test]
+fn a_fire_weapon_update_waits_after_the_objects_own_shot() {
+    fn pulse_frame(list: &ObjectList, object: usize) -> u32 {
+        list.objects[object]
+            .modules
+            .iter()
+            .find_map(|m| match &m.state {
+                ModuleState::FireWeapon {
+                    weapon: Some(weapon),
+                    ..
+                } => Some(weapon.last_fire_frame),
+                _ => None,
+            })
+            .expect("a FireWeaponUpdate")
+    }
+    fn gun_frame(list: &ObjectList, object: usize) -> u32 {
+        list.objects[object].weapon_set.weapons[0]
+            .as_ref()
+            .expect("a gun")
+            .last_fire_frame
+    }
+    with_game(|list, ctx, own| {
+        let tower = spawn(list, ctx, b"PulseTower", own, [100.0, 100.0, 0.0]);
+        // No shot counts as one at frame 0, so the first pulse is at 30.
+        for _ in 0..40 {
+            update_objects(list, ctx).unwrap();
+        }
+        assert!(
+            pulse_frame(list, tower) >= 30,
+            "left alone, it pulses from frame 30: {}",
+            pulse_frame(list, tower)
+        );
+
+        order_position_attack(list, ctx, tower, [160.0, 100.0, 0.0]);
+        let mut pulses_after_the_gun = 0;
+        for _ in 0..400 {
+            let before = pulse_frame(list, tower);
+            update_objects(list, ctx).unwrap();
+            let (pulse, gun) = (pulse_frame(list, tower), gun_frame(list, tower));
+            if pulse != before && gun != 0 {
+                assert!(
+                    pulse >= gun + 30,
+                    "a pulse at {pulse}, {} frames after the gun's shot at {gun}",
+                    pulse - gun
+                );
+                pulses_after_the_gun += 1;
+            }
+        }
+        assert_ne!(gun_frame(list, tower), 0, "the gun fired");
+        assert_ne!(pulses_after_the_gun, 0, "the pulses came back");
     });
 }

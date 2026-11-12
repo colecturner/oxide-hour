@@ -410,10 +410,22 @@ pub fn weapon_set_on_weapon_bonus_change(
     Ok(())
 }
 
+/// `Object::getLastShotFiredFrame`: the latest `m_lastFireFrame` of the
+/// weapons in the object's set, 0 with none fired.
+pub(crate) fn last_shot_fired_frame(o: &crate::object::Object) -> u32 {
+    o.weapon_set
+        .weapons
+        .iter()
+        .flatten()
+        .map(|weapon| weapon.last_fire_frame)
+        .max()
+        .unwrap_or(0)
+}
+
 /// `FireWeaponUpdate::update`, every frame: after its first delay, a
-/// ready weapon on a finished object fires where the object is, unless the
-/// object's real weapons fired too recently. (They do not fire yet, so
-/// the last shot is always at frame 0, as it starts.)
+/// ready weapon on a finished object fires where the object is, unless one
+/// of the object's own weapons fired less than `ExclusiveWeaponDelay` ago
+/// (`isOkayToFire`).
 pub(crate) fn update_fire_weapon(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -441,7 +453,9 @@ pub(crate) fn update_fire_weapon(
     if list.objects[object].status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0 {
         return Ok(());
     }
-    if data.exclusive_weapon_delay > 0 && now < data.exclusive_weapon_delay {
+    if data.exclusive_weapon_delay > 0
+        && now < last_shot_fired_frame(&list.objects[object]) + data.exclusive_weapon_delay
+    {
         return Ok(());
     }
     force_fire_weapon(list, ctx, object, module, WeaponSlot::FireWeapon)
