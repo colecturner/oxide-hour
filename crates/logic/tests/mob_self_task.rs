@@ -556,3 +556,53 @@ fn squirrelliness_is_clamped_to_one_and_zero() {
         assert!(!is_self_tasking(list, member));
     });
 }
+
+/// `MobMemberSlavedUpdate::update`'s catch-up branch compares the
+/// member's `AIUpdateInterface::getGoalPosition` with its moving nexus's,
+/// and both are the state machine's goal position
+/// (`reference/ea-MobMemberSlavedUpdate.cpp:227-241`,
+/// `reference/ea-AIUpdate.h:656`), not the pathfinder's goal cell. A
+/// member already headed within five cells of the nexus's goal is left to
+/// it. In 00-03-45 a lagging rock-throwing mob member moving out of the
+/// way had no goal cell of its own, so the port sent it to the nexus's
+/// goal and queued a path retail never asked for.
+#[test]
+fn a_lagging_member_headed_near_its_nexus_goal_keeps_its_move() {
+    with_game("0", |list, ctx, human, computer| {
+        let human_team = ctx.players.players[human].default_team.unwrap();
+        let computer_team = ctx.players.players[computer].default_team.unwrap();
+        let (nexus, member, _) = prepare(
+            list,
+            ctx,
+            (human_team, computer_team),
+            (1, 0),
+            CommandSource::Ai,
+            CommandSource::Ai,
+        );
+        // Far enough behind to have to catch up (`MustCatchUpRadius` 40).
+        set_position(list, ctx, member, [200.0, 100.0, 0.0]).unwrap();
+        let nexus_goal = [300.0, 300.0, 0.0];
+        let member_goal = [310.0, 300.0, 0.0];
+        let module = ai_module(list, nexus);
+        let ModuleState::Ai(ai) = &mut list.objects[nexus].modules[module].state else {
+            unreachable!("an AI module");
+        };
+        ai.is_moving = true;
+        ai.machine.as_mut().expect("a machine").goal_position = nexus_goal;
+        let module = ai_module(list, member);
+        let ModuleState::Ai(ai) = &mut list.objects[member].modules[module].state else {
+            unreachable!("an AI module");
+        };
+        ai.machine.as_mut().expect("a machine").goal_position = member_goal;
+        list.pathfinder.queue.clear();
+        update_objects(list, ctx).unwrap();
+        let ModuleState::Ai(ai) = &list.objects[member].modules[module].state else {
+            unreachable!("an AI module");
+        };
+        assert_eq!(
+            ai.machine.as_ref().expect("a machine").goal_position,
+            member_goal
+        );
+        assert!(!list.pathfinder.queue.contains(&list.objects[member].id));
+    });
+}

@@ -24,8 +24,8 @@ use crate::object::{
 };
 use crate::partition::{boundary_distance_2d, boundary_distance_2d_to_position};
 use crate::pathfind::{
-    add_object_to_pathfind_map, ai_module, goal_position, remove_unit_from_pathfind_map,
-    update_goal, PATHFIND_CELL_SIZE_F,
+    add_object_to_pathfind_map, ai_module, remove_unit_from_pathfind_map, update_goal,
+    PATHFIND_CELL_SIZE_F,
 };
 use crate::physics::{bounding_sphere_radius, physics_module, ALLOW_TO_FALL, DISABLED_UNMANNED};
 use crate::player::Relationship;
@@ -2387,11 +2387,13 @@ pub(crate) fn update_mob_member(
                 LOCOMOTORSET_PANIC
             };
             choose_locomotor_set(list, ctx, object, my_ai, set);
-            let new = goal_position(list, ctx, master).unwrap_or([0.0; 3]);
+            // `AIUpdateInterface::getGoalPosition` is the state machine's
+            // goal position, not the pathfinder's goal cell.
+            let new = machine_goal_position(list, master, master_ai);
             if length(new) < 1.0 {
                 ai_move_to_position(list, ctx, object, my_ai, master_position, CommandSource::Ai)?;
             } else {
-                let mine = goal_position(list, ctx, object).unwrap_or([0.0; 3]);
+                let mine = machine_goal_position(list, object, my_ai);
                 let delta = [mine[0] - new[0], mine[1] - new[1], mine[2] - new[2]];
                 if length(delta) > 5.0 * PATHFIND_CELL_SIZE_F {
                     ai_move_to_position(list, ctx, object, my_ai, new, CommandSource::Ai)?;
@@ -2486,6 +2488,15 @@ pub(crate) fn update_mob_member(
         *is_self_tasking = false;
     }
     Ok(UPDATE_SLEEP_NONE)
+}
+
+/// `AIUpdateInterface::getGoalPosition`: `getStateMachine()->getGoalPosition()`
+/// (`reference/ea-AIUpdate.h:656`).
+fn machine_goal_position(list: &ObjectList, object: usize, module: usize) -> [f32; 3] {
+    ai(list, object, module)
+        .machine
+        .as_ref()
+        .map_or([0.0; 3], |m| m.goal_position)
 }
 
 fn length([x, y, z]: [f32; 3]) -> f32 {

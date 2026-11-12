@@ -7820,6 +7820,23 @@ validation are not ported.
      through `group_idle`. 05-01-50's first recorded mismatch moves from
      14500 to 14600; the other replays are unchanged.
 
+215. `MobMemberSlavedUpdate::update`'s catch-up branch compares the
+     member's goal with its moving nexus's through
+     `AIUpdateInterface::getGoalPosition`, which is the state machine's
+     goal position (`reference/ea-MobMemberSlavedUpdate.cpp:227-241`,
+     `reference/ea-AIUpdate.h:656`). Only a member whose goal is more than
+     five cells from the nexus's is sent to the nexus's goal. The port
+     read `Pathfinder::goalPosition`, the middle of the pathfinder's goal
+     cell, for both. In 00-03-45 at frame 13053, rock-throwing mob member
+     3429 lagged behind its moving nexus while it moved out of the way
+     toward (2195, 985), 10 from the nexus's goal (2195, 995). Retail left
+     it to its move. The port found no goal cell for the member, measured
+     from the origin, and sent it to the nexus's goal, which queued a path
+     retail never asked for: the pathfinder queue's head and tail were
+     one ahead at the frame 13054 CRC while the objects and RNG still
+     matched (rng oracle, every frame). Both goals are now the machine's.
+     00-03-45's first recorded mismatch moves from 13100 to 13300.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from
