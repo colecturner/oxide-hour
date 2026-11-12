@@ -1403,6 +1403,62 @@ fn module_is_ready(
     timer.is_ready(power, Some(&mut ctx.players.players[player]), now)
 }
 
+/// `ActionManager::canDoSpecialPower` with `checkSourceRequirements` true,
+/// the gate `AIGroup::groupDoSpecialPower` puts before each member's
+/// `doSpecialPower` (`reference/checkouts/ea/GeneralsMD/Code/GameEngine/Source/GameLogic/AI/AIGroup.cpp:2660`,
+/// `.../Common/RTS/ActionManager.cpp`): the object must have a module of
+/// the power's type (`Object::hasSpecialPower`, the `m_specialPowerBits`
+/// its modules set at construction), a module for the power itself that
+/// is fully charged (`getPercentReady() >= 1`), and the power must be one
+/// of the kinds that need no target. A power used once is therefore not
+/// used again by a second click before it has recharged.
+pub(crate) fn can_do_special_power_from_player(
+    list: &ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    power: &[u8],
+) -> io::Result<bool> {
+    let Some(template) = ctx.special_powers.find(power).cloned() else {
+        return Ok(false);
+    };
+    let has_type = (0..list.objects[object].modules.len()).any(|m| {
+        module_data(list, ctx, object, m)
+            .and_then(ModuleData::special_power_module)
+            .and_then(|data| data.special_power.as_deref())
+            .and_then(|name| ctx.special_powers.find(name))
+            .is_some_and(|t| t.power_type == template.power_type)
+    });
+    if !has_type {
+        return Ok(false);
+    }
+    let Some(timer) = list.objects[object]
+        .modules
+        .iter()
+        .find_map(|module| match &module.state {
+            ModuleState::SpecialPower(timer) if timer.power == template.name => Some(timer),
+            _ => None,
+        })
+    else {
+        return Ok(false);
+    };
+    let player = controlling_player(list, ctx, object);
+    let now = ctx.frame;
+    if timer.percent_ready(&template, Some(&mut ctx.players.players[player]), now)? < 1.0 {
+        return Ok(false);
+    }
+    Ok(matches!(
+        SPECIAL_POWER_NAMES.get(template.power_type).copied(),
+        Some(
+            "SPECIAL_REMOTE_CHARGES"
+                | "SPECIAL_CIA_INTELLIGENCE"
+                | "SPECIAL_COMMUNICATIONS_DOWNLOAD"
+                | "SPECIAL_DETONATE_DIRTY_NUKE"
+                | "SPECIAL_CHANGE_BATTLE_PLANS"
+                | "SPECIAL_LAUNCH_BAIKONUR_ROCKET"
+        )
+    ))
+}
+
 /// `SpecialPowerModule::getPercentReady() >= 1.0` for the object's timer of
 /// `power`, the check `ActionManager::canDoSpecialPowerAtObject` makes
 /// before a hunted ability may start. A missing timer is not ready.

@@ -8517,6 +8517,30 @@ validation are not ported.
      36137) and fired no second missile at 36149. 00-41-30's first recorded
      mismatch moves from 36200 to 36400, and its rng window
      b0041-rng36100 now matches every draw and per-frame CRC through 36206.
+259. `AIGroup::groupDoSpecialPower`, which runs `MSG_DO_SPECIAL_POWER`,
+     calls a member's `doSpecialPower` only if
+     `ActionManager::canDoSpecialPower(obj, template, CMD_FROM_PLAYER,
+     options)` allows it (`AIGroup.cpp:2660`). That call uses the default
+     `checkSourceRequirements = true`, so the object needs a module of the
+     power's type (`hasSpecialPower`, its construction-time
+     `m_specialPowerBits`) and the power's module must be fully charged
+     (`getPercentReady() >= 1`). Only the no-target kinds pass: remote
+     charges, CIA intelligence, communications download, dirty-nuke
+     detonation, battle plans and the Baikonur launch. A member that uses
+     its power then calls `friend_setUndetectedDefector(FALSE)`. The port
+     checked only the required science, so every click fired. In
+     `!Golden Replay #1`, player 2 clicked its strategy center's (377) CIA
+     intelligence at 27989 and again at 27994. Retail ignored the second
+     click because the power was recharging. The port ran
+     `activateSpyVision` again, and its `setVisionSpied` refreshes gave
+     player 2's bit to the looks of 1654 cells' worth of enemy objects.
+     27995 is the first differing frame: all objects and rng draws matched,
+     but the partition CRC did not (retail 916C32E2, port 798EDAAC). The
+     `generalszh-part.exe` row digests for 27995 show the same rows. The
+     at-location and at-object forms (`canDoSpecialPowerAtLocation` and
+     `canDoSpecialPowerAtObject`) still check only the science. Golden's
+     first recorded mismatch moves from 28000 (recorded 28027) to 28800
+     (recorded 28834).
 
 ## Evidence and limitations
 

@@ -216,6 +216,26 @@ fn group_do_special_power(
     Ok(())
 }
 
+/// `AIGroup::groupDoSpecialPower`'s body for one member past the science
+/// gate: `ActionManager::canDoSpecialPower` (the power's type, a fully
+/// charged module and a no-target kind) decides whether the module's
+/// `doSpecialPower` runs, and a member that uses it gives itself away as a
+/// defector (`AIGroup.cpp:2658-2665`).
+fn do_special_power_from_player(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    power: &[u8],
+    options: u32,
+) -> io::Result<()> {
+    if !crate::special_power::can_do_special_power_from_player(list, ctx, object, power)? {
+        return Ok(());
+    }
+    crate::special_power::do_special_power_with_options(list, ctx, object, power, options)?;
+    crate::capture::clear_undetected_defector(list, object);
+    Ok(())
+}
+
 /// `MSG_DO_ATTACK_OBJECT` and the fallthrough of
 /// `MSG_DO_SPECIAL_POWER_OVERRIDE_DESTINATION`
 /// (`GameLogicDispatch.cpp:1207-1227`).
@@ -385,17 +405,13 @@ pub fn handle(
                 let id = source_group(list, ctx, source);
                 let order = members(list, id);
                 group_do_special_power(list, ctx, &order, &power, |list, ctx, object| {
-                    crate::special_power::do_special_power_with_options(
-                        list, ctx, object, &power, options,
-                    )
+                    do_special_power_from_player(list, ctx, object, &power, options)
                 })?;
                 list.ai_groups.destroy_group(id);
             } else if let Some(id) = *group {
                 let order = members(list, id);
                 group_do_special_power(list, ctx, &order, &power, |list, ctx, object| {
-                    crate::special_power::do_special_power_with_options(
-                        list, ctx, object, &power, options,
-                    )
+                    do_special_power_from_player(list, ctx, object, &power, options)
                 })?;
             }
         }
