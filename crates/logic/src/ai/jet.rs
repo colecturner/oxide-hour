@@ -696,6 +696,22 @@ pub(crate) fn intercept_command(
     command: AiCommand,
     source: CommandSource,
 ) -> io::Result<bool> {
+    // `AssaultTransportAIUpdate::aiDoCommand`'s default arm: any other
+    // command from outside the AI resets the transport's orders before the
+    // base dispatch. The attack-move and attack-object entries record their
+    // own order first, and `aiIdle` also calls the members back.
+    if !matches!(
+        command,
+        AiCommand::Idle | AiCommand::AttackMove(_) | AiCommand::AttackObject { .. }
+    ) {
+        super::moving::assault_transport_command(
+            list,
+            object,
+            module,
+            source,
+            super::moving::AssaultCommand::Other,
+        );
+    }
     if ai(list, object, module).dozer.is_some() {
         // `DozerAIUpdate::aiDoCommand` and `WorkerAIUpdate::aiDoCommand`:
         // any command stops it showing it builds. The default arm (repair

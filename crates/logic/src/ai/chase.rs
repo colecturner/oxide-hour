@@ -1590,6 +1590,15 @@ pub fn ai_attack_position(
     max_shots: i32,
     source: CommandSource,
 ) -> io::Result<()> {
+    // `AssaultTransportAIUpdate::aiDoCommand` resets its orders for a
+    // command from outside the AI.
+    super::moving::assault_transport_command(
+        list,
+        object,
+        module,
+        source,
+        super::moving::AssaultCommand::Other,
+    );
     if list.objects[object].effectively_dead {
         return Ok(());
     }

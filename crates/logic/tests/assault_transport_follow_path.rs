@@ -2,11 +2,9 @@
 // resets the transport for every non-AI command it does not specially
 // handle (attack move and attack object reset it too, then record their own
 // state), and then lets the base `AIUpdateInterface::aiDoCommand` dispatch.
-// The port's assault state has no attack move or attack object, so those two
-// commands stay unported; `AICMD_MOVE_TO_POSITION`, `AICMD_MOVE_TO_OBJECT`
-// and `AICMD_FOLLOW_PATH` enter the plain machine's `AI_MOVE_TO` and
-// `AI_FOLLOW_PATH`. Attacking an object and idling still take the generic
-// base paths without this reset, which is the next porting stop.
+// `AICMD_MOVE_TO_POSITION`, `AICMD_MOVE_TO_OBJECT` and `AICMD_FOLLOW_PATH`
+// enter the plain machine's `AI_MOVE_TO` and `AI_FOLLOW_PATH`; a guard or a
+// force-fire at a position resets an earlier attack move.
 // References: reference/ea-AssaultTransportAIUpdate.h:83-104,
 // reference/checkouts/ea/GeneralsMD/Code/GameEngine/Source/GameLogic/Object/
 // Update/AIUpdate/AssaultTransportAIUpdate.cpp:88-124,
@@ -21,12 +19,18 @@ use iron_dunes_core::dict::{Dict, DictValue};
 use iron_dunes_core::random::Random;
 use iron_dunes_data::GameData;
 use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::moving::{ai_follow_path, ai_move_to_position};
+use iron_dunes_logic::ai::chase::ai_attack_position;
+use iron_dunes_logic::ai::guard::ai_guard;
+use iron_dunes_logic::ai::moving::{
+    ai_attack_move_to_position, ai_follow_path, ai_move_to_position,
+};
 use iron_dunes_logic::ai_player::new_map;
 use iron_dunes_logic::body::BodyGlobals;
 use iron_dunes_logic::frame::update_objects;
 use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{AiState, AiStateId, AssaultTransport, CommandSource, ModuleState};
+use iron_dunes_logic::module::{
+    AiState, AiStateId, AssaultTransport, CommandSource, GuardMode, GuardTarget, ModuleState,
+};
 use iron_dunes_logic::object::{
     new_object, set_position, NewObjectContext, ObjectList, INVALID_ID,
 };
@@ -561,5 +565,87 @@ fn a_script_move_to_object_resets_the_transports_members() {
             state.machine.as_ref().expect("a machine").goal_object,
             list.objects[target].id
         );
+    });
+}
+
+/// `AssaultTransportAIUpdate::aiDoCommand`'s default arm resets the
+/// transport for a guard and for a force-fire at a position, as it does for
+/// a move. In the Golden replay at frame 21193 a player's guard order to a
+/// selection holding an attack-moving Troop Crawler left its attack move
+/// recorded; its next update ordered it back onto the attack move and drew
+/// an extra idle offset.
+#[test]
+fn a_guard_or_attack_position_forgets_an_attack_move() {
+    with_game(|list, ctx, team| {
+        let crawler = spawn(
+            list,
+            ctx,
+            b"ChinaVehicleTroopCrawler",
+            team,
+            [100.0, 100.0, 0.0],
+        );
+        let module = ai_module(list, crawler);
+        let attack_move = |list: &mut ObjectList, ctx: &mut NewObjectContext<'_>| {
+            ai_attack_move_to_position(
+                list,
+                ctx,
+                crawler,
+                module,
+                [300.0, 300.0, 0.0],
+                CommandSource::Player,
+            )
+            .expect("a player's attack move");
+            assert!(assault_state(list, crawler).is_attack_move);
+        };
+
+        attack_move(list, ctx);
+        ai_guard(
+            list,
+            ctx,
+            crawler,
+            module,
+            GuardTarget::Position([120.0, 120.0, 0.0]),
+            GuardMode::Normal,
+            CommandSource::Player,
+        )
+        .expect("a player's guard");
+        assert_eq!(
+            assault_state(list, crawler),
+            &AssaultTransport::default(),
+            "a guard forgets the attack move"
+        );
+        assert!(matches!(
+            ai_state(list, crawler)
+                .machine
+                .as_ref()
+                .expect("a machine")
+                .state,
+            AiStateId::Guard(_)
+        ));
+        update_objects(list, ctx).expect("the transport's update");
+        assert!(
+            matches!(
+                ai_state(list, crawler)
+                    .machine
+                    .as_ref()
+                    .expect("a machine")
+                    .state,
+                AiStateId::Guard(_)
+            ),
+            "the update does not resume the attack move"
+        );
+
+        attack_move(list, ctx);
+        ai_attack_position(
+            list,
+            ctx,
+            crawler,
+            module,
+            [150.0, 150.0, 0.0],
+            1,
+            CommandSource::Player,
+        )
+        .expect("a player's force-fire");
+        assert!(!assault_state(list, crawler).is_attack_move);
     });
 }

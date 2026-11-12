@@ -8215,6 +8215,20 @@ validation are not ported.
      original phase, jammed it at 23273. 12-11-35's first recorded
      mismatch moves from 23300 to 28900.
 
+236. `AssaultTransportAIUpdate::aiDoCommand` resets the transport's orders
+     for every command from outside the AI except attack move, attack
+     object and idle, which record or recall their own
+     (`reference/checkouts/ea/GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate/AssaultTransportAIUpdate.cpp:88-124`).
+     The port reset it only in the move, path, enter and attack entries,
+     so a guard, hunt, attack-area, face, wander or force-fire left an
+     earlier attack move recorded, and the transport's next update ordered
+     itself back onto it. The reset now sits in the shared command
+     interceptor and in `aiAttackPosition`, which bypasses it. In the
+     Golden replay at frame 21193 a player's guard order reached Troop
+     Crawler 2848 while it attack-moved; the port re-entered the attack
+     move and drew one more idle offset than retail. Golden's first
+     recorded mismatch moves from 21200 to 21900.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from
