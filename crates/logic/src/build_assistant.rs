@@ -297,7 +297,9 @@ fn terrain_allows(
             if ctx.terrain.is_some_and(|t| t.restricts_construction(x, y)) {
                 restricted = true;
             }
-            let cell = |v: f32| partition::real_to_int_floor(v / PATHFIND_CELL_SIZE_F);
+            let cell = |v: f32| {
+                partition::real_to_int_floor(v * crate::pathfind::INV_PATHFIND_CELL_SIZE_F)
+            };
             match list.pathfinder.cell(cell(x), cell(y)) {
                 None => restricted = true,
                 Some(c) => {
@@ -410,16 +412,20 @@ pub fn adopt_skirmish_build_list(
     // 0 1 2
     let bounds = maximum_pathfind_extent(ctx);
     let mut grid_index = 0;
-    if start_pos[0] > bounds[0] / 3.0 {
+    // `bounds/3` and `2*bounds/3` in the source; retail multiplies by the
+    // rounded constants `1.0f/3` and `2.0f/3` (0x76fcf6-0x76fd48).
+    const THIRD: f32 = 1.0 / 3.0;
+    const TWO_THIRDS: f32 = 2.0 / 3.0;
+    if start_pos[0] > bounds[0] * THIRD {
         grid_index += 1;
     }
-    if start_pos[0] > 2.0 * bounds[0] / 3.0 {
+    if start_pos[0] > bounds[0] * TWO_THIRDS {
         grid_index += 1;
     }
-    if start_pos[1] > bounds[1] / 3.0 {
+    if start_pos[1] > bounds[1] * THIRD {
         grid_index += 3;
     }
-    if start_pos[1] > 2.0 * bounds[1] / 3.0 {
+    if start_pos[1] > bounds[1] * TWO_THIRDS {
         grid_index += 3;
     }
 
@@ -691,7 +697,7 @@ fn try_position(
     if ctx.terrain.is_some_and(|t| t.is_cliff_cell(x, y)) {
         return Ok(None);
     }
-    let cell = |v: f32| partition::real_to_int_floor(v / PATHFIND_CELL_SIZE_F);
+    let cell = |v: f32| partition::real_to_int_floor(v * crate::pathfind::INV_PATHFIND_CELL_SIZE_F);
     match list.pathfinder.cell(cell(x), cell(y)) {
         Some(c) if c.kind != CellType::Impassable => {}
         _ => return Ok(None),

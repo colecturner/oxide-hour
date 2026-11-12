@@ -3090,7 +3090,10 @@ pub(crate) fn execute_action(
                     valid.push(member);
                 }
             }
-            let count = (p[0].real / 100.0 * valid.len() as f32) as usize;
+            // `percentage / 100.0f * objList.size()` in the source; retail
+            // multiplies the size by the percentage, then by the rounded
+            // reciprocal `0.01f` (0x625d23-0x625d2b).
+            let count = (valid.len() as f32 * p[0].real * 0.01) as usize;
             for member in valid.into_iter().take(count) {
                 crate::command_button::do_command_button(
                     list,

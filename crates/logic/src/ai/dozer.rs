@@ -944,7 +944,9 @@ fn do_repair_action(
         set_weapon_set_flag(list, ctx, object, WEAPONSET_MINE_CLEARING_DETAIL);
         return Ok(true);
     }
-    let amount = max * repair_rate / LOGICFRAMES_PER_SECOND;
+    // Retail multiplies by the rounded reciprocal `1.0f/30` instead of
+    // dividing (0x6894d5-0x6894e1).
+    let amount = max * repair_rate * (1.0 / LOGICFRAMES_PER_SECOND);
     // `attemptHealingFromSoleBenefactor(health, dozer, 2)`: this frame and
     // the next.
     if !attempt_healing_from_sole_benefactor(list, ctx, goal, amount, object, 2)? {

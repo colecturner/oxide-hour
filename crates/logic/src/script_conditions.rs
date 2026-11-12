@@ -1387,7 +1387,9 @@ pub(crate) fn evaluate_condition(
             let frame = ctx.frame;
             player_from_param(list, ctx, &p[0]).is_some_and(|player| {
                 let ratio = ctx.players.players[player].energy_supply_ratio_at(frame);
-                let test = p[2].int as f32 / 100.0;
+                // Retail multiplies by the rounded reciprocal `0.01f`
+                // instead of dividing by 100 (0x619b5a-0x619b63).
+                let test = p[2].int as f32 * 0.01;
                 match p[1].int {
                     0 => ratio < test,
                     1 => ratio <= test,

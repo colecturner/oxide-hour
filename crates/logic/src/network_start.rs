@@ -25,7 +25,7 @@ use crate::partition::{self, real_to_int_ceil};
 use crate::pathfind::destination::adjust_destination;
 use crate::pathfind::{
     add_object_to_pathfind_map, ai_module, maximum_pathfind_extent,
-    remove_object_from_pathfind_map, update_goal, CellType, PATHFIND_CELL_SIZE_F,
+    remove_object_from_pathfind_map, update_goal, CellType,
 };
 use crate::physics::bounding_sphere_radius;
 use crate::terrain::ground_height;
@@ -156,7 +156,7 @@ fn try_starting_position(
     if ctx.terrain.is_some_and(|t| t.is_cliff_cell(x, y)) {
         return Ok(None);
     }
-    let cell = |v: f32| partition::real_to_int_floor(v / PATHFIND_CELL_SIZE_F);
+    let cell = |v: f32| partition::real_to_int_floor(v * crate::pathfind::INV_PATHFIND_CELL_SIZE_F);
     match list.pathfinder.cell(cell(x), cell(y)) {
         Some(c) if c.kind != CellType::Impassable => {}
         _ => return Ok(None),

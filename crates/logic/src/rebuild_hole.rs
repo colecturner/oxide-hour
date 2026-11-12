@@ -274,7 +274,9 @@ pub(crate) fn update(
     let o = &list.objects[object];
     let (health, max) = (body::health(o), body::max_health(o));
     if health < max {
-        let amount = (d.hole_health_regen_percent_per_second / 30.0) * max;
+        // Retail multiplies by the rounded reciprocal `1.0f/30` instead of
+        // dividing (0x677620-0x677638).
+        let amount = (d.hole_health_regen_percent_per_second * (1.0 / 30.0)) * max;
         body::attempt_healing(list, ctx, object, amount, Some(object))?;
     }
     if let Some(reconstructing) = reconstructing {

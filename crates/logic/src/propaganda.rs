@@ -281,7 +281,10 @@ fn effect_logic(
         } else {
             data.auto_heal_percent_per_second
         };
-        let amount = percent / 30.0 * max_health(&list.objects[other]);
+        // `percent / LOGICFRAMES_PER_SECOND * max` in the source; retail
+        // multiplies the maximum by the percent, then by the rounded
+        // reciprocal `1.0f/30` (0x66c73a-0x66c749).
+        let amount = max_health(&list.objects[other]) * percent * (1.0 / 30.0);
         attempt_healing_from_sole_benefactor(list, ctx, other, amount, object, data.scan_delay)?;
     }
     Ok(())

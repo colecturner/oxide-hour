@@ -1395,7 +1395,10 @@ pub(crate) fn update_transport(
         for rider in riders {
             let max = crate::body::max_health(&list.objects[rider]);
             if crate::body::health(&list.objects[rider]) < max {
-                let regen = max * data.health_regen / 100.0 * SECONDS_PER_LOGICFRAME_REAL;
+                // `max * regen / 100.0f * SECONDS_PER_LOGICFRAME_REAL` in the
+                // source; retail multiplies by the frame time first, then by
+                // the rounded reciprocal `0.01f` (0x66673e-0x66674c).
+                let regen = max * data.health_regen * SECONDS_PER_LOGICFRAME_REAL * 0.01;
                 crate::body::attempt_healing(list, ctx, rider, regen, Some(object))?;
             }
         }

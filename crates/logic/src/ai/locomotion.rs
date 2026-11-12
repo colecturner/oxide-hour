@@ -278,8 +278,8 @@ pub(crate) fn valid_movement_terrain_on_layer(
     surfaces: u32,
     pos: [f32; 3],
 ) -> bool {
-    let x = real_to_int_floor(pos[0] / PATHFIND_CELL_SIZE_F);
-    let y = real_to_int_floor(pos[1] / PATHFIND_CELL_SIZE_F);
+    let x = real_to_int_floor(pos[0] * crate::pathfind::INV_PATHFIND_CELL_SIZE_F);
+    let y = real_to_int_floor(pos[1] * crate::pathfind::INV_PATHFIND_CELL_SIZE_F);
     let Some(cell) = list.pathfinder.cell_on(layer, x, y) else {
         return false;
     };
@@ -1213,7 +1213,9 @@ fn move_towards_position_climb(
         // ground there; a drop makes the climb a descent, backed into.
         let delta = normalize([goal[0] - pos[0], goal[1] - pos[1], 0.0]);
         let ground = ground_height(ctx.terrain, delta[0] + pos[0], delta[1] + pos[1]);
-        if ground < pos[2] - 0.1 {
+        // The source's `0.1` is a double literal, subtracted unrounded
+        // (`fsubl` at 0x6070ef).
+        if ground < (f64::from(pos[2]) - 0.1) as f32 {
             move_backwards = true;
         }
         let mut ground_slope = (ground - pos[2]).abs();

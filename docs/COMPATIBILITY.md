@@ -7899,6 +7899,63 @@ validation are not ported.
      where the port draws `ocl.rs:829`. The port then makes three more
      objects, so its Hellfire drone ids are 3 higher.
 
+219. Retail has almost no run-time divide by a constant. A scan of every
+     `fdiv` with a read-only operand in the 1.04 executable finds only the
+     static initializers of `1.0f/30` and two script audio timers
+     (`ScriptEngine::isSpeechComplete`, `isAudioComplete`); everywhere else
+     the compiler turned `x / C` into a multiply by the rounded `float`
+     reciprocal, often after folding or reordering neighbouring constants.
+     Notes 138 and 217 found single cases. The port still divided in these
+     places, each now written as retail computes it:
+     - `BaseRegenerateUpdate::update`: `(max * percent) * 0.1f`, the heal
+       rate 3 and the 30 folded into one constant (0x67d0e3).
+     - `RebuildHoleBehavior::update`: `(percent * (1.0f/30)) * max`
+       (0x677620).
+     - `PropagandaTowerBehavior::effectLogic`: `(max * percent) *
+       (1.0f/30)` (0x66c73a).
+     - `MinefieldBehavior::update` and `OverchargeBehavior::update`:
+       `max * percent * (1.0f/30)` (0x678663, 0x66295a).
+     - `TransportContain::update`: `max * regen * SECONDS_PER_LOGICFRAME_REAL
+       * 0.01f`, the frame time before the percent (0x66673e).
+     - `ParkingPlaceBehavior::update` and `FlightDeckBehavior::update`:
+       `(SECONDS_PER_LOGICFRAME_REAL * healAmount) * 6.0f` (0x67124f,
+       0x6745fd).
+     - `DozerActionDoActionState::update`: `max * repairRate * (1.0f/30)`
+       (0x6894d5); `SlavedUpdate::doRepairLogic`: `rate * (1.0f/30)`
+       (0x6afeef).
+     - `HelicopterSlowDeathBehavior::update`'s self spin and
+       `ParticleUplinkCannonUpdate::update`'s manual drive speed:
+       `* (1.0f/30)` (0x65dd6f, 0x69e069).
+     - `PartitionManager::tryPosition`, `Pathfinder::validMovementTerrain`,
+       the object creation list's cell lookups, `TerrainLogic::
+       flattenTerrain`, `createCraterInTerrain`, `isClearLineOfSight` and
+       `isCliffCell`: `* 0.1f` for the cell size and `MAP_XY_FACTOR`
+       (0x51f0fa, 0x4fbae2, 0x4ec51c, 0x4ed6a2, 0x41b417, 0x41b8f6);
+       `flattenTerrain` multiplies by `1.6f` for `/ MAP_HEIGHT_SCALE`
+       (0x4ecd13).
+     - `AISkirmishPlayer::adjustBuildList`: `bounds * (1.0f/3)` and
+       `bounds * (2.0f/3)` (0x76fcf6); `AIPlayer::
+       getPlayerSuperweaponValue` and `computeSuperweaponTarget`: `* 0.1f`
+       (0x773791, 0x7734f9); `canPursue`: `ourMaxSpeed * 0.1f` (0x5cf125);
+       `RailroadBehavior::onCollide`: `speed * 0.1f` (0x6ad006).
+     - `ScriptActions::doTeamPartialUseCommandButton`: `(size *
+       percentage) * 0.01f` (0x625d23); `evaluatePlayerHasComparison
+       PercentPower`: `percent * 0.01f` (0x619b5a).
+     - `AdaptiveDeltaMotionChannelClass`'s filter table: `i * (1.0f/240)`,
+       then one multiply by the double `PI/180` (0x8aa950).
+
+     The same scan over double operands finds the source's double
+     literals that retail keeps unrounded: `Pathfinder::
+     segmentIntersectsTallBuilding` multiplies the radius by `0.98` and
+     compares the length with `0.1` (0x506774, 0x506790),
+     `Locomotor::moveTowardsPositionClimb` subtracts `0.1` (0x6070ef) and
+     `StructureToppleUpdate::beginStructureTopple` multiplies by `0.9`
+     (0x6bc7d5). The port now computes those in double before rounding.
+     Each difference is one unit in the last place and only for some
+     operands: a 100-health structure regenerating at 5% heals 0x3EFFFFFF
+     in retail where three times the product over 30 gives 0x3EFFFFFE.
+     No replay's first recorded mismatch moves; the sites are latent.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from

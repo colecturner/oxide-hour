@@ -2114,7 +2114,9 @@ fn do_repair_logic(
     }
     if close_enough && slaved_repairing(list, object, module) && list.objects[master].body.is_some()
     {
-        let repair_amount = data.repair_rate_per_second / LOGICFRAMES_PER_SECOND;
+        // Retail multiplies by the rounded reciprocal `1.0f/30` instead of
+        // dividing (0x6afeef-0x6afef2).
+        let repair_amount = data.repair_rate_per_second * (1.0 / LOGICFRAMES_PER_SECOND);
         body::attempt_healing(list, ctx, master, repair_amount, None)?;
     }
     Ok(())

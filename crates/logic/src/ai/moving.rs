@@ -1246,8 +1246,10 @@ pub(super) fn internal_on_enter_after_path(list: &mut ObjectList, object: usize,
 /// The cell under the object (`getCell` of its layer at its position).
 fn cell_under(list: &ObjectList, object: usize) -> Option<crate::pathfind::PathfindCell> {
     let o = &list.objects[object];
-    let x = crate::partition::real_to_int(o.position[0] / PATHFIND_CELL_SIZE_F);
-    let y = crate::partition::real_to_int(o.position[1] / PATHFIND_CELL_SIZE_F);
+    let x =
+        crate::partition::real_to_int(o.position[0] * crate::pathfind::INV_PATHFIND_CELL_SIZE_F);
+    let y =
+        crate::partition::real_to_int(o.position[1] * crate::pathfind::INV_PATHFIND_CELL_SIZE_F);
     list.pathfinder.cell_on(o.layer, x, y).copied()
 }
 

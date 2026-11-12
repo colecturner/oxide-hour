@@ -469,9 +469,12 @@ fn filter_table(index: usize) -> f32 {
     if index < TABLE.len() {
         TABLE[index]
     } else {
-        let ratio = (index - TABLE.len()) as f32 / 240.0;
-        // `DEG_TO_RAD(90.0f * ratio)` computes in double.
-        let radians = f64::from(90.0f32 * ratio) * f64::from(std::f32::consts::PI) / 180.0;
+        // `i / 240.0f` is a multiply by the rounded reciprocal in retail, and
+        // `DEG_TO_RAD(90.0f * ratio)` one multiply by the double constant
+        // `PI / 180` (0x8aa950-0x8aa965).
+        const DEG_TO_RAD: f64 = std::f32::consts::PI as f64 / 180.0;
+        let ratio = (index - TABLE.len()) as f32 * (1.0 / 240.0);
+        let radians = f64::from(90.0f32 * ratio) * DEG_TO_RAD;
         1.0 - iron_dunes_core::fast_math::x87_sin(radians as f32)
     }
 }

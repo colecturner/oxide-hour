@@ -17,9 +17,7 @@ use crate::object::{
     NewObjectContext, ObjectList, INVALID_ID, LAYER_GROUND, OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
 use crate::partition::{real_to_int, real_to_int_ceil, real_to_int_floor};
-use crate::pathfind::{
-    add_object_to_pathfind_map, ai_module, maximum_pathfind_extent, CellType, PATHFIND_CELL_SIZE_F,
-};
+use crate::pathfind::{add_object_to_pathfind_map, ai_module, maximum_pathfind_extent, CellType};
 use crate::physics::{
     apply_force, physics_module, set_pitch_yaw_roll_rates, Physics, ALLOW_BOUNCE, ALLOW_TO_FALL,
 };
@@ -400,8 +398,8 @@ fn try_formation_position(
     if layer == LAYER_GROUND && ctx.terrain.is_some_and(|t| t.is_cliff_cell(x, y)) {
         return Ok(None);
     }
-    let cell_x = real_to_int_floor(x / PATHFIND_CELL_SIZE_F);
-    let cell_y = real_to_int_floor(y / PATHFIND_CELL_SIZE_F);
+    let cell_x = real_to_int_floor(x * crate::pathfind::INV_PATHFIND_CELL_SIZE_F);
+    let cell_y = real_to_int_floor(y * crate::pathfind::INV_PATHFIND_CELL_SIZE_F);
     match list.pathfinder.cell_on(layer, cell_x, cell_y) {
         Some(cell) if cell.kind != CellType::Impassable => {}
         _ => return Ok(None),
@@ -1210,8 +1208,8 @@ fn die_on_bad_land(
     let layer = list.objects[object].layer;
     let cell = list.pathfinder.cell_on(
         layer,
-        real_to_int(x / PATHFIND_CELL_SIZE_F),
-        real_to_int(y / PATHFIND_CELL_SIZE_F),
+        real_to_int(x * crate::pathfind::INV_PATHFIND_CELL_SIZE_F),
+        real_to_int(y * crate::pathfind::INV_PATHFIND_CELL_SIZE_F),
     );
     let bad = cell.is_none_or(|cell| {
         matches!(

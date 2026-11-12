@@ -191,7 +191,8 @@ fn can_pursue(
     }
     let ours = current_locomotor_speed(list, ctx, object, module);
     let speed = forward_speed_of(list, victim, p);
-    if speed >= ours || speed < ours / 10.0 {
+    // `ourMaxSpeed/10`: retail multiplies by `0.1f` (0x5cf125-0x5cf131).
+    if speed >= ours || speed < ours * 0.1 {
         return false;
     }
     let (o, v) = (&list.objects[object], &list.objects[victim]);

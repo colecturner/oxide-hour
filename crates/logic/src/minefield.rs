@@ -518,7 +518,9 @@ pub(crate) fn update(
     }
     if minefield(list, object, module).draining {
         let max = crate::body::max_health(&list.objects[object]);
-        let amount = max * data.health_percent_to_drain_per_second / 30.0;
+        // Retail multiplies by the rounded reciprocal `1.0f/30` instead of
+        // dividing (0x678663-0x67867d).
+        let amount = max * data.health_percent_to_drain_per_second * (1.0 / 30.0);
         damage_itself(list, ctx, object, amount)?;
     }
     Ok(calc_sleep_time(minefield(list, object, module), data, now))

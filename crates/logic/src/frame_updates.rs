@@ -368,7 +368,9 @@ pub(crate) fn update_overcharge(
             damage_type,
             death_type,
             source: Some(object),
-            amount: max_health * data.health_percent_to_drain_per_second / 30.0,
+            // Retail multiplies by the rounded reciprocal `1.0f/30` instead
+            // of dividing (0x66295a-0x66296b).
+            amount: max_health * data.health_percent_to_drain_per_second * (1.0 / 30.0),
             kill: false,
             status_type: 0,
         };

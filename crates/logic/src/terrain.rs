@@ -33,6 +33,13 @@ const MAX_DYNAMIC_WATER: usize = 64;
 const WATER_GRID: &[u8] = b"Water Grid";
 /// `LOGICFRAMES_PER_SECOND`.
 const LOGICFRAMES_PER_SECOND: f32 = 30.0;
+/// `1/MAP_XY_FACTOR`: retail multiplies by the rounded reciprocal `0.1f`
+/// where the source divides by the constant (for example
+/// `TerrainLogic::flattenTerrain` at 0x4ec51c).
+const INV_MAP_XY_FACTOR: f32 = 1.0 / MAP_XY_FACTOR;
+/// `1/MAP_HEIGHT_SCALE`: the rounded reciprocal `1.6f` that retail
+/// multiplies by (`TerrainLogic::flattenTerrain` at 0x4ecd13).
+const INV_MAP_HEIGHT_SCALE: f32 = 1.0 / MAP_HEIGHT_SCALE;
 
 /// A `WaterHandle`: a water area's polygon trigger, or the grid water.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -698,8 +705,9 @@ impl<'a> Terrain<'a> {
     pub fn is_clear_line_of_sight(&self, pos: [f32; 3], other: [f32; 3]) -> bool {
         const LOS_FUDGE: f32 = 0.5;
         let map = self.height_map;
-        let cell =
-            |v: f32| fast_float2long_round(fast_float_floor(v / MAP_XY_FACTOR)) + map.border_size;
+        let cell = |v: f32| {
+            fast_float2long_round(fast_float_floor(v * INV_MAP_XY_FACTOR)) + map.border_size
+        };
         let (start_x, start_y, end_x, end_y) =
             (cell(pos[0]), cell(pos[1]), cell(other[0]), cell(other[1]));
         let (delta_x, delta_y) = ((end_x - start_x).abs(), (end_y - start_y).abs());
@@ -807,9 +815,9 @@ impl<'a> Terrain<'a> {
             return;
         }
         let floor = |v: f32| fast_float2long_round(fast_float_floor(v));
-        let min_x = floor((pos[0] - radius) / MAP_XY_FACTOR);
-        let max_x = floor((pos[0] + radius) / MAP_XY_FACTOR);
-        let max_y = floor((pos[1] + radius) / MAP_XY_FACTOR);
+        let min_x = floor((pos[0] - radius) * INV_MAP_XY_FACTOR);
+        let max_x = floor((pos[0] + radius) * INV_MAP_XY_FACTOR);
+        let max_y = floor((pos[1] + radius) * INV_MAP_XY_FACTOR);
         for i in min_x..=max_x {
             for j in 0..=max_y {
                 let delta_x = i as f32 * MAP_XY_FACTOR - pos[0];
@@ -832,7 +840,7 @@ impl<'a> Terrain<'a> {
     fn terrain_name_at(&self, x: f32, y: f32) -> Option<&[u8]> {
         let map = self.height_map;
         let index = |v: f32, size: i32| {
-            (fast_float2long_round(fast_float_floor(v / MAP_XY_FACTOR)) + map.border_size)
+            (fast_float2long_round(fast_float_floor(v * INV_MAP_XY_FACTOR)) + map.border_size)
                 .max(0)
                 .min(size - 1)
         };
@@ -913,8 +921,14 @@ impl<'a> Terrain<'a> {
             )
         };
         let (i_min, i_max) = (
-            [floor(min[0] / MAP_XY_FACTOR), floor(min[1] / MAP_XY_FACTOR)],
-            [floor(max[0] / MAP_XY_FACTOR), floor(max[1] / MAP_XY_FACTOR)],
+            [
+                floor(min[0] * INV_MAP_XY_FACTOR),
+                floor(min[1] * INV_MAP_XY_FACTOR),
+            ],
+            [
+                floor(max[0] * INV_MAP_XY_FACTOR),
+                floor(max[1] * INV_MAP_XY_FACTOR),
+            ],
         );
         let cells = || {
             (i_min[0]..=i_max[0])
@@ -931,11 +945,13 @@ impl<'a> Terrain<'a> {
             return Ok(());
         }
         let average = total / samples as f32;
-        let mut raw = floor(0.5 + average / MAP_HEIGHT_SCALE);
+        let mut raw = floor(0.5 + average * INV_MAP_HEIGHT_SCALE);
         if is_box {
             // Compare to the height at the building's origin, because
             // setRawMapHeight will only lower, not raise.
-            raw = raw.min(floor(self.ground_height(pos[0], pos[1]) / MAP_HEIGHT_SCALE));
+            raw = raw.min(floor(
+                self.ground_height(pos[0], pos[1]) * INV_MAP_HEIGHT_SCALE,
+            ));
         }
         let cells: Vec<_> = cells().collect();
         for (i, j) in cells {
@@ -1367,7 +1383,7 @@ impl<'a> Terrain<'a> {
     pub fn is_cliff_cell(&self, x: f32, y: f32) -> bool {
         let map = self.height_map;
         let cell = |v: f32, extent: i32| {
-            let i = ((v / MAP_XY_FACTOR) as i32).wrapping_add(map.border_size);
+            let i = ((v * INV_MAP_XY_FACTOR) as i32).wrapping_add(map.border_size);
             let i = i.max(0);
             if i >= extent - 1 {
                 extent - 2

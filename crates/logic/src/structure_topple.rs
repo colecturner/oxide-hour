@@ -198,7 +198,9 @@ fn begin_structure_topple(
 
     let geometry = list.objects[object].geometry;
     let average_radius = (geometry.major_radius + geometry.minor_radius) / 2.0;
-    let explosion_radius = average_radius * 0.90;
+    // The source's `0.90` is a double literal, and retail multiplies by it
+    // unrounded (`fmull` at 0x6bc7d5).
+    let explosion_radius = (f64::from(average_radius) * 0.90) as f32;
     // The delay burst uses the angle before the script override, as the
     // original does.
     let burst_x =

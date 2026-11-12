@@ -534,7 +534,7 @@ fn try_passable_position(
     if ctx.terrain.is_some_and(|t| t.is_cliff_cell(x, y)) {
         return Ok(None);
     }
-    let cell = |v: f32| real_to_int_floor(v / PATHFIND_CELL_SIZE_F);
+    let cell = |v: f32| real_to_int_floor(v * crate::pathfind::INV_PATHFIND_CELL_SIZE_F);
     match list.pathfinder.cell(cell(x), cell(y)) {
         Some(c) if c.kind == CellType::Clear => {}
         _ => return Ok(None),
@@ -1567,14 +1567,18 @@ fn get_player_superweapon_value(
                         crate::ai_player::calc_cost_to_build(ctx, player, template) as f32;
                     if command_center {
                         value = if include_military_units {
-                            value / 10.0
+                            // `value / 10`: retail multiplies by `0.1f`
+                            // (0x773791, 0x7737bc).
+                            value * 0.1
                         } else {
                             value * 5.0
                         };
                     }
                     if superweapon {
                         value = if include_military_units {
-                            value / 10.0
+                            // `value / 10`: retail multiplies by `0.1f`
+                            // (0x773791, 0x7737bc).
+                            value * 0.1
                         } else {
                             value * 5.0
                         };
@@ -1738,7 +1742,8 @@ fn compute_superweapon_target(
     let mut very_best_pos = [0.0; 3];
     cash = -1;
     let mut count = 0;
-    let step = weapon_radius / 10.0;
+    // `weaponRadius/10`: retail multiplies by `0.1f` (0x7734f9).
+    let step = weapon_radius * 0.1;
     for x in 0..11 {
         for _ in 0..11 {
             let offset = (x - 5) as f32 * step;

@@ -732,13 +732,15 @@ pub(crate) fn update_helicopter(
             && now.wrapping_sub(h.last_self_spin_update_frame) as f32 > d.self_spin_update_delay
         {
             if h.self_spin_towards_max {
-                h.self_spin += d.self_spin_update_amount / 30.0;
+                // Retail multiplies by the rounded reciprocal `1.0f/30`
+                // instead of dividing (0x65dd6f-0x65dd75).
+                h.self_spin += d.self_spin_update_amount * (1.0 / 30.0);
                 if h.self_spin > d.max_self_spin {
                     h.self_spin = d.max_self_spin;
                     h.self_spin_towards_max = false;
                 }
             } else {
-                h.self_spin -= d.self_spin_update_amount / 30.0;
+                h.self_spin -= d.self_spin_update_amount * (1.0 / 30.0);
                 if h.self_spin < d.min_self_spin {
                     h.self_spin = d.min_self_spin;
                     h.self_spin_towards_max = true;

@@ -696,7 +696,9 @@ pub(crate) fn update(
                     // Because we double clicked, use the faster speed.
                     speed = data.manual_fast_driving_speed;
                 }
-                speed /= LOGIC_FRAMES_PER_SECOND as f32;
+                // Retail multiplies by the rounded reciprocal `1.0f/30`
+                // instead of dividing (0x69e069).
+                speed *= 1.0 / LOGIC_FRAMES_PER_SECOND as f32;
 
                 let mut vector = [
                     uplink.override_target_destination[0] - uplink.current_target_position[0],

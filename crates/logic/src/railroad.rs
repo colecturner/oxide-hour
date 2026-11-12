@@ -979,7 +979,8 @@ pub(crate) fn on_collide(
     let mut heft = list.objects[other].position;
     heft[2] = heft[2].max(ground_height(ctx.terrain, heft[0], heft[1]) + 2.0);
     set_position(list, ctx, other, heft)?;
-    delta[2] = ctx.random.real_f32(0.05, speed / 10.0);
+    // `speed / 10`: retail multiplies by `0.1f` (0x6ad006).
+    delta[2] = ctx.random.real_f32(0.05, speed * 0.1);
     let delta = delta.map(|v| v * dot);
     let p = their_physics_of(list, other, their_physics);
     // getVelocityMagnitude keeps what it works out, and addVelocityTo

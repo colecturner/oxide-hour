@@ -702,7 +702,9 @@ fn base_regenerate(
         return Ok(UPDATE_SLEEP_FOREVER);
     }
     const HEAL_RATE: u32 = 3;
-    let amount = HEAL_RATE as f32 * (max * ctx.base_regen_health_percent_per_second) / 30.0;
+    // `HEAL_RATE * (max * percent) / LOGICFRAMES_PER_SECOND`: retail folds the
+    // two constants into one multiply by `0.1f` (0x67d0e3-0x67d0eb).
+    let amount = (max * ctx.base_regen_health_percent_per_second) * 0.1;
     crate::body::attempt_healing(list, ctx, at.object, amount, Some(at.object))?;
     Ok(HEAL_RATE)
 }

@@ -758,7 +758,10 @@ pub(crate) fn update(
     let now = ctx.frame;
     if now >= state_ref(list, object, module).next_heal_frame {
         state(list, object, module).next_heal_frame = now + HEAL_RATE_FRAMES;
-        let amount = HEAL_RATE_FRAMES as f32 * d.heal_amount * (1.0 / 30.0);
+        // `HEAL_RATE_FRAMES * healAmount * SECONDS_PER_LOGICFRAME_REAL` in
+        // the source; retail multiplies the frame time by the amount first,
+        // then by the rate (0x67124f-0x671271).
+        let amount = (1.0 / 30.0) * d.heal_amount * HEAL_RATE_FRAMES as f32;
         for id in state_ref(list, object, module).healing.clone() {
             if let Some(healee) = list.find(id) {
                 crate::body::attempt_healing(list, ctx, healee, amount, Some(object))?;

@@ -780,7 +780,10 @@ pub(crate) fn update(
     }
     if now >= deck(list, object, module).next_heal_frame {
         deck(list, object, module).next_heal_frame = now + HEAL_RATE_FRAMES;
-        let amount = HEAL_RATE_FRAMES as f32 * data.heal_amount * (1.0 / 30.0);
+        // `HEAL_RATE_FRAMES * healAmount * SECONDS_PER_LOGICFRAME_REAL` in
+        // the source; retail multiplies the frame time by the amount first,
+        // then by the rate (0x6745f6-0x674628).
+        let amount = (1.0 / 30.0) * data.heal_amount * HEAL_RATE_FRAMES as f32;
         for id in deck(list, object, module).healing.clone() {
             if let Some(jet) = live(list, id) {
                 crate::body::attempt_healing(list, ctx, jet, amount, Some(object))?;

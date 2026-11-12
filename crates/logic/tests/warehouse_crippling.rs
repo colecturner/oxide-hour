@@ -270,6 +270,27 @@ fn a_crippled_warehouse_suppresses_then_heals_on_its_delay() {
     });
 }
 
+/// `HEAL_RATE * (max * percent) / LOGICFRAMES_PER_SECOND` is one multiply by
+/// the folded constant `0.1f` in retail (`BaseRegenerateUpdate::update`,
+/// 0x67d0e3-0x67d0eb): 100 health at 5% heals `(100 * 0.05f) * 0.1f`, which
+/// takes 0.25 to exactly 0.75. Dividing three times the product by 30
+/// rounds the amount one unit lower and gives 0x3F3FFFFF.
+#[test]
+fn a_regenerating_structure_heals_by_the_folded_tenth() {
+    with_game(|list, ctx, human| {
+        let team = ctx.players.players[human].default_team.unwrap();
+        let structure = spawn(list, ctx, b"Regenerator", team, [100.0, 100.0, 0.0]);
+        advance_to(list, ctx, 1);
+        update_objects(list, ctx).unwrap();
+        advance_to(list, ctx, 20);
+        attempt_damage(list, ctx, structure, &normal_damage(99.75)).unwrap();
+        assert_eq!(health(&list.objects[structure]), 0.25);
+        advance_to(list, ctx, 170);
+        update_objects(list, ctx).unwrap();
+        assert_eq!(health(&list.objects[structure]).to_bits(), 0x3F40_0000);
+    });
+}
+
 #[test]
 fn a_regenerating_structure_waits_the_base_regen_delay_and_heals() {
     with_game(|list, ctx, human| {

@@ -875,10 +875,13 @@ fn segment_intersects_tall_building(
         let moved_out = |point: [f32; 3]| {
             let mut delta = [point[0] - at[0], point[1] - at[1]];
             let len = (delta[0] * delta[0] + delta[1] * delta[1]).sqrt();
-            if len > radius * 0.98 {
+            // The source's `0.98` and `0.1` are double literals: retail
+            // multiplies and compares with them unrounded (`fmull` at
+            // 0x506774, `fcompl` at 0x506790).
+            if len > (f64::from(radius) * 0.98) as f32 {
                 return None;
             }
-            if len < 0.1 {
+            if f64::from(len) < 0.1 {
                 delta[0] = 1.0;
             }
             let len = (delta[0] * delta[0] + delta[1] * delta[1]).sqrt();
