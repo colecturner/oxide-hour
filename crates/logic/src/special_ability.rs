@@ -740,16 +740,6 @@ fn start_preparation(
 ) -> io::Result<()> {
     state(list, object, module).prep_frames = data.preparation_frames;
     match power_type(ctx, data) {
-        Some(BLACKLOTUS_CAPTURE) => {
-            let target = state(list, object, module).target;
-            if let Some(target) = list.find(target) {
-                if crate::contain::relationship(list, ctx, object, target) == Relationship::Allies {
-                    return Ok(());
-                }
-                clear_conditions(list, object, &["UNPACKING"]);
-                list.objects[object].module_conditions |= condition_bit("FIRING_A");
-            }
-        }
         Some(INFANTRY_CAPTURE) => {
             let target = state(list, object, module).target;
             if let Some(target) = list.find(target) {
@@ -765,7 +755,12 @@ fn start_preparation(
             clear_conditions(list, object, &["UNPACKING"]);
             list.objects[object].module_conditions |= condition_bit("RAISING_FLAG");
         }
-        Some(BLACKLOTUS_STEAL_CASH | BLACKLOTUS_DISABLE_VEHICLE | HACKER_DISABLE) => {
+        Some(
+            HACKER_DISABLE
+            | BLACKLOTUS_CAPTURE
+            | BLACKLOTUS_DISABLE_VEHICLE
+            | BLACKLOTUS_STEAL_CASH,
+        ) => {
             let target = state(list, object, module).target;
             if let Some(target) = list.find(target) {
                 if crate::contain::relationship(list, ctx, object, target) == Relationship::Allies {

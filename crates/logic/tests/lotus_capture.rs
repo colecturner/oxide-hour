@@ -52,6 +52,9 @@ Object EnemyBuilding
   GeometryMinorRadius = 15
   GeometryHeight = 20
 End
+Object DataStream
+  KindOf = IMMOBILE
+End
 Object Lotus
   KindOf = INFANTRY
   Behavior = AIUpdateInterface ModuleTag_AI
@@ -70,6 +73,7 @@ Object Lotus
     PreparationTime = 150
     NeedToFaceTarget = No
     ApproachRequiresLOS = No
+    SpecialObject = DataStream
   End
   Body = ActiveBody ModuleTag_Body
     MaxHealth = 100
@@ -250,8 +254,14 @@ fn lotus_takes_an_enemy_building_after_its_preparation_and_recharges_at_trigger(
         assert_eq!(ability(list, lotus).prep_frames, 5);
         assert_eq!(ability(list, lotus).packing, PackingState::Unpacked);
         assert_ne!(list.objects[lotus].status & status_bit("USING_ABILITY"), 0);
-        // `SPECIAL_BLACKLOTUS_CAPTURE_BUILDING` clears UNPACKING and sets
-        // FIRING_A, not the infantry capture's RAISING_FLAG.
+        // `SPECIAL_BLACKLOTUS_CAPTURE_BUILDING` shares the hackers' case of
+        // `startPreparation`: it makes the special object (the data stream)
+        // and, having made it, clears UNPACKING and sets FIRING_A, not the
+        // infantry capture's RAISING_FLAG.
+        let streams = ability(list, lotus).special_object_ids.clone();
+        assert_eq!(streams.len(), 1);
+        let stream = list.find(streams[0]).expect("the data stream");
+        assert_eq!(list.objects[stream].template, template(ctx, b"DataStream"));
         assert_ne!(
             list.objects[lotus].module_conditions & condition_bit("FIRING_A"),
             0
@@ -281,6 +291,8 @@ fn lotus_takes_an_enemy_building_after_its_preparation_and_recharges_at_trigger(
         assert!(ctx.teams.teams[human_team].members.contains(&building));
         assert!(!ability(list, lotus).active);
         assert_eq!(list.objects[lotus].status & status_bit("USING_ABILITY"), 0);
+        // The stream is not persistent, so finishing the ability kills it.
+        assert!(ability(list, lotus).special_object_ids.is_empty());
         // `Object::defect` was called with `detectionTime = 1`: the private
         // undetected-defector status is set on the capture frame and its
         // helper clears it on the next frame.
