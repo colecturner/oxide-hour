@@ -259,7 +259,15 @@ fn an_immobile_units_enter_fails_and_clears_its_enter_flags() {
         let unit = spawn(list, ctx, b"Rifleman", team, [100.0, 100.0, 0.0]);
         let module = ai_module(list, unit);
         assert!(
-            iron_dunes_logic::ai::guard::can_enter_object(list, ctx, unit, drop, true).unwrap(),
+            iron_dunes_logic::ai::guard::can_enter_object(
+                list,
+                ctx,
+                unit,
+                drop,
+                CommandSource::Ai,
+                true
+            )
+            .unwrap(),
             "the immobile rifleman may enter the transport"
         );
         list.objects[unit].status |= status_bit("IMMOBILE");

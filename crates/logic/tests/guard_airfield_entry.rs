@@ -17,7 +17,7 @@ use iron_dunes_logic::body::BodyGlobals;
 use iron_dunes_logic::death::status_bit;
 use iron_dunes_logic::frame::update_objects;
 use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::ModuleState;
+use iron_dunes_logic::module::{CommandSource, ModuleState};
 use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
 use iron_dunes_logic::pathfind;
 use iron_dunes_logic::player::{NewGameContext, PlayerList, PlayerType, Relationship};
@@ -248,6 +248,12 @@ where
     };
     pathfind::new_map(&mut list, &ctx);
     new_map(&mut list, &mut ctx).unwrap();
+    // The test objects clear no shroud, and a human's unit may not enter
+    // what is fogged for it (`isObjectShroudedForAction`): every player
+    // sees the whole map.
+    for player in 0..ctx.players.players.len() {
+        list.partition.reveal_map_for_player_permanently(player);
+    }
     f(&mut list, &mut ctx, human, computer);
 }
 
@@ -373,7 +379,7 @@ fn deck_space(
 }
 
 fn can_enter(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize, target: usize) -> bool {
-    can_enter_object(list, ctx, object, target, false).unwrap()
+    can_enter_object(list, ctx, object, target, CommandSource::Ai, false).unwrap()
 }
 
 #[test]

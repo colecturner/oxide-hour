@@ -915,10 +915,10 @@ fn scan_allows(
     relationship_filter.is_none_or(|wanted| relationship(list, ctx, me, other) == wanted)
 }
 
-/// `ActionManager::canHijackVehicle`: a live, enemy vehicle that is not an
-/// aircraft or drone, and a hijack crate the object would like to use on
-/// it. The action-shroud sub-check is not repeated here, as in the existing
-/// enter checks in `moving`.
+/// `ActionManager::canHijackVehicle`, asked by the hunt as the AI: a live
+/// enemy vehicle, not fogged for a human's hunter
+/// (`isObjectShroudedForAction`), that is not an aircraft or drone, and a
+/// hijack crate the object would like to use on it.
 fn can_hijack_vehicle(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -926,7 +926,10 @@ fn can_hijack_vehicle(
     other: usize,
 ) -> bool {
     let them = &list.objects[other];
-    if them.effectively_dead || relationship(list, ctx, object, other) != Relationship::Enemies {
+    if them.effectively_dead
+        || relationship(list, ctx, object, other) != Relationship::Enemies
+        || shrouded_for_action(list, ctx, object, other, CommandSource::Ai)
+    {
         return false;
     }
     let thing = &ctx.things.templates[them.template];
@@ -938,25 +941,30 @@ fn can_hijack_vehicle(
         && would_like_to_collide_with(list, ctx, object, other)
 }
 
-/// `ActionManager::canConvertObjectToCarBomb`: a live object with a
-/// `ConvertToCarBombCrateCollide` module that would like to collide with
-/// it. The partition's relationship filter allows only neutrals.
+/// `ActionManager::canConvertObjectToCarBomb`, asked by the hunt as the
+/// AI: a live object, not fogged for a human's hunter
+/// (`isObjectShroudedForAction`), with a `ConvertToCarBombCrateCollide`
+/// module that would like to collide with it. The partition's relationship
+/// filter allows only neutrals.
 fn can_convert_to_carbomb(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
     other: usize,
 ) -> bool {
-    if list.objects[other].effectively_dead {
+    if list.objects[other].effectively_dead
+        || shrouded_for_action(list, ctx, object, other, CommandSource::Ai)
+    {
         return false;
     }
     has_behavior(list, ctx, object, b"ConvertToCarBombCrateCollide")
         && would_like_to_collide_with(list, ctx, object, other)
 }
 
-/// `ActionManager::canSabotageBuilding`: a live enemy object with a
-/// sabotage crate module that would like to collide with it. The
-/// action-shroud sub-check is not repeated here.
+/// `ActionManager::canSabotageBuilding`, asked by the hunt as the AI: a
+/// live enemy object, not fogged for a human's hunter
+/// (`isObjectShroudedForAction`), with a sabotage crate module that would
+/// like to collide with it.
 fn can_sabotage_building(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -964,7 +972,10 @@ fn can_sabotage_building(
     other: usize,
 ) -> bool {
     let them = &list.objects[other];
-    if them.effectively_dead || relationship(list, ctx, object, other) != Relationship::Enemies {
+    if them.effectively_dead
+        || relationship(list, ctx, object, other) != Relationship::Enemies
+        || shrouded_for_action(list, ctx, object, other, CommandSource::Ai)
+    {
         return false;
     }
     SABOTAGE_MODULES

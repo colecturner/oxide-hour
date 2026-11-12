@@ -533,6 +533,9 @@ fn a_hijack_hunt_enters_the_nearest_accepted_vehicle_within_range() {
         );
         list.objects[far].disabled_mask |= 1 << 5;
         partition::update(list, ctx).unwrap();
+        // `isObjectShroudedForAction`: a human's hunt passes over fogged
+        // targets, so the human sees the whole map here.
+        list.partition.reveal_map_for_player_permanently(human);
 
         let hijack = button(ctx, b"Command_Hijack");
         set_hunt(list, hunter, hijack);
@@ -549,6 +552,57 @@ fn a_hijack_hunt_enters_the_nearest_accepted_vehicle_within_range() {
         );
         assert_ne!(list.objects[vehicle].id, list.objects[far].id);
         assert_ne!(list.objects[decoy].id, expected);
+    });
+}
+
+/// `ActionManager::canHijackVehicle` asks `isObjectShroudedForAction` with
+/// the hunt's `CMD_FROM_AI` (`Common/RTS/ActionManager.cpp:868` in the EA
+/// checkout), so a human's hunt scans past a fogged vehicle to the next one
+/// it can see, rather than picking it and then failing to enter it.
+#[test]
+fn a_human_hijack_hunt_passes_over_a_fogged_vehicle() {
+    with_game(|list, ctx, human, computer, _neutral| {
+        let human_team = ctx.players.players[human].default_team.unwrap();
+        let computer_team = ctx.players.players[computer].default_team.unwrap();
+        let hunter = spawn(list, ctx, b"Hunter", human_team, [100.0, 100.0, 0.0]);
+        let fogged = spawn(
+            list,
+            ctx,
+            b"EnemyVehicle",
+            computer_team,
+            [150.0, 100.0, 0.0],
+        );
+        let seen = spawn(
+            list,
+            ctx,
+            b"EnemyVehicle",
+            computer_team,
+            [250.0, 100.0, 0.0],
+        );
+        for vehicle in [fogged, seen] {
+            list.objects[vehicle].disabled_mask |= 1 << 5;
+            list.objects[vehicle].disabled_till_frame[5] = 0x3fff_ffff;
+        }
+        partition::update(list, ctx).unwrap();
+        list.partition.reveal_map_for_player_permanently(human);
+        let cells = list.partition.data[fogged]
+            .as_ref()
+            .expect("a partitioned vehicle")
+            .cells
+            .clone();
+        assert!(!cells.is_empty(), "the vehicle is on the map");
+        for cell in cells {
+            list.partition.cells[cell].shroud[human].current = 0;
+        }
+
+        set_hunt(list, hunter, button(ctx, b"Command_Hijack"));
+        assert_eq!(hunt_once(list, ctx, hunter), SCAN_RATE);
+
+        let expected = list.objects[seen].id;
+        assert!(matches!(
+            &ai_state(list, hunter).machine.as_ref().unwrap().state,
+            AiStateId::Enter(state) if state.goal == expected
+        ));
     });
 }
 
@@ -860,6 +914,9 @@ fn a_carbomb_hunt_allows_neutrals_and_a_sabotage_hunt_enters_an_enemy_building()
             [150.0, 300.0, 0.0],
         );
         partition::update(list, ctx).unwrap();
+        // `isObjectShroudedForAction`: a human's hunt passes over fogged
+        // targets, so the human sees the whole map here.
+        list.partition.reveal_map_for_player_permanently(human);
 
         set_hunt(list, carbomber, button(ctx, b"Command_Carbomb"));
         assert_eq!(hunt_once(list, ctx, carbomber), SCAN_RATE);
@@ -1103,6 +1160,9 @@ fn an_enemy_overlord_full_of_undetected_stealth_riders_is_still_hijackable() {
         contain.stealth_units_contained = 1;
         list.objects[rider].contained_by = Some(overlord);
         partition::update(list, ctx).unwrap();
+        // `isObjectShroudedForAction`: a human's hunt passes over fogged
+        // targets, so the human sees the whole map here.
+        list.partition.reveal_map_for_player_permanently(human);
 
         set_hunt(list, hunter, button(ctx, b"Command_Hijack"));
         assert_eq!(hunt_once(list, ctx, hunter), SCAN_RATE);

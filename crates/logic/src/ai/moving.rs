@@ -1726,7 +1726,7 @@ fn private_enter(
         ai_mut(list, object, module).last_command_source = source;
         return Ok(());
     }
-    if !can_enter_object(list, ctx, object, goal, false)? {
+    if !can_enter_object(list, ctx, object, goal, source, false)? {
         return Ok(());
     }
     // `JetAIUpdate::privateEnter` is its own: it lands at a parking place
@@ -1746,7 +1746,7 @@ fn private_enter(
     let m = machine(list, object, module);
     m.goal_position = position;
     m.sleep_till = 0;
-    if !can_enter_object(list, ctx, object, goal, true)? {
+    if !can_enter_object(list, ctx, object, goal, source, true)? {
         // `AIEnterState::onEnter` fails; its failure state is `AI_IDLE`,
         // and the failed state's `onExit` still runs (`AIEnterState::onExit`
         // -> `AIInternalMoveToState::onExit`, then the enter flags).
@@ -1970,7 +1970,8 @@ pub(super) fn begin_enter(
 ) -> io::Result<Option<MoveToState>> {
     let (goal_id, position) = (list.objects[goal].id, list.objects[goal].position);
     machine(list, object, module).goal_position = position;
-    if !can_enter_object(list, ctx, object, goal, true)? {
+    let source = ai(list, object, module).last_command_source;
+    if !can_enter_object(list, ctx, object, goal, source, true)? {
         return Ok(None);
     }
     let state = ai_mut(list, object, module);
@@ -1991,9 +1992,10 @@ fn can_enter_object(
     ctx: &NewObjectContext<'_>,
     object: usize,
     target: usize,
+    source: CommandSource,
     check_capacity: bool,
 ) -> io::Result<bool> {
-    super::guard::can_enter_object(list, ctx, object, target, check_capacity)
+    super::guard::can_enter_object(list, ctx, object, target, source, check_capacity)
 }
 
 /// `AIEnterState::update`: without its goal, or when it may no longer
@@ -2071,8 +2073,8 @@ pub(super) fn update_enter_move(
     }
     let position = list.objects[goal].position;
     internal(list, object, module).goal_position = position;
-    if !can_enter_object(list, ctx, object, goal, true)? {
-        let source = ai(list, object, module).last_command_source;
+    let source = ai(list, object, module).last_command_source;
+    if !can_enter_object(list, ctx, object, goal, source, true)? {
         if relationship(list, ctx, object, goal) == Relationship::Enemies
             && super::mood::is_able_to_attack(list, ctx, object)?
             && super::mood::is_able_to_attack_specific_object(list, ctx, object, goal, source)?

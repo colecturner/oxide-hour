@@ -244,6 +244,12 @@ where
     };
     pathfind::new_map(&mut list, &ctx);
     new_map(&mut list, &mut ctx).unwrap();
+    // The test objects clear no shroud, and a human's unit may not enter
+    // what is fogged for it (`isObjectShroudedForAction`): every player
+    // sees the whole map, as the human would see its own transport.
+    for player in 0..ctx.players.players.len() {
+        list.partition.reveal_map_for_player_permanently(player);
+    }
     f(&mut list, &mut ctx, (team, enemy));
 }
 

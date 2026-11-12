@@ -8346,11 +8346,13 @@ fn a_unit_guarding_a_tunnel_network_waits_inside_and_comes_out_for_its_nemesis()
         .relations
         .insert(0, Relationship::Enemies);
     data.ai_data.guard_outer_modifier_human = 2.0;
+    // Wide enough that the far tunnel at x 600 is on the map: off it, an
+    // object is in no partition cell and so shrouded for every player.
     let height_map = WorldHeightMap {
-        width: 41,
+        width: 81,
         height: 41,
-        data: vec![0; 41 * 41],
-        boundaries: vec![(40, 40)],
+        data: vec![0; 81 * 41],
+        boundaries: vec![(80, 40)],
         ..WorldHeightMap::default()
     };
     let terrain = Terrain::new(&height_map, &[], false);

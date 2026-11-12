@@ -345,7 +345,7 @@ fn find_enter_target(
     let hijack = thing.hijack_guard;
     let trigger = area.and_then(|area| ctx.terrain?.polygon_triggers.get(area));
     closest_object_to_position(list, pos, range, |other| {
-        if !can_enter_object(list, ctx, object, other, false)? {
+        if !can_enter_object(list, ctx, object, other, CommandSource::Ai, false)? {
             return Ok(false);
         }
         let relationship = relationship(list, ctx, object, other);
@@ -520,8 +520,25 @@ fn can_enter_airfield(
     Ok(false)
 }
 
-/// `ActionManager::canEnterObject`, from the AI and without the capacity
-/// check for the search: not the dead, nor what is under construction or
+/// `ActionManager`'s `isObjectShroudedForAction`: a human player's unit,
+/// asked by anything but a script, cannot act on a target fogged or worse
+/// for its player.
+fn is_shrouded_for_action(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    target: usize,
+    source: CommandSource,
+) -> bool {
+    let player = controlling_player(list, ctx, object);
+    ctx.players.players[player].player_type == crate::player::PlayerType::Human
+        && source != CommandSource::Script
+        && crate::partition::is_fogged_for(list, ctx, object, target)
+}
+
+/// `ActionManager::canEnterObject`: not the dead, nor, for a human
+/// player's unit asked by anything but a script, a goal fogged or worse
+/// for it (`isObjectShroudedForAction`); not what is under construction or
 /// sold; no mob, cargo plane, structure or immobile object, nor at what a
 /// microwave tank subdues. Infantry may take over an unmanned vehicle. A
 /// unit with a crate's collide module may want to collide with the goal
@@ -529,14 +546,13 @@ fn can_enter_airfield(
 /// reserve a place for it. It must have a contain: a heal pad wants the
 /// hurt, another player's container must be empty of all but stealthed
 /// riders (whose capacity is not checked) and not a faction structure; then
-/// the unit must be transportable, and the container valid. The
-/// action-shroud sub-check is not repeated here, as in `moving`'s enter
-/// checks.
+/// the unit must be transportable, and the container valid.
 pub fn can_enter_object(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
     target: usize,
+    source: CommandSource,
     check_capacity: bool,
 ) -> io::Result<bool> {
     let (o, pad) = (&list.objects[object], &list.objects[target]);
@@ -546,6 +562,7 @@ pub fn can_enter_object(
     );
     if object == target
         || pad.effectively_dead
+        || is_shrouded_for_action(list, ctx, object, target, source)
         || o.status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0
         || pad.status & (OBJECT_STATUS_UNDER_CONSTRUCTION | OBJECT_STATUS_SOLD) != 0
         || is_kind_of(thing, "IGNORED_IN_GUI")

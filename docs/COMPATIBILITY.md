@@ -7553,6 +7553,30 @@ validation are not ported.
      05-01-50's first recorded mismatch moves from 11400 to 12600; the
      other replays are unchanged.
 
+203. `ActionManager::canEnterObject` asks `isObjectShroudedForAction`
+     right after its dead-goal check: a human player's unit, asked by
+     anything but a script, cannot enter a goal that is fogged or worse for
+     its player (`Common/RTS/ActionManager.cpp:100-125, 544` in the EA
+     checkout). An object on no partition cell, such as one off the map,
+     is shrouded (`PartitionManager.cpp:1621-1623` in the community
+     checkout). `AIEnterState::onEnter` and `update` ask it with the unit's
+     last command source (`reference/ea-AIStates.cpp:6229, 6312`),
+     `privateEnter` with the command's, and the guard's enter search with
+     `CMD_FROM_AI`. `canHijackVehicle`, `canConvertObjectToCarBomb` and
+     `canSabotageBuilding` ask it too (`ActionManager.cpp:833, 868, 930`),
+     which `CommandButtonHuntUpdate`'s scan calls with `CMD_FROM_AI`, so a
+     human's hunt passes over a fogged target to one it can see. The port
+     left the check out of every enter and of those three. In 366648,
+     tunnel defender 9029 of the human player Prodigy was walking into
+     Battle Bus 6168 while the bus sat in a tunnel network. At frame 11599
+     the bus came out of a far tunnel at (1117, 74), in Prodigy's fog.
+     Retail's enter failed there and the defender went idle, drawing
+     `AIIdleState::onEnter`'s sleep offset; the port kept walking, one draw
+     short. Tests whose objects clear no shroud, or stand off the map, now
+     reveal the map for the human or widen it. 366648 now matches to its
+     end, 134 checks, where its first recorded mismatch was 11600, and
+     Golden's moves from 14200 to 14800; the other replays are unchanged.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from
