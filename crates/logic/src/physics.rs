@@ -1487,6 +1487,35 @@ fn x87_mul_to_f32(value: X87Dd, factor: f32) -> f32 {
     x87_round_to_f32(product.hi, product.lo)
 }
 
+/// `hi + lo` rounded to the 24-bit significand the precision control
+/// gives an x87 register, whose exponent range is the extended one: a
+/// result below `f32::MIN_POSITIVE` keeps all 24 bits until it is stored.
+fn x87_round_to_reg24(hi: f64, lo: f64) -> f64 {
+    if !hi.is_finite() || hi == 0.0 {
+        return hi;
+    }
+    // Scale by a power of two into the normal `f32` range (exact), round
+    // there, and scale back (exact again: the result has 24 bits).
+    let exponent = ((hi.to_bits() >> 52) & 0x7ff) as i32 - 1023;
+    let scale = f64::from_bits(((1023 - exponent) as u64) << 52);
+    let rounded = x87_round_to_f32(hi * scale, lo * scale);
+    f64::from(rounded) / scale
+}
+
+/// `c * a + s * b` (or `c * a - s * b`) as the x87 evaluates a rotated
+/// matrix element: each product and the sum are rounded to 24 bits in a
+/// register and only the store (`FSTP` to a `Real`) rounds to `f32`,
+/// which matters only when a product falls below `f32::MIN_POSITIVE`.
+fn x87_rotate_element(c: X87Dd, a: f32, s: X87Dd, b: f32, minus: bool) -> f32 {
+    let first = c.mul(X87Dd::from_f64(f64::from(a)));
+    let first = x87_round_to_reg24(first.hi, first.lo);
+    let second = s.mul(X87Dd::from_f64(f64::from(b)));
+    let second = x87_round_to_reg24(second.hi, second.lo);
+    let second = if minus { -second } else { second };
+    let sum = X87Dd::from_f64(first).add(X87Dd::from_f64(second));
+    x87_round_to_reg24(sum.hi, sum.lo) as f32
+}
+
 fn rotate_sin_cos(theta: f32) -> (X87Dd, X87Dd) {
     let (sin, cos) = x87_sin_cos_dd(theta);
     (sin.round_to_x87(), cos.round_to_x87())
@@ -1496,8 +1525,8 @@ fn rotate_x(m: &mut [[f32; 3]; 3], theta: f32) {
     let (s, c) = rotate_sin_cos(theta);
     for row in m {
         let (t1, t2) = (row[1], row[2]);
-        row[1] = x87_mul_to_f32(c, t1) + x87_mul_to_f32(s, t2);
-        row[2] = x87_mul_to_f32(c, t2) - x87_mul_to_f32(s, t1);
+        row[1] = x87_rotate_element(c, t1, s, t2, false);
+        row[2] = x87_rotate_element(c, t2, s, t1, true);
     }
 }
 
@@ -1505,8 +1534,8 @@ fn rotate_y(m: &mut [[f32; 3]; 3], theta: f32) {
     let (s, c) = rotate_sin_cos(theta);
     for row in m {
         let (t1, t2) = (row[0], row[2]);
-        row[0] = x87_mul_to_f32(c, t1) - x87_mul_to_f32(s, t2);
-        row[2] = x87_mul_to_f32(s, t1) + x87_mul_to_f32(c, t2);
+        row[0] = x87_rotate_element(c, t1, s, t2, true);
+        row[2] = x87_rotate_element(s, t1, c, t2, false);
     }
 }
 
@@ -1514,8 +1543,8 @@ fn rotate_z(m: &mut [[f32; 3]; 3], theta: f32) {
     let (s, c) = rotate_sin_cos(theta);
     for row in m {
         let (t1, t2) = (row[0], row[1]);
-        row[0] = x87_mul_to_f32(c, t1) + x87_mul_to_f32(s, t2);
-        row[1] = x87_mul_to_f32(c, t2) - x87_mul_to_f32(s, t1);
+        row[0] = x87_rotate_element(c, t1, s, t2, false);
+        row[1] = x87_rotate_element(c, t2, s, t1, true);
     }
 }
 
@@ -1550,11 +1579,21 @@ pub(crate) fn random_force_vector_inlined(angle: f32, pitch: f32, mag: f32) -> [
     [m[0][0], m[1][0], m[2][0]]
 }
 
-/// `applyYPRDamping`.
+/// `a * b` loaded, multiplied in an x87 register (24-bit significand,
+/// extended exponent) and stored to a `Real`. The product of two `f32`s is
+/// exact in `f64`, so this differs from an `f32` multiply only when the
+/// product is below `f32::MIN_POSITIVE` and the store rounds it again.
+fn x87_mul_store(a: f32, b: f32) -> f32 {
+    x87_round_to_reg24(f64::from(a) * f64::from(b), 0.0) as f32
+}
+
+/// `applyYPRDamping`. Each `*=` is an x87 `FMUL` rounded to the register's
+/// 24-bit significand and then an `FSTP` to the `Real` member, so a rate
+/// that has decayed below `f32::MIN_POSITIVE` is rounded twice.
 fn apply_ypr_damping(p: &mut Physics, factor: f32) {
-    p.pitch_rate *= factor;
-    p.roll_rate *= factor;
-    p.yaw_rate *= factor;
+    p.pitch_rate = x87_mul_store(p.pitch_rate, factor);
+    p.roll_rate = x87_mul_store(p.roll_rate, factor);
+    p.yaw_rate = x87_mul_store(p.yaw_rate, factor);
     if p.pitch_rate != 0.0 || p.roll_rate != 0.0 || p.yaw_rate != 0.0 {
         p.flags |= HAS_PITCHROLLYAW;
     } else {
@@ -2088,6 +2127,43 @@ mod tests {
 
     fn bits(m: &[[f32; 3]; 3]) -> [[u32; 3]; 3] {
         m.map(|row| row.map(f32::to_bits))
+    }
+
+    /// Replay 00-31-22's Gattling tank 9230 at frame 22228: its roll and
+    /// pitch have decayed so far that `sin(pitch) * m[0][0]` is below
+    /// `f32::MIN_POSITIVE`. Retail's inlined `Rotate_Y` keeps that product
+    /// in a register, so m[0][2] is 01DAF2A7; rounding the product to an
+    /// `f32` first gave 01DAF2A6.
+    #[test]
+    fn a_rotation_keeps_a_product_below_the_float_range_in_the_register() {
+        let f = f32::from_bits;
+        let mut m = [
+            [f(0xBD95_03D8), f(0xBF7F_524A), 0.0],
+            [f(0x3F7F_524A), f(0xBD95_03D8), 0.0],
+            [0.0, 0.0, 1.0],
+        ];
+        rotate_x(&mut m, f(0x01F6_326F));
+        rotate_y(&mut m, f(0x0236_C421));
+        rotate_z(&mut m, f(0x02BB_9AA9));
+        assert_eq!(
+            bits(&m),
+            [
+                [0xBD95_03D8, 0xBF7F_524A, 0x01DA_F2A7],
+                [0x3F7F_524A, 0xBD95_03D8, 0x023F_3D0E],
+                [0x8236_C421, 0x01F6_326F, 0x3F80_0000],
+            ]
+        );
+    }
+
+    /// The same tank's roll rate at frame 22237: 00862C38 damped by the
+    /// ground's 0.85 is 00720BFC once the register's 24-bit product is
+    /// stored as a subnormal `Real`; a single `f32` rounding gives 00720BFD.
+    #[test]
+    fn damping_a_tiny_rate_rounds_in_the_register_then_on_the_store() {
+        let rate = f32::from_bits(0x0086_2C38);
+        let factor = 1.0 - DEFAULT_LATERAL_FRICTION;
+        assert_eq!(x87_mul_store(rate, factor).to_bits(), 0x0072_0BFC);
+        assert_eq!((rate * factor).to_bits(), 0x0072_0BFD);
     }
 
     /// Replay 15-07-24's debris 576 (frame 6731): the unrounded `FSIN` of

@@ -8652,6 +8652,21 @@ validation are not ported.
      one ulp off from then on, and on frame 19795 a tied `pos += vel` rounded
      its x the other way. 00-03-45's first recorded mismatch moves from 19800
      to 20400.
+267. `PhysicsBehavior::update` applies the pitch, roll and yaw rates with
+     `Rotate_X`, `Rotate_Y` and `Rotate_Z` inlined (rng build
+     `0x5a51b3`-`0x5a5335`): each product and sum stays in an x87 register,
+     which the precision control rounds to a 24-bit significand but which
+     keeps the extended exponent; only the `FSTP` to the matrix rounds to a
+     `Real`. `applyYPRDamping`'s `*=` likewise rounds the register's 24-bit
+     product and then stores it. The port rounded every product straight to
+     `f32`, which differs only once a value falls below `f32::MIN_POSITIVE`
+     (a second rounding into a subnormal). In 00-31-22, Gattling tank
+     9230's rates had decayed to about 1e-37: at 22228 `sin(pitch)·m[0][0]`
+     underflowed and the port's m[0][2] was 01DAF2A6 for retail's
+     01DAF2A7; at 22237 its subnormal roll rate damped by 0.85 was 00720BFD
+     for retail's 00720BFC. The b0031-rng22200 window now matches every
+     draw and per-frame CRC through 22304. 00-31-22's first recorded
+     mismatch moves from 22300 to 24100.
 
 ## Evidence and limitations
 
