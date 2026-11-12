@@ -8264,6 +8264,21 @@ validation are not ported.
      the replay there instead. Golden reached it at frame 22907; its first
      recorded mismatch is now 24800.
 
+240. `Thing::getUnitDirectionVector3D` normalizes the transform's x axis
+     with `Vector3::Normalize`, which the retail build inlines with
+     `Length2` as z² + y² before x² and the fast `WWMath::Inv_Sqrt`
+     (`0x55c2c0` in the community build). The port divided by the exact
+     length. For an axis whose squared length rounds to 0x3F800001 the
+     fast inverse is 0x3F7FFFFD and the direction shrinks by up to three
+     ulps. In 00-41-30 at frame 21982 a jet's four-flare volley started
+     from the axis (0xBF7A8162, 0xBE5304B4, 0); `launchVolley` normalizes
+     the shrunken direction again and rotates it, and flare 5679's force
+     came out three ulps short in x. Its x position was one ulp off from
+     frame 21990. The Spectre gunship's exit point and the payload
+     deliverer's facing use the same direction. 00-41-30's first recorded
+     mismatch moves from 22000 to 22900, and 15-07-24's (its Patriot
+     missile one ulp off at frame 15349) from 15400 to 15500.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from

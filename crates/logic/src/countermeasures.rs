@@ -277,4 +277,26 @@ mod tests {
         let (x, y) = flare_direction(dir, 0.0);
         assert_eq!((x.to_bits(), y.to_bits()), (0xBF22_6B78, 0xBF45_E0D4));
     }
+
+    /// In 00-41-30 at frame 21982 a jet launched a four-flare volley.
+    /// `getUnitDirectionVector3D` normalizes its x axis with `Inv_Sqrt`
+    /// too: the squared length of (0xBF7A8162, 0xBE5304B4, 0) rounds to
+    /// 0x3F800001 and the axis shrinks to (0xBF7A815F, 0xBE5304B2), which
+    /// `launchVolley` normalizes again. Dividing by the exact length kept
+    /// the axis, and flare 5679's force came out three ulps short in x.
+    #[test]
+    fn a_flare_s_direction_starts_from_the_fast_normalized_facing() {
+        let facing = [
+            f32::from_bits(0xBF7A_8162),
+            f32::from_bits(0xBE53_04B4),
+            0.0,
+        ];
+        let dir = crate::projectile::normalize(facing);
+        assert_eq!(
+            (dir[0].to_bits(), dir[1].to_bits()),
+            (0xBF7A_815F, 0xBE53_04B2)
+        );
+        let (x, y) = flare_direction([dir[0], dir[1]], f32::from_bits(0xBF06_0A91));
+        assert_eq!((x.to_bits(), y.to_bits()), (0xBF73_5243, 0x3E9F_21B9));
+    }
 }

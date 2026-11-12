@@ -113,12 +113,15 @@ pub(super) fn is_accepting_commands(list: &ObjectList, object: usize, module: us
         .is_none_or(|d| d.accepting_commands)
 }
 
-/// `getUnitDirectionVector3D`'s value from the object's transform.
+/// `Thing::getUnitDirectionVector3D`: the transform's x axis,
+/// `Vector3::Normalize`d. The retail build inlines the normalization with
+/// `Length2` as z² + y² before x² and the fast `WWMath::Inv_Sqrt`
+/// (`0x55c2c0` in the community build), as [`crate::projectile::normalize`]
+/// does; a zero axis stays as it is.
 pub(crate) fn unit_direction_3d(list: &ObjectList, object: usize) -> [f32; 3] {
     let transform = crate::art::object_transform(list, object);
     let x = [transform.0[0][0], transform.0[1][0], transform.0[2][0]];
-    let length = (x[0] * x[0] + x[1] * x[1] + x[2] * x[2]).sqrt();
-    x.map(|v| v / length)
+    crate::projectile::normalize(x)
 }
 
 /// `FROM_CENTER_2D`'s squared distance.
