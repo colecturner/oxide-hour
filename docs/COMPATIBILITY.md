@@ -7680,6 +7680,25 @@ validation are not ported.
      reads the locomotor after the check. 00-41-30's first recorded
      mismatch moves from 12900 to 14500; the other replays are unchanged.
 
+210. `AIAttackFireWeaponState::onExit` cancels a pre-attack only while
+     the current weapon's `getStatus()` is still `PRE_ATTACK`
+     (`reference/ea-AIStates.cpp:5320-5336`), the bayonet case of a target
+     that leaves range before the shot. `getStatus` is `PRE_ATTACK` while
+     the frame is before `m_whenPreAttackFinished`, or while the stored
+     status still is; a shot sets it to between shots or reloading
+     (`reference/ea-Weapon.cpp:2700-2776`). The port zeroed any nonzero
+     `pre_attack_finished_frame` on the exit, so a weapon that had just
+     fired lost the frame its pre-attack finished, which the object CRC's
+     weapon line carries. In 05-01-50 a SCUD launcher's
+     `DEMO_SCUDLauncherGunExplosivePlusOne` fired at frame 13123 as its
+     pre-attack finished; retail's weapon line at 13124 keeps
+     `m_whenPreAttackFinished 13123` where the port's had 0 (rng oracle,
+     every frame from 13100). The exit, and a turret's fire-state exit,
+     now ask the weapon's status at the current frame. The first recorded
+     mismatch moves from 13200 to 14500 in 05-01-50, from 14500 to 15100
+     in 00-41-30 and from 16700 to 17000 in 12-11-35; the other replays
+     are unchanged.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from

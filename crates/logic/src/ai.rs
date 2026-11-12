@@ -585,7 +585,7 @@ fn turret_transitions(
             (TurretState::Hold, _) => TurretState::Recenter,
             (TurretState::Recenter, _) => TurretState::Idle,
         };
-        turret_exit(list, object, module, slot);
+        turret_exit(list, ctx.frame, object, module, slot);
         let t = turret(list, object, module, slot);
         t.machine_sleep_till = 0;
         t.state = next;
@@ -669,9 +669,15 @@ pub(super) fn turret_enter_hold(
 }
 
 /// The current turret state's `onExit`, which only firing has.
-pub(super) fn turret_exit(list: &mut ObjectList, object: usize, module: usize, slot: usize) {
+pub(super) fn turret_exit(
+    list: &mut ObjectList,
+    now: u32,
+    object: usize,
+    module: usize,
+    slot: usize,
+) {
     if turret(list, object, module, slot).state == TurretState::Fire {
-        attack::exit_fire_weapon(list, object);
+        attack::exit_fire_weapon(list, object, now);
     }
 }
 
@@ -750,7 +756,7 @@ pub(crate) fn set_turret_target(
         (false, true) => TurretState::Hold,
         _ => return,
     };
-    turret_exit(list, object, module, slot);
+    turret_exit(list, ctx.frame, object, module, slot);
     let status = if next == TurretState::Hold {
         turret(list, object, module, slot).state = next;
         turret_enter_hold(list, ctx, object, module, slot)

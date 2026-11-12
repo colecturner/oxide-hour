@@ -580,3 +580,48 @@ fn a_continue_range_and_a_turret_position_attack_both_take_the_secondary() {
         assert!(matches!(machine(list, source).state, AiStateId::Idle));
     });
 }
+
+/// `AIAttackFireWeaponState::onExit` cancels a pre-attack only while the
+/// current weapon's `getStatus` is still `PRE_ATTACK`
+/// (`reference/ea-AIStates.cpp:5320-5336`). A weapon that has just fired is
+/// between shots, so the fire state's exit back to the aim keeps the frame
+/// its pre-attack finished, as the object CRC's weapon line records it. In
+/// 05-01-50 a SCUD launcher's weapon kept its `m_whenPreAttackFinished` of
+/// 13123 after firing in retail and lost it in the port.
+#[test]
+fn a_fired_weapon_keeps_its_pre_attack_frame_when_the_fire_state_exits() {
+    with_game(|list, ctx, own| {
+        let source = spawn(
+            list,
+            ctx,
+            b"ScudStormImmobileSource",
+            own,
+            [100.0, 100.0, 0.0],
+        );
+        let target = [400.0, 100.0, 0.0];
+        do_special_power_at_location(list, ctx, source, b"SuperweaponScudStorm", target).unwrap();
+
+        let mut fired_at = None;
+        for _ in 0..400 {
+            update_objects(list, ctx).unwrap();
+            if fired_at.is_none() && missile_count(list, ctx) > 0 {
+                fired_at = Some(weapon(list, source).last_fire_frame);
+            }
+            if fired_at.is_some() && attack_stage(list, source) != Some(AttackStage::Fire) {
+                break;
+            }
+        }
+        let fired_at = fired_at.expect("the first shot");
+        assert_ne!(
+            attack_stage(list, source),
+            Some(AttackStage::Fire),
+            "the fire state has exited after the shot"
+        );
+        let w = weapon(list, source);
+        assert_eq!(w.last_fire_frame, fired_at, "no second shot yet");
+        assert_eq!(
+            w.pre_attack_finished_frame, fired_at,
+            "the shot came as the pre-attack finished, and the exit keeps it"
+        );
+    });
+}

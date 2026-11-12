@@ -990,20 +990,23 @@ fn exit_sub_state(
                 ai_mut(list, object, module).locomotor_goal = LocomotorGoalType::None;
             }
         }
-        AttackStage::Fire => exit_fire_weapon(list, object),
+        AttackStage::Fire => exit_fire_weapon(list, object, ctx.frame),
         AttackStage::Pursue => chase::exit_pursue(list, object, module),
         AttackStage::Approach => chase::exit_approach(list, ctx, object, module)?,
     }
     Ok(())
 }
 
-/// `AIAttackFireWeaponState::onExit`.
-pub(super) fn exit_fire_weapon(list: &mut ObjectList, object: usize) {
+/// `AIAttackFireWeaponState::onExit`: a pre-attack the target left before
+/// the shot is cancelled, but only while the current weapon's `getStatus`
+/// is still `PRE_ATTACK` (`reference/ea-AIStates.cpp:5320-5336`). A weapon
+/// that has fired keeps its finished frame.
+pub(super) fn exit_fire_weapon(list: &mut ObjectList, object: usize, now: u32) {
     let o = &mut list.objects[object];
     o.status &= !(status_bit("IS_FIRING_WEAPON") | status_bit("IGNORING_STEALTH"));
     let current = o.weapon_set.current;
     if let Some(weapon) = o.weapon_set.weapons[current].as_mut() {
-        if weapon.pre_attack_finished_frame != 0 {
+        if weapon.get_status(now) == WeaponStatus::PreAttack {
             weapon.pre_attack_finished_frame = 0;
         }
     }
@@ -1119,7 +1122,7 @@ pub(crate) fn set_turret_target_position(
         _ => return,
     };
     let now = ctx.frame;
-    turret_exit(list, object, module, slot);
+    turret_exit(list, ctx.frame, object, module, slot);
     let status = if next == TurretState::Hold {
         ai_mut(list, object, module).turrets[slot]
             .as_mut()

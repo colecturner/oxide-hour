@@ -69,7 +69,7 @@ pub(crate) fn recenter_turret(
     module: usize,
     slot: usize,
 ) -> io::Result<()> {
-    turret_exit(list, object, module, slot);
+    turret_exit(list, ctx.frame, object, module, slot);
     turret(list, object, module, slot).state = TurretState::Recenter;
     turret_enter(list, ctx, object, module, slot)?;
     let now = ctx.frame;
