@@ -8413,6 +8413,16 @@ validation are not ported.
      and team states; the port kept running them, and at 19684 team 107's
      on-create guard made an extra draw. 05-01-50 now matches all 23161
      frames and 197 CRC checks.
+250. `StateMachine::isInGuardIdleState` asks the current state's
+     `isGuardIdle`, which only `AIGuardState` overrides (`AIGuard.h`), so a
+     retaliating guard (`AIGuardRetaliateState`) and the tunnel network's
+     guard are never guard-idle. The port counted a retaliating guard in its
+     idle stage, so `DeployStyleAIUpdate` unpacked the unit, and the deploy's
+     busy state kept the guard from scanning. In 00-31-22, Nuke Launcher
+     5325 reached its retaliate guard's idle at 16551; retail scanned at
+     16563 and attacked 5949, which failed at 16578 into Outer, GetCrate and
+     Return with a draw. 00-31-22's first recorded mismatch moves from 16600
+     to 18700.
 
 ## Evidence and limitations
 

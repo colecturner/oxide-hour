@@ -453,3 +453,127 @@ fn an_attack_follow_command_sets_the_current_weapon_s_shot_limit() {
     .unwrap();
     assert_eq!(shots(&list), 3, "the command's limit is set");
 }
+
+/// `AIStateMachine::isInGuardIdleState` asks the current state, and only
+/// `AIGuardState` overrides `isGuardIdle`: a unit retaliating
+/// (`AI_GUARD_RETALIATE`) is never guard-idle, even in its machine's idle
+/// state, so a deploy-style unit does not unpack there, and a deploy's busy
+/// temporary state does not keep its guard from scanning. A plain guard's
+/// idle unpacks.
+#[test]
+fn a_retaliating_deploy_style_unit_does_not_unpack_while_its_guard_idles() {
+    for retaliate in [true, false] {
+        let Game {
+            mut data,
+            mut players,
+            mut teams,
+        } = new_game();
+        players.players[1]
+            .relations
+            .insert(0, Relationship::Enemies);
+        let height_map = WorldHeightMap {
+            width: 81,
+            height: 41,
+            data: vec![0; 81 * 41],
+            boundaries: vec![(80, 40)],
+            ..WorldHeightMap::default()
+        };
+        let terrain = Terrain::new(&height_map, &[], false);
+        let mut list = ObjectList::default();
+        list.partition.init(&data.global_data, Some(&terrain));
+        let mine = players.players[1].default_team;
+        let theirs = players.players[0].default_team;
+        let mut random = Random::new(1);
+        let mut keys = std::mem::take(&mut data.name_keys);
+        let mut ctx = NewObjectContext {
+            things: &data.things,
+            locomotors: &data.locomotors,
+            players: &mut players,
+            teams: &mut teams,
+            name_keys: &mut keys,
+            random: &mut random,
+            enable_repulsors: false,
+            frame: 0,
+            base_regen_health_percent_per_second: 0.0,
+            force_idle_frames: 0,
+            base_value_per_supply_box: 100,
+            max_tunnel_capacity: 10,
+            upgrades: &data.upgrades,
+            commands: &data.commands,
+            ai_data: &data.ai_data,
+            weapons: &data.weapons,
+            ocls: &data.ocls,
+            fx_lists: &data.fx_lists,
+            crates: &data.crates,
+            ranks: &data.ranks,
+            special_powers: &data.special_powers,
+            sciences: &data.sciences,
+            armors: &data.armor,
+            player_templates: &data.player_templates,
+            body: BodyGlobals::new(&data.global_data),
+            minefield: MinefieldGlobals::new(&data.global_data),
+            terrain: Some(&terrain),
+            art: None,
+        };
+        pathfind::new_map(&mut list, &ctx);
+        let rocketeer = data.things.find_index(b"Rocketeer").unwrap();
+        let rookie = data.things.find_index(b"Rookie").unwrap();
+        let unit = new_object(&mut list, &mut ctx, rocketeer, mine, 0).unwrap();
+        let victim = new_object(&mut list, &mut ctx, rookie, theirs, 0).unwrap();
+        set_position(&mut list, &ctx, unit, [100.0, 200.0, 0.0]).unwrap();
+        set_position(&mut list, &ctx, victim, [700.0, 200.0, 0.0]).unwrap();
+        iron_dunes_logic::partition::update(&mut list, &mut ctx).unwrap();
+        update_objects(&mut list, &mut ctx).unwrap();
+        let module = pathfind::ai_module(&list, unit).unwrap();
+        let position = list.objects[unit].position;
+        if retaliate {
+            let id = list.objects[victim].id;
+            iron_dunes_logic::ai::guard::ai_guard_retaliate(
+                &mut list,
+                &mut ctx,
+                unit,
+                module,
+                id,
+                position,
+                CommandSource::Ai,
+            )
+            .unwrap();
+        } else {
+            iron_dunes_logic::ai::guard::ai_guard(
+                &mut list,
+                &mut ctx,
+                unit,
+                module,
+                iron_dunes_logic::module::GuardTarget::Position(position),
+                iron_dunes_logic::module::GuardMode::Normal,
+                CommandSource::Ai,
+            )
+            .unwrap();
+        }
+        destroy_object(&mut list, &mut ctx, victim).unwrap();
+        let state = |list: &ObjectList| match &list.objects[unit].modules[module].state {
+            ModuleState::Ai(state) => {
+                let idle = matches!(
+                    state.machine.as_ref().map(|m| &m.state),
+                    Some(AiStateId::Guard(g)) if g.stage == iron_dunes_logic::module::GuardStage::Idle
+                );
+                (idle, state.deploy_stage)
+            }
+            _ => unreachable!("an AI module"),
+        };
+        let mut idled = false;
+        let mut unpacked = false;
+        for _ in 0..60 {
+            iron_dunes_logic::partition::update(&mut list, &mut ctx).unwrap();
+            update_objects(&mut list, &mut ctx).unwrap();
+            let (idle, stage) = state(&list);
+            idled |= idle;
+            unpacked |= stage != DeployStage::ReadyToMove;
+        }
+        assert!(
+            idled,
+            "the guard (retaliate {retaliate}) reaches its idle state"
+        );
+        assert_eq!(unpacked, !retaliate, "retaliate {retaliate}");
+    }
+}

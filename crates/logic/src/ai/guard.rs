@@ -925,6 +925,12 @@ fn enter_stage(
             )
         }
         GuardStage::Return => {
+            crate::trace_obj!(
+                ctx.frame,
+                list.objects[object].id,
+                "guard enter Return retaliate {}",
+                guard(list, object, module).retaliate
+            );
             let rate = data.guard_enemy_return_scan_rate as i32;
             guard(list, object, module).next_scan_time =
                 now + ctx.random.inclusive_i32(0, rate) as u32;

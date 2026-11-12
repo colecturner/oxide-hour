@@ -36,11 +36,16 @@ fn is_in_attack_state(list: &mut ObjectList, object: usize, module: usize) -> bo
     }
 }
 
-/// `AIStateMachine::isInGuardIdleState`: the tunnel network's guard does not say.
+/// `AIStateMachine::isInGuardIdleState`: only `AIGuardState` overrides
+/// `State::isGuardIdle`, so neither the tunnel network's guard
+/// (`AITunnelNetworkGuardState`) nor the retaliating one
+/// (`AIGuardRetaliateState`) says it is idle, whatever its sub-state
+/// (`AIStateMachine.h`).
 fn is_in_guard_idle_state(list: &mut ObjectList, object: usize, module: usize) -> bool {
     matches!(
         &machine(list, object, module).state,
-        AiStateId::Guard(state) if !state.tunnel_network && state.stage == GuardStage::Idle
+        AiStateId::Guard(state)
+            if !state.tunnel_network && !state.retaliate && state.stage == GuardStage::Idle
     )
 }
 
