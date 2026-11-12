@@ -1224,6 +1224,14 @@ pub struct AttackState {
     /// `AITNGuardAttackAggressorState` attack keeps approaching a mobile
     /// victim (`AIGuard.cpp:840`, `AITNGuard.cpp:813`).
     pub follow: bool,
+    /// The goal of the machine running a nested `AIAttackState` (an attack
+    /// move's, hunt's or guard's sub-machine), kept apart from [`Self::goal`]
+    /// (`m_attackMachine`'s) only while they differ: the fire state's patch
+    /// 1.01 retarget (`AIStates.cpp:5289-5299`) points the attack machine at
+    /// a transferred victim, but `transferAttack` sets only the AI's own
+    /// machine goal, so the owning sub-machine still names the old victim
+    /// and `AIAttackState::update` ends the attack once that one is gone.
+    pub owner_goal: Option<crate::object::ObjectId>,
 }
 
 /// `AIMoveAndEvacuateState`.
@@ -1733,6 +1741,16 @@ impl AiState {
 
     /// `AIUpdateInterface::isMoving`: not idle, and with a locomotor goal
     /// or moving.
+    /// `setCanPathThroughUnits`: allowing it also clears the stuck flag
+    /// (`AIUpdate.h`), so a stuck unit told to path through others is no
+    /// longer stuck.
+    pub(crate) fn set_can_path_through_units(&mut self, can: bool) {
+        self.can_path_through_units = can;
+        if can {
+            self.is_blocked_and_stuck = false;
+        }
+    }
+
     pub fn is_moving(&self) -> bool {
         !self.is_idle() && (self.locomotor_goal != LocomotorGoalType::None || self.is_moving)
     }

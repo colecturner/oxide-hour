@@ -8302,6 +8302,52 @@ validation are not ported.
      move, busy, or leaving a tunnel by its exit path ignored another
      request from a unit it had last made way for. No corpus replay
      changes.
+243. `AIUpdateInterface::setCanPathThroughUnits(true)` also clears
+     `m_isBlockedAndStuck` (`AIUpdate.h:574`), and apart from the
+     constructor every write of `m_canPathThroughUnits` goes through it. The
+     port set the flag alone, so a unit made stuck while moving out of the
+     way (`AIMoveOutOfTheWayState::computePath` allows pathing through units
+     when stuck) stayed stuck. In 00-03-45, Quad Cannon 6179 became stuck at
+     16930. When its temporary state ended at 17145, its guard went
+     Return, Inner and then Outer, whose attack's `AIAttackPursueTargetState::computePath`
+     returned false for the stuck unit. Each nested check then bounced it
+     between aim, pursue and approach until the transition depth limit
+     failed the attack, and Return was entered again with an extra draw.
+     Retail's transition log (a `friend_checkForTransitions` hook) shows the
+     pursuit continuing at the third nested check. 00-03-45's first
+     recorded mismatch moves from 17200 to 18600.
+244. `SpecialAbilityUpdate::startPreparation` handles
+     `SPECIAL_BLACKLOTUS_CAPTURE_BUILDING` in the same case as
+     `SPECIAL_HACKER_DISABLE_BUILDING` and the two other Black Lotus hacks:
+     unless the target is allied it calls `createSpecialObject` (the
+     `BinaryDataStream`), and only once an object is made does it swap
+     UNPACKING for FIRING_A. The port gave the capture its own case, which
+     set FIRING_A and made no object. In Golden, Black Lotus 5255 finishes
+     unpacking at 24705, where retail allocates BinaryDataStream 6785, so
+     every later object id shifted. Golden's first recorded mismatch moves
+     from 24800 to 27700.
+245. A nested `AIAttackState` (an attack move's, hunt's or guard's) reads
+     its victim from the sub-machine that runs it, whose goal object
+     `AIUpdateInterface::transferAttack` does not change: it moves only
+     `m_currentVictimID`, the AI machine's own goal and the turrets
+     (`reference/community-AIUpdate.cpp:4200-4220`). The fire state's
+     patch 1.01 retarget then points the attack machine at the current
+     victim (`reference/community-AIStates.cpp:5289-5299`). So when a shot
+     kills a GLA building, the attack machine aims at the rebuild hole, but
+     the owner's goal is still the building. The next
+     `AIAttackState::update` finds that goal gone, calls
+     `notifyVictimIsDead` and succeeds
+     (`reference/community-AIStates.cpp:5643-5648`). The attack move's
+     sub-machine goes idle, drawing its idle offset, and a new attack's
+     `onEnter` resets `m_maxShotCount` to `NO_MAX_SHOTS_LIMIT`. The port
+     kept a single goal for both machines and went on firing at the hole.
+     `AttackState::owner_goal` now holds the owner's goal while the two
+     differ. In 15-07-24 at frame 15427, Colonel Burton 2263, attack-moving,
+     killed a Stinger site (its hole is 3556); retail drew an `AIIdleState`
+     offset between two dock approach searches, and Burton's sniper rifle
+     showed `m_maxShotCount` 2147483647 against the port's 2147483594.
+     15-07-24's first recorded mismatch moves from 15500 to 15800. The
+     other replays are unchanged.
 
 ## Evidence and limitations
 

@@ -400,7 +400,7 @@ pub fn ai_follow_waypoint_path_exact(
         let position = list.objects[object].position;
         offset = [position[0] - center[0], position[1] - center[1]];
     }
-    ai_mut(list, object, module).can_path_through_units = true;
+    ai_mut(list, object, module).set_can_path_through_units(true);
     let mut move_to = new_move_to(list, object, module, location, false);
     internal_on_enter(list, ctx, object, module, &mut move_to)?;
     set_path_from_waypoint(list, ctx, object, module, waypoint, offset)?;
@@ -464,7 +464,7 @@ pub(super) fn update_follow_exact(
     object: usize,
     module: usize,
 ) -> io::Result<()> {
-    ai_mut(list, object, module).can_path_through_units = true;
+    ai_mut(list, object, module).set_can_path_through_units(true);
     if internal_move_status(list, ctx, object, module)? != MoveStatus::Continue {
         exit_follow_exact(list, ctx, object, module);
         enter_idle(list, ctx, object, module);

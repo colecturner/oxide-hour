@@ -237,3 +237,35 @@ fn an_idle_dozer_moves_away_from_a_non_dozer() {
         assert!(is_moving_away(list, dozer));
     });
 }
+
+/// `AIMoveOutOfTheWayState::computePath`: a stuck unit moving out of the
+/// way paths through units from then on, and `setCanPathThroughUnits(true)`
+/// clears the stuck flag (`AIUpdate.h`), so a state entered next (an
+/// attack's pursuit, say) does not see it stuck.
+#[test]
+fn a_stuck_unit_moving_out_of_the_way_is_no_longer_stuck_once_it_paths_through_units() {
+    with_game(|list, ctx| {
+        let walker = spawn(list, ctx, b"Walker", [205.0, 205.0, 0.0]);
+        let mover = spawn(list, ctx, b"Walker", [305.0, 305.0, 0.0]);
+        update_objects(list, ctx).unwrap();
+        set_mover_path(list, mover);
+        let module = ai_module(list, walker).unwrap();
+        ai_move_away_from_unit(list, ctx, walker, module, mover).unwrap();
+        assert!(is_moving_away(list, walker));
+        let state = |list: &mut ObjectList| match &mut list.objects[walker].modules[module].state {
+            ModuleState::Ai(ai) => (ai.can_path_through_units, ai.is_blocked_and_stuck),
+            _ => unreachable!("an AI module"),
+        };
+        for _ in 0..3 {
+            if let ModuleState::Ai(ai) = &mut list.objects[walker].modules[module].state {
+                ai.is_blocked_and_stuck = true;
+            }
+            ctx.frame += 1;
+            update_objects(list, ctx).unwrap();
+            if state(list).0 {
+                break;
+            }
+        }
+        assert_eq!(state(list), (true, false));
+    });
+}

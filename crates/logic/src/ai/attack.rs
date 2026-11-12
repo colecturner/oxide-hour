@@ -773,6 +773,7 @@ fn on_enter_internal(
         stop_if_in_range: false,
         locked_weapon_on_enter: None,
         follow,
+        owner_goal: None,
     });
     let machine = ai_mut(list, object, module)
         .machine
@@ -891,6 +892,11 @@ fn sub_transitions_from(
     for depth in base + 1..MAX_TRANSITION_DEPTH {
         list.transition_depth = depth;
         let stage = attack(list, object, module).stage;
+        crate::trace_obj!(
+            ctx.frame,
+            list.objects[object].id,
+            "attack transition depth {depth} stage {stage:?} step {step:?}"
+        );
         match (step, stage) {
             (Step::Continue, AttackStage::Pursue | AttackStage::Approach) => {
                 return Ok(Step::Continue);
@@ -1591,7 +1597,24 @@ pub(super) fn fire_weapon(
                     .expect("a turret")
                     .target = current_victim;
             }
-            None => attack(list, object, module).goal = current_victim,
+            None => {
+                // `getMachine()->setGoalObject(getCurrentVictim())`: the
+                // attack machine's goal. A nested attack's owning machine
+                // keeps the victim it gave, which `AIAttackState::update`
+                // reads next.
+                let nested = !matches!(
+                    ai(list, object, module).machine.as_ref().map(|m| &m.state),
+                    Some(AiStateId::Attack(_))
+                );
+                let state = attack(list, object, module);
+                if nested && state.owner_goal.is_none() {
+                    state.owner_goal = Some(goal);
+                }
+                state.goal = current_victim;
+                if state.owner_goal == Some(current_victim) {
+                    state.owner_goal = None;
+                }
+            }
         }
     }
     let o = &mut list.objects[object];
@@ -2300,11 +2323,25 @@ pub(super) fn attack_step(
         };
         return sub_transitions(list, ctx, object, module, step);
     }
-    let victim = victim_of(list, object, module).filter(|&v| !list.objects[v].effectively_dead);
+    // `getMachineGoalObject()`: a nested attack's owning machine may still
+    // name the victim it gave after the fire state retargeted the attack
+    // machine; `m_attackMachine->setGoalObject(victim)` then follows it.
+    let owner_goal = attack(list, object, module).owner_goal;
+    let victim = match owner_goal {
+        Some(id) => list.find(id),
+        None => victim_of(list, object, module),
+    }
+    .filter(|&v| !list.objects[v].effectively_dead);
     let Some(victim) = victim else {
         super::jet::notify_victim_is_dead(list, ctx, object, module);
         return Ok(Step::Success);
     };
+    if owner_goal.is_some() {
+        let id = list.objects[victim].id;
+        let state = attack(list, object, module);
+        state.goal = id;
+        state.owner_goal = None;
+    }
     let id = list.objects[victim].id;
     ai_mut(list, object, module).current_victim = id;
     let team = list.objects[victim].team;

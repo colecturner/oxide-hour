@@ -823,8 +823,7 @@ pub(super) fn follow_path_on_enter(
     };
     if exit_production {
         let state = ai_mut(list, object, module);
-        state.can_path_through_units = true;
-        state.is_blocked_and_stuck = false;
+        state.set_can_path_through_units(true);
         adjusts = false;
     }
     let mut move_to = new_move_to(list, object, module, pos, adjusts);
@@ -3410,7 +3409,7 @@ pub(super) fn internal_move_status(
             // stuck unit pathing through units from now on.
             let ai_state = ai_mut(list, object, module);
             if ai_state.is_blocked_and_stuck {
-                ai_state.can_path_through_units = true;
+                ai_state.set_can_path_through_units(true);
             }
         } else {
             // computePath: request the path, then start the move; EA's
@@ -4281,7 +4280,7 @@ pub fn ai_move_away_from_unit(
     let path2 = path2.as_ref();
     let mut new_path = get_move_away_from_path(list, ctx, object, unit, &unit_path, path2)?;
     if new_path.is_none() && !ai(list, object, module).can_path_through_units {
-        ai_mut(list, object, module).can_path_through_units = true;
+        ai_mut(list, object, module).set_can_path_through_units(true);
         new_path = get_move_away_from_path(list, ctx, object, unit, &unit_path, path2)?;
     }
     let Some(new_path) = new_path else {
@@ -4356,7 +4355,7 @@ pub(super) fn out_of_the_way_on_enter(
     move_to.waiting_for_path = true;
     let state = ai_mut(list, object, module);
     if state.is_blocked_and_stuck {
-        state.can_path_through_units = true;
+        state.set_can_path_through_units(true);
     }
     internal_on_enter_after_path(list, object, module);
     Ok(move_to)

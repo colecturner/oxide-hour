@@ -157,7 +157,7 @@ pub(crate) fn update_dock(
     object: usize,
     module: usize,
 ) -> io::Result<()> {
-    ai_mut(list, object, module).can_path_through_units = true;
+    ai_mut(list, object, module).set_can_path_through_units(true);
     let status = update_stage(list, ctx, object, module)?;
     if check_transitions(list, ctx, object, module, status)? != Status::Continue {
         exit_dock_state(list, ctx, object, module);

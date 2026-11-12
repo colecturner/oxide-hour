@@ -151,9 +151,12 @@ fn trace_text(
         .as_ref()
         .map(|m| format!("{:?} temp {:?}", m.state, m.temporary))
         .unwrap_or_default();
-    machine.truncate(700);
+    machine.truncate(2000);
     Some(format!(
-        "victim {:?} source {:?} weapon {} {}",
+        "stuck {} waiting {} path {} victim {:?} source {:?} weapon {} {}",
+        state.is_blocked_and_stuck,
+        state.waiting_for_path,
+        state.path.is_some(),
         state.current_victim,
         state.last_command_source,
         list.objects[object].weapon_set.current,

@@ -1798,7 +1798,7 @@ fn enter_taxi(
 ) -> io::Result<Step> {
     let move_to = new_move_to(list, object, module, [0.0; 3], true);
     *machine_state_mut(list, object, module) = AiStateId::Taxi(TaxiState { move_to, mode });
-    ai_mut(list, object, module).can_path_through_units = true;
+    ai_mut(list, object, module).set_can_path_through_units(true);
     let jet = jet_state_mut(list, object, module);
     jet.takeoff_in_progress = mode != TaxiMode::ToParking;
     jet.landing_in_progress = mode == TaxiMode::ToParking;

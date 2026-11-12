@@ -703,6 +703,11 @@ fn transitions_from(
         list.transition_depth = depth;
         let state = guard(list, object, module);
         let (stage, retaliate) = (state.stage, state.retaliate);
+        crate::trace_obj!(
+            ctx.frame,
+            list.objects[object].id,
+            "guard transition depth {depth} stage {stage:?} step {step:?}"
+        );
         let next = if step == Step::Continue {
             let notices = if retaliate {
                 matches!(stage, GuardStage::Return | GuardStage::Idle)

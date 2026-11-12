@@ -472,14 +472,18 @@ pub(super) fn enter_pursue(
     let Some(weapon) = current_template(list, ctx, object) else {
         return Ok(Step::Failure);
     };
+    let id = list.objects[object].id;
     if !can_pursue(list, ctx, object, module, weapon, victim) {
+        crate::trace_obj!(ctx.frame, id, "pursue enter: cannot pursue");
         return Ok(Step::Success);
     }
     let Some(slot) = turret_for_current_weapon(list, ctx, object, module) else {
+        crate::trace_obj!(ctx.frame, id, "pursue enter: no turret");
         return Ok(Step::Success);
     };
     super::attack::set_attack_turret_target(list, ctx, object, module, slot, Some(victim));
     if !compute_pursue_path(list, ctx, object, module)? {
+        crate::trace_obj!(ctx.frame, id, "pursue enter: no path");
         return Ok(Step::Success);
     }
     internal_enter(list, ctx, object, module, AttackStage::Pursue)
@@ -1693,6 +1697,7 @@ pub fn ai_attack_position(
         stop_if_in_range: false,
         locked_weapon_on_enter: None,
         follow: false,
+        owner_goal: None,
     });
     {
         let state = ai_mut(list, object, module);
