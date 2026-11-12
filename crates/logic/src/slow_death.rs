@@ -689,6 +689,21 @@ fn begin_helicopter_slow_death(
     Ok(())
 }
 
+/// The helicopter's push along its spiral, `Cos(m_forwardAngle) *
+/// m_forwardSpeed` and `Sin(m_forwardAngle) * m_forwardSpeed`. `Cos` and
+/// `Sin` are `fld; fcos; ret` and `fld; fsin; ret` (`0x8c89d0`,
+/// `0x8c89c0` in the rng build), and the caller multiplies each result by
+/// `m_forwardSpeed` on the stack before storing it (`0x65bef7`-`0x65bf21`),
+/// so the product takes the unrounded extended sine and cosine.
+fn spiral_force(forward_angle: f32, forward_speed: f32) -> [f32; 3] {
+    let (sin, cos) = iron_dunes_core::fast_math::x87_sin_cos_ext(forward_angle);
+    [
+        iron_dunes_core::fast_math::x87_mul_ext(forward_speed, cos),
+        iron_dunes_core::fast_math::x87_mul_ext(forward_speed, sin),
+        0.0,
+    ]
+}
+
 /// `HelicopterSlowDeathBehavior::update`: the base's; then, until it hits
 /// the ground, it spins about itself (the spin ping-ponging between its
 /// least and most), is pushed along its spiral, and in time throws its
@@ -731,11 +746,7 @@ pub(crate) fn update_helicopter(
             }
             h.last_self_spin_update_frame = now;
         }
-        let force = [
-            iron_dunes_core::fast_math::x87_cos(h.forward_angle) * h.forward_speed,
-            iron_dunes_core::fast_math::x87_sin(h.forward_angle) * h.forward_speed,
-            0.0,
-        ];
+        let force = spiral_force(h.forward_angle, h.forward_speed);
         crate::physics::apply_motive_force_of(list, ctx, object, force);
         h.forward_angle += d.spiral_orbit_turn_rate * h.orbit_direction as f32;
         h.forward_speed *= d.spiral_orbit_forward_speed_damping;
@@ -1120,5 +1131,21 @@ mod tests {
         assert_eq!(modified_probability(10, 0, 0.0, 0.0), 10);
         assert_eq!(modified_probability(1, 0, 0.0, 0.0), 1);
         assert_eq!(modified_probability(10, 200, 100.0, 1.0), 12);
+    }
+
+    /// 05-01-50: Comanche 1291's spiral push at frames 11234 and 11235.
+    /// `Cos` and `Sin` leave the extended value on the stack and the push
+    /// multiplies it by the speed there; rounding the cosine and sine to
+    /// `Real` first gives `C0E6954F` and `4108E729`, which move the falling
+    /// helicopter one ulp off retail's x at frame 11380.
+    #[test]
+    fn a_helicopter_spiral_push_multiplies_the_extended_sine_and_cosine() {
+        let force = spiral_force(f32::from_bits(0x400F_248A), f32::from_bits(0x413A_A5E3));
+        assert_eq!(force[0].to_bits(), 0xC0E6_954E);
+        assert_eq!(force[1].to_bits(), 0x4112_C882);
+        let force = spiral_force(f32::from_bits(0x4014_5AFF), f32::from_bits(0x413A_A11C));
+        assert_eq!(force[0].to_bits(), 0xC0FD_AD7B);
+        assert_eq!(force[1].to_bits(), 0x4108_E728);
+        assert_eq!(force[2], 0.0);
     }
 }

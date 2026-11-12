@@ -7515,6 +7515,24 @@ validation are not ported.
      `isInAttackState`. 05-01-50's first recorded mismatch moves from
      10900 to 11400; the other replays are unchanged.
 
+202. `HelicopterSlowDeathBehavior::update` pushes a falling helicopter
+     along its spiral with `Cos(m_forwardAngle) * m_forwardSpeed` and
+     `Sin(m_forwardAngle) * m_forwardSpeed`
+     (`reference/community-HelicopterSlowDeathUpdate.cpp:357-361`). In the
+     rng build `Cos` and `Sin` are `fld; fcos; ret` and `fld; fsin; ret`
+     (`0x8c89d0`, `0x8c89c0`), and the caller multiplies each result by
+     `m_forwardSpeed` on the stack before it stores the force
+     (`0x65bef7`-`0x65bf21`). The product therefore takes the unrounded
+     extended cosine and sine. The port rounded both to `Real` first, so
+     the push differed by an ulp on many frames. In 05-01-50, Comanche 1291
+     was shot down at frame 11233; its x push at 11234 was `C0E6954F` in
+     the port against `C0E6954E`. The hidden velocity difference moved its
+     x one ulp off retail's at frame 11380, which the rng oracle's
+     per-frame object CRC shows (a brute force of the transform hash
+     gives retail's x as `44E22DA5`). The RNG logs matched through 11405.
+     05-01-50's first recorded mismatch moves from 11400 to 12600; the
+     other replays are unchanged.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from
