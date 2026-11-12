@@ -182,6 +182,7 @@ pub fn ai_attack_team(
         next_enemy_scan_time: 0,
         goal: INVALID_ID,
         attack: None,
+        idle_inited: false,
     }));
     let goal = choose_victim(list, ctx, object, module)?
         .map_or(INVALID_ID, |victim| list.objects[victim].id);
@@ -261,6 +262,7 @@ fn enter(
         next_enemy_scan_time,
         goal: INVALID_ID,
         attack: None,
+        idle_inited: false,
     }));
     enter_attack(list, ctx, object, module)?;
     wake_up_now(list, ctx, object, module);
@@ -289,7 +291,9 @@ fn end_attack(
     module: usize,
 ) -> io::Result<()> {
     exit_attack(list, ctx, object, module)?;
-    hunt(list, object, module).attack = None;
+    let state = hunt(list, object, module);
+    state.attack = None;
+    state.idle_inited = true;
     let now = ctx.frame;
     let force_idle_frames = ctx.force_idle_frames;
     ctx.random.inclusive_i32(0, IDLE_COUNTDOWN_DELAY);
@@ -413,12 +417,28 @@ pub(super) fn update(
             return leave(list, ctx, object, module);
         }
     }
-    if hunt(list, object, module).attack.is_some()
-        && attack_step(list, ctx, object, module)? != Step::Continue
-    {
-        end_attack(list, ctx, object, module)?;
+    if hunt(list, object, module).attack.is_some() {
+        if attack_step(list, ctx, object, module)? != Step::Continue {
+            end_attack(list, ctx, object, module)?;
+        }
+    } else {
+        update_idle(list, object, module);
     }
     Ok(())
+}
+
+/// The sub-machine's `AIIdleState::update`, which looks for no targets:
+/// only `doInitIdleState`, once after going idle. The outer machine is not
+/// idle, so it just clears the locomotor goal and the current victim; a jet
+/// whose attack ended stops flying at its target and circles.
+fn update_idle(list: &mut ObjectList, object: usize, module: usize) {
+    let state = hunt(list, object, module);
+    if !state.idle_inited {
+        return;
+    }
+    state.idle_inited = false;
+    super::jet::set_locomotor_goal_none(list, object, module);
+    ai_mut(list, object, module).current_victim = INVALID_ID;
 }
 
 /// `AIAttackSquadState::update`: an attack going on carries on. Otherwise the

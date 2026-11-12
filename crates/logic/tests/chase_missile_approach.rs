@@ -16,7 +16,9 @@ use iron_dunes_logic::death::status_bit;
 use iron_dunes_logic::frame::update_objects;
 use iron_dunes_logic::locomotor::PRECISE_Z_POS;
 use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{AiStateId, AttackStage, CommandSource, ModuleState};
+use iron_dunes_logic::module::{
+    AiStateId, AttackStage, CommandSource, LocomotorGoalType, ModuleState,
+};
 use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
 use iron_dunes_logic::partition;
 use iron_dunes_logic::pathfind;
@@ -93,6 +95,24 @@ Object TestHunter
   Locomotor = SET_NORMAL Legs
   WeaponSet
     Weapon = PRIMARY AntiAirGun
+  End
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  Geometry = BOX
+  GeometryMajorRadius = 4.0
+  GeometryMinorRadius = 4.0
+  GeometryHeight = 4.0
+End
+Object TestGroundHunter
+  KindOf = VEHICLE
+  VisionRange = 200.0
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Locomotor = SET_NORMAL Legs
+  WeaponSet
+    Weapon = PRIMARY Gun
   End
   Body = ActiveBody ModuleTag_Body
     MaxHealth = 100.0
@@ -513,5 +533,80 @@ fn a_computer_attack_still_leaves_an_airborne_aircraft_alone() {
             ),
             "the non-hunting attack left the aircraft alone"
         );
+    });
+}
+
+/// The hunt's `AIAttackThenIdleStateMachine` goes to its own idle state when
+/// an attack ends, and that state's first update (`doInitIdleState`) clears
+/// the locomotor goal and current victim even though the outer machine is
+/// hunting (`reference/community-AIStates.cpp:1340-1389`, `:7301`). A jet
+/// whose attack ended then circles rather than flying on at its target.
+#[test]
+fn a_hunts_idle_sub_state_clears_the_locomotor_goal_on_its_first_update() {
+    with_game(|list, ctx, human, computer| {
+        let hunter = spawn(
+            list,
+            ctx,
+            b"TestGroundHunter",
+            computer,
+            [100.0, 100.0, 0.0],
+        );
+        let tank = spawn(list, ctx, b"TestTank", human, [500.0, 100.0, 0.0]);
+        pathfind::new_map(list, ctx);
+        partition::update(list, ctx).unwrap();
+        let module = ai_module(list, hunter);
+        ai_hunt(list, ctx, hunter, module, CommandSource::Script).unwrap();
+        let hunt = |list: &ObjectList| match &ai_state(list, hunter)
+            .machine
+            .as_ref()
+            .expect("a machine")
+            .state
+        {
+            AiStateId::Hunt(hunt) => hunt.clone(),
+            other => panic!("not hunting: {other:?}"),
+        };
+        let mut moving = false;
+        for _ in 0..90 {
+            update_objects(list, ctx).unwrap();
+            ctx.frame += 1;
+            if hunt(list).attack.is_some()
+                && ai_state(list, hunter).locomotor_goal != LocomotorGoalType::None
+            {
+                moving = true;
+                break;
+            }
+        }
+        assert!(moving, "the hunter moves on its victim");
+        // The victim gone: the attack ends in the next update, before the
+        // hunt's next scan.
+        let scan = hunt(list).next_enemy_scan_time;
+        list.objects[tank].effectively_dead = true;
+        let mut ended = false;
+        while ctx.frame + 1 < scan {
+            update_objects(list, ctx).unwrap();
+            ctx.frame += 1;
+            if hunt(list).attack.is_none() {
+                ended = true;
+                break;
+            }
+        }
+        assert!(ended, "the attack ended before the next scan");
+        assert!(hunt(list).idle_inited);
+        // Force a locomotor goal the idle state's first update must clear.
+        let ai_module = ai_module(list, hunter);
+        let iron_dunes_logic::module::ModuleState::Ai(state) =
+            &mut list.objects[hunter].modules[ai_module].state
+        else {
+            unreachable!()
+        };
+        state.locomotor_goal = LocomotorGoalType::PositionExplicit([500.0, 100.0, 0.0]);
+        assert!(ctx.frame + 1 < scan, "no scan in the next update");
+        update_objects(list, ctx).unwrap();
+        assert_eq!(
+            ai_state(list, hunter).locomotor_goal,
+            LocomotorGoalType::None,
+            "the idle sub-state's first update cleared the locomotor goal"
+        );
+        assert!(!hunt(list).idle_inited);
     });
 }

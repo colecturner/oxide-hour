@@ -1311,6 +1311,9 @@ pub struct HuntState {
     pub next_enemy_scan_time: u32,
     pub goal: crate::object::ObjectId,
     pub attack: Option<Box<AttackState>>,
+    /// The machine's `AIIdleState::m_inited`: set when it goes idle, and
+    /// cleared by the idle state's first update (`doInitIdleState`).
+    pub idle_inited: bool,
 }
 
 /// The states of `AttackStateMachine`.

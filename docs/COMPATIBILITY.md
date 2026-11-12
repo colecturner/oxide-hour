@@ -8560,6 +8560,19 @@ validation are not ported.
      first transform now matches the oracle's bit for bit (or16 rng XF
      log, frame 20312, object 8785). 00-31-22's first recorded mismatch
      moves from 20400 to 22300.
+261. `AIHuntState` and `AIAttackAreaState` run an `AIAttackThenIdleStateMachine`
+     whose idle state (`DO_NOT_LOOK_FOR_TARGETS`) is entered when an attack
+     ends. Its first update calls `doInitIdleState`, which, the outer machine
+     not being idle, skips the ground fix-up but still ends with
+     `setLocomotorGoalNone` and `setCurrentVictim(nullptr)`
+     (`AIStates.cpp:1340-1389`, `:1395-1398`); the hunt calls the sub-machine
+     every frame (`:7301`). The port's hunt idle did nothing, so the
+     locomotor goal of the ended attack stayed. In 15-07-24, the attacks of
+     MiG 5052 and two other hunters on Stinger Site 251 ended at 17870; at
+     17871 retail's MiG lost its goal and turned at its full rate to circle,
+     while the port's kept flying at the victim's old position, and its
+     transform differed from 17872. 15-07-24's first recorded mismatch moves
+     from 17900 to 21500.
 
 ## Evidence and limitations
 
