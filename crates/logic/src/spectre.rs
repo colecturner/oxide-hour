@@ -8,7 +8,7 @@
 //! own copy of the power. `SpectreGunshipUpdate`: the gunship's insertion
 //! arc, its orbit, its gattling's strafe and the howitzer barrage that
 //! follows, and its departure. The radius decals, the door and afterburner
-//! model conditions, the selection, the sounds and the smoke particle
+//! model conditions, the sounds and the smoke particle
 //! systems are the client's; the logic state, the AI goals and orders, the
 //! disabledness and the howitzer shots are here.
 
@@ -350,7 +350,12 @@ pub(crate) fn deployment_initiate_intent(
             initial,
             command_options,
         )?;
-        // `TheGameLogic->selectObject` is the local player's UI.
+        // Make the gunship selected for the command centre's controller.
+        // `selectObject` builds and destroys a temporary AI group, which
+        // takes a group id, and replaces that player's selection
+        // (`SpectreGunshipDeploymentUpdate.cpp:245`).
+        let player = controlling_player(list, ctx, object);
+        crate::dispatch::selection::select_object(list, ctx, gunship, true, player);
     }
     crate::special_power::mark_triggered_at(list, ctx, object, power, Some(initial))?;
     Ok(true)

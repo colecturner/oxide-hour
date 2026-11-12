@@ -347,7 +347,7 @@ fn add_group_to_current_selection(list: &mut ObjectList, player: usize, group: u
 /// `GameLogic::selectObject` (`reference/.../GameLogic/System/GameLogic.cpp:
 /// 2619-2668`). `playerMask` is always one player here (`getPlayerMask`
 /// `1 << playerIndex`), so the mask loop is this single iteration.
-fn select_object(
+pub(crate) fn select_object(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,

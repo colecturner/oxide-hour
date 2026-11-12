@@ -8229,6 +8229,17 @@ validation are not ported.
      move and drew one more idle offset than retail. Golden's first
      recorded mismatch moves from 21200 to 21900.
 
+237. `SpectreGunshipDeploymentUpdate` ends by selecting the new gunship
+     for the command centre's controller
+     (`SpectreGunshipDeploymentUpdate.cpp:245`). The port treated this as
+     client work, but `GameLogic::selectObject` creates and destroys a
+     temporary `AIGroup`, which advances `m_nextGroupID`, and replaces the
+     player's logic selection (`GameLogic.cpp:2619-2666`). In 00-41-30 at
+     frame 21610 an AI player's gunship arrived; from then on retail's AI
+     group ids, which the logic CRC includes, ran one ahead of the port's.
+     00-41-30's first recorded mismatch moves from 21700 to 22000, and
+     05-01-50's from 19300 to 19600.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from

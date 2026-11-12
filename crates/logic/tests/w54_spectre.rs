@@ -1168,3 +1168,49 @@ fn wrong_power_is_declined_and_a_second_intent_replaces_the_gattling_id() {
         assert_ne!(list.objects[second].disabled_mask & (1 << 4), 0);
     });
 }
+
+/// `SpectreGunshipDeploymentUpdate` ends by selecting the new gunship for
+/// the command centre's controller (`SpectreGunshipDeploymentUpdate.cpp:
+/// 245`). `GameLogic::selectObject` builds and destroys a temporary AI
+/// group, so the group counter moves, and the player's selection becomes
+/// the gunship alone. In 00-41-30 at frame 21610 retail's group ids ran one
+/// ahead of the port's after an AI player's gunship arrived.
+#[test]
+fn the_deployed_gunship_is_selected_for_its_player() {
+    with_game(|list, ctx, player| {
+        let team = ctx.players.players[player].default_team.unwrap();
+        let center = spawn(
+            list,
+            ctx,
+            b"AirF_AmericaCommandCenter",
+            team,
+            [500.0, 500.0, 0.0],
+        );
+        grant_deployment_sciences(list, ctx, center, player);
+        let groups_before = list.ai_groups.next_group_id();
+        iron_dunes_logic::special_power::do_special_power_at_location(
+            list,
+            ctx,
+            center,
+            b"AirF_SuperweaponSpectreGunship",
+            [200.0, 300.0, 0.0],
+        )
+        .unwrap();
+        let ship = (0..list.objects.len())
+            .find(|&o| {
+                list.objects[o].id != INVALID_ID
+                    && ctx.things.templates[list.objects[o].template].name
+                        == b"AirF_AmericaJetSpectreGunship3"
+            })
+            .expect("a gunship");
+        assert!(
+            list.ai_groups.next_group_id() > groups_before,
+            "selecting the gunship takes a group id"
+        );
+        assert_eq!(
+            list.selections.current(player).map(|s| s.ids().to_vec()),
+            Some(vec![list.objects[ship].id]),
+            "the player's selection is the gunship"
+        );
+    });
+}
