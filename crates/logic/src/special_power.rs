@@ -965,16 +965,22 @@ fn initiate_intent_to_do_special_power(
                 if d.special_power.as_deref() != Some(power) {
                     false
                 } else {
-                    let ModuleState::MissileLauncher(state) =
-                        &mut list.objects[object].modules[module].state
-                    else {
+                    let o = &mut list.objects[object];
+                    let ModuleState::MissileLauncher(state) = &mut o.modules[module].state else {
                         unreachable!("a MissileLauncherBuildingUpdate");
                     };
                     // `DOOR_WAITING_TO_CLOSE` times out from
                     // `DoorWaitOpenTime` alone; `switchToState` reads the
                     // ready frame only for the opening and closing states,
                     // so this placeholder is never read.
-                    switch_door(state, DoorState::WaitingToClose, d, 0, now);
+                    switch_door(
+                        state,
+                        &mut o.module_conditions,
+                        DoorState::WaitingToClose,
+                        d,
+                        0,
+                        now,
+                    );
                     true
                 }
             }
@@ -2603,13 +2609,15 @@ pub struct MissileLauncherState {
     pub special_power_module: Option<usize>,
 }
 
-/// `switchToState`: the door's model conditions, effects and sounds are
-/// the client's. An opening door times out a frame before the power is
-/// ready, and a closing door within half the time to it. Waiting to close
-/// follows `initiate_intent_to_do_special_power`, and closing follows that
-/// wait.
+/// `switchToState`: the door's `DOOR_1_*` model conditions are cleared and
+/// set (they pick the launch bone `NeutronMissileUpdate::doLaunch` finds);
+/// its effects, sounds and animation length are the client's. An opening
+/// door times out a frame before the power is ready, and a closing door
+/// within half the time to it. Waiting to close follows
+/// `initiate_intent_to_do_special_power`, and closing follows that wait.
 fn switch_door(
     state: &mut MissileLauncherState,
+    conditions: &mut u128,
     dst: DoorState,
     data: &MissileLauncherBuildingUpdateModuleData,
     ready_frame: u32,
@@ -2618,6 +2626,19 @@ fn switch_door(
     if state.door_state == dst {
         return;
     }
+    let door = |name| crate::art::condition_bit(name);
+    let all = door("DOOR_1_WAITING_TO_CLOSE")
+        | door("DOOR_1_CLOSING")
+        | door("DOOR_1_OPENING")
+        | door("DOOR_1_WAITING_OPEN");
+    // Each state clears the other three and sets its own; closed sets none.
+    let set = match dst {
+        DoorState::Closed => 0,
+        DoorState::Opening => door("DOOR_1_OPENING"),
+        DoorState::Open => door("DOOR_1_WAITING_OPEN"),
+        DoorState::WaitingToClose => door("DOOR_1_WAITING_TO_CLOSE"),
+        DoorState::Closing => door("DOOR_1_CLOSING"),
+    };
     match dst {
         DoorState::Closed => {
             state.timeout_frame = 0;
@@ -2646,6 +2667,7 @@ fn switch_door(
         }
     }
     state.door_state = dst;
+    *conditions = (*conditions & !all) | set;
 }
 
 /// `MissileLauncherBuildingUpdate::update`, every frame: nothing under
@@ -2668,6 +2690,7 @@ pub(crate) fn update_missile_launcher(
         unreachable!("a MissileLauncherBuildingUpdate");
     };
     let mut state = state.clone();
+    let mut conditions = o.module_conditions;
     if state.special_power_module.is_none() {
         let wanted = data
             .special_power
@@ -2694,15 +2717,31 @@ pub(crate) fn update_missile_launcher(
         let when_to_start_opening = ready_frame.saturating_sub(data.door_open_time);
         if state.timeout_frame != 0 && now > state.timeout_frame {
             let dst = state.timeout_state;
-            switch_door(&mut state, dst, data, ready_frame, now);
+            switch_door(&mut state, &mut conditions, dst, data, ready_frame, now);
         }
         if state.door_state != DoorState::Open && timer.is_ready(power, Some(&mut *player), now)? {
-            switch_door(&mut state, DoorState::Open, data, ready_frame, now);
+            switch_door(
+                &mut state,
+                &mut conditions,
+                DoorState::Open,
+                data,
+                ready_frame,
+                now,
+            );
         } else if state.door_state == DoorState::Closed && now >= when_to_start_opening {
-            switch_door(&mut state, DoorState::Opening, data, ready_frame, now);
+            switch_door(
+                &mut state,
+                &mut conditions,
+                DoorState::Opening,
+                data,
+                ready_frame,
+                now,
+            );
         }
     }
-    let ModuleState::MissileLauncher(s) = &mut list.objects[object].modules[module].state else {
+    let o = &mut list.objects[object];
+    o.module_conditions = conditions;
+    let ModuleState::MissileLauncher(s) = &mut o.modules[module].state else {
         unreachable!("a MissileLauncherBuildingUpdate");
     };
     *s = state;

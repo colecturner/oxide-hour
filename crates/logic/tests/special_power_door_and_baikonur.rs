@@ -12,6 +12,7 @@ use iron_dunes_core::random::Random;
 use iron_dunes_data::GameData;
 use iron_dunes_formats::ini::{engine_ini_crc, LoadType};
 use iron_dunes_formats::vfs::FileSystem;
+use iron_dunes_logic::art::condition_bit;
 use iron_dunes_logic::body::BodyGlobals;
 use iron_dunes_logic::destroy::{destroy_object, process_destroy_list};
 use iron_dunes_logic::frame::update_objects;
@@ -464,6 +465,21 @@ fn timer_mut(list: &mut ObjectList, object: usize) -> &mut SpecialPowerTimer {
         .expect("a SpecialPowerModule")
 }
 
+/// The launcher's `DOOR_1_*` model conditions, which `switchToState`
+/// clears and sets with each door state.
+fn door_conditions(list: &ObjectList, object: usize) -> u128 {
+    let all = [
+        "DOOR_1_OPENING",
+        "DOOR_1_WAITING_OPEN",
+        "DOOR_1_WAITING_TO_CLOSE",
+        "DOOR_1_CLOSING",
+    ]
+    .map(condition_bit)
+    .iter()
+    .fold(0, |a, b| a | b);
+    list.objects[object].module_conditions & all
+}
+
 fn door(list: &ObjectList, object: usize) -> &MissileLauncherState {
     list.objects[object]
         .modules
@@ -490,6 +506,10 @@ fn a_fired_missile_launcher_waits_then_closes_its_open_door() {
         // The update pops a ready power's closed door open.
         update_objects(list, ctx).unwrap();
         assert_eq!(door(list, pad).door_state, DoorState::Open);
+        assert_eq!(
+            door_conditions(list, pad),
+            condition_bit("DOOR_1_WAITING_OPEN")
+        );
 
         let fire_frame = ctx.frame;
         do_special_power_at_location(
@@ -504,6 +524,12 @@ fn a_fired_missile_launcher_waits_then_closes_its_open_door() {
         assert_eq!(state.door_state, DoorState::WaitingToClose);
         assert_eq!(state.timeout_frame, fire_frame + DOOR_WAIT_FRAMES);
         assert_eq!(state.timeout_state, DoorState::Closing);
+        // The neutron missile's first update finds its launch bone in the
+        // waiting-to-close state's model, so the condition must be set.
+        assert_eq!(
+            door_conditions(list, pad),
+            condition_bit("DOOR_1_WAITING_TO_CLOSE")
+        );
         assert_eq!(
             timer(list, pad).available_on_frame,
             fire_frame + NEUTRON_RELOAD_FRAMES,
@@ -521,8 +547,10 @@ fn a_fired_missile_launcher_waits_then_closes_its_open_door() {
                 assert_eq!(now, fire_frame + DOOR_WAIT_FRAMES + 1);
                 assert_eq!(state.timeout_frame, now + DOOR_CLOSING_FRAMES);
                 assert_eq!(state.timeout_state, DoorState::Closed);
+                assert_eq!(door_conditions(list, pad), condition_bit("DOOR_1_CLOSING"));
             }
             if state.door_state == DoorState::Closed {
+                assert_eq!(door_conditions(list, pad), 0);
                 let closing = closing_frame.expect("the door started closing");
                 assert_eq!(now, closing + DOOR_CLOSING_FRAMES + 1);
                 return;

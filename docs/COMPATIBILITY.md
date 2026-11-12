@@ -8541,6 +8541,25 @@ validation are not ported.
      `canDoSpecialPowerAtObject`) still check only the science. Golden's
      first recorded mismatch moves from 28000 (recorded 28027) to 28800
      (recorded 28834).
+260. `MissileLauncherBuildingUpdate::switchToState` ends with
+     `getObject()->clearAndSetModelConditionFlags(clr, set)`: each door
+     state clears the other `DOOR_1_OPENING` / `DOOR_1_WAITING_OPEN` /
+     `DOOR_1_WAITING_TO_CLOSE` / `DOOR_1_CLOSING` conditions and sets its
+     own (`DOOR_CLOSED` sets none). The port treated them as client state,
+     but `NeutronMissileUpdate::doLaunch` resolves the missile's launch
+     transform with `getProjectileLaunchOffset(PRIMARY, 0,
+     TURRET_INVALID)` against the launcher's current condition state. The
+     silo has fired, so it is in `DOOR_1_WAITING_TO_CLOSE`, whose model
+     (`NBNMissle_A3`) carries `WeaponLaunchBone = PRIMARY RockPos`.
+     Without the condition the port picked the `NONE` state, found no
+     launch bone and launched from the silo's own transform (identity
+     offset). That left the missile about 21 units off and lying on its
+     side, rather than standing upright at RockPos01. `switch_door` now
+     applies the conditions to the object's `module_conditions`, both from
+     the update and from `initiateIntentToDoSpecialPower`. The missile's
+     first transform now matches the oracle's bit for bit (or16 rng XF
+     log, frame 20312, object 8785). 00-31-22's first recorded mismatch
+     moves from 20400 to 22300.
 
 ## Evidence and limitations
 
