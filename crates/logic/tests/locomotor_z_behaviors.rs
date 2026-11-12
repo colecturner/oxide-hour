@@ -6,6 +6,7 @@ use iron_dunes_core::dict::{Dict, DictValue};
 use iron_dunes_core::random::Random;
 use iron_dunes_data::GameData;
 use iron_dunes_formats::ini::LoadType;
+use iron_dunes_logic::ai::layer_height;
 use iron_dunes_logic::ai_player::new_map;
 use iron_dunes_logic::body::BodyGlobals;
 use iron_dunes_logic::frame::update_objects;
@@ -401,5 +402,20 @@ fn a_fixed_relative_unit_is_placed_over_the_tallest_structure_only() {
         // The ground is z 0 and the structure's top is 40 above it.
         assert_eq!(list.objects[unit].position, [205.0, 205.0, 50.0]);
         assert_eq!(next_ai_frame(list, unit), 2);
+    });
+}
+
+#[test]
+fn a_bridge_layer_s_height_off_the_bridge_is_the_ground_s() {
+    with_bridge(16, 20.0, |list, ctx| {
+        let deck = list.bridges[0].layer;
+        // On the deck its layer's height is the deck's.
+        assert_eq!(layer_height(list, ctx, 205.0, 205.0, deck).unwrap(), 20.0);
+        // `getLayerHeight` clips by default (`findBridgeLayerAt` with
+        // `isPointOnBridge`), so a point on the layer but off the deck,
+        // such as a scattered shot's landing point near a unit on the
+        // bridge, is on the ground (raw 16 is z 10).
+        assert_eq!(layer_height(list, ctx, 205.0, 260.0, deck).unwrap(), 10.0);
+        assert_eq!(layer_height(list, ctx, 355.0, 205.0, deck).unwrap(), 10.0);
     });
 }

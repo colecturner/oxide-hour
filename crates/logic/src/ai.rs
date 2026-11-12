@@ -153,7 +153,8 @@ fn trace_text(
         .unwrap_or_default();
     machine.truncate(2000);
     Some(format!(
-        "stuck {} waiting {} path {} victim {:?} source {:?} weapon {} {}",
+        "{} stuck {} waiting {} path {} victim {:?} source {:?} weapon {} {}",
+        String::from_utf8_lossy(&ctx.things.templates[list.objects[object].template].name),
         state.is_blocked_and_stuck,
         state.waiting_for_path,
         state.path.is_some(),
@@ -1907,7 +1908,9 @@ pub(crate) fn handle_behavior_z(
                 if layer == LAYER_GROUND {
                     layer = highest_layer_for_destination(list, ctx, pos)?;
                 }
-                let surface = layer_height(list, ctx, pos[0], pos[1], layer)?;
+                // "Return the height, even if off the edge of the bridge
+                // proper" (`Locomotor.cpp`, `clip = false`).
+                let surface = unclipped_layer_height(list, ctx, pos[0], pos[1], layer)?;
                 let mut preferred = locomotor.preferred_height + surface;
                 if precise {
                     preferred = goal[2];
@@ -2028,10 +2031,23 @@ pub(crate) fn clipped_layer_height(
     Ok(height)
 }
 
-/// `W3DTerrainLogic::getLayerHeight`, unclipped: the ground's height,
+/// `W3DTerrainLogic::getLayerHeight` with its default `clip`: only a
+/// bridge (or wall) the point is on raises the height above the ground.
+pub fn layer_height(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    x: f32,
+    y: f32,
+    layer: u8,
+) -> io::Result<f32> {
+    clipped_layer_height(&list.bridges, &list.pathfinder, ctx, x, y, layer)
+}
+
+/// `W3DTerrainLogic::getLayerHeight`, unclipped (`clip` false, only
+/// `Z_SMOOTH_RELATIVE_TO_HIGHEST_LAYER` asks for it): the ground's height,
 /// or a bridge's layer's (its first bridge's, wherever the point is)
 /// where it is above the ground; the walls' height on their layer.
-pub(crate) fn layer_height(
+pub(crate) fn unclipped_layer_height(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     x: f32,

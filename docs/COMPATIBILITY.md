@@ -8348,6 +8348,57 @@ validation are not ported.
      showed `m_maxShotCount` 2147483647 against the port's 2147483594.
      15-07-24's first recorded mismatch moves from 15500 to 15800. The
      other replays are unchanged.
+246. `Object::onContainedBy` masks a rider only when its container
+     `isEnclosingContainerFor` it, and clears `OBJECT_STATUS_MASKED`
+     otherwise; `GarrisonContain` answers with its module's
+     `IsEnclosingContainer` (`GarrisonContain.h:120`). The port's
+     `add_to_garrison` always masked the rider, so an `AmericaFireBase`
+     (`IsEnclosingContainer = No`) hid its Pathfinder from
+     `findClosestEnemy`. In 00-41-30 at frame 22847, hunting Tunnel Defender
+     5795 scored Patriot 3837 (priority 29, distance modifier 4) and
+     Pathfinder 4388 in FireBase 2971 (30, modifier 5) equal, and the tie
+     went to the higher priority, 4388; the port chose 3837 and its attack
+     path searched toward the wrong goal cell. 00-41-30's first recorded
+     mismatch moves from 22900 to 26200.
+247. `W3DModelDraw.h` defines `CACHE_ATTACH_BONE` ("helps solve a
+     projectile-launch-offset problem for double-upgraded technicals"), so
+     `W3DModelDraw::getProjectileLaunchOffset` does not move the launch
+     transform to the bone its module is attached to
+     (`AttachToBoneInAnotherModule`). Instead the cached
+     `getAttachToDrawableBoneOffset` (that bone's pristine translation,
+     unturned, or zero when the drawable lacks it) is added to the turret's
+     turn and pitch positions
+     (`reference/ea-W3DModelDraw.cpp`, `getProjectileLaunchOffset` and
+     `W3DModelDrawModuleData::getAttachToDrawableBoneOffset`). The port had
+     the `#else` branch: it added the bone's translation, turned by the
+     drawable's orientation, to the launch transform, and turned the turret
+     about its unmoved bone. In 18-13-02 at frame 15838, crate-upgraded
+     Technical 625 (gun module attached to the truck's `Dum_Turret`) fired
+     TechnicalCannonWeapon from Muzzle02. Retail's GenericTankShell 4323
+     starts at the chassis plus Muzzle02 turned by the 180-degree art angle;
+     the port's started 8.6 units further forward and 2.9 higher, so the
+     shell's path and later draws diverged. The cache is per module data
+     and set on first use; the port reads the bone each time, which differs
+     only if the attach module's state changes the bone. 18-13-02's first
+     recorded mismatch moves from 15900 to 19200. Not ported:
+     `Object::getSingleLogicalBonePositionOnTurret` would get the same
+     offset in its turret position from `getProjectileLaunchOffset`.
+248. `W3DTerrainLogic::getLayerHeight` clips by default (`clip = true` in
+     `TerrainLogic.h`): a bridge raises a layer's height only where
+     `findBridgeLayerAt` finds the point on it (`isPointOnBridge`).
+     Elsewhere the result is the ground's height. The only caller that
+     passes `clip = false` is `Locomotor::handleBehaviorZ`'s
+     `Z_SMOOTH_RELATIVE_TO_HIGHEST_LAYER` ("return the height, even if off
+     the edge of the bridge proper"). The port's `ai::layer_height` took
+     any bridge of the layer wherever the point was. It now clips, and
+     `unclipped_layer_height` serves that one locomotor case. In 00-31-22
+     at frame 15433, Tank Hunter 989 fired at 3752, which was on a bridge
+     layer. The scatter moved the landing point (1547.6, 1291.6) off the
+     deck: retail aimed at the ground there (z 44.866, plus the missile's
+     10-unit approach height), and the port aimed at the deck's plane
+     (z 46.061). TankHunterMissile 5227 thrusts toward its goal once it
+     may turn, so at 15439 its acceleration differed. 00-31-22's first
+     recorded mismatch moves from 15500 to 16600.
 
 ## Evidence and limitations
 
