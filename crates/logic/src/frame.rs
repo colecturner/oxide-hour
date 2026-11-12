@@ -748,7 +748,12 @@ pub fn update_sleepy_modules(
         let disabled = list.objects[at.object].disabled_mask;
         let mut sleep = UPDATE_SLEEP_NONE;
         if disabled == 0 || disabled & disabled_types_to_process(list, ctx, at) != 0 {
-            sleep = update_module(list, at, ctx)?.max(1);
+            // `m_curUpdateModule`, which makes the module's own
+            // `setWakeFrame` calls during its update do nothing.
+            list.sleepy_updates.current = Some(at);
+            let result = update_module(list, at, ctx);
+            list.sleepy_updates.current = None;
+            sleep = result?.max(1);
         }
         let template = &ctx.things.templates[list.objects[at.object].template];
         let module = &mut list.objects[at.object].modules[at.module];

@@ -8619,6 +8619,26 @@ validation are not ported.
      offsets for it where the port drew three. 15-07-24's first recorded
      mismatch moves from 21500 to 23700, and its rng window b1507-rng21400
      matches every draw and per-frame CRC through 21505.
+265. `GameLogic::friend_awakenUpdateModule` returns before anything else
+     when the module is `m_curUpdateModule`, the module whose `update()`
+     the sleepy loop is running (`reference/ea-GameLogic.cpp:2989-2993`;
+     in the retail rng build `cmp esi,[edi+0x90]; je` at 0x4ba3c3, with
+     the loop storing the module at `[edi+0x90]` around the call at
+     0x4ba818/0x4ba82e). The port had no such guard: a self-wake changed
+     the module's priority and rebalanced it away from the front of the
+     heap, the loop then wrote the returned sleep at the module's new
+     index without rebalancing it there, and modules of equal priority
+     later came out in a different order. `SleepyUpdates::current` now
+     holds `m_curUpdateModule` while the loop calls an update, and
+     `set_wake_frame` ignores that module. In 12-11-35, ChinaStandardMines
+     1087 and 1624 heal with `AutoHealBehavior`; at 27256 the heal reaches
+     `MinefieldBehavior`, which detonates and damages the mine, and
+     `AutoHealBehavior::onDamage` calls `setWakeFrame` on the module that
+     is updating. The port's two AutoHeal modules swapped places in the
+     heap (the oracle heap dump at 28672 differs only there), which by
+     28814 put a Scorpion's idle draw before a Tank Hunter missile's
+     creation draws. 12-11-35's first recorded mismatch moves from 28900
+     to 38900.
 
 ## Evidence and limitations
 

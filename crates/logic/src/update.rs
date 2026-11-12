@@ -94,6 +94,9 @@ fn schedule(objects: &mut [Object], at: UpdateRef) -> &mut UpdateSchedule {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SleepyUpdates {
     pub heap: Vec<UpdateRef>,
+    /// `m_curUpdateModule`: the module whose `update` the sleepy loop is
+    /// running, if any.
+    pub current: Option<UpdateRef>,
 }
 
 impl SleepyUpdates {
@@ -106,9 +109,11 @@ impl SleepyUpdates {
         self.rebalance_parent(objects, i);
     }
 
-    /// `setWakeFrame` (`friend_awakenUpdateModule`): as for a module not
-    /// yet listed, and a listed module's new priority then rebalances the
-    /// heap, up and then down. `phase` is the module's own.
+    /// `setWakeFrame` (`friend_awakenUpdateModule`): ignored for the module
+    /// whose update is running, since its return value decides its sleep;
+    /// otherwise as for a module not yet listed, and a listed module's new
+    /// priority then rebalances the heap, up and then down. `phase` is the
+    /// module's own.
     pub fn set_wake_frame(
         &mut self,
         objects: &mut [Object],
@@ -117,6 +122,13 @@ impl SleepyUpdates {
         delay: u32,
         phase: Phase,
     ) {
+        // The original returns before anything else when `u ==
+        // m_curUpdateModule` (`reference/ea-GameLogic.cpp:2989`). Applying
+        // it would move the module down from the front of the heap, where
+        // the loop then gives it its sleep without rebalancing it.
+        if self.current == Some(at) {
+            return;
+        }
         let update = schedule(objects, at);
         let index = update.index_in_logic;
         let when = now.wrapping_add(delay);
