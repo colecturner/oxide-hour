@@ -3,14 +3,20 @@
 // `onDie` first releases the rider through the normal removal path and then
 // applies the same zero force again after setting free-fall; these tests only
 // observe the wake, so they cannot tell the two calls apart.
+//
+// `ParachuteContain::update` starts with `OpenContain::update`, whose
+// `monitorConditionChanges` redeploys the rider on a change of the chute's
+// art: without `FIREPOINT` bones the rider goes to the chute's position.
 use iron_dunes_core::dict::{Dict, DictValue};
 use iron_dunes_core::random::Random;
 use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
 use iron_dunes_data::GameData;
 use iron_dunes_formats::ini::LoadType;
 use iron_dunes_logic::ai_player::new_map;
+use iron_dunes_logic::art::condition_bit;
 use iron_dunes_logic::body::{attempt_damage, BodyGlobals, DamageInfo};
 use iron_dunes_logic::destroy::destroy_object;
+use iron_dunes_logic::frame;
 use iron_dunes_logic::minefield::MinefieldGlobals;
 use iron_dunes_logic::module::ModuleState;
 use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
@@ -256,5 +262,21 @@ fn a_dying_chute_wakes_its_falling_riders_physics() {
         };
         assert_ne!(physics.flags & ALLOW_TO_FALL, 0);
         assert_ne!(physics.flags & IS_IN_FREEFALL, 0);
+    });
+}
+
+#[test]
+fn a_change_of_the_chutes_art_redeploys_its_rider_to_the_chute() {
+    with_game(|list, ctx| {
+        let (chute, rider) = airborne_pair(list, ctx);
+        // Without an AI the chute never positions its rider itself.
+        set_position(list, ctx, rider, [130.0, 70.0, 300.0]).unwrap();
+        list.objects[chute].module_conditions |= condition_bit("DOOR_1_OPENING");
+
+        frame::update_objects(list, ctx).unwrap();
+
+        let [x, y, _] = list.objects[rider].position;
+        let [cx, cy, _] = list.objects[chute].position;
+        assert_eq!((x, y), (cx, cy));
     });
 }

@@ -50,6 +50,8 @@ pub struct Parachute {
     pub para_attach_bone: [f32; 3],
     pub rider_attach_bone: [f32; 3],
     pub rider_attach_offset: [f32; 3],
+    /// `OpenContain::m_conditionState`, the art last redeployed for.
+    pub condition_state: u128,
 }
 
 impl Parachute {
@@ -69,6 +71,7 @@ impl Parachute {
             para_attach_bone: [0.0; 3],
             rider_attach_bone: [0.0; 3],
             rider_attach_offset: [0.0; 3],
+            condition_state: 0,
         }
     }
 }
@@ -217,6 +220,25 @@ fn position_rider(
     set_orientation(list, ctx, rider, angle)
 }
 
+/// `OpenContain::redeployOccupants` for the rider, which the parachute
+/// does not enclose: without `FIREPOINT` bones in the chute's art it goes
+/// to the chute's position.
+fn redeploy_occupants(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    let Some(rider) = state(list, object, module).rider else {
+        return Ok(());
+    };
+    let turret = match module_data(list, ctx, object, module) {
+        Some(ModuleData::ParachuteContain(d)) => d.open.passengers_in_turret,
+        _ => false,
+    };
+    crate::contain::put_at_fire_points(list, ctx, object, module, &[rider], turret)
+}
+
 /// `OpenContain::addToContain`, which does not enclose, and
 /// `ParachuteContain::onContaining`, then `Object::onContainedBy`.
 pub(crate) fn add_to_contain(
@@ -230,6 +252,8 @@ pub(crate) fn add_to_contain(
         return Ok(());
     }
     state(list, object, module).rider = Some(rider);
+    // The retail-compatible `redeployOccupants` before `onContaining`.
+    redeploy_occupants(list, ctx, object, module)?;
     set_disabled(list, rider, DISABLED_HELD, ctx);
     list.objects[rider].status |= crate::death::status_bit("PARACHUTING");
     state(list, object, module).need_to_update_rider_bones = true;
@@ -391,6 +415,14 @@ pub(crate) fn update(
     module: usize,
     d: &ParachuteContainModuleData,
 ) -> io::Result<u32> {
+    // `OpenContain::update` first: with no doors or wanters, only its
+    // `monitorConditionChanges` matters, which on a change of the art
+    // redeploys the rider before it is positioned below.
+    let condition = crate::art::model_condition(list, ctx, object)?;
+    if condition != state(list, object, module).condition_state {
+        redeploy_occupants(list, ctx, object, module)?;
+        state(list, object, module).condition_state = condition;
+    }
     let held = 1 << DISABLED_HELD;
     if list.objects[object].disabled_mask & held != 0 {
         return Ok(UPDATE_SLEEP_NONE);

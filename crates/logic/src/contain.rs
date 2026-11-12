@@ -656,6 +656,8 @@ fn is_enclosing_container_for(
         ModuleState::Transport(contain) => {
             contain.portable_structure_id != Some(list.objects[rider].id)
         }
+        // `ParachuteContain::isEnclosingContainerFor`.
+        ModuleState::ParachuteContain(_) => false,
         _ => true,
     }
 }
@@ -1229,6 +1231,26 @@ pub(crate) fn redeploy_occupants(
         }
         return Ok(());
     }
+    put_at_fire_points(
+        list,
+        ctx,
+        container,
+        module,
+        &riders,
+        data.passengers_in_turret,
+    )
+}
+
+/// `OpenContain::redeployOccupants`' walk over the riders, the last in
+/// first, each through `putObjAtNextFirePoint`.
+pub(crate) fn put_at_fire_points(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    container: usize,
+    module: usize,
+    riders: &[usize],
+    passengers_in_turret: bool,
+) -> io::Result<()> {
     // `m_firePointSize`: the number of `FIREPOINTnn` bones, which the
     // turret branch still wraps its own names by.
     let bones = pristine_bone_transforms(list, ctx, container, b"FIREPOINT", 1, MAX_FIRE_POINTS)?;
@@ -1239,7 +1261,7 @@ pub(crate) fn redeploy_occupants(
         }
         return Ok(());
     }
-    if data.passengers_in_turret {
+    if passengers_in_turret {
         let mut next = 0;
         for &rider in riders.iter().rev() {
             let name = format!("FIREPOINT{:02}", next + 1).into_bytes();
