@@ -7640,6 +7640,27 @@ validation are not ported.
      in 05-01-50 and from 13200 to 16700 in 12-11-35; the other replays
      are unchanged.
 
+207. `DumbProjectileBehavior::calcFlightPath` measures the shot with an
+     inlined `targetVector.Length()`. The rng build sums it as
+     (y² + z²) + x² (`0x659281`-`0x6592b4`), where the port took
+     `Coord3D::length`'s x² + y² + z². The normalize that follows already
+     sums z² + y² + x², and only its x and y are used. The distance scales
+     both inner control points, so a one-ulp difference moves the curve.
+     In 00-41-30, Scorpion 2803 fired `ScorpionTankShell` 2886 at frame
+     12408. Retail's distance was `431E874F`, and the port's was
+     `431E8750`. A cave in the rng build logged the shell's matrix at its
+     per-frame object CRC (hook `0x52b29d`). Its first flight path point
+     had y `4487F22A` in retail and `4487F229` in the port, and later
+     points stayed one or two ulps apart in y. The direction to that point
+     sets the shell's orientation, so its matrix differed from its first
+     update at 12409. The poison field it left at 12419 then stood
+     elsewhere. With retail's order, the port's matrices match the logged
+     ones from 12409 through 12418. 00-41-30's first recorded mismatch
+     moves from 12500 to 12900; the other replays are unchanged.
+     `BezierSegment::getApproximateLength` (`0x7b2660`) also sums its
+     lengths z² + y² + x². It only sets the number of segments through
+     `ceil`, and it is not changed here.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from

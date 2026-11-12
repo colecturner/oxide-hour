@@ -442,6 +442,41 @@ fn fire_at_object_or_position(
     Ok(())
 }
 
+/// `calcFlightPath`'s control points: the inner two along the line from
+/// the start to the end at `percent` of its length, and `height` above the
+/// highest terrain between (or the ends, if higher). The inlined
+/// `targetVector.Length()` sums (y² + z²) + x² in the rng build
+/// (`0x659281`-`0x6592b4`), not `Coord3D::length`'s x² + y² + z²; the
+/// normalized x and y are the only components used.
+fn control_points(
+    start: [f32; 3],
+    end: [f32; 3],
+    highest: f32,
+    percent: [f32; 2],
+    height: [f32; 2],
+) -> [[f32; 3]; 4] {
+    let target = sub(end, start);
+    let distance = ((target[1] * target[1] + target[2] * target[2]) + target[0] * target[0]).sqrt();
+    let unit = normalize(target);
+    let highest = highest.max(start[2]).max(end[2]);
+    let first = unit.map(|c| c * (distance * percent[0]));
+    let second = unit.map(|c| c * (distance * percent[1]));
+    [
+        start,
+        [
+            first[0] + start[0],
+            first[1] + start[1],
+            highest + height[0],
+        ],
+        [
+            second[0] + start[0],
+            second[1] + start[1],
+            highest + height[1],
+        ],
+        end,
+    ]
+}
+
 /// `calcFlightPath`: the curve from the start to the end, its inner
 /// points along the line between them and above the highest terrain
 /// between (or the ends, if higher). Off the map, it fails.
@@ -461,26 +496,13 @@ fn calc_flight_path(
     let Some(highest) = list.partition.highest_terrain_along_line(start, end) else {
         return false;
     };
-    let target = sub(end, start);
-    let distance = length(target);
-    let unit = normalize(target);
-    let highest = highest.max(start[2]).max(end[2]);
-    let first = unit.map(|c| c * (distance * data.first_percent_indent));
-    let second = unit.map(|c| c * (distance * data.second_percent_indent));
-    let points = [
+    let points = control_points(
         start,
-        [
-            first[0] + start[0],
-            first[1] + start[1],
-            highest + data.first_height,
-        ],
-        [
-            second[0] + start[0],
-            second[1] + start[1],
-            highest + data.second_height,
-        ],
         end,
-    ];
+        highest,
+        [data.first_percent_indent, data.second_percent_indent],
+        [data.first_height, data.second_height],
+    );
     let state = dumb_mut(list, object, module);
     if recalc_num_segments {
         let flight_distance = approximate_length(&points, USUAL_TOLERANCE);
@@ -922,6 +944,25 @@ mod tests {
     fn bezier_basis_sums_its_products_in_pairs() {
         let v = [0xC4CB_6DA7, 0x4526_F9FD, 0x4516_8909, 0xC530_075D].map(f32::from_bits);
         assert_eq!(bezier_basis_transform(v)[0].to_bits(), 0xC3C7_ED60);
+    }
+
+    /// 00-41-30 `ScorpionTankShell` 2886, fired at frame 12408 (50% and
+    /// 90% indents, heights 10). The rng oracle's matrices for frames
+    /// 12410, 12412 and 12413 put the shell at these flight path points;
+    /// with the distance summed x² + y² + z², each y is one or two ulps
+    /// lower (`0x4487F229`, `0x4486FFB1`, `0x44868FF6`).
+    #[test]
+    fn a_shells_control_points_measure_the_distance_y_and_z_first() {
+        let start = [0x44D2_0A57, 0x4488_7370, 0x418B_E62E].map(f32::from_bits);
+        let end = [0x44BE_A87F, 0x4484_56B7, 0x4170_0000].map(f32::from_bits);
+        let points = control_points(start, end, start[2], [0.5, 0.9], [10.0, 10.0]);
+        let path = segment_points(&points, 13);
+        assert_eq!(path.len(), 13);
+        let bits = |p: [f32; 3]| p.map(f32::to_bits);
+        assert_eq!(bits(path[0]), [0x44D2_0A57, 0x4488_7370, 0x418B_E62E]);
+        assert_eq!(bits(path[1]), [0x44CF_A905, 0x4487_F22A, 0x419E_3890]);
+        assert_eq!(bits(path[3]), [0x44CB_3230, 0x4486_FFB3, 0x41B8_9694]);
+        assert_eq!(bits(path[4]), [0x44C9_2391, 0x4486_8FF8, 0x41C0_7ED5]);
     }
 
     /// 05-01-50 object 517's launch transform at frame 3396. The oracle
