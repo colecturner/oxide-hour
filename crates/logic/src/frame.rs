@@ -153,6 +153,24 @@ fn update_module(
             return crate::projectile::update_stream(list, ctx, at.object, at.module)
         }
         "BaseRegenerateUpdate" => return base_regenerate(list, ctx, at),
+        // RadiusDecalUpdate::update: once its attack has ended it drops the
+        // decal and sleeps forever; until then it throbs the decal (a
+        // client effect) every frame.
+        "RadiusDecalUpdate" => {
+            let ModuleState::RadiusDecal {
+                kill_when_no_longer_attacking,
+            } = list.objects[at.object].modules[at.module].state
+            else {
+                unreachable!("a RadiusDecalUpdate module");
+            };
+            let attacking =
+                list.objects[at.object].status & crate::death::status_bit("IS_ATTACKING") != 0;
+            return Ok(if kill_when_no_longer_attacking && !attacking {
+                UPDATE_SLEEP_FOREVER
+            } else {
+                UPDATE_SLEEP_NONE
+            });
+        }
         // ObjectWeaponStatusHelper.h: adjustModelConditionForWeaponStatus
         // sets the drawable's firing conditions every frame in the final
         // phase. They are logic-visible: a container whose condition

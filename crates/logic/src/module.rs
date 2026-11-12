@@ -127,6 +127,11 @@ pub enum ModuleState {
     /// perhaps object status) and draws nothing: its schedule is ported,
     /// its own state is not.
     Scheduled,
+    /// `RadiusDecalUpdate`'s `m_killWhenNoLongerAttacking`. Its decal is
+    /// the client's; only whether it was made decides the wake frame.
+    RadiusDecal {
+        kill_when_no_longer_attacking: bool,
+    },
     /// `BunkerBusterBehavior`'s `m_victimID`: the victim the update first
     /// saw, kept after the idle state clears the AI's current victim.
     BunkerBuster {
@@ -485,12 +490,11 @@ const OBJECT_STATUS_NO_ATTACK_FROM_AI: u128 = 1 << 26;
 /// or never. (`MinefieldBehavior` also wakes next frame, and the slow
 /// death modules never.)
 const WAKE_NEXT_FRAME_MODULES: [&[u8]; 2] = [b"TechBuildingBehavior", b"WeaponBonusUpdate"];
-const SLEEP_FOREVER_MODULES: [&[u8]; 7] = [
+const SLEEP_FOREVER_MODULES: [&[u8]; 6] = [
     b"DefaultProductionExitUpdate",
     b"FireSpreadUpdate",
     b"NeutronBlastBehavior",
     b"PowerPlantUpdate",
-    b"RadiusDecalUpdate",
     b"SupplyCenterProductionExitUpdate",
     b"SupplyWarehouseCripplingBehavior",
 ];
@@ -2758,6 +2762,14 @@ impl Module {
             ModuleData::SpyVisionUpdate(_) => {
                 wake(UPDATE_SLEEP_FOREVER);
                 ModuleState::SpyVision(Box::default())
+            }
+            // RadiusDecalUpdate.cpp: no decal, not killed by the attack's
+            // end, asleep until an attack nugget makes its decal.
+            _ if nugget.name == b"RadiusDecalUpdate" => {
+                wake(UPDATE_SLEEP_FOREVER);
+                ModuleState::RadiusDecal {
+                    kill_when_no_longer_attacking: false,
+                }
             }
             _ if SLEEP_FOREVER_MODULES.contains(&nugget.name.as_slice()) => {
                 wake(UPDATE_SLEEP_FOREVER);

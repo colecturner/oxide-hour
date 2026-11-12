@@ -319,6 +319,7 @@ fn create_internal(
                             return Err(error);
                         }
                     }
+                    attack_radius_decal(list, ctx, primary, nugget);
                 }
                 None
             }
@@ -335,6 +336,47 @@ fn create_internal(
         }
     }
     Ok(first)
+}
+
+/// The end of `AttackNugget::create`: the primary's first
+/// `RadiusDecalUpdate` makes the nugget's delivery decal at the target
+/// (`createRadiusDecal`), waking next frame if one was made (a texture
+/// named and a positive radius; the drawing is the client's) and never
+/// otherwise, and is told to drop it once the attack ends.
+fn attack_radius_decal(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    primary: usize,
+    nugget: &iron_dunes_data::ocl::AttackNugget,
+) {
+    let o = &list.objects[primary];
+    let behaviors = &ctx.things.templates[o.template].behavior_modules;
+    let Some(module) = o.modules.iter().position(
+        |m| matches!(m.kind, ModuleKind::Behavior(i) if behaviors[i].name == b"RadiusDecalUpdate"),
+    ) else {
+        return;
+    };
+    let made = !nugget.delivery_decal.name.is_empty() && nugget.delivery_decal_radius > 0.0;
+    let delay = if made {
+        UPDATE_SLEEP_NONE
+    } else {
+        crate::update::UPDATE_SLEEP_FOREVER
+    };
+    let phase = o.modules[module].update_phase(behaviors);
+    let now = ctx.frame;
+    list.sleepy_updates.set_wake_frame(
+        &mut list.objects,
+        UpdateRef {
+            object: primary,
+            module,
+        },
+        now,
+        delay,
+        phase,
+    );
+    list.objects[primary].modules[module].state = ModuleState::RadiusDecal {
+        kill_when_no_longer_attacking: true,
+    };
 }
 
 /// `container->getContain()->isValidContainerFor(rider, true)` and

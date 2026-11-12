@@ -50,7 +50,7 @@ use crate::weapon::{
 use iron_dunes_data::armor::DAMAGE_TYPE_NAMES;
 use iron_dunes_data::module::ModuleData;
 use iron_dunes_data::thing::GEOMETRY_NAMES;
-use iron_dunes_data::weapon::{WeaponTemplate, WEAPON_RELOAD_NAMES};
+use iron_dunes_data::weapon::{WeaponTemplate, WEAPON_PREFIRE_NAMES, WEAPON_RELOAD_NAMES};
 use std::io;
 
 /// A state's `StateReturnType`.
@@ -1519,7 +1519,30 @@ pub(super) fn enter_fire_weapon(
     if fires_next_frame {
         crate::capture::clear_undetected_defector(list, object);
     }
-    if template.pre_attack_delay > 0 && fires_next_frame {
+    // `Weapon::getPreAttackDelay`: a per-clip delay only before a full
+    // clip's first shot, a per-attack one only before the first shot at
+    // this victim (never skipped at a position or a missing victim), a
+    // per-shot one always.
+    let skip_delay = match WEAPON_PREFIRE_NAMES.get(template.prefire_type) {
+        Some(&"PER_CLIP") => {
+            let ammo = list.objects[object].weapon_set.weapons[current]
+                .as_ref()
+                .map_or(0, |weapon| weapon.ammo_in_clip);
+            template.clip_size > 0 && ammo < template.clip_size
+        }
+        Some(&"PER_ATTACK") => {
+            let victim = list
+                .find(goal)
+                .map_or(crate::object::INVALID_ID, |v| list.objects[v].id);
+            list.objects[object]
+                .weapon_set
+                .firing_tracker
+                .consecutive_shots_at(victim)
+                > 0
+        }
+        _ => false,
+    };
+    if template.pre_attack_delay > 0 && fires_next_frame && !skip_delay {
         let bonus = compute_bonus(list, ctx, object, template)?;
         let delay = template.pre_attack_delay as f32 * bonus[BONUS_PRE_ATTACK];
         let weapon = list.objects[object].weapon_set.weapons[current]

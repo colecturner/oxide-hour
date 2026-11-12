@@ -6,7 +6,10 @@
 // `scud_storm_immobile_attack.rs`. A continue-range position attack remains
 // unsupported and leaves the primary as it was; a turret position attack
 // keeps its locked secondary slot, takes the point and fires it. The
-// original is `reference/ea-ObjectCreationList.cpp:175-230`.
+// primary's `RadiusDecalUpdate` wakes every frame while the decal the
+// nugget made lasts, and sleeps forever once the attack ends or when the
+// nugget has no decal. The original is
+// `reference/ea-ObjectCreationList.cpp:175-230` and `RadiusDecalUpdate.cpp`.
 use iron_dunes_core::dict::{Dict, DictValue};
 use iron_dunes_core::random::Random;
 use iron_dunes_data::ocl::OclNugget;
@@ -61,6 +64,21 @@ Weapon ScudStormWeapon
   ScatterTarget = X: 0.767 Y: 0.000
   ScatterTarget = X: 0.500 Y:-0.567
 End
+Weapon ScudStormClipWeapon
+  PrimaryDamage = 0
+  PrimaryDamageRadius = 0
+  AttackRange = 999999
+  DamageType = EXPLOSION
+  DeathType = EXPLODED
+  WeaponSpeed = 99999
+  ProjectileObject = ScudStormMissile
+  DelayBetweenShots = 100
+  ClipSize = 9
+  ClipReloadTime = 10000
+  AutoReloadsClip = Yes
+  PreAttackDelay = 3000
+  PreAttackType = PER_CLIP
+End
 Weapon WorkerMineDisarmingWeapon
   PrimaryDamage = 1.0
   AttackRange = 5.0
@@ -110,6 +128,71 @@ Object ScudStormSource
   VisionRange = 200
   WeaponSet
     Weapon = PRIMARY ScudStormWeapon
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Behavior = OCLSpecialPower ModuleTag_Power
+    SpecialPowerTemplate = SuperweaponScudStorm
+    OCL = SUPERWEAPON_ScudStorm
+  End
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 4000
+    InitialHealth = 4000
+  End
+  Geometry = BOX
+  GeometryMajorRadius = 10
+  GeometryMinorRadius = 10
+  GeometryHeight = 10
+End
+Object ScudStormDecalSource
+  KindOf = STRUCTURE
+  VisionRange = 200
+  WeaponSet
+    Weapon = PRIMARY ScudStormWeapon
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Behavior = OCLSpecialPower ModuleTag_Power
+    SpecialPowerTemplate = SuperweaponScudStorm
+    OCL = SUPERWEAPON_ScudStorm
+  End
+  Behavior = OCLSpecialPower ModuleTag_Power2
+    SpecialPowerTemplate = SuperweaponSecondaryAttack
+    OCL = TEST_SecondaryAttack
+  End
+  Behavior = RadiusDecalUpdate ModuleTag_Decal
+  End
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 4000
+    InitialHealth = 4000
+  End
+  Geometry = BOX
+  GeometryMajorRadius = 10
+  GeometryMinorRadius = 10
+  GeometryHeight = 10
+End
+Object ScudStormDecalOnlySource
+  KindOf = STRUCTURE
+  Behavior = OCLSpecialPower ModuleTag_Power
+    SpecialPowerTemplate = SuperweaponScudStorm
+    OCL = SUPERWEAPON_ScudStorm
+  End
+  Behavior = RadiusDecalUpdate ModuleTag_Decal
+  End
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 4000
+    InitialHealth = 4000
+  End
+  Geometry = BOX
+  GeometryMajorRadius = 10
+  GeometryMinorRadius = 10
+  GeometryHeight = 10
+End
+Object ScudStormPerClipSource
+  KindOf = STRUCTURE IMMOBILE
+  VisionRange = 200
+  WeaponSet
+    Weapon = PRIMARY ScudStormClipWeapon
   End
   Behavior = AIUpdateInterface ModuleTag_AI
   End
@@ -550,5 +633,114 @@ fn a_turret_position_attack_nugget_keeps_the_primary_and_fires_the_secondary() {
             }
         }
         assert!(matches!(machine(list, source).state, AiStateId::Idle));
+    });
+}
+
+fn decal_wake(list: &ObjectList, object: usize) -> u32 {
+    let module = list.objects[object]
+        .modules
+        .iter()
+        .position(|m| matches!(m.state, ModuleState::RadiusDecal { .. }))
+        .expect("a RadiusDecalUpdate module");
+    list.objects[object].modules[module]
+        .update
+        .expect("an update module")
+        .next_call_frame()
+}
+
+#[test]
+fn an_attack_nugget_wakes_the_radius_decal_until_the_attack_ends() {
+    with_game(|list, ctx, own| {
+        let source = spawn(list, ctx, b"ScudStormDecalSource", own, [100.0, 100.0, 0.0]);
+        // The constructor sleeps it forever.
+        assert_eq!(decal_wake(list, source), 0x3fff_ffff);
+        let target = [300.0, 100.0, 0.0];
+        do_special_power_at_location(list, ctx, source, b"SuperweaponScudStorm", target).unwrap();
+        // `createRadiusDecal` made the 200-radius decal: awake next frame.
+        assert_eq!(decal_wake(list, source), ctx.frame + 1);
+        // Attacking, it updates every frame; once the source stops
+        // attacking, it sleeps forever.
+        for _ in 0..3 {
+            update_objects(list, ctx).unwrap();
+            assert!(list.objects[source].status & status_bit("IS_ATTACKING") != 0);
+            assert_eq!(decal_wake(list, source), ctx.frame);
+        }
+    });
+}
+
+#[test]
+fn a_radius_decal_with_no_attack_sleeps_forever_after_one_update() {
+    with_game(|list, ctx, own| {
+        // With no AI the nugget attacks nothing, but it still makes the
+        // decal; the first update finds no attack and sleeps forever.
+        let source = spawn(
+            list,
+            ctx,
+            b"ScudStormDecalOnlySource",
+            own,
+            [100.0, 100.0, 0.0],
+        );
+        let target = [300.0, 100.0, 0.0];
+        do_special_power_at_location(list, ctx, source, b"SuperweaponScudStorm", target).unwrap();
+        assert_eq!(decal_wake(list, source), ctx.frame + 1);
+        update_objects(list, ctx).unwrap();
+        assert_eq!(decal_wake(list, source), ctx.frame, "not yet woken");
+        update_objects(list, ctx).unwrap();
+        assert_eq!(decal_wake(list, source), 0x3fff_ffff);
+    });
+}
+
+#[test]
+fn an_attack_nugget_without_a_decal_leaves_the_radius_decal_asleep() {
+    with_game(|list, ctx, own| {
+        let source = spawn(list, ctx, b"ScudStormDecalSource", own, [100.0, 100.0, 0.0]);
+        let target = [300.0, 100.0, 0.0];
+        do_special_power_at_location(list, ctx, source, b"SuperweaponSecondaryAttack", target)
+            .unwrap();
+        assert_eq!(decal_wake(list, source), 0x3fff_ffff);
+    });
+}
+
+#[test]
+fn a_per_clip_pre_attack_delay_waits_only_before_the_clips_first_shot() {
+    with_game(|list, ctx, own| {
+        // `Weapon::getPreAttackDelay`: PER_CLIP skips the delay once the
+        // clip is no longer full, so the stock Scud Storm's 90-frame wait
+        // comes before its first missile only.
+        let source = spawn(
+            list,
+            ctx,
+            b"ScudStormPerClipSource",
+            own,
+            [100.0, 100.0, 0.0],
+        );
+        let target = [300.0, 100.0, 0.0];
+        do_special_power_at_location(list, ctx, source, b"SuperweaponScudStorm", target).unwrap();
+        let ammo = |list: &ObjectList| {
+            list.objects[source].weapon_set.weapons[0]
+                .as_ref()
+                .unwrap()
+                .ammo_in_clip
+        };
+        let mut first = None;
+        for _ in 0..200 {
+            update_objects(list, ctx).unwrap();
+            if ammo(list) == 8 {
+                first = Some(ctx.frame);
+                break;
+            }
+        }
+        let first = first.expect("the first missile never fired");
+        assert!(first > 90, "the first shot waited out the delay: {first}");
+        let mut second = None;
+        for _ in 0..30 {
+            update_objects(list, ctx).unwrap();
+            if ammo(list) == 7 {
+                second = Some(ctx.frame);
+                break;
+            }
+        }
+        let second = second.expect("the second missile waited for another pre-attack delay");
+        assert!(second - first <= 10, "{first} then {second}");
     });
 }

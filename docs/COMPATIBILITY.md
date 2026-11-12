@@ -8493,6 +8493,30 @@ validation are not ported.
      update. The port recomputed it from the rider's current transform. In
      15-07-24, SupplyDropZoneCrate 5269 landed 1 ulp off in x at 17714.
      15-07-24's first recorded mismatch moves from 17800 to 17900.
+258. Two Scud Storm differences. (a) `AttackNugget::create` ends by finding
+     the primary's `RadiusDecalUpdate` and calling
+     `createRadiusDecal(m_deliveryDecalTemplate, radius, *secondary)` then
+     `killWhenNoLongerAttacking(true)` (`ObjectCreationList.cpp:213-218`).
+     `RadiusDecalTemplate::createRadiusDecal` counts the decal as made when
+     the texture name is non-empty and the radius is positive, whatever the
+     client draws. A made decal wakes the module next frame, otherwise it
+     sleeps forever. `RadiusDecalUpdate::update` then runs every frame until
+     the object is no longer `IS_ATTACKING`, and after that sleeps forever.
+     The port slept that module forever. In 00-41-30 the extra sleepy entry
+     on Chem_GLAScudStorm 5831 (retail vtable 00966018, which hooks at
+     0x4ba84b show updating every frame) changed the heap's tie order: at
+     36074 Patriot 2231's AI drew its mood offset before Dozer 438's two
+     attack-idle offsets, while retail drew them the other way round.
+     (b) `Weapon::getPreAttackDelay` skips the delay for `PREFIRE_PER_CLIP`
+     once the clip is not full (clip size > 0). For `PREFIRE_PER_ATTACK` it
+     skips it once the firing tracker counts consecutive shots at the
+     victim, which a position attack or a missing victim never has. The
+     port applied every pre-attack delay per shot. Chem_ScudStormWeapon is
+     PER_CLIP with 3000 ms, so after its first missile at 36137 the port
+     re-armed 90 frames at 36148 (m_whenPreAttackFinished 36238 against
+     36137) and fired no second missile at 36149. 00-41-30's first recorded
+     mismatch moves from 36200 to 36400, and its rng window
+     b0041-rng36100 now matches every draw and per-frame CRC through 36206.
 
 ## Evidence and limitations
 
