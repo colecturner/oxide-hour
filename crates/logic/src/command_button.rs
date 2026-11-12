@@ -613,7 +613,7 @@ pub fn hunt_update(
     let b = &commands.buttons[button];
     match GUI_COMMAND_NAMES[b.command] {
         "SWITCH_WEAPON" | "FIRE_WEAPON" => {
-            if crate::ai::deliver::is_idle_state(list, object, ai) {
+            if ai_is_idle(list, object, ai) {
                 crate::ai::hunt::ai_hunt(list, ctx, object, ai, CommandSource::Ai)?;
             }
             // Just till the weapon is empty or the attack is done.
@@ -626,7 +626,7 @@ pub fn hunt_update(
             Ok(UPDATE_SLEEP_NONE)
         }
         "SPECIAL_POWER" => {
-            if !crate::ai::deliver::is_idle_state(list, object, ai) {
+            if !ai_is_idle(list, object, ai) {
                 return Ok(data.scan_frames);
             }
             // `findSpecialAbilityUpdate`: a power with no `SpecialAbilityUpdate`
@@ -652,7 +652,7 @@ pub fn hunt_update(
             Ok(data.scan_frames)
         }
         "HIJACK_VEHICLE" | "CONVERT_TO_CARBOMB" | "SABOTAGE_BUILDING" => {
-            if !crate::ai::deliver::is_idle_state(list, object, ai) {
+            if !ai_is_idle(list, object, ai) {
                 return Ok(data.scan_frames);
             }
             if let Some(victim) = scan_closest_target(list, ctx, object, button, data)? {
@@ -661,6 +661,19 @@ pub fn hunt_update(
             Ok(data.scan_frames)
         }
         _ => Ok(UPDATE_SLEEP_FOREVER),
+    }
+}
+
+/// `AIUpdateInterface::isIdle`, which the hunts call: the machine's
+/// current state is `AI_IDLE` (`reference/community-AIUpdate.cpp:3124-3132`).
+/// `getCurrentStateID` and `isInIdleState` read `m_currentState` only, so
+/// a temporary state such as a move out of the way running over the idle
+/// state leaves the unit idle (`AIStateMachine.h:161`,
+/// `reference/community-StateMachine.h:255-256`).
+fn ai_is_idle(list: &ObjectList, object: usize, ai: usize) -> bool {
+    match &list.objects[object].modules[ai].state {
+        ModuleState::Ai(state) => state.is_idle(),
+        _ => unreachable!("an AI module"),
     }
 }
 

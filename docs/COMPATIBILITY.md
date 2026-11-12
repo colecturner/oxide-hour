@@ -7447,6 +7447,30 @@ validation are not ported.
      there on. The first recorded mismatch in 15-07-24 moves from 10400 to
      12200; the other replays are unchanged.
 
+198. `CommandButtonHuntUpdate`'s weapon, special-power and enter hunts
+     ask `AIUpdateInterface::isIdle` before they act
+     (`reference/community-CommandButtonHuntUpdate.cpp:183, 200, 229`).
+     That is true when the machine's current state is `AI_IDLE`
+     (`reference/community-AIUpdate.cpp:3124-3132`). `getCurrentStateID`
+     and `isInIdleState` read `m_currentState` only
+     (`reference/community-StateMachine.h:255-256`); a temporary state is
+     held apart in `m_temporaryState` (`AIStateMachine.h:161, 182` in the
+     community checkout). So a unit whose move out of the way still runs
+     over its idle state counts as idle. The port's hunts used a helper
+     that also required no temporary state. In 00-31-22 at frame 9883 a
+     script told team 48 to hunt with its capture button. Red Guard 1003
+     was moving out of the way, a temporary state due to end at frame
+     10182. `setCommandButton`'s `aiIdle` leaves a temporary state in place
+     (`reference/community-CommandButtonHuntUpdate.cpp:135`). Retail then
+     found the unit idle, scanned, and started its ability on a target,
+     whose `aiIdle` drew a second `AIIdleState::onEnter` offset
+     (`AIStates.cpp:1333`). The port skipped the scan, so every later draw
+     moved by one. An `AIIdleState::onEnter` hook in the rng oracle logged
+     both of 1003's entries in that frame, each through
+     `AIUpdateInterface::privateIdle`. The hunts now use the AI's
+     `isIdle`. 00-31-22's first recorded mismatch moves from 9900 to
+     11300; the other replays are unchanged.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from

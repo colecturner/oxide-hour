@@ -13,7 +13,9 @@ use iron_dunes_logic::ai_player::new_map;
 use iron_dunes_logic::body::BodyGlobals;
 use iron_dunes_logic::command_button::hunt_update;
 use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{AiStateId, CommandSource, ModuleState};
+use iron_dunes_logic::module::{
+    AiStateId, CommandSource, ModuleState, MoveToState, TemporaryState,
+};
 use iron_dunes_logic::object::{
     new_object, set_position, NewObjectContext, ObjectList, INVALID_ID,
 };
@@ -690,6 +692,62 @@ fn a_special_power_hunt_targets_the_best_visible_enemy_with_its_ability() {
         assert_ne!(ability.target, list.objects[stealthed].id);
         assert_ne!(ability.target, list.objects[off_map].id);
         assert_ne!(ability.target, list.objects[far].id);
+    });
+}
+
+/// `AIUpdateInterface::isIdle` reads the machine's current state only
+/// (`reference/community-AIUpdate.cpp:3124-3132`): a temporary move out of
+/// the way running over the idle state leaves the unit idle, so the hunt
+/// still scans and uses its power. In 00-31-22 at frame 9883 a Red Guard,
+/// told to hunt while it moved out of the way, used its capture ability.
+#[test]
+fn a_special_power_hunt_runs_over_a_temporary_move_out_of_the_way() {
+    with_game(|list, ctx, human, computer, _neutral| {
+        let human_team = ctx.players.players[human].default_team.unwrap();
+        let computer_team = ctx.players.players[computer].default_team.unwrap();
+        let hunter = spawn(list, ctx, b"AbilityHunter", human_team, [100.0, 100.0, 0.0]);
+        make_power_ready(list, hunter, b"CaptureBuilding");
+        let enemy = spawn(
+            list,
+            ctx,
+            b"EnemyCommandCenter",
+            computer_team,
+            [180.0, 100.0, 0.0],
+        );
+        partition::update(list, ctx).unwrap();
+        list.partition.reveal_map_for_player_permanently(human);
+
+        let module = list.objects[hunter]
+            .modules
+            .iter()
+            .rposition(|m| matches!(m.state, ModuleState::Ai(_)))
+            .expect("an AI module");
+        let ModuleState::Ai(state) = &mut list.objects[hunter].modules[module].state else {
+            unreachable!("an AI module");
+        };
+        let machine = state.machine.as_mut().unwrap();
+        assert!(matches!(machine.state, AiStateId::Idle));
+        machine.temporary = Some(TemporaryState {
+            move_to: MoveToState {
+                goal_position: [120.0, 100.0, 0.0],
+                path_goal_position: [120.0, 100.0, 0.0],
+                blocked_repath_timestamp: 0,
+                adjusts_destination: false,
+                waiting_for_path: false,
+                try_one_more_repath: false,
+                path_timestamp: 0,
+            },
+            frame_end: 1000,
+            is_move_to: false,
+            busy: false,
+            running: false,
+        });
+
+        set_hunt(list, hunter, button(ctx, b"Command_Capture"));
+        assert_eq!(hunt_once(list, ctx, hunter), SCAN_RATE);
+        let ability = ability_state(list, hunter);
+        assert_eq!(ability.target, list.objects[enemy].id);
+        assert!(ability.active);
     });
 }
 
