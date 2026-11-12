@@ -7425,6 +7425,28 @@ validation are not ported.
      recorded mismatch in 366648 moves from 10000 to 10100; the other
      replays are unchanged.
 
+197. `AIAttackState::update` tells an object attack from a position
+     attack by `m_isAttackingObject`, not by its goal. An object attack
+     whose machine goal is null finds no victim, calls
+     `notifyVictimIsDead` and succeeds
+     (`reference/ea-AIStates.cpp:5594-5602`). `AIHuntState::update` hands
+     its `AIAttackThenIdleStateMachine` the scan's victim, null when the
+     scan finds no one (`reference/ea-AIStates.cpp:7154-7232`), so the
+     hunt's attack ends on that update. The sub-machine goes to its idle
+     state, and `AIIdleState::onEnter` draws its sleep offset
+     (`reference/ea-AIStates.cpp:1328`). The port took an attack with no
+     goal for a position attack, so the hunt's attack went on aiming at no
+     one, without the draw. Only an object attack records its victim's
+     team on entering (`reference/ea-AIStates.cpp:5529-5539`), and one
+     entered without a live victim fails at once, so the port now uses
+     that team to mark an object attack. In 15-07-24, Tank Hunter 765 was
+     hunting Tunnel Network 218 and died at frame 10364. At 10365 its scan
+     found no one, since a dead unit cannot attack. Retail's update-order
+     and idle-entry log shows the hunt machine's idle draw for 765 before
+     its AI's death check, and the port's RNG was one draw short from
+     there on. The first recorded mismatch in 15-07-24 moves from 10400 to
+     12200; the other replays are unchanged.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from

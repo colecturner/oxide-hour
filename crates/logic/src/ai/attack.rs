@@ -437,6 +437,14 @@ fn is_forced_attack(state: &AttackState) -> bool {
         .is_some_and(|team| team & FORCE_ATTACK_TEAM_BIT != 0)
 }
 
+/// `AIAttackState::m_isAttackingObject`: only an object attack records its
+/// victim's team on entering (`ea-AIStates.cpp:5529-5539`), and one entered
+/// without a live victim fails at once, so a running attack has the team
+/// exactly when it attacks an object. A position attack has none.
+fn is_attacking_object(state: &AttackState) -> bool {
+    state.victim_team.is_some()
+}
+
 fn victim_team_of(state: &AttackState) -> Option<usize> {
     state.victim_team.map(|team| team & !FORCE_ATTACK_TEAM_BIT)
 }
@@ -2131,9 +2139,12 @@ pub(super) fn attack_step(
     if is_out_of_ammo(list, ctx, object) && !is_kind_of(thing, "PROJECTILE") {
         return Ok(Step::Failure);
     }
-    // `AIAttackState::update` with no goal object: no victim checks, the
-    // primary weapon (or the locked one), and the same sub-machine.
-    if attack(list, object, module).goal == INVALID_ID {
+    // `AIAttackState::update` of a position attack (`m_isAttackingObject`
+    // false): no victim checks, the primary weapon (or the locked one), and
+    // the same sub-machine. An object attack whose goal was cleared, as a
+    // hunt's scan does when it finds no one, is not one: it finds no victim
+    // below and succeeds (`ea-AIStates.cpp:5596-5602, 7219`).
+    if !is_attacking_object(attack(list, object, module)) {
         choose_best_weapon_for_position(list, ctx, object);
         adjust_model_condition_for_weapon_status(list, ctx, object);
         let current = list.objects[object].weapon_set.current;

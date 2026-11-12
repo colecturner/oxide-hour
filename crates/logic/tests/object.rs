@@ -7040,6 +7040,147 @@ fn a_hunting_unit_attacks_the_closest_enemy_anywhere_then_goes_idle() {
 }
 
 #[test]
+fn a_hunt_scan_that_finds_no_one_ends_the_attack_of_a_dying_hunter() {
+    // `AIHuntState::update` hands its sub-machine the scan's victim, null
+    // when it finds no one (`ea-AIStates.cpp:7219`), and the object attack's
+    // update then finds no victim and succeeds, into the sub-machine's idle
+    // state and its `AIIdleState::onEnter` draw (`ea-AIStates.cpp:5596-5602`).
+    // In 15-07-24 frame 10365 a dying Tank Hunter's scan found no one, since
+    // a dead unit cannot attack, and retail drew that idle offset before the
+    // AI's death check. The port took the cleared goal for a position attack
+    // and kept attacking without the draw.
+    use iron_dunes_logic::ai::hunt::ai_hunt;
+    use iron_dunes_logic::body::{attempt_damage, DamageInfo};
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::{AiStateId, CommandSource};
+    use iron_dunes_logic::player::Relationship;
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_logic::{partition, pathfind};
+    use iron_dunes_map::height_map::WorldHeightMap;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    struct Sink(Rc<RefCell<Vec<u8>>>);
+    impl std::io::Write for Sink {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.borrow_mut().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    players.players[1]
+        .relations
+        .insert(0, Relationship::Enemies);
+    let height_map = WorldHeightMap {
+        width: 41,
+        height: 41,
+        data: vec![0; 41 * 41],
+        boundaries: vec![(40, 40)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let (mine, theirs) = (
+        players.players[1].default_team,
+        players.players[0].default_team,
+    );
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        fx_lists: &data.fx_lists,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let rookie = data.things.find_index(b"Rookie").unwrap();
+    let spotter = data.things.find_index(b"Spotter").unwrap();
+    let hunter = new_object(&mut list, &mut ctx, spotter, mine, 0).unwrap();
+    let enemy = new_object(&mut list, &mut ctx, rookie, theirs, 0).unwrap();
+    let set_position = iron_dunes_logic::object::set_position;
+    set_position(&mut list, &ctx, hunter, [100.0, 100.0, 0.0]).unwrap();
+    set_position(&mut list, &ctx, enemy, [340.0, 100.0, 0.0]).unwrap();
+    partition::update(&mut list, &mut ctx).unwrap();
+    update_objects(&mut list, &mut ctx).unwrap();
+    let module = list.objects[hunter]
+        .modules
+        .iter()
+        .rposition(|m| matches!(m.state, ModuleState::Ai(_)))
+        .unwrap();
+    ai_hunt(&mut list, &mut ctx, hunter, module, CommandSource::Script).unwrap();
+    let hunt_of = |list: &ObjectList| match &last_ai(&list.objects[hunter])
+        .machine
+        .as_ref()
+        .unwrap()
+        .state
+    {
+        AiStateId::Hunt(hunt) => Some((hunt.next_enemy_scan_time, hunt.attack.is_some())),
+        _ => None,
+    };
+    // Hunt until a scan has found the enemy, then on to the next scan.
+    while !hunt_of(&list).expect("hunting").1 {
+        update_objects(&mut list, &mut ctx).unwrap();
+        assert!(ctx.frame < 100, "no attack");
+    }
+    while ctx.frame < hunt_of(&list).expect("hunting").0 {
+        update_objects(&mut list, &mut ctx).unwrap();
+        assert!(hunt_of(&list).expect("hunting").1, "the attack ended early");
+    }
+    // The hunter dies just before that scan.
+    let info = DamageInfo {
+        damage_type: 0,
+        death_type: 0,
+        source: Some(enemy),
+        amount: 1000.0,
+        kill: false,
+        status_type: 0,
+    };
+    attempt_damage(&mut list, &mut ctx, hunter, &info).unwrap();
+    assert!(list.objects[hunter].effectively_dead);
+    let log = Rc::new(RefCell::new(Vec::new()));
+    iron_dunes_core::random::install_logic_rng_log(Sink(log.clone()));
+    update_objects(&mut list, &mut ctx).unwrap();
+    iron_dunes_core::random::take_logic_rng_log();
+    let log = String::from_utf8(log.borrow().clone()).unwrap();
+    let idle_draws = log
+        .lines()
+        .filter(|line| line.contains("(0 - 60)") && line.contains("hunt.rs"))
+        .count();
+    assert_eq!(idle_draws, 1, "{log}");
+}
+
+#[test]
 fn a_chinook_in_flight_moves_as_it_is_told() {
     use iron_dunes_logic::ai::moving::ai_move_to_position;
     use iron_dunes_logic::frame::update_objects;
