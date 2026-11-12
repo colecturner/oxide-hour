@@ -1108,6 +1108,22 @@ pub(crate) fn execute_action(
     a: &ScriptAction,
 ) -> io::Result<()> {
     let p = &a.parameters;
+    if crate::trace::wants_scripts(ctx.frame) {
+        let name = ACTION_TEMPLATES
+            .get(a.action_type as usize)
+            .map_or("?", |template| template.0);
+        let params: Vec<String> = p
+            .iter()
+            .map(|p| {
+                if p.string.is_empty() {
+                    format!("{}/{}", p.int, p.real)
+                } else {
+                    String::from_utf8_lossy(&p.string).into_owned()
+                }
+            })
+            .collect();
+        eprintln!("T {} 0 script {name} {params:?}", ctx.frame);
+    }
     match a.action_type {
         action::MAP_REVEAL_ALL_PERM | action::MAP_REVEAL_ALL_UNDO_PERM => {
             for player in player_or_humans(list, ctx, &p[0].string) {

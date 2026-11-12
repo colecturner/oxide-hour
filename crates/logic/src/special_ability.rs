@@ -1211,6 +1211,14 @@ pub(crate) fn update(
     // that detonated or was cleaned up frees its slot even while the ability
     // is inactive with `AlwaysValidateSpecialObjects`.
     validate_special_objects(list, object, module);
+    if crate::trace::wants(ctx.frame, list.objects[object].id) {
+        let s = state(list, object, module).clone();
+        let dist = dist_sqr_to_target(list, object, module);
+        eprintln!(
+            "T {} {} special {:?} dist_sqr {dist:?} range {}",
+            ctx.frame, list.objects[object].id, s, data.start_ability_range
+        );
+    }
     if list.objects[object].effectively_dead {
         on_delete_instance(list, ctx, object, module, data)?;
         return Ok(calc_sleep_time(list, object, module, data));

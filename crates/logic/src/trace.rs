@@ -3,7 +3,11 @@
 //! - `IRON_DUNES_TRACE_OBJECT=id[,id...]` names the objects to trace (`0`
 //!   traces every object);
 //! - `IRON_DUNES_TRACE_FROM` / `IRON_DUNES_TRACE_UNTIL` bound the frames
-//!   (inclusive; default every frame).
+//!   (inclusive; default every frame);
+//! - `IRON_DUNES_TRACE_SCRIPTS=1` also prints each script action executed
+//!   in those frames (`T <frame> 0 script <action> <parameters>`), each team
+//!   generic script tried (`generic`) and each sequential script looked at
+//!   (`seq`).
 //!
 //! Lines go to stderr as `T <frame> <id> <what>`, so one
 //! `grep '^T '` collects them. Traced today: AI machine state before and
@@ -14,6 +18,7 @@ use std::sync::OnceLock;
 
 struct Config {
     ids: Vec<u32>,
+    scripts: bool,
     from: u32,
     until: u32,
 }
@@ -23,11 +28,12 @@ fn config() -> Option<&'static Config> {
     CONFIG
         .get_or_init(|| {
             let ids: Vec<u32> = std::env::var("IRON_DUNES_TRACE_OBJECT")
-                .ok()?
+                .unwrap_or_default()
                 .split(',')
                 .filter_map(|v| v.trim().parse().ok())
                 .collect();
-            if ids.is_empty() {
+            let scripts = std::env::var("IRON_DUNES_TRACE_SCRIPTS").is_ok_and(|v| v == "1");
+            if ids.is_empty() && !scripts {
                 return None;
             }
             let frame = |name: &str, default: u32| {
@@ -38,6 +44,7 @@ fn config() -> Option<&'static Config> {
             };
             Some(Config {
                 ids,
+                scripts,
                 from: frame("IRON_DUNES_TRACE_FROM", 0),
                 until: frame("IRON_DUNES_TRACE_UNTIL", u32::MAX),
             })
@@ -55,6 +62,11 @@ pub fn wants(frame: u32, id: u32) -> bool {
     config().is_some_and(|c| {
         frame >= c.from && frame <= c.until && (c.ids.contains(&id) || c.ids.contains(&0))
     })
+}
+
+/// Whether script actions executed on `frame` are traced.
+pub fn wants_scripts(frame: u32) -> bool {
+    config().is_some_and(|c| c.scripts && frame >= c.from && frame <= c.until)
 }
 
 /// Print one trace line for object `id` on `frame` if it is traced.

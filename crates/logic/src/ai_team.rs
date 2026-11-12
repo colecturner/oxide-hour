@@ -1066,7 +1066,16 @@ pub(crate) fn update_generic_scripts(
                 engine(list).condition_team = Some(team);
                 let success = evaluate_conditions_for_player(list, ctx, &script, owner);
                 engine(list).condition_team = saved_condition_team;
-                if !success? {
+                let success = success?;
+                if crate::trace::wants_scripts(ctx.frame) {
+                    eprintln!(
+                        "T {} 0 generic team {team} {} slot {slot} {} -> {success}",
+                        ctx.frame,
+                        String::from_utf8_lossy(&ctx.teams.prototypes[proto].name),
+                        String::from_utf8_lossy(&script.name)
+                    );
+                }
+                if !success {
                     continue;
                 }
                 if script.is_one_shot {

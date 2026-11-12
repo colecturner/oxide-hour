@@ -526,6 +526,13 @@ pub(crate) fn has_line_of_sight(
     }
     let v = &list.objects[other];
     let thing = &ctx.things.templates[list.objects[me].template];
+    // `isAttackViewBlockedByObstacle` blocks nothing unless attacks use line
+    // of sight and the looker needs it (`reference/ea-AIPathfind.cpp:9393-9404`);
+    // the mood's search only asks then, but a special ability's approach asks
+    // for any unit.
+    if !ctx.ai_data.attack_uses_line_of_sight || !is_kind_of(thing, "ATTACK_NEEDS_LINE_OF_SIGHT") {
+        return Ok(true);
+    }
     if current_weapons(list, ctx, me)[0].is_some() && !is_kind_of(thing, "IMMOBILE") {
         let [x, y, z] = v.position;
         let center = if GEOMETRY_NAMES[v.geometry.geometry_type] == "SPHERE" {

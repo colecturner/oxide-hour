@@ -898,6 +898,20 @@ fn evaluate_and_progress_all_sequential_scripts(
         if ai_idle.is_some() || team.is_some() {
             let idle = ai_idle == Some(true) || team.is_some_and(|t| team_is_idle(list, ctx, t));
             let wait = engine(list).sequential_scripts[at].frames_to_wait;
+            if crate::trace::wants_scripts(ctx.frame) {
+                let seq = &engine(list).sequential_scripts[at];
+                eprintln!(
+                    "T {} 0 seq team {:?} obj {} {} at {} wait {} idle {} loop {}",
+                    ctx.frame,
+                    team,
+                    id,
+                    String::from_utf8_lossy(&seq.script.name),
+                    seq.current_instruction,
+                    wait,
+                    idle,
+                    seq.times_to_loop
+                );
+            }
             if (idle && wait < 1) || wait == 0 {
                 let seq = &mut engine(list).sequential_scripts[at];
                 if seq.dont_advance_instruction {

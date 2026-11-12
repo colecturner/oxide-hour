@@ -8466,6 +8466,17 @@ validation are not ported.
      18403, which retail never does (hooks on updateGoal and
      updateAircraftGoal); a cell info it kept left the pool 8 short from
      18500. 00-03-45's first recorded mismatch moves from 18600 to 19800.
+255. `PartitionFilterLineOfSight` tests terrain from eye to eye and then
+     `Pathfinder::isViewBlockedByObstacle`, whose `isAttackViewBlockedByObstacle`
+     blocks nothing unless `AttackUsesLineOfSight` is set and the looker is
+     `ATTACK_NEEDS_LINE_OF_SIGHT` (`ea-AIPathfind.cpp:9393-9404`); its
+     weapon-terrain test and obstacle walk come after that gate. The port's
+     `has_line_of_sight` ran them for any unit, which only the special
+     ability's `isWithinStartAbilityRange` (`ApproachRequiresLOS`) exposed.
+     In 00-31-22, Black Lotus 5919 reached its target airfield's start range
+     at 18616 and, in retail, faced it and began unpacking; the port's Lotus
+     had a building in the way and kept attack-moving. 00-31-22's first
+     recorded mismatch moves from 18700 to 20400.
 
 ## Evidence and limitations
 
