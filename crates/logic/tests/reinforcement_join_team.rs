@@ -7,6 +7,7 @@ use iron_dunes_data::GameData;
 use iron_dunes_formats::ini::LoadType;
 use iron_dunes_logic::ai::attack::ai_attack_object_with_max_shots;
 use iron_dunes_logic::ai::face::ai_face_command;
+use iron_dunes_logic::ai::mood::is_in_attack_state;
 use iron_dunes_logic::ai_player::{new_map, TeamInQueue};
 use iron_dunes_logic::body::BodyGlobals;
 use iron_dunes_logic::frame::update_objects;
@@ -489,5 +490,26 @@ fn a_stateless_reinforcement_updates_every_frame_until_given_a_state() {
             machine(list, reinforcement).state,
             AiStateId::Face { .. }
         ));
+    });
+}
+
+#[test]
+fn a_stateless_reinforcement_counts_as_attacking() {
+    with_game(|list, ctx, _human, computer| {
+        let ours = ctx.players.players[computer].default_team.unwrap();
+        let reinforcement = spawn(list, ctx, b"Raider", ours, [100.0, 200.0, 0.0]);
+        let (_, module) = ai_state(list, reinforcement);
+        assert!(!is_in_attack_state(list, reinforcement, module));
+        queue_reinforcement(ctx, computer, ours, list, reinforcement);
+        update_objects(list, ctx).unwrap();
+        assert_eq!(machine(list, reinforcement).state, AiStateId::Stateless);
+
+        // `StateMachine::isInAttackState` is `m_currentState ?
+        // m_currentState->isAttack() : true` (`ea-StateMachine.h:268`), so
+        // `Pathfinder::moveAllies` leaves a stateless ally where it is.
+        // Retail 05-01-50: the lone quad cannon 1395 stays put at frame
+        // 10804 while a passing ally's path runs through its cell.
+        assert!(is_in_attack_state(list, reinforcement, module));
+        assert!(ai_state(list, reinforcement).0.is_idle());
     });
 }

@@ -7494,6 +7494,27 @@ validation are not ported.
      does. 366648's first recorded mismatch moves from 10100 to 11600,
      and Kana still matches to its end; the other replays are unchanged.
 
+200. `StateMachine::isInAttackState` is `m_currentState ?
+     m_currentState->isAttack() : true` (`reference/ea-StateMachine.h:268`):
+     a machine with no current state counts as attacking, just as
+     `isInIdleState` counts it idle. `AIUpdateInterface::isAttacking` asks
+     it (`reference/ea-AIUpdate.cpp:3130-3133`), and `Pathfinder::moveAllies`
+     leaves an attacking ally where it is
+     (`reference/ea-AIPathfind.cpp:10112-10180`). The port's
+     `is_in_attack_state` was false for a stateless machine. In 05-01-50,
+     quad cannon 1395 joined its team alone and was left without a state
+     (note 190). At frame 10804, ally 1486's new path was blocked by an
+     ally and ran through 1395's cell, and the port told 1395 to move out
+     of the way. Retail left it where it was: its transform stayed the
+     same while the port's quad cannon drove off. 1395's moving goal then
+     changed the later searches of that frame, so the frame's pathfinder
+     cell count was 1915 in the port against retail's 1892 (rng oracle,
+     every frame). A stateless machine (or one not made yet) now counts as
+     attacking, which also applies to `getNextMoodTarget`'s
+     `AAS_Idle_Not_While_Attacking` check and `DeployStyleAIUpdate`'s
+     `isInAttackState`. 05-01-50's first recorded mismatch moves from
+     10900 to 11400; the other replays are unchanged.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from

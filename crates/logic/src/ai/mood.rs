@@ -65,13 +65,16 @@ pub(super) const DISABLED_SUBDUED: u32 = 1 << 10;
 const RANGE_UNDERSIZE: f32 = PATHFIND_CELL_SIZE_F * 0.25;
 
 /// `AIStateMachine::isInAttackState`: the current state, or the attack its
-/// machine is in, is an attack.
+/// machine is in, is an attack. A machine with no current state counts as
+/// attacking (`m_currentState ? m_currentState->isAttack() : true`,
+/// `reference/ea-StateMachine.h:268`), as it counts as idle.
 pub fn is_in_attack_state(list: &ObjectList, object: usize, module: usize) -> bool {
     match ai(list, object, module)
         .machine
         .as_ref()
         .map(|machine| &machine.state)
     {
+        None | Some(AiStateId::Stateless) => true,
         Some(AiStateId::Attack(_)) => true,
         Some(AiStateId::Hunt(state)) => state.attack.is_some(),
         Some(AiStateId::AttackMoveTo(state)) => state.attack.is_some(),
