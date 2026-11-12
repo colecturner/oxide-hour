@@ -2115,7 +2115,7 @@ fn deal(
     // `WeaponTemplate::dealDamageInternal` fills `m_shockWaveVector` from
     // the source object before replacing a projectile's `m_sourceID` with
     // its launcher, so the push is measured from the impact, not the firer.
-    let shockwave_source = source;
+    let shockwave = crate::physics::shockwave_vector(list, source, victim, template);
     let mut source = source;
     if let Some(from) = source {
         if let Some(pui) = crate::projectile::pui(list, ctx, from) {
@@ -2135,7 +2135,7 @@ fn deal(
             status_type: template.damage_status_type,
         },
     )?;
-    crate::physics::apply_shockwave(list, ctx, shockwave_source, victim, template);
+    crate::physics::apply_shockwave(list, ctx, shockwave, victim, template);
     Ok(())
 }
 

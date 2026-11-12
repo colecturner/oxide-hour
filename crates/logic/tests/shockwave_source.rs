@@ -1,7 +1,9 @@
 // A projectile-delivered weapon's shockwave pushes from the impact point,
 // not the launcher: `WeaponTemplate::dealDamageInternal` takes its
 // `damageDirection` before it replaces the projectile source with its
-// launcher (reference/ea-Weapon.cpp:1413-1414,1452,1488).
+// launcher (reference/ea-Weapon.cpp:1413-1414,1452,1488). The direction is
+// also taken before the damage is dealt, so a victim its own death moves is
+// still pushed from where it stood.
 use iron_dunes_core::dict::{Dict, DictValue};
 use iron_dunes_core::random::Random;
 use iron_dunes_data::GameData;
@@ -83,6 +85,23 @@ Object Attacker
   Geometry = CYLINDER
   GeometryMajorRadius = 5.0
   GeometryHeight = 8.0
+End
+Object FlungTarget
+  KindOf = VEHICLE IMMOBILE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 1.0
+    InitialHealth = 1.0
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 1.0
+  End
+  Behavior = SlowDeathBehavior ModuleTag_Death
+    DestructionDelay = 3000
+    FlingForce = 0.001
+    FlingPitch = 45
+  End
+  Geometry = SPHERE
+  GeometryMajorRadius = 1.0
 End
 Object Target
   KindOf = VEHICLE IMMOBILE
@@ -320,6 +339,100 @@ fn a_projectile_detonation_pushes_upward_from_the_impact_point() {
             last_source,
             Some(list.objects[attacker].id),
             "the launcher remains the damage's source"
+        );
+    });
+}
+
+/// `Object::attemptDamage`'s shock wave from a vector, as retail computes
+/// it: `Coord3D::normalize`, then `scale`, then the upward force.
+fn shock_force(vector: [f32; 3], amount: f32, radius: f32, taper_off: f32) -> [f32; 3] {
+    let len = (vector[0] * vector[0] + vector[1] * vector[1] + vector[2] * vector[2]).sqrt();
+    let distance = (len / radius).min(1.0);
+    let magnitude = amount * (1.0 - distance * (1.0 - taper_off));
+    let direction = vector.map(|v| v / len);
+    let force = direction.map(|d| d * magnitude);
+    let up = ((force[2] * force[2] + force[1] * force[1]) + force[0] * force[0]).sqrt();
+    [force[0], force[1], up]
+}
+
+/// `WeaponTemplate::dealDamageInternal` fills `m_shockWaveVector` before it
+/// calls `attemptDamage` (`reference/ea-Weapon.cpp:1410-1453`), and
+/// `Object::attemptDamage` applies the shock wave after the body has taken
+/// the damage (`reference/ea-Object.cpp:1819-1860`). A victim the damage
+/// kills has by then been lifted by its slow death's fling
+/// (`MIN_ALTITUDE`), but it is pushed along the vector from where it stood.
+/// Retail 00-41-30 frame 16930: two Mini-Gunners killed by a fuel air bomb
+/// were pushed as from a height of 8.75, not the 9.75 their deaths left
+/// them at.
+#[test]
+fn the_push_is_measured_before_the_damage_moves_the_victim() {
+    with_game(|list, ctx, human, computer| {
+        let mine = ctx.players.players[human].default_team.unwrap();
+        let theirs = ctx.players.players[computer].default_team.unwrap();
+        let target = spawn(list, ctx, b"FlungTarget", theirs, [300.0, 100.0, 0.0]);
+        let attacker = spawn(list, ctx, b"Attacker", mine, [100.0, 100.0, 0.0]);
+        ai_attack_object_with_max_shots(
+            list,
+            ctx,
+            attacker,
+            ai_module(list, attacker),
+            target,
+            i32::MAX,
+            CommandSource::Script,
+        )
+        .unwrap();
+
+        let shell_template = template(ctx, b"ShockShell");
+        let mut impact = None;
+        let mut detonated = false;
+        for _ in 0..120 {
+            update_objects(list, ctx).unwrap();
+            if impact.is_none() {
+                let shell = list.objects.iter().position(|o| {
+                    o.id != iron_dunes_logic::object::INVALID_ID && o.template == shell_template
+                });
+                impact = shell.and_then(|shell| {
+                    list.objects[shell]
+                        .modules
+                        .iter()
+                        .find_map(|m| match &m.state {
+                            ModuleState::DumbProjectile(d) => d.flight_path.last().copied(),
+                            _ => None,
+                        })
+                });
+                // Ten to the side of where the shell will burst, on the
+                // ground, inside the damage radius.
+                if let Some(at) = impact {
+                    set_position(list, ctx, target, [at[0], at[1] + 10.0, 0.0]).unwrap();
+                }
+            }
+            if health(list, target) < 1.0 {
+                detonated = true;
+                break;
+            }
+        }
+        let impact = impact.expect("the shell was launched");
+        assert!(detonated, "the shell killed its target");
+        assert_eq!(
+            list.objects[target].position[2], 1.0,
+            "the fling lifted the body"
+        );
+
+        let module = physics_module(list, target);
+        let ModuleState::Physics(physics) = &list.objects[target].modules[module].state else {
+            unreachable!("a physics module")
+        };
+        let before = shock_force([0.0, 10.0, 0.0 - impact[2]], 100.0, 50.0, 0.0);
+        let after = shock_force([0.0, 10.0, 1.0 - impact[2]], 100.0, 50.0, 0.0);
+        assert!(
+            (before[1] - after[1]).abs() > 0.1,
+            "the two orders differ: {before:?} {after:?}"
+        );
+        // The fling itself adds a thousandth at most.
+        assert!(
+            (physics.accel[1] - before[1]).abs() < 0.01,
+            "pushed from where it stood: {:?}, expected {before:?} (after the lift {after:?})",
+            physics.accel
         );
     });
 }

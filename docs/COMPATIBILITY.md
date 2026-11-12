@@ -8167,6 +8167,40 @@ validation are not ported.
      port's turret failed its aim every frame and the body waited on it.
      The replay's first recorded mismatch moves from 17800 to 21200.
 
+233. A weapon's shock wave is measured before its damage and applied
+     after it. `WeaponTemplate::dealDamageInternal` fills
+     `m_shockWaveVector` from the source's and the victim's positions and
+     then calls `attemptDamage` (`reference/ea-Weapon.cpp:1410-1453`);
+     `Object::attemptDamage` has the body take the damage first and only
+     then pushes the object along that vector
+     (`reference/ea-Object.cpp:1819-1860`). The port took the positions
+     after the damage, by which time a victim it killed may have moved: a
+     slow death's fling lifts the body one unit off the ground. Retail's
+     arithmetic for the push (0x5282e9-0x52837b) is also
+     `Coord3D::normalize` then `scale`, each component divided by the
+     length and the quotient multiplied by the magnitude, with the upward
+     force summed `(z² + y²) + x²`; the port multiplied by
+     `magnitude / length` and summed in source order. In 00-41-30 at
+     frame 16930 an Aurora's fuel air bomb killed Mini-Gunners 527 and
+     515 where they stood at height 8.75: retail pushed them along the
+     vector from there, the port from the 9.75 their deaths had lifted
+     them to, and a piece of debris hit by the same blast was one unit in
+     the last place off in z (retail positions and accelerations from the
+     transform logging patch). 00-41-30's first recorded mismatch moves
+     from 17000 to 21700, and 05-01-50's from 18800 to 19300.
+
+234. `PhysicsBehavior::update`'s pitch damping for a `CenterOfMassOffset`
+     keeps `atan2`'s result on the x87 stack in retail (0x5a5149-0x5a51af
+     in the rng build): pi/2 less the angle (or the angle less pi/2) is
+     the first value rounded to `Real`, and the sine of that multiplies
+     the pitch rate before the product is rounded. The port rounded the
+     angle and the sine to `Real` first. In 12-11-35 at frame 23266 a
+     falling Anthrax Bomb (object 6688, `CenterOfMassOffset` 2) turned to
+     a rotation with BEDBFAC3 and BEF291B0 in two elements where the port
+     had BEDBFAC2 and BEF291B1 (retail values from the transform logging
+     patch); the bomb burst before the next recorded check, so no
+     frontier moved.
+
 235. `FireWeaponUpdate::isOkayToFire` holds a module with an
      `ExclusiveWeaponDelay` until that long after
      `Object::getLastShotFiredFrame`, the latest shot of any weapon in the

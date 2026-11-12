@@ -167,31 +167,20 @@ pub fn set_stunned(
     }
 }
 
-/// `Object::attemptDamage`'s shock wave, after the body has taken the
-/// damage: a weapon with a positive amount and radius pushes a grounded,
-/// non-projectile object that has physics away from the source (up when
-/// the direction is zero), tapered by its distance inside the radius,
-/// spins it randomly, and stuns it.
-pub(crate) fn apply_shockwave(
-    list: &mut ObjectList,
-    ctx: &mut NewObjectContext<'_>,
+/// `WeaponTemplate::dealDamageInternal`'s `m_shockWaveVector`: from the
+/// source to the victim (up when that is zero), taken before the damage is
+/// dealt. A victim the damage kills may be moved by its death (a slow
+/// death's fling lifts it) before `Object::attemptDamage` gets to the
+/// shock wave, which still uses this vector. `None` for a weapon with no
+/// shock wave amount.
+pub(crate) fn shockwave_vector(
+    list: &ObjectList,
     source: Option<usize>,
     victim: usize,
     template: &WeaponTemplate,
-) {
-    if template.shock_wave_amount <= 0.0 || template.shock_wave_radius <= 0.0 {
-        return;
-    }
-    let Some(module) = physics_module(list, ctx, victim) else {
-        return;
-    };
-    if list.objects[victim].status & crate::death::status_bit("AIRBORNE_TARGET") != 0
-        || is_kind_of(
-            &ctx.things.templates[list.objects[victim].template],
-            "PROJECTILE",
-        )
-    {
-        return;
+) -> Option<[f32; 3]> {
+    if template.shock_wave_amount <= 0.0 {
+        return None;
     }
     let victim_pos = list.objects[victim].position;
     let mut vector = match source {
@@ -208,13 +197,57 @@ pub(crate) fn apply_shockwave(
     if vector.iter().all(|v| v.abs() < f32::EPSILON) {
         vector[2] = 1.0;
     }
+    Some(vector)
+}
+
+/// `Object::attemptDamage`'s shock wave, after the body has taken the
+/// damage: a weapon with a positive amount and radius pushes a grounded,
+/// non-projectile object that has physics along the vector taken before
+/// the damage ([`shockwave_vector`]), tapered by its distance inside the
+/// radius, spins it randomly, and stuns it.
+pub(crate) fn apply_shockwave(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    vector: Option<[f32; 3]>,
+    victim: usize,
+    template: &WeaponTemplate,
+) {
+    let Some(vector) = vector else {
+        return;
+    };
+    if template.shock_wave_amount <= 0.0 || template.shock_wave_radius <= 0.0 {
+        return;
+    }
+    let Some(module) = physics_module(list, ctx, victim) else {
+        return;
+    };
+    if list.objects[victim].status & crate::death::status_bit("AIRBORNE_TARGET") != 0
+        || is_kind_of(
+            &ctx.things.templates[list.objects[victim].template],
+            "PROJECTILE",
+        )
+    {
+        return;
+    }
     let scalar = (vector[0] * vector[0] + vector[1] * vector[1] + vector[2] * vector[2]).sqrt();
     let distance = (scalar / template.shock_wave_radius).min(1.0);
     let taper = distance * (1.0 - template.shock_wave_taper_off);
     let magnitude = template.shock_wave_amount * (1.0 - taper);
-    let scale = magnitude / scalar;
-    let mut force = [vector[0] * scale, vector[1] * scale, vector[2] * scale];
-    force[2] = (force[0] * force[0] + force[1] * force[1] + force[2] * force[2]).sqrt();
+    // `Coord3D::normalize` then `scale`, as retail inlines them
+    // (0x5282e9-0x52837b): each component is divided by the length and the
+    // quotient multiplied by the magnitude. The upward force is the
+    // length of that, summed `(z² + y²) + x²`.
+    let direction = if scalar == 0.0 {
+        vector
+    } else {
+        [vector[0] / scalar, vector[1] / scalar, vector[2] / scalar]
+    };
+    let mut force = [
+        magnitude * direction[0],
+        direction[1] * magnitude,
+        magnitude * direction[2],
+    ];
+    force[2] = ((force[2] * force[2] + force[1] * force[1]) + force[0] * force[0]).sqrt();
     let Some(ModuleData::PhysicsBehavior(data)) = module_data(list, ctx, victim, module) else {
         unreachable!("a physics module");
     };
@@ -1719,16 +1752,25 @@ pub(crate) fn update(
                 // down or straight up.
                 let offset = data.center_of_mass_offset;
                 if offset != 0.0 {
+                    // Retail (0x5a5149-0x5a51af in the rng build) leaves
+                    // `FPATAN`'s result on the x87 stack: the difference
+                    // from pi/2 is the first thing rounded to `Real`, and
+                    // the sine of that multiplies the rate before it is
+                    // rounded too.
+                    use iron_dunes_core::fast_math::{
+                        x87_atan2_dd, x87_mul_ext, x87_round_to_f32, x87_sin_cos_ext, X87Dd,
+                    };
                     let x = [rotation[0][0], rotation[1][0], rotation[2][0]];
                     let xy = (x[0] * x[0] + x[1] * x[1]).sqrt();
-                    let pitch_angle = iron_dunes_core::fast_math::x87_atan2(x[2], xy);
-                    use std::f32::consts::FRAC_PI_2;
+                    let pitch_angle = x87_atan2_dd(x[2], xy).round_to_x87();
+                    let half_pi = X87Dd::from_f64(f64::from(std::f32::consts::FRAC_PI_2));
                     let remaining = if offset > 0.0 {
-                        FRAC_PI_2 - pitch_angle
+                        half_pi.sub(pitch_angle)
                     } else {
-                        -FRAC_PI_2 + pitch_angle
+                        pitch_angle.sub(half_pi)
                     };
-                    pitch *= crate::art::sin_cos_x87(remaining).0;
+                    let remaining = x87_round_to_f32(remaining.hi, remaining.lo);
+                    pitch = x87_mul_ext(pitch, x87_sin_cos_ext(remaining).0);
                 }
                 rotate_x(&mut rotation, p.roll_rate * factor);
                 rotate_y(&mut rotation, pitch);
