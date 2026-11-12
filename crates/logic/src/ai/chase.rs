@@ -1264,9 +1264,10 @@ fn adjust_target_destination_to_position(
 /// the victim, unless that is hardly a step. Otherwise the pathfinder finds a
 /// place to attack from; without a victim it uses the position form
 /// ([`find_attack_path_to_position`]), and one short of that, near the unit,
-/// unstacks it. With no victim, `requested_victim` says which: a valid id
-/// that no longer resolves abandons the attack path, while `INVALID_ID` is an
-/// attack on the destination itself.
+/// unstacks it. A requested victim that no longer resolves is no victim:
+/// `doPathfind` passes `&m_requestedDestination`, so the search heads for
+/// that position (`reference/ea-AIUpdate.cpp:441-446, 1815-1819, 1853-1866,
+/// 1924-1927`).
 pub(super) fn compute_attack_path(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1288,15 +1289,7 @@ pub(super) fn compute_attack_path(
         return Ok(true);
     }
     let surfaces = state.locomotor_set.valid_surfaces;
-    let requested_victim = state.requested_victim;
     let land_bound = surfaces & surface("AIR") == 0;
-    let victim = match victim {
-        Some(victim) => Some(victim),
-        // A victim that was asked for by id is gone: abandon the attack
-        // path; the state's update clears the victim and ends the attack.
-        None if requested_victim != INVALID_ID => return Ok(false),
-        None => None,
-    };
     let Some(weapon) = current_template(list, ctx, object) else {
         return Ok(false);
     };

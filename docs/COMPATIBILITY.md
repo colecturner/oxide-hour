@@ -7577,6 +7577,25 @@ validation are not ported.
      end, 134 checks, where its first recorded mismatch was 11600, and
      Golden's moves from 14200 to 14800; the other replays are unchanged.
 
+204. `AIUpdateInterface::doPathfind` looks up its requested victim and
+     calls `computeAttackPath(pathfinder, victim, &m_requestedDestination)`
+     (`reference/ea-AIUpdate.cpp:441-446`). When the victim has gone the
+     pointer is null, but the position is not, so `computeAttackPath`
+     returns false only when both are missing (`:1815-1819`). Otherwise it
+     checks the position's range and view, then searches for a place in
+     range of it, at the ground layer's height (`:1853-1866, 1924-1927`).
+     The port gave up on any attack path whose requested victim no longer
+     resolved, so `doPathfind` fell back to an ordinary path onto the
+     position. In 00-03-45 at frame 11673, Scorpions 507, 715 and 964 had
+     attack paths queued for GLA arms dealer 299, which had become rebuild
+     hole 3110. Retail's three position attack searches took 1028 cells,
+     where the port's ordinary paths took 2425 (the decoded
+     `m_cumulativeCellsAllocated` of the rng oracle, every frame). The
+     queue head and tail agreed, and the Scorpions' transforms differed
+     from frame 11675. A gone victim now takes the position's attack
+     search. 00-03-45's first recorded mismatch moves from 11700 to 12300;
+     the other replays are unchanged.
+
 205. A temporary `AI_MOVE_TO` that the mood matrix has turned into an
      attack move also runs on after its owner dies. `AIMoveToState::update`
      calls `aiAttackMoveToPosition` and then `AIInternalMoveToState::update`,
