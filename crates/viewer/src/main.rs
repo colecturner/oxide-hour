@@ -2,6 +2,7 @@
 //! above, piping the frames to `ffmpeg` (or writing PPM files), or watch it
 //! live in a window.
 
+mod models;
 mod render3d;
 mod scene;
 mod terrain3d;

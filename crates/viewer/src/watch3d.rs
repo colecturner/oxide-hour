@@ -6,11 +6,13 @@
 //! `MaxCameraHeight` from `GameData.ini`, a 50 degree horizontal field of
 //! view).
 
-use crate::render3d::{look_at, mul, perspective, BoxInstance, Renderer};
+use crate::models::{Model, ModelInstance, ModelLibrary, TextureData};
+use crate::render3d::{look_at, mul, perspective, BoxInstance, ObjectLights, Renderer};
 use crate::terrain3d::{build_mesh, Atlas, Mesh, Tiles};
 use iron_dunes_data::thing::{GEOMETRY_NAMES, KIND_OF_NAMES};
 use iron_dunes_formats::ini::LoadType;
 use iron_dunes_formats::vfs::FileSystem;
+use iron_dunes_logic::art::{model_condition, orientation_rotation};
 use iron_dunes_logic::object::{NewObjectContext, ObjectList, OBJECT_STATUS_DESTROYED};
 use iron_dunes_map::height_map::WorldHeightMap;
 use iron_dunes_tools::headless::InstallPaths;
@@ -56,6 +58,9 @@ struct MapData {
     /// Where the camera starts: the first player's command centre, or the
     /// map's middle.
     start: [f32; 2],
+    /// The terrain's height there, which the camera looks at.
+    ground: f32,
+    lights: ObjectLights,
 }
 
 struct Control {
@@ -68,7 +73,10 @@ struct Control {
 #[derive(Default)]
 struct Status {
     map: Option<MapData>,
-    latest: Option<(u32, Vec<BoxInstance>)>,
+    latest: Option<(u32, Vec<BoxInstance>, Vec<ModelInstance>)>,
+    /// Models and textures loaded since the window last took them.
+    new_models: Vec<(u32, Model)>,
+    new_textures: Vec<(u32, TextureData)>,
     finished: Option<String>,
 }
 
@@ -169,8 +177,39 @@ fn kind_bit(name: &str) -> u128 {
         .expect("a KindOf name")
 }
 
-/// Every drawn object's box.
-fn boxes(list: &ObjectList, ctx: &NewObjectContext<'_>) -> Vec<BoxInstance> {
+/// The map's object lights (`TerrainObjectsLighting` at its time of day),
+/// as `W3DScene` sets them: towards each light, its diffuse, and the first
+/// light's ambient.
+fn object_lights(map: &WorldHeightMap) -> ObjectLights {
+    let Some(lighting) = &map.lighting else {
+        return ObjectLights::default();
+    };
+    let time = usize::try_from(lighting.time_of_day - 1)
+        .unwrap_or(1)
+        .min(3);
+    let lights = &lighting.terrain_objects_lighting[time];
+    let toward = |p: [f32; 3]| {
+        let l = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt();
+        if l > 0.0 {
+            p.map(|c| -c / l)
+        } else {
+            [0.0, 0.0, 1.0]
+        }
+    };
+    ObjectLights {
+        ambient: lights[0].ambient,
+        lights: [0, 1, 2].map(|i| (toward(lights[i].light_pos), lights[i].diffuse)),
+    }
+}
+
+/// Every drawn object: its models where they load, else its box.
+fn drawables(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    fs: &mut FileSystem,
+    library: &mut ModelLibrary,
+) -> (Vec<BoxInstance>, Vec<ModelInstance>) {
+    let mut models = Vec::with_capacity(list.registered.len());
     let structure = kind_bit("STRUCTURE");
     let projectile = kind_bit("PROJECTILE");
     let shrub = kind_bit("SHRUBBERY") | kind_bit("OPTIMIZED_TREE");
@@ -182,7 +221,8 @@ fn boxes(list: &ObjectList, ctx: &NewObjectContext<'_>) -> Vec<BoxInstance> {
         if object.status & OBJECT_STATUS_DESTROYED != 0 || object.contained_by.is_some() {
             continue;
         }
-        let kind = ctx.things.templates[object.template].kind_of;
+        let template = &ctx.things.templates[object.template];
+        let kind = template.kind_of;
         let g = &object.geometry;
         let (hx, hy) = if Some(g.geometry_type) == box_geometry {
             (g.major_radius, g.minor_radius)
@@ -202,6 +242,27 @@ fn boxes(list: &ObjectList, ctx: &NewObjectContext<'_>) -> Vec<BoxInstance> {
             .get(owner)
             .map_or([150, 150, 150], |p| player_rgb(p.color));
         let mut colour = rgb.map(|c| f32::from(c) / 255.0);
+        let condition = model_condition(list, ctx, index).unwrap_or(object.module_conditions);
+        if let Some(ids) = library.models_for(fs, ctx.things, object.template, condition) {
+            let r = object
+                .rotation
+                .unwrap_or_else(|| orientation_rotation(object.orientation));
+            let s = if template.asset_scale == 0.0 {
+                1.0
+            } else {
+                template.asset_scale
+            };
+            let p = object.position;
+            let rows = [0, 1, 2].map(|i| [r[i][0] * s, r[i][1] * s, r[i][2] * s, p[i]]);
+            for &model in ids {
+                models.push(ModelInstance {
+                    model,
+                    rows,
+                    house: colour,
+                });
+            }
+            continue;
+        }
         let (half, z) = if kind & projectile != 0 {
             colour = [1.0, 0.92, 0.45];
             ([1.2, 1.2, 1.2], object.position[2] - 1.2)
@@ -229,7 +290,7 @@ fn boxes(list: &ObjectList, ctx: &NewObjectContext<'_>) -> Vec<BoxInstance> {
             colour,
         });
     }
-    out
+    (out, models)
 }
 
 fn run_logic(
@@ -258,6 +319,7 @@ fn run_logic(
         continue_on_mismatch: true,
     };
     let mut have_map = false;
+    let mut library = ModelLibrary::new();
     let mut due = Instant::now();
     let mut last_draw: Option<Instant> = None;
     let summary = run_replay_observed(&paths, &args.replay, &options, &mut |list, ctx, map| {
@@ -291,12 +353,18 @@ fn run_logic(
                 cells_x as f32 * MAP_XY_FACTOR,
                 cells_y as f32 * MAP_XY_FACTOR,
             ];
+            let start_xy = start.unwrap_or([extent[0] / 2.0, extent[1] / 2.0]);
             lock(&shared.status).map = Some(MapData {
                 mesh,
                 atlas,
                 water,
                 camera,
-                start: start.unwrap_or([extent[0] / 2.0, extent[1] / 2.0]),
+                start: start_xy,
+                ground: ctx
+                    .terrain
+                    .and_then(|t| t.surface_height(start_xy[0], start_xy[1]).ok())
+                    .unwrap_or(0.0),
+                lights: object_lights(map),
             });
             let _ = proxy.send_event(());
             due = Instant::now();
@@ -352,7 +420,12 @@ fn run_logic(
                 }
             });
         if draw {
-            lock(&shared.status).latest = Some((frame, boxes(list, ctx)));
+            let (boxes, models) = drawables(list, ctx, &mut fs, &mut library);
+            let mut status = lock(&shared.status);
+            status.new_textures.append(&mut library.new_textures);
+            status.new_models.append(&mut library.new_models);
+            status.latest = Some((frame, boxes, models));
+            drop(status);
             last_draw = Some(now);
             let _ = proxy.send_event(());
         }
@@ -379,12 +452,14 @@ struct Camera {
     height: f32,
     yaw: f32,
     pitch: f32,
+    ground: f32,
 }
 
 impl Camera {
     fn new(map: &MapData, height: Option<f32>) -> Self {
         Self {
             target: map.start,
+            ground: map.ground,
             height: height.unwrap_or(map.camera.max_height),
             yaw: map.camera.yaw.to_radians(),
             pitch: map.camera.pitch.to_radians(),
@@ -494,7 +569,7 @@ impl App {
             camera.yaw += 1.5 * dt;
         }
         let (w, h) = renderer.size();
-        let view_proj = camera.view_proj(w as f32 / h.max(1) as f32, 0.0);
+        let view_proj = camera.view_proj(w as f32 / h.max(1) as f32, camera.ground);
         let capture = self
             .screenshot
             .as_ref()
@@ -605,21 +680,33 @@ impl ApplicationHandler for App {
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, (): ()) {
-        let (map, latest, finished) = {
+        let (map, latest, finished, new_textures, new_models) = {
             let mut status = lock(&self.shared.status);
             (
                 status.map.take(),
                 status.latest.take(),
                 status.finished.clone(),
+                std::mem::take(&mut status.new_textures),
+                std::mem::take(&mut status.new_models),
             )
         };
+        if let Some(renderer) = &mut self.renderer {
+            for (id, texture) in &new_textures {
+                renderer.add_texture(*id, texture);
+            }
+            for (id, model) in &new_models {
+                renderer.add_model(*id, model);
+            }
+        }
         if let (Some(map), Some(renderer)) = (map, &mut self.renderer) {
             renderer.set_map(&map.mesh, &map.atlas, &map.water);
+            renderer.set_object_lights(map.lights);
             self.camera = Some(Camera::new(&map, self.start_height));
             self.defaults = Some(map.camera);
         }
-        if let (Some((frame, boxes)), Some(renderer)) = (latest, &mut self.renderer) {
+        if let (Some((frame, boxes, models)), Some(renderer)) = (latest, &mut self.renderer) {
             renderer.set_boxes(&boxes);
+            renderer.set_models(&models);
             self.frame = frame;
         }
         if let Some(message) = finished {

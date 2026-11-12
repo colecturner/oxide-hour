@@ -3,6 +3,7 @@
 //! down at `CameraPitch` with a 50 degree horizontal field of view, as
 //! `W3DView` sets it up.
 
+use crate::models::{Blend, House, Model, ModelInstance, TextureData, MODEL_VERTEX_FLOATS};
 use crate::terrain3d::{Atlas, Mesh, ATLAS_COLUMNS, NO_TILE, VERTEX_BYTES};
 use std::io;
 use std::sync::Arc;
@@ -148,6 +149,121 @@ fn water_fs() -> @location(0) vec4<f32> {
 }
 ";
 
+/// The objects' W3D models: one instance per object (its transform's rows
+/// and house colour), one draw per part with the part's texture.
+const MODEL_SHADER: &str = r"
+struct ModelGlobals {
+    view_proj: mat4x4<f32>,
+    // 1 when the target is sRGB, unused x3.
+    flags: vec4<f32>,
+    ambient: vec4<f32>,
+    // Towards each light, then its diffuse colour.
+    dirs: array<vec4<f32>, 3>,
+    colours: array<vec4<f32>, 3>,
+};
+struct PartParams {
+    // alpha test (1), house mode (0 none, 1 material, 2 texture alpha), unused x2.
+    mode: vec4<f32>,
+    emissive: vec4<f32>,
+};
+@group(0) @binding(0) var<uniform> g: ModelGlobals;
+@group(1) @binding(0) var part_texture: texture_2d<f32>;
+@group(1) @binding(1) var part_sampler: sampler;
+@group(1) @binding(2) var<uniform> part: PartParams;
+
+struct ModelOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) colour: vec4<f32>,
+    @location(2) normal: vec3<f32>,
+    @location(3) house: vec3<f32>,
+};
+
+@vertex
+fn model_vs(
+    @location(0) position: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) colour: vec4<f32>,
+    @location(4) r0: vec4<f32>,
+    @location(5) r1: vec4<f32>,
+    @location(6) r2: vec4<f32>,
+    @location(7) house: vec4<f32>,
+) -> ModelOut {
+    let p = vec4<f32>(position, 1.0);
+    let world = vec3<f32>(dot(r0, p), dot(r1, p), dot(r2, p));
+    var out: ModelOut;
+    out.clip = g.view_proj * vec4<f32>(world, 1.0);
+    out.uv = uv;
+    out.colour = colour;
+    out.normal = vec3<f32>(dot(r0.xyz, normal), dot(r1.xyz, normal), dot(r2.xyz, normal));
+    out.house = house.rgb;
+    return out;
+}
+
+@fragment
+fn model_fs(v: ModelOut) -> @location(0) vec4<f32> {
+    var t = textureSample(part_texture, part_sampler, v.uv);
+    var c = v.colour;
+    if (part.mode.y > 0.5 && part.mode.y < 1.5) {
+        // Recolor_Mesh: the house colour is the material's.
+        c = vec4<f32>(v.house, c.a);
+    } else if (part.mode.y > 1.5) {
+        // remapAlphaTexture32Bit: towards the colour by 1 - alpha, opaque.
+        t = vec4<f32>(mix(t.rgb, v.house, 1.0 - t.a), 1.0);
+    }
+    let n = normalize(v.normal);
+    var light = g.ambient.rgb;
+    for (var i = 0; i < 3; i++) {
+        light += g.colours[i].rgb * max(dot(n, g.dirs[i].xyz), 0.0);
+    }
+    let base = t * c;
+    if (part.mode.x > 0.5 && base.a < 0.375) {
+        discard;
+    }
+    var rgb = base.rgb * min(light, vec3<f32>(1.0)) + part.emissive.rgb * t.rgb;
+    rgb = min(rgb, vec3<f32>(1.0));
+    if (g.flags.x > 0.5) {
+        rgb = pow(rgb, vec3<f32>(2.2));
+    }
+    return vec4<f32>(rgb, base.a);
+}
+";
+
+const MODEL_INSTANCE_BYTES: u64 = 16 * 4;
+const MODEL_GLOBALS_BYTES: u64 = 192;
+const PART_PARAMS_BYTES: u64 = 32;
+
+/// The lights a map shines on its objects: ambient, then each light's
+/// direction towards it and diffuse colour.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ObjectLights {
+    pub ambient: [f32; 3],
+    pub lights: [([f32; 3], [f32; 3]); 3],
+}
+
+impl Default for ObjectLights {
+    fn default() -> Self {
+        let s = unit([0.45, -0.35, 0.82]);
+        Self {
+            ambient: [0.35; 3],
+            lights: [
+                (s, [0.7; 3]),
+                ([0.0, 0.0, 1.0], [0.0; 3]),
+                ([0.0, 0.0, 1.0], [0.0; 3]),
+            ],
+        }
+    }
+}
+
+struct GpuPart {
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    index_count: u32,
+    bind_group: wgpu::BindGroup,
+    blend: Blend,
+}
+
 /// The unit cube's 36 corners (-1..1 in x and y, 0..2 in z, so a box
 /// stands on its centre's ground point), each with its face normal.
 fn cube() -> Vec<u8> {
@@ -221,6 +337,20 @@ pub struct Renderer {
     instance_capacity: u64,
     instance_count: u32,
     map: Option<MapBuffers>,
+    model_globals: wgpu::Buffer,
+    model_globals_group: wgpu::BindGroup,
+    part_layout: wgpu::BindGroupLayout,
+    model_sampler: wgpu::Sampler,
+    white: wgpu::TextureView,
+    /// Opaque and alpha-tested, alpha-blended, additive.
+    model_pipelines: [wgpu::RenderPipeline; 3],
+    textures: Vec<Option<wgpu::TextureView>>,
+    models: Vec<Option<Vec<GpuPart>>>,
+    model_instances: wgpu::Buffer,
+    model_instance_capacity: u64,
+    /// Each model drawn this frame and its instances' range.
+    model_draws: Vec<(u32, std::ops::Range<u32>)>,
+    object_lights: ObjectLights,
 }
 
 fn depth_view(device: &wgpu::Device, width: u32, height: u32) -> wgpu::TextureView {
@@ -437,7 +567,189 @@ impl Renderer {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        // The models' pipelines.
+        let model_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("models"),
+            source: wgpu::ShaderSource::Wgsl(MODEL_SHADER.into()),
+        });
+        let uniform_entry = |binding, visibility| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        };
+        let model_globals_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("model globals"),
+                entries: &[uniform_entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT)],
+            });
+        let part_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("model part"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                uniform_entry(2, wgpu::ShaderStages::FRAGMENT),
+            ],
+        });
+        let model_globals = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("model globals"),
+            size: MODEL_GLOBALS_BYTES,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let model_globals_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("model globals"),
+            layout: &model_globals_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: model_globals.as_entire_binding(),
+            }],
+        });
+        let model_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("models"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::FilterMode::Linear,
+            anisotropy_clamp: 8,
+            ..Default::default()
+        });
+        let model_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("models"),
+            bind_group_layouts: &[&model_globals_layout, &part_layout],
+            push_constant_ranges: &[],
+        });
+        let model_vertex_attributes = wgpu::vertex_attr_array![
+            0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32x4
+        ];
+        let model_instance_attributes = wgpu::vertex_attr_array![
+            4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4
+        ];
+        let additive = wgpu::BlendState {
+            color: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::One,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Add,
+            },
+            alpha: wgpu::BlendComponent::OVER,
+        };
+        let model_pipeline = |label: &str, blend: Option<wgpu::BlendState>, write: bool| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&model_layout),
+                vertex: wgpu::VertexState {
+                    module: &model_shader,
+                    entry_point: Some("model_vs"),
+                    compilation_options: Default::default(),
+                    buffers: &[
+                        wgpu::VertexBufferLayout {
+                            array_stride: (MODEL_VERTEX_FLOATS * 4) as u64,
+                            step_mode: wgpu::VertexStepMode::Vertex,
+                            attributes: &model_vertex_attributes,
+                        },
+                        wgpu::VertexBufferLayout {
+                            array_stride: MODEL_INSTANCE_BYTES,
+                            step_mode: wgpu::VertexStepMode::Instance,
+                            attributes: &model_instance_attributes,
+                        },
+                    ],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &model_shader,
+                    entry_point: Some("model_fs"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                // W3D meshes are wound for culling, but two-sided and
+                // mirrored ones would vanish: draw both faces.
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: Some(depth_state(write)),
+                multisample: wgpu::MultisampleState::default(),
+                multiview: None,
+                cache: None,
+            })
+        };
+        let model_pipelines = [
+            model_pipeline("models opaque", None, true),
+            model_pipeline(
+                "models alpha",
+                Some(wgpu::BlendState::ALPHA_BLENDING),
+                false,
+            ),
+            model_pipeline("models additive", Some(additive), false),
+        ];
+        let white_texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("white"),
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        queue.write_texture(
+            white_texture.as_image_copy(),
+            &[255; 4],
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(4),
+                rows_per_image: Some(1),
+            },
+            wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+        );
+        let white = white_texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let model_instance_capacity = 1024;
+        let model_instances = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("model instances"),
+            size: model_instance_capacity * MODEL_INSTANCE_BYTES,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         Ok(Self {
+            model_globals,
+            model_globals_group,
+            part_layout,
+            model_sampler,
+            white,
+            model_pipelines,
+            textures: Vec::new(),
+            models: Vec::new(),
+            model_instances,
+            model_instance_capacity,
+            model_draws: Vec::new(),
+            object_lights: ObjectLights::default(),
             surface,
             device,
             queue,
@@ -598,7 +910,202 @@ impl Renderer {
         self.instance_count = boxes.len() as u32;
     }
 
+    pub fn set_object_lights(&mut self, lights: ObjectLights) {
+        self.object_lights = lights;
+    }
+
+    /// Uploads a decoded texture and its mips.
+    pub fn add_texture(&mut self, id: u32, data: &TextureData) {
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("model texture"),
+            size: wgpu::Extent3d {
+                width: data.width,
+                height: data.height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: data.levels.len() as u32,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let (mut w, mut h) = (data.width, data.height);
+        for (level, pixels) in data.levels.iter().enumerate() {
+            self.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &texture,
+                    mip_level: level as u32,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                pixels,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(w * 4),
+                    rows_per_image: Some(h),
+                },
+                wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+            );
+            w = (w / 2).max(1);
+            h = (h / 2).max(1);
+        }
+        let id = id as usize;
+        if self.textures.len() <= id {
+            self.textures.resize_with(id + 1, || None);
+        }
+        self.textures[id] = Some(texture.create_view(&wgpu::TextureViewDescriptor::default()));
+    }
+
+    /// Uploads a model's parts; its textures go first.
+    pub fn add_model(&mut self, id: u32, model: &Model) {
+        let mut parts = Vec::with_capacity(model.parts.len());
+        for part in &model.parts {
+            let vertex_bytes: Vec<u8> =
+                part.vertices.iter().flat_map(|v| v.to_le_bytes()).collect();
+            let index_bytes: Vec<u8> = part.indices.iter().flat_map(|i| i.to_le_bytes()).collect();
+            let params: Vec<u8> = [
+                f32::from(u8::from(part.blend == Blend::AlphaTest)),
+                match part.house {
+                    House::None => 0.0,
+                    House::Material => 1.0,
+                    House::TextureAlpha => 2.0,
+                },
+                0.0,
+                0.0,
+                part.emissive[0],
+                part.emissive[1],
+                part.emissive[2],
+                0.0,
+            ]
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect();
+            debug_assert_eq!(params.len() as u64, PART_PARAMS_BYTES);
+            let params = self.buffer("part params", &params, wgpu::BufferUsages::UNIFORM);
+            let view = part
+                .texture
+                .and_then(|t| self.textures.get(t as usize))
+                .and_then(Option::as_ref)
+                .unwrap_or(&self.white);
+            let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("model part"),
+                layout: &self.part_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&self.model_sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: params.as_entire_binding(),
+                    },
+                ],
+            });
+            parts.push(GpuPart {
+                vertices: self.buffer("model vertices", &vertex_bytes, wgpu::BufferUsages::VERTEX),
+                indices: self.buffer("model indices", &index_bytes, wgpu::BufferUsages::INDEX),
+                index_count: part.indices.len() as u32,
+                bind_group,
+                blend: part.blend,
+            });
+        }
+        let id = id as usize;
+        if self.models.len() <= id {
+            self.models.resize_with(id + 1, || None);
+        }
+        self.models[id] = Some(parts);
+    }
+
+    /// The objects drawn with models for the next draws.
+    pub fn set_models(&mut self, instances: &[ModelInstance]) {
+        let mut sorted: Vec<&ModelInstance> = instances
+            .iter()
+            .filter(|i| {
+                self.models
+                    .get(i.model as usize)
+                    .is_some_and(Option::is_some)
+            })
+            .collect();
+        sorted.sort_by_key(|i| i.model);
+        let needed = sorted.len() as u64;
+        if needed > self.model_instance_capacity {
+            self.model_instance_capacity = needed.next_power_of_two();
+            self.model_instances = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("model instances"),
+                size: self.model_instance_capacity * MODEL_INSTANCE_BYTES,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+        }
+        let mut bytes = Vec::with_capacity(sorted.len() * MODEL_INSTANCE_BYTES as usize);
+        self.model_draws.clear();
+        for (n, i) in sorted.iter().enumerate() {
+            for v in i.rows.iter().flatten().chain(&i.house).chain(&[1.0]) {
+                bytes.extend_from_slice(&v.to_le_bytes());
+            }
+            let n = n as u32;
+            match self.model_draws.last_mut() {
+                Some((model, range)) if *model == i.model => range.end = n + 1,
+                _ => self.model_draws.push((i.model, n..n + 1)),
+            }
+        }
+        if !bytes.is_empty() {
+            self.queue.write_buffer(&self.model_instances, 0, &bytes);
+        }
+    }
+
+    /// Draws the models' parts of the given blends.
+    fn draw_models(&self, pass: &mut wgpu::RenderPass<'_>, blends: &[Blend]) {
+        if self.model_draws.is_empty() {
+            return;
+        }
+        let pipeline = match blends[0] {
+            Blend::Opaque | Blend::AlphaTest => 0,
+            Blend::Alpha => 1,
+            Blend::Additive => 2,
+        };
+        pass.set_pipeline(&self.model_pipelines[pipeline]);
+        pass.set_bind_group(0, &self.model_globals_group, &[]);
+        pass.set_vertex_buffer(1, self.model_instances.slice(..));
+        for (model, range) in &self.model_draws {
+            let Some(Some(parts)) = self.models.get(*model as usize) else {
+                continue;
+            };
+            for part in parts.iter().filter(|p| blends.contains(&p.blend)) {
+                pass.set_bind_group(1, &part.bind_group, &[]);
+                pass.set_vertex_buffer(0, part.vertices.slice(..));
+                pass.set_index_buffer(part.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..part.index_count, 0, range.clone());
+            }
+        }
+    }
+
     fn encode(&self, target: &wgpu::TextureView, view_proj: &[f32; 16]) -> wgpu::CommandBuffer {
+        let mut model_globals = Vec::with_capacity(MODEL_GLOBALS_BYTES as usize);
+        let l = &self.object_lights;
+        let mut floats: Vec<f32> = view_proj.to_vec();
+        floats.extend_from_slice(&[if self.srgb { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0]);
+        floats.extend_from_slice(&[l.ambient[0], l.ambient[1], l.ambient[2], 0.0]);
+        for (dir, _) in &l.lights {
+            floats.extend_from_slice(&[dir[0], dir[1], dir[2], 0.0]);
+        }
+        for (_, colour) in &l.lights {
+            floats.extend_from_slice(&[colour[0], colour[1], colour[2], 0.0]);
+        }
+        for v in floats {
+            model_globals.extend_from_slice(&v.to_le_bytes());
+        }
+        self.queue
+            .write_buffer(&self.model_globals, 0, &model_globals);
         let mut globals = Vec::with_capacity(GLOBALS_BYTES as usize);
         let rows = self.map.as_ref().map_or(1.0, |m| m.atlas_rows);
         let sun = {
@@ -663,11 +1170,15 @@ impl Renderer {
                     pass.set_vertex_buffer(1, self.instances.slice(..));
                     pass.draw(0..36, 0..self.instance_count);
                 }
+                self.draw_models(&mut pass, &[Blend::Opaque, Blend::AlphaTest]);
                 if map.water_vertex_count > 0 {
                     pass.set_pipeline(&self.water_pipeline);
+                    pass.set_bind_group(0, &map.bind_group, &[]);
                     pass.set_vertex_buffer(0, map.water_vertices.slice(..));
                     pass.draw(0..map.water_vertex_count, 0..1);
                 }
+                self.draw_models(&mut pass, &[Blend::Alpha]);
+                self.draw_models(&mut pass, &[Blend::Additive]);
             }
         }
         encoder.finish()

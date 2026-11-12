@@ -9,3 +9,4 @@ pub mod save_game;
 pub mod texture;
 pub mod vfs;
 pub mod w3d;
+pub mod w3d_render;
