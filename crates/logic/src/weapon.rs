@@ -1239,8 +1239,8 @@ fn make_feedback_laser(
 
 /// A weapon made, loaded, fired once at an object and thrown away
 /// (`allocateNewWeapon`, `loadAmmoNow` and `fireWeapon`): the shot checks
-/// its ranges, and the delay after it is drawn even so. Its target's
-/// sneaky offset is 0 unless attacking, which nothing yet does.
+/// its ranges, and the delay after it is drawn even so. A target with a
+/// sneaky offset is shot as a position, as `fire_template` does.
 pub(crate) fn fire_temp_weapon_at_object(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1434,7 +1434,7 @@ pub(crate) fn update_delayed_damage(
 /// laser (on the firer's default team, at the firer; the beam is the
 /// client's) hits at once, as does a shot that takes under a frame to
 /// arrive, a later one being remembered; otherwise a projectile is
-/// launched. A jet's sneaky offset is never set, as nothing sets it.
+/// launched.
 fn fire_template(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1448,6 +1448,17 @@ fn fire_template(
     let source_id = list.objects[source].id;
     let source_pos = list.objects[source].position;
     let mut victim_pos = victim_pos;
+    let mut victim = victim;
+    // A victim with a sneaky targeting offset (a jet whose attackers miss)
+    // is shot as a position, its own plus the offset; the shot has no
+    // victim from here on (`reference/ea-Weapon.cpp:826-840`).
+    if let Some(v) = victim {
+        if let Some(offset) = crate::ai::jet::sneaky_targeting_offset(list, ctx.frame, v) {
+            let p = list.objects[v].position;
+            victim_pos = [p[0] + offset[0], p[1] + offset[1], p[2] + offset[2]];
+            victim = None;
+        }
+    }
     let dist_sqr = match victim {
         Some(v) => {
             if is_kind_of(&ctx.things.templates[list.objects[v].template], "BRIDGE") {
@@ -2117,8 +2128,8 @@ fn deal(
 /// `WeaponTemplate::shouldProjectileCollideWith`: its intended victim,
 /// always; never its launcher or what holds it; never what is already
 /// burned by fire or a beam; never an airfield or flight deck whose
-/// reserved plane is the victim; otherwise as the weapon's collide mask
-/// says.
+/// reserved plane is the victim; never something with a sneaky targeting
+/// offset; otherwise as the weapon's collide mask says.
 pub(crate) fn should_projectile_collide_with(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -2177,6 +2188,11 @@ pub(crate) fn should_projectile_collide_with(
                 _ => {}
             }
         }
+    }
+    // Something with a sneaky targeting offset is momentarily immune to
+    // being hit (`reference/ea-Weapon.cpp:726-732`).
+    if crate::ai::jet::sneaky_targeting_offset(list, ctx.frame, other).is_some() {
+        return Ok(false);
     }
     let bit = |name: &str| {
         let index = WEAPON_COLLIDE_MASK_NAMES.iter().position(|&n| n == name);

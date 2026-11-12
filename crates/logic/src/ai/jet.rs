@@ -589,8 +589,14 @@ pub(crate) fn update_jet(
     let jet = jet_state_mut(list, object, module);
     if attacking {
         jet.attack_loco_expire_frame = now + data.attack_locomotor_persist_time;
-    } else if jet.attack_loco_expire_frame != 0 && now >= jet.attack_loco_expire_frame {
-        jet.attack_loco_expire_frame = 0;
+        jet.attackers_miss_expire_frame = now + data.attackers_miss_persist_time;
+    } else {
+        if jet.attack_loco_expire_frame != 0 && now >= jet.attack_loco_expire_frame {
+            jet.attack_loco_expire_frame = 0;
+        }
+        if jet.attackers_miss_expire_frame != 0 && now >= jet.attackers_miss_expire_frame {
+            jet.attackers_miss_expire_frame = 0;
+        }
     }
     if jet.attack_loco_expire_frame != 0 {
         choose_set(list, ctx, object, module, data.attacking_locomotor);
@@ -599,6 +605,29 @@ pub(crate) fn update_jet(
     }
     update(list, ctx, object, module)?;
     Ok(UPDATE_SLEEP_NONE)
+}
+
+/// `AIUpdateInterface::getSneakyTargetingOffset`, which only
+/// `JetAIUpdate` overrides: while its attackers-miss time runs, a jet's
+/// attackers aim `SneakyOffsetWhenAttacking` along its facing, in the
+/// plane (`reference/ea-JetAIUpdate.cpp:2081-2100`). Anything else has
+/// none.
+pub(crate) fn sneaky_targeting_offset(
+    list: &ObjectList,
+    now: u32,
+    object: usize,
+) -> Option<[f32; 3]> {
+    let module = ai_module(list, object)?;
+    let jet = ai(list, object, module).jet.as_ref()?;
+    if jet.attackers_miss_expire_frame == 0 || now >= jet.attackers_miss_expire_frame {
+        return None;
+    }
+    let dir = unit_direction_2d(&list.objects[object]);
+    Some([
+        dir[0] * jet.sneaky_offset_when_attacking,
+        dir[1] * jet.sneaky_offset_when_attacking,
+        0.0,
+    ])
 }
 
 pub(crate) fn is_reloading(list: &ObjectList, object: usize, module: usize) -> bool {

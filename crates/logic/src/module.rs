@@ -765,6 +765,11 @@ pub struct Jet {
     pub most_recent_command: Option<(AiCommand, CommandSource)>,
     /// `m_attackLocoExpireFrame`, 0 for none.
     pub attack_loco_expire_frame: u32,
+    /// `m_attackersMissExpireFrame`, 0 for none: until then the jet's
+    /// attackers aim at its sneaky offset (`getSneakyTargetingOffset`).
+    pub attackers_miss_expire_frame: u32,
+    /// The data's `SneakyOffsetWhenAttacking`.
+    pub sneaky_offset_when_attacking: f32,
     /// The data's locomotor sets that `chooseLocomotorSet` asks for.
     pub attacking_locomotor: usize,
     pub returning_locomotor: usize,
@@ -2245,6 +2250,8 @@ impl Module {
                         choose_taxi_set: false,
                         most_recent_command: None,
                         attack_loco_expire_frame: 0,
+                        attackers_miss_expire_frame: 0,
+                        sneaky_offset_when_attacking: d.sneaky_offset_when_attacking,
                         attacking_locomotor: d.attacking_locomotor,
                         returning_locomotor: d.returning_locomotor,
                         landing_pos_for_helipad: [0.0; 3],

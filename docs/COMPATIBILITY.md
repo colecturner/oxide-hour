@@ -7758,6 +7758,30 @@ validation are not ported.
      recorded mismatch moves from 13200 to 15100; the other replays are
      unchanged.
 
+212. `JetAIUpdate::update` sets `m_attackersMissExpireFrame` to
+     `AttackersMissPersistTime` past every frame the jet has
+     `OBJECT_STATUS_IS_ATTACKING`, and clears it once that has passed
+     (`reference/ea-JetAIUpdate.cpp:1974-1988`). Until then
+     `getSneakyTargetingOffset` gives `SneakyOffsetWhenAttacking` along
+     the jet's facing in the plane (`reference/ea-JetAIUpdate.cpp:2081-2100`).
+     `WeaponTemplate::fireWeaponTemplate` shoots such a victim as a
+     position, its own plus the offset, with no victim object
+     (`reference/ea-Weapon.cpp:826-840`), and
+     `shouldProjectileCollideWith` never lets a projectile hit it
+     (`reference/ea-Weapon.cpp:726-732`). The port had neither the frame
+     nor the offset. In 15-07-24 at frame 13745 a Patriot battery fired
+     PatriotMissileEMP 2477 at AmericaJetAurora 2351 while the Aurora was
+     attacking. Retail's shot had no victim, so `fireWeaponTemplate`
+     never reported the missile to the Aurora's countermeasures. The port
+     did, and `reportMissileForCountermeasures` drew its evasion roll
+     (`reference/ea-CountermeasuresBehavior.cpp:126`), one draw retail's
+     RNG log does not have. The port's missile also flew at the Aurora
+     rather than at the offset point, so its transform differed from
+     13746 and every later draw moved by one. The jet now keeps the frame and the data's
+     offset, `fire_template` shoots its offset position with no victim,
+     and the collide check passes over it. 15-07-24's first recorded
+     mismatch moves from 13800 to 14900; the other replays are unchanged.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from
