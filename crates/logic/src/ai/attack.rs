@@ -623,6 +623,35 @@ fn attack_object_from_after_command(
     {
         return Ok(false);
     }
+    for passenger in transport_passengers_to_order(list, ctx, object, module, source)? {
+        if !transport_passenger_takes_orders(list, ctx, passenger) {
+            continue;
+        }
+        let Some(passenger_module) = crate::pathfind::ai_module(list, passenger) else {
+            continue;
+        };
+        if forced {
+            ai_force_attack_object_with_max_shots(
+                list,
+                ctx,
+                passenger,
+                passenger_module,
+                victim,
+                max_shots,
+                source,
+            )?;
+        } else {
+            ai_attack_object_with_max_shots(
+                list,
+                ctx,
+                passenger,
+                passenger_module,
+                victim,
+                max_shots,
+                source,
+            )?;
+        }
+    }
     exit_state_to_clear(list, ctx, object, module)?;
     super::moving::wake_up_now(list, ctx, object, module);
     // `setGoalObject` also takes the victim's position as the machine's goal
@@ -1934,6 +1963,53 @@ pub(crate) fn is_attack_view_blocked_at_position(
         }
     }
     is_view_blocked_by_obstacle_at_position(list, object, at, target)
+}
+
+/// `TransportAIUpdate::privateAttackObject`, `privateForceAttackObject` and
+/// `privateAttackPosition` before the base attack
+/// (`reference/ea-TransportAIUpdate.cpp:67-196`): a command from a player or
+/// a script to a transport whose container lets passengers fire goes to
+/// every passenger as well, with no test of whether it can attack the
+/// target. The list is `getContainedItemsList`'s, in its order; empty for
+/// any other AI module.
+pub(super) fn transport_passengers_to_order(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    source: CommandSource,
+) -> io::Result<Vec<usize>> {
+    let o = &list.objects[object];
+    let crate::module::ModuleKind::Behavior(i) = o.modules[module].kind else {
+        return Ok(Vec::new());
+    };
+    if ctx.things.templates[o.template].behavior_modules[i]
+        .name
+        .as_slice()
+        != b"TransportAIUpdate"
+        || !matches!(source, CommandSource::Player | CommandSource::Script)
+        || !crate::contain::has_contain(list, ctx, object)
+        || !crate::contain::is_passenger_allowed_to_fire(list, ctx, object, None)?
+    {
+        return Ok(Vec::new());
+    }
+    Ok(super::group::rider_list(list, ctx, object))
+}
+
+/// The passenger test of [`transport_passengers_to_order`]'s loop: a
+/// portable structure (an Overlord's gattling cannon) is passed over while
+/// it is hacked, EMPed, subdued or paralysed.
+pub(super) fn transport_passenger_takes_orders(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    passenger: usize,
+) -> bool {
+    // `DISABLED_HACKED`, `DISABLED_EMP`, `DISABLED_PARALYZED` and
+    // `DISABLED_SUBDUED`.
+    const DISABLED_KEEPS_PORTABLE_IDLE: u32 = (1 << 1) | (1 << 2) | (1 << 4) | (1 << 10);
+    let thing = &ctx.things.templates[list.objects[passenger].template];
+    !(is_kind_of(thing, "PORTABLE_STRUCTURE")
+        && list.objects[passenger].disabled_mask & DISABLED_KEEPS_PORTABLE_IDLE != 0)
 }
 
 /// `ChinookAIUpdate::privateAttackObject` and `privateForceAttackObject`

@@ -9,6 +9,7 @@ use iron_dunes_formats::ini::LoadType;
 use iron_dunes_logic::ai::group::group_attack_object;
 use iron_dunes_logic::ai_player::new_map;
 use iron_dunes_logic::body::BodyGlobals;
+use iron_dunes_logic::frame::update_objects;
 use iron_dunes_logic::minefield::MinefieldGlobals;
 use iron_dunes_logic::module::{AiStateId, AttackStage, CommandSource, ModuleState};
 use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectId, ObjectList};
@@ -142,6 +143,44 @@ Object ChinaTankOverlordAntiAir
   Geometry = CYLINDER
   GeometryMajorRadius = 3
   GeometryHeight = 3
+End
+Object TroopCarrier
+  KindOf = VEHICLE SELECTABLE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 500
+    InitialHealth = 500
+  End
+  Behavior = TransportContain ModuleTag_Contain
+    Slots = 2
+    AllowInsideKindOf = INFANTRY
+    PassengersAllowedToFire = Yes
+    InitialPayload = Rifleman 1
+  End
+  Behavior = TransportAIUpdate ModuleTag_AI
+  End
+  Locomotor = SET_NORMAL Tracks
+  Geometry = CYLINDER
+  GeometryMajorRadius = 12
+  GeometryHeight = 6
+End
+Object PlainCarrier
+  KindOf = VEHICLE SELECTABLE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 500
+    InitialHealth = 500
+  End
+  Behavior = TransportContain ModuleTag_Contain
+    Slots = 2
+    AllowInsideKindOf = INFANTRY
+    PassengersAllowedToFire = Yes
+    InitialPayload = Rifleman 1
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Locomotor = SET_NORMAL Tracks
+  Geometry = CYLINDER
+  GeometryMajorRadius = 12
+  GeometryHeight = 6
 End
 Object Rifleman
   KindOf = INFANTRY
@@ -479,5 +518,76 @@ fn riders_that_cannot_target_the_unit_are_skipped() {
         assert_eq!(attack_goal(list, gattling), Some(id));
         assert!(is_aiming(list, gattling));
         assert_eq!(attack_goal(list, overlord), Some(id));
+    });
+}
+
+fn transport_riders(list: &ObjectList, container: usize) -> Vec<usize> {
+    list.objects[container]
+        .modules
+        .iter()
+        .find_map(|m| match &m.state {
+            ModuleState::Transport(contain) => Some(contain.contained.clone()),
+            _ => None,
+        })
+        .expect("a transport")
+}
+
+fn last_command_source(list: &ObjectList, object: usize) -> CommandSource {
+    let module = pathfind::ai_module(list, object).expect("an AI module");
+    let ModuleState::Ai(ai) = &list.objects[object].modules[module].state else {
+        unreachable!("an AI module");
+    };
+    ai.last_command_source
+}
+
+/// `TransportAIUpdate::privateAttackObject` gives a player's or a script's
+/// attack order to every passenger of a container that lets them fire,
+/// before its own attack and with no test of whether the passenger can
+/// attack the target (`reference/ea-TransportAIUpdate.cpp:67-106`). The
+/// group's own loop over a container's riders skips one that is out of
+/// range (`getAbleToAttackSpecificObject` is `ATTACKRESULT_INVALID_SHOT` for
+/// a contained object with no weapon in range), so only the transport's AI
+/// reaches such a rider; a plain `AIUpdateInterface` container's rider keeps
+/// its last command. Retail 00-41-30 frame 15080: a Troop Crawler ordered
+/// onto a distant Tomahawk passed the order to its eight riders, whose
+/// attacks ended as they entered and drew eight idle delays.
+#[test]
+fn a_transport_passes_a_players_attack_order_to_riders_out_of_range() {
+    with_game(|list, ctx, human, computer| {
+        let team = ctx.players.players[human].default_team.unwrap();
+        let enemy = ctx.players.players[computer].default_team.unwrap();
+        let carrier = spawn(list, ctx, b"TroopCarrier", team, [0.0; 3]);
+        let plain = spawn(list, ctx, b"PlainCarrier", team, [0.0, 200.0, 0.0]);
+        for _ in 0..3 {
+            update_objects(list, ctx).unwrap();
+        }
+        let rider = transport_riders(list, carrier)[0];
+        let plain_rider = transport_riders(list, plain)[0];
+        assert_eq!(list.objects[rider].contained_by, Some(carrier));
+        assert_eq!(last_command_source(list, rider), CommandSource::Ai);
+        let victim = spawn(list, ctx, b"Rifleman", enemy, [600.0, 0.0, 0.0]);
+
+        group_attack_object(
+            list,
+            ctx,
+            &[carrier, plain],
+            victim,
+            -1,
+            CommandSource::Player,
+        )
+        .unwrap();
+
+        assert_eq!(last_command_source(list, rider), CommandSource::Player);
+        assert_eq!(last_command_source(list, plain_rider), CommandSource::Ai);
+        assert_eq!(list.objects[rider].contained_by, Some(carrier));
+
+        // An order from the AI itself stays with the transport.
+        let other = spawn(list, ctx, b"TroopCarrier", team, [0.0, 400.0, 0.0]);
+        for _ in 0..3 {
+            update_objects(list, ctx).unwrap();
+        }
+        let other_rider = transport_riders(list, other)[0];
+        group_attack_object(list, ctx, &[other], victim, -1, CommandSource::Ai).unwrap();
+        assert_eq!(last_command_source(list, other_rider), CommandSource::Ai);
     });
 }

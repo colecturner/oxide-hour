@@ -7973,6 +7973,25 @@ validation are not ported.
      id was off by three. The dispatcher now makes the group's check.
      18-13-02's first recorded mismatch moves from 15100 to 15900.
 
+221. `TransportAIUpdate::privateAttackObject`, `privateForceAttackObject`
+     and `privateAttackPosition` give a player's or a script's order to
+     every passenger of a container that lets passengers fire, before the
+     transport's own attack (`reference/ea-TransportAIUpdate.cpp:67-196`).
+     They skip only a portable structure that is hacked, EMPed, subdued or
+     paralysed, and do not ask whether the passenger can attack the target.
+     The port had this for the Chinook's own override (note 172) but not
+     for `TransportAIUpdate`, so a rider heard of an order only through
+     `AIGroup::groupAttackObjectPrivate`'s loop, which skips a contained
+     rider with no weapon in range (`reference/ea-WeaponSet.cpp:641-682`).
+     In 00-41-30 at frame 15080 a player ordered Troop Crawler 2236 onto
+     Tomahawk 2504, about 220 away. Retail logged `outOfWeaponRangeObject()`
+     nine times, for the crawler and its eight riders, and each rider's
+     attack ended as it entered and drew an idle delay
+     (`AIStates.cpp:1333`); the port logged it once and drew eight fewer.
+     With the override the draws match. 00-41-30's first recorded
+     mismatch moves from 15100 to 16200, and 12-11-35's from 19800 to
+     22900.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from

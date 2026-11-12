@@ -1603,6 +1603,27 @@ pub fn ai_attack_position(
     )? {
         return Ok(());
     }
+    // `TransportAIUpdate::privateAttackPosition`: the passengers of a
+    // transport that lets them fire take a player's or a script's order
+    // first (`reference/ea-TransportAIUpdate.cpp:157-196`).
+    for passenger in
+        super::attack::transport_passengers_to_order(list, ctx, object, module, source)?
+    {
+        if !super::attack::transport_passenger_takes_orders(list, ctx, passenger) {
+            continue;
+        }
+        if let Some(passenger_module) = crate::pathfind::ai_module(list, passenger) {
+            ai_attack_position(
+                list,
+                ctx,
+                passenger,
+                passenger_module,
+                pos,
+                max_shots,
+                source,
+            )?;
+        }
+    }
     let mut max_shots = max_shots;
     let mut local = pos;
     if let Some(weapon) = current_template(list, ctx, object) {
