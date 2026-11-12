@@ -8004,6 +8004,22 @@ validation are not ported.
      entry now reports that no attack started. 00-03-45's first recorded
      mismatch moves from 13500 to 14900.
 
+223. Two more of note 219's divides, which that note's search missed
+     because their divisor has a fractional part.
+     `Locomotor::moveTowardsPositionWheels` and `moveTowardsPositionTreads`
+     compute the braking distance from `actualSpeed/1.5f`; retail
+     multiplies by the rounded reciprocal `2.0f/3` (0x60621c, 0x605c23).
+     The wheels' look-ahead turn `PROJECT_FRAMES * turnFactor * turnRate /
+     4` is `turnFactor * turnRate * 3.75f` in retail (0x6062a2). The
+     distance only feeds comparisons, but those choose how hard the unit
+     brakes. In the Golden replay at frame 14766 sentry drone 1765, on a new
+     path, took a braking acceleration of (3E5FDC64, BD0A3E85) in retail
+     and (3E5FDC5E, BD0A3E82) in the port; two frames later its x was
+     43F04936 against 43F04935 (retail values from the rng build with a
+     transform and physics logging patch, as its CRC lines carry only a
+     hash). With the reciprocal the Golden replay's first recorded
+     mismatch moves from 14800 to 16600.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from

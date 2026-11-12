@@ -1403,7 +1403,7 @@ fn move_towards_position_wheels(
     }
     let brake = braking(ctx, &locomotor);
     let slow_down_time = actual_speed / brake + 1.0;
-    let slow_down_dist = (actual_speed / 1.5) * slow_down_time + actual_speed;
+    let slow_down_dist = wheels_slow_down_dist(actual_speed, slow_down_time);
     let effective_slow_down_dist = slow_down_dist.max(PATHFIND_CELL_SIZE_F);
     if rel_angle.abs() > PI / 12.0 {
         const PROJECT_FRAMES: f32 = 15.0;
@@ -1412,7 +1412,10 @@ fn move_towards_position_wheels(
         if turn_factor > 1.0 {
             turn_factor = 1.0;
         }
-        let turn_amount = PROJECT_FRAMES * turn_factor * turn_rate / 4.0;
+        // `PROJECT_FRAMES * turnFactor * turnRate / 4`: retail folds the
+        // constants into one multiply by `3.75f` after the factor meets the
+        // rate (0x6062a2-0x6062a6).
+        let turn_amount = turn_factor * turn_rate * (PROJECT_FRAMES / 4.0);
         let target_angle = if rel_angle < 0.0 {
             angle - turn_amount
         } else {
@@ -1517,6 +1520,13 @@ fn move_towards_position_wheels(
         apply_motive_force(list, ctx, object, p, force);
     }
     Ok(())
+}
+
+/// `moveTowardsPositionWheels`' `(actualSpeed/1.5f)*slowDownTime+actualSpeed`:
+/// retail multiplies by the rounded reciprocal `2.0f/3` where the source
+/// divides by 1.5 (0x606218-0x606224).
+fn wheels_slow_down_dist(actual_speed: f32, slow_down_time: f32) -> f32 {
+    (actual_speed * (2.0 / 3.0)) * slow_down_time + actual_speed
 }
 
 /// `Locomotor::calcMinTurnRadius`: the least speed over the turn rate.
@@ -1694,7 +1704,9 @@ fn move_towards_position_treads(
     let mut goal_speed = (1.0 - angle_coeff) * desired_speed;
     let actual_speed = forward_speed_2d(list, object, physics(list, object, p));
     let slow_down_time = actual_speed / brake;
-    let slow_down_dist = (actual_speed / 1.50) * slow_down_time;
+    // `(actualSpeed/1.50f)`: retail multiplies by the rounded reciprocal
+    // `2.0f/3` (0x605c23).
+    let slow_down_dist = (actual_speed * (2.0 / 3.0)) * slow_down_time;
     let near = 2.0 * PATHFIND_CELL_SIZE_F;
     if dx * dx + dy * dy < near * near && f64::from(angle_coeff) > 0.05 {
         goal_speed = actual_speed * 0.6;
@@ -1890,6 +1902,17 @@ mod invalid_position_tests {
     /// `41FEA41E`; dividing by the length and then taking the
     /// normalized component times the root (not the root times the mass)
     /// gives `41FEA41D`.
+    /// The wheels' braking distance multiplies by `2.0f/3` like retail: a
+    /// speed of 0.3 over 6.3999996 frames is 0x3FCA3D72, where dividing by
+    /// 1.5 gives 0x3FCA3D70. In the Golden replay that last unit decided
+    /// how hard sentry drone 1765 braked at frame 14766.
+    #[test]
+    fn the_wheels_slow_down_distance_uses_the_rounded_two_thirds() {
+        let dist =
+            super::wheels_slow_down_dist(f32::from_bits(0x3E99_999A), f32::from_bits(0x40CC_CCCC));
+        assert_eq!(dist.to_bits(), 0x3FCA_3D72);
+    }
+
     #[test]
     fn an_invalid_position_push_matches_the_velocity_oracle() {
         let vel = [f32::from_bits(0xBF52A5ED), f32::from_bits(0xBEA59653), 0.0];
