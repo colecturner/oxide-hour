@@ -154,11 +154,13 @@ fn update_module(
         }
         "BaseRegenerateUpdate" => return base_regenerate(list, ctx, at),
         // ObjectWeaponStatusHelper.h: adjustModelConditionForWeaponStatus
-        // sets the drawable's firing conditions (client state), every
-        // frame. Its weapons are not modelled; the drawable's clip status
-        // reads each weapon's status, which refreshes it once it can fire
-        // again.
-        "WeaponStatus helper" => return Ok(UPDATE_SLEEP_NONE),
+        // sets the drawable's firing conditions every frame in the final
+        // phase. They are logic-visible: a container whose condition
+        // changes redeploys its riders (`OpenContain::monitorConditionChanges`).
+        "WeaponStatus helper" => {
+            ai::attack::adjust_model_condition_for_weapon_status(list, ctx, at.object);
+            return Ok(UPDATE_SLEEP_NONE);
+        }
         // FiringTracker.cpp: the consecutive-shot conditions and the idle
         // reload timer run in the final phase.
         "FiringTracker helper" => return crate::firing_tracker::update(list, ctx, at.object),

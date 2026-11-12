@@ -8477,6 +8477,15 @@ validation are not ported.
      at 18616 and, in retail, faced it and began unpacking; the port's Lotus
      had a building in the way and kept attack-moving. 00-31-22's first
      recorded mismatch moves from 18700 to 20400.
+256. `ObjectWeaponStatusHelper` runs every frame in the final phase and calls
+     `adjustModelConditionForWeaponStatus`, which sets each weapon slot's
+     FIRING, BETWEEN_FIRING_SHOTS, RELOADING, PREATTACK and USING_WEAPON
+     conditions (`ea-Object.cpp:4707-4787`). These are logic-visible:
+     `OpenContain::monitorConditionChanges` redeploys a container's riders
+     when its model condition changes. The port's helper did nothing. In
+     18-13-02, Avenger 5246 fires every other frame, so retail's art
+     alternates and redeploys rider 5247 at 19871 and 19872. 18-13-02's
+     first recorded mismatch moves from 19900 to 26900.
 
 ## Evidence and limitations
 
