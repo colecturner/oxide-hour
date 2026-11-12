@@ -935,6 +935,155 @@ fn able_to_use_weapon_against(
     Ok(CanAttack::InvalidShot)
 }
 
+/// `WeaponSet::getAbleToUseWeaponAgainstTarget` with no victim, as
+/// `AIGroup::groupAttackPosition` asks it of a garrison's riders: whether
+/// the source may fire at a ground position now, only after moving, or not
+/// at all (`reference/ea-WeaponSet.cpp:574-760`). The target counts as
+/// ground (`WEAPON_ANTI_GROUND`); only the current weapon's range is
+/// tested, a rider of an enclosing garrison as if at the free fire point
+/// closest to the position; and with a damage weapon that can hit the
+/// ground the attack is possible without any damage estimate. Otherwise a
+/// passenger allowed to fire, then a slave, decides as in the object form.
+pub fn is_able_to_use_weapon_against_position(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    source: usize,
+    pos: [f32; 3],
+) -> io::Result<bool> {
+    Ok(able_to_use_weapon_against_position(list, ctx, source, pos)? != CanAttack::InvalidShot)
+}
+
+fn able_to_use_weapon_against_position(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    source: usize,
+    pos: [f32; 3],
+) -> io::Result<CanAttack> {
+    let anti = WEAPON_ANTI_GROUND;
+    let weapons = current_weapons(list, ctx, source);
+    let total_anti = weapons.iter().flatten().fold(0, |m, w| m | w.anti_mask);
+    let o = &list.objects[source];
+    let thing = &ctx.things.templates[o.template];
+    let mut within_range = false;
+    if let Some(weapon) = weapons.get(o.weapon_set.current).copied().flatten() {
+        if total_anti & anti != 0 {
+            let enclosing_garrison = o.contained_by.filter(|&container| {
+                matches!(
+                    crate::contain::contain_module_data(list, ctx, container),
+                    Some(ModuleData::GarrisonContain(d)) if d.is_enclosing_container
+                )
+            });
+            within_range = match enclosing_garrison {
+                Some(container) => {
+                    match crate::contain::calc_best_garrison_position(list, ctx, container, pos) {
+                        Some(goal) => is_within_attack_range_from_to_position(
+                            list, ctx, source, goal, pos, weapon,
+                        )?,
+                        None => false,
+                    }
+                }
+                None => super::attack::is_within_attack_range_at(list, ctx, source, pos, weapon)?,
+            };
+        }
+        if !within_range
+            && (is_kind_of(thing, "IMMOBILE")
+                || is_kind_of(thing, "SPAWNS_ARE_THE_WEAPONS")
+                || o.contained_by.is_some())
+        {
+            return Ok(CanAttack::InvalidShot);
+        }
+    }
+    let ok = if within_range {
+        CanAttack::Possible
+    } else {
+        CanAttack::AfterMoving
+    };
+    if weapons.iter().flatten().any(|w| is_damage_weapon(w)) {
+        // Past the anti-mask test a force-fire at a position is possible.
+        return Ok(if total_anti & anti == 0 {
+            CanAttack::InvalidShot
+        } else {
+            ok
+        });
+    }
+    if let Some(riders) = contained(list, ctx, source) {
+        if !riders.is_empty() && is_passenger_allowed_to_fire(list, ctx, source, None)? {
+            for rider in riders {
+                if is_able_to_attack(list, ctx, rider)? {
+                    let result = able_to_use_weapon_against_position(list, ctx, rider, pos)?;
+                    if result != CanAttack::InvalidShot {
+                        return Ok(result);
+                    }
+                }
+            }
+        }
+    }
+    if let Some(spawn) = list.objects[source]
+        .modules
+        .iter()
+        .find_map(|m| match &m.state {
+            ModuleState::Spawn(spawn) => Some(spawn),
+            _ => None,
+        })
+    {
+        // `getCanAnySlavesUseWeaponAgainstTarget`: the first slave that can
+        // attack now or after moving decides; only possible passes.
+        let mut slaves_can = false;
+        for &id in &spawn.spawn_ids {
+            if let Some(slave) = list.find(id) {
+                match able_to_use_weapon_against_position(list, ctx, slave, pos)? {
+                    CanAttack::Possible => {
+                        slaves_can = true;
+                        break;
+                    }
+                    CanAttack::AfterMoving => break,
+                    CanAttack::InvalidShot => {}
+                }
+            }
+        }
+        if slaves_can {
+            if ok == CanAttack::AfterMoving
+                && is_kind_of(thing, "IMMOBILE")
+                && is_kind_of(thing, "SPAWNS_ARE_THE_WEAPONS")
+            {
+                return Ok(CanAttack::Possible);
+            }
+            return Ok(ok);
+        }
+    }
+    Ok(CanAttack::InvalidShot)
+}
+
+/// `Weapon::isSourceObjectWithGoalPositionWithinAttackRange` at a position:
+/// the distance from the goal to the position, less the source's bounding
+/// circle, between the minimum and the range.
+fn is_within_attack_range_from_to_position(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    source: usize,
+    goal: [f32; 3],
+    target: [f32; 3],
+    weapon: &WeaponTemplate,
+) -> io::Result<bool> {
+    let dx = target[0] - goal[0];
+    let dy = target[1] - goal[1];
+    let actual = dx * dx + dy * dy;
+    let total = bounding_circle_radius(&list.objects[source].geometry);
+    let mut dist_sqr = actual;
+    if total > 0.0 {
+        let shrunken = actual.sqrt() - total;
+        dist_sqr = if shrunken <= 0.0 {
+            0.0
+        } else {
+            shrunken * shrunken
+        };
+    }
+    let bonus = compute_bonus(list, ctx, source, weapon)?;
+    let range = attack_range(weapon, &bonus);
+    let minimum = (weapon.minimum_attack_range - RANGE_UNDERSIZE).max(0.0);
+    Ok(dist_sqr >= minimum * minimum && dist_sqr <= range * range)
+}
+
 /// `Weapon::isPitchLimited`.
 pub(super) fn is_pitch_limited(weapon: &WeaponTemplate) -> bool {
     weapon.min_target_pitch > -PI || weapon.max_target_pitch < PI

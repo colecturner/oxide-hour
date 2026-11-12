@@ -1643,11 +1643,9 @@ fn slaves_attack_position(
 }
 
 /// `AIGroup::groupAttackPosition`: each member attacks `pos` (its own place
-/// when there is none), its garrisoned riders then its slaves first. The
-/// garrisoned branch's `getAbleToUseWeaponAgainstTarget` is the position
-/// form of the weapon check, which the port has only for objects; it is
-/// reached only when such a container actually holds riders, where it is
-/// reported rather than skipped (`AIGroup.cpp:2223-2282`).
+/// when there is none), its riders then its slaves first. A container whose
+/// passengers may fire orders each rider that can use a weapon against the
+/// position, now or after moving (`AIGroup.cpp:2223-2282`).
 pub fn group_attack_position(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1661,14 +1659,16 @@ pub fn group_attack_position(
         if crate::contain::has_contain(list, ctx, member)
             && crate::contain::is_passenger_allowed_to_fire(list, ctx, member, None)?
         {
-            let riders = rider_list(list, ctx, member);
-            if !riders.is_empty() {
-                return Err(io::Error::new(
-                    io::ErrorKind::Unsupported,
-                    "AIGroup::groupAttackPosition: the position form of \
-                     WeaponSet::getAbleToUseWeaponAgainstTarget (garrisoned riders \
-                     ordered to attack a ground position) is not ported",
-                ));
+            for rider in rider_list(list, ctx, member) {
+                if super::mood::is_able_to_use_weapon_against_position(
+                    list, ctx, rider, attack_pos,
+                )? {
+                    if let Some(module) = ai_at(list, rider) {
+                        super::chase::ai_attack_position(
+                            list, ctx, rider, module, attack_pos, max_shots, source,
+                        )?;
+                    }
+                }
             }
         }
         let free = list.objects[member]

@@ -17,7 +17,7 @@ use iron_dunes_logic::ai_player::new_map;
 use iron_dunes_logic::body::BodyGlobals;
 use iron_dunes_logic::frame::update_objects;
 use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{CommandSource, ModuleState};
+use iron_dunes_logic::module::{AiStateId, CommandSource, ModuleState};
 use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectId, ObjectList};
 use iron_dunes_logic::partition;
 use iron_dunes_logic::pathfind;
@@ -251,6 +251,28 @@ Object Rifleman
     Mass = 5.0
   End
   Locomotor = SET_NORMAL Legs
+  Behavior = DestroyDie ModuleTag_Die
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 4.0
+  GeometryHeight = 8.0
+End
+Object Gunner
+  KindOf = INFANTRY
+  TransportSlotCount = 1
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 5.0
+  End
+  Locomotor = SET_NORMAL Legs
+  WeaponSet
+    Weapon = PRIMARY Rifle
+  End
   Behavior = DestroyDie ModuleTag_Die
   End
   Geometry = CYLINDER
@@ -683,6 +705,66 @@ fn an_occupied_immune_garrison_falls_through_to_the_armor_estimate() {
         assert_eq!(
             mood::estimate_weapon_damage(list, ctx, source, shelter, surrender).unwrap(),
             5.0
+        );
+    });
+}
+
+fn is_attacking(list: &ObjectList, object: usize) -> bool {
+    let ModuleState::Ai(state) = &list.objects[object].modules[ai_module(list, object)].state
+    else {
+        unreachable!("an AI module")
+    };
+    matches!(
+        state.machine.as_ref().map(|m| &m.state),
+        Some(AiStateId::Attack(_))
+    )
+}
+
+/// `AIGroup::groupAttackPosition` orders a garrison's riders to fire at the
+/// ground too, each one that the position form of
+/// `WeaponSet::getAbleToUseWeaponAgainstTarget` allows: a rider is like a
+/// turret, so the position must be within its current weapon's range
+/// (`ea-WeaponSet.cpp:574-650`). The Golden replay's garrisons took such an
+/// order at frame 22907.
+#[test]
+fn a_garrisons_riders_fire_at_a_ground_position_only_in_range() {
+    with_game(|list, ctx, human, _computer| {
+        let team = ctx.players.players[human].default_team.unwrap();
+        let bunker = spawn(list, ctx, b"Bunker", team, [150.0, 100.0, 0.0]);
+        let rider = spawn(list, ctx, b"Gunner", team, [150.0, 100.0, 0.0]);
+        enter_garrison(list, ctx, bunker, rider);
+        let at = list.objects[rider].position;
+
+        let far = [at[0] + 300.0, at[1], 0.0];
+        assert!(!mood::is_able_to_use_weapon_against_position(list, ctx, rider, far).unwrap());
+        iron_dunes_logic::ai::group::group_attack_position(
+            list,
+            ctx,
+            &[bunker],
+            Some(far),
+            1,
+            CommandSource::Player,
+        )
+        .unwrap();
+        assert!(
+            !is_attacking(list, rider),
+            "out of range, the rider is not ordered"
+        );
+
+        let near = [at[0] + 50.0, at[1], 0.0];
+        assert!(mood::is_able_to_use_weapon_against_position(list, ctx, rider, near).unwrap());
+        iron_dunes_logic::ai::group::group_attack_position(
+            list,
+            ctx,
+            &[bunker],
+            Some(near),
+            1,
+            CommandSource::Player,
+        )
+        .unwrap();
+        assert!(
+            is_attacking(list, rider),
+            "in range, the rider fires at the ground"
         );
     });
 }

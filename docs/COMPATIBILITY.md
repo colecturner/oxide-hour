@@ -8252,6 +8252,18 @@ validation are not ported.
      port's rejected every candidate and went on returning to its post.
      Golden's first recorded mismatch moves from 21900 beyond 21905.
 
+239. `AIGroup::groupAttackPosition` orders each rider of a container whose
+     passengers may fire to attack the position when the position form of
+     `WeaponSet::getAbleToUseWeaponAgainstTarget` allows it
+     (`AIGroup.cpp:2223-2282`, `reference/ea-WeaponSet.cpp:574-760`). That
+     form treats the target as ground (`WEAPON_ANTI_GROUND`), tests only the
+     current weapon's range (a rider of an enclosing garrison from the
+     free fire point closest to the position), rejects an immobile or
+     contained source out of range, and with a damage weapon that can hit
+     the ground allows the attack with no damage estimate. The port stopped
+     the replay there instead. Golden reached it at frame 22907; its first
+     recorded mismatch is now 24800.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from
