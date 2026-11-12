@@ -4502,10 +4502,10 @@ pub(crate) fn update_temporary_state(
             // its own move decides whether it ended. With
             // RETAIL_COMPATIBLE_CRC, `AIStateMachine::clear` kept the
             // temporary state, so a move that continues stays and converts
-            // again next frame.
+            // again next frame. As in the plain move below, a dead owner
+            // does not end it: `AIMoveToState::update` has no such check.
             update_move_to_goal(list, ctx, object, module);
-            let ended = list.objects[object].effectively_dead
-                || internal_move_status(list, ctx, object, module)? != MoveStatus::Continue;
+            let ended = internal_move_status(list, ctx, object, module)? != MoveStatus::Continue;
             if !ended && frame_end >= ctx.frame {
                 // The temporary would continue, so the machine returns as it
                 // does for any temporary state: the new state is next frame.

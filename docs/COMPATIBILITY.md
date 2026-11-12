@@ -7577,6 +7577,27 @@ validation are not ported.
      end, 134 checks, where its first recorded mismatch was 11600, and
      Golden's moves from 14200 to 14800; the other replays are unchanged.
 
+205. A temporary `AI_MOVE_TO` that the mood matrix has turned into an
+     attack move also runs on after its owner dies. `AIMoveToState::update`
+     calls `aiAttackMoveToPosition` and then `AIInternalMoveToState::update`,
+     and neither checks for a dead owner (`reference/ea-AIStates.cpp:
+     2076-2139, 1767-1803`). Note 191 removed the port's dead check from the
+     plain temporary move, but the branch for a move that has become an
+     attack move still ended it. In 15-07-24, aggressive Tank Hunter 709
+     was on such a move, with `AI_ATTACK_MOVE_TO` its current state, when
+     delayed damage killed it at frame 12134. At 12135 its AI ran the
+     temporary move before the death check entered `AI_DEAD`. Retail kept
+     the temporary state, which returns `STATE_CONTINUE`, so
+     `AIDeadState::update` and its infantry slowdown (`scrubVelocity2D` to
+     0.8 of its speed, `reference/ea-AIStates.cpp:1515-1540`) never ran.
+     The port ended the move, and its dead state slowed the body from
+     12136. A search of the transform hash matched retail's frame 12137
+     only with the undamped velocity: x `4480A15D`, y `4522B493` and the
+     ground height `428177D3`. The first object difference was 709's
+     transform at 12137 (rng oracle, every frame), and the port matches
+     through 12205 with the fix. 15-07-24's first recorded mismatch moves
+     from 12200 to 13800; the other replays are unchanged.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from

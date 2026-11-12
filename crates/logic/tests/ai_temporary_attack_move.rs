@@ -493,3 +493,82 @@ fn a_dead_units_temporary_move_runs_on() {
         assert_eq!(temporary.frame_end, frame_end);
     });
 }
+
+/// The same holds for a temporary `AI_MOVE_TO` that the mood matrix has
+/// turned into an attack move: `AIMoveToState::update` calls
+/// `aiAttackMoveToPosition` and then `AIInternalMoveToState::update`, and
+/// neither ends the state for a dead owner (`reference/ea-AIStates.cpp:
+/// 2076-2139`). In 15-07-24 an aggressive Tank Hunter on such a move died
+/// at frame 12134. Retail kept its temporary state, so its
+/// `AIDeadState::update` never slowed it; the port ended the temporary
+/// move and scrubbed its speed.
+#[test]
+fn a_dead_units_converted_temporary_move_runs_on() {
+    with_game(|list, ctx, _human, computer| {
+        let start = [100.0, 100.0, 0.0];
+        let goal = [200.0, 200.0, 0.0];
+        let unit = spawn(list, ctx, b"DyingTrooper", team(ctx, computer), start);
+        update_objects(list, ctx).unwrap();
+        let module = ai_module(list, unit);
+        set_attitude(list, unit, 2);
+
+        ai_face_command(
+            list,
+            ctx,
+            unit,
+            module,
+            None,
+            [start[0], start[1] + 100.0, 0.0],
+            CommandSource::Script,
+        )
+        .unwrap();
+        ai_move_to_position(list, ctx, unit, module, goal, CommandSource::Ai).unwrap();
+        for _ in 0..3 {
+            update_objects(list, ctx).unwrap();
+        }
+        let machine = ai_state(list, unit).machine.as_ref().unwrap();
+        assert!(
+            matches!(machine.state, AiStateId::AttackMoveTo(_)),
+            "{:?}",
+            machine.state
+        );
+        let frame_end = machine
+            .temporary
+            .as_ref()
+            .expect("a temporary state")
+            .frame_end;
+
+        let info = DamageInfo {
+            damage_type: DAMAGE_TYPE_NAMES
+                .iter()
+                .position(|n| *n == "UNRESISTABLE")
+                .expect("a damage type"),
+            death_type: DEATH_NAMES
+                .iter()
+                .position(|n| *n == "NORMAL")
+                .expect("a death type"),
+            source: None,
+            amount: max_health(&list.objects[unit]),
+            kill: true,
+            status_type: 0,
+        };
+        attempt_damage(list, ctx, unit, &info).unwrap();
+        assert!(list.objects[unit].effectively_dead);
+        // The next AI update runs the converted temporary move, still in
+        // `AI_ATTACK_MOVE_TO`, before the death check enters `AI_DEAD`.
+        update_objects(list, ctx).unwrap();
+
+        let machine = ai_state(list, unit).machine.as_ref().unwrap();
+        assert!(
+            matches!(machine.state, AiStateId::Dead),
+            "{:?}",
+            machine.state
+        );
+        let temporary = machine
+            .temporary
+            .as_ref()
+            .expect("the converted temporary move ended for the dead unit");
+        assert!(temporary.is_move_to);
+        assert_eq!(temporary.frame_end, frame_end);
+    });
+}
