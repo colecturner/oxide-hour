@@ -1764,8 +1764,8 @@ pub(crate) type LaunchOffset = (Matrix3D, [f32; 3], [f32; 3]);
 
 /// `Drawable::getProjectileLaunchOffset`: from the first model draw with a
 /// barrel in the slot (an out of range barrel being the first), its launch
-/// transform, with the turret's art angle and pitch and the bone the module
-/// is attached to, and the turret's turn and pitch bones' positions.
+/// transform, with the turret's art angle and pitch, and the turret's turn and
+/// pitch bones' positions, moved by the bone the module is attached to.
 pub(crate) fn projectile_launch_offset(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -1777,7 +1777,6 @@ pub(crate) fn projectile_launch_offset(
     let Some(library) = ctx.art else {
         return Ok(None);
     };
-    let o = &list.objects[object];
     let thing = &ctx.things.templates[drawable_template(list, object)];
     let condition = model_condition(list, ctx, object)?;
     for nugget in &thing.draw_modules {
@@ -1797,20 +1796,26 @@ pub(crate) fn projectile_launch_offset(
             launch.pre_rotate_z_all(state.turrets[tur].art_angle);
             launch.pre_rotate_y_all(-state.turrets[tur].art_pitch);
         }
-        if !draw.attach_to_drawable_bone.is_empty() {
-            let pivot =
-                pristine_bone_transforms(list, ctx, object, &draw.attach_to_drawable_bone, 0, 1)?;
-            if let Some(pivot) = pivot.first() {
-                let mut pivot = *pivot;
-                pivot.pre_rotate_z_all(o.orientation);
-                let offset = pivot.translation();
-                for (row, off) in launch.0.iter_mut().zip(offset) {
-                    row[3] += off;
-                }
-            }
-        }
         let (mut turn, mut pitch) = ([0.0; 3], [0.0; 3]);
         if let Some(tur) = turret {
+            // `CACHE_ATTACH_BONE` is defined (`W3DModelDraw.h`): the launch
+            // transform is not moved to the bone the module is attached to.
+            // That bone's pristine translation, unturned and zero when the
+            // drawable lacks it (`getAttachToDrawableBoneOffset`), moves the
+            // turret's turn and pitch positions instead.
+            let attach = if draw.attach_to_drawable_bone.is_empty() {
+                None
+            } else {
+                let pivot = pristine_bone_transforms(
+                    list,
+                    ctx,
+                    object,
+                    &draw.attach_to_drawable_bone,
+                    0,
+                    1,
+                )?;
+                Some(pivot.first().map_or([0.0; 3], |m| m.translation()))
+            };
             let info = &state.turrets[tur];
             let position = |key| {
                 let name = ctx.name_keys.key_to_name(key)?;
@@ -1823,6 +1828,12 @@ pub(crate) fn projectile_launch_offset(
             }
             if let Some(p) = position(info.pitch_key) {
                 pitch = p;
+            }
+            if let Some(offset) = attach {
+                for c in 0..3 {
+                    turn[c] += offset[c];
+                    pitch[c] += offset[c];
+                }
             }
         }
         return Ok(Some((launch, turn, pitch)));

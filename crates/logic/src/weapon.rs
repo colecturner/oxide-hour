@@ -2253,6 +2253,18 @@ fn calc_projectile_launch_position(
     calc_projectile_launch_position_for(list, ctx, launcher, shot.wslot, shot.barrel, true)
 }
 
+/// [`calc_projectile_launch_position`] for weapon slot `wslot`'s barrel
+/// `barrel`, with its turret's angle and pitch.
+pub fn projectile_launch_position(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    launcher: usize,
+    wslot: usize,
+    barrel: usize,
+) -> io::Result<Matrix3D> {
+    calc_projectile_launch_position_for(list, ctx, launcher, wslot, barrel, true)
+}
+
 /// `NeutronMissileUpdate::doLaunch`'s launch transform: the projectile-launch
 /// offset with `TURRET_INVALID`, so no turret angle or pitch is applied, in
 /// the world at the launcher's current transform.
@@ -2308,10 +2320,16 @@ fn calc_projectile_launch_position_for(
         attach.post_mul_retail(&tmp);
     }
     // `convertBonePosToWorldPos`, with `Matrix3D::mul`'s grouping inlined.
-    Ok(Matrix3D::multiply_retail(
-        &object_transform(list, launcher),
-        &attach,
-    ))
+    let world = Matrix3D::multiply_retail(&object_transform(list, launcher), &attach);
+    crate::trace_obj!(
+        ctx.frame,
+        list.objects[launcher].id,
+        "launch slot {wslot} barrel {barrel} turret {:?} turn {turn_pos:?} pitch {pitch_pos:?} offset {:?} world {:?}",
+        turret,
+        offset.map(|o| o.0),
+        world.translation()
+    );
+    Ok(world)
 }
 
 /// `Weapon::positionProjectileForLaunch`: at the launch transform,
