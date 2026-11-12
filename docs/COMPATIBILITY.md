@@ -8639,6 +8639,19 @@ validation are not ported.
      28814 put a Scorpion's idle draw before a Tank Hunter missile's
      creation draws. 12-11-35's first recorded mismatch moves from 28900
      to 38900.
+266. `Locomotor::moveTowardsPositionClimb` turns the way the legs locomotor
+     does in retail. The `FPATAN` result is stored to `Real` for the desired
+     angle (`fsts` at 0x607171), but the orientation is subtracted from the
+     unrounded value, so the angle left to turn is rounded once. Also,
+     `fabs(relAngle) / QUARTERPI` multiplies by the rounded reciprocal
+     1.2732395 (`fmuls` at 0x6071d1). The port subtracted from the stored
+     angle and divided. In 00-03-45, Colonel Burton 6758 (a cliff climber)
+     turned BF20DCFC instead of BF20DCFB on frame 18713. Its motive force went
+     one ulp off retail's BD094027 BDB6E3C5 (shown by a PhysicsBehavior
+     logger hook in the oracle, filtered to that object). The velocity stayed
+     one ulp off from then on, and on frame 19795 a tied `pos += vel` rounded
+     its x the other way. 00-03-45's first recorded mismatch moves from 19800
+     to 20400.
 
 ## Evidence and limitations
 

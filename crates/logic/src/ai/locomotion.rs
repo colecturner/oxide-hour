@@ -1167,6 +1167,24 @@ fn move_towards_position_legs(
     Ok(())
 }
 
+/// `moveTowardsPositionClimb`'s turn toward a goal `(dx, dy)` away: the
+/// desired angle and, going forward, the angle left to turn. Retail stores
+/// the extended `FPATAN` value to `Real` for the desired angle but
+/// subtracts the orientation from the unrounded value, rounding the
+/// difference once (`fsts`/`fsubs` at 0x607171), as the legs locomotor
+/// does.
+pub fn climb_turn(dy: f32, dx: f32, angle: f32) -> io::Result<(f32, f32)> {
+    Ok((atan2(dy, dx), normalize_angle(atan2_diff(dy, dx, angle))?))
+}
+
+/// `moveTowardsPositionClimb`'s `fabs(relAngle) / QUARTERPI`, which
+/// retail multiplies by the rounded reciprocal (`fmuls 1.2732395` at
+/// 0x6071d1).
+pub fn climb_angle_coefficient(rel_angle: f32) -> f32 {
+    let quarter_pi = PI / 4.0;
+    rel_angle.abs() * (1.0 / quarter_pi)
+}
+
 /// `Locomotor::moveTowardsPositionClimb`: climbing infantry set
 /// `CLIMBING` once the goal is more than a cell above or below them and
 /// clear it once level with it again. While climbing they look at the
@@ -1238,15 +1256,13 @@ fn move_towards_position_climb(
         *flags &= !MOVING_BACKWARDS;
     }
     let angle = list.objects[object].orientation;
-    let mut desired_angle = atan2(goal[1] - pos[1], goal[0] - pos[0]);
-    let mut rel_angle = std_angle_diff(desired_angle, angle)?;
+    let (mut desired_angle, mut rel_angle) = climb_turn(goal[1] - pos[1], goal[0] - pos[0], angle)?;
     if move_backwards {
         desired_angle = std_angle_diff(desired_angle, PI)?;
         rel_angle = std_angle_diff(desired_angle, angle)?;
     }
     move_towards_angle(list, ctx, object, module, current, desired_angle)?;
-    let quarter_pi = PI / 4.0;
-    let mut angle_coeff = rel_angle.abs() / quarter_pi;
+    let mut angle_coeff = climb_angle_coefficient(rel_angle);
     if angle_coeff > 1.0 {
         angle_coeff = 1.0;
     }
