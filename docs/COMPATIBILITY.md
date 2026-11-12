@@ -8603,6 +8603,22 @@ validation are not ported.
      mismatch moves from 28800 (recorded 28834) to 40800 (recorded 40831),
      and its rng window bgold-rng28700 now matches every draw and
      per-frame CRC through 28804.
+264. `ConvertToHijackedVehicleCrateCollide::executeCrateBehavior` stops a
+     hijacked dozer's tasks with `for (task = DOZER_TASK_FIRST; task <
+     DOZER_NUM_TASKS; ++task) dozerAI->cancelTask(task)`, asking nothing of
+     the tasks (`ConvertToHijackedVehicleCrateCollide.cpp:179-185`).
+     `cancelTask` runs `internalCancelTask`, whose
+     `internalTaskCompleteOrCancelled` clears `ACTIVELY_CONSTRUCTING` for a
+     build or a repair and which ends with `aiIdle(CMD_FROM_AI)` whether or
+     not the task was pending, and then resets the primary machine
+     (`DozerAIUpdate.cpp:2040-2049, 2117-2141`). A hijacked dozer therefore
+     idles three times there, each drawing `AIIdleState`'s sleep offset,
+     besides the capture's own idle and the hijack's `aiIdle`. The port
+     cancelled only a pending build task and a pending repair task. In
+     15-07-24, a Hijacker took Dozer 2023 at 21462 and retail drew five idle
+     offsets for it where the port drew three. 15-07-24's first recorded
+     mismatch moves from 21500 to 23700, and its rng window b1507-rng21400
+     matches every draw and per-frame CRC through 21505.
 
 ## Evidence and limitations
 

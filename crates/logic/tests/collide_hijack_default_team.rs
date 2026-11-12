@@ -10,7 +10,7 @@
 // hands its null team to `newObject`, which puts the units on that neutral
 // team.
 use iron_dunes_core::dict::{Dict, DictValue};
-use iron_dunes_core::random::Random;
+use iron_dunes_core::random::{install_logic_rng_log, take_logic_rng_log, Random};
 use iron_dunes_data::thing::WEAPON_SET_NAMES;
 use iron_dunes_data::GameData;
 use iron_dunes_formats::ini::LoadType;
@@ -28,6 +28,8 @@ use iron_dunes_logic::team::TeamFactory;
 use iron_dunes_logic::terrain::Terrain;
 use iron_dunes_map::height_map::WorldHeightMap;
 use iron_dunes_map::sides::{SidesInfo, SidesList};
+use std::io::Write;
+use std::sync::{Arc, Mutex};
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -102,6 +104,23 @@ Object HijackTarget
     InitialHealth = 100
   End
   Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Locomotor = SET_NORMAL TestLegs
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5
+  GeometryMinorRadius = 5
+  GeometryHeight = 5
+End
+Object HijackDozer
+  KindOf = DOZER VEHICLE
+  VisionRange = 10.0
+  ShroudClearingRange = 20.0
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Behavior = DozerAIUpdate ModuleTag_AI
+    BoredTime = 100000
   End
   Locomotor = SET_NORMAL TestLegs
   Geometry = CYLINDER
@@ -532,5 +551,53 @@ fn a_unit_crate_without_a_default_team_makes_units_on_the_neutral_team() {
             assert!(dx * dx + dy * dy <= 20.0 * 20.0 + 1e-3);
             assert_eq!(object.orientation, list.objects[picker].orientation);
         }
+    });
+}
+
+struct Sink(Arc<Mutex<Vec<u8>>>);
+
+impl Write for Sink {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// `executeCrateBehavior` cancels each of the dozer's three tasks
+/// (`for (task = DOZER_TASK_FIRST; task < DOZER_NUM_TASKS; ++task)
+/// dozerAI->cancelTask(task)`), none of them pending here, and every
+/// `internalCancelTask` ends with `aiIdle(CMD_FROM_AI)`. With the capture's
+/// own idle (`Object::onCapture`) and the hijack's `aiIdle`, the dozer
+/// enters the idle state five times, each drawing its sleep offset. In
+/// 15-07-24 frame 21462 a hijacked Dozer drew five of them in retail.
+#[test]
+fn a_hijacked_dozer_idles_once_for_each_of_its_three_cancelled_tasks() {
+    with_game(|list, ctx, human, computer| {
+        let human_team = ctx.players.players[human].default_team.unwrap();
+        let computer_team = ctx.players.players[computer].default_team.unwrap();
+        spawn(list, ctx, b"Hijacker", human_team, [100.0, 100.0, 0.0]);
+        let dozer = spawn(
+            list,
+            ctx,
+            b"HijackDozer",
+            computer_team,
+            [104.0, 100.0, 0.0],
+        );
+
+        let buffer = Arc::new(Mutex::new(Vec::new()));
+        install_logic_rng_log(Sink(buffer.clone()));
+        partition::update(list, ctx).unwrap();
+        take_logic_rng_log();
+        let text = String::from_utf8(buffer.lock().unwrap().clone()).unwrap();
+        let idles = text
+            .lines()
+            .filter(|line| line.contains("crates/logic/src/ai_player.rs line"))
+            .count();
+
+        assert_eq!(list.objects[dozer].team, human_team);
+        assert_eq!(idles, 5, "the dozer's idle draws:\n{text}");
     });
 }

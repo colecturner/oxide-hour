@@ -603,6 +603,33 @@ pub(crate) fn cancel_repair_task(
     Ok(())
 }
 
+/// `for (task = DOZER_TASK_FIRST; task < DOZER_NUM_TASKS; ++task)
+/// cancelTask(task)` with no pending check, as a hijacking does
+/// (`ea-ConvertToHijackedVehicleCrateCollide.cpp:179-185`). Each of the
+/// build, repair and fortify tasks runs `internalCancelTask`, whose
+/// `internalTaskCompleteOrCancelled` clears `ACTIVELY_CONSTRUCTING` for a
+/// build or a repair and which ends with `aiIdle(CMD_FROM_AI)` (a worker
+/// moves to where it stands) whether or not the task was pending, and then
+/// the primary machine resets (`ea-DozerAIUpdate.cpp:2040-2049, 2117-2141`).
+pub(crate) fn cancel_every_task(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+) -> io::Result<()> {
+    let module = ai_module(list, object).expect("a dozer's AI");
+    // The fortify task is not ported: it is never pending, and its
+    // `internalTaskCompleteOrCancelled` does nothing.
+    for kind in [Some(TaskKind::Build), Some(TaskKind::Repair), None] {
+        if let Some(kind) = kind {
+            clear_task(list, object, module, kind);
+            list.objects[object].module_conditions &= !condition_bit("ACTIVELY_CONSTRUCTING");
+        }
+        stop_cancelled_task(list, ctx, object, module)?;
+        enter_primary_idle(list, ctx, object, module);
+    }
+    Ok(())
+}
+
 /// `cancelTask(task)` itself, which asks nothing of the task: its
 /// `internalCancelTask` clears the task and stops the AI the way its kind
 /// does (a worker moves to where it stands, a dozer idles), and the primary

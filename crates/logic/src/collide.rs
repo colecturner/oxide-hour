@@ -838,8 +838,7 @@ fn execute_hijack_crate(
             _ => false,
         };
         if has_dozer {
-            crate::ai::dozer::cancel_build_task(list, ctx, other)?;
-            crate::ai::dozer::cancel_repair_task(list, ctx, other)?;
+            crate::ai::dozer::cancel_every_task(list, ctx, other)?;
         }
     }
     let name = list.objects[object].name.clone();
