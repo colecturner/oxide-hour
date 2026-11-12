@@ -45,6 +45,31 @@ const STEALTH_NOT_WHILE_RIDERS_ATTACKING: u32 = 0x100;
 /// `INVALID_VEL_MAG`.
 const INVALID_VEL_MAG: f32 = -1.0;
 
+/// `Object::setStatus` / `clearStatus` of the stealth bits (`STEALTHED`,
+/// `DETECTED`, `DISGUISED`, with `CAN_STEALTH` alongside): when the status
+/// changes, an object that reveals itself to all (`ShroudRevealToAllRange`)
+/// redoes its partition looks (`handlePartitionCellMaintenance`), which
+/// queues the unlook of its old look and looks again. The construction
+/// branch of `setStatus` cannot fire for these bits.
+fn set_stealth_status(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    object_status: u128,
+    set: bool,
+) {
+    let o = &mut list.objects[object];
+    let old = o.status;
+    if set {
+        o.status |= object_status;
+    } else {
+        o.status &= !object_status;
+    }
+    if o.status != old && ctx.things.templates[o.template].shroud_reveal_to_all_range > 0.0 {
+        crate::partition::handle_partition_cell_maintenance(list, ctx, object);
+    }
+}
+
 /// `StealthUpdate::receiveGrant`, on the object's stealth if it can take
 /// it: on, it may stealth at once for the frames; off, it cannot. What can
 /// disguise does not take it. A bike then forwards the same grant to its
@@ -64,12 +89,14 @@ pub fn receive_grant(
         return Ok(());
     }
     let now = ctx.frame;
+    set_stealth_status(
+        list,
+        ctx,
+        object,
+        status_bit("CAN_STEALTH") | OBJECT_STATUS_STEALTHED,
+        active,
+    );
     let o = &mut list.objects[object];
-    if active {
-        o.status |= status_bit("CAN_STEALTH") | OBJECT_STATUS_STEALTHED;
-    } else {
-        o.status &= !(status_bit("CAN_STEALTH") | OBJECT_STATUS_STEALTHED);
-    }
     let ModuleState::Stealth {
         enabled,
         stealth_allowed_frame,
@@ -191,12 +218,10 @@ pub(crate) fn update(
         }
     }
     let allowed = allowed_to_stealth(list, ctx, object, module, data, owner)?;
-    let o = &mut list.objects[object];
     let ModuleState::Stealth {
         stealth_allowed_frame,
-        detection_expires_frame,
         ..
-    } = &mut o.modules[module].state
+    } = &mut list.objects[object].modules[module].state
     else {
         unreachable!("a stealth module");
     };
@@ -204,19 +229,21 @@ pub(crate) fn update(
         if *stealth_allowed_frame > now {
             return Ok(UPDATE_SLEEP_NONE);
         }
-        o.status |= OBJECT_STATUS_STEALTHED;
     } else {
         *stealth_allowed_frame = now.wrapping_add(stealth_delay);
-        o.status &= !OBJECT_STATUS_STEALTHED;
     }
-    let detected = *detection_expires_frame > now;
-    let was_detected = o.status & OBJECT_STATUS_DETECTED != 0;
-    if detected {
-        o.status |= OBJECT_STATUS_DETECTED;
-    } else {
-        o.status &= !OBJECT_STATUS_DETECTED;
-    }
-    let contained_by = o.contained_by;
+    set_stealth_status(list, ctx, object, OBJECT_STATUS_STEALTHED, allowed);
+    let ModuleState::Stealth {
+        detection_expires_frame,
+        ..
+    } = list.objects[object].modules[module].state
+    else {
+        unreachable!("a stealth module");
+    };
+    let detected = detection_expires_frame > now;
+    let was_detected = list.objects[object].status & OBJECT_STATUS_DETECTED != 0;
+    set_stealth_status(list, ctx, object, OBJECT_STATUS_DETECTED, detected);
+    let contained_by = list.objects[object].contained_by;
     if detected != was_detected {
         if let Some(container) = contained_by {
             if is_garrisonable(list, ctx, container) {
@@ -685,7 +712,8 @@ fn update_disguise_transition(
         {
             *enabled = false;
         }
-        list.objects[object].status &= !(OBJECT_STATUS_STEALTHED | OBJECT_STATUS_DETECTED);
+        set_stealth_status(list, ctx, object, OBJECT_STATUS_STEALTHED, false);
+        set_stealth_status(list, ctx, object, OBJECT_STATUS_DETECTED, false);
         return Ok(true);
     }
     Ok(false)
@@ -715,14 +743,14 @@ fn change_visual_disguise(
     if disguise_as_template.is_some() {
         *disguised = true;
         *drawable_template = *disguise_as_template;
-        list.objects[object].status |= status_bit("DISGUISED");
+        set_stealth_status(list, ctx, object, status_bit("DISGUISED"), true);
         list.objects[object].module_conditions |= crate::art::condition_bit("DISGUISED");
         crate::ai::deliver::reset_dynamic_physics(list, ctx, object);
     } else if *disguise_as_player_index != -1 {
         *disguise_as_player_index = -1;
         *disguised = false;
         *drawable_template = None;
-        list.objects[object].status &= !status_bit("DISGUISED");
+        set_stealth_status(list, ctx, object, status_bit("DISGUISED"), false);
         list.objects[object].module_conditions &= !crate::art::condition_bit("DISGUISED");
         // The reveal binds a drawable too (the original tests the stale
         // pointer to the one it just destroyed, which is not NULL), and

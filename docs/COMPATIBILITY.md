@@ -8447,6 +8447,15 @@ validation are not ported.
      Stealth Fighter 7468 (taxiing). In range, 7362 and 7029 failed the check
      on entering aim and went idle, drawing two idle offsets retail never
      drew. Golden's first recorded mismatch moves from 27700 to 28000.
+253. `Object::setStatus` and `clearStatus` of `STEALTHED`, `DETECTED` or
+     `DISGUISED` redo the partition looks (`handlePartitionCellMaintenance`)
+     of an object with a `ShroudRevealToAllRange` whenever the status
+     changes (`ea-Object.cpp:996-1004`): the old look waits in the unlook
+     queue and a new look is added. The port's `StealthUpdate` wrote the
+     bits directly. In 15-07-24 a stealthed Scud Storm (2078) changed its
+     stealth status at 15777, and only the partition CRC differed at the
+     next check. 15-07-24's first recorded mismatch moves from 15800 to
+     17800.
 
 ## Evidence and limitations
 
