@@ -8486,6 +8486,13 @@ validation are not ported.
      18-13-02, Avenger 5246 fires every other frame, so retail's art
      alternates and redeploys rider 5247 at 19871 and 19872. 18-13-02's
      first recorded mismatch moves from 19900 to 26900.
+257. `OpenContain::removeFromContainViaIterator` erases the rider from the
+     contain list before `ParachuteContain::onRemoving`, so its
+     `positionRider` finds the chute empty, skips `updateOffsetsFromBones`
+     and places the released rider with the offset of the chute's last
+     update. The port recomputed it from the rider's current transform. In
+     15-07-24, SupplyDropZoneCrate 5269 landed 1 ulp off in x at 17714.
+     15-07-24's first recorded mismatch moves from 17800 to 17900.
 
 ## Evidence and limitations
 

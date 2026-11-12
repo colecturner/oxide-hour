@@ -403,3 +403,26 @@ fn a_landing_rider_collides_its_chute_with_the_ground() {
         assert_eq!(list.objects[rider].contained_by, None, "the rider is out");
     });
 }
+
+/// `OpenContain::removeFromContainViaIterator` erases the rider before
+/// `ParachuteContain::onRemoving`, so its `positionRider` finds the chute
+/// empty and `updateOffsetsFromBones` keeps the rider's attach offset from
+/// the last update: the released rider goes to the chute plus that offset.
+#[test]
+fn a_released_rider_keeps_the_last_updates_attach_offset() {
+    with_game(false, |list, ctx| {
+        let human = ctx.players.local;
+        let team = ctx.players.players[human].default_team;
+        let (chute, rider) = airborne_pair(list, ctx, [100.0, 100.0, 0.0], team);
+        let module = parachute_module(list, chute);
+        let ModuleState::ParachuteContain(p) = &mut list.objects[chute].modules[module].state
+        else {
+            unreachable!("a parachute module")
+        };
+        p.rider_attach_offset = [3.0, 4.0, 5.0];
+
+        release(list, ctx, chute).unwrap();
+
+        assert_eq!(list.objects[rider].position, [103.0, 104.0, 5.0]);
+    });
+}

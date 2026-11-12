@@ -204,11 +204,17 @@ fn position_rider(
         (p.para_attach_bone, p.rider_attach_bone)
     };
     let chute = list.objects[object].position;
-    let para = object_transform(list, object).transform_vector(para_bone);
-    let them = list.objects[rider].position;
-    let theirs = object_transform(list, rider).transform_vector(rider_bone);
-    let offset = [0, 1, 2].map(|k| (para[k] - chute[k]) - (theirs[k] - them[k]));
-    state(list, object, module).rider_attach_offset = offset;
+    // `updateOffsetsFromBones` recomputes the rider's offset only while the
+    // chute still holds him: `onRemoving` runs after the rider has left the
+    // contain list, so a released rider keeps the offset of the last update.
+    if state(list, object, module).rider == Some(rider) {
+        let para = object_transform(list, object).transform_vector(para_bone);
+        let them = list.objects[rider].position;
+        let theirs = object_transform(list, rider).transform_vector(rider_bone);
+        let offset = [0, 1, 2].map(|k| (para[k] - chute[k]) - (theirs[k] - them[k]));
+        state(list, object, module).rider_attach_offset = offset;
+    }
+    let offset = state(list, object, module).rider_attach_offset;
     let mut pos = [0, 1, 2].map(|k| chute[k] + offset[k]);
     set_position(list, ctx, rider, pos)?;
     let alt = pos[2] - ground_height(ctx.terrain, pos[0], pos[1]);
