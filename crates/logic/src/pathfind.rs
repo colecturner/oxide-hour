@@ -1123,7 +1123,27 @@ pub fn process_pathfind_queue(
         };
         if let Some(object) = list.find(id) {
             if let Some(module) = ai_module(list, object) {
+                let cells = list.pathfinder.cumulative_cells_allocated;
                 crate::ai::moving::do_pathfind(list, ctx, object, module)?;
+                if crate::trace::wants(frame, id) {
+                    let nodes: Vec<[f32; 3]> = list
+                        .find(id)
+                        .and_then(|o| ai_module(list, o).map(|m| (o, m)))
+                        .and_then(|(o, m)| crate::ai::ai(list, o, m).path.as_ref())
+                        .map(|p| {
+                            std::iter::successors(p.head, |&i| p.nodes[i].next)
+                                .map(|i| p.nodes[i].position)
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    crate::trace_obj!(
+                        frame,
+                        id,
+                        "path cells {} nodes {:?}",
+                        list.pathfinder.cumulative_cells_allocated - cells,
+                        nodes
+                    );
+                }
             }
         }
     }

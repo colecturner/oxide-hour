@@ -134,57 +134,70 @@ pub(crate) fn template<'a>(
         .expect("a locomotor's template")
 }
 
-/// `AIUpdateInterface::update` of the base module: the state machine
-/// (only its idle state is ported), the turrets unless the object is
-/// dead or disabled from targeting, then the locomotor.
-/// Units sleep for as long as each part allows. No path is queued or
-/// completed as a game starts, and no AI is dead yet (dying does not
-/// mark it).
-/// The object `IRON_DUNES_TRACE_OBJECT` names, if set: a development aid
-/// that prints its AI machine state on each AI update, for comparing a
-/// replay's divergence against the oracle's per-frame dump. Off by default.
-fn trace_object(
+/// [`crate::trace`]'s AI line: the machine state, victim, command source
+/// and current weapon. `None` when the object is not traced.
+fn trace_text(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
     module: usize,
-    when: &str,
-) {
-    static ID: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
-    let id = ID.get_or_init(|| {
-        std::env::var("IRON_DUNES_TRACE_OBJECT")
-            .ok()
-            .and_then(|v| v.parse().ok())
-    });
-    if *id != Some(list.objects[object].id) {
-        return;
+) -> Option<String> {
+    if !crate::trace::wants(ctx.frame, list.objects[object].id) {
+        return None;
     }
     let state = ai(list, object, module);
-    let machine = state
+    let mut machine = state
         .machine
         .as_ref()
-        .map(|m| format!("{:?} temp {:?}", m.state, m.temporary));
-    let mut text = machine.unwrap_or_default();
-    text.truncate(700);
-    eprintln!(
-        "trace {} {} {} victim {:?} source {:?} weapon {} {}",
-        ctx.frame,
-        list.objects[object].id,
-        when,
+        .map(|m| format!("{:?} temp {:?}", m.state, m.temporary))
+        .unwrap_or_default();
+    machine.truncate(700);
+    Some(format!(
+        "victim {:?} source {:?} weapon {} {}",
         state.current_victim,
         state.last_command_source,
         list.objects[object].weapon_set.current,
-        text
-    );
+        machine
+    ))
 }
 
+/// `AIUpdateInterface::update`, traced before and (when it changed) after.
 pub(crate) fn update(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
 ) -> io::Result<u32> {
-    trace_object(list, ctx, object, module, "before");
+    if !crate::trace::enabled() {
+        return update_untraced(list, ctx, object, module);
+    }
+    let id = list.objects[object].id;
+    let before = trace_text(list, ctx, object, module);
+    if let Some(text) = &before {
+        crate::trace_obj!(ctx.frame, id, "ai before {text}");
+    }
+    let result = update_untraced(list, ctx, object, module);
+    if let Some(object) = list.find(id) {
+        let after = trace_text(list, ctx, object, module);
+        if after.is_some() && after != before {
+            crate::trace_obj!(ctx.frame, id, "ai after {}", after.unwrap_or_default());
+        }
+    }
+    result
+}
+
+/// `AIUpdateInterface::update` of the base module: the state machine
+/// (only its idle state is ported), the turrets unless the object is
+/// dead or disabled from targeting, then the locomotor.
+/// Units sleep for as long as each part allows. No path is queued or
+/// completed as a game starts, and no AI is dead yet (dying does not
+/// mark it).
+fn update_untraced(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<u32> {
     let mut sleep = UPDATE_SLEEP_FOREVER;
     if let Some(frames) = update_state_machine(list, ctx, object, module)? {
         sleep = sleep.min(frames);

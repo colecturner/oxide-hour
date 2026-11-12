@@ -83,6 +83,7 @@ pub mod team;
 pub mod tensile;
 pub mod terrain;
 pub mod topple;
+pub mod trace;
 pub mod update;
 pub mod upgrade;
 pub mod wave_guide;
