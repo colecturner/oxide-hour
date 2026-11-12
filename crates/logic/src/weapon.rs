@@ -727,13 +727,19 @@ fn force_fire_weapon(
 /// reload is out of ammo. A weapon sharing its reload with the set shares
 /// its wait, first asking for assistance. A disarming shot is no shot
 /// ([`disarm`]); a deploying one is an assault transport's assault.
+///
+/// Returns `fireWeapon`'s `reloaded`: whether this shot emptied the clip and
+/// it auto-reloaded. The weapon's status afterwards does not say so: the
+/// firing tracker's `shotFired` may change the continuous-fire bonus, and
+/// `onWeaponBonusChange` then marks every slot of a shared-reload set as
+/// reloading.
 pub fn fire_weapon_at_object(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     slot: usize,
     victim: usize,
-) -> io::Result<()> {
+) -> io::Result<bool> {
     // `Object::initObject` already loaded the weapon set; refresh it in case
     // a caller changed the flags without the set-flag helpers.
     crate::ai::attack::update_weapon_set(list, ctx, object);
@@ -757,9 +763,9 @@ pub fn fire_weapon_at_object(
     match DAMAGE_TYPE_NAMES[template.damage_type] {
         "DEPLOY" => begin_deploy_assault(list, object, Some(victim)),
         "DISARM" => {
-            disarm(list, ctx, object, slot, Some(victim), template)?;
+            let reloaded = disarm(list, ctx, object, slot, Some(victim), template)?;
             notify_firing_tracker(list, ctx, object, slot, template, victim_id)?;
-            return Ok(());
+            return Ok(reloaded);
         }
         _ => {}
     }
@@ -847,7 +853,8 @@ pub fn fire_weapon_at_object(
             weapon.when_we_can_fire_again = frame;
         }
     }
-    notify_firing_tracker(list, ctx, object, slot, template, victim_id)
+    notify_firing_tracker(list, ctx, object, slot, template, victim_id)?;
+    Ok(status == WeaponStatus::ReloadingClip)
 }
 
 /// `Object::fireCurrentWeapon`'s `m_firingTracker->shotFired`, after the

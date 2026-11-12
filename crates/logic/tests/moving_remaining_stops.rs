@@ -293,6 +293,38 @@ fn a_dead_units_state_can_be_cleared_for_a_later_command() {
     });
 }
 
+/// `AIDeadState::onEnter` ends with `notifyOfObjectCreationOrDestruction`
+/// (reference/ea-AIStates.cpp:1508): the frame a unit's AI goes dead,
+/// unit-count script conditions must count again rather than reuse a cached
+/// answer. In 00-31-22 an enemy's last artillery in a combat zone died at
+/// 24073 and retail's "Guard Base After Artillery" script fired that frame.
+#[test]
+fn a_unit_entering_the_dead_state_marks_the_object_counts_changed() {
+    with_game(Vec::new(), |list, ctx, team| {
+        let unit = spawn(list, ctx, b"Rifleman", team, [100.0, 100.0, 0.0]);
+        let module = ai_module(list, unit);
+        {
+            let ModuleState::Ai(ai) = &mut list.objects[unit].modules[module].state else {
+                unreachable!("an AI module")
+            };
+            ai.is_ai_dead = true;
+        }
+        list.objects[unit].effectively_dead = true;
+        list.frame_object_count_changed = 0;
+        let mut entered = None;
+        for frame in 100..700 {
+            ctx.frame = frame;
+            update_objects(list, ctx).expect("the death transition is ported");
+            if matches!(state_of(list, unit), AiStateId::Dead) {
+                entered = Some(frame);
+                break;
+            }
+        }
+        let entered = entered.expect("the unit's AI goes dead");
+        assert_eq!(list.frame_object_count_changed, entered);
+    });
+}
+
 /// `AIMoveAndEvacuateState` locks the machine, so `StateMachine::clear` and
 /// `setState` refuse an order while it runs. The base command still clears
 /// the blocked flags and a player's command replaces the AI's source.

@@ -8682,6 +8682,57 @@ validation are not ported.
      its fire point. That rider had kept walking after entering at 26229,
      so its transform differed from 28718. 18-13-02's first recorded
      mismatch moves from 28800 to 33300.
+269. A position attack's `APPROACH_TARGET` exits the attack sub-machine with
+     failure (`EXIT_MACHINE_WITH_FAILURE`, `ea-AIStates.cpp:367-373`), in
+     range or not: `AIAttackApproachTargetState::updateInternal` returns
+     the internal move's result for a position, and
+     `AIInternalMoveToState::update` fails a move that was waiting for a
+     path when none came. The port kept a workaround from when its
+     position orders entered the approach directly: a failed approach at a
+     position in range went to aim instead. Both attack constructors now
+     start in aim, as `initDefaultState` does, so the workaround only hid
+     the failure. In `!Golden Replay #1`, Aurora 9338's attack path to
+     (3907.7, 1390.7) came back empty at 40705; at 40706 retail's
+     approach failed, the attack failed and the jet entered idle
+     (`AIIdleState::onEnter` drew its sleep offset), while the port aimed
+     and fired again. Its transform differed from 40708. Golden's first
+     recorded mismatch moves from 40800 (recorded 40831) to 43800
+     (recorded 43831).
+270. `AIDeadState::onEnter` ends with
+     `TheScriptEngine->notifyOfObjectCreationOrDestruction()`
+     (`ea-AIStates.cpp:1508`), so the frame a unit's AI goes dead moves
+     `m_frameObjectCountChanged` and every cached unit-count condition
+     (`evaluatePlayerHasUnitTypeInArea` and the like) counts again. The
+     port's dead-state entry did not, so such a condition kept its cached
+     answer until the object was destroyed a frame later. In 00-31-22,
+     player 3's last Artillery in `CombatZone` (10309) went dead at 24073;
+     retail's China "Guard Base After Artillery" generic script for team
+     291 counted none there at once and ran `TEAM_GUARD_AREA` that frame,
+     drawing Gattling tank 10872's two guard scan offsets at 24073, while
+     the port's reused its cached false until 24074. 00-31-22's first
+     recorded mismatch moves from 24100 to 36400, and its rng window
+     b0031-rng24000 matches every draw and per-frame CRC through 24104.
+271. `Object::fireCurrentWeapon` releases a temporary weapon lock when
+     `Weapon::fireWeapon` returns `reloaded`, which is true only when that
+     shot emptied the clip and it auto-reloaded (`ea-Object.cpp:1484-1491`,
+     `ea-Weapon.cpp:2650-2696`). Between the two, `m_firingTracker->shotFired`
+     can change a weapon bonus condition. A shot at a victim that is not
+     burning clears `TARGET_FAERIE_FIRE`, and `Weapon::onWeaponBonusChange`
+     then marks every slot of a shared-reload set `RELOADING_CLIP`
+     (`ea-Weapon.cpp:1959-1998`). The port's attack fire state decided from
+     the weapon's status after the tracker had run, so it released the lock
+     after such a shot. `fire_weapon_at_object` now returns retail's
+     `reloaded`, and the position fire state no longer checks the status a
+     second time (`fire_current_weapon_at_position` already releases the lock
+     itself, from its own `reloaded`). In 15-07-24, SupW Patriot Battery 253
+     was assisting with its secondary, locked temporarily by
+     `AssistedTargetingUpdate::assistAttack` with four rounds in the clip. Its
+     first shot at Quad Cannon 8793, at 23685, cleared the faerie-fire bonus
+     from its previous burning target. The port released the lock. At 23686
+     `chooseWeapon` picked the primary, the attack failed its locked-weapon
+     check and the battery went idle, which drew one idle sleep offset that
+     retail did not. 15-07-24's first recorded mismatch moves from 23700 to
+     25700.
 
 ## Evidence and limitations
 

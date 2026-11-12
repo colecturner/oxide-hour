@@ -261,6 +261,10 @@ fn update_untraced(
             }
         }
         list.objects[object].module_conditions &= !clear;
+        // It then calls `notifyOfObjectCreationOrDestruction`
+        // (`ea-AIStates.cpp:1508`), so unit-count conditions count again
+        // this frame rather than keep the answer they cached.
+        list.frame_object_count_changed = ctx.frame;
         sleep = UPDATE_SLEEP_NONE;
     }
     Ok(sleep.min(do_locomotor(list, ctx, object, module)?))

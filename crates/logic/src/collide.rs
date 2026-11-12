@@ -1722,7 +1722,7 @@ fn fire_persistent_collide_weapon(
         unreachable!("the collision weapon just fired");
     };
     *weapon = collision_weapon;
-    result
+    result.map(|_| ())
 }
 
 /// `Object::onCollide`: each collide module, in module order, while the

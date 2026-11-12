@@ -384,3 +384,53 @@ fn a_ranged_position_attack_in_range_aims_and_fires_through_the_update_dispatch(
         assert_eq!(attack_stage(list, shooter), AttackStage::Aim);
     });
 }
+
+#[test]
+fn a_position_attack_whose_approach_finds_no_path_fails_even_in_range() {
+    with_game(|list, ctx, own| {
+        let shooter = spawn(list, ctx, b"Shooter", own, [200.0, 100.0, 0.0]);
+        pathfind::new_map(list, ctx);
+        partition::update(list, ctx).unwrap();
+        let module = ai_module(list, shooter);
+        ai_attack_position(
+            list,
+            ctx,
+            shooter,
+            module,
+            [280.0, 100.0, 0.0],
+            60,
+            CommandSource::Script,
+        )
+        .unwrap();
+        assert!(matches!(machine(list, shooter).state, AiStateId::Attack(_)));
+        // The approach asked for an attack path and the pathfinder answered
+        // with none (as for Golden's Aurora 9338 at 40705), while the
+        // position is in the weapon's range. `AIInternalMoveToState::update`
+        // fails a move waiting for a path that did not come, and
+        // `APPROACH_TARGET` exits the sub-machine with failure
+        // (`ea-AIStates.cpp:367-373`), so the attack ends and the unit
+        // idles; it does not drop back into aim.
+        let ModuleState::Ai(ai) = &mut list.objects[shooter].modules[module].state else {
+            unreachable!("an AI module");
+        };
+        ai.waiting_for_path = false;
+        ai.is_attack_path = true;
+        ai.path = None;
+        let AiStateId::Attack(attack) = &mut ai.machine.as_mut().expect("a machine").state else {
+            unreachable!("an attack");
+        };
+        attack.stage = AttackStage::Approach;
+        attack.approach_move.waiting_for_path = true;
+        for _ in 0..10 {
+            update_objects(list, ctx).unwrap();
+            if !matches!(machine(list, shooter).state, AiStateId::Attack(_)) {
+                break;
+            }
+        }
+        assert!(
+            matches!(machine(list, shooter).state, AiStateId::Idle),
+            "the failed approach ended the attack: {:?}",
+            machine(list, shooter).state
+        );
+    });
+}

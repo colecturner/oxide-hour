@@ -1414,8 +1414,7 @@ pub(super) fn enter_position_aim(
 /// `AttackStateMachine::initDefaultState` for a position attack: enter the
 /// position aim and follow its transitions, as the sub-machine's default
 /// state does. `AIUpdateInterface::privateAttackPosition` starts the attack
-/// this way; the port's ordinary position orders still begin with the
-/// approach, whose in-range failure is recovered through here.
+/// this way.
 pub(super) fn init_position_sub_state(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1599,16 +1598,14 @@ pub(super) fn fire_weapon(
     set_firing_condition_for_current_weapon(list, object);
     let continue_range =
         current_template(list, ctx, object).map_or(0.0, |w| w.continue_attack_range);
-    fire_weapon_at_object(list, ctx, object, current, victim)?;
+    let reloaded = fire_weapon_at_object(list, ctx, object, current, victim)?;
     // `Object::fireCurrentWeapon`: firing gives the defector away.
     crate::capture::clear_undetected_defector(list, object);
-    // Object::fireCurrentWeapon: `reloaded` releases a temporary lock.
+    // Object::fireCurrentWeapon: `reloaded` (`fireWeapon`'s result, not the
+    // weapon's status after the firing tracker) releases a temporary lock
+    // (`ea-Object.cpp:1484-1491`).
     let set = &mut list.objects[object].weapon_set;
-    if set.weapons[current]
-        .as_ref()
-        .is_some_and(|w| w.status == WeaponStatus::ReloadingClip)
-        && set.lock == WeaponLock::Temporarily
-    {
+    if reloaded && set.lock == WeaponLock::Temporarily {
         set.lock = WeaponLock::NotLocked;
     }
     let current_victim = ai(list, object, module).current_victim;
@@ -1787,28 +1784,11 @@ fn fire_position_weapon(
         WeaponStatus::ReadyToFire => {}
         _ => return Ok(Step::Failure),
     }
+    // `Object::fireCurrentWeapon` releases a temporary lock itself when the
+    // shot reloaded the clip.
     fire_current_weapon_at_position(list, ctx, object, position)?;
     list.objects[object].status &= !status_bit("IGNORING_STEALTH");
-    let set = &mut list.objects[object].weapon_set;
-    if set.weapons[current]
-        .as_ref()
-        .is_some_and(|w| w.status == WeaponStatus::ReloadingClip)
-        && set.lock == WeaponLock::Temporarily
-    {
-        set.lock = WeaponLock::NotLocked;
-    }
     Ok(Step::Success)
-}
-
-/// Whether the current weapon can fire at the machine's goal position from
-/// where the unit is, in range and in view.
-fn position_in_range(
-    list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
-    object: usize,
-    module: usize,
-) -> io::Result<bool> {
-    Ok(!out_of_weapon_range_position(list, ctx, object, module)?)
 }
 
 /// `outOfWeaponRangeObject` for its machine's goal: its view blocked, or out
@@ -2338,18 +2318,10 @@ pub(super) fn attack_step(
                 AttackStage::Aim => update_position_aim(list, ctx, object, module)?,
                 AttackStage::Fire => fire_position_weapon(list, ctx, object, module)?,
                 AttackStage::Pursue => chase::update_pursue(list, ctx, object, module)?,
-                AttackStage::Approach => {
-                    let step = chase::update_approach(list, ctx, object, module)?;
-                    // `privateAttackPosition` enters the approach directly
-                    // in the port; EA's sub-machine starts in aim, so an
-                    // in-range position attack that the approach cannot
-                    // take is aimed and fired from here.
-                    if step == Step::Failure && position_in_range(list, ctx, object, module)? {
-                        enter_position_aim(list, ctx, object, module)?
-                    } else {
-                        step
-                    }
-                }
+                // A failed approach exits the sub-machine with failure
+                // (`APPROACH_TARGET`'s `EXIT_MACHINE_WITH_FAILURE`,
+                // `ea-AIStates.cpp:367-373`), in range or not.
+                AttackStage::Approach => chase::update_approach(list, ctx, object, module)?,
             }
         };
         return sub_transitions(list, ctx, object, module, step);
