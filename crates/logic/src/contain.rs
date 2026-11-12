@@ -3908,7 +3908,10 @@ fn add_to_garrison(
     if !enclosing && !garrison(list, container, module).stations_loaded {
         load_station_garrison_points(list, ctx, container, module, d)?;
     }
-    on_contained_by(list, ctx, container, rider, true);
+    // `Object::onContainedBy` masks the rider only when
+    // `GarrisonContain::isEnclosingContainerFor` (its module's
+    // `IsEnclosingContainer`) says so: a fire base's riders stay targetable.
+    on_contained_by(list, ctx, container, rider, enclosing);
     Ok(())
 }
 

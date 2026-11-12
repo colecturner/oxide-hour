@@ -740,3 +740,32 @@ fn an_attacking_rider_without_a_victim_goes_to_the_point_nearest_its_goal() {
         assert!(close(machine(list, gi).goal_position, [100.0, 150.0, 0.0]));
     });
 }
+
+/// `Object::onContainedBy` masks a rider only when its container is
+/// enclosing for it (`GarrisonContain::isEnclosingContainerFor`, the
+/// module's `IsEnclosingContainer`): a rider of an open garrison, like a
+/// fire base's, stays attackable, and an enclosed one cannot be attacked
+/// directly.
+#[test]
+fn only_an_enclosing_garrison_masks_its_rider() {
+    use iron_dunes_logic::ai::mood::is_able_to_attack_specific_object;
+    with_game(|list, ctx, own, theirs| {
+        let open = spawn(list, ctx, b"OpenBunker", own, [100.0, 100.0, 0.0]);
+        let closed = spawn(list, ctx, b"Bunker", own, [400.0, 100.0, 0.0]);
+        let open_rider = spawn(list, ctx, b"GI", own, [110.0, 100.0, 0.0]);
+        let closed_rider = spawn(list, ctx, b"GI", own, [410.0, 100.0, 0.0]);
+        enter(list, ctx, open, open_rider);
+        enter(list, ctx, closed, closed_rider);
+        let masked = status_bit("MASKED");
+        let unselectable = status_bit("UNSELECTABLE");
+        assert_eq!(list.objects[open_rider].status & masked, 0);
+        assert_ne!(list.objects[open_rider].status & unselectable, 0);
+        assert_ne!(list.objects[closed_rider].status & masked, 0);
+        let enemy = spawn(list, ctx, b"GI", theirs, [150.0, 150.0, 0.0]);
+        let can = |list: &ObjectList, ctx: &NewObjectContext<'_>, victim| {
+            is_able_to_attack_specific_object(list, ctx, enemy, victim, CommandSource::Ai).unwrap()
+        };
+        assert!(can(list, ctx, open_rider));
+        assert!(!can(list, ctx, closed_rider));
+    });
+}
