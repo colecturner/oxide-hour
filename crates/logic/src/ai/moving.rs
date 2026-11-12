@@ -870,8 +870,30 @@ pub(crate) fn update_follow_path(
     Ok(UPDATE_SLEEP_NONE)
 }
 
+/// Whether the followed path updating is one of the machine's own
+/// `AIFollowPathState` objects (`AI_FOLLOW_PATH` or
+/// `AI_FOLLOW_EXITPRODUCTION_PATH`, the latter also as a temporary state),
+/// not a jet's wrapped one.
+fn is_machines_follow_path(m: &crate::module::AiMachine) -> bool {
+    m.temporary
+        .as_ref()
+        .is_some_and(|t| t.running && t.follow.is_some())
+        || matches!(m.state, AiStateId::FollowPath(_))
+}
+
 fn follow_state(list: &mut ObjectList, object: usize, module: usize) -> &mut FollowPathState {
-    match &mut machine(list, object, module).state {
+    let m = machine(list, object, module);
+    if m.temporary
+        .as_ref()
+        .is_some_and(|t| t.running && t.follow.is_some())
+    {
+        return m
+            .temporary
+            .as_mut()
+            .and_then(|t| t.follow.as_mut())
+            .expect("a temporary exit path");
+    }
+    match &mut m.state {
         AiStateId::FollowPath(state) => state,
         AiStateId::JetFlight(state) => &mut state.follow,
         _ => unreachable!("a followed path"),
@@ -906,7 +928,7 @@ pub(super) fn follow_path_status(
         // The retries belong to the machine's state object, not this entry.
         let (retries, exit_production) = (state.retry_count, state.exit_production);
         let machine = machine(list, object, module);
-        if matches!(machine.state, AiStateId::FollowPath(_)) {
+        if is_machines_follow_path(machine) {
             machine.follow_path_retry_count[usize::from(exit_production)] = retries;
         }
     } else {
@@ -960,8 +982,8 @@ pub(super) fn follow_path_status(
     // The machine's `AIFollowPathState` object is made once, so the flag
     // it leaves here is the one the next follow path inherits. A jet's
     // wrapped follow path is a different state object and does not touch it.
-    if let AiStateId::FollowPath(state) = &machine(list, object, module).state {
-        let kind = usize::from(state.exit_production);
+    if is_machines_follow_path(machine(list, object, module)) {
+        let kind = usize::from(follow_state(list, object, module).exit_production);
         machine(list, object, module).follow_path_adjusts[kind] = adjusts;
     }
     request_path(list, ctx, object, module, goal, adjusts)?;
@@ -3159,7 +3181,10 @@ fn internal(list: &mut ObjectList, object: usize, module: usize) -> &mut MoveToS
         .as_mut()
         .filter(|t| !t.busy && (t.is_move_to || t.running))
     {
-        return &mut temporary.move_to;
+        return match &mut temporary.follow {
+            Some(follow) => &mut follow.move_to,
+            None => &mut temporary.move_to,
+        };
     }
     match &mut m.state {
         AiStateId::MoveTo(state)
@@ -3257,7 +3282,9 @@ pub(super) fn internal_move_status(
         .temporary
         .as_ref()
         .filter(|t| !t.busy && (t.is_move_to || t.running));
-    let out_of_the_way = temporary.is_some_and(|t| !t.is_move_to) || taxiing;
+    // A temporary exit-production path is an `AIFollowPathState`, whose
+    // `computePath` is the internal move's own.
+    let out_of_the_way = temporary.is_some_and(|t| !t.is_move_to && t.follow.is_none()) || taxiing;
     let temporary = temporary.is_some();
     let attacking = match &machine(list, object, module).state {
         AiStateId::Attack(_) => true,
@@ -4305,6 +4332,7 @@ fn set_temporary_move_out_of_the_way(
         is_move_to: false,
         busy: false,
         running,
+        follow: None,
     });
     Ok(())
 }
@@ -4365,6 +4393,7 @@ fn set_temporary_move_to(
         is_move_to: true,
         busy: false,
         running,
+        follow: None,
     });
     Ok(())
 }
@@ -4375,6 +4404,12 @@ fn set_temporary_move_to(
 /// instance of that state, a current `AI_MOVE_TO` carries on from it.
 fn exit_temporary_state(list: &mut ObjectList, object: usize, module: usize) {
     let m = machine(list, object, module);
+    if m.temporary.as_ref().is_some_and(|t| t.follow.is_some()) {
+        // `AIFollowPathState::onExit`.
+        m.temporary = None;
+        exit_follow_path(ai_mut(list, object, module));
+        return;
+    }
     if m.temporary.as_ref().is_some_and(|t| t.busy) {
         m.temporary = None;
         return;
@@ -4389,6 +4424,54 @@ fn exit_temporary_state(list: &mut ObjectList, object: usize, module: usize) {
     }
     exit_out_of_the_way(list, object, module);
     machine(list, object, module).temporary = None;
+}
+
+/// `AIUpdateInterface::doQuickExit`, for a unit a tunnel puts out in a
+/// hurry: the path becomes the machine's goal path and
+/// `AI_FOLLOW_EXITPRODUCTION_PATH` its temporary state for ten seconds,
+/// so the current state (a tunnel network guard) stays as it is
+/// (`reference/ea-AIUpdate.cpp:3875-3888`). `AIStateMachine::setTemporaryState`
+/// first exits any temporary state, and one whose `onEnter` fails exits
+/// at once (`AIStates.cpp:927-972`). The machine's one exit-production
+/// `AIFollowPathState` keeps its retries and adjust flag between entries.
+pub(crate) fn do_quick_exit(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    path: Vec<[f32; 3]>,
+) -> io::Result<()> {
+    machine(list, object, module).goal_path = path;
+    let running = machine(list, object, module)
+        .temporary
+        .as_ref()
+        .is_some_and(|t| t.running);
+    if machine(list, object, module).temporary.is_some() {
+        exit_temporary_state(list, object, module);
+    }
+    if list.objects[object].status & OBJECT_STATUS_IMMOBILE != 0
+        || machine(list, object, module).goal_path.is_empty()
+    {
+        // `AIInternalMoveToState::onEnter` fails for the immobile, and
+        // `AIFollowPathState::onEnter` for an empty path: the state exits.
+        exit_follow_path(ai_mut(list, object, module));
+        return Ok(());
+    }
+    let adjusts = machine(list, object, module).follow_path_adjusts[1];
+    let mut follow = follow_path_on_enter(list, ctx, object, module, true, adjusts)?;
+    let m = machine(list, object, module);
+    follow.retry_count = m.follow_path_retry_count[1];
+    m.follow_path_adjusts[1] = follow.move_to.adjusts_destination;
+    let move_to = follow.move_to.clone();
+    m.temporary = Some(crate::module::TemporaryState {
+        move_to,
+        frame_end: ctx.frame + 10 * LOGICFRAMES_PER_SECOND,
+        is_move_to: false,
+        busy: false,
+        running,
+        follow: Some(follow),
+    });
+    Ok(())
 }
 
 /// `AIUpdateInterface::aiBusy`: it does nothing until told otherwise.
@@ -4442,6 +4525,7 @@ pub(super) fn set_busy_temporary_state(
         is_move_to: false,
         busy: true,
         running,
+        follow: None,
     });
 }
 
@@ -4467,6 +4551,23 @@ pub(crate) fn update_temporary_state(
         temporary.frame_end,
         temporary.move_to.goal_position,
     );
+    if temporary.follow.is_some() {
+        // `AIFollowPathState::update` of `AI_FOLLOW_EXITPRODUCTION_PATH`,
+        // which has no check for a dead owner either.
+        let running = |list: &mut ObjectList, on: bool| {
+            if let Some(t) = &mut machine(list, object, module).temporary {
+                t.running = on;
+            }
+        };
+        running(list, true);
+        let status = follow_path_status(list, ctx, object, module)?;
+        running(list, false);
+        if status == MoveStatus::Continue && frame_end >= ctx.frame {
+            return Ok(false);
+        }
+        exit_temporary_state(list, object, module);
+        return Ok(true);
+    }
     if temporary.busy {
         // `AIBusyState::update` continues even for a dead owner: a unit
         // dying while it packs or unpacks keeps idling until the state's

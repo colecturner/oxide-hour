@@ -680,6 +680,25 @@ Object Warren
   Geometry = CYLINDER
   GeometryMajorRadius = 10.0
 End
+Object ArmedWarren
+  KindOf = STRUCTURE
+  VisionRange = 150.0
+  ShroudClearingRange = 200.0
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  WeaponSet
+    Weapon = PRIMARY Rifle
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Behavior = TunnelContain ModuleTag_Contain
+    TimeForFullHeal = 5000
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 10.0
+End
 Object Bystander
   ShroudClearingRange = 200.0
   KindOf = INFANTRY CAN_BE_REPULSED
@@ -8488,6 +8507,165 @@ fn a_unit_guarding_a_tunnel_network_waits_inside_and_comes_out_for_its_nemesis()
     }
     assert_eq!(list.objects[unit].contained_by, Some(second));
     assert!(guard_state(&list).is_some_and(|(_, tunnel, _)| tunnel));
+}
+
+#[test]
+fn a_unit_guarding_inside_comes_out_in_a_hurry_for_its_tunnels_own_attack() {
+    // `AITNGuardMachine::lookForInnerTarget` takes the tunnel's
+    // `getAI()->getGoalObject()`, which for an armed tunnel attacking is its
+    // victim; `AITNGuardIdleState::update` then calls `exitObjectInAHurry`,
+    // whose `doQuickExit` follows [bone end, adjusted end] as the temporary
+    // `AI_FOLLOW_EXITPRODUCTION_PATH` while the guard state stays current.
+    use iron_dunes_logic::ai::attack::ai_attack_object_with_max_shots;
+    use iron_dunes_logic::ai::tunnel_guard::ai_guard_tunnel_network;
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::{AiStateId, CommandSource, GuardMode, GuardStage, ModuleState};
+    use iron_dunes_logic::player::Relationship;
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_logic::{partition, pathfind};
+    use iron_dunes_map::height_map::WorldHeightMap;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    data.ai_data.guard_outer_modifier_ai = 2.0;
+    data.ai_data.guard_outer_modifier_human = 2.0;
+    data.ai_data.guard_enemy_scan_rate = 10;
+    data.ai_data.guard_enemy_return_scan_rate = 10;
+    data.ai_data.guard_chase_unit_frames = 200;
+    players.players[1]
+        .relations
+        .insert(0, Relationship::Enemies);
+    players.players[0]
+        .relations
+        .insert(1, Relationship::Enemies);
+    let height_map = WorldHeightMap {
+        width: 41,
+        height: 41,
+        data: vec![0; 41 * 41],
+        boundaries: vec![(40, 40)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let mine = players.players[1].default_team;
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        fx_lists: &data.fx_lists,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let set_position = iron_dunes_logic::object::set_position;
+    let warren = data.things.find_index(b"ArmedWarren").unwrap();
+    let rat = data.things.find_index(b"TunnelRat").unwrap();
+    let rookie = data.things.find_index(b"Rookie").unwrap();
+    let theirs = ctx.players.players[0].default_team;
+    let tunnel = new_object(&mut list, &mut ctx, warren, mine, 0).unwrap();
+    let unit = new_object(&mut list, &mut ctx, rat, mine, 0).unwrap();
+    set_position(&mut list, &ctx, tunnel, [200.0, 200.0, 0.0]).unwrap();
+    set_position(&mut list, &ctx, unit, [200.0, 240.0, 0.0]).unwrap();
+    partition::update(&mut list, &mut ctx).unwrap();
+    update_objects(&mut list, &mut ctx).unwrap();
+    let ai_module = |list: &ObjectList, object: usize| {
+        list.objects[object]
+            .modules
+            .iter()
+            .rposition(|m| matches!(m.state, ModuleState::Ai(_)))
+            .unwrap()
+    };
+    let module = ai_module(&list, unit);
+    ai_guard_tunnel_network(
+        &mut list,
+        &mut ctx,
+        unit,
+        module,
+        GuardMode::Normal,
+        CommandSource::Script,
+    )
+    .unwrap();
+    let step = |list: &mut ObjectList, ctx: &mut NewObjectContext<'_>| {
+        partition::update(list, ctx).unwrap();
+        update_objects(list, ctx).unwrap();
+    };
+    for _ in 0..400 {
+        step(&mut list, &mut ctx);
+        if list.objects[unit].contained_by.is_some() {
+            break;
+        }
+    }
+    assert_eq!(list.objects[unit].contained_by, Some(tunnel));
+    for _ in 0..30 {
+        step(&mut list, &mut ctx);
+    }
+    let machine = |list: &ObjectList| match &list.objects[unit].modules[module].state {
+        ModuleState::Ai(ai) => ai.machine.clone().unwrap(),
+        _ => unreachable!(),
+    };
+    assert!(matches!(
+        &machine(&list).state,
+        AiStateId::Guard(state) if state.stage == GuardStage::Idle && state.tunnel_network
+    ));
+    // The tunnel's own weapon takes on an enemy; nothing hits the tunnel.
+    let raider = new_object(&mut list, &mut ctx, rookie, theirs, 0).unwrap();
+    set_position(&mut list, &ctx, raider, [260.0, 200.0, 0.0]).unwrap();
+    partition::update(&mut list, &mut ctx).unwrap();
+    let tunnel_ai = ai_module(&list, tunnel);
+    ai_attack_object_with_max_shots(
+        &mut list,
+        &mut ctx,
+        tunnel,
+        tunnel_ai,
+        raider,
+        i32::MAX,
+        CommandSource::Script,
+    )
+    .unwrap();
+    for _ in 0..60 {
+        step(&mut list, &mut ctx);
+        if list.objects[unit].contained_by.is_none() {
+            break;
+        }
+    }
+    assert_eq!(list.objects[unit].contained_by, None);
+    let machine = machine(&list);
+    // The guard state is still current, under the temporary exit path.
+    assert!(matches!(
+        &machine.state,
+        AiStateId::Guard(state) if state.tunnel_network
+    ));
+    let temporary = machine.temporary.as_ref().expect("a temporary exit path");
+    assert!(temporary.follow.is_some());
+    assert!(!temporary.is_move_to && !temporary.busy);
+    assert_eq!(machine.goal_path.len(), 2);
 }
 
 #[test]

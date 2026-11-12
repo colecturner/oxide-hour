@@ -2938,39 +2938,15 @@ fn leave_by_exit_path(
     start_bone: &[u8],
     end_bone: &[u8],
 ) -> io::Result<()> {
-    let start = single_logical_bone_position(list, ctx, container, start_bone)?;
-    let mut end = single_logical_bone_position(list, ctx, container, end_bone)?;
-    let angle = list.objects[container].orientation;
     let physics = physics_module(list, ctx, exit);
     let can_fall = physics.is_some_and(|p| {
         matches!(&list.objects[exit].modules[p].state,
             ModuleState::Physics(physics) if physics.flags & ALLOW_TO_FALL != 0)
     });
-    set_position(list, ctx, exit, start)?;
-    set_orientation(list, ctx, exit, angle)?;
-    list.objects[exit].layer = list.objects[container].layer;
-    add_object_to_pathfind_map(list, ctx, exit);
-    let Some(ai) = ai_module(list, exit) else {
+    let Some((ai, end, _)) = place_at_exit(list, ctx, container, exit, start_bone, end_bone)?
+    else {
         return Ok(());
     };
-    let thing = &ctx.things.templates[list.objects[container].template];
-    let container_idle = ai_module(list, container).is_some_and(
-        |m| matches!(&list.objects[container].modules[m].state, ModuleState::Ai(a) if a.is_idle()),
-    );
-    if container_idle && is_kind_of(thing, "VEHICLE") {
-        let at = list.objects[container].position;
-        crate::pathfind::remove_unit_from_pathfind_map(list, ctx, container)?;
-        crate::pathfind::update_pos(list, ctx, container, at)?;
-        let layer = crate::object::layer_for_destination(list, ctx, at)?;
-        update_goal(list, ctx, container, at, layer)?;
-    }
-    let frame = ctx.frame;
-    let ModuleState::Ai(state) = &mut list.objects[exit].modules[ai].state else {
-        unreachable!("an AI module");
-    };
-    state.ignore_obstacle = crate::object::INVALID_ID;
-    state.ignore_collisions_until = frame + LOGICFRAMES_PER_SECOND;
-    adjust_to_possible_destination(list, ctx, exit, &mut end)?;
     let set_fall = |list: &mut ObjectList, on: bool| {
         if let Some(p) = physics {
             if let ModuleState::Physics(physics) = &mut list.objects[exit].modules[p].state {
@@ -2995,6 +2971,84 @@ fn leave_by_exit_path(
     update_goal(list, ctx, exit, end, layer)?;
     set_fall(list, can_fall);
     Ok(())
+}
+
+/// `OpenContain::exitObjectInAHurry`'s exit path, for a tunnel network
+/// guard leaving to fight: as [`leave_by_exit_path`], but without the
+/// allow-to-fall toggle, with the bone's own end ahead of the adjusted
+/// one, and through `doQuickExit`, so the rider's state stays as it is
+/// (`reference/checkouts/ea/GeneralsMD/Code/GameEngine/Source/GameLogic/
+/// Object/Contain/OpenContain.cpp:1060-1136`).
+fn leave_in_a_hurry(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+    exit: usize,
+    start_bone: &[u8],
+    end_bone: &[u8],
+) -> io::Result<()> {
+    let Some((ai, end, bone_end)) =
+        place_at_exit(list, ctx, container, exit, start_bone, end_bone)?
+    else {
+        return Ok(());
+    };
+    let mut path = vec![bone_end, end];
+    if let Some(rally) = contain_rally_point(list, ctx, container) {
+        path.push(rally);
+    }
+    crate::ai::moving::do_quick_exit(list, ctx, exit, ai, path)?;
+    let layer = crate::object::layer_for_destination(list, ctx, end)?;
+    update_goal(list, ctx, exit, end, layer)
+}
+
+/// What `place_at_exit` leaves for the exit path: the rider's AI module,
+/// its adjusted end and the end bone's own position.
+type ExitPlacement = (usize, [f32; 3], [f32; 3]);
+
+/// The start of both `OpenContain` exits: the rider stands at the start
+/// bone facing as the container does, on its layer, and goes into the
+/// pathfind map. With an AI, an idle vehicle container leaves the map,
+/// and the rider forgets the obstacle it ignored, ignores collisions for a
+/// second and has the end bone adjusted to a place it can stand. Returns
+/// the AI module, the adjusted end and the bone's own end.
+fn place_at_exit(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+    exit: usize,
+    start_bone: &[u8],
+    end_bone: &[u8],
+) -> io::Result<Option<ExitPlacement>> {
+    let start = single_logical_bone_position(list, ctx, container, start_bone)?;
+    let mut end = single_logical_bone_position(list, ctx, container, end_bone)?;
+    let bone_end = end;
+    let angle = list.objects[container].orientation;
+    set_position(list, ctx, exit, start)?;
+    set_orientation(list, ctx, exit, angle)?;
+    list.objects[exit].layer = list.objects[container].layer;
+    add_object_to_pathfind_map(list, ctx, exit);
+    let Some(ai) = ai_module(list, exit) else {
+        return Ok(None);
+    };
+    let thing = &ctx.things.templates[list.objects[container].template];
+    let container_idle = ai_module(list, container).is_some_and(
+        |m| matches!(&list.objects[container].modules[m].state, ModuleState::Ai(a) if a.is_idle()),
+    );
+    if container_idle && is_kind_of(thing, "VEHICLE") {
+        let at = list.objects[container].position;
+        crate::pathfind::remove_unit_from_pathfind_map(list, ctx, container)?;
+        crate::pathfind::update_pos(list, ctx, container, at)?;
+        let layer = crate::object::layer_for_destination(list, ctx, at)?;
+        update_goal(list, ctx, container, at, layer)?;
+    }
+    let frame = ctx.frame;
+    let ModuleState::Ai(state) = &mut list.objects[exit].modules[ai].state else {
+        unreachable!("an AI module");
+    };
+    state.ignore_obstacle = crate::object::INVALID_ID;
+    state.ignore_collisions_until = frame + LOGICFRAMES_PER_SECOND;
+    adjust_to_possible_destination(list, ctx, exit, &mut end)?;
+    Ok(Some((ai, end, bone_end)))
 }
 
 /// `addToContain` of whatever container the delivery reaches, the capacity
@@ -4404,6 +4458,53 @@ pub(crate) fn exit_tunnel(
         ));
     }
     leave_by_exit_path(list, ctx, container, exit, b"ExitStart", b"ExitEnd")
+}
+
+/// `OpenContain::exitObjectInAHurry` of a tunnel or cave, which
+/// `TunnelContain` inherits: as [`exit_tunnel`], but the rider leaves by
+/// `doQuickExit` ([`leave_in_a_hurry`]).
+pub(crate) fn exit_object_in_a_hurry(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    container: usize,
+    exit: usize,
+) -> io::Result<()> {
+    let module = (0..list.objects[container].modules.len())
+        .find(|&module| {
+            matches!(
+                module_data(list, ctx, container, module),
+                Some(ModuleData::TunnelContain(_) | ModuleData::CaveContain(_))
+            )
+        })
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::Unsupported,
+                "a hurried exit from a container other than a tunnel is not ported",
+            )
+        })?;
+    let open = match module_data(list, ctx, container, module) {
+        Some(ModuleData::TunnelContain(d)) => &d.open,
+        Some(ModuleData::CaveContain(d)) => &d.open,
+        _ => unreachable!("a TunnelContain or CaveContain module"),
+    };
+    let (door_open_time, exits) = (open.door_open_time, open.number_of_exit_paths);
+    tunnel_on_removing(list, ctx, container, exit)?;
+    *door_close_countdown(list, container, module) = door_open_time;
+    if door_open_time != 0 {
+        let c = &mut list.objects[container].module_conditions;
+        *c = (*c & !condition_bit("DOOR_1_CLOSING")) | condition_bit("DOOR_1_OPENING");
+    }
+    if exits <= 0 {
+        add_object_to_pathfind_map(list, ctx, exit);
+        return Ok(());
+    }
+    if exits > 1 {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "a container's several exit paths are not ported",
+        ));
+    }
+    leave_in_a_hurry(list, ctx, container, exit, b"ExitStart", b"ExitEnd")
 }
 
 /// `TunnelContain::removeFromContain`'s events, which it sends before it

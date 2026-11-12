@@ -795,6 +795,7 @@ fn a_special_power_hunt_runs_over_a_temporary_move_out_of_the_way() {
             is_move_to: false,
             busy: false,
             running: false,
+            follow: None,
         });
 
         set_hunt(list, hunter, button(ctx, b"Command_Capture"));

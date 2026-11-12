@@ -21,7 +21,7 @@ use super::moving::{
     update_enter_move, wake_up_now, EnterStatus,
 };
 use crate::contain::{
-    exit_object_via_door, is_exit_busy, player_tunnel_nemesis, relationship,
+    exit_object_in_a_hurry, is_exit_busy, player_tunnel_nemesis, relationship,
     update_player_tunnel_nemesis,
 };
 use crate::game_logic::is_kind_of;
@@ -176,14 +176,15 @@ fn look_for_inner_target(
         let Some(tunnel) = list.find(id) else {
             continue;
         };
-        let goal = list.objects[tunnel]
-            .modules
-            .iter()
-            .rev()
-            .find_map(|m| match &m.state {
-                ModuleState::Ai(state) => state.machine.as_ref().map(|m| m.goal_object),
-                _ => None,
-            });
+        // `getAI()->getGoalObject()`, the machine's goal object: an attack
+        // the tunnel's own weapon makes keeps its victim in its state
+        // (`machine_goal_object`).
+        let goal = crate::pathfind::ai_module(list, tunnel)
+            .filter(|&m| {
+                matches!(&list.objects[tunnel].modules[m].state,
+                    ModuleState::Ai(state) if state.machine.is_some())
+            })
+            .map(|m| crate::ai::machine_goal_object(list, tunnel, m));
         if let Some(victim) = goal.and_then(|goal| list.find(goal)) {
             if relationship(list, ctx, object, victim) == Relationship::Enemies {
                 set_nemesis(list, object, module, victim);
@@ -543,11 +544,9 @@ fn update_stage(
                         return Ok(Status::Step(Step::Failure));
                     };
                     if !is_exit_busy(list, ctx, tunnel)? {
-                        // The machine is locked as this updates, so the move
-                        // out by the exit path changes nothing of its state.
-                        let state = machine(list, object, module).state.clone();
-                        exit_object_via_door(list, ctx, tunnel, object)?;
-                        machine(list, object, module).state = state;
+                        // `exitObjectInAHurry`: the exit path is a temporary
+                        // state, and this guard state stays current.
+                        exit_object_in_a_hurry(list, ctx, tunnel, object)?;
                     }
                     return Ok(Status::Sleep(0));
                 }

@@ -1058,6 +1058,10 @@ pub struct TemporaryState {
     /// state, so what the current state does meanwhile (entering after a
     /// clear) is the current state's.
     pub running: bool,
+    /// `AI_FOLLOW_EXITPRODUCTION_PATH`, which `doQuickExit` sets for a unit
+    /// leaving a tunnel in a hurry: the machine's one exit-production
+    /// `AIFollowPathState`, whose move is its own (`move_to` is unused).
+    pub follow: Option<FollowPathState>,
 }
 
 /// `DeployStateTypes`.

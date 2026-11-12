@@ -7661,6 +7661,37 @@ validation are not ported.
      lengths z² + y² + x². It only sets the number of segments through
      `ceil`, and it is not changed here.
 
+208. A unit guarding a tunnel network comes out for what its tunnel's own
+     weapon attacks, and it leaves in a hurry. `AITNGuardMachine::
+     lookForInnerTarget` takes `currentTunnel->getAI()->getGoalObject()`.
+     For an armed tunnel attacking, that is its victim, which the port
+     keeps in its attack state, not in the machine's goal, so the port
+     read it as `machine_goal_object`. `AITNGuardIdleState::update` then
+     calls `exitObjectInAHurry`, not `exitObjectViaDoor`
+     (OpenContain.cpp:1060-1136). It does the same start: remove, door
+     countdown, start bone, orientation, layer, pathfind map, the idle
+     vehicle container, `ignoreObstacle(NULL)`, a second of ignored
+     collisions and `adjustToPossibleDestination`. But it has no physics
+     allowToFall toggle. Its path is [end bone, adjusted end] plus the
+     rally point, not [end, end]. And it gives the path to `doQuickExit`
+     (AIUpdate.cpp:3875-3888). That sets the goal path and the temporary
+     state `AI_FOLLOW_EXITPRODUCTION_PATH` for 10 seconds, and the
+     guard state stays current. `AIStateMachine::updateStateMachine` runs
+     the temporary state first and returns while it continues, so the
+     guard does not update until the path is done or the time runs out.
+     The port now keeps that `AIFollowPathState` in `TemporaryState::
+     follow`. In 00-03-45, Scorpions sat in tunnel 378 while it shot at
+     1236. Retail logged a `requestPath` for 1290 at frame 12241, and the
+     units came out one by one from that frame. The port first differed
+     at 12242, in 1290's transform. With the goal read, it came out, but
+     with the door's [end, end] path. Retail searched 2770 cells at 12242
+     and the port 2731, and a brute force of 1290's transform CRC at
+     12243 gave retail's yaw as -2.4609, turning the other way. Retail's
+     first path point was (4055, 1305), the end bone, and the port's was
+     (4055, 1295). With the hurried exit, the port's per-frame CRCs match
+     retail's from 12200 through 12306, and each frame's RNG draw count
+     matches. 00-03-45's first recorded mismatch moves from 12300 to
+     12500; the other replays are unchanged.
 
 209. `Locomotor::locoUpdate_moveTowardsPosition` sets `IS_BRAKING` when
      the straight distance to the goal is more than twice the on-path
