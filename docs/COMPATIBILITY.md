@@ -7661,6 +7661,25 @@ validation are not ported.
      lengths z² + y² + x². It only sets the number of segments through
      `ceil`, and it is not changed here.
 
+209. `Locomotor::locoUpdate_moveTowardsPosition` sets `IS_BRAKING` when
+     the straight distance to the goal is more than twice the on-path
+     distance, and only then takes its blocked branch, whose
+     `rotateObjAroundLocoPivot` reads the flag: a braking locomotor turns
+     in place, not around its pivot
+     (`reference/ea-Locomotor.cpp:1004-1059, 2145`). The port's blocked
+     branch passed a copy of the locomotor taken before the distance
+     check, so a blocked unit that had just started braking still swung
+     around its pivot and moved. In 00-41-30, Listening Outpost 2869 was
+     blocked 15.7 from its goal with 0.49 left on its path at frame
+     12847. Retail turned it where it stood; the port pivoted it, and its
+     transform (with those of the three Tank Hunters inside) differed in
+     the rng oracle's per-frame object CRCs from frame 12848, the RNG
+     logs and debug lines still matching. Forcing an in-place turn there
+     gave retail's transform CRC, and with the fix the port matches the
+     oracle on every frame from 12800 to 12905. The blocked branch now
+     reads the locomotor after the check. 00-41-30's first recorded
+     mismatch moves from 12900 to 14500; the other replays are unchanged.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from

@@ -697,6 +697,11 @@ pub(crate) fn move_towards_position(
         }
     }
     if *blocked {
+        // `rotateObjAroundLocoPivot` reads the locomotor's flags as they
+        // stand now: a goal farther than twice the on-path distance has
+        // just set `IS_BRAKING` above, and a braking locomotor turns in
+        // place rather than around its pivot.
+        let locomotor = ai(list, object, module).locomotor_set.locomotors[current].clone();
         scrub_velocity_2d(physics_mut(list, object, p), desired_speed);
         let turn_rate = max_turn_rate(ctx, &locomotor, damage);
         if loco.wander_width_factor == 0.0 {
@@ -1912,5 +1917,184 @@ mod invalid_position_tests {
         let push = push.expect("moving in, it is pushed out first");
         assert_eq!(push[0].to_bits(), 0xBF82_0B52);
         assert_eq!(push[1].to_bits(), 0xC043_10FC);
+    }
+}
+
+#[cfg(test)]
+mod blocked_turn_tests {
+    use super::move_towards_position;
+    use crate::body::BodyGlobals;
+    use crate::locomotor::IS_BRAKING;
+    use crate::minefield::MinefieldGlobals;
+    use crate::module::ModuleState;
+    use crate::object::{new_object, set_position, NewObjectContext, ObjectList};
+    use crate::pathfind::{self, ai_module};
+    use crate::player::{NewGameContext, PlayerList};
+    use crate::team::TeamFactory;
+    use crate::terrain::Terrain;
+    use iron_dunes_core::dict::{Dict, DictValue};
+    use iron_dunes_core::random::Random;
+    use iron_dunes_data::GameData;
+    use iron_dunes_formats::ini::LoadType;
+    use iron_dunes_map::height_map::WorldHeightMap;
+    use iron_dunes_map::sides::{SidesInfo, SidesList};
+
+    const OBJECTS: &str = "\
+PlayerTemplate FactionAmerica
+  Side = America
+  PlayableSide = Yes
+End
+Locomotor Wheels
+  Surfaces = GROUND
+  Appearance = FOUR_WHEELS
+  Speed = 30
+  MinSpeed = 0
+  TurnRate = 180
+  Acceleration = 100
+  Braking = 100
+  TurnPivotOffset = -0.5
+End
+Object Truck
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 50
+  End
+  Locomotor = SET_NORMAL Wheels
+  Geometry = BOX
+  GeometryMajorRadius = 17.0
+  GeometryMinorRadius = 10.0
+  GeometryHeight = 15.0
+End
+";
+
+    /// `Locomotor::locoUpdate_moveTowardsPosition` sets `IS_BRAKING` when
+    /// the straight distance to the goal is more than twice the on-path
+    /// distance, before its blocked branch calls `rotateObjAroundLocoPivot`
+    /// (`reference/ea-Locomotor.cpp:1004-1059`), which turns a braking
+    /// locomotor in place, not around its pivot (`:2145`). In 00-41-30 at
+    /// frame 12847, Listening Outpost 2869 was blocked 15.7 from its goal
+    /// with 0.49 left on its path; retail turned it where it stood. The
+    /// port turned it with the flags read before the distance check, so
+    /// it swung around its pivot and moved.
+    #[test]
+    fn a_blocked_unit_that_starts_braking_turns_in_place() {
+        let mut data = GameData::default();
+        data.init_upgrade_center();
+        data.load_ini(OBJECTS.as_bytes(), LoadType::Overwrite, None)
+            .unwrap();
+        let mut keys = std::mem::take(&mut data.name_keys);
+        let mut sides = SidesList::default();
+        for name in ["", "Player_1"] {
+            let mut dict = Dict::default();
+            let mut set = |key: &[u8], value| dict.set(keys.name_to_key(key), value);
+            set(b"playerName", DictValue::AsciiString(name.into()));
+            set(
+                b"playerFaction",
+                DictValue::AsciiString("FactionAmerica".into()),
+            );
+            sides.sides.push(SidesInfo {
+                dict,
+                ..SidesInfo::default()
+            });
+        }
+        sides.validate_sides(&mut keys).unwrap();
+        let mut players = PlayerList::new(&mut keys);
+        let mut teams = TeamFactory::default();
+        let mut game = NewGameContext {
+            name_keys: &mut keys,
+            player_templates: &mut data.player_templates,
+            default_starting_cash: 0,
+            game_info_starting_cash: None,
+            force_skirmish_ai: false,
+            ranks: &data.ranks,
+            network: false,
+            waypoints: &[],
+        };
+        players.new_game(&mut teams, &mut sides, &mut game).unwrap();
+        let height_map = WorldHeightMap {
+            width: 41,
+            height: 41,
+            data: vec![16; 41 * 41],
+            boundaries: vec![(40, 40)],
+            ..WorldHeightMap::default()
+        };
+        let terrain = Terrain::new(&height_map, &[], false);
+        let mut list = ObjectList::default();
+        list.partition.init(&data.global_data, Some(&terrain));
+        let mut random = Random::new(1);
+        let mut ctx = NewObjectContext {
+            things: &data.things,
+            locomotors: &data.locomotors,
+            players: &mut players,
+            teams: &mut teams,
+            name_keys: &mut keys,
+            random: &mut random,
+            enable_repulsors: false,
+            frame: 0,
+            base_regen_health_percent_per_second: 0.0,
+            force_idle_frames: 0,
+            base_value_per_supply_box: 100,
+            max_tunnel_capacity: 10,
+            upgrades: &data.upgrades,
+            commands: &data.commands,
+            ai_data: &data.ai_data,
+            weapons: &data.weapons,
+            ocls: &data.ocls,
+            fx_lists: &data.fx_lists,
+            crates: &data.crates,
+            ranks: &data.ranks,
+            special_powers: &data.special_powers,
+            sciences: &data.sciences,
+            armors: &data.armor,
+            player_templates: &data.player_templates,
+            body: BodyGlobals::new(&data.global_data),
+            minefield: MinefieldGlobals::new(&data.global_data),
+            terrain: Some(&terrain),
+            art: None,
+        };
+        pathfind::new_map(&mut list, &ctx);
+        let truck = data.things.find_index(b"Truck").unwrap();
+        let team = ctx.players.players[1].default_team.unwrap();
+        let object = new_object(&mut list, &mut ctx, truck, Some(team), 0).unwrap();
+        set_position(&mut list, &ctx, object, [205.0, 205.0, 0.0]).unwrap();
+        let module = ai_module(&list, object).unwrap();
+        let before = list.objects[object].position;
+        let angle = list.objects[object].orientation;
+        // Blocked and not trying to go faster than it moves, 40 from the
+        // goal with half a unit left on its path.
+        let mut blocked = true;
+        move_towards_position(
+            &mut list,
+            &ctx,
+            object,
+            module,
+            0,
+            [205.0, 245.0, before[2]],
+            0.5,
+            0.0,
+            &mut blocked,
+        )
+        .unwrap();
+        let ai = match &list.objects[object].modules[module].state {
+            ModuleState::Ai(ai) => ai,
+            _ => unreachable!("an AI module"),
+        };
+        assert_ne!(
+            ai.locomotor_set.locomotors[0].flags & IS_BRAKING,
+            0,
+            "the goal far off the path sets the braking flag"
+        );
+        let after = list.objects[object].position;
+        assert_eq!(
+            (after[0].to_bits(), after[1].to_bits()),
+            (before[0].to_bits(), before[1].to_bits()),
+            "a braking locomotor turns in place"
+        );
+        assert!(
+            list.objects[object].orientation > angle,
+            "it turns toward the goal"
+        );
+        assert!(blocked, "it is still turning");
     }
 }
