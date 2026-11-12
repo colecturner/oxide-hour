@@ -126,9 +126,14 @@ pub(crate) fn next_mood_target(
     if acquire & AAS_IDLE_NOT_WHILE_ATTACKING != 0 && is_in_attack_state(list, object, module) {
         return Ok(None);
     }
+    // `canAutoAcquireWhileStealthed`: stealth granted by a special power
+    // (the GPS Scrambler's, on every unit that takes it) never keeps a unit
+    // from acquiring; otherwise the data's `Stealthed` flag decides.
     if called_during_idle
         && o.status & OBJECT_STATUS_STEALTHED != 0
         && acquire & AAS_IDLE_STEALTHED == 0
+        && !crate::stealth::stealth_of(list, ctx, object)
+            .is_some_and(|(_, d)| d.granted_by_special_power)
     {
         if o.contained_by.is_none() {
             return Ok(None);
@@ -676,9 +681,7 @@ pub fn is_able_to_attack_specific_object(
         if !is_kind_of(thing, "DISGUISER") {
             return Ok(false);
         }
-        if v.status & status_bit("DISGUISED") != 0
-            && !disguised_player_is_enemy(list, ctx, source, victim)
-        {
+        if !disguised_player_is_enemy(list, ctx, source, victim) {
             return Ok(false);
         }
     }
@@ -703,31 +706,33 @@ pub fn is_able_to_attack_specific_object(
 /// `WeaponSet::getAbleToAttackSpecificObject`'s disguised branch and
 /// `PartitionFilterStealthedAndUndetected::allow`'s: a stealthed,
 /// undetected `DISGUISER` is attackable when its disguise's controlling
-/// player's default team is the source's enemy. An object with no
-/// `StealthUpdate`, one not yet disguised, or a disguise index no player
-/// has (the original's null `getNthPlayer`) counts as attackable.
+/// player's default team is the source's enemy. `StealthUpdate::isDisguised`
+/// is whether it has a template to look like (`m_disguiseAsTemplate`), not
+/// `m_disguised`: a look still being taken on already counts, and one being
+/// dropped no longer does. An object with no `StealthUpdate`, one with no
+/// such template, or a disguise index no player has (the original's null
+/// `getNthPlayer`) counts as attackable.
 fn disguised_player_is_enemy(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     source: usize,
     victim: usize,
 ) -> bool {
-    let Some((disguised, index)) =
-        list.objects[victim]
-            .modules
-            .iter()
-            .find_map(|m| match m.state {
-                ModuleState::Stealth {
-                    disguised,
-                    disguise_as_player_index,
-                    ..
-                } => Some((disguised, disguise_as_player_index)),
-                _ => None,
-            })
+    let Some((template, index)) = list.objects[victim]
+        .modules
+        .iter()
+        .find_map(|m| match m.state {
+            ModuleState::Stealth {
+                disguise_as_template,
+                disguise_as_player_index,
+                ..
+            } => Some((disguise_as_template, disguise_as_player_index)),
+            _ => None,
+        })
     else {
         return true;
     };
-    if !disguised {
+    if template.is_none() {
         return true;
     }
     let Ok(index) = usize::try_from(index) else {
@@ -1125,45 +1130,17 @@ pub(crate) fn is_insignificant_building(
         .is_some_and(|riders| !is_garrisonable(list, ctx, other) || riders.is_empty())
 }
 
-/// `PartitionFilterStealthedAndUndetected(me, false)`: a stealthed,
-/// undetected object is rejected unless it is a disguiser, as is a
-/// container of an enemy's whose occupants are all stealthed and
-/// undetected. A disguised one is hidden unless its look is an enemy's.
+/// `PartitionFilterStealthedAndUndetected(me, false)`: what the filter
+/// hides is rejected ([`super::stealthed_and_undetected`]). Only a
+/// `GarrisonContain` has an apparent controlling player (`OpenContain`'s is
+/// NULL), so a transport or a bike is never hidden by its riders.
 pub(crate) fn allow_stealthed_and_undetected(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     me: usize,
     other: usize,
 ) -> io::Result<bool> {
-    let o = &list.objects[other];
-    if o.status & OBJECT_STATUS_STEALTHED != 0 && o.status & status_bit("DETECTED") == 0 {
-        if !is_kind_of(&ctx.things.templates[o.template], "DISGUISER") {
-            return Ok(false);
-        }
-        if o.status & status_bit("DISGUISED") != 0 {
-            return Ok(disguised_player_is_enemy(list, ctx, me, other));
-        }
-        return Ok(true);
-    }
-    let contain = o.modules.iter().find_map(|m| match &m.state {
-        ModuleState::Overlord(c) | ModuleState::Transport(c) => Some(c),
-        _ => None,
-    });
-    if let Some(&first) = contain.and_then(|c| c.contained.first()) {
-        let contain = contain.expect("a contain");
-        let all = contain.stealth_units_contained == contain.contained.len() as i32;
-        let (mine, theirs) = (
-            controlling_player(list, ctx, me),
-            controlling_player(list, ctx, other),
-        );
-        if all
-            && list.objects[first].status & status_bit("DETECTED") == 0
-            && relationship_to_default_team(ctx, mine, theirs) == Relationship::Enemies
-        {
-            return Ok(false);
-        }
-    }
-    Ok(true)
+    Ok(!super::stealthed_and_undetected(list, ctx, me, other)?)
 }
 
 /// `PartitionFilterLiveMapEnemies`.

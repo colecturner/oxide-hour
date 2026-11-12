@@ -78,8 +78,9 @@ pub(crate) fn update_spy_vision(
 
 /// `GrantStealthBehavior::update`: dead, it sleeps forever. Otherwise the
 /// scan radius grows by `RadiusGrowRate`, clamped to `FinalRadius`; every
-/// living allied object on the same map status inside that radius of the
-/// same kind passes `StealthUpdate::receiveGrant` (not itself). At the
+/// living allied object on the same map status inside that radius that is
+/// any of the listed kinds passes `StealthUpdate::receiveGrant` (not
+/// itself). At the
 /// final radius it destroys itself, as `TheGameLogic->destroyObject`.
 pub(crate) fn update_grant_stealth(
     list: &mut ObjectList,
@@ -118,8 +119,9 @@ pub(crate) fn update_grant_stealth(
         if other == object {
             continue;
         }
+        // `isAnyKindOf`: one of the listed kinds is enough.
         let thing = &ctx.things.templates[list.objects[other].template];
-        if !kind_of_multi(thing, data.kind_of, 0) {
+        if thing.kind_of & data.kind_of == 0 {
             continue;
         }
         let Some(stealth_module) = (0..list.objects[other].modules.len()).find(|&m| {

@@ -1,7 +1,10 @@
 //! Disguised, stealthed targets in the AI's mood scan: a bomb truck is
 //! attackable only while its disguise's controlling player is the
 //! attacker's enemy, and an invalid disguise player index leaves it
-//! attackable as the original's null `getNthPlayer` did.
+//! attackable as the original's null `getNthPlayer` did. A transport is
+//! never hidden by the stealthed riders it holds. A stealthed unit itself
+//! only scans while idle if its data says so or its stealth is a special
+//! power's.
 
 use iron_dunes_core::dict::{Dict, DictValue};
 use iron_dunes_core::random::Random;
@@ -53,6 +56,75 @@ Object Hunter
   Geometry = CYLINDER
   GeometryMajorRadius = 4.0
 End
+Object ScrambledHunter
+  KindOf = INFANTRY
+  VisionRange = 200.0
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  WeaponSet
+    Weapon = PRIMARY Rifle
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+    AutoAcquireEnemiesWhenIdle = Yes
+    MoodAttackCheckRate = 666
+  End
+  Behavior = StealthUpdate ModuleTag_Stealth
+    StealthDelay = 0
+    InnateStealth = No
+    GrantedBySpecialPower = Yes
+  End
+  Locomotor = SET_NORMAL Legs
+  Geometry = CYLINDER
+  GeometryMajorRadius = 4.0
+End
+Object HiddenHunter
+  KindOf = INFANTRY
+  VisionRange = 200.0
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  WeaponSet
+    Weapon = PRIMARY Rifle
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+    AutoAcquireEnemiesWhenIdle = Yes
+    MoodAttackCheckRate = 666
+  End
+  Behavior = StealthUpdate ModuleTag_Stealth
+    StealthDelay = 0
+    InnateStealth = No
+  End
+  Locomotor = SET_NORMAL Legs
+  Geometry = CYLINDER
+  GeometryMajorRadius = 4.0
+End
+Object Sneak
+  KindOf = INFANTRY STEALTH_GARRISON
+  TransportSlotCount = 1
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 4.0
+End
+Object Carrier
+  KindOf = VEHICLE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  Behavior = TransportContain ModuleTag_Contain
+    Slots = 1
+    AllowInsideKindOf = INFANTRY
+    InitialPayload = Sneak 1
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 8.0
+End
 Object BombTruck
   KindOf = VEHICLE DISGUISER
   Body = ActiveBody ModuleTag_Body
@@ -64,6 +136,7 @@ Object BombTruck
     StealthDelay = 0
     DisguisesAsTeam = Yes
     DisguiseTransitionTime = 100
+    DisguiseRevealTransitionTime = 1000
   End
   Geometry = CYLINDER
   GeometryMajorRadius = 8.0
@@ -409,4 +482,155 @@ fn an_invalid_disguise_player_index_is_treated_as_allowed() {
 
         assert_eq!(attack_goal(list, hunter), Some(list.objects[truck].id));
     });
+}
+
+/// `StealthUpdate::isDisguised` is `m_disguiseAsTemplate != NULL`.
+/// `disguiseAsObject(NULL)` clears the template and sets the player index to
+/// 0 at once, while `m_disguised` and the `DISGUISED` status last until the
+/// reveal's half point. Through that time the truck is not "disguised" to
+/// `getAbleToAttackSpecificObject`, so nobody asks what player 0 is to the
+/// attacker and the truck can be acquired.
+#[test]
+fn a_truck_dropping_its_disguise_is_acquired_before_the_look_goes() {
+    with_game(|list, ctx, player1, player2, player3| {
+        assert_ne!(player2, 0, "player 0 is no enemy of the hunter's");
+        set_enemies(ctx, player1, player2);
+        set_allies(ctx, player1, player3);
+        let truck = spawn(
+            list,
+            ctx,
+            b"BombTruck",
+            team(ctx, player2),
+            [110.0, 100.0, 0.0],
+        );
+        let model = spawn(
+            list,
+            ctx,
+            b"LookModel",
+            team(ctx, player3),
+            [1000.0, 1000.0, 0.0],
+        );
+        disguise_as(list, ctx, truck, model);
+        stealth::disguise_as_object(list, ctx, truck, None).unwrap();
+        let hunter = spawn(
+            list,
+            ctx,
+            b"Hunter",
+            team(ctx, player1),
+            [100.0, 100.0, 0.0],
+        );
+        scan(list, ctx);
+
+        let state = list.objects[truck]
+            .modules
+            .iter()
+            .find_map(|m| match m.state {
+                ModuleState::Stealth {
+                    disguise_as_template,
+                    disguise_as_player_index,
+                    disguised,
+                    ..
+                } => Some((disguise_as_template, disguise_as_player_index, disguised)),
+                _ => None,
+            })
+            .expect("a stealth module");
+        assert_eq!(state, (None, 0, true), "the look is still on");
+        assert_ne!(
+            list.objects[truck].status & iron_dunes_logic::death::status_bit("DISGUISED"),
+            0
+        );
+        assert_eq!(attack_goal(list, hunter), Some(list.objects[truck].id));
+    });
+}
+
+/// `PartitionFilterStealthedAndUndetected` hides a container whose riders
+/// are all `STEALTH_GARRISON` only through the player it appears to belong
+/// to, and `OpenContain::getApparentControllingPlayer` is NULL: only a
+/// `GarrisonContain` answers. A transport (or a bike) whose only rider is a
+/// stealthed one is acquired like any other vehicle.
+#[test]
+fn a_transport_holding_only_stealthed_riders_is_acquired() {
+    with_game(|list, ctx, player1, player2, _player3| {
+        set_enemies(ctx, player1, player2);
+        let carrier = spawn(
+            list,
+            ctx,
+            b"Carrier",
+            team(ctx, player2),
+            [110.0, 100.0, 0.0],
+        );
+        // The payload is made in the transport's first updates.
+        for _ in 0..3 {
+            update_objects(list, ctx).unwrap();
+        }
+        let riders = list.objects[carrier]
+            .modules
+            .iter()
+            .find_map(|m| match &m.state {
+                ModuleState::Transport(contain) => {
+                    Some((contain.contained.len(), contain.stealth_units_contained))
+                }
+                _ => None,
+            })
+            .expect("a transport");
+        assert_eq!(riders, (1, 1), "its one rider counts as stealthed");
+        let hunter = spawn(
+            list,
+            ctx,
+            b"Hunter",
+            team(ctx, player1),
+            [100.0, 100.0, 0.0],
+        );
+        scan(list, ctx);
+
+        assert_eq!(attack_goal(list, hunter), Some(list.objects[carrier].id));
+    });
+}
+
+/// The stealth module of a unit, given a grant as the GPS Scrambler gives
+/// it (`StealthUpdate::receiveGrant`), then a frame for its update.
+fn grant_stealth(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, unit: usize) {
+    let module = list.objects[unit]
+        .modules
+        .iter()
+        .position(|m| matches!(m.state, ModuleState::Stealth { .. }))
+        .expect("a stealth module");
+    stealth::receive_grant(list, ctx, unit, module, true, 0).unwrap();
+    assert_ne!(
+        list.objects[unit].status & iron_dunes_logic::death::status_bit("STEALTHED"),
+        0
+    );
+}
+
+/// `AIUpdateInterface::canAutoAcquireWhileStealthed`: a stealthed unit's
+/// idle scan is vetoed unless its `AutoAcquireEnemiesWhenIdle` says
+/// `Stealthed`, or its `StealthUpdate` is `GrantedBySpecialPower`
+/// (`reference/ea-AIUpdate.cpp:4483-4488`). Retail 12-11-35 frame 22817:
+/// Scorpion 6403, stealthed by a GPS Scrambler three frames before, drew
+/// its mood check's offset and went on scanning.
+#[test]
+fn stealth_from_a_special_power_does_not_stop_the_idle_scan() {
+    for (name, acquires) in [(&b"ScrambledHunter"[..], true), (b"HiddenHunter", false)] {
+        with_game(|list, ctx, player1, player2, _player3| {
+            set_enemies(ctx, player1, player2);
+            let target = spawn(
+                list,
+                ctx,
+                b"LookModel",
+                team(ctx, player2),
+                [110.0, 100.0, 0.0],
+            );
+            let hunter = spawn(list, ctx, name, team(ctx, player1), [100.0, 100.0, 0.0]);
+            grant_stealth(list, ctx, hunter);
+            scan(list, ctx);
+
+            let goal = acquires.then(|| list.objects[target].id);
+            assert_eq!(
+                attack_goal(list, hunter),
+                goal,
+                "{}",
+                String::from_utf8_lossy(name)
+            );
+        });
+    }
 }

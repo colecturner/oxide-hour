@@ -860,30 +860,30 @@ fn apparent_controlling_player(
 /// `PartitionFilterStealthedAndUndetected::allow`'s disguised branch: a
 /// stealthed, undetected `DISGUISER` is visible when its disguise's
 /// controlling player's default team is the source's enemy. An object with
-/// no `StealthUpdate`, one not yet disguised, or a disguise index no player
-/// has counts as visible.
+/// no `StealthUpdate`, one with no template to look like (`isDisguised`), or
+/// a disguise index no player has counts as visible.
 fn disguised_player_is_enemy(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     source: usize,
     victim: usize,
 ) -> bool {
-    let Some((disguised, index)) =
-        list.objects[victim]
-            .modules
-            .iter()
-            .find_map(|m| match m.state {
-                ModuleState::Stealth {
-                    disguised,
-                    disguise_as_player_index,
-                    ..
-                } => Some((disguised, disguise_as_player_index)),
-                _ => None,
-            })
+    let Some((template, index)) = list.objects[victim]
+        .modules
+        .iter()
+        .find_map(|m| match m.state {
+            ModuleState::Stealth {
+                disguise_as_template,
+                disguise_as_player_index,
+                ..
+            } => Some((disguise_as_template, disguise_as_player_index)),
+            _ => None,
+        })
     else {
         return true;
     };
-    if !disguised {
+    // `isDisguised`: it has a template to look like.
+    if template.is_none() {
         return true;
     }
     let Ok(index) = usize::try_from(index) else {

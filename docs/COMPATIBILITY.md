@@ -8040,6 +8040,59 @@ validation are not ported.
      patch). A garrison's redeploy now runs on both calls. 00-41-30's
      first recorded mismatch moves from 16200 to 17000.
 
+225. `PartitionFilterStealthedAndUndetected` hides a container whose
+     occupants are all `STEALTH_GARRISON` (the first undetected) only
+     when `getApparentControllingPlayer` names an enemy
+     (`reference/ea-PartitionManager.cpp:5542-5567`). `OpenContain`'s is
+     NULL (`reference/ea-OpenContain.h:143`); only `GarrisonContain`
+     answers. The mood and hunt scans' copy of the filter applied the
+     test to transports and overlords with the container's real owner,
+     and not to garrisons at all; the copies used by the guard scan and
+     by command buttons were already right. In 00-03-45 at frame 14880
+     Crusader 4508's hunt scan took Combat Bike 2587 in retail: priority
+     30 from its rider less 28 for distance, level with mob nexus 3344's
+     28 less 26, and the higher priority wins the tie (logged from a
+     patch of `AI::findClosestEnemy`'s loop). The port rejected the bike
+     because its one rider, 2429, counts as a stealthed occupant, and
+     kept the nexus. The scans now share the one filter. 00-03-45's
+     first recorded mismatch moves from 14900 to 17200.
+
+226. `StealthUpdate::isDisguised` is `m_disguiseAsTemplate != NULL`
+     (`reference/ea-StealthUpdate.h:130`; retail tests the pointer at
+     +0x3c of the module, 0x7119bb), not `m_disguised`.
+     `disguiseAsObject(NULL)` clears the template and sets the player
+     index to 0 at once, while `m_disguised` and the `DISGUISED` status
+     last until the reveal's half point; a new disguise sets the template
+     at once and `m_disguised` at the half point. The port's
+     `getAbleToAttackSpecificObject` and mood filter asked the `m_disguised`
+     flag (and the status), so through the first half of a reveal they
+     asked what player 0 is to the attacker and found it no enemy.
+     `markAsDetected` likewise asks `isDisguised` before dropping the
+     disguise. In the Golden replay at frame 16520 Bomb Truck 2193 began
+     dropping its disguise two frames after Rebels 368, 363 and 299 had
+     acquired it; retail's kept aiming, the port's attacks failed
+     `cannotPossiblyAttackObject` and each drew an idle delay. All three
+     sites now ask for the template. The replay's first recorded mismatch
+     stays at 16600 until note 229.
+
+227. `StealthUpdate::changeVisualDisguise` destroys the object's
+     drawable and binds a new one made from the template it is disguised
+     as, giving it the old one's model condition flags, and binds one of
+     its own template again when the look comes off
+     (`reference/ea-StealthUpdate.cpp:984-1112`). Everything logic asks
+     of the drawable is therefore the disguise's art while the look is on:
+     `getPristineBonePositions`, `getBarrelCount`,
+     `getProjectileLaunchOffset` and the turret bone lookup. The port
+     always used the object's own template. In the Golden replay at frame
+     16049 disguised Bomb Truck 2192 became damaged and
+     `TransitionDamageFX` picked one of the `Smoke` bones: retail drew
+     `GameLogicRandomValue(0, 4)`, the port `(0, 5)` (the truck's own
+     model has six). The value was the same and only an effect's place
+     depends on it, but a look with no such bone would not draw at all.
+     The stealth module now remembers the drawable's template from the
+     half point of a disguise to the half point of its reveal, and the
+     four lookups use it.
+
 228. `ParticleUplinkCannonUpdate::update`'s automatic swath keeps more
      on the x87 stack than the source shows (0x69dda3-0x69e196). The
      swath's sine is multiplied by `SwathOfDeathAmplitude` before anything
@@ -8059,6 +8112,16 @@ validation are not ported.
      the transform hash). 05-01-50's first recorded mismatch moves from
      17200 to 17300.
 
+229. `changeVisualDisguise` calls `PhysicsBehavior::resetDynamicPhysics`
+     when the disguise comes off as well as when it goes on
+     (`reference/ea-StealthUpdate.cpp:1009,1064`). The reveal branch does
+     not keep the drawable `newDrawable` returns and tests the pointer to
+     the one it has just destroyed, which is not NULL, so its body runs.
+     The port only stopped the physics for a new disguise. In the Golden
+     replay Bomb Truck 2193, driving, reached the half point of its reveal
+     at frame 16535 and lost its velocity in retail. With this and note
+     226 the replay's first recorded mismatch moves from 16600 to 17800.
+
 230. The same update's next scorch and damage pulse frames are
      `orbitalBirthFrame + nextFactor * (orbitalDeathFrame -
      orbitalBirthFrame)` assigned to an unsigned: retail multiplies, adds
@@ -8070,6 +8133,25 @@ validation are not ported.
      the 17175 in front rounds up to 17292, where retail made the next
      pulse and its trail remnant; the port made them at 17291. 05-01-50's
      first recorded mismatch moves from 17300 to 18800.
+
+231. Two faults kept the GPS Scrambler from working. First,
+     `GrantStealthBehavior::grantStealthToObject` takes an object that
+     is any of the module's `KindOf` (`isAnyKindOf`,
+     `reference/ea-GrantStealthBehavior.cpp:191`); the port asked for all
+     of them, and nothing is both `INFANTRY` and `VEHICLE` as the stock
+     scrambler lists, so no unit was ever granted stealth. Second,
+     `AIUpdateInterface::canAutoAcquireWhileStealthed` is true for a unit
+     whose `StealthUpdate` is `GrantedBySpecialPower`, whatever its
+     `AutoAcquireEnemiesWhenIdle` says (`reference/ea-AIUpdate.cpp:
+     4483-4488`); the port only read the `Stealthed` flag and vetoed the
+     idle scan of every scrambled unit. In 12-11-35 a scrambler cast at
+     frame 22812 reached Scorpions 6529, 6403 and 5613 within three
+     frames. Retail then ran their `StealthUpdate` every frame (seen in a
+     log of every module the sleepy update loop runs, which otherwise
+     matched the port module for module), and at 22817 Scorpion 6403,
+     stealthed and idle, drew its mood check's offset (a log of that
+     draw's callers). 12-11-35's first recorded mismatch moves from 22900
+     to 23300.
 
 ## Evidence and limitations
 

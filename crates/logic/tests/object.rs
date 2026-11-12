@@ -3783,6 +3783,7 @@ fn constructors_set_wake_frames_and_lifetimes_draw() {
             disguised: false,
             disguise_transition_frames: 0,
             disguise_halfpoint_reached: false,
+            drawable_template: None,
         }
     );
     assert!(matches!(
@@ -14535,12 +14536,27 @@ fn a_bomb_truck_told_to_disguise_walks_up_takes_the_look_and_loses_it_when_detec
             })
             .unwrap()
     };
+    // The template of the drawable `changeVisualDisguise` bound: what bones
+    // and barrels are asked of while the look is on.
+    let drawable = |list: &ObjectList| {
+        list.objects[unit]
+            .modules
+            .iter()
+            .find_map(|m| match m.state {
+                ModuleState::Stealth {
+                    drawable_template, ..
+                } => Some(drawable_template),
+                _ => None,
+            })
+            .unwrap()
+    };
     let button = data
         .commands
         .find_button(b"Command_DisguiseAsTank")
         .unwrap();
     step(&mut list, &mut ctx);
     assert_eq!(look(&list), (None, false, false));
+    assert_eq!(drawable(&list), None);
     do_command_button_at_object(
         &mut list,
         &mut ctx,
@@ -14564,6 +14580,7 @@ fn a_bomb_truck_told_to_disguise_walks_up_takes_the_look_and_loses_it_when_detec
     assert!(list.objects[unit].position[0] > 200.0);
     assert_eq!(look(&list), (Some(tank), true, true));
     assert_ne!(list.objects[unit].status & disguised_bit, 0);
+    assert_eq!(drawable(&list), Some(tank));
     for _ in 0..30 {
         step(&mut list, &mut ctx);
     }
@@ -14578,12 +14595,33 @@ fn a_bomb_truck_told_to_disguise_walks_up_takes_the_look_and_loses_it_when_detec
         .unwrap();
     assert!(cooled > 0);
     iron_dunes_logic::stealth::mark_as_detected_by_ability(&mut list, &mut ctx, unit).unwrap();
+    // The template to look like goes at once (`isDisguised` is false from
+    // here), the tank's drawable stays until halfway.
+    assert_eq!(look(&list), (None, true, true));
+    assert_eq!(drawable(&list), Some(tank));
+    // The reveal's new drawable stops the physics, as the disguise's did
+    // (`resetDynamicPhysics` in both branches of `changeVisualDisguise`).
+    // A yaw rate nothing else touches shows it.
+    let yaw_rate = |list: &mut ObjectList| {
+        list.objects[unit]
+            .modules
+            .iter_mut()
+            .find_map(|m| match &mut m.state {
+                ModuleState::Physics(physics) => Some(&mut physics.yaw_rate),
+                _ => None,
+            })
+            .map(|rate| std::mem::replace(rate, 0.5))
+            .unwrap()
+    };
+    yaw_rate(&mut list);
     for _ in 0..6 {
         step(&mut list, &mut ctx);
     }
     // At halfway the look has come off; at the end, the stealth too.
     assert_eq!(look(&list), (None, false, true));
     assert_eq!(list.objects[unit].status & disguised_bit, 0);
+    assert_eq!(drawable(&list), None);
+    assert_eq!(yaw_rate(&mut list), 0.0);
     for _ in 0..12 {
         step(&mut list, &mut ctx);
     }

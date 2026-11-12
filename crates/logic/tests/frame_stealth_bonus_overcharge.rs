@@ -40,7 +40,7 @@ Object StealthCarrier
     StartRadius = 0
     FinalRadius = 20
     RadiusGrowRate = 10
-    KindOf = INFANTRY
+    KindOf = INFANTRY VEHICLE
   End
   Geometry = BOX
   GeometryMajorRadius = 5
@@ -273,7 +273,9 @@ fn constructors_initialize_the_module_state() {
 
 /// `GrantStealthBehavior::update` grows 0 to 10 to 20 at frames 1 and 2;
 /// at the final radius it grants the infantry in range and destroys itself
-/// (reference/ea-GrantStealthBehavior.cpp:139-179).
+/// (reference/ea-GrantStealthBehavior.cpp:139-179). Its `KindOf` lists
+/// infantry and vehicles, as the stock GPS Scrambler's does, and
+/// `isAnyKindOf` takes either.
 #[test]
 fn grant_stealth_grows_grants_and_destroys_itself() {
     with_game(|list, ctx| {

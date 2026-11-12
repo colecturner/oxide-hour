@@ -1562,6 +1562,24 @@ pub fn model_draw_data(data: &ModuleData) -> Option<&W3DModelDrawModuleData> {
     }
 }
 
+/// The template of the object's drawable: its own, or while it is disguised
+/// the one `StealthUpdate::changeVisualDisguise` made a new drawable of.
+/// Everything asked of the drawable (its bones, barrels and launch points)
+/// is that template's art, with the object's own condition flags, which the
+/// new drawable is given.
+pub(crate) fn drawable_template(list: &ObjectList, object: usize) -> usize {
+    let o = &list.objects[object];
+    o.modules
+        .iter()
+        .find_map(|m| match m.state {
+            ModuleState::Stealth {
+                drawable_template, ..
+            } => drawable_template,
+            _ => None,
+        })
+        .unwrap_or(o.template)
+}
+
 /// `Drawable::getPristineBonePositions`' transforms, in the model's
 /// space: each model draw module in turn (`W3DModelDraw::
 /// getPristineBonePositionsForConditionState`) gives the bones of the
@@ -1578,7 +1596,7 @@ pub(crate) fn pristine_bone_transforms(
     start: usize,
     max: usize,
 ) -> io::Result<Vec<Matrix3D>> {
-    let thing = &ctx.things.templates[list.objects[object].template];
+    let thing = &ctx.things.templates[drawable_template(list, object)];
     let mut out = Vec::new();
     let Some(art) = ctx.art else {
         return Ok(out);
@@ -1722,7 +1740,7 @@ pub(crate) fn barrel_count(
     let Some(art) = ctx.art else {
         return Ok(0);
     };
-    let thing = &ctx.things.templates[list.objects[object].template];
+    let thing = &ctx.things.templates[drawable_template(list, object)];
     let condition = model_condition(list, ctx, object)?;
     let mut art = art.borrow_mut();
     for nugget in &thing.draw_modules {
@@ -1760,7 +1778,7 @@ pub(crate) fn projectile_launch_offset(
         return Ok(None);
     };
     let o = &list.objects[object];
-    let thing = &ctx.things.templates[o.template];
+    let thing = &ctx.things.templates[drawable_template(list, object)];
     let condition = model_condition(list, ctx, object)?;
     for nugget in &thing.draw_modules {
         let Some(draw) = model_draw_data(&ctx.things.module_data[nugget.data].data) else {
@@ -1832,7 +1850,7 @@ pub(crate) fn single_logical_bone_position_on_turret(
     if crate::pathfind::ai_module(list, object).is_none() {
         return Ok(None);
     }
-    let thing = &ctx.things.templates[list.objects[object].template];
+    let thing = &ctx.things.templates[drawable_template(list, object)];
     let condition = model_condition(list, ctx, object)?;
     let lower = bone_name.to_ascii_lowercase();
     for nugget in &thing.draw_modules {

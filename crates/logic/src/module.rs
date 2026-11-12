@@ -306,6 +306,11 @@ pub enum ModuleState {
         disguised: bool,
         disguise_transition_frames: u32,
         disguise_halfpoint_reached: bool,
+        /// The template of the drawable `changeVisualDisguise` bound to the
+        /// object while it is disguised: bones, barrels and launch points
+        /// are asked of the drawable, so they are that template's. `None`
+        /// for the object's own.
+        drawable_template: Option<usize>,
     },
     /// `ParkingPlaceBehavior`.
     ParkingPlace(ParkingPlace),
@@ -2430,6 +2435,7 @@ impl Module {
                     disguised: false,
                     disguise_transition_frames: 0,
                     disguise_halfpoint_reached: false,
+                    drawable_template: None,
                 }
             }
             // FireWeaponWhenDeadBehavior.cpp: an active one gives itself its

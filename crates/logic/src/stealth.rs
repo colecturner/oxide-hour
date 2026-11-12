@@ -300,7 +300,7 @@ fn stealth_owner(
 }
 
 /// `Object::getStealth`: the object's `StealthUpdate` module and data.
-fn stealth_of<'a>(
+pub(crate) fn stealth_of<'a>(
     list: &ObjectList,
     ctx: &NewObjectContext<'a>,
     object: usize,
@@ -691,8 +691,11 @@ fn update_disguise_transition(
     Ok(false)
 }
 
-/// `StealthUpdate::changeVisualDisguise`, without its drawable: the unit is
-/// or is no longer disguised. Its physics stop as the new drawable appears.
+/// `StealthUpdate::changeVisualDisguise`: the unit is or is no longer
+/// disguised. Its drawable is replaced by one of the template it looks like
+/// (or of its own again), which the art lookups then use
+/// ([`crate::art::drawable_template`]). Its physics stop as the new
+/// drawable appears, both ways (`resetDynamicPhysics`).
 fn change_visual_disguise(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -703,6 +706,7 @@ fn change_visual_disguise(
         disguise_as_template,
         disguise_as_player_index,
         disguised,
+        drawable_template,
         ..
     } = &mut list.objects[object].modules[module].state
     else {
@@ -710,14 +714,20 @@ fn change_visual_disguise(
     };
     if disguise_as_template.is_some() {
         *disguised = true;
+        *drawable_template = *disguise_as_template;
         list.objects[object].status |= status_bit("DISGUISED");
         list.objects[object].module_conditions |= crate::art::condition_bit("DISGUISED");
         crate::ai::deliver::reset_dynamic_physics(list, ctx, object);
     } else if *disguise_as_player_index != -1 {
         *disguise_as_player_index = -1;
         *disguised = false;
+        *drawable_template = None;
         list.objects[object].status &= !status_bit("DISGUISED");
         list.objects[object].module_conditions &= !crate::art::condition_bit("DISGUISED");
+        // The reveal binds a drawable too (the original tests the stale
+        // pointer to the one it just destroyed, which is not NULL), and
+        // stops the physics the same way.
+        crate::ai::deliver::reset_dynamic_physics(list, ctx, object);
     }
 }
 
@@ -826,10 +836,11 @@ fn mark_as_detected(
             None => own_rules,
         }
     };
+    // `isDisguised`: it has a template to look like.
     let is_disguised = matches!(
         list.objects[object].modules[module].state,
         ModuleState::Stealth {
-            disguised: true,
+            disguise_as_template: Some(_),
             ..
         }
     );
