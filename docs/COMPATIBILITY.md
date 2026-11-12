@@ -8584,6 +8584,25 @@ validation are not ported.
      `9879F246`, and only clearing m10's sign bit gives retail's value.
      `map_object_rotation` now is `orientation_rotation`. The replay's first
      recorded mismatch moves from 26900 to 28800.
+263. `AIGroup::groupToggleOvercharge` calls `OverchargeBehavior::toggle`,
+     which is `enable(!m_overchargeActive)`. Turning an overcharge on
+     extends every `PowerPlantUpdate`'s rods, gives the controlling player
+     the template's `EnergyBonus` (`Player::addPowerBonus`) and wakes the
+     module every frame (`setWakeFrame(UPDATE_SLEEP_NONE)`); turning it off
+     retracts the rods, takes the bonus back and sleeps the module forever.
+     `update` turns it off the same way once health falls below
+     `NotAllowedWhenHealthBelowPercent`, but its own `UPDATE_SLEEP_NONE`
+     return overrides that sleep. `onDelete` takes an active overcharge's
+     bonus back, and `onCapture` moves it from the old owner to the new
+     one unless the object is disabled (`OverchargeBehavior.cpp`). The
+     port's `MSG_TOGGLE_OVERCHARGE` only flipped `m_overchargeActive`, so
+     the module, asleep since construction, never drained health and the
+     player got no bonus. In `!Golden Replay #1`, player 6 overcharged
+     Tank_ChinaPowerPlant 491 and from 28774 retail drained
+     `1500 * 3% / 30` = 1.5 health a frame from it. Golden's first recorded
+     mismatch moves from 28800 (recorded 28834) to 40800 (recorded 40831),
+     and its rng window bgold-rng28700 now matches every draw and
+     per-frame CRC through 28804.
 
 ## Evidence and limitations
 

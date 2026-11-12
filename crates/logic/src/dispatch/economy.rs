@@ -456,14 +456,9 @@ pub fn handle(
         }
         MSG_TOGGLE_OVERCHARGE => {
             if let Some(group) = *group {
+                // `AIGroup::groupToggleOvercharge`.
                 for member in list.ai_groups.member_indices(list, group) {
-                    for module in 0..list.objects[member].modules.len() {
-                        if let ModuleState::Overcharge { active } =
-                            &mut list.objects[member].modules[module].state
-                        {
-                            *active = !*active;
-                        }
-                    }
+                    crate::frame_updates::toggle_overcharge(list, ctx, member);
                 }
             }
             Ok(true)

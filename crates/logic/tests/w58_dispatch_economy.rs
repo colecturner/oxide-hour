@@ -204,6 +204,22 @@ Object TestBeacon
   GeometryMajorRadius = 3
   GeometryHeight = 3
 End
+Object DrainingPlant
+  KindOf = STRUCTURE IMMOBILE
+  EnergyBonus = 5
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Behavior = OverchargeBehavior ModuleTag_Overcharge
+    HealthPercentToDrainPerSecond = 30%
+    NotAllowedWhenHealthBelowPercent = 97.5%
+  End
+  Geometry = BOX
+  GeometryMajorRadius = 10
+  GeometryMinorRadius = 10
+  GeometryHeight = 10
+End
 Object PowerPlant
   KindOf = STRUCTURE IMMOBILE
   Body = ActiveBody ModuleTag_Body
@@ -531,6 +547,52 @@ fn toggle_overcharge_flips_the_module() {
         assert!(active(list));
         assert!(send(list, ctx, &msg, group));
         assert!(!active(list));
+    });
+}
+
+/// `OverchargeBehavior::toggle` goes through `enable`, which wakes the
+/// module every frame and adds the template's `EnergyBonus`
+/// (`reference/checkouts/ea/GeneralsMD/.../OverchargeBehavior.cpp`). Each
+/// update then drains `MaxHealth * 0.3 / 30` = 1 health, and once health is
+/// below 97.5% `enable(FALSE)` takes the bonus back and stops the drain.
+#[test]
+fn toggled_overcharge_drains_every_frame_and_gives_its_power_bonus() {
+    with_game(|list, ctx| {
+        let plant = create(list, ctx, b"DrainingPlant", HUMAN);
+        let health = |list: &ObjectList| {
+            list.objects[plant]
+                .modules
+                .iter()
+                .find_map(|module| match &module.state {
+                    ModuleState::ActiveBody(body) => Some(body.current_health),
+                    _ => None,
+                })
+                .expect("a body")
+        };
+        let production = ctx.players.players[HUMAN].energy_production;
+        let group = group_with(list, &[plant]);
+        let msg = GameMessage::new(MSG_TOGGLE_OVERCHARGE, HUMAN as i32);
+        assert!(send(list, ctx, &msg, group));
+        assert_eq!(ctx.players.players[HUMAN].energy_production, production + 5);
+        // Woken for the next frame, so the toggle's own frame drains nothing.
+        update_objects(list, ctx).unwrap();
+        assert_eq!(health(list), 100.0);
+        let mut drained = vec![];
+        for _ in 0..3 {
+            update_objects(list, ctx).unwrap();
+            drained.push(health(list));
+        }
+        assert!(
+            (drained[0] - 99.0).abs() < 1e-4
+                && (drained[1] - 98.0).abs() < 1e-4
+                && (drained[2] - 97.0).abs() < 1e-4,
+            "{drained:?}"
+        );
+        assert_eq!(ctx.players.players[HUMAN].energy_production, production);
+        for _ in 0..5 {
+            update_objects(list, ctx).unwrap();
+        }
+        assert_eq!(health(list), drained[2]);
     });
 }
 

@@ -277,7 +277,7 @@ pub(crate) fn update_temp_weapon_bonus(
 /// `PowerPlantUpdate::extendRods`: extending wakes the update after the
 /// module's `RodsExtendTime`; retracting sleeps it forever. The model
 /// conditions are the drawable's. `PowerPlantUpgrade`'s upgrade
-/// implementation calls it; the overcharge toggle is not ported.
+/// implementation and `OverchargeBehavior::enable` call it.
 pub(crate) fn extend_power_plant_rods(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -332,14 +332,63 @@ pub(crate) fn update_power_plant(list: &mut ObjectList, object: usize, module: u
     UPDATE_SLEEP_FOREVER
 }
 
+/// `OverchargeBehavior::enable`. Turning an inactive overcharge on extends
+/// every `PowerPlantUpdate`'s rods, gives the controlling player the
+/// template's `EnergyBonus` (`Player::addPowerBonus`) and wakes the module
+/// every frame; turning an active one off retracts the rods, takes the
+/// bonus back and sleeps the module forever. Otherwise nothing happens.
+pub(crate) fn enable_overcharge(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    enable: bool,
+) {
+    let ModuleState::Overcharge { active } = list.objects[object].modules[module].state else {
+        unreachable!("an OverchargeBehavior");
+    };
+    if active == enable {
+        return;
+    }
+    extend_power_plant_rods(list, ctx, object, enable);
+    let bonus = ctx.things.templates[list.objects[object].template].energy_bonus;
+    let player = crate::upgrade::controlling_player(list, ctx, object);
+    crate::energy::adjust_power(list, ctx, player, bonus, enable);
+    list.objects[object].modules[module].state = ModuleState::Overcharge { active: enable };
+    body::wake_module(
+        list,
+        ctx,
+        object,
+        module,
+        if enable {
+            UPDATE_SLEEP_NONE
+        } else {
+            UPDATE_SLEEP_FOREVER
+        },
+    );
+}
+
+/// `OverchargeBehavior::toggle` on every overcharge module of the object,
+/// as `AIGroup::groupToggleOvercharge` walks its behavior modules.
+pub(crate) fn toggle_overcharge(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+) {
+    for module in 0..list.objects[object].modules.len() {
+        if let ModuleState::Overcharge { active } = list.objects[object].modules[module].state {
+            enable_overcharge(list, ctx, object, module, !active);
+        }
+    }
+}
+
 /// `OverchargeBehavior::update`: active, it drains
 /// `MaxHealth * HealthPercentToDrainPerSecond / LOGICFRAMES_PER_SECOND`
 /// health a frame from itself as `DAMAGE_PENALTY`/`DEATH_NORMAL`, then
-/// turns the overcharge off once its health falls below
+/// turns the overcharge off (`enable(FALSE)`) once its health falls below
 /// `NotAllowedWhenHealthBelowPercent` of maximum. The local-player message
-/// and radar event are the client's. Nothing in this port turns an
-/// overcharge on yet, so the constructor's inactive state is the reachable
-/// one.
+/// and radar event are the client's. It returns `UPDATE_SLEEP_NONE` either
+/// way, which overrides the forever sleep `enable(FALSE)` asked for.
 pub(crate) fn update_overcharge(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -385,7 +434,7 @@ pub(crate) fn update_overcharge(
             None => health,
         };
         if health < max_health * data.not_allowed_when_health_below_percent {
-            list.objects[object].modules[module].state = ModuleState::Overcharge { active: false };
+            enable_overcharge(list, ctx, object, module, false);
         }
     }
     Ok(UPDATE_SLEEP_NONE)

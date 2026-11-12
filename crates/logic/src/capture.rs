@@ -527,14 +527,21 @@ fn on_capture(
                 ctx.players.players[old_owner].remove_radar(d.is_disable_proof);
                 ctx.players.players[new_owner].add_radar(d.is_disable_proof);
             }
-            // `OverchargeBehavior::onCapture` returns at once while
-            // `m_overchargeActive` is false, which is the constructor's
-            // state and the only one the port models: nothing turns an
-            // overcharge on yet. The old owner's ordinary production has
-            // already moved in `becoming_team_member`; the active path's
-            // `removePowerBonus`/`addPowerBonus` and its disabled check
-            // remain unported with the toggle.
-            Some(ModuleData::OverchargeBehavior(_)) => {}
+            // `OverchargeBehavior::onCapture`: an active overcharge on an
+            // object that is not disabled moves its power bonus from the
+            // old owner to the new one. The ordinary production has
+            // already moved in `becoming_team_member`.
+            Some(ModuleData::OverchargeBehavior(_)) => {
+                let active = matches!(
+                    list.objects[object].modules[module].state,
+                    ModuleState::Overcharge { active: true }
+                );
+                if active && !disabled {
+                    let bonus = ctx.things.templates[list.objects[object].template].energy_bonus;
+                    crate::energy::adjust_power(list, ctx, old_owner, bonus, false);
+                    crate::energy::adjust_power(list, ctx, new_owner, bonus, true);
+                }
+            }
             // `SpyVisionUpdate::onCapture` only flicks the switch while
             // `m_currentlyActive`: the old owner's spied marks come off and
             // the new owner's go on over the same spawn timer.

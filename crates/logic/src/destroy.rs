@@ -46,10 +46,23 @@ pub fn destroy_object(
         }
     }
     list.objects_to_destroy.push(object);
-    // OverchargeBehavior::onDelete has only an active overcharge to end,
-    // and nothing turns one on yet.
     for module in 0..list.objects[object].modules.len() {
         match module_data(list, ctx, object, module) {
+            // `OverchargeBehavior::onDelete`: an active overcharge takes its
+            // power bonus back from the controlling player and is no longer
+            // active (no wake frame change).
+            Some(ModuleData::OverchargeBehavior(_)) => {
+                if matches!(
+                    list.objects[object].modules[module].state,
+                    ModuleState::Overcharge { active: true }
+                ) {
+                    let bonus = ctx.things.templates[list.objects[object].template].energy_bonus;
+                    let player = crate::upgrade::controlling_player(list, ctx, object);
+                    crate::energy::adjust_power(list, ctx, player, bonus, false);
+                    list.objects[object].modules[module].state =
+                        ModuleState::Overcharge { active: false };
+                }
+            }
             Some(ModuleData::SpawnBehavior(d)) => {
                 crate::spawn::on_delete(list, ctx, object, module, d)?;
             }
