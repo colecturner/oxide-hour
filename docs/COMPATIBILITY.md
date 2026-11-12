@@ -7880,6 +7880,25 @@ validation are not ported.
      moves from 13300 to 13500; 00-31-22 and 00-41-30 are unchanged, and
      the other seven replays were not yet compared.
 
+218. `AIUpdateInterface::privateAttackObject` sets the command's shot
+     limit on the current weapon once `AI_ATTACK_OBJECT` is set
+     (`ea-AIUpdate.cpp:3438-3441`), whether or not `AIAttackState::onEnter`
+     got that far. When `chooseBestWeaponForTarget` finds no weapon that
+     can hurt the victim, `onEnter` returns `STATE_FAILURE` before its own
+     reset (`ea-AIStates.cpp:5549-5556`), and the primary stays current.
+     Its limit is still lifted to `NO_MAX_SHOTS_LIMIT`. The port set the
+     limit only for orders with an explicit one, so a plain
+     `aiAttackObject` whose attack failed on entry left the old limit in
+     place. In 18-13-02 at frame 15045, Jarmen Kell 2270's mood picked
+     Crusader 3371. His `SNIPER` rifle does no damage to it, and his
+     pilot-killing slot does not accept the AI source. Retail logs the
+     attack and lifts the rifle's `m_maxShotCount` from 2147483646 to
+     2147483647; the port kept 2147483646 from frame 15046. The objects
+     now match through frame 15085. There, the port's `SlavedUpdate`
+     drone respawn draws differently: retail draws `SlavedUpdate.cpp:384`
+     where the port draws `ocl.rs:829`. The port then makes three more
+     objects, so its Hellfire drone ids are 3 higher.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from

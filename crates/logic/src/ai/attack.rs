@@ -496,7 +496,7 @@ pub fn ai_force_attack_object_with_max_shots(
 /// `AIUpdateInterface::aiAttackObject` from the AI, with no limit to its
 /// shots, then `privateAttackObject`: the machine is cleared and enters
 /// the attack; ended as it enters, it idles.
-pub(crate) fn ai_attack_object(
+pub fn ai_attack_object(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
@@ -575,7 +575,7 @@ pub(super) fn attack_object_from(
     if super::jet::intercept_command(list, ctx, object, module, command, source)? {
         return Ok(());
     }
-    attack_object_from_after_command(
+    if !attack_object_from_after_command(
         list,
         ctx,
         object,
@@ -584,7 +584,18 @@ pub(super) fn attack_object_from(
         NO_MAX_SHOTS_LIMIT,
         source,
         false,
-    )?;
+    )? {
+        return Ok(());
+    }
+    // `privateAttackObject` sets the shot limit on whatever weapon is
+    // current once the state is set, even when `AIAttackState::onEnter`
+    // failed before resetting it: a failed choice leaves the primary
+    // current, and its limit is lifted all the same.
+    let set = &mut list.objects[object].weapon_set;
+    let current = set.current;
+    if let Some(weapon) = set.weapons[current].as_mut() {
+        weapon.max_shot_count = NO_MAX_SHOTS_LIMIT;
+    }
     Ok(())
 }
 

@@ -6,7 +6,7 @@ use iron_dunes_core::dict::{Dict, DictValue};
 use iron_dunes_core::random::Random;
 use iron_dunes_data::GameData;
 use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::attack::ai_attack_object_with_max_shots;
+use iron_dunes_logic::ai::attack::{ai_attack_object, ai_attack_object_with_max_shots};
 use iron_dunes_logic::ai::moving::ai_enter;
 use iron_dunes_logic::body::BodyGlobals;
 use iron_dunes_logic::destroy::process_destroy_list;
@@ -108,6 +108,26 @@ Object ChinaTankBattleMaster
   Behavior = DestroyDie ModuleTag_Die
   End
   Locomotor = SET_NORMAL TankTracks
+  Geometry = BOX
+  GeometryMajorRadius = 10
+  GeometryMinorRadius = 10
+  GeometryHeight = 10
+End
+Armor ImperviousArmor
+  Armor = DEFAULT 0%
+End
+Object ImperviousTank
+  KindOf = VEHICLE
+  ArmorSet
+    Conditions = None
+    Armor = ImperviousArmor
+  End
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 1000
+    InitialHealth = 1000
+  End
+  Behavior = DestroyDie ModuleTag_Die
+  End
   Geometry = BOX
   GeometryMajorRadius = 10
   GeometryMinorRadius = 10
@@ -686,6 +706,54 @@ fn named_attack_team_hunts_the_team_with_no_shot_limit() {
             .as_ref()
             .expect("a current weapon");
         assert_eq!(weapon.max_shot_count, NO_MAX_SHOTS_LIMIT);
+    });
+}
+
+/// `privateAttackObject` lifts the shot limit of whatever weapon is current
+/// once `AI_ATTACK_OBJECT` is set, even when `AIAttackState::onEnter` failed
+/// because no weapon can hurt the victim (`ea-AIUpdate.cpp:3438-3441`): the
+/// failed choice leaves the primary current and its limit goes all the same.
+/// Retail 18-13-02 frame 15046: Jarmen Kell's rifle, its limit spent, is
+/// lifted by a mood attack on a Crusader his sniper rounds cannot hurt.
+#[test]
+fn attack_order_lifts_the_shot_limit_when_no_weapon_can_hurt_the_victim() {
+    let scripts = ScriptList {
+        scripts: Vec::new(),
+        groups: Vec::new(),
+    };
+    with_game(scripts, |list, ctx, _| {
+        let own = ctx.players.players[1].default_team.unwrap();
+        let enemy = ctx.players.players[2].default_team.unwrap();
+        let crusader = spawn(list, ctx, b"AmericaTankCrusader", own, [100.0, 100.0, 0.0]);
+        let target = spawn(
+            list,
+            ctx,
+            b"ChinaTankBattleMaster",
+            enemy,
+            [140.0, 100.0, 0.0],
+        );
+        let impervious = spawn(list, ctx, b"ImperviousTank", enemy, [160.0, 100.0, 0.0]);
+        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        let module = ai_module(list, crusader);
+        ai_attack_object_with_max_shots(list, ctx, crusader, module, target, 1, CommandSource::Ai)
+            .unwrap();
+        let limit = |list: &ObjectList| {
+            list.objects[crusader].weapon_set.weapons[0]
+                .as_ref()
+                .expect("a primary weapon")
+                .max_shot_count
+        };
+        assert_eq!(limit(list), 1);
+
+        ai_attack_object(list, ctx, crusader, module, impervious).unwrap();
+
+        assert!(
+            matches!(state(list, crusader), AiStateId::Idle),
+            "the attack fails as it enters: {:?}",
+            state(list, crusader)
+        );
+        assert_eq!(list.objects[crusader].weapon_set.current, 0);
+        assert_eq!(limit(list), NO_MAX_SHOTS_LIMIT);
     });
 }
 
