@@ -7956,6 +7956,23 @@ validation are not ported.
      in retail where three times the product over 30 gives 0x3EFFFFFE.
      No replay's first recorded mismatch moves; the sites are latent.
 
+220. `AIGroup::queueUpgrade`, which `MSG_QUEUE_UPGRADE` runs on the
+     selection, asks `UpgradeCenter::canAffordUpgrade` for each member in
+     turn and skips one whose player cannot pay
+     (`GeneralsMD/Code/GameEngine/Source/GameLogic/AI/AIGroup.cpp:
+     3068-3107`, `reference/ea-Upgrade.cpp:433-456`). `ProductionUpdate::
+     queueUpgrade` asks only for a player upgrade (`reference/
+     ea-ProductionUpdate.cpp:273-306`); for an object upgrade it withdraws
+     whatever is left. The port called it for every member without the
+     group's check. In 18-13-02 at frame 14936 a player with 2,370 credits
+     ordered the 500-credit Hellfire drone on seven selected Humvees.
+     Retail queued four; the port queued seven, the fifth for the last 370
+     credits and two for nothing. Money and production queues are not in
+     the CRC, so nothing showed until the upgrades finished at frame 15085:
+     retail made drones 3931 to 3934, the port three more, and every later
+     id was off by three. The dispatcher now makes the group's check.
+     18-13-02's first recorded mismatch moves from 15100 to 15900.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from

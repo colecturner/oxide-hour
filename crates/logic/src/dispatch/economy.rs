@@ -312,10 +312,18 @@ pub fn handle(
             else {
                 return Ok(true);
             };
-            // `AIGroup::queueUpgrade`: a member without a production
-            // update is skipped (`ea-AIGroup.cpp`, "producer must have a
-            // production update"); `queue_upgrade` makes the other checks.
+            // `AIGroup::queueUpgrade`: a member whose player cannot afford
+            // the upgrade (`UpgradeCenter::canAffordUpgrade`, asked again
+            // for each member after the ones before it have paid) or that
+            // has no production update is skipped
+            // (`GeneralsMD/Code/GameEngine/Source/GameLogic/AI/AIGroup.cpp:
+            // 3068-3107`); `queue_upgrade` makes the other checks.
+            let cost = i64::from(ctx.upgrades.templates[upgrade].cost);
             for member in list.ai_groups.member_indices(list, group.unwrap_or(0)) {
+                let owner = controlling_player(list, ctx, member);
+                if i64::from(ctx.players.players[owner].money) < cost {
+                    continue;
+                }
                 if crate::production::production_module(list, ctx, member).is_none() {
                     continue;
                 }

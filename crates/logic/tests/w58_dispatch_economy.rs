@@ -61,6 +61,29 @@ Upgrade Upgrade_A
   BuildTime = 0.1
   BuildCost = 50
 End
+Upgrade Upgrade_Kit
+  Type = OBJECT
+  BuildTime = 0.1
+  BuildCost = 400
+End
+Object KitCarrier
+  KindOf = VEHICLE
+  CommandSet = KitSet
+  BuildCost = 100
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Behavior = ProductionUpdate ModuleTag_Production
+    MaxQueueEntries = 5
+  End
+  Behavior = ArmorUpgrade ModuleTag_Kit
+    TriggeredBy = Upgrade_Kit
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5
+  GeometryHeight = 4
+End
 Object Factory
   KindOf = STRUCTURE IMMOBILE
   CommandSet = FactorySet
@@ -206,6 +229,13 @@ End
 CommandSet FactorySet
   1 = Command_Tank
   2 = Command_Upgrade
+End
+CommandButton Command_Kit
+  Command = OBJECT_UPGRADE
+  Upgrade = Upgrade_Kit
+End
+CommandSet KitSet
+  1 = Command_Kit
 End
 CommandButton Command_HeliTank
   Command = UNIT_BUILD
@@ -828,5 +858,44 @@ fn queue_upgrade_skips_a_selected_member_without_production() {
         assert!(send(list, ctx, &queue, group));
         assert_eq!(production(list, ctx, factory).unwrap().queue.len(), 1);
         assert_eq!(ctx.players.players[HUMAN].money, 950);
+    });
+}
+
+/// `AIGroup::queueUpgrade` asks `UpgradeCenter::canAffordUpgrade` for each
+/// selected member in turn, after the members before it have paid
+/// (`GeneralsMD/Code/GameEngine/Source/GameLogic/AI/AIGroup.cpp:3068-3107`),
+/// so a selection queues only as many object upgrades as the money covers.
+/// `ProductionUpdate::queueUpgrade` itself does not ask for an object
+/// upgrade and would take whatever money is left. Retail 18-13-02 frame
+/// 14936: seven selected Humvees and 2,370 credits queue four 500-credit
+/// Hellfire drones, which come out together at frame 15085.
+#[test]
+fn queue_upgrade_skips_selected_members_the_player_cannot_pay_for() {
+    with_game(|list, ctx| {
+        ctx.players.players[HUMAN].money = 1000;
+        let carriers = [
+            create(list, ctx, b"KitCarrier", HUMAN),
+            create(list, ctx, b"KitCarrier", HUMAN),
+            create(list, ctx, b"KitCarrier", HUMAN),
+        ];
+        let upgrade = ctx
+            .upgrades
+            .templates
+            .iter()
+            .position(|template| template.name == b"Upgrade_Kit")
+            .unwrap();
+        let key = ctx.upgrades.templates[upgrade].name_key;
+        let group = group_with(list, &carriers);
+        let mut queue = GameMessage::new(MSG_QUEUE_UPGRADE, HUMAN as i32);
+        queue
+            .append_integer_argument(0)
+            .append_integer_argument(key as i32);
+        assert!(send(list, ctx, &queue, group));
+        let queued: Vec<usize> = carriers
+            .iter()
+            .map(|&carrier| production(list, ctx, carrier).unwrap().queue.len())
+            .collect();
+        assert_eq!(queued, [1, 1, 0]);
+        assert_eq!(ctx.players.players[HUMAN].money, 200);
     });
 }
