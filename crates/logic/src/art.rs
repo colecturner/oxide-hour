@@ -1975,7 +1975,8 @@ pub(crate) fn apply_object_time_and_weather(
 /// `BuildAssistant` shows the same scaffold while a sale's percent is
 /// positive and switches it to `SOLD` once the percent crosses zero.
 /// `CONSTRUCTION_COMPLETE` is not derived: only a producing factory's
-/// `ProductionUpdate` sets it. `ActiveBody::internalChangeHealth` does not
+/// `ProductionUpdate` sets it, as it sets `ACTIVELY_CONSTRUCTING` while
+/// its queue holds anything. `ActiveBody::internalChangeHealth` does not
 /// apply a damage-state visual change while the object is under
 /// construction, so its damage conditions are omitted. The conditions
 /// other modules set (firing, moving, garrisoned and the like) are not kept.

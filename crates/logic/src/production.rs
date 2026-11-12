@@ -304,19 +304,20 @@ pub(crate) fn queue_create_unit(
         .map_or(1, |m| m.quantity);
     let p = &mut ctx.players.players[player];
     p.money -= (cost.max(0) as u32).min(p.money);
-    let ModuleState::Production(production) = &mut list.objects[factory].modules[module].state
-    else {
-        unreachable!("a factory's state");
-    };
-    production.queue.push(ProductionEntry {
-        unit,
-        production_id,
-        quantity_total: quantity,
-        exit_door,
-        exit_door_none_needed,
-        parking_space_reserved,
-        ..ProductionEntry::default()
-    });
+    add_to_production_queue(
+        list,
+        factory,
+        module,
+        ProductionEntry {
+            unit,
+            production_id,
+            quantity_total: quantity,
+            exit_door,
+            exit_door_none_needed,
+            parking_space_reserved,
+            ..ProductionEntry::default()
+        },
+    );
     true
 }
 
@@ -368,10 +369,15 @@ pub(crate) fn queue_upgrade(
     }
     let p = &mut ctx.players.players[player];
     p.money -= (cost.max(0) as u32).min(p.money);
-    state(list, factory, module).queue.push(ProductionEntry {
-        upgrade: Some(upgrade),
-        ..ProductionEntry::default()
-    });
+    add_to_production_queue(
+        list,
+        factory,
+        module,
+        ProductionEntry {
+            upgrade: Some(upgrade),
+            ..ProductionEntry::default()
+        },
+    );
     // The original marks an object upgrade so too, though only its queue
     // is ever looked at for one, and nothing clears the mark.
     add_player_upgrade(list, player, upgrade, UpgradeStatus::InProduction, ctx)?;
@@ -395,7 +401,7 @@ fn finish_upgrade(
             .completed_upgrades
             .push((player, template.name.clone(), id));
     }
-    state(list, object, module).queue.remove(0);
+    remove_from_production_queue(list, object, module, 0);
     if template.upgrade_type == UPGRADE_TYPE_OBJECT {
         give_upgrade(list, object, template_mask(template), ctx)
     } else {
@@ -542,6 +548,40 @@ fn state(list: &mut ObjectList, object: usize, module: usize) -> &mut Production
     match &mut list.objects[object].modules[module].state {
         ModuleState::Production(production) => production,
         _ => unreachable!("a factory's state"),
+    }
+}
+
+/// `ProductionUpdate::addToProductionQueue`: the entry joins the queue's
+/// end and, unless the drawable already shows it, `ACTIVELY_CONSTRUCTING`
+/// is due at the next update (`m_setFlags`). The condition is
+/// logic-visible: an open container redeploys its riders when it changes.
+fn add_to_production_queue(
+    list: &mut ObjectList,
+    object: usize,
+    module: usize,
+    entry: ProductionEntry,
+) {
+    let showing = list.objects[object].module_conditions & condition_bit("ACTIVELY_CONSTRUCTING");
+    let p = state(list, object, module);
+    p.queue.push(entry);
+    if showing == 0 {
+        p.set_flags |= condition_bit("ACTIVELY_CONSTRUCTING");
+        p.flags_dirty = true;
+    }
+}
+
+/// `ProductionUpdate::removeFromProductionQueue`'s queue and model
+/// condition work: the entry leaves and, once the queue is empty, a shown
+/// `ACTIVELY_CONSTRUCTING` is due to clear at the next update (the caller
+/// releases any parking space the entry held).
+fn remove_from_production_queue(list: &mut ObjectList, object: usize, module: usize, index: usize) {
+    let showing = list.objects[object].module_conditions & condition_bit("ACTIVELY_CONSTRUCTING");
+    let p = state(list, object, module);
+    p.queue.remove(index);
+    if p.queue.is_empty() && showing != 0 {
+        p.clear_flags |= condition_bit("ACTIVELY_CONSTRUCTING");
+        p.set_flags &= !condition_bit("ACTIVELY_CONSTRUCTING");
+        p.flags_dirty = true;
     }
 }
 
@@ -868,7 +908,7 @@ fn finish_unit(
         if let (true, Some(door)) = (entry.parking_space_reserved, entry.exit_door) {
             unreserve_parking_door(list, object, door);
         }
-        state(list, object, module).queue.remove(0);
+        remove_from_production_queue(list, object, module, 0);
     }
     Ok(())
 }
@@ -906,7 +946,7 @@ pub fn cancel_unit_create(
     if let (true, Some(door)) = (entry.parking_space_reserved, entry.exit_door) {
         unreserve_parking_door(list, factory, door);
     }
-    state(list, factory, module).queue.remove(index);
+    remove_from_production_queue(list, factory, module, index);
 }
 
 /// `ProductionUpdate::cancelUpgrade`: a player upgrade not in production
@@ -942,7 +982,7 @@ pub fn cancel_upgrade(
     let Some(index) = index else {
         return;
     };
-    state(list, factory, module).queue.remove(index);
+    remove_from_production_queue(list, factory, module, index);
     let p = &mut ctx.players.players[player];
     p.money = p.money.wrapping_add(cost as u32);
     if !object_type {
@@ -961,11 +1001,20 @@ pub fn cancel_and_refund_all_production(
     module: usize,
 ) {
     let player = controlling_player(list, ctx, object);
+    // Each entry leaves through `removeFromProductionQueue`, whose last
+    // removal clears a shown `ACTIVELY_CONSTRUCTING`.
+    let showing = list.objects[object].module_conditions & condition_bit("ACTIVELY_CONSTRUCTING");
     let queue = {
         let ModuleState::Production(state) = &mut list.objects[object].modules[module].state else {
             unreachable!("a production module");
         };
-        std::mem::take(&mut state.queue)
+        let queue = std::mem::take(&mut state.queue);
+        if !queue.is_empty() && showing != 0 {
+            state.clear_flags |= condition_bit("ACTIVELY_CONSTRUCTING");
+            state.set_flags &= !condition_bit("ACTIVELY_CONSTRUCTING");
+            state.flags_dirty = true;
+        }
+        queue
     };
     for entry in queue {
         if let (true, Some(door)) = (entry.parking_space_reserved, entry.exit_door) {
@@ -1403,6 +1452,42 @@ End
             let queued = production(list, ctx, factory).unwrap();
             assert_eq!(queued.queue.len(), 1);
             assert_eq!(queued.queue[0].unit, tank);
+        });
+    }
+
+    /// `addToProductionQueue` sets `ACTIVELY_CONSTRUCTING` unless the art
+    /// shows it and `removeFromProductionQueue` clears it once the queue is
+    /// empty, both through `m_setFlags` / `m_clearFlags` that `update`
+    /// applies; each tests the art as it is, not the flags due.
+    #[test]
+    fn the_queue_sets_actively_constructing_at_the_next_update() {
+        with_game(|list, ctx, _human, computer| {
+            let team = ctx.players.players[computer].default_team.unwrap();
+            ctx.players.players[computer].money = 1000;
+            let factory = spawn(list, ctx, b"PlainFactory", team, [500.0, 500.0, 0.0]);
+            let module = production_module(list, ctx, factory).expect("a production module");
+            let tank = template(ctx, b"Tank");
+            let constructing = condition_bit("ACTIVELY_CONSTRUCTING");
+            let shows = |list: &ObjectList| list.objects[factory].module_conditions & constructing;
+
+            // Queued and cancelled before an update: the art did not show
+            // it yet, so nothing is due to clear and the set still lands.
+            assert!(enqueue(list, ctx, factory, tank));
+            assert_eq!(shows(list), 0, "not until the update");
+            let id = production(list, ctx, factory).unwrap().queue[0].production_id;
+            cancel_unit_create(list, ctx, factory, module, id);
+            update(list, ctx, factory, module).unwrap();
+            assert_eq!(shows(list), constructing);
+
+            // Queued again while shown, nothing is due; cancelled, the empty
+            // queue clears it at the next update.
+            assert!(enqueue(list, ctx, factory, tank));
+            assert!(!production(list, ctx, factory).unwrap().flags_dirty);
+            let id = production(list, ctx, factory).unwrap().queue[0].production_id;
+            cancel_unit_create(list, ctx, factory, module, id);
+            assert_eq!(shows(list), constructing, "not until the update");
+            update(list, ctx, factory, module).unwrap();
+            assert_eq!(shows(list), 0);
         });
     }
 

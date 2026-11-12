@@ -153,9 +153,12 @@ fn trace_text(
         .unwrap_or_default();
     machine.truncate(2000);
     Some(format!(
-        "{} pos {:?} stuck {} waiting {} path {} victim {:?} source {:?} weapon {} {}",
+        "{} pos {:?} in {:?} stuck {} waiting {} path {} victim {:?} source {:?} weapon {} {}",
         String::from_utf8_lossy(&ctx.things.templates[list.objects[object].template].name),
         list.objects[object].position,
+        list.objects[object]
+            .contained_by
+            .map(|c| list.objects[c].id),
         state.is_blocked_and_stuck,
         state.waiting_for_path,
         state.path.is_some(),

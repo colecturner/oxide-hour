@@ -8667,6 +8667,21 @@ validation are not ported.
      for retail's 00720BFC. The b0031-rng22200 window now matches every
      draw and per-frame CRC through 22304. 00-31-22's first recorded
      mismatch moves from 22300 to 24100.
+268. `ProductionUpdate::addToProductionQueue` sets `ACTIVELY_CONSTRUCTING`
+     through `m_setFlags` unless the drawable already shows it, and
+     `removeFromProductionQueue` clears it through `m_clearFlags` once the
+     queue is empty; `update` applies both at its next run
+     (`ProductionUpdate.cpp:992-1095`, `:646-658`). Every queue and removal
+     goes through those two. The port kept no such condition, and it is
+     logic-visible: `OpenContain::monitorConditionChanges` redeploys a
+     container's riders when its art changes. In 18-13-02, player 2's
+     `MSG_QUEUE_UPGRADE` at 28716 queued an upgrade on Humvee 12944, which
+     carries five riders. Retail's humvee art gained `ACTIVELY_CONSTRUCTING`
+     at 28717 (hooked at 0x65e916, `monitorConditionChanges`' redeploy:
+     word 1 bit 24, condition 56), and its redeploy put rider 13460 back on
+     its fire point. That rider had kept walking after entering at 26229,
+     so its transform differed from 28718. 18-13-02's first recorded
+     mismatch moves from 28800 to 33300.
 
 ## Evidence and limitations
 
