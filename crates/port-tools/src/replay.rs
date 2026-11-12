@@ -586,6 +586,13 @@ pub fn run_replay(
     // retail build do. The recorded CRC groups are still compared on the
     // replay's own interval.
     let every_frame = std::env::var_os("IRON_DUNES_REPLAY_CRC_EVERY_FRAME").is_some();
+    // Diagnostic: with `IRON_DUNES_REPLAY_DUMP_FROM=N` the every-frame CRC
+    // and the `--crc-dump` files start at frame N, so a window deep in a
+    // long replay costs neither the time nor the disk of the frames before.
+    let dump_from: u32 = std::env::var("IRON_DUNES_REPLAY_DUMP_FROM")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(0);
     // Diagnostic: print each logic CRC as it is computed ("crc N VALUE" on
     // stderr), to compare with the oracle log's "Appended Playback CRC" lines.
     let print_crcs = std::env::var_os("IRON_DUNES_REPLAY_PRINT_CRCS").is_some();
@@ -599,7 +606,7 @@ pub fn run_replay(
         }
     }
     let mut printed = 0usize;
-    let mut crc_hook = LogicCrc::new(logic_crc_interval(interval, every_frame));
+    let mut crc_hook = LogicCrc::new(logic_crc_interval(interval, every_frame && dump_from == 0));
     if let Some(dir) = &options.crc_dump {
         std::fs::create_dir_all(dir)?;
     }
@@ -631,7 +638,10 @@ pub fn run_replay(
         // frame, not only on CRC frames (`DebugFrame_*.txt` exists for each
         // frame that logged anything), so the sink stays installed for the
         // whole run and only empty frames are skipped below.
-        let dump_frame = options.crc_dump.is_some() && ctx.frame != 0;
+        if every_frame && ctx.frame >= dump_from {
+            crc_hook.interval = 1;
+        }
+        let dump_frame = options.crc_dump.is_some() && ctx.frame != 0 && ctx.frame >= dump_from;
         if dump_frame {
             let mut debug = CrcDebug::new(ctx.frame);
             debug.object_headers = crc_object_headers(&list, &ctx);
