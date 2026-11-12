@@ -4563,10 +4563,9 @@ missing template makes nothing, and an `OCLSpecialPower` with no target creates 
 view object at the source position. That form's delivery reuses the owner as its transport: it
 makes the payloads and put-in containers, lets the owner's `DeliverPayloadAIUpdate` drop them, and
 gives the owner's and the first payload's and container's `SpecialPowerCompletionDie` the source
-as creator; a list mixing that delivery with another nugget still stops by name. The logic crate
-publishes the parsed global name only
-through `set_special_power_view_object_name`, which only tests call, so a host game makes no view
-object yet. A trigger with no location at all that would make one still stops by name. Object-target
+as creator; a list mixing that delivery with another nugget still stops by name. Loading the game data
+publishes the parsed global name through `set_special_power_view_object_name`, so a replay or
+scenario makes the view object (note 216). A trigger with no location at all that would make one still stops by name. Object-target
 buttons reach this, as does a script's fire-at-waypoint; a player's or AI's location button also
 reaches it after `SpecialPowerStore::canUseSpecialPower`. A `CashHackSpecialPower` at an object
 first runs the base `SpecialPowerModule` action (a paused power skips intent, trigger and
@@ -7836,6 +7835,28 @@ validation are not ported.
      one ahead at the frame 13054 CRC while the objects and RNG still
      matched (rng oracle, every frame). Both goals are now the machine's.
      00-03-45's first recorded mismatch moves from 13100 to 13300.
+
+216. `SpecialPowerModule::triggerSpecialPower` calls `createViewObject`
+     before `startPowerRecharge` (`reference/ea-SpecialPowerModule.cpp:
+     474-520`). That makes `TheGlobalData->m_specialPowerViewObjectName`
+     (GameData.ini's `SpecialPowerViewObject`, `SuperweaponPing`) on the
+     player's default team. It then sets its `DeletionUpdate` lifetime with
+     `setLifetimeRange(duration, duration)`, which makes the second of two
+     draws. `OCLSpecialPower::doSpecialPowerAtLocation` triggers through the
+     base before it creates its list (`reference/ea-OCLSpecialPower.cpp:
+     153-247`). The port parsed the name, but only tests published it to
+     the logic crate, so no replay ever made the ping. In 15-07-24 at frame
+     14877, an AI's `doSkirmishFireSpecialPowerAtMostCost` fired an A-10
+     strike. Retail first made `SuperweaponPing` 3066 and drew its two
+     lifetime values (300, then 900). The port went straight to the jets,
+     so every later id and the seed were off by one object and two draws.
+     `load_game_data` now publishes the parsed name, as the engine's global
+     data does for any host, so replays and scenarios make the view object
+     whenever a power's `ViewObjectRange` and `ViewObjectDuration` are both
+     nonzero. The ping's id, transform and draws match the rng oracle, and
+     the summary lines and seed match from 14801 to 14904. 15-07-24's first
+     recorded mismatch moves from 14900 to 15400, and 12-11-35's from 17000
+     to 19800. The other replays are unchanged.
 
 ## Evidence and limitations
 

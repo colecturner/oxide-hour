@@ -335,6 +335,13 @@ pub fn load_game_data(fs: &mut FileSystem) -> io::Result<GameData> {
                 .map_err(|error| ini_error(name, error))?;
         }
     }
+    // `SpecialPowerModule::createViewObject` reads
+    // `TheGlobalData->m_specialPowerViewObjectName`, GameData.ini's
+    // `SpecialPowerViewObject` (`reference/ea-SpecialPowerModule.cpp:
+    // 486-520`); the logic crate reads the published copy.
+    iron_dunes_logic::special_power::set_special_power_view_object_name(
+        &data.global_data.special_power_view_object_name,
+    );
     Ok(data)
 }
 

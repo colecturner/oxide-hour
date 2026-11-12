@@ -68,7 +68,8 @@ pub fn set_special_power_view_object_name(name: &[u8]) {
     SPECIAL_POWER_VIEW_OBJECT_NAME.with(|published| *published.borrow_mut() = name.to_vec());
 }
 
-fn special_power_view_object_name() -> Vec<u8> {
+/// The published `TheGlobalData->m_specialPowerViewObjectName`.
+pub fn special_power_view_object_name() -> Vec<u8> {
     SPECIAL_POWER_VIEW_OBJECT_NAME.with(|published| published.borrow().clone())
 }
 
