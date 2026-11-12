@@ -423,15 +423,29 @@ pub fn x87_mul_ext(value: f32, extended: X87Dd) -> f32 {
     x87_round_to_f32(product.hi, product.lo)
 }
 
+/// `FSIN`/`FCOS` of a value already on the x87 stack at its 64-bit
+/// significand (an `FPATAN` result, say, that was never stored), as the
+/// stack holds the results. A caller that keeps an angle in a register
+/// between `acos` and `Rotate_Z` takes its sine and cosine like this, not
+/// of the angle rounded to `Real`.
+pub fn x87_sin_cos_ext_of(angle: X87Dd) -> (X87Dd, X87Dd) {
+    let (sin, cos) = sin_cos_of(angle);
+    (sin.round_to_x87(), cos.round_to_x87())
+}
+
 fn sin_cos_dd(angle: f32) -> (X87Dd, X87Dd) {
-    let x = f64::from(angle);
+    sin_cos_of(X87Dd::from_f64(f64::from(angle)))
+}
+
+fn sin_cos_of(angle: X87Dd) -> (X87Dd, X87Dd) {
+    let x = angle.hi;
     // `FSIN`/`FCOS` at a signed zero keep the sign of the argument; the
     // quadrant reduction below would add `-0` to `+0` and lose it.
     if x == 0.0 {
         return (X87Dd::new(x, 0.0), X87Dd::ONE);
     }
     let n = (x / std::f64::consts::FRAC_PI_2).round_ties_even() as i64;
-    let r = X87Dd::from_f64(x).sub(X87Dd::from_f64(n as f64).mul(X87_PI_2));
+    let r = angle.sub(X87Dd::from_f64(n as f64).mul(X87_PI_2));
     let (sin, cos) = sin_cos_small(r);
     match n.rem_euclid(4) {
         0 => (sin, cos),
@@ -474,6 +488,16 @@ pub fn x87_acos(value: f32) -> f32 {
     let c = value.clamp(-1.0, 1.0);
     let root = ((1.0 + c) * (1.0 - c)).sqrt();
     x87_atan2(root, c)
+}
+
+/// The CRT's `acos` as it leaves the x87 stack (retail `0x8eb23d`): the
+/// routine keeps the caller's precision control, so `(1 + x) * (1 - x)` and
+/// its root round to `Real`, and `FPATAN` then gives its 64-bit
+/// significand, which nothing rounds before the routine returns.
+pub fn x87_acos_ext(value: f32) -> X87Dd {
+    let c = value.clamp(-1.0, 1.0);
+    let root = ((1.0 + c) * (1.0 - c)).sqrt();
+    x87_atan2_dd(root, c).round_to_x87()
 }
 
 pub fn x87_asin(value: f32) -> f32 {

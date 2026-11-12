@@ -8040,6 +8040,37 @@ validation are not ported.
      patch). A garrison's redeploy now runs on both calls. 00-41-30's
      first recorded mismatch moves from 16200 to 17000.
 
+228. `ParticleUplinkCannonUpdate::update`'s automatic swath keeps more
+     on the x87 stack than the source shows (0x69dda3-0x69e196). The
+     swath's sine is multiplied by `SwathOfDeathAmplitude` before anything
+     rounds it to `Real`. The distance to the initial target sums
+     `(dz² + dy²) + dx²`. Both `Vector2::Normalize` calls are the inlined
+     fast inverse root (`WWMath::Inv_Sqrt`), not a divide by the length.
+     The angle the CRT's `acos` returns is never stored: it stays in a
+     register at `FPATAN`'s 64-bit significand through both negations and
+     into the inlined `Rotate_Z`, whose cosine is stored as a `Real` and
+     whose sine is multiplied by the distance while still on the stack.
+     (The CRT routine at 0x8eb23d keeps the caller's precision control,
+     so `(1 + x) * (1 - x)` and its root do round to `Real`.) The port
+     rounded the angle and both results to `Real` first, divided by the
+     lengths and summed the squares in source order. In 05-01-50 the
+     trail remnant left under the beam at frame 17184 (object 3302) stood
+     at x 451FD98E in retail and 451FD98D in the port (found by matching
+     the transform hash). 05-01-50's first recorded mismatch moves from
+     17200 to 17300.
+
+230. The same update's next scorch and damage pulse frames are
+     `orbitalBirthFrame + nextFactor * (orbitalDeathFrame -
+     orbitalBirthFrame)` assigned to an unsigned: retail multiplies, adds
+     the birth frame to the product on the x87 stack (`fmul`, `fiadd`,
+     0x69e5db) and only then truncates, so the sum is rounded to `Real`
+     first. The port truncated the product and added the frame as an
+     integer. In 05-01-50 the cannon firing from frame 17175 to 17535 had
+     made 13 of its 40 pulses: 13/40 of 360 frames is 116.99999, which
+     the 17175 in front rounds up to 17292, where retail made the next
+     pulse and its trail remnant; the port made them at 17291. 05-01-50's
+     first recorded mismatch moves from 17300 to 18800.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from

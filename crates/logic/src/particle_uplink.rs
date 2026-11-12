@@ -452,18 +452,29 @@ fn update_laser_width(uplink: &mut Uplink, now: u32) {
     }
 }
 
-/// `Vector2::Normalize`: a zero-length vector stays zero.
+/// `Vector2::Normalize` as retail inlines it: scaled by `WWMath::Inv_Sqrt`
+/// of the squared length (the fast approximation, not a divide by the
+/// root); a zero-length vector stays as it is.
 fn normalize2(v: [f32; 2]) -> [f32; 2] {
-    let len = (v[0] * v[0] + v[1] * v[1]).sqrt();
-    if len == 0.0 {
-        [0.0; 2]
+    let len2 = v[0] * v[0] + v[1] * v[1];
+    if len2 == 0.0 {
+        v
     } else {
-        [v[0] / len, v[1] / len]
+        let oolen = iron_dunes_core::fast_math::inv_sqrt(len2);
+        [v[0] * oolen, v[1] * oolen]
     }
 }
 
 /// The target position the automatic swath picks this frame, from the
-/// building-to-initial-target axis.
+/// building-to-initial-target axis. The arithmetic is retail's
+/// (`ParticleUplinkCannonUpdate::update`, 0x69dda3-0x69e196), which keeps
+/// more on the x87 stack than the source suggests: the swath's sine is
+/// multiplied by the amplitude before anything rounds it to `Real`; the
+/// distance to the initial target sums `(dz² + dy²) + dx²`; both
+/// normalizes use the fast inverse root; and the angle `acos` returns stays
+/// in a register at its 64-bit significand through the negations into
+/// `Rotate_Z`, whose cosine is stored as a `Real` and whose sine is
+/// multiplied by the distance while still on the stack.
 fn swath_position(
     now: u32,
     orbital_birth_frame: u32,
@@ -472,6 +483,29 @@ fn swath_position(
     building: [f32; 3],
     initial: [f32; 3],
 ) -> [f32; 2] {
+    swath_point(
+        now,
+        orbital_birth_frame,
+        orbital_death_frame,
+        data.swath_of_death_distance,
+        data.swath_of_death_amplitude,
+        building,
+        initial,
+    )
+}
+
+fn swath_point(
+    now: u32,
+    orbital_birth_frame: u32,
+    orbital_death_frame: u32,
+    swath_of_death_distance: f32,
+    swath_of_death_amplitude: f32,
+    building: [f32; 3],
+    initial: [f32; 3],
+) -> [f32; 2] {
+    use iron_dunes_core::fast_math::{
+        x87_acos_ext, x87_mul_ext, x87_round_to_f32, x87_sin_cos_ext, x87_sin_cos_ext_of,
+    };
     let span = orbital_death_frame.wrapping_sub(orbital_birth_frame);
     // A zero-length firing time is malformed data; keep the arithmetic
     // finite rather than letting the original's 0/0 NaN spread through
@@ -482,39 +516,41 @@ fn swath_position(
         now.wrapping_sub(orbital_birth_frame) as f32 / span as f32
     };
     let radians = factor * std::f32::consts::TAU - std::f32::consts::PI;
-    let cx_distance = factor * data.swath_of_death_distance - data.swath_of_death_distance * 0.5;
-    let cx_height = iron_dunes_core::fast_math::x87_sin(radians) * data.swath_of_death_amplitude;
+    let cx_distance = factor * swath_of_death_distance - swath_of_death_distance * 0.5;
+    let cx_height = x87_mul_ext(swath_of_death_amplitude, x87_sin_cos_ext(radians).0);
 
-    let building_to_initial = [
+    let [dx, dy, dz] = [
         initial[0] - building[0],
         initial[1] - building[1],
         initial[2] - building[2],
     ];
-    let mut current = [
-        cx_distance
-            + (building_to_initial[0] * building_to_initial[0]
-                + building_to_initial[1] * building_to_initial[1]
-                + building_to_initial[2] * building_to_initial[2])
-                .sqrt(),
+    let current = [
+        cx_distance + ((dz * dz + dy * dy) + dx * dx).sqrt(),
         cx_height,
     ];
     let target_distance = (current[0] * current[0] + current[1] * current[1]).sqrt();
 
-    let building_to_target = normalize2([initial[0] - building[0], initial[1] - building[1]]);
+    let building_to_target = normalize2([dx, dy]);
     let cartesian = normalize2(current);
-    let dot = (building_to_target[0] * cartesian[0] + building_to_target[1] * cartesian[1])
+    let dot = (cartesian[0] * building_to_target[0] + cartesian[1] * building_to_target[1])
         .clamp(-0.99999, 0.99999);
-    let mut angle = iron_dunes_core::fast_math::x87_acos(dot);
+    let mut angle = x87_acos_ext(dot);
     if building_to_target[1] >= 0.0 {
-        angle = -angle;
+        angle = angle.neg();
     }
     // `Matrix3D::Scale` then `Rotate_Z(-angle)`, read through `Get_X_Vector`.
-    current[0] = building[0] + target_distance * iron_dunes_core::fast_math::x87_cos(-angle);
-    current[1] = building[1] + target_distance * iron_dunes_core::fast_math::x87_sin(-angle);
-    current
+    let (sin, cos) = x87_sin_cos_ext_of(angle.neg());
+    let cos = x87_round_to_f32(cos.hi, cos.lo);
+    [
+        target_distance * cos + building[0],
+        x87_mul_ext(target_distance, sin) + building[1],
+    ]
 }
 
 /// The next scorch/damage frame: `birth + made / total * (death - birth)`.
+/// The sum is a `Real` before `_ftol` truncates it (`fmul`, `fiadd` of the
+/// birth frame, 0x69e5db), so a product a hair under a whole number rounds
+/// up to it once the birth frame's digits are in front.
 fn next_pulse_frame(birth: u32, death: u32, made: u32, total: u32) -> u32 {
     if total == 0 {
         // The original divides by zero here; its cast of infinity to an
@@ -522,7 +558,7 @@ fn next_pulse_frame(birth: u32, death: u32, made: u32, total: u32) -> u32 {
         return u32::MAX;
     }
     let factor = made as f32 / total as f32;
-    birth.wrapping_add((factor * death.wrapping_sub(birth) as f32) as u32)
+    (factor * death.wrapping_sub(birth) as f32 + birth as f32) as i64 as u32
 }
 
 /// `ParticleUplinkCannonUpdate::update`, every frame: nothing with invalid
@@ -848,4 +884,32 @@ pub(crate) fn update(
     list.objects[object].module_conditions = conditions;
     list.objects[object].modules[module].state = ModuleState::Uplink(uplink);
     Ok(UPDATE_SLEEP_NONE)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{next_pulse_frame, swath_point};
+
+    /// Retail 05-01-50: the same cannon's fourteenth damage pulse came at
+    /// frame 17292. 13/40 of its 360 frames is 116.99999, which the birth
+    /// frame's 17175 rounds up to 17292 as a `Real`; truncating the product
+    /// alone gives 17291.
+    #[test]
+    fn a_pulse_frame_is_summed_before_it_is_truncated() {
+        assert_eq!(next_pulse_frame(17175, 17535, 13, 40), 17292);
+        assert_eq!(next_pulse_frame(17175, 17535, 12, 40), 17283);
+        assert_eq!(next_pulse_frame(17175, 17535, 40, 40), 17535);
+    }
+
+    /// Retail 05-01-50, frame 17184: the trail remnant (object 3302) a
+    /// Particle Cannon left under its swathing beam stood at
+    /// (451FD98E, 451F1C15). Taking the sine and cosine of the angle rounded
+    /// to `Real`, as the source reads, gives an x of 451FD98D.
+    #[test]
+    fn the_swath_keeps_its_angle_on_the_x87_stack() {
+        let building = [0x452A_1016, 0x449B_4D57, 0x4120_0000].map(f32::from_bits);
+        let initial = [0x451F_A1B6, 0x4525_1034, 0x4120_0000].map(f32::from_bits);
+        let at = swath_point(17184, 17175, 17535, 200.0, 50.0, building, initial);
+        assert_eq!(at.map(f32::to_bits), [0x451F_D98E, 0x451F_1C15]);
+    }
 }
