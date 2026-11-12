@@ -1054,7 +1054,11 @@ fn update_team_state(
         if !info.script_on_destroyed.is_empty() {
             let t = &mut ctx.teams.teams[team];
             t.cur_units += t.members.len() as i32;
-            let threshold = t.cur_units - (t.cur_units as f32 * info.destroyed_threshold) as i32;
+            // `m_destroyThreshold = m_curUnits - (m_curUnits *
+            // m_destroyedThreshold)`: the difference is a Real, truncated
+            // only as it is stored (`reference/ea-Team.cpp:1830`).
+            let cur = t.cur_units as f32;
+            let threshold = (cur - cur * info.destroyed_threshold) as i32;
             t.destroy_threshold = threshold.min(t.cur_units - 1).max(0);
         }
     }

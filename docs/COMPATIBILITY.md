@@ -7515,6 +7515,26 @@ validation are not ported.
      `isInAttackState`. 05-01-50's first recorded mismatch moves from
      10900 to 11400; the other replays are unchanged.
 
+201. `Team::updateState` sets a new team's destroyed threshold as
+     `m_destroyThreshold = m_curUnits - (m_curUnits *
+     pInfo->m_destroyedThreshold)` (`reference/ea-Team.cpp:1830`,
+     `reference/community-Team.cpp:1828`). The `Int` minus the `Real`
+     product is a `Real`, truncated only as it is stored in the `Int`. The
+     port truncated the product first and subtracted it from the count, so
+     a fractional product raised the threshold by one: for two units at
+     0.75, retail's `(Int)0.5` is 0 and the port's `2 - (Int)1.5` was 1, so
+     `teamOnDestroyedScript` ran when the first of the two died, not the
+     last. In 00-31-22, China's "3RD Wave Tanks F" team (two units,
+     threshold 0.75) lost a tank at frame 11213. Its destroyed script,
+     the subroutine `China CT - Buildable3`, cleared `_CT1_EXISTS3`, and at
+     11234 the AI player found `China CT - Air 1` a good idea and drew
+     `selectTeamToBuild`'s choice (`AIPlayer.cpp:1736`). Retail's RNG log
+     has that draw at 11294 instead, and its object CRCs matched the
+     port's on every frame from 11200 to 11305 (rng oracle), so only the
+     script's timing differed. The threshold is now the truncated
+     difference. 00-31-22's first recorded mismatch moves from 11300 to
+     14500; the other replays are unchanged.
+
 202. `HelicopterSlowDeathBehavior::update` pushes a falling helicopter
      along its spiral with `Cos(m_forwardAngle) * m_forwardSpeed` and
      `Sin(m_forwardAngle) * m_forwardSpeed`
