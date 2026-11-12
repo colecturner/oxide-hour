@@ -2189,7 +2189,15 @@ fn cannot_possibly_attack(
     } else {
         source
     };
-    Ok(!able || !is_able_to_attack_specific_object(list, ctx, object, victim, check_source)?)
+    Ok(!able
+        || !super::mood::is_able_to_attack_specific_object_forced(
+            list,
+            ctx,
+            object,
+            victim,
+            check_source,
+            forced,
+        )?)
 }
 
 /// `AIAttackState::update`, every frame; its ending idles the unit.

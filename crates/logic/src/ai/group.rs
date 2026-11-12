@@ -1734,12 +1734,13 @@ pub fn group_force_attack_object(
         {
             let riders = rider_list(list, ctx, member);
             for rider in riders {
-                if crate::ai::mood::is_able_to_attack_specific_object(
+                if crate::ai::mood::is_able_to_attack_specific_object_forced(
                     list,
                     ctx,
                     rider,
                     victim,
                     check_source,
+                    true,
                 )? {
                     if let Some(module) = ai_at(list, rider) {
                         ai_force_attack_object_with_max_shots(

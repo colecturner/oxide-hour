@@ -855,7 +855,14 @@ fn turret_aim_update(
         source
     };
     let able = mood::is_able_to_attack(list, ctx, object)?
-        && mood::is_able_to_attack_specific_object(list, ctx, object, enemy, check_source)?;
+        && mood::is_able_to_attack_specific_object_forced(
+            list,
+            ctx,
+            object,
+            enemy,
+            check_source,
+            forced,
+        )?;
     let weapons = mood::current_weapons(list, ctx, object);
     let mut in_range = false;
     for (i, weapon) in weapons.iter().enumerate() {

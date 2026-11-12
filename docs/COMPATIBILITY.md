@@ -8423,6 +8423,30 @@ validation are not ported.
      16563 and attacked 5949, which failed at 16578 into Outer, GetCrate and
      Return with a draw. 00-31-22's first recorded mismatch moves from 16600
      to 18700.
+251. `ParachuteContain::update` starts with `OpenContain::update`, whose
+     `monitorConditionChanges` redeploys the rider when the chute's model
+     condition changes, and the retail-compatible `OpenContain::addToContain`
+     redeploys once before `onContaining`. With no `FIREPOINT` bones that
+     puts the rider at the chute's position, and `positionRider` then
+     computes its attach offset from there, so the float32 differences
+     round differently (an offset z of 11.9999924, not 12). The port did
+     neither; `ParachuteContain::isEnclosingContainerFor` is also false. In
+     18-13-02, crate 5782 (rider of chute 5783) ended frame 19199 one ulp
+     low in z. 18-13-02's first recorded mismatch moves from 19200 to 19900.
+252. `WeaponSet::getAbleToAttackSpecificObject` does not let stealth
+     prevent a forced attack (`ATTACK_NEW_TARGET_FORCED`,
+     `ATTACK_CONTINUED_TARGET_FORCED`) on an object the source's own
+     controlling player controls (`sameOwnerForceAttack`), nor a forced
+     attack on a disguised `DISGUISER`. The port's check had no attack type,
+     so a stealthed, undetected victim always failed it.
+     `is_able_to_attack_specific_object_forced` now takes whether the attack
+     is forced; `cannotPossiblyAttackObject` (the attack machine's
+     condition), a turret's continued-target check and `groupAttackObject`'s
+     forced rider check pass it. In Golden at frame 27603, player 2 ordered
+     Comanches 7362, 7029 and 5034 to force-attack their own stealthed
+     Stealth Fighter 7468 (taxiing). In range, 7362 and 7029 failed the check
+     on entering aim and went idle, drawing two idle offsets retail never
+     drew. Golden's first recorded mismatch moves from 27700 to 28000.
 
 ## Evidence and limitations
 

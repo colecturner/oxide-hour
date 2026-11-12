@@ -2485,6 +2485,7 @@ pub(super) fn enter_idle(
 ) {
     let now = ctx.frame;
     let offset = ctx.random.inclusive_i32(0, IDLE_COUNTDOWN_DELAY);
+    crate::trace_obj!(now, list.objects[object].id, "enter idle offset {offset}");
     let force_idle_frames = ctx.force_idle_frames;
     let ai = ai_mut(list, object, module);
     ai.reset_next_mood_check_time(now, force_idle_frames);

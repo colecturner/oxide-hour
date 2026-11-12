@@ -634,3 +634,55 @@ fn stealth_from_a_special_power_does_not_stop_the_idle_scan() {
         });
     }
 }
+
+/// `WeaponSet::getAbleToAttackSpecificObject`'s `sameOwnerForceAttack`: a
+/// forced attack on a unit its own player controls is not stopped by that
+/// unit's being stealthed and undetected; an unforced one is, and so is a
+/// forced one on another player's unit.
+#[test]
+fn a_forced_attack_on_ones_own_stealthed_unit_ignores_its_stealth() {
+    use iron_dunes_logic::ai::mood::{
+        is_able_to_attack_specific_object, is_able_to_attack_specific_object_forced,
+    };
+    use iron_dunes_logic::death::status_bit;
+    use iron_dunes_logic::module::CommandSource;
+    with_game(|list, ctx, player1, player2, _player3| {
+        set_enemies(ctx, player1, player2);
+        let hunter = spawn(
+            list,
+            ctx,
+            b"Hunter",
+            team(ctx, player1),
+            [100.0, 100.0, 0.0],
+        );
+        let own = spawn(
+            list,
+            ctx,
+            b"Hunter",
+            team(ctx, player1),
+            [120.0, 100.0, 0.0],
+        );
+        let enemy = spawn(
+            list,
+            ctx,
+            b"Hunter",
+            team(ctx, player2),
+            [100.0, 120.0, 0.0],
+        );
+        for unit in [own, enemy] {
+            list.objects[unit].status |= status_bit("STEALTHED");
+        }
+        let script = CommandSource::Script;
+        let able = |list: &ObjectList, ctx: &NewObjectContext<'_>, victim, forced| {
+            is_able_to_attack_specific_object_forced(list, ctx, hunter, victim, script, forced)
+                .unwrap()
+        };
+        assert!(!is_able_to_attack_specific_object(list, ctx, hunter, own, script).unwrap());
+        assert!(!able(list, ctx, own, false));
+        assert!(able(list, ctx, own, true));
+        assert!(!able(list, ctx, enemy, true));
+        // Once detected, the enemy may be attacked either way.
+        list.objects[enemy].status |= status_bit("DETECTED");
+        assert!(able(list, ctx, enemy, false));
+    });
+}

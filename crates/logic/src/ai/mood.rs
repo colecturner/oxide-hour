@@ -659,6 +659,24 @@ pub fn is_able_to_attack_specific_object(
     victim: usize,
     command_source: CommandSource,
 ) -> io::Result<bool> {
+    is_able_to_attack_specific_object_forced(list, ctx, source, victim, command_source, false)
+}
+
+/// [`is_able_to_attack_specific_object`] for an attack type that may be
+/// forced (`ATTACK_NEW_TARGET_FORCED`, `ATTACK_CONTINUED_TARGET_FORCED`).
+/// A forced attack on something its own controlling player controls
+/// (`sameOwnerForceAttack`), or on a disguised `DISGUISER`, is not
+/// prevented by stealth (`WeaponSet::getAbleToAttackSpecificObject`). The
+/// relationship test's forced exception is still selected by the caller's
+/// command source.
+pub fn is_able_to_attack_specific_object_forced(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    source: usize,
+    victim: usize,
+    command_source: CommandSource,
+    forced: bool,
+) -> io::Result<bool> {
     let (s, v) = (&list.objects[source], &list.objects[victim]);
     if s.effectively_dead
         || v.effectively_dead
@@ -674,7 +692,14 @@ pub fn is_able_to_attack_specific_object(
     if is_kind_of(thing, "UNATTACKABLE") {
         return Ok(false);
     }
-    if s.status & status_bit("IGNORING_STEALTH") == 0
+    let same_owner_force_attack =
+        forced && controlling_player(list, ctx, source) == controlling_player(list, ctx, victim);
+    let forced_on_disguise =
+        forced && is_kind_of(thing, "DISGUISER") && v.status & status_bit("DISGUISED") != 0;
+    let stealth_prevents = s.status & status_bit("IGNORING_STEALTH") == 0
+        && !same_owner_force_attack
+        && !forced_on_disguise;
+    if stealth_prevents
         && v.status & OBJECT_STATUS_STEALTHED != 0
         && v.status & status_bit("DETECTED") == 0
     {
