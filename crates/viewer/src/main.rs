@@ -1,12 +1,17 @@
 //! `iron-dunes-viewer`: play a retail replay headless and draw it from
-//! above, piping the frames to `ffmpeg` (or writing PPM files).
+//! above, piping the frames to `ffmpeg` (or writing PPM files), or watch it
+//! live in a window.
 
-use iron_dunes_data::thing::KIND_OF_NAMES;
-use iron_dunes_logic::object::{NewObjectContext, ObjectList, OBJECT_STATUS_DESTROYED};
-use iron_dunes_map::height_map::WorldHeightMap;
+mod render3d;
+mod scene;
+mod terrain3d;
+mod watch;
+mod watch3d;
+
 use iron_dunes_tools::headless::InstallPaths;
 use iron_dunes_tools::replay::{run_replay_observed, ReplayOptions};
-use iron_dunes_viewer::{darken, player_rgb, render_terrain, Image, MapView, MAP_XY_FACTOR};
+use iron_dunes_viewer::Image;
+use scene::Canvas;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -23,7 +28,25 @@ live object in its player's colour (structures as outlined squares, units
 as discs, projectiles as dots). --out pipes the frames to ffmpeg as an
 H.264 video playing at --speed times real time (default 1); --ppm-dir
 writes one PPM per drawn frame instead. --scale is image pixels per map
-cell (default 3). The run goes on past CRC mismatches.";
+cell (default 3). The run goes on past CRC mismatches.
+
+  iron-dunes-viewer watch <replay.rep> [--from <frame>] [--scale <px per cell>]
+      [--speed <x>] [--screenshot-after <frame> --screenshot <file.png|.ppm>]
+
+Plays the replay in a window at 30 logic frames a second (frames before
+--from run unpaced and undrawn; --scale defaults to 4). Space pauses, `.`
+steps one frame while paused, + and - change the speed (0.25x to 16x),
+the arrows or WASD pan, the mouse wheel zooms, Home resets the view and Esc
+quits. --screenshot writes the window's picture once a frame at or after
+--screenshot-after is shown, then quits.
+
+  iron-dunes-viewer watch3d <replay.rep> [--from <frame>] [--speed <x>]
+      [--height <camera height>] [--screenshot-after <frame> --screenshot <file.png|.ppm>]
+
+Plays the replay in 3D (wgpu): the map's textured terrain under the game's
+camera pitch, water, and every live object as a box in its player's
+colour. WASD or the arrows pan, Q and E turn, the mouse wheel zooms, Home
+resets the camera; Space, `.`, + and - and Esc as for watch.";
 
 struct Args {
     replay: PathBuf,
@@ -36,11 +59,89 @@ struct Args {
     scale: f32,
 }
 
-fn parse_args() -> Result<Args, String> {
+/// The command line.
+enum Mode {
+    Replay(Args),
+    Watch(watch::WatchArgs),
+    Watch3d(watch3d::Watch3dArgs),
+}
+
+fn parse_args() -> Result<Mode, String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.first().map(String::as_str) != Some("replay") || args.len() < 2 {
-        return Err(USAGE.into());
+    match args.first().map(String::as_str) {
+        Some("replay") if args.len() >= 2 => parse_replay(&args).map(Mode::Replay),
+        Some("watch") if args.len() >= 2 => parse_watch(&args).map(Mode::Watch),
+        Some("watch3d") if args.len() >= 2 => parse_watch3d(&args).map(Mode::Watch3d),
+        _ => Err(USAGE.into()),
     }
+}
+
+fn number(args: &[String], i: usize) -> Result<f64, String> {
+    let value = args.get(i + 1).ok_or(USAGE)?;
+    value
+        .parse::<f64>()
+        .map_err(|e| format!("{}: {e}", args[i]))
+}
+
+fn parse_watch(args: &[String]) -> Result<watch::WatchArgs, String> {
+    let mut parsed = watch::WatchArgs {
+        replay: PathBuf::from(&args[1]),
+        from: 0,
+        scale: 4.0,
+        speed: 1.0,
+        screenshot_after: None,
+        screenshot: None,
+    };
+    let mut i = 2;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--from" => parsed.from = number(args, i)? as u32,
+            "--scale" => parsed.scale = number(args, i)? as f32,
+            "--speed" => parsed.speed = number(args, i)? as f32,
+            "--screenshot-after" => parsed.screenshot_after = Some(number(args, i)? as u32),
+            "--screenshot" => {
+                parsed.screenshot = Some(PathBuf::from(args.get(i + 1).ok_or(USAGE)?));
+            }
+            _ => return Err(USAGE.into()),
+        }
+        i += 2;
+    }
+    if parsed.speed <= 0.0 || parsed.scale <= 0.0 {
+        return Err("--speed and --scale must be positive".into());
+    }
+    if parsed.screenshot.is_some() != parsed.screenshot_after.is_some() {
+        return Err("--screenshot and --screenshot-after go together".into());
+    }
+    parsed.speed = watch::clamp_speed(parsed.speed);
+    Ok(parsed)
+}
+
+fn parse_watch3d(args: &[String]) -> Result<watch3d::Watch3dArgs, String> {
+    // `--height` is the camera's starting height; the rest is watch's.
+    let mut rest = Vec::with_capacity(args.len());
+    let mut height = None;
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--height" {
+            height = Some(number(args, i)? as f32);
+            i += 2;
+        } else {
+            rest.push(args[i].clone());
+            i += 1;
+        }
+    }
+    let w = parse_watch(&rest)?;
+    Ok(watch3d::Watch3dArgs {
+        replay: w.replay,
+        from: w.from,
+        speed: w.speed,
+        height: height.filter(|h| *h > 0.0),
+        screenshot_after: w.screenshot_after,
+        screenshot: w.screenshot,
+    })
+}
+
+fn parse_replay(args: &[String]) -> Result<Args, String> {
     let mut parsed = Args {
         replay: PathBuf::from(&args[1]),
         out: None,
@@ -54,15 +155,14 @@ fn parse_args() -> Result<Args, String> {
     let mut i = 2;
     while i < args.len() {
         let value = args.get(i + 1).ok_or(USAGE)?;
-        let number = |v: &str| v.parse::<f64>().map_err(|e| format!("{}: {e}", args[i]));
         match args[i].as_str() {
             "--out" => parsed.out = Some(PathBuf::from(value)),
             "--ppm-dir" => parsed.ppm_dir = Some(PathBuf::from(value)),
-            "--from" => parsed.from = number(value)? as u32,
-            "--until" => parsed.until = Some(number(value)? as u32),
-            "--every" => parsed.every = (number(value)? as u32).max(1),
-            "--speed" => parsed.speed = number(value)? as f32,
-            "--scale" => parsed.scale = number(value)? as f32,
+            "--from" => parsed.from = number(args, i)? as u32,
+            "--until" => parsed.until = Some(number(args, i)? as u32),
+            "--every" => parsed.every = (number(args, i)? as u32).max(1),
+            "--speed" => parsed.speed = number(args, i)? as f32,
+            "--scale" => parsed.scale = number(args, i)? as f32,
             _ => return Err(USAGE.into()),
         }
         i += 2;
@@ -141,118 +241,6 @@ impl Sink {
     }
 }
 
-fn kind_bit(name: &str) -> u128 {
-    1 << KIND_OF_NAMES
-        .iter()
-        .position(|kind| *kind == name)
-        .expect("a KindOf name")
-}
-
-/// The fixed state of the drawing: the view and the terrain under it.
-struct Canvas {
-    view: MapView,
-    terrain: Image,
-}
-
-impl Canvas {
-    fn new(height_map: &WorldHeightMap, ctx: &NewObjectContext<'_>, scale: f32) -> Self {
-        let (cells_x, cells_y) = height_map.boundaries.first().copied().unwrap_or((
-            height_map.width - 2 * height_map.border_size,
-            height_map.height - 2 * height_map.border_size,
-        ));
-        let mut view = MapView {
-            border: height_map.border_size,
-            cells_x,
-            cells_y,
-            scale,
-        };
-        // yuv420p needs even sides; trim a cell's fraction if needed.
-        while !view.width().is_multiple_of(2) {
-            view.cells_x -= 1;
-        }
-        while !view.height().is_multiple_of(2) {
-            view.cells_y -= 1;
-        }
-        let terrain = ctx.terrain;
-        let terrain = render_terrain(
-            &view,
-            |x, y| terrain.map_or(0.0, |t| t.ground_height(x, y)),
-            |x, y| terrain.is_some_and(|t| t.is_underwater(x, y).unwrap_or(false)),
-        );
-        Self { view, terrain }
-    }
-
-    fn draw(
-        &self,
-        list: &ObjectList,
-        ctx: &NewObjectContext<'_>,
-        frame: u32,
-        progress: f32,
-    ) -> Image {
-        let mut image = self.terrain.clone();
-        let (structure, projectile, shrub) = (
-            kind_bit("STRUCTURE"),
-            kind_bit("PROJECTILE"),
-            kind_bit("SHRUBBERY") | kind_bit("OPTIMIZED_TREE"),
-        );
-        let air = kind_bit("AIRCRAFT");
-        let px_per_world = self.view.scale / MAP_XY_FACTOR;
-        // Back to front: trees, structures, ground units, aircraft, shots.
-        for pass in 0..5 {
-            for &index in &list.registered {
-                let object = &list.objects[index];
-                if object.status & OBJECT_STATUS_DESTROYED != 0 || object.contained_by.is_some() {
-                    continue;
-                }
-                let kind = ctx.things.templates[object.template].kind_of;
-                let layer = if kind & shrub != 0 {
-                    0
-                } else if kind & structure != 0 {
-                    1
-                } else if kind & projectile != 0 {
-                    4
-                } else if kind & air != 0 {
-                    3
-                } else {
-                    2
-                };
-                if layer != pass {
-                    continue;
-                }
-                let team = &ctx.teams.teams[object.team];
-                let owner = ctx.teams.prototypes[team.prototype].owner;
-                let rgb = ctx
-                    .players
-                    .players
-                    .get(owner)
-                    .map_or([150, 150, 150], |p| player_rgb(p.color));
-                let (x, y) = self.view.to_pixel(object.position[0], object.position[1]);
-                let radius = object.geometry.major_radius * px_per_world;
-                match layer {
-                    0 => image.fill_circle(x, y, radius.min(1.5), [58, 82, 44]),
-                    1 => image.fill_square(x, y, radius, rgb, Some(darken(rgb))),
-                    4 => image.fill_circle(x, y, 0.8, [255, 236, 120]),
-                    _ => {
-                        image.fill_circle(x, y, radius.max(1.5) + 0.8, darken(rgb));
-                        image.fill_circle(x, y, radius.max(1.5), rgb);
-                    }
-                }
-            }
-        }
-        let text_size = (self.view.scale.round() as i32 - 1).max(2);
-        let seconds = frame / 30;
-        let label = format!("{frame} {}:{:02}", seconds / 60, seconds % 60);
-        image.draw_text(4, 4, text_size, &label, [255, 255, 255]);
-        let bar = (image.width as f32 * progress.clamp(0.0, 1.0)) as i32;
-        for x in 0..bar {
-            for dy in 1..=2 {
-                image.set(x, image.height as i32 - dy, [255, 255, 255]);
-            }
-        }
-        image
-    }
-}
-
 fn run(args: &Args) -> io::Result<()> {
     let paths = InstallPaths::from_env()?;
     let user_data_root = std::env::var_os("IRON_DUNES_REPLAY_CORPUS")
@@ -308,14 +296,16 @@ fn run(args: &Args) -> io::Result<()> {
 }
 
 fn main() -> std::process::ExitCode {
-    let args = match parse_args() {
-        Ok(args) => args,
+    let result = match parse_args() {
+        Ok(Mode::Replay(args)) => run(&args),
+        Ok(Mode::Watch(args)) => watch::watch(args),
+        Ok(Mode::Watch3d(args)) => watch3d::watch3d(args),
         Err(message) => {
             eprintln!("{message}");
             return std::process::ExitCode::from(2);
         }
     };
-    match run(&args) {
+    match result {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("error: {error}");

@@ -6,5 +6,6 @@ pub mod game_info;
 pub mod ini;
 pub mod replay;
 pub mod save_game;
+pub mod texture;
 pub mod vfs;
 pub mod w3d;

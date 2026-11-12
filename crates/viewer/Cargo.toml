@@ -7,9 +7,14 @@ publish.workspace = true
 
 [dependencies]
 iron-dunes-data = { path = "../game-data" }
+iron-dunes-formats = { path = "../formats" }
 iron-dunes-logic = { path = "../logic" }
 iron-dunes-map = { path = "../map" }
 iron-dunes-tools = { path = "../port-tools" }
+pollster = "0.4.0"
+softbuffer = "0.4.8"
+wgpu = "25.0.2"
+winit = "0.30.13"
 
 [lints]
 workspace = true

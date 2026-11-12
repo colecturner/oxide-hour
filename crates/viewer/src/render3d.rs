@@ -1,0 +1,891 @@
+//! The 3D view's GPU side (wgpu): the textured terrain, a translucent water
+//! sheet and the objects as lit, coloured boxes, under a camera looking
+//! down at `CameraPitch` with a 50 degree horizontal field of view, as
+//! `W3DView` sets it up.
+
+use crate::terrain3d::{Atlas, Mesh, ATLAS_COLUMNS, NO_TILE, VERTEX_BYTES};
+use std::io;
+use std::sync::Arc;
+use winit::window::Window;
+
+/// One object's box: centre, half extents, angle about z, colour.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BoxInstance {
+    pub center: [f32; 3],
+    pub half: [f32; 3],
+    pub angle: f32,
+    pub colour: [f32; 3],
+}
+
+const INSTANCE_BYTES: u64 = 10 * 4;
+const GLOBALS_BYTES: u64 = 96;
+const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+
+const SHADER: &str = r"
+struct Globals {
+    view_proj: mat4x4<f32>,
+    // atlas columns, atlas rows, unused, 1 when the target is sRGB.
+    atlas: vec4<f32>,
+    // the sun's direction (towards it), unused.
+    sun: vec4<f32>,
+};
+@group(0) @binding(0) var<uniform> g: Globals;
+@group(0) @binding(1) var atlas_texture: texture_2d<f32>;
+@group(0) @binding(2) var atlas_sampler: sampler;
+
+fn to_target(c: vec3<f32>) -> vec3<f32> {
+    // The original drew in gamma space; an sRGB target would encode again.
+    if (g.atlas.w > 0.5) {
+        return pow(c, vec3<f32>(2.2));
+    }
+    return c;
+}
+
+struct TerrainOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) light: vec3<f32>,
+    @location(1) base_uv: vec2<f32>,
+    @location(2) blend_uv: vec2<f32>,
+    @location(3) alpha: f32,
+    @location(4) @interpolate(flat) base_tile: u32,
+    @location(5) @interpolate(flat) blend_tile: u32,
+};
+
+@vertex
+fn terrain_vs(
+    @location(0) position: vec3<f32>,
+    @location(1) light: vec3<f32>,
+    @location(2) base_uv: vec2<f32>,
+    @location(3) blend_uv: vec2<f32>,
+    @location(4) alpha: f32,
+    @location(5) base_tile: u32,
+    @location(6) blend_tile: u32,
+) -> TerrainOut {
+    var out: TerrainOut;
+    out.clip = g.view_proj * vec4<f32>(position, 1.0);
+    out.light = light;
+    out.base_uv = base_uv;
+    out.blend_uv = blend_uv;
+    out.alpha = alpha;
+    out.base_tile = base_tile;
+    out.blend_tile = blend_tile;
+    return out;
+}
+
+// The tile's place in the atlas, kept inside the tile by half the
+// sampler's footprint (`footprint` texels of the tile) so distant mips and
+// anisotropic taps do not reach the neighbouring tiles.
+fn atlas_uv(tile: u32, uv: vec2<f32>, footprint: f32) -> vec2<f32> {
+    let t = select(tile, 0u, tile == 0xffffffffu);
+    let columns = u32(g.atlas.x);
+    let inset = min(0.5 * max(footprint, 1.0) / 64.0, 0.5);
+    let c = clamp(uv, vec2<f32>(inset), vec2<f32>(1.0 - inset));
+    return vec2<f32>((f32(t % columns) + c.x) / g.atlas.x, (f32(t / columns) + c.y) / g.atlas.y);
+}
+
+fn footprint(uv: vec2<f32>) -> f32 {
+    let dx = dpdx(uv * 64.0);
+    let dy = dpdy(uv * 64.0);
+    return max(length(dx), length(dy));
+}
+
+@fragment
+fn terrain_fs(v: TerrainOut) -> @location(0) vec4<f32> {
+    let grey = vec3<f32>(0.5);
+    let base_uv = atlas_uv(v.base_tile, v.base_uv, footprint(v.base_uv));
+    let blend_uv = atlas_uv(v.blend_tile, v.blend_uv, footprint(v.blend_uv));
+    // The level of detail from the unclamped coordinates, so the clamp's
+    // flat edge does not drop to the top level.
+    let base_sample = textureSampleGrad(atlas_texture, atlas_sampler, base_uv,
+        dpdx(v.base_uv) / g.atlas.xy, dpdy(v.base_uv) / g.atlas.xy).rgb;
+    let blend_sample = textureSampleGrad(atlas_texture, atlas_sampler, blend_uv,
+        dpdx(v.blend_uv) / g.atlas.xy, dpdy(v.blend_uv) / g.atlas.xy).rgb;
+    let base = select(base_sample, grey, v.base_tile == 0xffffffffu);
+    let blend = select(blend_sample, base, v.blend_tile == 0xffffffffu);
+    let colour = mix(base, blend, v.alpha) * v.light;
+    return vec4<f32>(to_target(colour), 1.0);
+}
+
+struct BoxOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) colour: vec3<f32>,
+};
+
+@vertex
+fn box_vs(
+    @location(0) corner: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) center: vec3<f32>,
+    @location(3) half: vec3<f32>,
+    @location(4) angle: f32,
+    @location(5) colour: vec3<f32>,
+) -> BoxOut {
+    let c = cos(angle);
+    let s = sin(angle);
+    let local = corner * half;
+    let world = center + vec3<f32>(c * local.x - s * local.y, s * local.x + c * local.y, local.z);
+    let n = vec3<f32>(c * normal.x - s * normal.y, s * normal.x + c * normal.y, normal.z);
+    var out: BoxOut;
+    out.clip = g.view_proj * vec4<f32>(world, 1.0);
+    let shade = 0.45 + 0.55 * max(dot(n, g.sun.xyz), 0.0);
+    out.colour = colour * shade;
+    return out;
+}
+
+@fragment
+fn box_fs(v: BoxOut) -> @location(0) vec4<f32> {
+    return vec4<f32>(to_target(v.colour), 1.0);
+}
+
+@vertex
+fn water_vs(@location(0) position: vec3<f32>) -> @builtin(position) vec4<f32> {
+    return g.view_proj * vec4<f32>(position, 1.0);
+}
+
+@fragment
+fn water_fs() -> @location(0) vec4<f32> {
+    return vec4<f32>(to_target(vec3<f32>(0.18, 0.33, 0.52)), 0.62);
+}
+";
+
+/// The unit cube's 36 corners (-1..1 in x and y, 0..2 in z, so a box
+/// stands on its centre's ground point), each with its face normal.
+fn cube() -> Vec<u8> {
+    let faces: [([f32; 3], [[f32; 3]; 4]); 6] = [
+        (
+            [0.0, 0.0, 1.0],
+            [[-1., -1., 2.], [1., -1., 2.], [1., 1., 2.], [-1., 1., 2.]],
+        ),
+        (
+            [0.0, 0.0, -1.0],
+            [[-1., 1., 0.], [1., 1., 0.], [1., -1., 0.], [-1., -1., 0.]],
+        ),
+        (
+            [1.0, 0.0, 0.0],
+            [[1., -1., 0.], [1., 1., 0.], [1., 1., 2.], [1., -1., 2.]],
+        ),
+        (
+            [-1.0, 0.0, 0.0],
+            [[-1., 1., 0.], [-1., -1., 0.], [-1., -1., 2.], [-1., 1., 2.]],
+        ),
+        (
+            [0.0, 1.0, 0.0],
+            [[1., 1., 0.], [-1., 1., 0.], [-1., 1., 2.], [1., 1., 2.]],
+        ),
+        (
+            [0.0, -1.0, 0.0],
+            [[-1., -1., 0.], [1., -1., 0.], [1., -1., 2.], [-1., -1., 2.]],
+        ),
+    ];
+    let mut out = Vec::new();
+    for (normal, quad) in faces {
+        for i in [0, 1, 2, 0, 2, 3] {
+            for v in quad[i].iter().chain(&normal) {
+                out.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+    }
+    out
+}
+
+fn other(error: impl std::fmt::Display) -> io::Error {
+    io::Error::other(error.to_string())
+}
+
+/// What the GPU holds for one map.
+struct MapBuffers {
+    terrain_vertices: wgpu::Buffer,
+    terrain_indices: wgpu::Buffer,
+    terrain_index_count: u32,
+    water_vertices: wgpu::Buffer,
+    water_vertex_count: u32,
+    bind_group: wgpu::BindGroup,
+    atlas_rows: f32,
+}
+
+pub struct Renderer {
+    surface: wgpu::Surface<'static>,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    config: wgpu::SurfaceConfiguration,
+    srgb: bool,
+    depth: wgpu::TextureView,
+    globals: wgpu::Buffer,
+    layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+    terrain_pipeline: wgpu::RenderPipeline,
+    box_pipeline: wgpu::RenderPipeline,
+    water_pipeline: wgpu::RenderPipeline,
+    cube: wgpu::Buffer,
+    instances: wgpu::Buffer,
+    instance_capacity: u64,
+    instance_count: u32,
+    map: Option<MapBuffers>,
+}
+
+fn depth_view(device: &wgpu::Device, width: u32, height: u32) -> wgpu::TextureView {
+    device
+        .create_texture(&wgpu::TextureDescriptor {
+            label: Some("depth"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: DEPTH,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        })
+        .create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+impl Renderer {
+    pub fn new(window: Arc<Window>) -> io::Result<Self> {
+        let size = window.inner_size();
+        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
+        let surface = instance.create_surface(window).map_err(other)?;
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: Some(&surface),
+            force_fallback_adapter: false,
+        }))
+        .map_err(other)?;
+        let info = adapter.get_info();
+        eprintln!("GPU: {} ({:?})", info.name, info.backend);
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
+                .map_err(other)?;
+        let caps = surface.get_capabilities(&adapter);
+        let format = caps
+            .formats
+            .iter()
+            .copied()
+            .find(|f| !f.is_srgb())
+            .unwrap_or(caps.formats[0]);
+        let config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format,
+            width: size.width.max(1),
+            height: size.height.max(1),
+            present_mode: wgpu::PresentMode::AutoVsync,
+            desired_maximum_frame_latency: 2,
+            alpha_mode: caps.alpha_modes[0],
+            view_formats: vec![],
+        };
+        surface.configure(&device, &config);
+        let depth = depth_view(&device, config.width, config.height);
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("viewer"),
+            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+        });
+        let globals = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("globals"),
+            size: GLOBALS_BYTES,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("globals"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("atlas"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::FilterMode::Linear,
+            anisotropy_clamp: 8,
+            ..Default::default()
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("viewer"),
+            bind_group_layouts: &[&layout],
+            push_constant_ranges: &[],
+        });
+        let depth_state = |write: bool| wgpu::DepthStencilState {
+            format: DEPTH,
+            depth_write_enabled: write,
+            depth_compare: wgpu::CompareFunction::LessEqual,
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        };
+        let pipeline = |label: &str,
+                        vs: &str,
+                        fs: &str,
+                        buffers: &[wgpu::VertexBufferLayout<'_>],
+                        blend: Option<wgpu::BlendState>,
+                        write_depth: bool| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some(vs),
+                    compilation_options: Default::default(),
+                    buffers,
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some(fs),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: Some(depth_state(write_depth)),
+                multisample: wgpu::MultisampleState::default(),
+                multiview: None,
+                cache: None,
+            })
+        };
+        let terrain_attributes = wgpu::vertex_attr_array![
+            0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32x2,
+            4 => Float32, 5 => Uint32, 6 => Uint32
+        ];
+        let terrain_pipeline = pipeline(
+            "terrain",
+            "terrain_vs",
+            "terrain_fs",
+            &[wgpu::VertexBufferLayout {
+                array_stride: VERTEX_BYTES as u64,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &terrain_attributes,
+            }],
+            None,
+            true,
+        );
+        let cube_attributes = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
+        let instance_attributes = wgpu::vertex_attr_array![
+            2 => Float32x3, 3 => Float32x3, 4 => Float32, 5 => Float32x3
+        ];
+        let box_pipeline = pipeline(
+            "boxes",
+            "box_vs",
+            "box_fs",
+            &[
+                wgpu::VertexBufferLayout {
+                    array_stride: 24,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &cube_attributes,
+                },
+                wgpu::VertexBufferLayout {
+                    array_stride: INSTANCE_BYTES,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &instance_attributes,
+                },
+            ],
+            None,
+            true,
+        );
+        let water_attributes = wgpu::vertex_attr_array![0 => Float32x3];
+        let water_pipeline = pipeline(
+            "water",
+            "water_vs",
+            "water_fs",
+            &[wgpu::VertexBufferLayout {
+                array_stride: 12,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &water_attributes,
+            }],
+            Some(wgpu::BlendState::ALPHA_BLENDING),
+            false,
+        );
+        let cube_bytes = cube();
+        let cube = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("cube"),
+            size: cube_bytes.len() as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&cube, 0, &cube_bytes);
+        let instance_capacity = 1024;
+        let instances = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("instances"),
+            size: instance_capacity * INSTANCE_BYTES,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        Ok(Self {
+            surface,
+            device,
+            queue,
+            srgb: format.is_srgb(),
+            config,
+            depth,
+            globals,
+            layout,
+            sampler,
+            terrain_pipeline,
+            box_pipeline,
+            water_pipeline,
+            cube,
+            instances,
+            instance_capacity,
+            instance_count: 0,
+            map: None,
+        })
+    }
+
+    pub fn resize(&mut self, width: u32, height: u32) {
+        if width == 0 || height == 0 {
+            return;
+        }
+        self.config.width = width;
+        self.config.height = height;
+        self.surface.configure(&self.device, &self.config);
+        self.depth = depth_view(&self.device, width, height);
+    }
+
+    pub fn size(&self) -> (u32, u32) {
+        (self.config.width, self.config.height)
+    }
+
+    fn buffer(&self, label: &str, bytes: &[u8], usage: wgpu::BufferUsages) -> wgpu::Buffer {
+        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label),
+            size: (bytes.len() as u64).max(4).next_multiple_of(4),
+            usage: usage | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut padded = bytes.to_vec();
+        padded.resize(padded.len().next_multiple_of(4), 0);
+        self.queue.write_buffer(&buffer, 0, &padded);
+        buffer
+    }
+
+    /// Hands the GPU the map's terrain, atlas and water triangles.
+    pub fn set_map(&mut self, mesh: &Mesh, atlas: &Atlas, water: &[[f32; 3]]) {
+        let mut vertex_bytes = Vec::with_capacity(mesh.vertices.len() * VERTEX_BYTES);
+        for v in &mesh.vertices {
+            v.write(&mut vertex_bytes);
+        }
+        let index_bytes: Vec<u8> = mesh.indices.iter().flat_map(|i| i.to_le_bytes()).collect();
+        let water_bytes: Vec<u8> = water
+            .iter()
+            .flatten()
+            .flat_map(|v| v.to_le_bytes())
+            .collect();
+        let (width, height, _) = atlas.levels[0];
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("atlas"),
+            size: wgpu::Extent3d {
+                width: width as u32,
+                height: height as u32,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: atlas.levels.len() as u32,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        for (level, (w, h, pixels)) in atlas.levels.iter().enumerate() {
+            self.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &texture,
+                    mip_level: level as u32,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                pixels,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(*w as u32 * 4),
+                    rows_per_image: Some(*h as u32),
+                },
+                wgpu::Extent3d {
+                    width: *w as u32,
+                    height: *h as u32,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("globals"),
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.globals.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+            ],
+        });
+        self.map = Some(MapBuffers {
+            terrain_vertices: self.buffer("terrain", &vertex_bytes, wgpu::BufferUsages::VERTEX),
+            terrain_indices: self.buffer(
+                "terrain indices",
+                &index_bytes,
+                wgpu::BufferUsages::INDEX,
+            ),
+            terrain_index_count: mesh.indices.len() as u32,
+            water_vertices: self.buffer("water", &water_bytes, wgpu::BufferUsages::VERTEX),
+            water_vertex_count: water.len() as u32,
+            bind_group,
+            atlas_rows: atlas.rows as f32,
+        });
+        let _ = NO_TILE;
+    }
+
+    /// The objects' boxes for the next draws.
+    pub fn set_boxes(&mut self, boxes: &[BoxInstance]) {
+        let needed = boxes.len() as u64;
+        if needed > self.instance_capacity {
+            self.instance_capacity = needed.next_power_of_two();
+            self.instances = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("instances"),
+                size: self.instance_capacity * INSTANCE_BYTES,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+        }
+        let mut bytes = Vec::with_capacity(boxes.len() * INSTANCE_BYTES as usize);
+        for b in boxes {
+            for v in b
+                .center
+                .iter()
+                .chain(&b.half)
+                .chain(std::iter::once(&b.angle))
+                .chain(&b.colour)
+            {
+                bytes.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+        if !bytes.is_empty() {
+            self.queue.write_buffer(&self.instances, 0, &bytes);
+        }
+        self.instance_count = boxes.len() as u32;
+    }
+
+    fn encode(&self, target: &wgpu::TextureView, view_proj: &[f32; 16]) -> wgpu::CommandBuffer {
+        let mut globals = Vec::with_capacity(GLOBALS_BYTES as usize);
+        let rows = self.map.as_ref().map_or(1.0, |m| m.atlas_rows);
+        let sun = {
+            let s: [f32; 3] = [0.45, -0.35, 0.82];
+            let l = (s[0] * s[0] + s[1] * s[1] + s[2] * s[2]).sqrt();
+            s.map(|c| c / l)
+        };
+        for v in view_proj
+            .iter()
+            .chain(&[
+                ATLAS_COLUMNS as f32,
+                rows,
+                0.0,
+                if self.srgb { 1.0 } else { 0.0 },
+            ])
+            .chain(&[sun[0], sun[1], sun[2], 0.0])
+        {
+            globals.extend_from_slice(&v.to_le_bytes());
+        }
+        self.queue.write_buffer(&self.globals, 0, &globals);
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("frame"),
+            });
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("frame"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                            r: 0.05,
+                            g: 0.06,
+                            b: 0.08,
+                            a: 1.0,
+                        }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.depth,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+            if let Some(map) = &self.map {
+                pass.set_bind_group(0, &map.bind_group, &[]);
+                pass.set_pipeline(&self.terrain_pipeline);
+                pass.set_vertex_buffer(0, map.terrain_vertices.slice(..));
+                pass.set_index_buffer(map.terrain_indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..map.terrain_index_count, 0, 0..1);
+                if self.instance_count > 0 {
+                    pass.set_pipeline(&self.box_pipeline);
+                    pass.set_vertex_buffer(0, self.cube.slice(..));
+                    pass.set_vertex_buffer(1, self.instances.slice(..));
+                    pass.draw(0..36, 0..self.instance_count);
+                }
+                if map.water_vertex_count > 0 {
+                    pass.set_pipeline(&self.water_pipeline);
+                    pass.set_vertex_buffer(0, map.water_vertices.slice(..));
+                    pass.draw(0..map.water_vertex_count, 0..1);
+                }
+            }
+        }
+        encoder.finish()
+    }
+
+    /// Draws a frame to the window; with `capture`, also reads it back as
+    /// RGB8 rows, top first.
+    pub fn draw(
+        &mut self,
+        view_proj: &[f32; 16],
+        capture: bool,
+    ) -> io::Result<Option<(usize, usize, Vec<u8>)>> {
+        let frame = match self.surface.get_current_texture() {
+            Ok(frame) => frame,
+            Err(wgpu::SurfaceError::Outdated | wgpu::SurfaceError::Lost) => {
+                self.surface.configure(&self.device, &self.config);
+                return Ok(None);
+            }
+            Err(wgpu::SurfaceError::Timeout) => return Ok(None),
+            Err(error) => return Err(other(error)),
+        };
+        let view = frame
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let commands = self.encode(&view, view_proj);
+        let readback = capture.then(|| {
+            let (w, h) = (self.config.width, self.config.height);
+            // The surface may not allow copies: draw again to a texture.
+            let offscreen = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("screenshot"),
+                size: wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: self.config.format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            });
+            let offscreen_commands = self.encode(
+                &offscreen.create_view(&wgpu::TextureViewDescriptor::default()),
+                view_proj,
+            );
+            let row = (w * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+            let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("screenshot"),
+                size: u64::from(row * h),
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            let mut encoder = self
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("copy"),
+                });
+            encoder.copy_texture_to_buffer(
+                offscreen.as_image_copy(),
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &buffer,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(row),
+                        rows_per_image: Some(h),
+                    },
+                },
+                wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+            );
+            (buffer, row, w, h, offscreen_commands, encoder.finish())
+        });
+        match readback {
+            None => {
+                self.queue.submit([commands]);
+                frame.present();
+                Ok(None)
+            }
+            Some((buffer, row, w, h, offscreen_commands, copy)) => {
+                self.queue.submit([commands, offscreen_commands, copy]);
+                let slice = buffer.slice(..);
+                slice.map_async(wgpu::MapMode::Read, |_| {});
+                self.device.poll(wgpu::PollType::Wait).map_err(other)?;
+                let data = slice.get_mapped_range();
+                let bgra = matches!(
+                    self.config.format,
+                    wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
+                );
+                let mut rgb = Vec::with_capacity((w * h * 3) as usize);
+                for y in 0..h {
+                    let line = &data[(y * row) as usize..][..(w * 4) as usize];
+                    for p in line.as_chunks::<4>().0 {
+                        if bgra {
+                            rgb.extend_from_slice(&[p[2], p[1], p[0]]);
+                        } else {
+                            rgb.extend_from_slice(&p[..3]);
+                        }
+                    }
+                }
+                drop(data);
+                buffer.unmap();
+                frame.present();
+                Ok(Some((w as usize, h as usize, rgb)))
+            }
+        }
+    }
+}
+
+/// A column-major 4x4 matrix product `a * b`.
+pub fn mul(a: &[f32; 16], b: &[f32; 16]) -> [f32; 16] {
+    let mut out = [0.0; 16];
+    for c in 0..4 {
+        for r in 0..4 {
+            out[c * 4 + r] = (0..4).map(|k| a[k * 4 + r] * b[c * 4 + k]).sum();
+        }
+    }
+    out
+}
+
+fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn unit(v: [f32; 3]) -> [f32; 3] {
+    let l = dot(v, v).sqrt();
+    v.map(|c| c / l)
+}
+
+/// A right-handed look-at view matrix.
+pub fn look_at(eye: [f32; 3], target: [f32; 3], up: [f32; 3]) -> [f32; 16] {
+    let f = unit(sub(target, eye));
+    let s = unit(cross(f, up));
+    let u = cross(s, f);
+    [
+        s[0],
+        u[0],
+        -f[0],
+        0.0,
+        s[1],
+        u[1],
+        -f[1],
+        0.0,
+        s[2],
+        u[2],
+        -f[2],
+        0.0,
+        -dot(s, eye),
+        -dot(u, eye),
+        dot(f, eye),
+        1.0,
+    ]
+}
+
+/// A right-handed perspective projection to wgpu's 0..1 depth, from the
+/// horizontal field of view.
+pub fn perspective(horizontal_fov: f32, aspect: f32, near: f32, far: f32) -> [f32; 16] {
+    let tan_x = (horizontal_fov / 2.0).tan();
+    let tan_y = tan_x / aspect;
+    let (sx, sy) = (1.0 / tan_x, 1.0 / tan_y);
+    let a = far / (near - far);
+    [
+        sx,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        sy,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        a,
+        -1.0,
+        0.0,
+        0.0,
+        a * near,
+        0.0,
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn apply(m: &[f32; 16], p: [f32; 3]) -> [f32; 3] {
+        let v = [p[0], p[1], p[2], 1.0];
+        let o: Vec<f32> = (0..4)
+            .map(|r| (0..4).map(|k| m[k * 4 + r] * v[k]).sum())
+            .collect();
+        [o[0] / o[3], o[1] / o[3], o[2] / o[3]]
+    }
+
+    #[test]
+    fn the_camera_puts_its_target_in_the_middle_of_the_screen() {
+        let view = look_at([0.0, -100.0, 100.0], [0.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+        let proj = perspective(50f32.to_radians(), 1.5, 1.0, 1000.0);
+        let m = mul(&proj, &view);
+        let centre = apply(&m, [0.0, 0.0, 0.0]);
+        assert!(centre[0].abs() < 1e-5 && centre[1].abs() < 1e-5);
+        assert!(centre[2] > 0.0 && centre[2] < 1.0);
+        // +x is right of the screen, and farther +y is higher up it.
+        assert!(apply(&m, [10.0, 0.0, 0.0])[0] > 0.0);
+        assert!(apply(&m, [0.0, 10.0, 0.0])[1] > 0.0);
+    }
+}

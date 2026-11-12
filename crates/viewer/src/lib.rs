@@ -262,9 +262,236 @@ pub fn darken(rgb: [u8; 3]) -> [u8; 3] {
     rgb.map(|c| c / 3)
 }
 
+/// What part of a drawn frame a window shows: `zoom` times the scale that
+/// fits the whole frame in the window, centred on the frame point
+/// `centre` (frame pixels).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Viewport {
+    pub zoom: f32,
+    pub centre: (f32, f32),
+}
+
+impl Viewport {
+    /// The whole frame, centred.
+    pub fn fitted(frame: (usize, usize)) -> Self {
+        Self {
+            zoom: 1.0,
+            centre: (frame.0 as f32 / 2.0, frame.1 as f32 / 2.0),
+        }
+    }
+
+    /// Window pixels per frame pixel.
+    pub fn scale(&self, window: (usize, usize), frame: (usize, usize)) -> f32 {
+        let fit =
+            (window.0 as f32 / frame.0.max(1) as f32).min(window.1 as f32 / frame.1.max(1) as f32);
+        fit * self.zoom
+    }
+
+    /// The frame point under window point `(wx, wy)`.
+    pub fn to_frame(
+        &self,
+        wx: f32,
+        wy: f32,
+        window: (usize, usize),
+        frame: (usize, usize),
+    ) -> (f32, f32) {
+        let s = self.scale(window, frame);
+        (
+            self.centre.0 + (wx - window.0 as f32 / 2.0) / s,
+            self.centre.1 + (wy - window.1 as f32 / 2.0) / s,
+        )
+    }
+
+    /// Multiply the zoom by `factor` (kept within 1x to 32x), keeping the
+    /// frame point under window point `(wx, wy)` where it is.
+    pub fn zoom_at(
+        &mut self,
+        factor: f32,
+        wx: f32,
+        wy: f32,
+        window: (usize, usize),
+        frame: (usize, usize),
+    ) {
+        let before = self.to_frame(wx, wy, window, frame);
+        self.zoom = (self.zoom * factor).clamp(1.0, 32.0);
+        let after = self.to_frame(wx, wy, window, frame);
+        self.centre.0 += before.0 - after.0;
+        self.centre.1 += before.1 - after.1;
+        self.clamp_centre(frame);
+    }
+
+    /// Move the view by `(dx, dy)` window widths/heights.
+    pub fn pan(&mut self, dx: f32, dy: f32, window: (usize, usize), frame: (usize, usize)) {
+        let s = self.scale(window, frame);
+        self.centre.0 += dx * window.0 as f32 / s;
+        self.centre.1 += dy * window.1 as f32 / s;
+        self.clamp_centre(frame);
+    }
+
+    fn clamp_centre(&mut self, frame: (usize, usize)) {
+        self.centre.0 = self.centre.0.clamp(0.0, frame.0 as f32);
+        self.centre.1 = self.centre.1.clamp(0.0, frame.1 as f32);
+    }
+
+    /// Draw `frame` into a window buffer of `0x00RRGGBB` pixels, nearest
+    /// frame pixel for each window pixel, `background` outside the frame.
+    pub fn blit(&self, frame: &Image, window: (usize, usize), out: &mut [u32], background: u32) {
+        let size = (frame.width, frame.height);
+        let s = self.scale(window, size);
+        let x0 = self.centre.0 - window.0 as f32 / 2.0 / s;
+        let y0 = self.centre.1 - window.1 as f32 / 2.0 / s;
+        let columns: Vec<Option<usize>> = (0..window.0)
+            .map(|wx| {
+                let fx = (x0 + (wx as f32 + 0.5) / s).floor();
+                (fx >= 0.0 && (fx as usize) < frame.width).then_some(fx as usize)
+            })
+            .collect();
+        for wy in 0..window.1 {
+            let row = &mut out[wy * window.0..(wy + 1) * window.0];
+            let fy = (y0 + (wy as f32 + 0.5) / s).floor();
+            if fy < 0.0 || fy as usize >= frame.height {
+                row.fill(background);
+                continue;
+            }
+            let base = fy as usize * frame.width;
+            for (pixel, column) in row.iter_mut().zip(&columns) {
+                *pixel = column.map_or(background, |fx| {
+                    let i = (base + fx) * 3;
+                    let p = &frame.pixels[i..i + 3];
+                    (u32::from(p[0]) << 16) | (u32::from(p[1]) << 8) | u32::from(p[2])
+                });
+            }
+        }
+    }
+}
+
+impl Image {
+    /// An image from `0x00RRGGBB` pixels.
+    pub fn from_xrgb(width: usize, height: usize, xrgb: &[u32]) -> Self {
+        let mut pixels = Vec::with_capacity(width * height * 3);
+        for p in &xrgb[..width * height] {
+            pixels.extend_from_slice(&[(p >> 16) as u8, (p >> 8) as u8, *p as u8]);
+        }
+        Self {
+            width,
+            height,
+            pixels,
+        }
+    }
+
+    /// The image as a PNG file: RGB, 8 bits, its zlib stream made of
+    /// uncompressed deflate blocks.
+    pub fn to_png(&self) -> Vec<u8> {
+        let mut raw = Vec::with_capacity((self.width * 3 + 1) * self.height);
+        for row in self.pixels.chunks(self.width * 3) {
+            raw.push(0);
+            raw.extend_from_slice(row);
+        }
+        let mut zlib = vec![0x78, 0x01];
+        let mut blocks = raw.chunks(65_535).peekable();
+        if blocks.peek().is_none() {
+            zlib.extend_from_slice(&[1, 0, 0, 0xff, 0xff]);
+        }
+        while let Some(block) = blocks.next() {
+            let len = block.len() as u16;
+            zlib.push(u8::from(blocks.peek().is_none()));
+            zlib.extend_from_slice(&len.to_le_bytes());
+            zlib.extend_from_slice(&(!len).to_le_bytes());
+            zlib.extend_from_slice(block);
+        }
+        zlib.extend_from_slice(&adler32(&raw).to_be_bytes());
+        let mut header = Vec::with_capacity(13);
+        header.extend_from_slice(&(self.width as u32).to_be_bytes());
+        header.extend_from_slice(&(self.height as u32).to_be_bytes());
+        header.extend_from_slice(&[8, 2, 0, 0, 0]);
+        let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+        png_chunk(&mut out, b"IHDR", &header);
+        png_chunk(&mut out, b"IDAT", &zlib);
+        png_chunk(&mut out, b"IEND", &[]);
+        out
+    }
+}
+
+fn png_chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    let start = out.len();
+    out.extend_from_slice(kind);
+    out.extend_from_slice(data);
+    let crc = crc32(&out[start..]);
+    out.extend_from_slice(&crc.to_be_bytes());
+}
+
+/// The CRC-32 (polynomial `0xEDB88320`) PNG chunks carry.
+fn crc32(bytes: &[u8]) -> u32 {
+    let mut crc = !0u32;
+    for &b in bytes {
+        crc ^= u32::from(b);
+        for _ in 0..8 {
+            crc = if crc & 1 != 0 {
+                (crc >> 1) ^ 0xEDB8_8320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    !crc
+}
+
+fn adler32(bytes: &[u8]) -> u32 {
+    let (mut a, mut b) = (1u32, 0u32);
+    for &byte in bytes {
+        a = (a + u32::from(byte)) % 65_521;
+        b = (b + a) % 65_521;
+    }
+    (b << 16) | a
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fitted_view_shows_the_whole_frame_and_zooms_about_the_cursor() {
+        let (window, frame) = ((200, 100), (100, 100));
+        let mut v = Viewport::fitted(frame);
+        assert_eq!(v.scale(window, frame), 1.0);
+        assert_eq!(v.to_frame(100.0, 50.0, window, frame), (50.0, 50.0));
+        assert_eq!(v.to_frame(50.0, 0.0, window, frame), (0.0, 0.0));
+        let under = v.to_frame(60.0, 20.0, window, frame);
+        v.zoom_at(2.0, 60.0, 20.0, window, frame);
+        assert_eq!(v.zoom, 2.0);
+        let again = v.to_frame(60.0, 20.0, window, frame);
+        assert!((again.0 - under.0).abs() < 1e-4 && (again.1 - under.1).abs() < 1e-4);
+        v.zoom_at(0.01, 0.0, 0.0, window, frame);
+        assert_eq!(v.zoom, 1.0);
+        v.pan(10.0, 0.0, window, frame);
+        assert_eq!(v.centre.0, 100.0);
+    }
+
+    #[test]
+    fn a_blit_samples_the_nearest_frame_pixel_and_fills_outside() {
+        let mut frame = Image::new(2, 1, [0, 0, 0]);
+        frame.set(1, 0, [0x12, 0x34, 0x56]);
+        let v = Viewport::fitted((2, 1));
+        let mut out = vec![0u32; 4 * 4];
+        v.blit(&frame, (4, 4), &mut out, 7);
+        // Scale 2: the 2x1 frame covers rows 1-2 of the 4x4 window.
+        assert_eq!(out[0], 7);
+        assert_eq!(out[4], 0);
+        assert_eq!(out[4 + 3], 0x123456);
+        assert_eq!(out[12], 7);
+        let image = Image::from_xrgb(4, 4, &out);
+        assert_eq!(image.get(3, 1), [0x12, 0x34, 0x56]);
+    }
+
+    #[test]
+    fn a_png_has_its_signature_chunks_and_checksums() {
+        assert_eq!(crc32(b"IEND"), 0xAE42_6082);
+        assert_eq!(adler32(b"Wikipedia"), 0x11E6_0398);
+        let png = Image::new(3, 2, [1, 2, 3]).to_png();
+        assert!(png.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x03\0\0\0\x02\x08\x02"));
+        assert!(png.ends_with(b"IEND\xae\x42\x60\x82"));
+    }
 
     fn view() -> MapView {
         MapView {

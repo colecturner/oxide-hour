@@ -4,8 +4,9 @@ An unofficial Rust port of the engine for Command & Conquer: Generals — Zero
 Hour 1.04, aiming to reproduce the original game's behaviour exactly: the same
 rules, timing and determinism.
 
-**Status: work in progress, not yet playable.** There is no rendering, audio,
-networking or save/load yet. Iron Dunes is a provisional name; the project is
+**Status: work in progress, not yet playable.** Replays can be watched from
+above or in 3D over the map's textured terrain (units are still boxes); there
+is no model rendering, audio, input, networking or save/load yet. Iron Dunes is a provisional name; the project is
 not endorsed or supported by EA.
 
 No game assets are included. Iron Dunes reads data, read-only, from a Zero
@@ -44,8 +45,10 @@ frames (`tools/replay_progress.sh`).
 
 ## Build and test
 
-Requires a stable Rust toolchain. The crates have no third-party
-dependencies.
+Requires a stable Rust toolchain. The simulation and format crates have no
+third-party dependencies; the viewer (`crates/viewer`) uses `winit` for
+its window, `softbuffer` for the 2D view and `wgpu` (with `pollster`) for
+the 3D one.
 
 ```sh
 cargo test --workspace
@@ -81,8 +84,7 @@ into the port.
 the shaded terrain, water in blue, and every live object in its player's
 colour (structures as outlined squares, units as discs, aircraft over them,
 projectiles as yellow dots, trees as small dark dots). It reads the
-simulation only and needs no third-party crates; frames go to `ffmpeg` as
-an H.264 video, or to PPM files.
+simulation only; frames go to `ffmpeg` as an H.264 video, or to PPM files.
 
 ```sh
 export IRON_DUNES_INSTALL=".../Command & Conquer Generals - Zero Hour"
@@ -105,6 +107,17 @@ preview. Write videos under `target/`, never into the game installation.
 replay and shows a callback the object list, context and height map after
 every frame; `ReplayOptions::continue_on_mismatch` keeps it going past the
 first mismatch.
+
+`iron-dunes-viewer watch REP [--from F] [--speed X] [--scale S]` plays the same
+top-down view live in a window, and `iron-dunes-viewer watch3d REP [--from F]
+[--speed X] [--height H]` plays it in 3D: the map's textured, blended terrain
+and water (wgpu on Vulkan), every object a box in its player's colour, under
+`W3DView`'s camera (`GameData.ini`'s `CameraPitch` and `MaxCameraHeight`, a
+50 degree field of view). Controls: Space pause, `.` step while paused, `+`/`-`
+speed (0.25x to 16x), WASD or arrows pan, the wheel zooms, Q/E turn (3D), Home
+resets the view, Esc quits. Frames before `--from` run without drawing.
+`--screenshot-after F --screenshot out.png` saves the picture at frame F and
+exits.
 
 ## Layout
 
