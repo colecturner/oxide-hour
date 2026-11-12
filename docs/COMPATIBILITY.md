@@ -8456,6 +8456,16 @@ validation are not ported.
      stealth status at 15777, and only the partition CRC differed at the
      next check. 15-07-24's first recorded mismatch moves from 15800 to
      17800.
+254. Every check of a move's adjust-destination flag goes through
+     `AIInternalMoveToState::getAdjustsDestination`, which says no for a
+     parachuting object or one whose AI is not allowed to adjust
+     (`ChinookAIUpdate::isAllowedToAdjustDestination`: landed, or a
+     locomotor allowing invalid positions). The port tested parachuting only
+     on entering the move. In 00-03-45, AmericaParachute 7491 claimed
+     aircraft-goal cells when its path arrived at 18394 and its move ended at
+     18403, which retail never does (hooks on updateGoal and
+     updateAircraftGoal); a cell info it kept left the pool 8 short from
+     18500. 00-03-45's first recorded mismatch moves from 18600 to 19800.
 
 ## Evidence and limitations
 

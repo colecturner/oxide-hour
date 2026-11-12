@@ -961,7 +961,7 @@ pub(super) fn follow_path_status(
     } else {
         let adjusts =
             adjust_final && is_doing_ground_movement(list, ctx, object, ai(list, object, module))?;
-        if adjusts {
+        if get_adjusts_destination(list, object, module, adjusts) {
             if !adjust_destination(list, ctx, object, &mut goal)? {
                 return Ok(MoveStatus::Failed);
             }
@@ -985,6 +985,7 @@ pub(super) fn follow_path_status(
         let kind = usize::from(follow_state(list, object, module).exit_production);
         machine(list, object, module).follow_path_adjusts[kind] = adjusts;
     }
+    let adjusts = get_adjusts_destination(list, object, module, adjusts);
     request_path(list, ctx, object, module, goal, adjusts)?;
     Ok(MoveStatus::Continue)
 }
@@ -1203,6 +1204,41 @@ fn move_on_enter_fails(list: &ObjectList, object: usize) -> bool {
     list.objects[object].status & OBJECT_STATUS_IMMOBILE != 0
 }
 
+/// `AIInternalMoveToState::getAdjustsDestination`: a parachuting unit,
+/// or one whose AI may not adjust its destination
+/// (`isAllowedToAdjustDestination`), never adjusts; otherwise the
+/// state's own flag, `adjusts`, says. Every check of the flag goes
+/// through this, so a parachute that drifts to its landing spot neither
+/// claims the cells at its path's end nor pops to a goal at the end of
+/// its move.
+pub(super) fn get_adjusts_destination(
+    list: &ObjectList,
+    object: usize,
+    module: usize,
+    adjusts: bool,
+) -> bool {
+    if list.objects[object].status & OBJECT_STATUS_PARACHUTING != 0 {
+        return false;
+    }
+    if !is_allowed_to_adjust_destination(ai(list, object, module)) {
+        return false;
+    }
+    adjusts
+}
+
+/// `isAllowedToAdjustDestination`: always, except for a Chinook that has
+/// landed or whose current locomotor allows invalid positions
+/// (`ChinookAIUpdate`'s override).
+fn is_allowed_to_adjust_destination(state: &crate::module::AiState) -> bool {
+    match state.chinook {
+        None => true,
+        Some(crate::module::ChinookFlightStatus::Landed) => false,
+        Some(_) => state.current_locomotor.is_none_or(|current| {
+            state.locomotor_set.locomotors[current].flags & ALLOW_INVALID_POSITION == 0
+        }),
+    }
+}
+
 /// [`internal_on_enter`] up to `computePath`: whether the destination may
 /// be adjusted.
 pub(super) fn internal_on_enter_before_path(
@@ -1224,7 +1260,7 @@ pub(super) fn internal_on_enter_before_path(
     }
     starting_move(ai_mut(list, object, module));
     set_moving_condition_on_enter(list, ctx, object);
-    let adjusts = status & OBJECT_STATUS_PARACHUTING == 0 && state.adjusts_destination;
+    let adjusts = get_adjusts_destination(list, object, module, state.adjusts_destination);
     if adjusts && status & OBJECT_STATUS_RIDER8 == 0 {
         if !adjust_destination(list, ctx, object, &mut state.goal_position)? {
             snap_closest_goal_position(list, ctx, object, &mut state.goal_position)?;
@@ -2792,7 +2828,7 @@ fn enter_follow_waypoint_path(
     } else {
         move_to.adjusts_destination =
             is_doing_ground_movement(list, ctx, object, ai(list, object, module))?;
-        if move_to.adjusts_destination {
+        if get_adjusts_destination(list, object, module, move_to.adjusts_destination) {
             if !adjust_destination(list, ctx, object, &mut move_to.goal_position)? {
                 // Breaking out of the path: it goes idle.
                 let state = ai_mut(list, object, module);
@@ -2895,6 +2931,7 @@ fn update_attack_follow(
         state.move_to.adjusts_destination = adjusts;
         state.move_to.waiting_for_path = true;
         state.append_goal_position = append;
+        let adjusts = get_adjusts_destination(list, object, module, adjusts);
         request_path(list, ctx, object, module, goal, adjusts)?;
         starting_move(ai_mut(list, object, module));
     }
@@ -3128,7 +3165,8 @@ fn set_next_goal(
     let (mut goal, adjusts, append) =
         compute_waypoint_goal(list, ctx, object, module, next, offset)?;
     ai_mut(list, object, module).path_extra_distance = calc_extra_path_distance(ctx, next);
-    if adjusts
+    let adjusting = get_adjusts_destination(list, object, module, adjusts);
+    if adjusting
         && is_doing_ground_movement(list, ctx, object, ai(list, object, module))?
         && !adjust_destination(list, ctx, object, &mut goal)?
     {
@@ -3145,8 +3183,8 @@ fn set_next_goal(
     state.move_to.waiting_for_path = true;
     state.append_goal_position = append;
     starting_move(ai_mut(list, object, module));
-    request_path(list, ctx, object, module, goal, adjusts)?;
-    if adjusts {
+    request_path(list, ctx, object, module, goal, adjusting)?;
+    if adjusting {
         let layer = waypoint_goal_layer(list, ctx, next);
         update_goal(list, ctx, object, goal, layer)?;
     }
@@ -3311,7 +3349,7 @@ pub(super) fn internal_move_status(
         state.waiting_for_path = false;
         state.path_goal_position = state.goal_position;
         let adjusts = state.adjusts_destination;
-        if adjusts {
+        if get_adjusts_destination(list, object, module, adjusts) {
             update_goal(list, ctx, object, last, last_layer)?;
         } else {
             remove_goal(list, ctx, object)?;
@@ -3419,7 +3457,7 @@ pub(super) fn internal_move_status(
             // flag from the last frame.
             state.waiting_for_path = true;
             let (goal, adjusts) = (state.goal_position, state.adjusts_destination);
-            let adjusts = adjusts && list.objects[object].status & OBJECT_STATUS_PARACHUTING == 0;
+            let adjusts = get_adjusts_destination(list, object, module, adjusts);
             request_path(list, ctx, object, module, goal, adjusts)?;
             starting_move(ai_mut(list, object, module));
         }
@@ -3441,6 +3479,7 @@ fn arrival(
     pos: [f32; 3],
 ) -> io::Result<MoveStatus> {
     let adjusts = internal(list, object, module).adjusts_destination;
+    let adjusts = get_adjusts_destination(list, object, module, adjusts);
     let dist = locomotor_distance_to_goal(list, ctx, object, module)?;
     let state = ai(list, object, module);
     let Some(current) = state.current_locomotor else {

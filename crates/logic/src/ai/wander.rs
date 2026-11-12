@@ -10,7 +10,7 @@
 use super::moving::{
     calc_extra_path_distance, check_can_follow, clear_for_command, compute_waypoint_goal,
     end_follow_waypoint_path, ending_move, enter_idle, exit_follow_waypoint_path,
-    internal_move_status, internal_on_enter, internal_on_enter_after_path,
+    get_adjusts_destination, internal_move_status, internal_on_enter, internal_on_enter_after_path,
     internal_on_enter_before_path, machine, new_move_to, request_path, request_safe_path,
     wake_up_now, waypoints, MoveStatus,
 };
@@ -256,6 +256,7 @@ pub(super) fn update_wander(
     state.move_to.goal_position = goal;
     state.move_to.adjusts_destination = adjusts;
     state.move_to.waiting_for_path = true;
+    let adjusts = get_adjusts_destination(list, object, module, adjusts);
     request_path(list, ctx, object, module, goal, adjusts)
 }
 
