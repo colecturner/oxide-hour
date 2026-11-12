@@ -2314,9 +2314,9 @@ fn may_spawn_self_task_ai(
 /// command of its own has touched, looks for a mood target: one different
 /// from its victim starts an attack with 999 shots from the AI and marks
 /// it self tasking. With no target, with the share reached or without
-/// squirrelliness, it starts no new attack; the mark is cleared only
-/// when it has no victim. The original's remembered master victim (its
-/// `m_primaryVictim`) is not kept, as a member has no state for it.
+/// squirrelliness, it starts no new attack; with no victim it attacks the
+/// nexus's last victim it remembers (`m_primaryVictimID`, forgotten when the
+/// nexus idles) with 999 shots and loses the mark.
 pub(crate) fn update_mob_member(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -2362,6 +2362,17 @@ pub(crate) fn update_mob_member(
     };
     if ai(list, object, my_ai).current_locomotor.is_none() {
         return Ok(UPDATE_SLEEP_NONE);
+    }
+    // The nexus's current victim becomes the remembered primary victim
+    // (`reference/ea-MobMemberSlavedUpdate.cpp:198-207`).
+    if let Some(master_victim) = list.find(ai(list, master, master_ai).current_victim) {
+        let id = list.objects[master_victim].id;
+        let ModuleState::MobMemberSlaved { primary_victim, .. } =
+            &mut list.objects[object].modules[module].state
+        else {
+            unreachable!("a MobMemberSlavedUpdate module");
+        };
+        *primary_victim = id;
     }
     let Some(ModuleData::MobMemberSlavedUpdate(data)) = module_data(list, ctx, object, module)
     else {
@@ -2449,6 +2460,12 @@ pub(crate) fn update_mob_member(
     };
     if ai(list, master, master_ai).is_idle() {
         crate::ai_player::ai_idle(list, ctx, object)?;
+        let ModuleState::MobMemberSlaved { primary_victim, .. } =
+            &mut list.objects[object].modules[module].state
+        else {
+            unreachable!("a MobMemberSlavedUpdate module");
+        };
+        *primary_victim = crate::object::INVALID_ID;
         return Ok(UPDATE_SLEEP_NONE);
     }
     // `maySpawnSelfTaskAI`, then the member's own last command: one the
@@ -2473,15 +2490,34 @@ pub(crate) fn update_mob_member(
             self_tasked = true;
         }
     }
+    // `if (!victim)`: a member with no victim attacks the remembered
+    // primary victim with 999 shots from the AI and loses the mark; after
+    // a self task the new target stands in for its `victim`, as in the
+    // original (`reference/ea-MobMemberSlavedUpdate.cpp:334-345`).
+    if !self_tasked && victim.is_none() {
+        let ModuleState::MobMemberSlaved { primary_victim, .. } =
+            list.objects[object].modules[module].state
+        else {
+            unreachable!("a MobMemberSlavedUpdate module");
+        };
+        if let Some(primary) = list.find(primary_victim) {
+            crate::ai::attack::ai_attack_object_with_max_shots(
+                list,
+                ctx,
+                object,
+                my_ai,
+                primary,
+                999,
+                CommandSource::Ai,
+            )?;
+        }
+    }
     let ModuleState::MobMemberSlaved {
         is_self_tasking, ..
     } = &mut list.objects[object].modules[module].state
     else {
         unreachable!("a MobMemberSlavedUpdate module");
     };
-    // `if (!victim)`: only a member with no victim loses the mark; after a
-    // self task the new target stands in for its `victim`, as in the
-    // original.
     if self_tasked {
         *is_self_tasking = true;
     } else if victim.is_none() {

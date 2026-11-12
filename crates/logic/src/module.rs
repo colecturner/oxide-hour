@@ -218,6 +218,9 @@ pub enum ModuleState {
         catch_up_crisis_timer: u32,
         /// `m_slaver`, set as it is enslaved.
         slaver: crate::object::ObjectId,
+        /// `m_primaryVictimID`: the nexus's last current victim, kept
+        /// until the nexus idles.
+        primary_victim: crate::object::ObjectId,
     },
     ParachuteContain(Box<crate::parachute::Parachute>),
     /// `DeletionUpdate` and `LifetimeUpdate`: the frame the object goes.
@@ -2339,6 +2342,7 @@ impl Module {
                     is_self_tasking: false,
                     catch_up_crisis_timer: 0,
                     slaver: crate::object::INVALID_ID,
+                    primary_victim: crate::object::INVALID_ID,
                 }
             }
             // ParachuteContain.cpp: random pitch and roll rates, and the

@@ -7858,6 +7858,28 @@ validation are not ported.
      recorded mismatch moves from 14900 to 15400, and 12-11-35's from 17000
      to 19800. The other replays are unchanged.
 
+217. `MobMemberSlavedUpdate::update` remembers its nexus's current
+     victim as `m_primaryVictimID` and forgets it only when the nexus
+     idles; a member that is not self-tasking and has no victim of its own
+     attacks that remembered victim with `aiAttackObject(primaryVictim,
+     999, CMD_FROM_AI)` (`reference/ea-MobMemberSlavedUpdate.cpp:198-207,
+     312-317, 334-345`). The port kept no primary victim, so the member
+     stayed idle and its weapon kept its old maximum shots. In 00-03-45 the
+     rock-throwing mob around nexus 3427 lost its own targets while the
+     nexus still had one; at frame 13278 retail's members' weapon CRC lines
+     carried the 999-shot attack (rng oracle, every frame) and the port's
+     did not. The member module now keeps the victim. Then
+     `SpawnBehavior::computeAggregateStates` set the nexus to its members'
+     average health through `ActiveBody::setInitialHealth`, whose
+     `initialPercent/100.0f` (`reference/ea-ActiveBody.cpp:879-891`)
+     retail computes as a multiply by the rounded reciprocal `0.01f`: at
+     frame 13297 the 99999-health nexus at 98% was 0x47BF6782 in retail and
+     0x47BF6783 with the port's quotient. The factor is now `percent *
+     0.01`. Every object and weapon CRC line then matches the oracle
+     through frame 13304, its last. 00-03-45's first recorded mismatch
+     moves from 13300 to 13500; 00-31-22 and 00-41-30 are unchanged, and
+     the other seven replays were not yet compared.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from

@@ -3661,6 +3661,7 @@ fn mob_parachute_and_emp_constructors_draw_and_change_the_object() {
             is_self_tasking: false,
             catch_up_crisis_timer: 0,
             slaver: iron_dunes_logic::object::INVALID_ID,
+            primary_victim: iron_dunes_logic::object::INVALID_ID,
         }
     );
     assert_eq!(

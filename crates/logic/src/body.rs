@@ -368,6 +368,14 @@ pub(crate) fn set_max_health(
     rubble
 }
 
+/// `setInitialHealth`'s `Real factor = initialPercent/100.0f`
+/// (`reference/ea-ActiveBody.cpp:879-891`), which retail computes as a
+/// multiply by the rounded reciprocal `0.01f`: a nexus at 98% of 99999 is
+/// 0x47BF6782 in retail, not the quotient's 0x47BF6783.
+fn initial_health_factor(percent: i32) -> f32 {
+    percent as f32 * 0.01
+}
+
 /// `setInitialHealth`: a percentage of the initial health. Returns
 /// [`internal_change_health`]'s rubble flag.
 #[must_use = "a rubble structure is reclassified in the pathfinder"]
@@ -381,7 +389,7 @@ pub(crate) fn set_initial_health(
         return false;
     };
     body.prev_health = body.current_health;
-    let new_health = percent as f32 / 100.0 * body.initial_health;
+    let new_health = initial_health_factor(percent) * body.initial_health;
     let delta = new_health - body.current_health;
     internal_change_health(object, thing, globals, delta)
 }
@@ -2118,10 +2126,19 @@ pub(crate) fn set_crushed(object: &mut Object, front: bool, back: bool) {
 #[cfg(test)]
 mod tests {
     use super::{
-        EMPTY_ON_DAMAGE_MODULES, EMPTY_ON_DAMAGE_STATE_MODULES, EMPTY_ON_HEALING_MODULES,
-        MODULEINTERFACE_DAMAGE,
+        initial_health_factor, EMPTY_ON_DAMAGE_MODULES, EMPTY_ON_DAMAGE_STATE_MODULES,
+        EMPTY_ON_HEALING_MODULES, MODULEINTERFACE_DAMAGE,
     };
     use iron_dunes_data::module::MODULES;
+
+    /// `setInitialHealth`'s factor rounds like retail's multiply by `0.01f`:
+    /// a 99999-health nexus aggregated to 98% (replay 00-03-45 frame 13297).
+    #[test]
+    fn initial_health_factor_multiplies_by_the_rounded_reciprocal() {
+        assert_eq!(initial_health_factor(98).to_bits(), 0x3F7A_E147);
+        assert_eq!((initial_health_factor(98) * 99999.0).to_bits(), 0x47BF_6782);
+        assert_eq!(initial_health_factor(100), 1.0);
+    }
 
     /// The stock damage modules whose `onDamage` does something. All are
     /// handled in [`super::on_damage`].

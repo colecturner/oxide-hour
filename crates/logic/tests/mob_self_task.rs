@@ -606,3 +606,34 @@ fn a_lagging_member_headed_near_its_nexus_goal_keeps_its_move() {
         assert!(!list.pathfinder.queue.contains(&list.objects[member].id));
     });
 }
+
+/// `MobMemberSlavedUpdate::update` remembers the nexus's current victim as
+/// `m_primaryVictimID`, and a member left with no victim of its own attacks
+/// it with 999 shots from the AI (`reference/ea-MobMemberSlavedUpdate.cpp:198-207,
+/// 334-345`). In 00-03-45 a rock-throwing member's weapon took that
+/// 999-shot limit in retail at frame 13277.
+#[test]
+fn a_member_with_no_victim_attacks_the_nexus_victim() {
+    with_game("0", |list, ctx, human, computer| {
+        let human_team = ctx.players.players[human].default_team.unwrap();
+        let computer_team = ctx.players.players[computer].default_team.unwrap();
+        let (nexus, member, enemy) = prepare(
+            list,
+            ctx,
+            (human_team, computer_team),
+            (1, 0),
+            CommandSource::Ai,
+            CommandSource::Player,
+        );
+        let module = ai_module(list, nexus);
+        let enemy_id = list.objects[enemy].id;
+        let ModuleState::Ai(ai) = &mut list.objects[nexus].modules[module].state else {
+            unreachable!("an AI module");
+        };
+        ai.current_victim = enemy_id;
+        update_objects(list, ctx).unwrap();
+        assert_eq!(attack_goal(list, member), Some(enemy_id));
+        assert_eq!(weapon_max_shots(list, member), 999);
+        assert!(!is_self_tasking(list, member));
+    });
+}
