@@ -7471,6 +7471,29 @@ validation are not ported.
      `isIdle`. 00-31-22's first recorded mismatch moves from 9900 to
      11300; the other replays are unchanged.
 
+199. Note 152 followed the or16 velocity oracle and normalized
+     `Locomotor::fixInvalidPosition`'s correction by multiplying by the
+     length's reciprocal. The rng build, whose CRCs track the recordings
+     longest, compiles the function differently (`0x6051de`-`0x6052f7`).
+     The correction is `getMass() * dx` times `0.2`, the folded `/ 5`.
+     The inlined `Coord3D::normalize` divides each component by the
+     length (`fdiv st,st(1)`, `0x605251`-`0x605265`), the dot adds the y
+     product first, and each push component is `getMass() * normalized *
+     root`, where the port took `normalized * (root * mass)`. Both the
+     division and that product order change the last bit. Note 152's Kana
+     push at frame 7161, `41FEA41E`, comes from the division only with
+     retail's product order. The port's old division used the other order
+     and gave `41FEA41D`, so the reciprocal looked right. In 366648 at
+     frame 10074, fire wall segment 4657 stood one cell into invalid
+     ground in x and three in y while drifting in at velocity
+     (`BF4FFC28`, `3E8CE28C`). Retail's push was (`BF820B52`,
+     `C04310FC`); the reciprocal gave (`BF820B72`, `C043112B`). Positions
+     agreed until the hidden velocity difference rounded x one ulp lower
+     at frame 10086, as the rng oracle's per-frame object CRC shows. An
+     unordered dot now also takes the push, as the compiled `test ah,0x1`
+     does. 366648's first recorded mismatch moves from 10100 to 11600,
+     and Kana still matches to its end; the other replays are unchanged.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from

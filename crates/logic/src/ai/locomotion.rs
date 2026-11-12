@@ -335,32 +335,37 @@ fn fix_invalid_position(
 
 /// `fixInvalidPosition`'s forces for a push of `dx`, `dy` cells: none when
 /// already moving out at more than a quarter; else first, when moving
-/// in, a push out by the root of that speed, then the correction. The
-/// compiled `Coord3D::normalize` multiplies by the length's reciprocal
-/// (the velocity oracle's bits, Kana frame 7161).
+/// in, a push out by the root of that speed, then the correction. As the
+/// rng build compiles it (`0x6051de`-`0x6052f7`): the correction is
+/// `getMass() * dx` times `0.2` (the folded `/ 5`), the inlined
+/// `Coord3D::normalize` divides each component by the length, the dot
+/// adds the y product first, and each push component is
+/// `getMass() * normalized * root`. An unordered dot takes both branches
+/// as a smaller one would (`test ah,0x41` / `test ah,0x1`).
 fn invalid_position_forces(
     dx: i32,
     dy: i32,
     mass: f32,
     vel: [f32; 3],
 ) -> Option<(Option<[f32; 3]>, [f32; 3])> {
-    let correction = [dx as f32 * mass / 5.0, dy as f32 * mass / 5.0, 0.0];
-    let len = (correction[0] * correction[0] + correction[1] * correction[1]).sqrt();
+    let correction = [mass * dx as f32 * 0.2, mass * dy as f32 * 0.2, 0.0];
+    let len = (correction[1] * correction[1] + correction[0] * correction[0]).sqrt();
     let mut normalized = correction;
     if len != 0.0 {
-        let inv = 1.0 / len;
-        normalized = [correction[0] * inv, correction[1] * inv, 0.0];
+        normalized = [correction[0] / len, correction[1] / len, 0.0];
     }
-    let mut dot = vel[0] * normalized[0] + vel[1] * normalized[1];
+    let dot = normalized[1] * vel[1] + normalized[0] * vel[0];
     if dot > 0.25 {
         return None;
     }
     let mut push = None;
-    if dot < 0.0 {
-        dot = (-dot).sqrt();
-        normalized[0] *= dot * mass;
-        normalized[1] *= dot * mass;
-        push = Some(normalized);
+    if dot < 0.0 || dot.is_nan() {
+        let root = (-dot).sqrt();
+        push = Some([
+            mass * normalized[0] * root,
+            mass * normalized[1] * root,
+            0.0,
+        ]);
     }
     Some((push, correction))
 }
@@ -1874,10 +1879,12 @@ mod invalid_position_tests {
     use super::invalid_position_forces;
 
     /// Kana frame 7161: a fire wall segment two cells into invalid ground
-    /// on each axis, drifting in. The push matches the velocity oracle
-    /// only with the reciprocal normalize (`41FEA41E`, not `41FEA41D`).
+    /// on each axis, drifting in. The velocity oracle's push is
+    /// `41FEA41E`; dividing by the length and then taking the
+    /// normalized component times the root (not the root times the mass)
+    /// gives `41FEA41D`.
     #[test]
-    fn an_invalid_position_push_normalizes_by_the_reciprocal() {
+    fn an_invalid_position_push_matches_the_velocity_oracle() {
         let vel = [f32::from_bits(0xBF52A5ED), f32::from_bits(0xBEA59653), 0.0];
         let (push, correction) = invalid_position_forces(2, 2, 50.0, vel).expect("forces");
         assert_eq!(correction, [20.0, 20.0, 0.0]);
@@ -1886,5 +1893,24 @@ mod invalid_position_tests {
         assert_eq!(push[1].to_bits(), 0x41FE_A41E);
         let accel = push[0] * (1.0 / 50.0) + correction[0] * (1.0 / 50.0);
         assert_eq!(accel.to_bits(), 0x3F84_AF66);
+    }
+
+    /// 366648 frame 10074: fire wall segment 4657, one cell into invalid
+    /// ground in x and three in y, drifting in. The rng build divides by
+    /// the length (`0x60524d`-`0x605267`), and only the quotient puts the
+    /// segment one ulp lower in x at frame 10086, as retail's CRC has it;
+    /// the reciprocal gives `BF820B72` and `C043112B`.
+    #[test]
+    fn an_invalid_position_push_divides_by_the_length() {
+        let vel = [
+            f32::from_bits(0xBF4F_FC28),
+            f32::from_bits(0x3E8C_E28C),
+            0.0,
+        ];
+        let (push, correction) = invalid_position_forces(-1, -3, 50.0, vel).expect("forces");
+        assert_eq!(correction, [-10.0, -30.0, 0.0]);
+        let push = push.expect("moving in, it is pushed out first");
+        assert_eq!(push[0].to_bits(), 0xBF82_0B52);
+        assert_eq!(push[1].to_bits(), 0xC043_10FC);
     }
 }
