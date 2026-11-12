@@ -67,7 +67,15 @@ pub struct ReplayOptions {
     /// Write every game-logic random draw to this file in the community
     /// build's `DEBUG_RANDOM_LOGIC` format, including pre-frame-0 setup.
     pub rng_log: Option<PathBuf>,
+    /// Keep running past the first CRC mismatch (a viewer wants the whole
+    /// game, not only its matching prefix).
+    pub continue_on_mismatch: bool,
 }
+
+/// Called after every logic frame with the simulation's state; returning
+/// `false` ends the run. It only reads: the game is not changed.
+pub type FrameObserver<'o> =
+    dyn FnMut(&ObjectList, &NewObjectContext<'_>, &WorldHeightMap) -> io::Result<bool> + 'o;
 
 /// Flushes and removes the thread-local random log on every exit path.
 struct RngLogGuard;
@@ -288,6 +296,16 @@ pub fn run_replay(
     paths: &InstallPaths,
     replay_path: &Path,
     options: &ReplayOptions,
+) -> io::Result<ReplaySummary> {
+    run_replay_observed(paths, replay_path, options, &mut |_, _, _| Ok(true))
+}
+
+/// [`run_replay`], showing `on_frame` the state after each frame.
+pub fn run_replay_observed(
+    paths: &InstallPaths,
+    replay_path: &Path,
+    options: &ReplayOptions,
+    on_frame: &mut FrameObserver<'_>,
 ) -> io::Result<ReplaySummary> {
     let bytes = std::fs::read(replay_path)?;
     let replay = parse_replay_strict(&bytes)?;
@@ -731,8 +749,12 @@ pub fn run_replay(
         // opt-in environment variable keeps going so a later frame's
         // per-object dumps can be compared while debugging.
         if summary.crc_mismatch.is_some()
+            && !options.continue_on_mismatch
             && std::env::var_os("IRON_DUNES_REPLAY_CONTINUE_ON_CRC_MISMATCH").is_none()
         {
+            break;
+        }
+        if !on_frame(&list, &ctx, &height_map)? {
             break;
         }
     }
@@ -814,6 +836,7 @@ mod tests {
                 user_data_root: Some(root),
                 crc_dump: None,
                 rng_log: None,
+                continue_on_mismatch: false,
             },
         )
         .expect("run the Kana replay");

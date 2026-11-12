@@ -158,6 +158,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 user_data_root,
                 crc_dump,
                 rng_log,
+                continue_on_mismatch: false,
             };
             let summary = iron_dunes_tools::replay::run_replay(
                 &paths,

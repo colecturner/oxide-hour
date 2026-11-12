@@ -50,3 +50,13 @@ dependencies = [
  "iron-dunes-logic",
  "iron-dunes-map",
 ]
+
+[[package]]
+name = "iron-dunes-viewer"
+version = "0.1.0"
+dependencies = [
+ "iron-dunes-data",
+ "iron-dunes-logic",
+ "iron-dunes-map",
+ "iron-dunes-tools",
+]

@@ -75,6 +75,37 @@ Regenerating the reference fixtures (`tools/generate_*.py`) needs Python 3
 and a C++ compiler; C++ is used only at development time and is not linked
 into the port.
 
+## Watching a replay
+
+`iron-dunes-viewer` plays a retail replay headless and draws it from above:
+the shaded terrain, water in blue, and every live object in its player's
+colour (structures as outlined squares, units as discs, aircraft over them,
+projectiles as yellow dots, trees as small dark dots). It reads the
+simulation only and needs no third-party crates; frames go to `ffmpeg` as
+an H.264 video, or to PPM files.
+
+```sh
+export IRON_DUNES_INSTALL=".../Command & Conquer Generals - Zero Hour"
+export IRON_DUNES_BASE_INSTALL="$IRON_DUNES_INSTALL/ZH_Generals"
+export IRON_DUNES_REPLAY_CORPUS=.../GeneralsReplays-src/GeneralsZH/1.04
+cargo run --release -p iron-dunes-viewer -- replay \
+  "$IRON_DUNES_REPLAY_CORPUS/Replays/11-25-57_2v2_Kana_HardAI_Erbolat_Hulk.rep" \
+  --out target/viewer/kana.mp4 --until 3000
+```
+
+Options: `--from`/`--until` (logic frames, inclusive), `--every N` (draw
+every Nth frame, default 2, so the video plays at 15 fps for real time),
+`--speed X` (playback speed), `--scale S` (pixels per map cell, default 3),
+`--ppm-dir DIR` (PPM frames instead of a video). The run continues past CRC
+mismatches, so a replay can be watched to its end even where the port has
+diverged from retail. World `+x` is right and `+y` up, matching the map
+preview. Write videos under `target/`, never into the game installation.
+
+`iron_dunes_tools::replay::run_replay_observed` (used by the viewer) runs a
+replay and shows a callback the object list, context and height map after
+every frame; `ReplayOptions::continue_on_mismatch` keeps it going past the
+first mismatch.
+
 ## Layout
 
 | Crate | Contents |
