@@ -107,6 +107,23 @@ fn orientation_keeps_the_x87_signed_zeros() {
     assert_eq!(negative[2][1].to_bits(), 0);
 }
 
+/// `x.y` is `+0 - y.x`, so a negative zero angle leaves both off-diagonal
+/// terms `+0`. In `18-13-02` player 2's dozer builds war factory 14530 at
+/// frame 26802 from a `MSG_DOZER_CONSTRUCT` whose angle is `-0.0`
+/// (`DozerAIUpdate::construct` calls `setOrientation(angle)`); retail's
+/// transform CRC for it at frame 26803 is `9879F246`, where `-0` at m10
+/// gives `98B9F246`.
+#[test]
+fn a_negative_zero_angle_keeps_both_off_diagonal_zeros_positive() {
+    let rotation = orientation_rotation(-0.0);
+    assert_eq!(rotation[0][1].to_bits(), 0);
+    assert_eq!(rotation[1][0].to_bits(), 0);
+    assert_eq!(
+        transform_crc(0x8000_0000, [0x44AD_FBD7, 0x441E_7204, 0x4248_0000]),
+        0x9879_F246
+    );
+}
+
 #[test]
 fn x87_sin_cos_matches_the_reference_angles() {
     // (angle bits, Sin bits, Cos bits) from the x87 `fsin`/`fcos` values

@@ -764,14 +764,10 @@ fn create_tower(
 /// the unary negated sine's signed zero, while the second produces a
 /// positive zero for either sign of a zero sine (the trace's two
 /// `Amb_WinterNatureWindCold` objects have the map angle `-0.0` and
-/// retail's rotation is `[1, +0; +0, 1]`). This repeats the signed-zero
-/// work of [`crate::art::orientation_rotation`] for map objects without
-/// changing the shared drawable/movement path, which another change owns.
+/// retail's rotation is `[1, +0; +0, 1]`). This is
+/// [`crate::art::orientation_rotation`].
 pub fn map_object_rotation(angle: f32) -> [[f32; 3]; 3] {
-    let (sin, cos) = crate::art::sin_cos_x87(angle);
-    let neg_sin = -sin;
-    let x_y = 0.0 - neg_sin;
-    [[cos, neg_sin, 0.0], [x_y, cos, 0.0], [0.0, 0.0, 1.0]]
+    crate::art::orientation_rotation(angle)
 }
 
 /// `startNewGame`'s two passes over the map objects for a new game (not

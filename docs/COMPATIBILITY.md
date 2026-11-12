@@ -8573,6 +8573,17 @@ validation are not ported.
      while the port's kept flying at the victim's old position, and its
      transform differed from 17872. 15-07-24's first recorded mismatch moves
      from 17900 to 21500.
+262. `Thing::setOrientation`'s folded cross products compute `x.y` as
+     `+0 - y.x` for every object, not only map objects: a zero sine of
+     either sign leaves m10 `+0` (`reference/ea-Thing.cpp:222-235`). The
+     port built `Sin(angle)` there, so `setOrientation(-0.0)` kept `-0`. In
+     `18-13-02` player 2's dozer builds war factory 14530 at frame 26802
+     from a `MSG_DOZER_CONSTRUCT` whose angle is `-0.0`
+     (`DozerAIUpdate::construct` calls `obj->setOrientation(angle)`); its
+     transform CRC at frame 26803 was `98B9F246` against retail's
+     `9879F246`, and only clearing m10's sign bit gives retail's value.
+     `map_object_rotation` now is `orientation_rotation`. The replay's first
+     recorded mismatch moves from 26900 to 28800.
 
 ## Evidence and limitations
 

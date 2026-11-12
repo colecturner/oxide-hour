@@ -2100,12 +2100,16 @@ pub fn sin_cos_x87(angle: f32) -> (f32, f32) {
 /// The compiler folds the cross products with the literal `z = (0,0,1)`
 /// and `u.z = 0` operands, so the two z rows reduce to signed zeros rather
 /// than the generic formula's: `y.x` is the unary negation of `Sin` (so
-/// `-0.0` at a zero angle), and both `y.z` and `x.z` are `+0.0`
+/// `-0.0` at a zero angle), `x.y` is `+0 - y.x` (so `+0.0` for either
+/// sign of a zero sine: a dozer told to build at the angle `-0.0` gets
+/// `[1, +0; +0, 1]`), and both `y.z` and `x.z` are `+0.0`
 /// (`reference/ea-Thing.cpp:222-235`, whose `m_transform.Set` stores
 /// `x.x,y.x,z.x` then `x.y,y.y,z.y` then `x.z,y.z,z.z`).
 pub fn orientation_rotation(angle: f32) -> [[f32; 3]; 3] {
     let (sin, cos) = sin_cos_x87(angle);
-    [[cos, -sin, 0.0], [sin, cos, 0.0], [0.0, 0.0, 1.0]]
+    let y_x = -sin;
+    let x_y = 0.0 - y_x;
+    [[cos, y_x, 0.0], [x_y, cos, 0.0], [0.0, 0.0, 1.0]]
 }
 
 /// The object's transform: its rotation (`setOrientation`'s unless set
