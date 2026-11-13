@@ -214,6 +214,8 @@ struct Snapshot {
     rallies: Vec<Vec<Vec3>>,
     /// Defeated players, with their display names.
     defeated: Vec<(usize, String)>,
+    /// The middle of a laser being drawn, for the game test's picture.
+    laser: Option<[f32; 2]>,
     /// The human's rank, purchase window and shortcuts.
     generals: Option<generals::Generals>,
 }
@@ -479,6 +481,7 @@ fn snapshot(
         waypoints,
         rallies,
         defeated,
+        laser: loaders.scene.laser_spot(),
         generals,
         events: Vec::new(),
         hint: Hint::Nothing,

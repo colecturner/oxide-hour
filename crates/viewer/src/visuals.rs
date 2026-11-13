@@ -9,7 +9,7 @@
 //!   `W3DProjectedShadowManager::queueDecal` lays them, `ShadowSizeX/Y` and
 //!   the offsets about the object, turned with it; volume and projected
 //!   shadows as the model pressed flat along the sun.
-//! - Tracers (`W3DTracerDraw`) and projectile streams
+//! - Tracers (`W3DTracerDraw`), lasers (`W3DLaserDraw`) and projectile streams
 //!   (`W3DProjectileStreamDraw`) as camera-facing bands.
 
 use crate::effects::Tracer;
@@ -313,6 +313,90 @@ pub fn tracer_streaks(tracers: &[Tracer], out: &mut Vec<Streak>) {
             blend: DecalBlend::Alpha,
             v: [0.0, 1.0],
         });
+    }
+}
+
+/// `W3DLaserDraw::doDrawModule`: each of `Segments` (raised along a cosine
+/// arc of `ArcHeight` about the middle when there are several, overlapped
+/// by `SegmentOverlapRatio` and kept 2 above the ground) as `NumBeams`
+/// additive lines from the inner beam out, their width, and colour as the
+/// constructor sets it (only the colour's step out is scaled by the inner
+/// alpha; a single beam's colour is the inner one times its alpha). A
+/// tiled texture repeats `length / width * aspect * TilingScalar` times
+/// along the line, which scrolls at `ScrollRate` a second.
+pub fn laser_streaks(
+    lasers: &[crate::effects::Laser],
+    ctx: &NewObjectContext<'_>,
+    frame: u32,
+    out: &mut Vec<Streak>,
+) {
+    let components = |c: u32| {
+        let at = |shift: u32| ((c >> shift) & 0xFF) as f32 / 255.0;
+        [at(16), at(8), at(0), at(24)]
+    };
+    let ground = |x: f32, y: f32| ctx.terrain.map_or(0.0, |t| t.ground_height(x, y));
+    for laser in lasers {
+        let Some((_, d)) = crate::effects::laser_data(ctx, laser.template) else {
+            continue;
+        };
+        let (inner, outer) = (components(d.inner_color), components(d.outer_color));
+        let n = d.num_beams;
+        let (s, e) = (laser.start, laser.end);
+        let line = [0, 1, 2].map(|i| e[i] - s[i]);
+        let length = (line[0] * line[0] + line[1] * line[1] + line[2] * line[2]).sqrt();
+        let middle = [0, 1, 2].map(|i| (s[i] + e[i]) * 0.5);
+        let half = length * 0.5;
+        let scroll = (d.scroll_rate * frame as f32 / 30.0).rem_euclid(1.0);
+        for segment in 0..d.segments {
+            let (a, b) = if d.arc_height > 0.0 && d.segments > 1 {
+                let mut r0 = segment as f32 / d.segments as f32;
+                let mut r1 = (segment as f32 + 1.0) / d.segments as f32;
+                if segment > 0 {
+                    r0 -= d.segment_overlap_ratio;
+                }
+                if segment < d.segments - 1 {
+                    r1 += d.segment_overlap_ratio;
+                }
+                let raised = |r: f32| {
+                    let mut p = [0, 1, 2].map(|i| s[i] + line[i] * r);
+                    let m = [0, 1, 2].map(|i| middle[i] - p[i]);
+                    let dist = (m[0] * m[0] + m[1] * m[1] + m[2] * m[2]).sqrt();
+                    p[2] += (dist / half * std::f32::consts::PI * 0.5).cos() * d.arc_height;
+                    p[2] = p[2].max(2.0 + ground(p[0], p[1]));
+                    p
+                };
+                (raised(r0), raised(r1))
+            } else {
+                (s, e)
+            };
+            let seg = [0, 1, 2].map(|i| b[i] - a[i]);
+            let seg_length = (seg[0] * seg[0] + seg[1] * seg[1] + seg[2] * seg[2]).sqrt();
+            for i in (0..n).rev() {
+                let (width, rgb) = if n == 1 {
+                    (d.inner_beam_width, [0, 1, 2].map(|c| inner[c] * inner[3]))
+                } else {
+                    let scale = i as f32 / (n as f32 - 1.0);
+                    (
+                        d.inner_beam_width + scale * (d.outer_beam_width - d.inner_beam_width),
+                        [0, 1, 2].map(|c| inner[c] + scale * (outer[c] - inner[c]) * inner[3]),
+                    )
+                };
+                let tile = if laser.texture.is_some() && d.tile && width > 0.0 {
+                    seg_length / width * laser.aspect * d.tiling_scalar
+                } else {
+                    1.0
+                };
+                out.push(Streak {
+                    a,
+                    b,
+                    width,
+                    colour: [rgb[0], rgb[1], rgb[2], 1.0],
+                    texture: laser.texture,
+                    blend: DecalBlend::Additive,
+                    v: [scroll, scroll + tile],
+                });
+            }
+        }
     }
 }
 

@@ -1,18 +1,20 @@
-//! The client's effects as the logic's state changes call for them: the
-//! logic keeps no queue of `FXList` calls, so each frame the viewer looks
-//! for what would have made one and plays the list's particle systems as
+//! The client's effects as the logic calls for them. The logic's record
+//! of the frame ([`iron_dunes_logic::fx_events`]) gives the `FXList`
+//! calls, and the lists' particle systems play as
 //! `ParticleSystemFXNugget::reallyDoFX` does:
 //!
-//! - a weapon whose last fire frame moved plays its `FireFX` (by the
-//!   shooter's veterancy) at its barrel's `WeaponFireFXBone`, else at the
-//!   object (`handleWeaponFireFX`);
-//! - a projectile that has gone plays its weapon's `ProjectileDetonationFX`
-//!   where it was;
-//! - an object that becomes effectively dead plays its `FXListDie` lists
-//!   (taken as a `NORMAL` death, as the death type is not kept), and its
-//!   slow death's `FX` lists at the initial, midpoint and final phases;
+//! - each weapon shot's `FireFX`, or a projectile's detonation's
+//!   `ProjectileDetonationFX` (by veterancy), at the firer's barrel's
+//!   `WeaponFireFXBone`, else at the firer or, for a contact weapon, the
+//!   target (`handleWeaponFireFX`);
+//! - the death (`FXListDie`, `InstantDeathBehavior`), slow death and
+//!   structure collapse lists the logic picked, at the object
+//!   (`doFXObj`) or the place (`doFXPos`);
 //! - each draw state's `ParticleSysBone`s run while the state shows
-//!   (`W3DModelDraw`), stopped while the object is contained.
+//!   (`W3DModelDraw`), stopped while the object is contained;
+//! - a laser weapon's laser object (`LaserUpdate`) is matched to its shot
+//!   and runs from the firer's `LaserBoneName` to the shot's end with its
+//!   muzzle and target particle systems.
 //!
 //! A list's tracers (`TracerFXNugget`) fly from the fire point towards the
 //! victim as `W3DTracerDraw` moves them, and its scorch marks
@@ -23,14 +25,11 @@
 //!
 //! - a body going to a worse damage state plays its `TransitionDamageFX`
 //!   lists and starts its particle systems at their (pristine) bones,
-//!   stopping those of the state it leaves;
+//!   stopping those of the state it leaves (its random bones are the
+//!   client's pick: the logic does not record them);
 //! - a collapsing structure shudders and sinks (`StructureCollapseUpdate`'s
-//!   instance matrix, [`Effects::collapse_offsets`]) and plays its phase
-//!   lists: initial on starting, a burst when it begins to fall, a burst or
-//!   a delay list each time the burst frame moves on, the final one at the
-//!   end. The logic picks the lists, the big bursts and the random bones
-//!   from its own stream and keeps no record of them, so the client's
-//!   stream picks here;
+//!   instance matrix, [`Effects::collapse_offsets`]) on the client's
+//!   stream, as retail's shudder is `GameClientRandomValue`;
 //! - a model draw with `TrackMarks` lays a track (`TerrainTracksRenderObj`)
 //!   as its object moves, capped while stealthed or contained.
 
@@ -40,19 +39,18 @@ use crate::models::{ModelLibrary, Rows, Shown, StateRef};
 use crate::particles::{parse_templates, Attach, ParticleSystems};
 use iron_dunes_data::fields::RandomVariable;
 use iron_dunes_data::fx_list::{FxNugget, ParticleSystemFx};
-use iron_dunes_data::module::ModuleData;
+use iron_dunes_data::module::{LaserUpdateModuleData, ModuleData, W3DLaserDrawModuleData};
+use iron_dunes_data::thing::{GEOMETRY_NAMES, KIND_OF_NAMES};
 use iron_dunes_formats::vfs::FileSystem;
 use iron_dunes_logic::art::orientation_rotation;
 use iron_dunes_logic::collide::max_height_above_position;
 use iron_dunes_logic::death::StructureCollapseState;
+use iron_dunes_logic::fx_events::FxEvent;
 use iron_dunes_logic::module::{ModuleKind, ModuleState};
 use iron_dunes_logic::object::{NewObjectContext, ObjectId, ObjectList, OBJECT_STATUS_DESTROYED};
 use iron_dunes_viewer::MAP_XY_FACTOR;
 use std::collections::HashMap;
 
-/// `SLOW_DEATH_ACTIVATED` and `MIDPOINT_EXECUTED`.
-const SLOW_DEATH_ACTIVATED: u32 = 1 << 0;
-const MIDPOINT_EXECUTED: u32 = 1 << 1;
 /// `ADJUST_HEIGHT_BY_CONSTRUCTION_PERCENT`.
 const CONSTRUCTION_HEIGHT: u32 = 1 << 3;
 /// Nested `FXListAtBonePos` lists stop here.
@@ -152,11 +150,6 @@ fn unscaled(mut rows: Rows, scale: f32) -> Rows {
 struct Tracked {
     template: usize,
     rows: Rows,
-    veterancy: usize,
-    dead: bool,
-    fired: [u32; 3],
-    /// Each slow death module's index, behavior index and flags.
-    slow: Vec<(usize, usize, u32)>,
     /// Each draw module's state and the particle systems it runs.
     states: Vec<(Option<StateRef>, Vec<u32>)>,
     hidden: bool,
@@ -165,16 +158,12 @@ struct Tracked {
     /// `TransitionDamageFX` started.
     damage: u8,
     damage_systems: [Vec<u32>; 4],
-    /// Each structure collapse module's state and burst frame.
-    collapse: Vec<Collapse>,
 }
 
 /// Plays the effects of what the logic did.
 pub struct Effects {
     pub particles: ParticleSystems,
     tracked: HashMap<ObjectId, Tracked>,
-    /// Each projectile template's weapon (the first that fires it).
-    projectile_weapons: Option<HashMap<Vec<u8>, NameKey>>,
     tick: u32,
     bones: Vec<Rows>,
     /// Effects played, for the closing line.
@@ -193,6 +182,8 @@ pub struct Effects {
     pub fading_tracks: Vec<Track>,
     /// A collapsing structure's instance offset: its shudder and sinking.
     pub collapse_offsets: HashMap<ObjectId, [f32; 3]>,
+    /// The lasers drawn.
+    pub lasers: Vec<Laser>,
 }
 
 impl Effects {
@@ -211,7 +202,6 @@ impl Effects {
         Self {
             particles: ParticleSystems::new(templates),
             tracked: HashMap::new(),
-            projectile_weapons: None,
             tick: 0,
             bones: Vec::new(),
             played: 0,
@@ -222,6 +212,7 @@ impl Effects {
             tracks: HashMap::new(),
             fading_tracks: Vec::new(),
             collapse_offsets: HashMap::new(),
+            lasers: Vec::new(),
         }
     }
 
@@ -421,23 +412,149 @@ impl Effects {
         }
     }
 
-    fn projectile_weapon(
+    /// Where `handleWeaponFireFX` plays a weapon's list on the firer: at
+    /// its barrel's `WeaponFireFXBone` (the barrel that fired last), else
+    /// (`W3DModelDraw` returning false) at the target for a contact weapon
+    /// and the drawable otherwise, with the drawable's transform.
+    #[allow(clippy::too_many_arguments)]
+    fn weapon_fx_at(
         &mut self,
+        list: &ObjectList,
         ctx: &NewObjectContext<'_>,
-        template: usize,
-    ) -> Option<NameKey> {
-        let map = self.projectile_weapons.get_or_insert_with(|| {
-            let mut map = HashMap::new();
-            for w in &ctx.weapons.templates {
-                if !w.projectile_name.is_empty() {
-                    map.entry(w.projectile_name.to_ascii_uppercase())
-                        .or_insert(w.name_key);
-                }
+        library: &ModelLibrary,
+        animator: &Animator,
+        index: usize,
+        slot: usize,
+        contact: bool,
+        target: [f32; 3],
+    ) -> ([f32; 3], Option<Rows>) {
+        let o = &list.objects[index];
+        let rows = object_rows(list, index);
+        let fallback = (if contact { target } else { o.position }, Some(rows));
+        if o.contained_by.is_some() {
+            return fallback;
+        }
+        let Some(anim) = animator.object(o.id) else {
+            return fallback;
+        };
+        let barrel = o.weapon_set.weapons[slot]
+            .as_ref()
+            .map_or(0, |w| crate::visuals::fired_barrel(w, ctx));
+        for (module, m) in anim.modules.iter().enumerate() {
+            let (Shown::Model(model), Some(state)) = (m.shown, m.state) else {
+                continue;
+            };
+            let Some(info) = library.state_info(o.template, module, state) else {
+                continue;
+            };
+            let name = &info.weapon_fire_fx_bone[slot];
+            if name.is_empty() {
+                continue;
             }
-            map
-        });
-        map.get(&ctx.things.templates[template].name.to_ascii_uppercase())
-            .copied()
+            let Some(bone) = barrel_bone(library.skeleton(model), name, barrel + 1) else {
+                continue;
+            };
+            let root = model_root(list, ctx, library, index, module, state);
+            let mut bones = std::mem::take(&mut self.bones);
+            pose_module(library, animator, o.id, module, &root, &mut bones);
+            let at = bones.get(bone).map(|m| {
+                let m = unscaled(*m, asset_scale(ctx, o.template));
+                ([m[0][3], m[1][3], m[2][3]], Some(m))
+            });
+            self.bones = bones;
+            if let Some(at) = at {
+                return at;
+            }
+            break;
+        }
+        fallback
+    }
+
+    /// The lists the frame's record calls for, in its order: a weapon's
+    /// fire or detonation list (`fireWeaponTemplate`), and the death,
+    /// slow death and collapse lists the logic picked (`doFXObj` at the
+    /// object, else `doFXPos`). A laser weapon's shot waits for its laser.
+    #[allow(clippy::too_many_arguments)]
+    fn recorded(
+        &mut self,
+        list: &ObjectList,
+        ctx: &NewObjectContext<'_>,
+        library: &ModelLibrary,
+        animator: &Animator,
+        queued: &mut Vec<Queued>,
+        shots: &mut Vec<LaserShot>,
+    ) {
+        for event in list.fx_events.iter() {
+            match event {
+                FxEvent::WeaponFx {
+                    weapon,
+                    fx,
+                    source,
+                    slot,
+                    source_position,
+                    target,
+                    ..
+                } => {
+                    let Some(template) = ctx.weapons.get(*weapon) else {
+                        continue;
+                    };
+                    if !template.laser_name.is_empty() {
+                        if let Some(plan) = ctx.things.find_index(&template.laser_name) {
+                            shots.push(LaserShot {
+                                template: plan,
+                                parent: *source,
+                                end: laser_end(list, ctx, *target),
+                                bone: template.laser_bone_name.clone(),
+                            });
+                        }
+                    }
+                    let Some(fx) = *fx else { continue };
+                    let contact = is_contact_weapon(template.attack_range);
+                    let at = match list.find(*source) {
+                        Some(index) => self.weapon_fx_at(
+                            list, ctx, library, animator, index, *slot, contact, *target,
+                        ),
+                        None => (if contact { *target } else { *source_position }, None),
+                    };
+                    let secondary = Some((*target, template.weapon_speed));
+                    queued.push((Some(fx), at.0, at.1, None, secondary));
+                }
+                FxEvent::Fx {
+                    fx,
+                    position,
+                    orientation,
+                    primary,
+                    ..
+                } => {
+                    let Some(id) = *primary else {
+                        queued.push((Some(*fx), *position, None, None, None));
+                        continue;
+                    };
+                    match list.find(id) {
+                        Some(index) => {
+                            let alive = list.objects[index].status & OBJECT_STATUS_DESTROYED == 0;
+                            let mut rows = object_rows(list, index);
+                            for (r, p) in rows.iter_mut().zip(position) {
+                                r[3] = *p;
+                            }
+                            queued.push((
+                                Some(*fx),
+                                *position,
+                                Some(rows),
+                                alive.then_some(index),
+                                None,
+                            ));
+                        }
+                        None => {
+                            let r = orientation_rotation(*orientation);
+                            let rows = [0, 1, 2].map(|i| [r[i][0], r[i][1], r[i][2], position[i]]);
+                            queued.push((Some(*fx), *position, Some(rows), None, None));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
     }
 
     /// One logic frame: plays what it calls for, then steps the particles.
@@ -459,11 +576,14 @@ impl Effects {
         }
         // Lists to play: the list, where, and the object for `doFXObj`.
         let mut queued: Vec<Queued> = Vec::new();
+        let mut shots: Vec<LaserShot> = Vec::new();
+        self.recorded(list, ctx, library, animator, &mut queued, &mut shots);
         let mut new_states: Vec<(usize, usize)> = Vec::new();
-        // Damage state transitions and collapse phases to play: the object,
-        // the behavior, and the new state or phase.
+        // Damage state transitions to play: the object, the behavior, and
+        // the new state.
         let mut transitions: Vec<(usize, usize, usize)> = Vec::new();
-        let mut phases: Vec<(usize, usize, usize)> = Vec::new();
+        // Objects new this frame.
+        let mut born: Vec<usize> = Vec::new();
         // `WW3D::Get_Sync_Time`: a logic frame's milliseconds a frame.
         let now = tick as f32 * 1000.0 / 30.0;
         if self.scorch_texture.is_none() {
@@ -475,153 +595,24 @@ impl Effects {
                 continue;
             }
             let rows = object_rows(list, index);
-            let fired = [0, 1, 2].map(|s| {
-                o.weapon_set.weapons[s]
-                    .as_ref()
-                    .map_or(0, |w| w.last_fire_frame)
-            });
-            let slow: Vec<(usize, usize, u32)> = o
-                .modules
-                .iter()
-                .enumerate()
-                .filter_map(|(i, m)| match (&m.state, m.kind) {
-                    (ModuleState::SlowDeath(s), ModuleKind::Behavior(b)) => Some((i, b, s.flags)),
-                    _ => None,
-                })
-                .collect();
             let template = o.template;
+            if !self.tracked.contains_key(&o.id) {
+                born.push(index);
+            }
             let entry = self.tracked.entry(o.id).or_insert_with(|| Tracked {
                 template,
                 rows,
-                veterancy: o.veterancy_level,
-                dead: o.effectively_dead,
-                fired,
-                slow: slow.clone(),
                 states: Vec::new(),
                 hidden: false,
                 seen: tick,
                 damage: body_damage(o).0,
                 damage_systems: Default::default(),
-                collapse: collapse_states(ctx, o),
             });
             entry.seen = tick;
             let moved = entry.rows != rows;
             entry.rows = rows;
             entry.template = template;
-            entry.veterancy = o.veterancy_level;
             let hidden = o.contained_by.is_some();
-            // Weapons fired since the last frame.
-            for (slot, &frame) in fired.iter().enumerate() {
-                if frame == entry.fired[slot] {
-                    continue;
-                }
-                entry.fired[slot] = frame;
-                let Some(w) = o.weapon_set.weapons[slot].as_ref() else {
-                    continue;
-                };
-                let Some(weapon) = ctx.weapons.get(w.template) else {
-                    continue;
-                };
-                let fx = weapon.fire_fxs[o.veterancy_level.min(weapon.fire_fxs.len() - 1)];
-                if fx.is_none() {
-                    continue;
-                }
-                let mut at = (o.position, Some(rows));
-                if let (false, Some(anim)) = (hidden, animator.object(o.id)) {
-                    for (module, m) in anim.modules.iter().enumerate() {
-                        let (Shown::Model(model), Some(state)) = (m.shown, m.state) else {
-                            continue;
-                        };
-                        let Some(info) = library.state_info(template, module, state) else {
-                            continue;
-                        };
-                        let name = &info.weapon_fire_fx_bone[slot];
-                        if name.is_empty() {
-                            continue;
-                        }
-                        let Some(bone) = barrel_bone(
-                            library.skeleton(model),
-                            name,
-                            crate::visuals::fired_barrel(w, ctx) + 1,
-                        ) else {
-                            continue;
-                        };
-                        let root = model_root(list, ctx, library, index, module, state);
-                        let mut bones = std::mem::take(&mut self.bones);
-                        pose_module(library, animator, o.id, module, &root, &mut bones);
-                        if let Some(m) = bones.get(bone) {
-                            let m = unscaled(*m, asset_scale(ctx, template));
-                            at = ([m[0][3], m[1][3], m[2][3]], Some(m));
-                        }
-                        self.bones = bones;
-                        break;
-                    }
-                }
-                // `getCurrentVictimPos`: the victim object, else the
-                // machine's goal position while attacking a place.
-                let victim = iron_dunes_logic::pathfind::ai_module(list, index).and_then(|m| {
-                    match &o.modules[m].state {
-                        ModuleState::Ai(ai) => list
-                            .find(ai.current_victim)
-                            .map(|v| list.objects[v].position)
-                            .or_else(|| ai.machine.as_ref().map(|m| m.goal_position)),
-                        _ => None,
-                    }
-                });
-                let secondary = victim.map(|v| (v, weapon.weapon_speed));
-                queued.push((fx, at.0, at.1, None, secondary));
-            }
-            // A death: `FXListDie::onDie`.
-            if o.effectively_dead && !entry.dead {
-                for m in &o.modules {
-                    let ModuleKind::Behavior(b) = m.kind else {
-                        continue;
-                    };
-                    let ModuleData::FxListDie(d) = behavior_data(ctx, template, b) else {
-                        continue;
-                    };
-                    if m.upgrade.as_ref().is_some_and(|u| !u.executed) {
-                        continue;
-                    }
-                    let mux = &d.die.die_mux;
-                    let applies = mux.death_types & (1 << DEATH_NORMAL) != 0
-                        && mux.veterancy_levels & (1 << o.veterancy_level) != 0
-                        && (mux.exempt_status == 0 || o.status & mux.exempt_status == 0)
-                        && (mux.required_status == 0
-                            || o.status & mux.required_status == mux.required_status);
-                    if !applies || d.default_death_fx.is_none() {
-                        continue;
-                    }
-                    if d.orient_to_object {
-                        queued.push((
-                            d.default_death_fx,
-                            o.position,
-                            Some(rows),
-                            Some(index),
-                            None,
-                        ));
-                    } else {
-                        queued.push((d.default_death_fx, o.position, None, None, None));
-                    }
-                }
-            }
-            entry.dead = o.effectively_dead;
-            // The slow death's initial and midpoint phases.
-            for &(module, behavior, flags) in &slow {
-                let old = entry
-                    .slow
-                    .iter()
-                    .find(|(m, _, _)| *m == module)
-                    .map_or(0, |(_, _, f)| *f);
-                for (bit, phase) in [(SLOW_DEATH_ACTIVATED, 0), (MIDPOINT_EXECUTED, 1)] {
-                    if flags & bit != 0 && old & bit == 0 {
-                        let fx =
-                            slow_death_fx(ctx, template, behavior, phase, &mut self.particles.rng);
-                        queued.push((fx, o.position, Some(rows), Some(index), None));
-                    }
-                }
-            }
-            entry.slow = slow;
             // Draw states whose particle systems change.
             if let Some(anim) = animator.object(o.id) {
                 if entry.states.len() != anim.modules.len() {
@@ -659,32 +650,12 @@ impl Effects {
                 }
                 entry.damage = damage;
             }
-            // `StructureCollapseUpdate::update`'s client side.
-            let collapse = collapse_states(ctx, o);
-            for c in &collapse {
+            // `StructureCollapseUpdate::update`'s shudder and sinking (on
+            // the client's stream, as retail's `GameClientRandomValue`).
+            for c in collapse_states(ctx, o) {
                 use StructureCollapseState::*;
-                let (old_state, old_burst) = entry
-                    .collapse
-                    .iter()
-                    .find(|e| e.module == c.module)
-                    .map_or((Standing, 0), |e| (e.state, e.burst_frame));
-                let (state, b) = (c.state, c.behavior);
-                let rank = |s: StructureCollapseState| s as u8;
-                if rank(old_state) < rank(WaitingForCollapseStart)
-                    && rank(state) >= rank(WaitingForCollapseStart)
-                {
-                    phases.push((index, b, PHASE_INITIAL));
-                }
-                if rank(old_state) < rank(Collapsing) && rank(state) >= rank(Collapsing) {
-                    phases.push((index, b, PHASE_BURST));
-                } else if old_state == Collapsing && c.burst_frame != old_burst {
-                    phases.push((index, b, PHASE_BURST_OR_DELAY));
-                }
-                if old_state != Done && state == Done {
-                    phases.push((index, b, PHASE_FINAL));
-                }
-                if matches!(state, WaitingForCollapseStart | Collapsing) {
-                    let height = if state == Collapsing {
+                if matches!(c.state, WaitingForCollapseStart | Collapsing) {
+                    let height = if c.state == Collapsing {
                         c.current_height
                     } else {
                         0.0
@@ -700,7 +671,6 @@ impl Effects {
                     self.collapse_offsets.remove(&o.id);
                 }
             }
-            entry.collapse = collapse;
             // `W3DModelDraw::reactToTransformChange`'s track.
             if let Some(anim) = animator.object(o.id) {
                 for (module, m) in anim.modules.iter().enumerate() {
@@ -751,8 +721,7 @@ impl Effects {
                 }
             }
         }
-        // Objects gone since the last frame: a projectile detonates, a
-        // slow death reaches its final phase.
+        // Objects gone since the last frame.
         let gone: Vec<ObjectId> = self
             .tracked
             .iter()
@@ -779,26 +748,6 @@ impl Effects {
                     self.particles.destroy(s);
                 }
             }
-            let pos = [t.rows[0][3], t.rows[1][3], t.rows[2][3]];
-            if let Some(weapon) = self
-                .projectile_weapon(ctx, t.template)
-                .and_then(|key| ctx.weapons.get(key))
-            {
-                let fxs = &weapon.projectile_detonate_fxs;
-                queued.push((
-                    fxs[t.veterancy.min(fxs.len() - 1)],
-                    pos,
-                    Some(t.rows),
-                    None,
-                    None,
-                ));
-            }
-            for &(_, behavior, flags) in &t.slow {
-                if flags & SLOW_DEATH_ACTIVATED != 0 {
-                    let fx = slow_death_fx(ctx, t.template, behavior, 2, &mut self.particles.rng);
-                    queued.push((fx, pos, Some(t.rows), None, None));
-                }
-            }
         }
         for (fx, pos, mtx, object, secondary) in queued {
             self.secondary = secondary;
@@ -808,9 +757,7 @@ impl Effects {
         for (index, behavior, state) in transitions {
             self.transition_damage_fx(list, ctx, library, animator, index, behavior, state);
         }
-        for (index, behavior, phase) in phases {
-            self.collapse_phase(list, ctx, library, animator, index, behavior, phase);
-        }
+        self.update_lasers(list, ctx, fs, library, animator, &born, shots);
         for track in self.tracks.values_mut() {
             track.update(now);
         }
@@ -831,6 +778,129 @@ impl Effects {
             },
             &|x, y| ctx.terrain.map_or(0.0, |t| t.ground_height(x, y)),
         );
+    }
+
+    /// `LaserUpdate`: each new laser object takes the frame's next shot of
+    /// its template (`Weapon::createLaser` makes it as the shot's record
+    /// is made), starting its muzzle and target particle systems
+    /// (`initLaser`); each laser's start follows its firer's bone
+    /// (`updateStartPos`), its end stays; a laser gone takes its systems.
+    #[allow(clippy::too_many_arguments)]
+    fn update_lasers(
+        &mut self,
+        list: &ObjectList,
+        ctx: &NewObjectContext<'_>,
+        fs: &mut FileSystem,
+        library: &mut ModelLibrary,
+        animator: &Animator,
+        born: &[usize],
+        mut shots: Vec<LaserShot>,
+    ) {
+        let alive = |id: ObjectId| {
+            list.find(id)
+                .filter(|&i| list.objects[i].status & OBJECT_STATUS_DESTROYED == 0)
+        };
+        let mut kept = Vec::with_capacity(self.lasers.len());
+        for laser in std::mem::take(&mut self.lasers) {
+            if alive(laser.object).is_some() {
+                kept.push(laser);
+            } else {
+                for s in laser.systems {
+                    self.particles.destroy(s);
+                }
+            }
+        }
+        self.lasers = kept;
+        let mut born: Vec<usize> = born
+            .iter()
+            .copied()
+            .filter(|&i| laser_data(ctx, list.objects[i].template).is_some())
+            .collect();
+        born.sort_by_key(|&i| list.objects[i].id);
+        for index in born {
+            let o = &list.objects[index];
+            let Some(k) = shots.iter().position(|s| s.template == o.template) else {
+                continue;
+            };
+            let shot = shots.remove(k);
+            let Some((update, draw)) = laser_data(ctx, o.template) else {
+                continue;
+            };
+            let texture = library.texture(fs, &draw.texture_name);
+            let aspect = texture
+                .and_then(|t| library.texture_aspect(t))
+                .unwrap_or(1.0);
+            let mut laser = Laser {
+                object: o.id,
+                template: o.template,
+                parent: shot.parent,
+                bone: shot.bone,
+                start: list.objects[index].position,
+                end: shot.end,
+                systems: Vec::new(),
+                texture,
+                aspect,
+            };
+            self.laser_start(list, ctx, library, animator, &mut laser);
+            for (name, at) in [
+                (&update.particle_system_name, laser.start),
+                (&update.target_particle_system_name, laser.end),
+            ] {
+                if name.is_empty() {
+                    continue;
+                }
+                if let Some(template) = self.particles.find(name) {
+                    let sys = self.particles.create(template);
+                    self.particles.set_position(sys, at);
+                    laser.systems.push(sys);
+                }
+            }
+            self.lasers.push(laser);
+        }
+        let mut lasers = std::mem::take(&mut self.lasers);
+        for laser in &mut lasers {
+            self.laser_start(list, ctx, library, animator, laser);
+        }
+        self.lasers = lasers;
+    }
+
+    /// `LaserUpdate::updateStartPos`: the firer's bone in the world, else
+    /// its position; kept while the firer is gone.
+    fn laser_start(
+        &mut self,
+        list: &ObjectList,
+        ctx: &NewObjectContext<'_>,
+        library: &ModelLibrary,
+        animator: &Animator,
+        laser: &mut Laser,
+    ) {
+        let Some(index) = list.find(laser.parent) else {
+            return;
+        };
+        let o = &list.objects[index];
+        laser.start = o.position;
+        if laser.bone.is_empty() {
+            return;
+        }
+        let Some(anim) = animator.object(o.id) else {
+            return;
+        };
+        for (module, m) in anim.modules.iter().enumerate() {
+            let (Shown::Model(model), Some(state)) = (m.shown, m.state) else {
+                continue;
+            };
+            let Some(bone) = library.skeleton(model).bone(&laser.bone) else {
+                continue;
+            };
+            let root = model_root(list, ctx, library, index, module, state);
+            let mut bones = std::mem::take(&mut self.bones);
+            pose_module(library, animator, o.id, module, &root, &mut bones);
+            if let Some(m) = bones.get(bone) {
+                laser.start = [m[0][3], m[1][3], m[2][3]];
+            }
+            self.bones = bones;
+            return;
+        }
     }
 
     /// `W3DModelDraw`'s state particle systems: one per `ParticleSysBone`,
@@ -1006,58 +1076,6 @@ impl Effects {
             }
         }
     }
-
-    /// `StructureCollapseUpdate::doPhaseStuff`'s lists: `fxCount` of the
-    /// phase's, none twice (`buildNonDupRandomIndexList`), at the object.
-    /// A burst frame's phase is a big burst one time in
-    /// `BigBurstFrequency`, else a delay.
-    #[allow(clippy::too_many_arguments)]
-    fn collapse_phase(
-        &mut self,
-        list: &ObjectList,
-        ctx: &NewObjectContext<'_>,
-        library: &ModelLibrary,
-        animator: &Animator,
-        index: usize,
-        behavior: usize,
-        phase: usize,
-    ) {
-        let o = &list.objects[index];
-        let ModuleData::StructureCollapseUpdate(d) = behavior_data(ctx, o.template, behavior)
-        else {
-            return;
-        };
-        let phase = if phase == PHASE_BURST_OR_DELAY {
-            if self.particles.rng.int(1, d.big_burst_frequency) == 1 {
-                PHASE_BURST
-            } else {
-                PHASE_DELAY
-            }
-        } else {
-            phase
-        };
-        let lists = &d.fxs[phase];
-        if lists.is_empty() {
-            return;
-        }
-        let mut order: Vec<usize> = (0..lists.len()).collect();
-        let count = (d.fx_count[phase] as usize).min(order.len());
-        let pos = o.position;
-        for k in 0..count {
-            let pick = self.particles.rng.int(k as i32, order.len() as i32 - 1) as usize;
-            order.swap(k, pick);
-            self.do_fx(
-                list,
-                ctx,
-                library,
-                animator,
-                lists[order[k]],
-                (pos, None),
-                None,
-                0,
-            );
-        }
-    }
 }
 
 /// `computeTrackSpacing` on the pristine model.
@@ -1083,15 +1101,10 @@ fn track_width(
     crate::decals::track_spacing(at(b"TREADFX01"), at(b"TREADFX02"))
 }
 
-/// `StructureCollapsePhaseType`: `INITIAL`, `DELAY`, `BURST`, `FINAL`, and
-/// a burst frame's burst or delay.
-const PHASE_INITIAL: usize = 0;
-const PHASE_DELAY: usize = 1;
-const PHASE_BURST: usize = 2;
-const PHASE_FINAL: usize = 3;
-const PHASE_BURST_OR_DELAY: usize = 4;
 /// `OBJECT_STATUS_STEALTHED`.
 const OBJECT_STATUS_STEALTHED: u128 = 1 << 16;
+/// `OBJECT_STATUS_AIRBORNE_TARGET`.
+const OBJECT_STATUS_AIRBORNE_TARGET: u128 = 1 << 7;
 
 /// The body's damage state and the last damage's type (an active body's
 /// `getLastDamageInfo` is never null).
@@ -1108,7 +1121,6 @@ pub struct Collapse {
     pub module: usize,
     pub behavior: usize,
     pub state: StructureCollapseState,
-    pub burst_frame: u32,
     pub current_height: f32,
     pub max_shudder: f32,
 }
@@ -1133,7 +1145,6 @@ pub fn collapse_states(
                 module: i,
                 behavior: b,
                 state: c.state,
-                burst_frame: c.burst_frame,
                 current_height: c.current_height,
                 max_shudder: d.max_shudder,
             })
@@ -1226,9 +1237,6 @@ impl Tracer {
     }
 }
 
-/// `DEATH_NORMAL`'s bit in `DEATH_NAMES`.
-const DEATH_NORMAL: u32 = 0;
-
 fn behavior_data<'a>(
     ctx: &NewObjectContext<'a>,
     template: usize,
@@ -1238,25 +1246,89 @@ fn behavior_data<'a>(
     &ctx.things.module_data[nugget.data].data
 }
 
-/// `doPhaseStuff`'s list for a phase: a random one of the phase's.
-fn slow_death_fx(
-    ctx: &NewObjectContext<'_>,
+/// A laser weapon's shot waiting for its laser object: the laser's
+/// template, the firer, the beam's end and the firer's bone.
+#[derive(Debug, Clone)]
+struct LaserShot {
     template: usize,
-    behavior: usize,
-    phase: usize,
-    rng: &mut crate::particles::Rng,
-) -> Option<NameKey> {
-    let d = match behavior_data(ctx, template, behavior) {
-        ModuleData::SlowDeath(d) => d,
-        ModuleData::JetSlowDeath(d) => &d.slow_death,
-        ModuleData::HelicopterSlowDeath(d) => &d.slow_death,
-        ModuleData::BattleBusSlowDeath(d) => &d.slow_death,
-        ModuleData::NeutronMissileSlowDeath(d) => &d.slow_death,
-        _ => return None,
-    };
-    let lists = &d.fx[phase];
-    if lists.is_empty() {
-        return None;
+    parent: ObjectId,
+    end: [f32; 3],
+    bone: Vec<u8>,
+}
+
+/// A laser (`LaserUpdate` and `W3DLaserDraw`) as the client follows it.
+#[derive(Debug, Clone)]
+pub struct Laser {
+    pub object: ObjectId,
+    pub template: usize,
+    parent: ObjectId,
+    bone: Vec<u8>,
+    pub start: [f32; 3],
+    pub end: [f32; 3],
+    /// The muzzle and target particle systems.
+    systems: Vec<u32>,
+    pub texture: Option<u32>,
+    /// The texture's width over its height.
+    pub aspect: f32,
+}
+
+/// A laser template's `LaserUpdate` and `W3DLaserDraw` data.
+pub fn laser_data<'a>(
+    ctx: &NewObjectContext<'a>,
+    template: usize,
+) -> Option<(&'a LaserUpdateModuleData, &'a W3DLaserDrawModuleData)> {
+    let t = &ctx.things.templates[template];
+    let update = t.client_update_modules.iter().find_map(|n| {
+        match &ctx.things.module_data[n.data].data {
+            ModuleData::LaserUpdate(d) => Some(d),
+            _ => None,
+        }
+    })?;
+    let draw = t
+        .draw_modules
+        .iter()
+        .find_map(|n| match &ctx.things.module_data[n.data].data {
+            ModuleData::W3DLaserDraw(d) => Some(d),
+            _ => None,
+        })?;
+    Some((update, draw))
+}
+
+/// `WeaponTemplate::isContactWeapon` (`RATIONALIZE_ATTACK_RANGE`): its
+/// range, less a quarter cell, is under a cell.
+fn is_contact_weapon(attack_range: f32) -> bool {
+    const PATHFIND_CELL_SIZE_F: f32 = 10.0;
+    attack_range - PATHFIND_CELL_SIZE_F * 0.25 < PATHFIND_CELL_SIZE_F
+}
+
+/// `Weapon::createLaser`'s end: the victim's position, raised 10 for one
+/// on the ground (not a projectile or an airborne target); else the place
+/// shot at. The record holds the victim's geometry centre, so the victim
+/// is the object centred there; a shot that scattered past its victim
+/// ends at the centre.
+fn laser_end(list: &ObjectList, ctx: &NewObjectContext<'_>, target: [f32; 3]) -> [f32; 3] {
+    let sphere = GEOMETRY_NAMES.iter().position(|n| *n == "SPHERE");
+    let projectile = 1u128
+        << KIND_OF_NAMES
+            .iter()
+            .position(|k| *k == "PROJECTILE")
+            .expect("a KindOf name");
+    for &i in &list.registered {
+        let o = &list.objects[i];
+        let mut centre = o.position;
+        if Some(o.geometry.geometry_type) != sphere {
+            centre[2] += o.geometry.height * 0.5;
+        }
+        if centre != target {
+            continue;
+        }
+        let mut end = o.position;
+        if ctx.things.templates[o.template].kind_of & projectile == 0
+            && o.status & OBJECT_STATUS_AIRBORNE_TARGET == 0
+        {
+            end[2] += 10.0;
+        }
+        return end;
     }
-    lists[rng.int(0, lists.len() as i32 - 1) as usize]
+    target
 }

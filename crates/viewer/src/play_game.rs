@@ -4,9 +4,10 @@
 //! buttons, placement, the attack-move key) and reads only what the
 //! window shows (the snapshot). It follows a build order (power, barracks,
 //! supply, factory), keeps the factories training, sends attack-move waves
-//! at the enemy and saves screenshots of fights. It ends with the game's
-//! result or at the frame limit, and reports what went wrong on the way
-//! (a click that did not select, a site never found, slow frames).
+//! at the enemy and saves screenshots of fights and of the first laser.
+//! It ends with the game's result or at the frame limit, and reports what
+//! went wrong on the way (a click that did not select, a site never
+//! found, slow frames).
 
 use super::{flat, lock, suffixed, App, PickObject};
 use crate::controlbar::Action;
@@ -110,6 +111,7 @@ pub(super) struct GameTest {
     due: Option<(u32, String)>,
     construction_shot: bool,
     damage_shot: bool,
+    laser_shot: bool,
     next_status: u32,
     // What happened.
     placed: u32,
@@ -156,6 +158,7 @@ impl GameTest {
             due: None,
             construction_shot: false,
             damage_shot: false,
+            laser_shot: false,
             next_status: 900,
             placed: 0,
             trained: 0,
@@ -402,6 +405,9 @@ impl App {
             } else if let Some(at) = damaged {
                 game.damage_shot = true;
                 Some((at, "damaged".to_owned()))
+            } else if let Some(at) = latest.laser.filter(|_| !game.laser_shot) {
+                game.laser_shot = true;
+                Some((at, "laser".to_owned()))
             } else {
                 None
             };

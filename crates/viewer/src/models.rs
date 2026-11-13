@@ -378,6 +378,8 @@ pub struct ModelLibrary {
     muzzles: Vec<Vec<(usize, Vec<u8>)>>,
     textures: HashMap<Vec<u8>, Option<u32>>,
     texture_count: u32,
+    /// Each texture's width and height.
+    texture_sizes: HashMap<u32, (u32, u32)>,
     /// Each template's draw modules.
     templates: HashMap<usize, Vec<DrawModule>>,
     pub new_models: Vec<(u32, Model)>,
@@ -429,6 +431,7 @@ impl ModelLibrary {
             muzzles: Vec::new(),
             textures: HashMap::new(),
             texture_count: 0,
+            texture_sizes: HashMap::new(),
             templates: HashMap::new(),
             new_models: Vec::new(),
             new_textures: Vec::new(),
@@ -509,6 +512,7 @@ impl ModelLibrary {
             let id = self.texture_count;
             self.texture_count += 1;
             let (w, h) = (image.width as u32, image.height as u32);
+            self.texture_sizes.insert(id, (w, h));
             self.new_textures.push((
                 id,
                 TextureData {
@@ -521,6 +525,14 @@ impl ModelLibrary {
         });
         self.textures.insert(key, id);
         id
+    }
+
+    /// A loaded texture's width over its height.
+    pub fn texture_aspect(&self, id: u32) -> Option<f32> {
+        self.texture_sizes
+            .get(&id)
+            .filter(|(_, h)| *h > 0)
+            .map(|&(w, h)| w as f32 / h as f32)
     }
 
     fn draw_modules(

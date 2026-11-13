@@ -1449,6 +1449,14 @@ impl PlayScene {
         }
     }
 
+    /// The middle of the first laser drawn, on the ground's plane.
+    pub(crate) fn laser_spot(&self) -> Option<[f32; 2]> {
+        self.effects
+            .lasers
+            .first()
+            .map(|l| [0, 1].map(|i| (l.start[i] + l.end[i]) * 0.5))
+    }
+
     /// One logic frame of the client: animation, then effects.
     pub(crate) fn step(
         &mut self,
@@ -1506,6 +1514,7 @@ impl PlayScene {
         let mut streaks = Vec::new();
         crate::visuals::tracer_streaks(&self.effects.tracers, &mut streaks);
         crate::visuals::stream_streaks(list, ctx, &self.textures, ctx.frame, &mut streaks);
+        crate::visuals::laser_streaks(&self.effects.lasers, ctx, ctx.frame, &mut streaks);
         PlayDrawn {
             boxes: drawn.boxes,
             models: drawn.models,
