@@ -705,7 +705,10 @@ fn float_to_int_floor(f: f32) -> i32 {
     a &= 0x7fff_ffff;
     let exponent = (a >> 23) - 127;
     let expsign = !(exponent >> 31);
-    let imask = 1i32.wrapping_shl((31 - exponent) as u32) - 1;
+    // `(1<<(31-exponent))-1` as the x86 build does it: `shl` takes the
+    // count modulo 32, and for |f| in [1, 2) (count 31) `1<<31` is
+    // INT_MIN, which the subtraction wraps to INT_MAX.
+    let imask = 1i32.wrapping_shl((31 - exponent) as u32).wrapping_sub(1);
     let mantissa = a & ((1 << 23) - 1);
     let r = ((mantissa | (1 << 23)) as u32)
         .wrapping_shl(8)
@@ -2203,5 +2206,19 @@ mod tests {
                 0x423B_8000,
             ]
         );
+    }
+
+    #[test]
+    fn float_to_int_floor_wraps_its_mask_for_magnitudes_from_one_to_two() {
+        // Exponent 0 makes the mask `(1<<31)-1`, which wraps to INT_MAX.
+        assert_eq!(float_to_int_floor(1.0), 1);
+        assert_eq!(float_to_int_floor(1.5), 1);
+        assert_eq!(float_to_int_floor(-1.0), -1);
+        assert_eq!(float_to_int_floor(-1.5), -2);
+        // Exponent -32: the count 63 is taken modulo 32 as well.
+        assert_eq!(float_to_int_floor(f32::from_bits(0x2F80_0000)), 0);
+        assert_eq!(float_to_int_floor(-f32::from_bits(0x2F80_0000)), -1);
+        assert_eq!(float_to_int_floor(-2.0), -2);
+        assert_eq!(float_to_int_floor(0.5), 0);
     }
 }

@@ -8953,6 +8953,18 @@ validation are not ported.
      `the_blast_distance_sums_y_then_z_then_x_squared`, which fails with the
      old order. 12-11-35: first mismatch was 79800 (recorded 79811); the
      replay now matches to its end (991 CRC checks).
+282. **`WWMath::Float_To_Int_Floor` wraps its integer mask as the x86 build
+     does** (wwmath.h:1038-1052). It is the bit-twiddling floor, not an x87
+     `fistp`: `imask = (1<<(31-exponent))-1`. On x86 `shl` takes the count
+     modulo 32, and for |f| in [1, 2) (exponent 0, count 31) `1<<31` is
+     INT_MIN, so the subtraction wraps to INT_MAX; for |f| in [2^-32, 2^-31)
+     the count 63 likewise becomes 31. The port already shifted with
+     `wrapping_shl` but subtracted with `-`, which panics in debug builds
+     (port-tools `retail_kana_replay_crcs_match`, art.rs:708) and wraps only
+     in release. It now uses `wrapping_sub`, so both builds give retail's
+     value; results are unchanged in release. Test:
+     `art::tests::float_to_int_floor_wraps_its_mask_for_magnitudes_from_one_to_two`
+     (1.0, ±1.5, -1.0, -2.0, 0.5, ±2^-32; panics without the fix in debug).
 
 ## Evidence and limitations
 
