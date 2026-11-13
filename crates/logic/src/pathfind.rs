@@ -258,17 +258,22 @@ impl Pathfinder {
         &mut layer.cells[at]
     }
 
-    /// The surfaces `chooseBestLocomotorForPosition` accepts at a point,
-    /// on the ground layer: a cell off the map counts as clear. `None`
-    /// before the map is classified, where the original reads no map
-    /// at all, or when its cells are unknown.
-    pub fn valid_surfaces_at(&self, x: f32, y: f32) -> Option<u32> {
+    /// The surfaces `chooseBestLocomotorForPosition` accepts at a point of
+    /// the object's layer: `getCell(layer, x, y)` is the layer's own cell
+    /// where it has one, so a unit on a bridge reads the bridge's cell, not
+    /// the impassable ground beneath (`AIPathfind.cpp:1038-1048`). A cell
+    /// off the map counts as clear. `None` before the map is classified,
+    /// where the original reads no map at all, or when its cells are
+    /// unknown.
+    pub fn valid_surfaces_at(&self, layer: u8, x: f32, y: f32) -> Option<u32> {
         if !self.map_ready {
             return None;
         }
         let x = real_to_int_floor(x * INV_PATHFIND_CELL_SIZE_F);
         let y = real_to_int_floor(y * INV_PATHFIND_CELL_SIZE_F);
-        let kind = self.cell(x, y).map_or(CellType::Clear, |c| c.kind);
+        let kind = self
+            .cell_on(layer, x, y)
+            .map_or(CellType::Clear, |c| c.kind);
         Some(valid_surfaces_for_cell_type(kind))
     }
 

@@ -2558,7 +2558,9 @@ pub(crate) fn choose_locomotor_set(
     set: usize,
 ) {
     let [x, y, _] = list.objects[object].position;
-    let surfaces = list.pathfinder.valid_surfaces_at(x, y);
+    let surfaces = list
+        .pathfinder
+        .valid_surfaces_at(list.objects[object].layer, x, y);
     let Some(data) = module_data(list, ctx, object, module).and_then(|d| d.ai_update()) else {
         unreachable!("an AI module");
     };

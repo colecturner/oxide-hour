@@ -4085,6 +4085,27 @@ End
         });
     }
 
+    /// `chooseBestLocomotorForPosition` reads `getCell(layer, x, y)`: a unit
+    /// on a bridge sees the deck's clear cell, not the cliff or impassable
+    /// ground beneath it. Retail crafted d6 frame 13979: a saboteur
+    /// crossing a bridge keeps its legs where the ground cell below is a
+    /// cliff; the port switched it to its climbing locomotor.
+    #[test]
+    fn the_locomotor_surfaces_on_a_bridge_are_the_decks() {
+        with_game(|list, ctx| {
+            let deck = add_bridge(list, ctx, 2.0, 54.0);
+            let pf = &mut list.pathfinder;
+            let under = pf.index(3, 5).unwrap();
+            pf.c_mut(under).kind = CellType::Cliff;
+            let (x, y) = (35.0, 55.0);
+            let ground = surface("GROUND");
+            let deck_surfaces = pf.valid_surfaces_at(deck, x, y).unwrap();
+            assert_ne!(deck_surfaces & ground, 0, "the deck is clear");
+            let below = pf.valid_surfaces_at(LAYER_GROUND, x, y).unwrap();
+            assert_eq!(below & ground, 0, "the ground beneath is a cliff");
+        });
+    }
+
     /// `Pathfinder::adjustDestination` with a group's destination: when no
     /// cell is cheap enough to reach from the group's destination, retail
     /// adjusts again as for a lone unit ("Didn't work, so just do simple

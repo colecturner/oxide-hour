@@ -431,7 +431,9 @@ fn choose_set(
     set: usize,
 ) {
     let [x, y, _] = list.objects[object].position;
-    let surfaces = list.pathfinder.valid_surfaces_at(x, y);
+    let surfaces = list
+        .pathfinder
+        .valid_surfaces_at(list.objects[object].layer, x, y);
     let now = ctx.frame;
     let data = jet_data(list, ctx, object, module);
     ai_mut(list, object, module).choose_locomotor_set(

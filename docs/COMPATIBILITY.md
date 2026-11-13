@@ -9360,6 +9360,11 @@ validation are not ported.
      retail a player with no `m_ai` has no current enemy
      (Player.cpp:1210-1213), so the old setup was unreachable. The
      assertions are unchanged.
+304. Locomotor choice on bridges: `chooseBestLocomotorForPosition` reads
+     `getCell(layer,x,y)` (AIPathfind.cpp:1038-1048). `valid_surfaces_at`
+     now takes the layer, and the callers pass the object's layer (ground
+     for object creation). Test: `pathfind::search`
+     `the_locomotor_surfaces_on_a_bridge_are_the_decks`.
 
 ## Evidence and limitations
 

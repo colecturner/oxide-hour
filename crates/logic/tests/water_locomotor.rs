@@ -361,7 +361,8 @@ fn a_water_only_boat_with_a_known_water_current_is_doing_ground_movement() {
         // A water cell accepts WATER | AIR; the first matching locomotor is
         // the boat's water one.
         assert_eq!(
-            list.pathfinder.valid_surfaces_at(250.0, 250.0),
+            list.pathfinder
+                .valid_surfaces_at(iron_dunes_logic::object::LAYER_GROUND, 250.0, 250.0),
             Some(1 << 1 | 1 << 3)
         );
 

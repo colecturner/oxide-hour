@@ -547,7 +547,9 @@ fn upgrade_implementation(
                     };
                     let data = module_data(list, ctx, object, ai).and_then(ModuleData::ai_update);
                     let [x, y, _] = list.objects[object].position;
-                    let surfaces = list.pathfinder.valid_surfaces_at(x, y);
+                    let surfaces =
+                        list.pathfinder
+                            .valid_surfaces_at(list.objects[object].layer, x, y);
                     if let (Some(data), ModuleState::Ai(state)) =
                         (data, &mut list.objects[object].modules[ai].state)
                     {

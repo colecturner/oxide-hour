@@ -1048,7 +1048,9 @@ fn rider_change_on_containing(
             return Err(unsupported("a bike's special AI is not ported"));
         };
         let [x, y, _] = list.objects[bike].position;
-        let surfaces = list.pathfinder.valid_surfaces_at(x, y);
+        let surfaces = list
+            .pathfinder
+            .valid_surfaces_at(list.objects[bike].layer, x, y);
         let ModuleState::Ai(state) = &mut list.objects[bike].modules[ai].state else {
             unreachable!("an AI module");
         };

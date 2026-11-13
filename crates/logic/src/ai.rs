@@ -1599,7 +1599,10 @@ fn choose_good_locomotor(
     module: usize,
 ) -> io::Result<()> {
     let [x, y, _] = list.objects[object].position;
-    let Some(surfaces) = list.pathfinder.valid_surfaces_at(x, y) else {
+    let Some(surfaces) = list
+        .pathfinder
+        .valid_surfaces_at(list.objects[object].layer, x, y)
+    else {
         return Err(unsupported(
             "the current locomotor, which the pathfinder's cells pick, is not known",
         ));

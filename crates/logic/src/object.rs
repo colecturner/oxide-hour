@@ -692,7 +692,7 @@ pub fn new_object(
         made.push(Module::helper(helper, now));
     }
     // The object is still at the origin.
-    let origin_surfaces = list.pathfinder.valid_surfaces_at(0.0, 0.0);
+    let origin_surfaces = list.pathfinder.valid_surfaces_at(LAYER_GROUND, 0.0, 0.0);
     let mut changes = ObjectChanges {
         hulk_lifetime: (list.hulk_max_lifetime_override != -1
             && is_kind_of(&things.templates[template], "HULK"))

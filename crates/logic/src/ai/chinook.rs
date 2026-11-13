@@ -57,7 +57,9 @@ fn choose_set(
         unreachable!("a Chinook's AI module");
     };
     let [x, y, _] = list.objects[object].position;
-    let surfaces = list.pathfinder.valid_surfaces_at(x, y);
+    let surfaces = list
+        .pathfinder
+        .valid_surfaces_at(list.objects[object].layer, x, y);
     let now = ctx.frame;
     ai_mut(list, object, module).choose_locomotor_set(
         &data.supply.ai,
