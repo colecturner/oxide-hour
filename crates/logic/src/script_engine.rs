@@ -662,6 +662,19 @@ pub(crate) fn skirmish_enemy_player(
     enemy
 }
 
+/// `ScriptEngine::debugVictory`, which the client's `DEMO_WIN` key
+/// (`MSG_META_DEBUG_WIN`) runs: a new `VICTORY` action executed at once.
+pub fn debug_victory(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> io::Result<()> {
+    if list.scripts.is_none() {
+        return Ok(());
+    }
+    let victory = ScriptAction {
+        action_type: action::VICTORY,
+        parameters: Vec::new(),
+    };
+    crate::script_actions::execute_action(list, ctx, &victory)
+}
+
 /// `ScriptEngine::update`. A game ending only counts down. Timers count
 /// down to -1 and stop, then each side's scripts and groups run in turn;
 /// subroutines only when called. Sequential scripts and team states follow.

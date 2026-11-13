@@ -676,3 +676,15 @@ fn client_actions_are_kept_in_order_only_when_a_client_asks() {
         assert_eq!(list.scripts.as_ref().unwrap().client_actions, None);
     });
 }
+
+#[test]
+fn the_debug_victory_ends_the_game_as_a_victory_script_does() {
+    with_game(|list, ctx| {
+        let scripts = script_list(Vec::new());
+        install_scripts(list, ctx, &scripts);
+        script_engine::debug_victory(list, ctx).unwrap();
+        let engine = list.scripts.as_ref().unwrap();
+        assert_eq!(engine.victorious, Some(true));
+        assert_eq!(engine.end_game_timer, 120);
+    });
+}
