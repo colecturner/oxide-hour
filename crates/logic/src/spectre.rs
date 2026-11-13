@@ -22,7 +22,7 @@ use crate::object::{
     new_object, set_orientation, set_position, NewObjectContext, ObjectId, ObjectList, INVALID_ID,
     OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
-use crate::partition::{is_fogged_for, objects_near_to_far_by_sphere};
+use crate::partition::objects_near_to_far_by_sphere;
 use crate::pathfind::ai_module;
 use crate::player::{PlayerType, Relationship};
 use crate::properties::{clear_disabled, set_disabled};
@@ -932,10 +932,10 @@ fn filters_allow(
     )? {
         return Ok(false);
     }
-    if is_fogged_for(list, ctx, object, other) {
-        return Ok(false);
-    }
-    Ok(true)
+    // `PartitionFilterFreeOfFog` allows only `OBJECTSHROUD_CLEAR`: every
+    // cell the object is on clear, so a structure partly in the fog is
+    // left out.
+    Ok(crate::partition::is_clear_for(list, ctx, object, other))
 }
 
 /// `SpecialPowerUpdateModule::doesSpecialPowerUpdatePassScienceTest`.

@@ -8756,6 +8756,23 @@ validation are not ported.
      bgold-rng43700 matches every draw and per-frame CRC through 43804.
      Golden's first recorded mismatch moves from 43800 (recorded 43831) to
      44800 (recorded 44837).
+273. `SpectreGunshipUpdate::update` scans for its orbit target through
+     `PartitionFilterFreeOfFog`, which allows only `getShroudedStatus ==
+     OBJECTSHROUD_CLEAR` (`PartitionManager.cpp:4981-4984`). That status
+     is clear only when every cell the object is on is clear; with some
+     cells fogged it is `OBJECTSHROUD_PARTIAL_CLEAR`
+     (`PartitionData::getShroudedStatus`, `PartitionManager.cpp:1614-1720`).
+     The port's gunship filter asked `is_fogged_for` (fogged or worse, the
+     `isObjectShroudedForAction` test), so it took an enemy that was only
+     partly clear. It now uses `is_clear_for`, as the AI's own
+     `PartitionFilterFreeOfFog` does. In 15-07-24, player 7's Spectre
+     gunship 13338 rescanned at 25614: its reticle held Airfield 517, a
+     large structure partly in the fog. Retail passed it by, found
+     FireBase 433 in the wide attack area and fired the gattling (13340) at
+     it at 25621; the port ordered the gattling onto the airfield, which it
+     was still aiming at, so its weapon state differed from 25622. The rng
+     window b1507-rng25600 now matches every draw and per-frame CRC through
+     25704. 15-07-24's first recorded mismatch moves from 25700 to 27800.
 
 ## Evidence and limitations
 

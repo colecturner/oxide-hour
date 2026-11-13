@@ -103,6 +103,17 @@ Object EnemyTarget
   GeometryMinorRadius = 10.0
   GeometryHeight = 10.0
 End
+Object BigEnemyTarget
+  KindOf = STRUCTURE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 1000.0
+    InitialHealth = 1000.0
+  End
+  Geometry = BOX
+  GeometryMajorRadius = 60.0
+  GeometryMinorRadius = 60.0
+  GeometryHeight = 10.0
+End
 Object SpectreGunshipGattlingCannon
   KindOf = PORTABLE_STRUCTURE CAN_ATTACK
   TransportSlotCount = 2
@@ -1050,6 +1061,74 @@ fn orbit_target_scan_filters_and_widens_for_a_computer_player() {
         step(list, ctx); // frame 18
         let state = gunship_state(list, ship, module);
         assert_eq!(state.position_to_shoot_at, [200.0, 300.0, 0.0]);
+        assert_eq!(
+            attack_goal(list, gattling, gattling_ai),
+            list.objects[enemy].id
+        );
+    });
+}
+
+#[test]
+fn orbit_target_scan_skips_an_enemy_only_partly_clear_of_fog() {
+    // `PartitionFilterFreeOfFog` allows only `OBJECTSHROUD_CLEAR`, which
+    // `PartitionData::getShroudedStatus` gives only when every cell the
+    // object is on is clear; with some cells fogged it is
+    // `OBJECTSHROUD_PARTIAL_CLEAR`, and the reticle search passes it by.
+    with_game(|list, ctx, player| {
+        let team = ctx.players.players[player].default_team.unwrap();
+        let enemy_team = ctx.players.players[0].default_team.unwrap();
+        ctx.players.players[player]
+            .relations
+            .insert(0, Relationship::Enemies);
+        ctx.players.players[0]
+            .relations
+            .insert(player, Relationship::Enemies);
+        let ship = spawn(
+            list,
+            ctx,
+            b"AirF_AmericaJetSpectreGunship3",
+            team,
+            [200.0, 500.0, 130.0],
+        );
+        iron_dunes_logic::special_power::do_special_power_at_location_with_options(
+            list,
+            ctx,
+            ship,
+            b"AirF_SuperweaponSpectreGunship",
+            [200.0, 300.0, 0.0],
+            0,
+        )
+        .unwrap();
+        let module = gunship_module(list, ctx, ship);
+        spectre::set_overridable_destination(list, ship, module, [260.0, 300.0, 0.0]);
+        // In the targeting reticle at (260,300), 209 from the ship: fair.
+        let enemy = spawn(
+            list,
+            ctx,
+            b"BigEnemyTarget",
+            enemy_team,
+            [260.0, 300.0, 0.0],
+        );
+        list.partition.reveal_map_for_player_permanently(player);
+        ctx.frame = 8;
+        step(list, ctx); // frame 8: no scan; the partition places the target
+        let cells = list.partition.data[enemy].as_ref().unwrap().cells.clone();
+        assert!(cells.len() > 1, "the target spans several cells");
+        // One of its cells fogged, the rest clear.
+        let fogged = cells[0];
+        list.partition.cells[fogged].shroud[player].current = 0;
+
+        ctx.frame = 9;
+        step(list, ctx); // frame 9: partly clear, so no target
+        let state = gunship_state(list, ship, module);
+        let gattling = list.find(state.gattling_id).unwrap();
+        let gattling_ai = pathfind::ai_module(list, gattling).unwrap();
+        assert_eq!(attack_goal(list, gattling, gattling_ai), INVALID_ID);
+
+        // Wholly clear again, it is the gattling's target at the next scan.
+        list.partition.cells[fogged].shroud[player].current = -1;
+        ctx.frame = 18;
+        step(list, ctx); // frame 18
         assert_eq!(
             attack_goal(list, gattling, gattling_ai),
             list.objects[enemy].id
