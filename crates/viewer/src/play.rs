@@ -8,9 +8,18 @@
 //! Mouse and keys follow `CommandXlat`/`SelectionXlat` for the basic
 //! cases: a left click selects one of your units or buildings
 //! (`MSG_CREATE_SELECTED_GROUP`, shift adds), a drag box-selects your units,
-//! a click on nothing deselects (`MSG_DESTROY_SELECTED_GROUP`), A then a
-//! left click attack-moves (`MSG_DO_ATTACKMOVETO`) and S stops
-//! (`MSG_DO_STOP`). A right click is the context command
+//! a click on nothing deselects (`MSG_DESTROY_SELECTED_GROUP`). The keys
+//! are `CommandMap.ini`'s, on the way down (`MetaEventTranslator`): S
+//! stops (`MSG_DO_STOP`), E selects matching units
+//! (`selectUnitsMatchingCurrentSelection`), X all units
+//! (`MSG_META_SELECT_ALL`), H looks at the command center, ctrl+H selects
+//! the hero, ctrl+arrows the next or previous unit or worker, F1..F8 and
+//! ctrl+F1..F8 view and save camera bookmarks, Alt and a digit views a
+//! team, and the keypad turns, zooms and resets the camera. A key up with
+//! no modifiers presses the bar button its `&` letter marks
+//! (`HotKeyTranslator`), as A for the attack move button (then a left
+//! click, `MSG_DO_ATTACKMOVETO`); a hovered button shows its tooltip.
+//! A right click is the context command
 //! (`context.rs`, `evaluateContextCommand`): move, attack, enter, dock,
 //! repair, get repaired, resume construction, capture, hack or a rally
 //! point, as the selection can; ctrl forces an attack and Alt adds
@@ -58,7 +67,7 @@ use iron_dunes_logic::dispatch::economy::{
     MSG_QUEUE_UNIT_CREATE, MSG_QUEUE_UPGRADE, MSG_SELF_DESTRUCT, MSG_SELL,
 };
 use iron_dunes_logic::dispatch::selection::{
-    MSG_CREATE_SELECTED_GROUP, MSG_DESTROY_SELECTED_GROUP,
+    MSG_CREATE_SELECTED_GROUP, MSG_CREATE_SELECTED_GROUP_NO_SOUND, MSG_DESTROY_SELECTED_GROUP,
 };
 use iron_dunes_logic::module::{AiStateId, ModuleState};
 use iron_dunes_logic::object::{
@@ -92,6 +101,9 @@ const HFOV_DEGREES: f32 = 50.0;
 const IDENTITY: [f32; 16] = [
     1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
 ];
+
+/// `GameData.ini`'s `KeyboardCameraRotateSpeed`.
+const KEYBOARD_CAMERA_ROTATE_SPEED: f32 = 0.1;
 
 /// Logic frames run on after the game is decided (3 seconds).
 const END_GRACE: u32 = 90;
@@ -129,6 +141,25 @@ pub struct PlayArgs {
     /// Show the setup screen first (`play` alone, or `--setup`); its
     /// choice replaces the map, the sides and the difficulty.
     pub setup: bool,
+    /// `--record <file.mp4>`: the window's frames piped to ffmpeg, one a
+    /// logic frame (the logic waits for each), as `--audio-wav` records
+    /// one logic frame of sound per frame.
+    pub record: Option<PathBuf>,
+    /// `--record-frames a-b,c-d`: the logic frames to record (all when
+    /// empty).
+    pub record_frames: Vec<(u32, u32)>,
+}
+
+impl PlayArgs {
+    /// Whether `--record` takes logic frame `frame`.
+    fn records(&self, frame: u32) -> bool {
+        self.record.is_some()
+            && (self.record_frames.is_empty()
+                || self
+                    .record_frames
+                    .iter()
+                    .any(|&(a, b)| (a..=b).contains(&frame)))
+    }
 }
 
 /// What the window needs once.
@@ -172,6 +203,16 @@ struct PickObject {
     command_center: bool,
     /// `KINDOF_CAN_ATTACK`.
     can_attack: bool,
+    /// `Object::isMobile`: not `KINDOF_IMMOBILE` and not disabled.
+    mobile: bool,
+    /// `KINDOF_NO_SELECT`.
+    no_select: bool,
+    /// What `MSG_META_SELECT_ALL` leaves out: `KINDOF_DOZER`,
+    /// `KINDOF_HARVESTER` and `KINDOF_IGNORES_SELECT_ALL`.
+    select_all_excluded: bool,
+    /// The template the object's is reskinned from, or its own: what
+    /// `ThingTemplate::isEquivalentTo` matches for E.
+    kin: usize,
     under_construction: bool,
     /// `getConstructionPercent` while it is being built.
     construction: Option<f32>,
@@ -218,6 +259,13 @@ struct Snapshot {
     laser: Option<[f32; 2]>,
     /// The human's rank, purchase window and shortcuts.
     generals: Option<generals::Generals>,
+    /// Where `VIEW_COMMAND_CENTER` looks (`viewCommandCenter`).
+    home: Option<[f32; 2]>,
+    /// The human's hero for `SELECT_HERO` (`iNeedAHero`), or its
+    /// container, and where it is.
+    hero: Option<(ObjectId, Vec3)>,
+    /// Where `VIEW_TEAMn` looks: the last live object of hotkey squad n.
+    team_views: [Option<Vec3>; 10],
 }
 
 struct Control {
@@ -238,6 +286,8 @@ struct Status {
     /// stopped. The window may have skipped frames, so it waits for this
     /// rather than counting them.
     grace_done: bool,
+    /// The last logic frame the window recorded (`--record`).
+    recorded: Option<u32>,
 }
 
 struct Shared {
@@ -361,6 +411,10 @@ fn snapshot(
     let command_center = kind_bit("COMMANDCENTER");
     let always_visible = kind_bit("ALWAYS_VISIBLE");
     let can_attack = kind_bit("CAN_ATTACK");
+    let immobile = kind_bit("IMMOBILE");
+    let no_select = kind_bit("NO_SELECT");
+    let select_all_excluded =
+        kind_bit("DOZER") | kind_bit("HARVESTER") | kind_bit("IGNORES_SELECT_ALL");
     let sphere_geometry = GEOMETRY_NAMES.iter().position(|n| *n == "SPHERE");
     let human = ctx.players.players.get(frame.human);
     let mut objects = Vec::new();
@@ -370,7 +424,8 @@ fn snapshot(
         if o.status & OBJECT_STATUS_DESTROYED != 0 || o.contained_by.is_some() {
             continue;
         }
-        let kind = ctx.things.templates[o.template].kind_of;
+        let thing = &ctx.things.templates[o.template];
+        let kind = thing.kind_of;
         let who = owner(ctx, o);
         if who == frame.computer {
             computer.push((o.id, o.position));
@@ -414,6 +469,14 @@ fn snapshot(
             dozer: kind & dozer != 0,
             command_center: kind & command_center != 0,
             can_attack: kind & can_attack != 0,
+            mobile: kind & immobile == 0 && o.disabled_mask == 0,
+            no_select: kind & no_select != 0,
+            select_all_excluded: kind & select_all_excluded != 0,
+            kin: thing
+                .reskinned_from
+                .as_deref()
+                .and_then(|n| ctx.things.find_index(n))
+                .unwrap_or(o.template),
             under_construction: o.status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0,
             construction: (o.status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0)
                 .then_some(o.construction_percent.clamp(0.0, 100.0)),
@@ -468,8 +531,19 @@ fn snapshot(
         fs,
         &loaders.text,
     );
+    let home = command_center_view(frame.list, frame.ctx, frame.human);
     let (list, ctx) = (&*frame.list, &*frame.ctx);
     let (waypoints, rallies) = selection_paths(list, ctx, &own);
+    let hero = hero_of(list, ctx, frame.human);
+    let team_views = std::array::from_fn(|team| {
+        let squad = list.selections.hotkey(frame.human, team)?;
+        squad
+            .ids()
+            .iter()
+            .filter_map(|&id| list.find(id))
+            .rfind(|&i| iron_dunes_logic::dispatch::selection::is_selectable(list, ctx, i))
+            .map(|i| list.objects[i].position)
+    });
     let defeated = ctx
         .players
         .players
@@ -480,6 +554,9 @@ fn snapshot(
         .map(|(i, p)| (i, String::from_utf16_lossy(&p.display_name)))
         .collect();
     Snapshot {
+        home,
+        hero,
+        team_views,
         waypoints,
         rallies,
         defeated,
@@ -500,6 +577,61 @@ fn snapshot(
         power,
         placement,
     }
+}
+
+/// `findCommandCenterOrMostExpensiveBuilding` over the human's objects:
+/// the (last) command center, else the structure that costs the most to
+/// build (`calcCostToBuild`), the first of equals.
+fn command_center_view(
+    list: &ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    human: usize,
+) -> Option<[f32; 2]> {
+    let command_center = kind_bit("COMMANDCENTER");
+    let structure = kind_bit("STRUCTURE");
+    let (mut found, mut is_cc, mut best, mut at) = (false, false, -1, [0.0; 2]);
+    for &index in &list.registered {
+        let o = &list.objects[index];
+        if o.status & OBJECT_STATUS_DESTROYED != 0 || owner(ctx, o) != human {
+            continue;
+        }
+        let kind = ctx.things.templates[o.template].kind_of;
+        if kind & command_center != 0 {
+            is_cc = true;
+            at = [o.position[0], o.position[1]];
+        } else if !is_cc {
+            if kind & structure == 0 {
+                continue;
+            }
+            let (template, position) = (o.template, o.position);
+            let cost = iron_dunes_logic::client::cost_to_build(ctx, human, template);
+            if cost > best {
+                best = cost;
+                at = [position[0], position[1]];
+            }
+        }
+        found = true;
+    }
+    found.then_some(at)
+}
+
+/// `iNeedAHero`: the human's first `KINDOF_HERO`, or what contains it.
+fn hero_of(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    human: usize,
+) -> Option<(ObjectId, Vec3)> {
+    let hero = kind_bit("HERO");
+    let index = list.registered.iter().copied().find(|&i| {
+        let o = &list.objects[i];
+        o.status & OBJECT_STATUS_DESTROYED == 0
+            && owner(ctx, o) == human
+            && ctx.things.templates[o.template].kind_of & hero != 0
+    })?;
+    let o = &list.objects[index];
+    let shown = o.contained_by.unwrap_or(index);
+    let s = &list.objects[shown];
+    Some((s.id, s.position))
 }
 
 fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io::Result<String> {
@@ -552,6 +684,9 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
                 frame.computer
             );
             *lock(&shared.human) = Some(frame.human);
+            if args.audio_wav.is_some() {
+                eprintln!("audio: the recording starts at frame {}", frame.ctx.frame);
+            }
             // The sounds the human hears: their shroud, their players'
             // filters and their EVA.
             if let Some(audio) = &mut audio {
@@ -628,6 +763,16 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
         status.latest = Some(shot);
         drop(status);
         let _ = proxy.send_event(());
+        if args.records(frame.ctx.frame) {
+            // The window records every frame of the range.
+            while lock(&shared.status).recorded < Some(frame.ctx.frame) {
+                if lock(&shared.control).quit {
+                    return Ok(false);
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            due = Instant::now();
+        }
         if let Some(outcome) = ended {
             // The game is decided. Retail's logic runs on behind the
             // victory message until the score screen; this one runs
@@ -925,21 +1070,21 @@ fn flat(a: Vec3, b: Vec3) -> f32 {
 }
 
 /// The team a digit key (top row or keypad) names.
+/// F1..F8 as a view slot, 0..8.
+fn function_key(code: KeyCode) -> Option<usize> {
+    use KeyCode::*;
+    [F1, F2, F3, F4, F5, F6, F7, F8]
+        .iter()
+        .position(|f| *f == code)
+}
+
 fn digit_key(code: KeyCode) -> Option<usize> {
     use KeyCode::*;
+    // `KEY_0`..`KEY_9`; the keypad's are the camera's (`KEY_KP4`...).
     let digits = [
-        [Digit0, Numpad0],
-        [Digit1, Numpad1],
-        [Digit2, Numpad2],
-        [Digit3, Numpad3],
-        [Digit4, Numpad4],
-        [Digit5, Numpad5],
-        [Digit6, Numpad6],
-        [Digit7, Numpad7],
-        [Digit8, Numpad8],
-        [Digit9, Numpad9],
+        Digit0, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9,
     ];
-    digits.iter().position(|d| d.contains(&code))
+    digits.iter().position(|d| *d == code)
 }
 
 /// `name.png` -> `name-<suffix>.png`.
@@ -1111,6 +1256,12 @@ struct App {
     /// `--generals-shot`: the frame, and whether the click went and the
     /// picture was asked for.
     generals_shot: Option<(u32, bool, bool)>,
+    /// `LookAtTranslator::m_viewLocation`: the camera bookmarks of
+    /// `SAVE_VIEW1`..`SAVE_VIEW8`.
+    views: [Option<Camera>; 8],
+    /// `--record`, and the frames it takes.
+    recorder: Option<crate::watch3d::Recorder>,
+    record_frames: Vec<(u32, u32)>,
 }
 
 impl App {
@@ -1135,7 +1286,7 @@ impl App {
             None => label.to_owned(),
         };
         for a in args {
-            let at = [text.find("%ls"), text.find("%s")]
+            let at = [text.find("%ls"), text.find("%s"), text.find("%d")]
                 .into_iter()
                 .flatten()
                 .min();
@@ -1543,6 +1694,294 @@ impl App {
         }
     }
 
+    /// A CSF string, when the label has one.
+    fn csf(&self, label: &[u8]) -> Option<String> {
+        if label.is_empty() {
+            return None;
+        }
+        let (text, found) = self.text.as_ref()?.fetch(label);
+        found.then(|| String::from_utf16_lossy(&text))
+    }
+
+    /// `HotKeyManager::executeHotKey`: the first bar button whose name
+    /// marks the key, when it is enabled.
+    fn hotkey(&mut self, key: &str) {
+        let mut chars = key.chars();
+        let (Some(key), None) = (chars.next(), chars.next()) else {
+            return;
+        };
+        let key = key.to_ascii_lowercase();
+        let Some(bar) = self.bar() else {
+            return;
+        };
+        let index = bar.buttons.iter().position(|b| {
+            self.csf(&b.text_label)
+                .as_deref()
+                .and_then(controlbar::hotkey_of)
+                == Some(key)
+        });
+        if let Some(index) = index {
+            self.press_button(index);
+        }
+    }
+
+    /// `populateBuildTooltipLayout` for a button with a `TextLabel`.
+    fn tooltip(&self, b: &controlbar::Button) -> Option<controlbar::Tooltip> {
+        let name = self.csf(&b.text_label)?;
+        let cost = (b.cost > 0).then(|| {
+            self.csf(b"TOOLTIP:Cost")
+                .unwrap_or_else(|| "Cost: %d".into())
+                .replacen("%d", &b.cost.to_string(), 1)
+        });
+        let time = (b.build_time > 0.0).then(|| {
+            if b.build_time.fract() == 0.0 {
+                format!("Build time: {:.0}s", b.build_time)
+            } else {
+                format!("Build time: {:.1}s", b.build_time)
+            }
+        });
+        Some(controlbar::Tooltip {
+            name,
+            cost,
+            time,
+            description: self.csf(&b.description_label).unwrap_or_default(),
+        })
+    }
+
+    /// The human's mass-selectable objects (`isMassSelectable`: selectable,
+    /// not structures) that are not in `selected`, on screen or across the
+    /// map, that `pred` accepts.
+    fn gather(
+        &self,
+        selected: &HashSet<ObjectId>,
+        screen: bool,
+        pred: impl Fn(&PickObject) -> bool,
+    ) -> Vec<ObjectId> {
+        let (Some(view), Some(latest)) = (self.view(), self.latest.as_ref()) else {
+            return Vec::new();
+        };
+        let mut ids: Vec<ObjectId> = latest
+            .objects
+            .iter()
+            .filter(|o| o.own && o.selectable && !o.structure && !selected.contains(&o.id))
+            .filter(|o| pred(o))
+            .filter(|o| {
+                !screen
+                    || view.project(o.center).is_some_and(|p| {
+                        (0.0..view.width).contains(&p[0]) && (0.0..view.height).contains(&p[1])
+                    })
+            })
+            .map(|o| o.id)
+            .collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    /// Whether the first selected object is a structure, for the
+    /// "across map" message.
+    fn first_selected_structure(&self) -> bool {
+        self.latest.as_ref().is_some_and(|l| {
+            l.selected
+                .first()
+                .and_then(|id| l.objects.iter().find(|o| o.id == *id))
+                .is_some_and(|o| o.structure)
+        })
+    }
+
+    /// `MSG_META_SELECT_MATCHING_UNITS` (E):
+    /// `selectUnitsMatchingCurrentSelection`, on screen and then, when
+    /// that adds none, across the map.
+    fn select_matching(&mut self) {
+        let Some(latest) = self.latest.as_ref() else {
+            return;
+        };
+        let selected: HashSet<ObjectId> = latest.selected.iter().copied().collect();
+        let mut kins: Vec<usize> = latest
+            .objects
+            .iter()
+            .filter(|o| o.own && selected.contains(&o.id))
+            .map(|o| o.kin)
+            .collect();
+        kins.sort_unstable();
+        kins.dedup();
+        if kins.is_empty() {
+            self.say("GUI:NothingSelected", &[]);
+            return;
+        }
+        for screen in [true, false] {
+            let ids: Vec<ObjectId> = kins
+                .iter()
+                .flat_map(|&kin| self.gather(&selected, screen, |o| o.kin == kin))
+                .collect();
+            if !ids.is_empty() {
+                if let Some(mut m) = self.message(MSG_CREATE_SELECTED_GROUP_NO_SOUND) {
+                    m.append_boolean_argument(false);
+                    for &id in &ids {
+                        m.append_object_id_argument(id);
+                    }
+                    self.send(m);
+                }
+                let label = if screen {
+                    "GUI:SelectedAcrossScreen"
+                } else {
+                    "GUI:SelectedAcrossMap"
+                };
+                self.say(label, &[]);
+                return;
+            }
+        }
+        if !self.first_selected_structure() {
+            self.say("GUI:SelectedAcrossMap", &[]);
+        }
+    }
+
+    /// `MSG_META_SELECT_ALL` (X): a selection with a dozer, harvester,
+    /// `IGNORES_SELECT_ALL` or structure in it goes; then
+    /// `selectAllUnitsByType` adds the other units, on screen and then,
+    /// when that adds none, across the map.
+    fn select_all_units(&mut self) {
+        let Some(latest) = self.latest.as_ref() else {
+            return;
+        };
+        let mut selected: HashSet<ObjectId> = latest.selected.iter().copied().collect();
+        let disqualified = latest
+            .objects
+            .iter()
+            .any(|o| selected.contains(&o.id) && (o.select_all_excluded || o.structure));
+        if disqualified {
+            self.select(&[], true);
+            selected.clear();
+        }
+        let first_structure = !disqualified && self.first_selected_structure();
+        for screen in [true, false] {
+            let ids = self.gather(&selected, screen, |o| !o.select_all_excluded);
+            if !ids.is_empty() {
+                self.select(&ids, selected.is_empty());
+                self.voice(&ids, Voice::Select);
+                let label = if screen {
+                    "GUI:SelectedAcrossScreen"
+                } else {
+                    "GUI:SelectedAcrossMap"
+                };
+                self.say(label, &[]);
+                return;
+            }
+        }
+        if !first_structure {
+            self.say("GUI:SelectedAcrossMap", &[]);
+        }
+    }
+
+    /// `MSG_META_SELECT_NEXT_UNIT`/`PREV_UNIT` (ctrl+right/left) and the
+    /// workers' (ctrl+up/down): the human's next mobile unit (or dozer)
+    /// after the first selected one in creation order, wrapping, selected
+    /// alone and looked at.
+    fn cycle_selection(&mut self, worker: bool, forward: bool) {
+        let Some(latest) = self.latest.as_ref() else {
+            return;
+        };
+        let mut candidates: Vec<(ObjectId, Vec3)> = latest
+            .objects
+            .iter()
+            .filter(|o| {
+                o.own
+                    && if worker {
+                        o.dozer
+                    } else {
+                        o.mobile && !o.no_select
+                    }
+            })
+            .map(|o| (o.id, o.position))
+            .collect();
+        candidates.sort_unstable_by_key(|c| c.0);
+        let pick = match latest.selected.first() {
+            None => {
+                if forward {
+                    candidates.first()
+                } else {
+                    candidates.last()
+                }
+            }
+            Some(first) => {
+                if !latest.objects.iter().any(|o| o.id == *first && o.own) {
+                    return;
+                }
+                let others = candidates.iter().filter(|c| c.0 != *first);
+                if forward {
+                    others
+                        .clone()
+                        .find(|c| c.0 > *first)
+                        .or_else(|| others.clone().next())
+                } else {
+                    others
+                        .clone()
+                        .rev()
+                        .find(|c| c.0 < *first)
+                        .or_else(|| others.clone().next_back())
+                }
+            }
+        };
+        let Some(&(id, position)) = pick else {
+            return;
+        };
+        let nothing_selected = latest.selected.is_empty();
+        self.select(&[id], true);
+        if worker && nothing_selected {
+            self.voice(&[id], Voice::Select);
+        }
+        self.radar_look_at(position);
+    }
+
+    /// `MSG_META_SELECT_HERO` (ctrl+H).
+    fn select_hero(&mut self) {
+        let Some((id, position)) = self.latest.as_ref().and_then(|l| l.hero) else {
+            return;
+        };
+        self.select(&[id], true);
+        self.radar_look_at(position);
+    }
+
+    /// `MSG_META_VIEW_COMMAND_CENTER` (H).
+    fn view_command_center(&mut self) {
+        if let Some([x, y]) = self.latest.as_ref().and_then(|l| l.home) {
+            self.radar_look_at([x, y, 0.0]);
+        }
+    }
+
+    /// `MSG_META_VIEW_TEAMn` (alt and a digit): the camera on the team's
+    /// last live object; team 0 does nothing (`group >= 1`).
+    fn view_team(&mut self, team: usize) {
+        if team == 0 {
+            return;
+        }
+        if let Some(p) = self.latest.as_ref().and_then(|l| l.team_views[team]) {
+            self.radar_look_at(p);
+        }
+    }
+
+    /// `MSG_META_SAVE_VIEWn` (ctrl+F1..F8).
+    fn save_view(&mut self, slot: usize) {
+        self.views[slot] = self.camera;
+        self.say("GUI:BookmarkXSet", &[&(slot + 1).to_string()]);
+    }
+
+    /// `MSG_META_VIEW_VIEWn` (F1..F8); an empty bookmark is the zero
+    /// location, which this camera leaves alone.
+    fn view_view(&mut self, slot: usize) {
+        if let (Some(saved), Some(camera)) = (self.views[slot], &mut self.camera) {
+            *camera = saved;
+        }
+    }
+
+    /// `MSG_META_CAMERA_RESET` (keypad 5) and Home: the default height and
+    /// angle over the same point.
+    fn reset_camera(&mut self) {
+        if let Some(camera) = &mut self.camera {
+            camera.height = self.defaults[3];
+            camera.yaw = self.defaults[1].to_radians();
+        }
+    }
+
     fn stop(&self) {
         if let Some(m) = self.message(MSG_DO_STOP) {
             self.send(m);
@@ -1912,6 +2351,7 @@ impl App {
         let mut click = None;
         let mut right = None;
         let mut press = None;
+        let mut hotkey: Option<char> = None;
         let mut capture = None;
         let mut moved = None;
         let mut built = None;
@@ -2024,11 +2464,36 @@ impl App {
                         let Action::Construct { plan, .. } = b.buttons[i].action else {
                             unreachable!("a construct button");
                         };
-                        eprintln!(
-                            "autotest: pressing {} (${}) with ${money}",
-                            b.buttons[i].label, b.buttons[i].cost
-                        );
-                        press = Some(i);
+                        // By its hotkey when its name marks one that is
+                        // its own (`HotKeyManager` keeps the first).
+                        let key = self
+                            .csf(&b.buttons[i].text_label)
+                            .as_deref()
+                            .and_then(controlbar::hotkey_of);
+                        let first = key.and_then(|key| {
+                            b.buttons.iter().position(|o| {
+                                self.csf(&o.text_label)
+                                    .as_deref()
+                                    .and_then(controlbar::hotkey_of)
+                                    == Some(key)
+                            })
+                        });
+                        match key {
+                            Some(key) if first == Some(i) => {
+                                eprintln!(
+                                    "autotest: pressing {} (${}) with ${money} by its hotkey {key}",
+                                    b.buttons[i].label, b.buttons[i].cost
+                                );
+                                hotkey = Some(key);
+                            }
+                            _ => {
+                                eprintln!(
+                                    "autotest: pressing {} (${}) with ${money}",
+                                    b.buttons[i].label, b.buttons[i].cost
+                                );
+                                press = Some(i);
+                            }
+                        }
                         Phase::FindSite {
                             dozer,
                             plan,
@@ -2173,6 +2638,15 @@ impl App {
                     .map(|q| q.percent);
                 if !shot && progress.is_some_and(|p| p > 25.0) {
                     capture = self.screenshot.as_ref().map(|p| suffixed(p, "hud"));
+                    // The cursor on the unit's button shows its tooltip.
+                    let button = bar.as_ref().and_then(|b| {
+                        b.buttons.iter().position(
+                            |x| matches!(x.action, Action::Build { unit: u, .. } if u == unit),
+                        )
+                    });
+                    if let Some(r) = button.and_then(|i| self.layout.buttons.get(i)) {
+                        move_cursor = Some([r[0] + r[2] / 2.0, r[1] + r[3] / 2.0]);
+                    }
                     Phase::Producing {
                         factory,
                         unit,
@@ -2371,6 +2845,10 @@ impl App {
         if let Some(px) = move_cursor {
             self.cursor = px;
             self.mouse_moved();
+        }
+        if let Some(key) = hotkey {
+            // The key's release, as the window hears it.
+            self.hotkey(&key.to_string());
         }
         if let Some(i) = press {
             // Through the same hit test a mouse click uses.
@@ -2576,6 +3054,12 @@ impl App {
                 let layout = controlbar::layout(bar, view.width, view.height);
                 let hover = controlbar::hit(&layout, self.cursor);
                 controlbar::draw(&mut frame, bar, &layout, hover);
+                // `commandButtonTooltip`: the hovered button's popup.
+                if let Some(Hit::Button(i)) = hover {
+                    if let Some(tip) = bar.buttons.get(i).and_then(|b| self.tooltip(b)) {
+                        controlbar::draw_tooltip(&mut frame, &layout, i, &tip, view.width);
+                    }
+                }
                 layout
             }
             None => Layout::default(),
@@ -2736,11 +3220,23 @@ impl App {
             camera.pan(right, forward);
             // `InGameUI::isScrolling`, on the screen (y down).
             self.scrolling = (right != 0.0 || forward != 0.0).then_some([right, -forward]);
-            if held("q") {
-                camera.yaw -= 1.5 * dt;
+            // `InGameUI::update`'s keyboard camera, per 30 Hz frame:
+            // `KeyboardCameraRotateSpeed` radians, `View::zoomIn` 10 units.
+            let frames = 30.0 * dt;
+            if held("kp4") && !held("kp6") {
+                camera.yaw -= KEYBOARD_CAMERA_ROTATE_SPEED * frames;
             }
-            if held("e") {
-                camera.yaw += 1.5 * dt;
+            if held("kp6") && !held("kp4") {
+                camera.yaw += KEYBOARD_CAMERA_ROTATE_SPEED * frames;
+            }
+            let zoom = match (held("kp8"), held("kp2")) {
+                (true, false) => -10.0,
+                (false, true) => 10.0,
+                _ => 0.0,
+            };
+            if zoom != 0.0 {
+                camera.height = (camera.height + zoom * frames)
+                    .clamp(self.defaults[2] * 0.25, self.defaults[3] * 8.0);
             }
         }
         *lock(&self.shared.placement) = self.placement.as_ref().and_then(Placement::query);
@@ -2759,13 +3255,29 @@ impl App {
             *lock(&hud.frame) = frame;
         }
         let capture = self.capture.clone();
+        // `--record`: each logic frame of the ranges once.
+        let record = self.latest.as_ref().map(|l| l.frame).filter(|&frame| {
+            self.recorder.as_ref().is_some_and(|r| r.last < Some(frame))
+                && (self.record_frames.is_empty()
+                    || self
+                        .record_frames
+                        .iter()
+                        .any(|&(a, b)| (a..=b).contains(&frame)))
+        });
         let Some(renderer) = &mut self.renderer else {
             return Ok(());
         };
         renderer.set_boxes(&boxes);
         let (right, up) = camera.axes();
         renderer.set_camera_axes(right, up);
-        let shot = renderer.draw(&view_proj, capture.is_some())?;
+        let shot = renderer.draw(&view_proj, capture.is_some() || record.is_some())?;
+        if let (Some(frame), Some((width, height, pixels)), Some(recorder)) =
+            (record, &shot, &mut self.recorder)
+        {
+            recorder.write(*width, *height, pixels)?;
+            recorder.last = Some(frame);
+            lock(&self.shared.status).recorded = Some(frame);
+        }
         if let (Some((width, height, pixels)), Some(path)) = (shot, capture) {
             self.capture = None;
             if !path.as_os_str().is_empty() {
@@ -2810,7 +3322,48 @@ impl App {
         })
     }
 
-    fn key_pressed(&mut self, key: &Key, event_loop: &ActiveEventLoop) {
+    fn key_pressed(&mut self, key: &Key, code: Option<KeyCode>, event_loop: &ActiveEventLoop) {
+        let (ctrl, plain) = (
+            self.ctrl && !self.shift && !self.alt,
+            !(self.ctrl || self.shift || self.alt),
+        );
+        if self.ended.is_none() {
+            // `CommandMap.ini`'s keys (`MetaEventTranslator`), on the way
+            // down.
+            if let Some(slot) = code.and_then(function_key) {
+                if ctrl {
+                    self.save_view(slot);
+                } else if plain {
+                    self.view_view(slot);
+                }
+                return;
+            }
+            if code == Some(KeyCode::Numpad5) && plain {
+                self.reset_camera();
+                return;
+            }
+            let named = match key {
+                Key::Named(NamedKey::ArrowRight) if ctrl => Some((false, true)),
+                Key::Named(NamedKey::ArrowLeft) if ctrl => Some((false, false)),
+                Key::Named(NamedKey::ArrowUp) if ctrl => Some((true, true)),
+                Key::Named(NamedKey::ArrowDown) if ctrl => Some((true, false)),
+                _ => None,
+            };
+            if let Some((worker, forward)) = named {
+                self.cycle_selection(worker, forward);
+                return;
+            }
+            if let Key::Character(c) = key {
+                match (c.to_lowercase().as_str(), ctrl, plain) {
+                    ("e", _, true) => return self.select_matching(),
+                    ("x", _, true) => return self.select_all_units(),
+                    ("s", _, true) => return self.stop(),
+                    ("h", _, true) => return self.view_command_center(),
+                    ("h", true, _) => return self.select_hero(),
+                    _ => {}
+                }
+            }
+        }
         match key {
             Key::Named(NamedKey::Escape) => {
                 if self.placement.is_some() {
@@ -2829,21 +3382,7 @@ impl App {
                 let mut control = lock(&self.shared.control);
                 control.paused = !control.paused;
             }
-            Key::Named(NamedKey::Home) => {
-                if let Some(camera) = &mut self.camera {
-                    camera.height = self.defaults[3];
-                    camera.yaw = self.defaults[1].to_radians();
-                }
-            }
-            Key::Character(c) => match c.to_lowercase().as_str() {
-                "a" => {
-                    if self.latest.as_ref().is_some_and(|l| !l.selected.is_empty()) {
-                        self.attack_armed = true;
-                    }
-                }
-                "s" => self.stop(),
-                _ => {}
-            },
+            Key::Named(NamedKey::Home) => self.reset_camera(),
             _ => {}
         }
     }
@@ -3024,6 +3563,11 @@ impl ApplicationHandler for App {
                 self.autotest_step();
             }
             self.game_step();
+        } else if self.ended.is_some() && lock(&self.shared.status).grace_done {
+            // The grace's end comes without a snapshot when the window
+            // took the last one first (always so under `--record`); the
+            // scripted game only looks at its end then.
+            self.game_step();
         }
         self.generals_shot_step();
         // `--debug-kill-enemy` saves the picture once the logic has run
@@ -3185,36 +3729,60 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::KeyboardInput { event, .. } => {
-                let name = Self::key_name(&event.logical_key);
+                let code = match event.physical_key {
+                    PhysicalKey::Code(code) => Some(code),
+                    PhysicalKey::Unidentified(_) => None,
+                };
+                // The keypad's camera keys by position, whatever NumLock.
+                let name = match code {
+                    Some(KeyCode::Numpad2) => Some("kp2".to_owned()),
+                    Some(KeyCode::Numpad4) => Some("kp4".to_owned()),
+                    Some(KeyCode::Numpad6) => Some("kp6".to_owned()),
+                    Some(KeyCode::Numpad8) => Some("kp8".to_owned()),
+                    _ => Self::key_name(&event.logical_key),
+                };
                 match event.state {
                     ElementState::Pressed => {
+                        // The arrows scroll unless ctrl makes them
+                        // `SELECT_NEXT_UNIT` and the rest.
+                        let arrow =
+                            matches!(name.as_deref(), Some("left" | "right" | "up" | "down"));
                         if let Some(name) = name {
-                            self.held.insert(name);
+                            if !(arrow && self.ctrl) {
+                                self.held.insert(name);
+                            }
                         }
                         if event.repeat {
                             return;
                         }
                         // Team digits and ctrl+A go by the key's position,
                         // so shift and ctrl do not change what they are.
-                        let code = match event.physical_key {
-                            PhysicalKey::Code(code) => Some(code),
-                            PhysicalKey::Unidentified(_) => None,
-                        };
                         if let Some(team) = code.and_then(digit_key) {
                             if self.ended.is_none() {
-                                self.team_key(team);
+                                if self.alt {
+                                    self.view_team(team);
+                                } else {
+                                    self.team_key(team);
+                                }
                             }
                         } else if self.ctrl && code == Some(KeyCode::KeyA) {
                             if self.ended.is_none() {
                                 self.select_all();
                             }
                         } else {
-                            self.key_pressed(&event.logical_key, event_loop);
+                            self.key_pressed(&event.logical_key, code, event_loop);
                         }
                     }
                     ElementState::Released => {
                         if let Some(name) = name {
                             self.held.remove(&name);
+                        }
+                        // `HotKeyTranslator`: a key up with no modifiers
+                        // presses the bar button its letter marks.
+                        if let Key::Character(c) = &event.logical_key {
+                            if !(self.ctrl || self.shift || self.alt) && self.ended.is_none() {
+                                self.hotkey(c);
+                            }
                         }
                     }
                 }
@@ -3282,6 +3850,7 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         )
     });
     let screenshot = args.screenshot.clone();
+    let (record, record_frames) = (args.record.clone(), args.record_frames.clone());
     let end_check = args.debug_kill_enemy.is_some();
     let generals_shot = args.generals_shot;
     let args_autotest = args.autotest.is_some();
@@ -3385,11 +3954,17 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         generals_shot: generals_shot.map(|at| (at, false, false)),
         setup,
         setup_shot: false,
+        views: [None; 8],
+        recorder: record.map(crate::watch3d::Recorder::new),
+        record_frames,
     };
     event_loop
         .run_app(&mut app)
         .map_err(|e| io::Error::other(e.to_string()))?;
     lock(&shared.control).quit = true;
+    if let Some(recorder) = &mut app.recorder {
+        recorder.finish()?;
+    }
     let logic = worker
         .join()
         .map_err(|_| io::Error::other("the logic thread panicked"))?;

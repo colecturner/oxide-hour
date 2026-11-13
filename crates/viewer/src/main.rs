@@ -94,6 +94,7 @@ and prints each second's peak and RMS level. --live also plays it.
       [--autotest <frames>] [--game-test <frames>] [--screenshot <file.png>]
       [--debug-kill-enemy <frame>] [--generals-shot <frame>]
       [--no-audio] [--no-music] [--audio-wav <file.wav>]
+      [--record <file.mp4> [--record-frames <a-b,c-d...>]]
   iron-dunes-viewer play --list-maps
 
 A live 1v1 skirmish in 3D: you are player 1 against one computer player
@@ -106,10 +107,18 @@ your unit or building (shift adds, a double click selects every unit of
 that type on screen, ctrl+A all your units), a drag box-selects units,
 right click is the context command (move, attack, enter, dock, repair,
 get repaired, resume construction, capture...; ctrl forces an attack, Alt
-adds waypoints), A then a left click attack-moves, S stops. Ctrl and a digit make a team of the
-selection, the digit selects it and shift and the digit adds it. The
-arrows or the mouse at the window's border pan, Q and E turn, the wheel
-zooms, Space pauses and Esc quits. The radar at the bottom left shows the
+adds waypoints). The keys are retail's CommandMap.ini: S stops, E selects
+the units matching the selection (on screen, else across the map), X all
+your combat units, H looks at your command centre, ctrl+H selects your
+hero, ctrl+arrows the next or previous unit (left, right) or worker (up,
+down); ctrl and a digit make a team of the selection, the digit selects
+it, shift and the digit adds it and Alt and the digit looks at it;
+ctrl+F1..F8 bookmark the camera and F1..F8 return to it. A command bar
+button's underlined letter (the & in its name) presses it when released,
+as A for attack move. The arrows or the mouse at the window's border pan,
+keypad 4 and 6 turn, 8 and 2 and the wheel zoom, keypad 5 or Home resets
+the camera, Space pauses and Esc quits. Holding the cursor on a button
+shows its name, cost, build time and description. The radar at the bottom left shows the
 map and the objects (only yours without a radar building): a left click
 there moves the camera, a right click orders the selection there.
 The command bar shows the selection's buttons: a structure button places
@@ -121,7 +130,10 @@ on one, and the cursor names what a right click would do. The game stops at VICT
 or DEFEAT. The game's sounds play (weapon fire, deaths, your units'
 responses, \"construction complete\" and \"unit ready\" voices) through
 pw-cat or pacat unless --no-audio, with the game's music playlist unless
---no-music; --audio-wav also records them.
+--no-music; --audio-wav also records them, one logic frame of sound a
+frame. --record pipes the window's frames to ffmpeg (an MP4), one a logic
+frame, the logic waiting for each; --record-frames takes only those
+ranges of logic frames, which cut the --audio-wav recording the same way.
 --autotest clicks your starting dozer, orders a move beside it, waits
 <frames> frames, then builds a power or supply structure with it and a
 unit at the command centre, makes and recalls team 1 and clicks the radar,
@@ -207,6 +219,8 @@ fn parse_play(args: &[String]) -> Result<play::PlayArgs, String> {
         music: true,
         generals_shot: None,
         setup: args.len() == 1,
+        record: None,
+        record_frames: Vec::new(),
     };
     let mut i = 1;
     while i < args.len() {
@@ -246,6 +260,8 @@ fn parse_play(args: &[String]) -> Result<play::PlayArgs, String> {
             "--debug-kill-enemy" => parsed.debug_kill_enemy = Some(number(args, i)? as u32),
             "--audio-wav" => parsed.audio_wav = Some(PathBuf::from(value)),
             "--generals-shot" => parsed.generals_shot = Some(number(args, i)? as u32),
+            "--record" => parsed.record = Some(PathBuf::from(value)),
+            "--record-frames" => parsed.record_frames = frame_ranges(value)?,
             _ => return Err(USAGE.into()),
         }
         i += 2;
@@ -253,10 +269,30 @@ fn parse_play(args: &[String]) -> Result<play::PlayArgs, String> {
     if parsed.speed <= 0.0 {
         return Err("--speed must be positive".into());
     }
+    if !parsed.record_frames.is_empty() && parsed.record.is_none() {
+        return Err("--record-frames needs --record".into());
+    }
     if parsed.autotest.is_some() && parsed.debug_kill_enemy.is_some() {
         return Err("--autotest and --debug-kill-enemy are separate checks".into());
     }
     Ok(parsed)
+}
+
+/// `a-b,c-d`: inclusive ranges of logic frames.
+fn frame_ranges(text: &str) -> Result<Vec<(u32, u32)>, String> {
+    text.split(',')
+        .map(|range| {
+            let (a, b) = range
+                .split_once('-')
+                .ok_or_else(|| format!("{range}: a frame range is <first>-<last>"))?;
+            let parse = |n: &str| n.trim().parse::<u32>().map_err(|e| format!("{range}: {e}"));
+            let (a, b) = (parse(a)?, parse(b)?);
+            if a > b {
+                return Err(format!("{range}: the first frame is after the last"));
+            }
+            Ok((a, b))
+        })
+        .collect()
 }
 
 /// Stock 1v1 maps `play --list-maps` marks.

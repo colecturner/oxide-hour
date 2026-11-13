@@ -118,16 +118,26 @@ struct Status {
     spare: Option<DrawnFrame>,
 }
 
-/// `--record`: frames piped to ffmpeg as raw RGB.
-struct Recorder {
+/// `--record`: frames piped to ffmpeg as raw RGB (also `play --record`).
+pub(crate) struct Recorder {
     path: PathBuf,
     child: Option<std::process::Child>,
     size: (usize, usize),
-    last: Option<u32>,
+    /// The last frame written.
+    pub(crate) last: Option<u32>,
 }
 
 impl Recorder {
-    fn write(&mut self, width: usize, height: usize, rgb: &[u8]) -> io::Result<()> {
+    pub(crate) fn new(path: PathBuf) -> Self {
+        Self {
+            path,
+            child: None,
+            size: (0, 0),
+            last: None,
+        }
+    }
+
+    pub(crate) fn write(&mut self, width: usize, height: usize, rgb: &[u8]) -> io::Result<()> {
         use std::io::Write;
         if self.child.is_none() {
             self.size = (width, height);
@@ -170,7 +180,7 @@ impl Recorder {
     }
 
     /// Closes ffmpeg's input and waits for it to write the file.
-    fn finish(&mut self) -> io::Result<()> {
+    pub(crate) fn finish(&mut self) -> io::Result<()> {
         let Some(mut child) = self.child.take() else {
             return Ok(());
         };
@@ -1314,12 +1324,7 @@ pub fn watch3d(args: Watch3dArgs) -> io::Result<()> {
         shown: None,
         redraws: 0,
         redraw_time: Duration::ZERO,
-        recorder: record.map(|path| Recorder {
-            path,
-            child: None,
-            size: (0, 0),
-            last: None,
-        }),
+        recorder: record.map(Recorder::new),
     };
     event_loop.run_app(&mut app).map_err(other)?;
     lock(&shared.control).quit = true;

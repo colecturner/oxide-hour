@@ -80,6 +80,13 @@ pub struct Button {
     pub view_angle: f32,
     /// `CursorName` and `InvalidCursorName`, for a target mode.
     pub cursors: (String, String),
+    /// `TextLabel`: the CSF label of the tooltip's name, whose `&` marks
+    /// the hotkey (`HotKeyManager::searchHotKey`).
+    pub text_label: Vec<u8>,
+    /// `DescriptLabel`: the tooltip's description.
+    pub description_label: Vec<u8>,
+    /// The thing's or upgrade's `BuildTime` in seconds, 0 for others.
+    pub build_time: f32,
 }
 
 #[derive(Debug, Clone)]
@@ -275,6 +282,9 @@ pub fn build_bar(
             economy: false,
             view_angle: 0.0,
             cursors: Default::default(),
+            text_label: Vec::new(),
+            description_label: Vec::new(),
+            build_time: 0.0,
         });
     }
     // `doTransportInventoryUI`: the exit buttons take the riders in turn;
@@ -367,6 +377,7 @@ fn make_button(
     let mut cost = 0;
     let mut economy = false;
     let mut view_angle = 0.0;
+    let mut build_time = 0.0;
     let label_of =
         |b: &iron_dunes_data::command::CommandButton| short_name(&b.name).replace('_', " ");
     let (action, label) = if button.options & need_target != 0 {
@@ -383,6 +394,7 @@ fn make_button(
                     || is_kind(ctx, thing, "FS_POWER")
                     || is_kind(ctx, thing, "FS_SUPPLY_CENTER");
                 view_angle = t.placement_view_angle;
+                build_time = t.build_time;
                 let label = short_name(&t.name);
                 let template_id = t.template_id;
                 if kind == "DOZER_CONSTRUCT" {
@@ -412,6 +424,7 @@ fn make_button(
                     .rposition(|u| u.name_key == key)?;
                 let u = &ctx.upgrades.templates[upgrade];
                 cost = u.cost;
+                build_time = u.build_time;
                 (Action::Upgrade { key }, short_name(&u.name))
             }
             "SELL" => (Action::Sell, "SELL".into()),
@@ -478,6 +491,9 @@ fn make_button(
             String::from_utf8_lossy(&button.cursor_name).into_owned(),
             String::from_utf8_lossy(&button.invalid_cursor_name).into_owned(),
         ),
+        text_label: button.text_label.clone(),
+        description_label: button.description_label.clone(),
+        build_time,
     })
 }
 
@@ -877,6 +893,107 @@ pub fn draw(frame: &mut HudFrame, bar: &Bar, layout: &Layout, hover: Option<Hit>
     }
 }
 
+/// `HotKeyManager::searchHotKey`: the character after the first `&` of a
+/// button's CSF text, lower-cased (`addHotKey`, `executeHotKey`).
+pub fn hotkey_of(text: &str) -> Option<char> {
+    let at = text.find('&')?;
+    text[at + 1..]
+        .chars()
+        .next()
+        .map(|c| c.to_ascii_lowercase())
+}
+
+/// The build tooltip (`ControlBar::populateBuildTooltipLayout`): the
+/// button's name (`TextLabel`, its hotkey drawn in `HotKeyTextColor`), the
+/// cost (`TOOLTIP:Cost`) when the thing or upgrade costs anything, the
+/// build time, and the description (`DescriptLabel`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Tooltip {
+    /// The CSF name, `&` and all.
+    pub name: String,
+    pub cost: Option<String>,
+    pub time: Option<String>,
+    pub description: String,
+}
+
+/// `ControlBarPopupDescription.wnd`'s width (224 at 800x600).
+const TOOLTIP_WIDTH: f32 = 280.0;
+/// `GlobalData::m_hotKeyTextColor`'s default, yellow.
+const HOTKEY_TEXT_COLOUR: [f32; 4] = [1.0, 1.0, 0.0, 1.0];
+
+/// Breaks `text` at its line ends and then between words to fit `width`.
+fn wrap(text: &str, scale: f32, width: f32) -> Vec<String> {
+    let mut lines = Vec::new();
+    for paragraph in text.split('\n') {
+        let mut line = String::new();
+        for word in paragraph.split_whitespace() {
+            let candidate = if line.is_empty() {
+                word.to_owned()
+            } else {
+                format!("{line} {word}")
+            };
+            if !line.is_empty() && HudFrame::text_width(&candidate, scale) > width {
+                lines.push(std::mem::take(&mut line));
+                line = word.to_owned();
+            } else {
+                line = candidate;
+            }
+        }
+        lines.push(line);
+    }
+    while lines.last().is_some_and(|l| l.is_empty()) {
+        lines.pop();
+    }
+    lines
+}
+
+/// The tooltip for button `index`, above the bar and clear of the
+/// screen's edges.
+pub fn draw_tooltip(
+    frame: &mut HudFrame,
+    layout: &Layout,
+    index: usize,
+    tip: &Tooltip,
+    width: f32,
+) {
+    let Some(&[bx, _, _, _]) = layout.buttons.get(index) else {
+        return;
+    };
+    let scale = 1.5;
+    let line = 13.0;
+    let inner = TOOLTIP_WIDTH - 10.0;
+    let lines = wrap(&tip.description, scale, inner);
+    let extra = usize::from(tip.cost.is_some()) + usize::from(tip.time.is_some());
+    let h = 8.0 + line * (1 + extra + lines.len()) as f32 + 4.0;
+    let x = bx.min(width - TOOLTIP_WIDTH - 4.0).max(4.0);
+    let y = (layout.panel[1] - h - 6.0).max(4.0);
+    frame.rect(x, y, TOOLTIP_WIDTH, h, [0.02, 0.03, 0.05, 0.9]);
+    frame.frame(x, y, TOOLTIP_WIDTH, h, 1.0, [0.55, 0.6, 0.7, 0.9]);
+    // The name, centred (`WRAP_CENTERED`), its hotkey in colour.
+    let shown: String = tip.name.replacen('&', "", 1);
+    let tw = HudFrame::text_width(&shown, scale);
+    let nx = x + (TOOLTIP_WIDTH - tw) / 2.0;
+    let mut ty = y + 5.0;
+    let white = [1.0, 1.0, 1.0, 1.0];
+    frame.text(nx, ty, scale, &shown, white);
+    if let Some(at) = tip.name.find('&') {
+        let before = &tip.name[..at];
+        if let Some(c) = tip.name[at + 1..].chars().next() {
+            let hx = nx + HudFrame::text_width(before, scale);
+            frame.text(hx, ty, scale, &c.to_string(), HOTKEY_TEXT_COLOUR);
+        }
+    }
+    ty += line;
+    for text in tip.cost.iter().chain(&tip.time) {
+        frame.text(x + 5.0, ty, scale, text, [1.0, 0.9, 0.35, 1.0]);
+        ty += line;
+    }
+    for l in &lines {
+        frame.text(x + 5.0, ty, scale, l, [0.9, 0.92, 0.95, 1.0]);
+        ty += line;
+    }
+}
+
 /// Money and power along the top: `Money`, and `Energy`'s production and
 /// consumption.
 pub fn draw_resources(frame: &mut HudFrame, width: f32, money: u32, produced: i32, consumed: i32) {
@@ -911,6 +1028,9 @@ mod tests {
             economy: false,
             view_angle: 0.0,
             cursors: Default::default(),
+            text_label: Vec::new(),
+            description_label: Vec::new(),
+            build_time: 0.0,
         };
         let item = QueueItem {
             label: "DOZER".into(),
@@ -928,6 +1048,23 @@ mod tests {
             next_production_id: 2,
             group: Vec::new(),
         }
+    }
+
+    #[test]
+    fn hotkeys_are_the_letter_after_the_ampersand() {
+        assert_eq!(hotkey_of("Cold Fusion &Reactor"), Some('r'));
+        assert_eq!(hotkey_of("Ran&ger"), Some('g'));
+        assert_eq!(hotkey_of("&Attack Move"), Some('a'));
+        assert_eq!(hotkey_of("Sell"), None);
+        assert_eq!(hotkey_of("End&"), None);
+    }
+
+    #[test]
+    fn tooltip_text_wraps_at_line_ends_and_words() {
+        let lines = wrap("Provides power \n \n Power Supplied: 5", 1.0, 1000.0);
+        assert_eq!(lines, ["Provides power", "", "Power Supplied: 5"]);
+        let narrow = wrap("one two three", 1.0, HudFrame::text_width("one two", 1.0));
+        assert_eq!(narrow, ["one two", "three"]);
     }
 
     #[test]
