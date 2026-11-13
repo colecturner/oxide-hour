@@ -746,6 +746,19 @@ pub fn can_do_special_power_at_object(
     if !source_ready(list, ctx, object, template) || list.objects[target].effectively_dead {
         return false;
     }
+    object_target_allowed(list, ctx, object, target, template)
+}
+
+/// `ActionManager::canDoSpecialPowerAtObject` past the source requirements
+/// and the dead target: the shroud and the per-kind target rules. The
+/// logic's `AIGroup::groupDoSpecialPowerAtObject` gate shares it.
+pub(crate) fn object_target_allowed(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    target: usize,
+    template: &SpecialPowerTemplate,
+) -> bool {
     if shrouded_for_action(list, ctx, object, target) {
         return false;
     }
@@ -782,6 +795,19 @@ pub fn can_do_special_power_at_location(
     if !source_ready(list, ctx, object, template) {
         return Ok(false);
     }
+    location_target_allowed(list, ctx, object, pos, template)
+}
+
+/// `ActionManager::canDoSpecialPowerAtLocation` past the source
+/// requirements: water, shroud and map rules by kind. The logic's
+/// `AIGroup::groupDoSpecialPowerAtLocation` gate shares it.
+pub(crate) fn location_target_allowed(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    pos: [f32; 3],
+    template: &SpecialPowerTemplate,
+) -> io::Result<bool> {
     let Some(k) = SPECIAL_POWER_NAMES.get(template.power_type).copied() else {
         return Ok(false);
     };
@@ -799,15 +825,11 @@ pub fn can_do_special_power_at_location(
         }
     }
     let player = controlling_player(list, ctx, object);
-    let on_map = list.partition.cell_at(
-        list.partition.world_to_cell(pos[0], pos[1]).0,
-        list.partition.world_to_cell(pos[0], pos[1]).1,
-    );
     Ok(match k {
         "SPECIAL_SPY_SATELLITE"
         | "SPECIAL_RADAR_VAN_SCAN"
         | "SPECIAL_SPY_DRONE"
-        | "SPECIAL_HELIX_NAPALM_BOMB" => on_map.is_some(),
+        | "SPECIAL_HELIX_NAPALM_BOMB" => is_point_on_map(list, pos),
         "SPECIAL_LAUNCH_BAIKONUR_ROCKET" => true,
         "SPECIAL_MISSILE_DEFENDER_LASER_GUIDED_MISSILES"
         | "SPECIAL_HACKER_DISABLE_BUILDING"
@@ -831,6 +853,15 @@ pub fn can_do_special_power_at_location(
         }
         _ => false,
     })
+}
+
+/// `isPointOnMap` (`ActionManager.cpp:1449`): strictly inside
+/// `TerrainLogic::getExtent` (`Region3D::isInRegionNoZ`), the active
+/// boundary from the origin (the partition's extent, which is that
+/// boundary once a map is loaded).
+fn is_point_on_map(list: &ObjectList, pos: [f32; 3]) -> bool {
+    let hi = list.partition.extent_hi;
+    0.0 < pos[0] && pos[0] < hi[0] && 0.0 < pos[1] && pos[1] < hi[1]
 }
 
 /// The kinds `canDoSpecialPowerAtLocation` keeps out of the shroud.

@@ -80,6 +80,7 @@ Object Bunker
   GeometryHeight = 5
 End
 SpecialPower TestPower
+  Enum = SPECIAL_SPY_SATELLITE
 End
 ObjectCreationList AngleMarkerOCL
   CreateObject
@@ -638,6 +639,9 @@ fn force_attack_keeps_a_same_owner_target() {
 
 #[test]
 fn special_power_at_location_passes_the_angle_to_the_ocl() {
+    // The power needs a kind that `canDoSpecialPowerAtLocation` allows at a
+    // location (a spy satellite: anywhere on the map); a power without an
+    // `Enum` is refused, as `groupDoSpecialPowerAtLocation` asks it first.
     with_game(|list, ctx, human, _enemy| {
         let source = spawn(list, ctx, b"OCLSource", human, [40.0, 40.0, 0.0]);
         let id = list.create_team_ai_group(ctx, human);

@@ -9176,6 +9176,32 @@ validation are not ported.
      `onStructureConstructionComplete`'s
      `friend_adjustPowerForPlayer(TRUE)`, score and script notification, and
      `onStructureProduced`'s build-list match.
+293. A player's located or targeted special power waits for its recharge.
+     `AIGroup::groupDoSpecialPowerAtLocation` and `...AtObject`
+     (reference/checkouts/ea/GeneralsMD/.../AI/AIGroup.cpp:2676-2756) fire a
+     member's module only when it has one for the power and
+     `ActionManager::canDoSpecialPowerAtLocation` / `...AtObject` with
+     `CMD_FROM_PLAYER` and `checkSourceRequirements` pass
+     (Common/RTS/ActionManager.cpp:1460-1660): `hasSpecialPower` of the
+     type, `getPercentReady() >= 1` (which starts a shared power's player
+     frame), then the kind rules (location: no drop into water, damaging
+     kinds not into the shroud, spy satellite / radar scan / spy drone /
+     helix napalm only `isPointOnMap`, Baikonur always, object-target kinds
+     never; object: live target first, then the charge, then
+     `isObjectShroudedForAction` and the per-kind target rules), and the
+     member then clears its undetected defector flag. The port's
+     MSG_DO_SPECIAL_POWER_AT_LOCATION / _AT_OBJECT handlers went straight to
+     the module, so a command center's spy satellite scan clicked again 90
+     frames after the first made a second SpySatellitePing (c1 and c4, frame
+     181). The client-side checks in client_action.rs now share their kind
+     rules with the logic gates, and `isPointOnMap` is now
+     `Region3D::isInRegionNoZ` of `getExtent` (strict, from the origin)
+     instead of "inside a partition cell". Kept: the at-object form still
+     adds COMMAND_FIRED_BY_SCRIPT to the options (retail passes the
+     message's options to `mod->doSpecialPowerAtObject`); unchanged, not
+     measured. Tests: special_power_dispatch_readiness.rs
+     `a_location_power_waits_for_its_recharge_before_a_click_uses_it`,
+     `a_spy_satellite_off_the_map_is_not_used`.
 
 ## Evidence and limitations
 

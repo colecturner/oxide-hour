@@ -260,3 +260,122 @@ fn a_targeted_power_kind_is_not_used_by_a_no_target_click() {
         assert_eq!(list.objects[enemy].vision_spied_by[spy], 0);
     });
 }
+
+const MSG_DO_SPECIAL_POWER_AT_LOCATION: i32 = 1041;
+
+/// The player's `MSG_DO_SPECIAL_POWER_AT_LOCATION` from `source` at `at`,
+/// with no angle and no object in the way.
+fn click_at(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    player: usize,
+    power: &[u8],
+    source: usize,
+    at: [f32; 3],
+) {
+    let id = ctx.special_powers.find(power).expect("a power").id;
+    let mut message = GameMessage::new(MSG_DO_SPECIAL_POWER_AT_LOCATION, player as i32);
+    message.append_integer_argument(id as i32);
+    message.append_location_argument(at);
+    message.append_real_argument(0.0);
+    message.append_object_id_argument(0);
+    message.append_integer_argument(0);
+    message.append_object_id_argument(list.objects[source].id);
+    assert!(orders::handle(list, ctx, &message, &mut None).unwrap());
+}
+
+fn available_on_frame(list: &ObjectList, object: usize) -> u32 {
+    list.objects[object]
+        .modules
+        .iter()
+        .find_map(|m| match &m.state {
+            ModuleState::SpecialPower(timer) => Some(timer.available_on_frame),
+            _ => None,
+        })
+        .expect("a special power timer")
+}
+
+// `AIGroup::groupDoSpecialPowerAtLocation` fires a member's module only
+// when `ActionManager::canDoSpecialPowerAtLocation` (`CMD_FROM_PLAYER`,
+// with the source requirements) allows it (`AIGroup.cpp:2705-2713`,
+// `ActionManager.cpp:1460-1553`): the module must be fully charged, and a
+// spy satellite's target must be on the map. A command center's second
+// scan 90 frames after its first was refused by retail in a crafted
+// replay, and the port fired it.
+#[test]
+fn a_location_power_waits_for_its_recharge_before_a_click_uses_it() {
+    with_game(|list, ctx, [spy, _foe]| {
+        let source = spawn(list, ctx, spy, b"TargetedTower", [40.0, 40.0, 0.0]);
+        // Made at frame 100: not charged before 190.
+        click_at(
+            list,
+            ctx,
+            spy,
+            b"TargetedPower",
+            source,
+            [100.0, 100.0, 0.0],
+        );
+        assert_eq!(
+            available_on_frame(list, source),
+            190,
+            "an uncharged power is not used"
+        );
+
+        ctx.frame = 190;
+        click_at(
+            list,
+            ctx,
+            spy,
+            b"TargetedPower",
+            source,
+            [100.0, 100.0, 0.0],
+        );
+        assert_eq!(
+            available_on_frame(list, source),
+            280,
+            "a charged power is used"
+        );
+
+        ctx.frame = 195;
+        click_at(
+            list,
+            ctx,
+            spy,
+            b"TargetedPower",
+            source,
+            [100.0, 100.0, 0.0],
+        );
+        assert_eq!(
+            available_on_frame(list, source),
+            280,
+            "a second click before the recharge does nothing"
+        );
+    });
+}
+
+#[test]
+fn a_spy_satellite_off_the_map_is_not_used() {
+    with_game(|list, ctx, [spy, _foe]| {
+        let source = spawn(list, ctx, spy, b"TargetedTower", [40.0, 40.0, 0.0]);
+        ctx.frame = 190;
+        // The map's extent is 200 by 200, and `isInRegionNoZ` is strict.
+        click_at(
+            list,
+            ctx,
+            spy,
+            b"TargetedPower",
+            source,
+            [200.0, 100.0, 0.0],
+        );
+        assert_eq!(available_on_frame(list, source), 190);
+        click_at(
+            list,
+            ctx,
+            spy,
+            b"TargetedPower",
+            source,
+            [199.0, 100.0, 0.0],
+        );
+        assert_eq!(available_on_frame(list, source), 280);
+    });
+}

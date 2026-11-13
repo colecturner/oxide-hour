@@ -243,6 +243,55 @@ fn do_special_power_from_player(
     Ok(())
 }
 
+/// `AIGroup::groupDoSpecialPowerAtLocation`'s body for one member past the
+/// science gate (`AIGroup.cpp:2705-2713`): the module fires only when
+/// `ActionManager::canDoSpecialPowerAtLocation` (as the player, with the
+/// source requirements: a fully charged module) allows it, and the member
+/// then gives itself away as a defector.
+fn do_special_power_at_location_from_player(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    power: &[u8],
+    pos: [f32; 3],
+    angle: Option<f32>,
+    options: u32,
+) -> io::Result<()> {
+    if !crate::special_power::can_do_special_power_at_location_from_player(
+        list, ctx, object, power, pos,
+    )? {
+        return Ok(());
+    }
+    crate::special_power::do_special_power_at_location_with_options_and_angle(
+        list, ctx, object, power, pos, angle, options,
+    )?;
+    crate::capture::clear_undetected_defector(list, object);
+    Ok(())
+}
+
+/// `AIGroup::groupDoSpecialPowerAtObject`'s body for one member past the
+/// science gate (`AIGroup.cpp:2745-2752`), gated by
+/// `ActionManager::canDoSpecialPowerAtObject` as the player.
+fn do_special_power_at_object_from_player(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    power: &[u8],
+    target: usize,
+    options: u32,
+) -> io::Result<()> {
+    if !crate::special_power::can_do_special_power_at_object_from_player(
+        list, ctx, object, power, target,
+    )? {
+        return Ok(());
+    }
+    crate::special_power::do_special_power_at_object_with_options(
+        list, ctx, object, power, target, options,
+    )?;
+    crate::capture::clear_undetected_defector(list, object);
+    Ok(())
+}
+
 /// `MSG_DO_ATTACK_OBJECT` and the fallthrough of
 /// `MSG_DO_SPECIAL_POWER_OVERRIDE_DESTINATION`
 /// (`GameLogicDispatch.cpp:1207-1227`).
@@ -453,7 +502,7 @@ pub fn handle(
                 let id = source_group(list, ctx, source);
                 let order = members(list, id);
                 group_do_special_power(list, ctx, &order, &power, |list, ctx, object| {
-                    crate::special_power::do_special_power_at_location_with_options_and_angle(
+                    do_special_power_at_location_from_player(
                         list, ctx, object, &power, pos, angle, options,
                     )
                 })?;
@@ -461,7 +510,7 @@ pub fn handle(
             } else if let Some(id) = *group {
                 let order = members(list, id);
                 group_do_special_power(list, ctx, &order, &power, |list, ctx, object| {
-                    crate::special_power::do_special_power_at_location_with_options_and_angle(
+                    do_special_power_at_location_from_player(
                         list, ctx, object, &power, pos, angle, options,
                     )
                 })?;
@@ -482,7 +531,7 @@ pub fn handle(
                 let id = source_group(list, ctx, source);
                 let order = members(list, id);
                 group_do_special_power(list, ctx, &order, &power, |list, ctx, object| {
-                    crate::special_power::do_special_power_at_object_with_options(
+                    do_special_power_at_object_from_player(
                         list, ctx, object, &power, target, options,
                     )
                 })?;
@@ -490,7 +539,7 @@ pub fn handle(
             } else if let Some(id) = *group {
                 let order = members(list, id);
                 group_do_special_power(list, ctx, &order, &power, |list, ctx, object| {
-                    crate::special_power::do_special_power_at_object_with_options(
+                    do_special_power_at_object_from_player(
                         list, ctx, object, &power, target, options,
                     )
                 })?;

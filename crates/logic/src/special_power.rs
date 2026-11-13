@@ -1427,29 +1427,10 @@ pub(crate) fn can_do_special_power_from_player(
     let Some(template) = ctx.special_powers.find(power).cloned() else {
         return Ok(false);
     };
-    let has_type = (0..list.objects[object].modules.len()).any(|m| {
-        module_data(list, ctx, object, m)
-            .and_then(ModuleData::special_power_module)
-            .and_then(|data| data.special_power.as_deref())
-            .and_then(|name| ctx.special_powers.find(name))
-            .is_some_and(|t| t.power_type == template.power_type)
-    });
-    if !has_type {
+    if !has_special_power_type(list, ctx, object, &template) {
         return Ok(false);
     }
-    let Some(timer) = list.objects[object]
-        .modules
-        .iter()
-        .find_map(|module| match &module.state {
-            ModuleState::SpecialPower(timer) if timer.power == template.name => Some(timer),
-            _ => None,
-        })
-    else {
-        return Ok(false);
-    };
-    let player = controlling_player(list, ctx, object);
-    let now = ctx.frame;
-    if timer.percent_ready(&template, Some(&mut ctx.players.players[player]), now)? < 1.0 {
+    if !module_charged(list, ctx, object, &template)? {
         return Ok(false);
     }
     Ok(matches!(
@@ -1462,6 +1443,117 @@ pub(crate) fn can_do_special_power_from_player(
                 | "SPECIAL_CHANGE_BATTLE_PLANS"
                 | "SPECIAL_LAUNCH_BAIKONUR_ROCKET"
         )
+    ))
+}
+
+/// `Object::hasSpecialPower(spTemplate->getSpecialPowerType())`: one of the
+/// object's special-power modules is of the power's type.
+fn has_special_power_type(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    template: &SpecialPowerTemplate,
+) -> bool {
+    (0..list.objects[object].modules.len()).any(|m| {
+        module_data(list, ctx, object, m)
+            .and_then(ModuleData::special_power_module)
+            .and_then(|data| data.special_power.as_deref())
+            .and_then(|name| ctx.special_powers.find(name))
+            .is_some_and(|t| t.power_type == template.power_type)
+    })
+}
+
+/// `getSpecialPowerModule(spTemplate)` and its `getPercentReady() >= 1`
+/// (which starts a shared power's player frame); false without a module.
+fn module_charged(
+    list: &ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    template: &SpecialPowerTemplate,
+) -> io::Result<bool> {
+    let Some(timer) = list.objects[object]
+        .modules
+        .iter()
+        .find_map(|module| match &module.state {
+            ModuleState::SpecialPower(timer) if timer.power == template.name => Some(timer),
+            _ => None,
+        })
+    else {
+        return Ok(false);
+    };
+    let player = controlling_player(list, ctx, object);
+    let now = ctx.frame;
+    Ok(timer.percent_ready(template, Some(&mut ctx.players.players[player]), now)? >= 1.0)
+}
+
+/// Whether the object has a module for the power itself
+/// (`getSpecialPowerModule(spTemplate) != NULL`).
+fn has_power_module(list: &ObjectList, object: usize, power: &[u8]) -> bool {
+    list.objects[object]
+        .modules
+        .iter()
+        .any(|module| matches!(&module.state, ModuleState::SpecialPower(t) if t.power == power))
+}
+
+/// `AIGroup::groupDoSpecialPowerAtLocation`'s gate for one member past the
+/// science check (`AIGroup.cpp:2705-2710`): the object needs a module for
+/// the power, and `ActionManager::canDoSpecialPowerAtLocation` with
+/// `CMD_FROM_PLAYER` and `checkSourceRequirements` (`ActionManager.cpp:1460`)
+/// must pass: a module of the power's type, fully charged
+/// (`getPercentReady() >= 1`), then the kind's location rules. A power
+/// fired once is refused until it has recharged.
+pub(crate) fn can_do_special_power_at_location_from_player(
+    list: &ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    power: &[u8],
+    pos: [f32; 3],
+) -> io::Result<bool> {
+    let Some(template) = ctx.special_powers.find(power).cloned() else {
+        return Ok(false);
+    };
+    if !has_power_module(list, object, power) {
+        return Ok(false);
+    }
+    if !has_special_power_type(list, ctx, object, &template) {
+        return Ok(false);
+    }
+    if !module_charged(list, ctx, object, &template)? {
+        return Ok(false);
+    }
+    crate::client_action::location_target_allowed(list, ctx, object, pos, &template)
+}
+
+/// `AIGroup::groupDoSpecialPowerAtObject`'s gate for one member past the
+/// science check (`AIGroup.cpp:2745-2748`):
+/// `ActionManager::canDoSpecialPowerAtObject` with `CMD_FROM_PLAYER`
+/// (`ActionManager.cpp:1582`), in its order: the power's type, a live
+/// target, a fully charged module, then the shroud and the kind's target
+/// rules.
+pub(crate) fn can_do_special_power_at_object_from_player(
+    list: &ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    power: &[u8],
+    target: usize,
+) -> io::Result<bool> {
+    let Some(template) = ctx.special_powers.find(power).cloned() else {
+        return Ok(false);
+    };
+    if !has_power_module(list, object, power) {
+        return Ok(false);
+    }
+    if !has_special_power_type(list, ctx, object, &template) {
+        return Ok(false);
+    }
+    if list.objects[target].effectively_dead {
+        return Ok(false);
+    }
+    if !module_charged(list, ctx, object, &template)? {
+        return Ok(false);
+    }
+    Ok(crate::client_action::object_target_allowed(
+        list, ctx, object, target, &template,
     ))
 }
 
