@@ -17,7 +17,7 @@ use crate::module::{AiState, LocomotorGoalType, ModuleKind, ModuleState, LOCOMOT
 use crate::module::{AiStateId, CommandSource};
 use crate::object::{
     set_transform, NewObjectContext, Object, ObjectId, ObjectList, INVALID_ID, LAYER_GROUND,
-    OBJECT_STATUS_DESTROYED,
+    NO_FORMATION_ID, OBJECT_STATUS_DESTROYED,
 };
 use crate::pathfind::ai_module;
 use crate::pathfind::destination::{
@@ -492,7 +492,7 @@ fn has_higher_path_priority(
 /// unit would not run into the other, from how fast the other moves away
 /// (none for one running into it), over how fast the unit closes; the
 /// current cap if the other has no physics, or the unit is not closing.
-/// No unit is in a formation yet.
+/// A unit closing on one of its own formation keeps to 55% of that.
 fn calculate_max_blocked_speed(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -520,7 +520,22 @@ fn calculate_max_blocked_speed(
     if closing <= 0.0 {
         return cap;
     }
-    (away / closing).min(cap)
+    let same_formation = t.formation_id != NO_FORMATION_ID && o.formation_id == t.formation_id;
+    max_blocked_speed(away, closing, same_formation, cap)
+}
+
+/// The tail of `calculateMaxBlockedSpeed`: the speed the other moves away
+/// over the speed the unit closes, 55% of it behind one of its own
+/// formation ("don't let formations crowd each other"), within the cap.
+fn max_blocked_speed(away: f32, closing: f32, same_formation: bool, cap: f32) -> f32 {
+    let mut max_speed = away / closing;
+    if same_formation {
+        max_speed *= 0.55;
+    }
+    if max_speed > cap {
+        return cap;
+    }
+    max_speed
 }
 
 /// `AIUpdateInterface::blockedBy`: whether a moving unit is blocked by
@@ -2153,6 +2168,19 @@ mod tests {
                 [0x8236_C421, 0x01F6_326F, 0x3F80_0000],
             ]
         );
+    }
+
+    /// Replay Golden's radar van 9212 at frame 49264, blocked by a unit of
+    /// its own formation: retail caps its speed at 55% of the closing
+    /// speed, so the bumped limit scrubs its velocity to 0.0302 a frame
+    /// (0.0550 without the formation factor).
+    #[test]
+    fn a_unit_blocked_by_its_own_formation_keeps_to_55_percent() {
+        let (away, closing) = (0.057_871_41, 1.0);
+        let cap = 999_999.0;
+        assert_eq!(max_blocked_speed(away, closing, false, cap), away);
+        assert_eq!(max_blocked_speed(away, closing, true, cap), away * 0.55);
+        assert_eq!(max_blocked_speed(away, closing, true, 0.01), 0.01);
     }
 
     /// The same tank's roll rate at frame 22237: 00862C38 damped by the

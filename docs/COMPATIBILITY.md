@@ -8839,6 +8839,25 @@ validation are not ported.
      as `Weapon` does. Tests that call the range check must have the objects
      in the partition. 15-07-24's first recorded mismatch moves from 27800
      (recorded 27811) to 32500 (recorded 32511, 325 CRC checks).
+277. Blocked speed within a formation.
+     `AIUpdateInterface::calculateMaxBlockedSpeed`
+     (reference/ea-AIUpdate.cpp:1286-1291) scales the speed a blocked unit
+     may keep by 0.55 when the blocker shares its non-zero formation ID
+     ("don't let formations crowd each other"), and only then applies the
+     current cap. The port omitted the factor ("no unit is in a formation
+     yet"), although group moves now assign formation IDs. Evidence (Golden,
+     window bgold-rng49200, rng xf hook): radar van 9212 is blocked at 49264
+     with `m_curMaxBlockedSpeed` 0.05787. The port scrubbed its velocity to
+     the bumped limit 0.05498 (0.05787 × 0.95), but retail scrubbed it to
+     0.0302 (0.05787 × 0.55 × 0.95). Retail PH at 49265 shows vel y
+     BCF7438F. The y position split at 49265 (retail 44F32C45, port
+     44F32B7A). Change: `physics::calculate_max_blocked_speed` applies the
+     formation factor in a new helper, `max_blocked_speed`, using the
+     source's comparison (`maxSpeed > cap` returns the cap). Regression
+     test:
+     `physics::tests::a_unit_blocked_by_its_own_formation_keeps_to_55_percent`.
+     First mismatch: Golden 49300 (recorded 49328) → 53200 (recorded 53235).
+     366648 (13501 frames) and 00-03-45 (20866) still complete.
 
 ## Evidence and limitations
 
