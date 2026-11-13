@@ -507,11 +507,18 @@ where
     F: FnMut(&mut ObjectList, &mut NewObjectContext<'_>, u32) -> io::Result<()>,
 {
     let seats = [Seat::default(), Seat::default()];
-    run_game(paths, options, &seats, Some(options.frames), |frame| {
-        let at = frame.ctx.frame;
-        on_frame(frame.list, frame.ctx, at)?;
-        Ok(true)
-    })
+    run_game(
+        paths,
+        options,
+        &seats,
+        &GameSetup::default(),
+        Some(options.frames),
+        |frame| {
+            let at = frame.ctx.frame;
+            on_frame(frame.list, frame.ctx, at)?;
+            Ok(true)
+        },
+    )
 }
 
 /// One skirmish slot's faction and, for a computer, its difficulty.
@@ -566,10 +573,34 @@ pub fn run_skirmish<F>(
 where
     F: FnMut(&mut LiveFrame<'_, '_>) -> io::Result<bool>,
 {
+    run_skirmish_with(paths, options, &GameSetup::default(), on_frame)
+}
+
+/// What a skirmish setup screen chooses beyond the seats: each slot's
+/// `GameSlot::getColor` (`None` keeps slot 0's colour 0 and slot 1's 1) and
+/// the game's starting cash (`GameInfo::getStartingCash`; `None` is
+/// `DefaultStartingCash`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GameSetup {
+    pub colors: [Option<usize>; 2],
+    pub starting_cash: Option<u32>,
+}
+
+/// [`run_skirmish`] with a setup screen's colours and starting cash.
+pub fn run_skirmish_with<F>(
+    paths: &InstallPaths,
+    options: &SkirmishOptions,
+    setup: &GameSetup,
+    on_frame: F,
+) -> io::Result<ScenarioSummary>
+where
+    F: FnMut(&mut LiveFrame<'_, '_>) -> io::Result<bool>,
+{
     run_game(
         paths,
         &options.scenario,
         &[options.human.clone(), options.computer.clone()],
+        setup,
         None,
         on_frame,
     )
@@ -581,6 +612,7 @@ fn run_game<F>(
     paths: &InstallPaths,
     options: &ScenarioOptions,
     seats: &[Seat; 2],
+    setup: &GameSetup,
     frames: Option<u32>,
     mut on_frame: F,
 ) -> io::Result<ScenarioSummary>
@@ -622,7 +654,7 @@ where
         b"player0",
         true,
         b"player1",
-        0,
+        setup.colors[0].unwrap_or(0),
         &seats[0],
     )?;
     let player1_slot = slot(
@@ -632,7 +664,7 @@ where
         b"player1",
         false,
         b"player0",
-        1,
+        setup.colors[1].unwrap_or(1),
         &seats[1],
     )?;
     let slots = [player0_slot, player1_slot];
@@ -643,7 +675,7 @@ where
             name_keys: &mut map.name_keys,
             player_templates: &mut data.player_templates,
             default_starting_cash: data.global_data.default_starting_cash,
-            game_info_starting_cash: None,
+            game_info_starting_cash: setup.starting_cash,
             force_skirmish_ai,
             ranks: &data.ranks,
             network: false,
@@ -676,7 +708,7 @@ where
             name_keys: &mut map.name_keys,
             player_templates: &mut data.player_templates,
             default_starting_cash: data.global_data.default_starting_cash,
-            game_info_starting_cash: None,
+            game_info_starting_cash: setup.starting_cash,
             force_skirmish_ai,
             ranks: &data.ranks,
             network: false,
