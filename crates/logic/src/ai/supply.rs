@@ -140,10 +140,16 @@ fn set_state(
     check_transitions(list, ctx, object, module, status)
 }
 
-/// `WorkerAIUpdate::newTask`'s end: a worker acting as a supply truck is
-/// given a dozer's order the truck machine does not see as busy, so it is
-/// told to idle and set to act as a dozer at once. Leaving
-/// `ActAsSupplyTruckState` resets the truck machine to `ST_BUSY`.
+/// `WorkerAIUpdate::newTask`'s end and `exitingSupplyTruckState`, as
+/// `WorkerAIUpdate::construct` calls it: a worker acting as a supply truck
+/// is given a dozer's order the truck machine does not see as busy, so it
+/// is told to idle and set to act as a dozer
+/// (`WorkerAIUpdate.cpp:464-480,675-688`). `setState(AS_DOZER)` checks
+/// `ActAsDozerState`'s transitions at once, so a worker still forced into
+/// wanting supplies (a new one, say) is a supply truck again straight
+/// away, and is told to idle again by the next of these calls. Neither
+/// state's `onExit()` overrides `State::onExit(StateExitType)`, so the
+/// machine never calls them and the truck machine keeps its state.
 pub(crate) fn worker_new_task_acts_as_dozer(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -154,9 +160,8 @@ pub(crate) fn worker_new_task_acts_as_dozer(
         return Ok(());
     }
     ai_idle(list, ctx, object)?;
-    let state = ai_mut(list, object, module);
-    state.worker_as_supply_truck = false;
-    state.supply_truck = Some(SupplyTruckState::Busy);
+    let wants = worker_wants_supply_truck(list, object, module);
+    ai_mut(list, object, module).worker_as_supply_truck = wants;
     Ok(())
 }
 

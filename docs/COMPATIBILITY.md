@@ -9224,6 +9224,26 @@ validation are not ported.
      `a_human_s_dozer_constructs_on_a_revealed_site_it_can_pay_for`,
      `..._does_not_construct_where_it_has_not_revealed`,
      `..._does_not_construct_what_the_player_cannot_pay_for`.
+295. A worker still forced into wanting supplies stays a supply truck
+     through a construct. `WorkerAIUpdate::exitingSupplyTruckState` (called
+     by `construct`, WorkerAIUpdate.cpp:405-407,464-480) and the end of
+     `newTask` (:675-688) each `aiIdle` a worker whose worker machine is
+     `AS_SUPPLY_TRUCK` and `setState(AS_DOZER)`. `internalSetState` checks
+     the new state's transitions at once (StateMachine.cpp:563-652), and
+     `ActAsDozerState`'s `supplyTruckSubMachineWantsToEnter`
+     (`isForcedIntoWantingState() || AI_DOCK`) sends a worker that is still
+     forced (a new one, `setForceWantingState` on leaving its factory)
+     straight back to `AS_SUPPLY_TRUCK`, so `newTask` idles it a second time
+     (one more `AIIdleState::onEnter` sleep-offset draw).
+     `ActAsSupplyTruckState::onExit()` and `ActAsDozerState::onExit()` do
+     not override `State::onExit(StateExitType)`, so the machine never calls
+     them and the supply-truck machine keeps its state. The port set the
+     worker to a dozer and the truck machine to ST_BUSY, so c2's worker,
+     told to build an arms dealer at frame 990 right after leaving its
+     command center, drew one idle offset fewer (RandomSeed and the
+     PlayerList CRC differed at 991, objects equal). Test:
+     worker_player_path.rs
+     `a_forced_worker_told_to_construct_stays_a_supply_truck_and_idles_twice`.
 
 ## Evidence and limitations
 

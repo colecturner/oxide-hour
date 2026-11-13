@@ -19,6 +19,8 @@ use iron_dunes_formats::ini::LoadType;
 use iron_dunes_logic::ai::moving::ai_follow_path;
 use iron_dunes_logic::ai_player::new_map;
 use iron_dunes_logic::body::BodyGlobals;
+use iron_dunes_logic::command_list::GameMessage;
+use iron_dunes_logic::dispatch::economy::{handle, MSG_DOZER_CONSTRUCT};
 use iron_dunes_logic::frame::update_objects;
 use iron_dunes_logic::minefield::MinefieldGlobals;
 use iron_dunes_logic::module::{
@@ -97,6 +99,7 @@ Object AmericaVehicleDozer
 End
 Object GLAWorker
   KindOf = DOZER
+  CommandSet = WorkerSet
   WeaponSet
     Conditions = None
     Weapon = PRIMARY WorkerMineDisarming
@@ -139,6 +142,13 @@ Object AmericaTank
   GeometryMajorRadius = 5
   GeometryMinorRadius = 5
   GeometryHeight = 5
+End
+CommandButton Command_ConstructPowerPlant
+  Command = DOZER_CONSTRUCT
+  Object = AmericaPowerPlant
+End
+CommandSet WorkerSet
+  1 = Command_ConstructPowerPlant
 End
 ";
 
@@ -518,6 +528,64 @@ fn a_worker_in_supply_truck_mode_returns_to_dozing_for_a_players_order() {
         assert!(!ai_state(list, worker).worker_as_supply_truck);
         assert_follow_path(list, worker, CommandSource::Player);
         assert_eq!(dozer_state(list, worker).primary, DozerPrimary::Idle);
+    });
+}
+
+// `WorkerAIUpdate::construct` calls `exitingSupplyTruckState` (`aiIdle`,
+// `setState(AS_DOZER)`), and `newTask` ends with the same if the worker
+// machine is still `AS_SUPPLY_TRUCK` (`WorkerAIUpdate.cpp:405-407,
+// 464-480,675-688`). `setState(AS_DOZER)` checks `ActAsDozerState`'s
+// transitions at once, so a worker still forced into wanting supplies (a
+// new one leaving its factory) is a supply truck again, and is idled a
+// second time by `newTask`. Neither state's `onExit()` is the base's
+// `onExit(StateExitType)`, so the truck machine keeps its state. A
+// crafted replay's GLA worker built at once after leaving its command
+// center: retail drew one idle sleep offset more than the port.
+#[test]
+fn a_forced_worker_told_to_construct_stays_a_supply_truck_and_idles_twice() {
+    with_game(|list, ctx, _| {
+        const COMPUTER: usize = 2;
+        let p = &mut ctx.players.players[COMPUTER];
+        p.money = 1000;
+        p.can_build_base = true;
+        p.can_build_units = true;
+        let team = p.default_team.expect("the computer's team");
+        let worker = spawn(list, ctx, b"GLAWorker", team, [100.0, 100.0, 0.0]);
+        partition::update(list, ctx).unwrap();
+        let module = ai_module(list, worker);
+        let ModuleState::Ai(state) = &mut list.objects[worker].modules[module].state else {
+            unreachable!("an AI module")
+        };
+        state.worker_as_supply_truck = true;
+        state.force_wanting = true;
+        state.supply_truck = Some(SupplyTruckState::Idle);
+
+        let plant = ctx.things.find_index(b"AmericaPowerPlant").unwrap();
+        let group = list.ai_groups.create_group();
+        let id = list.objects[worker].id;
+        list.ai_groups.add_member(group, id);
+        let mut msg = GameMessage::new(MSG_DOZER_CONSTRUCT, COMPUTER as i32);
+        msg.append_integer_argument(i32::from(ctx.things.templates[plant].template_id))
+            .append_location_argument([200.0, 200.0, 0.0])
+            .append_real_argument(0.0);
+        let before = ctx.random.clone();
+        assert!(handle(list, ctx, &msg, &mut Some(group)).unwrap());
+        assert!(
+            (0..list.objects.len()).any(|o| list.objects[o].template == plant),
+            "the worker constructs"
+        );
+
+        let state = ai_state(list, worker);
+        assert!(state.worker_as_supply_truck, "still forced into wanting");
+        assert_eq!(state.supply_truck, Some(SupplyTruckState::Idle));
+        // `buildObjectNow`'s `aiIdle`, `exitingSupplyTruckState`'s, the
+        // build position's start angle and `newTask`'s end `aiIdle`.
+        let mut expected = before;
+        expected.inclusive_i32(0, 60);
+        expected.inclusive_i32(0, 60);
+        expected.real_f32(0.0, std::f32::consts::TAU);
+        expected.inclusive_i32(0, 60);
+        assert_eq!(*ctx.random, expected);
     });
 }
 
