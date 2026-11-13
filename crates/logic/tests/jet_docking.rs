@@ -2,8 +2,8 @@
 // same `AI_DOCK` path as any mobile unit. `JetAIUpdate::aiDoCommand` only
 // keeps commands for later while it takes off, lands, idles in the air or
 // has no air locomotor yet. `AIDockState::onEnter` then ignores the dock as
-// an obstacle and starts the base dock machine. The ported `ai_dock` entry
-// is called directly because `AiCommand` has no dock variant yet.
+// an obstacle and starts the base dock machine. `ai_dock` passes the
+// command through the jet's `aiDoCommand` as `AiCommand::Dock`.
 use iron_dunes_core::dict::{Dict, DictValue};
 use iron_dunes_core::random::Random;
 use iron_dunes_data::GameData;
@@ -361,16 +361,35 @@ fn a_dead_jet_does_not_dock() {
     });
 }
 
+/// `JetAIUpdate::aiDoCommand` always stores the command
+/// (`m_mostRecentCommand.store`, `JetAIUpdate.cpp:2412-2413`) before the
+/// base `privateDock` returns for an immobile or disabled unit, so the jet
+/// keeps the dock as its most recent command and does not dock.
+fn assert_jet_kept_the_command_only(list: &ObjectList, jet: usize, depot: usize) {
+    assert!(matches!(machine_state(list, jet), AiStateId::Idle));
+    let kept = ai(list, jet)
+        .jet
+        .as_ref()
+        .expect("a jet")
+        .most_recent_command
+        .clone();
+    assert_eq!(
+        kept,
+        Some((
+            iron_dunes_logic::module::AiCommand::Dock(list.objects[depot].id),
+            CommandSource::Player
+        ))
+    );
+}
+
 #[test]
 fn an_immobile_jet_does_not_dock() {
     with_world(|list, ctx, team| {
         let jet = make(list, ctx, b"ImmobileJet", [100.0, 100.0, 0.0], team);
         let depot = make_depot(list, ctx, team);
         let module = ai_module(list, jet);
-        let before = ai(list, jet).clone();
         ai_dock(list, ctx, jet, module, depot, CommandSource::Player).unwrap();
-        assert_eq!(ai(list, jet), &before, "an immobile jet stays unchanged");
-        assert!(matches!(machine_state(list, jet), AiStateId::Idle));
+        assert_jet_kept_the_command_only(list, jet, depot);
     });
 }
 
@@ -381,10 +400,8 @@ fn a_disabled_jet_does_not_dock() {
         let depot = make_depot(list, ctx, team);
         let module = ai_module(list, jet);
         list.objects[jet].disabled_mask = 1;
-        let before = ai(list, jet).clone();
         ai_dock(list, ctx, jet, module, depot, CommandSource::Player).unwrap();
-        assert_eq!(ai(list, jet), &before, "a disabled jet stays unchanged");
-        assert!(matches!(machine_state(list, jet), AiStateId::Idle));
+        assert_jet_kept_the_command_only(list, jet, depot);
     });
 }
 

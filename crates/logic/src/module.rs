@@ -891,6 +891,8 @@ pub enum AiCommand {
     /// `AICMD_EVACUATE`, as `AIGroup::groupEvacuate`'s `aiEvacuate(FALSE,
     /// cmdSource)` sends it (stealthed riders stay undetected).
     Evacuate,
+    /// `AICMD_DOCK`: the dock.
+    Dock(crate::object::ObjectId),
 }
 
 /// `GuardTargetType` with what is guarded: a position, an object or a trigger

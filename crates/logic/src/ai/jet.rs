@@ -960,6 +960,10 @@ pub(super) fn do_command(
             super::moving::private_get_healed(list, ctx, object, module, heal_pad, source)
         }
         AiCommand::Evacuate => super::evacuate::ai_evacuate(list, ctx, object, module, source),
+        AiCommand::Dock(dock) => match list.find(dock) {
+            Some(dock) => super::docking::ai_dock(list, ctx, object, module, dock, source),
+            None => Ok(()),
+        },
     }
 }
 

@@ -10,15 +10,16 @@
 //! sends the unit on to its exit's rally point, if it has one.
 
 use super::moving::{
-    ending_move, enter_idle, internal_move_status, internal_on_enter, is_computer_controlled,
-    machine, new_move_to, wake_up_now, MoveStatus, LOGICFRAMES_PER_SECOND,
+    ending_move, enter_idle, internal_move_status, internal_on_enter, machine, new_move_to,
+    wake_up_now, MoveStatus, LOGICFRAMES_PER_SECOND,
 };
-use super::{ai, ai_mut, AI_SLEEP};
+use super::{ai, ai_mut};
 use crate::dock::{
     action, action_delay, advance_approach_position, cancel_dock, dock, dock_module, dock_mut,
     inner_position, on_dock_reached, on_enter_reached, on_exit_reached, reserve_approach_position,
 };
 use crate::game_logic::is_kind_of;
+use crate::module::AiCommand;
 use crate::module::{AiStateId, CommandSource, DockStage, DockState};
 use crate::object::{NewObjectContext, ObjectList, INVALID_ID};
 
@@ -87,12 +88,14 @@ fn goal_dock(list: &ObjectList, object: usize, module: usize) -> Option<(usize, 
 }
 
 /// `AIUpdateInterface::aiDock`, through `aiDoCommand` and `privateDock`:
-/// the dead and a computer's sleeping units do not listen, an immobile or
-/// disabled object stays, and a unit busy with something else leaves it.
-/// Once a jet's command reaches the base class (a parked jet may take off
-/// first), it docks as any mobile unit does; `JetAIUpdate::aiDoCommand` has
-/// no dock special case. `AIDockState::onEnter` ignores the dock as an
-/// obstacle, and starts the sub-machine with the approach.
+/// the dead, a computer's sleeping units and a module forbidding player
+/// commands do not listen, the subclasses' `aiDoCommand` overrides see the
+/// command next, an immobile or disabled object stays, and a unit busy with
+/// something else leaves it. Once a jet's command reaches the base class
+/// (a parked jet takes off first), it docks as any mobile unit does;
+/// `JetAIUpdate::aiDoCommand` has no dock special case.
+/// `AIDockState::onEnter` ignores the dock as an obstacle, and starts the
+/// sub-machine with the approach.
 pub fn ai_dock(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -101,16 +104,20 @@ pub fn ai_dock(
     goal: usize,
     source: CommandSource,
 ) -> io::Result<()> {
-    let o = &list.objects[object];
-    if o.effectively_dead
-        || (is_computer_controlled(list, ctx, object)
-            && ai(list, object, module).attitude == AI_SLEEP)
-    {
+    if !super::combat_drop::allowed_to_respond_to_ai_commands(list, ctx, object, module, source) {
         return Ok(());
     }
+    // The overrides see `AICMD_DOCK` first: a Chinook on the ground takes
+    // off before it docks (`ChinookAIUpdate.cpp:1328-1340`), a parked jet
+    // keeps it for after its take-off, a player's dock cancels a worker's
+    // task, and one from outside the AI resets an assault transport.
+    let goal_id = list.objects[goal].id;
+    if super::jet::intercept_command(list, ctx, object, module, AiCommand::Dock(goal_id), source)? {
+        return Ok(());
+    }
+    let o = &list.objects[object];
     let thing = &ctx.things.templates[o.template];
     let mobile = !(is_kind_of(thing, "IMMOBILE") || o.disabled_mask != 0);
-    let goal_id = list.objects[goal].id;
     // SupplyTruckAIUpdate::privateDock and WorkerAIUpdate::privateDock call
     // the base class first, which returns for an immobile or disabled
     // object, and then remember a player's dock anyway.

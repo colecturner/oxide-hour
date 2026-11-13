@@ -9260,6 +9260,20 @@ validation are not ported.
      passes through and only the pending command is cleared. Test:
      `chinook_evacuate::a_chinook_not_landed_lands_before_it_evacuates`.
      Effect: d1's first divergence moved from 5409 to 5494.
+298. **`aiDock` goes through `aiDoCommand` too.** New `AiCommand::Dock`,
+     re-dispatched by `jet::do_command`. A landed Chinook takes off before
+     it docks (default arm, `ChinookAIUpdate.cpp:1328-1340`). A parked jet
+     keeps the dock for after its take-off. A player's dock cancels a
+     worker's task. A dock from outside the AI resets an assault transport.
+     The gate now also refuses a player's command to a ForbidPlayerCommands
+     module. Test:
+     `chinook_evacuate::a_landed_chinook_takes_off_before_it_docks`.
+     Fixture change: `jet_docking::an_immobile_jet_does_not_dock` and
+     `a_disabled_jet_does_not_dock` asserted that the jet's AI state stayed
+     unchanged. Retail `JetAIUpdate::aiDoCommand` stores every command
+     (`m_mostRecentCommand.store`, `JetAIUpdate.cpp:2412-2413`) before the
+     base `privateDock` refuses. Both tests now assert that the jet is still
+     idle and keeps the dock as its most recent command.
 
 ## Evidence and limitations
 
