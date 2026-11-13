@@ -12,9 +12,12 @@
 //!   (`doFXObj`) or the place (`doFXPos`);
 //! - each draw state's `ParticleSysBone`s run while the state shows
 //!   (`W3DModelDraw`), stopped while the object is contained;
-//! - a laser weapon's laser object (`LaserUpdate`) is matched to its shot
-//!   and runs from the firer's `LaserBoneName` to the shot's end with its
-//!   muzzle and target particle systems.
+//! - each laser object the logic makes (a laser weapon's shot, an
+//!   AssistedTargeting feedback laser) runs as its recorded `initLaser`
+//!   says, from its parent's bone to its fixed end, with its muzzle and
+//!   target particle systems;
+//! - a particle uplink cannon's orbital beam, connector beams, ground beam
+//!   and node flares follow its logic status (`setClientStatus`).
 //!
 //! A list's tracers (`TracerFXNugget`) fly from the fire point towards the
 //! victim as `W3DTracerDraw` moves them, and its scorch marks
@@ -23,10 +26,10 @@
 //!
 //! The body's damage state and a structure's collapse are followed too:
 //!
-//! - a body going to a worse damage state plays its `TransitionDamageFX`
-//!   lists and starts its particle systems at their (pristine) bones,
-//!   stopping those of the state it leaves (its random bones are the
-//!   client's pick: the logic does not record them);
+//! - a body going to a worse damage state plays the `TransitionDamageFX`
+//!   lists and particle systems the logic recorded, at the places it
+//!   picked (a named bone of the pristine model otherwise), stopping
+//!   those of the state it leaves;
 //! - a collapsing structure shudders and sinks (`StructureCollapseUpdate`'s
 //!   instance matrix, [`Effects::collapse_offsets`]) on the client's
 //!   stream, as retail's shudder is `GameClientRandomValue`;
@@ -39,8 +42,11 @@ use crate::models::{ModelLibrary, Rows, Shown, StateRef};
 use crate::particles::{parse_templates, Attach, ParticleSystems};
 use iron_dunes_data::fields::RandomVariable;
 use iron_dunes_data::fx_list::{FxNugget, ParticleSystemFx};
-use iron_dunes_data::module::{LaserUpdateModuleData, ModuleData, W3DLaserDrawModuleData};
-use iron_dunes_data::thing::{GEOMETRY_NAMES, KIND_OF_NAMES};
+use iron_dunes_data::module::{
+    LaserUpdateModuleData, ModuleData, ParticleUplinkCannonUpdateModuleData,
+    TransitionDamageFxModuleData, W3DLaserDrawModuleData,
+};
+use iron_dunes_data::thing::KIND_OF_NAMES;
 use iron_dunes_formats::vfs::FileSystem;
 use iron_dunes_logic::art::orientation_rotation;
 use iron_dunes_logic::collide::max_height_above_position;
@@ -49,6 +55,7 @@ use iron_dunes_logic::fx_events::FxEvent;
 use iron_dunes_logic::module::{ModuleKind, ModuleState};
 use iron_dunes_logic::object::{NewObjectContext, ObjectId, ObjectList, OBJECT_STATUS_DESTROYED};
 use iron_dunes_logic::partition::CellShroudStatus;
+use iron_dunes_logic::special_power::UplinkStatus;
 use iron_dunes_viewer::MAP_XY_FACTOR;
 use std::collections::HashMap;
 
@@ -191,6 +198,8 @@ pub struct Effects {
     pub uplink_beams: HashMap<ObjectId, Laser>,
     /// The viewer's player: the one whose shroud is drawn.
     pub local_player: Option<usize>,
+    /// Each particle uplink cannon's client effects.
+    uplinks: HashMap<ObjectId, UplinkClient>,
 }
 
 impl Effects {
@@ -222,6 +231,7 @@ impl Effects {
             lasers: Vec::new(),
             uplink_beams: HashMap::new(),
             local_player: None,
+            uplinks: HashMap::new(),
         }
     }
 
@@ -491,7 +501,6 @@ impl Effects {
         library: &ModelLibrary,
         animator: &Animator,
         queued: &mut Vec<Queued>,
-        shots: &mut Vec<LaserShot>,
     ) {
         for event in list.fx_events.iter() {
             match event {
@@ -508,16 +517,6 @@ impl Effects {
                     let Some(template) = ctx.weapons.get(*weapon) else {
                         continue;
                     };
-                    if !template.laser_name.is_empty() {
-                        if let Some(plan) = ctx.things.find_index(&template.laser_name) {
-                            shots.push(LaserShot {
-                                template: plan,
-                                parent: *source,
-                                end: laser_end(list, ctx, *target),
-                                bone: template.laser_bone_name.clone(),
-                            });
-                        }
-                    }
                     let Some(fx) = *fx else { continue };
                     let found = list.find(*source);
                     // `getSuspendFXFrame`: the firing weapon's creation
@@ -626,14 +625,8 @@ impl Effects {
         }
         // Lists to play: the list, where, and the object for `doFXObj`.
         let mut queued: Vec<Queued> = Vec::new();
-        let mut shots: Vec<LaserShot> = Vec::new();
-        self.recorded(list, ctx, library, animator, &mut queued, &mut shots);
+        self.recorded(list, ctx, library, animator, &mut queued);
         let mut new_states: Vec<(usize, usize)> = Vec::new();
-        // Damage state transitions to play: the object, the behavior, and
-        // the new state.
-        let mut transitions: Vec<(usize, usize, usize)> = Vec::new();
-        // Objects new this frame.
-        let mut born: Vec<usize> = Vec::new();
         // `WW3D::Get_Sync_Time`: a logic frame's milliseconds a frame.
         let now = tick as f32 * 1000.0 / 30.0;
         if self.scorch_texture.is_none() {
@@ -646,9 +639,6 @@ impl Effects {
             }
             let rows = object_rows(list, index);
             let template = o.template;
-            if !self.tracked.contains_key(&o.id) {
-                born.push(index);
-            }
             let entry = self.tracked.entry(o.id).or_insert_with(|| Tracked {
                 template,
                 rows,
@@ -683,24 +673,13 @@ impl Effects {
                     }
                 }
             }
-            // `TransitionDamageFX::onBodyDamageStateChange`.
+            // `TransitionDamageFX::onBodyDamageStateChange` removes the
+            // systems of the state left; the record gives the new state's.
             let (damage, _) = body_damage(o);
             if damage != entry.damage {
                 let old = usize::from(entry.damage).min(3);
                 for s in std::mem::take(&mut entry.damage_systems[old]) {
                     self.particles.destroy(s);
-                }
-                if damage > entry.damage {
-                    for m in &o.modules {
-                        if let ModuleKind::Behavior(b) = m.kind {
-                            if matches!(
-                                behavior_data(ctx, template, b),
-                                ModuleData::TransitionDamageFx(_)
-                            ) {
-                                transitions.push((index, b, usize::from(damage).min(3)));
-                            }
-                        }
-                    }
                 }
                 entry.damage = damage;
             }
@@ -808,10 +787,9 @@ impl Effects {
             self.do_fx(list, ctx, library, animator, fx, (pos, mtx), object, 0);
         }
         self.secondary = None;
-        for (index, behavior, state) in transitions {
-            self.transition_damage_fx(list, ctx, library, animator, index, behavior, state);
-        }
-        self.update_lasers(list, ctx, fs, library, animator, &born, shots);
+        self.recorded_transitions(list, ctx, library, animator);
+        self.update_lasers(list, ctx, fs, library, animator);
+        self.update_uplink_clients(list, ctx, fs, library, animator);
         for track in self.tracks.values_mut() {
             track.update(now);
         }
@@ -834,12 +812,11 @@ impl Effects {
         );
     }
 
-    /// `LaserUpdate`: each new laser object takes the frame's next shot of
-    /// its template (`Weapon::createLaser` makes it as the shot's record
-    /// is made), starting its muzzle and target particle systems
-    /// (`initLaser`); each laser's start follows its firer's bone
-    /// (`updateStartPos`), its end stays; a laser gone takes its systems.
-    #[allow(clippy::too_many_arguments)]
+    /// `LaserUpdate`: each laser object the record notes (`createLaser`,
+    /// `makeFeedbackLaser`) runs from its parent's bone (`updateStartPos`)
+    /// to its fixed end, with its muzzle and target flares when the parent
+    /// is at least partly clear to the viewer (`initLaser`); a laser gone
+    /// takes its flares.
     fn update_lasers(
         &mut self,
         list: &ObjectList,
@@ -847,8 +824,6 @@ impl Effects {
         fs: &mut FileSystem,
         library: &mut ModelLibrary,
         animator: &Animator,
-        born: &[usize],
-        mut shots: Vec<LaserShot>,
     ) {
         let alive = |id: ObjectId| {
             list.find(id)
@@ -865,48 +840,51 @@ impl Effects {
             }
         }
         self.lasers = kept;
-        let mut born: Vec<usize> = born
-            .iter()
-            .copied()
-            .filter(|&i| laser_data(ctx, list.objects[i].template).is_some())
-            .collect();
-        born.sort_by_key(|&i| list.objects[i].id);
-        for index in born {
-            let o = &list.objects[index];
-            let Some(k) = shots.iter().position(|s| s.template == o.template) else {
+        for event in list.fx_events.iter() {
+            let FxEvent::Laser {
+                laser,
+                parent,
+                start,
+                end,
+                bone,
+            } = event
+            else {
                 continue;
             };
-            let shot = shots.remove(k);
-            let Some((update, draw)) = laser_data(ctx, o.template) else {
+            let Some(index) = alive(*laser) else {
+                continue;
+            };
+            let template = list.objects[index].template;
+            let Some((update, draw)) = laser_data(ctx, template) else {
                 continue;
             };
             let texture = library.texture(fs, &draw.texture_name);
             let aspect = texture
                 .and_then(|t| library.texture_aspect(t))
                 .unwrap_or(1.0);
-            let mut laser = Laser {
-                object: o.id,
-                template: o.template,
-                parent: Some(shot.parent),
-                bone: shot.bone,
-                start: list.objects[index].position,
-                end: shot.end,
+            let mut l = Laser {
+                object: *laser,
+                template,
+                parent: Some(*parent),
+                bone: bone.clone(),
+                start: *start,
+                end: *end,
                 systems: Vec::new(),
                 texture,
                 aspect,
                 width_scale: 1.0,
+                widen: None,
+                decay: None,
             };
-            self.laser_start(list, ctx, library, animator, &mut laser);
-            // The flares only when the firer is at least partly clear to
-            // the viewer.
-            let seen = match (list.find(shot.parent), self.local_player) {
-                (Some(parent), Some(player)) => !fogged_for(list, ctx, parent, player),
+            self.laser_start(list, ctx, library, animator, &mut l);
+            let seen = match (list.find(*parent), self.local_player) {
+                (Some(p), Some(player)) => !fogged_for(list, ctx, p, player),
                 _ => true,
             };
             if seen {
-                laser.systems = self.laser_systems(update, laser.start, laser.end);
+                l.systems = self.laser_systems(update, l.start, l.end);
             }
-            self.lasers.push(laser);
+            self.lasers.push(l);
         }
         let mut lasers = std::mem::take(&mut self.lasers);
         for laser in &mut lasers {
@@ -998,6 +976,8 @@ impl Effects {
                             texture,
                             aspect,
                             width_scale: u.laser_width_scalar,
+                            widen: None,
+                            decay: None,
                         },
                     );
                 }
@@ -1128,7 +1108,8 @@ impl Effects {
 
 impl Effects {
     /// `getLocalEffectPos`: a bone of the pristine model (one of the
-    /// numbered set, picked, for a random bone) in the object's space,
+    /// numbered set, picked on the client's stream, for a random bone,
+    /// which the record otherwise gives) in the object's space,
     /// else the given place.
     fn local_effect_pos(
         &mut self,
@@ -1178,66 +1159,6 @@ impl Effects {
             n => found[self.particles.rng.int(0, n as i32 - 1) as usize],
         }
     }
-
-    /// `TransitionDamageFX::onBodyDamageStateChange` going to `state`:
-    /// each slot's list at its place (`doFXPos`) and its particle system
-    /// there on the object, as the last damage's type allows them.
-    #[allow(clippy::too_many_arguments)]
-    fn transition_damage_fx(
-        &mut self,
-        list: &ObjectList,
-        ctx: &NewObjectContext<'_>,
-        library: &ModelLibrary,
-        animator: &Animator,
-        index: usize,
-        behavior: usize,
-        state: usize,
-    ) {
-        let o = &list.objects[index];
-        let ModuleData::TransitionDamageFx(d) = behavior_data(ctx, o.template, behavior) else {
-            return;
-        };
-        let (_, damage_type) = body_damage(o);
-        let allows = |types: u64| types & (1u64 << damage_type) != 0;
-        let rows = object_rows(list, index);
-        let id = o.id;
-        for i in 0..iron_dunes_data::module::DAMAGE_MODULE_MAX_FX {
-            let fx = &d.fx_list[state][i];
-            if fx.effect.is_some() && allows(d.damage_fx_types) {
-                let local =
-                    self.local_effect_pos(list, ctx, library, animator, index, &fx.loc_info);
-                let world = [0, 1, 2].map(|r| {
-                    rows[r][0] * local[0]
-                        + rows[r][1] * local[1]
-                        + rows[r][2] * local[2]
-                        + rows[r][3]
-                });
-                self.do_fx(
-                    list,
-                    ctx,
-                    library,
-                    animator,
-                    fx.effect,
-                    (world, None),
-                    None,
-                    0,
-                );
-            }
-            let p = &d.particle_system[state][i];
-            if !p.effect.is_empty() && allows(d.damage_particle_types) {
-                let Some(template) = self.particles.find(&p.effect) else {
-                    continue;
-                };
-                let sys = self.particles.create(template);
-                let local = self.local_effect_pos(list, ctx, library, animator, index, &p.loc_info);
-                self.particles.set_position(sys, local);
-                self.particles.attach(sys, Attach::Object(id));
-                if let Some(entry) = self.tracked.get_mut(&id) {
-                    entry.damage_systems[state].push(sys);
-                }
-            }
-        }
-    }
 }
 
 /// `computeTrackSpacing` on the pristine model.
@@ -1268,8 +1189,6 @@ const OBJECT_STATUS_STEALTHED: u128 = 1 << 16;
 /// `OBJECT_STATUS_DETECTED` and `OBJECT_STATUS_DISGUISED`.
 const OBJECT_STATUS_DETECTED: u128 = 1 << 17;
 const OBJECT_STATUS_DISGUISED: u128 = 1 << 43;
-/// `OBJECT_STATUS_AIRBORNE_TARGET`.
-const OBJECT_STATUS_AIRBORNE_TARGET: u128 = 1 << 7;
 
 /// The body's damage state and the last damage's type (an active body's
 /// `getLastDamageInfo` is never null).
@@ -1411,16 +1330,6 @@ fn behavior_data<'a>(
     &ctx.things.module_data[nugget.data].data
 }
 
-/// A laser weapon's shot waiting for its laser object: the laser's
-/// template, the firer, the beam's end and the firer's bone.
-#[derive(Debug, Clone)]
-struct LaserShot {
-    template: usize,
-    parent: ObjectId,
-    end: [f32; 3],
-    bone: Vec<u8>,
-}
-
 /// A laser (`LaserUpdate` and `W3DLaserDraw`) as the client follows it.
 #[derive(Debug, Clone)]
 pub struct Laser {
@@ -1438,7 +1347,32 @@ pub struct Laser {
     pub aspect: f32,
     /// `LaserUpdate::getWidthScale`.
     pub width_scale: f32,
+    /// A client laser's widening and decaying: start and finish frames.
+    widen: Option<(u32, u32)>,
+    decay: Option<(u32, u32)>,
 }
+
+impl Laser {
+    /// `LaserUpdate::clientUpdate`'s width: decaying from one to nothing,
+    /// else widening from nothing to one.
+    fn client_update(&mut self, now: u32) {
+        let ratio = |(start, finish): (u32, u32)| {
+            now.saturating_sub(start) as f32 / finish.saturating_sub(start).max(1) as f32
+        };
+        if let Some(decay) = self.decay {
+            self.width_scale = (1.0 - ratio(decay)).max(0.0);
+        } else if let Some(widen) = self.widen {
+            self.width_scale = ratio(widen);
+            if self.width_scale >= 1.0 {
+                self.width_scale = 1.0;
+                self.widen = None;
+            }
+        }
+    }
+}
+
+/// A client-only laser's object id (it has no logic object).
+const INVALID_OBJECT_ID: ObjectId = 0;
 
 /// A laser template's `LaserUpdate` and `W3DLaserDraw` data.
 pub fn laser_data<'a>(
@@ -1504,34 +1438,563 @@ fn is_contact_weapon(attack_range: f32) -> bool {
     attack_range - PATHFIND_CELL_SIZE_F * 0.25 < PATHFIND_CELL_SIZE_F
 }
 
-/// `Weapon::createLaser`'s end: the victim's position, raised 10 for one
-/// on the ground (not a projectile or an airborne target); else the place
-/// shot at. The record holds the victim's geometry centre, so the victim
-/// is the object centred there; a shot that scattered past its victim
-/// ends at the centre.
-fn laser_end(list: &ObjectList, ctx: &NewObjectContext<'_>, target: [f32; 3]) -> [f32; 3] {
-    let sphere = GEOMETRY_NAMES.iter().position(|n| *n == "SPHERE");
-    let projectile = 1u128
-        << KIND_OF_NAMES
-            .iter()
-            .position(|k| *k == "PROJECTILE")
-            .expect("a KindOf name");
-    for &i in &list.registered {
-        let o = &list.objects[i];
-        let mut centre = o.position;
-        if Some(o.geometry.geometry_type) != sphere {
-            centre[2] += o.geometry.height * 0.5;
+impl Effects {
+    /// The frame's recorded `TransitionDamageFX` slots: a list at its
+    /// place on the object (`convertBonePosToWorldPos`, `doFXPos`), or a
+    /// particle system there attached to it until the state changes. The
+    /// place is the logic's (a random bone's pick, a fixed place), else
+    /// the named bone on the pristine model.
+    fn recorded_transitions(
+        &mut self,
+        list: &ObjectList,
+        ctx: &NewObjectContext<'_>,
+        library: &ModelLibrary,
+        animator: &Animator,
+    ) {
+        for event in list.fx_events.iter() {
+            match event {
+                FxEvent::TransitionFx {
+                    object,
+                    fx,
+                    state,
+                    slot,
+                    local,
+                    ..
+                } => {
+                    let Some(index) = list.find(*object) else {
+                        continue;
+                    };
+                    let local = match local {
+                        Some(l) => *l,
+                        None => {
+                            let template = list.objects[index].template;
+                            let Some(loc) = transition_slot(ctx, template, |d| {
+                                let f = d.fx_list.get(*state)?.get(*slot)?;
+                                (f.effect == Some(*fx)).then_some(&f.loc_info)
+                            }) else {
+                                continue;
+                            };
+                            self.local_effect_pos(list, ctx, library, animator, index, loc)
+                        }
+                    };
+                    let rows = object_rows(list, index);
+                    let world = [0, 1, 2].map(|r| {
+                        rows[r][0] * local[0]
+                            + rows[r][1] * local[1]
+                            + rows[r][2] * local[2]
+                            + rows[r][3]
+                    });
+                    self.do_fx(
+                        list,
+                        ctx,
+                        library,
+                        animator,
+                        Some(*fx),
+                        (world, None),
+                        None,
+                        0,
+                    );
+                }
+                FxEvent::TransitionParticles {
+                    object,
+                    state,
+                    slot,
+                    local,
+                } => {
+                    let Some(index) = list.find(*object) else {
+                        continue;
+                    };
+                    let template = list.objects[index].template;
+                    let Some((name, loc)) = transition_slot(ctx, template, |d| {
+                        let p = d.particle_system.get(*state)?.get(*slot)?;
+                        (!p.effect.is_empty()).then_some((&p.effect, &p.loc_info))
+                    }) else {
+                        continue;
+                    };
+                    let local = match local {
+                        Some(l) => *l,
+                        None => self.local_effect_pos(list, ctx, library, animator, index, loc),
+                    };
+                    let Some(system) = self.particles.find(name) else {
+                        continue;
+                    };
+                    let state = (*state).min(3);
+                    // The state left (in a frame of several changes, every
+                    // other) loses its systems.
+                    let mut old = Vec::new();
+                    if let Some(entry) = self.tracked.get_mut(object) {
+                        for (k, systems) in entry.damage_systems.iter_mut().enumerate() {
+                            if k != state {
+                                old.append(systems);
+                            }
+                        }
+                    }
+                    for s in old {
+                        self.particles.destroy(s);
+                    }
+                    let sys = self.particles.create(system);
+                    self.particles.set_position(sys, local);
+                    self.particles.attach(sys, Attach::Object(*object));
+                    if let Some(entry) = self.tracked.get_mut(object) {
+                        entry.damage_systems[state].push(sys);
+                    }
+                }
+                _ => {}
+            }
         }
-        if centre != target {
-            continue;
-        }
-        let mut end = o.position;
-        if ctx.things.templates[o.template].kind_of & projectile == 0
-            && o.status & OBJECT_STATUS_AIRBORNE_TARGET == 0
-        {
-            end[2] += 10.0;
-        }
-        return end;
     }
-    target
+
+    /// Every laser drawn: the weapons' and feedback lasers, the uplink
+    /// cannons' orbital beams, and their connector and ground beams.
+    pub fn all_lasers(&self) -> impl Iterator<Item = &Laser> {
+        self.lasers
+            .iter()
+            .chain(self.uplink_beams.values())
+            .chain(self.uplinks.values().flat_map(|u| u.lasers.iter()))
+    }
+
+    /// `ParticleUplinkCannonUpdate`'s client effects: a change of the
+    /// logic's status remakes them (`setClientStatus`); they go while the
+    /// cannon is not clear to the viewer and come back when it is again
+    /// (`revealThisFrame`); a gone cannon takes them.
+    fn update_uplink_clients(
+        &mut self,
+        list: &ObjectList,
+        ctx: &NewObjectContext<'_>,
+        fs: &mut FileSystem,
+        library: &mut ModelLibrary,
+        animator: &Animator,
+    ) {
+        let mut seen = Vec::new();
+        for &index in &list.registered {
+            let o = &list.objects[index];
+            if o.status & OBJECT_STATUS_DESTROYED != 0 {
+                continue;
+            }
+            for m in &o.modules {
+                let (ModuleState::Uplink(u), ModuleKind::Behavior(b)) = (&m.state, m.kind) else {
+                    continue;
+                };
+                let ModuleData::ParticleUplinkCannonUpdate(d) = behavior_data(ctx, o.template, b)
+                else {
+                    continue;
+                };
+                seen.push(o.id);
+                let mut c = self.uplinks.remove(&o.id).unwrap_or_default();
+                if !c.invalid && u.status != c.status {
+                    let at = (index, d);
+                    self.set_client_status(
+                        list, ctx, fs, library, animator, at, &mut c, u.status, false,
+                    );
+                }
+                c.status = u.status;
+                if let (false, Some(player)) = (c.invalid, self.local_player) {
+                    let shrouded = !clear_for(list, ctx, index, player);
+                    if shrouded {
+                        self.remove_uplink_effects(&mut c);
+                    } else if c.shrouded != shrouded {
+                        let at = (index, d);
+                        self.set_client_status(
+                            list, ctx, fs, library, animator, at, &mut c, u.status, true,
+                        );
+                    }
+                    c.shrouded = shrouded;
+                }
+                for l in &mut c.lasers {
+                    l.client_update(ctx.frame);
+                }
+                self.uplinks.insert(o.id, c);
+                break;
+            }
+        }
+        let gone: Vec<ObjectId> = self
+            .uplinks
+            .keys()
+            .filter(|id| !seen.contains(id))
+            .copied()
+            .collect();
+        for id in gone {
+            let mut c = self.uplinks.remove(&id).expect("uplink");
+            self.remove_uplink_effects(&mut c);
+        }
+    }
+
+    /// `removeAllEffects`: the node, connector and base flares and the
+    /// connector and ground-to-orbit beams (not the orbital beam).
+    fn remove_uplink_effects(&mut self, c: &mut UplinkClient) {
+        for s in c.systems.drain(..) {
+            self.particles.destroy(s);
+        }
+        for l in c.lasers.drain(..) {
+            for s in l.systems {
+                self.particles.destroy(s);
+            }
+        }
+    }
+
+    /// `setClientStatus`: caches the outer nodes' places once (no full set
+    /// of them makes the cannon's settings invalid), removes everything
+    /// and makes the new status's effects.
+    #[allow(clippy::too_many_arguments)]
+    fn set_client_status(
+        &mut self,
+        list: &ObjectList,
+        ctx: &NewObjectContext<'_>,
+        fs: &mut FileSystem,
+        library: &mut ModelLibrary,
+        animator: &Animator,
+        (index, d): (usize, &ParticleUplinkCannonUpdateModuleData),
+        c: &mut UplinkClient,
+        status: UplinkStatus,
+        reveal: bool,
+    ) {
+        if c.nodes.is_none() {
+            let nodes = self.uplink_nodes(list, ctx, library, animator, index, d);
+            if nodes.len() != d.outer_effect_num_bones as usize {
+                c.invalid = true;
+                return;
+            }
+            c.nodes = Some(nodes);
+        }
+        self.remove_uplink_effects(c);
+        use Intensity::*;
+        use UplinkStatus::*;
+        let grow = d.width_grow_frames;
+        match status {
+            Charging => self.outer_flares(c, d, Light),
+            Preparing => self.outer_flares(c, d, Medium),
+            AlmostReady | ReadyToFire => {
+                self.outer_flares(c, d, Medium);
+                self.connector_lasers(list, ctx, fs, library, animator, index, d, c, Medium);
+                self.connector_flare(c, d, Medium);
+                if status == ReadyToFire {
+                    self.base_flare(c, d, Light);
+                }
+            }
+            Firing => {
+                let frames = if reveal { 0 } else { grow };
+                self.ground_to_orbit(ctx, fs, library, d, c, frames);
+                self.outer_flares(c, d, Intense);
+                self.connector_lasers(list, ctx, fs, library, animator, index, d, c, Intense);
+                self.connector_flare(c, d, Intense);
+                self.base_flare(c, d, Intense);
+            }
+            Postfire => {
+                self.outer_flares(c, d, Medium);
+                self.connector_lasers(list, ctx, fs, library, animator, index, d, c, Medium);
+                self.connector_flare(c, d, Medium);
+                self.base_flare(c, d, Medium);
+                self.ground_to_orbit(ctx, fs, library, d, c, 0);
+                // `setDecayFrames`: none when revealed this frame.
+                if let (false, true, Some(beam)) = (reveal, grow > 0, c.lasers.last_mut()) {
+                    beam.decay = Some((ctx.frame, ctx.frame + grow));
+                    beam.width_scale = 1.0;
+                }
+            }
+            Idle | Prefire | Packing => {}
+        }
+    }
+
+    /// `calculateDefaultInformation`: the outer nodes
+    /// (`OuterEffectBoneName01`..), the drawn model's bones without
+    /// animation, in the world.
+    fn uplink_nodes(
+        &mut self,
+        list: &ObjectList,
+        ctx: &NewObjectContext<'_>,
+        library: &ModelLibrary,
+        animator: &Animator,
+        index: usize,
+        d: &ParticleUplinkCannonUpdateModuleData,
+    ) -> Vec<Rows> {
+        let o = &list.objects[index];
+        let Some(anim) = animator.object(o.id) else {
+            return Vec::new();
+        };
+        let Some((module, model, Some(state))) =
+            anim.modules
+                .iter()
+                .enumerate()
+                .find_map(|(i, m)| match m.shown {
+                    Shown::Model(model) => Some((i, model, m.state)),
+                    _ => None,
+                })
+        else {
+            return Vec::new();
+        };
+        let root = model_root(list, ctx, library, index, module, state);
+        let s = asset_scale(ctx, o.template);
+        let skeleton = library.skeleton(model);
+        let mut bones = std::mem::take(&mut self.bones);
+        bones.clear();
+        skeleton.pose(&root, None, &[], &mut bones);
+        let mut out = Vec::new();
+        for n in 1..=d.outer_effect_num_bones {
+            let mut name = d.outer_effect_base_bone_name.clone();
+            name.extend_from_slice(format!("{n:02}").as_bytes());
+            match skeleton.bone(&name).and_then(|i| bones.get(i)) {
+                Some(m) => out.push(unscaled(*m, s)),
+                None => break,
+            }
+        }
+        self.bones = bones;
+        out
+    }
+
+    /// `createOuterNodeParticleSystems`: a flare at each outer node, turned
+    /// as it is.
+    fn outer_flares(
+        &mut self,
+        c: &mut UplinkClient,
+        d: &ParticleUplinkCannonUpdateModuleData,
+        intensity: Intensity,
+    ) {
+        let name = match intensity {
+            Intensity::Light => &d.outer_nodes_light_flare_particle_system_name,
+            Intensity::Medium => &d.outer_nodes_medium_flare_particle_system_name,
+            Intensity::Intense => &d.outer_nodes_intense_flare_particle_system_name,
+        };
+        let Some(template) = self.particles.find(name) else {
+            return;
+        };
+        for node in c.nodes.clone().unwrap_or_default() {
+            let sys = self.particles.create(template);
+            self.particles
+                .set_position(sys, [node[0][3], node[1][3], node[2][3]]);
+            self.particles.set_local_transform(sys, node);
+            c.systems.push(sys);
+        }
+    }
+
+    /// `createConnectorLasers`: once, the connector's and the fire bone's
+    /// places as the model now poses them (`calculateUpBonePositions`,
+    /// which looks for the fire bone only with a connector bone named);
+    /// then a beam from each outer node to the connector.
+    #[allow(clippy::too_many_arguments)]
+    fn connector_lasers(
+        &mut self,
+        list: &ObjectList,
+        ctx: &NewObjectContext<'_>,
+        fs: &mut FileSystem,
+        library: &mut ModelLibrary,
+        animator: &Animator,
+        index: usize,
+        d: &ParticleUplinkCannonUpdateModuleData,
+        c: &mut UplinkClient,
+        intensity: Intensity,
+    ) {
+        if c.up.is_none() {
+            let mut up = ([0.0; 3], [0.0; 3]);
+            if !d.connector_bone_name.is_empty() {
+                let at = |e: &mut Self, name: &[u8]| {
+                    e.posed_bone(list, ctx, library, animator, index, name)
+                };
+                if let Some(p) = at(self, &d.connector_bone_name) {
+                    up.0 = p;
+                }
+                if let Some(p) = at(self, &d.fire_bone_name) {
+                    up.1 = p;
+                }
+            }
+            c.up = Some(up);
+        }
+        let name = match intensity {
+            Intensity::Light => return,
+            Intensity::Medium => &d.connector_medium_laser_name,
+            Intensity::Intense => &d.connector_intense_laser_name,
+        };
+        let connector = c.up.expect("cached").0;
+        for node in c.nodes.clone().unwrap_or_default() {
+            let start = [node[0][3], node[1][3], node[2][3]];
+            if let Some(l) = self.free_laser(ctx, fs, library, name, start, connector) {
+                c.lasers.push(l);
+            }
+        }
+    }
+
+    /// `createConnectorFlare`: at the connector.
+    fn connector_flare(
+        &mut self,
+        c: &mut UplinkClient,
+        d: &ParticleUplinkCannonUpdateModuleData,
+        intensity: Intensity,
+    ) {
+        let name = match intensity {
+            Intensity::Light => return,
+            Intensity::Medium => &d.connector_medium_flare_particle_system_name,
+            Intensity::Intense => &d.connector_intense_flare_particle_system_name,
+        };
+        let at = c.up.map_or([0.0; 3], |u| u.0);
+        self.flare(c, name, at);
+    }
+
+    /// `createLaserBaseFlare`: at the fire bone.
+    fn base_flare(
+        &mut self,
+        c: &mut UplinkClient,
+        d: &ParticleUplinkCannonUpdateModuleData,
+        intensity: Intensity,
+    ) {
+        let name = match intensity {
+            Intensity::Light => &d.laser_base_light_flare_particle_system_name,
+            Intensity::Medium => &d.laser_base_medium_flare_particle_system_name,
+            Intensity::Intense => &d.laser_base_intense_flare_particle_system_name,
+        };
+        let at = c.up.map_or([0.0; 3], |u| u.1);
+        self.flare(c, name, at);
+    }
+
+    fn flare(&mut self, c: &mut UplinkClient, name: &[u8], at: [f32; 3]) {
+        if let Some(template) = self.particles.find(name) {
+            let sys = self.particles.create(template);
+            self.particles.set_position(sys, at);
+            c.systems.push(sys);
+        }
+    }
+
+    /// `createGroundToOrbitLaser`: the beam from the fire bone 500 up,
+    /// widening over `frames`.
+    fn ground_to_orbit(
+        &mut self,
+        ctx: &NewObjectContext<'_>,
+        fs: &mut FileSystem,
+        library: &mut ModelLibrary,
+        d: &ParticleUplinkCannonUpdateModuleData,
+        c: &mut UplinkClient,
+        frames: u32,
+    ) {
+        let origin = c.up.map_or([0.0; 3], |u| u.1);
+        let orbit = [origin[0], origin[1], origin[2] + 500.0];
+        let name = &d.particle_beam_laser_name;
+        if let Some(mut l) = self.free_laser(ctx, fs, library, name, origin, orbit) {
+            if frames > 0 {
+                l.widen = Some((ctx.frame, ctx.frame + frames));
+                l.width_scale = 0.0;
+            }
+            c.lasers.push(l);
+        }
+    }
+
+    /// A client laser drawable of the named template with no parent
+    /// (`initLaser(NULL, NULL, start, end)`): its flares always start.
+    fn free_laser(
+        &mut self,
+        ctx: &NewObjectContext<'_>,
+        fs: &mut FileSystem,
+        library: &mut ModelLibrary,
+        name: &[u8],
+        start: [f32; 3],
+        end: [f32; 3],
+    ) -> Option<Laser> {
+        let template = ctx.things.find_index(name)?;
+        let (update, draw) = laser_data(ctx, template)?;
+        let texture = library.texture(fs, &draw.texture_name);
+        let aspect = texture
+            .and_then(|t| library.texture_aspect(t))
+            .unwrap_or(1.0);
+        let systems = self.laser_systems(update, start, end);
+        Some(Laser {
+            object: INVALID_OBJECT_ID,
+            template,
+            parent: None,
+            bone: Vec::new(),
+            start,
+            end,
+            systems,
+            texture,
+            aspect,
+            width_scale: 1.0,
+            widen: None,
+            decay: None,
+        })
+    }
+
+    /// A bone of the object's drawn model as it is now posed, in the
+    /// world (`getCurrentClientBonePositions`, `convertBonePosToWorldPos`).
+    fn posed_bone(
+        &mut self,
+        list: &ObjectList,
+        ctx: &NewObjectContext<'_>,
+        library: &ModelLibrary,
+        animator: &Animator,
+        index: usize,
+        name: &[u8],
+    ) -> Option<[f32; 3]> {
+        let o = &list.objects[index];
+        let anim = animator.object(o.id)?;
+        for (module, m) in anim.modules.iter().enumerate() {
+            let (Shown::Model(model), Some(state)) = (m.shown, m.state) else {
+                continue;
+            };
+            let bone = library.skeleton(model).bone(name)?;
+            let root = model_root(list, ctx, library, index, module, state);
+            let mut bones = std::mem::take(&mut self.bones);
+            pose_module(library, animator, o.id, module, &root, &mut bones);
+            let at = bones.get(bone).map(|m| [m[0][3], m[1][3], m[2][3]]);
+            self.bones = bones;
+            return at;
+        }
+        None
+    }
+}
+
+/// `IntensityTypes` (`IT_FINISH` makes nothing).
+#[derive(Debug, Clone, Copy)]
+enum Intensity {
+    Light,
+    Medium,
+    Intense,
+}
+
+/// A particle uplink cannon's client side.
+#[derive(Debug, Default)]
+struct UplinkClient {
+    status: UplinkStatus,
+    /// `m_clientShroudedLastFrame`.
+    shrouded: bool,
+    /// `m_invalidSettings` from too few outer nodes.
+    invalid: bool,
+    /// The outer nodes' transforms, cached once.
+    nodes: Option<Vec<Rows>>,
+    /// The connector's and the fire bone's places, cached once.
+    up: Option<([f32; 3], [f32; 3])>,
+    /// The flares.
+    systems: Vec<u32>,
+    /// The connector beams and the ground-to-orbit beam.
+    lasers: Vec<Laser>,
+}
+
+/// The template's first `TransitionDamageFX` slot `pick` finds.
+fn transition_slot<'a, T>(
+    ctx: &NewObjectContext<'a>,
+    template: usize,
+    pick: impl Fn(&'a TransitionDamageFxModuleData) -> Option<T>,
+) -> Option<T> {
+    ctx.things.templates[template]
+        .behavior_modules
+        .iter()
+        .find_map(|n| match &ctx.things.module_data[n.data].data {
+            ModuleData::TransitionDamageFx(d) => pick(d),
+            _ => None,
+        })
+}
+
+/// `Object::getShroudedStatus(player) == OBJECTSHROUD_CLEAR`, as the
+/// logic's `is_clear_for` answers it (without noting what was seen).
+fn clear_for(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize, player: usize) -> bool {
+    let o = &list.objects[object];
+    if ctx.things.templates[o.template].kind_of & kind_bit("ALWAYS_VISIBLE") != 0 {
+        return true;
+    }
+    let pm = &list.partition;
+    let Some(data) = pm.data.get(object).and_then(Option::as_ref) else {
+        return true;
+    };
+    if !pm.updated_since_last_reset || data.cells.is_empty() {
+        return false;
+    }
+    data.cells.iter().all(|&c| {
+        let cell = &pm.cells[c];
+        player >= cell.shroud.len() || cell.shroud_status(player) == CellShroudStatus::Clear
+    })
 }

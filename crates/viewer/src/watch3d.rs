@@ -1517,8 +1517,7 @@ impl PlayScene {
         let mut streaks = Vec::new();
         crate::visuals::tracer_streaks(&self.effects.tracers, &mut streaks);
         crate::visuals::stream_streaks(list, ctx, &self.textures, ctx.frame, &mut streaks);
-        let lasers = self.effects.lasers.iter();
-        let lasers = lasers.chain(self.effects.uplink_beams.values());
+        let lasers = self.effects.all_lasers();
         crate::visuals::laser_streaks(lasers, ctx, ctx.frame, &mut streaks);
         PlayDrawn {
             boxes: drawn.boxes,
