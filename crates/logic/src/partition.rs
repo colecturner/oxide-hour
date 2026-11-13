@@ -328,6 +328,10 @@ pub struct PartitionManager {
     /// `m_radiusVec`: by radius, the cell offsets whose objects could be
     /// that many cells away (`FASTER_GCO` is defined).
     pub radius_vec: Vec<Vec<[i32; 2]>>,
+    /// While `TheContactList` is being processed, the objects whose data
+    /// left the manager; `removeSpecificPartitionData` drops their
+    /// remaining contacts.
+    pub contact_list_removed: Option<Vec<usize>>,
 }
 
 impl Default for PartitionManager {
@@ -348,6 +352,7 @@ impl Default for PartitionManager {
             unlook_persist_duration: 0,
             max_gco_radius: 0,
             radius_vec: Vec::new(),
+            contact_list_removed: None,
         }
     }
 }
@@ -995,11 +1000,16 @@ pub(crate) fn register_object(list: &mut ObjectList, object: usize) {
 /// `PartitionManager::unRegisterObject` without a ghost object (only a
 /// structure has one, and none is contained yet): the object leaves the
 /// cells it touched, the dirty list and the module list, and its data
-/// is deleted.
+/// is deleted. While the contact list is processed, `detachFromObject`
+/// first drops the object's remaining contacts
+/// (`removeSpecificPartitionData`).
 pub(crate) fn unregister_object(list: &mut ObjectList, object: usize) {
     let pm = &mut list.partition;
     if !pm.data.get(object).is_some_and(Option::is_some) {
         return;
+    }
+    if let Some(removed) = &mut pm.contact_list_removed {
+        removed.push(object);
     }
     pm.remove_all_touched_cells(object);
     pm.dirty.retain(|&o| o != object);
@@ -1142,7 +1152,10 @@ pub fn update(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> io::Resu
             add_possible_collisions(list, object, &mut contacts);
         }
     }
-    process_contacts(list, ctx, &contacts)?;
+    list.partition.contact_list_removed = Some(Vec::new());
+    let processed = process_contacts(list, ctx, &contacts);
+    list.partition.contact_list_removed = None;
+    processed?;
     list.partition
         .process_pending_undo_shroud_reveals(ctx.frame, ctx.players.player_count);
     Ok(())
@@ -1169,13 +1182,23 @@ impl ContactList {
 /// whose geometries collide, neither with `NO_COLLISIONS`, collides each
 /// way (the second only if neither is destroyed, with the normal
 /// flipped), and each object that is not immobile is dirtied again for a
-/// collision check next update.
+/// collision check next update. A pair with an object that left the
+/// manager meanwhile, such as a unit that entered a container in an
+/// earlier contact, was dropped from the list and is skipped.
 fn process_contacts(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     contacts: &ContactList,
 ) -> io::Result<()> {
     for &(a, b) in contacts.contacts.iter().rev() {
+        let removed = list
+            .partition
+            .contact_list_removed
+            .as_deref()
+            .unwrap_or(&[]);
+        if removed.contains(&a) || removed.contains(&b) {
+            continue;
+        }
         let mut cinfo = CollideLocAndNormal::default();
         if !collides_with(list, ctx, a, b, &mut cinfo) {
             continue;
