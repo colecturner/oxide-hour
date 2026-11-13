@@ -54,7 +54,7 @@ use crate::models::{Model, ModelInstance, ModelLibrary, TextureData};
 use crate::mouse_tip;
 use crate::picking::{box_select, ray_box, ray_sphere, HeightGrid, Ray, Vec3, View};
 use crate::placement::{self, Answer, Placement, Query};
-use crate::play_audio::{PlayAudio, VoiceQueue};
+use crate::play_audio::{PlayAudio, ShellAudio, VoiceQueue};
 use crate::power;
 use crate::radar::{self, Blip, RadarShroud};
 use crate::render3d::{look_at, mul, perspective, BoxInstance, ObjectLights, Renderer};
@@ -421,6 +421,8 @@ struct Shared {
     next_campaign: Mutex<Option<CampaignGame>>,
     /// The window's camera, with the last scripted pose it took.
     view_pose: Mutex<Option<(u64, script_ui::ViewPose)>>,
+    /// The shell's sounds, for the logic thread's shell audio.
+    shell_sounds: Mutex<Vec<crate::setup::ShellSound>>,
 }
 
 /// `OBJECT_STATUS_SOLD`.
@@ -4519,6 +4521,7 @@ impl App {
         let menus_up = self.menus.is_open();
         let cursor = if menus_up { [-1.0, -1.0] } else { self.cursor };
         setup.draw(&mut frame, w as f32, h as f32, cursor);
+        lock(&self.shared.shell_sounds).append(&mut setup.sounds);
         self.menus.draw(&mut frame, w as f32, h as f32, self.cursor);
         *lock(&hud.frame) = frame;
         let scripted = self.autotest.is_some() || self.game.is_some() || self.end_check;
@@ -5483,6 +5486,7 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         campaign: Mutex::new(None),
         next_campaign: Mutex::new(None),
         view_pose: Mutex::new(None),
+        shell_sounds: Mutex::new(Vec::new()),
     });
     let autotest = args.autotest.map(|frames| Autotest {
         frames,
@@ -5623,15 +5627,27 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
                             continue;
                         }
                     }
+                    // The shell's sounds play while it waits.
+                    let mut shell_audio = InstallPaths::from_env()
+                        .ok()
+                        .and_then(|paths| ShellAudio::start(&paths, args.audio));
                     let choice = loop {
                         if lock(&shared.control).quit {
                             break None;
+                        }
+                        let sounds = std::mem::take(&mut *lock(&shared.shell_sounds));
+                        if let Some(audio) = &mut shell_audio {
+                            audio.play(sounds);
                         }
                         if let Some(choice) = lock(&shared.setup).take() {
                             break Some(choice);
                         }
                         std::thread::sleep(Duration::from_millis(20));
                     };
+                    if let Some(audio) = shell_audio {
+                        audio.finish();
+                    }
+                    lock(&shared.shell_sounds).clear();
                     let Some(choice) = choice else {
                         break Ok(if played.is_empty() {
                             "left the setup screen".to_owned()

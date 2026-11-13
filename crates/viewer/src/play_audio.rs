@@ -155,6 +155,56 @@ impl PlayAudio {
     }
 }
 
+/// The shell's sounds (its buttons and the general select's voices),
+/// on their own engine while no game plays.
+pub struct ShellAudio {
+    engine: AudioEngine,
+    /// `lastPreviewSound`.
+    preview: u64,
+}
+
+impl ShellAudio {
+    /// Live output, or `None` without `--audio` or a sound server.
+    pub fn start(paths: &InstallPaths, live: bool) -> Option<Self> {
+        if !live {
+            return None;
+        }
+        let fs =
+            iron_dunes_formats::vfs::FileSystem::open(&paths.game, paths.base.as_deref()).ok()?;
+        let mut engine = AudioEngine::new(fs);
+        if let Err(e) = engine.open_device() {
+            eprintln!("audio: no output device for the shell ({e})");
+            return None;
+        }
+        Some(Self { engine, preview: 0 })
+    }
+
+    /// Plays the shell's sounds, a shell update's worth.
+    pub fn play(&mut self, sounds: Vec<crate::setup::ShellSound>) {
+        use crate::setup::ShellSound;
+        for sound in sounds {
+            match sound {
+                ShellSound::Play(event) => {
+                    self.engine.play_event_on(&event, None, None);
+                }
+                ShellSound::Preview(event) => {
+                    if self.preview != 0 {
+                        self.engine.stop(self.preview);
+                    }
+                    self.preview = self.engine.play_event_on(&event, None, None);
+                }
+            }
+        }
+        self.engine.update_volumes();
+        self.engine.end_frame();
+    }
+
+    /// Stops the output.
+    pub fn finish(self) {
+        audio::finish_for_watch(self.engine);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

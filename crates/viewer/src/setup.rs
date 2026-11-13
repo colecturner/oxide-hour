@@ -27,9 +27,13 @@
 //! its difficulty starts the campaign's first mission
 //! (`prepareCampaignGame`, `setupGameStart`). The challenge's difficulty
 //! opens the general select instead (`launchChallengeMenu`), whose play
-//! starts the chosen general's campaign (`setGeneralCampaign`). The shell
-//! plays no sounds: the general select's previews and announcer are
-//! silent.
+//! starts the chosen general's campaign (`setGeneralCampaign`).
+//!
+//! The shell's sounds wait in [`Setup::sounds`] for the logic thread's
+//! shell audio: a push button's `GUIClick` (`GadgetPushButton`'s
+//! `GWM_LEFT_DOWN`), a combo box's (its `GWM_LEFT_UP`), and the general
+//! select's announcer, `GUILogoMouseOver` over another general and the
+//! chosen general's preview.
 
 use crate::campaign::Campaigns;
 use crate::controlbar::ImageLoader;
@@ -144,7 +148,7 @@ const DIFFICULTY_FACTIONS: [&str; 4] = [
 
 /// A challenge general's button images (`MedallionRegular`,
 /// `MedallionHilite`, `MedallionSelect` of its player template), its
-/// small portrait and its bio's four lines.
+/// small portrait, its bio's four lines and its `PreviewSound`.
 #[derive(Debug, Clone, Default)]
 struct GeneralButton {
     shown: bool,
@@ -153,7 +157,22 @@ struct GeneralButton {
     selected: Option<ImageRef>,
     portrait: Option<ImageRef>,
     bio: [String; 4],
+    preview_sound: Vec<u8>,
 }
+
+/// A shell sound for the logic thread's audio.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ShellSound {
+    /// `TheAudio->addAudioEvent` of a 2D event.
+    Play(Vec<u8>),
+    /// A general's preview: the last preview stops
+    /// (`removeAudioEvent(lastPreviewSound)`) and this one plays.
+    Preview(Vec<u8>),
+}
+
+/// The shell updates after the general select opens before its
+/// announcer speaks (`introAudioMagicNumber`).
+const INTRO_AUDIO_UPDATES: f32 = 10.0;
 
 pub struct Setup {
     pub maps: Vec<MapEntry>,
@@ -210,6 +229,11 @@ pub struct Setup {
     hovered: Option<usize>,
     /// The general whose bio is typing and when it began.
     bio: Option<(usize, std::time::Instant)>,
+    /// When the general select opened, until its announcer has spoken
+    /// (`hasPlayedIntroAudio`).
+    intro_audio: Option<std::time::Instant>,
+    /// The sounds asked for since the window last took them.
+    pub sounds: Vec<ShellSound>,
     /// A single player game's load screen, while its map loads, and the
     /// movie it would have played.
     load_screen: Option<(Layout, String)>,
@@ -516,6 +540,8 @@ impl Setup {
             general: None,
             hovered: None,
             bio: None,
+            intro_audio: None,
+            sounds: Vec::new(),
             load_screen: None,
         };
         setup.init_main();
@@ -922,6 +948,9 @@ impl Setup {
         }
         if let Some(i) = now.filter(|&i| Some(i) != self.general) {
             self.set_general_bio(Some(i));
+            // "special sound for Harvard"
+            self.sounds
+                .push(ShellSound::Play(b"GUILogoMouseOver".to_vec()));
         }
         self.hovered = now;
     }
@@ -942,6 +971,7 @@ impl Setup {
             self.general = None;
             self.hovered = None;
             self.bio = None;
+            self.intro_audio = Some(std::time::Instant::now());
             self.screen = Screen::Challenge;
             return None;
         }
@@ -1269,6 +1299,16 @@ impl Setup {
             return None;
         }
         self.sync();
+        // A push button clicks as it goes down, a combo box as it opens or
+        // closes; a row of its list is silent (no `audioFeedback`).
+        let click = self.layout().and_then(|l| {
+            let (i, row) = l.hit(p, w, h)?;
+            let kind = l.windows[i].kind.as_str();
+            (kind == "PUSHBUTTON" || (kind == "COMBOBOX" && row.is_none())).then_some(())
+        });
+        if click.is_some() {
+            self.sounds.push(ShellSound::Play(b"GUIClick".to_vec()));
+        }
         let layout = self.layout_mut()?;
         let hit = layout.hit(p, w, h);
         let open = layout.open.take();
@@ -1345,6 +1385,11 @@ impl Setup {
                 if let Ok(i) = general["GeneralPosition".len()..].parse::<usize>() {
                     if i < NUM_GENERALS {
                         self.general = Some(i);
+                        // The selection's audio: the general's preview.
+                        if let Some(g) = self.generals.get(i) {
+                            self.sounds
+                                .push(ShellSound::Preview(g.preview_sound.clone()));
+                        }
                     }
                 }
                 None
@@ -1654,6 +1699,15 @@ impl Setup {
         if !self.starting && self.message.is_none() {
             self.hover_general(cursor, w, h);
         }
+        // "Choose your general." some updates after the select opens.
+        let since = self.intro_audio.map(|at| at.elapsed().as_secs_f32());
+        if self.screen != Screen::Challenge {
+            self.intro_audio = None;
+        } else if since.is_some_and(|s| s * SHELL_UPDATES_PER_SECOND >= INTRO_AUDIO_UPDATES) {
+            self.intro_audio = None;
+            self.sounds
+                .push(ShellSound::Play(b"Taunts_GCAnnouncer01".to_vec()));
+        }
         self.sync();
         frame.rect(0.0, 0.0, w, h, [0.0, 0.0, 0.0, 1.0]);
         if let Some((layout, movie)) = self.load_screen.as_ref().filter(|_| self.starting) {
@@ -1803,6 +1857,7 @@ fn general_buttons(
                 portrait,
                 bio: [&g.bio_name, &g.bio_rank, &g.bio_branch, &g.bio_strategy]
                     .map(|label| fetch(label)),
+                preview_sound: g.preview_sound.clone(),
             }
         })
         .collect()
@@ -1910,6 +1965,23 @@ mod tests {
         // A 2:1 map in a square window is drawn across its middle.
         let at = Setup::start_spot_positions(&s.maps[0], [100, 100, 300, 300], [10, 10]);
         assert_eq!(at, vec![Some([115, 195]), Some([275, 195])]);
+    }
+
+    #[test]
+    fn the_general_select_announces_itself_once_after_ten_updates() {
+        let mut s = setup();
+        s.screen = Screen::Challenge;
+        s.intro_audio = Some(std::time::Instant::now());
+        let mut frame = HudFrame::new(800.0, 600.0, false);
+        s.draw(&mut frame, 800.0, 600.0, [-1.0, -1.0]);
+        assert!(s.sounds.is_empty());
+        s.intro_audio = Some(std::time::Instant::now() - std::time::Duration::from_millis(400));
+        s.draw(&mut frame, 800.0, 600.0, [-1.0, -1.0]);
+        s.draw(&mut frame, 800.0, 600.0, [-1.0, -1.0]);
+        assert_eq!(
+            s.sounds,
+            [ShellSound::Play(b"Taunts_GCAnnouncer01".to_vec())]
+        );
     }
 
     #[test]
