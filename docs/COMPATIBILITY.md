@@ -9015,6 +9015,29 @@ validation are not ported.
      directly, so it stays uncached. 15-07-24's first recorded mismatch
      moves from 36500 (recorded 36511) to none: it replays to the end (85582
      frames, 855 CRC checks, no mismatch).
+285. Stealth mood delay and special-power stealth.
+     `AIGroup::groupMoveToPosition` and `groupIdle` (AIGroup.cpp:1759-1779,
+     2105-2125) put off a combat stealth unit's next mood check, with a
+     `GameLogicRandomValue(0, LOGICFRAMES_PER_SECOND)` draw, only when
+     `AIUpdateInterface::canAutoAcquireWhileStealthed` is false. That
+     function (AIUpdate.cpp:4483-4488) is true when the object's stealth is
+     `GrantedBySpecialPower`, before it looks at the AI's `Stealthed` flag.
+     Every unit that is a GPS Scrambler candidate inherits
+     `DefaultThingTemplate`'s `ModuleTag_DefaultStealthUpdate`
+     (`GrantedBySpecialPower = Yes`), so a unit the scrambler has given
+     `CAN_STEALTH` never takes the delay. The port read only the data flag
+     ("a special-power grant is not modelled"). Evidence (Golden, window
+     bgold-rng55100): at 55196 a player moves inferno cannons 17970 and
+     17686, which hold `CAN_STEALTH` from the scrambler. The port drew twice
+     from `group.rs` (the stealth delay); retail drew nothing there, and the
+     random stream split. Change: `ai::group::delay_stealth_mood_check`
+     answers `canAutoAcquireWhileStealthed` from the stealth module's
+     `granted_by_special_power` first, as `ai::mood` already does.
+     Regression test:
+     `w58_dispatch_orders::a_special_power_stealth_grant_does_not_delay_the_mood_check`
+     (fails without the fix). First mismatch: Golden 55200 (recorded 55234)
+     → 56600 (recorded 56631). 366648 (13501 frames) and 00-03-45 (20866)
+     still complete.
 
 ## Evidence and limitations
 

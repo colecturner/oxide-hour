@@ -1906,11 +1906,15 @@ fn delay_stealth_mood_check(
         && o.status & crate::death::status_bit("DETECTED") == 0
     {
         // Not stealthed, not detected: does it auto-acquire while
-        // stealthed? A special-power grant is not modelled, so the
-        // AI data bit alone answers.
-        let auto_while_stealthed = crate::upgrade::module_data(list, ctx, member, module)
-            .and_then(iron_dunes_data::module::ModuleData::ai_update)
-            .is_some_and(|data| data.auto_acquire_enemies_when_idle & 0x02 != 0);
+        // stealthed (`canAutoAcquireWhileStealthed`)? Stealth granted by
+        // a special power (the default GPS Scrambler stealth every unit
+        // carries) always does; otherwise the data's `Stealthed` flag
+        // decides.
+        let auto_while_stealthed = crate::stealth::stealth_of(list, ctx, member)
+            .is_some_and(|(_, d)| d.granted_by_special_power)
+            || crate::upgrade::module_data(list, ctx, member, module)
+                .and_then(iron_dunes_data::module::ModuleData::ai_update)
+                .is_some_and(|data| data.auto_acquire_enemies_when_idle & 0x02 != 0);
         if !auto_while_stealthed {
             if let Some(delay) = stealth_delay(list, ctx, member) {
                 let random = ctx

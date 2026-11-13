@@ -129,6 +129,30 @@ Object StealthRifleman
   GeometryMajorRadius = 4
   GeometryHeight = 8
 End
+Object GpsStealthRifleman
+  KindOf = INFANTRY
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+    AutoAcquireEnemiesWhenIdle = YES
+    MoodAttackCheckRate = 300
+  End
+  Behavior = StealthUpdate ModuleTag_Stealth
+    StealthDelay = 45
+    InnateStealth = Yes
+    GrantedBySpecialPower = Yes
+  End
+  Locomotor = SET_NORMAL Legs
+  WeaponSet
+    Conditions = None
+    Weapon = PRIMARY Gun
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 4
+  GeometryHeight = 8
+End
 ";
 
 /// A three-player game; the closure is handed player 1's team (the human's)
@@ -349,6 +373,34 @@ fn stop_orders_idle_and_delays_a_stealth_unit_mood_check_by_one_draw() {
             ctx.frame.wrapping_add(stealth_delay).wrapping_add(expected)
         );
         assert!(!state.randomly_offset_mood_check);
+    });
+}
+
+/// Replay Golden's inferno cannons 17970 and 17686 at frame 55196: their
+/// default GPS Scrambler stealth (`GrantedBySpecialPower = Yes`, from
+/// `DefaultThingTemplate`) has given them `CAN_STEALTH`, but
+/// `canAutoAcquireWhileStealthed` is true for a special-power grant
+/// (`AIUpdate.cpp:4483-4488`), so a player's order draws no stealth delay.
+#[test]
+fn a_special_power_stealth_grant_does_not_delay_the_mood_check() {
+    with_game(|list, ctx, human, _enemy| {
+        let stealth = spawn(list, ctx, b"GpsStealthRifleman", human, [40.0, 40.0, 0.0]);
+        let can_stealth = iron_dunes_logic::death::status_bit("CAN_STEALTH");
+        list.objects[stealth].status |= can_stealth;
+        let id = list.create_team_ai_group(ctx, human);
+        list.objects[stealth].weapon_set.lock = WeaponLock::NotLocked;
+        let mut expected_random = ctx.random.clone();
+        // Only `aiIdle`'s `IDLE_COUNTDOWN_DELAY` draw.
+        let _idle_offset = expected_random.inclusive_i32(0, 60);
+        let message = GameMessage::new(1074, 1);
+        let mut transient = Some(id);
+        assert!(orders::handle(list, ctx, &message, &mut transient).unwrap());
+        assert_eq!(
+            ctx.random.inclusive_i32(0, 1_000_000),
+            expected_random.inclusive_i32(0, 1_000_000),
+            "no stealth-delay draw"
+        );
+        assert!(ai_state(list, stealth).randomly_offset_mood_check);
     });
 }
 
