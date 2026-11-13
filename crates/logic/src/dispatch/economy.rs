@@ -423,10 +423,39 @@ pub fn handle(
             )?;
             Ok(true)
         }
-        MSG_DOZER_CONSTRUCT_LINE => Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "MSG_DOZER_CONSTRUCT_LINE (1050): BuildAssistant::buildObjectLineNow is not ported",
-        )),
+        MSG_DOZER_CONSTRUCT_LINE => {
+            // The case it shares with `MSG_DOZER_CONSTRUCT`, whose else
+            // branch takes the line's end from the fourth argument
+            // (`GameLogicDispatch.cpp:1388-1421`). The placement sound is
+            // the client's.
+            let Some(constructor) = single_object_from_selection(list, *group) else {
+                return Ok(true);
+            };
+            let Some(place) = integer(msg, 0).and_then(|id| template_by_id(ctx, id)) else {
+                return Ok(true);
+            };
+            let Some(start) = location(msg, 1) else {
+                return Ok(true);
+            };
+            let Some(angle) = real(msg, 2) else {
+                return Ok(true);
+            };
+            let Some(end) = location(msg, 3) else {
+                return Ok(true);
+            };
+            let owner = controlling_player(list, ctx, constructor);
+            crate::ai_player::build_object_line_now(
+                list,
+                ctx,
+                constructor,
+                place,
+                start,
+                end,
+                angle,
+                owner,
+            )?;
+            Ok(true)
+        }
         MSG_DOZER_CANCEL_CONSTRUCT => {
             let Some(building) = single_object_from_selection(list, *group) else {
                 return Ok(true);

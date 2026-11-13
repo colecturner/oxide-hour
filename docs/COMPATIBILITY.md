@@ -5468,9 +5468,8 @@ validation are not ported.
     `CMD_FROM_AI` and a single `FollowPath` entry. `MSG_PLACE_BEACON` clamps to the active extent,
     applies the defeat gate and `ObjectList::max_beacons_per_player` (set
     from `MultiplayerSettings`, default 3). `MSG_DOZER_CONSTRUCT_LINE` 1050
-    remains an explicit `Unsupported`
-    (`BuildAssistant::buildObjectLineNow` is not ported; no corpus command
-    reaches it) (`reference/ea-DefaultProductionExitUpdate.cpp:65-178`;
+    builds a line of structures through `buildObjectLineNow` (see note 291)
+    (`reference/ea-DefaultProductionExitUpdate.cpp:65-178`;
     `reference/ea-QueueProductionExitUpdate.cpp:71-167`;
     `reference/ea-SupplyCenterProductionExitUpdate.cpp:65-154`;
     `reference/ea-ParkingPlaceBehavior.cpp:743-878`;
@@ -9114,6 +9113,69 @@ validation are not ported.
      `NeutronMissileSlowDeath::doBlast`, which sums y², z², then x². Three
      retail sites are still unmapped (0x658a88, 0x6899ab, 0x6c0429), and
      squared-distance compares were not audited.
+291. MSG_DOZER_CONSTRUCT_LINE builds a line of structures.
+     `GameLogic::logicMessageDispatcher` shares the MSG_DOZER_CONSTRUCT case
+     with MSG_DOZER_CONSTRUCT_LINE (GameLogicDispatch.cpp:1388-1421): the
+     constructor is the selection's single object, argument 0 the template,
+     1 the start, 2 the angle, and for the line argument 3 the end, which
+     goes to `BuildAssistant::buildObjectLineNow(constructor, place, &loc,
+     &locEnd, angle, constructor->getControllingPlayer())`; the
+     PlaceBuilding sound is the client's. `buildObjectLineNow`
+     (reference/ea-BuildAssistant.cpp:454-478) asks `buildTiledLocations`
+     (:1114-1218) for places `2 * MajorRadius` apart, `REAL_TO_INT(length /
+     size) + 1` of them capped at `TheGlobalData->m_maxLineBuildObjects`
+     (stock 50), with the 2D vector's `Coord3D::length` and `normalize`. The
+     start is used as given; each later place is `v * (size * i) + start` on
+     the ground and must pass `isLocationLegalToBuild(USE_QUICK_PATHFIND |
+     TERRAIN_RESTRICTIONS | CLEAR_PATH | NO_OBJECT_OVERLAP |
+     SHROUD_REVEALED, builder, NULL player)`, the first failure ending the
+     line. All places are computed before any is built; each is then built
+     by `buildObjectNow` with the same constructor.
+     `isLocationLegalToBuild`'s SHROUD_REVEALED test (:924-939) runs right
+     after the map-extent test: the cell must be CELLSHROUD_CLEAR for the
+     builder's controlling player (index -1, so shrouded, without a
+     builder). A NULL player skips the skirmish AI's extra room in
+     `isLocationClearOfObjects`. Before: the dispatcher stopped with
+     "MSG_DOZER_CONSTRUCT_LINE (1050): BuildAssistant::buildObjectLineNow is
+     not ported"; `is_location_legal_to_build` had no SHROUD_REVEALED option
+     and needed a player; the instant branch of `buildObjectNow` assumed an
+     AI player (`expect("a computer player")`), where retail asks `if (m_ai)
+     m_ai->onStructureProduced(...)`. Now:
+     crates/logic/src/dispatch/economy.rs handles 1050;
+     `ai_player::build_object_line_now` and
+     `build_assistant::build_tiled_locations` port the two functions;
+     `MinefieldGlobals::max_line_build_objects` carries the global;
+     `is_location_legal_to_build` takes an optional player and has
+     `SHROUD_REVEALED` (0x10) and `USE_QUICK_PATHFIND` (0x08, no effect, as
+     in retail, whose CLEAR_PATH always asks `isQuickPathAvailable`).
+     Reachability: no stock CommandSet holds a LINEBUILD button
+     (Command_ConstructAmericaWall, Command_ConstructChinaConcreteWall and
+     Command_ConstructGLABurningBarricade exist only in CommandButton.ini),
+     so with stock data `isPossibleToMakeUnit` refuses every place and the
+     message has no logic effect; a modded command set or the port's own
+     client gets walls. The length and division are plain f32; their x87
+     evaluation was not audited against the binary. Tests:
+     crates/logic/tests/dozer_construct_line.rs (tiling to the end, the cap,
+     an immobile block ending the line, shroud leaving only the start, a
+     dozer without the button building nothing).
+292. A human's buildObjectNow builds nothing over an unmovable object.
+     `BuildAssistant::moveObjectsForConstruction`
+     (reference/ea-BuildAssistant.cpp: 1416-1497) returns FALSE when any
+     object on the site (not a mine, inert, always selectable or removable)
+     is an enemy of the builder's player or has no AI, still moving every
+     movable one; `buildObjectNow` (:359-365) then returns NULL for a
+     `PLAYER_HUMAN` owner ("ai gets to cheat"), before the dozer's construct
+     task or the instant object. The port ignored the result, so a human's
+     dozer (MSG_DOZER_CONSTRUCT) took a construct task over, for example, an
+     enemy infantryman or a neutral object without AI. Now the move answers
+     whether all could move, and a human's build makes nothing when not;
+     `AIPlayer::buildStructureNow` skips its follow-up for a NULL object as
+     retail's `if (bldg)` does. Test: dozer_construct_line.rs
+     `a_human_s_place_with_something_unmovable_on_it_is_not_built`. Still
+     not kept in the instant branch (unchanged, pre-existing):
+     `onStructureConstructionComplete`'s
+     `friend_adjustPowerForPlayer(TRUE)`, score and script notification, and
+     `onStructureProduced`'s build-list match.
 
 ## Evidence and limitations
 

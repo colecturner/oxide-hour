@@ -771,7 +771,9 @@ fn build_structure_now(
     for (key, value) in values {
         properties.set(ctx.name_keys.name_to_key(key), value);
     }
-    let made = build_object_now(list, ctx, player, plan, location, angle)?;
+    let Some(made) = build_object_now(list, ctx, player, plan, location, angle)? else {
+        return Ok(());
+    };
     update_obj_values_from_map_properties(list, made, &properties, ctx)?;
     let id = list.objects[made].id;
     let frame = ctx.frame;
@@ -833,18 +835,16 @@ pub(crate) fn build_object_now(
     plan: usize,
     location: [f32; 3],
     angle: f32,
-) -> io::Result<usize> {
-    // A constructorless build cannot fail `isPossibleToMakeUnit`, so the
-    // instant branch always makes its object.
-    Ok(
-        build_object_now_with_constructor(list, ctx, None, player, plan, location, angle)?
-            .expect("a constructorless build makes its object"),
-    )
+) -> io::Result<Option<usize>> {
+    // A constructorless build cannot fail `isPossibleToMakeUnit`; only a
+    // human player's site with something unmovable on it makes nothing.
+    build_object_now_with_constructor(list, ctx, None, player, plan, location, angle)
 }
 
 /// `BuildAssistant::buildObjectNow`: a non-null constructor must be able to
 /// make the thing; the site's removable objects are cleared and what can
-/// move moves (a computer player builds whether or not they do). A dozer
+/// move moves (a computer player builds whether or not they do; a human
+/// player's build makes nothing if anything on the site could not). A dozer
 /// constructing anything but a line build stops what it is doing and takes
 /// a construct task instead; every other constructor instantiates the
 /// object at once, as the no-constructor path does. A structure's
@@ -871,7 +871,13 @@ pub(crate) fn build_object_now_with_constructor(
         }
     }
     clear_removable_for_construction(list, ctx, plan, location, angle)?;
-    move_objects_for_construction(list, ctx, player, plan, location, angle)?;
+    if !move_objects_for_construction(list, ctx, player, plan, location, angle)?
+        && ctx.players.players[player].player_type == crate::player::PlayerType::Human
+    {
+        // A human's build fails when something on the site cannot move;
+        // the AI gets to cheat.
+        return Ok(None);
+    }
     if let Some(constructor) = constructor {
         let dozer = is_kind_of(
             &ctx.things.templates[list.objects[constructor].template],
@@ -888,6 +894,41 @@ pub(crate) fn build_object_now_with_constructor(
         }
     }
     instantiate_object(list, ctx, player, constructor, plan, location, angle).map(Some)
+}
+
+/// `BuildAssistant::buildObjectLineNow`: the line's places are tiled
+/// first ([`build_tiled_locations`](crate::build_assistant::build_tiled_locations)),
+/// each the template's major diameter apart and at most `MaxLineBuildObjects`,
+/// then each is built in turn by `buildObjectNow` with the same
+/// constructor, angle and owner.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_object_line_now(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    constructor: usize,
+    plan: usize,
+    start: [f32; 3],
+    end: [f32; 3],
+    angle: f32,
+    player: usize,
+) -> io::Result<()> {
+    let object_size = ctx.things.templates[plan].geometry.major_radius * 2.0;
+    let max_objects = ctx.minefield.max_line_build_objects;
+    let positions = crate::build_assistant::build_tiled_locations(
+        list,
+        ctx,
+        plan,
+        angle,
+        start,
+        end,
+        object_size,
+        max_objects,
+        Some(constructor),
+    )?;
+    for pos in positions {
+        build_object_now_with_constructor(list, ctx, Some(constructor), player, plan, pos, angle)?;
+    }
+    Ok(())
 }
 
 /// The else branch of `BuildAssistant::buildObjectNow` (a line build with
@@ -933,9 +974,12 @@ fn instantiate_object(
     if structure {
         remove_object_from_pathfind_map(list, ctx, made)?;
         add_object_to_pathfind_map(list, ctx, made);
-        let ai = ai_player(ctx, player);
-        ai.team_delay = 0;
-        ai.build_delay = 0;
+        // `if( m_ai ) m_ai->onStructureProduced(...)`: a human's line
+        // build has no AI to tell.
+        if let Some(ai) = ctx.players.players[player].ai.as_mut() {
+            ai.team_delay = 0;
+            ai.build_delay = 0;
+        }
     }
     on_build_complete(list, made, ctx)?;
     handle_partition_cell_maintenance(list, ctx, made);
@@ -1014,7 +1058,8 @@ fn clear_removable_for_construction(
 /// counts. A neutral or allied object with an AI is sent to a random
 /// place around the site, between half and one and a half times the
 /// fudged distance to the box's corner, even if asleep; the others cannot
-/// move, which a computer player ignores.
+/// move. Answers whether everything could, which only a human's build
+/// heeds; every object is still visited.
 fn move_objects_for_construction(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1022,7 +1067,8 @@ fn move_objects_for_construction(
     plan: usize,
     location: [f32; 3],
     angle: f32,
-) -> io::Result<()> {
+) -> io::Result<bool> {
+    let mut any_unmovables = false;
     let own = ctx.things.templates[plan].geometry;
     let geometry = if GEOMETRY_NAMES[own.geometry_type] == "BOX" {
         own
@@ -1058,33 +1104,36 @@ fn move_objects_for_construction(
             .copied()
             .unwrap_or(Relationship::Neutral);
         if relation == Relationship::Enemies {
+            any_unmovables = true;
             continue;
         }
-        if let Some(module) = ai_module(list, them) {
-            let varied_radius = ctx.random.real_f32(0.5, 1.5) * radius;
-            let dir = ctx.random.real_f32(-PI, PI);
-            let destination = [
-                // `moveObjectsForConstruction` multiplies the cosine on the x87 stack
-                // and stores the sine first (`0x601879`-`0x6018a8`).
-                location[0]
-                    + iron_dunes_core::fast_math::x87_mul_ext(
-                        varied_radius,
-                        iron_dunes_core::fast_math::x87_sin_cos_ext(dir).1,
-                    ),
-                location[1] + iron_dunes_core::fast_math::x87_sin(dir) * varied_radius,
-                location[2],
-            ];
-            ai_move_to_position_even_if_sleeping(
-                list,
-                ctx,
-                them,
-                module,
-                destination,
-                CommandSource::Ai,
-            )?;
-        }
+        let Some(module) = ai_module(list, them) else {
+            any_unmovables = true;
+            continue;
+        };
+        let varied_radius = ctx.random.real_f32(0.5, 1.5) * radius;
+        let dir = ctx.random.real_f32(-PI, PI);
+        let destination = [
+            // `moveObjectsForConstruction` multiplies the cosine on the x87 stack
+            // and stores the sine first (`0x601879`-`0x6018a8`).
+            location[0]
+                + iron_dunes_core::fast_math::x87_mul_ext(
+                    varied_radius,
+                    iron_dunes_core::fast_math::x87_sin_cos_ext(dir).1,
+                ),
+            location[1] + iron_dunes_core::fast_math::x87_sin(dir) * varied_radius,
+            location[2],
+        ];
+        ai_move_to_position_even_if_sleeping(
+            list,
+            ctx,
+            them,
+            module,
+            destination,
+            CommandSource::Ai,
+        )?;
     }
-    Ok(())
+    Ok(!any_unmovables)
 }
 
 /// `AIPlayer::computeCenterAndRadiusOfBase`: the entries' average place,

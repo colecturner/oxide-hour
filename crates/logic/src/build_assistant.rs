@@ -34,6 +34,10 @@ use std::io;
 pub const TERRAIN_RESTRICTIONS: u32 = 0x01;
 pub const CLEAR_PATH: u32 = 0x02;
 pub const NO_OBJECT_OVERLAP: u32 = 0x04;
+/// Ignored by the port as by retail's `isLocationLegalToBuild`, which
+/// always asks `isQuickPathAvailable` for `CLEAR_PATH`.
+pub const USE_QUICK_PATHFIND: u32 = 0x08;
+pub const SHROUD_REVEALED: u32 = 0x10;
 pub const NO_ENEMY_OBJECT_OVERLAP: u32 = 0x20;
 
 /// `OBJECT_STATUS_IS_USING_ABILITY`.
@@ -82,7 +86,7 @@ fn is_location_clear_of_objects(
     angle: f32,
     builder: impl Into<Option<usize>>,
     options: u32,
-    player: usize,
+    player: Option<usize>,
 ) -> io::Result<bool> {
     let builder: Option<usize> = builder.into();
     let thing = &ctx.things.templates[plan];
@@ -127,10 +131,12 @@ fn is_location_clear_of_objects(
     })?;
     let mut my_exit_width = thing.factory_exit_width;
     let mut my_extra_width = thing.factory_extra_bib_width;
-    let skirmish = ctx.players.players[player]
-        .ai
-        .as_ref()
-        .is_some_and(|ai| ai.kind == AiKind::Skirmish);
+    let skirmish = player.is_some_and(|player| {
+        ctx.players.players[player]
+            .ai
+            .as_ref()
+            .is_some_and(|ai| ai.kind == AiKind::Skirmish)
+    });
     if skirmish && my_extra_width < 3.0 * PATHFIND_CELL_SIZE_F {
         // Skirmish ai adds a little extra around the edges so it doesn't
         // build itself into a corner.
@@ -476,6 +482,9 @@ pub fn adopt_skirmish_build_list(
 /// near supplies, reachable as terrain for the builder, and on terrain that
 /// allows it. A missing builder makes the relationship neutral and skips
 /// the clear-path check, as the original's null `builderObject` does.
+/// With `SHROUD_REVEALED`, the site's partition cell must be clear for the
+/// builder's controlling player (a missing builder sees only shroud). A
+/// missing player skips the skirmish AI's extra room.
 #[allow(clippy::too_many_arguments)]
 pub fn is_location_legal_to_build(
     list: &ObjectList,
@@ -485,11 +494,23 @@ pub fn is_location_legal_to_build(
     angle: f32,
     options: u32,
     builder: impl Into<Option<usize>>,
-    player: usize,
+    player: impl Into<Option<usize>>,
 ) -> io::Result<bool> {
     let builder: Option<usize> = builder.into();
+    let player: Option<usize> = player.into();
     let hi = maximum_pathfind_extent(ctx);
     if !(0.0 < pos[0] && pos[0] < hi[0] && 0.0 < pos[1] && pos[1] < hi[1]) {
+        return Ok(false);
+    }
+    // `getShroudStatusForPlayer` answers shrouded for player index -1,
+    // which a missing builder gives.
+    if options & SHROUD_REVEALED != 0
+        && builder.is_none_or(|builder| {
+            let viewer = controlling_player(list, ctx, builder);
+            crate::client_action::location_shroud(list, viewer, pos)
+                != partition::CellShroudStatus::Clear
+        })
+    {
         return Ok(false);
     }
     if options & (NO_OBJECT_OVERLAP | NO_ENEMY_OBJECT_OVERLAP) != 0
@@ -557,6 +578,62 @@ pub fn is_location_legal_to_build(
         return Ok(false);
     }
     Ok(true)
+}
+
+/// `BuildAssistant::buildTiledLocations`: the places of a line of `plan`
+/// from `start` towards `end`, `tiling_size` apart, as many as reach the
+/// end plus the start (truncated, at most `max_tiles`). The start is
+/// always used as given; each later place is on the ground and must be
+/// legal for the builder (quick clear path, terrain, no overlap, revealed,
+/// with no player for the skirmish room), and the first that is not ends
+/// the line. The 2D length and direction are `Coord3D::length` and
+/// `Coord3D::normalize` with a zero z.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_tiled_locations(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    plan: usize,
+    angle: f32,
+    start: [f32; 3],
+    end: [f32; 3],
+    tiling_size: f32,
+    max_tiles: i32,
+    builder: Option<usize>,
+) -> io::Result<Vec<[f32; 3]>> {
+    let placement = [end[0] - start[0], end[1] - start[1], 0.0f32];
+    let length = |v: [f32; 3]| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    let placement_length = length(placement);
+    let tiles_needed = (partition::real_to_int(placement_length / tiling_size) + 1).min(max_tiles);
+    let mut positions = vec![start];
+    let len = length(placement);
+    let v = if len != 0.0 {
+        placement.map(|c| c / len)
+    } else {
+        placement
+    };
+    for i in 1..tiles_needed {
+        let x = v[0] * (tiling_size * i as f32) + start[0];
+        let y = v[1] * (tiling_size * i as f32) + start[1];
+        let pos = [x, y, ground_height(ctx.terrain, x, y)];
+        if !is_location_legal_to_build(
+            list,
+            ctx,
+            pos,
+            plan,
+            angle,
+            USE_QUICK_PATHFIND
+                | TERRAIN_RESTRICTIONS
+                | CLEAR_PATH
+                | NO_OBJECT_OVERLAP
+                | SHROUD_REVEALED,
+            builder,
+            None,
+        )? {
+            break;
+        }
+        positions.push(pos);
+    }
+    Ok(positions)
 }
 
 /// `SUPPLY_CENTER_CLOSE_DIST`: the original's twenty pathfind cells.

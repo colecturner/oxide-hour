@@ -60,6 +60,8 @@ pub struct MinefieldGlobals {
     pub allowed_height_variation_for_building: f32,
     /// `m_SupplyBuildBorder`.
     pub supply_build_border: f32,
+    /// `m_maxLineBuildObjects`: the most objects a line build tiles.
+    pub max_line_build_objects: i32,
     /// `m_weaponBonusSet`.
     pub weapon_bonus_set: iron_dunes_data::weapon::WeaponBonusSet,
     /// `m_historicDamageLimit`, in frames.
@@ -82,6 +84,7 @@ impl MinefieldGlobals {
             min_dist_from_edge_of_map_for_build: global.min_dist_from_edge_of_map_for_build,
             allowed_height_variation_for_building: global.allowed_height_variation_for_building,
             supply_build_border: global.supply_build_border,
+            max_line_build_objects: global.max_line_build_objects,
             weapon_bonus_set: global.weapon_bonus_set,
             historic_damage_limit: global.historic_damage_limit,
         }
