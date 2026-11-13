@@ -162,13 +162,20 @@ struct Ambient {
 }
 
 /// The in-game playlist (`AudioManager::nextMusicTrack` over the
-/// `MusicTrack`s), decoded on a thread.
+/// `MusicTrack`s), or a script's track played over and over, decoded on a
+/// thread.
 struct Music {
     tracks: Vec<Vec<u8>>,
     next: usize,
     handle: u64,
     /// The track being decoded: name, volume and the decoder's answer.
     pending: Option<(Vec<u8>, f32, Decoding)>,
+    /// The track playing, and the times it has played through
+    /// (`INFINITE_LOOP_COUNT - AIL_stream_loop_count`).
+    current: Vec<u8>,
+    completed: i32,
+    /// A script's track: it plays, silent, even without `--music`.
+    script: bool,
 }
 
 type Decoding = Receiver<Result<Pcm, String>>;
@@ -287,9 +294,36 @@ impl AudioEngine {
                 next,
                 handle: 0,
                 pending: None,
+                current: Vec::new(),
+                completed: 0,
+                script: false,
             });
         }
         count
+    }
+
+    /// `doMusicTrackChange`: the music playing stops (`AHSV_StopTheMusic`;
+    /// the fade out is not here) and `track` plays, looping as an
+    /// `AT_Music` stream does.
+    pub fn set_music_track(&mut self, track: &[u8]) {
+        if let Some(handle) = self.music.as_ref().map(|m| m.handle).filter(|&h| h != 0) {
+            self.stop(handle);
+        }
+        self.music = Some(Music {
+            tracks: vec![track.to_vec()],
+            next: 0,
+            handle: 0,
+            pending: None,
+            current: Vec::new(),
+            completed: 0,
+            script: true,
+        });
+    }
+
+    /// The music track playing and the times it has played through.
+    pub fn music_status(&self) -> Option<(Vec<u8>, i32)> {
+        let m = self.music.as_ref()?;
+        (m.handle != 0).then(|| (m.current.clone(), m.completed))
     }
 
     fn with_mixers(&mut self, mut f: impl FnMut(&mut Mixer)) {
@@ -728,6 +762,7 @@ impl AudioEngine {
             }
             if let Some(m) = &mut self.music {
                 m.handle = 0;
+                m.completed += 1;
             }
         }
         let Some(music) = &mut self.music else {
@@ -764,6 +799,11 @@ impl AudioEngine {
         };
         let (name, volume) = (name.clone(), *volume);
         music.pending = None;
+        let silent = music.script && !MUSIC.load(std::sync::atomic::Ordering::Relaxed);
+        if music.current != name {
+            music.current = name.clone();
+            music.completed = 0;
+        }
         let pcm = match decoded {
             Ok(pcm) if pcm.frames() > 0 => Arc::new(pcm),
             Ok(_) => return,
@@ -779,7 +819,11 @@ impl AudioEngine {
         );
         // `getEffectiveVolume` for AT_Music: the event's volume times
         // `m_musicVolume`.
-        let gain = volume * self.music_volume();
+        let gain = if silent {
+            0.0
+        } else {
+            volume * self.music_volume()
+        };
         let mut sound = bank::Resolved::once(name, pcm);
         sound.volume = volume;
         sound.priority = bank::AP_CRITICAL;

@@ -114,9 +114,18 @@ impl PlayAudio {
     /// the waypoint.
     pub fn script_sounds(&mut self, sounds: &[crate::script_ui::ScriptSound], local: usize) {
         for sound in sounds {
-            self.engine
-                .play_owned(&sound.event, sound.at, None, Some(local));
+            if sound.music {
+                self.engine.set_music_track(&sound.event);
+            } else {
+                self.engine
+                    .play_owned(&sound.event, sound.at, None, Some(local));
+            }
         }
+    }
+
+    /// The music track playing and the times it has played through.
+    pub fn music_status(&self) -> Option<(Vec<u8>, i32)> {
+        self.engine.music_status()
     }
 
     /// While the game is paused: the options' volume changes still reach

@@ -5,16 +5,26 @@
 // Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
-//! What a map's scripts do to the client: the logic keeps the actions it
-//! leaves to the client (`ScriptEngine::client_actions`), the logic
-//! thread resolves their waypoints into [`ScriptEvent`]s (and plays their
-//! sounds), and the window applies them to its [`ScriptUi`] once a logic
-//! frame:
+//! What a map's scripts do to the client.
 //!
-//! - the camera moves of `W3DView` (`moveCameraTo`,
-//!   `moveCameraAlongWaypointPath`, `rotateCamera`, `zoomCamera`,
-//!   `pitchCamera`, `resetCamera` and the `cameraMod*` changes), stepped
-//!   by `updateCameraMovements` a `TheW3DFrameLengthInMsec` at a time;
+//! The camera is the logic thread's [`LogicView`], the logic's
+//! `TheTacticalView`: the script engine hands it the client's actions as
+//! they run, and asks it whether the camera movement has finished and
+//! whether time is frozen for it (`cameraModFreezeTime`). It runs the
+//! camera moves of `W3DView` (`moveCameraTo`,
+//! `moveCameraAlongWaypointPath`, `rotateCamera`, `rotateCameraToward*`,
+//! `zoomCamera`, `pitchCamera`, `resetCamera`, `lookAt` and the
+//! `cameraMod*` changes), stepped by `updateCameraMovements` a
+//! `TheW3DFrameLengthInMsec` at a time before each logic update, and the
+//! time multiplier, which draws (and moves the camera) only every few
+//! frames while the logic runs as fast as it can. The window shows the
+//! pose it gives.
+//!
+//! The logic also keeps the other client actions
+//! (`ScriptEngine::client_actions`); the logic thread resolves their
+//! waypoints into [`ScriptEvent`]s (and plays their sounds), and the window
+//! applies them to its [`ScriptUi`] once a client update:
+//!
 //! - the letterbox (`doLetterBoxMode`: the control bar hides and black bars
 //!   fade in over `LETTER_BOX_FADE_TIME`), the disabled input
 //!   (`doDisableInput`), the radar's hiding and forcing;
@@ -24,14 +34,16 @@
 //! - the screen fades (`ScriptEngine::setFade`, `updateFades`), which a
 //!   new map starts as a fade in from black.
 //!
-//! Not here: the motion blur, black and white and shaker filters, the
-//! sky box, the camera following or tethering an object, the time
-//! multiplier a camera path may set, the cinematic text, the movies and
-//! the music track changes.
+//! Not here: the motion blur, black and white and shaker filters (a
+//! motion blur jump takes the path retail takes when the filter cannot be
+//! set up: the camera looks at the waypoint at once), the sky box, the
+//! camera following or tethering an object, the cinematic text and the
+//! movies.
 
 use crate::hud::{Blend, HudFrame};
 use crate::picking::HeightGrid;
-use iron_dunes_logic::object::{NewObjectContext, ObjectList};
+use iron_dunes_logic::object::{NewObjectContext, ObjectId, ObjectList};
+use iron_dunes_logic::script_engine::ScriptView;
 use iron_dunes_map::script::ScriptAction;
 use iron_dunes_map::script_templates::action;
 use iron_dunes_map::terrain_logic::Waypoint;
@@ -140,6 +152,26 @@ pub enum CameraOp {
         ease_out: f32,
     },
     FreezeAngle,
+    /// `rotateCameraTowardObject` (`CAMERA_LOOK_TOWARD_OBJECT`), with
+    /// where the object is.
+    RotateTowardObject {
+        id: ObjectId,
+        at: [f32; 2],
+        ms: i32,
+        hold_ms: i32,
+        ease_in: f32,
+        ease_out: f32,
+    },
+    /// `lookAt`.
+    LookAt([f32; 2]),
+    /// `setTimeMultiplier` (`SET_VISUAL_SPEED_MULTIPLIER`).
+    TimeMultiplier(i32),
+    /// `cameraModFinalTimeMultiplier`.
+    FinalTimeMultiplier(i32),
+    /// `cameraModRollingAverage`.
+    RollingAverage(i32),
+    /// `cameraModFreezeTime`.
+    FreezeTime,
 }
 
 /// `ScriptEngine::TFade`.
@@ -154,7 +186,6 @@ pub enum FadeKind {
 /// A client action for the window.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ScriptEvent {
-    Camera(CameraOp),
     Letterbox(bool),
     Input(bool),
     /// `militarySubtitle(label, duration)`.
@@ -202,6 +233,8 @@ pub enum ScriptEvent {
 pub struct ScriptSound {
     pub event: Vec<u8>,
     pub at: Option<[f32; 3]>,
+    /// `doMusicTrackChange`'s new track.
+    pub music: bool,
 }
 
 /// `TheTerrainLogic->getWaypointByName`: the first of that name.
@@ -214,6 +247,140 @@ fn ms(seconds: f32) -> i32 {
     (seconds * 1000.0) as i32
 }
 
+/// A client's action as the view's camera takes it, its waypoints and
+/// objects found (`ScriptActions::executeAction`'s camera cases).
+pub fn camera_op(
+    a: &ScriptAction,
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+) -> Option<CameraOp> {
+    let waypoints = ctx.terrain.map_or(&[][..], |t| t.waypoints);
+    let at = |name: &[u8]| waypoint(waypoints, name).map(|w| [w.location[0], w.location[1]]);
+    let p = &a.parameters;
+    let real = |i: usize| p.get(i).map_or(0.0, |p| p.real);
+    let int = |i: usize| p.get(i).map_or(0, |p| p.int);
+    let string = |i: usize| p.get(i).map_or(Vec::new(), |p| p.string.clone());
+    let camera = Some;
+    match a.action_type {
+        action::MOVE_CAMERA_TO => at(&string(0)).and_then(|to| {
+            camera(CameraOp::MoveTo {
+                to,
+                ms: ms(real(1)),
+                ease_in: real(3) * 1000.0,
+                ease_out: real(4) * 1000.0,
+            })
+        }),
+        action::MOVE_CAMERA_ALONG_WAYPOINT_PATH => {
+            let start = waypoints.iter().position(|w| w.name == string(0));
+            start.and_then(|start| {
+                // Each waypoint's first link, as far as the path
+                // goes (`MAX_WAYPOINTS` at most, with the start).
+                let mut points = Vec::new();
+                let mut next = Some(start);
+                while let Some(i) = next {
+                    if points.len() >= MAX_WAYPOINTS - 1 {
+                        break;
+                    }
+                    let w = &waypoints[i];
+                    points.push([w.location[0], w.location[1]]);
+                    next = w.links.first().copied();
+                }
+                camera(CameraOp::AlongPath {
+                    points,
+                    ms: ms(real(1)),
+                    shutter_ms: ms(real(2)),
+                    ease_in: real(3) * 1000.0,
+                    ease_out: real(4) * 1000.0,
+                })
+            })
+        }
+        action::SETUP_CAMERA => match (at(&string(0)), at(&string(3))) {
+            (Some(at), Some(look)) => camera(CameraOp::Setup {
+                at,
+                zoom: real(1),
+                pitch: real(2),
+                look,
+            }),
+            _ => None,
+        },
+        action::CAMERA_MOD_LOOK_TOWARD => {
+            at(&string(0)).and_then(|w| camera(CameraOp::LookToward(w)))
+        }
+        action::CAMERA_MOD_FINAL_LOOK_TOWARD => {
+            at(&string(0)).and_then(|w| camera(CameraOp::FinalLookToward(w)))
+        }
+        action::ZOOM_CAMERA => camera(CameraOp::Zoom {
+            zoom: real(0),
+            ms: ms(real(1)),
+            ease_in: real(2) * 1000.0,
+            ease_out: real(3) * 1000.0,
+        }),
+        action::PITCH_CAMERA => camera(CameraOp::Pitch {
+            pitch: real(0),
+            ms: ms(real(1)),
+            ease_in: real(2) * 1000.0,
+            ease_out: real(3) * 1000.0,
+        }),
+        action::ROTATE_CAMERA => camera(CameraOp::Rotate {
+            rotations: real(0),
+            ms: ms(real(1)),
+            ease_in: real(2) * 1000.0,
+            ease_out: real(3) * 1000.0,
+        }),
+        action::CAMERA_LOOK_TOWARD_WAYPOINT => at(&string(0)).and_then(|w| {
+            camera(CameraOp::RotateToward {
+                at: w,
+                ms: ms(real(1)),
+                ease_in: real(2) * 1000.0,
+                ease_out: real(3) * 1000.0,
+                reverse: int(4) != 0,
+            })
+        }),
+        action::RESET_CAMERA => at(&string(0)).and_then(|w| {
+            camera(CameraOp::Reset {
+                at: w,
+                ms: ms(real(1)),
+                ease_in: real(2) * 1000.0,
+                ease_out: real(3) * 1000.0,
+            })
+        }),
+        action::CAMERA_MOD_SET_FINAL_ZOOM => camera(CameraOp::FinalZoom {
+            zoom: real(0),
+            ease_in: real(1),
+            ease_out: real(2),
+        }),
+        action::CAMERA_MOD_SET_FINAL_PITCH => camera(CameraOp::FinalPitch {
+            pitch: real(0),
+            ease_in: real(1),
+            ease_out: real(2),
+        }),
+        action::CAMERA_MOD_FREEZE_ANGLE => camera(CameraOp::FreezeAngle),
+        // `doRotateCameraTowardObject`: nothing for a unit not there.
+        action::CAMERA_LOOK_TOWARD_OBJECT => {
+            let unit = iron_dunes_logic::script_engine::unit_named(list, &string(0))?;
+            let o = &list.objects[unit];
+            camera(CameraOp::RotateTowardObject {
+                id: o.id,
+                at: [o.position[0], o.position[1]],
+                ms: ms(real(1)),
+                hold_ms: ms(real(2)),
+                ease_in: real(3) * 1000.0,
+                ease_out: real(4) * 1000.0,
+            })
+        }
+        // `doCameraMotionBlurJump`: with no motion blur filter to set
+        // up, retail's fallback looks at the waypoint at once.
+        action::CAMERA_MOTION_BLUR_JUMP => at(&string(0)).and_then(|w| camera(CameraOp::LookAt(w))),
+        action::SET_VISUAL_SPEED_MULTIPLIER => camera(CameraOp::TimeMultiplier(int(0))),
+        action::CAMERA_MOD_SET_FINAL_SPEED_MULTIPLIER => {
+            camera(CameraOp::FinalTimeMultiplier(int(0)))
+        }
+        action::CAMERA_MOD_SET_ROLLING_AVERAGE => camera(CameraOp::RollingAverage(int(0))),
+        action::CAMERA_MOD_FREEZE_TIME => camera(CameraOp::FreezeTime),
+        _ => None,
+    }
+}
+
 /// The client's actions as the window applies them, and their sounds.
 pub fn resolve(
     actions: &[ScriptAction],
@@ -221,7 +388,6 @@ pub fn resolve(
     ctx: &NewObjectContext<'_>,
 ) -> (Vec<ScriptEvent>, Vec<ScriptSound>) {
     let waypoints = ctx.terrain.map_or(&[][..], |t| t.waypoints);
-    let at = |name: &[u8]| waypoint(waypoints, name).map(|w| [w.location[0], w.location[1]]);
     let mut events = Vec::new();
     let mut sounds = Vec::new();
     for a in actions {
@@ -229,101 +395,7 @@ pub fn resolve(
         let real = |i: usize| p.get(i).map_or(0.0, |p| p.real);
         let int = |i: usize| p.get(i).map_or(0, |p| p.int);
         let string = |i: usize| p.get(i).map_or(Vec::new(), |p| p.string.clone());
-        let camera = |op| Some(ScriptEvent::Camera(op));
         let event = match a.action_type {
-            action::MOVE_CAMERA_TO => at(&string(0)).and_then(|to| {
-                camera(CameraOp::MoveTo {
-                    to,
-                    ms: ms(real(1)),
-                    ease_in: real(3) * 1000.0,
-                    ease_out: real(4) * 1000.0,
-                })
-            }),
-            action::MOVE_CAMERA_ALONG_WAYPOINT_PATH => {
-                let start = waypoints.iter().position(|w| w.name == string(0));
-                start.and_then(|start| {
-                    // Each waypoint's first link, as far as the path
-                    // goes (`MAX_WAYPOINTS` at most, with the start).
-                    let mut points = Vec::new();
-                    let mut next = Some(start);
-                    while let Some(i) = next {
-                        if points.len() >= MAX_WAYPOINTS - 1 {
-                            break;
-                        }
-                        let w = &waypoints[i];
-                        points.push([w.location[0], w.location[1]]);
-                        next = w.links.first().copied();
-                    }
-                    camera(CameraOp::AlongPath {
-                        points,
-                        ms: ms(real(1)),
-                        shutter_ms: ms(real(2)),
-                        ease_in: real(3) * 1000.0,
-                        ease_out: real(4) * 1000.0,
-                    })
-                })
-            }
-            action::SETUP_CAMERA => match (at(&string(0)), at(&string(3))) {
-                (Some(at), Some(look)) => camera(CameraOp::Setup {
-                    at,
-                    zoom: real(1),
-                    pitch: real(2),
-                    look,
-                }),
-                _ => None,
-            },
-            action::CAMERA_MOD_LOOK_TOWARD => {
-                at(&string(0)).and_then(|w| camera(CameraOp::LookToward(w)))
-            }
-            action::CAMERA_MOD_FINAL_LOOK_TOWARD => {
-                at(&string(0)).and_then(|w| camera(CameraOp::FinalLookToward(w)))
-            }
-            action::ZOOM_CAMERA => camera(CameraOp::Zoom {
-                zoom: real(0),
-                ms: ms(real(1)),
-                ease_in: real(2) * 1000.0,
-                ease_out: real(3) * 1000.0,
-            }),
-            action::PITCH_CAMERA => camera(CameraOp::Pitch {
-                pitch: real(0),
-                ms: ms(real(1)),
-                ease_in: real(2) * 1000.0,
-                ease_out: real(3) * 1000.0,
-            }),
-            action::ROTATE_CAMERA => camera(CameraOp::Rotate {
-                rotations: real(0),
-                ms: ms(real(1)),
-                ease_in: real(2) * 1000.0,
-                ease_out: real(3) * 1000.0,
-            }),
-            action::CAMERA_LOOK_TOWARD_WAYPOINT => at(&string(0)).and_then(|w| {
-                camera(CameraOp::RotateToward {
-                    at: w,
-                    ms: ms(real(1)),
-                    ease_in: real(2) * 1000.0,
-                    ease_out: real(3) * 1000.0,
-                    reverse: int(4) != 0,
-                })
-            }),
-            action::RESET_CAMERA => at(&string(0)).and_then(|w| {
-                camera(CameraOp::Reset {
-                    at: w,
-                    ms: ms(real(1)),
-                    ease_in: real(2) * 1000.0,
-                    ease_out: real(3) * 1000.0,
-                })
-            }),
-            action::CAMERA_MOD_SET_FINAL_ZOOM => camera(CameraOp::FinalZoom {
-                zoom: real(0),
-                ease_in: real(1),
-                ease_out: real(2),
-            }),
-            action::CAMERA_MOD_SET_FINAL_PITCH => camera(CameraOp::FinalPitch {
-                pitch: real(0),
-                ease_in: real(1),
-                ease_out: real(2),
-            }),
-            action::CAMERA_MOD_FREEZE_ANGLE => camera(CameraOp::FreezeAngle),
             action::CAMERA_LETTERBOX_BEGIN => Some(ScriptEvent::Letterbox(true)),
             action::CAMERA_LETTERBOX_END => Some(ScriptEvent::Letterbox(false)),
             action::DISABLE_INPUT => Some(ScriptEvent::Input(false)),
@@ -374,16 +446,26 @@ pub fn resolve(
                 sounds.push(ScriptSound {
                     event: string(0),
                     at: None,
+                    music: false,
                 });
                 let mut label = b"DIALOGEVENT:".to_vec();
                 label.extend_from_slice(&string(0));
                 label.extend_from_slice(b"Subtitle");
                 Some(ScriptEvent::SpeechSubtitle(label))
             }
+            action::MUSIC_SET_TRACK => {
+                sounds.push(ScriptSound {
+                    event: string(0),
+                    at: None,
+                    music: true,
+                });
+                None
+            }
             action::PLAY_SOUND_EFFECT => {
                 sounds.push(ScriptSound {
                     event: string(0),
                     at: None,
+                    music: false,
                 });
                 None
             }
@@ -392,6 +474,7 @@ pub fn resolve(
                     sounds.push(ScriptSound {
                         event: string(0),
                         at: Some(w.location),
+                        music: false,
                     });
                 }
                 None
@@ -499,6 +582,8 @@ struct PathInfo {
     cur_shutter: i32,
     rolling_average_frames: i32,
     ease: Ease,
+    /// `timeMultiplier`, by waypoint.
+    time_multiplier: [i32; MAX_WAYPOINTS + 2],
 }
 
 impl Default for PathInfo {
@@ -518,6 +603,7 @@ impl Default for PathInfo {
             cur_shutter: 1,
             rolling_average_frames: 1,
             ease: Ease::default(),
+            time_multiplier: [1; MAX_WAYPOINTS + 2],
         }
     }
 }
@@ -532,7 +618,7 @@ struct Tween {
     ease: Ease,
 }
 
-/// `TRotateCameraInfo` without the tracked object.
+/// `TRotateCameraInfo`.
 #[derive(Debug, Clone, Copy, Default)]
 struct Rotation {
     num_frames: i32,
@@ -541,11 +627,16 @@ struct Rotation {
     start: f32,
     end: f32,
     ease: Ease,
+    start_multiplier: i32,
+    end_multiplier: i32,
+    /// `trackObject`: the object and where it was last seen.
+    track: Option<(ObjectId, [f32; 2])>,
 }
 
 /// `W3DView`'s scripted camera state: the view (`m_pos`, `m_angle`,
-/// `m_zoom`, `m_FXPitch`, `m_groundLevel`) and its movements.
-#[derive(Debug, Clone, Default)]
+/// `m_zoom`, `m_FXPitch`, `m_groundLevel`), its movements, the time
+/// multiplier and the freeze.
+#[derive(Debug, Clone)]
 pub struct ScriptCamera {
     pub pos: [f32; 2],
     pub angle: f32,
@@ -562,6 +653,32 @@ pub struct ScriptCamera {
     rotating: bool,
     zooming: Option<Tween>,
     pitching: Option<Tween>,
+    /// `m_timeMultiplier`.
+    pub time_multiplier: i32,
+    /// `m_freezeTimeForCameraMovement`.
+    pub freeze_time: bool,
+}
+
+impl Default for ScriptCamera {
+    fn default() -> Self {
+        Self {
+            pos: [0.0; 2],
+            angle: 0.0,
+            zoom: 0.0,
+            fx_pitch: 0.0,
+            ground: 0.0,
+            offset_z: 0.0,
+            max_height: 0.0,
+            path: PathInfo::default(),
+            moving: false,
+            rotation: Rotation::default(),
+            rotating: false,
+            zooming: None,
+            pitching: None,
+            time_multiplier: 1,
+            freeze_time: false,
+        }
+    }
 }
 
 impl ScriptCamera {
@@ -634,6 +751,9 @@ impl ScriptCamera {
                     start: self.angle,
                     end: self.angle + 2.0 * PI * rotations,
                     ease: Ease::new(ease_in / ms as f32, ease_out / ms as f32),
+                    start_multiplier: self.time_multiplier,
+                    end_multiplier: self.time_multiplier,
+                    track: None,
                 };
                 self.rotating = true;
                 self.moving = false;
@@ -663,6 +783,9 @@ impl ScriptCamera {
                     start: self.angle,
                     end: angle,
                     ease: Ease::new(ease_in / ms as f32, ease_out / ms as f32),
+                    start_multiplier: self.time_multiplier,
+                    end_multiplier: self.time_multiplier,
+                    track: None,
                 };
                 self.rotating = true;
                 self.moving = false;
@@ -702,6 +825,57 @@ impl ScriptCamera {
                     }
                 }
             }
+            CameraOp::RotateTowardObject {
+                id,
+                at,
+                ms,
+                hold_ms,
+                ease_in,
+                ease_out,
+            } => {
+                let ms = ms.max(1);
+                self.rotation = Rotation {
+                    num_frames: (ms / FRAME_MS).max(1),
+                    num_hold_frames: (hold_ms.max(0) / FRAME_MS).max(0),
+                    cur_frame: 0,
+                    // The start and end angles are the last rotation's.
+                    ease: Ease::new(ease_in / ms as f32, ease_out / ms as f32),
+                    start_multiplier: self.time_multiplier,
+                    end_multiplier: self.time_multiplier,
+                    track: Some((id, at)),
+                    ..self.rotation
+                };
+                self.rotating = true;
+                self.moving = false;
+            }
+            CameraOp::LookAt(at) => {
+                // `lookAt` of a point on the ground (the waypoints are).
+                self.pos = at;
+                self.rotating = false;
+                self.moving = false;
+            }
+            CameraOp::TimeMultiplier(n) => self.time_multiplier = n,
+            CameraOp::FinalTimeMultiplier(n) => {
+                // The zoom's and pitch's `endTimeMultiplier` are never read.
+                if self.rotating {
+                    self.rotation.end_multiplier = n;
+                } else if self.moving {
+                    let p = &mut self.path;
+                    let mut cur_distance = 0.0;
+                    for i in 0..p.num_waypoints {
+                        cur_distance += p.way_seg_length[i];
+                        let factor2 = cur_distance / p.total_distance;
+                        let factor1 = 1.0 - factor2;
+                        p.time_multiplier[i + 1] =
+                            (0.5 + p.time_multiplier[i + 1] as f32 * factor1 + n as f32 * factor2)
+                                .floor() as i32;
+                    }
+                } else {
+                    self.time_multiplier = n;
+                }
+            }
+            CameraOp::RollingAverage(n) => self.path.rolling_average_frames = n.max(1),
+            CameraOp::FreezeTime => self.freeze_time = true,
         }
     }
 
@@ -827,6 +1001,7 @@ impl ScriptCamera {
         for i in 0..=n + 1 {
             let factor2 = cur_distance / p.total_distance;
             let factor1 = 1.0 - factor2;
+            p.time_multiplier[i] = self.time_multiplier;
             p.ground_height[i] = ground_now * factor1 + new_ground * factor2;
             cur_distance += p.way_seg_length[i];
         }
@@ -964,8 +1139,9 @@ impl ScriptCamera {
         }
     }
 
-    /// `updateCameraMovements`: one frame of each movement.
-    pub fn step(&mut self) {
+    /// `updateCameraMovements`: one frame of each movement, `object_at`
+    /// where a tracked object is (none once it is gone).
+    pub fn step(&mut self, object_at: &dyn Fn(ObjectId) -> Option<[f32; 2]>) {
         if let Some(z) = &mut self.zooming {
             z.cur_frame += 1;
             if z.cur_frame <= z.num_frames {
@@ -989,18 +1165,46 @@ impl ScriptCamera {
             }
         }
         if self.rotating {
-            let r = &mut self.rotation;
-            r.cur_frame += 1;
-            if r.cur_frame <= r.num_frames {
-                let f = r.ease.at(r.cur_frame as f32 / r.num_frames as f32);
-                self.angle = norm_angle(r.start + (r.end - r.start) * f);
-            }
-            if r.cur_frame >= r.num_frames + r.num_hold_frames {
-                self.rotating = false;
-                self.angle = r.end;
-            }
+            self.rotate_one_frame(object_at);
         } else if self.moving {
             self.move_along_waypoint_path(FRAME_MS);
+        }
+    }
+
+    /// `rotateCameraOneFrame`.
+    fn rotate_one_frame(&mut self, object_at: &dyn Fn(ObjectId) -> Option<[f32; 2]>) {
+        let r = &mut self.rotation;
+        r.cur_frame += 1;
+        // `REAL_TO_INT_FLOOR(0.5 + ...)` of the multiplier's change.
+        let (start, end) = (r.start_multiplier, r.end_multiplier);
+        let multiplier = |factor: f32| start + (0.5 + (end - start) as f32 * factor).floor() as i32;
+        if let Some((id, seen)) = &mut r.track {
+            if r.cur_frame <= r.num_frames + r.num_hold_frames {
+                if let Some(at) = object_at(*id) {
+                    *seen = at;
+                }
+                if let Some(angle) = angle_toward(self.pos, *seen) {
+                    if r.cur_frame <= r.num_frames {
+                        let factor = r.ease.at(r.cur_frame as f32 / r.num_frames as f32);
+                        let diff = norm_angle(angle - self.angle) * factor;
+                        self.angle = norm_angle(self.angle + diff);
+                        self.time_multiplier = multiplier(factor);
+                    } else {
+                        self.angle = angle;
+                    }
+                }
+            }
+        } else if r.cur_frame <= r.num_frames {
+            let factor = r.ease.at(r.cur_frame as f32 / r.num_frames as f32);
+            self.angle = norm_angle(r.start + (r.end - r.start) * factor);
+            self.time_multiplier = multiplier(factor);
+        }
+        if r.cur_frame >= r.num_frames + r.num_hold_frames {
+            self.rotating = false;
+            self.freeze_time = false;
+            if r.track.is_none() {
+                self.angle = r.end;
+            }
         }
     }
 
@@ -1011,6 +1215,7 @@ impl ScriptCamera {
         let n = p.num_waypoints;
         if p.elapsed_ms > p.total_time_ms {
             self.moving = false;
+            self.freeze_time = false;
             self.angle = p.camera_angle[n];
             self.ground = p.ground_height[n];
             self.pos = p.waypoints[n];
@@ -1053,6 +1258,9 @@ impl ScriptCamera {
         let angle = norm_angle(angle1 * factor1 + angle2 * factor2);
         let delta_angle = norm_angle(angle - self.angle);
         self.angle = norm_angle(self.angle + avg_factor * delta_angle);
+        let multiplier =
+            p.time_multiplier[s] as f32 * factor1 + p.time_multiplier[s + 1] as f32 * factor2;
+        self.time_multiplier = (0.5 + multiplier).floor() as i32;
         self.ground = p.ground_height[s] * factor1 + p.ground_height[s + 1] * factor2;
         let w = &p.waypoints;
         let (start, mid, end);
@@ -1078,6 +1286,128 @@ impl ScriptCamera {
                 + factor * (end[1] - start[1])
                 + (1.0 - factor) * factor * (mid[1] - end[1] + mid[1] - start[1]),
         ];
+    }
+}
+
+/// The window's camera as the scripted camera holds it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ViewPose {
+    pub target: [f32; 2],
+    pub yaw: f32,
+    pub ground: f32,
+    /// The height above the ground.
+    pub height: f32,
+    pub fx_pitch: f32,
+}
+
+/// The logic thread's `TheTacticalView`: the scripted camera the script
+/// engine moves, freezes and asks about.
+#[derive(Debug)]
+pub struct LogicView {
+    pub camera: ScriptCamera,
+    grid: HeightGrid,
+    /// The last pose given to the window, counted.
+    serial: u64,
+    /// An action changed the camera since.
+    touched: bool,
+    /// `W3DDisplay::draw`'s `timeMultiplierCounter`.
+    multiplier_counter: i32,
+    /// The music track playing and the times it has played through.
+    pub music: Option<(Vec<u8>, i32)>,
+}
+
+impl LogicView {
+    /// The view of a map with `grid`, the camera's `m_cameraOffset.z` and
+    /// `m_maxHeightAboveGround`.
+    pub fn new(grid: HeightGrid, offset_z: f32, max_height: f32) -> Self {
+        Self {
+            camera: ScriptCamera {
+                offset_z: offset_z.max(1.0),
+                max_height,
+                ..ScriptCamera::default()
+            },
+            grid,
+            serial: 0,
+            touched: false,
+            multiplier_counter: 1,
+            music: None,
+        }
+    }
+
+    /// A client update before the logic's: with a time multiplier only
+    /// every few are drawn, and a drawn one moves the camera a frame. The
+    /// window's camera, given with the last pose it took, is where the
+    /// camera stands when no script moves it. The pose for the window,
+    /// counted, when the scripts moved the camera.
+    pub fn update(
+        &mut self,
+        window: Option<(u64, ViewPose)>,
+        object_at: &dyn Fn(ObjectId) -> Option<[f32; 2]>,
+    ) -> Option<(u64, ViewPose)> {
+        let c = &mut self.camera;
+        if let Some((serial, pose)) = window {
+            if serial == self.serial && !c.busy() && !self.touched {
+                c.pos = pose.target;
+                c.angle = pose.yaw;
+                c.ground = pose.ground;
+                c.zoom = (pose.height + pose.ground) / c.offset_z;
+                c.fx_pitch = pose.fx_pitch;
+            }
+        }
+        if c.time_multiplier > 1 {
+            self.multiplier_counter -= 1;
+            if self.multiplier_counter > 1 {
+                return None;
+            }
+            self.multiplier_counter = c.time_multiplier;
+        }
+        let was_busy = c.busy();
+        c.step(object_at);
+        if !(was_busy || self.touched || c.busy()) {
+            return None;
+        }
+        self.touched = false;
+        self.serial += 1;
+        Some((
+            self.serial,
+            ViewPose {
+                target: c.pos,
+                yaw: c.angle,
+                ground: c.ground,
+                height: c.offset_z * c.zoom - c.ground,
+                fx_pitch: c.fx_pitch,
+            },
+        ))
+    }
+
+    /// `getTimeMultiplier`: the logic runs this many frames a drawn one.
+    pub fn time_multiplier(&self) -> i32 {
+        self.camera.time_multiplier.max(1)
+    }
+}
+
+impl ScriptView for LogicView {
+    fn action(&mut self, action: &ScriptAction, list: &ObjectList, ctx: &NewObjectContext<'_>) {
+        if let Some(op) = camera_op(action, list, ctx) {
+            self.camera.apply(&op, &self.grid);
+            self.touched = true;
+        }
+    }
+
+    fn is_time_frozen(&self) -> bool {
+        self.camera.freeze_time
+    }
+
+    fn is_camera_movement_finished(&self) -> bool {
+        !self.camera.busy()
+    }
+
+    /// `MilesAudioManager::hasMusicTrackCompleted`: the track plays and
+    /// has played through that often.
+    fn has_music_track_completed(&self, track: &[u8], times: i32) -> bool {
+        self.music
+            .as_ref()
+            .is_some_and(|(playing, completed)| playing == track && *completed >= times)
     }
 }
 
@@ -1160,7 +1490,6 @@ pub struct Popup {
 /// The window's share of what the scripts set.
 #[derive(Debug, Clone)]
 pub struct ScriptUi {
-    pub camera: ScriptCamera,
     /// `TheDisplay->isLetterBoxed`, and when it last changed.
     letterbox: bool,
     letterbox_since: Option<Instant>,
@@ -1179,7 +1508,6 @@ pub struct ScriptUi {
 impl Default for ScriptUi {
     fn default() -> Self {
         Self {
-            camera: ScriptCamera::default(),
             letterbox: false,
             letterbox_since: None,
             letterbox_level: 0.0,
@@ -1236,11 +1564,9 @@ impl ScriptUi {
         &mut self,
         event: &ScriptEvent,
         frame: u32,
-        grid: &HeightGrid,
         fetch: &dyn Fn(&[u8]) -> Option<String>,
     ) -> Option<Request> {
         match event {
-            ScriptEvent::Camera(op) => self.camera.apply(op, grid),
             ScriptEvent::Letterbox(on) => {
                 if *on != self.letterbox {
                     self.letterbox = *on;
@@ -1357,10 +1683,9 @@ impl ScriptUi {
         }
     }
 
-    /// After the frame's events: the camera moves a frame and the
-    /// subtitle types on (`InGameUI::update`). Whether a letter was typed.
+    /// After the frame's events: the subtitle types on
+    /// (`InGameUI::update`). Whether a letter was typed.
     pub fn end_frame(&mut self, frame: u32) -> bool {
-        self.camera.step();
         let Some(c) = &mut self.caption else {
             return false;
         };
@@ -1594,10 +1919,10 @@ mod tests {
             &grid,
         );
         assert!(c.busy());
-        c.step();
+        c.step(&|_| None);
         assert!(c.pos[0] > 0.0 && c.pos[0] < 300.0);
         for _ in 0..40 {
-            c.step();
+            c.step(&|_| None);
         }
         assert!(!c.busy());
         assert_eq!(c.pos, [300.0, 0.0]);
@@ -1619,12 +1944,116 @@ mod tests {
             },
             &grid,
         );
-        c.step();
+        c.step(&|_| None);
         assert_eq!(c.pos, [100.0, 100.0]);
         // Looking north is the default angle.
         assert!(c.angle.abs() < 1e-4);
         assert_eq!(c.fx_pitch, 0.5);
         assert!((c.zoom - (10.0 + 310.0) / 232.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_frozen_path_holds_time_until_it_ends_and_sets_its_multiplier() {
+        let grid = flat();
+        let mut c = camera();
+        c.apply(
+            &CameraOp::AlongPath {
+                points: vec![[0.0, 0.0], [200.0, 0.0], [400.0, 0.0]],
+                ms: 1000,
+                shutter_ms: 0,
+                ease_in: 0.0,
+                ease_out: 0.0,
+            },
+            &grid,
+        );
+        c.apply(&CameraOp::FreezeTime, &grid);
+        c.apply(&CameraOp::FinalTimeMultiplier(4), &grid);
+        assert!(c.freeze_time && c.busy());
+        let mut frames = 0;
+        let mut fastest = 1;
+        while c.busy() {
+            c.step(&|_| None);
+            fastest = fastest.max(c.time_multiplier);
+            frames += 1;
+        }
+        // 1000 ms of 33 ms frames, and the frame past the end.
+        assert_eq!(frames, 31);
+        assert!(!c.freeze_time);
+        assert_eq!(fastest, 4);
+        // A multiplier with no movement is set at once.
+        c.apply(&CameraOp::FinalTimeMultiplier(2), &grid);
+        assert_eq!(c.time_multiplier, 2);
+    }
+
+    #[test]
+    fn a_rotation_toward_an_object_follows_it_and_holds() {
+        let grid = flat();
+        let mut c = camera();
+        c.apply(
+            &CameraOp::RotateTowardObject {
+                id: 7,
+                at: [0.0, 100.0],
+                ms: 330,
+                hold_ms: 330,
+                ease_in: 0.0,
+                ease_out: 0.0,
+            },
+            &grid,
+        );
+        c.apply(&CameraOp::FreezeTime, &grid);
+        // The object has moved east: the camera turns to it.
+        let east = |_| Some([100.0, 0.0]);
+        for _ in 0..10 {
+            c.step(&east);
+        }
+        assert!(c.busy());
+        assert!((c.angle - angle_toward([0.0, 0.0], [100.0, 0.0]).unwrap()).abs() < 1e-4);
+        for _ in 0..10 {
+            c.step(&east);
+        }
+        assert!(!c.busy() && !c.freeze_time);
+    }
+
+    #[test]
+    fn the_view_moves_the_camera_only_on_drawn_frames_under_a_multiplier() {
+        let mut v = LogicView::new(flat(), 232.0, 310.0);
+        let pose = ViewPose {
+            target: [0.0, 0.0],
+            yaw: 0.0,
+            ground: 10.0,
+            height: 222.0,
+            fx_pitch: 1.0,
+        };
+        // An idle camera gives the window nothing.
+        assert_eq!(v.update(Some((0, pose)), &|_| None), None);
+        v.camera
+            .apply(&CameraOp::TimeMultiplier(3), &v.grid.clone());
+        v.camera.apply(
+            &CameraOp::MoveTo {
+                to: [300.0, 0.0],
+                ms: 1000,
+                ease_in: 0.0,
+                ease_out: 0.0,
+            },
+            &v.grid.clone(),
+        );
+        let drawn: Vec<bool> = (0..6)
+            .map(|_| v.update(Some((0, pose)), &|_| None).is_some())
+            .collect();
+        // `timeMultiplierCounter` draws every other frame at 3.
+        assert_eq!(drawn, [true, false, true, false, true, false]);
+        assert_eq!(v.time_multiplier(), 3);
+    }
+
+    #[test]
+    fn a_track_has_completed_once_it_played_through_that_often() {
+        let mut v = LogicView::new(flat(), 232.0, 310.0);
+        assert!(!v.has_music_track_completed(b"Track", 0));
+        v.music = Some((b"Track".to_vec(), 1));
+        assert!(v.has_music_track_completed(b"Track", 0));
+        assert!(v.has_music_track_completed(b"Track", 1));
+        assert!(!v.has_music_track_completed(b"Track", 2));
+        assert!(!v.has_music_track_completed(b"Other", 0));
     }
 
     #[test]
@@ -1643,14 +2072,12 @@ mod tests {
     fn the_caption_types_a_letter_every_other_frame() {
         let mut ui = ScriptUi::default();
         let text = |_: &[u8]| Some("AB\nC".to_owned());
-        let grid = flat();
         ui.apply(
             &ScriptEvent::Caption {
                 label: b"MAP:X".to_vec(),
                 ms: 5000,
             },
             100,
-            &grid,
             &text,
         );
         // The first letter waits for `MilitaryCaptionDelayMS`.

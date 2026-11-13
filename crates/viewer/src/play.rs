@@ -84,15 +84,18 @@ use iron_dunes_logic::object::{
 };
 use iron_dunes_logic::partition::CellShroudStatus;
 use iron_dunes_logic::player::Relationship;
+use iron_dunes_logic::script_engine::ViewHook;
 use iron_dunes_logic::weapon::WeaponStatus;
 use iron_dunes_tools::headless::{
     run_campaign_game, run_skirmish_game, run_skirmish_with, CampaignGame, GameSetup, InstallPaths,
     LiveFrame, ScenarioOptions, Seat, SkirmishGame, SkirmishOptions,
 };
 use iron_dunes_viewer::{player_rgb, Image, MAP_XY_FACTOR};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
@@ -345,8 +348,13 @@ struct Snapshot {
     /// `Radar::getLastEventLoc`, from the audio engine's radar events.
     last_radar_event: Option<[f32; 2]>,
     /// The client's script actions since the last snapshot the window
-    /// took, by the logic frame that gave them.
-    script: Vec<(u32, script_ui::ScriptEvent)>,
+    /// took, by the client update that gave them.
+    script: Vec<(u64, script_ui::ScriptEvent)>,
+    /// The client updates since the last snapshot the window took, with
+    /// their logic frames: a frame frozen for a camera movement has many.
+    script_ticks: Vec<(u64, u32)>,
+    /// The scripted camera's pose, counted, when the scripts moved it.
+    camera: Option<(u64, script_ui::ViewPose)>,
     /// The script counters, for the named timers.
     counters: Vec<(Vec<u8>, i32)>,
     /// The local player's `getSkillPoints`, which a campaign carries to
@@ -411,6 +419,8 @@ struct Shared {
     /// The score screen's `ButtonContinue`: the mission
     /// `startNextCampaignGame` starts once this game has ended.
     next_campaign: Mutex<Option<CampaignGame>>,
+    /// The window's camera, with the last scripted pose it took.
+    view_pose: Mutex<Option<(u64, script_ui::ViewPose)>>,
 }
 
 /// `OBJECT_STATUS_SOLD`.
@@ -923,6 +933,8 @@ fn snapshot(
         drawables,
         last_radar_event: None,
         script: Vec::new(),
+        script_ticks: Vec::new(),
+        camera: None,
         counters: list.scripts.as_ref().map_or(Vec::new(), |s| {
             s.counters
                 .iter()
@@ -1227,6 +1239,9 @@ fn publish(shared: &Shared, loaders: &mut Loaders, mut shot: Snapshot) {
         shot.events = old.events;
         old.script.append(&mut shot.script);
         shot.script = old.script;
+        old.script_ticks.append(&mut shot.script_ticks);
+        shot.script_ticks = old.script_ticks;
+        shot.camera = shot.camera.or(old.camera);
     }
     status
         .new_textures
@@ -1403,6 +1418,9 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
         shared.voices.clone(),
     );
     let mut have_map = false;
+    // The scripts' `TheTacticalView`, and the client updates so far.
+    let mut view: Option<Rc<RefCell<script_ui::LogicView>>> = None;
+    let mut tick: u64 = 0;
     let mut decided: Option<u32> = None;
     let mut due = Instant::now();
     // The shell's game names its computers by their slots; the command
@@ -1424,6 +1442,12 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
             }
             let started = Instant::now();
             let map = build_map(frame, &mut fs, &mut loaders.library, camera);
+            let logic_view = Rc::new(RefCell::new(script_ui::LogicView::new(
+                map.grid.clone(),
+                camera[4],
+                camera[3],
+            )));
+            view = Some(logic_view.clone());
             eprintln!(
                 "terrain: {} cells ({:.1}s); you are player {}, the computer {}",
                 map.mesh.indices.len() / 6,
@@ -1432,9 +1456,11 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
                 frame.computer
             );
             *lock(&shared.human) = Some(frame.human);
-            // The window takes the scripts' client actions.
+            // The window takes the scripts' client actions, and the view
+            // their camera.
             if let Some(scripts) = frame.list.scripts.as_mut() {
                 scripts.client_actions = Some(Vec::new());
+                scripts.view = Some(ViewHook(logic_view));
             }
             if args.audio_wav.is_some() {
                 eprintln!("audio: the recording starts at frame {}", frame.ctx.frame);
@@ -1476,7 +1502,12 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
             wait_to_leave(shared);
             return Ok(false);
         };
-        due += Duration::from_secs_f64(1.0 / (f64::from(args.fps.max(1)) * f64::from(speed)));
+        // Under a time multiplier the logic runs that many frames a drawn
+        // one, the limit (`minTime`) on the drawn ones.
+        let multiplier = view.as_ref().map_or(1, |v| v.borrow().time_multiplier());
+        due += Duration::from_secs_f64(
+            1.0 / (f64::from(args.fps.max(1)) * f64::from(speed) * f64::from(multiplier)),
+        );
         let now = Instant::now();
         if due > now {
             std::thread::sleep(due - now);
@@ -1535,13 +1566,28 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
             .map(std::mem::take)
             .unwrap_or_default();
         let (script, sounds) = script_ui::resolve(&actions, frame.list, frame.ctx);
+        // The client's update before the logic's: the scripted camera moves.
+        tick += 1;
+        let pose = view.as_ref().and_then(|v| {
+            let list = &*frame.list;
+            let object_at = |id| {
+                list.find(id)
+                    .map(|i| [list.objects[i].position[0], list.objects[i].position[1]])
+            };
+            v.borrow_mut().update(*lock(&shared.view_pose), &object_at)
+        });
         if let Some(audio) = &mut audio {
             audio.script_sounds(&sounds, frame.human);
             audio.frame(frame.list, frame.ctx, frame.human);
+            if let Some(v) = &view {
+                v.borrow_mut().music = audio.music_status();
+            }
         }
         let query = *lock(&shared.placement);
         let mut shot = snapshot(frame, &mut fs, &mut loaders, query, false);
-        shot.script = script.into_iter().map(|e| (frame.ctx.frame, e)).collect();
+        shot.script = script.into_iter().map(|e| (tick, e)).collect();
+        shot.script_ticks = vec![(tick, frame.ctx.frame)];
+        shot.camera = pose;
         shot.last_radar_event = audio.as_ref().and_then(|a| a.last_radar_event());
         shot.events = events;
         shot.hint = hint;
@@ -2088,34 +2134,27 @@ struct App {
     /// `Campaign.ini` and the challenge generals, for the score screen's
     /// next mission.
     campaigns: crate::campaign::Campaigns,
-    /// What the map's scripts set in the client, and the last logic frame
-    /// it has run.
+    /// What the map's scripts set in the client, the last client update
+    /// it has run and the last scripted camera pose taken.
     script_ui: script_ui::ScriptUi,
-    script_frame: u32,
+    script_tick: u64,
+    pose_serial: u64,
 }
 
 impl App {
-    /// The scripts' client actions up to logic frame `frame`, a frame at a
-    /// time: the fade, the frame's actions, then the camera and the
-    /// subtitle (`ScriptEngine::update`, then the client's update).
-    fn script_frames(&mut self, mut events: Vec<(u32, script_ui::ScriptEvent)>, frame: u32) {
-        let Some(camera) = self.camera else {
+    /// The scripts' client actions, a client update at a time: the fade,
+    /// the update's actions, then the subtitle (`ScriptEngine::update`,
+    /// then the client's update); then the scripted camera's last pose.
+    fn script_frames(
+        &mut self,
+        mut events: Vec<(u64, script_ui::ScriptEvent)>,
+        ticks: Vec<(u64, u32)>,
+        pose: Option<(u64, script_ui::ViewPose)>,
+    ) {
+        if self.camera.is_none() {
             return;
-        };
+        }
         let ui = &mut self.script_ui;
-        let was_busy = ui.camera.busy();
-        let moves = events
-            .iter()
-            .any(|(_, e)| matches!(e, script_ui::ScriptEvent::Camera(_)));
-        // The view as `W3DView` holds it.
-        let sc = &mut ui.camera;
-        sc.offset_z = self.defaults[4].max(1.0);
-        sc.max_height = self.defaults[3];
-        sc.pos = camera.target;
-        sc.angle = camera.yaw;
-        sc.ground = camera.ground;
-        sc.zoom = (camera.height + camera.ground) / sc.offset_z;
-        sc.fx_pitch = camera.fx_pitch;
         let input_before = ui.input_enabled;
         let text = &self.text;
         let fetch = |label: &[u8]| {
@@ -2123,30 +2162,47 @@ impl App {
             found.then(|| String::from_utf16_lossy(&s))
         };
         let mut requests = Vec::new();
-        events.sort_by_key(|(f, _)| *f);
+        events.sort_by_key(|(t, _)| *t);
         let mut queued = events.into_iter().peekable();
-        for f in self.script_frame + 1..=frame.max(self.script_frame) {
+        let mut frame = 0;
+        for (t, f) in ticks {
+            if t <= self.script_tick {
+                continue;
+            }
+            frame = f;
             ui.begin_frame();
-            while let Some((_, event)) = queued.next_if(|(at, _)| *at <= f) {
-                requests.extend(ui.apply(&event, f, &self.grid, &fetch));
+            while let Some((_, event)) = queued.next_if(|(at, _)| *at <= t) {
+                requests.extend(ui.apply(&event, f, &fetch));
             }
             if ui.end_frame(f) {
                 requests.push(script_ui::Request::Typing);
             }
+            self.script_tick = t;
         }
         for (_, event) in queued {
-            requests.extend(ui.apply(&event, frame, &self.grid, &fetch));
+            requests.extend(ui.apply(&event, frame, &fetch));
         }
-        self.script_frame = self.script_frame.max(frame);
-        if was_busy || moves || ui.camera.busy() {
-            let sc = &ui.camera;
+        if let Some((serial, pose)) = pose.filter(|(s, _)| *s > self.pose_serial) {
+            self.pose_serial = serial;
             if let Some(camera) = &mut self.camera {
-                camera.target = sc.pos;
-                camera.yaw = sc.angle;
-                camera.ground = sc.ground;
-                camera.height = sc.offset_z * sc.zoom - sc.ground;
-                camera.fx_pitch = sc.fx_pitch;
+                camera.target = pose.target;
+                camera.yaw = pose.yaw;
+                camera.ground = pose.ground;
+                camera.height = pose.height;
+                camera.fx_pitch = pose.fx_pitch;
             }
+        }
+        if let Some(c) = self.camera {
+            *lock(&self.shared.view_pose) = Some((
+                self.pose_serial,
+                script_ui::ViewPose {
+                    target: c.target,
+                    yaw: c.yaw,
+                    ground: c.ground,
+                    height: c.height,
+                    fx_pitch: c.fx_pitch,
+                },
+            ));
         }
         let input = ui.input_enabled;
         if input != input_before {
@@ -4627,7 +4683,9 @@ impl App {
         self.exited = false;
         self.menus.close();
         self.script_ui = script_ui::ScriptUi::default();
-        self.script_frame = 0;
+        self.script_tick = 0;
+        self.pose_serial = 0;
+        *lock(&self.shared.view_pose) = None;
         if let Some(window) = &self.window {
             window.set_cursor_visible(true);
         }
@@ -5006,10 +5064,11 @@ impl ApplicationHandler for App {
         if let Some(mut latest) = latest {
             let events = std::mem::take(&mut latest.events);
             let script = std::mem::take(&mut latest.script);
-            let frame = latest.frame;
+            let ticks = std::mem::take(&mut latest.script_ticks);
+            let pose = latest.camera.take();
             self.latest = Some(latest);
             self.context_events(events);
-            self.script_frames(script, frame);
+            self.script_frames(script, ticks, pose);
             // The ghost's models join the frame's while placing.
             let ghost = self
                 .placement_answer()
@@ -5423,6 +5482,7 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         restart_game: Mutex::new(None),
         campaign: Mutex::new(None),
         next_campaign: Mutex::new(None),
+        view_pose: Mutex::new(None),
     });
     let autotest = args.autotest.map(|frames| Autotest {
         frames,
@@ -5684,7 +5744,8 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         record_frames,
         campaigns,
         script_ui: script_ui::ScriptUi::default(),
-        script_frame: 0,
+        script_tick: 0,
+        pose_serial: 0,
     };
     event_loop
         .run_app(&mut app)
