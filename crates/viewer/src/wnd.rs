@@ -59,6 +59,8 @@ pub struct Window {
     pub draw: [Vec<Draw>; 3],
     /// `COMBOBOXDATA`'s `MAXDISPLAY`.
     pub max_display: usize,
+    /// `SLIDERDATA`'s `MINVALUE` and `MAXVALUE`.
+    pub slider: [i32; 2],
 }
 
 const UNDEFINED: [u8; 4] = [255, 255, 255, 0];
@@ -182,6 +184,13 @@ pub fn parse(text: &str) -> Vec<Window> {
             if let Some(&n) = numbers_after(s, "MAXDISPLAY:").first() {
                 w.max_display = n.max(1) as usize;
             }
+        } else if s.starts_with("SLIDERDATA =") {
+            if let (Some(&lo), Some(&hi)) = (
+                numbers_after(s, "MINVALUE:").first(),
+                numbers_after(s, "MAXVALUE:").first(),
+            ) {
+                w.slider = [lo, hi];
+            }
         } else if s.starts_with("FONT =") {
             w.font_size = numbers_after(s, "SIZE:").first().copied().unwrap_or(0);
         } else if let Some(d) = s.strip_prefix("ENABLEDDRAWDATA =") {
@@ -214,6 +223,13 @@ pub struct State {
     pub scroll: usize,
     /// An image drawn over the window (a map preview).
     pub picture: Option<ImageRef>,
+    /// `winSetPosition`: the top left in the creation resolution, over the
+    /// script's.
+    pub position: Option<[i32; 2]>,
+    /// `GadgetComboBoxSetItemData`: each entry's value.
+    pub item_data: Vec<i32>,
+    /// `GadgetSliderSetPosition`.
+    pub value: i32,
 }
 
 /// A loaded layout: its windows, their images and labels, and their state.
@@ -321,7 +337,11 @@ impl Layout {
         let w = &self.windows[i];
         let sx = width / w.resolution[0].max(1) as f32;
         let sy = height / w.resolution[1].max(1) as f32;
-        let [x0, y0, x1, y1] = w.rect;
+        let [mut x0, mut y0, mut x1, mut y1] = w.rect;
+        if let Some([px, py]) = self.state[i].position {
+            (x1, y1) = (px + x1 - x0, py + y1 - y0);
+            (x0, y0) = (px, py);
+        }
         let x = (x0 as f32 * sx).trunc();
         let y = (y0 as f32 * sy).trunc();
         [
@@ -340,7 +360,13 @@ impl Layout {
     fn control(&self, i: usize) -> bool {
         matches!(
             self.windows[i].kind.as_str(),
-            "PUSHBUTTON" | "CHECKBOX" | "RADIOBUTTON" | "COMBOBOX" | "SCROLLLISTBOX" | "ENTRYFIELD"
+            "PUSHBUTTON"
+                | "CHECKBOX"
+                | "RADIOBUTTON"
+                | "COMBOBOX"
+                | "SCROLLLISTBOX"
+                | "ENTRYFIELD"
+                | "HORZSLIDER"
         )
     }
 
@@ -457,6 +483,68 @@ impl Layout {
             at += pw;
         }
         true
+    }
+
+    /// A slider's value from a click at `x` across its rectangle.
+    pub fn slider_value_at(&self, i: usize, x: f32, width: f32, height: f32) -> i32 {
+        let [lo, hi] = self.windows[i].slider;
+        let r = self.rect(i, width, height);
+        let t = ((x - r[0]) / r[2].max(1.0)).clamp(0.0, 1.0);
+        lo + (t * (hi - lo) as f32).round() as i32
+    }
+
+    /// `W3DGadgetHorizontalSliderImageDraw`: a row of square boxes of the
+    /// disabled left image's width (at 800 wide), filled up to the value
+    /// with that image and blank after with the disabled right one, over a
+    /// row of the hilite image when the slider is hilited.
+    fn slider(&self, frame: &mut HudFrame, i: usize, hilited: bool, r: [f32; 4], width: f32) {
+        let w = &self.windows[i];
+        let (Some((fill, fill_size)), Some((blank, _))) = (
+            self.image(w.draw[DISABLED].first()),
+            self.image(w.draw[DISABLED].get(1)),
+        ) else {
+            return;
+        };
+        let highlight = self.image(w.draw[HILITE].first());
+        let x_multi = width / 800.0;
+        let box_width = (fill_size[0] * x_multi).trunc() as i32;
+        if box_width <= 0 {
+            return;
+        }
+        let padding = 2;
+        let [lo, hi] = w.slider;
+        let position = self.state[i].value;
+        let (ox, oy, sw) = (r[0] as i32, r[1] as i32, r[2] as i32);
+        let percent = (position - lo) as f32 / (hi - lo).max(1) as f32;
+        let max_selected = ox + (percent * sw as f32) as i32;
+        let (mut start, mut end) = (ox, ox + box_width);
+        let (mut boxes, mut selected) = (0, 0);
+        while end < ox + sw {
+            if start <= max_selected && end < ox + sw && position != lo {
+                selected += 1;
+            }
+            start = end + padding;
+            end = start + box_width;
+            boxes += 1;
+        }
+        let covered = end - ox - box_width;
+        let origin_x = ox + (sw - covered) / 2;
+        if hilited {
+            if let Some((image, _)) = highlight {
+                let (hx, hy) = (-(box_width + padding) / 2, box_width / 3);
+                for k in 0..=boxes {
+                    let x = origin_x + hx + k * (box_width + padding);
+                    let s = (box_width + padding) as f32;
+                    frame.image(&image, x as f32, (oy + hy) as f32, s, s, [1.0; 4]);
+                }
+            }
+        }
+        for k in 0..boxes {
+            let x = origin_x + k * (box_width + padding);
+            let image = if k < selected { &fill } else { &blank };
+            let b = box_width as f32;
+            frame.image(image, x as f32, oy as f32, b, b, [1.0; 4]);
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -599,6 +687,9 @@ impl Layout {
                         }
                         self.text(frame, i, row, t, *c, false, height);
                     }
+                }
+                "HORZSLIDER" if w.image_status => {
+                    self.slider(frame, i, which == HILITE, r, width);
                 }
                 _ => {
                     self.plain(frame, list.first(), w.image_status, r);

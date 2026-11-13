@@ -85,7 +85,8 @@ use iron_dunes_logic::partition::CellShroudStatus;
 use iron_dunes_logic::player::Relationship;
 use iron_dunes_logic::weapon::WeaponStatus;
 use iron_dunes_tools::headless::{
-    run_skirmish_with, GameSetup, InstallPaths, LiveFrame, ScenarioOptions, Seat, SkirmishOptions,
+    run_skirmish_game, run_skirmish_with, GameSetup, InstallPaths, LiveFrame, ScenarioOptions,
+    Seat, SkirmishGame, SkirmishOptions,
 };
 use iron_dunes_viewer::{player_rgb, Image, MAP_XY_FACTOR};
 use std::collections::{HashMap, HashSet};
@@ -160,8 +161,13 @@ pub struct PlayArgs {
     /// `--record-frames a-b,c-d`: the logic frames to record (all when
     /// empty).
     pub record_frames: Vec<(u32, u32)>,
-    /// The shell's colours and starting cash (none from the command line).
+    /// The command line's colours and starting cash (the defaults).
     pub game_setup: GameSetup,
+    /// The shell's game, from its `GameInfo`, in place of the command
+    /// line's sides.
+    pub skirmish: Option<Box<SkirmishGame>>,
+    /// Logic frames a second: the shell's game speed, else 30.
+    pub fps: u32,
 }
 
 impl PlayArgs {
@@ -901,7 +907,8 @@ fn snapshot(
 /// (`GameSlot::setState`): the human's `SkirmishPreferences::getUserName`,
 /// which without a `Skirmish.ini` is the machine's name
 /// (`IPEnumeration::getMachineName`), and the computer's `GUI:EasyAI`,
-/// `GUI:MediumAI` or `GUI:HardAI`. Other players keep their own.
+/// `GUI:MediumAI` or `GUI:HardAI` (a negative `difficulty`: the shell's
+/// game, whose slots name every computer). Other players keep their own.
 fn player_names(
     ctx: &NewObjectContext<'_>,
     human: usize,
@@ -916,7 +923,7 @@ fn player_names(
         .map(|(i, p)| {
             if i == human {
                 machine_name().unwrap_or_else(|| String::from_utf16_lossy(&p.display_name))
-            } else if i == computer {
+            } else if i == computer && difficulty >= 0 {
                 let label: &[u8] = match difficulty {
                     0 => b"GUI:EasyAI",
                     2 => b"GUI:HardAI",
@@ -1188,7 +1195,12 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
     let mut have_map = false;
     let mut decided: Option<u32> = None;
     let mut due = Instant::now();
-    let summary = run_skirmish_with(&paths, &options, &args.game_setup, |frame| {
+    // The shell's game names its computers by their slots; the command
+    // line's one computer is named by its difficulty.
+    if args.skirmish.is_some() {
+        loaders.difficulty = -1;
+    }
+    let on_frame = |frame: &mut LiveFrame<'_, '_>| {
         if !have_map {
             have_map = true;
             let started = Instant::now();
@@ -1225,7 +1237,7 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
             std::thread::sleep(Duration::from_millis(5));
             due = Instant::now();
         };
-        due += Duration::from_secs_f64(1.0 / (30.0 * f64::from(speed)));
+        due += Duration::from_secs_f64(1.0 / (f64::from(args.fps.max(1)) * f64::from(speed)));
         let now = Instant::now();
         if due > now {
             std::thread::sleep(due - now);
@@ -1246,15 +1258,30 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
             frame.commands.append(message);
         }
         if args.debug_kill_enemy == Some(frame.ctx.frame) {
-            // The computer resigns as a quitting player does: its own
+            // The computers resign as quitting players do: each one's own
             // `MSG_SELF_DESTRUCT(transferAssets = false)`.
-            let mut m = GameMessage::new(MSG_SELF_DESTRUCT, frame.computer as i32);
-            m.append_boolean_argument(false);
-            eprintln!(
-                "debug: player {} resigns at frame {}",
-                frame.computer, frame.ctx.frame
-            );
-            frame.commands.append(m);
+            let mut quitting = vec![frame.computer];
+            if let Some(game) = &args.skirmish {
+                quitting = (0..game.game_info.slots.len())
+                    .filter(|&s| s != game.local_slot && game.game_info.slots[s].is_occupied())
+                    .filter_map(|s| {
+                        let key = frame
+                            .ctx
+                            .name_keys
+                            .name_to_key(format!("player{s}").as_bytes());
+                        frame.ctx.players.find_player_with_name_key(key)
+                    })
+                    .collect();
+            }
+            for player in quitting {
+                let mut m = GameMessage::new(MSG_SELF_DESTRUCT, player as i32);
+                m.append_boolean_argument(false);
+                eprintln!(
+                    "debug: player {player} resigns at frame {}",
+                    frame.ctx.frame
+                );
+                frame.commands.append(m);
+            }
         }
         if let Some(audio) = &mut audio {
             audio.frame(frame.list, frame.ctx, frame.human);
@@ -1325,7 +1352,11 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
             return Ok(false);
         }
         Ok(true)
-    });
+    };
+    let summary = match &args.skirmish {
+        Some(game) => run_skirmish_game(&paths, game, on_frame),
+        None => run_skirmish_with(&paths, &options, &args.game_setup, on_frame),
+    };
     if let Some(audio) = audio {
         audio.finish();
     }
@@ -3871,6 +3902,9 @@ impl App {
         }
         if scripted && stage + 1 < SHOTS.len() && !self.replayed {
             self.setup_shot += 1;
+            if stage == 0 {
+                setup.script_seats();
+            }
             setup.screen = if stage == 0 {
                 crate::setup::Screen::Options
             } else {
@@ -3883,8 +3917,11 @@ impl App {
             self.setup_shot = SHOTS.len() as u8;
             setup.screen = crate::setup::Screen::Options;
             if let Some(crate::setup::Action::Start(choice)) = setup.start() {
-                eprintln!("setup: starting {} as {}", choice.map, choice.faction);
-                *lock(&self.shared.setup) = Some(choice);
+                eprintln!(
+                    "setup: starting {}",
+                    String::from_utf8_lossy(&choice.game.game_info.map)
+                );
+                *lock(&self.shared.setup) = Some(*choice);
             }
         }
         Ok(())
@@ -3963,7 +4000,7 @@ impl App {
     fn setup_action(&mut self, action: Option<crate::setup::Action>, event_loop: &ActiveEventLoop) {
         match action {
             Some(crate::setup::Action::Start(choice)) => {
-                *lock(&self.shared.setup) = Some(choice);
+                *lock(&self.shared.setup) = Some(*choice);
             }
             Some(crate::setup::Action::Quit) => {
                 lock(&self.shared.control).quit = true;
@@ -4481,6 +4518,19 @@ impl ApplicationHandler for App {
             }
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
+                button: MouseButton::Right,
+                ..
+            } if self.setup.is_some() && self.camera.is_none() && !self.scripted() => {
+                let size = self.renderer.as_ref().map(|r| r.size());
+                if let (Some(setup), Some((w, h))) = (&mut self.setup, size) {
+                    setup.right_click(self.cursor, w as f32, h as f32);
+                    if let Some(window) = &self.window {
+                        window.request_redraw();
+                    }
+                }
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
                 button: MouseButton::Left,
                 ..
             } if self.score_shown() && !self.scripted() => {
@@ -4677,6 +4727,7 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
             &args.faction,
             &args.ai_faction,
             args.difficulty,
+            args.seed,
         )
     });
     let screenshot = args.screenshot.clone();
@@ -4726,14 +4777,10 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
                             played.join("\n")
                         });
                     };
-                    args.map = Some(choice.map);
-                    args.faction = choice.faction;
-                    args.ai_faction = choice.ai_faction;
-                    args.difficulty = choice.difficulty;
-                    args.game_setup = GameSetup {
-                        colors: choice.colors,
-                        starting_cash: choice.starting_cash,
-                    };
+                    args.map =
+                        Some(String::from_utf8_lossy(&choice.game.game_info.map).into_owned());
+                    args.fps = choice.fps;
+                    args.skirmish = Some(Box::new(choice.game));
                     match run_logic(&args, &shared, &proxy) {
                         Ok(summary) => played.push(summary),
                         Err(error) => break Err(error),

@@ -1,78 +1,81 @@
-// Based on EA's MainMenu.cpp, SkirmishGameOptionsMenu.cpp and
-// SkirmishMapSelectMenu.cpp, and the Menus/MainMenu.wnd,
+// Based on EA's MainMenu.cpp, SkirmishGameOptionsMenu.cpp,
+// SkirmishMapSelectMenu.cpp and GUIUtil.cpp, and the Menus/MainMenu.wnd,
 // SkirmishGameOptionsMenu.wnd and SkirmishMapSelectMenu.wnd layouts.
 // Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
 //! The shell `play` opens with, built from retail's layouts: the main
 //! menu (`MainMenu.wnd`, its single player drop-down), the skirmish setup
-//! (`SkirmishGameOptionsMenu.wnd`: the player slots with their side,
-//! colour and difficulty, the starting cash and the map) and the map list
-//! (`SkirmishMapSelectMenu.wnd`). Retail slides its menus in and out; this
-//! one swaps them at once. Only what the port's two-seat skirmish can play
-//! is enabled: one computer opponent in slot 1, no teams, no superweapon
-//! limit, and the main menu's other entries (campaigns, multiplayer,
-//! replays, options, credits) are greyed. A colour left on "Random" keeps
-//! the port's fixed slot colour, as the start positions keep slot order.
+//! (`SkirmishGameOptionsMenu.wnd`) and the map list
+//! (`SkirmishMapSelectMenu.wnd`).
+//!
+//! The setup keeps `TheSkirmishGameInfo`'s eight slots as the menu's
+//! handlers change them (`handlePlayerSelection`, `handleColorSelection`,
+//! `handlePlayerTemplateSelection`, `handleTeamSelection`,
+//! `handleStartPositionSelection`), redraws the gadgets from them as
+//! `UpdateSlotList` does, and starts the game from that `GameInfo`: the
+//! logic resolves the random sides, colours and start positions. Retail
+//! slides its menus in and out; this one swaps them at once. The main
+//! menu's other entries (campaigns, multiplayer, replays, options, credits)
+//! are greyed, the player's name is the machine's and the battle honors
+//! stay at zero.
 
 use crate::controlbar::ImageLoader;
 use crate::generals::Text;
 use crate::hud::{HudFrame, HudTexture, ImageRef};
 use crate::wnd::Layout;
 use iron_dunes_data::game_text::GameText;
+use iron_dunes_data::GameData;
+use iron_dunes_formats::game_info::{
+    GameInfo, GameSlot, SlotState, MAX_SLOTS, PLAYERTEMPLATE_MIN, PLAYERTEMPLATE_RANDOM,
+};
 use iron_dunes_formats::ini::LoadType;
 use iron_dunes_formats::vfs::FileSystem;
+use iron_dunes_tools::headless::SkirmishGame;
 
 /// The HUD texture id of the selected map's preview.
 pub const PREVIEW_TEXTURE: u32 = 0xFFFE_0001;
 /// The shell's first image texture id, clear of a game's.
 const SHELL_TEXTURES: u32 = 0x4000_0000;
 
-/// The playable sides (`PlayerTemplate.ini`'s `PlayableSide = Yes`, the
-/// boss general aside).
-pub const FACTIONS: [&str; 12] = [
-    "FactionAmerica",
-    "FactionChina",
-    "FactionGLA",
-    "FactionAmericaSuperWeaponGeneral",
-    "FactionAmericaLaserGeneral",
-    "FactionAmericaAirForceGeneral",
-    "FactionChinaTankGeneral",
-    "FactionChinaInfantryGeneral",
-    "FactionChinaNukeGeneral",
-    "FactionGLAToxinGeneral",
-    "FactionGLADemolitionGeneral",
-    "FactionGLAStealthGeneral",
+/// The slot states a computer slot's combo box offers, in its order (the
+/// item data is the state): `GUI:Open`, `GUI:Closed`, then the computers.
+const PLAYER_LABELS: [(&str, SlotState); 5] = [
+    ("GUI:Open", SlotState::Open),
+    ("GUI:Closed", SlotState::Closed),
+    ("GUI:EasyAI", SlotState::EasyAi),
+    ("GUI:MediumAI", SlotState::MedAi),
+    ("GUI:HardAI", SlotState::BrutalAi),
 ];
 
-/// `SLOT_EASY_AI`, `SLOT_MED_AI` and `SLOT_BRUTAL_AI`'s labels.
-const AI_LABELS: [&str; 3] = ["GUI:EasyAI", "GUI:MediumAI", "GUI:HardAI"];
+/// `GREATER_NO_FPS_LIMIT`: a game speed above it is unlimited.
+const GREATER_NO_FPS_LIMIT: i32 = 60;
 
 /// A map the list offers.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MapEntry {
-    /// The archive path, which `--map` matches.
+    /// The `MapCache` path, which `--map` matches.
     pub file: String,
     pub label: String,
     pub players: i32,
+    /// `m_extent`'s low and high x and y.
+    pub extent: [f32; 4],
+    /// `Player_<n>_Start` for each of the map's players, when it has one.
+    pub starts: Vec<Option<[f32; 2]>>,
 }
 
-/// What the player chose.
+/// What the player chose: the game and `reallyDoStart`'s frame limit.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Choice {
-    pub map: String,
-    pub faction: String,
-    pub ai_faction: String,
-    pub difficulty: i32,
-    /// Each slot's multiplayer colour, `None` for "Random".
-    pub colors: [Option<usize>; 2],
-    pub starting_cash: Option<u32>,
+    pub game: SkirmishGame,
+    /// Frames a second: the game speed slider, 1000 for unlimited.
+    pub fps: u32,
 }
 
 /// What a click or key asks for.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
-    Start(Choice),
+    Start(Box<Choice>),
     Quit,
 }
 
@@ -103,22 +106,31 @@ pub enum Screen {
 pub struct Setup {
     pub maps: Vec<MapEntry>,
     pub map: usize,
-    pub faction: usize,
-    pub ai_faction: usize,
-    pub difficulty: i32,
-    /// The colour combo's choice per slot: 0 is "Random", then the colours.
-    pub colors: [usize; 2],
+    /// `TheSkirmishGameInfo`'s slots; slot 0 is the local player.
+    pub slots: [GameSlot; MAX_SLOTS],
+    /// The faction box's entries after "Random": the template and its
+    /// `SIDE:` name.
+    sides: Vec<(i32, String)>,
+    /// Each multiplayer colour's name and value.
+    colour_names: Vec<(String, [u8; 4])>,
     /// The starting cash choices and the one chosen.
     cash: Vec<u32>,
     pub cash_choice: usize,
-    /// The colours' names and values.
-    colour_names: Vec<(String, [u8; 4])>,
-    side_names: Vec<String>,
+    /// `getSuperweaponRestriction`.
+    pub superweapons_limited: bool,
+    /// The game speed slider and `TheGlobalData->m_framesPerSecondLimit`.
+    pub game_speed: i32,
+    default_fps: i32,
+    /// `--seed`, else each visit to the options rolls the clock's.
+    fixed_seed: Option<u32>,
+    seed: u32,
     pub screen: Screen,
     /// The map before the map list opened, for its cancel.
     map_before: usize,
     /// Started: the screen says the map is loading.
     pub starting: bool,
+    /// A message box's text, over the screen until clicked.
+    pub message: Option<String>,
     fs: Option<FileSystem>,
     images: Option<ImageLoader>,
     text: Option<Text>,
@@ -181,9 +193,55 @@ const MAIN_UNAVAILABLE: [&str; 9] = [
     "ButtonCustomMission",
 ];
 
+/// `PopulatePlayerTemplateComboBox`'s factions: every template with a
+/// starting building whose general is not locked, one per side, named
+/// `SIDE:<side>`.
+fn playable_sides(data: &GameData) -> Vec<(i32, Vec<u8>)> {
+    let mut seen = std::collections::HashSet::new();
+    let mut sides = Vec::new();
+    for (index, template) in data.player_templates.templates.iter().enumerate() {
+        if template.starting_building.is_empty() {
+            continue;
+        }
+        let locked = data
+            .name_keys
+            .key_to_name(template.name_key)
+            .and_then(|name| data.challenge_generals.by_template_name(name))
+            .is_some_and(|general| !general.starts_enabled);
+        if locked {
+            continue;
+        }
+        let mut side = b"SIDE:".to_vec();
+        side.extend_from_slice(&template.side);
+        if seen.insert(side.clone()) {
+            sides.push((index as i32, side));
+        }
+    }
+    sides
+}
+
+/// The template a faction name has, if it is offered.
+fn template_named(data: &GameData, name: &str) -> i32 {
+    data.player_templates
+        .templates
+        .iter()
+        .position(|t| data.name_keys.key_to_name(t.name_key) == Some(name.as_bytes()))
+        .map_or(PLAYERTEMPLATE_RANDOM, |i| i as i32)
+}
+
+/// `GetTickCount`'s stand-in: milliseconds of the clock.
+fn tick_count() -> u32 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u32)
+}
+
 impl Setup {
     /// The multiplayer maps of two or more players from `MapCache.ini`,
-    /// named as the game names them, the layouts and the defaults.
+    /// named as the game names them, the layouts and the defaults: the
+    /// local player in slot 0 with `faction`, a computer of `difficulty`
+    /// with `ai_faction` in slot 1 and the other slots closed
+    /// (`SkirmishGameOptionsMenuInit`).
     pub fn new(
         mut fs: Option<FileSystem>,
         text: Option<&GameText>,
@@ -191,11 +249,14 @@ impl Setup {
         faction: &str,
         ai_faction: &str,
         difficulty: i32,
+        seed: u32,
     ) -> Self {
         let mut maps = Vec::new();
-        let mut settings = iron_dunes_data::GameData::default();
+        let mut data = GameData::default();
         if let Some(fs) = &mut fs {
-            let mut data = iron_dunes_data::GameData::default();
+            if let Ok(loaded) = iron_dunes_tools::headless::load_game_data(fs) {
+                data = loaded;
+            }
             let mut bytes = Vec::new();
             if matches!(fs.copy(b"Maps\\MapCache.ini", &mut bytes), Ok(Some(_))) {
                 let _ = data.load_ini(&bytes, LoadType::Overwrite, None);
@@ -214,20 +275,20 @@ impl Setup {
                 } else {
                     label
                 };
+                let starts = (0..meta.num_players)
+                    .map(|i| {
+                        let name = format!("Player_{}_Start", i + 1);
+                        meta.waypoints.get(name.as_bytes()).map(|p| [p.x, p.y])
+                    })
+                    .collect();
+                let (lo, hi) = meta.extent;
                 maps.push(MapEntry {
                     file,
                     label,
                     players: meta.num_players,
+                    extent: [lo.x, lo.y, hi.x, hi.y],
+                    starts,
                 });
-            }
-            for name in [
-                &b"Data\\INI\\Default\\Multiplayer.ini"[..],
-                b"Data\\INI\\Multiplayer.ini",
-            ] {
-                let mut bytes = Vec::new();
-                if matches!(fs.copy(name, &mut bytes), Ok(Some(_))) {
-                    let _ = settings.load_ini(&bytes, LoadType::Overwrite, None);
-                }
             }
         }
         maps.sort_by(|a, b| {
@@ -240,9 +301,9 @@ impl Setup {
             .iter()
             .position(|m| m.file.to_ascii_lowercase().contains(&wanted))
             .unwrap_or(0);
-        let fetch = |label: &str, fallback: &str| match text {
+        let fetch = |label: &[u8], fallback: &str| match text {
             Some(t) => {
-                let (s, found) = t.fetch(label.as_bytes());
+                let (s, found) = t.fetch(label);
                 if found {
                     String::from_utf16_lossy(&s)
                 } else {
@@ -251,20 +312,26 @@ impl Setup {
             }
             None => fallback.to_owned(),
         };
-        let side_names = FACTIONS
-            .iter()
-            .map(|f| fetch(&format!("INI:{f}"), f.trim_start_matches("Faction")))
+        let sides = playable_sides(&data)
+            .into_iter()
+            .map(|(index, label)| {
+                let fallback = String::from_utf8_lossy(&label[5..]).into_owned();
+                (index, fetch(&label, &fallback))
+            })
             .collect();
-        let mp = &settings.multiplayer;
-        let mut colour_names = vec![(fetch("GUI:???", "???"), [255; 4])];
-        for c in &mp.colors {
-            let name = String::from_utf8_lossy(&c.tooltip_name).into_owned();
-            let argb = c.color;
-            colour_names.push((
-                fetch(&name, &name),
-                [(argb >> 16) as u8, (argb >> 8) as u8, argb as u8, 255],
-            ));
-        }
+        let mp = &data.multiplayer;
+        let colour_names = mp
+            .colors
+            .iter()
+            .map(|c| {
+                let name = String::from_utf8_lossy(&c.tooltip_name).into_owned();
+                let argb = c.color;
+                (
+                    fetch(name.as_bytes(), &name),
+                    [(argb >> 16) as u8, (argb >> 8) as u8, argb as u8, 255],
+                )
+            })
+            .collect();
         let cash = if mp.starting_money.is_empty() {
             vec![10000]
         } else {
@@ -274,7 +341,34 @@ impl Setup {
             .default_starting_money
             .and_then(|d| cash.iter().position(|&c| c == d))
             .unwrap_or(0);
-        let side = |name: &str| FACTIONS.iter().position(|f| *f == name).unwrap_or(0);
+        let default_fps = match data.global_data.frames_per_second_limit {
+            0 => 30,
+            n => n,
+        };
+        let user_name = crate::play::machine_name().unwrap_or_else(|| "Player".to_owned());
+        let mut slots: [GameSlot; MAX_SLOTS] = std::array::from_fn(|_| GameSlot::default());
+        slots[0] = GameSlot {
+            state: SlotState::Player,
+            name: user_name.encode_utf16().collect(),
+            player_template: template_named(&data, faction),
+            ..GameSlot::default()
+        };
+        let ai = match difficulty {
+            0 => 2,
+            1 => 3,
+            _ => 4,
+        };
+        let (label, state) = PLAYER_LABELS[ai];
+        slots[1] = GameSlot {
+            state,
+            name: fetch(label.as_bytes(), label).encode_utf16().collect(),
+            player_template: template_named(&data, ai_faction),
+            is_accepted: true,
+            ..GameSlot::default()
+        };
+        for slot in &mut slots[2..] {
+            slot.name = fetch(b"GUI:Closed", "Closed").encode_utf16().collect();
+        }
         let (images, gui_text, main, options, map_select) = match &mut fs {
             Some(fs) => {
                 let mut images = ImageLoader::new(fs).numbered_from(SHELL_TEXTURES);
@@ -287,27 +381,31 @@ impl Setup {
             }
             None => (None, None, None, None, None),
         };
+        let fixed_seed = (seed != 0).then_some(seed);
         let mut setup = Self {
             maps,
             map: selected,
-            faction: side(faction),
-            ai_faction: side(ai_faction),
-            difficulty: difficulty.clamp(0, 2),
-            colors: [0, 0],
+            slots,
+            sides,
+            colour_names,
             cash,
             cash_choice,
-            colour_names,
-            side_names,
+            superweapons_limited: false,
+            game_speed: default_fps.clamp(15, 61),
+            default_fps,
+            fixed_seed,
+            seed: fixed_seed.unwrap_or_else(tick_count),
             screen: Screen::Main { single: false },
             map_before: selected,
             starting: false,
+            message: None,
             fs,
             images,
             text: gui_text,
             main,
             options,
             map_select,
-            user_name: crate::play::machine_name().unwrap_or_else(|| "Player".to_owned()),
+            user_name,
             preview: None,
         };
         setup.init_main();
@@ -319,6 +417,14 @@ impl Setup {
         self.text
             .as_ref()
             .map_or_else(|| label.to_owned(), |t| t.fetch_shown(label.as_bytes()))
+    }
+
+    /// The label's text, or `fallback` when the table lacks it.
+    fn fetch_or(&self, label: &str, fallback: &str) -> String {
+        self.text
+            .as_ref()
+            .and_then(|t| t.fetch_raw(label.as_bytes()))
+            .unwrap_or_else(|| fallback.to_owned())
     }
 
     /// `MainMenuInit`'s hiding and the greyed entries.
@@ -334,118 +440,256 @@ impl Setup {
         }
     }
 
-    /// `SkirmishGameOptionsMenuInit`'s gadgets: the slot combo boxes, the
-    /// starting cash, the honors and what the port does not play.
+    /// `InitSkirmishGameGadgets`: the slot combo boxes' fixed entries, the
+    /// starting cash and the honors.
     fn init_options(&mut self) {
-        let text_colour = [255, 255, 255, 255];
-        let ai: Vec<(String, [u8; 4])> = AI_LABELS
+        let white = [255, 255, 255, 255];
+        let players: Vec<(String, [u8; 4])> = PLAYER_LABELS
             .iter()
-            .map(|l| (self.fetch(l), text_colour))
+            .map(|(l, _)| (self.fetch(l), white))
             .collect();
-        let closed = vec![(self.fetch("GUI:Closed"), text_colour)];
-        let sides: Vec<(String, [u8; 4])> = self
-            .side_names
-            .iter()
-            .map(|s| (s.clone(), text_colour))
+        let mut sides = vec![(self.fetch_or("GUI:Random", "Random"), white)];
+        sides.extend(self.sides.iter().map(|(_, s)| (s.clone(), white)));
+        let mut side_data = vec![PLAYERTEMPLATE_RANDOM];
+        side_data.extend(self.sides.iter().map(|(i, _)| *i));
+        // `PopulateTeamComboBox`: `Team:0` (none) then four teams.
+        let teams: Vec<(String, [u8; 4])> = (0..=MAX_SLOTS / 2)
+            .map(|t| (self.fetch_or(&format!("Team:{t}"), &t.to_string()), white))
             .collect();
-        let colours = self.colour_names.clone();
-        let team = vec![("-".to_owned(), text_colour)];
         let format = self.fetch("GUI:StartingMoneyFormat");
         let cash: Vec<(String, [u8; 4])> = self
             .cash
             .iter()
-            .map(|&c| (money(&format, c), text_colour))
+            .map(|&c| (money(&format, c), white))
             .collect();
+        let cash_data: Vec<i32> = self.cash.iter().map(|&c| c as i32).collect();
         let name = self.user_name.clone();
+        let speed = self.game_speed;
         let Some(o) = &mut self.options else { return };
-        for slot in 0..8 {
-            let open = slot < 2;
-            let set = |o: &mut Layout, name: &str, items: &[(String, [u8; 4])]| {
-                if let Some(s) = o.state_of(name) {
-                    s.items = items.to_vec();
-                    s.selected = Some(0);
-                    s.disabled = !open;
-                }
-            };
-            if slot > 0 {
-                set(
-                    o,
-                    &format!("ComboBoxPlayer{slot}"),
-                    if slot == 1 { &ai } else { &closed },
-                );
-            }
-            // A closed slot's player box still opens (on `Closed` alone
-            // here: the port seats one computer player).
+        for slot in 0..MAX_SLOTS {
             if let Some(s) = o.state_of(&format!("ComboBoxPlayer{slot}")) {
-                s.disabled = false;
+                s.items = players.clone();
+                s.item_data = PLAYER_LABELS.iter().map(|(_, st)| *st as i32).collect();
             }
-            set(o, &format!("ComboBoxColor{slot}"), &colours);
-            set(o, &format!("ComboBoxPlayerTemplate{slot}"), &sides);
-            set(o, &format!("ComboBoxTeam{slot}"), &team);
+            if let Some(s) = o.state_of(&format!("ComboBoxPlayerTemplate{slot}")) {
+                s.items = sides.clone();
+                s.item_data = side_data.clone();
+            }
             if let Some(s) = o.state_of(&format!("ComboBoxTeam{slot}")) {
-                s.disabled = true;
+                s.items = teams.clone();
+                s.item_data = (-1..(MAX_SLOTS / 2) as i32).collect();
             }
-            // The start spots sit on the preview where the map puts them;
-            // this port starts each slot in its order.
-            o.hide(&format!("ButtonMapStartPosition{slot}"), true);
         }
         if let Some(s) = o.state_of("ComboBoxStartingCash") {
             s.items = cash;
+            s.item_data = cash_data;
         }
         if let Some(s) = o.state_of("TextEntryPlayerName") {
             s.text = Some(name);
-        }
-        if let Some(s) = o.state_of("CheckboxLimitSuperweapons") {
-            s.disabled = true;
         }
         for honor in ["LossesValue", "WinsValue", "StreakValue", "BestStreakValue"] {
             if let Some(s) = o.state_of(&format!("StaticText{honor}")) {
                 s.text = Some("0".to_owned());
             }
         }
-        if let Some(s) = o.state_of("StaticTextGameSpeed") {
-            s.text = Some("30".to_owned());
+        if let Some(s) = o.state_of("SliderGameSpeed") {
+            s.value = speed;
         }
     }
 
-    /// The choices into the layouts' gadgets (`updateSkirmishGameOptions`).
+    /// `PopulateColorComboBox` for slot `slot`: "???" (random), then every
+    /// colour no other slot has.
+    fn colour_items(&self, slot: usize) -> (Vec<(String, [u8; 4])>, Vec<i32>) {
+        let mut items = vec![(self.fetch_or("GUI:???", "???"), [255; 4])];
+        let mut data = vec![-1];
+        for (c, (name, value)) in self.colour_names.iter().enumerate() {
+            let taken = self
+                .slots
+                .iter()
+                .enumerate()
+                .any(|(i, s)| i != slot && s.color == c as i32);
+            if !taken {
+                items.push((name.clone(), *value));
+                data.push(c as i32);
+            }
+        }
+        (items, data)
+    }
+
+    /// Where `positionStartSpotControls` puts a start spot's button on a
+    /// map window `[x0, y0, x1, y1]` (creation resolution) for a button of
+    /// `size`: the spot's place on the map drawn to fit the window
+    /// (`findDrawPositions`), the button centred there, moved off any
+    /// earlier button it lands inside.
+    fn start_spot_positions(
+        map: &MapEntry,
+        window: [i32; 4],
+        size: [i32; 2],
+    ) -> Vec<Option<[i32; 2]>> {
+        let (ww, wh) = (
+            (window[2] - window[0]) as f32,
+            (window[3] - window[1]) as f32,
+        );
+        let [lx, ly, hx, hy] = map.extent;
+        let (ew, eh) = (hx - lx, hy - ly);
+        let (ratio_w, ratio_h) = (ew / ww, eh / wh);
+        let (ul, lr) = if ratio_w >= ratio_h {
+            let ry = eh / ratio_w;
+            let uly = ((wh - ry) / 2.0) as i32;
+            ([0, uly], [(ew / ratio_w) as i32, wh as i32 - uly])
+        } else {
+            let rx = ew / ratio_h;
+            let ulx = ((ww - rx) / 2.0) as i32;
+            ([ulx, 0], [ww as i32 - ulx, (eh / ratio_h) as i32])
+        };
+        let (small_w, small_h) = ((lr[0] - ul[0]) as f32, (lr[1] - ul[1]) as f32);
+        let mut placed: Vec<Option<[i32; 2]>> = Vec::new();
+        for spot in &map.starts {
+            let Some([px, py]) = *spot else {
+                placed.push(None);
+                continue;
+            };
+            let fx = (px - lx) / ew;
+            let fy = (py - ly) / eh;
+            let mut x = (fx * small_w) as i32 - size[0] / 2 + ul[0];
+            let mut y = ((1.0 - fy) * small_h) as i32 - size[1] / 2 + ul[1];
+            for [tx, ty] in placed.iter().flatten().copied() {
+                if x > tx && x < tx + size[0] && y > ty && y < ty + size[1] {
+                    let right = tx + size[0] - x;
+                    let bottom = ty + size[1] - y;
+                    if right < bottom {
+                        x = tx + size[0] + 1;
+                    } else if bottom < right {
+                        y = ty + size[1] + 1;
+                    } else {
+                        x = tx + size[0] + 1;
+                        y = ty + size[1] + 1;
+                    }
+                }
+            }
+            placed.push(Some([x, y]));
+        }
+        placed
+            .into_iter()
+            .map(|p| p.map(|[x, y]| [window[0] + x, window[1] + y]))
+            .collect()
+    }
+
+    /// `positionStartSpots` in a layout: each of the map's start spots'
+    /// buttons shown where the map puts it, the rest hidden.
+    fn position_start_spots(layout: &mut Layout, map: Option<&MapEntry>, window_name: &str) {
+        let window = layout.find(window_name).map(|i| layout.windows[i].rect);
+        for slot in 0..MAX_SLOTS {
+            let name = format!("ButtonMapStartPosition{slot}");
+            let Some(i) = layout.find(&name) else {
+                continue;
+            };
+            let r = layout.windows[i].rect;
+            let size = [r[2] - r[0], r[3] - r[1]];
+            let at = match (map, window) {
+                (Some(map), Some(window)) => Self::start_spot_positions(map, window, size)
+                    .get(slot)
+                    .copied()
+                    .flatten(),
+                _ => None,
+            };
+            layout.state[i].position = at;
+            layout.state[i].hidden = Some(at.is_none());
+        }
+    }
+
+    /// The slots into the gadgets (`UpdateSlotList`,
+    /// `updateMapStartSpots` and `updateSkirmishGameOptions`).
     fn sync(&mut self) {
-        let map = self
-            .maps
-            .get(self.map)
-            .map(|m| m.label.clone())
-            .unwrap_or_default();
+        let map = self.maps.get(self.map).cloned();
         let preview = self.preview.and_then(|(_, size)| size).map(|_| ImageRef {
             texture: PREVIEW_TEXTURE,
             lo: [0.0, 0.0],
             hi: [1.0, 1.0],
         });
-        let (faction, ai_faction, difficulty) = (self.faction, self.ai_faction, self.difficulty);
-        let (colors, cash) = (self.colors, self.cash_choice);
-        let (labels, selected) = (
-            self.maps
-                .iter()
-                .map(|m| (m.label.clone(), [255, 255, 255, 255]))
-                .collect::<Vec<_>>(),
-            self.map,
-        );
+        let colours: Vec<_> = (0..MAX_SLOTS).map(|i| self.colour_items(i)).collect();
+        let numbers: Vec<String> = (1..=MAX_SLOTS)
+            .map(|n| self.fetch_or(&format!("NUMBER:{n}"), &n.to_string()))
+            .collect();
+        let speed_text = if self.game_speed > GREATER_NO_FPS_LIMIT {
+            "--".to_owned()
+        } else {
+            format!("{:2}", self.game_speed)
+        };
+        let (cash, limited, speed) = (self.cash_choice, self.superweapons_limited, self.game_speed);
+        let speed_default = speed == self.default_fps;
+        let slots = self.slots.clone();
+        let labels: Vec<(String, [u8; 4])> = self
+            .maps
+            .iter()
+            .map(|m| (m.label.clone(), [255, 255, 255, 255]))
+            .collect();
+        let selected = self.map;
         if let Some(o) = &mut self.options {
-            let mut pick = |name: &str, k: usize| {
-                if let Some(s) = o.state_of(name) {
-                    s.selected = Some(k);
+            for (i, slot) in slots.iter().enumerate() {
+                // `EnableAcceptControls`: the local slot's and a computer's
+                // boxes take changes, an open or closed slot's do not.
+                let enabled = i == 0 || slot.is_ai();
+                let pick = |o: &mut Layout, name: &str, value: i32| {
+                    if let Some(s) = o.state_of(name) {
+                        s.disabled = !enabled;
+                        if let Some(k) = s.item_data.iter().position(|&d| d == value) {
+                            s.selected = Some(k);
+                        }
+                    }
+                };
+                if let Some(s) = o.state_of(&format!("ComboBoxColor{i}")) {
+                    (s.items, s.item_data) = colours[i].clone();
                 }
-            };
-            pick("ComboBoxPlayer1", difficulty as usize);
-            pick("ComboBoxPlayerTemplate0", faction);
-            pick("ComboBoxPlayerTemplate1", ai_faction);
-            pick("ComboBoxColor0", colors[0]);
-            pick("ComboBoxColor1", colors[1]);
-            pick("ComboBoxStartingCash", cash);
+                pick(o, &format!("ComboBoxColor{i}"), slot.color);
+                pick(
+                    o,
+                    &format!("ComboBoxPlayerTemplate{i}"),
+                    slot.player_template,
+                );
+                pick(o, &format!("ComboBoxTeam{i}"), slot.team_number);
+                if let Some(s) = o.state_of(&format!("ComboBoxPlayer{i}")) {
+                    s.selected = s.item_data.iter().position(|&d| d == slot.state as i32);
+                }
+            }
+            if let Some(s) = o.state_of("ComboBoxStartingCash") {
+                s.selected = Some(cash);
+            }
+            if let Some(s) = o.state_of("CheckboxLimitSuperweapons") {
+                s.checked = limited;
+            }
+            if let Some(s) = o.state_of("SliderGameSpeed") {
+                s.value = speed;
+            }
+            if let Some(s) = o.state_of("StaticTextGameSpeed") {
+                s.text = Some(speed_text);
+                // `setFPSTextBox`: the default speed is shown disabled.
+                s.disabled = speed_default;
+            }
             if let Some(s) = o.state_of("TextEntryMapDisplay") {
-                s.text = Some(map);
+                s.text = Some(map.as_ref().map(|m| m.label.clone()).unwrap_or_default());
             }
             if let Some(s) = o.state_of("MapWindow") {
                 s.picture = preview;
+            }
+            Self::position_start_spots(o, map.as_ref(), "MapWindow");
+            // `updateMapStartSpots`: a slot's number on its start spot.
+            for i in 0..MAX_SLOTS {
+                if let Some(s) = o.state_of(&format!("ButtonMapStartPosition{i}")) {
+                    s.text = Some(String::new());
+                }
+            }
+            let players = map.as_ref().map_or(0, |m| m.players);
+            for (i, slot) in slots.iter().enumerate() {
+                if slot.start_pos >= 0
+                    && slot.start_pos < players
+                    && slot.player_template > PLAYERTEMPLATE_MIN
+                {
+                    let name = format!("ButtonMapStartPosition{}", slot.start_pos);
+                    if let Some(s) = o.state_of(&name) {
+                        s.text = Some(numbers[i].clone());
+                    }
+                }
             }
         }
         if let Some(m) = &mut self.map_select {
@@ -462,9 +706,7 @@ impl Setup {
             if let Some(s) = m.state_of("WinMapPreview") {
                 s.picture = preview;
             }
-            for slot in 0..8 {
-                m.hide(&format!("ButtonMapStartPosition{slot}"), true);
-            }
+            Self::position_start_spots(m, map.as_ref(), "WinMapPreview");
         }
         if let Some(main) = &mut self.main {
             let single = matches!(self.screen, Screen::Main { single: true });
@@ -473,16 +715,29 @@ impl Setup {
         }
     }
 
-    /// The choice as it stands.
+    /// The game as it stands: `TheSkirmishGameInfo` with its map, seed,
+    /// cash and restriction.
     pub fn choice(&self) -> Option<Choice> {
         let map = self.maps.get(self.map)?;
+        let game_info = GameInfo {
+            slots: self.slots.clone(),
+            map: map.file.as_bytes().to_vec(),
+            seed: self.seed as i32,
+            superweapon_restriction: u16::from(self.superweapons_limited),
+            starting_cash: self.cash.get(self.cash_choice).copied().unwrap_or(10000),
+            ..GameInfo::default()
+        };
+        // `reallyDoStart`: above the limit is unlimited, never under 15.
+        let fps = match self.game_speed {
+            s if s > GREATER_NO_FPS_LIMIT => 1000,
+            s => s.max(15),
+        };
         Some(Choice {
-            map: map.file.clone(),
-            faction: FACTIONS[self.faction].to_owned(),
-            ai_faction: FACTIONS[self.ai_faction].to_owned(),
-            difficulty: self.difficulty,
-            colors: self.colors.map(|c| c.checked_sub(1)),
-            starting_cash: self.cash.get(self.cash_choice).copied(),
+            game: SkirmishGame {
+                game_info,
+                local_slot: 0,
+            },
+            fps: fps as u32,
         })
     }
 
@@ -497,6 +752,7 @@ impl Setup {
     /// Back to the main menu after a game (`TheShell->showShell`).
     pub fn back_to_menu(&mut self) {
         self.starting = false;
+        self.message = None;
         self.screen = Screen::Main { single: false };
         for layout in [&mut self.main, &mut self.options, &mut self.map_select]
             .into_iter()
@@ -559,11 +815,21 @@ impl Setup {
         }
     }
 
+    /// The options screen comes up: `SkirmishGameOptionsMenuInit` rolls
+    /// the seed (`setSeed(GetTickCount())`).
+    fn open_options(&mut self) {
+        self.screen = Screen::Options;
+        self.seed = self.fixed_seed.unwrap_or_else(tick_count);
+    }
+
     /// A left click at `p` on a `w` by `h` window: the gadget's
-    /// `GBM_SELECTED` or `GCM_SELECTED` as the menus' system callbacks take
-    /// them.
+    /// `GBM_SELECTED`, `GCM_SELECTED` or `GSM_SLIDER_TRACK` as the menus'
+    /// system callbacks take them.
     pub fn click(&mut self, p: [f32; 2], w: f32, h: f32) -> Option<Action> {
         if self.starting {
+            return None;
+        }
+        if self.message.take().is_some() {
             return None;
         }
         self.sync();
@@ -577,7 +843,8 @@ impl Setup {
         if kind == "COMBOBOX" {
             match (open, row) {
                 (Some(o), Some(item)) if o == i => {
-                    self.combo_selected(&name, item);
+                    let value = layout.state[i].item_data.get(item).copied();
+                    self.combo_selected(&name, item, value);
                 }
                 (Some(o), _) if o == i => {}
                 _ => {
@@ -587,6 +854,14 @@ impl Setup {
                     layout.state[i].scroll = selected.saturating_sub(shown.saturating_sub(1));
                     layout.open = Some(i);
                 }
+            }
+            self.sync();
+            return None;
+        }
+        if kind == "HORZSLIDER" {
+            let value = layout.slider_value_at(i, p[0], w, h);
+            if name == "SliderGameSpeed" {
+                self.game_speed = value;
             }
             self.sync();
             return None;
@@ -601,7 +876,7 @@ impl Setup {
                 None
             }
             (Screen::Main { .. }, "ButtonSkirmish") => {
-                self.screen = Screen::Options;
+                self.open_options();
                 None
             }
             (Screen::Main { .. }, "ButtonExit") => Some(Action::Quit),
@@ -615,6 +890,16 @@ impl Setup {
                 None
             }
             (Screen::Options, "ButtonStart") => self.start(),
+            (Screen::Options, "CheckboxLimitSuperweapons") => {
+                self.superweapons_limited = !self.superweapons_limited;
+                None
+            }
+            (Screen::Options, spot) if spot.starts_with("ButtonMapStartPosition") => {
+                if let Ok(position) = spot["ButtonMapStartPosition".len()..].parse::<i32>() {
+                    self.start_spot_clicked(position, false);
+                }
+                None
+            }
             (Screen::MapSelect, "ListboxMap") => {
                 if let Some(k) = row.filter(|&k| k < self.maps.len()) {
                     self.map = k;
@@ -622,7 +907,7 @@ impl Setup {
                 None
             }
             (Screen::MapSelect, "ButtonOK") => {
-                self.screen = Screen::Options;
+                self.accept_map();
                 None
             }
             (Screen::MapSelect, "ButtonBack") => {
@@ -636,43 +921,168 @@ impl Setup {
         action
     }
 
-    /// `GCM_SELECTED` of a combo box's row.
-    fn combo_selected(&mut self, name: &str, item: usize) {
-        match name {
-            "ComboBoxPlayer1" => self.difficulty = item.min(2) as i32,
-            "ComboBoxPlayerTemplate0" => self.faction = item.min(FACTIONS.len() - 1),
-            "ComboBoxPlayerTemplate1" => self.ai_faction = item.min(FACTIONS.len() - 1),
-            "ComboBoxColor0" | "ComboBoxColor1" => {
-                let slot = usize::from(name.ends_with('1'));
-                // `handleColorSelection`: a colour another slot has is
-                // refused.
-                let other = self.colors[1 - slot];
-                if item == 0 || item != other {
-                    self.colors[slot] = item.min(self.colour_names.len() - 1);
-                }
-            }
-            "ComboBoxStartingCash" => self.cash_choice = item.min(self.cash.len() - 1),
-            _ => {}
+    /// A right click: `GBM_SELECTED_RIGHT` takes a start spot back.
+    pub fn right_click(&mut self, p: [f32; 2], w: f32, h: f32) {
+        if self.starting || self.screen != Screen::Options {
+            return;
+        }
+        self.sync();
+        let Some(layout) = self.layout_mut() else {
+            return;
+        };
+        layout.open = None;
+        let Some((i, _)) = layout.hit(p, w, h) else {
+            return;
+        };
+        let name = layout.windows[i].name.clone();
+        if let Some(position) = name
+            .strip_prefix("ButtonMapStartPosition")
+            .and_then(|n| n.parse::<i32>().ok())
+        {
+            self.start_spot_clicked(position, true);
+        }
+        self.sync();
+    }
+
+    /// The map list's OK: the map is chosen and every start spot cleared.
+    fn accept_map(&mut self) {
+        for slot in &mut self.slots {
+            slot.start_pos = -1;
+        }
+        self.screen = Screen::Options;
+    }
+
+    /// `getNextSelectablePlayer`: the first slot from `start` with no start
+    /// spot that is the local player's or a computer's.
+    fn next_selectable_player(&self, start: usize) -> Option<usize> {
+        (start..MAX_SLOTS)
+            .find(|&j| self.slots[j].start_pos == -1 && (j == 0 || self.slots[j].is_ai()))
+    }
+
+    /// `handleStartPositionSelection`: a free spot (or none) is taken.
+    fn select_start_position(&mut self, index: usize, position: i32) {
+        if position == self.slots[index].start_pos {
+            return;
+        }
+        if position < 0 {
+            self.slots[index].start_pos = position;
+            return;
+        }
+        let taken = (0..MAX_SLOTS).any(|i| i != index && self.slots[i].start_pos == position);
+        if !taken {
+            self.slots[index].start_pos = position;
         }
     }
 
-    /// The start: the choice, and the screen waits for the map.
+    /// A start spot's button: a left click moves the spot's holder on to
+    /// the next player still without one (or puts the first such player on
+    /// an empty spot); a right click frees it.
+    fn start_spot_clicked(&mut self, position: i32, right: bool) {
+        let holder = (0..MAX_SLOTS).find(|&j| self.slots[j].start_pos == position);
+        match holder {
+            Some(j) if j == 0 || self.slots[j].is_ai() => {
+                if right {
+                    self.select_start_position(j, -1);
+                } else {
+                    let next = self.next_selectable_player(j + 1);
+                    self.select_start_position(j, -1);
+                    if let Some(next) = next {
+                        self.select_start_position(next, position);
+                    }
+                }
+            }
+            Some(_) => {}
+            None if !right => {
+                let next = self.next_selectable_player(0).unwrap_or(0);
+                self.select_start_position(next, position);
+            }
+            None => {}
+        }
+    }
+
+    /// `GCM_SELECTED` of a combo box's row whose item data is `value`.
+    fn combo_selected(&mut self, name: &str, item: usize, value: Option<i32>) {
+        let slot_of = |prefix: &str| {
+            name.strip_prefix(prefix)
+                .and_then(|n| n.parse::<usize>().ok())
+                .filter(|&n| n < MAX_SLOTS)
+        };
+        let value = value.unwrap_or(item as i32);
+        if name == "ComboBoxStartingCash" {
+            self.cash_choice = item.min(self.cash.len().saturating_sub(1));
+        } else if let Some(i) = slot_of("ComboBoxPlayerTemplate") {
+            // `handlePlayerTemplateSelection`.
+            if value != self.slots[i].player_template {
+                self.slots[i].set_player_template(value);
+            }
+        } else if let Some(i) = slot_of("ComboBoxColor") {
+            // `handleColorSelection`: a colour another slot has is refused.
+            let taken =
+                value != -1 && (0..MAX_SLOTS).any(|j| j != i && self.slots[j].color == value);
+            if !taken {
+                self.slots[i].color = value;
+            }
+        } else if let Some(i) = slot_of("ComboBoxTeam") {
+            self.slots[i].team_number = value;
+        } else if let Some(i) = slot_of("ComboBoxPlayer").filter(|&i| i > 0) {
+            // `handlePlayerSelection` -> `GameSlot::setState`.
+            let Some(&(label, state)) = PLAYER_LABELS.get(item) else {
+                return;
+            };
+            let name = self.fetch(label).encode_utf16().collect();
+            set_state(&mut self.slots[i], state, name);
+        }
+    }
+
+    /// A scripted run's fuller game: every seat the map has filled with
+    /// computers of each difficulty in turn, and the players in two teams.
+    pub fn script_seats(&mut self) {
+        let seats = self.maps.get(self.map).map_or(2, |m| m.players) as usize;
+        for i in 2..seats.min(MAX_SLOTS) {
+            let item = 2 + (i % 3);
+            self.combo_selected(&format!("ComboBoxPlayer{i}"), item, None);
+        }
+        if seats >= 4 {
+            for i in 0..seats.min(MAX_SLOTS) {
+                let team = (i * 2 / seats) as i32;
+                self.combo_selected(&format!("ComboBoxTeam{i}"), 0, Some(team));
+            }
+        }
+        self.sync();
+    }
+
+    /// The start: `startPressed`'s check that the map seats everyone, then
+    /// the game, and the screen waits for the map.
     pub fn start(&mut self) -> Option<Action> {
+        let players = self.slots.iter().filter(|s| s.is_occupied()).count() as i32;
+        let seats = self.maps.get(self.map)?.players;
+        if players > seats {
+            let title = self.fetch_or("GUI:ErrorStartingGame", "Error starting game");
+            let body = self.fetch_or("GUI:TooManyPlayers", "This map holds only %d players.");
+            self.message = Some(format!(
+                "{title}\n{}",
+                body.replacen("%d", &seats.to_string(), 1)
+            ));
+            return None;
+        }
         let choice = self.choice()?;
         self.starting = true;
-        Some(Action::Start(choice))
+        Some(Action::Start(Box::new(choice)))
     }
 
     /// Enter: the screen's default button.
     pub fn enter(&mut self) -> Option<Action> {
+        if self.message.take().is_some() {
+            return None;
+        }
         match self.screen {
             Screen::Main { .. } => {
-                self.screen = Screen::Options;
+                self.open_options();
                 None
             }
             Screen::Options => self.start(),
             Screen::MapSelect => {
-                self.screen = Screen::Options;
+                self.accept_map();
                 None
             }
         }
@@ -680,6 +1090,9 @@ impl Setup {
 
     /// Escape: the screen's back button, quitting from the main menu.
     pub fn escape(&mut self) -> Option<Action> {
+        if self.message.take().is_some() {
+            return None;
+        }
         if let Some(layout) = self.layout_mut() {
             if layout.open.take().is_some() {
                 return None;
@@ -752,9 +1165,7 @@ impl Setup {
         frame.rect(0.0, 0.0, w, h, [0.0, 0.0, 0.0, 1.0]);
         // The shell map stands behind every menu; its stand-in is the main
         // menu's backdrop.
-        if self.screen != (Screen::Main { single: false })
-            && self.screen != (Screen::Main { single: true })
-        {
+        if !matches!(self.screen, Screen::Main { .. }) {
             if let Some(main) = &self.main {
                 if let Some(parent) = main.find("MainMenuParent") {
                     let mut only = main.clone();
@@ -774,7 +1185,7 @@ impl Setup {
                 for name in UNDER_MAP_SELECT {
                     under.hide(name, true);
                 }
-                for slot in 0..8 {
+                for slot in 0..MAX_SLOTS {
                     for kind in ["Team", "Color", "PlayerTemplate"] {
                         under.hide(&format!("ComboBox{kind}{slot}"), true);
                     }
@@ -787,7 +1198,8 @@ impl Setup {
                 under.draw(frame, w, h, [-1.0, -1.0]);
             }
         }
-        let cursor = if self.starting { [-1.0, -1.0] } else { cursor };
+        let busy = self.starting || self.message.is_some();
+        let cursor = if busy { [-1.0, -1.0] } else { cursor };
         match self.layout() {
             Some(layout) => layout.draw(frame, w, h, cursor),
             None => {
@@ -800,31 +1212,45 @@ impl Setup {
                 );
             }
         }
-        if self.starting {
-            let label = self.fetch("GUI:LoadingMapPleaseWait");
-            let label = if label.contains("MISSING") {
-                "Loading...".to_owned()
-            } else {
-                label
-            };
+        let banner = if self.starting {
+            Some(self.fetch_or("GUI:LoadingMapPleaseWait", "Loading..."))
+        } else {
+            self.message.clone()
+        };
+        if let Some(text) = banner {
             let scale = 2.0 * h / 800.0;
-            let tw = HudFrame::text_width(&label, scale);
-            frame.rect(
-                0.0,
-                h / 2.0 - 30.0 * scale,
-                w,
-                60.0 * scale,
-                [0.0, 0.0, 0.0, 0.8],
-            );
-            frame.text(
-                (w - tw) / 2.0,
-                h / 2.0 - 4.0 * scale,
-                scale,
-                &label,
-                [1.0, 1.0, 1.0, 1.0],
-            );
+            let lines: Vec<&str> = text.lines().collect();
+            let tall = 60.0 * scale + 12.0 * scale * lines.len().saturating_sub(1) as f32;
+            frame.rect(0.0, (h - tall) / 2.0, w, tall, [0.0, 0.0, 0.0, 0.8]);
+            for (k, line) in lines.iter().enumerate() {
+                let tw = HudFrame::text_width(line, scale);
+                let y = (h - tall) / 2.0 + 26.0 * scale + 12.0 * scale * k as f32;
+                frame.text((w - tw) / 2.0, y, scale, line, [1.0, 1.0, 1.0, 1.0]);
+            }
         }
     }
+}
+
+/// `GameSlot::setState` from the menu: a change between a computer and
+/// anything else clears the colour, start spot, side and team to random
+/// and none; a computer keeps its name as its state's label.
+fn set_state(slot: &mut GameSlot, state: SlotState, name: Vec<u16>) {
+    let ai = |s: SlotState| {
+        matches!(
+            s,
+            SlotState::EasyAi | SlotState::MedAi | SlotState::BrutalAi
+        )
+    };
+    if !(slot.is_ai() && ai(state)) {
+        slot.color = -1;
+        slot.start_pos = -1;
+        slot.player_template = PLAYERTEMPLATE_RANDOM;
+        slot.team_number = -1;
+    }
+    slot.state = state;
+    slot.is_accepted = true;
+    slot.has_map = true;
+    slot.name = name;
 }
 
 /// `GUI:StartingMoneyFormat` (`%d`) of an amount.
@@ -845,49 +1271,88 @@ mod tests {
     use super::*;
 
     fn setup() -> Setup {
-        let mut s = Setup::new(None, None, None, "FactionChina", "FactionGLA", 1);
+        let mut s = Setup::new(None, None, None, "FactionChina", "FactionGLA", 1, 7);
         s.maps = ["Alpha", "Bravo", "Tournament Desert"]
             .iter()
             .map(|n| MapEntry {
                 file: format!("maps\\{0}\\{0}.map", n.to_lowercase()),
                 label: (*n).into(),
                 players: 2,
+                extent: [0.0, 0.0, 1000.0, 500.0],
+                starts: vec![Some([100.0, 250.0]), Some([900.0, 250.0])],
             })
             .collect();
+        s.colour_names = vec![("Gold".into(), [255; 4]), ("Red".into(), [255; 4])];
         s
     }
 
     #[test]
-    fn the_choice_follows_the_sides_colours_and_cash() {
+    fn the_choice_is_the_slots_map_cash_and_restriction() {
         let mut s = setup();
         s.map = 1;
-        s.combo_selected("ComboBoxPlayerTemplate0", 2);
-        s.combo_selected("ComboBoxPlayerTemplate1", 1);
-        s.combo_selected("ComboBoxPlayer1", 2);
-        s.colour_names = vec![
-            ("?".into(), [255; 4]),
-            ("Gold".into(), [255; 4]),
-            ("Red".into(), [255; 4]),
-        ];
-        s.combo_selected("ComboBoxColor0", 2);
+        s.combo_selected("ComboBoxPlayerTemplate0", 2, Some(4));
+        s.combo_selected("ComboBoxPlayer1", 4, None);
+        s.combo_selected("ComboBoxColor0", 2, Some(1));
         // Slot 0 has red: slot 1 cannot take it.
-        s.combo_selected("ComboBoxColor1", 2);
-        assert_eq!(s.colors, [2, 0]);
+        s.combo_selected("ComboBoxColor1", 1, Some(1));
+        s.combo_selected("ComboBoxTeam1", 1, Some(0));
+        s.superweapons_limited = true;
         let Some(Action::Start(choice)) = s.start() else {
             panic!("a start");
         };
-        assert_eq!(
-            choice,
-            Choice {
-                map: "maps\\bravo\\bravo.map".into(),
-                faction: "FactionGLA".into(),
-                ai_faction: "FactionChina".into(),
-                difficulty: 2,
-                colors: [Some(1), None],
-                starting_cash: Some(10000),
-            }
-        );
+        let info = &choice.game.game_info;
+        assert_eq!(info.map, b"maps\\bravo\\bravo.map");
+        assert_eq!(info.seed, 7);
+        assert_eq!(info.superweapon_restriction, 1);
+        assert_eq!(info.starting_cash, 10000);
+        assert_eq!(info.slots[0].player_template, 4);
+        assert_eq!(info.slots[0].color, 1);
+        assert_eq!(info.slots[1].state, SlotState::BrutalAi);
+        assert_eq!(info.slots[1].color, -1);
+        assert_eq!(info.slots[1].team_number, 0);
+        assert_eq!(choice.fps, 30);
         assert!(s.starting);
+    }
+
+    #[test]
+    fn a_computer_made_from_a_closed_slot_starts_random() {
+        let mut s = setup();
+        s.slots[2].team_number = 3;
+        s.combo_selected("ComboBoxPlayer2", 2, None);
+        assert_eq!(s.slots[2].state, SlotState::EasyAi);
+        assert_eq!(s.slots[2].team_number, -1);
+        assert_eq!(s.slots[2].player_template, PLAYERTEMPLATE_RANDOM);
+        s.slots[2].team_number = 1;
+        // Computer to computer keeps the slot's choices.
+        s.combo_selected("ComboBoxPlayer2", 4, None);
+        assert_eq!(s.slots[2].team_number, 1);
+        // Three players do not fit a two-player map.
+        assert_eq!(s.start(), None);
+        assert!(s.message.is_some());
+    }
+
+    #[test]
+    fn start_spots_pass_between_the_players_without_one() {
+        let mut s = setup();
+        s.start_spot_clicked(1, false);
+        assert_eq!((s.slots[0].start_pos, s.slots[1].start_pos), (1, -1));
+        // Clicking the local player's spot hands it to the next player.
+        s.start_spot_clicked(1, false);
+        assert_eq!((s.slots[0].start_pos, s.slots[1].start_pos), (-1, 1));
+        s.start_spot_clicked(0, false);
+        assert_eq!(s.slots[0].start_pos, 0);
+        s.start_spot_clicked(0, true);
+        assert_eq!(s.slots[0].start_pos, -1);
+        s.accept_map();
+        assert!(s.slots.iter().all(|slot| slot.start_pos == -1));
+    }
+
+    #[test]
+    fn start_spots_sit_on_the_fitted_map() {
+        let s = setup();
+        // A 2:1 map in a square window is drawn across its middle.
+        let at = Setup::start_spot_positions(&s.maps[0], [100, 100, 300, 300], [10, 10]);
+        assert_eq!(at, vec![Some([115, 195]), Some([275, 195])]);
     }
 
     #[test]

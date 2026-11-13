@@ -229,6 +229,8 @@ fn parse_play(args: &[String]) -> Result<play::PlayArgs, String> {
         record: None,
         record_frames: Vec::new(),
         game_setup: iron_dunes_tools::headless::GameSetup::default(),
+        skirmish: None,
+        fps: 30,
     };
     let mut i = 1;
     while i < args.len() {
