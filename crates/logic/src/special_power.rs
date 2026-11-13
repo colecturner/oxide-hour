@@ -305,7 +305,7 @@ pub(crate) fn on_special_power_creation(
 
 /// `Player::addSkillPoints`, its modifier never set from 1: capped at the
 /// lowest points of the rank at the cap, each rank's level up being reached.
-pub(crate) fn add_skill_points(
+pub fn add_skill_points(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     player: usize,
