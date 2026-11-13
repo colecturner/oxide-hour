@@ -60,6 +60,7 @@ use crate::radar::{self, Blip, RadarShroud};
 use crate::render3d::{look_at, mul, perspective, BoxInstance, ObjectLights, Renderer};
 use crate::responses::{Voice, VoiceEcho, VoicePlayer};
 use crate::score;
+use crate::script_ui;
 use crate::terrain3d::{build_mesh, Atlas, Mesh, Tiles};
 use crate::watch3d::{
     play_camera_defaults, play_lights, play_standing_water, play_water, PlayDrawn, PlayScene,
@@ -343,6 +344,11 @@ struct Snapshot {
     drawables: Vec<input::DrawableRef>,
     /// `Radar::getLastEventLoc`, from the audio engine's radar events.
     last_radar_event: Option<[f32; 2]>,
+    /// The client's script actions since the last snapshot the window
+    /// took, by the logic frame that gave them.
+    script: Vec<(u32, script_ui::ScriptEvent)>,
+    /// The script counters, for the named timers.
+    counters: Vec<(Vec<u8>, i32)>,
     /// The local player's `getSkillPoints`, which a campaign carries to
     /// its next mission (`initSinglePlayer`).
     rank_points: i32,
@@ -916,6 +922,13 @@ fn snapshot(
         team_views,
         drawables,
         last_radar_event: None,
+        script: Vec::new(),
+        counters: list.scripts.as_ref().map_or(Vec::new(), |s| {
+            s.counters
+                .iter()
+                .map(|c| (c.name.clone(), c.value))
+                .collect()
+        }),
         rank_points,
         waypoints,
         rallies,
@@ -1212,6 +1225,8 @@ fn publish(shared: &Shared, loaders: &mut Loaders, mut shot: Snapshot) {
     if let Some(mut old) = status.latest.take() {
         old.events.append(&mut shot.events);
         shot.events = old.events;
+        old.script.append(&mut shot.script);
+        shot.script = old.script;
     }
     status
         .new_textures
@@ -1417,6 +1432,10 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
                 frame.computer
             );
             *lock(&shared.human) = Some(frame.human);
+            // The window takes the scripts' client actions.
+            if let Some(scripts) = frame.list.scripts.as_mut() {
+                scripts.client_actions = Some(Vec::new());
+            }
             if args.audio_wav.is_some() {
                 eprintln!("audio: the recording starts at frame {}", frame.ctx.frame);
             }
@@ -1508,11 +1527,21 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
                 frame.commands.append(m);
             }
         }
+        let actions = frame
+            .list
+            .scripts
+            .as_mut()
+            .and_then(|s| s.client_actions.as_mut())
+            .map(std::mem::take)
+            .unwrap_or_default();
+        let (script, sounds) = script_ui::resolve(&actions, frame.list, frame.ctx);
         if let Some(audio) = &mut audio {
+            audio.script_sounds(&sounds, frame.human);
             audio.frame(frame.list, frame.ctx, frame.human);
         }
         let query = *lock(&shared.placement);
         let mut shot = snapshot(frame, &mut fs, &mut loaders, query, false);
+        shot.script = script.into_iter().map(|e| (frame.ctx.frame, e)).collect();
         shot.last_radar_event = audio.as_ref().and_then(|a| a.last_radar_event());
         shot.events = events;
         shot.hint = hint;
@@ -1709,11 +1738,18 @@ struct Camera {
     yaw: f32,
     pitch: f32,
     ground: f32,
+    /// `W3DView::m_FXPitch`, the scripts' pitch: under 1 the camera looks
+    /// at a point that much of the way down from it; over 1 it comes that
+    /// many times closer above the target.
+    fx_pitch: f32,
 }
 
 impl Camera {
     fn eye(&self) -> Vec3 {
-        let back = self.height / self.pitch.tan();
+        let mut back = self.height / self.pitch.tan();
+        if self.fx_pitch > 1.0 {
+            back /= self.fx_pitch;
+        }
         let (s, c) = self.yaw.sin_cos();
         [
             self.target[0] + s * back,
@@ -1722,10 +1758,21 @@ impl Camera {
         ]
     }
 
+    /// The point looked at: `buildCameraTransform`'s target, raised by an
+    /// `m_FXPitch` under 1.
+    fn look_at(&self) -> Vec3 {
+        let z = if self.fx_pitch <= 1.0 {
+            self.ground + self.height - self.height * self.fx_pitch
+        } else {
+            self.ground
+        };
+        [self.target[0], self.target[1], z]
+    }
+
     fn view(&self, width: f32, height: f32) -> View {
         View {
             eye: self.eye(),
-            target: [self.target[0], self.target[1], self.ground],
+            target: self.look_at(),
             hfov: HFOV_DEGREES.to_radians(),
             width,
             height,
@@ -1751,11 +1798,8 @@ impl Camera {
     /// particles' billboards.
     fn axes(&self) -> (Vec3, Vec3) {
         let eye = self.eye();
-        let f = [
-            self.target[0] - eye[0],
-            self.target[1] - eye[1],
-            self.ground - eye[2],
-        ];
+        let at = self.look_at();
+        let f = [at[0] - eye[0], at[1] - eye[1], at[2] - eye[2]];
         let l = (f[0] * f[0] + f[1] * f[1] + f[2] * f[2]).sqrt().max(1e-6);
         let f = f.map(|c| c / l);
         let (s, c) = self.yaw.sin_cos();
@@ -2039,9 +2083,106 @@ struct App {
     /// `Campaign.ini` and the challenge generals, for the score screen's
     /// next mission.
     campaigns: crate::campaign::Campaigns,
+    /// What the map's scripts set in the client, and the last logic frame
+    /// it has run.
+    script_ui: script_ui::ScriptUi,
+    script_frame: u32,
 }
 
 impl App {
+    /// The scripts' client actions up to logic frame `frame`, a frame at a
+    /// time: the fade, the frame's actions, then the camera and the
+    /// subtitle (`ScriptEngine::update`, then the client's update).
+    fn script_frames(&mut self, mut events: Vec<(u32, script_ui::ScriptEvent)>, frame: u32) {
+        let Some(camera) = self.camera else {
+            return;
+        };
+        let ui = &mut self.script_ui;
+        let was_busy = ui.camera.busy();
+        let moves = events
+            .iter()
+            .any(|(_, e)| matches!(e, script_ui::ScriptEvent::Camera(_)));
+        // The view as `W3DView` holds it.
+        let sc = &mut ui.camera;
+        sc.offset_z = self.defaults[4].max(1.0);
+        sc.max_height = self.defaults[3];
+        sc.pos = camera.target;
+        sc.angle = camera.yaw;
+        sc.ground = camera.ground;
+        sc.zoom = (camera.height + camera.ground) / sc.offset_z;
+        sc.fx_pitch = camera.fx_pitch;
+        let input_before = ui.input_enabled;
+        let text = &self.text;
+        let fetch = |label: &[u8]| {
+            let (s, found) = text.as_ref()?.fetch(label);
+            found.then(|| String::from_utf16_lossy(&s))
+        };
+        let mut requests = Vec::new();
+        events.sort_by_key(|(f, _)| *f);
+        let mut queued = events.into_iter().peekable();
+        for f in self.script_frame + 1..=frame.max(self.script_frame) {
+            ui.begin_frame();
+            while let Some((_, event)) = queued.next_if(|(at, _)| *at <= f) {
+                requests.extend(ui.apply(&event, f, &self.grid, &fetch));
+            }
+            if ui.end_frame(f) {
+                requests.push(script_ui::Request::Typing);
+            }
+        }
+        for (_, event) in queued {
+            requests.extend(ui.apply(&event, frame, &self.grid, &fetch));
+        }
+        self.script_frame = self.script_frame.max(frame);
+        if was_busy || moves || ui.camera.busy() {
+            let sc = &ui.camera;
+            if let Some(camera) = &mut self.camera {
+                camera.target = sc.pos;
+                camera.yaw = sc.angle;
+                camera.ground = sc.ground;
+                camera.height = sc.offset_z * sc.zoom - sc.ground;
+                camera.fx_pitch = sc.fx_pitch;
+            }
+        }
+        let input = ui.input_enabled;
+        if input != input_before {
+            // `TheMouse->setVisibility`.
+            if let Some(window) = &self.window {
+                window.set_cursor_visible(input);
+            }
+            self.held.clear();
+            self.drag = None;
+        }
+        for request in requests {
+            match request {
+                script_ui::Request::Message(label) => {
+                    self.say(&String::from_utf8_lossy(&label), &[]);
+                }
+                script_ui::Request::Deselect => {
+                    // `deselectAllDrawables`, `clearAttackMoveToMode` and
+                    // the placement and command modes.
+                    self.select(&[], true);
+                    self.attack_armed = false;
+                    self.placement = None;
+                    self.gui_command = None;
+                    self.gui_cursors = None;
+                }
+                script_ui::Request::Typing => self.ui_sound("MilitarySubtitlesTyping"),
+                script_ui::Request::Pause(paused) => lock(&self.shared.control).paused = paused,
+            }
+        }
+    }
+
+    /// A click closes the popup message, ending its pause.
+    fn close_popup(&mut self) -> bool {
+        let Some(popup) = self.script_ui.popup.take() else {
+            return false;
+        };
+        if popup.pause {
+            lock(&self.shared.control).paused = false;
+        }
+        true
+    }
+
     /// A finished single player mission's `ButtonContinue`
     /// (`finishSinglePlayerInit`), once its outcome is known.
     fn campaign_continue(&self) -> Option<crate::campaign::Continue> {
@@ -4006,6 +4147,9 @@ impl App {
         let Some(latest) = &self.latest else {
             return frame;
         };
+        // The scripts' fade covers the 3D view, under the interface.
+        self.script_ui
+            .draw_fade(&mut frame, view.width, view.height);
         if let Some(answer) = self.placement_answer() {
             let [r, g, b] = placement::tint(answer.legal);
             frame.world_quad(view_proj, answer.footprint, [r, g, b, 0.35]);
@@ -4113,13 +4257,18 @@ impl App {
             );
             y += 14.0;
         }
-        controlbar::draw_resources(&mut frame, view.width, latest.money);
+        // `doLetterBoxMode`'s `HideControlBar`: the bar, its radar and the
+        // general's button go.
+        let bar_shown = !self.script_ui.control_bar_hidden();
+        if bar_shown {
+            controlbar::draw_resources(&mut frame, view.width, latest.money);
+        }
         // `W3DPowerDraw`: the scheme's `PowerWindow`, its `PowerBarUL`/`LR`
         // scaled to the display (`ControlBarScheme::init`), along the top
         // edge of retail's control bar. This client draws no control-bar
         // backdrop, so a dark frame stands in for the one under it, left out
         // with no power at all (a GLA player's bar shows nothing).
-        if let Some(bar) = &latest.power_bar {
+        if let Some(bar) = latest.power_bar.as_ref().filter(|_| bar_shown) {
             let (pos, size) = bar.window([view.width, view.height]);
             let [x, y, w, h] = [pos[0], pos[1], size[0], size[1]].map(|v| v as f32);
             if latest.power != (0, 0) {
@@ -4141,7 +4290,7 @@ impl App {
                 );
             }
         }
-        self.layout = match &latest.bar {
+        self.layout = match latest.bar.as_ref().filter(|_| bar_shown) {
             Some(bar) => {
                 let layout = controlbar::layout(bar, view.width, view.height);
                 let hover = controlbar::hit(&layout, self.cursor);
@@ -4171,32 +4320,37 @@ impl App {
         let corners = self
             .camera
             .map(|c| radar::view_corners(view, c.ground, c.far().min(4000.0)));
-        radar::draw(
-            &mut frame,
-            &panel,
-            self.extent,
-            &blips,
-            corners,
-            latest.has_radar,
-            self.radar_shroud.as_ref(),
-        );
-        self.radar_panel = Some(panel);
-        self.generals.draw(
-            &mut frame,
-            latest.generals.as_ref(),
-            view.width,
-            view.height,
-            self.cursor,
-        );
+        if bar_shown {
+            radar::draw(
+                &mut frame,
+                &panel,
+                self.extent,
+                &blips,
+                corners,
+                self.script_ui.radar_shown(latest.has_radar),
+                self.radar_shroud.as_ref(),
+            );
+            self.radar_panel = Some(panel);
+            self.generals.draw(
+                &mut frame,
+                latest.generals.as_ref(),
+                view.width,
+                view.height,
+                self.cursor,
+            );
+        } else {
+            self.radar_panel = None;
+        }
         let over_hud = controlbar::hit(&self.layout, self.cursor).is_some()
             || self.generals.hit(self.cursor).is_some();
-        if !over_hud && self.placement.is_none() {
+        let input = self.script_ui.input_enabled;
+        if !over_hud && self.placement.is_none() && input {
             let mode = self.gui_command.as_ref().map(|(_, label)| label.as_str());
             context::draw_hint(&mut frame, self.cursor, latest.hint, mode);
         }
         // `Mouse::drawTooltip` for the moused-over object.
         if let Some(tip) = latest.tip.as_ref().filter(|t| Some(t.id) == moused_over) {
-            if self.placement.is_none() {
+            if self.placement.is_none() && input {
                 self.tip_timer.draw(
                     &mut frame,
                     &self.tip_style,
@@ -4207,6 +4361,19 @@ impl App {
                 );
             }
         }
+        // `InGameUI::draw`'s military subtitle and named timers, the
+        // popup, then the display's letterbox over them.
+        self.script_ui.draw_text(
+            &mut frame,
+            view.width,
+            view.height,
+            latest.frame,
+            &latest.counters,
+        );
+        self.script_ui
+            .draw_popup(&mut frame, view.width, view.height);
+        self.script_ui
+            .draw_letterbox(&mut frame, view.width, view.height);
         let score_shown =
             (latest.outcome.is_some() || latest.exited) && lock(&self.shared.status).grace_done;
         if let (true, Some(screen)) = (score_shown, latest.score_screen.as_deref()) {
@@ -4420,6 +4587,11 @@ impl App {
         self.autotest_camera = None;
         self.exited = false;
         self.menus.close();
+        self.script_ui = script_ui::ScriptUi::default();
+        self.script_frame = 0;
+        if let Some(window) = &self.window {
+            window.set_cursor_visible(true);
+        }
     }
 
     fn setup_action(&mut self, action: Option<crate::setup::Action>, event_loop: &ActiveEventLoop) {
@@ -4456,7 +4628,7 @@ impl App {
         let menus_up = self.menus.is_open();
         let edge = match (
             &self.renderer,
-            !self.scripted() && !self.end_check && !menus_up,
+            !self.scripted() && !self.end_check && !menus_up && self.script_ui.input_enabled,
         ) {
             (Some(renderer), true) => {
                 let (w, h) = renderer.size();
@@ -4784,6 +4956,7 @@ impl ApplicationHandler for App {
                 height: map.camera[3],
                 yaw: map.camera[1].to_radians(),
                 pitch: map.camera[0].to_radians(),
+                fx_pitch: 1.0,
             });
             self.grid = map.grid;
             self.extent = map.extent;
@@ -4793,8 +4966,11 @@ impl ApplicationHandler for App {
         }
         if let Some(mut latest) = latest {
             let events = std::mem::take(&mut latest.events);
+            let script = std::mem::take(&mut latest.script);
+            let frame = latest.frame;
             self.latest = Some(latest);
             self.context_events(events);
+            self.script_frames(script, frame);
             // The ghost's models join the frame's while placing.
             let ghost = self
                 .placement_answer()
@@ -5085,6 +5261,15 @@ impl ApplicationHandler for App {
                 };
                 self.setup_action(action, event_loop);
             }
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                ..
+            } if self.script_ui.popup.is_some() => {
+                self.close_popup();
+            }
+            // `doDisableInput`: the scripts have the game.
+            WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. }
+                if !self.script_ui.input_enabled && self.in_game() => {}
             WindowEvent::MouseInput { state, button, .. } if !self.scripted() => {
                 match (button, state) {
                     (MouseButton::Left, ElementState::Pressed) => self.left_down(),
@@ -5106,6 +5291,10 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::KeyboardInput { event, .. } => {
+                let escape = matches!(event.logical_key, Key::Named(NamedKey::Escape));
+                if !self.script_ui.input_enabled && self.in_game() && !escape {
+                    return;
+                }
                 let code = match event.physical_key {
                     PhysicalKey::Code(code) => Some(code),
                     PhysicalKey::Unidentified(_) => None,
@@ -5443,6 +5632,8 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         recorder: record.map(crate::watch3d::Recorder::new),
         record_frames,
         campaigns,
+        script_ui: script_ui::ScriptUi::default(),
+        script_frame: 0,
     };
     event_loop
         .run_app(&mut app)

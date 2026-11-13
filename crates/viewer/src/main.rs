@@ -32,6 +32,7 @@ mod render3d;
 mod responses;
 mod scene;
 mod score;
+mod script_ui;
 mod setup;
 mod terrain3d;
 mod visuals;

@@ -109,6 +109,16 @@ impl PlayAudio {
         self.engine.end_frame();
     }
 
+    /// The scripts' `doSpeechPlay`, `doPlaySoundEffect` and
+    /// `doPlaySoundEffectAt`: logical audio for the local player, 2D or at
+    /// the waypoint.
+    pub fn script_sounds(&mut self, sounds: &[crate::script_ui::ScriptSound], local: usize) {
+        for sound in sounds {
+            self.engine
+                .play_owned(&sound.event, sound.at, None, Some(local));
+        }
+    }
+
     /// While the game is paused: the options' volume changes still reach
     /// the sounds playing.
     pub fn idle(&mut self) {
