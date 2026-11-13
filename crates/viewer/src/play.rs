@@ -3408,7 +3408,6 @@ impl App {
                 position: [o.position[0], o.position[1]],
                 colour: o.colour,
                 structure: o.structure,
-                own: o.own,
             })
             .collect();
         let corners = self

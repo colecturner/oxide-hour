@@ -225,7 +225,6 @@ pub struct Blip {
     pub position: [f32; 2],
     pub colour: [f32; 3],
     pub structure: bool,
-    pub own: bool,
 }
 
 pub fn draw(
@@ -239,34 +238,36 @@ pub fn draw(
 ) {
     let [x, y, w, h] = *panel;
     frame.rect(x - 3.0, y - 3.0, w + 6.0, h + 6.0, [0.05, 0.06, 0.08, 0.9]);
-    let image = ImageRef {
-        texture: TEXTURE,
-        lo: [0.0, 0.0],
-        hi: [1.0, 1.0],
-    };
-    let shade = if has_radar { 1.0 } else { 0.45 };
-    frame.image(&image, x, y, w, h, [shade, shade, shade, 1.0]);
-    // The shroud goes over the terrain, under the blips and the view box.
-    if let Some(s) = shroud.filter(|s| s.width > 0 && s.height > 0) {
-        frame.image(&s.image(extent), x, y, w, h, [1.0; 4]);
-    }
-    for blip in blips.iter().filter(|b| has_radar || b.own) {
-        let p = to_panel(panel, extent, blip.position);
-        let s = if blip.structure { 4.0 } else { 2.5 };
-        let [r, g, b] = blip.colour;
-        frame.rect(p[0] - s / 2.0, p[1] - s / 2.0, s, s, [r, g, b, 1.0]);
-    }
-    if let Some(corners) = view {
-        let c = corners.map(|world| {
-            let p = to_panel(panel, extent, world);
-            [p[0].clamp(x, x + w), p[1].clamp(y, y + h)]
-        });
-        for i in 0..4 {
-            frame.line(c[i], c[(i + 1) % 4], 1.5, [1.0, 1.0, 1.0, 0.9]);
+    // `W3DLeftHUDDraw` draws the radar only while the player `hasRadar`
+    // (a brownout or a lost radar building takes it away); otherwise the
+    // window draws nothing over the control bar's art: no terrain, blips
+    // or view box.
+    if has_radar {
+        let image = ImageRef {
+            texture: TEXTURE,
+            lo: [0.0, 0.0],
+            hi: [1.0, 1.0],
+        };
+        frame.image(&image, x, y, w, h, [1.0; 4]);
+        // The shroud goes over the terrain, under the blips and the view box.
+        if let Some(s) = shroud.filter(|s| s.width > 0 && s.height > 0) {
+            frame.image(&s.image(extent), x, y, w, h, [1.0; 4]);
         }
-    }
-    if !has_radar {
-        frame.text(x + 4.0, y + 4.0, 1.0, "NO RADAR", [1.0, 0.6, 0.4, 1.0]);
+        for blip in blips {
+            let p = to_panel(panel, extent, blip.position);
+            let s = if blip.structure { 4.0 } else { 2.5 };
+            let [r, g, b] = blip.colour;
+            frame.rect(p[0] - s / 2.0, p[1] - s / 2.0, s, s, [r, g, b, 1.0]);
+        }
+        if let Some(corners) = view {
+            let c = corners.map(|world| {
+                let p = to_panel(panel, extent, world);
+                [p[0].clamp(x, x + w), p[1].clamp(y, y + h)]
+            });
+            for i in 0..4 {
+                frame.line(c[i], c[(i + 1) % 4], 1.5, [1.0, 1.0, 1.0, 0.9]);
+            }
+        }
     }
     frame.frame(
         x - 1.0,
