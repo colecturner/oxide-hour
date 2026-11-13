@@ -3653,15 +3653,18 @@ impl App {
             y += 14.0;
         }
         controlbar::draw_resources(&mut frame, view.width, latest.money);
-        // `W3DPowerDraw`: the scheme's window, at its scaled width and
-        // place across the screen but under the money at the top (this
-        // client's control bar is not retail's layout).
+        // `W3DPowerDraw`: the scheme's `PowerWindow`, its `PowerBarUL`/`LR`
+        // scaled to the display (`ControlBarScheme::init`), along the top
+        // edge of retail's control bar. This client draws no control-bar
+        // backdrop, so a dark frame stands in for the one under it, left out
+        // with no power at all (a GLA player's bar shows nothing).
         if let Some(bar) = &latest.power_bar {
             let (pos, size) = bar.window([view.width, view.height]);
-            let pos = [pos[0], controlbar::RESOURCE_HEIGHT as i32 + 2];
             let [x, y, w, h] = [pos[0], pos[1], size[0], size[1]].map(|v| v as f32);
-            frame.rect(x - 2.0, y - 2.0, w + 4.0, h + 4.0, [0.05, 0.06, 0.08, 0.8]);
-            frame.rect(x, y, w, h, [0.0, 0.0, 0.0, 0.9]);
+            if latest.power != (0, 0) {
+                frame.rect(x - 2.0, y - 2.0, w + 4.0, h + 4.0, [0.05, 0.06, 0.08, 0.8]);
+                frame.rect(x, y, w, h, [0.0, 0.0, 0.0, 0.9]);
+            }
             power::draw(&mut frame, bar, pos, size, latest.power);
             // The `PowerWindow` tooltip: `CONTROLBAR:Power` and its
             // description, formatted with the production and consumption.
