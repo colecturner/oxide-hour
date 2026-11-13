@@ -9244,6 +9244,17 @@ validation are not ported.
      PlayerList CRC differed at 991, objects equal). Test:
      worker_player_path.rs
      `a_forced_worker_told_to_construct_stays_a_supply_truck_and_idles_twice`.
+296. **`aiEvacuate` goes through `aiDoCommand`** (`AIGroup.cpp:2475-2508`,
+     `ea-AIUpdate.cpp:2759`). New `AiCommand::Evacuate`.
+     `ai::evacuate::ai_evacuate` and `evacuate_command_passes` first ask
+     `isAllowedToRespondToAiCommands`, then pass the command to the
+     overrides (`jet::intercept_command`). An assault transport's default
+     arm resets the transport for a non-AI source
+     (`AssaultTransportAIUpdate.cpp:83-115`). So a Listening Outpost told to
+     attack-move and then evacuate no longer resumes the attack move. This
+     was the extra idle draw at d3 frame 3995. The script team-evacuate uses
+     the same gate. Test:
+     `assault_transport_follow_path::a_player_evacuate_forgets_an_attack_move`.
 
 ## Evidence and limitations
 

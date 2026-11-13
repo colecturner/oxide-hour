@@ -479,16 +479,52 @@ fn exit_move_and_delete(
     enter_idle(list, ctx, object, module);
 }
 
-/// `AIUpdateInterface::privateEvacuate` with `exposeStealthUnits` false: a
-/// subdued object stays, and its container empties. This is the
-/// `aiEvacuate(FALSE, cmdSource)` of `AIGroup::groupEvacuate`'s
-/// non-aircraft branch (`reference/ea-AIUpdate.cpp:3894-3910`).
-fn ai_evacuate(
+/// `aiEvacuate(FALSE, cmdSource)`'s `aiDoCommand`, up to its
+/// `AICMD_EVACUATE` arm: whether the command reaches `privateEvacuate`.
+/// The dead, a computer's sleeping units and a module forbidding player
+/// commands ignore it (`isAllowedToRespondToAiCommands`). Then the
+/// overrides see it first: `AssaultTransportAIUpdate::aiDoCommand`'s
+/// default arm resets the transport's orders for a command from outside
+/// the AI, so it no longer resumes its attack move
+/// (`AssaultTransportAIUpdate.cpp:83-115`); a dozer or worker drops its
+/// building condition and, for a player, its task; a Chinook not landed
+/// lands first and keeps the command (`ChinookAIUpdate.cpp:1313-1325`); a
+/// parked jet keeps it for after its take-off.
+pub(crate) fn evacuate_command_passes(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
+    module: usize,
+    source: CommandSource,
+) -> io::Result<bool> {
+    if !super::combat_drop::allowed_to_respond_to_ai_commands(list, ctx, object, module, source) {
+        return Ok(false);
+    }
+    Ok(!super::jet::intercept_command(
+        list,
+        ctx,
+        object,
+        module,
+        AiCommand::Evacuate,
+        source,
+    )?)
+}
+
+/// `aiEvacuate(FALSE, cmdSource)`: through [`evacuate_command_passes`] to
+/// `AIUpdateInterface::privateEvacuate` with `exposeStealthUnits` false: a
+/// subdued object stays, and its container empties. This is
+/// `AIGroup::groupEvacuate`'s non-aircraft branch
+/// (`reference/ea-AIUpdate.cpp:3894-3910`).
+pub(crate) fn ai_evacuate(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
     source: CommandSource,
 ) -> io::Result<()> {
+    if !evacuate_command_passes(list, ctx, object, module, source)? {
+        return Ok(());
+    }
     if list.objects[object].disabled_mask & super::mood::DISABLED_SUBDUED != 0 {
         return Ok(());
     }
@@ -524,7 +560,7 @@ pub fn group_evacuate(
                 pos[2] = super::layer_height(list, ctx, pos[0], pos[1], layer)?;
                 ai_move_to_and_evacuate(list, ctx, member, module, pos, false)?;
             } else {
-                ai_evacuate(list, ctx, member, source)?;
+                ai_evacuate(list, ctx, member, module, source)?;
             }
         } else if is_kind_of(
             &ctx.things.templates[list.objects[member].template],

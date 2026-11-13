@@ -888,6 +888,9 @@ pub enum AiCommand {
     GetRepaired(crate::object::ObjectId),
     /// `AICMD_GET_HEALED`: the heal pad.
     GetHealed(crate::object::ObjectId),
+    /// `AICMD_EVACUATE`, as `AIGroup::groupEvacuate`'s `aiEvacuate(FALSE,
+    /// cmdSource)` sends it (stealthed riders stay undetected).
+    Evacuate,
 }
 
 /// `GuardTargetType` with what is guarded: a position, an object or a trigger

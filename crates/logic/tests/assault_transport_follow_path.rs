@@ -649,3 +649,78 @@ fn a_guard_or_attack_position_forgets_an_attack_move() {
         assert!(!assault_state(list, crawler).is_attack_move);
     });
 }
+
+/// A player's evacuate is `aiEvacuate(FALSE, CMD_FROM_PLAYER)` through
+/// `aiDoCommand`, so the assault transport's default arm resets it too: an
+/// attack move it was on is forgotten, and once it arrives it does not take
+/// the attack move up again (`AssaultTransportAIUpdate.cpp:83-115,316-322`,
+/// `AIGroup.cpp:2475-2508`). In a crafted Defcon 6 replay a Listening
+/// Outpost told to attack-move and then to evacuate went back onto the
+/// attack move when it arrived, drawing an extra idle offset at frame 3995.
+#[test]
+fn a_player_evacuate_forgets_an_attack_move() {
+    with_game(|list, ctx, team| {
+        let crawler = spawn(
+            list,
+            ctx,
+            b"ChinaVehicleTroopCrawler",
+            team,
+            [100.0, 100.0, 0.0],
+        );
+        let module = ai_module(list, crawler);
+        for _ in 0..4 {
+            update_objects(list, ctx).expect("the troop crawler's updates are ported");
+        }
+        assert_eq!(assault_state(list, crawler).members.len(), 8);
+        ai_attack_move_to_position(
+            list,
+            ctx,
+            crawler,
+            module,
+            [160.0, 100.0, 0.0],
+            CommandSource::Player,
+        )
+        .expect("a player's attack move");
+        assert!(assault_state(list, crawler).is_attack_move);
+
+        iron_dunes_logic::ai::evacuate::group_evacuate(
+            list,
+            ctx,
+            &[crawler],
+            CommandSource::Player,
+        )
+        .expect("a player's evacuate");
+        assert!(
+            !assault_state(list, crawler).is_attack_move,
+            "an evacuate forgets the attack move"
+        );
+        let attack_moving = |list: &ObjectList| {
+            matches!(
+                ai_state(list, crawler)
+                    .machine
+                    .as_ref()
+                    .expect("a machine")
+                    .state,
+                AiStateId::AttackMoveTo(_)
+            )
+        };
+        assert!(
+            attack_moving(list),
+            "privateEvacuate leaves the transport's own move alone"
+        );
+        let mut frames = 0;
+        while attack_moving(list) {
+            update_objects(list, ctx).expect("the transport's update");
+            frames += 1;
+            assert!(frames < 900, "the attack move ends");
+        }
+        for _ in 0..30 {
+            update_objects(list, ctx).expect("the transport's update");
+            assert!(
+                !attack_moving(list),
+                "the update does not resume the attack move: {:?}",
+                ai_state(list, crawler).machine
+            );
+        }
+    });
+}

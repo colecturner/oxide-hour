@@ -387,7 +387,13 @@ fn group_evacuate(
                 destination,
                 false,
             )?;
-        } else {
+        } else if crate::ai::evacuate::evacuate_command_passes(
+            list,
+            ctx,
+            member,
+            module,
+            CommandSource::Script,
+        )? {
             evacuate(list, ctx, member)?;
         }
     }

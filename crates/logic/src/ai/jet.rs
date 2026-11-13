@@ -959,6 +959,7 @@ pub(super) fn do_command(
         AiCommand::GetHealed(heal_pad) => {
             super::moving::private_get_healed(list, ctx, object, module, heal_pad, source)
         }
+        AiCommand::Evacuate => super::evacuate::ai_evacuate(list, ctx, object, module, source),
     }
 }
 
