@@ -326,8 +326,10 @@ fn normalize(v: [f32; 3]) -> [f32; 3] {
     v.map(|c| c / length)
 }
 
-/// `doTheLight` without the dynamic lights: the terrain lights' ambient
-/// plus each diffuse times the normal's facing of the light, clamped.
+/// `doTheLight` without the dynamic lights: the first terrain light's
+/// ambient plus each light's diffuse times the normal's dot with its ray
+/// (`-lightPos`, as stored: not normalized), that clamped to [0, 1]; the
+/// sum clamped, then `REAL_TO_INT(shade * 255)` truncates it to a byte.
 fn light(map: &WorldHeightMap, normal: [f32; 3]) -> [f32; 3] {
     let Some(lighting) = &map.lighting else {
         let shade = 0.35
@@ -346,13 +348,13 @@ fn light(map: &WorldHeightMap, normal: [f32; 3]) -> [f32; 3] {
     let lights = &lighting.terrain_lighting[time];
     let mut colour = lights[0].ambient;
     for l in lights {
-        let ray = normalize(l.light_pos.map(|c| -c));
-        let facing = (ray[0] * normal[0] + ray[1] * normal[1] + ray[2] * normal[2]).max(0.0);
+        let ray = l.light_pos.map(|c| -c);
+        let shade = (ray[0] * normal[0] + ray[1] * normal[1] + ray[2] * normal[2]).clamp(0.0, 1.0);
         for (c, d) in colour.iter_mut().zip(l.diffuse) {
-            *c += d * facing;
+            *c += shade * d;
         }
     }
-    colour.map(|c| c.clamp(0.0, 1.0))
+    colour.map(|c| (c.clamp(0.0, 1.0) * 255.0).trunc() / 255.0)
 }
 
 /// The world position of height-map sample `(x, y)`.
@@ -438,6 +440,46 @@ pub fn build_mesh(map: &WorldHeightMap, tiles: &Tiles) -> Mesh {
 mod tests {
     use super::*;
     use iron_dunes_map::height_map::BlendTileInfo;
+
+    #[test]
+    fn terrain_light_keeps_the_unnormalized_ray_and_truncates_to_a_byte() {
+        use iron_dunes_map::height_map::{GlobalLighting, TerrainLighting};
+        let off = TerrainLighting {
+            ambient: [0.0; 3],
+            diffuse: [0.0; 3],
+            light_pos: [0.0, 0.0, -1.0],
+        };
+        let mut lights = [off; 3];
+        lights[0] = TerrainLighting {
+            ambient: [0.1, 0.2, 0.3],
+            diffuse: [1.0, 0.5, 0.2],
+            light_pos: [0.0, 0.0, -0.5],
+        };
+        // A second light's ray longer than one is clamped to one.
+        lights[1] = TerrainLighting {
+            ambient: [0.9; 3],
+            diffuse: [0.1, 0.1, 0.1],
+            light_pos: [0.0, 0.0, -3.0],
+        };
+        let map = WorldHeightMap {
+            lighting: Some(GlobalLighting {
+                time_of_day: 2,
+                terrain_lighting: [[off; 3], lights, [off; 3], [off; 3]],
+                terrain_objects_lighting: [[off; 3]; 4],
+                shadow_color: None,
+            }),
+            ..WorldHeightMap::default()
+        };
+        let c = light(&map, [0.0, 0.0, 1.0]);
+        // Red: 0.1 + 0.5 + 0.1 = 0.7, 178.5 truncated to 178.
+        let byte = |v: f32| (v * 255.0).trunc() / 255.0;
+        assert_eq!(c[0], byte(0.1 + 0.5 * 1.0 + 0.1));
+        assert_eq!(c[0], 178.0 / 255.0);
+        assert_eq!(c[1], byte(0.2 + 0.5 * 0.5 + 0.1));
+        assert_eq!(c[2], byte(0.3 + 0.5 * 0.2 + 0.1));
+        // Facing away adds nothing but the first ambient.
+        assert_eq!(light(&map, [0.0, 0.0, -1.0])[2], byte(0.3));
+    }
 
     #[test]
     fn count_tiles_takes_the_largest_square_of_whole_tiles() {
