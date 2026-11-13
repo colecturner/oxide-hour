@@ -238,6 +238,11 @@ pub struct ScriptEngine {
     pub(crate) build_facilities: Option<Rc<std::collections::HashSet<usize>>>,
     /// `s_transportStatuses`: frame and rider count by object id.
     pub(crate) transport_statuses: HashMap<crate::object::ObjectId, (u32, usize)>,
+    /// The client's script actions (camera, sound, captions, the radar
+    /// and the rest `executeAction` hands to the view and the in-game
+    /// UI), in the order they ran, for a client to take; not kept unless
+    /// a client asks for them with `Some`.
+    pub client_actions: Option<Vec<ScriptAction>>,
 }
 
 pub(crate) fn engine(list: &mut ObjectList) -> &mut ScriptEngine {

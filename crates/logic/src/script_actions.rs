@@ -3728,6 +3728,29 @@ pub(crate) fn execute_action(
         )),
         // The camera.
         action::MOVE_CAMERA_TO
+        | action::MOVE_CAMERA_TO_SELECTION
+        | action::CAMERA_MOVE_HOME
+        | action::CAMERA_SET_DEFAULT
+        | action::CAMERA_MOD_SET_FINAL_SPEED_MULTIPLIER
+        | action::CAMERA_MOD_SET_ROLLING_AVERAGE
+        | action::SET_VISUAL_SPEED_MULTIPLIER
+        | action::CAMERA_MOTION_BLUR
+        | action::CAMERA_MOTION_BLUR_FOLLOW
+        | action::CAMERA_SET_AUDIBLE_DISTANCE
+        | action::CAMERA_ENABLE_SLAVE_MODE
+        | action::CAMERA_DISABLE_SLAVE_MODE
+        // The display's movies and the in-game UI's text, the radar's
+        // hiding and the timer display (`TheDisplay`, `TheInGameUI`,
+        // `TheRadar`), and the drawables' emoticons.
+        | action::MOVIE_PLAY_FULLSCREEN
+        | action::MOVIE_PLAY_RADAR
+        | action::DISPLAY_TEXT
+        | action::DISPLAY_CINEMATIC_TEXT
+        | action::RADAR_DISABLE
+        | action::RADAR_REVERT_TO_NORMAL
+        | action::ENABLE_COUNTDOWN_TIMER_DISPLAY
+        | action::TEAM_SET_EMOTICON
+        | action::NAMED_SET_EMOTICON
         | action::SETUP_CAMERA
         | action::ZOOM_CAMERA
         | action::PITCH_CAMERA
@@ -3822,7 +3845,12 @@ pub(crate) fn execute_action(
         | action::SET_INFANTRY_LIGHTING_OVERRIDE
         | action::RESET_INFANTRY_LIGHTING_OVERRIDE
         | action::DEBUG_MESSAGE_BOX
-        | action::DEBUG_STRING => Ok(()),
+        | action::DEBUG_STRING => {
+            if let Some(actions) = &mut engine(list).client_actions {
+                actions.push(a.clone());
+            }
+            Ok(())
+        }
         _ => {
             let name = ACTION_TEMPLATES
                 .get(a.action_type as usize)

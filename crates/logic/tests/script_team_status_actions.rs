@@ -651,3 +651,28 @@ fn collect_nearby_and_create_team_from_captured_units_are_no_ops() {
         assert_eq!(ctx.teams.teams[team].members, members);
     });
 }
+
+#[test]
+fn client_actions_are_kept_in_order_only_when_a_client_asks() {
+    with_game(|list, ctx| {
+        let actions = vec![
+            then(
+                action::DISPLAY_TEXT,
+                vec![name_parameter(parameter::LOCALIZED_TEXT, b"MAP:Hello")],
+            ),
+            then(action::CAMERA_LETTERBOX_BEGIN, Vec::new()),
+            then(action::RADAR_DISABLE, Vec::new()),
+        ];
+        let scripts = script_list(actions.clone());
+        install_scripts(list, ctx, &scripts);
+        list.scripts.as_mut().unwrap().client_actions = Some(Vec::new());
+        script_engine::update(list, ctx).unwrap();
+        assert_eq!(
+            list.scripts.as_ref().unwrap().client_actions.as_deref(),
+            Some(&actions[..])
+        );
+        // Without a client nothing is kept.
+        run_scripts(list, ctx, &scripts).unwrap();
+        assert_eq!(list.scripts.as_ref().unwrap().client_actions, None);
+    });
+}
