@@ -25,6 +25,7 @@ mod radar;
 mod render3d;
 mod responses;
 mod scene;
+mod setup;
 mod terrain3d;
 mod visuals;
 mod watch;
@@ -205,9 +206,15 @@ fn parse_play(args: &[String]) -> Result<play::PlayArgs, String> {
         audio_wav: None,
         music: true,
         generals_shot: None,
+        setup: args.len() == 1,
     };
     let mut i = 1;
     while i < args.len() {
+        if args[i] == "--setup" {
+            parsed.setup = true;
+            i += 1;
+            continue;
+        }
         if args[i] == "--no-audio" {
             parsed.audio = false;
             i += 1;

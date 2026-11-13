@@ -88,6 +88,11 @@ mod game;
 
 const HFOV_DEGREES: f32 = 50.0;
 
+/// The setup screen's view: nothing in the world is drawn.
+const IDENTITY: [f32; 16] = [
+    1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+];
+
 /// Logic frames run on after the game is decided (3 seconds).
 const END_GRACE: u32 = 90;
 
@@ -121,6 +126,9 @@ pub struct PlayArgs {
     /// science that can be bought, save --screenshot at this frame and
     /// quit.
     pub generals_shot: Option<u32>,
+    /// Show the setup screen first (`play` alone, or `--setup`); its
+    /// choice replaces the map, the sides and the difficulty.
+    pub setup: bool,
 }
 
 /// What the window needs once.
@@ -245,6 +253,8 @@ struct Shared {
     clicks: Mutex<Vec<Click>>,
     /// The cursor over the world, for the hint.
     hover: Mutex<Option<Click>>,
+    /// The setup screen's choice, which the logic thread waits for.
+    setup: Mutex<Option<crate::setup::Choice>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -1017,6 +1027,10 @@ struct Autotest {
 }
 
 struct App {
+    /// The setup screen, until the map is up.
+    setup: Option<crate::setup::Setup>,
+    /// A scripted run has saved the setup screen and started.
+    setup_shot: bool,
     shared: Arc<Shared>,
     window: Option<Arc<Window>>,
     renderer: Option<Renderer>,
@@ -2627,7 +2641,68 @@ impl App {
         result
     }
 
+    /// The setup screen, alone in the window. A scripted run saves it as
+    /// `<screenshot>-setup.png` and starts with its defaults.
+    fn draw_setup(&mut self) -> io::Result<()> {
+        let (Some(renderer), Some(hud), Some(setup)) =
+            (&mut self.renderer, self.hud.clone(), &mut self.setup)
+        else {
+            return Ok(());
+        };
+        if let Some(picture) = setup.preview_texture() {
+            hud.add_texture(crate::setup::PREVIEW_TEXTURE, &picture);
+        }
+        let (w, h) = renderer.size();
+        let mut frame = HudFrame::new(w as f32, h as f32, hud.srgb());
+        setup.draw(&mut frame, w as f32, h as f32, self.cursor);
+        *lock(&hud.frame) = frame;
+        let scripted = self.autotest.is_some() || self.game.is_some() || self.end_check;
+        let capture = (scripted && !self.setup_shot && !setup.starting)
+            .then(|| self.screenshot.as_deref().map(|p| suffixed(p, "setup")))
+            .flatten();
+        let shot = renderer.draw(&IDENTITY, capture.is_some())?;
+        if let (Some((width, height, pixels)), Some(path)) = (shot, capture) {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let image = Image {
+                width,
+                height,
+                pixels,
+            };
+            std::fs::write(&path, image.to_png())?;
+            eprintln!("screenshot written to {}", path.display());
+        }
+        if scripted && !self.setup_shot {
+            self.setup_shot = true;
+            if let Some(crate::setup::Action::Start(choice)) = setup.start() {
+                eprintln!("setup: starting {} as {}", choice.map, choice.faction);
+                *lock(&self.shared.setup) = Some(choice);
+            }
+        }
+        Ok(())
+    }
+
+    fn setup_action(&mut self, action: Option<crate::setup::Action>, event_loop: &ActiveEventLoop) {
+        match action {
+            Some(crate::setup::Action::Start(choice)) => {
+                *lock(&self.shared.setup) = Some(choice);
+            }
+            Some(crate::setup::Action::Quit) => {
+                lock(&self.shared.control).quit = true;
+                event_loop.exit();
+            }
+            None => {}
+        }
+    }
+
     fn draw_frame(&mut self) -> io::Result<()> {
+        if self.setup.is_some() {
+            if self.camera.is_none() {
+                return self.draw_setup();
+            }
+            self.setup = None;
+        }
         let dt = self.last_redraw.elapsed().as_secs_f32().min(0.1);
         self.last_redraw = Instant::now();
         let edge = match (&self.renderer, !self.scripted() && !self.end_check) {
@@ -3038,6 +3113,52 @@ impl ApplicationHandler for App {
                 self.cursor = [position.x as f32, position.y as f32];
                 self.mouse_moved();
             }
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Left,
+                ..
+            } if self.setup.is_some() && self.camera.is_none() && !self.scripted() => {
+                let size = self.renderer.as_ref().map(|r| r.size());
+                if let (Some(setup), Some((w, h))) = (&mut self.setup, size) {
+                    let action = setup.click(self.cursor, w as f32, h as f32);
+                    self.setup_action(action, event_loop);
+                }
+            }
+            WindowEvent::MouseWheel { delta, .. }
+                if self.setup.is_some() && self.camera.is_none() =>
+            {
+                let notches = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => y,
+                    MouseScrollDelta::PixelDelta(p) => p.y as f32 / 60.0,
+                };
+                let h = self.renderer.as_ref().map_or(800, |r| r.size().1);
+                if let Some(setup) = &mut self.setup {
+                    setup.wheel(notches, h as f32);
+                }
+            }
+            WindowEvent::KeyboardInput { event, .. }
+                if self.setup.is_some() && self.camera.is_none() =>
+            {
+                if event.state != ElementState::Pressed {
+                    return;
+                }
+                let h = self.renderer.as_ref().map_or(800, |r| r.size().1) as f32;
+                let Some(setup) = &mut self.setup else { return };
+                let action = match &event.logical_key {
+                    Key::Named(NamedKey::ArrowUp) => {
+                        setup.step(-1, h);
+                        None
+                    }
+                    Key::Named(NamedKey::ArrowDown) => {
+                        setup.step(1, h);
+                        None
+                    }
+                    Key::Named(NamedKey::Enter) if !setup.starting => setup.start(),
+                    Key::Named(NamedKey::Escape) => Some(crate::setup::Action::Quit),
+                    _ => None,
+                };
+                self.setup_action(action, event_loop);
+            }
             WindowEvent::MouseInput { state, button, .. } if !self.scripted() => {
                 match (button, state) {
                     (MouseButton::Left, ElementState::Pressed) => self.left_down(),
@@ -3116,6 +3237,7 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         voices: VoiceQueue::default(),
         clicks: Mutex::new(Vec::new()),
         hover: Mutex::new(None),
+        setup: Mutex::new(None),
     });
     let autotest = args.autotest.map(|frames| Autotest {
         frames,
@@ -3141,6 +3263,19 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
             Err(_) => (None, HashMap::new()),
         };
     eprintln!("cursors: {} from Mouse.ini", cursor_art.len());
+    let setup = args.setup.then(|| {
+        let fs = InstallPaths::from_env()
+            .and_then(|p| FileSystem::open(&p.game, p.base.as_deref()))
+            .ok();
+        crate::setup::Setup::new(
+            fs,
+            text.as_ref(),
+            args.map.as_deref(),
+            &args.faction,
+            &args.ai_faction,
+            args.difficulty,
+        )
+    });
     let screenshot = args.screenshot.clone();
     let end_check = args.debug_kill_enemy.is_some();
     let generals_shot = args.generals_shot;
@@ -3156,6 +3291,25 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
                     shared: shared.clone(),
                     proxy: proxy.clone(),
                 };
+                let mut args = args;
+                if args.setup {
+                    // Wait for the setup screen's start.
+                    loop {
+                        if lock(&shared.control).quit {
+                            lock(&shared.status).finished = Some("left the setup".into());
+                            let _ = proxy.send_event(());
+                            return Ok("left the setup screen".to_owned());
+                        }
+                        if let Some(choice) = lock(&shared.setup).take() {
+                            args.map = Some(choice.map);
+                            args.faction = choice.faction;
+                            args.ai_faction = choice.ai_faction;
+                            args.difficulty = choice.difficulty;
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                }
                 let result = run_logic(&args, &shared, &proxy);
                 let message = match &result {
                     Ok(summary) => summary.clone(),
@@ -3224,6 +3378,8 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         context_log: Vec::new(),
         generals: generals::Ui::default(),
         generals_shot: generals_shot.map(|at| (at, false, false)),
+        setup,
+        setup_shot: false,
     };
     event_loop
         .run_app(&mut app)

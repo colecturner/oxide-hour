@@ -127,6 +127,8 @@ exits.
 against one computer player on a stock map, with the same environment
 variables as above. `play --list-maps` prints every stock map and marks the
 recommended 1v1 ones.
+`play` with no arguments opens a setup screen first, where the map, the
+sides and the difficulty are chosen.
 
 ```sh
 cargo run --release -p iron-dunes-viewer -- play --map "Tournament Desert" \
