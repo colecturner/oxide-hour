@@ -9281,6 +9281,13 @@ validation are not ported.
      exit, team idle, supply transitions). d1: the rider now exits at its
      own cell, 0 pathfinder cells as in retail. First divergence 5494 ->
      5545 -> 5813. Test: tests/chinook_exit_wanting.rs.
+300. SpecialAbilityUpdate::isWithinStartAbilityRange with
+     ApproachRequiresLOS uses iterateObjectsInRange
+     (SpecialAbilityUpdate.cpp:877-890). The partition cell search sees only
+     cells within worldToCellDist(range), so a large target whose cell lies
+     beyond that is not in range yet. d1: 5813 -> 8134. Test:
+     lotus_capture_line_of_sight
+     `a_target_beyond_the_searched_cells_is_not_yet_in_range`.
 
 ## Evidence and limitations
 

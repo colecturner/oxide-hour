@@ -608,7 +608,19 @@ fn is_within_start_ability_range(
     let Some(target) = target else {
         return Ok(false);
     };
-    Ok(dist_sqr <= range * range && crate::ai::mood::has_line_of_sight(list, ctx, object, target)?)
+    // `iterateObjectsInRange(self, range, FROM_BOUNDINGSPHERE_2D)` with a
+    // line-of-sight filter: the target must be among the objects the
+    // partition search finds, which looks only in the cells within the
+    // range's cell distance of the unit's, where the target was last
+    // registered (`SpecialAbilityUpdate.cpp:877-890`).
+    let found = crate::partition::objects_in_range(
+        list,
+        object,
+        range,
+        crate::partition::DistanceCalc::BoundingSphere2d,
+        |other| Ok(other == target),
+    )?;
+    Ok(found.contains(&target) && crate::ai::mood::has_line_of_sight(list, ctx, object, target)?)
 }
 
 /// `isFacing`: once begun, it is facing until idle, and then done.

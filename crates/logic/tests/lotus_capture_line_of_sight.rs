@@ -2,6 +2,10 @@
 // `PartitionFilterLineOfSight` checks the terrain from eye to eye, but its
 // obstacle test (`isAttackViewBlockedByObstacle`) blocks nothing for a unit
 // that is not `ATTACK_NEEDS_LINE_OF_SIGHT` (`reference/ea-AIPathfind.cpp:9393-9404`).
+// The target must also be among the objects `iterateObjectsInRange` finds,
+// whose partition search looks only in the cells within the range's cell
+// distance (`reference/ea-SpecialAbilityUpdate.cpp:877-890`,
+// `PartitionManager::getClosestObjects`).
 use iron_dunes_core::dict::{Dict, DictValue};
 use iron_dunes_core::random::Random;
 use iron_dunes_data::GameData;
@@ -49,6 +53,16 @@ Object EnemyBuilding
   Geometry = BOX
   GeometryMajorRadius = 20
   GeometryMinorRadius = 15
+  GeometryHeight = 20
+End
+Object RoundBuilding
+  KindOf = STRUCTURE IMMOBILE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 200
+    InitialHealth = 200
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 30
   GeometryHeight = 20
 End
 Object DataStream
@@ -284,6 +298,33 @@ fn a_building_in_the_way_hides_the_target_from_a_unit_that_needs_line_of_sight()
             b"EnemyBuilding",
             computer_team,
             [330.0, 200.0, 0.0],
+        );
+        do_special_power_at_object(list, ctx, lotus, b"CaptureBuilding", building).unwrap();
+        update_objects(list, ctx).unwrap();
+        update_objects(list, ctx).unwrap();
+        assert!(ability(list, lotus).active);
+        assert!(!ability(list, lotus).within_start_ability_range);
+        assert_eq!(ability(list, lotus).prep_frames, 0);
+    });
+}
+
+/// 146 between the bounding circles is within the 147.5 the line-of-sight
+/// search uses (150 less a quarter cell), but the building's cell lies
+/// beyond the cells that search covers, so the Lotus is not yet in range.
+/// In a crafted Flooded Plains replay a Missile Defender started its laser
+/// a frame early when only the distance was compared.
+#[test]
+fn a_target_beyond_the_searched_cells_is_not_yet_in_range() {
+    with_game(|list, ctx, human, computer| {
+        let human_team = ctx.players.players[human].default_team.unwrap();
+        let computer_team = ctx.players.players[computer].default_team.unwrap();
+        let lotus = spawn(list, ctx, b"Lotus", human_team, [205.0, 205.0, 0.0]);
+        let building = spawn(
+            list,
+            ctx,
+            b"RoundBuilding",
+            computer_team,
+            [385.0, 205.0, 0.0],
         );
         do_special_power_at_object(list, ctx, lotus, b"CaptureBuilding", building).unwrap();
         update_objects(list, ctx).unwrap();
