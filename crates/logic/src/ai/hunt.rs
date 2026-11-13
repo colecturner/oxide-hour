@@ -401,7 +401,14 @@ pub(super) fn update(
         state.goal = id;
         let idle = state.attack.is_none();
         if !idle {
-            attack(list, object, module).goal = id;
+            // `m_huntMachine->setGoalObject(victim)`: the owning machine's
+            // goal, which `AIAttackState::update` reads with
+            // `getMachineGoalObject()` and passes on to its attack machine
+            // (`ea-AIStates.cpp:5596-5656`). It replaces any victim the
+            // hunt gave before the fire state retargeted the attack, such as
+            // a structure whose death left the attack on its rebuild hole.
+            let state = attack(list, object, module);
+            state.owner_goal = (state.goal != id).then_some(id);
         } else if victim.is_some() {
             enter_attack(list, ctx, object, module)?;
         }

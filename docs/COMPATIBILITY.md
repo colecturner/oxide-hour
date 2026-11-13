@@ -9387,6 +9387,14 @@ validation are not ported.
      `kill_special_objects` (MISSILE_DEFENDER only), so it runs at all 5
      call sites. Test: special_ability_missile_defender.rs
      `replacing_the_laser_for_a_new_preparation_locks_the_primary`.
+308. d3 24450 (hunt): `AIHuntState::update`'s scan does
+     `m_huntMachine->setGoalObject(victim)`. That is the owning machine's
+     goal, which AIAttackState::update passes on to its attack
+     (ea-AIStates.cpp:5596-5656). The port now sets `owner_goal`; before, it
+     overwrote the attack's own goal. That left a hunter attacking a dead
+     structure's rebuild hole. Test: attack_move_transferred_victim.rs
+     `a_hunt_that_scans_after_the_kill_attacks_the_hole` (fails without the
+     fix).
 
 ## Evidence and limitations
 

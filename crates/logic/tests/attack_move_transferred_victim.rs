@@ -8,10 +8,17 @@
 //! `reference/community-AIStates.cpp:5643-5648`); a new attack re-enters
 //! with `setMaxShotCount(NO_MAX_SHOTS_LIMIT)`. 15-07-24 frame 15427: Colonel
 //! Burton attack-moving past a Stinger site.
+//!
+//! A hunt that scans on the next frame names the hole itself:
+//! `m_huntMachine->setGoalObject(victim)` replaces the building as the goal
+//! `AIAttackState::update` reads, so the attack goes on at the hole
+//! (`reference/ea-AIStates.cpp:7219,5596-5656`). d3 frame 24450: Rangers
+//! hunting a Stinger site.
 use iron_dunes_core::dict::{Dict, DictValue};
 use iron_dunes_core::random::Random;
 use iron_dunes_data::GameData;
 use iron_dunes_formats::ini::LoadType;
+use iron_dunes_logic::ai::hunt::ai_hunt;
 use iron_dunes_logic::ai::moving::ai_attack_move_to_position;
 use iron_dunes_logic::body::BodyGlobals;
 use iron_dunes_logic::frame::update_objects;
@@ -301,6 +308,70 @@ fn an_attack_move_ends_its_attack_when_the_building_it_shot_becomes_a_hole() {
         assert!(
             next.0.is_none() || next.1 == i32::MAX,
             "the attack on {shack_id} went on at the hole: {frames:?}"
+        );
+    });
+}
+
+/// The hunt's attack goal and its next scan time.
+fn hunt_attack(list: &mut ObjectList, object: usize) -> (Option<ObjectId>, Option<&mut u32>) {
+    let module = pathfind::ai_module(list, object).expect("an AI module");
+    let ModuleState::Ai(ai) = &mut list.objects[object].modules[module].state else {
+        unreachable!("an AI module");
+    };
+    match ai.machine.as_mut().map(|m| &mut m.state) {
+        Some(AiStateId::Hunt(state)) => (
+            state.attack.as_ref().map(|a| a.goal),
+            Some(&mut state.next_enemy_scan_time),
+        ),
+        _ => (None, None),
+    }
+}
+
+#[test]
+fn a_hunt_that_scans_after_the_kill_attacks_the_hole() {
+    with_game(|list, ctx, human, computer| {
+        for (a, b) in [(human, computer), (computer, human)] {
+            ctx.players.players[a]
+                .relations
+                .insert(b, Relationship::Enemies);
+        }
+        let sniper = spawn(
+            list,
+            ctx,
+            b"Sniper",
+            team(ctx, computer),
+            [50.0, 100.0, 0.0],
+        );
+        let shack = spawn(list, ctx, b"Shack", team(ctx, human), [150.0, 100.0, 0.0]);
+        let shack_id = list.objects[shack].id;
+        update_objects(list, ctx).unwrap();
+        let module = pathfind::ai_module(list, sniper).expect("an AI module");
+        ai_hunt(list, ctx, sniper, module, CommandSource::Ai).unwrap();
+        let mut hole = None;
+        for _ in 0..150 {
+            ctx.frame += 1;
+            pathfind::process_pathfind_queue(list, ctx, ctx.frame).unwrap();
+            update_objects(list, ctx).unwrap();
+            let shack_gone = list
+                .find(shack_id)
+                .is_none_or(|s| list.objects[s].effectively_dead);
+            if shack_gone {
+                hole = hunt_attack(list, sniper).0;
+                break;
+            }
+        }
+        let hole = hole.expect("the fire state moved the attack to the hole");
+        assert_ne!(hole, shack_id);
+        // The next update scans first.
+        let now = ctx.frame + 1;
+        *hunt_attack(list, sniper).1.expect("hunting") = now;
+        ctx.frame = now;
+        pathfind::process_pathfind_queue(list, ctx, ctx.frame).unwrap();
+        update_objects(list, ctx).unwrap();
+        assert_eq!(
+            hunt_attack(list, sniper).0,
+            Some(hole),
+            "the scan's goal keeps the attack on the hole"
         );
     });
 }
