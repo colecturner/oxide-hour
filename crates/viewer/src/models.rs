@@ -42,7 +42,7 @@ use iron_dunes_formats::texture::{self, Rgba};
 use iron_dunes_formats::vfs::FileSystem;
 use iron_dunes_formats::w3d::{HLod, Hierarchy};
 use iron_dunes_formats::w3d_anim::{read_animations, Animation};
-use iron_dunes_formats::w3d_render::{read_model_file, RenderMesh, Shader};
+use iron_dunes_formats::w3d_render::{read_model_file, RenderBox, RenderMesh, Shader};
 use std::collections::HashMap;
 
 /// How a part's pixels reach the screen.
@@ -244,6 +244,15 @@ pub const IDENTITY: Rows = [
     [0.0, 0.0, 1.0, 0.0],
 ];
 
+/// `AABoxClass::Transform`: the centre moved, the extents the box's
+/// rotated corners reach.
+pub fn transform_box(m: &Rows, (c, e): ([f32; 3], [f32; 3])) -> ([f32; 3], [f32; 3]) {
+    let center = [0, 1, 2].map(|r| m[r][0] * c[0] + m[r][1] * c[1] + m[r][2] * c[2] + m[r][3]);
+    let extent =
+        [0, 1, 2].map(|r| m[r][0].abs() * e[0] + m[r][1].abs() * e[1] + m[r][2].abs() * e[2]);
+    (center, extent)
+}
+
 pub fn multiply(a: &Rows, b: &Rows) -> Rows {
     let mut out = [[0.0; 4]; 3];
     for r in 0..3 {
@@ -365,6 +374,10 @@ pub struct ModelLibrary {
     hlods: HashMap<Vec<u8>, HLod>,
     trees: HashMap<Vec<u8>, Hierarchy>,
     meshes: HashMap<Vec<u8>, RenderMesh>,
+    /// Box render objects by upper-case `Container.Box` name.
+    boxes: HashMap<Vec<u8>, RenderBox>,
+    /// Each model's object-space box (centre, half extents), by model id.
+    bounds: Vec<([f32; 3], [f32; 3])>,
     /// Animations by upper-case `HIERARCHY.ANIMATION` name.
     animation_names: HashMap<Vec<u8>, u32>,
     animations: Vec<Animation>,
@@ -424,6 +437,8 @@ impl ModelLibrary {
             hlods: HashMap::new(),
             trees: HashMap::new(),
             meshes: HashMap::new(),
+            boxes: HashMap::new(),
+            bounds: Vec::new(),
             animation_names: HashMap::new(),
             animations: Vec::new(),
             models: HashMap::new(),
@@ -472,6 +487,9 @@ impl ModelLibrary {
         }
         for m in file.meshes {
             self.meshes.entry(upper(&m.name)).or_insert(m);
+        }
+        for b in file.boxes {
+            self.boxes.entry(upper(&b.name)).or_insert(b);
         }
     }
 
@@ -689,6 +707,81 @@ impl ModelLibrary {
         shown
     }
 
+    /// The model's object-space box (`Get_Obj_Space_Bounding_Box`):
+    /// centre and half extents.
+    pub fn bounds(&self, model: u32) -> ([f32; 3], [f32; 3]) {
+        self.bounds
+            .get(model as usize)
+            .copied()
+            .unwrap_or(([0.0; 3], [0.0; 3]))
+    }
+
+    /// `HLodClass::Get_Obj_Space_Bounding_Box` of a loaded model in its
+    /// base pose: its top level's oriented `BOUNDINGBOX` box if it has one
+    /// (the last found from the end), else
+    /// `Update_Obj_Space_Bounding_Volumes`' union of every level's and
+    /// aggregate's sub-object box, each moved by its bone. A bare mesh is
+    /// its own header box.
+    fn object_box(&self, name: &[u8], skeleton: &Skeleton) -> ([f32; 3], [f32; 3]) {
+        let key = upper(name);
+        let mesh_box = |m: &RenderMesh| {
+            (
+                [0, 1, 2].map(|i| (m.max[i] + m.min[i]) * 0.5),
+                [0, 1, 2].map(|i| (m.max[i] - m.min[i]) * 0.5),
+            )
+        };
+        let Some(hlod) = self.hlods.get(&key) else {
+            return self.meshes.get(&key).map_or(([0.0; 3], [1.0; 3]), mesh_box);
+        };
+        let mut bones = Vec::new();
+        skeleton.pose(&IDENTITY, None, &[], &mut bones);
+        let bone = |b: u32| bones[(b as usize).min(bones.len() - 1)];
+        let sub_box = |sub: &iron_dunes_formats::w3d::SubObject| {
+            let k = upper(&sub.name);
+            let b = if let Some(m) = self.meshes.get(&k) {
+                mesh_box(m)
+            } else {
+                let b = self.boxes.get(&k)?;
+                (b.center, b.extent)
+            };
+            Some(transform_box(&bone(sub.bone_index), b))
+        };
+        if let Some(top) = hlod.lods.last() {
+            let bounding = top.iter().rev().find(|sub| {
+                self.boxes.get(&upper(&sub.name)).is_some_and(|b| {
+                    // The name after its first period.
+                    let own = match sub.name.iter().position(|&c| c == b'.') {
+                        Some(dot) => &sub.name[dot + 1..],
+                        None => &sub.name[..],
+                    };
+                    b.is_oriented() && own.eq_ignore_ascii_case(b"BOUNDINGBOX")
+                })
+            });
+            if let Some(b) = bounding.and_then(sub_box) {
+                return b;
+            }
+        }
+        let mut lo = [f32::MAX; 3];
+        let mut hi = [f32::MIN; 3];
+        let mut any = false;
+        for sub in hlod.lods.iter().flatten().chain(&hlod.aggregates) {
+            if let Some((c, e)) = sub_box(sub) {
+                any = true;
+                for i in 0..3 {
+                    lo[i] = lo[i].min(c[i] - e[i]);
+                    hi[i] = hi[i].max(c[i] + e[i]);
+                }
+            }
+        }
+        if !any {
+            return ([0.0; 3], [0.0; 3]);
+        }
+        (
+            [0, 1, 2].map(|i| (hi[i] + lo[i]) * 0.5),
+            [0, 1, 2].map(|i| (hi[i] - lo[i]) * 0.5),
+        )
+    }
+
     /// A model's hierarchy.
     pub fn skeleton(&self, model: u32) -> &Skeleton {
         &self.skeletons[model as usize]
@@ -742,6 +835,8 @@ impl ModelLibrary {
         let built = self.build(fs, choice);
         let id = built.map(|(model, skeleton, muzzles)| {
             let id = self.skeletons.len() as u32;
+            let bounds = self.object_box(&choice.model_name, &skeleton);
+            self.bounds.push(bounds);
             self.skeletons.push(skeleton);
             self.muzzles.resize_with(id as usize, Vec::new);
             self.muzzles.push(muzzles);

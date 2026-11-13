@@ -44,6 +44,11 @@ pub const W3D_CHUNK_TEXTURE_IDS: u32 = 0x49;
 pub const W3D_CHUNK_STAGE_TEXCOORDS: u32 = 0x4a;
 pub const W3D_CHUNK_HIERARCHY: u32 = 0x100;
 pub const W3D_CHUNK_HLOD: u32 = 0x700;
+/// A collision box render object (`W3dBoxStruct`).
+pub const W3D_CHUNK_BOX: u32 = 0x740;
+/// `W3D_BOX_ATTRIBUTE_ORIENTED`: an `OBBoxRenderObjClass`, else an
+/// `AABoxRenderObjClass`.
+pub const W3D_BOX_ATTRIBUTE_ORIENTED: u32 = 0x1;
 
 /// `W3D_MESH_FLAG_HIDDEN`: the mesh starts hidden.
 pub const W3D_MESH_FLAG_HIDDEN: u32 = 0x0000_1000;
@@ -252,6 +257,44 @@ pub struct RenderMesh {
     pub passes: Vec<MaterialPass>,
     /// The pre-pass `W3D_CHUNK_TEXCOORDS`, as stored; empty without.
     pub texcoords: Vec<[f32; 2]>,
+    /// The header's `Min` and `Max`: `MeshGeometryClass`'s object-space
+    /// box (`BoundBoxMin`, `BoundBoxMax`).
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+}
+
+/// A `W3dBoxStruct`: a box render object's `Container.Box` name,
+/// attributes and its object-space centre and half extents.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct RenderBox {
+    pub name: Vec<u8>,
+    pub attributes: u32,
+    pub center: [f32; 3],
+    pub extent: [f32; 3],
+}
+
+impl RenderBox {
+    pub fn is_oriented(&self) -> bool {
+        self.attributes & W3D_BOX_ATTRIBUTE_ORIENTED != 0
+    }
+}
+
+/// A box chunk: version, attributes, the 32-byte name, colour, centre and
+/// extent.
+pub fn read_box(data: &[u8]) -> io::Result<RenderBox> {
+    let mut r = Reader { data };
+    let _version = r.u32()?;
+    let attributes = r.u32()?;
+    let name = r.name(2 * W3D_NAME_LEN)?;
+    r.rgb()?;
+    let center = r.vector()?;
+    let extent = r.vector()?;
+    Ok(RenderBox {
+        name,
+        attributes,
+        center,
+        extent,
+    })
 }
 
 impl RenderMesh {
@@ -403,6 +446,13 @@ pub fn read_render_mesh(data: &[u8]) -> io::Result<Option<RenderMesh>> {
     let container = r.name(W3D_NAME_LEN)?;
     let tri_count = r.u32()? as usize;
     let vertex_count = r.u32()? as usize;
+    // Materials, damage stages, sort level, prelit version, future count
+    // and the vertex and face channels, then `Min` and `Max`.
+    let (min, max) = (|| {
+        r.bytes(28)?;
+        Ok::<_, io::Error>((r.vector()?, r.vector()?))
+    })()
+    .unwrap_or_default();
     let mut name = Vec::new();
     if !container.is_empty() {
         name.extend(&container);
@@ -413,6 +463,8 @@ pub fn read_render_mesh(data: &[u8]) -> io::Result<Option<RenderMesh>> {
         name,
         mesh_name,
         attributes,
+        min,
+        max,
         ..RenderMesh::default()
     };
     for chunk in iter {
@@ -478,6 +530,7 @@ pub struct ModelFile {
     pub hierarchies: Vec<Hierarchy>,
     pub hlods: Vec<HLod>,
     pub meshes: Vec<RenderMesh>,
+    pub boxes: Vec<RenderBox>,
 }
 
 pub fn read_model_file(data: &[u8]) -> ModelFile {
@@ -505,6 +558,11 @@ pub fn read_model_file(data: &[u8]) -> ModelFile {
             W3D_CHUNK_MESH => {
                 if let Ok(Some(m)) = read_render_mesh(chunk) {
                     file.meshes.push(m);
+                }
+            }
+            W3D_CHUNK_BOX => {
+                if let Ok(b) = read_box(chunk) {
+                    file.boxes.push(b);
                 }
             }
             _ => {}
@@ -692,5 +750,42 @@ mod tests {
         data.extend(chunk(W3D_CHUNK_MESH, &[0; 4], true)[..10].to_vec());
         let file = read_model_file(&data);
         assert_eq!(file.meshes.len(), 1);
+    }
+
+    #[test]
+    fn a_mesh_keeps_its_header_box_and_a_box_chunk_reads() {
+        let mut h = Vec::new();
+        h.extend(u(&[0x0004_0002, 0]));
+        h.extend(name16(b"BODY"));
+        h.extend(name16(b"AVTANK"));
+        h.extend(u(&[0, 0]));
+        h.extend([0; 28]);
+        h.extend(f(&[-1.0, -2.0, -3.0, 4.0, 5.0, 6.0]));
+        h.resize(116, 0);
+        let mut data = chunk(
+            W3D_CHUNK_MESH,
+            &chunk(W3D_CHUNK_MESH_HEADER3, &h, false),
+            true,
+        );
+        let mut b = u(&[1, W3D_BOX_ATTRIBUTE_ORIENTED]);
+        let mut name = b"AVTANK.BOUNDINGBOX".to_vec();
+        name.resize(32, 0);
+        b.extend(name);
+        b.extend([9, 9, 9, 0]);
+        b.extend(f(&[0.5, 0.0, 7.0, 10.0, 6.0, 7.5]));
+        data.extend(chunk(W3D_CHUNK_BOX, &b, false));
+        let file = read_model_file(&data);
+        assert_eq!(file.meshes[0].min, [-1.0, -2.0, -3.0]);
+        assert_eq!(file.meshes[0].max, [4.0, 5.0, 6.0]);
+        assert_eq!(
+            file.boxes,
+            vec![RenderBox {
+                name: b"AVTANK.BOUNDINGBOX".to_vec(),
+                attributes: W3D_BOX_ATTRIBUTE_ORIENTED,
+                center: [0.5, 0.0, 7.0],
+                extent: [10.0, 6.0, 7.5],
+            }]
+        );
+        assert!(file.boxes[0].is_oriented());
     }
 }

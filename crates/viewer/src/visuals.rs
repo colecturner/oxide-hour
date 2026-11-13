@@ -186,12 +186,14 @@ fn ground(ctx: &NewObjectContext<'_>, x: f32, y: f32) -> f32 {
 /// A decal shadow (`queueDecal`): the texture stretched over
 /// `ShadowSizeX` by `ShadowSizeY` about the object, `u` along its x axis
 /// flattened, `v` that turned a quarter clockwise, shifted by the offsets;
-/// laid on the ground as a grid that follows it.
+/// laid on the ground as a grid that follows it. Without a size, twice
+/// the model's object-space box's extent (`Get_Obj_Space_Bounding_Box`).
 fn decal_shadow(
     ctx: &NewObjectContext<'_>,
     o: &Object,
     rows: &Rows,
     texture: Option<u32>,
+    extent: [f32; 3],
 ) -> Option<Decal> {
     let t = &ctx.things.templates[o.template];
     let blend = if t.shadow_type & SHADOW_ALPHA_DECAL != 0 {
@@ -201,17 +203,15 @@ fn decal_shadow(
     } else {
         DecalBlend::Multiply
     };
-    // Without a size, the model's box: the geometry's here.
-    let g = &o.geometry;
     let dx = if t.shadow_size_x != 0.0 {
         t.shadow_size_x
     } else {
-        2.0 * g.major_radius
+        extent[0] * 2.0
     };
     let dy = if t.shadow_size_y != 0.0 {
         t.shadow_size_y
     } else {
-        2.0 * g.minor_radius.max(g.major_radius * 0.5)
+        extent[1] * 2.0
     };
     if dx <= 0.0 || dy <= 0.0 {
         return None;
@@ -266,6 +266,7 @@ pub fn shadows(
     models: &[crate::models::ModelInstance],
     owners: &[usize],
     textures: &VisualTextures,
+    library: &crate::models::ModelLibrary,
 ) -> (Vec<Decal>, Vec<ShadowCaster>) {
     let mut decals = Vec::new();
     let mut casters = Vec::new();
@@ -278,7 +279,8 @@ pub fn shadows(
                 let rows = crate::effects::object_rows(list, index);
                 let texture = textures.decals.get(&o.template).copied().flatten();
                 if texture.is_some() {
-                    decals.extend(decal_shadow(ctx, o, &rows, texture));
+                    let (_, extent) = library.bounds(m.model);
+                    decals.extend(decal_shadow(ctx, o, &rows, texture, extent));
                 }
             }
         } else if t.shadow_type & (SHADOW_VOLUME | SHADOW_PROJECTION | SHADOW_DYNAMIC_PROJECTION)

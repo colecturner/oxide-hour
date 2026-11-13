@@ -1501,8 +1501,14 @@ impl PlayScene {
             &mut drawn,
         );
         player_shroud(list, player, self.client.shroud_levels, &mut drawn.shroud);
-        let (shadows, casters) =
-            crate::visuals::shadows(list, ctx, &drawn.models, &drawn.owners, &self.textures);
+        let (shadows, casters) = crate::visuals::shadows(
+            list,
+            ctx,
+            &drawn.models,
+            &drawn.owners,
+            &self.textures,
+            library,
+        );
         // The terrain's scorches and tracks, then the decal shadows.
         let mut decals = Vec::new();
         if let Some(terrain) = ctx.terrain {
