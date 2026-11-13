@@ -1603,8 +1603,15 @@ fn assist_attack(
         d.clip_size,
         CommandSource::Ai,
     )?;
-    make_feedback_laser(list, ctx, object, &d.laser_from_assisted_name, requesting)?;
-    make_feedback_laser(list, ctx, object, &d.laser_to_target_name, object)
+    make_feedback_laser(
+        list,
+        ctx,
+        object,
+        &d.laser_from_assisted_name,
+        requesting,
+        object,
+    )?;
+    make_feedback_laser(list, ctx, object, &d.laser_to_target_name, object, victim)
 }
 
 /// `AssistedTargetingUpdate::makeFeedbackLaser`: a laser of the player's
@@ -1616,6 +1623,7 @@ fn make_feedback_laser(
     object: usize,
     name: &[u8],
     from: usize,
+    to: usize,
 ) -> io::Result<()> {
     let Some(template) = ctx.things.find_index(name) else {
         return Ok(());
@@ -1631,7 +1639,11 @@ fn make_feedback_laser(
         return crate::destroy::destroy_object(list, ctx, laser);
     }
     let position = list.objects[from].position;
-    crate::object::set_position(list, ctx, laser, position)
+    crate::object::set_position(list, ctx, laser, position)?;
+    // `initLaser(getObject(), to, from's position, to's position, "")`.
+    let end = list.objects[to].position;
+    crate::fx_events::record_laser(list, laser, object, position, end, b"");
+    Ok(())
 }
 
 /// A self-reloading one-round collision weapon is loaded before each shot

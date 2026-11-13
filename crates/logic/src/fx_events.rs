@@ -82,6 +82,40 @@ pub enum FxEvent {
         target: [f32; 3],
         projectile_detonation: bool,
     },
+    /// `LaserUpdate::initLaser` for a laser object the logic made
+    /// (`Weapon::createLaser`, `AssistedTargetingUpdate::makeFeedbackLaser`):
+    /// the start follows `parent`'s `bone` (its position when the name is
+    /// empty) on the client; the end is fixed (the end position is given).
+    Laser {
+        laser: ObjectId,
+        parent: ObjectId,
+        start: [f32; 3],
+        end: [f32; 3],
+        bone: Vec<u8>,
+    },
+    /// `TransitionDamageFX::onBodyDamageStateChange`'s `FXList` slot `slot`
+    /// of the new damage state `state`, played (`doFXPos`) at `local` in
+    /// the object's space (`convertBonePosToWorldPos`). `local` is
+    /// `getLocalEffectPos`'s answer where the logic works it out (a random
+    /// bone's pick from the logic stream, or a fixed place); `None` for a
+    /// named bone, which the client finds on the pristine model.
+    TransitionFx {
+        object: ObjectId,
+        /// The object's position, for the list's sounds.
+        position: [f32; 3],
+        fx: NameKey,
+        state: usize,
+        slot: usize,
+        local: Option<[f32; 3]>,
+    },
+    /// The same for a `ParticleSystem` slot: the system starts at `local`
+    /// on the object, attached to it, until the body leaves `state`.
+    TransitionParticles {
+        object: ObjectId,
+        state: usize,
+        slot: usize,
+        local: Option<[f32; 3]>,
+    },
 }
 
 /// The frame's events. Not game state: it never compares unequal, so
@@ -136,6 +170,26 @@ pub(crate) fn record_fx_obj(
         primary: Some(o.id),
         player: Some(player),
         index,
+    };
+    list.fx_events.push(event);
+}
+
+/// Notes `initLaser(parent, .., start, end, bone)` for the logic's laser
+/// object `laser`.
+pub(crate) fn record_laser(
+    list: &mut crate::object::ObjectList,
+    laser: usize,
+    parent: usize,
+    start: [f32; 3],
+    end: [f32; 3],
+    bone: &[u8],
+) {
+    let event = FxEvent::Laser {
+        laser: list.objects[laser].id,
+        parent: list.objects[parent].id,
+        start,
+        end,
+        bone: bone.to_vec(),
     };
     list.fx_events.push(event);
 }

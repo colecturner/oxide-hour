@@ -1918,11 +1918,14 @@ fn draw_local_effect_pos(
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     loc: &iron_dunes_data::module::FxLocInfo,
-) -> io::Result<()> {
-    if loc.is_bone && loc.random_bone {
-        local_effect_pos(list, ctx, object, loc)?;
+) -> io::Result<Option<[f32; 3]>> {
+    if !loc.is_bone {
+        return Ok(Some(loc.loc));
     }
-    Ok(())
+    if loc.random_bone {
+        return local_effect_pos(list, ctx, object, loc).map(Some);
+    }
+    Ok(None)
 }
 
 /// `getLocalEffectPos`: at a named bone, or at one picked of a set of them;
@@ -1977,8 +1980,18 @@ fn transition_damage_fx(
     let allows = |types: u64| types & (1u64 << damage_type) != 0;
     for i in 0..iron_dunes_data::module::DAMAGE_MODULE_MAX_FX {
         let fx = &data.fx_list[new_state][i];
-        if fx.effect.is_some() && allows(data.damage_fx_types) {
-            draw_local_effect_pos(list, ctx, object, &fx.loc_info)?;
+        if let Some(effect) = fx.effect.filter(|_| allows(data.damage_fx_types)) {
+            let local = draw_local_effect_pos(list, ctx, object, &fx.loc_info)?;
+            let (id, position) = (list.objects[object].id, list.objects[object].position);
+            list.fx_events
+                .push(crate::fx_events::FxEvent::TransitionFx {
+                    object: id,
+                    position,
+                    fx: effect,
+                    state: new_state,
+                    slot: i,
+                    local,
+                });
         }
         let ocl = &data.ocl[new_state][i];
         if let Some(source) =
@@ -1991,7 +2004,15 @@ fn transition_damage_fx(
         }
         let particle = &data.particle_system[new_state][i];
         if !particle.effect.is_empty() && allows(data.damage_particle_types) {
-            draw_local_effect_pos(list, ctx, object, &particle.loc_info)?;
+            let local = draw_local_effect_pos(list, ctx, object, &particle.loc_info)?;
+            let id = list.objects[object].id;
+            list.fx_events
+                .push(crate::fx_events::FxEvent::TransitionParticles {
+                    object: id,
+                    state: new_state,
+                    slot: i,
+                    local,
+                });
         }
     }
     Ok(())

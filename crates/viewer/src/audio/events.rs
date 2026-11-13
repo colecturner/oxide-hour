@@ -116,7 +116,15 @@ pub fn recorded_sounds(events: &[FxEvent], fx_lists: &FxListStore, out: &mut Vec
                 source_position,
                 ..
             } => fx_sounds(fx_lists, fx, source_position, None, out),
-            FxEvent::Death { .. } | FxEvent::Ocl { .. } | FxEvent::PhaseWeapon { .. } => {}
+            // `TransitionDamageFX`'s `doFXPos`, heard at the object.
+            FxEvent::TransitionFx { fx, position, .. } => {
+                fx_sounds(fx_lists, Some(fx), position, None, out)
+            }
+            FxEvent::Death { .. }
+            | FxEvent::Ocl { .. }
+            | FxEvent::PhaseWeapon { .. }
+            | FxEvent::Laser { .. }
+            | FxEvent::TransitionParticles { .. } => {}
         }
     }
 }

@@ -1227,8 +1227,15 @@ fn assist_attack(
         d.clip_size,
         crate::module::CommandSource::Ai,
     )?;
-    make_feedback_laser(list, ctx, object, &d.laser_from_assisted_name, requesting)?;
-    make_feedback_laser(list, ctx, object, &d.laser_to_target_name, object)
+    make_feedback_laser(
+        list,
+        ctx,
+        object,
+        &d.laser_from_assisted_name,
+        requesting,
+        object,
+    )?;
+    make_feedback_laser(list, ctx, object, &d.laser_to_target_name, object, victim)
 }
 
 /// `AssistedTargetingUpdate::makeFeedbackLaser`: a laser of the player's
@@ -1240,6 +1247,7 @@ fn make_feedback_laser(
     object: usize,
     name: &[u8],
     from: usize,
+    to: usize,
 ) -> io::Result<()> {
     let Some(template) = ctx.things.find_index(name) else {
         return Ok(());
@@ -1255,7 +1263,11 @@ fn make_feedback_laser(
         return crate::destroy::destroy_object(list, ctx, laser);
     }
     let position = list.objects[from].position;
-    crate::object::set_position(list, ctx, laser, position)
+    crate::object::set_position(list, ctx, laser, position)?;
+    // `initLaser(getObject(), to, from's position, to's position, "")`.
+    let end = list.objects[to].position;
+    crate::fx_events::record_laser(list, laser, object, position, end, b"");
+    Ok(())
 }
 
 /// A weapon made, loaded, fired once at an object and thrown away
@@ -1617,14 +1629,17 @@ fn fire_template(
             template.secondary_damage_radius * bonus[BONUS_RADIUS],
         );
         let mut id = damage_id;
+        let laser_victim;
         if scatter <= primary || scatter <= secondary {
             if let Some(v) = victim {
                 destination = list.objects[v].position;
             }
+            laser_victim = victim;
         } else {
             id = INVALID_ID;
+            laser_victim = None;
         }
-        create_laser(list, ctx, source, template)?;
+        create_laser(list, ctx, source, template, laser_victim, destination)?;
         if !shot.inflict_damage {
             return Ok(());
         }
@@ -1890,6 +1905,8 @@ fn create_laser(
     ctx: &mut NewObjectContext<'_>,
     source: usize,
     template: &WeaponTemplate,
+    victim: Option<usize>,
+    victim_pos: [f32; 3],
 ) -> io::Result<()> {
     let Some(plan) = ctx.things.find_index(&template.laser_name) else {
         return Ok(());
@@ -1898,7 +1915,21 @@ fn create_laser(
     let team = ctx.players.players[player].default_team;
     let laser = new_object(list, ctx, plan, team, 0)?;
     let pos = list.objects[source].position;
-    set_position(list, ctx, laser, pos)
+    set_position(list, ctx, laser, pos)?;
+    // The client's `initLaser`: a victim on the ground (not a projectile,
+    // not an airborne target) is aimed at 10 above its feet.
+    let mut end = victim_pos;
+    if let Some(v) = victim {
+        let o = &list.objects[v];
+        if !is_kind_of(&ctx.things.templates[o.template], "PROJECTILE")
+            && o.status & crate::ai::OBJECT_STATUS_AIRBORNE_TARGET == 0
+        {
+            end[2] += 10.0;
+        }
+    }
+    let bone = template.laser_bone_name.clone();
+    crate::fx_events::record_laser(list, laser, source, pos, end, &bone);
+    Ok(())
 }
 
 /// `WeaponTemplate::dealDamageInternal` around a position: each object
