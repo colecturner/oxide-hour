@@ -210,6 +210,9 @@ pub struct Setup {
     hovered: Option<usize>,
     /// The general whose bio is typing and when it began.
     bio: Option<(usize, std::time::Instant)>,
+    /// A single player game's load screen, while its map loads, and the
+    /// movie it would have played.
+    load_screen: Option<(Layout, String)>,
 }
 
 /// `MainMenuInit`'s hidden windows: the drop-downs but the main one,
@@ -513,6 +516,7 @@ impl Setup {
             general: None,
             hovered: None,
             bio: None,
+            load_screen: None,
         };
         setup.init_main();
         setup.init_options();
@@ -961,10 +965,100 @@ impl Setup {
                 local_slot: 0,
             },
             fps: self.default_fps.max(15) as u32,
-            campaign: Some(game),
+            campaign: Some(game.clone()),
         };
         self.starting = true;
+        self.campaign_load_screen(&game);
         Some(Action::Start(Box::new(choice)))
+    }
+
+    /// The single player game's load screen (`getLoadScreen`): the
+    /// challenge's `ChallengeLoadScreen.wnd` for a challenge campaign,
+    /// else `SinglePlayerLoadScreen.wnd`. Bink is not played: each comes up
+    /// as it stands once its movie has run (`activatePiecesMinSpec` for
+    /// the challenge's two generals, the campaign's background behind the
+    /// finished movie), with the movie's name.
+    pub fn campaign_load_screen(&mut self, game: &CampaignGame) {
+        self.load_screen = None;
+        let Some(campaign) = self.campaigns.campaign(game).cloned() else {
+            return;
+        };
+        let Some(mission) = self.campaigns.mission(game).cloned() else {
+            return;
+        };
+        let (Some(fs), Some(images), Some(text)) = (&mut self.fs, &mut self.images, &self.text)
+        else {
+            return;
+        };
+        let movie = String::from_utf8_lossy(&mission.movie_label).into_owned();
+        if campaign.is_challenge_campaign {
+            let Some(mut layout) =
+                Layout::load(fs, images, text, b"Window\\Menus\\ChallengeLoadScreen.wnd")
+            else {
+                return;
+            };
+            let generals = &self.campaigns.generals;
+            let player = generals.by_campaign_name(&campaign.name);
+            let opponent = generals.by_general_name(&mission.general_name);
+            for (side, general) in [("Left", player), ("Right", opponent)] {
+                let Some(g) = general else { continue };
+                let portrait = images.find(fs, &g.bio_portrait_large);
+                if let Some(s) = layout.state_of(&format!("Portrait{side}")) {
+                    s.picture = portrait;
+                    s.hidden = Some(false);
+                }
+                let fetch = |label: &[u8]| text.fetch_shown(label);
+                for (window, label) in [
+                    ("BioBigNameEntry", &g.bio_name),
+                    ("BioNameEntry", &g.bio_name),
+                    ("BioBirthplaceEntry", &g.bio_rank),
+                    ("BioStrategyEntry", &g.bio_strategy),
+                ] {
+                    if let Some(s) = layout.state_of(&format!("{window}{side}")) {
+                        s.text = Some(fetch(label));
+                        s.hidden = Some(false);
+                    }
+                }
+                for window in ["BioName", "BioBirthplace", "BioStrategy"] {
+                    layout.hide(&format!("{window}{side}"), false);
+                }
+            }
+            for window in [
+                "CircleAlphaOuter",
+                "CircleAlphaInner",
+                "VersusBackdrop",
+                "OverlayVs",
+            ] {
+                layout.hide(window, false);
+            }
+            self.load_screen = Some((layout, movie));
+            return;
+        }
+        let Some(mut layout) = Layout::load(
+            fs,
+            images,
+            text,
+            b"Window\\Menus\\SinglePlayerLoadScreen.wnd",
+        ) else {
+            return;
+        };
+        // `init`: the objectives stay hidden (their animation was pulled
+        // from the mission disk) and the campaign's picture is the
+        // background.
+        layout.hide("ObjectivesWin", true);
+        layout.hide("Percent", true);
+        let background: &[u8] = match campaign.name.to_ascii_lowercase().as_slice() {
+            b"usa" => b"MissionLoad_USA",
+            b"gla" => b"MissionLoad_GLA",
+            b"china" => b"MissionLoad_China",
+            _ => b"",
+        };
+        if let Some(picture) = images.find(fs, background) {
+            if let Some(s) = layout.state_of("ParentSinglePlayerLoadScreen") {
+                s.picture = Some(picture);
+            }
+        }
+        self.load_screen = Some((layout, movie));
     }
 
     /// The general select's play: `setGeneralCampaign` of the chosen
@@ -1083,6 +1177,7 @@ impl Setup {
     pub fn back_to_menu(&mut self) {
         self.starting = false;
         self.message = None;
+        self.load_screen = None;
         self.screen = Screen::Main { single: false };
         self.campaign.clear();
         self.general = None;
@@ -1561,6 +1656,17 @@ impl Setup {
         }
         self.sync();
         frame.rect(0.0, 0.0, w, h, [0.0, 0.0, 0.0, 1.0]);
+        if let Some((layout, movie)) = self.load_screen.as_ref().filter(|_| self.starting) {
+            layout.draw(frame, w, h, [-1.0, -1.0]);
+            // The movie's place: Bink is not played.
+            if !movie.is_empty() {
+                let scale = 1.5 * h / 800.0;
+                let line = format!("MOVIE {movie} SKIPPED");
+                let tw = HudFrame::text_width(&line, scale);
+                frame.text((w - tw) / 2.0, h * 0.06, scale, &line, [1.0, 1.0, 1.0, 0.8]);
+            }
+            return;
+        }
         // The shell map stands behind every menu; its stand-in is the main
         // menu's backdrop.
         if !matches!(self.screen, Screen::Main { .. } | Screen::Difficulty) {

@@ -2223,11 +2223,12 @@ impl App {
             String::from_utf8_lossy(&game.campaign),
             game.mission
         );
-        *lock(&self.shared.next_campaign) = Some(game);
+        *lock(&self.shared.next_campaign) = Some(game.clone());
         lock(&self.shared.control).leave = true;
         self.reset_game_state();
         if let Some(mut setup) = self.parked_setup.take() {
             setup.starting = true;
+            setup.campaign_load_screen(&game);
             self.setup = Some(setup);
         }
     }
@@ -4473,7 +4474,11 @@ impl App {
             .filter(|_| scripted && !self.replayed && menu_shot.is_none());
         let name = menu_shot.or_else(|| {
             if walk.is_some() {
-                return (!setup.starting).then(|| setup.shot_name());
+                // The load screen is saved once.
+                if setup.starting {
+                    return (self.setup_shot == 0).then_some("setup-loading");
+                }
+                return Some(setup.shot_name());
             }
             (scripted && stage < SHOTS.len() && !setup.starting && !self.replayed)
                 .then(|| SHOTS[stage])
@@ -4499,7 +4504,9 @@ impl App {
             return Ok(());
         }
         if let Some((campaign, difficulty, general)) = walk {
-            if !setup.starting {
+            if setup.starting {
+                self.setup_shot = 1;
+            } else {
                 if let Some(crate::setup::Action::Start(choice)) =
                     setup.script_campaign_step(&campaign, difficulty, general)
                 {
