@@ -1982,6 +1982,11 @@ struct App {
     /// `IRON_DUNES_DEBUG_MENUS` under `--debug-kill-enemy`: the scripted
     /// walk through the menus, the shell's step then the game's.
     menu_script: Option<(u8, u8)>,
+    /// `IRON_DUNES_DEBUG_CAMPAIGN=<campaign>[:<general>]` under the shell
+    /// and `--debug-kill-enemy`: the scripted walk from the main menu into
+    /// the campaign (or the challenge's general) at `--difficulty`, each
+    /// screen saved.
+    campaign_walk: Option<(String, i32, usize)>,
     /// The setup screen, until the map is up.
     setup: Option<crate::setup::Setup>,
     /// The shell while a game is up, back once it is left.
@@ -4462,7 +4467,14 @@ impl App {
         let scripted = self.autotest.is_some() || self.game.is_some() || self.end_check;
         const SHOTS: [&str; 3] = ["setup", "setup-options", "setup-maps"];
         let stage = usize::from(self.setup_shot);
+        let walk = self
+            .campaign_walk
+            .clone()
+            .filter(|_| scripted && !self.replayed && menu_shot.is_none());
         let name = menu_shot.or_else(|| {
+            if walk.is_some() {
+                return (!setup.starting).then(|| setup.shot_name());
+            }
             (scripted && stage < SHOTS.len() && !setup.starting && !self.replayed)
                 .then(|| SHOTS[stage])
         });
@@ -4483,6 +4495,26 @@ impl App {
         if menu_shot.is_some() {
             if let Some(window) = &self.window {
                 window.request_redraw();
+            }
+            return Ok(());
+        }
+        if let Some((campaign, difficulty, general)) = walk {
+            if !setup.starting {
+                if let Some(crate::setup::Action::Start(choice)) =
+                    setup.script_campaign_step(&campaign, difficulty, general)
+                {
+                    if let Some(game) = &choice.campaign {
+                        eprintln!(
+                            "setup: starting {} mission {}",
+                            String::from_utf8_lossy(&game.campaign),
+                            game.mission + 1
+                        );
+                    }
+                    *lock(&self.shared.setup) = Some(*choice);
+                }
+                if let Some(window) = &self.window {
+                    window.request_redraw();
+                }
             }
             return Ok(());
         }
@@ -5461,6 +5493,17 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
     let screenshot = args.screenshot.clone();
     let (record, record_frames) = (args.record.clone(), args.record_frames.clone());
     let end_check = args.debug_kill_enemy.is_some();
+    let campaign_walk = std::env::var("IRON_DUNES_DEBUG_CAMPAIGN")
+        .ok()
+        .filter(|_| end_check && args.setup)
+        .map(|walk| {
+            let (campaign, general) = walk.split_once(':').unwrap_or((&walk, "0"));
+            (
+                campaign.to_owned(),
+                args.difficulty,
+                general.parse().unwrap_or(0),
+            )
+        });
     let generals_shot = args.generals_shot;
     let args_autotest = args.autotest.is_some();
     let args_audio = args.audio || args.audio_wav.is_some();
@@ -5563,6 +5606,7 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         exited: false,
         menu_script: (end_check && std::env::var_os("IRON_DUNES_DEBUG_MENUS").is_some())
             .then_some((0, 0)),
+        campaign_walk,
         shared: shared.clone(),
         window: None,
         renderer: None,

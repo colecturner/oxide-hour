@@ -226,6 +226,8 @@ pub struct State {
     /// `winSetPosition`: the top left in the creation resolution, over the
     /// script's.
     pub position: Option<[i32; 2]>,
+    /// `winSetSize` in the creation resolution, over the script's.
+    pub size: Option<[i32; 2]>,
     /// `GadgetComboBoxSetItemData`: each entry's value.
     pub item_data: Vec<i32>,
     /// `GadgetSliderSetPosition`.
@@ -365,6 +367,9 @@ impl Layout {
         if let Some([px, py]) = self.state[i].position {
             (x1, y1) = (px + x1 - x0, py + y1 - y0);
             (x0, y0) = (px, py);
+        }
+        if let Some([sw, sh]) = self.state[i].size {
+            (x1, y1) = (x0 + sw, y0 + sh);
         }
         let x = (x0 as f32 * sx).trunc();
         let y = (y0 as f32 * sy).trunc();

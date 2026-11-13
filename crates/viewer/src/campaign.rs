@@ -12,7 +12,7 @@
 //! difficulty with the rank points `initSinglePlayer` took from the local
 //! player's `getSkillPoints`.
 
-use iron_dunes_data::campaign::{Campaign, CampaignManager};
+use iron_dunes_data::campaign::{Campaign, CampaignManager, Mission};
 use iron_dunes_data::challenge::ChallengeGenerals;
 use iron_dunes_formats::ini::LoadType;
 use iron_dunes_formats::vfs::FileSystem;
@@ -47,6 +47,33 @@ impl Campaigns {
 
     pub fn campaign(&self, game: &CampaignGame) -> Option<&Campaign> {
         self.manager.find(&game.campaign)
+    }
+
+    pub fn mission(&self, game: &CampaignGame) -> Option<&Mission> {
+        self.campaign(game)?.missions.get(game.mission)
+    }
+
+    /// `setCampaign`'s game: the campaign's first mission.
+    pub fn first(&self, campaign: &[u8], difficulty: i32) -> Option<CampaignGame> {
+        let c = self.manager.find(campaign)?;
+        let first = c.next_mission(None)?;
+        let mission = c.missions.iter().position(|m| std::ptr::eq(m, first))?;
+        Some(CampaignGame {
+            campaign: campaign.to_vec(),
+            mission,
+            difficulty,
+            rank_points: 0,
+            general: None,
+        })
+    }
+
+    /// `ChallengeMenu`'s play: `setGeneralCampaign` sets the persona's
+    /// campaign and its general plays it.
+    pub fn challenge(&self, general: usize, difficulty: i32) -> Option<CampaignGame> {
+        let persona = self.generals.position.get(general)?;
+        let mut game = self.first(&persona.campaign, difficulty)?;
+        game.general = Some(general);
+        Some(game)
     }
 
     /// `gotoNextMission`: the mission's `NextMission`, none at the end.

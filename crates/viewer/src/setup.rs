@@ -5,9 +5,11 @@
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
 //! The shell `play` opens with, built from retail's layouts: the main
-//! menu (`MainMenu.wnd`, its single player drop-down), the skirmish setup
-//! (`SkirmishGameOptionsMenu.wnd`) and the map list
-//! (`SkirmishMapSelectMenu.wnd`).
+//! menu (`MainMenu.wnd`, its single player drop-down and its campaign
+//! difficulty drop-down), the skirmish setup
+//! (`SkirmishGameOptionsMenu.wnd`), the map list
+//! (`SkirmishMapSelectMenu.wnd`) and the Generals' Challenge's general
+//! select (`ChallengeMenu.wnd`).
 //!
 //! The setup keeps `TheSkirmishGameInfo`'s eight slots as the menu's
 //! handlers change them (`handlePlayerSelection`, `handleColorSelection`,
@@ -17,9 +19,19 @@
 //! logic resolves the random sides, colours and start positions. Retail
 //! slides its menus in and out; this one swaps them at once. The options
 //! and the exit's confirmation are `menus.rs`'s. The main menu's other
-//! entries (campaigns, multiplayer, replays, credits) are greyed, the
-//! player's name is the machine's and the battle honors stay at zero.
+//! entries (multiplayer, replays, credits, custom missions) are greyed,
+//! the player's name is the machine's and the battle honors stay at zero.
+//!
+//! A campaign (`ButtonUSA`, `ButtonGLA`, `ButtonChina`) sets
+//! `TheCampaignManager`'s campaign and drops the difficulty select down;
+//! its difficulty starts the campaign's first mission
+//! (`prepareCampaignGame`, `setupGameStart`). The challenge's difficulty
+//! opens the general select instead (`launchChallengeMenu`), whose play
+//! starts the chosen general's campaign (`setGeneralCampaign`). The shell
+//! plays no sounds: the general select's previews and announcer are
+//! silent.
 
+use crate::campaign::Campaigns;
 use crate::controlbar::ImageLoader;
 use crate::generals::Text;
 use crate::hud::{HudFrame, HudTexture, ImageRef};
@@ -104,8 +116,43 @@ pub enum Screen {
     Main {
         single: bool,
     },
+    /// The main menu's difficulty drop-down (`MapBorder4`) for the
+    /// campaign chosen.
+    Difficulty,
     Options,
     MapSelect,
+    /// `ChallengeMenu.wnd`.
+    Challenge,
+}
+
+/// `NUM_GENERALS`.
+const NUM_GENERALS: usize = iron_dunes_data::challenge::NUM_GENERALS;
+
+/// `TELETYPE_SKIP`: the bio's characters an update types.
+const TELETYPE_SKIP: usize = 2;
+
+/// The shell's updates a second, for the bio's typing.
+const SHELL_UPDATES_PER_SECOND: f32 = 30.0;
+
+/// The difficulty drop-down's faction pictures, one shown for the side.
+const DIFFICULTY_FACTIONS: [&str; 4] = [
+    "WinFactionUSMedium",
+    "WinFactionGLAMedium",
+    "WinFactionChinaMedium",
+    "WinFactionTrainingMedium",
+];
+
+/// A challenge general's button images (`MedallionRegular`,
+/// `MedallionHilite`, `MedallionSelect` of its player template), its
+/// small portrait and its bio's four lines.
+#[derive(Debug, Clone, Default)]
+struct GeneralButton {
+    shown: bool,
+    normal: Option<(ImageRef, [f32; 2])>,
+    hilite: Option<ImageRef>,
+    selected: Option<ImageRef>,
+    portrait: Option<ImageRef>,
+    bio: [String; 4],
 }
 
 pub struct Setup {
@@ -145,6 +192,24 @@ pub struct Setup {
     user_name: String,
     /// The map whose preview the HUD has, and its picture's size.
     preview: Option<(usize, Option<(u32, u32)>)>,
+    /// `Campaign.ini` and `ChallengeMode.ini`.
+    pub campaigns: Campaigns,
+    /// `TheCampaignManager->setCampaign`'s campaign; empty for the
+    /// challenge, whose difficulty opens the general select
+    /// (`launchChallengeMenu`).
+    campaign: Vec<u8>,
+    /// The difficulty drop-down's faction picture.
+    faction_window: &'static str,
+    challenge: Option<Layout>,
+    /// `TheChallengeGenerals->getCurrentDifficulty`.
+    challenge_difficulty: i32,
+    generals: Vec<GeneralButton>,
+    /// `lastButtonIndex`: the general chosen.
+    pub general: Option<usize>,
+    /// The general under the mouse (`lastHilitedIndex`).
+    hovered: Option<usize>,
+    /// The general whose bio is typing and when it began.
+    bio: Option<(usize, std::time::Instant)>,
 }
 
 /// `MainMenuInit`'s hidden windows: the drop-downs but the main one,
@@ -186,14 +251,10 @@ const MAIN_HIDDEN: [&str; 32] = [
 ];
 
 /// The main menu's entries this port does not have.
-const MAIN_UNAVAILABLE: [&str; 8] = [
+const MAIN_UNAVAILABLE: [&str; 4] = [
     "ButtonMultiplayer",
     "ButtonLoadReplay",
     "ButtonCredits",
-    "ButtonUSA",
-    "ButtonGLA",
-    "ButtonChina",
-    "ButtonChallenge",
     "ButtonCustomMission",
 ];
 
@@ -382,18 +443,41 @@ impl Setup {
         for slot in &mut slots[2..] {
             slot.name = fetch(b"GUI:Closed", "Closed").encode_utf16().collect();
         }
-        let (images, gui_text, main, options, map_select) = match &mut fs {
-            Some(fs) => {
-                let mut images = ImageLoader::new(fs).numbered_from(SHELL_TEXTURES);
-                let gui_text = Text::load(fs);
-                let mut load = |name: &[u8]| Layout::load(fs, &mut images, &gui_text, name);
-                let main = load(b"Window\\Menus\\MainMenu.wnd");
-                let options = load(b"Window\\Menus\\SkirmishGameOptionsMenu.wnd");
-                let map_select = load(b"Window\\Menus\\SkirmishMapSelectMenu.wnd");
-                (Some(images), Some(gui_text), main, options, map_select)
-            }
-            None => (None, None, None, None, None),
-        };
+        let (images, gui_text, main, options, map_select, challenge, campaigns, generals) =
+            match &mut fs {
+                Some(fs) => {
+                    let mut images = ImageLoader::new(fs).numbered_from(SHELL_TEXTURES);
+                    let gui_text = Text::load(fs);
+                    let mut load = |name: &[u8]| Layout::load(fs, &mut images, &gui_text, name);
+                    let main = load(b"Window\\Menus\\MainMenu.wnd");
+                    let options = load(b"Window\\Menus\\SkirmishGameOptionsMenu.wnd");
+                    let map_select = load(b"Window\\Menus\\SkirmishMapSelectMenu.wnd");
+                    let challenge = load(b"Window\\Menus\\ChallengeMenu.wnd");
+                    let campaigns = Campaigns::load(fs);
+                    let generals =
+                        general_buttons(fs, &mut images, &data, &campaigns, |l| fetch(l, ""));
+                    (
+                        Some(images),
+                        Some(gui_text),
+                        main,
+                        options,
+                        map_select,
+                        challenge,
+                        campaigns,
+                        generals,
+                    )
+                }
+                None => (
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    Campaigns::default(),
+                    Vec::new(),
+                ),
+            };
         let fixed_seed = (seed != 0).then_some(seed);
         let mut setup = Self {
             maps,
@@ -420,6 +504,15 @@ impl Setup {
             map_select,
             user_name,
             preview: None,
+            campaigns,
+            campaign: Vec::new(),
+            faction_window: DIFFICULTY_FACTIONS[0],
+            challenge,
+            challenge_difficulty: 1,
+            generals,
+            general: None,
+            hovered: None,
+            bio: None,
         };
         setup.init_main();
         setup.init_options();
@@ -723,9 +816,232 @@ impl Setup {
         }
         if let Some(main) = &mut self.main {
             let single = matches!(self.screen, Screen::Main { single: true });
+            let difficulty = self.screen == Screen::Difficulty;
             main.hide("MapBorder", !single);
-            main.hide("MapBorder2", single);
+            main.hide("MapBorder2", single || difficulty);
+            main.hide("MapBorder4", !difficulty);
+            main.hide("StaticTextSelectDifficulty", !difficulty);
+            for name in DIFFICULTY_FACTIONS {
+                main.hide(name, !(difficulty && name == self.faction_window));
+            }
         }
+        self.sync_challenge();
+    }
+
+    /// `ChallengeMenuInit`'s and the callbacks' state of the general
+    /// select: the generals with a start shown with their medallions
+    /// (`setEnabledButtons`), the chosen one checked, the bio of the last
+    /// general shown typing out (`setGeneralBio`, `updateBio`), and the
+    /// play button once a general is chosen.
+    fn sync_challenge(&mut self) {
+        let Some(c) = &mut self.challenge else {
+            return;
+        };
+        // The gadgets come up at once in place of `ChallengeMenuFade`.
+        c.hide("GadgetParent", false);
+        c.hide("ButtonPlay", self.general.is_none());
+        for (i, g) in self.generals.iter().enumerate().take(NUM_GENERALS) {
+            let Some(s) = c.state_of(&format!("GeneralPosition{i}")) else {
+                continue;
+            };
+            s.hidden = Some(!g.shown);
+            s.disabled = !g.shown;
+            s.checked = self.general == Some(i);
+            s.text = Some(String::new());
+            let picture = if s.checked {
+                g.selected
+            } else if self.hovered == Some(i) {
+                g.hilite
+            } else {
+                g.normal.map(|(r, _)| r)
+            };
+            s.picture = picture;
+            if let Some((_, [w, _])) = g.normal {
+                s.size = Some([w as i32, w as i32]);
+            }
+        }
+        let bio = self
+            .bio
+            .and_then(|(i, at)| Some((self.generals.get(i)?, at)));
+        c.hide("GeneralsBioParent", bio.is_none());
+        let Some((g, at)) = bio else {
+            return;
+        };
+        if let Some(s) = c.state_of("BioPortrait") {
+            s.picture = g.portrait;
+        }
+        // `updateBio(TELETYPE_SKIP)` each update: the lines fill in turn.
+        let updates = (at.elapsed().as_secs_f32() * SHELL_UPDATES_PER_SECOND) as usize;
+        let mut left = updates.saturating_mul(TELETYPE_SKIP);
+        for (line, name) in g.bio.iter().zip([
+            "BioNameEntry",
+            "BioDOBEntry",
+            "BioBirthplaceEntry",
+            "BioStrategyEntry",
+        ]) {
+            let shown: String = line.chars().take(left).collect();
+            left = left.saturating_sub(line.chars().count());
+            if let Some(s) = c.state_of(name) {
+                s.text = Some(shown);
+            }
+        }
+    }
+
+    /// `setGeneralBio`: the general's bio starts typing.
+    fn set_general_bio(&mut self, general: Option<usize>) {
+        if let Some(i) = general.filter(|&i| i < NUM_GENERALS) {
+            self.bio = Some((i, std::time::Instant::now()));
+        }
+    }
+
+    /// The general select's `GBM_MOUSE_ENTERING` and `GBM_MOUSE_LEAVING`:
+    /// a general other than the chosen one shows its bio while the mouse
+    /// is on it, the chosen one's after.
+    fn hover_general(&mut self, cursor: [f32; 2], w: f32, h: f32) {
+        if self.screen != Screen::Challenge {
+            return;
+        }
+        let Some(c) = &self.challenge else {
+            return;
+        };
+        let now = c.hit(cursor, w, h).and_then(|(i, _)| {
+            c.windows[i]
+                .name
+                .strip_prefix("GeneralPosition")
+                .and_then(|n| n.parse::<usize>().ok())
+        });
+        if now == self.hovered {
+            return;
+        }
+        if self.hovered.is_some_and(|o| Some(o) != self.general) {
+            self.set_general_bio(self.general);
+        }
+        if let Some(i) = now.filter(|&i| Some(i) != self.general) {
+            self.set_general_bio(Some(i));
+        }
+        self.hovered = now;
+    }
+
+    /// A campaign button: `setCampaign` and the difficulty drop-down.
+    fn select_campaign(&mut self, campaign: &[u8], faction_window: &'static str) {
+        self.campaign = campaign.to_vec();
+        self.faction_window = faction_window;
+        self.screen = Screen::Difficulty;
+    }
+
+    /// `prepareCampaignGame` and `setupGameStart`: the challenge's general
+    /// select opens at the difficulty; a campaign starts its first
+    /// mission.
+    fn campaign_difficulty(&mut self, difficulty: i32) -> Option<Action> {
+        if self.campaign.is_empty() {
+            self.challenge_difficulty = difficulty;
+            self.general = None;
+            self.hovered = None;
+            self.bio = None;
+            self.screen = Screen::Challenge;
+            return None;
+        }
+        let game = self.campaigns.first(&self.campaign, difficulty)?;
+        self.start_campaign(game)
+    }
+
+    /// `doGameStart`: the single player game at the shell's frame rate.
+    fn start_campaign(&mut self, game: CampaignGame) -> Option<Action> {
+        let map = self
+            .campaigns
+            .mission(&game)
+            .map(|m| m.map_name.clone())
+            .unwrap_or_default();
+        let choice = Choice {
+            game: SkirmishGame {
+                game_info: GameInfo {
+                    map,
+                    ..GameInfo::default()
+                },
+                local_slot: 0,
+            },
+            fps: self.default_fps.max(15) as u32,
+            campaign: Some(game),
+        };
+        self.starting = true;
+        Some(Action::Start(Box::new(choice)))
+    }
+
+    /// The general select's play: `setGeneralCampaign` of the chosen
+    /// general at `TheChallengeGenerals`' difficulty.
+    fn play_challenge(&mut self) -> Option<Action> {
+        let general = self.general?;
+        let game = self
+            .campaigns
+            .challenge(general, self.challenge_difficulty)?;
+        self.general = None;
+        self.start_campaign(game)
+    }
+
+    /// A scripted run's way into a campaign, a screen at a time, each a
+    /// click on its button: the campaign's (`USA`, `GLA`, `China`, else
+    /// the challenge's), the difficulty, then for the challenge the
+    /// general and its play. The start ends the walk.
+    pub fn script_campaign_step(
+        &mut self,
+        campaign: &str,
+        difficulty: i32,
+        general: usize,
+    ) -> Option<Action> {
+        match self.screen {
+            Screen::Main { .. } => {
+                let button = match campaign.to_ascii_lowercase().as_str() {
+                    "usa" => "ButtonUSA",
+                    "gla" => "ButtonGLA",
+                    "china" => "ButtonChina",
+                    _ => "ButtonChallenge",
+                };
+                if self.screen == (Screen::Main { single: false }) {
+                    self.press("ButtonSinglePlayer");
+                }
+                self.press(button)
+            }
+            Screen::Difficulty => {
+                let buttons = ["ButtonEasy", "ButtonMedium", "ButtonHard"];
+                self.press(buttons[difficulty.clamp(0, 2) as usize])
+            }
+            Screen::Challenge if self.general.is_none() => {
+                let action = self.press(&format!("GeneralPosition{general}"));
+                // The mouse stays on the general and its bio has typed out.
+                let typed = std::time::Instant::now()
+                    .checked_sub(std::time::Duration::from_secs(60))
+                    .unwrap_or_else(std::time::Instant::now);
+                self.bio = self.general.map(|i| (i, typed));
+                action
+            }
+            Screen::Challenge => self.press("ButtonPlay"),
+            _ => None,
+        }
+    }
+
+    /// The scripted walk's screenshot suffix for the screen up.
+    pub fn shot_name(&self) -> &'static str {
+        match self.screen {
+            Screen::Main { .. } => "setup",
+            Screen::Difficulty => "setup-difficulty",
+            Screen::Challenge if self.general.is_some() => "setup-general",
+            Screen::Challenge => "setup-challenge",
+            Screen::Options => "setup-options",
+            Screen::MapSelect => "setup-maps",
+        }
+    }
+
+    /// A click on the middle of the named window of the screen up.
+    fn press(&mut self, name: &str) -> Option<Action> {
+        let (w, h) = (800.0, 600.0);
+        self.sync();
+        let layout = self.layout()?;
+        let i = layout.find(name)?;
+        if !layout.visible(i) {
+            return None;
+        }
+        let [x, y, rw, rh] = layout.rect(i, w, h);
+        self.click([x + rw / 2.0, y + rh / 2.0], w, h)
     }
 
     /// The game as it stands: `TheSkirmishGameInfo` with its map, seed,
@@ -768,9 +1084,18 @@ impl Setup {
         self.starting = false;
         self.message = None;
         self.screen = Screen::Main { single: false };
-        for layout in [&mut self.main, &mut self.options, &mut self.map_select]
-            .into_iter()
-            .flatten()
+        self.campaign.clear();
+        self.general = None;
+        self.hovered = None;
+        self.bio = None;
+        for layout in [
+            &mut self.main,
+            &mut self.options,
+            &mut self.map_select,
+            &mut self.challenge,
+        ]
+        .into_iter()
+        .flatten()
         {
             layout.open = None;
         }
@@ -815,17 +1140,19 @@ impl Setup {
 
     fn layout(&self) -> Option<&Layout> {
         match self.screen {
-            Screen::Main { .. } => self.main.as_ref(),
+            Screen::Main { .. } | Screen::Difficulty => self.main.as_ref(),
             Screen::Options => self.options.as_ref(),
             Screen::MapSelect => self.map_select.as_ref(),
+            Screen::Challenge => self.challenge.as_ref(),
         }
     }
 
     fn layout_mut(&mut self) -> Option<&mut Layout> {
         match self.screen {
-            Screen::Main { .. } => self.main.as_mut(),
+            Screen::Main { .. } | Screen::Difficulty => self.main.as_mut(),
             Screen::Options => self.options.as_mut(),
             Screen::MapSelect => self.map_select.as_mut(),
+            Screen::Challenge => self.challenge.as_mut(),
         }
     }
 
@@ -891,6 +1218,48 @@ impl Setup {
             }
             (Screen::Main { .. }, "ButtonSkirmish") => {
                 self.open_options();
+                None
+            }
+            (Screen::Main { .. }, "ButtonUSA") => {
+                self.select_campaign(b"USA", "WinFactionUSMedium");
+                None
+            }
+            (Screen::Main { .. }, "ButtonGLA") => {
+                self.select_campaign(b"GLA", "WinFactionGLAMedium");
+                None
+            }
+            (Screen::Main { .. }, "ButtonChina") => {
+                self.select_campaign(b"China", "WinFactionChinaMedium");
+                None
+            }
+            (Screen::Main { .. }, "ButtonChallenge") => {
+                self.select_campaign(b"", "WinFactionTrainingMedium");
+                None
+            }
+            (Screen::Difficulty, "ButtonEasy") => self.campaign_difficulty(0),
+            (Screen::Difficulty, "ButtonMedium") => self.campaign_difficulty(1),
+            (Screen::Difficulty, "ButtonHard") => self.campaign_difficulty(2),
+            (Screen::Difficulty, "ButtonDiffBack") => {
+                self.campaign.clear();
+                self.screen = Screen::Main { single: true };
+                None
+            }
+            (Screen::Challenge, general) if general.starts_with("GeneralPosition") => {
+                // `GBM_SELECTED`: the general is chosen (the last one's
+                // button unchecked) and the play button shows.
+                if let Ok(i) = general["GeneralPosition".len()..].parse::<usize>() {
+                    if i < NUM_GENERALS {
+                        self.general = Some(i);
+                    }
+                }
+                None
+            }
+            (Screen::Challenge, "ButtonPlay") => self.play_challenge(),
+            (Screen::Challenge, "ButtonBack") => {
+                // `TheShell->pop()`: the main menu comes back as it opens.
+                self.general = None;
+                self.campaign.clear();
+                self.screen = Screen::Main { single: false };
                 None
             }
             (Screen::Main { .. }, "ButtonExit") => Some(Action::Quit),
@@ -1095,11 +1464,13 @@ impl Setup {
                 self.open_options();
                 None
             }
+            Screen::Difficulty => None,
             Screen::Options => self.start(),
             Screen::MapSelect => {
                 self.accept_map();
                 None
             }
+            Screen::Challenge => self.play_challenge(),
         }
     }
 
@@ -1115,6 +1486,15 @@ impl Setup {
         }
         match self.screen {
             Screen::Main { single: true } | Screen::Options => {
+                self.screen = Screen::Main { single: false };
+            }
+            Screen::Difficulty => {
+                self.campaign.clear();
+                self.screen = Screen::Main { single: true };
+            }
+            Screen::Challenge => {
+                self.general = None;
+                self.campaign.clear();
                 self.screen = Screen::Main { single: false };
             }
             Screen::MapSelect => {
@@ -1176,11 +1556,14 @@ impl Setup {
     }
 
     pub fn draw(&mut self, frame: &mut HudFrame, w: f32, h: f32, cursor: [f32; 2]) {
+        if !self.starting && self.message.is_none() {
+            self.hover_general(cursor, w, h);
+        }
         self.sync();
         frame.rect(0.0, 0.0, w, h, [0.0, 0.0, 0.0, 1.0]);
         // The shell map stands behind every menu; its stand-in is the main
         // menu's backdrop.
-        if !matches!(self.screen, Screen::Main { .. }) {
+        if !matches!(self.screen, Screen::Main { .. } | Screen::Difficulty) {
             if let Some(main) = &self.main {
                 if let Some(parent) = main.find("MainMenuParent") {
                     let mut only = main.clone();
@@ -1275,6 +1658,48 @@ fn money(format: &str, amount: u32) -> String {
     } else {
         amount.to_string()
     }
+}
+
+/// `setEnabledButtons`' and `setGeneralBio`'s look of each challenge
+/// general: shown when it starts enabled, its player template's medallions
+/// (the button's size is the normal one's width, square), its small
+/// portrait and its bio's name, rank, branch and strategy.
+fn general_buttons(
+    fs: &mut FileSystem,
+    images: &mut ImageLoader,
+    data: &GameData,
+    campaigns: &Campaigns,
+    fetch: impl Fn(&[u8]) -> String,
+) -> Vec<GeneralButton> {
+    campaigns
+        .generals
+        .position
+        .iter()
+        .map(|g| {
+            let template =
+                data.player_templates.templates.iter().find(|t| {
+                    data.name_keys.key_to_name(t.name_key) == Some(&g.player_template_name)
+                });
+            let (normal, hilite, selected) = match template {
+                Some(t) => (
+                    images.find_sized(fs, &t.medallion_normal),
+                    images.find(fs, &t.medallion_hilite),
+                    images.find(fs, &t.medallion_selected),
+                ),
+                None => (None, None, None),
+            };
+            let portrait = images.find(fs, &g.bio_portrait_small);
+            GeneralButton {
+                shown: g.starts_enabled,
+                normal,
+                hilite,
+                selected,
+                portrait,
+                bio: [&g.bio_name, &g.bio_rank, &g.bio_branch, &g.bio_strategy]
+                    .map(|label| fetch(label)),
+            }
+        })
+        .collect()
 }
 
 fn folder_name(file: &str) -> String {
@@ -1392,6 +1817,72 @@ mod tests {
         assert_eq!(s.escape(), None);
         assert_eq!(s.screen, Screen::Main { single: false });
         assert_eq!(s.escape(), Some(Action::Quit));
+    }
+
+    fn with_campaigns(mut s: Setup) -> Setup {
+        use iron_dunes_data::campaign::{Campaign, Mission};
+        let campaign = |name: &str, map: &str| Campaign {
+            name: name.into(),
+            first_mission: b"mission01".to_vec(),
+            missions: vec![Mission {
+                name: b"mission01".to_vec(),
+                map_name: map.into(),
+                ..Mission::default()
+            }],
+            ..Campaign::default()
+        };
+        s.campaigns.manager.campaigns = vec![
+            campaign("usa", "maps\\md_usa01\\md_usa01.map"),
+            campaign("challenge_3", "maps\\gc_tankgeneral\\gc_tankgeneral.map"),
+        ];
+        s.campaigns.generals.position[3].campaign = b"CHALLENGE_3".to_vec();
+        s.campaigns.generals.position[3].starts_enabled = true;
+        s
+    }
+
+    #[test]
+    fn a_campaign_starts_its_first_mission_at_the_difficulty_chosen() {
+        let mut s = with_campaigns(setup());
+        s.select_campaign(b"USA", "WinFactionUSMedium");
+        assert_eq!(s.screen, Screen::Difficulty);
+        let Some(Action::Start(choice)) = s.campaign_difficulty(0) else {
+            panic!("a start");
+        };
+        let game = choice.campaign.expect("a campaign");
+        assert_eq!((game.campaign.as_slice(), game.mission), (&b"USA"[..], 0));
+        assert_eq!((game.difficulty, game.general), (0, None));
+        assert_eq!(choice.game.game_info.map, b"maps\\md_usa01\\md_usa01.map");
+        assert!(s.starting);
+    }
+
+    #[test]
+    fn the_challenge_difficulty_opens_the_general_select() {
+        let mut s = with_campaigns(setup());
+        s.select_campaign(b"", "WinFactionTrainingMedium");
+        assert_eq!(s.campaign_difficulty(2), None);
+        assert_eq!(s.screen, Screen::Challenge);
+        // Nothing to play until a general is chosen.
+        assert_eq!(s.play_challenge(), None);
+        s.general = Some(3);
+        let Some(Action::Start(choice)) = s.enter() else {
+            panic!("a start");
+        };
+        let game = choice.campaign.expect("a campaign");
+        assert_eq!(game.campaign, b"CHALLENGE_3");
+        assert_eq!((game.difficulty, game.general), (2, Some(3)));
+    }
+
+    #[test]
+    fn escape_backs_out_of_the_difficulty_and_the_general_select() {
+        let mut s = with_campaigns(setup());
+        s.select_campaign(b"USA", "WinFactionUSMedium");
+        assert_eq!(s.escape(), None);
+        assert_eq!(s.screen, Screen::Main { single: true });
+        assert!(s.campaign.is_empty());
+        s.select_campaign(b"", "WinFactionTrainingMedium");
+        s.campaign_difficulty(1);
+        assert_eq!(s.escape(), None);
+        assert_eq!(s.screen, Screen::Main { single: false });
     }
 
     #[test]
