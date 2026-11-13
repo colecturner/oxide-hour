@@ -56,13 +56,17 @@ impl Scorches {
 }
 
 /// The first terrain light's ambient plus half its diffuse, as the scorch
-/// and track buffers shade their vertices.
+/// and track buffers shade their vertices: each times 255 truncated
+/// (`REAL_TO_INT`) and packed unclamped as `B | G << 8 | R << 16`, so a
+/// channel past 255 carries into the next one's bits.
 pub fn terrain_shade(map: &WorldHeightMap) -> [f32; 3] {
     let Some(l) = map.lighting.as_ref() else {
         return [1.0; 3];
     };
     let t = &l.terrain_lighting[time_index(l.time_of_day)][0];
-    [0, 1, 2].map(|i| (t.ambient[i] + t.diffuse[i] / 2.0).min(1.0))
+    let byte = |i: usize| ((t.ambient[i] + t.diffuse[i] / 2.0) * 255.0) as i32;
+    let packed = byte(2) | (byte(1) << 8) | (byte(0) << 16);
+    [16, 8, 0].map(|shift| ((packed >> shift) & 0xFF) as f32 / 255.0)
 }
 
 fn time_index(time_of_day: i32) -> usize {
@@ -364,8 +368,9 @@ impl Track {
                 fade = 1.0 - ((self.count - i) - MAX_TANK_TRACK_OPAQUE_EDGES) as f32 / faded;
             }
             fade *= e.alpha;
-            // `REAL_TO_INT(distanceFade * 255)` into the diffuse's alpha.
-            let a = (fade * 255.0).round() / 255.0;
+            // `REAL_TO_INT(distanceFade * 255)`, truncated, into the
+            // diffuse's alpha.
+            let a = ((fade * 255.0) as i32 & 0xFF) as f32 / 255.0;
             let colour = [shade[0], shade[1], shade[2], a];
             corners.push([0, 1].map(|s| DecalVertex {
                 pos: e.pos[s],
