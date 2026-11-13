@@ -217,7 +217,10 @@ fn block_types_are_matched_case_sensitively() {
     );
     // The particle systems are the client's: their blocks are read past.
     assert_eq!(
-        load(&mut data, "ParticleSystem X\n  Priority = WEAPON_EXPLOSION\nEnd\n"),
+        load(
+            &mut data,
+            "ParticleSystem X\n  Priority = WEAPON_EXPLOSION\nEnd\n"
+        ),
         Ok(())
     );
 }
