@@ -109,6 +109,12 @@ impl PlayAudio {
         self.engine.end_frame();
     }
 
+    /// While the game is paused: the options' volume changes still reach
+    /// the sounds playing.
+    pub fn idle(&mut self) {
+        self.engine.update_volumes();
+    }
+
     /// `Radar::getLastEventLoc` for the local player.
     pub fn last_radar_event(&self) -> Option<[f32; 2]> {
         self.engine.last_radar_event()

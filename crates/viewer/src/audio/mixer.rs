@@ -94,6 +94,9 @@ pub struct Voice {
     pub at: Option<[f32; 3]>,
     /// The category volume (`DefaultSoundVolume` etc.) times the event's.
     pub gain: f32,
+    /// The event's own volume, before the category's: what a change of
+    /// the system volumes re-levels it from.
+    pub base: f32,
     /// The object it follows (`AudioEventRTS::setObjectID`): its position
     /// is updated while it lives, then kept (`OT_Dead`).
     pub owner: Option<u32>,
@@ -124,6 +127,7 @@ impl Voice {
             sound,
             at,
             gain,
+            base: gain,
             owner: None,
             handle: 0,
             music: false,

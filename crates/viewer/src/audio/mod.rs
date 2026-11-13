@@ -65,6 +65,35 @@ pub fn set_camera(pivot: [f32; 3], eye: [f32; 3]) {
     *CAMERA.lock().unwrap_or_else(|p| p.into_inner()) = Some((pivot, eye));
 }
 
+/// `AudioManager`'s system volumes, 0 to 1: `m_systemMusicVolume`,
+/// `m_systemSoundVolume` (2D), `m_systemSound3DVolume` and
+/// `m_systemSpeechVolume`, which `AudioManager::init` takes from the
+/// preferences (`m_preferredMusicVolume` and the rest) and the options
+/// menu's `saveOptions` sets.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Volumes {
+    pub music: f32,
+    pub sound: f32,
+    pub sound_3d: f32,
+    pub speech: f32,
+}
+
+/// The options' volumes, set by the window thread; `None` (the replay
+/// windows) keeps the `AudioSettings.ini` defaults.
+static VOLUMES: Mutex<Option<Volumes>> = Mutex::new(None);
+
+/// `AudioManager::setVolume(volume, affect | AudioAffect_SystemSetting)`
+/// for all four (any thread). The engine takes them on its next frame and,
+/// as `m_volumeHasChanged` makes `MilesAudioManager::update` do, re-levels
+/// the sounds already playing.
+pub fn set_volumes(volumes: Volumes) {
+    *VOLUMES.lock().unwrap_or_else(|p| p.into_inner()) = Some(volumes);
+}
+
+fn wanted_volumes() -> Option<Volumes> {
+    *VOLUMES.lock().unwrap_or_else(|p| p.into_inner())
+}
+
 /// `AudioManager::update`'s microphone: from the camera pivot toward the
 /// camera, stopping at `MicrophoneDesiredHeightAboveTerrain` or at
 /// `MicrophoneMaxPercentageBetweenGroundAndCamera` of the way, whichever
@@ -162,6 +191,8 @@ pub struct AudioEngine {
     view: Option<filter::View>,
     eva: eva::Eva,
     eva_watch: eva::Watch,
+    /// The options' system volumes once [`set_volumes`] gave them.
+    volumes: Option<Volumes>,
     /// EVA speeches started.
     pub speeches: usize,
     /// The local player's cues started: finished buildings
@@ -195,6 +226,7 @@ impl AudioEngine {
             view: None,
             eva: eva::Eva::new(eva_infos),
             eva_watch: eva::Watch::default(),
+            volumes: None,
             speeches: 0,
             built_cues: 0,
             created_cues: 0,
@@ -355,6 +387,72 @@ impl AudioEngine {
         }
     }
 
+    /// `getEffectiveVolume`'s category volume for a sound: speech (a
+    /// stream) at `m_speechVolume`, a positional sound at
+    /// `m_sound3DVolume`, any other at `m_soundVolume`. Without the
+    /// options' volumes these are the preferred volumes `OptionPreferences`
+    /// gives with no saved options: a negative `Relative2DVolume` lowers
+    /// the 2D volume (`getSoundVolume`), a positive one the 3D
+    /// (`get3DSoundVolume`).
+    fn category(&self, streaming: bool, positional: bool) -> f32 {
+        if let Some(v) = self.volumes {
+            return if streaming {
+                v.speech
+            } else if positional {
+                v.sound_3d
+            } else {
+                v.sound
+            };
+        }
+        let s = &self.bank.events.settings;
+        let relative = s.relative_2d_volume.clamp(-1.0, 1.0);
+        let category = if streaming {
+            s.default_speech_volume
+        } else if positional {
+            s.default_3d_sound_volume * if relative > 0.0 { 1.0 - relative } else { 1.0 }
+        } else {
+            s.default_sound_volume * if relative < 0.0 { 1.0 + relative } else { 1.0 }
+        };
+        if category > 0.0 {
+            category
+        } else {
+            1.0
+        }
+    }
+
+    /// `m_musicVolume`: the options' or the preferred (default) one.
+    fn music_volume(&self) -> f32 {
+        match self.volumes {
+            Some(v) => v.music,
+            None => self.bank.events.settings.default_music_volume.max(0.01),
+        }
+    }
+
+    /// Takes the options' volumes when they changed and re-levels every
+    /// playing sound to them (`m_volumeHasChanged`). The game calls it each
+    /// frame and while paused.
+    pub fn update_volumes(&mut self) {
+        let wanted = wanted_volumes();
+        let Some(v) = wanted.filter(|_| wanted != self.volumes) else {
+            return;
+        };
+        self.volumes = Some(v);
+        self.with_mixers(|m| {
+            for voice in &mut m.voices {
+                let category = if voice.music {
+                    v.music
+                } else if voice.sound.streaming {
+                    v.speech
+                } else if voice.at.is_some() {
+                    v.sound_3d
+                } else {
+                    v.sound
+                };
+                voice.gain = voice.base * category;
+            }
+        });
+    }
+
     /// Starts a resolved sound; its handle, or 0 when refused. `music_gain`
     /// marks music, which takes no channel, at that gain.
     fn start(
@@ -373,25 +471,12 @@ impl AudioEngine {
                 return 0;
             }
         }
-        let s = &self.bank.events.settings;
-        let gain = music_gain.unwrap_or_else(|| {
-            // `getEffectiveVolume`'s category, at the preferred volumes
-            // `OptionPreferences` gives with no saved options: a negative
-            // `Relative2DVolume` lowers the 2D volume
-            // (`getSoundVolume`), a positive one the 3D (`get3DSoundVolume`).
-            // Streaming (speech) is heard at `m_speechVolume`.
-            let relative = s.relative_2d_volume.clamp(-1.0, 1.0);
-            let category = if sound.streaming {
-                s.default_speech_volume
-            } else if at.is_some() {
-                s.default_3d_sound_volume * if relative > 0.0 { 1.0 - relative } else { 1.0 }
-            } else {
-                s.default_sound_volume * if relative < 0.0 { 1.0 + relative } else { 1.0 }
-            };
-            sound.volume * if category > 0.0 { category } else { 1.0 }
-        });
+        let gain = music_gain
+            .unwrap_or_else(|| sound.volume * self.category(sound.streaming, at.is_some()));
+        let base = sound.volume;
         let event = sound.event.clone();
         let mut voice = Voice::new(sound, at, gain);
+        voice.base = base;
         voice.owner = owner;
         voice.music = music_gain.is_some();
         self.next_handle += 1;
@@ -488,6 +573,7 @@ impl AudioEngine {
         audible: bool,
     ) -> FrameSounds {
         self.take_camera();
+        self.update_volumes();
         let mut sounds = self.tracker.observe(list, ctx, audible);
         if let Some(local) = self.local {
             self.view = Some(filter::View::from_logic(local, list, ctx));
@@ -692,8 +778,8 @@ impl AudioEngine {
             pcm.frames() as f32 / pcm.sample_rate as f32
         );
         // `getEffectiveVolume` for AT_Music: the event's volume times
-        // `m_musicVolume`, the preferred (default) music volume.
-        let gain = volume * self.bank.events.settings.default_music_volume.max(0.01);
+        // `m_musicVolume`.
+        let gain = volume * self.music_volume();
         let mut sound = bank::Resolved::once(name, pcm);
         sound.volume = volume;
         sound.priority = bank::AP_CRITICAL;
