@@ -8794,6 +8794,26 @@ validation are not ported.
      00-41-30's first recorded mismatch moves from 36400 (recorded 36411)
      to none: the replay matches all 370 recorded CRCs to its end.
      12-11-35's first recorded mismatch moves from 38900 to 79800.
+275. `ParachuteContain` sets its rider's and its own `FREEFALL` and
+     `PARACHUTING` model conditions (`ea-ParachuteContain.cpp:318-322, 355,
+     464, 491`): `onContaining` calls the rider's
+     `clearAndSetModelConditionState(PARACHUTING, FREEFALL)` before
+     `positionRider`, `update` keeps an unopened chute's rider in `FREEFALL`
+     and on opening moves the chute and the rider to `PARACHUTING`, and
+     `onRemoving` clears both from the rider after placing him. These are
+     logic-visible: `updateBonePositions` reads the rider's `PARA_MAN` bone
+     from the pristine bones of his current condition state, and
+     `positionRider` places him at the chute plus the attach offset those
+     bones give. The port treated the conditions as the client's, so it
+     took the bone from the rider's normal art. In `!Golden Replay #1`, a
+     paradrop at 44778 creates AmericaParachutes 12190-12196 at x 0, off the
+     map, each with an AmericaInfantryRanger (12189-12195). Retail's
+     freefall bone kept each Ranger off the map (`m_privateStatus` 8); the
+     port's normal-art bone put him at x 1.37, inside the map, and his
+     transform CRC differed (9ACD74C4 against 414A78D4). With the fix the
+     rng window bgold-rng44700 matches every draw and per-frame CRC through
+     44804. Golden's first recorded mismatch moves from 44800 (recorded
+     44837) to 49300 (recorded 49328).
 
 ## Evidence and limitations
 

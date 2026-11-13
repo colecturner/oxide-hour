@@ -3,11 +3,12 @@
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
 //! `ParachuteContain`: a chute holding one rider, whom it does not enclose,
-//! falling until it opens, then flying down to land. Its sway and the
-//! drawable's hiding are the client's, as are the sounds and the model
-//! conditions.
+//! falling until it opens, then flying down to land. Its sway, the
+//! drawable's hiding and the sounds are the client's. The `FREEFALL` and
+//! `PARACHUTING` model conditions are not: they pick the art whose bones
+//! place the rider.
 
-use crate::art::{object_transform, pristine_bone_transforms};
+use crate::art::{condition_bit, object_transform, pristine_bone_transforms};
 use crate::body::{self, DamageInfo};
 use crate::collide::OBJECT_STATUS_NO_COLLISIONS;
 use crate::contain::relationship;
@@ -155,6 +156,13 @@ pub(crate) fn is_valid_container_for(
     }
 }
 
+/// `Object::clearAndSetModelConditionState(clear, set)` on the object's
+/// art: the condition states a chute and its rider fall and float in.
+fn clear_and_set_conditions(list: &mut ObjectList, object: usize, clear: &str, set: &str) {
+    let o = &mut list.objects[object];
+    o.module_conditions = (o.module_conditions & !condition_bit(clear)) | condition_bit(set);
+}
+
 /// `updateBonePositions`: once each, the chute's attach bone and the
 /// rider's, or his height, zero if the chute has no rider.
 fn update_bone_positions(
@@ -247,7 +255,7 @@ fn redeploy_occupants(
 
 /// `OpenContain::addToContain`, which does not enclose, and
 /// `ParachuteContain::onContaining`, then `Object::onContainedBy`.
-pub(crate) fn add_to_contain(
+pub fn add_to_contain(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
@@ -262,6 +270,9 @@ pub(crate) fn add_to_contain(
     redeploy_occupants(list, ctx, object, module)?;
     set_disabled(list, rider, DISABLED_HELD, ctx);
     list.objects[rider].status |= crate::death::status_bit("PARACHUTING");
+    // `clearAndSetModelConditionState(PARACHUTING, FREEFALL)`: the rider's
+    // `PARA_MAN` bone below is looked up in his freefall art.
+    clear_and_set_conditions(list, rider, "PARACHUTING", "FREEFALL");
     state(list, object, module).need_to_update_rider_bones = true;
     position_rider(list, ctx, object, module, rider)?;
     let frame = ctx.frame;
@@ -290,6 +301,8 @@ pub(crate) fn remove_from_contain(
     list.objects[rider].status &= !crate::death::status_bit("PARACHUTING");
     list.objects[object].status |= OBJECT_STATUS_NO_COLLISIONS;
     position_rider(list, ctx, object, module, rider)?;
+    list.objects[rider].module_conditions &=
+        !(condition_bit("FREEFALL") | condition_bit("PARACHUTING"));
     state(list, object, module).need_to_update_rider_bones = true;
     if let Some(p) = physics_module(list, ctx, rider) {
         if let ModuleState::Physics(physics) = &mut list.objects[rider].modules[p].state {
@@ -455,6 +468,10 @@ pub(crate) fn update(
             p.need_to_update_rider_bones = true;
         }
         let landing = p.landing_override;
+        clear_and_set_conditions(list, object, "FREEFALL", "PARACHUTING");
+        if let Some(rider) = rider {
+            clear_and_set_conditions(list, rider, "FREEFALL", "PARACHUTING");
+        }
         if let Some(ai) = ai {
             let target = if let Some(landing) = landing {
                 let s = crate::ai::ai_mut(list, object, ai);
@@ -475,6 +492,10 @@ pub(crate) fn update(
                 target,
                 CommandSource::Ai,
             )?;
+        }
+    } else if !state(list, object, module).opened {
+        if let Some(rider) = rider {
+            clear_and_set_conditions(list, rider, "PARACHUTING", "FREEFALL");
         }
     }
     let opened = state(list, object, module).opened;

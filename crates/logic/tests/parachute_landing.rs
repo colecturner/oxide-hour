@@ -426,3 +426,31 @@ fn a_released_rider_keeps_the_last_updates_attach_offset() {
         assert_eq!(list.objects[rider].position, [103.0, 104.0, 5.0]);
     });
 }
+
+/// `ParachuteContain::onContaining` puts its rider in the `FREEFALL`
+/// condition state (`clearAndSetModelConditionState(PARACHUTING,
+/// FREEFALL)`) before `positionRider` looks up his `PARA_MAN` bone, and
+/// `onRemoving` clears both `FREEFALL` and `PARACHUTING` after placing him.
+#[test]
+fn a_contained_rider_falls_in_freefall_art_and_leaves_it_on_release() {
+    with_game(false, |list, ctx| {
+        let human = ctx.players.local;
+        let team = ctx.players.players[human].default_team;
+        let pos = [100.0, 100.0, 50.0];
+        let chute = spawn(list, ctx, b"Chute", pos, team);
+        let rider = spawn(list, ctx, b"Rider", pos, team);
+        let module = parachute_module(list, chute);
+        let bit = iron_dunes_logic::art::condition_bit;
+
+        iron_dunes_logic::parachute::add_to_contain(list, ctx, chute, module, rider).unwrap();
+
+        let c = list.objects[rider].module_conditions;
+        assert_ne!(c & bit("FREEFALL"), 0);
+        assert_eq!(c & bit("PARACHUTING"), 0);
+
+        release(list, ctx, chute).unwrap();
+
+        let c = list.objects[rider].module_conditions;
+        assert_eq!(c & (bit("FREEFALL") | bit("PARACHUTING")), 0);
+    });
+}
