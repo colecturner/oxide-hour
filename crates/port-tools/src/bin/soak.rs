@@ -8,7 +8,7 @@
 //!   soak [--map <name>] [--faction <F>] [--ai-faction <F>]
 //!        [--difficulty easy|normal|hard] [--frames <n>] [--seed <n>]
 
-use iron_dunes_tools::bot::Bot;
+use iron_dunes_tools::bot::{Bot, BotConfig};
 use iron_dunes_tools::headless::{
     run_skirmish, InstallPaths, ScenarioOptions, Seat, SkirmishOptions,
 };
@@ -84,7 +84,7 @@ fn soak(args: &Args) -> Result<String, String> {
             difficulty: Some(args.difficulty),
         },
     };
-    let mut bot = Bot::default();
+    let mut bot = Bot::new(BotConfig::for_difficulty(args.difficulty));
     let mut report = Report {
         outcome: "undecided",
         ..Report::default()
