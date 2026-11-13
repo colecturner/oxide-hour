@@ -100,9 +100,50 @@ pub fn start_replay_game(
     info: ReplayStartInfo<'_>,
     random: &mut Random,
 ) -> io::Result<Box<ScriptEngine>> {
+    start_game_from_info(players, teams, sides, data, info, random, GameMode::Replay)
+}
+
+/// `GameLogic::startNewGame`'s `GAME_SKIRMISH` start from
+/// `TheSkirmishGameInfo` (`reference/ea-GameLogic.cpp:1200-1203`): the same
+/// slot randomization, dictionaries, observer and multiplayer scripts as a
+/// playback, from a stream `reallyDoStart` seeded with the game's seed
+/// (`InitGameLogicRandom(TheSkirmishGameInfo->getSeed())`,
+/// `SkirmishGameOptionsMenu.cpp:434`). The game stays `GAME_SKIRMISH` and the
+/// local player stays the local slot's human. `info.local_slot` is
+/// `getLocalSlotNum` (0 for the shell's skirmish) and `info.difficulty` is
+/// `MSG_NEW_GAME`'s `DIFFICULTY_NORMAL`.
+pub fn start_skirmish_game(
+    players: &mut PlayerList,
+    teams: &mut TeamFactory,
+    sides: &mut SidesList,
+    data: &mut GameData,
+    info: ReplayStartInfo<'_>,
+    random: &mut Random,
+) -> io::Result<Box<ScriptEngine>> {
+    start_game_from_info(
+        players,
+        teams,
+        sides,
+        data,
+        info,
+        random,
+        GameMode::Skirmish,
+    )
+}
+
+fn start_game_from_info(
+    players: &mut PlayerList,
+    teams: &mut TeamFactory,
+    sides: &mut SidesList,
+    data: &mut GameData,
+    info: ReplayStartInfo<'_>,
+    random: &mut Random,
+    mode: GameMode,
+) -> io::Result<Box<ScriptEngine>> {
     // `RecorderClass::playbackFile`'s `InitRandom(m_gameInfo.getSeed())`
     // (`reference/checkouts/ea/GeneralsMD/Code/GameEngine/Source/Common/
-    // Recorder.cpp:1156`). Nothing may draw from the stream before this.
+    // Recorder.cpp:1156`), or the skirmish's `InitGameLogicRandom`. Nothing
+    // may draw from the stream before this.
     *random = Random::new(info.game_info.seed as u32);
 
     // `checkForDuplicateColors` runs before the slot loop
@@ -318,7 +359,7 @@ pub fn start_replay_game(
     }
     // `new_game` keeps the skirmish mode for a staged skirmish start; the
     // recorder's mode is `GAME_REPLAY` (`reference/ea-GameLogic.cpp:1200-1206`).
-    players.game_mode = GameMode::Replay;
+    players.game_mode = mode;
 
     let mut scripts = crate::script_engine::new_map_for_players(
         teams,
@@ -395,6 +436,9 @@ pub fn start_replay_game(
     // local player is still local (`reference/ea-GameLogic.cpp:1629`), then
     // `setVictoryConditions(VICTORY_NOBUILDINGS)` (`:1630`).
     players.set_victory_conditions(VICTORY_NOBUILDINGS);
+    if mode != GameMode::Replay {
+        return Ok(scripts);
+    }
 
     // `if (m_gameMode == GAME_REPLAY) ThePlayerList->setLocalPlayer(
     // findPlayerWithNameKey("ReplayObserver"))` (`:2247-2254`).
