@@ -1053,7 +1053,7 @@ const TOOLTIP_WIDTH: f32 = 280.0;
 const HOTKEY_TEXT_COLOUR: [f32; 4] = [1.0, 1.0, 0.0, 1.0];
 
 /// Breaks `text` at its line ends and then between words to fit `width`.
-fn wrap(text: &str, scale: f32, width: f32) -> Vec<String> {
+pub(crate) fn wrap(text: &str, scale: f32, width: f32) -> Vec<String> {
     let mut lines = Vec::new();
     for paragraph in text.split('\n') {
         let mut line = String::new();

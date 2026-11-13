@@ -17,6 +17,7 @@ mod hud;
 mod icons;
 mod input;
 mod models;
+mod mouse_tip;
 mod particles;
 mod picking;
 mod placement;

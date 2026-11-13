@@ -62,6 +62,15 @@ impl Text {
         let (text, found) = self.0.fetch(label);
         found.then(|| String::from_utf16_lossy(&text).replace('&', ""))
     }
+
+    /// The label's text as it is, or `None` when the label is missing.
+    pub fn fetch_raw(&self, label: &[u8]) -> Option<String> {
+        if label.is_empty() {
+            return None;
+        }
+        let (text, found) = self.0.fetch(label);
+        found.then(|| String::from_utf16_lossy(&text))
+    }
 }
 
 /// One button of the purchase window.

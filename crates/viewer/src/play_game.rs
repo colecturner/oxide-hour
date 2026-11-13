@@ -137,6 +137,9 @@ pub(super) struct GameTest {
     /// The report, once the game is over or the limit is reached.
     pub done: Option<String>,
     pub end_shot: bool,
+    /// At the frame limit the cursor rests on an object of the human's
+    /// so the end picture shows its tooltip and health bar: since when.
+    hover_since: Option<Instant>,
 }
 
 impl GameTest {
@@ -180,6 +183,7 @@ impl GameTest {
             started: Instant::now(),
             done: None,
             end_shot: false,
+            hover_since: None,
         }
     }
 
@@ -321,6 +325,29 @@ impl App {
             return;
         }
         if frame >= game.limit {
+            // The cursor on one of the human's structures that is not
+            // selected (it keeps still, and its bar shows for the
+            // mouse-over alone), held past the tooltip's delay and sweep.
+            let wait = self.tip_style.delay_ms + self.tip_style.fill_ms + 200;
+            match game.hover_since {
+                None => {
+                    let own: Vec<PickObject> = latest
+                        .objects
+                        .iter()
+                        .filter(|o| o.own && o.structure && !latest.selected.contains(&o.id))
+                        .cloned()
+                        .collect();
+                    if let Some(px) = own.iter().find_map(|o| self.game_pixel(o)) {
+                        self.cursor = px;
+                        self.mouse_moved_since_draw = true;
+                        self.mouse_moved();
+                    }
+                    game.hover_since = Some(Instant::now());
+                    return;
+                }
+                Some(since) if since.elapsed().as_millis() < u128::from(wait) => return,
+                Some(_) => {}
+            }
             game.done = Some(game.report(frame, "no result by the frame limit"));
             self.capture = Some(end_shot(self.screenshot.as_deref()));
             game.end_shot = true;

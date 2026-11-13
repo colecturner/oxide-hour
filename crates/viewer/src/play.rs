@@ -50,6 +50,7 @@ use crate::hud::{Hud, HudFrame, HudOverlay, HudTexture};
 use crate::icons;
 use crate::input::{self, DoubleClick};
 use crate::models::{Model, ModelInstance, ModelLibrary, TextureData};
+use crate::mouse_tip;
 use crate::picking::{box_select, ray_box, ray_sphere, HeightGrid, Ray, Vec3, View};
 use crate::placement::{self, Answer, Placement, Query};
 use crate::play_audio::{PlayAudio, VoiceQueue};
@@ -76,6 +77,7 @@ use iron_dunes_logic::object::{
     NewObjectContext, Object, ObjectId, ObjectList, OBJECT_STATUS_DESTROYED,
     OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
+use iron_dunes_logic::partition::CellShroudStatus;
 use iron_dunes_logic::player::Relationship;
 use iron_dunes_tools::headless::{
     run_skirmish, InstallPaths, LiveFrame, ScenarioOptions, Seat, SkirmishOptions,
@@ -256,6 +258,8 @@ struct Snapshot {
     bar: Option<Bar>,
     /// `Drawable::s_veterancyImage` for veteran, elite and heroic.
     veterancy_icons: [Option<icons::Icon>; 3],
+    /// The moused-over object's tooltip (`createMouseoverHint`).
+    tip: Option<mouse_tip::ObjectTip>,
     money: u32,
     power: (i32, i32),
     placement: Option<Answer>,
@@ -329,6 +333,8 @@ struct Shared {
     clicks: Mutex<Vec<Click>>,
     /// The cursor over the world, for the hint.
     hover: Mutex<Option<Click>>,
+    /// `InGameUI::m_mousedOverDrawableID`, for its tooltip.
+    mouseover: Mutex<Option<ObjectId>>,
     /// The setup screen's choice, which the logic thread waits for.
     setup: Mutex<Option<crate::setup::Choice>>,
 }
@@ -337,6 +343,69 @@ struct Shared {
 const OBJECT_STATUS_SOLD: u128 = 1 << 19;
 /// `DISABLED_HELD`'s bit in `m_disabledMask`.
 const DISABLED_HELD: u32 = 1 << 3;
+
+/// `InGameUI::createMouseoverHint`'s tooltip for object `id`: its
+/// `DisplayName` (else `ThingTemplate:<name>`), a supply warehouse's
+/// remaining money (`TOOLTIP:SupplyWarehouse`) and, the skirmish being a
+/// multiplayer game (`RecorderClass::isMultiplayer`), a playable side's
+/// player name; shown only where the human's shroud is clear at the
+/// object's cell, and never for an `OBJECT:Prop`.
+fn object_tip(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    human: usize,
+    id: ObjectId,
+    text: &generals::Text,
+) -> Option<mouse_tip::ObjectTip> {
+    let o = &list.objects[list.find(id)?];
+    let thing = &ctx.things.templates[o.template];
+    let display = text.fetch_raw(&thing.display_name);
+    let mut str = display.clone().unwrap_or_else(|| {
+        let mut label = b"ThingTemplate:".to_vec();
+        label.extend_from_slice(&thing.name);
+        text.fetch_raw(&label).unwrap_or_default()
+    });
+    let boxes = o.modules.iter().find_map(|m| match &m.state {
+        ModuleState::Dock(dock) if dock.is_warehouse => Some(dock.boxes_stored),
+        _ => None,
+    });
+    if let Some(boxes) = boxes {
+        let value = boxes * ctx.base_value_per_supply_box;
+        if let Some(format) = text.fetch_raw(b"TOOLTIP:SupplyWarehouse") {
+            str.push_str(&format.replacen("%d", &value.to_string(), 1));
+        }
+    }
+    let who = owner(ctx, o);
+    let player = ctx.players.players.get(who)?;
+    let playable = player
+        .template
+        .and_then(|t| ctx.player_templates.templates.get(t))
+        .is_some_and(|t| t.playable_side);
+    let tooltip = if playable {
+        format!("{str}\n{}", String::from_utf16_lossy(&player.display_name))
+    } else {
+        str
+    };
+    let pm = &list.partition;
+    let (x, y) = pm.world_to_cell(o.position[0], o.position[1]);
+    let clear = pm
+        .cell_at(x, y)
+        .and_then(|c| pm.cells.get(c))
+        .is_some_and(|cell| {
+            human < cell.shroud.len() && cell.shroud_status(human) == CellShroudStatus::Clear
+        });
+    let prop = text.fetch_raw(b"OBJECT:Prop");
+    if !clear || (display.is_some() && display == prop) {
+        return None;
+    }
+    // `RGBColor::setFromInt` of the player's colour.
+    let c = player.color;
+    Some(mouse_tip::ObjectTip {
+        id,
+        text: tooltip,
+        colour: [(c >> 16) as u8, (c >> 8) as u8, c as u8],
+    })
+}
 
 /// The body's damage state (`BODY_PRISTINE` without an active body).
 fn damage_state(o: &Object) -> u8 {
@@ -646,6 +715,7 @@ fn snapshot(
         computer,
         bar,
         veterancy_icons,
+        tip: None,
         money,
         power,
         placement,
@@ -853,6 +923,8 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
         shot.last_radar_event = audio.as_ref().and_then(|a| a.last_radar_event());
         shot.events = events;
         shot.hint = hint;
+        shot.tip = lock(&shared.mouseover)
+            .and_then(|id| object_tip(frame.list, frame.ctx, frame.human, id, &loaders.text));
         let ended = shot.outcome;
         let mut status = lock(&shared.status);
         // A snapshot the window has not taken keeps its click events.
@@ -1312,6 +1384,11 @@ struct App {
     /// The cursors' images (`Mouse.ini`, `Data\Cursors`), and the window's
     /// cursors made from them by direction and frame.
     cursor_art: HashMap<String, Vec<cursor::Animated>>,
+    /// `Mouse.ini`'s tooltip style and the tooltip's delay and sweep.
+    tip_style: mouse_tip::Style,
+    tip_timer: mouse_tip::Timer,
+    /// The mouse moved since the last HUD frame (`m_stillTime`).
+    mouse_moved_since_draw: bool,
     cursors: HashMap<String, Vec<Vec<CustomCursor>>>,
     cursor_shown: Option<(String, usize, usize)>,
     /// The pending target mode's cursors (`CursorName`, `InvalidCursorName`).
@@ -3143,6 +3220,11 @@ impl App {
                     .map(|o| o.id)
             })
             .flatten();
+        *lock(&self.shared.mouseover) = moused_over;
+        let now_ms = self.started.elapsed().as_millis() as u64;
+        let moved = std::mem::take(&mut self.mouse_moved_since_draw);
+        self.tip_timer
+            .update(&self.tip_style, now_ms, moved, moused_over);
         let zoom = self
             .camera
             .map_or(1.0, |c| icons::zoom(c.ground, c.height, self.defaults[4]));
@@ -3271,6 +3353,19 @@ impl App {
         if !over_hud && self.placement.is_none() {
             let mode = self.gui_command.as_ref().map(|(_, label)| label.as_str());
             context::draw_hint(&mut frame, self.cursor, latest.hint, mode);
+        }
+        // `Mouse::drawTooltip` for the moused-over object.
+        if let Some(tip) = latest.tip.as_ref().filter(|t| Some(t.id) == moused_over) {
+            if self.placement.is_none() {
+                self.tip_timer.draw(
+                    &mut frame,
+                    &self.tip_style,
+                    tip,
+                    self.cursor,
+                    [view.width, view.height],
+                    now_ms,
+                );
+            }
         }
         if let Some(outcome) = latest.outcome {
             endgame::draw(
@@ -3836,6 +3931,7 @@ impl ApplicationHandler for App {
             WindowEvent::CursorMoved { position, .. } if !self.scripted() => {
                 self.cursor_inside = true;
                 self.cursor = [position.x as f32, position.y as f32];
+                self.mouse_moved_since_draw = true;
                 self.mouse_moved();
             }
             WindowEvent::MouseInput {
@@ -3986,6 +4082,7 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         voices: VoiceQueue::default(),
         clicks: Mutex::new(Vec::new()),
         hover: Mutex::new(None),
+        mouseover: Mutex::new(None),
         setup: Mutex::new(None),
     });
     let autotest = args.autotest.map(|frames| Autotest {
@@ -4001,15 +4098,20 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         .game_test
         .map(|limit| game::GameTest::new(limit, args.speed));
     // The client's own data: strings and cursors.
-    let (text, cursor_art) =
+    let (text, cursor_art, tip_style) =
         match InstallPaths::from_env().and_then(|p| FileSystem::open(&p.game, p.base.as_deref())) {
             Ok(mut fs) => {
                 let mut csf = Vec::new();
                 let text = matches!(fs.copy(&csf_file_name("English"), &mut csf), Ok(Some(_)))
                     .then(|| GameText::load_csf(Some(&csf)));
-                (text, cursor::load(&mut fs))
+                let style = mouse_tip::Style::load(&mut fs);
+                (text, cursor::load(&mut fs), style)
             }
-            Err(_) => (None, HashMap::new()),
+            Err(_) => (
+                None,
+                HashMap::new(),
+                mouse_tip::Style::of(&iron_dunes_data::mouse::Mouse::new(true)),
+            ),
         };
     eprintln!("cursors: {} from Mouse.ini", cursor_art.len());
     let setup = args.setup.then(|| {
@@ -4096,6 +4198,9 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         text,
         defeat_told: HashSet::new(),
         cursor_art,
+        tip_style,
+        tip_timer: mouse_tip::Timer::default(),
+        mouse_moved_since_draw: false,
         cursors: HashMap::new(),
         cursor_shown: None,
         gui_cursors: None,
