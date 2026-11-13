@@ -29,7 +29,7 @@
 //! multiplier a camera path may set, the cinematic text, the movies and
 //! the music track changes.
 
-use crate::hud::HudFrame;
+use crate::hud::{Blend, HudFrame};
 use crate::picking::HeightGrid;
 use iron_dunes_logic::object::{NewObjectContext, ObjectList};
 use iron_dunes_map::script::ScriptAction;
@@ -1101,6 +1101,14 @@ struct NamedTimer {
     countdown: bool,
 }
 
+/// `Int clr = 255*intensity` as the quad's colour channel, truncated. A
+/// value outside 0 to 1 (which would spill between the packed diffuse's
+/// channels in retail) is held to them.
+fn fade_grey(value: f32) -> f32 {
+    let clr = (255.0 * value) as i32;
+    clr.clamp(0, 255) as f32 / 255.0
+}
+
 /// `ScriptEngine`'s fade.
 #[derive(Debug, Clone, Copy)]
 struct Fade {
@@ -1397,23 +1405,26 @@ impl ScriptUi {
         typed
     }
 
-    /// The fade over the 3D view (`W3DStatusCircle`'s screen quad): a
-    /// multiply as black at `1 - value`; an add, subtract or saturate as
-    /// the nearest alpha blend.
+    /// The fade over the 3D view (`W3DStatusCircle::render`'s screen
+    /// quad): a grey of `Int clr = 255 * value` added to, taken from or
+    /// multiplied into the view, or for a saturate drawn twice as
+    /// `D3DBLEND_DESTCOLOR` by `D3DBLEND_SRCCOLOR`.
     pub fn draw_fade(&self, frame: &mut HudFrame, w: f32, h: f32) {
         let Some(fade) = self.fade else {
             return;
         };
-        let v = fade.value.clamp(0.0, 1.0);
-        let colour = match fade.kind {
-            FadeKind::Multiply => [0.0, 0.0, 0.0, 1.0 - v],
-            FadeKind::Add => [1.0, 1.0, 1.0, v],
-            FadeKind::Subtract => [0.0, 0.0, 0.0, v],
-            FadeKind::Saturate => return,
+        let grey = fade_grey(fade.value);
+        let (blend, passes) = match fade.kind {
+            FadeKind::Add => (Blend::Add, 1),
+            FadeKind::Subtract => (Blend::Subtract, 1),
+            FadeKind::Saturate => (Blend::Saturate, 2),
+            FadeKind::Multiply => (Blend::Multiply, 1),
         };
-        if colour[3] > 0.0 {
-            frame.rect(0.0, 0.0, w, h, colour);
+        frame.set_blend(blend);
+        for _ in 0..passes {
+            frame.rect(0.0, 0.0, w, h, [grey, grey, grey, 1.0]);
         }
+        frame.set_blend(Blend::Alpha);
     }
 
     /// The subtitle and the named timers (`InGameUI::draw`).

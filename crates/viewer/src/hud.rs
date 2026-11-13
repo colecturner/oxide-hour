@@ -129,7 +129,63 @@ const WHITE_UV: [f32; 2] = [
     4.0 / FONT_HEIGHT as f32,
 ];
 
-/// The quads of one frame, in batches of one texture each.
+/// How a quad meets the target: alpha blended, or one of the script
+/// fades' blends (`W3DStatusCircle::render`'s screen quad).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum Blend {
+    #[default]
+    Alpha,
+    /// `SC_ADD`: the target plus the colour.
+    Add,
+    /// `D3DBLENDOP_REVSUBTRACT`: the target less the colour.
+    Subtract,
+    /// `D3DBLEND_DESTCOLOR` by `D3DBLEND_SRCCOLOR`: twice the product.
+    Saturate,
+    /// `D3DBLEND_ZERO` by `D3DBLEND_SRCCOLOR`: the product.
+    Multiply,
+}
+
+impl Blend {
+    const ALL: [Blend; 5] = [
+        Blend::Alpha,
+        Blend::Add,
+        Blend::Subtract,
+        Blend::Saturate,
+        Blend::Multiply,
+    ];
+
+    fn state(self) -> wgpu::BlendState {
+        use wgpu::{BlendComponent, BlendFactor as F, BlendOperation as Op};
+        let colour = |src, dst, operation| BlendComponent {
+            src_factor: src,
+            dst_factor: dst,
+            operation,
+        };
+        // The fades leave the target's alpha.
+        let keep = colour(F::Zero, F::One, Op::Add);
+        match self {
+            Blend::Alpha => wgpu::BlendState::ALPHA_BLENDING,
+            Blend::Add => wgpu::BlendState {
+                color: colour(F::One, F::One, Op::Add),
+                alpha: keep,
+            },
+            Blend::Subtract => wgpu::BlendState {
+                color: colour(F::One, F::One, Op::ReverseSubtract),
+                alpha: keep,
+            },
+            Blend::Saturate => wgpu::BlendState {
+                color: colour(F::Dst, F::Src, Op::Add),
+                alpha: keep,
+            },
+            Blend::Multiply => wgpu::BlendState {
+                color: colour(F::Zero, F::Src, Op::Add),
+                alpha: keep,
+            },
+        }
+    }
+}
+
+/// The quads of one frame, in batches of one texture and blend each.
 #[derive(Debug, Clone, Default)]
 pub struct HudFrame {
     width: f32,
@@ -137,7 +193,9 @@ pub struct HudFrame {
     /// Linear colours for an sRGB target.
     srgb: bool,
     vertices: Vec<f32>,
-    batches: Vec<(u32, Range<u32>)>,
+    batches: Vec<(u32, Range<u32>, Blend)>,
+    /// The blend quads take.
+    blend: Blend,
 }
 
 const FLOATS_PER_VERTEX: usize = 10;
@@ -174,10 +232,18 @@ impl HudFrame {
             self.vertices.extend_from_slice(&colour);
         }
         let end = start + 6;
+        let blend = self.blend;
         match self.batches.last_mut() {
-            Some((t, range)) if *t == texture && range.end == start => range.end = end,
-            _ => self.batches.push((texture, start..end)),
+            Some((t, range, b)) if *t == texture && *b == blend && range.end == start => {
+                range.end = end
+            }
+            _ => self.batches.push((texture, start..end, blend)),
         }
+    }
+
+    /// The blend the quads after it take.
+    pub fn set_blend(&mut self, blend: Blend) {
+        self.blend = blend;
     }
 
     fn to_clip(&self, x: f32, y: f32) -> [f32; 4] {
@@ -348,7 +414,7 @@ pub struct Hud {
     device: wgpu::Device,
     queue: wgpu::Queue,
     srgb: bool,
-    pipeline: wgpu::RenderPipeline,
+    pipelines: HashMap<Blend, wgpu::RenderPipeline>,
     layout: wgpu::BindGroupLayout,
     nearest: wgpu::Sampler,
     linear: wgpu::Sampler,
@@ -390,7 +456,8 @@ impl Hud {
             bind_group_layouts: &[&layout],
             push_constant_ranges: &[],
         });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let pipeline = |blend: Blend| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("hud"),
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
@@ -409,7 +476,7 @@ impl Hud {
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    blend: Some(blend.state()),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
             }),
@@ -418,7 +485,9 @@ impl Hud {
             multisample: wgpu::MultisampleState::default(),
             multiview: None,
             cache: None,
-        });
+        })
+        };
+        let pipelines = Blend::ALL.into_iter().map(|b| (b, pipeline(b))).collect();
         let sampler = |filter| {
             device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some("hud"),
@@ -431,7 +500,7 @@ impl Hud {
             device: device.clone(),
             queue: queue.clone(),
             srgb: format.is_srgb(),
-            pipeline,
+            pipelines,
             layout,
             nearest: sampler(wgpu::FilterMode::Nearest),
             linear: sampler(wgpu::FilterMode::Linear),
@@ -548,12 +617,13 @@ impl Overlay for HudOverlay {
             timestamp_writes: None,
             occlusion_query_set: None,
         });
-        pass.set_pipeline(&hud.pipeline);
         pass.set_vertex_buffer(0, buffer.slice(..));
-        for (texture, range) in &frame.batches {
-            let Some(group) = textures.get(texture) else {
+        for (texture, range, blend) in &frame.batches {
+            let (Some(group), Some(pipeline)) = (textures.get(texture), hud.pipelines.get(blend))
+            else {
                 continue;
             };
+            pass.set_pipeline(pipeline);
             pass.set_bind_group(0, group, &[]);
             pass.draw(range.clone(), 0..1);
         }
@@ -600,7 +670,10 @@ mod tests {
             hi: [1.0; 2],
         };
         f.image(&image, 0.0, 0.0, 1.0, 1.0, [1.0; 4]);
-        assert_eq!(f.batches, vec![(0, 0..12), (3, 12..18)]);
+        assert_eq!(
+            f.batches,
+            vec![(0, 0..12, Blend::Alpha), (3, 12..18, Blend::Alpha)]
+        );
         // The first corner of the first quad is the top left: (-1, 1).
         assert_eq!(&f.vertices[0..4], &[-1.0, 1.0, 0.0, 1.0]);
         // Its third corner is pixel (100, 50): the centre.
