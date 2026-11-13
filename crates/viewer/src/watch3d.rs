@@ -67,6 +67,8 @@ struct CameraDefaults {
     yaw: f32,
     min_height: f32,
     max_height: f32,
+    /// `CameraHeight`: the height `W3DView` measures its zoom against.
+    height: f32,
 }
 
 /// What the window needs once: the terrain, the camera and the map's size.
@@ -246,6 +248,7 @@ fn camera_defaults(fs: &mut FileSystem) -> (CameraDefaults, ClientData) {
             yaw: 0.0,
             min_height: 120.0,
             max_height: 310.0,
+            height: 232.0,
         };
         let client = ClientData {
             shroud_levels: [255, 127, 0],
@@ -258,6 +261,7 @@ fn camera_defaults(fs: &mut FileSystem) -> (CameraDefaults, ClientData) {
         yaw: g.camera_yaw,
         min_height: g.min_camera_height,
         max_height: g.max_camera_height,
+        height: g.camera_height,
     };
     (camera, client)
 }
@@ -1353,9 +1357,9 @@ pub fn watch3d(args: Watch3dArgs) -> io::Result<()> {
 
 /// `GameData`'s camera pitch and yaw (degrees) and minimum and maximum
 /// heights.
-pub(crate) fn play_camera_defaults(fs: &mut FileSystem) -> [f32; 4] {
+pub(crate) fn play_camera_defaults(fs: &mut FileSystem) -> [f32; 5] {
     let (c, _) = camera_defaults(fs);
-    [c.pitch, c.yaw, c.min_height, c.max_height]
+    [c.pitch, c.yaw, c.min_height, c.max_height, c.height]
 }
 
 pub(crate) fn play_water(map: &WorldHeightMap, ctx: &NewObjectContext<'_>) -> Vec<[f32; 3]> {

@@ -47,6 +47,7 @@ use crate::cursor;
 use crate::endgame::{self, Outcome};
 use crate::generals;
 use crate::hud::{Hud, HudFrame, HudOverlay, HudTexture};
+use crate::icons;
 use crate::input::{self, DoubleClick};
 use crate::models::{Model, ModelInstance, ModelLibrary, TextureData};
 use crate::picking::{box_select, ray_box, ray_sphere, HeightGrid, Ray, Vec3, View};
@@ -171,8 +172,9 @@ struct PlayMap {
     /// The water's textured corners and texture.
     standing_water: (Vec<crate::render3d::DecalVertex>, Option<u32>),
     lights: ObjectLights,
-    /// Pitch, yaw (degrees), minimum and maximum camera height.
-    camera: [f32; 4],
+    /// Pitch, yaw (degrees), minimum and maximum camera height and
+    /// `CameraHeight`.
+    camera: [f32; 5],
     /// The human's command centre, or the map's middle.
     start: [f32; 2],
     ground: f32,
@@ -219,6 +221,25 @@ struct PickObject {
     colour: [f32; 3],
     /// Not fogged or shrouded for the human, so the radar shows it.
     on_radar: bool,
+    /// `getHealthBoxDimensions`' width, `None` for `KINDOF_IGNORED_IN_GUI`.
+    health_box: Option<f32>,
+    /// `getHealthBoxPosition`.
+    health_box_at: Vec3,
+    /// `GeometryInfo::getCenterPosition`.
+    geometry_center: Vec3,
+    /// Both the health and the maximum health are above zero.
+    has_health: bool,
+    /// The body's `BODY_*` damage state.
+    damage_state: u8,
+    /// Under construction, or disabled other than `DISABLED_HELD`: a blue
+    /// health bar.
+    bar_blue: bool,
+    /// `KINDOF_FORCEATTACKABLE`: no health bar.
+    force_attackable: bool,
+    /// `OBJECT_STATUS_SOLD`.
+    sold: bool,
+    /// The experience tracker's level.
+    veterancy: usize,
 }
 
 /// The state after a frame.
@@ -233,6 +254,8 @@ struct Snapshot {
     computer: Vec<(ObjectId, Vec3)>,
     /// The first selected object's command bar, if it is the human's.
     bar: Option<Bar>,
+    /// `Drawable::s_veterancyImage` for veteran, elite and heroic.
+    veterancy_icons: [Option<icons::Icon>; 3],
     money: u32,
     power: (i32, i32),
     placement: Option<Answer>,
@@ -310,6 +333,21 @@ struct Shared {
     setup: Mutex<Option<crate::setup::Choice>>,
 }
 
+/// `OBJECT_STATUS_SOLD`.
+const OBJECT_STATUS_SOLD: u128 = 1 << 19;
+/// `DISABLED_HELD`'s bit in `m_disabledMask`.
+const DISABLED_HELD: u32 = 1 << 3;
+
+/// The body's damage state (`BODY_PRISTINE` without an active body).
+fn damage_state(o: &Object) -> u8 {
+    o.body
+        .and_then(|b| match &o.modules[b].state {
+            ModuleState::ActiveBody(body) => Some(body.damage_state),
+            _ => None,
+        })
+        .unwrap_or(0)
+}
+
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
@@ -330,7 +368,7 @@ fn build_map(
     frame: &LiveFrame<'_, '_>,
     fs: &mut FileSystem,
     library: &mut ModelLibrary,
-    camera: [f32; 4],
+    camera: [f32; 5],
 ) -> PlayMap {
     let (map, ctx, list) = (frame.height_map, &*frame.ctx, &*frame.list);
     let tiles = Tiles::load(map, ctx.terrain.and_then(|t| t.terrain_types), fs);
@@ -415,6 +453,9 @@ fn snapshot(
     let select_all_excluded =
         kind_bit("DOZER") | kind_bit("HARVESTER") | kind_bit("IGNORES_SELECT_ALL");
     let sphere_geometry = GEOMETRY_NAMES.iter().position(|n| *n == "SPHERE");
+    let ignored_in_gui = kind_bit("IGNORED_IN_GUI");
+    let force_attackable = kind_bit("FORCEATTACKABLE");
+    let mob_nexus = kind_bit("MOB_NEXUS");
     let human = ctx.players.players.get(frame.human);
     let mut objects = Vec::new();
     let mut computer = Vec::new();
@@ -440,7 +481,14 @@ fn snapshot(
             g.height
         };
         let max = iron_dunes_logic::body::max_health(o);
+        let hp = iron_dunes_logic::body::health(o);
         let p = o.position;
+        let top = iron_dunes_logic::collide::max_height_above_position(g);
+        let center_z = if Some(g.geometry_type) == sphere_geometry {
+            0.0
+        } else {
+            g.height * 0.5
+        };
         let rgb = ctx
             .players
             .players
@@ -484,6 +532,24 @@ fn snapshot(
             },
             colour: rgb.map(|c| f32::from(c) / 255.0),
             on_radar: radar::object_visible(list, index, frame.human, kind & always_visible != 0),
+            health_box: icons::health_box_width(
+                g.major_radius,
+                g.minor_radius,
+                kind & ignored_in_gui != 0,
+            ),
+            health_box_at: [
+                p[0],
+                p[1],
+                p[2] + icons::health_box_lift(top, kind & mob_nexus != 0),
+            ],
+            geometry_center: [p[0], p[1], p[2] + center_z],
+            has_health: max != 0.0 && hp != 0.0,
+            damage_state: damage_state(o),
+            bar_blue: o.status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0
+                || (o.disabled_mask != 0 && o.disabled_mask & DISABLED_HELD == 0),
+            force_attackable: kind & force_attackable != 0,
+            sold: o.status & OBJECT_STATUS_SOLD != 0,
+            veterancy: o.veterancy_level,
         });
     }
     let selected: Vec<ObjectId> = list
@@ -520,6 +586,12 @@ fn snapshot(
     } else {
         first.map(|i| controlbar::build_bar(frame.list, frame.ctx, i, &mut loaders.images, fs))
     };
+    let veterancy_icons = [&b"SCVeter1"[..], b"SCVeter2", b"SCVeter3"].map(|name| {
+        loaders
+            .images
+            .find_sized(fs, name)
+            .map(|(image, size)| icons::Icon { image, size })
+    });
     let generals = generals::build(
         frame.list,
         frame.ctx,
@@ -573,6 +645,7 @@ fn snapshot(
         selected,
         computer,
         bar,
+        veterancy_icons,
         money,
         power,
         placement,
@@ -1065,15 +1138,6 @@ fn ring(out: &mut Vec<BoxInstance>, center: Vec3, radius: f32, colour: [f32; 3])
     }
 }
 
-/// A health bar's colour: green, through yellow, to red.
-fn health_colour(fraction: f32) -> [f32; 4] {
-    if fraction > 0.5 {
-        [(1.0 - fraction) * 2.0, 1.0, 0.1, 1.0]
-    } else {
-        [1.0, fraction * 2.0, 0.1, 1.0]
-    }
-}
-
 impl PickObject {
     /// Where `ray` meets the object: a structure's box, a unit's sphere.
     fn hit(&self, ray: &Ray) -> Option<f32> {
@@ -1220,7 +1284,7 @@ struct App {
     renderer: Option<Renderer>,
     hud: Option<Arc<Hud>>,
     camera: Option<Camera>,
-    defaults: [f32; 4],
+    defaults: [f32; 5],
     grid: HeightGrid,
     latest: Option<Snapshot>,
     cursor: [f32; 2],
@@ -3065,6 +3129,26 @@ impl App {
     /// command bar.
     fn hud_frame(&mut self, view: &View, view_proj: &[f32; 16], srgb: bool) -> HudFrame {
         let mut frame = HudFrame::new(view.width, view.height, srgb);
+        // `InGameUI::m_mousedOverDrawableID`: the object under the cursor
+        // while the left button is up and no window is under it
+        // (`SelectionTranslator`'s `MSG_MOUSEOVER_DRAWABLE_HINT`).
+        let over_window = controlbar::hit(&self.layout, self.cursor).is_some()
+            || self.generals.hit(self.cursor).is_some()
+            || self.radar_point(self.cursor).is_some();
+        let inside = self.cursor_inside || self.scripted();
+        let moused_over = (inside && self.drag.is_none() && !over_window)
+            .then(|| {
+                self.pick_target(self.cursor)
+                    .filter(|o| o.has_health)
+                    .map(|o| o.id)
+            })
+            .flatten();
+        let zoom = self
+            .camera
+            .map_or(1.0, |c| icons::zoom(c.ground, c.height, self.defaults[4]));
+        let construct_format = self
+            .csf(b"CONTROLBAR:UnderConstructionDesc")
+            .unwrap_or_else(|| "Building: %.0f%%".into());
         let Some(latest) = &self.latest else {
             return frame;
         };
@@ -3072,39 +3156,41 @@ impl App {
             let [r, g, b] = placement::tint(answer.legal);
             frame.world_quad(view_proj, answer.footprint, [r, g, b, 0.35]);
         }
-        for o in latest
-            .objects
-            .iter()
-            // Not the dead: a wreck or a dying soldier has no bar.
-            .filter(|o| o.health > 0.0 && (o.on_radar || o.own))
-            .filter(|o| (o.own || o.enemy) && (latest.selected.contains(&o.id) || o.health < 0.999))
-        {
-            let top = [o.position[0], o.position[1], o.position[2] + o.height + 4.0];
-            let Some(px) = view.project(top) else {
+        // `Drawable::drawIconUI` for each drawn object: the human sees
+        // its own and what is not fogged.
+        for o in latest.objects.iter().filter(|o| o.own || o.on_radar) {
+            let center = o
+                .health_box
+                .and_then(|_| view.project(o.health_box_at))
+                .map(icons::screen_pixel);
+            // `drawHealthBar`: only for the selected and the moused-over.
+            if let (Some(center), Some(width)) = (center, o.health_box) {
+                let shown = latest.selected.contains(&o.id) || moused_over == Some(o.id);
+                if shown && o.has_health && !o.force_attackable {
+                    let region = icons::health_region(center, width, zoom);
+                    let state = icons::BarState {
+                        ratio: o.health,
+                        blue: o.bar_blue,
+                        damage_state: o.damage_state,
+                    };
+                    icons::draw_health_bar(&mut frame, region, state);
+                }
+            }
+            // `drawConstructPercent`: `Building: n%` on a site being built.
+            if let (Some(percent), false) = (o.construction, o.sold) {
+                if let Some(px) = view.project(o.geometry_center) {
+                    let text = icons::construct_text(&construct_format, percent);
+                    icons::draw_construct_percent(&mut frame, icons::screen_pixel(px), &text, 1.5);
+                }
+            }
+            // The icons below draw only on the living (and `health_box`
+            // is `None` for `KINDOF_IGNORED_IN_GUI`).
+            if !o.has_health {
                 continue;
-            };
-            let w = if o.structure { 48.0 } else { 28.0 };
-            let (x, y) = (px[0] - w / 2.0, px[1] - 8.0);
-            frame.rect(x - 1.0, y - 1.0, w + 2.0, 6.0, [0.0, 0.0, 0.0, 0.8]);
-            frame.rect(x, y, w * o.health, 4.0, health_colour(o.health));
-            // A site shows how far it is built (retail's "Construction: n%").
-            if let Some(percent) = o.construction.filter(|_| o.own) {
-                let text = format!("{percent:.0}%");
-                let tw = HudFrame::text_width(&text, 1.5);
-                frame.rect(
-                    px[0] - tw / 2.0 - 2.0,
-                    y - 15.0,
-                    tw + 4.0,
-                    13.0,
-                    [0.0, 0.0, 0.0, 0.7],
-                );
-                frame.text(
-                    px[0] - tw / 2.0,
-                    y - 13.0,
-                    1.5,
-                    &text,
-                    [1.0, 0.95, 0.6, 1.0],
-                );
+            }
+            if let (Some(center), Some(width)) = (center, o.health_box) {
+                let origin = icons::veterancy_origin(center, width, zoom);
+                icons::draw_veterancy(&mut frame, &latest.veterancy_icons, o.veterancy, origin);
             }
         }
         // The message area (`InGameUI::draw`): oldest at the top, from
@@ -3990,7 +4076,7 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         renderer: None,
         hud: None,
         camera: None,
-        defaults: [37.5, 0.0, 120.0, 310.0],
+        defaults: [37.5, 0.0, 120.0, 310.0, 232.0],
         grid: HeightGrid::default(),
         latest: None,
         cursor: [0.0, 0.0],

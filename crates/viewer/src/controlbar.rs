@@ -315,6 +315,17 @@ impl ImageLoader {
         })
     }
 
+    /// An image and its size in pixels (`getImageWidth`, `getImageHeight`).
+    pub fn find_sized(&mut self, fs: &mut FileSystem, name: &[u8]) -> Option<(ImageRef, [f32; 2])> {
+        let size = self
+            .data
+            .images
+            .find(&mut self.data.name_keys, name)?
+            .image_size;
+        let image = self.find(fs, name)?;
+        Some((image, [size.x as f32, size.y as f32]))
+    }
+
     /// A UI texture from the English `Data\English\Art\Textures\` (where the
     /// localised UI textures are), else `Art\Textures\`, its `.dds` tried
     /// before its `.tga`.
@@ -1217,6 +1228,25 @@ mod tests {
             Some(Hit::Panel)
         );
         assert_eq!(hit(&l, [5.0, 5.0]), None);
+    }
+
+    #[test]
+    fn veterancy_images_load_at_their_mapped_size() {
+        // Needs the game's install; skipped without it.
+        let Ok(mut fs) = iron_dunes_tools::headless::InstallPaths::from_env()
+            .and_then(|p| FileSystem::open(&p.game, p.base.as_deref()))
+        else {
+            return;
+        };
+        let mut images = ImageLoader::new(&mut fs);
+        let sizes: Vec<_> = [&b"SCVeter1"[..], b"SCVeter2", b"SCVeter3"]
+            .iter()
+            .map(|n| images.find_sized(&mut fs, n).map(|(_, size)| size))
+            .collect();
+        assert_eq!(
+            sizes,
+            [Some([5.0, 5.0]), Some([5.0, 8.0]), Some([5.0, 11.0])]
+        );
     }
 
     #[test]

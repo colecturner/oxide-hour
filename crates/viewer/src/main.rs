@@ -14,6 +14,7 @@ mod endgame;
 mod font;
 mod generals;
 mod hud;
+mod icons;
 mod input;
 mod models;
 mod particles;
