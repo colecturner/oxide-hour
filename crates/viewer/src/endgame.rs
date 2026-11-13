@@ -2,10 +2,19 @@
 //! single alliance is left (`m_singleAllianceRemaining`), the human has won
 //! unless it is among the defeated (`m_isDefeated`); a defeated human has
 //! lost at once. The window only reads those fields.
+//!
+//! The skirmish scripts then run `ScriptActions::doVictory` or `doDefeat`,
+//! which open `Menus/Victorious.wnd` or `Menus/Defeat.wnd`: a blue panel
+//! holding the `Victorious` or `Defeated` image, laid out at its
+//! `CREATIONRESOLUTION` and scaled to the screen (`parseScreenRect`), each
+//! window drawn by `W3DGameWinDefaultDraw`. Retail's score screen follows;
+//! this port has no `ScoreKeeper` yet, so a line says how to leave instead.
 
-use crate::hud::HudFrame;
+use crate::controlbar::ImageLoader;
+use crate::hud::{HudFrame, ImageRef};
+use iron_dunes_formats::vfs::FileSystem;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Outcome {
     Victory,
     Defeat,
@@ -16,6 +25,14 @@ impl Outcome {
         match self {
             Outcome::Victory => "VICTORY",
             Outcome::Defeat => "DEFEAT",
+        }
+    }
+
+    /// The window `doVictory` or `doDefeat` opens.
+    pub fn window(self) -> &'static [u8] {
+        match self {
+            Outcome::Victory => b"Window\\Menus\\Victorious.wnd",
+            Outcome::Defeat => b"Window\\Menus\\Defeat.wnd",
         }
     }
 }
@@ -31,33 +48,208 @@ pub fn outcome(single_alliance_remaining: bool, human_defeated: bool) -> Option<
     }
 }
 
-/// The overlay: the screen dimmed, the outcome in large letters and how to
-/// leave.
-pub fn draw(frame: &mut HudFrame, outcome: Outcome, width: f32, height: f32, seconds: u32) {
-    frame.rect(0.0, 0.0, width, height, [0.0, 0.0, 0.0, 0.45]);
-    let colour = match outcome {
-        Outcome::Victory => [1.0, 0.85, 0.25, 1.0],
-        Outcome::Defeat => [0.95, 0.25, 0.2, 1.0],
+/// `GAME_COLOR_UNDEFINED`: white at zero alpha.
+const COLOR_UNDEFINED: [u8; 4] = [255, 255, 255, 0];
+
+/// One `WINDOW` of a `.wnd` script, as the default draw needs it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WndWindow {
+    /// `SCREENRECT`'s `UPPERLEFT` and `BOTTOMRIGHT`.
+    pub rect: [i32; 4],
+    /// `CREATIONRESOLUTION`.
+    pub resolution: [i32; 2],
+    /// `WIN_STATUS_ENABLED` and `WIN_STATUS_IMAGE`.
+    pub enabled: bool,
+    pub image_status: bool,
+    /// `ENABLEDDRAWDATA`'s first image (`NoImage` is none), colour and
+    /// border colour.
+    pub image: Option<Vec<u8>>,
+    pub color: [u8; 4],
+    pub border: [u8; 4],
+}
+
+/// The numbers after `key:` in a statement.
+fn numbers_after(statement: &str, key: &str) -> Vec<i32> {
+    let Some(at) = statement.find(key) else {
+        return Vec::new();
     };
-    let label = outcome.label();
-    let scale = (width / 160.0).clamp(4.0, 12.0);
-    let w = HudFrame::text_width(label, scale);
-    let y = height * 0.38;
-    frame.rect(
-        0.0,
-        y - scale * 4.0,
-        width,
-        scale * 15.0,
-        [0.0, 0.0, 0.0, 0.55],
-    );
-    frame.text(
-        (width - w) / 2.0 + scale * 0.4,
-        y + scale * 0.4,
-        scale,
-        label,
-        [0.0, 0.0, 0.0, 0.8],
-    );
-    frame.text((width - w) / 2.0, y, scale, label, colour);
+    statement[at + key.len()..]
+        .split([',', ';'])
+        .next()
+        .unwrap_or("")
+        .split_whitespace()
+        .filter_map(|n| n.parse().ok())
+        .collect()
+}
+
+fn colour(values: &[i32]) -> [u8; 4] {
+    match values {
+        [r, g, b, a] => [*r, *g, *b, *a].map(|v| v.clamp(0, 255) as u8),
+        _ => COLOR_UNDEFINED,
+    }
+}
+
+/// The windows of a `.wnd` script, parents before their children.
+pub fn parse_wnd(text: &str) -> Vec<WndWindow> {
+    let mut windows = Vec::new();
+    let mut open: Vec<usize> = Vec::new();
+    let mut statement = String::new();
+    for line in text.lines() {
+        let line = line.trim();
+        match line {
+            "WINDOW" => {
+                open.push(windows.len());
+                windows.push(WndWindow {
+                    rect: [0; 4],
+                    resolution: [800, 600],
+                    enabled: false,
+                    image_status: false,
+                    image: None,
+                    color: COLOR_UNDEFINED,
+                    border: COLOR_UNDEFINED,
+                });
+                continue;
+            }
+            "END" => {
+                open.pop();
+                continue;
+            }
+            "CHILD" | "ENDALLCHILDREN" | "" => continue,
+            _ => {}
+        }
+        statement.push_str(line);
+        statement.push(' ');
+        if !line.ends_with(';') {
+            continue;
+        }
+        let s = std::mem::take(&mut statement);
+        let Some(&current) = open.last() else {
+            continue;
+        };
+        let w = &mut windows[current];
+        let s = s.trim();
+        if s.starts_with("SCREENRECT") {
+            let ul = numbers_after(s, "UPPERLEFT:");
+            let br = numbers_after(s, "BOTTOMRIGHT:");
+            let res = numbers_after(s, "CREATIONRESOLUTION:");
+            if let ([x0, y0], [x1, y1]) = (&ul[..], &br[..]) {
+                w.rect = [*x0, *y0, *x1, *y1];
+            }
+            if let [rx, ry] = res[..] {
+                w.resolution = [rx, ry];
+            }
+        } else if let Some(status) = s.strip_prefix("STATUS =") {
+            let flags: Vec<&str> = status
+                .trim_end_matches(';')
+                .split('+')
+                .map(str::trim)
+                .collect();
+            w.enabled = flags.contains(&"ENABLED");
+            w.image_status = flags.contains(&"IMAGE");
+        } else if let Some(data) = s.strip_prefix("ENABLEDDRAWDATA =") {
+            let image = data
+                .trim()
+                .strip_prefix("IMAGE:")
+                .and_then(|r| r.split(',').next())
+                .map(str::trim)
+                .filter(|n| !n.is_empty() && *n != "NoImage");
+            w.image = image.map(|n| n.as_bytes().to_vec());
+            w.color = colour(&numbers_after(data, "COLOR:"));
+            w.border = colour(&numbers_after(data, "BORDERCOLOR:"));
+        }
+    }
+    windows
+}
+
+/// `parseScreenRect`: the rectangle at the screen's size.
+pub fn scaled_rect(w: &WndWindow, width: f32, height: f32) -> [i32; 4] {
+    let x_scale = width / w.resolution[0].max(1) as f32;
+    let y_scale = height / w.resolution[1].max(1) as f32;
+    [
+        (w.rect[0] as f32 * x_scale) as i32,
+        (w.rect[1] as f32 * y_scale) as i32,
+        (w.rect[2] as f32 * x_scale) as i32,
+        (w.rect[3] as f32 * y_scale) as i32,
+    ]
+}
+
+/// An outcome's window and its images.
+#[derive(Debug, Clone, Default)]
+pub struct EndScreen {
+    pub windows: Vec<(WndWindow, Option<ImageRef>)>,
+}
+
+impl EndScreen {
+    /// The outcome's `.wnd`, its images found among the mapped images.
+    pub fn load(outcome: Outcome, fs: &mut FileSystem, images: &mut ImageLoader) -> Option<Self> {
+        let mut bytes = Vec::new();
+        if !matches!(fs.copy(outcome.window(), &mut bytes), Ok(Some(_))) {
+            return None;
+        }
+        let windows: Vec<_> = parse_wnd(&String::from_utf8_lossy(&bytes))
+            .into_iter()
+            .map(|w| {
+                let image = w.image.as_deref().and_then(|n| images.find(fs, n));
+                (w, image)
+            })
+            .collect();
+        (!windows.is_empty()).then_some(Self { windows })
+    }
+}
+
+fn rgba(c: [u8; 4]) -> [f32; 4] {
+    c.map(|v| f32::from(v) / 255.0)
+}
+
+/// `W3DGameWinDefaultDraw` of an enabled, unhilited window: its image, or
+/// its border and its fill one pixel inside.
+fn draw_window(frame: &mut HudFrame, w: &WndWindow, image: Option<&ImageRef>, r: [i32; 4]) {
+    let [x0, y0, x1, y1] = r.map(|v| v as f32);
+    let (cw, ch) = (x1 - x0, y1 - y0);
+    if w.image_status {
+        if let Some(image) = image {
+            frame.image(image, x0, y0, cw, ch, [1.0, 1.0, 1.0, 1.0]);
+        }
+        return;
+    }
+    if w.border != COLOR_UNDEFINED {
+        frame.frame(x0, y0, cw, ch, 1.0, rgba(w.border));
+    }
+    if w.color != COLOR_UNDEFINED {
+        frame.rect(x0 + 1.0, y0 + 1.0, cw - 2.0, ch - 2.0, rgba(w.color));
+    }
+}
+
+/// The outcome's window (else its name in large letters) and how to leave.
+pub fn draw(
+    frame: &mut HudFrame,
+    outcome: Outcome,
+    screen: Option<&EndScreen>,
+    width: f32,
+    height: f32,
+    seconds: u32,
+) {
+    let mut bottom = height * 0.38;
+    match screen {
+        Some(screen) => {
+            for (w, image) in &screen.windows {
+                let r = scaled_rect(w, width, height);
+                draw_window(frame, w, image.as_ref(), r);
+                bottom = bottom.max(r[3] as f32);
+            }
+        }
+        None => {
+            let colour = match outcome {
+                Outcome::Victory => [1.0, 0.85, 0.25, 1.0],
+                Outcome::Defeat => [0.95, 0.25, 0.2, 1.0],
+            };
+            let label = outcome.label();
+            let scale = (width / 160.0).clamp(4.0, 12.0);
+            let w = HudFrame::text_width(label, scale);
+            frame.text((width - w) / 2.0, bottom, scale, label, colour);
+            bottom += scale * 8.0;
+        }
+    }
     let note = format!(
         "GAME OVER AT {}:{:02}  -  PRESS ESC TO LEAVE",
         seconds / 60,
@@ -65,18 +257,47 @@ pub fn draw(frame: &mut HudFrame, outcome: Outcome, width: f32, height: f32, sec
     );
     let small = 2.0;
     let nw = HudFrame::text_width(&note, small);
-    frame.text(
-        (width - nw) / 2.0,
-        y + scale * 9.0,
-        small,
-        &note,
-        [0.9, 0.9, 0.9, 1.0],
+    let y = bottom + 12.0;
+    frame.rect(
+        (width - nw) / 2.0 - 6.0,
+        y - 4.0,
+        nw + 12.0,
+        22.0,
+        [0.0, 0.0, 0.0, 0.6],
     );
+    frame.text((width - nw) / 2.0, y, small, &note, [0.9, 0.9, 0.9, 1.0]);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const VICTORIOUS: &str = r#"FILE_VERSION = 2;
+STARTLAYOUTBLOCK
+  LAYOUTINIT = [None];
+ENDLAYOUTBLOCK
+WINDOW
+  WINDOWTYPE = USER;
+  SCREENRECT = UPPERLEFT: 96 120,
+               BOTTOMRIGHT: 702 345,
+               CREATIONRESOLUTION: 800 600;
+  NAME = "Victorious.wnd:";
+  STATUS = ENABLED;
+  ENABLEDDRAWDATA = IMAGE: NoImage, COLOR: 47 55 168 255, BORDERCOLOR: 47 55 168 255,
+                    IMAGE: NoImage, COLOR: 255 255 255 0, BORDERCOLOR: 255 255 255 0;
+  CHILD
+  WINDOW
+    WINDOWTYPE = USER;
+    SCREENRECT = UPPERLEFT: 99 123,
+                 BOTTOMRIGHT: 699 342,
+                 CREATIONRESOLUTION: 800 600;
+    STATUS = ENABLED+IMAGE;
+    ENABLEDDRAWDATA = IMAGE: Victorious, COLOR: 0 0 128 255, BORDERCOLOR: 254 254 254 255,
+                      IMAGE: NoImage, COLOR: 255 255 255 0, BORDERCOLOR: 255 255 255 0;
+  END
+  ENDALLCHILDREN
+END
+"#;
 
     #[test]
     fn the_outcome_follows_the_victory_conditions() {
@@ -88,9 +309,58 @@ mod tests {
     }
 
     #[test]
+    fn the_wnd_gives_the_panel_and_its_image() {
+        let windows = parse_wnd(VICTORIOUS);
+        assert_eq!(windows.len(), 2);
+        let (panel, image) = (&windows[0], &windows[1]);
+        assert_eq!(panel.rect, [96, 120, 702, 345]);
+        assert!(panel.enabled && !panel.image_status);
+        assert_eq!(panel.image, None);
+        assert_eq!(panel.color, [47, 55, 168, 255]);
+        assert_eq!(image.rect, [99, 123, 699, 342]);
+        assert!(image.image_status);
+        assert_eq!(image.image.as_deref(), Some(&b"Victorious"[..]));
+        // Scaled from 800x600 to 1280x800, truncated.
+        assert_eq!(scaled_rect(image, 1280.0, 800.0), [158, 164, 1118, 456]);
+    }
+
+    #[test]
+    fn both_retail_windows_load_with_their_images() {
+        // Needs the game's install; skipped without it.
+        let Ok(mut fs) = iron_dunes_tools::headless::InstallPaths::from_env()
+            .and_then(|p| FileSystem::open(&p.game, p.base.as_deref()))
+        else {
+            return;
+        };
+        let mut images = ImageLoader::new(&mut fs);
+        for outcome in [Outcome::Victory, Outcome::Defeat] {
+            let screen = EndScreen::load(outcome, &mut fs, &mut images).expect("the window");
+            assert_eq!(screen.windows.len(), 2, "{outcome:?}");
+            assert!(screen.windows[1].0.image_status);
+            assert!(screen.windows[1].1.is_some(), "{outcome:?}'s image");
+        }
+    }
+
+    #[test]
     fn the_overlay_draws() {
         let mut frame = HudFrame::new(1280.0, 800.0, false);
-        draw(&mut frame, Outcome::Victory, 1280.0, 800.0, 75);
+        draw(&mut frame, Outcome::Victory, None, 1280.0, 800.0, 75);
+        assert!(!frame.is_empty());
+        let screen = EndScreen {
+            windows: parse_wnd(VICTORIOUS)
+                .into_iter()
+                .map(|w| (w, None))
+                .collect(),
+        };
+        let mut frame = HudFrame::new(1280.0, 800.0, false);
+        draw(
+            &mut frame,
+            Outcome::Defeat,
+            Some(&screen),
+            1280.0,
+            800.0,
+            75,
+        );
         assert!(!frame.is_empty());
     }
 }

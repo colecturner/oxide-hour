@@ -268,6 +268,8 @@ struct Snapshot {
     /// The human's shroud on the radar.
     radar_shroud: RadarShroud,
     outcome: Option<Outcome>,
+    /// The outcome's window (`Victorious.wnd`, `Defeat.wnd`).
+    end_screen: Option<Arc<endgame::EndScreen>>,
     /// The context clicks evaluated for this frame (`context.rs`).
     events: Vec<context::Event>,
     /// What a click at the cursor would do.
@@ -500,6 +502,8 @@ struct Loaders {
     images: ImageLoader,
     scene: PlayScene,
     text: generals::Text,
+    /// Each outcome's window, loaded when the game ends.
+    end_screens: HashMap<Outcome, Option<Arc<endgame::EndScreen>>>,
 }
 
 fn snapshot(
@@ -643,6 +647,14 @@ fn snapshot(
             .copied()
             .unwrap_or(false),
     );
+    let end_screen = outcome.and_then(|o| {
+        let images = &mut loaders.images;
+        loaders
+            .end_screens
+            .entry(o)
+            .or_insert_with(|| endgame::EndScreen::load(o, fs, images).map(Arc::new))
+            .clone()
+    });
     // `ControlBar`: one object's context, or the multi-select context of
     // several.
     let own: Vec<usize> = selected
@@ -708,6 +720,7 @@ fn snapshot(
         has_radar,
         radar_shroud: RadarShroud::of(list, frame.human),
         outcome,
+        end_screen,
         frame: frame.ctx.frame,
         drawn,
         objects,
@@ -836,6 +849,7 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
         images: ImageLoader::new(&mut fs),
         scene,
         text: generals::Text::load(&mut fs),
+        end_screens: HashMap::new(),
     };
     let mut audio = PlayAudio::start(
         &paths,
@@ -3371,6 +3385,7 @@ impl App {
             endgame::draw(
                 &mut frame,
                 outcome,
+                latest.end_screen.as_deref(),
                 view.width,
                 view.height,
                 latest.frame / 30,
