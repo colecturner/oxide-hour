@@ -12,7 +12,7 @@ use iron_dunes_formats::ini::LoadType;
 use iron_dunes_logic::ai_player::new_map;
 use iron_dunes_logic::body::BodyGlobals;
 use iron_dunes_logic::command_list::GameMessage;
-use iron_dunes_logic::dispatch::economy::{handle, MSG_DOZER_CONSTRUCT_LINE};
+use iron_dunes_logic::dispatch::economy::{handle, MSG_DOZER_CONSTRUCT, MSG_DOZER_CONSTRUCT_LINE};
 use iron_dunes_logic::minefield::MinefieldGlobals;
 use iron_dunes_logic::object::{
     new_object, set_position, NewObjectContext, ObjectList, OBJECT_STATUS_UNDER_CONSTRUCTION,
@@ -115,12 +115,68 @@ Object PlainDozer
   GeometryMajorRadius = 5
   GeometryHeight = 4
 End
+Object Hut
+  KindOf = STRUCTURE IMMOBILE
+  BuildCost = 300
+  BuildTime = 1
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 200
+    InitialHealth = 200
+  End
+  Geometry = BOX
+  GeometryMajorRadius = 10
+  GeometryMinorRadius = 10
+  GeometryHeight = 10
+End
+Object BuildDozer
+  KindOf = VEHICLE DOZER SELECTABLE
+  CommandSet = BuildDozerSet
+  ShroudClearingRange = 400
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Behavior = DozerAIUpdate ModuleTag_AI
+    RepairHealthPercentPerSecond = 30
+    BoredTime = 100000
+    BoredRange = 0
+  End
+  Locomotor = SET_NORMAL Wheels
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5
+  GeometryHeight = 4
+End
+Object BlindBuildDozer
+  KindOf = VEHICLE DOZER SELECTABLE
+  CommandSet = BuildDozerSet
+  ShroudClearingRange = 0
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Behavior = DozerAIUpdate ModuleTag_AI
+    RepairHealthPercentPerSecond = 30
+    BoredTime = 100000
+    BoredRange = 0
+  End
+  Locomotor = SET_NORMAL Wheels
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5
+  GeometryHeight = 4
+End
 CommandButton Command_ConstructWall
   Command = DOZER_CONSTRUCT
   Object = Wall
 End
+CommandButton Command_ConstructHut
+  Command = DOZER_CONSTRUCT
+  Object = Hut
+End
 CommandSet DozerSet
   1 = Command_ConstructWall
+End
+CommandSet BuildDozerSet
+  1 = Command_ConstructHut
 End
 ";
 
@@ -277,6 +333,68 @@ fn construct_line(
         assert_ne!(list.objects[w].status & OBJECT_STATUS_UNDER_CONSTRUCTION, 0);
     }
     walls.iter().map(|&w| list.objects[w].position).collect()
+}
+
+/// Sends the dozer's `MSG_DOZER_CONSTRUCT` of a hut at `at`, after the
+/// partition has let the dozer look, and answers the huts made.
+fn construct_hut(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    dozer: usize,
+    at: [f32; 3],
+) -> Vec<usize> {
+    partition::update(list, ctx).unwrap();
+    let hut = ctx.things.find_index(b"Hut").unwrap();
+    let group = list.ai_groups.create_group();
+    let id = list.objects[dozer].id;
+    list.ai_groups.add_member(group, id);
+    let mut msg = GameMessage::new(MSG_DOZER_CONSTRUCT, HUMAN as i32);
+    msg.append_integer_argument(i32::from(ctx.things.templates[hut].template_id))
+        .append_location_argument(at)
+        .append_real_argument(0.0);
+    let mut group = Some(group);
+    assert!(handle(list, ctx, &msg, &mut group).unwrap());
+    (0..list.objects.len())
+        .filter(|&o| list.objects[o].template == hut)
+        .collect()
+}
+
+// `DozerAIUpdate::construct` for a human player's dozer
+// (`DozerAIUpdate.cpp:1656-1686`): `canMakeUnit` must pass (the money
+// among it) and `isLocationLegalToBuild` with `TERRAIN_RESTRICTIONS |
+// CLEAR_PATH | NO_OBJECT_OVERLAP | SHROUD_REVEALED` for the dozer, else
+// nothing is made or paid. Crafted replays had retail refuse a human's
+// build (on a fogged site, at frame 30 before the site was seen) that the
+// port placed.
+#[test]
+fn a_human_s_dozer_constructs_on_a_revealed_site_it_can_pay_for() {
+    with_game(|list, ctx| {
+        let dozer = create(list, ctx, b"BuildDozer", [100.0, 200.0, 0.0]);
+        let huts = construct_hut(list, ctx, dozer, [100.0, 100.0, 0.0]);
+        assert_eq!(huts.len(), 1);
+        assert_eq!(ctx.players.players[HUMAN].money, 700);
+    });
+}
+
+#[test]
+fn a_human_s_dozer_does_not_construct_where_it_has_not_revealed() {
+    with_game(|list, ctx| {
+        let dozer = create(list, ctx, b"BlindBuildDozer", [100.0, 200.0, 0.0]);
+        let huts = construct_hut(list, ctx, dozer, [100.0, 100.0, 0.0]);
+        assert!(huts.is_empty());
+        assert_eq!(ctx.players.players[HUMAN].money, 1000);
+    });
+}
+
+#[test]
+fn a_human_s_dozer_does_not_construct_what_the_player_cannot_pay_for() {
+    with_game(|list, ctx| {
+        ctx.players.players[HUMAN].money = 299;
+        let dozer = create(list, ctx, b"BuildDozer", [100.0, 200.0, 0.0]);
+        let huts = construct_hut(list, ctx, dozer, [100.0, 100.0, 0.0]);
+        assert!(huts.is_empty());
+        assert_eq!(ctx.players.players[HUMAN].money, 299);
+    });
 }
 
 fn xs(positions: &[[f32; 3]]) -> Vec<f32> {

@@ -889,8 +889,7 @@ pub(crate) fn build_object_now_with_constructor(
                 return Ok(None);
             }
             ai_idle(list, ctx, constructor)?;
-            return construct(list, ctx, player, constructor, plan, location, angle, false)
-                .map(Some);
+            return construct(list, ctx, player, constructor, plan, location, angle, false);
         }
     }
     instantiate_object(list, ctx, player, constructor, plan, location, angle).map(Some)
@@ -1768,9 +1767,12 @@ pub(crate) fn ai_idle_from(
     Ok(())
 }
 
-/// `DozerAIUpdate::construct` and `WorkerAIUpdate::construct`: a computer
-/// player's normal construction cheats past their checks, and a rebuild
-/// from any player's hole skips the same checks. The object is made under
+/// `DozerAIUpdate::construct` and `WorkerAIUpdate::construct`: a human
+/// player's builder must be able to make the thing at a legal, revealed
+/// site, a computer's worker needs only a clear path and no overlap, a
+/// computer's dozer cheats past every check, and a rebuild from any
+/// player's hole skips them all; a refused build makes nothing (`None`),
+/// the builder already idled by the caller. The object is made under
 /// construction, its builder pays unless this is a rebuild, the ground
 /// flattens beneath it and it rests on that, with its pathfinding
 /// footprint. It starts at no percent and one hit point, and the builder
@@ -1787,7 +1789,51 @@ pub(crate) fn construct(
     pos: [f32; 3],
     angle: f32,
     is_rebuild: bool,
-) -> io::Result<usize> {
+) -> io::Result<Option<usize>> {
+    // `if( isRebuild == FALSE )`: a computer's dozer just builds, a
+    // computer's worker needs a clear path and no overlap, and a human's
+    // builder must be able to make the thing (`canMakeUnit`) at a legal,
+    // revealed site (`DozerAIUpdate.cpp:1656-1686`,
+    // `WorkerAIUpdate.cpp:357-392`). The builder is passed, the player not.
+    if !is_rebuild {
+        use crate::build_assistant::SHROUD_REVEALED;
+        let computer =
+            ctx.players.players[player].player_type == crate::player::PlayerType::Computer;
+        if computer {
+            let worker = ai_module(list, dozer)
+                .is_some_and(|m| crate::ai::dozer::is_worker_ai(list, ctx, dozer, m));
+            if worker
+                && !is_location_legal_to_build(
+                    list,
+                    ctx,
+                    pos,
+                    plan,
+                    angle,
+                    CLEAR_PATH | NO_OBJECT_OVERLAP,
+                    dozer,
+                    None,
+                )?
+            {
+                return Ok(None);
+            }
+        } else {
+            if !can_make_unit(list, ctx, dozer, plan) {
+                return Ok(None);
+            }
+            if !is_location_legal_to_build(
+                list,
+                ctx,
+                pos,
+                plan,
+                angle,
+                TERRAIN_RESTRICTIONS | CLEAR_PATH | NO_OBJECT_OVERLAP | SHROUD_REVEALED,
+                dozer,
+                None,
+            )? {
+                return Ok(None);
+            }
+        }
+    }
     let team = ctx.players.players[player].default_team;
     let status = OBJECT_STATUS_UNDER_CONSTRUCTION
         | if is_rebuild {
@@ -1830,7 +1876,7 @@ pub(crate) fn construct(
         -health + 1.0,
     );
     new_build_task(list, ctx, dozer, made)?;
-    Ok(made)
+    Ok(Some(made))
 }
 
 /// `DozerAIUpdate::findGoodBuildOrRepairPosition`: the closest spot from
@@ -2502,6 +2548,37 @@ pub(crate) fn is_possible_to_make_unit(
         .rfind(|&t| is_equivalent_to(ctx, t, thing));
     let player = controlling_player(list, ctx, builder);
     found.is_some_and(|t| can_build(list, ctx, player, t))
+}
+
+/// `BuildAssistant::canMakeUnit(builder, what) == CANMAKE_OK`
+/// (`BuildAssistant.cpp:1303-1349`) for a builder without a
+/// `ProductionUpdate`, as the dozers and workers that construct are: a
+/// builder scripts have disabled or unpowered makes nothing; the player
+/// must be able to make the thing from a button here
+/// (`isPossibleToMakeUnit`, whose `Player::canBuild` includes the
+/// `canBuildMoreOfType` limit that `canMakeUnit` asks first), and must
+/// have the money.
+pub(crate) fn can_make_unit(
+    list: &ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    builder: usize,
+    what: usize,
+) -> bool {
+    let script_status = list.objects[builder].script_status;
+    if script_status
+        & (crate::properties::OBJECT_STATUS_SCRIPT_DISABLED
+            | crate::properties::OBJECT_STATUS_SCRIPT_UNPOWERED)
+        != 0
+    {
+        return false;
+    }
+    if !is_possible_to_make_unit(list, ctx, builder, what) {
+        return false;
+    }
+    // The special-power construction button and `canQueueCreateUnit`
+    // belong to a `ProductionUpdate`, which no constructor has.
+    let player = controlling_player(list, ctx, builder);
+    i64::from(calc_cost_to_build(ctx, player, what)) <= i64::from(ctx.players.players[player].money)
 }
 
 /// `AIPlayer::buildUpgrade`: a player upgrade the player neither has nor is

@@ -168,7 +168,7 @@ fn dozer_mut(list: &mut ObjectList, object: usize, module: usize) -> &mut DozerI
 
 /// Whether the AI module is a worker's (`WorkerAIUpdate`), whose
 /// `internalCancelTask` differs from the dozer's.
-fn is_worker_ai(
+pub(crate) fn is_worker_ai(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,

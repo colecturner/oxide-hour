@@ -9202,6 +9202,28 @@ validation are not ported.
      measured. Tests: special_power_dispatch_readiness.rs
      `a_location_power_waits_for_its_recharge_before_a_click_uses_it`,
      `a_spy_satellite_off_the_map_is_not_used`.
+294. A human's dozer or worker construct checks the player and the site.
+     `DozerAIUpdate::construct` / `WorkerAIUpdate::construct`
+     (Object/Update/AIUpdate/DozerAIUpdate.cpp:1656-1686,
+     WorkerAIUpdate.cpp:357-392), unless rebuilding: a `PLAYER_COMPUTER`
+     dozer builds unchecked, a computer's worker needs
+     `isLocationLegalToBuild(CLEAR_PATH | NO_OBJECT_OVERLAP)`, and a human's
+     builder needs `BuildAssistant::canMakeUnit == CANMAKE_OK`
+     (BuildAssistant.cpp:1303-1349: not script-disabled/unpowered,
+     `isPossibleToMakeUnit` (which includes `canBuildMoreOfType`), the
+     money) and `isLocationLegalToBuild(TERRAIN_RESTRICTIONS | CLEAR_PATH |
+     NO_OBJECT_OVERLAP | SHROUD_REVEALED)` for the builder with a null
+     player. A refusal returns NULL after `buildObjectNow`'s `aiIdle`, with
+     nothing made or paid. The port's `construct` skipped all of it, so a
+     human's structure was placed on a fogged site (c1/c4 supply centers at
+     1035/1125, SHROUD_REVEALED: the cell was fogged, current shroud 0) and
+     in c3 (1245), c5 (4275), c6 (frame 30) where retail refused.
+     `canMakeUnit`'s ProductionUpdate gates (special-power construction
+     button, `canQueueCreateUnit`) are not ported: no constructor has a
+     ProductionUpdate. Tests: dozer_construct_line.rs
+     `a_human_s_dozer_constructs_on_a_revealed_site_it_can_pay_for`,
+     `..._does_not_construct_where_it_has_not_revealed`,
+     `..._does_not_construct_what_the_player_cannot_pay_for`.
 
 ## Evidence and limitations
 

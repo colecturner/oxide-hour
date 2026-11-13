@@ -213,6 +213,7 @@ fn spawn_worker(
     } else {
         let player = controlling_player(list, ctx, object);
         construct(list, ctx, player, worker, rebuild, pos, angle, true)?
+            .expect("a rebuild skips construct's checks")
     };
     let reconstruction_id = list.objects[reconstructing].id;
     // Before masking, as in the original: the hole is still a target then.
