@@ -9379,6 +9379,14 @@ validation are not ported.
      MobNexusContain is not ported. No retail INI object uses it
      (AngryMobNexus spawns through SpawnBehavior), so players cannot reach
      it.
+307. p1 13801 (Missile Defenders): an or16 hook on setWeaponLock and
+     killSpecialObjects showed that retail re-locks PRIMARY whenever the
+     laser is removed. That includes `createSpecialObject` killing the old
+     laser as the next preparation starts, not only `endPreparation`
+     (ea-SpecialAbilityUpdate.cpp:1685-1720). The lock now lives in
+     `kill_special_objects` (MISSILE_DEFENDER only), so it runs at all 5
+     call sites. Test: special_ability_missile_defender.rs
+     `replacing_the_laser_for_a_new_preparation_locks_the_primary`.
 
 ## Evidence and limitations
 

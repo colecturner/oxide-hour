@@ -483,6 +483,46 @@ fn missile_defender_makes_and_removes_the_laser_special_object() {
     });
 }
 
+/// Ordered again while preparing, the next preparation's
+/// `createSpecialObject` finds the laser limit reached and calls
+/// `killSpecialObjects`, which locks the PRIMARY weapon then and there:
+/// a Missile Defender re-ordered after its secondary was locked leaves that
+/// lock before any `endPreparation` (`ea-SpecialAbilityUpdate.cpp:1685-1720`).
+#[test]
+fn replacing_the_laser_for_a_new_preparation_locks_the_primary() {
+    with_game(|list, ctx, human, computer| {
+        let defender = spawn(
+            list,
+            ctx,
+            b"MissileDefenderWithStream",
+            human,
+            [100.0, 100.0, 0.0],
+        );
+        let target = spawn(list, ctx, b"EnemyTank", computer, [200.0, 100.0, 0.0]);
+        do_special_power_at_object(list, ctx, defender, b"LaserGuidedMissiles", target).unwrap();
+        assert!(run_until(list, ctx, 20, |list| {
+            !ability(list, defender).special_object_ids.is_empty()
+        }));
+        let first = ability(list, defender).special_object_ids.clone();
+
+        // As a persistent trigger leaves it: the secondary locked.
+        list.objects[defender].weapon_set.current = 1;
+        list.objects[defender].weapon_set.lock = WeaponLock::Temporarily;
+
+        do_special_power_at_object(list, ctx, defender, b"LaserGuidedMissiles", target).unwrap();
+        assert!(run_until(list, ctx, 20, |list| {
+            let ids = &ability(list, defender).special_object_ids;
+            !ids.is_empty() && *ids != first
+        }));
+        assert!(ability(list, defender).active, "still preparing");
+        assert_eq!(list.objects[defender].weapon_set.current, 0);
+        assert_eq!(
+            list.objects[defender].weapon_set.lock,
+            WeaponLock::Temporarily
+        );
+    });
+}
+
 #[test]
 fn structure_and_hidden_targets_abort_before_the_trigger() {
     with_game(|list, ctx, human, computer| {

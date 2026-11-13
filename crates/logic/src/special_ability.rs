@@ -175,12 +175,18 @@ fn validate_special_objects(list: &mut ObjectList, object: usize, module: usize)
 }
 
 /// `SpecialAbilityUpdate::killSpecialObjects`: destroy every object this
-/// ability made and clear the list.
+/// ability made and clear the list. Removing the Missile Defender's laser
+/// locks its primary weapon temporarily, wherever the laser is removed from:
+/// `endPreparation`, `onExit`, or `createSpecialObject` making room for a
+/// new laser as the next preparation starts (`ea-SpecialAbilityUpdate.cpp:
+/// 1685-1720`). The original does so even though the primary was not the
+/// locked one.
 fn kill_special_objects(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
+    data: &SpecialAbilityUpdateModuleData,
 ) -> io::Result<()> {
     let ids = std::mem::take(&mut state(list, object, module).special_object_ids);
     for id in ids {
@@ -188,14 +194,22 @@ fn kill_special_objects(
             crate::destroy::destroy_object(list, ctx, made)?;
         }
     }
+    if power_type(ctx, data) == Some(MISSILE_DEFENDER) {
+        crate::ai::attack::update_weapon_set(list, ctx, object);
+        if list.objects[object].weapon_set.weapons[0].is_some() {
+            crate::weapon::set_weapon_lock(
+                &mut list.objects[object].weapon_set,
+                0,
+                crate::weapon::WeaponLock::Temporarily,
+            );
+        }
+    }
     Ok(())
 }
 
 /// `SpecialAbilityUpdate::endPreparation`: the powers whose special object is
 /// a laser or data stream do not keep it past the preparation; placed charges
-/// do. Removing the Missile Defender's laser puts the original primary weapon
-/// set back, which the original does even though the primary was not the
-/// locked one.
+/// do.
 fn end_preparation(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -204,25 +218,14 @@ fn end_preparation(
     data: &SpecialAbilityUpdateModuleData,
 ) -> io::Result<()> {
     match power_type(ctx, data) {
-        Some(MISSILE_DEFENDER) => {
-            kill_special_objects(list, ctx, object, module)?;
-            crate::ai::attack::update_weapon_set(list, ctx, object);
-            if list.objects[object].weapon_set.weapons[0].is_some() {
-                crate::weapon::set_weapon_lock(
-                    &mut list.objects[object].weapon_set,
-                    0,
-                    crate::weapon::WeaponLock::Temporarily,
-                );
-            }
-            Ok(())
-        }
         Some(
-            HACKER_DISABLE
+            MISSILE_DEFENDER
+            | HACKER_DISABLE
             | BLACKLOTUS_DISABLE_VEHICLE
             | BLACKLOTUS_CAPTURE
             | BLACKLOTUS_STEAL_CASH
             | INFANTRY_CAPTURE,
-        ) => kill_special_objects(list, ctx, object, module),
+        ) => kill_special_objects(list, ctx, object, module, data),
         _ => Ok(()),
     }
 }
@@ -247,7 +250,7 @@ fn create_special_object(
         if data.special_objects_persistent {
             return Ok(None);
         }
-        kill_special_objects(list, ctx, object, module)?;
+        kill_special_objects(list, ctx, object, module, data)?;
     }
     let Some(template) = ctx.things.find_index(&data.special_object_name) else {
         return Ok(None);
@@ -437,7 +440,7 @@ fn on_exit(
     if !data.special_objects_persistent
         || (cleanup && !data.special_objects_persist_when_owner_dies)
     {
-        kill_special_objects(list, ctx, object, module)?;
+        kill_special_objects(list, ctx, object, module, data)?;
     }
     let s = state(list, object, module);
     s.active = false;
@@ -1069,7 +1072,7 @@ fn trigger_ability_effect(
             }
             if let Some(charge) = create_special_object(list, ctx, object, module, data)? {
                 if !crate::sticky_bomb::place_on_target(list, ctx, charge, target, Some(object))? {
-                    kill_special_objects(list, ctx, object, module)?;
+                    kill_special_objects(list, ctx, object, module, data)?;
                 }
             }
         }
@@ -1115,7 +1118,7 @@ fn trigger_ability_effect(
                         target,
                         Some(object),
                     )? {
-                        kill_special_objects(list, ctx, object, module)?;
+                        kill_special_objects(list, ctx, object, module, data)?;
                     }
                 }
             }
