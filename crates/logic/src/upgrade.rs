@@ -503,6 +503,16 @@ fn upgrade_implementation(
         ModuleData::ObjectCreationUpgrade(d) => {
             crate::ocl::create(list, ctx, d.ocl, object, None, 0)?;
         }
+        // `ModelConditionUpgrade::upgradeImplementation`:
+        // `setModelConditionState(m_conditionFlag)` unless the flag is
+        // `MODELCONDITION_INVALID` (`ModelConditionUpgrade.cpp:71-79`). The
+        // condition picks the model whose bones the logic reads, such as a
+        // GLA structure's fortified `USER_1` art and its fire points.
+        ModuleData::ModelConditionUpgrade(d) => {
+            if let Some(flag) = d.condition_flag {
+                list.objects[object].module_conditions |= 1u128 << flag;
+            }
+        }
         ModuleData::Upgrade(_) => {
             let made = &mut list.objects[object];
             let ModuleKind::Behavior(i) = made.modules[module].kind else {

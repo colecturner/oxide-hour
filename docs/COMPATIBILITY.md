@@ -8773,6 +8773,27 @@ validation are not ported.
      was still aiming at, so its weapon state differed from 25622. The rng
      window b1507-rng25600 now matches every draw and per-frame CRC through
      25704. 15-07-24's first recorded mismatch moves from 25700 to 27800.
+274. `ModelConditionUpgrade::upgradeImplementation` sets its `ConditionFlag`
+     with `setModelConditionState` (`ModelConditionUpgrade.cpp:71-79`).
+     The port parsed the module but did nothing, taking its condition for
+     drawing only. It is logic-visible through the bones a model state
+     carries. Chem_GLAPalace's `Upgrade_GLAFortifiedStructure` sets
+     `USER_1`, and its `USER_1 GARRISONED` model `UBPalaceEGX` has
+     `FIREPOINT01`, `FIREPOINT02`, `FIREPOINT05` and on but no
+     `FIREPOINT03`: `getPristineBonePositions` stops at the first missing
+     bone, so `GarrisonContain::loadGarrisonPoints` caches two fire points
+     and leaves the other eighteen at the building's center (in the
+     pristine, damaged and really damaged models alike). Without `USER_1`
+     the port read `UBPalace_G`'s twenty. In 00-41-30, Tunnel Defender 534
+     in fortified Palace 2196 entered its aim state against Spectre
+     gunship 12125 at 36347. Retail's `attemptBestFirePointPosition` chose
+     a center point (the closest free one to the target), so the rider
+     stayed at the Palace's position and only turned (retail transform
+     log); the port moved it to a fire point 43 units away at height
+     18.8. Its transform differed from 36348, and the draws from 36370.
+     00-41-30's first recorded mismatch moves from 36400 (recorded 36411)
+     to none: the replay matches all 370 recorded CRCs to its end.
+     12-11-35's first recorded mismatch moves from 38900 to 79800.
 
 ## Evidence and limitations
 
