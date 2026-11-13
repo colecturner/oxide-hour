@@ -33,6 +33,7 @@
 
 use crate::context::{self, Click, Hint, Pending, MSG_DO_ATTACKMOVETO};
 use crate::controlbar::{self, Action, Bar, Hit, ImageLoader, Layout};
+use crate::cursor;
 use crate::endgame::{self, Outcome};
 use crate::hud::{Hud, HudFrame, HudOverlay, HudTexture};
 use crate::input::{self, DoubleClick};
@@ -45,6 +46,7 @@ use crate::render3d::{look_at, mul, perspective, BoxInstance, ObjectLights, Rend
 use crate::responses::{Voice, VoiceEcho, VoicePlayer};
 use crate::terrain3d::{build_mesh, Atlas, Mesh, Tiles};
 use crate::watch3d::{play_camera_defaults, play_lights, play_water, PlayDrawn, PlayScene};
+use iron_dunes_data::game_text::{csf_file_name, GameText};
 use iron_dunes_data::thing::{GEOMETRY_BOX, GEOMETRY_NAMES, KIND_OF_NAMES};
 use iron_dunes_formats::vfs::FileSystem;
 use iron_dunes_logic::command_list::{GameMessage, MSG_DO_STOP};
@@ -55,8 +57,10 @@ use iron_dunes_logic::dispatch::economy::{
 use iron_dunes_logic::dispatch::selection::{
     MSG_CREATE_SELECTED_GROUP, MSG_DESTROY_SELECTED_GROUP,
 };
+use iron_dunes_logic::module::{AiStateId, ModuleState};
 use iron_dunes_logic::object::{
-    NewObjectContext, Object, ObjectId, OBJECT_STATUS_DESTROYED, OBJECT_STATUS_UNDER_CONSTRUCTION,
+    NewObjectContext, Object, ObjectId, ObjectList, OBJECT_STATUS_DESTROYED,
+    OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
 use iron_dunes_logic::player::Relationship;
 use iron_dunes_tools::headless::{
@@ -73,6 +77,7 @@ use winit::dpi::LogicalSize;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
+use winit::window::CustomCursor;
 use winit::window::{Window, WindowId};
 
 #[path = "play_game.rs"]
@@ -185,6 +190,13 @@ struct Snapshot {
     events: Vec<context::Event>,
     /// What a click at the cursor would do.
     hint: Hint,
+    /// The selection's waypoint paths (`W3DWaypointBuffer`'s waypoint
+    /// mode): each from the unit through its goal path's points left.
+    waypoints: Vec<Vec<Vec3>>,
+    /// The selection's rally lines: from the object to its rally point.
+    rallies: Vec<Vec<Vec3>>,
+    /// Defeated players, with their display names.
+    defeated: Vec<(usize, String)>,
 }
 
 struct Control {
@@ -395,9 +407,33 @@ fn snapshot(
             .copied()
             .unwrap_or(false),
     );
-    let bar =
-        first.map(|i| controlbar::build_bar(frame.list, frame.ctx, i, &mut loaders.images, fs));
+    // `ControlBar`: one object's context, or the multi-select context of
+    // several.
+    let own: Vec<usize> = selected
+        .iter()
+        .filter_map(|&id| list.find(id))
+        .filter(|&i| owner(ctx, &list.objects[i]) == frame.human)
+        .collect();
+    let bar = if own.len() > 1 {
+        controlbar::build_multi_bar(frame.list, frame.ctx, &own, &mut loaders.images, fs)
+    } else {
+        first.map(|i| controlbar::build_bar(frame.list, frame.ctx, i, &mut loaders.images, fs))
+    };
+    let (list, ctx) = (&*frame.list, &*frame.ctx);
+    let (waypoints, rallies) = selection_paths(list, ctx, &own);
+    let defeated = ctx
+        .players
+        .players
+        .iter()
+        .enumerate()
+        .take(ctx.players.player_count)
+        .filter(|(i, _)| ctx.players.is_defeated.get(*i).copied().unwrap_or(false))
+        .map(|(i, p)| (i, String::from_utf16_lossy(&p.display_name)))
+        .collect();
     Snapshot {
+        waypoints,
+        rallies,
+        defeated,
         events: Vec::new(),
         hint: Hint::Nothing,
         has_radar,
@@ -581,6 +617,128 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
                 "; stopped at {frame}: {e}"
             ))
     ))
+}
+
+/// The selected objects' waypoint paths and rally lines.
+///
+/// - `W3DWaypointBuffer::drawWaypoints` in waypoint mode: a unit's line
+///   runs from it through its goal path from the current index
+///   (`AIFollowPathState`'s), each point with a node.
+/// - Otherwise each locally controlled object with an exit interface draws
+///   a line to its rally point. Retail's line goes through the exit and the
+///   natural rally point and wraps the footprint's corner; this one goes
+///   straight from the object.
+fn selection_paths(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    own: &[usize],
+) -> (Vec<Vec<Vec3>>, Vec<Vec<Vec3>>) {
+    let ignored = kind_bit("IGNORED_IN_GUI");
+    let mut waypoints = Vec::new();
+    let mut rallies = Vec::new();
+    for &i in own {
+        let o = &list.objects[i];
+        if ctx.things.templates[o.template].kind_of & ignored != 0 {
+            continue;
+        }
+        if let Some(m) = iron_dunes_logic::pathfind::ai_module(list, i) {
+            if let ModuleState::Ai(ai) = &o.modules[m].state {
+                if let Some(machine) = &ai.machine {
+                    if let AiStateId::FollowPath(f) = &machine.state {
+                        let from = f.index.max(0) as usize;
+                        if f.index >= 0 && from < machine.goal_path.len() {
+                            let mut points = vec![o.position];
+                            points.extend(machine.goal_path[from..].iter().copied());
+                            waypoints.push(points);
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(rally) = o.modules.iter().find_map(|m| m.rally_point) {
+            rallies.push(vec![o.position, rally]);
+        }
+    }
+    (waypoints, rallies)
+}
+
+/// A line on the ground of thin boxes, `W3DWaypointBuffer`'s colour.
+fn path_boxes(out: &mut Vec<BoxInstance>, points: &[Vec3], grid: &HeightGrid, nodes: bool) {
+    const COLOUR: [f32; 3] = [0.25, 0.5, 1.0];
+    for pair in points.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        let length = flat(a, b);
+        if length < 0.5 {
+            continue;
+        }
+        // Pieces short enough to follow the ground.
+        let pieces = (length / 20.0).ceil().max(1.0) as usize;
+        let angle = (b[1] - a[1]).atan2(b[0] - a[0]);
+        for k in 0..pieces {
+            let t = (k as f32 + 0.5) / pieces as f32;
+            let (x, y) = (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t);
+            out.push(BoxInstance {
+                center: [x, y, grid.at(x, y) + 1.0],
+                half: [length / pieces as f32 / 2.0, 0.75, 0.3],
+                angle,
+                colour: COLOUR,
+            });
+        }
+    }
+    if nodes {
+        for p in points.iter().skip(1) {
+            ring(out, [p[0], p[1], grid.at(p[0], p[1])], 4.0, COLOUR);
+        }
+    }
+}
+
+/// `ControlBar::showRallyPoint`'s marker, drawn as a ring and a post.
+fn rally_marker(out: &mut Vec<BoxInstance>, p: Vec3, grid: &HeightGrid) {
+    let ground = grid.at(p[0], p[1]);
+    ring(out, [p[0], p[1], ground], 6.0, [0.25, 0.5, 1.0]);
+    out.push(BoxInstance {
+        center: [p[0], p[1], ground + 7.0],
+        half: [0.5, 0.5, 7.0],
+        angle: 0.0,
+        colour: [0.8, 0.85, 1.0],
+    });
+    out.push(BoxInstance {
+        center: [p[0] + 2.5, p[1], ground + 12.0],
+        half: [2.5, 0.2, 2.0],
+        angle: 0.0,
+        colour: [0.25, 0.5, 1.0],
+    });
+}
+
+/// One line of `InGameUI`'s message area.
+#[derive(Debug, Clone)]
+struct UiMessage {
+    text: String,
+    colour: [f32; 3],
+    /// The logic frame it came at.
+    frame: u32,
+}
+
+/// InGameUI.ini's `MessageDelayMS`.
+const MESSAGE_DELAY_MS: u32 = 75_000;
+
+/// `MAX_UI_MESSAGES`.
+const MAX_UI_MESSAGES: usize = 6;
+
+/// A message's alpha `age` frames on (`InGameUI::update`): the timeout is
+/// `MessageDelayMS / LOGICFRAMES_PER_SECOND / 1000` in integers, 2 frames
+/// for the 75000 of InGameUI.ini; after it, each frame takes
+/// `REAL_TO_INT(age * 0.01)` off the alpha, until 0 removes the line.
+fn message_alpha(age: u32, delay_ms: u32) -> u8 {
+    let timeout = delay_ms / 30 / 1000;
+    let mut a: i32 = 255;
+    for k in (timeout + 1)..=age {
+        a -= (k as f32 * 0.01) as i32;
+        if a <= 0 {
+            return 0;
+        }
+    }
+    a as u8
 }
 
 /// Where the camera looks from, as in watch3d.
@@ -846,6 +1004,21 @@ struct App {
     autotest: Option<Autotest>,
     /// Why the logic stopped before the game had a result.
     stopped: Option<String>,
+    /// `InGameUI`'s message lines, newest first.
+    messages: Vec<UiMessage>,
+    /// The game's strings (`Generals.csf`).
+    text: Option<GameText>,
+    /// Players whose defeat was told.
+    defeat_told: HashSet<usize>,
+    /// The cursors' images (`Mouse.ini`, `Data\Cursors`), and the window's
+    /// cursors made from them by direction and frame.
+    cursor_art: HashMap<String, Vec<cursor::Animated>>,
+    cursors: HashMap<String, Vec<Vec<CustomCursor>>>,
+    cursor_shown: Option<(String, usize, usize)>,
+    /// The pending target mode's cursors (`CursorName`, `InvalidCursorName`).
+    gui_cursors: Option<(String, String)>,
+    /// The screen scroll this redraw, for the scroll cursor.
+    scrolling: Option<[f32; 2]>,
     /// The scripted whole game (`--game-test`).
     game: Option<game::GameTest>,
     screenshot: Option<PathBuf>,
@@ -890,6 +1063,113 @@ impl App {
         let (renderer, camera) = (self.renderer.as_ref()?, self.camera.as_ref()?);
         let (w, h) = renderer.size();
         Some(camera.view(w as f32, h.max(1) as f32))
+    }
+
+    /// `InGameUI::message`: the label's string from the CSF, `%s` and
+    /// `%ls` filled in turn, as the newest line; the colours alternate
+    /// (`MessageColor1`, `MessageColor2`).
+    fn say(&mut self, label: &str, args: &[&str]) {
+        let mut text = match &self.text {
+            Some(t) => String::from_utf16_lossy(&t.fetch(label.as_bytes()).0),
+            None => label.to_owned(),
+        };
+        for a in args {
+            let at = [text.find("%ls"), text.find("%s")]
+                .into_iter()
+                .flatten()
+                .min();
+            if let Some(at) = at {
+                let len = if text[at..].starts_with("%ls") { 3 } else { 2 };
+                text.replace_range(at..at + len, a);
+            }
+        }
+        let (one, two) = ([1.0, 1.0, 1.0], [180.0 / 255.0, 180.0 / 255.0, 1.0]);
+        let colour = match self.messages.first() {
+            Some(m) if m.colour == one => two,
+            _ => one,
+        };
+        let frame = self.latest.as_ref().map_or(0, |l| l.frame);
+        eprintln!("message: {text}");
+        self.messages.insert(
+            0,
+            UiMessage {
+                text,
+                colour,
+                frame,
+            },
+        );
+        self.messages.truncate(MAX_UI_MESSAGES);
+    }
+
+    /// `InGameUI::createCommandHint` and `updateCursor`, through
+    /// `Win32Mouse::setCursor`.
+    fn update_cursor(&mut self) {
+        let Some(window) = self.window.clone() else {
+            return;
+        };
+        let over_hud = self.hud_hit(self.cursor).is_some();
+        let on_radar = self.radar_point(self.cursor).is_some();
+        let has_selection = self.latest.as_ref().is_some_and(|l| !l.selected.is_empty());
+        let over_own = self
+            .pick(self.cursor)
+            .is_some_and(|o| o.own && o.selectable);
+        let attack = ("AttackMove".to_owned(), "GenericInvalid".to_owned());
+        let command = if self.gui_command.is_some() {
+            self.gui_cursors.clone()
+        } else if self.attack_armed {
+            Some(attack)
+        } else {
+            None
+        };
+        let hint = self.latest.as_ref().map_or(Hint::Nothing, |l| l.hint);
+        let (mut name, scroll) = if on_radar {
+            // `LeftHUDInput`: the move cursor with a selection and a radar.
+            let name = if !has_selection || !self.has_radar() {
+                "arrow"
+            } else if self.attack_armed {
+                "attackmove"
+            } else {
+                "move"
+            };
+            (name.to_owned(), None)
+        } else {
+            cursor::for_hint(
+                hint,
+                &cursor::Situation {
+                    under_window: over_hud,
+                    over_own,
+                    has_selection,
+                    command: command.as_ref().map(|(a, b)| (a.as_str(), b.as_str())),
+                    placing: self.placement.is_some(),
+                    scroll: self.scrolling,
+                },
+            )
+        };
+        // `getCursorIndex`: a name Mouse.ini does not define is the cross.
+        if !self.cursors.contains_key(&name) {
+            name = if self.cursors.contains_key("target") && command.is_some() {
+                "target".into()
+            } else {
+                "arrow".into()
+            };
+        }
+        let Some(dirs) = self.cursors.get(&name) else {
+            return;
+        };
+        let dir = scroll.map_or(0, |s| cursor::direction(s, dirs.len()));
+        let ms = self.started.elapsed().as_millis() as u64;
+        let frame = self
+            .cursor_art
+            .get(&name)
+            .and_then(|a| a.get(dir))
+            .map_or(0, |a| a.frame_at(ms));
+        let key = (name, dir, frame);
+        if self.cursor_shown.as_ref() != Some(&key) {
+            if let Some(c) = dirs.get(dir).and_then(|f| f.get(frame)) {
+                window.set_cursor(c.clone());
+            }
+            self.cursor_shown = Some(key);
+        }
     }
 
     /// `Player::hasRadar` for the human.
@@ -1194,6 +1474,7 @@ impl App {
                 && self.gui_command.as_ref().map(|(p, _)| *p) == event.click.command
             {
                 self.gui_command = None;
+                self.gui_cursors = None;
             }
             self.context_log.push(event);
         }
@@ -1216,6 +1497,25 @@ impl App {
         };
         if !button.enabled {
             return;
+        }
+        // `BuildAssistant::canMakeUnit`, as far as the window sees: the
+        // queue's room, then the money.
+        let money = self.latest.as_ref().map_or(0, |l| l.money);
+        let short = button.cost > 0 && button.cost as u32 > money;
+        match button.action {
+            Action::Build { .. } if bar.queue.len() >= controlbar::MAX_BUILD_QUEUE => {
+                self.say("GUI:ProductionQueueFull", &[]);
+                return;
+            }
+            Action::Construct { .. } | Action::Build { .. } if short => {
+                self.say("GUI:NotEnoughMoneyToBuild", &[]);
+                return;
+            }
+            Action::Upgrade { .. } if short => {
+                self.say("GUI:NotEnoughMoneyToUpgrade", &[]);
+                return;
+            }
+            _ => {}
         }
         match button.action {
             Action::Construct { plan, template_id } => {
@@ -1259,6 +1559,7 @@ impl App {
             Action::Target { button: b } => {
                 // `setGUICommand`: the next left click is the target.
                 self.attack_armed = false;
+                self.gui_cursors = Some(button.cursors.clone());
                 self.gui_command = Some((
                     Pending {
                         button: b,
@@ -1367,6 +1668,11 @@ impl App {
                 })
         });
         if !(legal && affordable) {
+            if !legal {
+                // `displayCantBuildMessage`; the port's legality check
+                // gives no reason, so the generic one.
+                self.say("GUI:CantBuildThere", &[]);
+            }
             if let Some(p) = &mut self.placement {
                 p.anchor = None;
             }
@@ -1493,6 +1799,7 @@ impl App {
         let mut team = None;
         let mut deselect = false;
         let mut radar_click: Option<[f32; 2]> = None;
+        let mut group: Option<Vec<ObjectId>> = None;
         let mut camera_back = false;
         let next = match test.phase.clone() {
             Phase::Select if frame >= 15 => {
@@ -1844,15 +2151,78 @@ impl App {
                             )))
                         }
                     }
+                    // Back at the base, a right click on open ground sets
+                    // the command centre's rally point.
                     5 => {
                         camera_back = true;
+                        advance(11)
+                    }
+                    11 => {
+                        let (w, h) = self.renderer.as_ref().map_or((0, 0), |r| r.size());
+                        right = Some([w as f32 * 0.72, h as f32 * 0.3]);
+                        advance(6)
+                    }
+                    6 if !latest.rallies.is_empty() => {
+                        eprintln!(
+                            "autotest: rally point set; a dozer tries the command centre's site"
+                        );
+                        capture = self.screenshot.as_ref().map(|p| suffixed(p, "rally"));
+                        advance(10)
+                    }
+                    10 => {
+                        group = Some(mine(&|o| o.dozer).iter().map(|o| o.id).take(1).collect());
+                        advance(7)
+                    }
+                    // Placement on the command centre is refused, with
+                    // `displayCantBuildMessage`'s line.
+                    7 if self.placement.is_none() => {
+                        press = bar.as_ref().and_then(|b| {
+                            b.buttons.iter().position(|button| {
+                                button.enabled && matches!(button.action, Action::Construct { .. })
+                            })
+                        });
+                        test.phase.clone()
+                    }
+                    7 => {
+                        click = mine(&|o| o.id == factory)
+                            .first()
+                            .and_then(|cc| self.screen_point(&view, cc.position));
+                        advance(8)
+                    }
+                    8 if self.messages.is_empty() => test.phase.clone(),
+                    // Cancel the placement; select every unit.
+                    8 => {
+                        let (w, h) = self.renderer.as_ref().map_or((0, 0), |r| r.size());
+                        right = Some([w as f32 * 0.72, h as f32 * 0.3]);
+                        group = Some(
+                            mine(&|o| o.selectable && !o.structure)
+                                .iter()
+                                .map(|o| o.id)
+                                .collect(),
+                        );
+                        advance(9)
+                    }
+                    9 if selected.len() > 1
+                        && bar.as_ref().is_some_and(|b| !b.group.is_empty()) =>
+                    {
+                        let header = bar.as_ref().map(|b| {
+                            b.group
+                                .iter()
+                                .map(|g| format!("{} {}", g.count, g.label))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        });
                         Phase::Shot(Ok(format!(
-                            "{report}; team 1 made with ctrl+1 and recalled with 1; radar click {}",
+                            "{report}; team 1 made with ctrl+1 and recalled with 1; radar click {}; \
+                             rally line drawn; message \"{}\"; {} selected ({})",
                             if latest.has_radar {
                                 "moved the camera"
                             } else {
                                 "eaten without a radar"
-                            }
+                            },
+                            self.messages.first().map_or("", |m| m.text.as_str()),
+                            selected.len(),
+                            header.unwrap_or_default()
                         )))
                     }
                     _ => test.phase.clone(),
@@ -1903,6 +2273,9 @@ impl App {
         }
         if deselect {
             self.select(&[], true);
+        }
+        if let Some(ids) = group {
+            self.select(&ids, true);
         }
         if let (Some(world), Some(panel)) = (radar_click, self.radar_panel) {
             self.autotest_camera = self.camera.map(|c| c.target);
@@ -1957,6 +2330,22 @@ impl App {
             return Vec::new();
         };
         let mut boxes = latest.drawn.boxes.clone();
+        // Waypoint mode while Alt is held, else the rally lines; the marker
+        // shows for a single selected object (`populateCommand`).
+        if self.alt {
+            for path in &latest.waypoints {
+                path_boxes(&mut boxes, path, &self.grid, true);
+            }
+        } else {
+            for path in &latest.rallies {
+                path_boxes(&mut boxes, path, &self.grid, false);
+            }
+            if latest.selected.len() == 1 {
+                if let Some(end) = latest.rallies.first().and_then(|p| p.last()) {
+                    rally_marker(&mut boxes, *end, &self.grid);
+                }
+            }
+        }
         for o in latest
             .objects
             .iter()
@@ -2036,6 +2425,24 @@ impl App {
                     [1.0, 0.95, 0.6, 1.0],
                 );
             }
+        }
+        // The message area (`InGameUI::draw`): oldest at the top, from
+        // `MessagePosition`, a black drop shadow at the line's alpha.
+        let now = latest.frame;
+        self.messages
+            .retain(|m| message_alpha(now.saturating_sub(m.frame), MESSAGE_DELAY_MS) > 0);
+        let mut y = 10.0;
+        for m in self.messages.iter().rev() {
+            let a = f32::from(message_alpha(now.saturating_sub(m.frame), MESSAGE_DELAY_MS)) / 255.0;
+            frame.text(11.0, y + 1.0, 1.5, &m.text, [0.0, 0.0, 0.0, a]);
+            frame.text(
+                10.0,
+                y,
+                1.5,
+                &m.text,
+                [m.colour[0], m.colour[1], m.colour[2], a],
+            );
+            y += 14.0;
         }
         controlbar::draw_resources(
             &mut frame,
@@ -2138,6 +2545,8 @@ impl App {
                 forward -= rate;
             }
             camera.pan(right, forward);
+            // `InGameUI::isScrolling`, on the screen (y down).
+            self.scrolling = (right != 0.0 || forward != 0.0).then_some([right, -forward]);
             if held("q") {
                 camera.yaw -= 1.5 * dt;
             }
@@ -2151,6 +2560,7 @@ impl App {
             return Ok(());
         };
         let view_proj = camera.view_proj(&view);
+        self.update_cursor();
         crate::audio::set_camera(
             [camera.target[0], camera.target[1], camera.ground],
             camera.eye(),
@@ -2215,6 +2625,7 @@ impl App {
                     self.placement = None;
                 } else if self.gui_command.is_some() {
                     self.gui_command = None;
+                    self.gui_cursors = None;
                 } else if self.attack_armed {
                     self.attack_armed = false;
                 } else {
@@ -2277,6 +2688,28 @@ impl ApplicationHandler for App {
                 let hud = Arc::new(Hud::new(device, queue, format));
                 renderer.set_overlay(Box::new(HudOverlay(hud.clone())));
                 window.request_redraw();
+                for (name, art) in &self.cursor_art {
+                    let made: Vec<Vec<CustomCursor>> = art
+                        .iter()
+                        .map(|a| {
+                            a.frames
+                                .iter()
+                                .filter_map(|f| {
+                                    CustomCursor::from_rgba(
+                                        f.rgba.clone(),
+                                        f.width,
+                                        f.height,
+                                        f.hotspot.0.min(f.width.saturating_sub(1)),
+                                        f.hotspot.1.min(f.height.saturating_sub(1)),
+                                    )
+                                    .ok()
+                                    .map(|source| event_loop.create_custom_cursor(source))
+                                })
+                                .collect()
+                        })
+                        .collect();
+                    self.cursors.insert(name.clone(), made);
+                }
                 self.window = Some(window);
                 self.renderer = Some(renderer);
                 self.hud = Some(hud);
@@ -2366,6 +2799,19 @@ impl ApplicationHandler for App {
             if let (Some(p), Some(latest)) = (&self.placement, &self.latest) {
                 if !latest.objects.iter().any(|o| o.id == p.builder) {
                     self.placement = None;
+                }
+            }
+            // `VictoryConditions::update`: each player's defeat is told once
+            // (after frame 1).
+            let defeated = self
+                .latest
+                .as_ref()
+                .filter(|l| l.frame > 1)
+                .map(|l| l.defeated.clone())
+                .unwrap_or_default();
+            for (i, name) in defeated {
+                if self.defeat_told.insert(i) {
+                    self.say("GUI:PlayerHasBeenDefeated", &[&name]);
                 }
             }
             let outcome = self.latest.as_ref().and_then(|l| l.outcome);
@@ -2563,6 +3009,18 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
     let game = args
         .game_test
         .map(|limit| game::GameTest::new(limit, args.speed));
+    // The client's own data: strings and cursors.
+    let (text, cursor_art) =
+        match InstallPaths::from_env().and_then(|p| FileSystem::open(&p.game, p.base.as_deref())) {
+            Ok(mut fs) => {
+                let mut csf = Vec::new();
+                let text = matches!(fs.copy(&csf_file_name("English"), &mut csf), Ok(Some(_)))
+                    .then(|| GameText::load_csf(Some(&csf)));
+                (text, cursor::load(&mut fs))
+            }
+            Err(_) => (None, HashMap::new()),
+        };
+    eprintln!("cursors: {} from Mouse.ini", cursor_art.len());
     let screenshot = args.screenshot.clone();
     let end_check = args.debug_kill_enemy.is_some();
     let args_autotest = args.autotest.is_some();
@@ -2609,6 +3067,14 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         error: None,
         autotest,
         stopped: None,
+        messages: Vec::new(),
+        text,
+        defeat_told: HashSet::new(),
+        cursor_art,
+        cursors: HashMap::new(),
+        cursor_shown: None,
+        gui_cursors: None,
+        scrolling: None,
         game,
         screenshot,
         capture: None,

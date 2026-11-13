@@ -7,7 +7,7 @@
 //! turns clicks into the `GameMessage`s a replay records.
 
 use crate::hud::{HudFrame, HudTexture, ImageRef};
-use iron_dunes_data::command::GUI_COMMAND_NAMES;
+use iron_dunes_data::command::{GUI_COMMAND_NAMES, MAX_COMMANDS_PER_SET};
 use iron_dunes_formats::ini::{ini_directory_files, LoadType};
 use iron_dunes_formats::texture;
 use iron_dunes_formats::vfs::FileSystem;
@@ -21,6 +21,9 @@ use std::collections::HashMap;
 
 /// `MAX_BUILD_QUEUE_BUTTONS`.
 pub const MAX_BUILD_QUEUE: usize = 9;
+
+/// `OBJECT_STATUS_SOLD`.
+const OBJECT_STATUS_SOLD: u128 = 1 << 19;
 
 /// What a button does.
 #[derive(Debug, Clone, PartialEq)]
@@ -75,6 +78,8 @@ pub struct Button {
     pub economy: bool,
     /// The template's `PlacementViewAngle`, for a construct button.
     pub view_angle: f32,
+    /// `CursorName` and `InvalidCursorName`, for a target mode.
+    pub cursors: (String, String),
 }
 
 #[derive(Debug, Clone)]
@@ -100,6 +105,15 @@ pub struct Bar {
     /// counter and every id queued (a client's `requestUniqueUnitID` is not
     /// replayed into the logic, so the client keeps its own count).
     pub next_production_id: u32,
+    /// A multiple selection's kinds, with how many of each.
+    pub group: Vec<GroupEntry>,
+}
+
+/// One kind of object in a multiple selection.
+#[derive(Debug, Clone)]
+pub struct GroupEntry {
+    pub label: String,
+    pub count: usize,
 }
 
 /// A thing or upgrade name without its faction prefix, for a label.
@@ -260,144 +274,26 @@ pub fn build_bar(
             cost: 0,
             economy: false,
             view_angle: 0.0,
+            cursors: Default::default(),
         });
     }
     // `doTransportInventoryUI`: the exit buttons take the riders in turn;
     // those left over are hidden.
     let mut riders = client_action::contained(list, object).into_iter();
     let script_only = client_action::option_bit("SCRIPT_ONLY");
-    let need_target = client_action::need_target();
     for &b in &button_ids {
-        let button = ctx.commands.buttons[b].clone();
-        if button.options & script_only != 0 {
+        if ctx.commands.buttons[b].options & script_only != 0 {
             continue;
         }
         let availability = client_action::command_availability(list, ctx, object, b);
         if availability == Availability::Hidden {
             continue;
         }
-        let mut image = images.find(fs, &button.button_image_name);
-        let kind = GUI_COMMAND_NAMES[button.command];
-        let mut cost = 0;
-        let mut economy = false;
-        let mut view_angle = 0.0;
-        let label_of =
-            |b: &iron_dunes_data::command::CommandButton| short_name(&b.name).replace('_', " ");
-        let (action, label) = if button.options & need_target != 0 {
-            // `processCommandUI`: a button needing a target puts the bar
-            // in its mode whatever its kind.
-            (Action::Target { button: b }, label_of(&button))
-        } else {
-            match kind {
-                "DOZER_CONSTRUCT" | "UNIT_BUILD" => {
-                    let Some(thing) = button.thing_template else {
-                        continue;
-                    };
-                    cost = client::cost_to_build(ctx, player, thing);
-                    let t = &ctx.things.templates[thing];
-                    economy = t.energy_production > 0
-                        || is_kind(ctx, thing, "FS_POWER")
-                        || is_kind(ctx, thing, "FS_SUPPLY_CENTER");
-                    view_angle = t.placement_view_angle;
-                    let label = short_name(&t.name);
-                    let template_id = t.template_id;
-                    if kind == "DOZER_CONSTRUCT" {
-                        (
-                            Action::Construct {
-                                plan: thing,
-                                template_id,
-                            },
-                            label,
-                        )
-                    } else {
-                        (
-                            Action::Build {
-                                unit: thing,
-                                template_id,
-                            },
-                            label,
-                        )
-                    }
-                }
-                "PLAYER_UPGRADE" | "OBJECT_UPGRADE" => {
-                    let Some(key) = button.upgrade_template else {
-                        continue;
-                    };
-                    let Some(upgrade) = ctx
-                        .upgrades
-                        .templates
-                        .iter()
-                        .rposition(|u| u.name_key == key)
-                    else {
-                        continue;
-                    };
-                    let u = &ctx.upgrades.templates[upgrade];
-                    cost = u.cost;
-                    (Action::Upgrade { key }, short_name(&u.name))
-                }
-                "SELL" => (Action::Sell, "SELL".into()),
-                "STOP" => (Action::Stop, "STOP".into()),
-                "DOZER_CONSTRUCT_CANCEL" => (Action::CancelConstruct, "CANCEL".into()),
-                "SPECIAL_POWER" => {
-                    let id = button
-                        .special_power
-                        .as_deref()
-                        .and_then(|p| client_action::special_power_id(ctx, p));
-                    match id {
-                        Some(power_id) => (
-                            Action::SpecialPower {
-                                power_id,
-                                options: button.options,
-                            },
-                            label_of(&button),
-                        ),
-                        None => (Action::Other, label_of(&button)),
-                    }
-                }
-                "EVACUATE" => (Action::Evacuate, "EVACUATE".into()),
-                "EXIT_CONTAINER" => {
-                    let Some(rider) = riders.next() else {
-                        continue;
-                    };
-                    let r = &list.objects[rider];
-                    let thing = &ctx.things.templates[r.template];
-                    let (name, portrait) = (thing.name.clone(), thing.button_image.clone());
-                    if let Some(i) = images.find(fs, &portrait) {
-                        image = Some(i);
-                    }
-                    (Action::Exit { rider: r.id }, short_name(&name))
-                }
-                "HACK_INTERNET" => (Action::HackInternet, "HACK".into()),
-                "TOGGLE_OVERCHARGE" => (Action::ToggleOvercharge, "OVERCHARGE".into()),
-                "SWITCH_WEAPON" => (
-                    Action::SwitchWeapon {
-                        slot: button.weapon_slot,
-                    },
-                    label_of(&button),
-                ),
-                "FIRE_WEAPON" => (
-                    Action::FireWeapon {
-                        slot: button.weapon_slot,
-                        max_shots: button.max_shots_to_fire,
-                    },
-                    label_of(&button),
-                ),
-                "ATTACK_MOVE" => (Action::AttackMove, "ATTACK MOVE".into()),
-                other => (Action::Other, other.replace('_', " ")),
-            }
-        };
-        let enabled = action != Action::Other
-            && matches!(availability, Availability::Available | Availability::Active);
-        buttons.push(Button {
-            action,
-            label,
-            image,
-            enabled,
-            availability,
-            cost,
-            economy,
-            view_angle,
-        });
+        if let Some(button) =
+            make_button(list, ctx, player, b, availability, &mut riders, images, fs)
+        {
+            buttons.push(button);
+        }
     }
     let mut queue = Vec::new();
     let mut next_production_id = 1;
@@ -446,7 +342,284 @@ pub fn build_bar(
         queue,
         factory: production.is_some(),
         next_production_id,
+        group: Vec::new(),
     }
+}
+
+/// One button of a bar: what `object`'s command button `b` does and shows,
+/// at the availability `getCommandAvailability` gave. `None` for a button
+/// the bar leaves out (a build of nothing, an exit with no rider left).
+#[allow(clippy::too_many_arguments)]
+fn make_button(
+    list: &ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    player: usize,
+    b: usize,
+    availability: Availability,
+    riders: &mut impl Iterator<Item = usize>,
+    images: &mut ImageLoader,
+    fs: &mut FileSystem,
+) -> Option<Button> {
+    let need_target = client_action::need_target();
+    let button = ctx.commands.buttons[b].clone();
+    let mut image = images.find(fs, &button.button_image_name);
+    let kind = GUI_COMMAND_NAMES[button.command];
+    let mut cost = 0;
+    let mut economy = false;
+    let mut view_angle = 0.0;
+    let label_of =
+        |b: &iron_dunes_data::command::CommandButton| short_name(&b.name).replace('_', " ");
+    let (action, label) = if button.options & need_target != 0 {
+        // `processCommandUI`: a button needing a target puts the bar
+        // in its mode whatever its kind.
+        (Action::Target { button: b }, label_of(&button))
+    } else {
+        match kind {
+            "DOZER_CONSTRUCT" | "UNIT_BUILD" => {
+                let thing = button.thing_template?;
+                cost = client::cost_to_build(ctx, player, thing);
+                let t = &ctx.things.templates[thing];
+                economy = t.energy_production > 0
+                    || is_kind(ctx, thing, "FS_POWER")
+                    || is_kind(ctx, thing, "FS_SUPPLY_CENTER");
+                view_angle = t.placement_view_angle;
+                let label = short_name(&t.name);
+                let template_id = t.template_id;
+                if kind == "DOZER_CONSTRUCT" {
+                    (
+                        Action::Construct {
+                            plan: thing,
+                            template_id,
+                        },
+                        label,
+                    )
+                } else {
+                    (
+                        Action::Build {
+                            unit: thing,
+                            template_id,
+                        },
+                        label,
+                    )
+                }
+            }
+            "PLAYER_UPGRADE" | "OBJECT_UPGRADE" => {
+                let key = button.upgrade_template?;
+                let upgrade = ctx
+                    .upgrades
+                    .templates
+                    .iter()
+                    .rposition(|u| u.name_key == key)?;
+                let u = &ctx.upgrades.templates[upgrade];
+                cost = u.cost;
+                (Action::Upgrade { key }, short_name(&u.name))
+            }
+            "SELL" => (Action::Sell, "SELL".into()),
+            "STOP" => (Action::Stop, "STOP".into()),
+            "DOZER_CONSTRUCT_CANCEL" => (Action::CancelConstruct, "CANCEL".into()),
+            "SPECIAL_POWER" => {
+                let id = button
+                    .special_power
+                    .as_deref()
+                    .and_then(|p| client_action::special_power_id(ctx, p));
+                match id {
+                    Some(power_id) => (
+                        Action::SpecialPower {
+                            power_id,
+                            options: button.options,
+                        },
+                        label_of(&button),
+                    ),
+                    None => (Action::Other, label_of(&button)),
+                }
+            }
+            "EVACUATE" => (Action::Evacuate, "EVACUATE".into()),
+            "EXIT_CONTAINER" => {
+                let rider = riders.next()?;
+                let r = &list.objects[rider];
+                let thing = &ctx.things.templates[r.template];
+                let (name, portrait) = (thing.name.clone(), thing.button_image.clone());
+                if let Some(i) = images.find(fs, &portrait) {
+                    image = Some(i);
+                }
+                (Action::Exit { rider: r.id }, short_name(&name))
+            }
+            "HACK_INTERNET" => (Action::HackInternet, "HACK".into()),
+            "TOGGLE_OVERCHARGE" => (Action::ToggleOvercharge, "OVERCHARGE".into()),
+            "SWITCH_WEAPON" => (
+                Action::SwitchWeapon {
+                    slot: button.weapon_slot,
+                },
+                label_of(&button),
+            ),
+            "FIRE_WEAPON" => (
+                Action::FireWeapon {
+                    slot: button.weapon_slot,
+                    max_shots: button.max_shots_to_fire,
+                },
+                label_of(&button),
+            ),
+            "ATTACK_MOVE" => (Action::AttackMove, "ATTACK MOVE".into()),
+            other => (Action::Other, other.replace('_', " ")),
+        }
+    };
+    let enabled = action != Action::Other
+        && matches!(availability, Availability::Available | Availability::Active);
+    Some(Button {
+        action,
+        label,
+        image,
+        enabled,
+        availability,
+        cost,
+        economy,
+        view_angle,
+        cursors: (
+            String::from_utf8_lossy(&button.cursor_name).into_owned(),
+            String::from_utf8_lossy(&button.invalid_cursor_name).into_owned(),
+        ),
+    })
+}
+
+/// The command set's buttons of `object` by slot (`CommandSet`'s
+/// `getCommandButton(i)`, with the control bar's overrides).
+fn command_slots(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> Option<Vec<Option<usize>>> {
+    let o = &list.objects[object];
+    let name = if o.command_set_override.is_empty() {
+        &ctx.things.templates[o.template].command_set
+    } else {
+        &o.command_set_override
+    };
+    let set = ctx.commands.find_set(name)?;
+    Some(
+        ctx.commands.sets[set]
+            .buttons
+            .iter()
+            .enumerate()
+            .map(
+                |(slot, &b)| match list.control_bar_overrides.get(&(name.clone(), slot)) {
+                    Some(&over) => over,
+                    None => b,
+                },
+            )
+            .collect(),
+    )
+}
+
+/// `ControlBar::populateMultiSelect` and `updateContextMultiSelect`: the
+/// bar of several selected objects. A slot keeps its button only if every
+/// object (not `IGNORED_IN_GUI`, not being sold) has that button there and
+/// it is `OK_FOR_MULTI_SELECT` (taken from the first); an attack move in a
+/// slot of any of them is kept. A button any object hides is hidden; it is
+/// enabled if one object can do it. The bar acts for the first object
+/// (`setPortraitByObject`). Retail shows no list of the selection; the
+/// header here names how many of each kind are selected.
+pub fn build_multi_bar(
+    list: &ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    objects: &[usize],
+    images: &mut ImageLoader,
+    fs: &mut FileSystem,
+) -> Option<Bar> {
+    let ignored = |o: usize| is_kind(ctx, list.objects[o].template, "IGNORED_IN_GUI");
+    let objects: Vec<usize> = objects
+        .iter()
+        .copied()
+        .filter(|&o| !ignored(o) && list.objects[o].status & OBJECT_STATUS_SOLD == 0)
+        .collect();
+    let &first = objects.first()?;
+    let multi = client_action::option_bit("OK_FOR_MULTI_SELECT");
+    let is_attack_move = |b: Option<usize>| {
+        b.is_some_and(|b| GUI_COMMAND_NAMES[ctx.commands.buttons[b].command] == "ATTACK_MOVE")
+    };
+    let mut common: Vec<Option<usize>> = Vec::new();
+    for (n, &o) in objects.iter().enumerate() {
+        let Some(slots) = command_slots(list, ctx, o) else {
+            // No command set: nothing can be common.
+            common.clear();
+            common.resize(MAX_COMMANDS_PER_SET, None);
+            continue;
+        };
+        if common.len() < slots.len() {
+            common.resize(slots.len(), None);
+        }
+        for (i, slot) in common.iter_mut().enumerate() {
+            let command = slots.get(i).copied().flatten();
+            if n == 0 {
+                *slot = command.filter(|&b| ctx.commands.buttons[b].options & multi != 0);
+                continue;
+            }
+            let attack_move = is_attack_move(command) || is_attack_move(*slot);
+            if attack_move && slot.is_none() {
+                *slot = command;
+            } else if command != *slot && !attack_move {
+                *slot = None;
+            }
+        }
+    }
+    let player = client::controlling_player(list, ctx, first);
+    let script_only = client_action::option_bit("SCRIPT_ONLY");
+    let mut buttons = Vec::new();
+    let mut riders = std::iter::empty();
+    for b in common.into_iter().flatten() {
+        if ctx.commands.buttons[b].options & script_only != 0 {
+            continue;
+        }
+        let mut hidden = false;
+        let mut able = 0;
+        let mut shown = Availability::Restricted;
+        for &o in &objects {
+            let a = client_action::command_availability(list, ctx, o, b);
+            hidden |= a == Availability::Hidden;
+            if matches!(a, Availability::Available | Availability::Active) {
+                able += 1;
+                shown = a;
+            } else if able == 0 {
+                shown = a;
+            }
+        }
+        if hidden {
+            continue;
+        }
+        if let Some(mut button) = make_button(list, ctx, player, b, shown, &mut riders, images, fs)
+        {
+            button.enabled = button.action != Action::Other && able > 0;
+            buttons.push(button);
+        }
+    }
+    // How many of each kind, most first: the selection's summary.
+    let mut kinds: Vec<(usize, usize)> = Vec::new();
+    for &o in &objects {
+        let t = list.objects[o].template;
+        match kinds.iter_mut().find(|(k, _)| *k == t) {
+            Some((_, n)) => *n += 1,
+            None => kinds.push((t, 1)),
+        }
+    }
+    kinds.sort_by_key(|&(_, n)| std::cmp::Reverse(n));
+    let group = kinds
+        .iter()
+        .map(|&(t, n)| {
+            let thing = &ctx.things.templates[t];
+            GroupEntry {
+                label: short_name(&thing.name),
+                count: n,
+            }
+        })
+        .collect();
+    Some(Bar {
+        object: list.objects[first].id,
+        name: format!("{} SELECTED", objects.len()),
+        buttons,
+        queue: Vec::new(),
+        factory: false,
+        next_production_id: 1,
+        group,
+    })
 }
 
 /// `ControlBar::processCommandUI` for a button that sends its message at
@@ -588,11 +761,22 @@ pub fn draw(frame: &mut HudFrame, bar: &Bar, layout: &Layout, hover: Option<Hit>
     let [x, y, w, h] = layout.panel;
     frame.rect(x, y, w, h, [0.06, 0.07, 0.09, 0.82]);
     frame.frame(x, y, w, h, 1.0, [0.55, 0.6, 0.7, 0.9]);
+    let name = if bar.group.is_empty() {
+        bar.name.clone()
+    } else {
+        let kinds: Vec<String> = bar
+            .group
+            .iter()
+            .map(|g| format!("{} {}", g.count, g.label.to_uppercase()))
+            .collect();
+        format!("{}: {}", bar.name, kinds.join(", "))
+    };
+    let chars = ((w - 12.0) / HudFrame::text_width("M", 1.5)).max(8.0) as usize;
     frame.text(
         x + 6.0,
         y + 4.0,
         1.5,
-        &fit(&bar.name, 40),
+        &fit(&name, chars),
         [0.9, 0.92, 1.0, 1.0],
     );
     for (i, (button, r)) in bar.buttons.iter().zip(&layout.buttons).enumerate() {
@@ -726,6 +910,7 @@ mod tests {
             cost: 0,
             economy: false,
             view_angle: 0.0,
+            cursors: Default::default(),
         };
         let item = QueueItem {
             label: "DOZER".into(),
@@ -741,6 +926,7 @@ mod tests {
             queue: vec![item; queue],
             factory,
             next_production_id: 2,
+            group: Vec::new(),
         }
     }
 

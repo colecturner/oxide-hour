@@ -7,6 +7,7 @@ mod audio;
 mod context;
 mod context_test;
 mod controlbar;
+mod cursor;
 mod effects;
 mod endgame;
 mod hud;
