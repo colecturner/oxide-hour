@@ -1273,6 +1273,11 @@ fn disband(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, team: usize) -
     let owner = ctx.teams.prototypes[proto].owner;
     let default_team = ctx.players.players[owner].default_team;
     let Some(new_team) = default_team.filter(|&default| default != team) else {
+        // The entry keeps its team, which `TeamInQueue::~TeamInQueue`
+        // activates when `checkQueuedTeams` deletes it (`AIPlayer.cpp:3533`).
+        if default_team == Some(team) {
+            ctx.teams.teams[team].set_active();
+        }
         return Ok(());
     };
     while let Some(&member) = ctx.teams.teams[team].members.first() {
@@ -1328,6 +1333,10 @@ pub(crate) fn check_ready_teams(
             if let Some((object, module)) = reinforcement(list, queued.reinforcement_id) {
                 join_team(list, ctx, object, module)?;
             }
+            // `deleteInstance(team)`: `TeamInQueue::~TeamInQueue` activates
+            // the entry's team (`AIPlayer.cpp:3533-3534`), so a reinforcement
+            // entry starts a team still waiting in the ready queue.
+            ctx.teams.teams[team].set_active();
         } else {
             ctx.teams.teams[team].set_active();
             if is_skirmish(ctx, player) {

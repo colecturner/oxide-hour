@@ -513,3 +513,37 @@ fn a_stateless_reinforcement_counts_as_attacking() {
         assert!(ai_state(list, reinforcement).0.is_idle());
     });
 }
+
+#[test]
+fn a_reinforcement_entry_activates_its_team_when_deleted() {
+    with_game(|list, ctx, _human, computer| {
+        let ours = ctx.players.players[computer].default_team.unwrap();
+        // A team still waiting in the ready queue for its members to idle.
+        ctx.teams.teams[ours].active = false;
+        ctx.teams.teams[ours].created = false;
+        // A reinforcement whose unit was never built: no object answers its
+        // ID, so `checkReadyTeams` finds it all idle and deletes the entry.
+        ctx.players.players[computer]
+            .ai
+            .as_mut()
+            .expect("a computer player")
+            .team_ready_queue
+            .push(TeamInQueue {
+                team: ours,
+                reinforcement: true,
+                reinforcement_id: INVALID_ID,
+                frame_started: ctx.frame,
+                ..TeamInQueue::default()
+            });
+        update_objects(list, ctx).unwrap();
+
+        let ai = ctx.players.players[computer].ai.as_ref().unwrap();
+        assert!(ai.team_ready_queue.is_empty());
+        // `TeamInQueue::~TeamInQueue` activates the entry's team
+        // (`AIPlayer.cpp:3533-3534`), which then runs its OnCreate script.
+        // Retail crafted d5: the GLA tunnel guards start at frame 9058 this
+        // way, 88 frames before their own entry's minute runs out.
+        assert!(ctx.teams.teams[ours].active);
+        assert!(ctx.teams.teams[ours].created);
+    });
+}

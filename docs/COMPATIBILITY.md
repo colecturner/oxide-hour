@@ -9288,6 +9288,14 @@ validation are not ported.
      beyond that is not in range yet. d1: 5813 -> 8134. Test:
      lotus_capture_line_of_sight
      `a_target_beyond_the_searched_cells_is_not_yet_in_range`.
+301. TeamInQueue::~TeamInQueue activates its team (AIPlayer.cpp:3533-3534).
+     Ported for the reinforcement entry that checkReadyTeams deletes, and
+     for checkQueuedTeams' disband when the team is the player's default
+     team. d5: an unbuilt reinforcement entry for "GLA Behavior: Guard
+     Tunnel2" started that team at 9057 (OnCreate at 9058 ->
+     TEAM_GUARD_IN_TUNNEL_NETWORK). The port waited for the 60 s timeout
+     (9146). First divergence 9058 -> 10620. Test: reinforcement_join_team
+     `a_reinforcement_entry_activates_its_team_when_deleted`.
 
 ## Evidence and limitations
 
