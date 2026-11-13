@@ -1125,23 +1125,54 @@ pub fn draw_tooltip(
     }
 }
 
-/// Money and power along the top: `Money`, and `Energy`'s production and
-/// consumption.
-pub fn draw_resources(frame: &mut HudFrame, width: f32, money: u32, produced: i32, consumed: i32) {
-    let text = format!("${money}    POWER {produced}/{consumed}");
+/// The height of the money strip along the top.
+pub const RESOURCE_HEIGHT: f32 = 24.0;
+
+/// The money along the top (the power meter is `power::draw`).
+pub fn draw_resources(frame: &mut HudFrame, width: f32, money: u32) {
+    let text = format!("${money}");
     let scale = 2.0;
     let tw = HudFrame::text_width(&text, scale);
     let x = (width - tw) / 2.0;
-    frame.rect(x - 10.0, 0.0, tw + 20.0, 24.0, [0.05, 0.06, 0.08, 0.8]);
-    frame.text(x, 5.0, scale, &format!("${money}"), [1.0, 0.88, 0.3, 1.0]);
-    let power = format!("POWER {produced}/{consumed}");
-    let px = x + tw - HudFrame::text_width(&power, scale);
-    let c = if produced >= consumed {
-        [0.45, 1.0, 0.5, 1.0]
-    } else {
-        [1.0, 0.4, 0.35, 1.0]
-    };
-    frame.text(px, 5.0, scale, &power, c);
+    frame.rect(
+        x - 10.0,
+        0.0,
+        tw + 20.0,
+        RESOURCE_HEIGHT,
+        [0.05, 0.06, 0.08, 0.8],
+    );
+    frame.text(x, 5.0, scale, &text, [1.0, 0.88, 0.3, 1.0]);
+}
+
+/// A plain popup at `at` (kept on screen): the name centred, then the
+/// description's lines.
+pub fn draw_text_tip(
+    frame: &mut HudFrame,
+    at: [f32; 2],
+    name: &str,
+    description: &str,
+    width: f32,
+) {
+    let scale = 1.5;
+    let line = 13.0;
+    let inner = TOOLTIP_WIDTH - 10.0;
+    let lines: Vec<String> = description
+        .lines()
+        .flat_map(|l| wrap(l.trim(), scale, inner))
+        .collect();
+    let h = 8.0 + line * (1 + lines.len()) as f32 + 4.0;
+    let x = at[0].min(width - TOOLTIP_WIDTH - 4.0).max(4.0);
+    let y = at[1];
+    frame.rect(x, y, TOOLTIP_WIDTH, h, [0.02, 0.03, 0.05, 0.9]);
+    frame.frame(x, y, TOOLTIP_WIDTH, h, 1.0, [0.55, 0.6, 0.7, 0.9]);
+    let tw = HudFrame::text_width(name, scale);
+    let mut ty = y + 5.0;
+    frame.text(x + (TOOLTIP_WIDTH - tw) / 2.0, ty, scale, name, [1.0; 4]);
+    ty += line;
+    for l in &lines {
+        frame.text(x + 5.0, ty, scale, l, [0.9, 0.92, 0.95, 1.0]);
+        ty += line;
+    }
 }
 
 #[cfg(test)]

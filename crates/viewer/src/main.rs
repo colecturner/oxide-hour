@@ -23,6 +23,7 @@ mod picking;
 mod placement;
 mod play;
 mod play_audio;
+mod power;
 mod radar;
 mod render3d;
 mod responses;

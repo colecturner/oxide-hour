@@ -54,6 +54,7 @@ use crate::mouse_tip;
 use crate::picking::{box_select, ray_box, ray_sphere, HeightGrid, Ray, Vec3, View};
 use crate::placement::{self, Answer, Placement, Query};
 use crate::play_audio::{PlayAudio, VoiceQueue};
+use crate::power;
 use crate::radar::{self, Blip, RadarShroud};
 use crate::render3d::{look_at, mul, perspective, BoxInstance, ObjectLights, Renderer};
 use crate::responses::{Voice, VoiceEcho, VoicePlayer};
@@ -269,7 +270,9 @@ struct Snapshot {
     /// The moused-over object's tooltip (`createMouseoverHint`).
     tip: Option<mouse_tip::ObjectTip>,
     money: u32,
+    /// The human's `Energy::getProduction` and `getConsumption`.
     power: (i32, i32),
+    power_bar: Option<Arc<power::PowerBar>>,
     placement: Option<Answer>,
     /// `Player::hasRadar` for the human.
     has_radar: bool,
@@ -532,6 +535,8 @@ struct Loaders {
     scene: PlayScene,
     text: generals::Text,
     ammo_place: icons::AmmoPipPlace,
+    /// The human's side's power meter, loaded on the first frame.
+    power_bar: Option<Option<Arc<power::PowerBar>>>,
     /// Each outcome's window, loaded when the game ends.
     end_screens: HashMap<Outcome, Option<Arc<endgame::EndScreen>>>,
 }
@@ -678,9 +683,24 @@ fn snapshot(
         .first()
         .and_then(|&id| list.find(id))
         .filter(|&i| owner(ctx, &list.objects[i]) == frame.human);
+    // `Energy::getProduction` is zero while the power is sabotaged.
     let (money, power) = human.map_or((0, (0, 0)), |p| {
-        (p.money, (p.energy_production, p.energy_consumption))
+        let production = if ctx.frame < p.power_sabotaged_till_frame {
+            0
+        } else {
+            p.energy_production
+        };
+        (p.money, (production, p.energy_consumption))
     });
+    let power_bar = loaders
+        .power_bar
+        .get_or_insert_with(|| {
+            let side = human.map_or(String::new(), |p| {
+                String::from_utf8_lossy(&p.side).into_owned()
+            });
+            power::PowerBar::load(fs, &mut loaders.images, &side).map(Arc::new)
+        })
+        .clone();
     let placement = query.map(|q| placement::answer(q, list, ctx, fs, &mut loaders.library));
     let has_radar = human.is_some_and(|p| p.has_radar());
     let outcome = endgame::outcome(
@@ -782,6 +802,7 @@ fn snapshot(
         tip: None,
         money,
         power,
+        power_bar,
         placement,
     }
 }
@@ -902,6 +923,7 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
         text: generals::Text::load(&mut fs),
         end_screens: HashMap::new(),
         ammo_place: icons::AmmoPipPlace::load(&mut fs),
+        power_bar: None,
     };
     let mut audio = PlayAudio::start(
         &paths,
@@ -3297,6 +3319,12 @@ impl App {
         let construct_format = self
             .csf(b"CONTROLBAR:UnderConstructionDesc")
             .unwrap_or_else(|| "Building: %.0f%%".into());
+        let power_name = self
+            .csf(b"CONTROLBAR:Power")
+            .unwrap_or_else(|| "Power".into());
+        let power_format = self
+            .csf(b"CONTROLBAR:PowerDescription")
+            .unwrap_or_else(|| "Current Power: %d \\n Required Power: %d".into());
         let Some(latest) = &self.latest else {
             return frame;
         };
@@ -3376,13 +3404,31 @@ impl App {
             );
             y += 14.0;
         }
-        controlbar::draw_resources(
-            &mut frame,
-            view.width,
-            latest.money,
-            latest.power.0,
-            latest.power.1,
-        );
+        controlbar::draw_resources(&mut frame, view.width, latest.money);
+        // `W3DPowerDraw`: the scheme's window, at its scaled width and
+        // place across the screen but under the money at the top (this
+        // client's control bar is not retail's layout).
+        if let Some(bar) = &latest.power_bar {
+            let (pos, size) = bar.window([view.width, view.height]);
+            let pos = [pos[0], controlbar::RESOURCE_HEIGHT as i32 + 2];
+            let [x, y, w, h] = [pos[0], pos[1], size[0], size[1]].map(|v| v as f32);
+            frame.rect(x - 2.0, y - 2.0, w + 4.0, h + 4.0, [0.05, 0.06, 0.08, 0.8]);
+            frame.rect(x, y, w, h, [0.0, 0.0, 0.0, 0.9]);
+            power::draw(&mut frame, bar, pos, size, latest.power);
+            // The `PowerWindow` tooltip: `CONTROLBAR:Power` and its
+            // description, formatted with the production and consumption.
+            let c = self.cursor;
+            if c[0] >= x && c[0] < x + w && c[1] >= y - 2.0 && c[1] < y + h + 2.0 {
+                let description = power::description(&power_format, latest.power);
+                controlbar::draw_text_tip(
+                    &mut frame,
+                    [x, y + h + 6.0],
+                    &power_name,
+                    &description,
+                    view.width,
+                );
+            }
+        }
         self.layout = match &latest.bar {
             Some(bar) => {
                 let layout = controlbar::layout(bar, view.width, view.height);
