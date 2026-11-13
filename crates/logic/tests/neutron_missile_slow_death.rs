@@ -65,6 +65,16 @@ Object TestTarget
   GeometryMajorRadius = 5
   GeometryHeight = 10
 End
+Object TestSmallTarget
+  KindOf = VEHICLE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 4000
+    InitialHealth = 4000
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5
+  GeometryHeight = 10
+End
 Object TestToppleTarget
   KindOf = IMMOBILE
   Body = ActiveBody ModuleTag_Body
@@ -569,5 +579,46 @@ fn the_outer_radius_falloff_stops_at_the_minimum_damage() {
             assert!(frames < 500, "the missile never left the destroy list");
         }
         assert_eq!(health(&list.objects[target]), initial_health - 300.0);
+    });
+}
+
+#[test]
+fn the_blast_distance_sums_y_then_z_then_x_squared() {
+    with_game(None, |list, ctx| {
+        let d = neutron_data(ctx);
+        // `doBlast`'s inlined `forceVector.length()` adds y², z² and then
+        // x² (1.04 at 0x65e6a9). Only the sixth ring reaches this target
+        // (181.4 away in 2D), and at this offset the order changes the f32
+        // distance and with it the ring's falloff damage.
+        let missile = spawn(list, ctx, b"TestNeutronMissile", [100.0, 100.0, 50.0]);
+        let target = spawn(list, ctx, b"TestSmallTarget", [281.37, 101.11, 87.53]);
+        let (m, t) = (
+            list.objects[missile].position,
+            list.objects[target].position,
+        );
+        let (x, y, z) = (t[0] - m[0], t[1] - m[1], t[2] - m[2]);
+        let blast = d.blast_info[5];
+        let damage = |dist: f32| {
+            blast.max_damage
+                * (1.0
+                    - ((dist - blast.inner_radius)
+                        / (blast.outer_radius - blast.inner_radius + 0.01)))
+        };
+        let retail = (y * y + z * z + x * x).sqrt();
+        let in_order = (x * x + y * y + z * z).sqrt();
+        assert!(damage(retail) > blast.min_damage && retail < blast.outer_radius);
+        let initial_health = health(&list.objects[target]);
+        let expected = initial_health - damage(retail);
+        assert_ne!(expected, initial_health - damage(in_order));
+
+        ctx.frame = 1;
+        attempt_damage(list, ctx, missile, &lethal()).unwrap();
+        let mut frames = 0;
+        while list.is_live(missile) {
+            update_objects(list, ctx).expect("the neutron missile update is ported");
+            frames += 1;
+            assert!(frames < 500, "the missile never left the destroy list");
+        }
+        assert_eq!(health(&list.objects[target]), expected);
     });
 }

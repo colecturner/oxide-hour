@@ -8940,6 +8940,19 @@ validation are not ported.
      crates/logic/tests/partition_contact_removed.rs (fails without the
      fix). 18-13-02: first mismatch 33300 → none (all 360 CRC checks match,
      41032 frames).
+281. **Neutron missile blast distance sums y², z², x².**
+     `NeutronMissileSlowDeathBehavior::doBlast` (1.04 at 0x65e6a9) inlines
+     `forceVector.length()` as `sqrt(y*y + z*z + x*x)`, not in x, y, z
+     order. The falloff damage `maxDamage * (1 - (dist - inner) / (outer -
+     inner + 0.01f))` therefore takes a distance that can differ by one f32
+     ulp. In 12-11-35 a neutron missile's sixth ring dealt 2138.0388
+     (retail) instead of 2138.0391 to GLAArmsDealer 159 at frame 79757,
+     which left its health 8 ulps off (0x43C63C48 against 0x43C63C40). The
+     port now sums in retail's order. Regression test:
+     `neutron_missile_slow_death.rs`
+     `the_blast_distance_sums_y_then_z_then_x_squared`, which fails with the
+     old order. 12-11-35: first mismatch was 79800 (recorded 79811); the
+     replay now matches to its end (991 CRC checks).
 
 ## Evidence and limitations
 

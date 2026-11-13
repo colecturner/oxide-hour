@@ -558,7 +558,9 @@ fn do_neutron_blast(
             blast.topple_speed,
             TOPPLE_OPTIONS_NO_BOUNCE | TOPPLE_OPTIONS_NO_FX,
         )?;
-        let dist = (force[0] * force[0] + force[1] * force[1] + force[2] * force[2]).sqrt();
+        // `forceVector.length()`, inlined: retail sums y², z², then x²
+        // (`doBlast` at 0x65e6a9 in 1.04).
+        let dist = (force[1] * force[1] + force[2] * force[2] + force[0] * force[0]).sqrt();
         let mut amount = if dist <= blast.inner_radius {
             blast.max_damage
         } else {
