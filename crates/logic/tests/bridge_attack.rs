@@ -245,6 +245,16 @@ Object BridgeTarget
   GeometryMinorRadius = 2.0
   GeometryHeight = 0.0
 End
+Object TallTarget
+  KindOf = STRUCTURE IMMOBILE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 1000.0
+    InitialHealth = 1000.0
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 10.0
+  GeometryHeight = 30.0
+End
 Object BridgeBlocker
   KindOf = STRUCTURE IMMOBILE
   Body = ActiveBody ModuleTag_Body
@@ -532,18 +542,50 @@ fn contact_weapon_against_a_bridge_requires_a_collision() {
         let shooter = spawn(list, ctx, b"ContactShooter", own, [128.0, 100.0, 0.0]);
         // Point 1 is (120, 100) and the bridge object is there too.
         let bridge = spawn_bridge(list, ctx, theirs, [120.0, 100.0, 0.0], bridge_info());
+        // The collision is looked up in the partition.
+        iron_dunes_logic::partition::update(list, ctx).unwrap();
         let key = weapon_key(ctx, b"ContactGun");
-        let gun = weapon(ctx, key);
+        let gun = weapon(ctx, key).clone();
         // 3 inside the bridge's bounds is in range (the range is 7.5), but
         // the five-radius body's edge is at x = 123 and the box's at 122.
         assert!(
-            !is_within_attack_range(list, ctx, shooter, bridge, gun).unwrap(),
+            !is_within_attack_range(list, ctx, shooter, bridge, &gun).unwrap(),
             "in range but not touching"
         );
         set_position(list, ctx, shooter, [125.0, 100.0, 0.0]).unwrap();
+        iron_dunes_logic::partition::update(list, ctx).unwrap();
         assert!(
-            is_within_attack_range(list, ctx, shooter, bridge, gun).unwrap(),
+            is_within_attack_range(list, ctx, shooter, bridge, &gun).unwrap(),
             "the five-radius body overlaps the two-radius box"
+        );
+    });
+}
+
+#[test]
+fn contact_weapon_collision_is_found_within_the_bounding_sphere_in_3d() {
+    with_game(|list, ctx, own, theirs| {
+        // The target stands 5 above the shooter. Its cylinder overlaps the
+        // shooter's in 2D (14 < 5 + 10) and in height, so the range check
+        // passes, but `iteratePotentialCollisions` (use2D = false) measures
+        // from the shooter's bare position to the target's sphere centre at
+        // z = 20: sqrt(14^2 + 20^2) - 15 = 9.41 is beyond 5 * 1.1.
+        let shooter = spawn(list, ctx, b"ContactShooter", own, [100.0, 100.0, 0.0]);
+        let target = spawn(list, ctx, b"TallTarget", theirs, [114.0, 100.0, 5.0]);
+        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        assert_eq!(list.objects[target].position, [114.0, 100.0, 5.0]);
+        assert_eq!(list.objects[shooter].position, [100.0, 100.0, 0.0]);
+        let key = weapon_key(ctx, b"ContactGun");
+        let gun = weapon(ctx, key).clone();
+        assert!(
+            !is_within_attack_range(list, ctx, shooter, target, &gun).unwrap(),
+            "overlapping, but outside the 3D search sphere"
+        );
+        // Right below its centre, sqrt(0 + 20^2) - 15 = 5 is within 5.5.
+        set_position(list, ctx, shooter, [114.0, 100.0, 0.0]).unwrap();
+        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        assert!(
+            is_within_attack_range(list, ctx, shooter, target, &gun).unwrap(),
+            "within the 3D search sphere and colliding"
         );
     });
 }

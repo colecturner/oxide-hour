@@ -8814,6 +8814,31 @@ validation are not ported.
      rng window bgold-rng44700 matches every draw and per-frame CRC through
      44804. Golden's first recorded mismatch moves from 44800 (recorded
      44837) to 49300 (recorded 49328).
+276. A contact weapon's collision is looked up in 3D from the bare position.
+     `Weapon::isWithinAttackRange` against a structure with a contact weapon
+     (attack range under a pathfind cell plus a quarter) adds a collision
+     check: it walks
+     `PartitionManager::iteratePotentialCollisions(source->getPosition(),
+     source->getGeometryInfo(), 0.0f)` and accepts only the target. The call
+     omits `use2D`, whose default is `false`. So `getClosestObjects`
+     searches with `FROM_BOUNDINGSPHERE_3D` from the source's bare position,
+     with no object, out to 1.1 times the source's bounding-sphere radius.
+     That distance runs to the target's bounding-sphere centre (its position
+     plus `getZDeltaToCenterPosition`) less only the target's sphere radius.
+     Only objects inside that sphere reach `PartitionFilterWouldCollide`
+     (the z overlap, then the 2D shape test). The port tested the two
+     geometries directly. That accepted a target whose footprint overlaps
+     the source's but which stands higher. In 15-07-24, terrorist 14133
+     attack-moved up a slope to Patriot battery 11296. At 27741 its
+     10-radius cylinder overlapped the Patriot's 12-radius one in 2D (21.77
+     < 22). But the Patriot's centre was 12.6 above the terrorist's feet:
+     sqrt(21.77² + 12.64²) − 12 = 13.2, beyond 10 × 1.1. Retail kept
+     approaching. Its approach succeeded at 27744 and it detonated at 27746.
+     The port fired at 27742. The port now asks `potential_collisions` (the
+     existing port of `iteratePotentialCollisions`) with `use_2d = false`,
+     as `Weapon` does. Tests that call the range check must have the objects
+     in the partition. 15-07-24's first recorded mismatch moves from 27800
+     (recorded 27811) to 32500 (recorded 32511, 325 CRC checks).
 
 ## Evidence and limitations
 

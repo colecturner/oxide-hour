@@ -597,7 +597,7 @@ pub fn is_within_attack_range(
             &ctx.things.templates[list.objects[target].template],
             "STRUCTURE",
         )
-        && !contact_collision(list, source, target)
+        && !contact_collision(list, source, target)?
     {
         return Ok(false);
     }
@@ -637,21 +637,14 @@ fn is_within_attack_range_from(
 
 /// `PartitionManager::iteratePotentialCollisions` at a source, asked whether
 /// it may hit one target: the source's geometry at its position, unrotated,
-/// against the target's at its own.
-fn contact_collision(list: &ObjectList, source: usize, target: usize) -> bool {
+/// against the objects within 1.1 times its bounding sphere. `Weapon` takes
+/// the default `use2D = false`, so that range is measured in 3D from the
+/// bare position to the target's bounding-sphere centre: a structure on
+/// higher ground may be out of it even when the cylinders overlap.
+fn contact_collision(list: &ObjectList, source: usize, target: usize) -> io::Result<bool> {
     let s = &list.objects[source];
-    let t = &list.objects[target];
-    let from = crate::collide::CollideInfo {
-        position: s.position,
-        geom: s.geometry,
-        angle: 0.0,
-    };
-    let to = crate::collide::CollideInfo {
-        position: t.position,
-        geom: t.geometry,
-        angle: t.orientation,
-    };
-    crate::collide::geom_collides_with_geom(&from, &to)
+    let them = crate::ai_player::potential_collisions(list, s.geometry, s.position, 0.0, false)?;
+    Ok(them.contains(&target))
 }
 
 /// `Object::getAbleToAttackSpecificObject` for a new target, as
