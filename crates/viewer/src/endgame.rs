@@ -13,6 +13,7 @@
 use crate::controlbar::ImageLoader;
 use crate::hud::{HudFrame, ImageRef};
 use iron_dunes_formats::vfs::FileSystem;
+use iron_dunes_logic::script_engine::ScriptEngine;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Outcome {
@@ -46,6 +47,25 @@ pub fn outcome(single_alliance_remaining: bool, human_defeated: bool) -> Option<
     } else {
         None
     }
+}
+
+/// A single player mission's outcome: no `VictoryConditions` run outside
+/// a multiplayer game, so only the map's scripts end it, by `VICTORY` or
+/// `DEFEAT` (`doVictory`, `doDefeat`), which start the end-game timer
+/// whose end clears the game for the score screen. `LOCALDEFEAT` leaves
+/// the game running and ends nothing.
+pub fn script_outcome(scripts: Option<&ScriptEngine>) -> Option<Outcome> {
+    let scripts = scripts?;
+    if scripts.end_game_timer < 0 {
+        return None;
+    }
+    scripts.victorious.map(|won| {
+        if won {
+            Outcome::Victory
+        } else {
+            Outcome::Defeat
+        }
+    })
 }
 
 /// `GAME_COLOR_UNDEFINED`: white at zero alpha.

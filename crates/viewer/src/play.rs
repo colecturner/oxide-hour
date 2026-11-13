@@ -85,8 +85,8 @@ use iron_dunes_logic::partition::CellShroudStatus;
 use iron_dunes_logic::player::Relationship;
 use iron_dunes_logic::weapon::WeaponStatus;
 use iron_dunes_tools::headless::{
-    run_skirmish_game, run_skirmish_with, GameSetup, InstallPaths, LiveFrame, ScenarioOptions,
-    Seat, SkirmishGame, SkirmishOptions,
+    run_campaign_game, run_skirmish_game, run_skirmish_with, CampaignGame, GameSetup, InstallPaths,
+    LiveFrame, ScenarioOptions, Seat, SkirmishGame, SkirmishOptions,
 };
 use iron_dunes_viewer::{player_rgb, Image, MAP_XY_FACTOR};
 use std::collections::{HashMap, HashSet};
@@ -169,6 +169,9 @@ pub struct PlayArgs {
     /// The shell's game, from its `GameInfo`, in place of the command
     /// line's sides.
     pub skirmish: Option<Box<SkirmishGame>>,
+    /// A single player mission (`--campaign`, or the shell's campaign and
+    /// challenge menus) in place of a skirmish.
+    pub campaign: Option<CampaignGame>,
     /// Logic frames a second: the shell's game speed, else 30.
     pub fps: u32,
 }
@@ -340,6 +343,9 @@ struct Snapshot {
     drawables: Vec<input::DrawableRef>,
     /// `Radar::getLastEventLoc`, from the audio engine's radar events.
     last_radar_event: Option<[f32; 2]>,
+    /// The local player's `getSkillPoints`, which a campaign carries to
+    /// its next mission (`initSinglePlayer`).
+    rank_points: i32,
 }
 
 struct Control {
@@ -394,6 +400,11 @@ struct Shared {
     /// The game playing as `TheSkirmishGameInfo` is once it started: its
     /// random sides, colours and start spots resolved, for a restart.
     restart_game: Mutex<Option<SkirmishGame>>,
+    /// The single player mission playing.
+    campaign: Mutex<Option<CampaignGame>>,
+    /// The score screen's `ButtonContinue`: the mission
+    /// `startNextCampaignGame` starts once this game has ended.
+    next_campaign: Mutex<Option<CampaignGame>>,
 }
 
 /// `OBJECT_STATUS_SOLD`.
@@ -592,6 +603,9 @@ struct Loaders {
     power_bar: Option<Option<Arc<power::PowerBar>>>,
     /// Each outcome's window, loaded when the game ends.
     end_screens: HashMap<Outcome, Option<Arc<endgame::EndScreen>>>,
+    /// A single player mission: its scripts decide it, and its score
+    /// screen shows the local player alone.
+    campaign: bool,
 }
 
 fn snapshot(
@@ -622,6 +636,12 @@ fn snapshot(
     let huge_vehicle = kind_bit("HUGE_VEHICLE");
     let no_heal_icon = kind_bit("NO_HEAL_ICON");
     let place = loaders.ammo_place;
+    if loaders.names.is_none() && loaders.campaign {
+        // A mission's players keep the map's display names.
+        let names = ctx.players.players.iter();
+        let names = names.map(|p| String::from_utf16_lossy(&p.display_name));
+        loaders.names = Some(names.collect());
+    }
     if loaders.names.is_none() {
         let names = player_names(
             ctx,
@@ -635,6 +655,7 @@ fn snapshot(
     let names = loaders.names.clone().unwrap_or_default();
     let names = &names;
     let human = ctx.players.players.get(frame.human);
+    let rank_points = human.map_or(0, |p| p.skill_points);
     let mut objects = Vec::new();
     let mut computer = Vec::new();
     for &index in &list.registered {
@@ -793,14 +814,18 @@ fn snapshot(
         .clone();
     let placement = query.map(|q| placement::answer(q, list, ctx, fs, &mut loaders.library));
     let has_radar = human.is_some_and(|p| p.has_radar());
-    let outcome = endgame::outcome(
-        ctx.players.single_alliance_remaining,
-        ctx.players
-            .is_defeated
-            .get(frame.human)
-            .copied()
-            .unwrap_or(false),
-    );
+    let outcome = if loaders.campaign {
+        endgame::script_outcome(list.scripts.as_deref())
+    } else {
+        endgame::outcome(
+            ctx.players.single_alliance_remaining,
+            ctx.players
+                .is_defeated
+                .get(frame.human)
+                .copied()
+                .unwrap_or(false),
+        )
+    };
     let end_screen = outcome.and_then(|o| {
         let images = &mut loaders.images;
         loaders
@@ -880,7 +905,8 @@ fn snapshot(
         None
     };
     let scores = if score_screen.is_some() {
-        score_rows(ctx, names, &mut loaders.images, fs)
+        let only = loaders.campaign.then_some(frame.human);
+        score_rows(ctx, names, only, &mut loaders.images, fs)
     } else {
         Vec::new()
     };
@@ -890,6 +916,7 @@ fn snapshot(
         team_views,
         drawables,
         last_radar_event: None,
+        rank_points,
         waypoints,
         rallies,
         defeated,
@@ -979,20 +1006,30 @@ fn player_name(names: &[String], player: usize) -> String {
 fn score_rows(
     ctx: &NewObjectContext<'_>,
     names: &[String],
+    only: Option<usize>,
     images: &mut ImageLoader,
     fs: &mut FileSystem,
 ) -> Vec<score::Row> {
     let mut rows = Vec::new();
     for slot in 0..score::MAX_SLOTS {
         let wanted = format!("player{slot}");
-        let Some((index, p)) = ctx
-            .players
-            .players
-            .iter()
-            .enumerate()
-            .take(ctx.players.player_count)
-            .find(|(_, p)| ctx.name_keys.key_to_name(p.name_key) == Some(wanted.as_bytes()))
-        else {
+        let found = match only {
+            // `grabSinglePlayerInfo`: the local player alone, first.
+            Some(local) => ctx
+                .players
+                .players
+                .get(local)
+                .filter(|_| slot == 0)
+                .map(|p| (local, p)),
+            None => ctx
+                .players
+                .players
+                .iter()
+                .enumerate()
+                .take(ctx.players.player_count)
+                .find(|(_, p)| ctx.name_keys.key_to_name(p.name_key) == Some(wanted.as_bytes())),
+        };
+        let Some((index, p)) = found else {
             continue;
         };
         let k = &p.score_keeper;
@@ -1205,6 +1242,39 @@ fn take_restart(shared: &Shared) -> bool {
     true
 }
 
+/// The score screen's `ButtonContinue` asked for the next (or the same)
+/// mission: the ended game's state goes as a restart's does.
+fn take_next_campaign(shared: &Shared) -> Option<CampaignGame> {
+    if lock(&shared.control).quit {
+        return None;
+    }
+    let next = lock(&shared.next_campaign).take()?;
+    lock(&shared.control).restart = true;
+    take_restart(shared).then_some(next)
+}
+
+/// [`run_logic`], then for a single player game each mission the score
+/// screen continues to, and the quit menu's restarts of it; the
+/// summaries joined.
+fn run_chain(
+    args: &mut PlayArgs,
+    shared: &Shared,
+    proxy: &EventLoopProxy<()>,
+) -> io::Result<String> {
+    let mut played = Vec::new();
+    loop {
+        played.push(run_logic(args, shared, proxy)?);
+        if let Some(next) = take_next_campaign(shared) {
+            args.campaign = Some(next);
+            continue;
+        }
+        if args.campaign.is_some() && take_restart(shared) {
+            continue;
+        }
+        return Ok(played.join("\n"));
+    }
+}
+
 /// The ended game waits for its score screen to be left (or a quit).
 fn wait_to_leave(shared: &Shared) {
     loop {
@@ -1303,7 +1373,13 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
         end_screens: HashMap::new(),
         ammo_place: icons::AmmoPipPlace::load(&mut fs),
         power_bar: None,
+        campaign: args.campaign.is_some(),
     };
+    *lock(&shared.campaign) = args.campaign.clone();
+    if args.campaign.is_some() {
+        // The quit menu restarts a mission from its own game.
+        *lock(&shared.restart_game) = None;
+    }
     let mut audio = PlayAudio::start(
         &paths,
         args.audio,
@@ -1401,7 +1477,12 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
         for message in messages {
             frame.commands.append(message);
         }
-        if args.debug_kill_enemy == Some(frame.ctx.frame) {
+        if args.debug_kill_enemy == Some(frame.ctx.frame) && args.campaign.is_some() {
+            // A mission ends only by its scripts: `DEMO_WIN`'s
+            // `debugVictory` runs their `VICTORY`.
+            eprintln!("debug: instant win at frame {}", frame.ctx.frame);
+            iron_dunes_logic::script_engine::debug_victory(frame.list, frame.ctx)?;
+        } else if args.debug_kill_enemy == Some(frame.ctx.frame) {
             // The computers resign as quitting players do: each one's own
             // `MSG_SELF_DESTRUCT(transferAssets = false)`.
             let mut quitting = vec![frame.computer];
@@ -1476,9 +1557,10 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
         }
         Ok(true)
     };
-    let summary = match &args.skirmish {
-        Some(game) => run_skirmish_game(&paths, game, on_frame),
-        None => run_skirmish_with(&paths, &options, &args.game_setup, on_frame),
+    let summary = match (&args.campaign, &args.skirmish) {
+        (Some(game), _) => run_campaign_game(&paths, game, on_frame),
+        (None, Some(game)) => run_skirmish_game(&paths, game, on_frame),
+        (None, None) => run_skirmish_with(&paths, &options, &args.game_setup, on_frame),
     };
     if let Some(audio) = audio {
         audio.finish();
@@ -1954,9 +2036,56 @@ struct App {
     /// `--record`, and the frames it takes.
     recorder: Option<crate::watch3d::Recorder>,
     record_frames: Vec<(u32, u32)>,
+    /// `Campaign.ini` and the challenge generals, for the score screen's
+    /// next mission.
+    campaigns: crate::campaign::Campaigns,
 }
 
 impl App {
+    /// A finished single player mission's `ButtonContinue`
+    /// (`finishSinglePlayerInit`), once its outcome is known.
+    fn campaign_continue(&self) -> Option<crate::campaign::Continue> {
+        let game = lock(&self.shared.campaign).clone()?;
+        let latest = self.latest.as_ref()?;
+        let victorious = latest.outcome? == Outcome::Victory;
+        Some(crate::campaign::Continue::after(
+            &self.campaigns,
+            &game,
+            victorious,
+            latest.rank_points,
+        ))
+    }
+
+    /// The `ButtonContinue` label, fetched.
+    fn continue_label(&self) -> Option<String> {
+        let label = self.campaign_continue()?.label()?;
+        Some(match &self.text {
+            Some(t) => String::from_utf16_lossy(&t.fetch(label).0),
+            None => String::from_utf8_lossy(label).into_owned(),
+        })
+    }
+
+    /// `ButtonContinue`: `startNextCampaignGame` with the next mission, or
+    /// the same one again after a defeat. The logic thread starts it once
+    /// this game has gone.
+    fn continue_campaign(&mut self) {
+        let Some(game) = self.campaign_continue().and_then(|c| c.game().cloned()) else {
+            return;
+        };
+        eprintln!(
+            "score screen: {} mission {} next",
+            String::from_utf8_lossy(&game.campaign),
+            game.mission
+        );
+        *lock(&self.shared.next_campaign) = Some(game);
+        lock(&self.shared.control).leave = true;
+        self.reset_game_state();
+        if let Some(mut setup) = self.parked_setup.take() {
+            setup.starting = true;
+            self.setup = Some(setup);
+        }
+    }
+
     fn fail(&mut self, error: io::Error, event_loop: &ActiveEventLoop) {
         self.error = Some(error);
         lock(&self.shared.control).quit = true;
@@ -4081,7 +4210,15 @@ impl App {
         let score_shown =
             (latest.outcome.is_some() || latest.exited) && lock(&self.shared.status).grace_done;
         if let (true, Some(screen)) = (score_shown, latest.score_screen.as_deref()) {
-            score::draw(&mut frame, screen, &latest.scores, view.width, view.height);
+            let label = self.continue_label();
+            score::draw(
+                &mut frame,
+                screen,
+                &latest.scores,
+                view.width,
+                view.height,
+                label.as_deref(),
+            );
         } else if let Some(outcome) = latest.outcome {
             endgame::draw(
                 &mut frame,
@@ -4431,6 +4568,15 @@ impl App {
                 }
             }
             if self.end_check && (self.ended.is_some() || self.exited) {
+                // A mission's score screen continues to the next mission,
+                // which is played to its end.
+                let next = self.campaign_continue().and_then(|c| c.game().cloned());
+                if !self.replayed && next.is_some() {
+                    self.replayed = true;
+                    eprintln!("debug: the score screen continues");
+                    self.continue_campaign();
+                    return Ok(());
+                }
                 // Under the shell the first game's score screen goes back to
                 // the main menu and a second game is played to its end.
                 if !self.replayed && self.parked_setup.is_some() {
@@ -4731,7 +4877,14 @@ impl ApplicationHandler for App {
             && lock(&self.shared.status).grace_done
         {
             self.end_captured = true;
-            self.capture = Some(self.screenshot.clone().unwrap_or_default());
+            let path = self.screenshot.clone().unwrap_or_default();
+            // The continued mission's picture keeps the first one's.
+            let continued = self.replayed && lock(&self.shared.campaign).is_some();
+            self.capture = Some(if continued {
+                suffixed(&path, "next")
+            } else {
+                path
+            });
         }
         if let (Some(message), Some(game)) = (&finished, &mut self.game) {
             // The logic stopped under the scripted game: that is its end.
@@ -4877,15 +5030,24 @@ impl ApplicationHandler for App {
                 ..
             } if self.score_shown() && !self.scripted() => {
                 let size = self.renderer.as_ref().map(|r| r.size());
+                let label = self.continue_label();
                 let pressed = match (&self.latest, size) {
                     (Some(latest), Some((w, h))) => latest.score_screen.as_deref().and_then(|s| {
-                        score::button_at(s, self.cursor, w as f32, h as f32).map(str::to_owned)
+                        score::button_at(s, self.cursor, w as f32, h as f32, label.as_deref())
+                            .map(str::to_owned)
                     }),
                     _ => None,
                 };
-                if pressed.as_deref() == Some("ButtonOk") {
-                    self.ui_sound("GUIClick");
-                    self.leave_score_screen(event_loop);
+                match pressed.as_deref() {
+                    Some("ButtonOk") => {
+                        self.ui_sound("GUIClick");
+                        self.leave_score_screen(event_loop);
+                    }
+                    Some("ButtonContinue") => {
+                        self.ui_sound("GUIClick");
+                        self.continue_campaign();
+                    }
+                    _ => {}
                 }
             }
             WindowEvent::MouseWheel { delta, .. }
@@ -5031,6 +5193,8 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         mouseover: Mutex::new(None),
         setup: Mutex::new(None),
         restart_game: Mutex::new(None),
+        campaign: Mutex::new(None),
+        next_campaign: Mutex::new(None),
     });
     let autotest = args.autotest.map(|frames| Autotest {
         frames,
@@ -5085,6 +5249,26 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         crate::menus::Menus::new(fs.as_mut())
     };
     crate::audio::set_volumes(menus.settings.volumes);
+    let campaigns = InstallPaths::from_env()
+        .and_then(|p| FileSystem::open(&p.game, p.base.as_deref()))
+        .map(|mut fs| crate::campaign::Campaigns::load(&mut fs))
+        .unwrap_or_default();
+    // A challenge campaign without --general plays as the general whose
+    // campaign it is.
+    let mut args = args;
+    if let Some(game) = &mut args.campaign {
+        let challenge = campaigns
+            .manager
+            .find(&game.campaign)
+            .is_some_and(|c| c.is_challenge_campaign);
+        if challenge && game.general.is_none() {
+            game.general = campaigns
+                .generals
+                .position
+                .iter()
+                .position(|p| p.campaign.eq_ignore_ascii_case(&game.campaign));
+        }
+    }
     let screenshot = args.screenshot.clone();
     let (record, record_frames) = (args.record.clone(), args.record_frames.clone());
     let end_check = args.debug_kill_enemy.is_some();
@@ -5106,7 +5290,7 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
                     // The quit menu's restart plays the command line's game
                     // again.
                     let result = loop {
-                        let result = run_logic(&args, &shared, &proxy);
+                        let result = run_chain(&mut args, &shared, &proxy);
                         if result.is_err() || !take_restart(&shared) {
                             break result;
                         }
@@ -5128,8 +5312,9 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
                     if take_restart(&shared) {
                         let game = lock(&shared.restart_game).take();
                         if let Some(game) = game {
+                            args.campaign = None;
                             args.skirmish = Some(Box::new(game));
-                            match run_logic(&args, &shared, &proxy) {
+                            match run_chain(&mut args, &shared, &proxy) {
                                 Ok(summary) => played.push(summary),
                                 Err(error) => break Err(error),
                             }
@@ -5158,8 +5343,9 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
                     args.map =
                         Some(String::from_utf8_lossy(&choice.game.game_info.map).into_owned());
                     args.fps = choice.fps;
+                    args.campaign = choice.campaign;
                     args.skirmish = Some(Box::new(choice.game));
-                    match run_logic(&args, &shared, &proxy) {
+                    match run_chain(&mut args, &shared, &proxy) {
                         Ok(summary) => played.push(summary),
                         Err(error) => break Err(error),
                     }
@@ -5256,6 +5442,7 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         views: [None; 8],
         recorder: record.map(crate::watch3d::Recorder::new),
         record_frames,
+        campaigns,
     };
     event_loop
         .run_app(&mut app)

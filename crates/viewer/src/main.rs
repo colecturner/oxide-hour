@@ -5,6 +5,7 @@
 mod anim2d;
 mod animate;
 mod audio;
+mod campaign;
 mod context;
 mod context_test;
 mod controlbar;
@@ -102,6 +103,8 @@ and prints each second's peak and RMS level. --live also plays it.
       [--debug-kill-enemy <frame>] [--generals-shot <frame>]
       [--no-audio] [--no-music] [--audio-wav <file.wav>]
       [--record <file.mp4> [--record-frames <a-b,c-d...>]]
+  iron-dunes-viewer play --campaign <USA|GLA|China|CHALLENGE_n>[:<mission>]
+      [--general <n>] [--difficulty easy|normal|hard] [options as above]
   iron-dunes-viewer play --list-maps
 
 A live 1v1 skirmish in 3D: you are player 1 against one computer player
@@ -149,7 +152,13 @@ checking each step (exit 0 or 1); --screenshot saves the picture at the
 end, plus -ghost, -hud and -radar pictures on the way.
 --debug-kill-enemy (a test) has the computer resign at <frame> through
 its own MSG_SELF_DESTRUCT, waits for VICTORY, saves --screenshot and
-exits 0 on a victory.
+exits 0 on a victory; in a mission it is the debug build's DEMO_WIN,
+which runs the scripts' VICTORY.
+--campaign plays a single player mission of Campaign.ini (the first,
+or the 0-based <mission>) with its map's scripts; a Generals' Challenge
+campaign (CHALLENGE_0..) plays as --general <n> (0-based in
+ChallengeMode.ini, default the campaign's own general). The score
+screen's continue starts the next mission, or retries a lost one.
 
   iron-dunes-viewer context-test [--map <name>] [--seed <n>]
 
@@ -232,8 +241,11 @@ fn parse_play(args: &[String]) -> Result<play::PlayArgs, String> {
         record_frames: Vec::new(),
         game_setup: iron_dunes_tools::headless::GameSetup::default(),
         skirmish: None,
+        campaign: None,
         fps: 30,
     };
+    let mut campaign: Option<(String, usize)> = None;
+    let mut general = None;
     let mut i = 1;
     while i < args.len() {
         if args[i] == "--setup" {
@@ -275,9 +287,32 @@ fn parse_play(args: &[String]) -> Result<play::PlayArgs, String> {
             "--generals-shot" => parsed.generals_shot = Some(number(args, i)? as u32),
             "--record" => parsed.record = Some(PathBuf::from(value)),
             "--record-frames" => parsed.record_frames = frame_ranges(value)?,
+            "--campaign" => {
+                let (name, mission) = match value.split_once(':') {
+                    Some((name, mission)) => (
+                        name,
+                        mission
+                            .parse()
+                            .map_err(|_| "--campaign <name>:<mission number>")?,
+                    ),
+                    None => (value.as_str(), 0),
+                };
+                campaign = Some((name.to_owned(), mission));
+            }
+            "--general" => general = Some(number(args, i)? as usize),
             _ => return Err(USAGE.into()),
         }
         i += 2;
+    }
+    if let Some((name, mission)) = campaign {
+        parsed.campaign = Some(iron_dunes_tools::headless::CampaignGame {
+            campaign: name.into_bytes(),
+            mission,
+            difficulty: parsed.difficulty,
+            rank_points: 0,
+            general,
+        });
+        parsed.setup = false;
     }
     if parsed.speed <= 0.0 {
         return Err("--speed must be positive".into());

@@ -31,7 +31,7 @@ use iron_dunes_formats::game_info::{
 };
 use iron_dunes_formats::ini::LoadType;
 use iron_dunes_formats::vfs::FileSystem;
-use iron_dunes_tools::headless::SkirmishGame;
+use iron_dunes_tools::headless::{CampaignGame, SkirmishGame};
 
 /// The HUD texture id of the selected map's preview.
 pub const PREVIEW_TEXTURE: u32 = 0xFFFE_0001;
@@ -70,6 +70,8 @@ pub struct Choice {
     pub game: SkirmishGame,
     /// Frames a second: the game speed slider, 1000 for unlimited.
     pub fps: u32,
+    /// A single player mission, which plays in place of the skirmish.
+    pub campaign: Option<CampaignGame>,
 }
 
 /// What a click or key asks for.
@@ -749,6 +751,7 @@ impl Setup {
                 local_slot: 0,
             },
             fps: fps as u32,
+            campaign: None,
         })
     }
 

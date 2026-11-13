@@ -216,12 +216,28 @@ fn draw_button(frame: &mut HudFrame, win: &Window, r: [i32; 4], h: f32) {
     );
 }
 
+/// Whether a single player screen shows the window: `finishSinglePlayerInit`
+/// shows `ButtonContinue` with its label (`continue_label`), which a
+/// skirmish hides.
+fn hidden(name: &str, continue_label: Option<&str>) -> bool {
+    if name == "ButtonContinue" && continue_label.is_some() {
+        return false;
+    }
+    HIDDEN_IN_SKIRMISH.contains(&name)
+}
+
 /// The shown push button under `p`, by its short name.
-pub fn button_at(screen: &ScoreScreen, p: [f32; 2], width: f32, height: f32) -> Option<&str> {
+pub fn button_at<'a>(
+    screen: &'a ScoreScreen,
+    p: [f32; 2],
+    width: f32,
+    height: f32,
+    continue_label: Option<&str>,
+) -> Option<&'a str> {
     screen.windows.iter().rev().find_map(|win| {
         let w = &win.wnd;
         let name = short(w);
-        if w.kind != "PUSHBUTTON" || w.hidden || HIDDEN_IN_SKIRMISH.contains(&name) {
+        if w.kind != "PUSHBUTTON" || w.hidden || hidden(name, continue_label) {
             return None;
         }
         let [x0, y0, x1, y1] = scaled_rect(w, width, height).map(|v| v as f32);
@@ -229,13 +245,21 @@ pub fn button_at(screen: &ScoreScreen, p: [f32; 2], width: f32, height: f32) -> 
     })
 }
 
-/// The skirmish score screen over the whole display.
-pub fn draw(frame: &mut HudFrame, screen: &ScoreScreen, rows: &[Row], width: f32, height: f32) {
+/// The score screen over the whole display; a single player game's
+/// `ButtonContinue` reads `continue_label`.
+pub fn draw(
+    frame: &mut HudFrame,
+    screen: &ScoreScreen,
+    rows: &[Row],
+    width: f32,
+    height: f32,
+    continue_label: Option<&str>,
+) {
     let ordered = order(rows.to_vec());
     for win in &screen.windows {
         let w = &win.wnd;
         let name = short(w);
-        if w.hidden || HIDDEN_IN_SKIRMISH.contains(&name) {
+        if w.hidden || hidden(name, continue_label) {
             continue;
         }
         let r = scaled_rect(w, width, height);
@@ -290,6 +314,12 @@ pub fn draw(frame: &mut HudFrame, screen: &ScoreScreen, rows: &[Row], width: f32
             }
         }
         match w.kind.as_str() {
+            "PUSHBUTTON" if name == "ButtonContinue" => {
+                // `GadgetButtonSetText`.
+                let mut labelled = win.clone();
+                labelled.text = continue_label.unwrap_or_default().to_owned();
+                draw_button(frame, &labelled, r, height)
+            }
             "PUSHBUTTON" => draw_button(frame, win, r, height),
             "STATICTEXT" => draw_text(frame, w, r, shown.text, shown.colour, height),
             _ => {
