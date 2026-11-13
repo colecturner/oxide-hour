@@ -11,6 +11,7 @@ mod cursor;
 mod effects;
 mod endgame;
 mod font;
+mod generals;
 mod hud;
 mod input;
 mod models;
@@ -89,7 +90,7 @@ and prints each second's peak and RMS level. --live also plays it.
   iron-dunes-viewer play [--map <name>] [--faction <F>] [--ai-faction <F>]
       [--difficulty easy|normal|hard] [--seed <n>] [--speed <x>]
       [--autotest <frames>] [--game-test <frames>] [--screenshot <file.png>]
-      [--debug-kill-enemy <frame>]
+      [--debug-kill-enemy <frame>] [--generals-shot <frame>]
       [--no-audio] [--no-music] [--audio-wav <file.wav>]
   iron-dunes-viewer play --list-maps
 
@@ -202,6 +203,7 @@ fn parse_play(args: &[String]) -> Result<play::PlayArgs, String> {
         audio: true,
         audio_wav: None,
         music: true,
+        generals_shot: None,
     };
     let mut i = 1;
     while i < args.len() {
@@ -235,6 +237,7 @@ fn parse_play(args: &[String]) -> Result<play::PlayArgs, String> {
             "--screenshot" => parsed.screenshot = Some(PathBuf::from(value)),
             "--debug-kill-enemy" => parsed.debug_kill_enemy = Some(number(args, i)? as u32),
             "--audio-wav" => parsed.audio_wav = Some(PathBuf::from(value)),
+            "--generals-shot" => parsed.generals_shot = Some(number(args, i)? as u32),
             _ => return Err(USAGE.into()),
         }
         i += 2;

@@ -1,0 +1,1230 @@
+//! `play`'s generals' powers. Three parts of the retail UI live here:
+//! - The rank and promotion points (`Player::getRankLevel`,
+//!   `getSciencePurchasePoints`, the skill points between the rank's
+//!   bounds).
+//! - The "General's Powers" purchase window (`GeneralsExpPoints.wnd`,
+//!   `ControlBar::populatePurchaseScience`), whose buttons send
+//!   `MSG_PURCHASE_SCIENCE`.
+//! - The special-power shortcut bar (`ControlBar::
+//!   populateSpecialPowerShortcut` and `updateSpecialPowerShortcut`). Its
+//!   buttons fire `MSG_DO_SPECIAL_POWER` from the player's most ready
+//!   source (`Player::findMostReadyShortcutSpecialPowerOfType`), or enter
+//!   the context target mode for the `_AT_LOCATION` and `_AT_OBJECT`
+//!   forms. Each button shows its source's recharge clock.
+//!
+//! All of it is read from the logic on the worker thread, as the bar is
+//! (`controlbar.rs`). Retail starts an unstarted shared power timer
+//! (`getOrStartSpecialPowerReadyFrame`) while it evaluates the bar. The
+//! client never writes to the logic, so it reads such a timer as ready
+//! now, which is the frame the logic would start it at.
+
+use crate::controlbar::{short_name, ImageLoader};
+use crate::hud::{HudFrame, ImageRef};
+use iron_dunes_data::command::GUI_COMMAND_NAMES;
+use iron_dunes_data::game_text::{csf_file_name, GameText};
+use iron_dunes_data::module::ModuleData;
+use iron_dunes_data::science::{ScienceType, SCIENCE_INVALID};
+use iron_dunes_data::special_power::SpecialPowerTemplate;
+use iron_dunes_formats::vfs::FileSystem;
+use iron_dunes_logic::client_action::{self as act, option_bit, Availability};
+use iron_dunes_logic::command_list::GameMessage;
+use iron_dunes_logic::dispatch::economy::MSG_PURCHASE_SCIENCE;
+use iron_dunes_logic::dispatch::selection::MSG_CREATE_SELECTED_GROUP;
+use iron_dunes_logic::module::{ModuleKind, ModuleState};
+use iron_dunes_logic::object::{
+    NewObjectContext, ObjectId, ObjectList, INVALID_ID, OBJECT_STATUS_UNDER_CONSTRUCTION,
+};
+use iron_dunes_logic::player::Player;
+
+/// `MAX_PURCHASE_SCIENCE_RANK_1`, `_3` and `_8` (`ControlBar.h:409-411`).
+pub const RANK_SLOTS: [usize; 3] = [4, 15, 4];
+/// `MAX_SPECIAL_POWER_SHORTCUTS`.
+pub const MAX_SHORTCUTS: usize = 11;
+/// `OBJECT_STATUS_SOLD`.
+const OBJECT_STATUS_SOLD: u128 = 1 << 19;
+
+/// The game's strings (`TheGameText`), for button labels and the title.
+pub struct Text(GameText);
+
+impl Text {
+    pub fn load(fs: &mut FileSystem) -> Self {
+        let mut bytes = Vec::new();
+        let found = matches!(fs.copy(&csf_file_name("english"), &mut bytes), Ok(Some(_)));
+        Text(GameText::load_csf(found.then_some(&bytes[..])))
+    }
+
+    /// The label's text without its hotkey marks, or `None` when the label
+    /// is missing.
+    pub fn fetch(&self, label: &[u8]) -> Option<String> {
+        if label.is_empty() {
+            return None;
+        }
+        let (text, found) = self.0.fetch(label);
+        found.then(|| String::from_utf16_lossy(&text).replace('&', ""))
+    }
+}
+
+/// One button of the purchase window.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScienceButton {
+    /// Into `ctx.commands.buttons`.
+    pub button: usize,
+    pub label: String,
+    pub image: Option<ImageRef>,
+    /// `winEnable`: not had, the prerequisites had, and affordable.
+    pub enabled: bool,
+    /// `WIN_STATUS_ALWAYS_COLOR`: the science is had.
+    pub owned: bool,
+    pub cost: i32,
+    /// The science `processCommandUI` would buy, or `None` when the button
+    /// has none (and only closes the window).
+    pub purchase: Option<ScienceType>,
+}
+
+/// The purchase window's contents.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Purchase {
+    /// The rank 1, 3 and 8 rows, a slot per window. A hidden window is
+    /// `None`.
+    pub ranks: [Vec<Option<ScienceButton>>; 3],
+}
+
+/// What a shortcut button does.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ShortcutAction {
+    /// `SPECIAL_POWER_FROM_SHORTCUT` with no target: `MSG_DO_SPECIAL_POWER`
+    /// from `source`.
+    Power {
+        power_id: u32,
+        options: u32,
+        source: ObjectId,
+    },
+    /// The same, needing a target: the button's target mode.
+    Target { button: usize, source: ObjectId },
+    /// `SELECT_ALL_UNITS_OF_TYPE`: the matching objects.
+    SelectAll { ids: Vec<ObjectId> },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Shortcut {
+    pub button: usize,
+    pub action: ShortcutAction,
+    pub label: String,
+    pub image: Option<ImageRef>,
+    pub availability: Availability,
+    /// `countReadyShortcutSpecialPowersOfType`, drawn when above one.
+    pub ready: i32,
+}
+
+impl Shortcut {
+    pub fn enabled(&self) -> bool {
+        matches!(
+            self.availability,
+            Availability::Available | Availability::Active
+        )
+    }
+}
+
+/// The local player's general.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Generals {
+    pub rank: i32,
+    pub points: i32,
+    /// `ProgressBarExperience`, in percent.
+    pub progress: i32,
+    /// `SCIENCE:Rank%d`.
+    pub title: String,
+    /// `None` when the player template lacks one of the three purchase
+    /// command sets.
+    pub purchase: Option<Purchase>,
+    pub shortcuts: Vec<Shortcut>,
+}
+
+fn kind_name(ctx: &NewObjectContext<'_>, button: usize) -> &'static str {
+    GUI_COMMAND_NAMES[ctx.commands.buttons[button].command]
+}
+
+/// `Player::iterateObjects`: every member of every team of every team
+/// prototype, in order.
+fn player_objects(ctx: &NewObjectContext<'_>, player: usize) -> Vec<usize> {
+    let mut objects = Vec::new();
+    for &proto in &ctx.players.players[player].team_prototypes {
+        for &team in &ctx.teams.prototypes[proto].instances {
+            objects.extend_from_slice(&ctx.teams.teams[team].members);
+        }
+    }
+    objects
+}
+
+/// Not under construction, not sold, not dead.
+fn usable(list: &ObjectList, object: usize) -> bool {
+    let o = &list.objects[object];
+    o.status & (OBJECT_STATUS_UNDER_CONSTRUCTION | OBJECT_STATUS_SOLD) == 0 && !o.effectively_dead
+}
+
+/// The data of the object's behavior module `module`.
+fn module_data<'a>(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'a>,
+    object: usize,
+    module: usize,
+) -> Option<&'a ModuleData> {
+    let things = ctx.things;
+    let ModuleKind::Behavior(i) = list.objects[object].modules[module].kind else {
+        return None;
+    };
+    let nugget = &things.templates[list.objects[object].template].behavior_modules[i];
+    Some(&things.module_data[nugget.data].data)
+}
+
+/// The object's special power modules in module order: the module index,
+/// its template and whether it is `ScriptedSpecialPowerOnly`.
+fn power_modules<'a>(
+    list: &ObjectList,
+    ctx: &'a NewObjectContext<'_>,
+    object: usize,
+) -> Vec<(usize, &'a SpecialPowerTemplate, bool)> {
+    (0..list.objects[object].modules.len())
+        .filter_map(|m| {
+            let data = module_data(list, ctx, object, m)?.special_power_module()?;
+            let power = ctx.special_powers.find(data.special_power.as_deref()?)?;
+            Some((m, power, data.scripted_special_power_only))
+        })
+        .collect()
+}
+
+/// `SpecialPowerModule::getReadyFrame`.
+fn ready_frame(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    power: &SpecialPowerTemplate,
+) -> u32 {
+    let now = ctx.frame;
+    if power.shared_synced_timer {
+        let player = iron_dunes_logic::client::controlling_player(list, ctx, object);
+        return ctx.players.players[player]
+            .special_power_ready_timers
+            .iter()
+            .find(|(name, _)| *name == power.name)
+            .map_or(now, |(_, frame)| *frame);
+    }
+    let o = &list.objects[object];
+    let ModuleState::SpecialPower(timer) = &o.modules[module].state else {
+        return now;
+    };
+    if timer.paused_count > 0 || o.disabled_mask != 0 {
+        timer
+            .available_on_frame
+            .wrapping_add(now.wrapping_sub(timer.paused_on_frame))
+    } else {
+        timer.available_on_frame
+    }
+}
+
+/// The object's source module for power type `kind`: the first special
+/// power module of that type (`findSpecialPowerModuleInterface`), or with
+/// `None` the first shortcut power (`findAnyShortcutSpecialPowerModule
+/// Interface`), unless the module is script only.
+fn source_module<'a>(
+    list: &ObjectList,
+    ctx: &'a NewObjectContext<'_>,
+    object: usize,
+    kind: Option<usize>,
+) -> Option<(usize, &'a SpecialPowerTemplate)> {
+    let modules = power_modules(list, ctx, object);
+    let found = match kind {
+        Some(kind) => modules.into_iter().find(|(_, p, _)| p.power_type == kind),
+        None => modules.into_iter().find(|(_, p, _)| p.shortcut_power),
+    }?;
+    (!found.2).then_some((found.0, found.1))
+}
+
+/// `Player::findMostReadyShortcutSpecialPowerOfType`: the first of the
+/// player's objects whose power of `kind` is ready, else the one ready
+/// soonest. A disabled source is a last resort. With `kind` `None`, the
+/// first object with any shortcut power (`hasAnyShortcutSpecialPower`).
+pub fn most_ready_source(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    player: usize,
+    kind: Option<usize>,
+) -> Option<usize> {
+    let now = ctx.frame;
+    let mut best = None;
+    let mut lowest = u32::MAX;
+    for object in player_objects(ctx, player) {
+        if !usable(list, object) {
+            continue;
+        }
+        let Some((module, power)) = source_module(list, ctx, object, kind) else {
+            continue;
+        };
+        if kind.is_none() {
+            return Some(object);
+        }
+        let mut ready = ready_frame(list, ctx, object, module, power);
+        if list.objects[object].disabled_mask != 0 {
+            ready = u32::MAX - 10;
+        }
+        if ready < now {
+            return Some(object);
+        }
+        if ready < lowest {
+            best = Some(object);
+            lowest = ready;
+        }
+    }
+    best
+}
+
+/// `Player::countReadyShortcutSpecialPowersOfType`. A shared power counts
+/// once.
+pub fn count_ready(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    player: usize,
+    kind: usize,
+) -> i32 {
+    let now = ctx.frame;
+    let mut ready_count = 0;
+    for object in player_objects(ctx, player) {
+        if !usable(list, object) {
+            continue;
+        }
+        let Some((module, power)) = source_module(list, ctx, object, Some(kind)) else {
+            continue;
+        };
+        if power.shared_synced_timer && ready_count == 1 {
+            continue;
+        }
+        let mut ready = ready_frame(list, ctx, object, module, power);
+        if list.objects[object].disabled_mask != 0 {
+            ready = u32::MAX - 10;
+        }
+        if ready < now {
+            ready_count += 1;
+        }
+    }
+    ready_count
+}
+
+/// `ThingTemplate::isEquivalentTo`: the same template, one reskinned from
+/// the other or both from the same, or one a build variation of the other.
+fn is_equivalent_to(ctx: &NewObjectContext<'_>, a: usize, b: usize) -> bool {
+    if a == b {
+        return true;
+    }
+    let things = ctx.things;
+    let (ta, tb) = (&things.templates[a], &things.templates[b]);
+    let from = |t: &iron_dunes_data::thing::ThingTemplate| {
+        t.reskinned_from
+            .as_deref()
+            .and_then(|n| things.find_index(n))
+    };
+    let (fa, fb) = (from(ta), from(tb));
+    if fa == Some(b) || fb == Some(a) || (fa.is_some() && fa == fb) {
+        return true;
+    }
+    ta.build_variations
+        .iter()
+        .any(|v| v.eq_ignore_ascii_case(&tb.name))
+        || tb
+            .build_variations
+            .iter()
+            .any(|v| v.eq_ignore_ascii_case(&ta.name))
+}
+
+/// `ScienceStore::playerHasPrereqsForScience`.
+fn has_prereqs(ctx: &NewObjectContext<'_>, p: &Player, st: ScienceType) -> bool {
+    ctx.sciences
+        .find(st)
+        .is_some_and(|si| si.prerequisite_sciences.iter().all(|&s| p.has_science(s)))
+}
+
+/// `ScienceStore::playerHasRootPrereqsForScience`.
+fn has_root_prereqs(ctx: &NewObjectContext<'_>, p: &Player, st: ScienceType) -> bool {
+    ctx.sciences
+        .find(st)
+        .is_some_and(|si| si.root_sciences.iter().all(|&s| p.has_science(s)))
+}
+
+/// `ScienceStore::getSciencePurchaseCost`.
+fn purchase_cost(ctx: &NewObjectContext<'_>, st: ScienceType) -> i32 {
+    ctx.sciences.find(st).map_or(0, |si| si.purchase_point_cost)
+}
+
+/// The condition `processCommandUI` and `populatePurchaseScience` share:
+/// not had, the prerequisites had, and no dearer than the points.
+fn can_purchase(ctx: &NewObjectContext<'_>, p: &Player, st: ScienceType) -> bool {
+    !p.has_science(st)
+        && has_prereqs(ctx, p, st)
+        && purchase_cost(ctx, st) <= p.science_purchase_points
+}
+
+/// The player template's three purchase sets, when all are named and
+/// found.
+fn purchase_sets(ctx: &NewObjectContext<'_>, player: usize) -> Option<[usize; 3]> {
+    let template = &ctx.player_templates.templates[ctx.players.players[player].template?];
+    let names = [
+        &template.purchase_science_command_set_rank1,
+        &template.purchase_science_command_set_rank3,
+        &template.purchase_science_command_set_rank8,
+    ];
+    if names.iter().any(|n| n.is_empty()) {
+        return None;
+    }
+    let mut sets = [0; 3];
+    for (set, name) in sets.iter_mut().zip(names) {
+        *set = ctx.commands.find_set(name)?;
+    }
+    Some(sets)
+}
+
+fn label(ctx: &NewObjectContext<'_>, text: &Text, button: usize) -> String {
+    let b = &ctx.commands.buttons[button];
+    text.fetch(&b.text_label)
+        .unwrap_or_else(|| short_name(&b.name).replace('_', " "))
+}
+
+/// `populatePurchaseScience`'s buttons.
+fn purchase(
+    ctx: &NewObjectContext<'_>,
+    player: usize,
+    images: &mut ImageLoader,
+    fs: &mut FileSystem,
+    text: &Text,
+) -> Option<Purchase> {
+    let sets = purchase_sets(ctx, player)?;
+    let p = &ctx.players.players[player];
+    let script_only = option_bit("SCRIPT_ONLY");
+    let mut ranks: [Vec<Option<ScienceButton>>; 3] = Default::default();
+    for (rank, (&set, &slots)) in sets.iter().zip(&RANK_SLOTS).enumerate() {
+        for slot in 0..slots {
+            let Some(button) = ctx.commands.sets[set].buttons.get(slot).copied().flatten() else {
+                ranks[rank].push(None);
+                continue;
+            };
+            let b = &ctx.commands.buttons[button];
+            if b.options & script_only != 0 {
+                ranks[rank].push(None);
+                continue;
+            }
+            // The first science on the button decides its state; a button
+            // with none is shown, disabled (`SCIENCE_INVALID` has no
+            // root prerequisites, so ranks 3 and 8 hide it).
+            let st = b.science.first().copied();
+            let mut enabled = false;
+            let mut owned = false;
+            let mut hidden = false;
+            match st {
+                Some(st) if p.sciences_disabled.contains(&st) => {}
+                Some(st) if p.sciences_hidden.contains(&st) => hidden = true,
+                Some(st) => {
+                    enabled = can_purchase(ctx, p, st);
+                    owned = p.has_science(st);
+                    hidden = !has_root_prereqs(ctx, p, st);
+                }
+                None => hidden = rank > 0,
+            }
+            if hidden {
+                ranks[rank].push(None);
+                continue;
+            }
+            // `processCommandUI`: the first science of the button that may
+            // be bought, else the last one tried.
+            let purchase = b
+                .science
+                .iter()
+                .copied()
+                .find(|&s| can_purchase(ctx, p, s))
+                .or_else(|| b.science.last().copied())
+                .filter(|&s| s != SCIENCE_INVALID);
+            let image = images.find(fs, &b.button_image_name);
+            // The button's own label, else its science's `DisplayName`
+            // (the window's tooltip, `ScienceStore::getNameAndDescription`).
+            let science_name = st
+                .and_then(|s| ctx.sciences.find(s))
+                .and_then(|si| si.name.as_deref())
+                .and_then(|n| text.fetch(n));
+            let label = text
+                .fetch(&b.text_label)
+                .or(science_name)
+                .unwrap_or_else(|| label(ctx, text, button));
+            ranks[rank].push(Some(ScienceButton {
+                button,
+                label,
+                image,
+                enabled,
+                owned,
+                cost: st.map_or(0, |s| purchase_cost(ctx, s)),
+                purchase,
+            }));
+        }
+    }
+    Some(Purchase { ranks })
+}
+
+/// `populateSpecialPowerShortcut` then `updateSpecialPowerShortcut`.
+fn shortcuts(
+    list: &ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    player: usize,
+    images: &mut ImageLoader,
+    fs: &mut FileSystem,
+    text: &Text,
+) -> Vec<Shortcut> {
+    let mut out = Vec::new();
+    let p = &ctx.players.players[player];
+    if p.is_player_dead || p.observer {
+        return out;
+    }
+    let Some(template) = p.template.map(|t| &ctx.player_templates.templates[t]) else {
+        return out;
+    };
+    let count = usize::try_from(template.special_power_shortcut_button_count)
+        .unwrap_or(0)
+        .min(MAX_SHORTCUTS);
+    if count == 0
+        || template.special_power_shortcut_win_name.is_empty()
+        || template.special_power_shortcut_command_set.is_empty()
+    {
+        return out;
+    }
+    let Some(set) = ctx
+        .commands
+        .find_set(&template.special_power_shortcut_command_set)
+    else {
+        return out;
+    };
+    let need_upgrade = option_bit("NEED_UPGRADE");
+    let need_science = option_bit("NEED_SPECIAL_POWER_SCIENCE");
+    let need_target = act::need_target();
+    // `populateSpecialPowerShortcut`: the buttons shown, in order.
+    let mut shown = Vec::new();
+    for slot in 0..count {
+        let Some(button) = ctx.commands.sets[set].buttons.get(slot).copied().flatten() else {
+            continue;
+        };
+        let b = &ctx.commands.buttons[button];
+        let p = &ctx.players.players[player];
+        if b.options & need_upgrade != 0 {
+            let upgrade = b.upgrade_template.and_then(|key| {
+                ctx.upgrades
+                    .templates
+                    .iter()
+                    .rposition(|u| u.name_key == key)
+            });
+            if let Some(u) = upgrade {
+                let mask = 1u128 << ctx.upgrades.templates[u].mask_bit;
+                if p.upgrades_completed & mask == 0 {
+                    continue;
+                }
+            }
+        }
+        let mut image_from = button;
+        if b.options & need_science != 0 {
+            let Some(power) = b
+                .special_power
+                .as_deref()
+                .and_then(|n| ctx.special_powers.find(n))
+            else {
+                continue;
+            };
+            if most_ready_source(list, ctx, player, Some(power.power_type)).is_none() {
+                continue;
+            }
+            if power.required_science != SCIENCE_INVALID {
+                if !p.has_science(power.required_science) {
+                    continue;
+                }
+                // The images and text of the purchase button of the best
+                // science the player has along the button's list.
+                let best = b.science.iter().take_while(|&&s| p.has_science(s)).last();
+                if let Some(&science) = best {
+                    let Some(sets) = purchase_sets(ctx, player) else {
+                        continue;
+                    };
+                    let found = sets.iter().zip(&RANK_SLOTS).find_map(|(&set, &slots)| {
+                        ctx.commands.sets[set].buttons[..slots]
+                            .iter()
+                            .flatten()
+                            .copied()
+                            .find(|&c| {
+                                kind_name(ctx, c) == "PURCHASE_SCIENCE"
+                                    && ctx.commands.buttons[c].science.first() == Some(&science)
+                            })
+                    });
+                    if let Some(c) = found {
+                        image_from = c;
+                    }
+                }
+            }
+        } else if kind_name(ctx, button) == "SELECT_ALL_UNITS_OF_TYPE" {
+            let Some(thing) = b.thing_template else {
+                continue;
+            };
+            let any = player_objects(ctx, player)
+                .into_iter()
+                .any(|o| is_equivalent_to(ctx, thing, list.objects[o].template) && usable(list, o));
+            if !any {
+                continue;
+            }
+        }
+        shown.push((button, image_from));
+    }
+    // `updateSpecialPowerShortcut`: no bar without a shortcut power or a
+    // selection button.
+    let selection_button = shown
+        .iter()
+        .any(|&(b, _)| kind_name(ctx, b) == "SELECT_ALL_UNITS_OF_TYPE");
+    if !selection_button && most_ready_source(list, ctx, player, None).is_none() {
+        return out;
+    }
+    for (button, image_from) in shown {
+        let b = ctx.commands.buttons[button].clone();
+        let power = b
+            .special_power
+            .as_deref()
+            .and_then(|n| ctx.special_powers.find(n))
+            .cloned();
+        let (availability, action, ready) = match &power {
+            Some(power) => {
+                let source = most_ready_source(list, ctx, player, Some(power.power_type));
+                let availability = match source {
+                    None => Availability::Hidden,
+                    Some(source) => shortcut_availability(list, ctx, source, button, power),
+                };
+                let source_id = source.map_or(INVALID_ID, |s| list.objects[s].id);
+                let action = if b.options & need_target != 0 {
+                    ShortcutAction::Target {
+                        button,
+                        source: source_id,
+                    }
+                } else {
+                    ShortcutAction::Power {
+                        power_id: power.id,
+                        options: b.options,
+                        source: source_id,
+                    }
+                };
+                (
+                    availability,
+                    action,
+                    count_ready(list, ctx, player, power.power_type),
+                )
+            }
+            None if kind_name(ctx, button) == "SELECT_ALL_UNITS_OF_TYPE" => {
+                let thing = b.thing_template.expect("checked when shown");
+                let ids: Vec<ObjectId> = player_objects(ctx, player)
+                    .into_iter()
+                    .filter(|&o| is_equivalent_to(ctx, list.objects[o].template, thing))
+                    .map(|o| list.objects[o].id)
+                    .collect();
+                // The thing's special power clock on the button is not
+                // drawn (`findMostReadyShortcutSpecialPowerForThing`).
+                let availability = if ids.is_empty() {
+                    Availability::Hidden
+                } else {
+                    Availability::Available
+                };
+                (availability, ShortcutAction::SelectAll { ids }, 0)
+            }
+            None => continue,
+        };
+        if availability == Availability::Hidden {
+            continue;
+        }
+        let image_name = ctx.commands.buttons[image_from].button_image_name.clone();
+        out.push(Shortcut {
+            button,
+            action,
+            label: label(ctx, text, image_from),
+            image: images.find(fs, &image_name),
+            availability,
+            ready,
+        });
+    }
+    out
+}
+
+/// `getCommandAvailability` for a shortcut button against its source: the
+/// object's general states, then the power's charge.
+fn shortcut_availability(
+    list: &ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    source: usize,
+    button: usize,
+    power: &SpecialPowerTemplate,
+) -> Availability {
+    let general = act::command_availability(list, ctx, source, button);
+    if general != Availability::Available {
+        return general;
+    }
+    match act::percent_ready(list, ctx, source, &power.name) {
+        Some(p) if p < 1.0 => Availability::NotReady(p.clamp(0.0, 1.0)),
+        _ => Availability::Available,
+    }
+}
+
+/// The local player's general, as the logic stands.
+pub fn build(
+    list: &ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    player: usize,
+    images: &mut ImageLoader,
+    fs: &mut FileSystem,
+    text: &Text,
+) -> Option<Generals> {
+    let p = ctx.players.players.get(player)?;
+    let (rank, points) = (p.rank_level, p.science_purchase_points);
+    let span = p.level_up.wrapping_sub(p.level_down);
+    let progress = p
+        .skill_points
+        .wrapping_sub(p.level_down)
+        .wrapping_mul(100)
+        .checked_div(span)
+        .unwrap_or(0);
+    let title = text
+        .fetch(format!("SCIENCE:Rank{rank}").as_bytes())
+        .unwrap_or_else(|| format!("RANK {rank}"));
+    let purchase = purchase(ctx, player, images, fs, text);
+    let shortcuts = shortcuts(list, ctx, player, images, fs, text);
+    Some(Generals {
+        rank,
+        points,
+        progress,
+        title,
+        purchase,
+        shortcuts,
+    })
+}
+
+/// `MSG_PURCHASE_SCIENCE` for a purchase button.
+pub fn purchase_message(button: &ScienceButton, player: usize) -> Option<GameMessage> {
+    let st = button.purchase?;
+    let mut m = GameMessage::new(MSG_PURCHASE_SCIENCE, player as i32);
+    m.append_integer_argument(st as i32);
+    Some(m)
+}
+
+/// The message of a shortcut that needs no target.
+pub fn shortcut_message(shortcut: &Shortcut, player: usize) -> Option<GameMessage> {
+    match &shortcut.action {
+        ShortcutAction::Power {
+            power_id,
+            options,
+            source,
+        } => {
+            let mut m = GameMessage::new(crate::context::MSG_DO_SPECIAL_POWER, player as i32);
+            m.append_integer_argument(*power_id as i32);
+            m.append_integer_argument(*options as i32);
+            m.append_object_id_argument(*source);
+            Some(m)
+        }
+        ShortcutAction::SelectAll { ids } => {
+            let mut m = GameMessage::new(MSG_CREATE_SELECTED_GROUP, player as i32);
+            m.append_boolean_argument(true);
+            for &id in ids {
+                m.append_object_id_argument(id);
+            }
+            Some(m)
+        }
+        ShortcutAction::Target { .. } => None,
+    }
+}
+
+/// Whether the object has a special power update whose destination the
+/// player steers afterwards (`findSpecialPowerWithOverridableDestination`):
+/// the particle uplink cannon and the spectre gunship.
+pub fn has_overridable_destination(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> bool {
+    (0..list.objects[object].modules.len()).any(|m| {
+        matches!(
+            module_data(list, ctx, object, m),
+            Some(ModuleData::ParticleUplinkCannonUpdate(_) | ModuleData::SpectreGunshipUpdate(_))
+        )
+    })
+}
+
+/// Where the general's parts are on the screen.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Layout {
+    /// The button that opens and closes the purchase window.
+    pub toggle: Option<[f32; 4]>,
+    pub shortcuts: Vec<[f32; 4]>,
+    /// The window, its exit button and its science slots by rank.
+    pub window: Option<[f32; 4]>,
+    pub exit: Option<[f32; 4]>,
+    pub sciences: [Vec<[f32; 4]>; 3],
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hit {
+    Toggle,
+    Shortcut(usize),
+    Exit,
+    Science(usize, usize),
+    Window,
+}
+
+const SHORTCUT: f32 = 48.0;
+const SLOT: f32 = 52.0;
+const GAP: f32 = 6.0;
+const ROW_COLUMNS: [usize; 3] = [4, 5, 4];
+
+pub fn layout(g: &Generals, open: bool, width: f32, _height: f32) -> Layout {
+    let mut l = Layout {
+        toggle: g
+            .purchase
+            .as_ref()
+            .map(|_| [width - 150.0, 4.0, 142.0, 22.0]),
+        ..Layout::default()
+    };
+    l.shortcuts = (0..g.shortcuts.len())
+        .map(|i| {
+            [
+                width - SHORTCUT - 8.0,
+                34.0 + i as f32 * (SHORTCUT + 4.0),
+                SHORTCUT,
+                SHORTCUT,
+            ]
+        })
+        .collect();
+    if let (true, Some(purchase)) = (open, &g.purchase) {
+        let w = 5.0 * (SLOT + GAP) + GAP + 70.0;
+        let x0 = ((width - w) / 2.0).max(0.0);
+        let y0 = 40.0;
+        let mut y = y0 + 54.0;
+        for (rank, row) in purchase.ranks.iter().enumerate() {
+            let columns = ROW_COLUMNS[rank];
+            let rows = row.len().div_ceil(columns);
+            let indent = (5 - columns) as f32 * (SLOT + GAP) / 2.0;
+            l.sciences[rank] = (0..row.len())
+                .map(|i| {
+                    let (c, r) = (i % columns, i / columns);
+                    [
+                        x0 + 70.0 + GAP + indent + c as f32 * (SLOT + GAP),
+                        y + r as f32 * (SLOT + GAP),
+                        SLOT,
+                        SLOT,
+                    ]
+                })
+                .collect();
+            y += rows as f32 * (SLOT + GAP) + 8.0;
+        }
+        let h = y - y0 + 26.0;
+        l.exit = Some([x0 + w - 70.0, y0 + h - 26.0, 62.0, 20.0]);
+        l.window = Some([x0, y0, w, h]);
+    }
+    l
+}
+
+fn inside(r: &[f32; 4], p: [f32; 2]) -> bool {
+    p[0] >= r[0] && p[0] < r[0] + r[2] && p[1] >= r[1] && p[1] < r[1] + r[3]
+}
+
+pub fn hit(l: &Layout, p: [f32; 2]) -> Option<Hit> {
+    if l.toggle.as_ref().is_some_and(|r| inside(r, p)) {
+        return Some(Hit::Toggle);
+    }
+    if let Some(i) = l.shortcuts.iter().position(|r| inside(r, p)) {
+        return Some(Hit::Shortcut(i));
+    }
+    if l.exit.as_ref().is_some_and(|r| inside(r, p)) {
+        return Some(Hit::Exit);
+    }
+    for (rank, slots) in l.sciences.iter().enumerate() {
+        if let Some(i) = slots.iter().position(|r| inside(r, p)) {
+            return Some(Hit::Science(rank, i));
+        }
+    }
+    l.window
+        .as_ref()
+        .is_some_and(|r| inside(r, p))
+        .then_some(Hit::Window)
+}
+
+fn fit(label: &str, chars: usize) -> String {
+    label.to_uppercase().chars().take(chars).collect()
+}
+
+/// `GadgetButtonDrawInverseClock`: the uncharged share dark, from the top.
+fn clock(frame: &mut HudFrame, r: [f32; 4], done: f32) {
+    let left = (1.0 - done).clamp(0.0, 1.0);
+    frame.rect(r[0], r[1], r[2], r[3] * left, [0.0, 0.0, 0.0, 0.6]);
+    let text = format!("{:.0}%", done * 100.0);
+    frame.text(
+        r[0] + 3.0,
+        r[1] + r[3] - 11.0,
+        1.0,
+        &text,
+        [0.8, 0.9, 1.0, 1.0],
+    );
+}
+
+fn button_face(
+    frame: &mut HudFrame,
+    r: [f32; 4],
+    image: Option<&ImageRef>,
+    label: &str,
+    lit: bool,
+) {
+    let [x, y, w, h] = r;
+    frame.rect(x, y, w, h, [0.16, 0.18, 0.22, 1.0]);
+    let tint = if lit {
+        [1.0; 4]
+    } else {
+        [0.35, 0.35, 0.35, 1.0]
+    };
+    match image {
+        Some(image) => frame.image(image, x, y, w, h, tint),
+        None => {
+            let c = if lit { 0.9 } else { 0.45 };
+            let chars = ((w - 4.0) / 6.0) as usize;
+            frame.text(x + 3.0, y + 4.0, 1.0, &fit(label, chars), [c, c, c, 1.0]);
+            let rest: String = label
+                .to_uppercase()
+                .chars()
+                .skip(chars)
+                .take(chars)
+                .collect();
+            frame.text(x + 3.0, y + 14.0, 1.0, &rest, [c, c, c, 1.0]);
+        }
+    }
+}
+
+pub fn draw(frame: &mut HudFrame, g: &Generals, l: &Layout, hover: Option<Hit>) {
+    if let Some([x, y, w, h]) = l.toggle {
+        // The general's button, lit while points wait (`m_genStarOn`).
+        let lit = g.points > 0;
+        frame.rect(x, y, w, h, [0.05, 0.06, 0.08, 0.85]);
+        let outline = if hover == Some(Hit::Toggle) {
+            [1.0, 1.0, 0.6, 1.0]
+        } else if lit {
+            [1.0, 0.85, 0.3, 1.0]
+        } else {
+            [0.35, 0.4, 0.5, 1.0]
+        };
+        frame.frame(x, y, w, h, 1.0, outline);
+        let text = format!("GENERAL R{} +{}", g.rank, g.points);
+        let c = if lit {
+            [1.0, 0.85, 0.3, 1.0]
+        } else {
+            [0.8, 0.85, 0.9, 1.0]
+        };
+        frame.text(x + 6.0, y + 7.0, 1.0, &text, c);
+    }
+    for (i, (s, &r)) in g.shortcuts.iter().zip(&l.shortcuts).enumerate() {
+        button_face(frame, r, s.image.as_ref(), &s.label, s.enabled());
+        if let Availability::NotReady(done) = s.availability {
+            clock(frame, r, done);
+        }
+        if s.ready > 1 {
+            // `drawSpecialPowerShortcutMultiplierText`, top left.
+            let text = s.ready.to_string();
+            frame.rect(
+                r[0],
+                r[1],
+                HudFrame::text_width(&text, 1.0) + 4.0,
+                11.0,
+                [0.0, 0.0, 0.0, 0.7],
+            );
+            frame.text(r[0] + 2.0, r[1] + 2.0, 1.0, &text, [1.0; 4]);
+        }
+        let outline = if hover == Some(Hit::Shortcut(i)) && s.enabled() {
+            [1.0, 1.0, 0.6, 1.0]
+        } else {
+            [0.35, 0.4, 0.5, 1.0]
+        };
+        frame.frame(r[0], r[1], r[2], r[3], 1.0, outline);
+    }
+    let (Some(purchase), Some([x, y, w, h])) = (&g.purchase, l.window) else {
+        return;
+    };
+    frame.rect(x, y, w, h, [0.05, 0.06, 0.09, 0.92]);
+    frame.frame(x, y, w, h, 1.0, [0.55, 0.6, 0.7, 0.9]);
+    frame.text(
+        x + 8.0,
+        y + 6.0,
+        1.5,
+        &fit(&g.title, 40),
+        [0.9, 0.92, 1.0, 1.0],
+    );
+    // `StaticTextRankPointsAvailable`.
+    let points = format!("POINTS {}", g.points);
+    let pw = HudFrame::text_width(&points, 1.5);
+    frame.text(
+        x + w - pw - 8.0,
+        y + 6.0,
+        1.5,
+        &points,
+        [1.0, 0.85, 0.3, 1.0],
+    );
+    // `ProgressBarExperience`.
+    let (bx, by, bw) = (x + 8.0, y + 26.0, w - 16.0);
+    frame.rect(bx, by, bw, 8.0, [0.0, 0.0, 0.0, 0.8]);
+    frame.rect(
+        bx,
+        by,
+        bw * (g.progress.clamp(0, 100) as f32 / 100.0),
+        8.0,
+        [0.3, 0.7, 1.0, 1.0],
+    );
+    for (rank, (row, rects)) in purchase.ranks.iter().zip(&l.sciences).enumerate() {
+        if let Some(first) = rects.first() {
+            let name = ["RANK 1", "RANK 3", "RANK 5"][rank];
+            frame.text(x + 8.0, first[1] + 4.0, 1.0, name, [0.7, 0.75, 0.85, 1.0]);
+        }
+        for (slot, (button, &r)) in row.iter().zip(rects).enumerate() {
+            let Some(b) = button else {
+                continue;
+            };
+            button_face(frame, r, b.image.as_ref(), &b.label, b.enabled || b.owned);
+            let outline = if b.owned {
+                [0.4, 1.0, 0.45, 1.0]
+            } else if hover == Some(Hit::Science(rank, slot)) && b.enabled {
+                [1.0, 1.0, 0.6, 1.0]
+            } else if b.enabled {
+                [1.0, 0.85, 0.3, 1.0]
+            } else {
+                [0.35, 0.4, 0.5, 1.0]
+            };
+            frame.frame(r[0], r[1], r[2], r[3], 1.0, outline);
+            if !b.owned && b.cost > 0 {
+                let text = b.cost.to_string();
+                let tw = HudFrame::text_width(&text, 1.0);
+                frame.rect(
+                    r[0] + r[2] - tw - 4.0,
+                    r[1] + r[3] - 11.0,
+                    tw + 4.0,
+                    11.0,
+                    [0.0, 0.0, 0.0, 0.7],
+                );
+                frame.text(
+                    r[0] + r[2] - tw - 2.0,
+                    r[1] + r[3] - 9.0,
+                    1.0,
+                    &text,
+                    [1.0, 0.85, 0.3, 1.0],
+                );
+            }
+        }
+    }
+    if let Some([ex, ey, ew, eh]) = l.exit {
+        frame.rect(ex, ey, ew, eh, [0.16, 0.18, 0.22, 1.0]);
+        let c = if hover == Some(Hit::Exit) {
+            [1.0, 1.0, 0.6, 1.0]
+        } else {
+            [0.35, 0.4, 0.5, 1.0]
+        };
+        frame.frame(ex, ey, ew, eh, 1.0, c);
+        frame.text(ex + 14.0, ey + 6.0, 1.0, "CLOSE", [0.9; 4]);
+    }
+}
+
+/// What a press on the general's UI does.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Press {
+    Nothing,
+    Send(GameMessage),
+    /// A shortcut needing a target: its target mode, and its label.
+    Target(crate::context::Pending, String),
+}
+
+/// The window's open state and the layout last drawn.
+#[derive(Debug, Clone, Default)]
+pub struct Ui {
+    /// `showPurchaseScience` / `hidePurchaseScience`.
+    pub open: bool,
+    pub layout: Layout,
+}
+
+impl Ui {
+    pub fn hit(&self, p: [f32; 2]) -> Option<Hit> {
+        hit(&self.layout, p)
+    }
+
+    /// `processCommandUI` for a purchase or shortcut button, which a
+    /// disabled window ignores; the toggle and `ButtonExit` show and hide
+    /// the window.
+    pub fn press(&mut self, g: Option<&Generals>, hit: Hit, player: usize) -> Press {
+        let Some(g) = g else {
+            return Press::Nothing;
+        };
+        match hit {
+            Hit::Toggle => {
+                self.open = !self.open;
+                Press::Nothing
+            }
+            Hit::Exit => {
+                self.open = false;
+                Press::Nothing
+            }
+            Hit::Science(rank, slot) => {
+                let button = g
+                    .purchase
+                    .as_ref()
+                    .and_then(|p| p.ranks[rank].get(slot))
+                    .and_then(Option::as_ref)
+                    .filter(|b| b.enabled);
+                match button.and_then(|b| purchase_message(b, player)) {
+                    Some(m) => Press::Send(m),
+                    None => Press::Nothing,
+                }
+            }
+            Hit::Shortcut(i) => {
+                let Some(s) = g.shortcuts.get(i).filter(|s| s.enabled()) else {
+                    return Press::Nothing;
+                };
+                match &s.action {
+                    ShortcutAction::Target { button, source } => Press::Target(
+                        crate::context::Pending {
+                            button: *button,
+                            source: *source,
+                        },
+                        s.label.to_uppercase(),
+                    ),
+                    _ => shortcut_message(s, player).map_or(Press::Nothing, Press::Send),
+                }
+            }
+            Hit::Window => Press::Nothing,
+        }
+    }
+
+    /// Lays the UI out for this frame and draws it.
+    pub fn draw(
+        &mut self,
+        frame: &mut HudFrame,
+        g: Option<&Generals>,
+        width: f32,
+        height: f32,
+        cursor: [f32; 2],
+    ) {
+        let Some(g) = g else {
+            self.layout = Layout::default();
+            return;
+        };
+        if g.purchase.is_none() {
+            self.open = false;
+        }
+        self.layout = layout(g, self.open, width, height);
+        let hover = hit(&self.layout, cursor);
+        draw(frame, g, &self.layout, hover);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn generals(shortcuts: usize, purchase: bool) -> Generals {
+        let science = ScienceButton {
+            button: 0,
+            label: "PALADIN".into(),
+            image: None,
+            enabled: true,
+            owned: false,
+            cost: 1,
+            purchase: Some(7),
+        };
+        let shortcut = Shortcut {
+            button: 1,
+            action: ShortcutAction::Power {
+                power_id: 3,
+                options: 0,
+                source: 9,
+            },
+            label: "DRONE".into(),
+            image: None,
+            availability: Availability::NotReady(0.25),
+            ready: 0,
+        };
+        Generals {
+            rank: 1,
+            points: 1,
+            progress: 40,
+            title: "Brigadier General".into(),
+            purchase: purchase.then(|| Purchase {
+                ranks: [
+                    vec![Some(science.clone()), None, Some(science.clone()), None],
+                    vec![Some(science.clone()); 15],
+                    vec![None, None, None, Some(science)],
+                ],
+            }),
+            shortcuts: vec![shortcut; shortcuts],
+        }
+    }
+
+    #[test]
+    fn the_window_lays_out_every_slot_and_hits_them() {
+        let g = generals(3, true);
+        let l = layout(&g, true, 1280.0, 800.0);
+        assert_eq!(l.sciences[0].len(), 4);
+        assert_eq!(l.sciences[1].len(), 15);
+        assert_eq!(l.sciences[2].len(), 4);
+        let centre = |r: [f32; 4]| [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0];
+        assert_eq!(
+            hit(&l, centre(l.sciences[1][14])),
+            Some(Hit::Science(1, 14))
+        );
+        assert_eq!(hit(&l, centre(l.sciences[2][3])), Some(Hit::Science(2, 3)));
+        assert_eq!(hit(&l, centre(l.exit.unwrap())), Some(Hit::Exit));
+        assert_eq!(hit(&l, centre(l.shortcuts[2])), Some(Hit::Shortcut(2)));
+        assert_eq!(hit(&l, centre(l.toggle.unwrap())), Some(Hit::Toggle));
+        // Rank 3's three rows sit below rank 1 and above rank 8.
+        assert!(l.sciences[1][10][1] > l.sciences[1][0][1]);
+        assert!(l.sciences[2][0][1] > l.sciences[1][14][1]);
+        // Closed, only the toggle and the shortcuts take clicks.
+        let closed = layout(&g, false, 1280.0, 800.0);
+        assert!(closed.window.is_none());
+        assert_eq!(hit(&closed, centre(l.sciences[1][0])), None);
+    }
+
+    #[test]
+    fn without_purchase_sets_there_is_no_toggle() {
+        let l = layout(&generals(0, false), true, 1280.0, 800.0);
+        assert!(l.toggle.is_none() && l.window.is_none());
+    }
+
+    #[test]
+    fn messages_carry_retail_arguments() {
+        let g = generals(1, true);
+        let b = g.purchase.as_ref().unwrap().ranks[0][0].clone().unwrap();
+        let m = purchase_message(&b, 2).unwrap();
+        assert_eq!(m.kind, MSG_PURCHASE_SCIENCE);
+        let m = shortcut_message(&g.shortcuts[0], 2).unwrap();
+        assert_eq!(m.kind, crate::context::MSG_DO_SPECIAL_POWER);
+        assert!(!g.shortcuts[0].enabled());
+    }
+
+    #[test]
+    fn presses_open_buy_and_ignore_what_is_not_ready() {
+        let mut g = generals(2, true);
+        let mut ui = Ui::default();
+        assert_eq!(ui.press(Some(&g), Hit::Toggle, 1), Press::Nothing);
+        assert!(ui.open);
+        match ui.press(Some(&g), Hit::Science(0, 0), 1) {
+            Press::Send(m) => assert_eq!(m.kind, MSG_PURCHASE_SCIENCE),
+            other => panic!("{other:?}"),
+        }
+        // A hidden slot and a charging shortcut do nothing.
+        assert_eq!(ui.press(Some(&g), Hit::Science(0, 1), 1), Press::Nothing);
+        assert_eq!(ui.press(Some(&g), Hit::Shortcut(0), 1), Press::Nothing);
+        g.shortcuts[1].availability = Availability::Available;
+        g.shortcuts[1].action = ShortcutAction::Target {
+            button: 5,
+            source: 9,
+        };
+        match ui.press(Some(&g), Hit::Shortcut(1), 1) {
+            Press::Target(p, _) => assert_eq!((p.button, p.source), (5, 9)),
+            other => panic!("{other:?}"),
+        }
+        ui.press(Some(&g), Hit::Exit, 1);
+        assert!(!ui.open);
+    }
+}

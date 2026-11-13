@@ -15,15 +15,18 @@ use crate::context::{
     MSG_RESUME_CONSTRUCTION, MSG_SET_RALLY_POINT,
 };
 use crate::controlbar::{self, Action, Bar, ImageLoader};
+use crate::generals;
 use iron_dunes_data::command::GUI_COMMAND_NAMES;
 use iron_dunes_data::thing::KIND_OF_NAMES;
 use iron_dunes_formats::vfs::FileSystem;
 use iron_dunes_logic::body;
 use iron_dunes_logic::client;
 use iron_dunes_logic::client_action::{self, Availability, Rule};
-use iron_dunes_logic::command_list::{GameMessage, MSG_DO_STOP};
+use iron_dunes_logic::command_list::{GameMessage, MessageArgument, MSG_DO_STOP};
 use iron_dunes_logic::dispatch::economy::{MSG_DOZER_CONSTRUCT, MSG_QUEUE_UNIT_CREATE};
-use iron_dunes_logic::dispatch::selection::MSG_CREATE_SELECTED_GROUP;
+use iron_dunes_logic::dispatch::selection::{
+    MSG_CREATE_SELECTED_GROUP, MSG_DESTROY_SELECTED_GROUP,
+};
 use iron_dunes_logic::object::{
     NewObjectContext, ObjectId, ObjectList, OBJECT_STATUS_DESTROYED,
     OBJECT_STATUS_UNDER_CONSTRUCTION,
@@ -195,10 +198,236 @@ struct Tester {
     /// A construction ordered: its plan and how many there were.
     building: Option<(usize, usize)>,
     remembered: f32,
+    text: generals::Text,
+    /// The science bought and the points before it.
+    bought: Option<(u32, i32)>,
+    /// The shortcut's charge first seen, and the frame it was fired.
+    charge: Option<f32>,
+    fired: Option<u32>,
 }
 
-const STEPS: [&str; 27] = [
+impl Tester {
+    fn generals(&mut self, f: &mut LiveFrame<'_, '_>) -> Option<generals::Generals> {
+        generals::build(
+            f.list,
+            f.ctx,
+            f.human,
+            &mut self.images,
+            &mut self.fs,
+            &self.text,
+        )
+    }
+
+    /// The sciences that unlock a power of the human's shortcut bar.
+    fn shortcut_sciences(f: &LiveFrame<'_, '_>) -> Vec<u32> {
+        let ctx = &*f.ctx;
+        let Some(t) = ctx.players.players[f.human].template else {
+            return Vec::new();
+        };
+        let t = &ctx.player_templates.templates[t];
+        let Some(set) = ctx.commands.find_set(&t.special_power_shortcut_command_set) else {
+            return Vec::new();
+        };
+        ctx.commands.sets[set]
+            .buttons
+            .iter()
+            .flatten()
+            .filter_map(|&b| ctx.commands.buttons[b].special_power.as_deref())
+            .filter_map(|p| ctx.special_powers.find(p))
+            .map(|p| p.required_science)
+            .collect()
+    }
+
+    /// Buys a rank 1 science through the window's button, then checks the
+    /// logic granted it and took the point.
+    fn purchase_step(&mut self, f: &mut LiveFrame<'_, '_>) -> Tick {
+        let Some(g) = self.generals(f) else {
+            return Tick::Fail("no general for the human".into());
+        };
+        let Some(purchase) = &g.purchase else {
+            return Tick::Fail("the human's template has no purchase command sets".into());
+        };
+        let p = &f.ctx.players.players[f.human];
+        match self.bought {
+            None => {
+                let wanted = Self::shortcut_sciences(f);
+                let enabled: Vec<&generals::ScienceButton> = purchase.ranks[0]
+                    .iter()
+                    .flatten()
+                    .filter(|b| b.enabled)
+                    .collect();
+                let Some(button) = enabled
+                    .iter()
+                    .find(|b| b.purchase.is_some_and(|s| wanted.contains(&s)))
+                    .or(enabled.first())
+                else {
+                    return Tick::Fail(format!(
+                        "rank {} with {} points: no rank 1 button enabled",
+                        g.rank, g.points
+                    ));
+                };
+                let mut ui = generals::Ui {
+                    open: true,
+                    ..Default::default()
+                };
+                ui.layout = generals::layout(&g, true, 1280.0, 800.0);
+                let slot = purchase.ranks[0]
+                    .iter()
+                    .position(|b| b.as_ref() == Some(button))
+                    .expect("a rank 1 button");
+                let generals::Press::Send(m) =
+                    ui.press(Some(&g), generals::Hit::Science(0, slot), f.human)
+                else {
+                    return Tick::Fail(format!("{} did not send", button.label));
+                };
+                self.bought = Some((button.purchase.expect("enabled"), p.science_purchase_points));
+                self.remembered = slot as f32;
+                let shortcuts: Vec<String> = g
+                    .shortcuts
+                    .iter()
+                    .map(|s| format!("{} {:?}", s.label, s.availability))
+                    .collect();
+                eprintln!("general's powers: shortcuts before the purchase: {shortcuts:?}");
+                f.commands.append(m);
+                Tick::Wait
+            }
+            Some((science, before)) => {
+                if !p.has_science(science) {
+                    return Tick::Wait;
+                }
+                let slot = self.remembered as usize;
+                let owned = purchase.ranks[0][slot]
+                    .as_ref()
+                    .is_some_and(|b| b.owned && !b.enabled);
+                if !owned || p.science_purchase_points >= before {
+                    return Tick::Fail(format!(
+                        "science granted, but points {before} -> {} and the button owned {owned}",
+                        p.science_purchase_points
+                    ));
+                }
+                let label = purchase.ranks[0][slot]
+                    .as_ref()
+                    .map_or("", |b| &b.label)
+                    .to_owned();
+                Tick::Pass(format!(
+                    "{}: bought {label} ({before} -> {} points, progress {}%), {} \
+                     rank-1/3/8 buttons shown",
+                    g.title,
+                    p.science_purchase_points,
+                    g.progress,
+                    purchase.ranks.iter().flatten().flatten().count()
+                ))
+            }
+        }
+    }
+
+    /// The bought power's shortcut: its clock while it charges, then a
+    /// press (a target mode at the command centre, or the message alone),
+    /// and the clock again once it went.
+    fn shortcut_step(&mut self, f: &mut LiveFrame<'_, '_>) -> io::Result<Tick> {
+        let Some((science, _)) = self.bought else {
+            return Ok(Tick::Skip("nothing bought".into()));
+        };
+        let Some(g) = self.generals(f) else {
+            return Ok(Tick::Fail("no general".into()));
+        };
+        let shortcut = g.shortcuts.iter().find(|s| {
+            f.ctx.commands.buttons[s.button]
+                .special_power
+                .as_deref()
+                .and_then(|p| f.ctx.special_powers.find(p))
+                .is_some_and(|p| p.required_science == science)
+        });
+        let now = f.ctx.frame;
+        let Some(shortcut) = shortcut.cloned() else {
+            if now > self.since + 300 {
+                return Ok(Tick::Skip(format!(
+                    "no shortcut for the bought science ({} shortcuts shown)",
+                    g.shortcuts.len()
+                )));
+            }
+            return Ok(Tick::Wait);
+        };
+        if let Some(at) = self.fired {
+            return Ok(match shortcut.availability {
+                Availability::NotReady(p) => Tick::Pass(format!(
+                    "{}: first seen at {:.0}%, fired at frame {at}, recharging at {:.0}%",
+                    shortcut.label,
+                    self.charge.unwrap_or(1.0) * 100.0,
+                    p * 100.0
+                )),
+                _ if now > at + 90 => Tick::Fail(format!(
+                    "{} still {:?} after it was fired",
+                    shortcut.label, shortcut.availability
+                )),
+                _ => Tick::Wait,
+            });
+        }
+        if self.charge.is_none() {
+            self.charge = Some(match shortcut.availability {
+                Availability::NotReady(p) => p,
+                _ => 1.0,
+            });
+            // Nothing selected: a shortcut needs no selection.
+            let mut m = GameMessage::new(MSG_DESTROY_SELECTED_GROUP, f.human as i32);
+            m.append_boolean_argument(true);
+            f.commands.append(m);
+            return Ok(Tick::Wait);
+        }
+        let selected = f
+            .list
+            .selections
+            .current(f.human)
+            .map_or(0, |s| s.ids().len());
+        if !shortcut.enabled() || selected > 0 {
+            return Ok(Tick::Wait);
+        }
+        let messages = match &shortcut.action {
+            generals::ShortcutAction::Target { button, source } => {
+                let centre = mine_of_kind(f, "COMMANDCENTER")
+                    .first()
+                    .map(|&c| f.list.objects[c].position);
+                let Some(c) = centre else {
+                    return Ok(Tick::Skip("no command centre to aim at".into()));
+                };
+                let mut click_at = at(None, [c[0] + 120.0, c[1] + 120.0, c[2]]);
+                click_at.command = Some(Pending {
+                    button: *button,
+                    source: *source,
+                });
+                let outcome = context::evaluate(f.list, f.ctx, f.human, &click_at, true)?;
+                // The message's last argument names the most ready source.
+                let source_named = outcome.messages.first().is_some_and(|m| {
+                    m.arguments.last() == Some(&MessageArgument::ObjectId(*source))
+                        && *source != iron_dunes_logic::object::INVALID_ID
+                });
+                if outcome.messages.is_empty() || !outcome.command_done || !source_named {
+                    return Ok(Tick::Fail(format!(
+                        "{} at {:?}: {} messages, hint {}, source named {source_named}",
+                        shortcut.label,
+                        click_at.pos,
+                        outcome.messages.len(),
+                        outcome.hint.label()
+                    )));
+                }
+                outcome.messages
+            }
+            _ => generals::shortcut_message(&shortcut, f.human)
+                .into_iter()
+                .collect(),
+        };
+        for m in messages {
+            f.commands.append(m);
+        }
+        self.fired = Some(now);
+        Ok(Tick::Wait)
+    }
+}
+
+const STEPS: [&str; 29] = [
     "bar states",
+    "general's powers",
+    "power shortcut",
     "build power",
     "build barracks",
     "build supply center",
@@ -379,6 +608,8 @@ impl Tester {
                     ))
                 }
             }
+            "general's powers" => self.purchase_step(f),
+            "power shortcut" => self.shortcut_step(f)?,
             "build power" => self.build_step(f, "FS_POWER")?,
             "build barracks" => self.build_step(f, "FS_BARRACKS")?,
             "build supply center" => self.build_step(f, "FS_SUPPLY_CENTER")?,
@@ -1178,6 +1409,7 @@ pub fn context_test(args: ContextTestArgs) -> io::Result<()> {
     let paths = InstallPaths::from_env()?;
     let mut fs = FileSystem::open(&paths.game, paths.base.as_deref())?;
     let images = ImageLoader::new(&mut fs);
+    let text = generals::Text::load(&mut fs);
     let options = SkirmishOptions {
         scenario: ScenarioOptions {
             map: args.map,
@@ -1211,6 +1443,10 @@ pub fn context_test(args: ContextTestArgs) -> io::Result<()> {
         rangers: Vec::new(),
         building: None,
         remembered: 0.0,
+        text,
+        bought: None,
+        charge: None,
+        fired: None,
     };
     let summary = run_skirmish(&paths, &options, |f| t.frame(f))?;
     let complete = STEPS[t.step] == "done";

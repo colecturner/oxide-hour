@@ -14,6 +14,7 @@ use iron_dunes_data::special_power::SPECIAL_POWER_NAMES;
 use iron_dunes_logic::client;
 use iron_dunes_logic::client_action::{self as act, need_object_target, option_bit, Action, Rule};
 use iron_dunes_logic::command_list::GameMessage;
+use iron_dunes_logic::dispatch::selection::MSG_CREATE_SELECTED_GROUP_NO_SOUND;
 use iron_dunes_logic::object::{NewObjectContext, ObjectId, ObjectList, INVALID_ID};
 use iron_dunes_logic::player::Relationship;
 use std::io;
@@ -53,6 +54,9 @@ pub const MSG_DO_SALVAGE: i32 = 1087;
 
 /// `INVALID_ANGLE`.
 const INVALID_ANGLE: f32 = -100.0;
+
+/// `GUI_COMMAND_SPECIAL_POWER_FROM_SHORTCUT`.
+const SHORTCUT: &str = "SPECIAL_POWER_FROM_SHORTCUT";
 
 /// A command button waiting for its target (`InGameUI::setGUICommand`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -285,6 +289,20 @@ impl Eval<'_, '_, '_> {
         pos: [f32; 3],
         hint: Hint,
     ) {
+        self.special_power_from(button, target, pos, hint, None);
+    }
+
+    /// `issueSpecialPowerCommand`: from the first selected object, or from
+    /// `source` (`ignoreSelObj`, a shortcut's most ready source), whose id
+    /// the message then names.
+    fn special_power_from(
+        &mut self,
+        button: &CommandButton,
+        target: Option<usize>,
+        pos: [f32; 3],
+        hint: Hint,
+        source: Option<usize>,
+    ) {
         let Some(power) = button.special_power.as_deref() else {
             return;
         };
@@ -292,11 +310,13 @@ impl Eval<'_, '_, '_> {
             return;
         };
         let options = button.options as i32;
+        let specific = source.map_or(INVALID_ID, |s| self.id(s));
+        let sent = self.out.messages.len();
         if button.options & need_object_target() != 0 {
             let Some(target) = target else {
                 return;
             };
-            let first = self.selection[0];
+            let first = source.unwrap_or(self.selection[0]);
             let r = act::object_relationship(self.list, self.ctx, first, target);
             if !act::is_valid_relationship_target(button, r) {
                 return;
@@ -306,7 +326,7 @@ impl Eval<'_, '_, '_> {
                 m.append_integer_argument(power_id as i32);
                 m.append_object_id_argument(id);
                 m.append_integer_argument(options);
-                m.append_object_id_argument(INVALID_ID);
+                m.append_object_id_argument(specific);
             });
         } else if button.options & option_bit("NEED_TARGET_POS") != 0 {
             let id = target.map_or(INVALID_ID, |t| self.id(t));
@@ -316,14 +336,27 @@ impl Eval<'_, '_, '_> {
                 m.append_real_argument(INVALID_ANGLE);
                 m.append_object_id_argument(id);
                 m.append_integer_argument(options);
-                m.append_object_id_argument(INVALID_ID);
+                m.append_object_id_argument(specific);
             });
         } else {
             self.emit(hint, MSG_DO_SPECIAL_POWER, |m| {
                 m.append_integer_argument(power_id as i32);
                 m.append_integer_argument(options);
-                m.append_object_id_argument(INVALID_ID);
+                m.append_object_id_argument(specific);
             });
+        }
+        // A power launched from a shortcut whose destination the player
+        // steers afterwards selects its source (`MSG_CREATE_SELECTED_
+        // GROUP_NO_SOUND`), as the uplink cannon and the gunship need.
+        if let Some(source) = source {
+            if self.out.messages.len() > sent
+                && crate::generals::has_overridable_destination(self.list, self.ctx, source)
+            {
+                let id = self.id(source);
+                let m = self.message(MSG_CREATE_SELECTED_GROUP_NO_SOUND);
+                m.append_boolean_argument(true);
+                m.append_object_id_argument(id);
+            }
         }
     }
 
@@ -413,7 +446,13 @@ pub fn evaluate(
         do_command,
         out: Outcome::new(Hint::Nothing),
     };
-    if e.selection.is_empty() {
+    // A shortcut's target mode needs no selection: its source is the
+    // player's most ready one (`areSelectedObjectsControllable() ||
+    // GUI_COMMAND_SPECIAL_POWER_FROM_SHORTCUT`).
+    let shortcut = click
+        .command
+        .is_some_and(|p| GUI_COMMAND_NAMES[ctx.commands.buttons[p.button].command] == SHORTCUT);
+    if e.selection.is_empty() && !shortcut {
         return Ok(e.out);
     }
     let things = &ctx.things.templates;
@@ -438,7 +477,7 @@ pub fn evaluate(
         obj = None;
     }
     let drawable_in_way = obj;
-    if !act::is_controllable(list, ctx, &e.selection, player) {
+    if !shortcut && !act::is_controllable(list, ctx, &e.selection, player) {
         return Ok(e.out);
     }
     if click.force_attack && click.command.is_none() {
@@ -617,6 +656,16 @@ fn evaluate_gui_context(
     }
     let kind = GUI_COMMAND_NAMES[button.command];
     let sel = e.selection.clone();
+    // A shortcut's source, looked up again at the click.
+    let shortcut_source = (kind == SHORTCUT)
+        .then(|| {
+            let power = button
+                .special_power
+                .as_deref()
+                .and_then(|p| ctx.special_powers.find(p))?;
+            crate::generals::most_ready_source(list, ctx, e.player, Some(power.power_type))
+        })
+        .flatten();
     let any = |action: Action| -> io::Result<bool> {
         match obj {
             Some(o) => act::can_selection_do_action(list, ctx, &sel, Some(o), action, Rule::Any),
@@ -636,6 +685,19 @@ fn evaluate_gui_context(
             Some(click.pos),
             Rule::Any,
         )?,
+        // `canSelectedObjectsDoSpecialPower` for the source alone.
+        SHORTCUT => match shortcut_source {
+            Some(source) => act::can_selection_do_special_power(
+                list,
+                ctx,
+                &[source],
+                button,
+                obj,
+                Some(click.pos),
+                Rule::Any,
+            )?,
+            None => false,
+        },
         // `canSelectedObjectsEffectivelyUseWeapon` is left to the logic's
         // own weapon checks; a target of the wanted kind is valid.
         "FIRE_WEAPON" => button.options & need_object_target() == 0 || obj.is_some(),
@@ -663,6 +725,7 @@ fn evaluate_gui_context(
         "HIJACK_VEHICLE" => e.enter(Hint::Hijack, obj.expect("valid")),
         "SABOTAGE_BUILDING" => e.enter(Hint::Sabotage, obj.expect("valid")),
         "SPECIAL_POWER" => e.special_power(button, obj, click.pos, Hint::Special),
+        SHORTCUT => e.special_power_from(button, obj, click.pos, Hint::Special, shortcut_source),
         "FIRE_WEAPON" => e.fire_weapon(button, obj, click.pos),
         "COMBATDROP" => match obj {
             Some(o) if button.options & need_object_target() != 0 => {

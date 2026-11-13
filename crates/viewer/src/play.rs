@@ -35,6 +35,7 @@ use crate::context::{self, Click, Hint, Pending, MSG_DO_ATTACKMOVETO};
 use crate::controlbar::{self, Action, Bar, Hit, ImageLoader, Layout};
 use crate::cursor;
 use crate::endgame::{self, Outcome};
+use crate::generals;
 use crate::hud::{Hud, HudFrame, HudOverlay, HudTexture};
 use crate::input::{self, DoubleClick};
 use crate::models::{Model, ModelInstance, ModelLibrary, TextureData};
@@ -114,6 +115,10 @@ pub struct PlayArgs {
     pub audio_wav: Option<PathBuf>,
     /// Play the music playlist (on unless `--no-music`).
     pub music: bool,
+    /// `--generals-shot`: open the general's window, click the first rank 1
+    /// science that can be bought, save --screenshot at this frame and
+    /// quit.
+    pub generals_shot: Option<u32>,
 }
 
 /// What the window needs once.
@@ -197,6 +202,8 @@ struct Snapshot {
     rallies: Vec<Vec<Vec3>>,
     /// Defeated players, with their display names.
     defeated: Vec<(usize, String)>,
+    /// The human's rank, purchase window and shortcuts.
+    generals: Option<generals::Generals>,
 }
 
 struct Control {
@@ -303,6 +310,7 @@ struct Loaders {
     library: ModelLibrary,
     images: ImageLoader,
     scene: PlayScene,
+    text: generals::Text,
 }
 
 fn snapshot(
@@ -419,6 +427,14 @@ fn snapshot(
     } else {
         first.map(|i| controlbar::build_bar(frame.list, frame.ctx, i, &mut loaders.images, fs))
     };
+    let generals = generals::build(
+        frame.list,
+        frame.ctx,
+        frame.human,
+        &mut loaders.images,
+        fs,
+        &loaders.text,
+    );
     let (list, ctx) = (&*frame.list, &*frame.ctx);
     let (waypoints, rallies) = selection_paths(list, ctx, &own);
     let defeated = ctx
@@ -434,6 +450,7 @@ fn snapshot(
         waypoints,
         rallies,
         defeated,
+        generals,
         events: Vec::new(),
         hint: Hint::Nothing,
         has_radar,
@@ -476,6 +493,7 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
         library,
         images: ImageLoader::new(&mut fs),
         scene,
+        text: generals::Text::load(&mut fs),
     };
     let mut audio = PlayAudio::start(
         &paths,
@@ -1050,6 +1068,11 @@ struct App {
     alt: bool,
     /// The context clicks evaluated so far, for the autotest.
     context_log: Vec<context::Event>,
+    /// The general's window and shortcut bar (`generals.rs`).
+    generals: generals::Ui,
+    /// `--generals-shot`: the frame, and whether the click went and the
+    /// picture was asked for.
+    generals_shot: Option<(u32, bool, bool)>,
 }
 
 impl App {
@@ -1379,7 +1402,8 @@ impl App {
     /// evaluates the command (a targeted special power, an attack move or
     /// a plain move).
     fn radar_right(&mut self, p: Vec3) {
-        if self.latest.as_ref().is_none_or(|l| l.selected.is_empty()) {
+        if self.gui_command.is_none() && self.latest.as_ref().is_none_or(|l| l.selected.is_empty())
+        {
             self.radar_look_at(p);
             return;
         }
@@ -1389,6 +1413,7 @@ impl App {
             pos: p,
             waypoint: false,
             force_attack: false,
+            force_move: false,
             attack_move,
             command: self.gui_command.as_ref().map(|(p, _)| *p),
             radar: true,
@@ -1614,6 +1639,7 @@ impl App {
         // The cursor's hint, evaluated by the logic thread.
         let hover = (self.placement.is_none()
             && self.hud_hit(cursor).is_none()
+            && self.generals.hit(cursor).is_none()
             && self.radar_point(cursor).is_none())
         .then(|| self.world_click(cursor))
         .flatten();
@@ -1688,9 +1714,62 @@ impl App {
         self.placement = None;
     }
 
+    /// `--generals-shot`: from frame 45 the window opens and the first rank
+    /// 1 science that can be bought is clicked, as a person would; at the
+    /// frame the picture is taken.
+    fn generals_shot_step(&mut self) {
+        let Some((at, clicked, asked)) = self.generals_shot else {
+            return;
+        };
+        let frame = self.latest.as_ref().map_or(0, |l| l.frame);
+        if !clicked && frame >= 45 {
+            self.generals.open = true;
+            let slot = self
+                .latest
+                .as_ref()
+                .and_then(|l| l.generals.as_ref())
+                .and_then(|g| g.purchase.as_ref())
+                .and_then(|p| {
+                    p.ranks[0]
+                        .iter()
+                        .position(|b| b.as_ref().is_some_and(|b| b.enabled))
+                });
+            // The layout is the one last drawn: wait for the window.
+            if let Some(r) = slot.and_then(|s| self.generals.layout.sciences[0].get(s).copied()) {
+                self.click_at([r[0] + r[2] / 2.0, r[1] + r[3] / 2.0]);
+                self.generals_shot = Some((at, true, asked));
+            }
+        }
+        if !asked && frame >= at {
+            self.capture = Some(self.screenshot.clone().unwrap_or_default());
+            self.generals_shot = Some((at, true, true));
+        }
+    }
+
+    /// A press on the general's window or shortcut bar.
+    fn press_generals(&mut self, hit: generals::Hit) {
+        let Some(human) = *lock(&self.shared.human) else {
+            return;
+        };
+        let g = self.latest.as_ref().and_then(|l| l.generals.as_ref());
+        match self.generals.press(g, hit, human) {
+            generals::Press::Nothing => {}
+            generals::Press::Send(m) => self.send(m),
+            generals::Press::Target(pending, label) => {
+                self.attack_armed = false;
+                self.placement = None;
+                self.gui_command = Some((pending, label));
+            }
+        }
+    }
+
     fn left_down(&mut self) {
         let px = self.cursor;
         if self.ended.is_some() {
+            return;
+        }
+        if let Some(hit) = self.generals.hit(px) {
+            self.press_generals(hit);
             return;
         }
         if self.placement.is_none() {
@@ -1735,6 +1814,9 @@ impl App {
             return;
         }
         let px = self.cursor;
+        if self.generals.hit(px).is_some() {
+            return;
+        }
         if let Some(p) = self.radar_point(px) {
             if self.has_radar() {
                 self.radar_right(p);
@@ -2486,7 +2568,15 @@ impl App {
             self.radar_shroud.as_ref(),
         );
         self.radar_panel = Some(panel);
-        let over_hud = controlbar::hit(&self.layout, self.cursor).is_some();
+        self.generals.draw(
+            &mut frame,
+            latest.generals.as_ref(),
+            view.width,
+            view.height,
+            self.cursor,
+        );
+        let over_hud = controlbar::hit(&self.layout, self.cursor).is_some()
+            || self.generals.hit(self.cursor).is_some();
         if !over_hud && self.placement.is_none() {
             let mode = self.gui_command.as_ref().map(|(_, label)| label.as_str());
             context::draw_hint(&mut frame, self.cursor, latest.hint, mode);
@@ -2601,6 +2691,9 @@ impl App {
                 lock(&self.shared.control).quit = true;
             }
             if self.game.as_ref().is_some_and(|g| g.end_shot) {
+                lock(&self.shared.control).quit = true;
+            }
+            if self.generals_shot.is_some_and(|(_, _, asked)| asked) {
                 lock(&self.shared.control).quit = true;
             }
         }
@@ -2828,6 +2921,7 @@ impl ApplicationHandler for App {
             }
             self.game_step();
         }
+        self.generals_shot_step();
         // `--debug-kill-enemy` saves the picture once the logic has run
         // its grace frames.
         if self.end_check
@@ -3025,6 +3119,7 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
     eprintln!("cursors: {} from Mouse.ini", cursor_art.len());
     let screenshot = args.screenshot.clone();
     let end_check = args.debug_kill_enemy.is_some();
+    let generals_shot = args.generals_shot;
     let args_autotest = args.autotest.is_some();
     let args_audio = args.audio || args.audio_wav.is_some();
     let worker = {
@@ -3103,6 +3198,8 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         gui_command: None,
         alt: false,
         context_log: Vec::new(),
+        generals: generals::Ui::default(),
+        generals_shot: generals_shot.map(|at| (at, false, false)),
     };
     event_loop
         .run_app(&mut app)
