@@ -10,8 +10,8 @@
 // latches W3DView's camera freeze (`reference/ea-ScriptActions.cpp:6530-6532`),
 // and `GameLogic::update` skips the rest of the logic frame while that flag is
 // set and a camera movement is unfinished
-// (`reference/ea-GameLogic.cpp:3627-3636`); without the camera paths' timing
-// the port keeps an explicit stop.
+// (`reference/ea-GameLogic.cpp:3627-3636`); with a client's view the view
+// times the freeze, and without one the port keeps an explicit stop.
 //
 // These tests run the actions through the real per-frame script engine. The
 // enumeration over the stock installation (149 maps plus
@@ -34,7 +34,9 @@ use iron_dunes_map::height_map::WorldHeightMap;
 use iron_dunes_map::script::{Condition, Parameter, Script, ScriptAction, ScriptList};
 use iron_dunes_map::script_templates::{action, condition};
 use iron_dunes_map::sides::{SidesInfo, SidesList};
+use std::cell::RefCell;
 use std::io;
+use std::rc::Rc;
 
 const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
@@ -109,6 +111,17 @@ fn script(name: &[u8], actions: Vec<ScriptAction>) -> Script {
 
 /// Runs `scripts` for `Player_1` through the real per-frame script engine.
 fn run_scripts(scripts: Vec<Script>, check: impl FnOnce(io::Result<&script_engine::ScriptEngine>)) {
+    run_scripts_with_view(scripts, None, |result, list| {
+        check(result.map(|()| &**list.scripts.as_ref().unwrap()))
+    });
+}
+
+/// [`run_scripts`] with a client's view on the engine.
+fn run_scripts_with_view(
+    scripts: Vec<Script>,
+    view: Option<script_engine::ViewHook>,
+    check: impl FnOnce(io::Result<()>, &ObjectList),
+) {
     let mut data = GameData::default();
     data.init_upgrade_center();
     data.load_ini(OBJECTS.as_bytes(), LoadType::Overwrite, None)
@@ -185,8 +198,104 @@ fn run_scripts(scripts: Vec<Script>, check: impl FnOnce(io::Result<&script_engin
         terrain: None,
         art: None,
     };
+    list.scripts.as_mut().unwrap().view = view;
     let result = script_engine::update(&mut list, &mut ctx);
-    check(result.map(|()| &**list.scripts.as_ref().unwrap()));
+    check(result, &list);
+}
+
+/// A view that takes the client's actions and latches the freeze, its
+/// camera moving until told otherwise.
+#[derive(Default)]
+struct TestView {
+    actions: Vec<i32>,
+    frozen: bool,
+    finished: bool,
+}
+
+impl script_engine::ScriptView for TestView {
+    fn action(&mut self, a: &ScriptAction, _: &ObjectList, _: &NewObjectContext<'_>) {
+        self.actions.push(a.action_type);
+        if a.action_type == action::CAMERA_MOD_FREEZE_TIME {
+            self.frozen = true;
+        }
+    }
+    fn is_time_frozen(&self) -> bool {
+        self.frozen
+    }
+    fn is_camera_movement_finished(&self) -> bool {
+        self.finished
+    }
+    fn has_music_track_completed(&self, track: &[u8], times: i32) -> bool {
+        track == b"Track" && times == 2
+    }
+}
+
+/// One script that runs `actions` once `conditions` all hold.
+fn script_when(name: &[u8], conditions: Vec<Condition>, actions: Vec<ScriptAction>) -> Script {
+    Script {
+        or_conditions: vec![conditions],
+        ..script(name, actions)
+    }
+}
+
+#[test]
+fn camera_mod_freeze_time_freezes_through_a_view_until_its_camera_stops() {
+    let view = Rc::new(RefCell::new(TestView::default()));
+    let hook = script_engine::ViewHook(view.clone());
+    let finished = |name: &[u8]| {
+        script_when(
+            name,
+            vec![Condition {
+                condition_type: condition::CAMERA_MOVEMENT_FINISHED,
+                parameters: Vec::new(),
+            }],
+            vec![action(
+                action::SET_FLAG,
+                vec![name_parameter(name), int_parameter(1)],
+            )],
+        )
+    };
+    let music = script_when(
+        b"MusicDone",
+        vec![Condition {
+            condition_type: condition::MUSIC_TRACK_HAS_COMPLETED,
+            parameters: vec![name_parameter(b"Track"), int_parameter(2)],
+        }],
+        vec![action(
+            action::SET_FLAG,
+            vec![name_parameter(b"MusicDone"), int_parameter(1)],
+        )],
+    );
+    run_scripts_with_view(
+        vec![
+            script(
+                b"CameraFreeze",
+                vec![
+                    action(action::MOVE_CAMERA_TO, vec![name_parameter(b"W")]),
+                    action(action::CAMERA_MOD_FREEZE_TIME, Vec::new()),
+                ],
+            ),
+            finished(b"Finished"),
+            music,
+        ],
+        Some(hook),
+        |result, list| {
+            result.unwrap();
+            // The view had both actions as they ran.
+            assert_eq!(
+                view.borrow().actions,
+                [action::MOVE_CAMERA_TO, action::CAMERA_MOD_FREEZE_TIME]
+            );
+            let engine = list.scripts.as_ref().unwrap();
+            assert_eq!(engine.flag(b"Finished"), None);
+            assert_eq!(engine.flag(b"MusicDone"), Some(true));
+            // `GameLogic::update` stops the frame until the camera stops.
+            assert!(!engine.freeze_by_script);
+            assert!(script_engine::time_frozen_by_view(list));
+            view.borrow_mut().finished = true;
+            assert!(!script_engine::time_frozen_by_view(list));
+        },
+    );
 }
 
 /// A two-player game on a 100 by 100 map with the named `Player_1` teams,

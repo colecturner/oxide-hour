@@ -3714,18 +3714,24 @@ pub(crate) fn execute_action(
             }
             Ok(())
         }
-        action::CAMERA_MOD_FREEZE_TIME => Err(io::Error::new(
-            // `cameraModFreezeTime` latches W3DView's
-            // `m_freezeTimeForCameraMovement` (reference/ea-ScriptActions.cpp:
-            // 6530-6532). `GameLogic::update` skips the rest of the logic
-            // frame while that view state is frozen and a camera movement is
-            // unfinished (reference/ea-GameLogic.cpp:3627-3636). The logic
-            // port has no camera paths to time that freeze with, so this
-            // cannot be a no-op.
-            io::ErrorKind::Unsupported,
-            "CAMERA_MOD_FREEZE_TIME freezes logic frames until the view's \
-             camera movement finishes, which needs the camera paths' timing",
-        )),
+        // `cameraModFreezeTime` latches W3DView's
+        // `m_freezeTimeForCameraMovement` (reference/ea-ScriptActions.cpp:
+        // 6530-6532). `GameLogic::update` skips the rest of the logic frame
+        // while that view state is frozen and a camera movement is
+        // unfinished (reference/ea-GameLogic.cpp:3627-3636). Without a view
+        // to time the camera paths there is nothing to wait for, and the
+        // freeze cannot be a no-op.
+        action::CAMERA_MOD_FREEZE_TIME => match crate::script_engine::view(list) {
+            Some(view) => {
+                view.0.borrow_mut().action(a, list, ctx);
+                Ok(())
+            }
+            None => Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "CAMERA_MOD_FREEZE_TIME freezes logic frames until the view's \
+                 camera movement finishes, which needs the camera paths' timing",
+            )),
+        },
         // The camera.
         action::MOVE_CAMERA_TO
         | action::MOVE_CAMERA_TO_SELECTION
@@ -3848,6 +3854,9 @@ pub(crate) fn execute_action(
         | action::DEBUG_STRING => {
             if let Some(actions) = &mut engine(list).client_actions {
                 actions.push(a.clone());
+            }
+            if let Some(view) = crate::script_engine::view(list) {
+                view.0.borrow_mut().action(a, list, ctx);
             }
             Ok(())
         }

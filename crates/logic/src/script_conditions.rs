@@ -1269,10 +1269,13 @@ pub(crate) fn evaluate_condition(
             store_answer(list, c, answer, count_frame);
             answer
         }
-        // The client's: with no camera, video or audio to wait for, these end
-        // at once. Logic never plays the video, so it is complete.
-        condition::CAMERA_MOVEMENT_FINISHED
-        | condition::HAS_FINISHED_VIDEO
+        // `TheTacticalView->isCameraMovementFinished()`: with no view, no
+        // camera moves.
+        condition::CAMERA_MOVEMENT_FINISHED => crate::script_engine::view(list)
+            .is_none_or(|v| v.0.borrow().is_camera_movement_finished()),
+        // The client's: with no video or audio to wait for, these end at
+        // once. Logic never plays the video, so it is complete.
+        condition::HAS_FINISHED_VIDEO
         | condition::HAS_FINISHED_SPEECH
         | condition::HAS_FINISHED_AUDIO => true,
         condition::PLAYER_TRIGGERED_SPECIAL_POWER
@@ -1284,8 +1287,12 @@ pub(crate) fn evaluate_condition(
         | condition::PLAYER_BUILT_UPGRADE
         | condition::PLAYER_BUILT_UPGRADE_FROM_NAMED => special_power_noted(list, ctx, c),
         condition::SKIRMISH_SPECIAL_POWER_READY => skirmish_special_power_ready(list, ctx, c)?,
-        // No music plays in the logic, so no track ever completes.
-        condition::MUSIC_TRACK_HAS_COMPLETED => false,
+        // `evaluateMusicHasCompleted`: `TheAudio->hasMusicTrackCompleted`.
+        // With no audio no track ever completes.
+        condition::MUSIC_TRACK_HAS_COMPLETED => crate::script_engine::view(list).is_some_and(|v| {
+            v.0.borrow()
+                .has_music_track_completed(&p[0].string, p[1].int)
+        }),
         condition::PLAYER_LOST_OBJECT_TYPE => {
             let Some(player) = player_from_param(list, ctx, &p[0]) else {
                 return Ok(false);

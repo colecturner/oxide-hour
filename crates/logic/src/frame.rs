@@ -1049,8 +1049,12 @@ pub fn update_frame(
     // The client's record holds one frame's effects.
     list.fx_events.clear();
     crate::script_engine::update(list, ctx)?;
-    // Time frozen by a script: nothing else runs, and the frame stays.
-    if list.scripts.as_ref().is_some_and(|e| e.freeze_by_script) {
+    // Time frozen by a script, or by the view for its camera movement
+    // (`reference/ea-GameLogic.cpp:3627-3640`): nothing else runs, and the
+    // frame stays.
+    if list.scripts.as_ref().is_some_and(|e| e.freeze_by_script)
+        || crate::script_engine::time_frozen_by_view(list)
+    {
         return Ok(());
     }
     // `TerrainLogic::update`: bridge damage states have not changed this frame now.

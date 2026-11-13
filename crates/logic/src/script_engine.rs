@@ -243,6 +243,53 @@ pub struct ScriptEngine {
     /// UI), in the order they ran, for a client to take; not kept unless
     /// a client asks for them with `Some`.
     pub client_actions: Option<Vec<ScriptAction>>,
+    /// The tactical view and the audio the client's actions reach as they
+    /// run, for what the logic asks back of them; none without a client.
+    pub view: Option<ViewHook>,
+}
+
+/// What the logic asks of the client's tactical view (`TheTacticalView`)
+/// and audio (`TheAudio`), and the client's actions it hands them as they
+/// run (`ScriptActions::executeAction`).
+pub trait ScriptView {
+    /// A client's action, as `executeAction` runs it.
+    fn action(&mut self, action: &ScriptAction, list: &ObjectList, ctx: &NewObjectContext<'_>);
+    /// `View::isTimeFrozen`: `cameraModFreezeTime` latched it.
+    fn is_time_frozen(&self) -> bool;
+    /// `View::isCameraMovementFinished`.
+    fn is_camera_movement_finished(&self) -> bool;
+    /// `AudioManager::hasMusicTrackCompleted(trackName, numberOfTimes)`.
+    fn has_music_track_completed(&self, track: &[u8], times: i32) -> bool;
+}
+
+/// The client's [`ScriptView`], shared with the client that made it.
+#[derive(Clone)]
+pub struct ViewHook(pub Rc<std::cell::RefCell<dyn ScriptView>>);
+
+impl std::fmt::Debug for ViewHook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ViewHook")
+    }
+}
+
+/// The view is the client's, not the logic's state.
+impl PartialEq for ViewHook {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+/// The client's view, if it has one.
+pub(crate) fn view(list: &ObjectList) -> Option<ViewHook> {
+    list.scripts.as_ref().and_then(|e| e.view.clone())
+}
+
+/// `TheTacticalView->isTimeFrozen() && !isCameraMovementFinished()`.
+pub fn time_frozen_by_view(list: &ObjectList) -> bool {
+    view(list).is_some_and(|v| {
+        let v = v.0.borrow();
+        v.is_time_frozen() && !v.is_camera_movement_finished()
+    })
 }
 
 pub(crate) fn engine(list: &mut ObjectList) -> &mut ScriptEngine {
@@ -558,7 +605,7 @@ pub(crate) fn transfer_object_name(list: &mut ObjectList, name: &[u8], object: u
 }
 
 /// `getUnitNamed`.
-pub(crate) fn unit_named(list: &ObjectList, name: &[u8]) -> Option<usize> {
+pub fn unit_named(list: &ObjectList, name: &[u8]) -> Option<usize> {
     let e = list.scripts.as_ref().expect("the script engine");
     if name == THIS_OBJECT {
         return e.calling_object.or(e.condition_object);
