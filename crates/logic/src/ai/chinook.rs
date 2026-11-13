@@ -193,7 +193,7 @@ fn is_computer_controlled(list: &ObjectList, ctx: &NewObjectContext<'_>, object:
 }
 
 /// `ActionManager::canGetRepairedAt`, in the original's order.
-fn can_get_repaired_at(
+pub(crate) fn can_get_repaired_at(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,

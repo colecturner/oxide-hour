@@ -3,7 +3,8 @@
 //! down at `CameraPitch` with a 50 degree horizontal field of view, as
 //! `W3DView` sets it up.
 
-use crate::models::{Blend, House, Model, ModelInstance, TextureData, MODEL_VERTEX_FLOATS};
+use crate::models::{Blend, House, Model, ModelInstance, Rows, TextureData, MODEL_VERTEX_FLOATS};
+use crate::particles::{Shader as ParticleShader, Sprite};
 use crate::terrain3d::{Atlas, Mesh, ATLAS_COLUMNS, NO_TILE, VERTEX_BYTES};
 use std::io;
 use std::sync::Arc;
@@ -18,9 +19,32 @@ pub struct BoxInstance {
     pub colour: [f32; 3],
 }
 
+/// A player's view of the partition cells (`W3DShroud`): each cell's
+/// level, `ClearAlpha` where it sees, `FogAlpha` where it has seen and
+/// `ShroudAlpha` where it never has. Cell `(x, y)` is at `y * width + x`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Shroud {
+    pub width: u32,
+    pub height: u32,
+    pub cell_size: f32,
+    pub levels: Vec<u8>,
+}
+
+/// One particle as a camera-facing (or ground-aligned) square.
+const SPRITE_BYTES: u64 = 10 * 4;
+
 const INSTANCE_BYTES: u64 = 10 * 4;
-const GLOBALS_BYTES: u64 = 96;
+const GLOBALS_BYTES: u64 = 112;
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+
+/// The shroud's lookup, shared by every shader: the level at a world
+/// point, the shroud texture's texels centred on the partition cells.
+const SHROUD_WGSL: &str = r"
+fn shroud_at(world: vec3<f32>, params: vec4<f32>) -> f32 {
+    let level = textureSampleLevel(shroud_texture, shroud_sampler, world.xy * params.xy, 0.0).r;
+    return select(1.0, level, params.z > 0.5);
+}
+";
 
 const SHADER: &str = r"
 struct Globals {
@@ -29,10 +53,14 @@ struct Globals {
     atlas: vec4<f32>,
     // the sun's direction (towards it), unused.
     sun: vec4<f32>,
+    // 1 / (cell size * cells) in x and y, 1 when the shroud is drawn.
+    shroud: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> g: Globals;
 @group(0) @binding(1) var atlas_texture: texture_2d<f32>;
 @group(0) @binding(2) var atlas_sampler: sampler;
+@group(0) @binding(3) var shroud_texture: texture_2d<f32>;
+@group(0) @binding(4) var shroud_sampler: sampler;
 
 fn to_target(c: vec3<f32>) -> vec3<f32> {
     // The original drew in gamma space; an sRGB target would encode again.
@@ -50,6 +78,7 @@ struct TerrainOut {
     @location(3) alpha: f32,
     @location(4) @interpolate(flat) base_tile: u32,
     @location(5) @interpolate(flat) blend_tile: u32,
+    @location(6) world: vec3<f32>,
 };
 
 @vertex
@@ -70,6 +99,7 @@ fn terrain_vs(
     out.alpha = alpha;
     out.base_tile = base_tile;
     out.blend_tile = blend_tile;
+    out.world = position;
     return out;
 }
 
@@ -103,13 +133,14 @@ fn terrain_fs(v: TerrainOut) -> @location(0) vec4<f32> {
         dpdx(v.blend_uv) / g.atlas.xy, dpdy(v.blend_uv) / g.atlas.xy).rgb;
     let base = select(base_sample, grey, v.base_tile == 0xffffffffu);
     let blend = select(blend_sample, base, v.blend_tile == 0xffffffffu);
-    let colour = mix(base, blend, v.alpha) * v.light;
+    let colour = mix(base, blend, v.alpha) * v.light * shroud_at(v.world, g.shroud);
     return vec4<f32>(to_target(colour), 1.0);
 }
 
 struct BoxOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) colour: vec3<f32>,
+    @location(1) world: vec3<f32>,
 };
 
 @vertex
@@ -130,22 +161,32 @@ fn box_vs(
     out.clip = g.view_proj * vec4<f32>(world, 1.0);
     let shade = 0.45 + 0.55 * max(dot(n, g.sun.xyz), 0.0);
     out.colour = colour * shade;
+    out.world = world;
     return out;
 }
 
 @fragment
 fn box_fs(v: BoxOut) -> @location(0) vec4<f32> {
-    return vec4<f32>(to_target(v.colour), 1.0);
+    return vec4<f32>(to_target(v.colour * shroud_at(v.world, g.shroud)), 1.0);
 }
 
+struct WaterOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) world: vec3<f32>,
+};
+
 @vertex
-fn water_vs(@location(0) position: vec3<f32>) -> @builtin(position) vec4<f32> {
-    return g.view_proj * vec4<f32>(position, 1.0);
+fn water_vs(@location(0) position: vec3<f32>) -> WaterOut {
+    var out: WaterOut;
+    out.clip = g.view_proj * vec4<f32>(position, 1.0);
+    out.world = position;
+    return out;
 }
 
 @fragment
-fn water_fs() -> @location(0) vec4<f32> {
-    return vec4<f32>(to_target(vec3<f32>(0.18, 0.33, 0.52)), 0.62);
+fn water_fs(v: WaterOut) -> @location(0) vec4<f32> {
+    let c = vec3<f32>(0.18, 0.33, 0.52) * shroud_at(v.world, g.shroud);
+    return vec4<f32>(to_target(c), 0.62);
 }
 ";
 
@@ -160,6 +201,7 @@ struct ModelGlobals {
     // Towards each light, then its diffuse colour.
     dirs: array<vec4<f32>, 3>,
     colours: array<vec4<f32>, 3>,
+    shroud: vec4<f32>,
 };
 struct PartParams {
     // alpha test (1), house mode (0 none, 1 material, 2 texture alpha), unused x2.
@@ -167,6 +209,10 @@ struct PartParams {
     emissive: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> g: ModelGlobals;
+// Every drawn bone's bone-to-world rows, three vec4s each.
+@group(0) @binding(1) var<storage, read> bones: array<vec4<f32>>;
+@group(0) @binding(2) var shroud_texture: texture_2d<f32>;
+@group(0) @binding(3) var shroud_sampler: sampler;
 @group(1) @binding(0) var part_texture: texture_2d<f32>;
 @group(1) @binding(1) var part_sampler: sampler;
 @group(1) @binding(2) var<uniform> part: PartParams;
@@ -177,6 +223,7 @@ struct ModelOut {
     @location(1) colour: vec4<f32>,
     @location(2) normal: vec3<f32>,
     @location(3) house: vec3<f32>,
+    @location(4) world: vec3<f32>,
 };
 
 @vertex
@@ -185,11 +232,14 @@ fn model_vs(
     @location(1) normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
     @location(3) colour: vec4<f32>,
-    @location(4) r0: vec4<f32>,
-    @location(5) r1: vec4<f32>,
-    @location(6) r2: vec4<f32>,
-    @location(7) house: vec4<f32>,
+    @location(4) bone: f32,
+    @location(5) bone_base: u32,
+    @location(6) house: vec3<f32>,
 ) -> ModelOut {
+    let b = (bone_base + u32(bone + 0.5)) * 3u;
+    let r0 = bones[b];
+    let r1 = bones[b + 1u];
+    let r2 = bones[b + 2u];
     let p = vec4<f32>(position, 1.0);
     let world = vec3<f32>(dot(r0, p), dot(r1, p), dot(r2, p));
     var out: ModelOut;
@@ -197,7 +247,8 @@ fn model_vs(
     out.uv = uv;
     out.colour = colour;
     out.normal = vec3<f32>(dot(r0.xyz, normal), dot(r1.xyz, normal), dot(r2.xyz, normal));
-    out.house = house.rgb;
+    out.house = house;
+    out.world = world;
     return out;
 }
 
@@ -222,7 +273,7 @@ fn model_fs(v: ModelOut) -> @location(0) vec4<f32> {
         discard;
     }
     var rgb = base.rgb * min(light, vec3<f32>(1.0)) + part.emissive.rgb * t.rgb;
-    rgb = min(rgb, vec3<f32>(1.0));
+    rgb = min(rgb, vec3<f32>(1.0)) * shroud_at(v.world, g.shroud);
     if (g.flags.x > 0.5) {
         rgb = pow(rgb, vec3<f32>(2.2));
     }
@@ -230,8 +281,108 @@ fn model_fs(v: ModelOut) -> @location(0) vec4<f32> {
 }
 ";
 
-const MODEL_INSTANCE_BYTES: u64 = 16 * 4;
-const MODEL_GLOBALS_BYTES: u64 = 192;
+/// Particles as `W3DParticleSystemManager` draws them through a point
+/// group: a square of the particle's size about its position, facing the
+/// camera (or flat on the ground), turned by its angle, its texture times
+/// its colour and alpha, with the shader's sprite blend.
+const SPRITE_SHADER: &str = r"
+struct SpriteGlobals {
+    view_proj: mat4x4<f32>,
+    // The camera's right and up directions.
+    right: vec4<f32>,
+    up: vec4<f32>,
+    // 1 when the target is sRGB, unused x3.
+    flags: vec4<f32>,
+    shroud: vec4<f32>,
+};
+@group(0) @binding(0) var<uniform> g: SpriteGlobals;
+@group(0) @binding(1) var shroud_texture: texture_2d<f32>;
+@group(0) @binding(2) var shroud_sampler: sampler;
+@group(1) @binding(0) var sprite_texture: texture_2d<f32>;
+@group(1) @binding(1) var sprite_sampler: sampler;
+
+struct SpriteOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) colour: vec4<f32>,
+    @location(2) world: vec3<f32>,
+};
+
+@vertex
+fn sprite_vs(
+    @builtin(vertex_index) corner: u32,
+    @location(0) position: vec3<f32>,
+    @location(1) size: f32,
+    @location(2) colour: vec4<f32>,
+    @location(3) angle: f32,
+    @location(4) ground: f32,
+) -> SpriteOut {
+    var corners = array<vec2<f32>, 6>(
+        vec2<f32>(-0.5, -0.5), vec2<f32>(0.5, -0.5), vec2<f32>(0.5, 0.5),
+        vec2<f32>(-0.5, -0.5), vec2<f32>(0.5, 0.5), vec2<f32>(-0.5, 0.5),
+    );
+    let c = corners[corner];
+    let s = sin(angle);
+    let k = cos(angle);
+    let r = vec2<f32>(c.x * k - c.y * s, c.x * s + c.y * k) * size;
+    let right = select(g.right.xyz, vec3<f32>(1.0, 0.0, 0.0), ground > 0.5);
+    let up = select(g.up.xyz, vec3<f32>(0.0, 1.0, 0.0), ground > 0.5);
+    let world = position + right * r.x + up * r.y;
+    var out: SpriteOut;
+    out.clip = g.view_proj * vec4<f32>(world, 1.0);
+    out.uv = vec2<f32>(c.x + 0.5, 0.5 - c.y);
+    out.colour = colour;
+    out.world = world;
+    return out;
+}
+
+fn gamma(rgb: vec3<f32>) -> vec3<f32> {
+    return select(rgb, pow(rgb, vec3<f32>(2.2)), g.flags.x > 0.5);
+}
+
+// The additive sprite shader: texture times colour, added.
+@fragment
+fn sprite_add_fs(v: SpriteOut) -> @location(0) vec4<f32> {
+    let t = textureSample(sprite_texture, sprite_sampler, v.uv);
+    let rgb = t.rgb * v.colour.rgb * shroud_at(v.world, g.shroud);
+    return vec4<f32>(gamma(rgb), 1.0);
+}
+
+// The alpha sprite shader: blended by texture alpha times the particle's.
+@fragment
+fn sprite_alpha_fs(v: SpriteOut) -> @location(0) vec4<f32> {
+    let t = textureSample(sprite_texture, sprite_sampler, v.uv);
+    let rgb = t.rgb * v.colour.rgb * shroud_at(v.world, g.shroud);
+    return vec4<f32>(gamma(rgb), t.a * v.colour.a);
+}
+
+// The alpha-test sprite shader.
+@fragment
+fn sprite_test_fs(v: SpriteOut) -> @location(0) vec4<f32> {
+    let t = textureSample(sprite_texture, sprite_sampler, v.uv);
+    let a = t.a * v.colour.a;
+    if (a < 0.375) {
+        discard;
+    }
+    let rgb = t.rgb * v.colour.rgb * shroud_at(v.world, g.shroud);
+    return vec4<f32>(gamma(rgb), a);
+}
+
+// The multiplicative sprite shader: the screen times texture and colour.
+@fragment
+fn sprite_mul_fs(v: SpriteOut) -> @location(0) vec4<f32> {
+    let t = textureSample(sprite_texture, sprite_sampler, v.uv);
+    return vec4<f32>(gamma(t.rgb * v.colour.rgb), 1.0);
+}
+";
+
+const SPRITE_GLOBALS_BYTES: u64 = 128;
+
+/// A bone index base and the house colour.
+const MODEL_INSTANCE_BYTES: u64 = 4 * 4;
+/// Three rows of four floats.
+const BONE_BYTES: u64 = 3 * 16;
+const MODEL_GLOBALS_BYTES: u64 = 208;
 const PART_PARAMS_BYTES: u64 = 32;
 
 /// The lights a map shines on its objects: ambient, then each light's
@@ -316,6 +467,7 @@ struct MapBuffers {
     water_vertices: wgpu::Buffer,
     water_vertex_count: u32,
     bind_group: wgpu::BindGroup,
+    atlas: wgpu::TextureView,
     atlas_rows: f32,
 }
 
@@ -338,7 +490,11 @@ pub struct Renderer {
     instance_count: u32,
     map: Option<MapBuffers>,
     model_globals: wgpu::Buffer,
+    model_globals_layout: wgpu::BindGroupLayout,
     model_globals_group: wgpu::BindGroup,
+    /// The frame's bone palette and how many bones it holds.
+    bones: wgpu::Buffer,
+    bone_capacity: u64,
     part_layout: wgpu::BindGroupLayout,
     model_sampler: wgpu::Sampler,
     white: wgpu::TextureView,
@@ -351,6 +507,146 @@ pub struct Renderer {
     /// Each model drawn this frame and its instances' range.
     model_draws: Vec<(u32, std::ops::Range<u32>)>,
     object_lights: ObjectLights,
+    /// The shroud's texture (white until a shroud is set), its size, and
+    /// the shaders' parameters for it.
+    shroud_texture: Option<wgpu::Texture>,
+    shroud_view: wgpu::TextureView,
+    shroud_sampler: wgpu::Sampler,
+    shroud_params: [f32; 4],
+    sprite_globals: wgpu::Buffer,
+    sprite_globals_layout: wgpu::BindGroupLayout,
+    sprite_globals_group: wgpu::BindGroup,
+    sprite_texture_layout: wgpu::BindGroupLayout,
+    sprite_sampler: wgpu::Sampler,
+    /// Alpha-tested, alpha-blended, multiplied, additive.
+    sprite_pipelines: [wgpu::RenderPipeline; 4],
+    sprite_groups: std::collections::HashMap<Option<u32>, wgpu::BindGroup>,
+    sprites: wgpu::Buffer,
+    sprite_capacity: u64,
+    /// Each run of sprites with one pipeline and texture.
+    sprite_draws: Vec<(usize, Option<u32>, std::ops::Range<u32>)>,
+    /// The camera's right and up directions, for the sprites.
+    axes: ([f32; 3], [f32; 3]),
+    /// `play`'s HUD hook: drawn over each frame.
+    overlay: Option<Box<dyn Overlay>>,
+}
+
+/// A hook for `play`'s HUD (crates/viewer/src/hud.rs): encoded after the
+/// scene into each frame's target (the window's and a screenshot's).
+pub trait Overlay {
+    fn encode(&self, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView);
+}
+
+fn model_globals_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    globals: &wgpu::Buffer,
+    bones: &wgpu::Buffer,
+    shroud: (&wgpu::TextureView, &wgpu::Sampler),
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("model globals"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: globals.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: bones.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::TextureView(shroud.0),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::Sampler(shroud.1),
+            },
+        ],
+    })
+}
+
+fn sprite_globals_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    globals: &wgpu::Buffer,
+    shroud: (&wgpu::TextureView, &wgpu::Sampler),
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("sprite globals"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: globals.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(shroud.0),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::Sampler(shroud.1),
+            },
+        ],
+    })
+}
+
+/// A texture binding and a filtering sampler binding for the fragment
+/// stage.
+fn texture_entries(binding: u32) -> [wgpu::BindGroupLayoutEntry; 2] {
+    [
+        wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        },
+        wgpu::BindGroupLayoutEntry {
+            binding: binding + 1,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+            count: None,
+        },
+    ]
+}
+
+fn single_texel(device: &wgpu::Device, queue: &wgpu::Queue, rgba: [u8; 4]) -> wgpu::TextureView {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("texel"),
+        size: wgpu::Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    queue.write_texture(
+        texture.as_image_copy(),
+        &rgba,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(4),
+            rows_per_image: Some(1),
+        },
+        wgpu::Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+    );
+    texture.create_view(&wgpu::TextureViewDescriptor::default())
 }
 
 fn depth_view(device: &wgpu::Device, width: u32, height: u32) -> wgpu::TextureView {
@@ -409,7 +705,7 @@ impl Renderer {
         let depth = depth_view(&device, config.width, config.height);
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("viewer"),
-            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+            source: wgpu::ShaderSource::Wgsl(format!("{SHADER}{SHROUD_WGSL}").into()),
         });
         let globals = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("globals"),
@@ -446,6 +742,8 @@ impl Renderer {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                texture_entries(3)[0],
+                texture_entries(3)[1],
             ],
         });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -570,7 +868,7 @@ impl Renderer {
         // The models' pipelines.
         let model_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("models"),
-            source: wgpu::ShaderSource::Wgsl(MODEL_SHADER.into()),
+            source: wgpu::ShaderSource::Wgsl(format!("{MODEL_SHADER}{SHROUD_WGSL}").into()),
         });
         let uniform_entry = |binding, visibility| wgpu::BindGroupLayoutEntry {
             binding,
@@ -585,7 +883,21 @@ impl Renderer {
         let model_globals_layout =
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("model globals"),
-                entries: &[uniform_entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT)],
+                entries: &[
+                    uniform_entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT),
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::VERTEX,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Storage { read_only: true },
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    texture_entries(2)[0],
+                    texture_entries(2)[1],
+                ],
             });
         let part_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("model part"),
@@ -615,14 +927,27 @@ impl Renderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let model_globals_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("model globals"),
-            layout: &model_globals_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: model_globals.as_entire_binding(),
-            }],
+        let bone_capacity = 16 * 1024;
+        let bones = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("bones"),
+            size: bone_capacity * BONE_BYTES,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
         });
+        let shroud_view = single_texel(&device, &queue, [255; 4]);
+        let shroud_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("shroud"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let model_globals_group = model_globals_group(
+            &device,
+            &model_globals_layout,
+            &model_globals,
+            &bones,
+            (&shroud_view, &shroud_sampler),
+        );
         let model_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("models"),
             address_mode_u: wgpu::AddressMode::Repeat,
@@ -639,10 +964,10 @@ impl Renderer {
             push_constant_ranges: &[],
         });
         let model_vertex_attributes = wgpu::vertex_attr_array![
-            0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32x4
+            0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32x4, 4 => Float32
         ];
         let model_instance_attributes = wgpu::vertex_attr_array![
-            4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4
+            5 => Uint32, 6 => Float32x3
         ];
         let additive = wgpu::BlendState {
             color: wgpu::BlendComponent {
@@ -701,35 +1026,114 @@ impl Renderer {
             ),
             model_pipeline("models additive", Some(additive), false),
         ];
-        let white_texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("white"),
-            size: wgpu::Extent3d {
-                width: 1,
-                height: 1,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
+        let white = single_texel(&device, &queue, [255; 4]);
+        // The particles' pipelines.
+        let sprite_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("sprites"),
+            source: wgpu::ShaderSource::Wgsl(format!("{SPRITE_SHADER}{SHROUD_WGSL}").into()),
         });
-        queue.write_texture(
-            white_texture.as_image_copy(),
-            &[255; 4],
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(4),
-                rows_per_image: Some(1),
-            },
-            wgpu::Extent3d {
-                width: 1,
-                height: 1,
-                depth_or_array_layers: 1,
-            },
+        let [shroud_entry, shroud_sampler_entry] = texture_entries(1);
+        let sprite_globals_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("sprite globals"),
+                entries: &[
+                    uniform_entry(0, wgpu::ShaderStages::VERTEX_FRAGMENT),
+                    shroud_entry,
+                    shroud_sampler_entry,
+                ],
+            });
+        let sprite_texture_layout =
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("sprite texture"),
+                entries: &texture_entries(0),
+            });
+        let sprite_globals = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("sprite globals"),
+            size: SPRITE_GLOBALS_BYTES,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let sprite_globals_group = sprite_globals_group(
+            &device,
+            &sprite_globals_layout,
+            &sprite_globals,
+            (&shroud_view, &shroud_sampler),
         );
-        let white = white_texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let sprite_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("sprites"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let sprite_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("sprites"),
+            bind_group_layouts: &[&sprite_globals_layout, &sprite_texture_layout],
+            push_constant_ranges: &[],
+        });
+        let sprite_attributes = wgpu::vertex_attr_array![
+            0 => Float32x3, 1 => Float32, 2 => Float32x4, 3 => Float32, 4 => Float32
+        ];
+        let multiply_blend = wgpu::BlendState {
+            color: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::Zero,
+                dst_factor: wgpu::BlendFactor::Src,
+                operation: wgpu::BlendOperation::Add,
+            },
+            alpha: wgpu::BlendComponent::OVER,
+        };
+        let sprite_pipeline = |label: &str, fs: &str, blend: wgpu::BlendState| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&sprite_layout),
+                vertex: wgpu::VertexState {
+                    module: &sprite_shader,
+                    entry_point: Some("sprite_vs"),
+                    compilation_options: Default::default(),
+                    buffers: &[wgpu::VertexBufferLayout {
+                        array_stride: SPRITE_BYTES,
+                        step_mode: wgpu::VertexStepMode::Instance,
+                        attributes: &sprite_attributes,
+                    }],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &sprite_shader,
+                    entry_point: Some(fs),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: Some(blend),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: Some(depth_state(false)),
+                multisample: wgpu::MultisampleState::default(),
+                multiview: None,
+                cache: None,
+            })
+        };
+        let sprite_pipelines = [
+            sprite_pipeline(
+                "sprites alpha test",
+                "sprite_test_fs",
+                wgpu::BlendState::ALPHA_BLENDING,
+            ),
+            sprite_pipeline(
+                "sprites alpha",
+                "sprite_alpha_fs",
+                wgpu::BlendState::ALPHA_BLENDING,
+            ),
+            sprite_pipeline("sprites multiply", "sprite_mul_fs", multiply_blend),
+            sprite_pipeline("sprites additive", "sprite_add_fs", additive),
+        ];
+        let sprite_capacity = 1024;
+        let sprites = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("sprites"),
+            size: sprite_capacity * SPRITE_BYTES,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let model_instance_capacity = 1024;
         let model_instances = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("model instances"),
@@ -738,8 +1142,26 @@ impl Renderer {
             mapped_at_creation: false,
         });
         Ok(Self {
+            shroud_texture: None,
+            shroud_view,
+            shroud_sampler,
+            shroud_params: [0.0; 4],
+            sprite_globals,
+            sprite_globals_layout,
+            sprite_globals_group,
+            sprite_texture_layout,
+            sprite_sampler,
+            sprite_pipelines,
+            sprite_groups: std::collections::HashMap::new(),
+            sprites,
+            sprite_capacity,
+            sprite_draws: Vec::new(),
+            axes: ([1.0, 0.0, 0.0], [0.0, 0.0, 1.0]),
             model_globals,
+            model_globals_layout,
             model_globals_group,
+            bones,
+            bone_capacity,
             part_layout,
             model_sampler,
             white,
@@ -750,6 +1172,7 @@ impl Renderer {
             model_instance_capacity,
             model_draws: Vec::new(),
             object_lights: ObjectLights::default(),
+            overlay: None,
             surface,
             device,
             queue,
@@ -782,6 +1205,16 @@ impl Renderer {
 
     pub fn size(&self) -> (u32, u32) {
         (self.config.width, self.config.height)
+    }
+
+    /// `play`'s HUD hook: the device, queue and target format to build an
+    /// overlay with, and the overlay to draw.
+    pub fn gpu(&self) -> (&wgpu::Device, &wgpu::Queue, wgpu::TextureFormat) {
+        (&self.device, &self.queue, self.config.format)
+    }
+
+    pub fn set_overlay(&mut self, overlay: Box<dyn Overlay>) {
+        self.overlay = Some(overlay);
     }
 
     fn buffer(&self, label: &str, bytes: &[u8], usage: wgpu::BufferUsages) -> wgpu::Buffer {
@@ -846,24 +1279,7 @@ impl Renderer {
             );
         }
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("globals"),
-            layout: &self.layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: self.globals.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::Sampler(&self.sampler),
-                },
-            ],
-        });
+        let bind_group = self.map_group(&view);
         self.map = Some(MapBuffers {
             terrain_vertices: self.buffer("terrain", &vertex_bytes, wgpu::BufferUsages::VERTEX),
             terrain_indices: self.buffer(
@@ -875,9 +1291,190 @@ impl Renderer {
             water_vertices: self.buffer("water", &water_bytes, wgpu::BufferUsages::VERTEX),
             water_vertex_count: water.len() as u32,
             bind_group,
+            atlas: view,
             atlas_rows: atlas.rows as f32,
         });
         let _ = NO_TILE;
+    }
+
+    /// The terrain's bind group: globals, atlas and shroud.
+    fn map_group(&self, atlas: &wgpu::TextureView) -> wgpu::BindGroup {
+        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("globals"),
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.globals.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(atlas),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&self.shroud_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::Sampler(&self.shroud_sampler),
+                },
+            ],
+        })
+    }
+
+    /// The shroud the next draws darken by, or none.
+    pub fn set_shroud(&mut self, shroud: Option<&Shroud>) {
+        let Some(shroud) = shroud else {
+            self.shroud_params[2] = 0.0;
+            return;
+        };
+        let size = wgpu::Extent3d {
+            width: shroud.width.max(1),
+            height: shroud.height.max(1),
+            depth_or_array_layers: 1,
+        };
+        let fits = self
+            .shroud_texture
+            .as_ref()
+            .is_some_and(|t| t.size() == size);
+        if !fits {
+            let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("shroud"),
+                size,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::R8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            self.shroud_view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            self.shroud_texture = Some(texture);
+            if let Some(map) = &self.map {
+                let group = self.map_group(&map.atlas);
+                if let Some(map) = &mut self.map {
+                    map.bind_group = group;
+                }
+            }
+            self.model_globals_group = model_globals_group(
+                &self.device,
+                &self.model_globals_layout,
+                &self.model_globals,
+                &self.bones,
+                (&self.shroud_view, &self.shroud_sampler),
+            );
+            self.sprite_globals_group = sprite_globals_group(
+                &self.device,
+                &self.sprite_globals_layout,
+                &self.sprite_globals,
+                (&self.shroud_view, &self.shroud_sampler),
+            );
+        }
+        if shroud.levels.len() as u64 >= u64::from(size.width) * u64::from(size.height) {
+            if let Some(texture) = &self.shroud_texture {
+                self.queue.write_texture(
+                    texture.as_image_copy(),
+                    &shroud.levels,
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(size.width),
+                        rows_per_image: Some(size.height),
+                    },
+                    size,
+                );
+            }
+        }
+        self.shroud_params = [
+            1.0 / (shroud.cell_size * size.width as f32),
+            1.0 / (shroud.cell_size * size.height as f32),
+            1.0,
+            0.0,
+        ];
+    }
+
+    /// The camera's right and up directions, which particles face.
+    pub fn set_camera_axes(&mut self, right: [f32; 3], up: [f32; 3]) {
+        self.axes = (right, up);
+    }
+
+    /// The particles for the next draws, grouped by blend and texture.
+    pub fn set_sprites(&mut self, sprites: &[Sprite]) {
+        let pipeline = |s: &Sprite| match s.shader {
+            ParticleShader::AlphaTest => 0,
+            ParticleShader::Alpha => 1,
+            ParticleShader::Multiply => 2,
+            _ => 3,
+        };
+        let mut order: Vec<&Sprite> = sprites
+            .iter()
+            .filter(|s| s.shader != ParticleShader::Invalid)
+            .collect();
+        order.sort_by_key(|s| (pipeline(s), s.texture));
+        let needed = order.len() as u64;
+        if needed > self.sprite_capacity {
+            self.sprite_capacity = needed.next_power_of_two();
+            self.sprites = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("sprites"),
+                size: self.sprite_capacity * SPRITE_BYTES,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+        }
+        let mut bytes = Vec::with_capacity(order.len() * SPRITE_BYTES as usize);
+        self.sprite_draws.clear();
+        for (n, s) in order.iter().enumerate() {
+            let ground = if s.ground_aligned { 1.0 } else { 0.0 };
+            for v in s
+                .pos
+                .iter()
+                .chain(std::iter::once(&s.size))
+                .chain(&s.colour)
+                .chain([&s.angle, &ground])
+            {
+                bytes.extend_from_slice(&v.to_le_bytes());
+            }
+            let n = n as u32;
+            let key = (pipeline(s), s.texture);
+            match self.sprite_draws.last_mut() {
+                Some((p, t, range)) if (*p, *t) == key => range.end = n + 1,
+                _ => self.sprite_draws.push((key.0, key.1, n..n + 1)),
+            }
+        }
+        if !bytes.is_empty() {
+            self.queue.write_buffer(&self.sprites, 0, &bytes);
+        }
+        for &(_, texture, _) in &self.sprite_draws {
+            if self.sprite_groups.contains_key(&texture) {
+                continue;
+            }
+            let view = texture
+                .and_then(|t| self.textures.get(t as usize))
+                .and_then(Option::as_ref);
+            // A texture still on its way waits for a later frame.
+            if texture.is_some() && view.is_none() {
+                continue;
+            }
+            let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("sprite texture"),
+                layout: &self.sprite_texture_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(view.unwrap_or(&self.white)),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&self.sprite_sampler),
+                    },
+                ],
+            });
+            self.sprite_groups.insert(texture, group);
+        }
     }
 
     /// The objects' boxes for the next draws.
@@ -1025,8 +1622,34 @@ impl Renderer {
         self.models[id] = Some(parts);
     }
 
-    /// The objects drawn with models for the next draws.
-    pub fn set_models(&mut self, instances: &[ModelInstance]) {
+    /// The objects drawn with models for the next draws, and the bone
+    /// palette their bone bases index.
+    pub fn set_models(&mut self, instances: &[ModelInstance], palette: &[Rows]) {
+        let bones = palette.len().max(1) as u64;
+        if bones > self.bone_capacity {
+            self.bone_capacity = bones.next_power_of_two();
+            self.bones = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("bones"),
+                size: self.bone_capacity * BONE_BYTES,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            self.model_globals_group = model_globals_group(
+                &self.device,
+                &self.model_globals_layout,
+                &self.model_globals,
+                &self.bones,
+                (&self.shroud_view, &self.shroud_sampler),
+            );
+        }
+        if !palette.is_empty() {
+            let floats = palette.as_flattened().as_flattened();
+            let mut bytes = Vec::with_capacity(floats.len() * 4);
+            for v in floats {
+                bytes.extend_from_slice(&v.to_le_bytes());
+            }
+            self.queue.write_buffer(&self.bones, 0, &bytes);
+        }
         let mut sorted: Vec<&ModelInstance> = instances
             .iter()
             .filter(|i| {
@@ -1049,7 +1672,8 @@ impl Renderer {
         let mut bytes = Vec::with_capacity(sorted.len() * MODEL_INSTANCE_BYTES as usize);
         self.model_draws.clear();
         for (n, i) in sorted.iter().enumerate() {
-            for v in i.rows.iter().flatten().chain(&i.house).chain(&[1.0]) {
+            bytes.extend_from_slice(&i.bone_base.to_le_bytes());
+            for v in &i.house {
                 bytes.extend_from_slice(&v.to_le_bytes());
             }
             let n = n as u32;
@@ -1101,11 +1725,26 @@ impl Renderer {
         for (_, colour) in &l.lights {
             floats.extend_from_slice(&[colour[0], colour[1], colour[2], 0.0]);
         }
+        floats.extend_from_slice(&self.shroud_params);
         for v in floats {
             model_globals.extend_from_slice(&v.to_le_bytes());
         }
+        debug_assert_eq!(model_globals.len() as u64, MODEL_GLOBALS_BYTES);
         self.queue
             .write_buffer(&self.model_globals, 0, &model_globals);
+        let (right, up) = self.axes;
+        let mut sprite_globals: Vec<f32> = view_proj.to_vec();
+        sprite_globals.extend_from_slice(&[right[0], right[1], right[2], 0.0]);
+        sprite_globals.extend_from_slice(&[up[0], up[1], up[2], 0.0]);
+        sprite_globals.extend_from_slice(&[if self.srgb { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0]);
+        sprite_globals.extend_from_slice(&self.shroud_params);
+        let sprite_bytes: Vec<u8> = sprite_globals
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect();
+        debug_assert_eq!(sprite_bytes.len() as u64, SPRITE_GLOBALS_BYTES);
+        self.queue
+            .write_buffer(&self.sprite_globals, 0, &sprite_bytes);
         let mut globals = Vec::with_capacity(GLOBALS_BYTES as usize);
         let rows = self.map.as_ref().map_or(1.0, |m| m.atlas_rows);
         let sun = {
@@ -1122,9 +1761,11 @@ impl Renderer {
                 if self.srgb { 1.0 } else { 0.0 },
             ])
             .chain(&[sun[0], sun[1], sun[2], 0.0])
+            .chain(&self.shroud_params)
         {
             globals.extend_from_slice(&v.to_le_bytes());
         }
+        debug_assert_eq!(globals.len() as u64, GLOBALS_BYTES);
         self.queue.write_buffer(&self.globals, 0, &globals);
         let mut encoder = self
             .device
@@ -1179,7 +1820,22 @@ impl Renderer {
                 }
                 self.draw_models(&mut pass, &[Blend::Alpha]);
                 self.draw_models(&mut pass, &[Blend::Additive]);
+                if !self.sprite_draws.is_empty() {
+                    pass.set_bind_group(0, &self.sprite_globals_group, &[]);
+                    pass.set_vertex_buffer(0, self.sprites.slice(..));
+                    for (pipeline, texture, range) in &self.sprite_draws {
+                        let Some(group) = self.sprite_groups.get(texture) else {
+                            continue;
+                        };
+                        pass.set_pipeline(&self.sprite_pipelines[*pipeline]);
+                        pass.set_bind_group(1, group, &[]);
+                        pass.draw(0..6, range.clone());
+                    }
+                }
             }
+        }
+        if let Some(overlay) = &self.overlay {
+            overlay.encode(&mut encoder, target);
         }
         encoder.finish()
     }

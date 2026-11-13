@@ -1,0 +1,555 @@
+//! `play`'s HUD: textured, alpha-blended quads drawn over the 3D scene
+//! through `render3d`'s overlay hook. Texture 0 holds a small built-in
+//! 5x7 font and a white block for solid quads; the others are the game's
+//! UI textures the command bar's button images come from.
+
+use crate::render3d::Overlay;
+use std::collections::HashMap;
+use std::ops::Range;
+use std::sync::{Arc, Mutex};
+
+/// An RGBA8 picture, top row first.
+#[derive(Debug, Clone)]
+pub struct HudTexture {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+/// A part of a texture: the texture's id and its corners in UV.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ImageRef {
+    pub texture: u32,
+    pub lo: [f32; 2],
+    pub hi: [f32; 2],
+}
+
+const GLYPHS: &str = " 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ.,:/%$+-()!?'_=";
+/// Each glyph's seven rows, five bits each, the left pixel highest.
+const GLYPH_ROWS: [[u8; 7]; 52] = [
+    [0, 0, 0, 0, 0, 0, 0],
+    [0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E],
+    [0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E],
+    [0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F],
+    [0x1F, 0x02, 0x04, 0x02, 0x01, 0x11, 0x0E],
+    [0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02],
+    [0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E],
+    [0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E],
+    [0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08],
+    [0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E],
+    [0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C],
+    [0x0E, 0x11, 0x11, 0x11, 0x1F, 0x11, 0x11],
+    [0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E],
+    [0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E],
+    [0x1C, 0x12, 0x11, 0x11, 0x11, 0x12, 0x1C],
+    [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F],
+    [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10],
+    [0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F],
+    [0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
+    [0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E],
+    [0x07, 0x02, 0x02, 0x02, 0x02, 0x12, 0x0C],
+    [0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11],
+    [0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F],
+    [0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11],
+    [0x11, 0x11, 0x19, 0x15, 0x13, 0x11, 0x11],
+    [0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
+    [0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10],
+    [0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D],
+    [0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11],
+    [0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E],
+    [0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04],
+    [0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
+    [0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04],
+    [0x11, 0x11, 0x11, 0x15, 0x15, 0x15, 0x0A],
+    [0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11],
+    [0x11, 0x11, 0x11, 0x0A, 0x04, 0x04, 0x04],
+    [0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F],
+    [0, 0, 0, 0, 0, 0x0C, 0x0C],
+    [0, 0, 0, 0, 0x0C, 0x04, 0x08],
+    [0, 0x0C, 0x0C, 0, 0x0C, 0x0C, 0],
+    [0, 0x01, 0x02, 0x04, 0x08, 0x10, 0],
+    [0x18, 0x19, 0x02, 0x04, 0x08, 0x13, 0x03],
+    [0x04, 0x0F, 0x14, 0x0E, 0x05, 0x1E, 0x04],
+    [0, 0x04, 0x04, 0x1F, 0x04, 0x04, 0],
+    [0, 0, 0, 0x1F, 0, 0, 0],
+    [0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02],
+    [0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08],
+    [0x04, 0x04, 0x04, 0x04, 0x04, 0, 0x04],
+    [0x0E, 0x11, 0x01, 0x02, 0x04, 0, 0x04],
+    [0x0C, 0x04, 0x08, 0, 0, 0, 0],
+    [0, 0, 0, 0, 0, 0, 0x1F],
+    [0, 0, 0x1F, 0, 0x1F, 0, 0],
+];
+const FONT_WIDTH: u32 = 128;
+const FONT_HEIGHT: u32 = 64;
+const CELL: (u32, u32) = (6, 8);
+const COLUMNS: u32 = 16;
+
+/// The glyph's cell in texture 0 for `c` (letters are upper-cased; an
+/// unknown character draws as `?`).
+fn glyph_cell(c: char) -> (u32, u32) {
+    let c = c.to_ascii_uppercase();
+    let i = GLYPHS
+        .find(c)
+        .unwrap_or_else(|| GLYPHS.find('?').expect("a ?")) as u32;
+    ((i % COLUMNS) * CELL.0, CELL.1 + (i / COLUMNS) * CELL.1)
+}
+
+/// Texture 0: the glyphs, and a white block at the top right.
+pub fn font_texture() -> HudTexture {
+    let mut rgba = vec![0u8; (FONT_WIDTH * FONT_HEIGHT * 4) as usize];
+    let mut set = |x: u32, y: u32| {
+        let i = ((y * FONT_WIDTH + x) * 4) as usize;
+        rgba[i..i + 4].copy_from_slice(&[255, 255, 255, 255]);
+    };
+    for y in 0..8 {
+        for x in FONT_WIDTH - 8..FONT_WIDTH {
+            set(x, y);
+        }
+    }
+    for (c, rows) in GLYPHS.chars().zip(GLYPH_ROWS) {
+        let (cx, cy) = glyph_cell(c);
+        for (y, row) in rows.iter().enumerate() {
+            for x in 0..5 {
+                if row & (0x10 >> x) != 0 {
+                    set(cx + x, cy + y as u32);
+                }
+            }
+        }
+    }
+    HudTexture {
+        width: FONT_WIDTH,
+        height: FONT_HEIGHT,
+        rgba,
+    }
+}
+
+const WHITE_UV: [f32; 2] = [
+    (FONT_WIDTH as f32 - 4.0) / FONT_WIDTH as f32,
+    4.0 / FONT_HEIGHT as f32,
+];
+
+/// The quads of one frame, in batches of one texture each.
+#[derive(Debug, Clone, Default)]
+pub struct HudFrame {
+    width: f32,
+    height: f32,
+    /// Linear colours for an sRGB target.
+    srgb: bool,
+    vertices: Vec<f32>,
+    batches: Vec<(u32, Range<u32>)>,
+}
+
+const FLOATS_PER_VERTEX: usize = 10;
+
+impl HudFrame {
+    pub fn new(width: f32, height: f32, srgb: bool) -> Self {
+        Self {
+            width: width.max(1.0),
+            height: height.max(1.0),
+            srgb,
+            ..Self::default()
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.vertices.is_empty()
+    }
+
+    fn colour(&self, c: [f32; 4]) -> [f32; 4] {
+        if self.srgb {
+            [c[0].powf(2.2), c[1].powf(2.2), c[2].powf(2.2), c[3]]
+        } else {
+            c
+        }
+    }
+
+    /// Two triangles with corners in clip space, in order around.
+    fn quad(&mut self, texture: u32, clip: [[f32; 4]; 4], uv: [[f32; 2]; 4], colour: [f32; 4]) {
+        let colour = self.colour(colour);
+        let start = (self.vertices.len() / FLOATS_PER_VERTEX) as u32;
+        for i in [0, 1, 2, 0, 2, 3] {
+            self.vertices.extend_from_slice(&clip[i]);
+            self.vertices.extend_from_slice(&uv[i]);
+            self.vertices.extend_from_slice(&colour);
+        }
+        let end = start + 6;
+        match self.batches.last_mut() {
+            Some((t, range)) if *t == texture && range.end == start => range.end = end,
+            _ => self.batches.push((texture, start..end)),
+        }
+    }
+
+    fn to_clip(&self, x: f32, y: f32) -> [f32; 4] {
+        [
+            x / self.width * 2.0 - 1.0,
+            1.0 - y / self.height * 2.0,
+            0.0,
+            1.0,
+        ]
+    }
+
+    fn screen_quad(&mut self, texture: u32, r: [f32; 4], lo: [f32; 2], hi: [f32; 2], c: [f32; 4]) {
+        let [x, y, w, h] = r;
+        let clip = [
+            self.to_clip(x, y),
+            self.to_clip(x + w, y),
+            self.to_clip(x + w, y + h),
+            self.to_clip(x, y + h),
+        ];
+        let uv = [lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]];
+        self.quad(texture, clip, uv, c);
+    }
+
+    /// A solid rectangle at pixel `(x, y)`, `w` by `h`.
+    pub fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, colour: [f32; 4]) {
+        self.screen_quad(0, [x, y, w, h], WHITE_UV, WHITE_UV, colour);
+    }
+
+    /// A rectangle's outline, `t` pixels thick.
+    pub fn frame(&mut self, x: f32, y: f32, w: f32, h: f32, t: f32, colour: [f32; 4]) {
+        self.rect(x, y, w, t, colour);
+        self.rect(x, y + h - t, w, t, colour);
+        self.rect(x, y, t, h, colour);
+        self.rect(x + w - t, y, t, h, colour);
+    }
+
+    /// A line from pixel `a` to `b`, `t` pixels wide.
+    pub fn line(&mut self, a: [f32; 2], b: [f32; 2], t: f32, colour: [f32; 4]) {
+        let d = [b[0] - a[0], b[1] - a[1]];
+        let len = (d[0] * d[0] + d[1] * d[1]).sqrt();
+        if len < 1e-3 {
+            return;
+        }
+        let n = [-d[1] / len * t / 2.0, d[0] / len * t / 2.0];
+        let clip = [
+            self.to_clip(a[0] + n[0], a[1] + n[1]),
+            self.to_clip(b[0] + n[0], b[1] + n[1]),
+            self.to_clip(b[0] - n[0], b[1] - n[1]),
+            self.to_clip(a[0] - n[0], a[1] - n[1]),
+        ];
+        self.quad(0, clip, [WHITE_UV; 4], colour);
+    }
+
+    pub fn image(&mut self, image: &ImageRef, x: f32, y: f32, w: f32, h: f32, tint: [f32; 4]) {
+        self.screen_quad(image.texture, [x, y, w, h], image.lo, image.hi, tint);
+    }
+
+    /// The width of `text` at `scale` pixels per font pixel.
+    pub fn text_width(text: &str, scale: f32) -> f32 {
+        text.chars().count() as f32 * CELL.0 as f32 * scale
+    }
+
+    /// `text` with its top left at pixel `(x, y)`.
+    pub fn text(&mut self, x: f32, y: f32, scale: f32, text: &str, colour: [f32; 4]) {
+        let (fw, fh) = (FONT_WIDTH as f32, FONT_HEIGHT as f32);
+        for (i, c) in text.chars().enumerate() {
+            if c == ' ' {
+                continue;
+            }
+            let (cx, cy) = glyph_cell(c);
+            let lo = [cx as f32 / fw, cy as f32 / fh];
+            let hi = [(cx + 5) as f32 / fw, (cy + 7) as f32 / fh];
+            let px = x + i as f32 * CELL.0 as f32 * scale;
+            self.screen_quad(0, [px, y, 5.0 * scale, 7.0 * scale], lo, hi, colour);
+        }
+    }
+
+    /// A solid quad with world corners, through `view_proj`.
+    pub fn world_quad(&mut self, view_proj: &[f32; 16], corners: [[f32; 3]; 4], colour: [f32; 4]) {
+        let clip = corners.map(|p| {
+            let mut out = [0.0; 4];
+            for (r, o) in out.iter_mut().enumerate() {
+                *o = (0..3).map(|c| view_proj[c * 4 + r] * p[c]).sum::<f32>() + view_proj[12 + r];
+            }
+            // Drawn over the scene: no depth.
+            out[2] = 0.0;
+            out
+        });
+        if clip.iter().any(|c| c[3] <= 0.0) {
+            return;
+        }
+        self.quad(0, clip, [WHITE_UV; 4], colour);
+    }
+}
+
+const SHADER: &str = r"
+struct VOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) colour: vec4<f32>,
+};
+@group(0) @binding(0) var tex: texture_2d<f32>;
+@group(0) @binding(1) var samp: sampler;
+
+@vertex
+fn vs(@location(0) clip: vec4<f32>, @location(1) uv: vec2<f32>, @location(2) colour: vec4<f32>) -> VOut {
+    var out: VOut;
+    out.clip = clip;
+    out.uv = uv;
+    out.colour = colour;
+    return out;
+}
+
+@fragment
+fn fs(v: VOut) -> @location(0) vec4<f32> {
+    return textureSample(tex, samp, v.uv) * v.colour;
+}
+";
+
+/// The HUD's GPU side: its pipeline and textures, and the frame to draw.
+pub struct Hud {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    srgb: bool,
+    pipeline: wgpu::RenderPipeline,
+    layout: wgpu::BindGroupLayout,
+    nearest: wgpu::Sampler,
+    linear: wgpu::Sampler,
+    /// By texture id. A map, as the ids are sparse (the radar's shroud is
+    /// `u32::MAX`): a table indexed by id would be as long as the largest.
+    textures: Mutex<HashMap<u32, wgpu::BindGroup>>,
+    pub frame: Mutex<HudFrame>,
+}
+
+impl Hud {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("hud"),
+            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+        });
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("hud"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("hud"),
+            bind_group_layouts: &[&layout],
+            push_constant_ranges: &[],
+        });
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("hud"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &[wgpu::VertexBufferLayout {
+                    array_stride: (FLOATS_PER_VERTEX * 4) as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x2, 2 => Float32x4],
+                }],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+        let sampler = |filter| {
+            device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("hud"),
+                mag_filter: filter,
+                min_filter: filter,
+                ..Default::default()
+            })
+        };
+        let hud = Self {
+            device: device.clone(),
+            queue: queue.clone(),
+            srgb: format.is_srgb(),
+            pipeline,
+            layout,
+            nearest: sampler(wgpu::FilterMode::Nearest),
+            linear: sampler(wgpu::FilterMode::Linear),
+            textures: Mutex::new(HashMap::new()),
+            frame: Mutex::new(HudFrame::default()),
+        };
+        hud.add_texture(0, &font_texture());
+        hud
+    }
+
+    pub fn srgb(&self) -> bool {
+        self.srgb
+    }
+
+    pub fn add_texture(&self, id: u32, data: &HudTexture) {
+        let size = wgpu::Extent3d {
+            width: data.width,
+            height: data.height,
+            depth_or_array_layers: 1,
+        };
+        let format = if self.srgb {
+            wgpu::TextureFormat::Rgba8UnormSrgb
+        } else {
+            wgpu::TextureFormat::Rgba8Unorm
+        };
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("hud texture"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        self.queue.write_texture(
+            texture.as_image_copy(),
+            &data.rgba,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(data.width * 4),
+                rows_per_image: Some(data.height),
+            },
+            size,
+        );
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("hud texture"),
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(if id == 0 {
+                        &self.nearest
+                    } else {
+                        &self.linear
+                    }),
+                },
+            ],
+        });
+        let mut textures = self.textures.lock().unwrap_or_else(|p| p.into_inner());
+        textures.insert(id, group);
+    }
+}
+
+/// The overlay the renderer holds: the shared HUD.
+pub struct HudOverlay(pub Arc<Hud>);
+
+impl Overlay for HudOverlay {
+    fn encode(&self, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView) {
+        let hud = &self.0;
+        let frame = hud.frame.lock().unwrap_or_else(|p| p.into_inner());
+        if frame.is_empty() {
+            return;
+        }
+        let bytes: Vec<u8> = frame
+            .vertices
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect();
+        let buffer = hud.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("hud vertices"),
+            size: bytes.len() as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        hud.queue.write_buffer(&buffer, 0, &bytes);
+        let textures = hud.textures.lock().unwrap_or_else(|p| p.into_inner());
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("hud"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+        });
+        pass.set_pipeline(&hud.pipeline);
+        pass.set_vertex_buffer(0, buffer.slice(..));
+        for (texture, range) in &frame.batches {
+            let Some(group) = textures.get(texture) else {
+                continue;
+            };
+            pass.set_bind_group(0, group, &[]);
+            pass.draw(range.clone(), 0..1);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_glyph_has_rows_and_a_cell_inside_the_texture() {
+        assert_eq!(GLYPHS.chars().count(), GLYPH_ROWS.len());
+        for c in GLYPHS.chars() {
+            let (x, y) = glyph_cell(c);
+            assert!(x + 5 <= FONT_WIDTH - 8 && y + 7 <= FONT_HEIGHT, "{c}");
+        }
+        // Lower case draws as upper case, unknowns as `?`.
+        assert_eq!(glyph_cell('a'), glyph_cell('A'));
+        assert_eq!(glyph_cell('~'), glyph_cell('?'));
+    }
+
+    #[test]
+    fn the_font_texture_has_the_white_block_and_the_glyphs() {
+        let t = font_texture();
+        let at = |x: u32, y: u32| t.rgba[((y * t.width + x) * 4) as usize];
+        assert_eq!(at(FONT_WIDTH - 4, 4), 255);
+        // `1`'s top row is 0x04: only its third pixel.
+        let (x, y) = glyph_cell('1');
+        assert_eq!(
+            (0..5).map(|i| at(x + i, y)).collect::<Vec<_>>(),
+            [0, 0, 255, 0, 0]
+        );
+    }
+
+    #[test]
+    fn quads_batch_by_texture_and_map_pixels_to_clip_space() {
+        let mut f = HudFrame::new(200.0, 100.0, false);
+        f.rect(0.0, 0.0, 100.0, 50.0, [1.0; 4]);
+        f.rect(10.0, 10.0, 5.0, 5.0, [1.0; 4]);
+        let image = ImageRef {
+            texture: 3,
+            lo: [0.0; 2],
+            hi: [1.0; 2],
+        };
+        f.image(&image, 0.0, 0.0, 1.0, 1.0, [1.0; 4]);
+        assert_eq!(f.batches, vec![(0, 0..12), (3, 12..18)]);
+        // The first corner of the first quad is the top left: (-1, 1).
+        assert_eq!(&f.vertices[0..4], &[-1.0, 1.0, 0.0, 1.0]);
+        // Its third corner is pixel (100, 50): the centre.
+        let third = &f.vertices[2 * FLOATS_PER_VERTEX..2 * FLOATS_PER_VERTEX + 2];
+        assert_eq!(third, &[0.0, 0.0]);
+        assert_eq!(HudFrame::text_width("ABC", 2.0), 36.0);
+    }
+}

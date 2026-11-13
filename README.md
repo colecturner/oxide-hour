@@ -4,10 +4,12 @@ An unofficial Rust port of the engine for Command & Conquer: Generals — Zero
 Hour 1.04, aiming to reproduce the original game's behaviour exactly: the same
 rules, timing and determinism.
 
-**Status: work in progress, not yet playable.** Replays can be watched from
-above or in 3D over the map's textured terrain (units are still boxes); there
-is no model rendering, audio, input, networking or save/load yet. Iron Dunes is a provisional name; the project is
-not endorsed or supported by EA.
+**Status: work in progress.** Replays can be watched from above or in 3D
+over the map's textured terrain, with objects drawn as animated W3D models,
+particle effects, shroud and the game's audio. A 1v1 skirmish against the
+computer player is playable with `iron-dunes-viewer play`. There are still
+no menus, networking, save/load or campaign. Iron Dunes is a provisional
+name; the project is not endorsed or supported by EA.
 
 No game assets are included. Iron Dunes reads data, read-only, from a Zero
 Hour installation you own.
@@ -40,8 +42,8 @@ changes are adopted only after individual review. Tests compare the port
 with C++ functions compiled from both pinned upstream sources. Optional
 tests run against a real installation. Agreement with the retail
 executable is measured against the logic CRCs recorded in a corpus of ten
-1.04 replays: each currently matches retail for its first 2,000 to 5,000
-frames (`tools/replay_progress.sh`).
+1.04 replays: eight match retail to their end, and the other two match for
+their first 36,500 and 55,200 frames (`tools/replay_progress.sh`).
 
 ## Build and test
 
@@ -111,13 +113,56 @@ first mismatch.
 `iron-dunes-viewer watch REP [--from F] [--speed X] [--scale S]` plays the same
 top-down view live in a window, and `iron-dunes-viewer watch3d REP [--from F]
 [--speed X] [--height H]` plays it in 3D: the map's textured, blended terrain
-and water (wgpu on Vulkan), every object a box in its player's colour, under
+and water (wgpu on Vulkan), every object its W3D model, animated and in its player's colour (a box where none loads), with particle effects and the shroud, under
 `W3DView`'s camera (`GameData.ini`'s `CameraPitch` and `MaxCameraHeight`, a
 50 degree field of view). Controls: Space pause, `.` step while paused, `+`/`-`
 speed (0.25x to 16x), WASD or arrows pan, the wheel zooms, Q/E turn (3D), Home
 resets the view, Esc quits. Frames before `--from` run without drawing.
 `--screenshot-after F --screenshot out.png` saves the picture at frame F and
 exits.
+
+## Playing a skirmish
+
+`iron-dunes-viewer play` starts a live 1v1 skirmish in 3D: you are player 1
+against one computer player on a stock map, with the same environment
+variables as above. `play --list-maps` prints every stock map and marks the
+recommended 1v1 ones.
+
+```sh
+cargo run --release -p iron-dunes-viewer -- play --map "Tournament Desert" \
+  --faction FactionChina --difficulty normal
+```
+
+Options: `--map` (any part of a map name; the default is Tournament
+Desert), `--faction` and `--ai-faction` (`FactionAmerica`, the default,
+`FactionChina`, `FactionGLA` or one of the generals' factions),
+`--difficulty easy|normal|hard` (default hard), `--seed N` and `--speed X`.
+`--no-audio`, `--no-music` and `--audio-wav FILE` control sound. The game
+stops at VICTORY or DEFEAT.
+
+Controls: a left click selects a unit or building (shift adds, a double click
+selects every unit of that type on screen, Ctrl+A selects all your units) and
+a drag box-selects. A right click gives the context command: move, attack,
+enter, dock, repair, get repaired, resume construction, capture and so on.
+Ctrl forces an attack and Alt adds waypoints. A then a left click attack-moves
+and S stops. Ctrl and a digit make a team of the selection, the digit selects
+it and Shift and the digit adds it. The arrows, or the mouse at the window's
+border, pan; Q and E turn, the wheel zooms, Space pauses and Esc quits.
+
+The radar at the bottom left shows the map and the objects (only yours
+without a radar building): a left click moves the camera and a right click
+orders the selection there. The command bar shows the selection's buttons. A
+structure button places the building (press to anchor, drag or wheel to turn,
+release to build, right click cancels); unit and upgrade buttons queue at the
+factory, and a right click on a queued item cancels it. A button that needs
+a target, such as guard, attack move, a rally point or a special power, waits
+for a left click on one, and the cursor names what a right click would do.
+
+Sound (weapon fire, deaths, unit responses, EVA voices and the game's music
+playlist) is mixed by the viewer and played through `pw-cat` or `pacat`,
+whichever is installed; without either, nothing is heard. The sounds of a
+replay can be mixed and played the same way with `watch3d --audio` and
+`audio-render`.
 
 ## Layout
 

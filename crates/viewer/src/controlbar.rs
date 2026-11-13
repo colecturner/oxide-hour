@@ -1,0 +1,784 @@
+//! `play`'s command bar, as `ControlBar` shows it for the selected object:
+//! its command set's buttons (with the game's button images), greyed where
+//! `ControlBar::getCommandAvailability` would restrict them, and a
+//! factory's production queue with each entry's progress. The worker
+//! thread builds a [`Bar`] from the logic's state through the read-only
+//! `iron_dunes_logic::client` queries; the window lays it out, draws it and
+//! turns clicks into the `GameMessage`s a replay records.
+
+use crate::hud::{HudFrame, HudTexture, ImageRef};
+use iron_dunes_data::command::GUI_COMMAND_NAMES;
+use iron_dunes_formats::ini::{ini_directory_files, LoadType};
+use iron_dunes_formats::texture;
+use iron_dunes_formats::vfs::FileSystem;
+use iron_dunes_logic::client;
+use iron_dunes_logic::client_action::{self, Availability};
+use iron_dunes_logic::command_list::GameMessage;
+use iron_dunes_logic::object::{
+    NewObjectContext, ObjectId, ObjectList, OBJECT_STATUS_UNDER_CONSTRUCTION,
+};
+use std::collections::HashMap;
+
+/// `MAX_BUILD_QUEUE_BUTTONS`.
+pub const MAX_BUILD_QUEUE: usize = 9;
+
+/// What a button does.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Action {
+    /// `DOZER_CONSTRUCT`: enter placement for the template.
+    Construct { plan: usize, template_id: u16 },
+    /// `UNIT_BUILD`: `MSG_QUEUE_UNIT_CREATE`.
+    Build { unit: usize, template_id: u16 },
+    /// `PLAYER_UPGRADE` or `OBJECT_UPGRADE`: `MSG_QUEUE_UPGRADE`.
+    Upgrade { key: u32 },
+    /// `DOZER_CONSTRUCT_CANCEL`: `MSG_DOZER_CANCEL_CONSTRUCT`.
+    CancelConstruct,
+    /// `SELL`: `MSG_SELL`.
+    Sell,
+    /// `STOP`: `MSG_DO_STOP`.
+    Stop,
+    /// `COMMAND_OPTION_NEED_TARGET`: the button waits for a target click
+    /// (`InGameUI::setGUICommand`); the index is into
+    /// `ctx.commands.buttons`.
+    Target { button: usize },
+    /// `SPECIAL_POWER` with no target: `MSG_DO_SPECIAL_POWER`.
+    SpecialPower { power_id: u32, options: u32 },
+    /// `EVACUATE`: `MSG_EVACUATE`.
+    Evacuate,
+    /// `EXIT_CONTAINER` for one rider: `MSG_EXIT`.
+    Exit { rider: ObjectId },
+    /// `HACK_INTERNET`: `MSG_INTERNET_HACK`.
+    HackInternet,
+    /// `TOGGLE_OVERCHARGE`: `MSG_TOGGLE_OVERCHARGE`.
+    ToggleOvercharge,
+    /// `SWITCH_WEAPON`: `MSG_SWITCH_WEAPONS`.
+    SwitchWeapon { slot: i32 },
+    /// `FIRE_WEAPON` with no target: `MSG_DO_WEAPON`.
+    FireWeapon { slot: i32, max_shots: i32 },
+    /// `ATTACK_MOVE`: arms the attack move.
+    AttackMove,
+    /// A command this client does not issue yet.
+    Other,
+}
+
+#[derive(Debug, Clone)]
+pub struct Button {
+    pub action: Action,
+    pub label: String,
+    pub image: Option<ImageRef>,
+    pub enabled: bool,
+    /// `getCommandAvailability`.
+    pub availability: Availability,
+    pub cost: i32,
+    /// A construct button's structure makes power (`EnergyProduction`,
+    /// `FS_POWER`) or takes supplies in (`FS_SUPPLY_CENTER`).
+    pub economy: bool,
+    /// The template's `PlacementViewAngle`, for a construct button.
+    pub view_angle: f32,
+}
+
+#[derive(Debug, Clone)]
+pub struct QueueItem {
+    pub label: String,
+    pub image: Option<ImageRef>,
+    pub percent: f32,
+    pub production_id: u32,
+    /// The upgrade's name key, for an upgrade entry.
+    pub upgrade_key: Option<u32>,
+}
+
+/// The selected object's bar.
+#[derive(Debug, Clone)]
+pub struct Bar {
+    pub object: ObjectId,
+    pub name: String,
+    pub buttons: Vec<Button>,
+    pub queue: Vec<QueueItem>,
+    /// Whether the object has a production queue.
+    pub factory: bool,
+    /// The next production id this client should use: past the queue's
+    /// counter and every id queued (a client's `requestUniqueUnitID` is not
+    /// replayed into the logic, so the client keeps its own count).
+    pub next_production_id: u32,
+}
+
+/// A thing or upgrade name without its faction prefix, for a label.
+pub fn short_name(name: &[u8]) -> String {
+    let mut s = String::from_utf8_lossy(name).into_owned();
+    for prefix in ["Upgrade_", "Command_"] {
+        if let Some(rest) = s.strip_prefix(prefix) {
+            s = rest.to_owned();
+        }
+    }
+    for prefix in [
+        "AirF_", "Lazr_", "SupW_", "Tank_", "Infa_", "Nuke_", "Demo_", "Slth_", "Chem_", "Boss_",
+        "America", "China", "GLA",
+    ] {
+        if let Some(rest) = s.strip_prefix(prefix) {
+            s = rest.to_owned();
+        }
+    }
+    for prefix in ["Vehicle", "Infantry"] {
+        if let Some(rest) = s.strip_prefix(prefix) {
+            if !rest.is_empty() {
+                s = rest.to_owned();
+            }
+        }
+    }
+    s
+}
+
+/// The game's mapped images (`ImageCollection::load(512)`) and the UI
+/// textures they cut from, loaded as the bar needs them.
+pub struct ImageLoader {
+    data: iron_dunes_data::GameData,
+    textures: HashMap<Vec<u8>, Option<u32>>,
+    next: u32,
+    /// Textures loaded since the window last took them.
+    pub new_textures: Vec<(u32, HudTexture)>,
+}
+
+impl ImageLoader {
+    pub fn new(fs: &mut FileSystem) -> Self {
+        let mut data = iron_dunes_data::GameData::default();
+        for dir in [
+            &b"Data\\INI\\MappedImages\\TextureSize_512"[..],
+            b"Data\\INI\\MappedImages\\HandCreated",
+        ] {
+            for name in ini_directory_files(fs, dir).unwrap_or_default() {
+                let mut bytes = Vec::new();
+                if matches!(fs.copy(&name, &mut bytes), Ok(Some(_))) {
+                    let _ = data.load_ini(&bytes, LoadType::Overwrite, None);
+                }
+            }
+        }
+        Self {
+            data,
+            textures: HashMap::new(),
+            // Texture 1 is the radar's.
+            next: 2,
+            new_textures: Vec::new(),
+        }
+    }
+
+    pub fn find(&mut self, fs: &mut FileSystem, name: &[u8]) -> Option<ImageRef> {
+        if name.is_empty() {
+            return None;
+        }
+        let image = self
+            .data
+            .images
+            .find(&mut self.data.name_keys, name)?
+            .clone();
+        let texture = self.texture(fs, &image.filename)?;
+        Some(ImageRef {
+            texture,
+            lo: image.uv_coords.0,
+            hi: image.uv_coords.1,
+        })
+    }
+
+    /// A UI texture from the English `Data\English\Art\Textures\` (where the
+    /// localised UI textures are), else `Art\Textures\`, its `.dds` tried
+    /// before its `.tga`.
+    fn texture(&mut self, fs: &mut FileSystem, file: &[u8]) -> Option<u32> {
+        let key = file.to_ascii_lowercase();
+        if let Some(id) = self.textures.get(&key) {
+            return *id;
+        }
+        let stem = match file.iter().rposition(|&b| b == b'.') {
+            Some(dot) => &file[..dot],
+            None => file,
+        };
+        let mut decoded = None;
+        'found: for dir in [&b"Data\\English\\Art\\Textures\\"[..], b"Art\\Textures\\"] {
+            for ext in [&b".dds"[..], b".tga"] {
+                let mut path = dir.to_vec();
+                path.extend_from_slice(stem);
+                path.extend_from_slice(ext);
+                let mut bytes = Vec::new();
+                if matches!(fs.copy(&path, &mut bytes), Ok(Some(_))) {
+                    if let Ok(image) = texture::decode(&bytes) {
+                        decoded = Some(image.into_top_down());
+                        break 'found;
+                    }
+                }
+            }
+        }
+        let id = decoded.map(|image| {
+            let id = self.next;
+            self.next += 1;
+            self.new_textures.push((
+                id,
+                HudTexture {
+                    width: image.width as u32,
+                    height: image.height as u32,
+                    rgba: image.pixels,
+                },
+            ));
+            id
+        });
+        self.textures.insert(key, id);
+        id
+    }
+}
+
+fn is_kind(ctx: &NewObjectContext<'_>, template: usize, name: &str) -> bool {
+    let bit = iron_dunes_data::thing::KIND_OF_NAMES
+        .iter()
+        .position(|kind| *kind == name)
+        .expect("a KindOf name");
+    ctx.things.templates[template].kind_of & (1 << bit) != 0
+}
+
+/// The bar for `object`, as the logic stands.
+pub fn build_bar(
+    list: &ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    images: &mut ImageLoader,
+    fs: &mut FileSystem,
+) -> Bar {
+    let o = &list.objects[object];
+    let template = o.template;
+    let player = client::controlling_player(list, ctx, object);
+    let production = iron_dunes_logic::production::production(list, ctx, object).cloned();
+    let mut buttons = Vec::new();
+    let button_ids = if o.status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0 {
+        // `ControlBar`'s under-construction context: only the cancel.
+        Vec::new()
+    } else {
+        client::command_buttons(list, ctx, object)
+    };
+    if o.status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0 {
+        buttons.push(Button {
+            action: Action::CancelConstruct,
+            label: "CANCEL".into(),
+            image: images.find(fs, b"SSCancelConstruction"),
+            enabled: true,
+            availability: Availability::Available,
+            cost: 0,
+            economy: false,
+            view_angle: 0.0,
+        });
+    }
+    // `doTransportInventoryUI`: the exit buttons take the riders in turn;
+    // those left over are hidden.
+    let mut riders = client_action::contained(list, object).into_iter();
+    let script_only = client_action::option_bit("SCRIPT_ONLY");
+    let need_target = client_action::need_target();
+    for &b in &button_ids {
+        let button = ctx.commands.buttons[b].clone();
+        if button.options & script_only != 0 {
+            continue;
+        }
+        let availability = client_action::command_availability(list, ctx, object, b);
+        if availability == Availability::Hidden {
+            continue;
+        }
+        let mut image = images.find(fs, &button.button_image_name);
+        let kind = GUI_COMMAND_NAMES[button.command];
+        let mut cost = 0;
+        let mut economy = false;
+        let mut view_angle = 0.0;
+        let label_of =
+            |b: &iron_dunes_data::command::CommandButton| short_name(&b.name).replace('_', " ");
+        let (action, label) = if button.options & need_target != 0 {
+            // `processCommandUI`: a button needing a target puts the bar
+            // in its mode whatever its kind.
+            (Action::Target { button: b }, label_of(&button))
+        } else {
+            match kind {
+                "DOZER_CONSTRUCT" | "UNIT_BUILD" => {
+                    let Some(thing) = button.thing_template else {
+                        continue;
+                    };
+                    cost = client::cost_to_build(ctx, player, thing);
+                    let t = &ctx.things.templates[thing];
+                    economy = t.energy_production > 0
+                        || is_kind(ctx, thing, "FS_POWER")
+                        || is_kind(ctx, thing, "FS_SUPPLY_CENTER");
+                    view_angle = t.placement_view_angle;
+                    let label = short_name(&t.name);
+                    let template_id = t.template_id;
+                    if kind == "DOZER_CONSTRUCT" {
+                        (
+                            Action::Construct {
+                                plan: thing,
+                                template_id,
+                            },
+                            label,
+                        )
+                    } else {
+                        (
+                            Action::Build {
+                                unit: thing,
+                                template_id,
+                            },
+                            label,
+                        )
+                    }
+                }
+                "PLAYER_UPGRADE" | "OBJECT_UPGRADE" => {
+                    let Some(key) = button.upgrade_template else {
+                        continue;
+                    };
+                    let Some(upgrade) = ctx
+                        .upgrades
+                        .templates
+                        .iter()
+                        .rposition(|u| u.name_key == key)
+                    else {
+                        continue;
+                    };
+                    let u = &ctx.upgrades.templates[upgrade];
+                    cost = u.cost;
+                    (Action::Upgrade { key }, short_name(&u.name))
+                }
+                "SELL" => (Action::Sell, "SELL".into()),
+                "STOP" => (Action::Stop, "STOP".into()),
+                "DOZER_CONSTRUCT_CANCEL" => (Action::CancelConstruct, "CANCEL".into()),
+                "SPECIAL_POWER" => {
+                    let id = button
+                        .special_power
+                        .as_deref()
+                        .and_then(|p| client_action::special_power_id(ctx, p));
+                    match id {
+                        Some(power_id) => (
+                            Action::SpecialPower {
+                                power_id,
+                                options: button.options,
+                            },
+                            label_of(&button),
+                        ),
+                        None => (Action::Other, label_of(&button)),
+                    }
+                }
+                "EVACUATE" => (Action::Evacuate, "EVACUATE".into()),
+                "EXIT_CONTAINER" => {
+                    let Some(rider) = riders.next() else {
+                        continue;
+                    };
+                    let r = &list.objects[rider];
+                    let thing = &ctx.things.templates[r.template];
+                    let (name, portrait) = (thing.name.clone(), thing.button_image.clone());
+                    if let Some(i) = images.find(fs, &portrait) {
+                        image = Some(i);
+                    }
+                    (Action::Exit { rider: r.id }, short_name(&name))
+                }
+                "HACK_INTERNET" => (Action::HackInternet, "HACK".into()),
+                "TOGGLE_OVERCHARGE" => (Action::ToggleOvercharge, "OVERCHARGE".into()),
+                "SWITCH_WEAPON" => (
+                    Action::SwitchWeapon {
+                        slot: button.weapon_slot,
+                    },
+                    label_of(&button),
+                ),
+                "FIRE_WEAPON" => (
+                    Action::FireWeapon {
+                        slot: button.weapon_slot,
+                        max_shots: button.max_shots_to_fire,
+                    },
+                    label_of(&button),
+                ),
+                "ATTACK_MOVE" => (Action::AttackMove, "ATTACK MOVE".into()),
+                other => (Action::Other, other.replace('_', " ")),
+            }
+        };
+        let enabled = action != Action::Other
+            && matches!(availability, Availability::Available | Availability::Active);
+        buttons.push(Button {
+            action,
+            label,
+            image,
+            enabled,
+            availability,
+            cost,
+            economy,
+            view_angle,
+        });
+    }
+    let mut queue = Vec::new();
+    let mut next_production_id = 1;
+    if let Some(production) = &production {
+        next_production_id = production.unique_id;
+        for entry in &production.queue {
+            next_production_id = next_production_id.max(entry.production_id.wrapping_add(1));
+            let percent = client::percent_complete(list, ctx, object, entry);
+            let (label, upgrade_key, image) = match entry.upgrade {
+                Some(u) => {
+                    let u = &ctx.upgrades.templates[u];
+                    let key = u.name_key;
+                    let image = button_ids
+                        .iter()
+                        .map(|&b| &ctx.commands.buttons[b])
+                        .find(|b| b.upgrade_template == Some(key))
+                        .map(|b| b.button_image_name.clone());
+                    (short_name(&u.name), Some(key), image)
+                }
+                None => {
+                    let image = button_ids
+                        .iter()
+                        .map(|&b| &ctx.commands.buttons[b])
+                        .find(|b| b.thing_template == Some(entry.unit))
+                        .map(|b| b.button_image_name.clone());
+                    (
+                        short_name(&ctx.things.templates[entry.unit].name),
+                        None,
+                        image,
+                    )
+                }
+            };
+            queue.push(QueueItem {
+                label,
+                image: image.and_then(|name| images.find(fs, &name)),
+                percent,
+                production_id: entry.production_id,
+                upgrade_key,
+            });
+        }
+    }
+    Bar {
+        object: o.id,
+        name: short_name(&ctx.things.templates[template].name),
+        buttons,
+        queue,
+        factory: production.is_some(),
+        next_production_id,
+    }
+}
+
+/// `ControlBar::processCommandUI` for a button that sends its message at
+/// once: the message, from `player`, for the bar of `object`. Placement,
+/// unit builds (whose production id the client counts), target modes and
+/// the attack move are the caller's.
+pub fn button_message(action: &Action, object: ObjectId, player: usize) -> Option<GameMessage> {
+    use crate::context::*;
+    use iron_dunes_logic::dispatch::economy::{
+        MSG_DOZER_CANCEL_CONSTRUCT, MSG_QUEUE_UPGRADE, MSG_SELL,
+    };
+    let m = |kind| GameMessage::new(kind, player as i32);
+    Some(match *action {
+        Action::Upgrade { key } => {
+            let mut msg = m(MSG_QUEUE_UPGRADE);
+            msg.append_object_id_argument(object);
+            msg.append_integer_argument(key as i32);
+            msg
+        }
+        Action::Sell => m(MSG_SELL),
+        Action::Stop => m(MSG_DO_STOP),
+        Action::CancelConstruct => m(MSG_DOZER_CANCEL_CONSTRUCT),
+        Action::SpecialPower { power_id, options } => {
+            let mut msg = m(MSG_DO_SPECIAL_POWER);
+            msg.append_integer_argument(power_id as i32);
+            msg.append_integer_argument(options as i32);
+            msg.append_object_id_argument(iron_dunes_logic::object::INVALID_ID);
+            msg
+        }
+        Action::Evacuate => m(MSG_EVACUATE),
+        Action::Exit { rider } => {
+            let mut msg = m(MSG_EXIT);
+            msg.append_object_id_argument(rider);
+            msg
+        }
+        Action::HackInternet => m(MSG_INTERNET_HACK),
+        Action::ToggleOvercharge => m(MSG_TOGGLE_OVERCHARGE),
+        Action::SwitchWeapon { slot } => {
+            let mut msg = m(MSG_SWITCH_WEAPONS);
+            msg.append_integer_argument(slot);
+            msg
+        }
+        Action::FireWeapon { slot, max_shots } => {
+            let mut msg = m(MSG_DO_WEAPON);
+            msg.append_integer_argument(slot);
+            msg.append_integer_argument(max_shots);
+            msg
+        }
+        Action::Construct { .. }
+        | Action::Build { .. }
+        | Action::Target { .. }
+        | Action::AttackMove
+        | Action::Other => return None,
+    })
+}
+
+/// Where the bar's parts are on the screen, in pixels.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Layout {
+    pub panel: [f32; 4],
+    pub buttons: Vec<[f32; 4]>,
+    pub queue: Vec<[f32; 4]>,
+}
+
+pub const SLOT: f32 = 60.0;
+const GAP: f32 = 4.0;
+const COLUMNS: usize = 7;
+const HEADER: f32 = 18.0;
+const QUEUE_SLOT: f32 = 44.0;
+
+/// A panel along the bottom middle: seven buttons a row, then the queue in
+/// a column of rows to their right.
+pub fn layout(bar: &Bar, width: f32, height: f32) -> Layout {
+    let rows = bar.buttons.len().div_ceil(COLUMNS).max(2);
+    let queue_columns = if bar.factory { 3 } else { 0 };
+    let buttons_w = COLUMNS as f32 * (SLOT + GAP) + GAP;
+    let queue_w = queue_columns as f32 * (QUEUE_SLOT + GAP);
+    let panel_w = buttons_w + queue_w;
+    let panel_h = HEADER + rows as f32 * (SLOT + GAP) + GAP;
+    let x0 = ((width - panel_w) / 2.0).max(0.0);
+    let y0 = height - panel_h;
+    let buttons = (0..bar.buttons.len())
+        .map(|i| {
+            let (c, r) = (i % COLUMNS, i / COLUMNS);
+            [
+                x0 + GAP + c as f32 * (SLOT + GAP),
+                y0 + HEADER + r as f32 * (SLOT + GAP),
+                SLOT,
+                SLOT,
+            ]
+        })
+        .collect();
+    let queue = (0..bar.queue.len().min(MAX_BUILD_QUEUE))
+        .map(|i| {
+            let (c, r) = (i % 3, i / 3);
+            [
+                x0 + buttons_w + c as f32 * (QUEUE_SLOT + GAP),
+                y0 + HEADER + r as f32 * (QUEUE_SLOT + GAP),
+                QUEUE_SLOT,
+                QUEUE_SLOT,
+            ]
+        })
+        .collect();
+    Layout {
+        panel: [x0, y0, panel_w, panel_h],
+        buttons,
+        queue,
+    }
+}
+
+/// What a pixel of the bar is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hit {
+    Button(usize),
+    Queue(usize),
+    Panel,
+}
+
+fn inside(r: &[f32; 4], p: [f32; 2]) -> bool {
+    p[0] >= r[0] && p[0] < r[0] + r[2] && p[1] >= r[1] && p[1] < r[1] + r[3]
+}
+
+pub fn hit(layout: &Layout, p: [f32; 2]) -> Option<Hit> {
+    if let Some(i) = layout.buttons.iter().position(|r| inside(r, p)) {
+        return Some(Hit::Button(i));
+    }
+    if let Some(i) = layout.queue.iter().position(|r| inside(r, p)) {
+        return Some(Hit::Queue(i));
+    }
+    inside(&layout.panel, p).then_some(Hit::Panel)
+}
+
+/// The label fitted to `chars` characters.
+fn fit(label: &str, chars: usize) -> String {
+    label.chars().take(chars).collect()
+}
+
+pub fn draw(frame: &mut HudFrame, bar: &Bar, layout: &Layout, hover: Option<Hit>) {
+    let [x, y, w, h] = layout.panel;
+    frame.rect(x, y, w, h, [0.06, 0.07, 0.09, 0.82]);
+    frame.frame(x, y, w, h, 1.0, [0.55, 0.6, 0.7, 0.9]);
+    frame.text(
+        x + 6.0,
+        y + 4.0,
+        1.5,
+        &fit(&bar.name, 40),
+        [0.9, 0.92, 1.0, 1.0],
+    );
+    for (i, (button, r)) in bar.buttons.iter().zip(&layout.buttons).enumerate() {
+        let [bx, by, bw, bh] = *r;
+        frame.rect(bx, by, bw, bh, [0.16, 0.18, 0.22, 1.0]);
+        let tint = if button.enabled {
+            [1.0; 4]
+        } else {
+            [0.35, 0.35, 0.35, 1.0]
+        };
+        match &button.image {
+            Some(image) => frame.image(image, bx, by, bw, bh, tint),
+            None => {
+                let c = if button.enabled { 0.9 } else { 0.45 };
+                frame.text(
+                    bx + 3.0,
+                    by + 4.0,
+                    1.0,
+                    &fit(&button.label, 9),
+                    [c, c, c, 1.0],
+                );
+                if button.label.chars().count() > 9 {
+                    let rest: String = button.label.chars().skip(9).take(9).collect();
+                    frame.text(bx + 3.0, by + 14.0, 1.0, &rest, [c, c, c, 1.0]);
+                }
+            }
+        }
+        if button.cost > 0 {
+            let text = format!("${}", button.cost);
+            let tw = HudFrame::text_width(&text, 1.0);
+            frame.rect(
+                bx + bw - tw - 4.0,
+                by + bh - 11.0,
+                tw + 4.0,
+                11.0,
+                [0.0, 0.0, 0.0, 0.7],
+            );
+            let c = if button.enabled {
+                [1.0, 0.9, 0.35, 1.0]
+            } else {
+                [0.6, 0.55, 0.4, 1.0]
+            };
+            frame.text(bx + bw - tw - 2.0, by + bh - 9.0, 1.0, &text, c);
+        }
+        if let Availability::NotReady(done) = button.availability {
+            // `GadgetButtonDrawInverseClock`: what is left to charge stays
+            // dark, shrinking from the top.
+            let left = (1.0 - done).clamp(0.0, 1.0);
+            frame.rect(bx, by, bw, bh * left, [0.0, 0.0, 0.0, 0.6]);
+            let text = format!("{:.0}%", done * 100.0);
+            frame.text(bx + 3.0, by + bh - 20.0, 1.0, &text, [0.8, 0.9, 1.0, 1.0]);
+        }
+        let outline = if hover == Some(Hit::Button(i)) && button.enabled {
+            [1.0, 1.0, 0.6, 1.0]
+        } else if button.availability == Availability::Active {
+            [0.4, 1.0, 0.45, 1.0]
+        } else {
+            [0.35, 0.4, 0.5, 1.0]
+        };
+        frame.frame(bx, by, bw, bh, 1.0, outline);
+    }
+    for (i, (item, r)) in bar.queue.iter().zip(&layout.queue).enumerate() {
+        let [qx, qy, qw, qh] = *r;
+        frame.rect(qx, qy, qw, qh, [0.16, 0.18, 0.22, 1.0]);
+        match &item.image {
+            Some(image) => frame.image(image, qx, qy, qw, qh, [1.0; 4]),
+            None => frame.text(qx + 2.0, qy + 3.0, 1.0, &fit(&item.label, 7), [0.9; 4]),
+        }
+        // `getPercentComplete` as a bar along the bottom, and on top for
+        // the head of the queue.
+        frame.rect(qx, qy + qh - 6.0, qw, 6.0, [0.0, 0.0, 0.0, 0.75]);
+        frame.rect(
+            qx,
+            qy + qh - 6.0,
+            qw * item.percent / 100.0,
+            6.0,
+            [0.3, 0.9, 0.35, 1.0],
+        );
+        if i == 0 {
+            // Above the progress bar, clear of the label.
+            let text = format!("{:.0}%", item.percent);
+            let tw = HudFrame::text_width(&text, 1.0);
+            frame.rect(
+                qx + qw - tw - 3.0,
+                qy + qh - 16.0,
+                tw + 3.0,
+                10.0,
+                [0.0, 0.0, 0.0, 0.7],
+            );
+            frame.text(qx + qw - tw - 1.0, qy + qh - 15.0, 1.0, &text, [1.0; 4]);
+        }
+        let outline = if hover == Some(Hit::Queue(i)) {
+            [1.0, 0.5, 0.4, 1.0]
+        } else {
+            [0.35, 0.4, 0.5, 1.0]
+        };
+        frame.frame(qx, qy, qw, qh, 1.0, outline);
+    }
+}
+
+/// Money and power along the top: `Money`, and `Energy`'s production and
+/// consumption.
+pub fn draw_resources(frame: &mut HudFrame, width: f32, money: u32, produced: i32, consumed: i32) {
+    let text = format!("${money}    POWER {produced}/{consumed}");
+    let scale = 2.0;
+    let tw = HudFrame::text_width(&text, scale);
+    let x = (width - tw) / 2.0;
+    frame.rect(x - 10.0, 0.0, tw + 20.0, 24.0, [0.05, 0.06, 0.08, 0.8]);
+    frame.text(x, 5.0, scale, &format!("${money}"), [1.0, 0.88, 0.3, 1.0]);
+    let power = format!("POWER {produced}/{consumed}");
+    let px = x + tw - HudFrame::text_width(&power, scale);
+    let c = if produced >= consumed {
+        [0.45, 1.0, 0.5, 1.0]
+    } else {
+        [1.0, 0.4, 0.35, 1.0]
+    };
+    frame.text(px, 5.0, scale, &power, c);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bar(buttons: usize, queue: usize, factory: bool) -> Bar {
+        let button = Button {
+            action: Action::Sell,
+            label: "SELL".into(),
+            image: None,
+            enabled: true,
+            availability: Availability::Available,
+            cost: 0,
+            economy: false,
+            view_angle: 0.0,
+        };
+        let item = QueueItem {
+            label: "DOZER".into(),
+            image: None,
+            percent: 50.0,
+            production_id: 1,
+            upgrade_key: None,
+        };
+        Bar {
+            object: 1,
+            name: "X".into(),
+            buttons: vec![button; buttons],
+            queue: vec![item; queue],
+            factory,
+            next_production_id: 2,
+        }
+    }
+
+    #[test]
+    fn faction_prefixes_come_off_labels() {
+        assert_eq!(short_name(b"AmericaPowerPlant"), "PowerPlant");
+        assert_eq!(short_name(b"AmericaVehicleDozer"), "Dozer");
+        assert_eq!(short_name(b"Upgrade_AmericaRadar"), "Radar");
+        assert_eq!(short_name(b"AirF_AmericaInfantryRanger"), "Ranger");
+        assert_eq!(short_name(b"GLAInfantryWorker"), "Worker");
+    }
+
+    #[test]
+    fn buttons_and_queue_hit_where_they_are_laid_out() {
+        let b = bar(9, 4, true);
+        let l = layout(&b, 1280.0, 800.0);
+        assert_eq!(l.buttons.len(), 9);
+        assert_eq!(l.queue.len(), 4);
+        // The panel sits on the bottom edge, centred.
+        assert_eq!(l.panel[1] + l.panel[3], 800.0);
+        assert!((l.panel[0] * 2.0 + l.panel[2] - 1280.0).abs() < 1e-3);
+        // The eighth button starts the second row.
+        assert_eq!(l.buttons[7][0], l.buttons[0][0]);
+        assert!(l.buttons[7][1] > l.buttons[0][1]);
+        let centre = |r: [f32; 4]| [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0];
+        assert_eq!(hit(&l, centre(l.buttons[8])), Some(Hit::Button(8)));
+        assert_eq!(hit(&l, centre(l.queue[3])), Some(Hit::Queue(3)));
+        assert_eq!(
+            hit(&l, [l.panel[0] + 1.0, l.panel[1] + 1.0]),
+            Some(Hit::Panel)
+        );
+        assert_eq!(hit(&l, [5.0, 5.0]), None);
+    }
+
+    #[test]
+    fn a_non_factory_has_no_queue_column() {
+        let a = layout(&bar(3, 0, false), 1280.0, 800.0);
+        let b = layout(&bar(3, 0, true), 1280.0, 800.0);
+        assert!(a.panel[2] < b.panel[2]);
+    }
+}

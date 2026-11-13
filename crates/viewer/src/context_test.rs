@@ -1,0 +1,1116 @@
+//! `context-test`: the scripted check of `play`'s context commands and
+//! command bar, headless. It plays the human seat of a skirmish (USA
+//! against an easy USA computer) through the same paths the window uses:
+//! selection messages, world clicks evaluated by `context::run_clicks`
+//! against the frame's starting state, and the buttons `build_bar` shows,
+//! pressed through `controlbar::button_message` or a target mode. Each
+//! step checks the messages the click made and then the logic's answer
+//! (a unit inside, health back, a structure finished). A step whose target
+//! the map does not offer is reported as skipped.
+
+use crate::context::{
+    self, Click, Event, Pending, MSG_ADD_WAYPOINT, MSG_DOCK, MSG_DO_ATTACKMOVETO,
+    MSG_DO_FORCE_ATTACK_OBJECT, MSG_DO_GUARD_POSITION, MSG_DO_MOVETO, MSG_DO_REPAIR,
+    MSG_DO_SPECIAL_POWER_AT_OBJECT, MSG_ENTER, MSG_GET_REPAIRED, MSG_RESUME_CONSTRUCTION,
+    MSG_SET_RALLY_POINT,
+};
+use crate::controlbar::{self, Action, Bar, ImageLoader};
+use iron_dunes_data::command::GUI_COMMAND_NAMES;
+use iron_dunes_data::thing::KIND_OF_NAMES;
+use iron_dunes_formats::vfs::FileSystem;
+use iron_dunes_logic::body;
+use iron_dunes_logic::client;
+use iron_dunes_logic::client_action::{self, Availability, Rule};
+use iron_dunes_logic::command_list::{GameMessage, MSG_DO_STOP};
+use iron_dunes_logic::dispatch::economy::{MSG_DOZER_CONSTRUCT, MSG_QUEUE_UNIT_CREATE};
+use iron_dunes_logic::dispatch::selection::MSG_CREATE_SELECTED_GROUP;
+use iron_dunes_logic::object::{
+    NewObjectContext, ObjectId, ObjectList, OBJECT_STATUS_DESTROYED,
+    OBJECT_STATUS_UNDER_CONSTRUCTION,
+};
+use iron_dunes_tools::headless::{
+    run_skirmish, InstallPaths, LiveFrame, ScenarioOptions, Seat, SkirmishOptions,
+};
+use std::io;
+
+pub struct ContextTestArgs {
+    pub map: Option<String>,
+    pub seed: u32,
+}
+
+/// A step gives up after this many frames.
+const STEP_TIMEOUT: u32 = 4000;
+
+enum Tick {
+    Wait,
+    Pass(String),
+    Skip(String),
+    Fail(String),
+}
+
+fn kind_bit(name: &str) -> u128 {
+    1 << KIND_OF_NAMES
+        .iter()
+        .position(|k| *k == name)
+        .expect("a KindOf name")
+}
+
+fn owner(ctx: &NewObjectContext<'_>, list: &ObjectList, index: usize) -> usize {
+    let team = &ctx.teams.teams[list.objects[index].team];
+    ctx.teams.prototypes[team.prototype].owner
+}
+
+fn alive(list: &ObjectList, i: usize) -> bool {
+    let o = &list.objects[i];
+    o.status & OBJECT_STATUS_DESTROYED == 0 && !o.effectively_dead
+}
+
+fn finished(list: &ObjectList, i: usize) -> bool {
+    list.objects[i].status & OBJECT_STATUS_UNDER_CONSTRUCTION == 0
+}
+
+fn name(ctx: &NewObjectContext<'_>, list: &ObjectList, i: usize) -> String {
+    String::from_utf8_lossy(&ctx.things.templates[list.objects[i].template].name).into_owned()
+}
+
+fn flat(a: [f32; 3], b: [f32; 3]) -> f32 {
+    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt()
+}
+
+/// The human's live objects, outside any container.
+fn mine(f: &LiveFrame<'_, '_>) -> Vec<usize> {
+    f.list
+        .registered
+        .iter()
+        .copied()
+        .filter(|&i| {
+            alive(f.list, i)
+                && f.list.objects[i].contained_by.is_none()
+                && owner(f.ctx, f.list, i) == f.human
+        })
+        .collect()
+}
+
+fn mine_of_kind(f: &LiveFrame<'_, '_>, kind: &str) -> Vec<usize> {
+    let bit = kind_bit(kind);
+    mine(f)
+        .into_iter()
+        .filter(|&i| f.ctx.things.templates[f.list.objects[i].template].kind_of & bit != 0)
+        .collect()
+}
+
+fn mine_named(f: &LiveFrame<'_, '_>, part: &str) -> Vec<usize> {
+    mine(f)
+        .into_iter()
+        .filter(|&i| name(f.ctx, f.list, i).contains(part) && finished(f.list, i))
+        .collect()
+}
+
+fn health(f: &LiveFrame<'_, '_>, i: usize) -> (f32, f32) {
+    let o = &f.list.objects[i];
+    (body::health(o), body::max_health(o))
+}
+
+fn select(f: &mut LiveFrame<'_, '_>, ids: &[ObjectId]) {
+    let mut m = GameMessage::new(MSG_CREATE_SELECTED_GROUP, f.human as i32);
+    m.append_boolean_argument(true);
+    for &id in ids {
+        m.append_object_id_argument(id);
+    }
+    f.commands.append(m);
+}
+
+fn send(f: &mut LiveFrame<'_, '_>, kind: i32) {
+    f.commands.append(GameMessage::new(kind, f.human as i32));
+}
+
+/// A click evaluated as the window's are, its messages joining the frame.
+fn click(f: &mut LiveFrame<'_, '_>, click: Click) -> Option<Event> {
+    let (messages, mut events, _) = context::run_clicks(f.list, f.ctx, f.human, vec![click], None);
+    for m in messages {
+        f.commands.append(m);
+    }
+    events.pop()
+}
+
+fn at(target: Option<ObjectId>, pos: [f32; 3]) -> Click {
+    Click {
+        target,
+        pos,
+        waypoint: false,
+        force_attack: false,
+        attack_move: false,
+        command: None,
+        radar: false,
+    }
+}
+
+fn expect(event: Option<Event>, kind: i32) -> Result<Event, String> {
+    match event {
+        Some(e) if e.kinds.contains(&kind) => Ok(e),
+        Some(e) => Err(format!(
+            "expected message {kind}, the click made {:?} ({})",
+            e.kinds,
+            e.hint.label()
+        )),
+        None => Err("the click was not evaluated".into()),
+    }
+}
+
+/// A target-mode button of `bar` by its `CommandButton` name.
+fn target_button(f: &LiveFrame<'_, '_>, bar: &Bar, wanted: &str) -> Option<(usize, Availability)> {
+    bar.buttons.iter().find_map(|b| match b.action {
+        Action::Target { button } if f.ctx.commands.buttons[button].name == wanted.as_bytes() => {
+            Some((button, b.availability))
+        }
+        _ => None,
+    })
+}
+
+/// The object's set's `CommandButton` of that name, shown or not.
+fn set_button(f: &LiveFrame<'_, '_>, object: usize, wanted: &str) -> Option<usize> {
+    client::command_buttons(f.list, f.ctx, object)
+        .into_iter()
+        .find(|&b| f.ctx.commands.buttons[b].name == wanted.as_bytes())
+}
+
+struct Tester {
+    fs: FileSystem,
+    images: ImageLoader,
+    step: usize,
+    sub: u32,
+    since: u32,
+    lines: Vec<String>,
+    failures: u32,
+    skips: u32,
+    /// The objects the script uses.
+    dozer: Option<usize>,
+    plant: Option<usize>,
+    barracks: Option<usize>,
+    factory: Option<usize>,
+    chinook: Option<usize>,
+    humvee: Option<usize>,
+    rangers: Vec<usize>,
+    /// A construction ordered: its plan and how many there were.
+    building: Option<(usize, usize)>,
+    remembered: f32,
+}
+
+const STEPS: [&str; 24] = [
+    "bar states",
+    "build power",
+    "build barracks",
+    "build supply center",
+    "rally point",
+    "barracks queue",
+    "resume construction",
+    "dock",
+    "force attack",
+    "dozer repair",
+    "humvee",
+    "enter transport",
+    "exit button",
+    "evacuate button",
+    "waypoints",
+    "guard button",
+    "attack-move button",
+    "radar clicks",
+    "damage humvee",
+    "get repaired",
+    "weapon buttons",
+    "capture building",
+    "garrison",
+    "done",
+];
+
+impl Tester {
+    fn bar(&mut self, f: &mut LiveFrame<'_, '_>, object: usize) -> Bar {
+        controlbar::build_bar(f.list, f.ctx, object, &mut self.images, &mut self.fs)
+    }
+
+    fn id(&self, f: &LiveFrame<'_, '_>, object: usize) -> ObjectId {
+        f.list.objects[object].id
+    }
+
+    /// Orders the dozer to build the first structure of `kind` it can, on
+    /// a ring round the command centre, as the soak bot does.
+    fn construct(&mut self, f: &mut LiveFrame<'_, '_>, kind: &str) -> io::Result<bool> {
+        let Some(dozer) = self.dozer.filter(|&d| alive(f.list, d)) else {
+            return Ok(false);
+        };
+        let player = f.human;
+        let mut plan = None;
+        for b in client::command_buttons(f.list, f.ctx, dozer) {
+            let button = &f.ctx.commands.buttons[b];
+            if GUI_COMMAND_NAMES[button.command] != "DOZER_CONSTRUCT" {
+                continue;
+            }
+            let Some(thing) = button.thing_template else {
+                continue;
+            };
+            if f.ctx.things.templates[thing].kind_of & kind_bit(kind) != 0
+                && client::is_possible_to_make_unit(f.list, f.ctx, dozer, thing)
+                && i64::from(f.ctx.players.players[player].money)
+                    >= i64::from(client::cost_to_build(f.ctx, player, thing))
+            {
+                plan = Some(thing);
+                break;
+            }
+        }
+        let Some(plan) = plan else {
+            return Ok(false);
+        };
+        let centre = mine_of_kind(f, "COMMANDCENTER")
+            .first()
+            .map_or(f.list.objects[dozer].position, |&c| {
+                f.list.objects[c].position
+            });
+        let angle = f.ctx.things.templates[plan].placement_view_angle;
+        let mut site = None;
+        'rings: for ring in 0..10 {
+            let r = 110.0 + ring as f32 * 35.0;
+            for k in 0..16 {
+                let a = (k as f32 + ring as f32 * 0.5) / 16.0 * std::f32::consts::TAU;
+                let (x, y) = (centre[0] + r * a.cos(), centre[1] + r * a.sin());
+                let z = f
+                    .ctx
+                    .terrain
+                    .and_then(|t| t.surface_height(x, y).ok())
+                    .unwrap_or(centre[2]);
+                if client::is_placement_legal(f.list, f.ctx, [x, y, z], plan, angle, dozer)? {
+                    site = Some([x, y, z]);
+                    break 'rings;
+                }
+            }
+        }
+        let Some(pos) = site else {
+            return Ok(false);
+        };
+        let count = mine(f)
+            .into_iter()
+            .filter(|&i| f.list.objects[i].template == plan)
+            .count();
+        let dozer_id = self.id(f, dozer);
+        select(f, &[dozer_id]);
+        let mut m = GameMessage::new(MSG_DOZER_CONSTRUCT, player as i32);
+        m.append_integer_argument(i32::from(f.ctx.things.templates[plan].template_id));
+        m.append_location_argument(pos);
+        m.append_real_argument(angle);
+        f.commands.append(m);
+        self.building = Some((plan, count));
+        Ok(true)
+    }
+
+    /// The structure ordered last, once one more stands finished.
+    fn built(&self, f: &LiveFrame<'_, '_>) -> Option<usize> {
+        let (plan, count) = self.building?;
+        let of_plan: Vec<usize> = mine(f)
+            .into_iter()
+            .filter(|&i| f.list.objects[i].template == plan)
+            .collect();
+        (of_plan.len() > count && of_plan.iter().all(|&i| finished(f.list, i)))
+            .then(|| *of_plan.last().expect("more than none"))
+    }
+
+    fn build_step(&mut self, f: &mut LiveFrame<'_, '_>, kind: &str) -> io::Result<Tick> {
+        if self.sub == 0 {
+            if self.construct(f, kind)? {
+                self.sub = 1;
+            }
+            return Ok(Tick::Wait);
+        }
+        Ok(match self.built(f) {
+            Some(i) => {
+                let n = name(f.ctx, f.list, i);
+                match kind {
+                    "FS_POWER" => self.plant = Some(i),
+                    "FS_BARRACKS" => self.barracks = Some(i),
+                    _ => {}
+                }
+                Tick::Pass(n)
+            }
+            None => Tick::Wait,
+        })
+    }
+
+    fn step(&mut self, f: &mut LiveFrame<'_, '_>) -> io::Result<Tick> {
+        let now = f.ctx.frame;
+        let sub = self.sub;
+        Ok(match STEPS[self.step] {
+            "bar states" => {
+                if now < 30 {
+                    return Ok(Tick::Wait);
+                }
+                let Some(&dozer) = mine_of_kind(f, "DOZER").first() else {
+                    return Ok(Tick::Fail("no dozer".into()));
+                };
+                self.dozer = Some(dozer);
+                let bar = self.bar(f, dozer);
+                let construct: Vec<_> = bar
+                    .buttons
+                    .iter()
+                    .filter(|b| matches!(b.action, Action::Construct { .. }))
+                    .collect();
+                let available = construct
+                    .iter()
+                    .filter(|b| b.availability == Availability::Available && b.enabled)
+                    .count();
+                let restricted = construct
+                    .iter()
+                    .filter(|b| b.availability == Availability::Restricted && !b.enabled)
+                    .count();
+                let costed = construct.iter().filter(|b| b.cost > 0).count();
+                if available == 0 || restricted == 0 || costed == 0 {
+                    Tick::Fail(format!(
+                        "dozer bar: {} construct buttons, {available} available, {restricted} \
+                         restricted, {costed} with a cost",
+                        construct.len()
+                    ))
+                } else {
+                    Tick::Pass(format!(
+                        "dozer bar: {} buttons, {} construct ({available} available, \
+                         {restricted} restricted by prerequisites, {costed} costed)",
+                        bar.buttons.len(),
+                        construct.len()
+                    ))
+                }
+            }
+            "build power" => self.build_step(f, "FS_POWER")?,
+            "build barracks" => self.build_step(f, "FS_BARRACKS")?,
+            "build supply center" => self.build_step(f, "FS_SUPPLY_CENTER")?,
+            "rally point" => {
+                let barracks = self.barracks.expect("built");
+                let id = self.id(f, barracks);
+                if sub == 0 {
+                    select(f, &[id]);
+                    self.sub = 1;
+                    return Ok(Tick::Wait);
+                }
+                let p = f.list.objects[barracks].position;
+                let pos = [p[0] + 70.0, p[1] - 70.0, p[2]];
+                match expect(click(f, at(None, pos)), MSG_SET_RALLY_POINT) {
+                    Ok(e) => Tick::Pass(format!("ground click with barracks: {}", e.hint.label())),
+                    Err(e) => Tick::Fail(e),
+                }
+            }
+            "barracks queue" => {
+                let barracks = self.barracks.expect("built");
+                let bar = self.bar(f, barracks);
+                let ranger = bar.buttons.iter().find_map(|b| match b.action {
+                    Action::Build { template_id, .. }
+                        if b.label.contains("Ranger") && b.enabled =>
+                    {
+                        Some(template_id)
+                    }
+                    _ => None,
+                });
+                let upgrade = bar.buttons.iter().find(|b| {
+                    matches!(b.action, Action::Upgrade { .. }) && b.label.contains("Capture")
+                });
+                let (Some(ranger), Some(upgrade)) = (ranger, upgrade) else {
+                    return Ok(Tick::Fail(format!(
+                        "barracks bar lacks ranger or capture upgrade: {:?}",
+                        bar.buttons.iter().map(|b| &b.label).collect::<Vec<_>>()
+                    )));
+                };
+                if !upgrade.enabled {
+                    return Ok(Tick::Fail("capture upgrade not enabled".into()));
+                }
+                let cost = upgrade.cost;
+                for k in 0..2 {
+                    let mut m = GameMessage::new(MSG_QUEUE_UNIT_CREATE, f.human as i32);
+                    m.append_integer_argument(i32::from(ranger));
+                    m.append_integer_argument((bar.next_production_id + k) as i32);
+                    f.commands.append(m);
+                }
+                let m = controlbar::button_message(&upgrade.action, bar.object, f.human)
+                    .expect("an upgrade message");
+                f.commands.append(m);
+                Tick::Pass(format!(
+                    "2 rangers and the capture upgrade (cost {cost}) queued"
+                ))
+            }
+            "resume construction" => match sub {
+                0 => {
+                    if self.construct(f, "FS_WARFACTORY")? {
+                        self.sub = 1;
+                    }
+                    Tick::Wait
+                }
+                1 => {
+                    let (plan, _) = self.building.expect("ordered");
+                    let site = mine(f).into_iter().find(|&i| {
+                        f.list.objects[i].template == plan
+                            && !finished(f.list, i)
+                            && f.list.objects[i].construction_percent > 15.0
+                    });
+                    if let Some(site) = site {
+                        // The dozer leaves it (`MSG_DO_STOP`).
+                        self.factory = Some(site);
+                        send(f, MSG_DO_STOP);
+                        self.sub = 2;
+                        self.since = now;
+                    }
+                    Tick::Wait
+                }
+                2 => {
+                    let site = self.factory.expect("found");
+                    if now < self.since + 45 {
+                        self.remembered = f.list.objects[site].construction_percent;
+                        return Ok(Tick::Wait);
+                    }
+                    let id = self.id(f, site);
+                    let pos = f.list.objects[site].position;
+                    match expect(click(f, at(Some(id), pos)), MSG_RESUME_CONSTRUCTION) {
+                        Ok(_) => {
+                            self.sub = 3;
+                            Tick::Wait
+                        }
+                        Err(e) => Tick::Fail(e),
+                    }
+                }
+                _ => {
+                    let site = self.factory.expect("found");
+                    if finished(f.list, site) {
+                        Tick::Pass(format!(
+                            "stopped at {:.0}%, resumed by a click and finished",
+                            self.remembered
+                        ))
+                    } else {
+                        Tick::Wait
+                    }
+                }
+            },
+            "dock" => {
+                let Some(&chinook) = mine_named(f, "Chinook").first() else {
+                    return Ok(Tick::Wait);
+                };
+                self.chinook = Some(chinook);
+                let id = self.id(f, chinook);
+                if sub == 0 {
+                    select(f, &[id]);
+                    self.sub = 1;
+                    return Ok(Tick::Wait);
+                }
+                let from = f.list.objects[chinook].position;
+                let mut best: Option<(f32, usize)> = None;
+                for &o in &f.list.registered {
+                    if !alive(f.list, o) || o == chinook {
+                        continue;
+                    }
+                    if client_action::can_do_action(
+                        f.list,
+                        f.ctx,
+                        chinook,
+                        Some(o),
+                        client_action::Action::DockAt,
+                    )? {
+                        let d = flat(from, f.list.objects[o].position);
+                        if best.is_none_or(|(bd, _)| d < bd) {
+                            best = Some((d, o));
+                        }
+                    }
+                }
+                let Some((_, dock)) = best else {
+                    return Ok(Tick::Skip("no dock the Chinook can use".into()));
+                };
+                let target = self.id(f, dock);
+                let pos = f.list.objects[dock].position;
+                match expect(click(f, at(Some(target), pos)), MSG_DOCK) {
+                    Ok(_) => Tick::Pass(format!("Chinook docks at {}", name(f.ctx, f.list, dock))),
+                    Err(e) => Tick::Fail(e),
+                }
+            }
+            "force attack" => {
+                let rangers = mine_named(f, "Ranger");
+                if rangers.len() < 2 {
+                    return Ok(Tick::Wait);
+                }
+                self.rangers = rangers;
+                let ranger = self.rangers[0];
+                let plant = self.plant.expect("built");
+                let plant_id = self.id(f, plant);
+                let pos = f.list.objects[plant].position;
+                match sub {
+                    0 => {
+                        let id = self.id(f, ranger);
+                        select(f, &[id]);
+                        self.sub = 1;
+                        Tick::Wait
+                    }
+                    1 => {
+                        // A plain click on one's own plant does nothing.
+                        let plain = context::evaluate(
+                            f.list,
+                            f.ctx,
+                            f.human,
+                            &at(Some(plant_id), pos),
+                            false,
+                        )?;
+                        if !plain.messages.is_empty() || plain.hint != context::Hint::Nothing {
+                            return Ok(Tick::Fail(format!(
+                                "a ranger's plain click on its own plant: {}",
+                                plain.hint.label()
+                            )));
+                        }
+                        let mut c = at(Some(plant_id), pos);
+                        c.force_attack = true;
+                        match expect(click(f, c), MSG_DO_FORCE_ATTACK_OBJECT) {
+                            Ok(_) => {
+                                self.sub = 2;
+                                Tick::Wait
+                            }
+                            Err(e) => Tick::Fail(e),
+                        }
+                    }
+                    _ => {
+                        let (h, max) = health(f, plant);
+                        if h < max {
+                            send(f, MSG_DO_STOP);
+                            Tick::Pass(format!("ctrl-click: the plant is down to {h:.0}/{max:.0}"))
+                        } else {
+                            Tick::Wait
+                        }
+                    }
+                }
+            }
+            "dozer repair" => {
+                let dozer = self.dozer.expect("found");
+                let plant = self.plant.expect("built");
+                match sub {
+                    0 => {
+                        let id = self.id(f, dozer);
+                        select(f, &[id]);
+                        self.sub = 1;
+                        Tick::Wait
+                    }
+                    1 => {
+                        self.remembered = health(f, plant).0;
+                        let id = self.id(f, plant);
+                        let pos = f.list.objects[plant].position;
+                        match expect(click(f, at(Some(id), pos)), MSG_DO_REPAIR) {
+                            Ok(_) => {
+                                self.sub = 2;
+                                Tick::Wait
+                            }
+                            Err(e) => Tick::Fail(e),
+                        }
+                    }
+                    _ => {
+                        let (h, _) = health(f, plant);
+                        if h > self.remembered {
+                            Tick::Pass(format!(
+                                "the plant repaired from {:.1} to {h:.1}",
+                                self.remembered
+                            ))
+                        } else {
+                            Tick::Wait
+                        }
+                    }
+                }
+            }
+            "humvee" => {
+                let factory = self.factory.expect("built");
+                match sub {
+                    0 => {
+                        let bar = self.bar(f, factory);
+                        let humvee = bar.buttons.iter().find_map(|b| match b.action {
+                            Action::Build { template_id, .. }
+                                if b.label.contains("Humvee") && b.enabled =>
+                            {
+                                Some(template_id)
+                            }
+                            _ => None,
+                        });
+                        let Some(humvee) = humvee else {
+                            return Ok(Tick::Fail("no Humvee button enabled".into()));
+                        };
+                        let id = self.id(f, factory);
+                        select(f, &[id]);
+                        let mut m = GameMessage::new(MSG_QUEUE_UNIT_CREATE, f.human as i32);
+                        m.append_integer_argument(i32::from(humvee));
+                        m.append_integer_argument(bar.next_production_id as i32);
+                        f.commands.append(m);
+                        self.sub = 1;
+                        Tick::Wait
+                    }
+                    _ => match mine_named(f, "Humvee").first() {
+                        Some(&h) => {
+                            self.humvee = Some(h);
+                            Tick::Pass(name(f.ctx, f.list, h))
+                        }
+                        None => Tick::Wait,
+                    },
+                }
+            }
+            "enter transport" | "evacuate button" => {
+                let leave_by_evacuate = STEPS[self.step] == "evacuate button";
+                let ranger = self.rangers[0];
+                let humvee = self.humvee.expect("made");
+                match sub {
+                    0 => {
+                        let id = self.id(f, ranger);
+                        select(f, &[id]);
+                        self.sub = 1;
+                        Tick::Wait
+                    }
+                    1 => {
+                        let id = self.id(f, humvee);
+                        let pos = f.list.objects[humvee].position;
+                        match expect(click(f, at(Some(id), pos)), MSG_ENTER) {
+                            Ok(_) => {
+                                self.sub = 2;
+                                Tick::Wait
+                            }
+                            Err(e) => Tick::Fail(e),
+                        }
+                    }
+                    2 => {
+                        if f.list.objects[ranger].contained_by != Some(humvee) {
+                            return Ok(Tick::Wait);
+                        }
+                        if !leave_by_evacuate {
+                            return Ok(Tick::Pass("the ranger is inside the Humvee".into()));
+                        }
+                        let id = self.id(f, humvee);
+                        select(f, &[id]);
+                        self.sub = 3;
+                        Tick::Wait
+                    }
+                    3 => {
+                        let bar = self.bar(f, humvee);
+                        let Some(b) = bar.buttons.iter().find(|b| b.action == Action::Evacuate)
+                        else {
+                            return Ok(Tick::Fail("no evacuate button".into()));
+                        };
+                        if !b.enabled {
+                            return Ok(Tick::Fail("evacuate button disabled with a rider".into()));
+                        }
+                        let m = controlbar::button_message(&b.action, bar.object, f.human)
+                            .expect("evacuate");
+                        f.commands.append(m);
+                        self.sub = 4;
+                        Tick::Wait
+                    }
+                    _ => {
+                        if f.list.objects[ranger].contained_by.is_none() {
+                            Tick::Pass("re-entered, then evacuated by the button".into())
+                        } else {
+                            Tick::Wait
+                        }
+                    }
+                }
+            }
+            "exit button" => {
+                let ranger = self.rangers[0];
+                let humvee = self.humvee.expect("made");
+                match sub {
+                    0 => {
+                        let id = self.id(f, humvee);
+                        select(f, &[id]);
+                        self.sub = 1;
+                        Tick::Wait
+                    }
+                    1 => {
+                        let bar = self.bar(f, humvee);
+                        let rider = self.id(f, ranger);
+                        let Some(b) = bar
+                            .buttons
+                            .iter()
+                            .find(|b| b.action == Action::Exit { rider })
+                        else {
+                            return Ok(Tick::Fail(format!(
+                                "no exit button for the rider: {:?}",
+                                bar.buttons.iter().map(|b| &b.label).collect::<Vec<_>>()
+                            )));
+                        };
+                        self.lines
+                            .push(format!("  exit button labelled {}", b.label));
+                        let m = controlbar::button_message(&b.action, bar.object, f.human)
+                            .expect("exit");
+                        f.commands.append(m);
+                        self.sub = 2;
+                        Tick::Wait
+                    }
+                    _ => {
+                        if f.list.objects[ranger].contained_by.is_none() {
+                            Tick::Pass("the rider's exit button let it out".into())
+                        } else {
+                            Tick::Wait
+                        }
+                    }
+                }
+            }
+            "waypoints" => {
+                let humvee = self.humvee.expect("made");
+                let p = f.list.objects[humvee].position;
+                match sub {
+                    0 => {
+                        let id = self.id(f, humvee);
+                        select(f, &[id]);
+                        self.sub = 1;
+                        Tick::Wait
+                    }
+                    _ => {
+                        let mut kinds = Vec::new();
+                        for (dx, dy) in [(90.0, 0.0), (90.0, 90.0)] {
+                            let mut c = at(None, [p[0] + dx, p[1] + dy, p[2]]);
+                            c.waypoint = true;
+                            match expect(click(f, c), MSG_ADD_WAYPOINT) {
+                                Ok(e) => kinds.extend(e.kinds),
+                                Err(e) => return Ok(Tick::Fail(e)),
+                            }
+                        }
+                        Tick::Pass(format!("Alt-clicks made {kinds:?}"))
+                    }
+                }
+            }
+            mode @ ("guard button" | "attack-move button") => {
+                let humvee = self.humvee.expect("made");
+                let (button_name, kind) = if mode == "guard button" {
+                    ("Command_Guard", MSG_DO_GUARD_POSITION)
+                } else {
+                    ("Command_AttackMove", MSG_DO_ATTACKMOVETO)
+                };
+                let bar = self.bar(f, humvee);
+                let Some((button, availability)) = target_button(f, &bar, button_name) else {
+                    return Ok(Tick::Fail(format!("no {button_name} target button")));
+                };
+                if availability != Availability::Available {
+                    return Ok(Tick::Fail(format!("{button_name} is {availability:?}")));
+                }
+                let p = f.list.objects[humvee].position;
+                let mut c = at(None, [p[0] - 60.0, p[1], p[2]]);
+                c.command = Some(Pending {
+                    button,
+                    source: bar.object,
+                });
+                match expect(click(f, c), kind) {
+                    Ok(e) if e.command_done => Tick::Pass(format!(
+                        "{button_name} mode, then a ground click: {}",
+                        e.hint.label()
+                    )),
+                    Ok(_) => Tick::Fail("the mode did not end".into()),
+                    Err(e) => Tick::Fail(e),
+                }
+            }
+            "radar clicks" => {
+                // `LeftHUDInput` with a selection: a plain move, an armed
+                // attack move, and the attack-move button's mode, which a
+                // radar click leaves set.
+                let humvee = self.humvee.expect("made");
+                let bar = self.bar(f, humvee);
+                let Some((button, _)) = target_button(f, &bar, "Command_AttackMove") else {
+                    return Ok(Tick::Fail("no Command_AttackMove target button".into()));
+                };
+                let p = f.list.objects[humvee].position;
+                let mut c = at(None, [p[0] - 20.0, p[1], p[2]]);
+                c.radar = true;
+                if let Err(e) = expect(click(f, c), MSG_DO_MOVETO) {
+                    return Ok(Tick::Fail(e));
+                }
+                c.attack_move = true;
+                if let Err(e) = expect(click(f, c), MSG_DO_ATTACKMOVETO) {
+                    return Ok(Tick::Fail(e));
+                }
+                c.attack_move = false;
+                c.command = Some(Pending {
+                    button,
+                    source: bar.object,
+                });
+                match expect(click(f, c), MSG_DO_ATTACKMOVETO) {
+                    Ok(e) if !e.command_done => {
+                        Tick::Pass("radar: move, attack move, attack-move mode kept".into())
+                    }
+                    Ok(_) => Tick::Fail("a radar click ended the mode".into()),
+                    Err(e) => Tick::Fail(e),
+                }
+            }
+            "damage humvee" => {
+                let ranger = self.rangers[1];
+                let humvee = self.humvee.expect("made");
+                match sub {
+                    0 => {
+                        let id = self.id(f, ranger);
+                        select(f, &[id]);
+                        self.sub = 1;
+                        Tick::Wait
+                    }
+                    1 => {
+                        let id = self.id(f, humvee);
+                        let mut c = at(Some(id), f.list.objects[humvee].position);
+                        c.force_attack = true;
+                        match expect(click(f, c), MSG_DO_FORCE_ATTACK_OBJECT) {
+                            Ok(_) => {
+                                self.sub = 2;
+                                Tick::Wait
+                            }
+                            Err(e) => Tick::Fail(e),
+                        }
+                    }
+                    _ => {
+                        let (h, max) = health(f, humvee);
+                        if h < max * 0.9 {
+                            send(f, MSG_DO_STOP);
+                            Tick::Pass(format!("the Humvee is down to {h:.0}/{max:.0}"))
+                        } else {
+                            Tick::Wait
+                        }
+                    }
+                }
+            }
+            "get repaired" => {
+                let humvee = self.humvee.expect("made");
+                let factory = self.factory.expect("built");
+                match sub {
+                    0 => {
+                        let id = self.id(f, humvee);
+                        select(f, &[id]);
+                        self.sub = 1;
+                        Tick::Wait
+                    }
+                    1 => {
+                        self.remembered = health(f, humvee).0;
+                        let id = self.id(f, factory);
+                        let pos = f.list.objects[factory].position;
+                        match expect(click(f, at(Some(id), pos)), MSG_GET_REPAIRED) {
+                            Ok(_) => {
+                                self.sub = 2;
+                                Tick::Wait
+                            }
+                            Err(e) => Tick::Fail(e),
+                        }
+                    }
+                    _ => {
+                        let (h, _) = health(f, humvee);
+                        if h > self.remembered {
+                            Tick::Pass(format!(
+                                "repaired at the war factory from {:.1} to {h:.1}",
+                                self.remembered
+                            ))
+                        } else {
+                            Tick::Wait
+                        }
+                    }
+                }
+            }
+            "weapon buttons" => {
+                let ranger = self.rangers[1];
+                match sub {
+                    0 => {
+                        let id = self.id(f, ranger);
+                        select(f, &[id]);
+                        self.sub = 1;
+                        Tick::Wait
+                    }
+                    _ => {
+                        let bar = self.bar(f, ranger);
+                        let gun = bar
+                            .buttons
+                            .iter()
+                            .find(|b| matches!(b.action, Action::SwitchWeapon { slot: 0 }));
+                        let flashbang =
+                            set_button(f, ranger, "Command_AmericaRangerSwitchToFlagBangGrenades")
+                                .map(|b| {
+                                    client_action::command_availability(f.list, f.ctx, ranger, b)
+                                });
+                        let Some(gun) = gun.filter(|b| b.enabled) else {
+                            return Ok(Tick::Fail("no machine gun button enabled".into()));
+                        };
+                        if flashbang != Some(Availability::Restricted) {
+                            return Ok(Tick::Fail(format!(
+                                "the flash-bang button without its upgrade is {flashbang:?}"
+                            )));
+                        }
+                        let m = controlbar::button_message(&gun.action, bar.object, f.human)
+                            .expect("switch");
+                        f.commands.append(m);
+                        Tick::Pass(
+                            "machine gun pressed; flash-bang restricted (NEED_UPGRADE)".into(),
+                        )
+                    }
+                }
+            }
+            "capture building" | "garrison" => {
+                let garrison = STEPS[self.step] == "garrison";
+                let ranger = self.rangers[1];
+                let bar = self.bar(f, ranger);
+                let capture = target_button(f, &bar, "Command_AmericaRangerCaptureBuilding");
+                if !garrison {
+                    match capture {
+                        Some((_, Availability::Available)) => {}
+                        _ => return Ok(Tick::Wait),
+                    }
+                }
+                let structure = kind_bit("STRUCTURE");
+                let from = f.list.objects[ranger].position;
+                let mut best: Option<(f32, usize)> = None;
+                let button = capture.map(|(b, _)| f.ctx.commands.buttons[b].clone());
+                for &o in &f.list.registered {
+                    if !alive(f.list, o)
+                        || owner(f.ctx, f.list, o) == f.human
+                        || f.ctx.things.templates[f.list.objects[o].template].kind_of & structure
+                            == 0
+                    {
+                        continue;
+                    }
+                    let can = if garrison {
+                        client_action::can_do_action(
+                            f.list,
+                            f.ctx,
+                            ranger,
+                            Some(o),
+                            client_action::Action::EnterObject {
+                                check_capacity: true,
+                            },
+                        )?
+                    } else {
+                        client_action::can_selection_do_special_power(
+                            f.list,
+                            f.ctx,
+                            &[ranger],
+                            button.as_ref().expect("available"),
+                            Some(o),
+                            None,
+                            Rule::Any,
+                        )?
+                    };
+                    if can {
+                        let d = flat(from, f.list.objects[o].position);
+                        if best.is_none_or(|(bd, _)| d < bd) {
+                            best = Some((d, o));
+                        }
+                    }
+                }
+                let Some((d, target)) = best else {
+                    return Ok(Tick::Skip(if garrison {
+                        "no garrisonable building known to the human on this map".into()
+                    } else {
+                        "capture button available, but no capturable building known to the human"
+                            .into()
+                    }));
+                };
+                let id = self.id(f, target);
+                let mut c = at(Some(id), f.list.objects[target].position);
+                let kind = if garrison {
+                    MSG_ENTER
+                } else {
+                    c.command = capture.map(|(button, _)| Pending {
+                        button,
+                        source: bar.object,
+                    });
+                    MSG_DO_SPECIAL_POWER_AT_OBJECT
+                };
+                match expect(click(f, c), kind) {
+                    Ok(e) => Tick::Pass(format!(
+                        "{} {} at {d:.0}",
+                        e.hint.label(),
+                        name(f.ctx, f.list, target)
+                    )),
+                    Err(e) => Tick::Fail(e),
+                }
+            }
+            _ => Tick::Pass(String::new()),
+        })
+    }
+
+    fn frame(&mut self, f: &mut LiveFrame<'_, '_>) -> io::Result<bool> {
+        if STEPS[self.step] == "done" {
+            return Ok(false);
+        }
+        let now = f.ctx.frame;
+        let tick = if now > self.since + STEP_TIMEOUT {
+            Tick::Fail(format!("timed out (stage {})", self.sub))
+        } else {
+            self.step(f)?
+        };
+        let line = |status: &str, text: String| {
+            format!("{status} {:<20} frame {now:>5}: {text}", STEPS[self.step])
+        };
+        let line = match tick {
+            Tick::Wait => return Ok(true),
+            Tick::Pass(text) => line("PASS", text),
+            Tick::Skip(text) => {
+                self.skips += 1;
+                line("SKIP", text)
+            }
+            Tick::Fail(text) => {
+                self.failures += 1;
+                line("FAIL", text)
+            }
+        };
+        eprintln!("{line}");
+        self.lines.push(line);
+        if self.failures > 0 {
+            return Ok(false);
+        }
+        self.step += 1;
+        self.sub = 0;
+        self.since = now;
+        Ok(true)
+    }
+}
+
+pub fn context_test(args: ContextTestArgs) -> io::Result<()> {
+    let paths = InstallPaths::from_env()?;
+    let mut fs = FileSystem::open(&paths.game, paths.base.as_deref())?;
+    let images = ImageLoader::new(&mut fs);
+    let options = SkirmishOptions {
+        scenario: ScenarioOptions {
+            map: args.map,
+            seed: args.seed,
+            ..ScenarioOptions::default()
+        },
+        human: Seat {
+            faction: "FactionAmerica".into(),
+            difficulty: None,
+        },
+        computer: Seat {
+            faction: "FactionAmerica".into(),
+            difficulty: Some(0),
+        },
+    };
+    let mut t = Tester {
+        fs,
+        images,
+        step: 0,
+        sub: 0,
+        since: 0,
+        lines: Vec::new(),
+        failures: 0,
+        skips: 0,
+        dozer: None,
+        plant: None,
+        barracks: None,
+        factory: None,
+        chinook: None,
+        humvee: None,
+        rangers: Vec::new(),
+        building: None,
+        remembered: 0.0,
+    };
+    let summary = run_skirmish(&paths, &options, |f| t.frame(f))?;
+    let complete = STEPS[t.step] == "done";
+    println!(
+        "context-test: map {}, {} frames; {} steps passed, {} skipped, {} failed{}",
+        summary.map_name,
+        summary.frames_run,
+        t.lines.iter().filter(|l| l.starts_with("PASS")).count(),
+        t.skips,
+        t.failures,
+        summary
+            .stop
+            .as_ref()
+            .map_or(String::new(), |(frame, e)| format!(
+                "; the logic stopped at {frame}: {e}"
+            ))
+    );
+    for line in &t.lines {
+        println!("{line}");
+    }
+    let _ = t.chinook;
+    if t.failures > 0 || summary.stop.is_some() || !complete {
+        return Err(io::Error::other("context-test failed"));
+    }
+    Ok(())
+}

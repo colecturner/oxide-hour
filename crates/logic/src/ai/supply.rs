@@ -313,7 +313,7 @@ fn can_transfer_supplies_at(
 /// wanting to enter or leave it, empty, and not overlord-style. The want is
 /// the container's state in the Chinook's last update, as
 /// `ChinookAIUpdate::update` keeps it.
-fn is_available_for_supplying(
+pub(crate) fn is_available_for_supplying(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,

@@ -2,5 +2,6 @@
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
 //! Shared tooling for inspecting and running the port.
+pub mod bot;
 pub mod headless;
 pub mod replay;

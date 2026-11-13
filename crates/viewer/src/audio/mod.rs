@@ -1,0 +1,810 @@
+//! Game audio for the viewer: decoded sound effects from the audio
+//! archives, mixed positionally around the camera's microphone and sent to
+//! the desktop's sound server or a WAV file.
+//!
+//! The hook API, for the playing client and the replay windows:
+//! - [`AudioEngine::new`] loads the audio INIs through a `FileSystem`.
+//! - [`AudioEngine::open_device`] starts live output, [`AudioEngine::record`]
+//!   captures a deterministic mix (1470 frames per logic frame) for
+//!   [`AudioEngine::finish`] to write.
+//! - [`AudioEngine::observe`] once per logic frame plays the frame's weapon
+//!   fire and deaths; [`AudioEngine::end_frame`] advances the recording.
+//! - [`AudioEngine::play_voice`] plays an object's `VoiceSelect`,
+//!   `VoiceMove` or `VoiceAttack`; [`AudioEngine::play_event`] any event.
+//! - [`set_camera`] (any thread) moves the microphone.
+
+pub mod bank;
+pub mod death;
+pub mod eva;
+pub mod events;
+pub mod filter;
+pub mod mixer;
+pub mod output;
+pub mod render;
+
+use bank::Bank;
+use events::{FrameSounds, Tracker};
+use iron_dunes_data::thing::ThingFactory;
+use iron_dunes_formats::audio::Pcm;
+use iron_dunes_formats::vfs::FileSystem;
+use iron_dunes_logic::object::{NewObjectContext, Object, ObjectId, ObjectList};
+use mixer::{Listener, Mixer, Voice, FRAMES_PER_LOGIC_FRAME};
+use output::Device;
+use std::collections::HashMap;
+use std::io;
+use std::path::PathBuf;
+use std::sync::mpsc::Receiver;
+use std::sync::{Arc, Mutex};
+
+/// The unit responses the client plays on orders (indices into
+/// `ThingTemplate::audio`, `AUDIO_FIELD_NAMES`).
+#[allow(dead_code)] // The hook for the playing client's orders.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VoiceKind {
+    Select,
+    Move,
+    Attack,
+}
+
+#[allow(dead_code)]
+impl VoiceKind {
+    fn field(self) -> usize {
+        match self {
+            Self::Select => 0,
+            Self::Move => 2,
+            Self::Attack => 3,
+        }
+    }
+}
+
+/// The latest camera, set by the window thread.
+static CAMERA: Mutex<Option<([f32; 3], [f32; 3])>> = Mutex::new(None);
+
+/// Tells the audio where the camera looks (`pivot`, on the ground) and
+/// where it is (`eye`). The engine picks this up on its next frame.
+pub fn set_camera(pivot: [f32; 3], eye: [f32; 3]) {
+    *CAMERA.lock().unwrap_or_else(|p| p.into_inner()) = Some((pivot, eye));
+}
+
+/// `AudioManager::update`'s microphone: from the camera pivot toward the
+/// camera, stopping at `MicrophoneDesiredHeightAboveTerrain` or at
+/// `MicrophoneMaxPercentageBetweenGroundAndCamera` of the way, whichever
+/// comes first; oriented along the view.
+pub fn microphone(
+    pivot: [f32; 3],
+    eye: [f32; 3],
+    desired_height: f32,
+    max_percentage: f32,
+) -> Listener {
+    let to_camera = [eye[0] - pivot[0], eye[1] - pivot[1], eye[2] - pivot[2]];
+    let desired_abs = desired_height + pivot[2];
+    let scale = if eye[2] <= desired_abs || to_camera[2] <= 0.0 {
+        max_percentage
+    } else {
+        max_percentage.min(desired_height / to_camera[2])
+    };
+    let position = [
+        pivot[0] + to_camera[0] * scale,
+        pivot[1] + to_camera[1] * scale,
+        pivot[2] + to_camera[2] * scale,
+    ];
+    // Forward in the ground plane, then right = forward x up.
+    let (fx, fy) = (-to_camera[0], -to_camera[1]);
+    let len = (fx * fx + fy * fy).sqrt();
+    let right = if len > 1e-3 {
+        [fy / len, -fx / len]
+    } else {
+        [1.0, 0.0]
+    };
+    Listener {
+        position,
+        right,
+        zoom: 1.0,
+    }
+}
+
+/// [`microphone`] with the zoom volume of `eye`'s distance from it.
+pub fn camera_listener(
+    pivot: [f32; 3],
+    eye: [f32; 3],
+    s: &iron_dunes_data::audio::AudioSettings,
+) -> Listener {
+    let mut l = microphone(
+        pivot,
+        eye,
+        s.microphone_desired_height_above_terrain,
+        s.microphone_max_percentage_between_ground_and_camera,
+    );
+    l.zoom = mixer::zoom_volume(
+        eye,
+        l.position,
+        s.zoom_min_distance,
+        s.zoom_max_distance,
+        s.zoom_sound_volume_percentage_amount,
+    );
+    l
+}
+
+/// An object's ambient sound: the event chosen for its damage state, the
+/// playing handle, and whether it loops forever (`isPermanentSound`).
+struct Ambient {
+    event: Option<Vec<u8>>,
+    handle: u64,
+    permanent: bool,
+}
+
+/// The in-game playlist (`AudioManager::nextMusicTrack` over the
+/// `MusicTrack`s), decoded on a thread.
+struct Music {
+    tracks: Vec<Vec<u8>>,
+    next: usize,
+    handle: u64,
+    /// The track being decoded: name, volume and the decoder's answer.
+    pending: Option<(Vec<u8>, f32, Decoding)>,
+}
+
+type Decoding = Receiver<Result<Pcm, String>>;
+
+pub struct AudioEngine {
+    bank: Bank,
+    live: Option<(Arc<Mutex<Mixer>>, Device)>,
+    recording: Option<(PathBuf, Mixer, Vec<i16>)>,
+    tracker: Tracker,
+    listener: Listener,
+    next_handle: u64,
+    /// `FiringTracker::m_audioHandle` per object.
+    fire_loops: HashMap<ObjectId, u64>,
+    ambients: HashMap<ObjectId, Ambient>,
+    music: Option<Music>,
+    /// The local (or observed) player whose ears decide what plays
+    /// (`shouldPlayLocally`, the shroud test); `None` hears everything.
+    local: Option<usize>,
+    shroud_query: Option<filter::ShroudQuery>,
+    view: Option<filter::View>,
+    eva: eva::Eva,
+    eva_watch: eva::Watch,
+    /// EVA speeches started.
+    pub speeches: usize,
+    /// Sounds started and refused (by range, limit or channels), and those
+    /// not for the local player or culled by the shroud.
+    pub started: usize,
+    pub refused: usize,
+    pub not_local: usize,
+    pub shrouded: usize,
+}
+
+impl AudioEngine {
+    pub fn new(fs: FileSystem) -> Self {
+        let mut bank = Bank::load(fs);
+        let eva_infos = std::mem::take(&mut bank.eva);
+        Self {
+            bank,
+            live: None,
+            recording: None,
+            tracker: Tracker::default(),
+            listener: Listener::default(),
+            next_handle: 0,
+            fire_loops: HashMap::new(),
+            ambients: HashMap::new(),
+            music: None,
+            local: None,
+            shroud_query: None,
+            view: None,
+            eva: eva::Eva::new(eva_infos),
+            eva_watch: eva::Watch::default(),
+            speeches: 0,
+            started: 0,
+            refused: 0,
+            not_local: 0,
+            shrouded: 0,
+        }
+    }
+
+    /// The number of audio events defined.
+    pub fn event_count(&self) -> usize {
+        self.bank.events.infos.len()
+    }
+
+    fn new_mixer(&self) -> Mixer {
+        let s = &self.bank.events.settings;
+        let mut m = Mixer::new(
+            s.sample_count_2d.max(1) as usize,
+            s.sample_count_3d.max(1) as usize,
+        );
+        m.listener = self.listener;
+        m
+    }
+
+    /// Starts live output; the name of the player program on success.
+    pub fn open_device(&mut self) -> io::Result<&'static str> {
+        let mixer = Arc::new(Mutex::new(self.new_mixer()));
+        let device = Device::open(Arc::clone(&mixer))?;
+        let program = device.program;
+        self.live = Some((mixer, device));
+        Ok(program)
+    }
+
+    /// Captures the mix, one logic frame per [`Self::end_frame`], for
+    /// [`Self::finish`] to write to `path`.
+    pub fn record(&mut self, path: PathBuf) {
+        let mixer = self.new_mixer();
+        self.recording = Some((path, mixer, Vec::new()));
+    }
+
+    /// Plays the in-game music playlist: the `Game_` `MusicTrack`s in
+    /// definition order (`nextMusicTrack`), from a random one, quietly.
+    pub fn enable_music(&mut self) -> usize {
+        let tracks: Vec<Vec<u8>> = self
+            .bank
+            .events
+            .music_tracks
+            .iter()
+            .filter(|t| t.starts_with(b"Game_") && t.as_slice() != b"Game_Silent")
+            .cloned()
+            .collect();
+        let count = tracks.len();
+        if count > 0 {
+            let next = self.bank.rng.int(0, count as i32 - 1) as usize;
+            self.music = Some(Music {
+                tracks,
+                next,
+                handle: 0,
+                pending: None,
+            });
+        }
+        count
+    }
+
+    fn with_mixers(&mut self, mut f: impl FnMut(&mut Mixer)) {
+        if let Some((m, _)) = &self.live {
+            f(&mut m.lock().unwrap_or_else(|p| p.into_inner()));
+        }
+        if let Some((_, m, _)) = &mut self.recording {
+            f(m);
+        }
+    }
+
+    /// Whether the sound with `handle` still plays (in the recording when
+    /// there is one, which runs at logic time).
+    pub fn is_playing(&self, handle: u64) -> bool {
+        if let Some((_, m, _)) = &self.recording {
+            return m.is_playing(handle);
+        }
+        match &self.live {
+            Some((m, _)) => m
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .is_playing(handle),
+            None => false,
+        }
+    }
+
+    /// `removeAudioEvent`.
+    pub fn stop(&mut self, handle: u64) {
+        self.with_mixers(|m| m.stop(handle));
+    }
+
+    /// Moves the microphone directly (the headless renderer's fixed or
+    /// following listener).
+    pub fn set_listener(&mut self, listener: Listener) {
+        self.listener = listener;
+        self.with_mixers(|m| m.listener = listener);
+    }
+
+    fn take_camera(&mut self) {
+        let camera = CAMERA.lock().unwrap_or_else(|p| p.into_inner()).take();
+        if let Some((pivot, eye)) = camera {
+            let l = camera_listener(pivot, eye, &self.bank.events.settings);
+            self.set_listener(l);
+        }
+    }
+
+    /// Hears the game as `player` does (`rts::getObservedOrLocalPlayer`):
+    /// sounds restricted to a player, allies or enemies play only for it
+    /// (`AudioManager::shouldPlayLocally`), and `SHROUDED` world sounds
+    /// only from cells it has cleared (`SoundManager::canPlayNow`). `None`,
+    /// the default, hears everything. Takes effect at the next
+    /// [`Self::observe`].
+    pub fn set_local_player(&mut self, player: Option<usize>) {
+        self.local = player;
+        if player.is_none() {
+            self.view = None;
+        }
+    }
+
+    /// Replaces the shroud test of the local player's partition cells:
+    /// `query(position)` answers whether it is `CELLSHROUD_CLEAR`.
+    #[allow(dead_code)] // The hook for a client with its own shroud.
+    pub fn set_shroud_query(&mut self, query: Option<filter::ShroudQuery>) {
+        self.shroud_query = query;
+    }
+
+    /// The local player set with [`Self::set_local_player`].
+    #[allow(dead_code)] // The hook for the playing client.
+    pub fn local_player(&self) -> Option<usize> {
+        self.local
+    }
+
+    /// `shouldPlayLocally` for `event` owned by `owner` (an object) or
+    /// `player` (`setPlayerIndex`); true without a local player.
+    fn for_local(&self, event: &[u8], owner: Option<ObjectId>, player: Option<usize>) -> bool {
+        let Some(view) = &self.view else {
+            return true;
+        };
+        let Some((bits, sound_type)) = self.bank.type_bits(event) else {
+            return true;
+        };
+        let music = sound_type == iron_dunes_data::audio::AudioType::Music;
+        view.should_play_locally(bits, music, view.player_of(owner, player))
+    }
+
+    /// `canPlayNow`'s shroud test of a positional sound.
+    fn is_clear(&self, at: [f32; 3]) -> bool {
+        if self.local.is_none() {
+            return true;
+        }
+        match (&self.shroud_query, &self.view) {
+            (Some(query), _) => query(at),
+            (None, Some(view)) => view.is_clear(at),
+            (None, None) => true,
+        }
+    }
+
+    /// Starts a resolved sound; its handle, or 0 when refused. `music_gain`
+    /// marks music, which takes no channel, at that gain.
+    fn start(
+        &mut self,
+        sound: bank::Resolved,
+        at: Option<[f32; 3]>,
+        owner: Option<ObjectId>,
+        music_gain: Option<f32>,
+    ) -> u64 {
+        // `ST_GLOBAL` and critical sounds are heard everywhere.
+        // Streams (speech) play through a 2D stream.
+        let at = at.filter(|_| sound.world && !sound.everywhere && !sound.streaming);
+        if let Some(p) = at {
+            if sound.type_bits & bank::ST_SHROUDED != 0 && !self.is_clear(p) {
+                self.shrouded += 1;
+                return 0;
+            }
+        }
+        let s = &self.bank.events.settings;
+        let gain = music_gain.unwrap_or_else(|| {
+            // `getEffectiveVolume`'s category, at the preferred volumes
+            // `OptionPreferences` gives with no saved options: a negative
+            // `Relative2DVolume` lowers the 2D volume
+            // (`getSoundVolume`), a positive one the 3D (`get3DSoundVolume`).
+            // Streaming (speech) is heard at `m_speechVolume`.
+            let relative = s.relative_2d_volume.clamp(-1.0, 1.0);
+            let category = if sound.streaming {
+                s.default_speech_volume
+            } else if at.is_some() {
+                s.default_3d_sound_volume * if relative > 0.0 { 1.0 - relative } else { 1.0 }
+            } else {
+                s.default_sound_volume * if relative < 0.0 { 1.0 + relative } else { 1.0 }
+            };
+            sound.volume * if category > 0.0 { category } else { 1.0 }
+        });
+        let event = sound.event.clone();
+        let mut voice = Voice::new(sound, at, gain);
+        voice.owner = owner;
+        voice.music = music_gain.is_some();
+        self.next_handle += 1;
+        voice.handle = self.next_handle;
+        let mut result = Err(mixer::Refused::NoChannel);
+        self.with_mixers(|m| result = m.add(voice.clone()));
+        if std::env::var_os("IRON_DUNES_AUDIO_TRACE").is_some() {
+            eprintln!(
+                "audio: {} at {:?}: {:?}",
+                String::from_utf8_lossy(&event),
+                at.map(|p| [p[0] as i32, p[1] as i32]),
+                result
+            );
+        }
+        if result.is_ok() {
+            self.started += 1;
+            self.next_handle
+        } else {
+            self.refused += 1;
+            0
+        }
+    }
+
+    /// Plays `event` at `at` (a world position) or as a 2D sound, following
+    /// `owner` while it lives; the handle, or 0 when it did not start.
+    pub fn play_event_on(
+        &mut self,
+        event: &[u8],
+        at: Option<[f32; 3]>,
+        owner: Option<ObjectId>,
+    ) -> u64 {
+        self.play_owned(event, at, owner, None)
+    }
+
+    /// [`Self::play_event_on`] with the event's player index
+    /// (`AudioEventRTS::setPlayerIndex`), which an owner object overrides.
+    pub fn play_owned(
+        &mut self,
+        event: &[u8],
+        at: Option<[f32; 3]>,
+        owner: Option<ObjectId>,
+        player: Option<usize>,
+    ) -> u64 {
+        // `addAudioEvent` asks `shouldPlayLocally` before it picks a file.
+        if !self.for_local(event, owner, player) {
+            self.not_local += 1;
+            return 0;
+        }
+        match self.bank.resolve(event) {
+            Some(sound) => self.start(sound, at, owner, None),
+            None => 0,
+        }
+    }
+
+    /// Plays `event` at `at` (a world position) or as a 2D sound; whether
+    /// it started.
+    #[allow(dead_code)] // The hook for the playing client's interface sounds.
+    pub fn play_event(&mut self, event: &[u8], at: Option<[f32; 3]>) -> bool {
+        self.play_event_on(event, at, None) != 0
+    }
+
+    /// Plays an object's order response, as the client does for the local
+    /// player's selection and commands (2D unless the event is `WORLD`),
+    /// following the object.
+    #[allow(dead_code)] // The hook for the playing client's orders.
+    pub fn play_voice(&mut self, things: &ThingFactory, object: &Object, kind: VoiceKind) -> bool {
+        let Some(template) = things.templates.get(object.template) else {
+            return false;
+        };
+        let Some(event) = template.audio[kind.field()].clone() else {
+            return false;
+        };
+        self.play_event_on(&event, Some(object.position), Some(object.id)) != 0
+    }
+
+    /// Plays the frame's sounds. Call once per logic frame; with `audible`
+    /// false it only keeps up with the state. The number started.
+    pub fn observe(
+        &mut self,
+        list: &ObjectList,
+        ctx: &NewObjectContext<'_>,
+        audible: bool,
+    ) -> usize {
+        let sounds = self.observe_sounds(list, ctx, audible);
+        self.apply(list, &sounds)
+    }
+
+    /// The frame's sounds without playing them, for a caller that steers
+    /// the listener first; [`Self::apply`] plays them.
+    pub fn observe_sounds(
+        &mut self,
+        list: &ObjectList,
+        ctx: &NewObjectContext<'_>,
+        audible: bool,
+    ) -> FrameSounds {
+        self.take_camera();
+        let mut sounds = self.tracker.observe(list, ctx, audible);
+        if let Some(local) = self.local {
+            self.view = Some(filter::View::from_logic(local, list, ctx));
+            let misc = &self.bank.events.misc;
+            let notices = self
+                .eva_watch
+                .observe(list, ctx, local, &mut self.eva, misc);
+            if audible {
+                sounds.notices = notices;
+                // `Eva::update`, after the logic's frame.
+                let now = ctx.frame.saturating_sub(1);
+                let speaking = self.is_playing(self.eva.speech);
+                let player = ctx.players.players.get(local).map(|p| eva::LocalPlayer {
+                    side: &p.side,
+                    sufficient_power: p.has_sufficient_power(now),
+                });
+                sounds.speech = self.eva.update(now, player, speaking);
+            } else {
+                self.eva.skip_frame();
+            }
+        }
+        sounds
+    }
+
+    /// Plays a frame's sounds, moves the sounds that follow objects, keeps
+    /// weapon loops and ambient sounds going while their condition holds;
+    /// the number of one-shot sounds started.
+    pub fn apply(&mut self, list: &ObjectList, sounds: &FrameSounds) -> usize {
+        let positions: HashMap<ObjectId, [f32; 3]> = list
+            .registered
+            .iter()
+            .map(|&i| (list.objects[i].id, list.objects[i].position))
+            .collect();
+        self.with_mixers(|m| m.follow(&|id| positions.get(&id).copied()));
+        for id in sounds.fire_loops_ended.iter().chain(&sounds.gone) {
+            if let Some(handle) = self.fire_loops.remove(id) {
+                self.stop(handle);
+            }
+        }
+        for id in &sounds.gone {
+            if let Some(a) = self.ambients.remove(id) {
+                self.stop(a.handle);
+            }
+        }
+        let mut started = 0;
+        for t in &sounds.triggers {
+            match t.kind {
+                events::Kind::OneShot => {
+                    if self.play_owned(&t.event, Some(t.at), t.owner, t.player) != 0 {
+                        started += 1;
+                    }
+                }
+                events::Kind::FireLoop { fresh } => {
+                    let Some(owner) = t.owner else { continue };
+                    let playing = self
+                        .fire_loops
+                        .get(&owner)
+                        .is_some_and(|&h| self.is_playing(h));
+                    if fresh || !playing {
+                        let handle = self.play_event_on(&t.event, Some(t.at), Some(owner));
+                        if let Some(old) = self.fire_loops.insert(owner, handle) {
+                            if old != handle {
+                                self.stop(old);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for n in &sounds.notices {
+            let at = n.owner.and_then(|id| positions.get(&id).copied());
+            self.play_owned(&n.event, at, n.owner, n.player);
+        }
+        if let Some(speech) = &sounds.speech {
+            // `m_evaSpeech.setPlayerIndex(local)`, then `addAudioEvent`.
+            let handle = if speech.is_empty() {
+                0
+            } else {
+                self.play_owned(speech, None, None, self.local)
+            };
+            self.eva.speech = handle;
+            if handle != 0 {
+                self.speeches += 1;
+            }
+        }
+        for (id, event, at) in &sounds.ambients {
+            self.ambient(*id, event.as_deref(), *at);
+        }
+        self.update_music(false);
+        started
+    }
+
+    /// `Drawable::startAmbientSound` and its per-frame restart of
+    /// permanent sounds: tried only within `MaxRange` of the microphone
+    /// (unless global or critical), restarted on a damage state change.
+    fn ambient(&mut self, id: ObjectId, event: Option<&[u8]>, at: [f32; 3]) {
+        let changed = self
+            .ambients
+            .get(&id)
+            .is_none_or(|a| a.event.as_deref() != event);
+        if changed {
+            if let Some(old) = self.ambients.remove(&id) {
+                self.stop(old.handle);
+            }
+        } else if !self.ambients[&id].permanent || self.is_playing(self.ambients[&id].handle) {
+            return;
+        }
+        // `Drawable::startAmbientSound` adds the event owned by the
+        // drawable: `shouldPlayLocally` first.
+        let event_for_local = event.filter(|e| self.for_local(e, Some(id), None));
+        let (handle, permanent) = match event_for_local.and_then(|e| self.bank.resolve(e)) {
+            Some(sound) => {
+                let permanent = sound.permanent();
+                let in_range = sound.everywhere
+                    || mixer::spatial(&self.listener, at, sound.min_distance, sound.max_distance)
+                        .is_some();
+                let handle = if in_range {
+                    self.start(sound, Some(at), Some(id), None)
+                } else {
+                    0
+                };
+                (handle, permanent)
+            }
+            None => (0, false),
+        };
+        self.ambients.insert(
+            id,
+            Ambient {
+                event: event.map(<[u8]>::to_vec),
+                handle,
+                permanent,
+            },
+        );
+    }
+
+    /// Starts the next track when none plays; `block` waits for its decode
+    /// (the deterministic recording).
+    fn update_music(&mut self, block: bool) {
+        let Some(music) = &mut self.music else {
+            return;
+        };
+        if music.handle != 0 {
+            let handle = music.handle;
+            if self.is_playing(handle) {
+                return;
+            }
+            if let Some(m) = &mut self.music {
+                m.handle = 0;
+            }
+        }
+        let Some(music) = &mut self.music else {
+            return;
+        };
+        if music.pending.is_none() {
+            for _ in 0..music.tracks.len() {
+                let name = music.tracks[music.next].clone();
+                music.next = (music.next + 1) % music.tracks.len();
+                if let Some((bytes, volume)) = self.bank.music_file(&name) {
+                    let (send, receive) = std::sync::mpsc::channel();
+                    let spawned = std::thread::Builder::new()
+                        .name("music-decode".into())
+                        .spawn(move || {
+                            let _ = send.send(bank::decode_sound(&bytes));
+                        });
+                    if spawned.is_ok() {
+                        music.pending = Some((name, volume, receive));
+                    }
+                    break;
+                }
+            }
+        }
+        let Some((name, volume, receive)) = &music.pending else {
+            return;
+        };
+        let decoded = if block {
+            receive.recv().ok()
+        } else {
+            receive.try_recv().ok()
+        };
+        let Some(decoded) = decoded else {
+            return;
+        };
+        let (name, volume) = (name.clone(), *volume);
+        music.pending = None;
+        let pcm = match decoded {
+            Ok(pcm) if pcm.frames() > 0 => Arc::new(pcm),
+            Ok(_) => return,
+            Err(e) => {
+                eprintln!("audio: music {}: {e}", String::from_utf8_lossy(&name));
+                return;
+            }
+        };
+        eprintln!(
+            "audio: music {} ({:.0} s)",
+            String::from_utf8_lossy(&name),
+            pcm.frames() as f32 / pcm.sample_rate as f32
+        );
+        // `getEffectiveVolume` for AT_Music: the event's volume times
+        // `m_musicVolume`, the preferred (default) music volume.
+        let gain = volume * self.bank.events.settings.default_music_volume.max(0.01);
+        let mut sound = bank::Resolved::once(name, pcm);
+        sound.volume = volume;
+        sound.priority = bank::AP_CRITICAL;
+        sound.everywhere = true;
+        let handle = self.start(sound, None, None, Some(gain));
+        if let Some(m) = &mut self.music {
+            m.handle = handle;
+        }
+    }
+
+    /// Advances the recording by one logic frame.
+    pub fn end_frame(&mut self) {
+        let block = self.recording.is_some();
+        self.update_music(block);
+        if let Some((_, m, samples)) = &mut self.recording {
+            samples.extend(m.render(FRAMES_PER_LOGIC_FRAME));
+        }
+    }
+    /// Stops live output and writes the recording; the recorded samples.
+    pub fn finish(mut self) -> io::Result<Option<(PathBuf, Vec<i16>)>> {
+        if let Some((_, device)) = self.live.take() {
+            device.close()?;
+        }
+        for failure in self.bank.failures.iter().take(10) {
+            eprintln!("audio: {failure}");
+        }
+        if self.bank.failures.len() > 10 {
+            eprintln!("audio: {} more files failed", self.bank.failures.len() - 10);
+        }
+        match self.recording.take() {
+            Some((path, _, samples)) => {
+                output::write_wav(&path, &samples)?;
+                Ok(Some((path, samples)))
+            }
+            None => Ok(None),
+        }
+    }
+}
+
+/// `watch3d`'s hook: an engine when `--audio` or `--audio-wav` asked for
+/// one, reporting (not failing on) a missing sound server.
+pub fn start_for_watch(
+    paths: &iron_dunes_tools::headless::InstallPaths,
+    live: bool,
+    wav: Option<PathBuf>,
+) -> Option<AudioEngine> {
+    if !live && wav.is_none() {
+        return None;
+    }
+    let fs = match FileSystem::open(&paths.game, paths.base.as_deref()) {
+        Ok(fs) => fs,
+        Err(e) => {
+            eprintln!("audio: off ({e})");
+            return None;
+        }
+    };
+    let mut engine = AudioEngine::new(fs);
+    eprintln!("audio: {} events defined", engine.event_count());
+    if live {
+        match engine.open_device() {
+            Ok(program) => eprintln!("audio: playing through {program}"),
+            Err(e) => eprintln!("audio: no output device ({e})"),
+        }
+    }
+    if let Some(path) = wav {
+        engine.record(path);
+    }
+    if MUSIC.load(std::sync::atomic::Ordering::Relaxed) {
+        eprintln!("audio: {} in-game music tracks", engine.enable_music());
+    }
+    Some(engine)
+}
+
+/// `--music` for the windows: set while parsing the command line, so that
+/// the windows' argument structs need no new field.
+static MUSIC: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Asks [`start_for_watch`] (and the playing client) for the music
+/// playlist.
+pub fn request_music() {
+    MUSIC.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// `watch3d`'s hook at the end of the run: stops output, writes the WAV.
+pub fn finish_for_watch(engine: AudioEngine) {
+    match engine.finish() {
+        Ok(Some((path, samples))) => eprintln!(
+            "audio: wrote {} ({:.1} s)",
+            path.display(),
+            samples.len() as f32 / 2.0 / mixer::OUTPUT_RATE as f32
+        ),
+        Ok(None) => {}
+        Err(e) => eprintln!("audio: {e}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn voice_fields() {
+        use iron_dunes_data::thing::AUDIO_FIELD_NAMES;
+        assert_eq!(AUDIO_FIELD_NAMES[VoiceKind::Select.field()], "VoiceSelect");
+        assert_eq!(AUDIO_FIELD_NAMES[VoiceKind::Move.field()], "VoiceMove");
+        assert_eq!(AUDIO_FIELD_NAMES[VoiceKind::Attack.field()], "VoiceAttack");
+    }
+
+    #[test]
+    fn microphone_placement() {
+        // Camera 300 above and 200 behind (-y) the pivot: the desired 50
+        // height is reached at 1/6 of the way, under a 25% cap.
+        let l = microphone([0.0, 0.0, 10.0], [0.0, -200.0, 310.0], 50.0, 0.25);
+        let expect = [0.0, -200.0 / 6.0, 10.0 + 50.0];
+        for (a, b) in l.position.iter().zip(expect) {
+            assert!((a - b).abs() < 1e-4, "{:?}", l.position);
+        }
+        // Looking along +y, right is +x.
+        assert_eq!(l.right, [1.0, 0.0]);
+        // A camera below the desired height uses the percentage.
+        let l = microphone([0.0; 3], [100.0, 0.0, 40.0], 50.0, 0.25);
+        assert_eq!(l.position, [25.0, 0.0, 10.0]);
+        assert_eq!(l.right, [0.0, 1.0]);
+    }
+}

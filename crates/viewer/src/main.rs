@@ -2,8 +2,24 @@
 //! above, piping the frames to `ffmpeg` (or writing PPM files), or watch it
 //! live in a window.
 
+mod animate;
+mod audio;
+mod context;
+mod context_test;
+mod controlbar;
+mod effects;
+mod endgame;
+mod hud;
+mod input;
 mod models;
+mod particles;
+mod picking;
+mod placement;
+mod play;
+mod play_audio;
+mod radar;
 mod render3d;
+mod responses;
 mod scene;
 mod terrain3d;
 mod watch;
@@ -42,12 +58,80 @@ quits. --screenshot writes the window's picture once a frame at or after
 --screenshot-after is shown, then quits.
 
   iron-dunes-viewer watch3d <replay.rep> [--from <frame>] [--speed <x>]
-      [--height <camera height>] [--screenshot-after <frame> --screenshot <file.png|.ppm>]
+      [--height <camera height>] [--at <x>,<y>] [--until <frame>]
+      [--player <n>] [--record <file.mp4> --until <frame>]
+      [--screenshot-after <frame> --screenshot <file.png|.ppm>]
 
 Plays the replay in 3D (wgpu): the map's textured terrain under the game's
-camera pitch, water, and every live object as a box in its player's
-colour. WASD or the arrows pan, Q and E turn, the mouse wheel zooms, Home
-resets the camera; Space, `.`, + and - and Esc as for watch.";
+camera pitch, water, and every live object's animated W3D model (a box in
+its player's colour where none loads), with the particle systems of weapon
+fire, detonations, deaths and damage, under player <n>'s shroud (the first
+human player's by default). --at points the camera at a world
+position, --until stops after a frame, and --record pipes every frame from
+--from to --until to ffmpeg (on the PATH) at 30 frames a second. WASD or
+the arrows pan, Q and E turn, the mouse wheel zooms, Home resets the
+camera; Space, `.`, + and - and Esc as for watch. --audio plays the
+game's sounds (weapon fire and loops, deaths, detonations, ambients)
+through PipeWire's pw-cat or pacat; --audio-wav <file.wav> also records
+the mix, written on exit; --music adds the in-game music playlist.
+
+  iron-dunes-viewer audio-render <replay.rep> --until <frame> [--from <frame>]
+      [--at <x>,<y>] [--out <file.wav>] [--live] [--music]
+
+Plays the replay headless and mixes the sounds of frames --from..=--until
+to a 44.1 kHz stereo WAV (default target/viewer/audio.wav), heard from a
+microphone over --at (default: following the latest sound out of earshot),
+and prints each second's peak and RMS level. --live also plays it.
+
+  iron-dunes-viewer play [--map <name>] [--faction <F>] [--ai-faction <F>]
+      [--difficulty easy|normal|hard] [--seed <n>] [--speed <x>]
+      [--autotest <frames>] [--game-test <frames>] [--screenshot <file.png>]
+      [--debug-kill-enemy <frame>]
+      [--no-audio] [--no-music] [--audio-wav <file.wav>]
+  iron-dunes-viewer play --list-maps
+
+A live 1v1 skirmish in 3D: you are player 1 against one computer player
+on a stock map (default Tournament Desert; --map takes any part of a
+name, e.g. \"Tournament Desert\", \"Tournament Island\", \"Twilight Flame\",
+\"BarrenBadlands\" or \"Golden Oasis\"; --list-maps prints them all).
+Factions are FactionAmerica (default), FactionChina or FactionGLA (and
+the generals' factions); difficulty defaults to hard. Left click selects
+your unit or building (shift adds, a double click selects every unit of
+that type on screen, ctrl+A all your units), a drag box-selects units,
+right click is the context command (move, attack, enter, dock, repair,
+get repaired, resume construction, capture...; ctrl forces an attack, Alt
+adds waypoints), A then a left click attack-moves, S stops. Ctrl and a digit make a team of the
+selection, the digit selects it and shift and the digit adds it. The
+arrows or the mouse at the window's border pan, Q and E turn, the wheel
+zooms, Space pauses and Esc quits. The radar at the bottom left shows the
+map and the objects (only yours without a radar building): a left click
+there moves the camera, a right click orders the selection there.
+The command bar shows the selection's buttons: a structure button places
+the building (press to anchor, drag or wheel to turn, release to build,
+right click cancels), unit and upgrade buttons queue at the factory, a
+right click on a queued item cancels it, a button that needs a target
+(guard, attack move, rally point, special powers) waits for a left click
+on one, and the cursor names what a right click would do. The game stops at VICTORY
+or DEFEAT. The game's sounds play (weapon fire, deaths, your units'
+responses, \"construction complete\" and \"unit ready\" voices) through
+pw-cat or pacat unless --no-audio, with the game's music playlist unless
+--no-music; --audio-wav also records them.
+--autotest clicks your starting dozer, orders a move beside it, waits
+<frames> frames, then builds a power or supply structure with it and a
+unit at the command centre, makes and recalls team 1 and clicks the radar,
+checking each step (exit 0 or 1); --screenshot saves the picture at the
+end, plus -ghost, -hud and -radar pictures on the way.
+--debug-kill-enemy (a test) has the computer resign at <frame> through
+its own MSG_SELF_DESTRUCT, waits for VICTORY, saves --screenshot and
+exits 0 on a victory.
+
+  iron-dunes-viewer context-test [--map <name>] [--seed <n>]
+
+Headless: plays USA against an easy computer through scripted clicks and
+command bar buttons, checking each context command (dock, enter, exit,
+evacuate, force attack, repair, get repaired, resume construction,
+waypoints, guard, attack move, rally point, capture, garrison) and the
+bar's disabled states; prints a line per step and exits 1 on a failure.";
 
 struct Args {
     replay: PathBuf,
@@ -65,6 +149,25 @@ enum Mode {
     Replay(Args),
     Watch(watch::WatchArgs),
     Watch3d(watch3d::Watch3dArgs),
+    Play(play::PlayArgs),
+    ListMaps,
+    AudioRender(audio::render::AudioRenderArgs),
+    ContextTest(context_test::ContextTestArgs),
+}
+
+fn parse_context_test(args: &[String]) -> Result<context_test::ContextTestArgs, String> {
+    let mut parsed = context_test::ContextTestArgs { map: None, seed: 0 };
+    let mut i = 1;
+    while i < args.len() {
+        let value = args.get(i + 1).ok_or(USAGE)?;
+        match args[i].as_str() {
+            "--map" => parsed.map = Some(value.clone()),
+            "--seed" => parsed.seed = number(args, i)? as u32,
+            _ => return Err(USAGE.into()),
+        }
+        i += 2;
+    }
+    Ok(parsed)
 }
 
 fn parse_args() -> Result<Mode, String> {
@@ -73,8 +176,102 @@ fn parse_args() -> Result<Mode, String> {
         Some("replay") if args.len() >= 2 => parse_replay(&args).map(Mode::Replay),
         Some("watch") if args.len() >= 2 => parse_watch(&args).map(Mode::Watch),
         Some("watch3d") if args.len() >= 2 => parse_watch3d(&args).map(Mode::Watch3d),
+        Some("play") if args.get(1).is_some_and(|a| a == "--list-maps") => Ok(Mode::ListMaps),
+        Some("play") => parse_play(&args).map(Mode::Play),
+        Some("audio-render") if args.len() >= 2 => parse_audio_render(&args).map(Mode::AudioRender),
+        Some("context-test") => parse_context_test(&args).map(Mode::ContextTest),
         _ => Err(USAGE.into()),
     }
+}
+
+fn parse_play(args: &[String]) -> Result<play::PlayArgs, String> {
+    let mut parsed = play::PlayArgs {
+        map: None,
+        faction: "FactionAmerica".into(),
+        ai_faction: "FactionAmerica".into(),
+        difficulty: 2,
+        seed: 0,
+        speed: 1.0,
+        autotest: None,
+        screenshot: None,
+        game_test: None,
+        debug_kill_enemy: None,
+        audio: true,
+        audio_wav: None,
+        music: true,
+    };
+    let mut i = 1;
+    while i < args.len() {
+        if args[i] == "--no-audio" {
+            parsed.audio = false;
+            i += 1;
+            continue;
+        }
+        if args[i] == "--no-music" {
+            parsed.music = false;
+            i += 1;
+            continue;
+        }
+        let value = args.get(i + 1).ok_or(USAGE)?;
+        match args[i].as_str() {
+            "--map" => parsed.map = Some(value.clone()),
+            "--faction" => parsed.faction = value.clone(),
+            "--ai-faction" => parsed.ai_faction = value.clone(),
+            "--difficulty" => {
+                parsed.difficulty = match value.as_str() {
+                    "easy" => 0,
+                    "normal" => 1,
+                    "hard" => 2,
+                    _ => return Err("--difficulty is easy, normal or hard".into()),
+                }
+            }
+            "--seed" => parsed.seed = number(args, i)? as u32,
+            "--speed" => parsed.speed = watch::clamp_speed(number(args, i)? as f32),
+            "--autotest" => parsed.autotest = Some((number(args, i)? as u32).max(1)),
+            "--game-test" => parsed.game_test = Some((number(args, i)? as u32).max(1)),
+            "--screenshot" => parsed.screenshot = Some(PathBuf::from(value)),
+            "--debug-kill-enemy" => parsed.debug_kill_enemy = Some(number(args, i)? as u32),
+            "--audio-wav" => parsed.audio_wav = Some(PathBuf::from(value)),
+            _ => return Err(USAGE.into()),
+        }
+        i += 2;
+    }
+    if parsed.speed <= 0.0 {
+        return Err("--speed must be positive".into());
+    }
+    if parsed.autotest.is_some() && parsed.debug_kill_enemy.is_some() {
+        return Err("--autotest and --debug-kill-enemy are separate checks".into());
+    }
+    Ok(parsed)
+}
+
+/// Stock 1v1 maps `play --list-maps` marks.
+const RECOMMENDED_1V1: &[&str] = &[
+    "Tournament Desert",
+    "Tournament Island",
+    "Twilight Flame",
+    "BarrenBadlands",
+    "Golden Oasis",
+];
+
+/// `play --list-maps`: every stock map, the recommended 1v1 maps marked.
+fn list_maps() -> io::Result<()> {
+    let paths = InstallPaths::from_env()?;
+    let maps = iron_dunes_tools::headless::stock_maps(&paths)?;
+    let mut out = io::stdout().lock();
+    for name in &maps {
+        let lower = name.to_ascii_lowercase();
+        let recommended = RECOMMENDED_1V1
+            .iter()
+            .any(|r| lower.contains(&r.to_ascii_lowercase()));
+        writeln!(out, "{} {name}", if recommended { "*" } else { " " })?;
+    }
+    writeln!(
+        out,
+        "{} maps; * marks a recommended 1v1 map. Pass any part of a name to --map.",
+        maps.len()
+    )?;
+    Ok(())
 }
 
 fn number(args: &[String], i: usize) -> Result<f64, String> {
@@ -121,17 +318,48 @@ fn parse_watch3d(args: &[String]) -> Result<watch3d::Watch3dArgs, String> {
     // `--height` is the camera's starting height; the rest is watch's.
     let mut rest = Vec::with_capacity(args.len());
     let mut height = None;
+    let (mut at, mut record, mut until, mut player) = (None, None, None, None);
+    let (mut audio, mut audio_wav) = (false, None);
     let mut i = 0;
     while i < args.len() {
-        if args[i] == "--height" {
-            height = Some(number(args, i)? as f32);
-            i += 2;
-        } else {
-            rest.push(args[i].clone());
-            i += 1;
+        match args[i].as_str() {
+            "--height" => height = Some(number(args, i)? as f32),
+            "--audio" | "--music" => {
+                audio = true;
+                if args[i] == "--music" {
+                    audio::request_music();
+                }
+                i += 1;
+                continue;
+            }
+            "--audio-wav" => audio_wav = Some(PathBuf::from(args.get(i + 1).ok_or(USAGE)?)),
+            "--player" => player = Some(number(args, i)? as usize),
+            "--until" => until = Some(number(args, i)? as u32),
+            "--record" => record = Some(PathBuf::from(args.get(i + 1).ok_or(USAGE)?)),
+            "--at" => {
+                let value = args.get(i + 1).ok_or(USAGE)?;
+                let xy: Vec<f32> = value
+                    .split(',')
+                    .map(str::parse::<f32>)
+                    .collect::<Result<_, _>>()
+                    .map_err(|e| format!("--at: {e}"))?;
+                let [x, y] = xy[..] else {
+                    return Err("--at takes X,Y".into());
+                };
+                at = Some([x, y]);
+            }
+            _ => {
+                rest.push(args[i].clone());
+                i += 1;
+                continue;
+            }
         }
+        i += 2;
     }
     let w = parse_watch(&rest)?;
+    if record.is_some() && until.is_none() {
+        return Err("--record needs --until".into());
+    }
     Ok(watch3d::Watch3dArgs {
         replay: w.replay,
         from: w.from,
@@ -139,7 +367,60 @@ fn parse_watch3d(args: &[String]) -> Result<watch3d::Watch3dArgs, String> {
         height: height.filter(|h| *h > 0.0),
         screenshot_after: w.screenshot_after,
         screenshot: w.screenshot,
+        at,
+        record,
+        until,
+        player,
+        audio: audio || audio_wav.is_some(),
+        audio_wav,
     })
+}
+
+fn parse_audio_render(args: &[String]) -> Result<audio::render::AudioRenderArgs, String> {
+    let mut parsed = audio::render::AudioRenderArgs {
+        replay: PathBuf::from(&args[1]),
+        from: 0,
+        until: u32::MAX,
+        at: None,
+        out: PathBuf::from("target/viewer/audio.wav"),
+        live: false,
+        music: false,
+    };
+    let mut i = 2;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--from" => parsed.from = number(args, i)? as u32,
+            "--until" => parsed.until = number(args, i)? as u32,
+            "--out" => parsed.out = PathBuf::from(args.get(i + 1).ok_or(USAGE)?),
+            "--at" => {
+                let value = args.get(i + 1).ok_or(USAGE)?;
+                let xy: Vec<f32> = value
+                    .split(',')
+                    .map(str::parse)
+                    .collect::<Result<_, _>>()
+                    .map_err(|e| format!("--at: {e}"))?;
+                let [x, y] = xy[..] else {
+                    return Err("--at takes <x>,<y>".into());
+                };
+                parsed.at = Some([x, y]);
+            }
+            "--live" | "--music" => {
+                if args[i] == "--live" {
+                    parsed.live = true;
+                } else {
+                    parsed.music = true;
+                }
+                i += 1;
+                continue;
+            }
+            _ => return Err(USAGE.into()),
+        }
+        i += 2;
+    }
+    if parsed.until == u32::MAX || parsed.until < parsed.from {
+        return Err("audio-render needs --until at or after --from".into());
+    }
+    Ok(parsed)
 }
 
 fn parse_replay(args: &[String]) -> Result<Args, String> {
@@ -301,6 +582,10 @@ fn main() -> std::process::ExitCode {
         Ok(Mode::Replay(args)) => run(&args),
         Ok(Mode::Watch(args)) => watch::watch(args),
         Ok(Mode::Watch3d(args)) => watch3d::watch3d(args),
+        Ok(Mode::Play(args)) => play::play(args),
+        Ok(Mode::ListMaps) => list_maps(),
+        Ok(Mode::AudioRender(args)) => audio::render::audio_render(args),
+        Ok(Mode::ContextTest(args)) => context_test::context_test(args),
         Err(message) => {
             eprintln!("{message}");
             return std::process::ExitCode::from(2);

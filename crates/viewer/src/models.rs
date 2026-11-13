@@ -28,15 +28,19 @@
 //!   pixel moves towards the colour by `1 - alpha` and turns opaque).
 //!   `ZHCD` palette textures are drawn uncoloured here.
 //!
-//! Simplified: the top level of detail only, no animation (the base pose,
-//! so turrets face forward and infantry stand in their skeleton's pose),
-//! the first material pass and texture stage only, no tracks, recoil,
-//! shadows, particle effects or bone attachments.
+//! - Vertices stay in their bone's space with the bone's index; each frame
+//!   [`Skeleton::pose`] poses an instance's bones (animation and turrets,
+//!   see [`crate::animate`]) and the GPU moves each vertex by its bone.
+//!
+//! Simplified: the top level of detail only, the first material pass and
+//! texture stage only, no tracks, recoil, shadows, particle effects, bone
+//! attachments or animated visibility.
 
 use iron_dunes_data::module::{ModelConditionInfo, ModuleData, W3DModelDrawModuleData};
 use iron_dunes_formats::texture::{self, Rgba};
 use iron_dunes_formats::vfs::FileSystem;
 use iron_dunes_formats::w3d::{HLod, Hierarchy};
+use iron_dunes_formats::w3d_anim::{read_animations, Animation};
 use iron_dunes_formats::w3d_render::{read_model_file, RenderMesh, Shader};
 use std::collections::HashMap;
 
@@ -62,13 +66,14 @@ pub enum House {
     TextureAlpha,
 }
 
-/// Floats per model vertex: position, normal, uv and RGBA colour.
-pub const MODEL_VERTEX_FLOATS: usize = 12;
+/// Floats per model vertex: position, normal, uv, RGBA colour and the
+/// index of the bone it moves with.
+pub const MODEL_VERTEX_FLOATS: usize = 13;
 
 /// One draw call's worth of a model: one texture, blend and house mode.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Part {
-    /// [`MODEL_VERTEX_FLOATS`] per vertex, in the model's space.
+    /// [`MODEL_VERTEX_FLOATS`] per vertex, in its bone's space.
     pub vertices: Vec<f32>,
     pub indices: Vec<u32>,
     pub texture: Option<u32>,
@@ -94,9 +99,90 @@ pub struct TextureData {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ModelInstance {
     pub model: u32,
-    /// The model-to-world transform's three rows.
-    pub rows: [[f32; 4]; 3],
+    /// Where its bones' bone-to-world transforms start in the frame's
+    /// palette, one per bone of the model's [`Skeleton`].
+    pub bone_base: u32,
     pub house: [f32; 3],
+}
+
+/// A model's hierarchy (`HTreeClass`): each pivot's parent, its base
+/// transform relative to the parent, and its lowercase name.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Skeleton {
+    pub parents: Vec<Option<usize>>,
+    pub base: Vec<Rows>,
+    pub names: Vec<Vec<u8>>,
+}
+
+impl Skeleton {
+    /// A single root bone, for a mesh without a hierarchy.
+    pub fn single() -> Self {
+        Self {
+            parents: vec![None],
+            base: vec![IDENTITY],
+            names: vec![b"root".to_vec()],
+        }
+    }
+
+    pub fn from_hierarchy(tree: &Hierarchy) -> Self {
+        let mut s = Self {
+            parents: Vec::with_capacity(tree.pivots.len()),
+            base: Vec::with_capacity(tree.pivots.len()),
+            names: Vec::with_capacity(tree.pivots.len()),
+        };
+        for (i, pivot) in tree.pivots.iter().enumerate() {
+            s.parents.push(pivot.parent.filter(|&p| p < i));
+            s.base.push(pivot_rows(pivot.translation, pivot.rotation));
+            s.names.push(pivot.name.to_ascii_lowercase());
+        }
+        if s.parents.is_empty() {
+            return Self::single();
+        }
+        s
+    }
+
+    pub fn bone_count(&self) -> usize {
+        self.parents.len()
+    }
+
+    /// The pivot named `name` (any case), as `HTreeClass::Get_Bone_Index`.
+    pub fn bone(&self, name: &[u8]) -> Option<usize> {
+        self.names.iter().position(|n| n.eq_ignore_ascii_case(name))
+    }
+
+    /// `HTreeClass::Base_Update` / `Anim_Update` from `root`, appending each
+    /// bone's world transform to `out`: the root pivot takes `root`; every
+    /// other its parent's transform times its base transform, then (with
+    /// an animation) translated by and rotated by the animation's values at
+    /// `frame`, then times its captured control transform, if any.
+    pub fn pose(
+        &self,
+        root: &Rows,
+        anim: Option<(&Animation, f32)>,
+        captures: &[(usize, Rows)],
+        out: &mut Vec<Rows>,
+    ) {
+        let start = out.len();
+        for i in 0..self.bone_count() {
+            let mut m = match (i, self.parents[i]) {
+                (0, _) => *root,
+                (_, Some(p)) => multiply(&out[start + p], &self.base[i]),
+                (_, None) => multiply(root, &self.base[i]),
+            };
+            if i > 0 {
+                if let Some((a, frame)) = anim {
+                    let (t, q) = a.sample(i, frame);
+                    m = multiply(&m, &pivot_rows(t, q));
+                }
+                for (bone, cap) in captures {
+                    if *bone == i {
+                        m = multiply(&m, cap);
+                    }
+                }
+            }
+            out.push(m);
+        }
+    }
 }
 
 /// What a template's draw modules show for a given condition.
@@ -171,7 +257,8 @@ pub fn multiply(a: &Rows, b: &Rows) -> Rows {
     out
 }
 
-pub fn transform_point(m: &Rows, p: [f32; 3]) -> [f32; 3] {
+#[cfg(test)]
+fn transform_point(m: &Rows, p: [f32; 3]) -> [f32; 3] {
     [0, 1, 2].map(|r| m[r][0] * p[0] + m[r][1] * p[1] + m[r][2] * p[2] + m[r][3])
 }
 
@@ -208,23 +295,6 @@ fn pivot_rows(t: [f32; 3], q: [f32; 4]) -> Rows {
             t[2],
         ],
     ]
-}
-
-/// `HTreeClass::Base_Update` from the identity: each bone's transform in
-/// the model's space.
-pub fn base_pose(tree: &Hierarchy) -> Vec<Rows> {
-    let mut out: Vec<Rows> = Vec::with_capacity(tree.pivots.len());
-    for pivot in &tree.pivots {
-        let rows = match pivot.parent {
-            None => IDENTITY,
-            Some(p) if p < out.len() => {
-                multiply(&out[p], &pivot_rows(pivot.translation, pivot.rotation))
-            }
-            Some(_) => pivot_rows(pivot.translation, pivot.rotation),
-        };
-        out.push(rows);
-    }
-    out
 }
 
 /// How the shader's blend reaches the screen, or `None` for blends the
@@ -294,9 +364,13 @@ pub struct ModelLibrary {
     hlods: HashMap<Vec<u8>, HLod>,
     trees: HashMap<Vec<u8>, Hierarchy>,
     meshes: HashMap<Vec<u8>, RenderMesh>,
+    /// Animations by upper-case `HIERARCHY.ANIMATION` name.
+    animation_names: HashMap<Vec<u8>, u32>,
+    animations: Vec<Animation>,
     /// By key: model name, hidden meshes and texture override.
     models: HashMap<Vec<u8>, Option<u32>>,
-    model_count: u32,
+    /// Each model's hierarchy, by model id.
+    skeletons: Vec<Skeleton>,
     textures: HashMap<Vec<u8>, Option<u32>>,
     texture_count: u32,
     /// Each template's draw modules.
@@ -305,8 +379,29 @@ pub struct ModelLibrary {
     pub new_textures: Vec<(u32, TextureData)>,
     /// Templates whose model failed, reported once each.
     failed: HashMap<Vec<u8>, ()>,
-    /// What each template shows under each condition met so far.
-    chosen: HashMap<(usize, u128), Option<Vec<u32>>>,
+    /// The model each (template, module, state) shows.
+    state_models: HashMap<(usize, usize, StateRef), Shown>,
+}
+
+/// Which of a draw module's states a drawable is in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum StateRef {
+    /// A tree or prop draw's one model.
+    Fixed,
+    /// An index into the module's condition states.
+    State(usize),
+    /// A transition state, by its signature.
+    Transition(u64),
+}
+
+/// What a draw module's state shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shown {
+    /// No model (`None`).
+    Nothing,
+    Model(u32),
+    /// A model that does not load.
+    Failed,
 }
 
 impl Default for ModelLibrary {
@@ -322,15 +417,17 @@ impl ModelLibrary {
             hlods: HashMap::new(),
             trees: HashMap::new(),
             meshes: HashMap::new(),
+            animation_names: HashMap::new(),
+            animations: Vec::new(),
             models: HashMap::new(),
-            model_count: 0,
+            skeletons: Vec::new(),
             textures: HashMap::new(),
             texture_count: 0,
             templates: HashMap::new(),
             new_models: Vec::new(),
             new_textures: Vec::new(),
             failed: HashMap::new(),
-            chosen: HashMap::new(),
+            state_models: HashMap::new(),
         }
     }
 
@@ -349,6 +446,14 @@ impl ModelLibrary {
         if !found {
             return;
         }
+        for anim in read_animations(&bytes) {
+            let name = upper(&anim.full_name());
+            if !self.animation_names.contains_key(&name) {
+                self.animation_names
+                    .insert(name, self.animations.len() as u32);
+                self.animations.push(anim);
+            }
+        }
         let file = read_model_file(&bytes);
         for h in file.hierarchies {
             self.trees.entry(upper(&h.name)).or_insert(h);
@@ -364,7 +469,7 @@ impl ModelLibrary {
     /// A texture by the name a mesh or tree gives it: `Art\Textures\`, the
     /// `.dds` of the name tried before the name itself, as the texture
     /// loader does.
-    fn texture(&mut self, fs: &mut FileSystem, name: &[u8]) -> Option<u32> {
+    pub fn texture(&mut self, fs: &mut FileSystem, name: &[u8]) -> Option<u32> {
         let file = name
             .rsplit(|&b| b == b'\\' || b == b'/')
             .next()
@@ -448,88 +553,150 @@ impl ModelLibrary {
         })
     }
 
-    /// The models a drawable of `template` shows under `condition`, loaded
-    /// as needed; `None` if it has drawing modules but none of their
-    /// models loads (the caller draws a box), and an empty list if it
-    /// draws nothing.
-    pub fn models_for(
+    /// How many draw modules a template shows.
+    pub fn module_count(
         &mut self,
-        fs: &mut FileSystem,
         things: &iron_dunes_data::thing::ThingFactory,
         template: usize,
-        condition: u128,
-    ) -> Option<&[u32]> {
-        if !self.chosen.contains_key(&(template, condition)) {
-            let models = self.resolve(fs, things, template, condition);
-            self.chosen.insert((template, condition), models);
-        }
-        self.chosen[&(template, condition)].as_deref()
+    ) -> usize {
+        self.draw_modules(things, template).len()
     }
 
-    fn resolve(
+    /// A `W3DModelDraw`-like module's data; `None` for a tree or prop.
+    pub fn module_data(&self, template: usize, module: usize) -> Option<&W3DModelDrawModuleData> {
+        match self.templates.get(&template)?.get(module)? {
+            DrawModule::Model(d) => Some(d),
+            DrawModule::Fixed { .. } => None,
+        }
+    }
+
+    /// The state `findBestInfo` picks for the module under `condition`.
+    pub fn best_state(&self, template: usize, module: usize, condition: u128) -> Option<StateRef> {
+        match self.templates.get(&template)?.get(module)? {
+            DrawModule::Model(d) => {
+                let info = find_best_info(d, condition)?;
+                let index = d
+                    .condition_states
+                    .iter()
+                    .position(|s| std::ptr::eq(s, info))?;
+                Some(StateRef::State(index))
+            }
+            DrawModule::Fixed { .. } => Some(StateRef::Fixed),
+        }
+    }
+
+    /// A module's condition or transition state.
+    pub fn state_info(
+        &self,
+        template: usize,
+        module: usize,
+        state: StateRef,
+    ) -> Option<&ModelConditionInfo> {
+        let d = self.module_data(template, module)?;
+        match state {
+            StateRef::Fixed => None,
+            StateRef::State(i) => d.condition_states.get(i),
+            StateRef::Transition(sig) => d.transition_map.get(&sig),
+        }
+    }
+
+    /// The model a module's state shows, loaded as needed.
+    pub fn state_model(
         &mut self,
         fs: &mut FileSystem,
         things: &iron_dunes_data::thing::ThingFactory,
         template: usize,
-        condition: u128,
-    ) -> Option<Vec<u32>> {
-        let choices: Vec<DrawChoice> = self
-            .draw_modules(things, template)
-            .iter()
-            .filter_map(|m| match m {
-                DrawModule::Model(d) => {
-                    let state = find_best_info(d, condition)?;
-                    if state.model_name.is_empty() || state.model_name.eq_ignore_ascii_case(b"none")
-                    {
-                        return None;
-                    }
-                    Some(DrawChoice {
-                        model_name: state.model_name.clone(),
-                        hide_show: state
-                            .hide_show
-                            .iter()
-                            .map(|h| (h.name.to_ascii_lowercase(), h.hide))
-                            .collect(),
-                        muzzle_flashes: state
-                            .weapon_muzzle_flash
-                            .iter()
-                            .filter(|n| !n.is_empty())
-                            .map(|n| n.to_ascii_lowercase())
-                            .collect(),
-                        texture_override: None,
-                    })
-                }
-                DrawModule::Fixed { model, texture } => (!model.is_empty()
-                    && !model.eq_ignore_ascii_case(b"none"))
-                .then(|| DrawChoice {
+        module: usize,
+        state: StateRef,
+    ) -> Shown {
+        let key = (template, module, state);
+        if let Some(shown) = self.state_models.get(&key) {
+            return *shown;
+        }
+        self.draw_modules(things, template);
+        let choice = match self.templates[&template].get(module) {
+            Some(DrawModule::Model(d)) => {
+                let info = match state {
+                    StateRef::State(i) => d.condition_states.get(i),
+                    StateRef::Transition(sig) => d.transition_map.get(&sig),
+                    StateRef::Fixed => None,
+                };
+                info.filter(|s| {
+                    !s.model_name.is_empty() && !s.model_name.eq_ignore_ascii_case(b"none")
+                })
+                .map(|s| DrawChoice {
+                    model_name: s.model_name.clone(),
+                    hide_show: s
+                        .hide_show
+                        .iter()
+                        .map(|h| (h.name.to_ascii_lowercase(), h.hide))
+                        .collect(),
+                    muzzle_flashes: s
+                        .weapon_muzzle_flash
+                        .iter()
+                        .filter(|n| !n.is_empty())
+                        .map(|n| n.to_ascii_lowercase())
+                        .collect(),
+                    texture_override: None,
+                })
+            }
+            Some(DrawModule::Fixed { model, texture }) => {
+                (!model.is_empty() && !model.eq_ignore_ascii_case(b"none")).then(|| DrawChoice {
                     model_name: model.to_ascii_lowercase(),
                     hide_show: Vec::new(),
                     muzzle_flashes: Vec::new(),
                     texture_override: texture.clone(),
-                }),
-            })
-            .collect();
-        if choices.is_empty() {
-            return Some(Vec::new());
-        }
-        let mut out = Vec::new();
-        for choice in &choices {
-            if let Some(id) = self.model(fs, choice) {
-                out.push(id);
+                })
             }
+            None => None,
+        };
+        let shown = match choice {
+            None => Shown::Nothing,
+            Some(choice) => match self.model(fs, &choice) {
+                Some(id) => Shown::Model(id),
+                None => {
+                    let name = things.templates[template].name.clone();
+                    if self.failed.insert(name.clone(), ()).is_none() {
+                        eprintln!(
+                            "model: {} ({}) did not load; drawn as a box (a flare for a projectile)",
+                            String::from_utf8_lossy(&name),
+                            String::from_utf8_lossy(&choice.model_name)
+                        );
+                    }
+                    Shown::Failed
+                }
+            },
+        };
+        self.state_models.insert(key, shown);
+        shown
+    }
+
+    /// A model's hierarchy.
+    pub fn skeleton(&self, model: u32) -> &Skeleton {
+        &self.skeletons[model as usize]
+    }
+
+    /// `W3DAssetManager::Get_HAnim`: the animation `HIERARCHY.ANIMATION`,
+    /// loaded from `Art\W3D\<ANIMATION>.w3d` if not yet known.
+    pub fn animation(&mut self, fs: &mut FileSystem, name: &[u8]) -> Option<u32> {
+        let key = upper(name);
+        if let Some(&id) = self.animation_names.get(&key) {
+            return Some(id);
         }
-        if out.is_empty() {
-            let name = things.templates[template].name.clone();
-            if self.failed.insert(name.clone(), ()).is_none() {
-                eprintln!(
-                    "model: {} ({}) did not load; drawn as a box",
-                    String::from_utf8_lossy(&name),
-                    String::from_utf8_lossy(&choices[0].model_name)
-                );
-            }
-            return None;
+        let stem = match name.iter().position(|&b| b == b'.') {
+            Some(dot) => name[dot + 1..].to_vec(),
+            None => name.to_vec(),
+        };
+        self.load_file(fs, &stem);
+        let found = self.animation_names.get(&key).copied();
+        if found.is_none() && self.failed.insert(key, ()).is_none() {
+            eprintln!("animation: {} did not load", String::from_utf8_lossy(name));
         }
-        Some(out)
+        found
+    }
+
+    pub fn anim(&self, id: u32) -> &Animation {
+        &self.animations[id as usize]
     }
 
     fn model(&mut self, fs: &mut FileSystem, choice: &DrawChoice) -> Option<u32> {
@@ -550,9 +717,9 @@ impl ModelLibrary {
             return *id;
         }
         let built = self.build(fs, choice);
-        let id = built.map(|model| {
-            let id = self.model_count;
-            self.model_count += 1;
+        let id = built.map(|(model, skeleton)| {
+            let id = self.skeletons.len() as u32;
+            self.skeletons.push(skeleton);
             self.new_models.push((id, model));
             id
         });
@@ -560,24 +727,25 @@ impl ModelLibrary {
         id
     }
 
-    /// The model's meshes posed in its space, each with its bone transform.
-    fn posed_meshes(
+    /// The model's hierarchy and its meshes, each with its sub-object bone.
+    fn model_meshes(
         &mut self,
         fs: &mut FileSystem,
         name: &[u8],
-    ) -> Vec<(Vec<u8>, Vec<Rows>, Rows)> {
+    ) -> (Skeleton, Vec<(Vec<u8>, usize)>) {
         let key = upper(name);
         let stem = name.split(|&b| b == b'.').next().unwrap_or(name);
         self.load_file(fs, stem);
         let Some(hlod) = self.hlods.get(&key).cloned() else {
-            return if self.meshes.contains_key(&key) {
-                vec![(key, vec![IDENTITY], IDENTITY)]
+            let meshes = if self.meshes.contains_key(&key) {
+                vec![(key, 0)]
             } else {
                 Vec::new()
             };
+            return (Skeleton::single(), meshes);
         };
-        let pose = if hlod.hierarchy_name.is_empty() {
-            vec![IDENTITY]
+        let skeleton = if hlod.hierarchy_name.is_empty() {
+            Skeleton::single()
         } else {
             let tree_key = upper(&hlod.hierarchy_name);
             if !self.trees.contains_key(&tree_key) {
@@ -586,7 +754,7 @@ impl ModelLibrary {
             }
             self.trees
                 .get(&tree_key)
-                .map_or_else(|| vec![IDENTITY], base_pose)
+                .map_or_else(Skeleton::single, Skeleton::from_hierarchy)
         };
         // The top level of detail is the last array.
         let mut subs = hlod.lods.last().cloned().unwrap_or_default();
@@ -606,19 +774,16 @@ impl ModelLibrary {
             if !self.meshes.contains_key(&mesh_key) {
                 continue;
             }
-            let bone = pose
-                .get(sub.bone_index as usize)
-                .copied()
-                .unwrap_or(IDENTITY);
-            out.push((mesh_key, pose.clone(), bone));
+            let bone = (sub.bone_index as usize).min(skeleton.bone_count() - 1);
+            out.push((mesh_key, bone));
         }
-        out
+        (skeleton, out)
     }
 
-    fn build(&mut self, fs: &mut FileSystem, choice: &DrawChoice) -> Option<Model> {
-        let posed = self.posed_meshes(fs, &choice.model_name);
+    fn build(&mut self, fs: &mut FileSystem, choice: &DrawChoice) -> Option<(Model, Skeleton)> {
+        let (skeleton, meshes) = self.model_meshes(fs, &choice.model_name);
         let mut model = Model::default();
-        for (mesh_key, pose, bone) in posed {
+        for (mesh_key, bone) in meshes {
             let mesh = self.meshes.get(&mesh_key)?.clone();
             let own = mesh.mesh_name.to_ascii_lowercase();
             let full = mesh.name.to_ascii_lowercase();
@@ -640,13 +805,13 @@ impl ModelLibrary {
             self.bake_mesh(
                 fs,
                 &mesh,
-                &pose,
-                &bone,
+                bone,
+                skeleton.bone_count(),
                 choice.texture_override.as_deref(),
                 &mut model,
             );
         }
-        (!model.parts.is_empty()).then_some(model)
+        (!model.parts.is_empty()).then_some((model, skeleton))
     }
 
     /// The mesh's first pass split by texture and shader into parts.
@@ -654,34 +819,35 @@ impl ModelLibrary {
         &mut self,
         fs: &mut FileSystem,
         mesh: &RenderMesh,
-        pose: &[Rows],
-        bone: &Rows,
+        bone: usize,
+        bones: usize,
         texture_override: Option<&[u8]>,
         model: &mut Model,
     ) {
         let house_mesh = is_house_mesh(&mesh.mesh_name);
         let pass = mesh.passes.first().cloned().unwrap_or_default();
         let stage = pass.stages.first().cloned().unwrap_or_default();
+        // A rigid mesh's vertices are in its sub-object bone's space, a
+        // skin's each in its influence bone's.
         let skin = mesh.is_skin() && mesh.influences.len() == mesh.vertices.len();
-        let bone_of = |v: usize| -> Rows {
-            if skin {
-                pose.get(mesh.influences[v] as usize)
-                    .copied()
-                    .unwrap_or(*bone)
+        let bone_of = |v: usize| -> f32 {
+            let b = if skin {
+                let b = mesh.influences[v] as usize;
+                if b < bones {
+                    b
+                } else {
+                    bone
+                }
             } else {
-                *bone
-            }
+                bone
+            };
+            b as f32
         };
-        let positions: Vec<[f32; 3]> = mesh
-            .vertices
-            .iter()
-            .enumerate()
-            .map(|(i, &p)| transform_point(&bone_of(i), p))
-            .collect();
+        let positions = &mesh.vertices;
         let normals: Vec<[f32; 3]> = (0..mesh.vertices.len())
             .map(|i| {
                 transform_normal(
-                    &bone_of(i),
+                    &IDENTITY,
                     mesh.normals.get(i).copied().unwrap_or([0.0, 0.0, 1.0]),
                 )
             })
@@ -781,8 +947,19 @@ impl ModelLibrary {
                         let n = normals[i];
                         let uv = uv_of(i);
                         part.vertices.extend_from_slice(&[
-                            p[0], p[1], p[2], n[0], n[1], n[2], uv[0], uv[1], colour[0], colour[1],
-                            colour[2], colour[3],
+                            p[0],
+                            p[1],
+                            p[2],
+                            n[0],
+                            n[1],
+                            n[2],
+                            uv[0],
+                            uv[1],
+                            colour[0],
+                            colour[1],
+                            colour[2],
+                            colour[3],
+                            bone_of(i),
                         ]);
                         next
                     });
@@ -824,13 +1001,58 @@ mod tests {
                 pivot(Some(1), [5.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]),
             ],
         };
-        let pose = base_pose(&tree);
+        let skeleton = Skeleton::from_hierarchy(&tree);
+        let mut pose = Vec::new();
+        skeleton.pose(&IDENTITY, None, &[], &mut pose);
         // The root takes the identity whatever its own pivot says.
         assert_eq!(transform_point(&pose[0], [0.0; 3]), [0.0; 3]);
         let p = transform_point(&pose[2], [0.0; 3]);
         assert!((p[0] - 10.0).abs() < 1e-5 && (p[1] - 5.0).abs() < 1e-5);
         let n = transform_normal(&pose[1], [1.0, 0.0, 0.0]);
         assert!(n[0].abs() < 1e-5 && (n[1] - 1.0).abs() < 1e-5);
+
+        // A captured bone turns its children with it: a quarter turn
+        // back about z on pivot 1 puts pivot 2 at 15 along x.
+        let back = [
+            [0.0, 1.0, 0.0, 0.0],
+            [-1.0, 0.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+        ];
+        let mut root = IDENTITY;
+        root[2][3] = 7.0;
+        pose.clear();
+        skeleton.pose(&root, None, &[(1, back)], &mut pose);
+        let p = transform_point(&pose[2], [0.0; 3]);
+        assert!((p[0] - 15.0).abs() < 1e-5 && p[1].abs() < 1e-5 && (p[2] - 7.0).abs() < 1e-5);
+
+        // An animation translates in the pivot's base frame, then rotates.
+        let anim = Animation {
+            name: b"A".to_vec(),
+            hierarchy_name: b"T".to_vec(),
+            num_frames: 1,
+            frame_rate: 30.0,
+            raw: true,
+            pivots: vec![
+                Default::default(),
+                iron_dunes_formats::w3d_anim::PivotMotion {
+                    x: Some(iron_dunes_formats::w3d_anim::Channel::Raw {
+                        first: 0,
+                        last: 0,
+                        len: 1,
+                        data: vec![2.0],
+                    }),
+                    ..Default::default()
+                },
+            ],
+        };
+        pose.clear();
+        skeleton.pose(&IDENTITY, Some((&anim, 0.0)), &[], &mut pose);
+        // Pivot 1's x is +y after its base turn: (10, 2), then 5 along y.
+        let p = transform_point(&pose[2], [0.0; 3]);
+        assert!(
+            (p[0] - 10.0).abs() < 1e-5 && (p[1] - 7.0).abs() < 1e-5,
+            "{p:?}"
+        );
     }
 
     #[test]

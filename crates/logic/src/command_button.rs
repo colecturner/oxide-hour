@@ -919,7 +919,7 @@ fn scan_allows(
 /// enemy vehicle, not fogged for a human's hunter
 /// (`isObjectShroudedForAction`), that is not an aircraft or drone, and a
 /// hijack crate the object would like to use on it.
-fn can_hijack_vehicle(
+pub(crate) fn can_hijack_vehicle(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
@@ -946,7 +946,7 @@ fn can_hijack_vehicle(
 /// (`isObjectShroudedForAction`), with a `ConvertToCarBombCrateCollide`
 /// module that would like to collide with it. The partition's relationship
 /// filter allows only neutrals.
-fn can_convert_to_carbomb(
+pub(crate) fn can_convert_to_carbomb(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
@@ -965,7 +965,7 @@ fn can_convert_to_carbomb(
 /// live enemy object, not fogged for a human's hunter
 /// (`isObjectShroudedForAction`), with a sabotage crate module that would
 /// like to collide with it.
-fn can_sabotage_building(
+pub(crate) fn can_sabotage_building(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
@@ -1116,7 +1116,7 @@ fn shrouded_for_action(
 /// `appearsToContainFriendlies`: a container whose apparent controller the
 /// object's team does not consider an enemy. Only a garrison has an
 /// apparent controller.
-fn appears_to_contain_friendlies(
+pub(crate) fn appears_to_contain_friendlies(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     me: usize,
@@ -1130,7 +1130,7 @@ fn appears_to_contain_friendlies(
 }
 
 /// Stealthed and neither detected nor disguised.
-fn hidden_for_special_power(list: &ObjectList, other: usize) -> bool {
+pub(crate) fn hidden_for_special_power(list: &ObjectList, other: usize) -> bool {
     let status = list.objects[other].status;
     status & OBJECT_STATUS_STEALTHED != 0
         && status & crate::death::status_bit("DETECTED") == 0
@@ -1142,7 +1142,7 @@ fn hidden_for_special_power(list: &ObjectList, other: usize) -> bool {
 /// immune to capture, built and not sold, not shrouded for the action, an
 /// enemy's or capturable and not an ally's, not hidden by stealth, with no
 /// visible garrison riders and not appearing to hold friendlies.
-fn can_capture_building(
+pub(crate) fn can_capture_building(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     me: usize,
@@ -1231,7 +1231,7 @@ fn special_ability_for_type<'a>(
 /// spTemplate, 0)` as the hunt asks it, past the source checks the hunt
 /// has made already (the power's module, fully ready). Location powers,
 /// and every kind the switch does not name, are never done at an object.
-fn can_do_special_power_at_object(
+pub(crate) fn can_do_special_power_at_object(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     me: usize,

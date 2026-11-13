@@ -22,7 +22,8 @@ use iron_dunes_formats::vfs::{find_archives, FileSystem};
 use iron_dunes_logic::ai_player;
 use iron_dunes_logic::art::{time_and_weather, ArtLibrary};
 use iron_dunes_logic::body::BodyGlobals;
-use iron_dunes_logic::frame::update_objects;
+use iron_dunes_logic::command_list::CommandList;
+use iron_dunes_logic::frame::{update_frame, update_objects, FrameHooks};
 use iron_dunes_logic::game_logic::{
     add_replay_observer, place_map_objects, prepare_skirmish_game_sides, PlacementOptions,
 };
@@ -386,6 +387,7 @@ fn set_text(keys: &mut NameKeyGenerator, dict: &mut Dict, name: &[u8], value: &[
 }
 
 /// One occupied skirmish slot's dictionary, as `startNewGame` builds it.
+#[allow(clippy::too_many_arguments)]
 fn slot(
     keys: &mut NameKeyGenerator,
     data: &GameData,
@@ -394,10 +396,11 @@ fn slot(
     human: bool,
     enemy: &[u8],
     color: usize,
+    seat: &Seat,
 ) -> io::Result<Dict> {
     let mut dict = Dict::default();
     set_text(keys, &mut dict, b"playerName", name);
-    set_text(keys, &mut dict, b"playerFaction", b"FactionAmerica");
+    set_text(keys, &mut dict, b"playerFaction", seat.faction.as_bytes());
     dict.set(keys.name_to_key(b"playerIsHuman"), DictValue::Bool(human));
     // Both occupied slots of a skirmish game are marked, not only the
     // computer's (`reference/ea-GameLogic.cpp:1400-1440`).
@@ -430,6 +433,15 @@ fn slot(
         keys.name_to_key(b"multiplayerIsLocal"),
         DictValue::Bool(human),
     );
+    // A computer slot's difficulty becomes the side's `skirmishDifficulty`,
+    // which `Player::initFromDict` gives the AI; the default scenario
+    // leaves it unset.
+    if let Some(difficulty) = seat.difficulty {
+        dict.set(
+            keys.name_to_key(b"skirmishDifficulty"),
+            DictValue::Int(difficulty),
+        );
+    }
     Ok(dict)
 }
 
@@ -494,6 +506,87 @@ pub fn run_scenario<F>(
 where
     F: FnMut(&mut ObjectList, &mut NewObjectContext<'_>, u32) -> io::Result<()>,
 {
+    let seats = [Seat::default(), Seat::default()];
+    run_game(paths, options, &seats, Some(options.frames), |frame| {
+        let at = frame.ctx.frame;
+        on_frame(frame.list, frame.ctx, at)?;
+        Ok(true)
+    })
+}
+
+/// One skirmish slot's faction and, for a computer, its difficulty.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Seat {
+    pub faction: String,
+    /// `skirmishDifficulty` (`DIFFICULTY_EASY` 0 to `DIFFICULTY_HARD` 2);
+    /// `None` leaves the side's difficulty unset.
+    pub difficulty: Option<i32>,
+}
+
+impl Default for Seat {
+    fn default() -> Self {
+        Self {
+            faction: "FactionAmerica".to_owned(),
+            difficulty: None,
+        }
+    }
+}
+
+/// A live skirmish: the scenario's map and seed, the human's seat (slot 0)
+/// and the computer's (slot 1).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SkirmishOptions {
+    pub scenario: ScenarioOptions,
+    pub human: Seat,
+    pub computer: Seat,
+}
+
+/// What a live game's callback sees before each frame: the state the last
+/// frame left, the map, the human and computer players, and the command
+/// list the frame will dispatch. Messages appended to `commands` run in
+/// this frame's `processCommandList`, as a frame's network messages do
+/// (`reference/ea-GameLogic.cpp:3688-3693`).
+pub struct LiveFrame<'f, 'c> {
+    pub list: &'f mut ObjectList,
+    pub ctx: &'f mut NewObjectContext<'c>,
+    pub height_map: &'f WorldHeightMap,
+    pub commands: &'f mut CommandList,
+    pub human: usize,
+    pub computer: usize,
+}
+
+/// [`run_scenario`]'s setup with each seat's faction and difficulty, then
+/// frames until `on_frame` returns `false` or a frame stops. Each frame is
+/// `GameLogic::update` dispatching the command list `on_frame` filled.
+pub fn run_skirmish<F>(
+    paths: &InstallPaths,
+    options: &SkirmishOptions,
+    on_frame: F,
+) -> io::Result<ScenarioSummary>
+where
+    F: FnMut(&mut LiveFrame<'_, '_>) -> io::Result<bool>,
+{
+    run_game(
+        paths,
+        &options.scenario,
+        &[options.human.clone(), options.computer.clone()],
+        None,
+        on_frame,
+    )
+}
+
+/// The scenario setup, then up to `frames` frames (unbounded for `None`),
+/// each preceded by `on_frame`.
+fn run_game<F>(
+    paths: &InstallPaths,
+    options: &ScenarioOptions,
+    seats: &[Seat; 2],
+    frames: Option<u32>,
+    mut on_frame: F,
+) -> io::Result<ScenarioSummary>
+where
+    F: FnMut(&mut LiveFrame<'_, '_>) -> io::Result<bool>,
+{
     let mut fs = FileSystem::open(&paths.game, paths.base.as_deref())?;
     let mut data = load_game_data(&mut fs)?;
 
@@ -530,6 +623,7 @@ where
         true,
         b"player1",
         0,
+        &seats[0],
     )?;
     let player1_slot = slot(
         &mut map.name_keys,
@@ -539,6 +633,7 @@ where
         false,
         b"player0",
         1,
+        &seats[1],
     )?;
     let slots = [player0_slot, player1_slot];
 
@@ -736,13 +831,31 @@ where
         }
     }
 
+    // An empty command list dispatches nothing, so a scenario that appends
+    // no messages runs exactly `update_objects`' frames.
     let mut frames_run = 0;
+    let mut commands = CommandList::default();
     if stop.is_none() {
-        for _ in 0..options.frames {
-            let frame = ctx.frame;
-            on_frame(&mut list, &mut ctx, frame)?;
+        while frames.is_none_or(|limit| frames_run < limit) {
+            let go = on_frame(&mut LiveFrame {
+                list: &mut list,
+                ctx: &mut ctx,
+                height_map: &height_map,
+                commands: &mut commands,
+                human: player0,
+                computer,
+            })?;
+            if !go {
+                break;
+            }
             frames_run += 1;
-            if let Err(error) = update_objects(&mut list, &mut ctx) {
+            let mut hooks = FrameHooks {
+                commands: Some(&mut commands),
+                scheduled: None,
+                crc: None,
+                ai_overrides: &data.ai_data_overrides,
+            };
+            if let Err(error) = update_frame(&mut list, &mut ctx, Some(&mut hooks)) {
                 stop = Some((ctx.frame, error));
                 break;
             }

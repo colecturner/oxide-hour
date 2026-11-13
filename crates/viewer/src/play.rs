@@ -1,0 +1,2678 @@
+//! `play`: a live 1v1 skirmish in the 3D window, the human as player 1
+//! against one computer player. The logic runs on a worker thread through
+//! `headless::run_skirmish` at 30 frames a second. The window only reads
+//! the logic's state and sends the same `GameMessage`s a replay records:
+//! they go into the next frame's command list and are dispatched by
+//! `processCommandList`, as network commands are.
+//!
+//! Mouse and keys follow `CommandXlat`/`SelectionXlat` for the basic
+//! cases: a left click selects one of your units or buildings
+//! (`MSG_CREATE_SELECTED_GROUP`, shift adds), a drag box-selects your units,
+//! a click on nothing deselects (`MSG_DESTROY_SELECTED_GROUP`), A then a
+//! left click attack-moves (`MSG_DO_ATTACKMOVETO`) and S stops
+//! (`MSG_DO_STOP`). A right click is the context command
+//! (`context.rs`, `evaluateContextCommand`): move, attack, enter, dock,
+//! repair, get repaired, resume construction, capture, hack or a rally
+//! point, as the selection can; ctrl forces an attack and Alt adds
+//! waypoints (`CommandMap.ini`'s `BEGIN_WAYPOINTS`). A bar button that
+//! needs a target waits for a left click on one.
+//!
+//! The command bar (`controlbar.rs`) shows the selected object's buttons:
+//! a dozer's structures enter placement (`placement.rs`) and a factory's
+//! units and upgrades are queued (`MSG_QUEUE_UNIT_CREATE`,
+//! `MSG_QUEUE_UPGRADE`); a right click on a queued item cancels it, and a
+//! right click on the ground with a factory selected sets its rally point.
+//!
+//! The radar (`radar.rs`) sits at the bottom left: a left click there moves
+//! the camera, a right click orders the selection there. Ctrl and a digit
+//! make a team of the selection (`MSG_CREATE_TEAMn`), the digit selects it
+//! (`MSG_SELECT_TEAMn`) and shift and the digit adds it (`MSG_ADD_TEAMn`);
+//! a double click selects every unit of that type on screen and ctrl+A
+//! all of the human's units. Once `VictoryConditions` decides the game the
+//! logic stops and `endgame.rs` shows the outcome.
+
+use crate::context::{self, Click, Hint, Pending, MSG_DO_ATTACKMOVETO};
+use crate::controlbar::{self, Action, Bar, Hit, ImageLoader, Layout};
+use crate::endgame::{self, Outcome};
+use crate::hud::{Hud, HudFrame, HudOverlay, HudTexture};
+use crate::input::{self, DoubleClick};
+use crate::models::{Model, ModelInstance, ModelLibrary, TextureData};
+use crate::picking::{box_select, ray_box, ray_sphere, HeightGrid, Ray, Vec3, View};
+use crate::placement::{self, Answer, Placement, Query};
+use crate::play_audio::{PlayAudio, VoiceQueue};
+use crate::radar::{self, Blip, RadarShroud};
+use crate::render3d::{look_at, mul, perspective, BoxInstance, ObjectLights, Renderer};
+use crate::responses::{Voice, VoiceEcho, VoicePlayer};
+use crate::terrain3d::{build_mesh, Atlas, Mesh, Tiles};
+use crate::watch3d::{play_camera_defaults, play_lights, play_water, PlayDrawn, PlayScene};
+use iron_dunes_data::thing::{GEOMETRY_BOX, GEOMETRY_NAMES, KIND_OF_NAMES};
+use iron_dunes_formats::vfs::FileSystem;
+use iron_dunes_logic::command_list::{GameMessage, MSG_DO_STOP};
+use iron_dunes_logic::dispatch::economy::{
+    MSG_CANCEL_UNIT_CREATE, MSG_CANCEL_UPGRADE, MSG_DOZER_CANCEL_CONSTRUCT, MSG_DOZER_CONSTRUCT,
+    MSG_QUEUE_UNIT_CREATE, MSG_QUEUE_UPGRADE, MSG_SELF_DESTRUCT, MSG_SELL,
+};
+use iron_dunes_logic::dispatch::selection::{
+    MSG_CREATE_SELECTED_GROUP, MSG_DESTROY_SELECTED_GROUP,
+};
+use iron_dunes_logic::object::{
+    NewObjectContext, Object, ObjectId, OBJECT_STATUS_DESTROYED, OBJECT_STATUS_UNDER_CONSTRUCTION,
+};
+use iron_dunes_logic::player::Relationship;
+use iron_dunes_tools::headless::{
+    run_skirmish, InstallPaths, LiveFrame, ScenarioOptions, Seat, SkirmishOptions,
+};
+use iron_dunes_viewer::{player_rgb, Image, MAP_XY_FACTOR};
+use std::collections::{HashMap, HashSet};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use winit::application::ApplicationHandler;
+use winit::dpi::LogicalSize;
+use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
+use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
+use winit::window::{Window, WindowId};
+
+#[path = "play_game.rs"]
+mod game;
+
+const HFOV_DEGREES: f32 = 50.0;
+
+/// Logic frames run on after the game is decided (3 seconds).
+const END_GRACE: u32 = 90;
+
+pub struct PlayArgs {
+    pub map: Option<String>,
+    pub faction: String,
+    pub ai_faction: String,
+    /// `skirmishDifficulty`: 0 easy, 1 normal, 2 hard.
+    pub difficulty: i32,
+    pub seed: u32,
+    pub speed: f32,
+    /// Run the scripted check, waiting this many frames after the move
+    /// order.
+    pub autotest: Option<u32>,
+    /// Play a whole scripted game through the window, up to this many
+    /// frames (`play_game.rs`).
+    pub game_test: Option<u32>,
+    pub screenshot: Option<PathBuf>,
+    /// Test only: at this frame the computer player resigns, sending
+    /// `MSG_SELF_DESTRUCT(false)` as retail's quit does, through the normal
+    /// command list; the window then checks for VICTORY, saves --screenshot
+    /// and exits.
+    pub debug_kill_enemy: Option<u32>,
+    /// Play the game's sounds live (on unless `--no-audio`).
+    pub audio: bool,
+    /// Record the sounds to a WAV (`--audio-wav`).
+    pub audio_wav: Option<PathBuf>,
+    /// Play the music playlist (on unless `--no-music`).
+    pub music: bool,
+}
+
+/// What the window needs once.
+struct PlayMap {
+    mesh: Mesh,
+    atlas: Atlas,
+    water: Vec<[f32; 3]>,
+    lights: ObjectLights,
+    /// Pitch, yaw (degrees), minimum and maximum camera height.
+    camera: [f32; 4],
+    /// The human's command centre, or the map's middle.
+    start: [f32; 2],
+    ground: f32,
+    grid: HeightGrid,
+    /// The playable area in world units.
+    extent: [f32; 2],
+    radar: HudTexture,
+}
+
+/// One object as picking, the rings and the health bars see it.
+#[derive(Debug, Clone)]
+struct PickObject {
+    id: ObjectId,
+    template: usize,
+    position: Vec3,
+    /// The bounding sphere.
+    center: Vec3,
+    radius: f32,
+    height: f32,
+    /// A structure's footprint (half extents and angle): a click picks it
+    /// by this box, not by the sphere, which would also take every unit
+    /// standing beside it.
+    footprint: Option<([f32; 2], f32)>,
+    own: bool,
+    enemy: bool,
+    selectable: bool,
+    structure: bool,
+    dozer: bool,
+    command_center: bool,
+    /// `KINDOF_CAN_ATTACK`.
+    can_attack: bool,
+    under_construction: bool,
+    /// `getConstructionPercent` while it is being built.
+    construction: Option<f32>,
+    /// Health over maximum health.
+    health: f32,
+    /// The owner's colour.
+    colour: [f32; 3],
+    /// Not fogged or shrouded for the human, so the radar shows it.
+    on_radar: bool,
+}
+
+/// The state after a frame.
+struct Snapshot {
+    frame: u32,
+    /// Boxes, posed models, particles and the human's shroud.
+    drawn: PlayDrawn,
+    objects: Vec<PickObject>,
+    /// The human's `m_currentSelection`, read from the logic.
+    selected: Vec<ObjectId>,
+    /// The computer's objects and where they are.
+    computer: Vec<(ObjectId, Vec3)>,
+    /// The first selected object's command bar, if it is the human's.
+    bar: Option<Bar>,
+    money: u32,
+    power: (i32, i32),
+    placement: Option<Answer>,
+    /// `Player::hasRadar` for the human.
+    has_radar: bool,
+    /// The human's shroud on the radar.
+    radar_shroud: RadarShroud,
+    outcome: Option<Outcome>,
+    /// The context clicks evaluated for this frame (`context.rs`).
+    events: Vec<context::Event>,
+    /// What a click at the cursor would do.
+    hint: Hint,
+}
+
+struct Control {
+    paused: bool,
+    quit: bool,
+    speed: f32,
+}
+
+#[derive(Default)]
+struct Status {
+    map: Option<PlayMap>,
+    latest: Option<Snapshot>,
+    new_models: Vec<(u32, Model)>,
+    new_textures: Vec<(u32, TextureData)>,
+    new_hud_textures: Vec<(u32, HudTexture)>,
+    finished: Option<String>,
+    /// The logic has run its `END_GRACE` frames after the result and
+    /// stopped. The window may have skipped frames, so it waits for this
+    /// rather than counting them.
+    grace_done: bool,
+}
+
+struct Shared {
+    control: Mutex<Control>,
+    status: Mutex<Status>,
+    /// Messages for the next frame's command list, oldest first.
+    orders: Mutex<Vec<GameMessage>>,
+    /// The human's player index, once the game is set up.
+    human: Mutex<Option<usize>>,
+    /// The placement site to test.
+    placement: Mutex<Option<Query>>,
+    /// Unit responses for the logic thread's audio.
+    voices: VoiceQueue,
+    /// World clicks for the logic thread to evaluate, oldest first.
+    clicks: Mutex<Vec<Click>>,
+    /// The cursor over the world, for the hint.
+    hover: Mutex<Option<Click>>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn kind_bit(name: &str) -> u128 {
+    1 << KIND_OF_NAMES
+        .iter()
+        .position(|kind| *kind == name)
+        .expect("a KindOf name")
+}
+
+fn owner(ctx: &NewObjectContext<'_>, object: &Object) -> usize {
+    let team = &ctx.teams.teams[object.team];
+    ctx.teams.prototypes[team.prototype].owner
+}
+
+fn build_map(frame: &LiveFrame<'_, '_>, fs: &mut FileSystem, camera: [f32; 4]) -> PlayMap {
+    let (map, ctx, list) = (frame.height_map, &*frame.ctx, &*frame.list);
+    let tiles = Tiles::load(map, ctx.terrain.and_then(|t| t.terrain_types), fs);
+    let mesh = build_mesh(map, &tiles);
+    let atlas = tiles.atlas();
+    let water = play_water(map, ctx);
+    let command_center = kind_bit("COMMANDCENTER");
+    let start = list
+        .registered
+        .iter()
+        .map(|&i| &list.objects[i])
+        .find(|o| {
+            ctx.things.templates[o.template].kind_of & command_center != 0
+                && owner(ctx, o) == frame.human
+        })
+        .map(|o| [o.position[0], o.position[1]]);
+    let (cells_x, cells_y) = map.boundaries.first().copied().unwrap_or((
+        map.width - 2 * map.border_size,
+        map.height - 2 * map.border_size,
+    ));
+    let start = start.unwrap_or([
+        cells_x as f32 * MAP_XY_FACTOR / 2.0,
+        cells_y as f32 * MAP_XY_FACTOR / 2.0,
+    ]);
+    let cells = [cells_x.max(1) as usize, cells_y.max(1) as usize];
+    let radar = radar::texture(&mesh, &tiles, &water, cells);
+    PlayMap {
+        extent: [
+            cells[0] as f32 * MAP_XY_FACTOR,
+            cells[1] as f32 * MAP_XY_FACTOR,
+        ],
+        radar,
+        mesh,
+        atlas,
+        water,
+        lights: play_lights(map),
+        camera,
+        start,
+        ground: ctx
+            .terrain
+            .and_then(|t| t.surface_height(start[0], start[1]).ok())
+            .unwrap_or(0.0),
+        grid: HeightGrid::from_map(map),
+    }
+}
+
+/// The worker's per-frame loaders and the client's scene.
+struct Loaders {
+    library: ModelLibrary,
+    images: ImageLoader,
+    scene: PlayScene,
+}
+
+fn snapshot(
+    frame: &mut LiveFrame<'_, '_>,
+    fs: &mut FileSystem,
+    loaders: &mut Loaders,
+    query: Option<Query>,
+) -> Snapshot {
+    let (list, ctx) = (&*frame.list, &*frame.ctx);
+    loaders.scene.step(list, ctx, fs, &mut loaders.library);
+    let drawn = loaders.scene.draw(list, ctx, &loaders.library, frame.human);
+    let selectable = kind_bit("SELECTABLE");
+    let structure = kind_bit("STRUCTURE");
+    let dozer = kind_bit("DOZER");
+    let command_center = kind_bit("COMMANDCENTER");
+    let always_visible = kind_bit("ALWAYS_VISIBLE");
+    let can_attack = kind_bit("CAN_ATTACK");
+    let sphere_geometry = GEOMETRY_NAMES.iter().position(|n| *n == "SPHERE");
+    let human = ctx.players.players.get(frame.human);
+    let mut objects = Vec::new();
+    let mut computer = Vec::new();
+    for &index in &list.registered {
+        let o = &list.objects[index];
+        if o.status & OBJECT_STATUS_DESTROYED != 0 || o.contained_by.is_some() {
+            continue;
+        }
+        let kind = ctx.things.templates[o.template].kind_of;
+        let who = owner(ctx, o);
+        if who == frame.computer {
+            computer.push((o.id, o.position));
+        }
+        let own = who == frame.human;
+        let enemy = !own
+            && human
+                .is_some_and(|p| p.get_relationship(ctx.teams, o.team) == Relationship::Enemies);
+        let g = &o.geometry;
+        let height = if Some(g.geometry_type) == sphere_geometry {
+            2.0 * g.major_radius
+        } else {
+            g.height
+        };
+        let max = iron_dunes_logic::body::max_health(o);
+        let p = o.position;
+        let rgb = ctx
+            .players
+            .players
+            .get(who)
+            .map_or([150, 150, 150], |p| player_rgb(p.color));
+        objects.push(PickObject {
+            id: o.id,
+            template: o.template,
+            position: p,
+            center: [p[0], p[1], p[2] + height / 2.0],
+            radius: g.major_radius.max(height / 2.0).max(3.0),
+            height,
+            footprint: (kind & structure != 0).then(|| {
+                let across = if g.geometry_type == GEOMETRY_BOX {
+                    g.minor_radius
+                } else {
+                    g.major_radius
+                };
+                ([g.major_radius, across], o.orientation)
+            }),
+            own,
+            enemy,
+            selectable: kind & selectable != 0,
+            structure: kind & structure != 0,
+            dozer: kind & dozer != 0,
+            command_center: kind & command_center != 0,
+            can_attack: kind & can_attack != 0,
+            under_construction: o.status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0,
+            construction: (o.status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0)
+                .then_some(o.construction_percent.clamp(0.0, 100.0)),
+            health: if max > 0.0 {
+                (iron_dunes_logic::body::health(o) / max).clamp(0.0, 1.0)
+            } else {
+                1.0
+            },
+            colour: rgb.map(|c| f32::from(c) / 255.0),
+            on_radar: radar::object_visible(list, index, frame.human, kind & always_visible != 0),
+        });
+    }
+    let selected: Vec<ObjectId> = list
+        .selections
+        .current(frame.human)
+        .map(|s| s.ids().to_vec())
+        .unwrap_or_default();
+    let first = selected
+        .first()
+        .and_then(|&id| list.find(id))
+        .filter(|&i| owner(ctx, &list.objects[i]) == frame.human);
+    let (money, power) = human.map_or((0, (0, 0)), |p| {
+        (p.money, (p.energy_production, p.energy_consumption))
+    });
+    let placement = query.map(|q| placement::answer(q, list, ctx, fs, &mut loaders.library));
+    let has_radar = human.is_some_and(|p| p.has_radar());
+    let outcome = endgame::outcome(
+        ctx.players.single_alliance_remaining,
+        ctx.players
+            .is_defeated
+            .get(frame.human)
+            .copied()
+            .unwrap_or(false),
+    );
+    let bar =
+        first.map(|i| controlbar::build_bar(frame.list, frame.ctx, i, &mut loaders.images, fs));
+    Snapshot {
+        events: Vec::new(),
+        hint: Hint::Nothing,
+        has_radar,
+        radar_shroud: RadarShroud::of(list, frame.human),
+        outcome,
+        frame: frame.ctx.frame,
+        drawn,
+        objects,
+        selected,
+        computer,
+        bar,
+        money,
+        power,
+        placement,
+    }
+}
+
+fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io::Result<String> {
+    let paths = InstallPaths::from_env()?;
+    let mut fs = FileSystem::open(&paths.game, paths.base.as_deref())?;
+    let camera = play_camera_defaults(&mut fs);
+    let options = SkirmishOptions {
+        scenario: ScenarioOptions {
+            map: args.map.clone(),
+            seed: args.seed,
+            ..ScenarioOptions::default()
+        },
+        human: Seat {
+            faction: args.faction.clone(),
+            difficulty: None,
+        },
+        computer: Seat {
+            faction: args.ai_faction.clone(),
+            difficulty: Some(args.difficulty),
+        },
+    };
+    let mut library = ModelLibrary::new();
+    let scene = PlayScene::new(&mut fs, &mut library);
+    let mut loaders = Loaders {
+        library,
+        images: ImageLoader::new(&mut fs),
+        scene,
+    };
+    let mut audio = PlayAudio::start(
+        &paths,
+        args.audio,
+        args.audio_wav.clone(),
+        args.music,
+        shared.voices.clone(),
+    );
+    let mut have_map = false;
+    let mut decided: Option<u32> = None;
+    let mut due = Instant::now();
+    let summary = run_skirmish(&paths, &options, |frame| {
+        if !have_map {
+            have_map = true;
+            let started = Instant::now();
+            let map = build_map(frame, &mut fs, camera);
+            eprintln!(
+                "terrain: {} cells ({:.1}s); you are player {}, the computer {}",
+                map.mesh.indices.len() / 6,
+                started.elapsed().as_secs_f32(),
+                frame.human,
+                frame.computer
+            );
+            *lock(&shared.human) = Some(frame.human);
+            // The sounds the human hears: their shroud, their players'
+            // filters and their EVA.
+            if let Some(audio) = &mut audio {
+                audio.set_local_player(Some(frame.human));
+            }
+            lock(&shared.status).map = Some(map);
+            let _ = proxy.send_event(());
+            due = Instant::now();
+        }
+        let speed = loop {
+            let control = lock(&shared.control);
+            if control.quit {
+                return Ok(false);
+            }
+            if !control.paused {
+                break control.speed;
+            }
+            drop(control);
+            std::thread::sleep(Duration::from_millis(5));
+            due = Instant::now();
+        };
+        due += Duration::from_secs_f64(1.0 / (30.0 * f64::from(speed)));
+        let now = Instant::now();
+        if due > now {
+            std::thread::sleep(due - now);
+        } else if now - due > Duration::from_millis(250) {
+            due = now - Duration::from_millis(250);
+        }
+        // The window's orders join this frame's command list.
+        for message in std::mem::take(&mut *lock(&shared.orders)) {
+            frame.commands.append(message);
+        }
+        // Then the world clicks, evaluated against the state this frame
+        // starts from.
+        let clicks = std::mem::take(&mut *lock(&shared.clicks));
+        let hover = *lock(&shared.hover);
+        let (messages, events, hint) =
+            context::run_clicks(frame.list, frame.ctx, frame.human, clicks, hover);
+        for message in messages {
+            frame.commands.append(message);
+        }
+        if args.debug_kill_enemy == Some(frame.ctx.frame) {
+            // The computer resigns as a quitting player does: its own
+            // `MSG_SELF_DESTRUCT(transferAssets = false)`.
+            let mut m = GameMessage::new(MSG_SELF_DESTRUCT, frame.computer as i32);
+            m.append_boolean_argument(false);
+            eprintln!(
+                "debug: player {} resigns at frame {}",
+                frame.computer, frame.ctx.frame
+            );
+            frame.commands.append(m);
+        }
+        if let Some(audio) = &mut audio {
+            audio.frame(frame.list, frame.ctx, frame.human);
+        }
+        let query = *lock(&shared.placement);
+        let mut shot = snapshot(frame, &mut fs, &mut loaders, query);
+        shot.events = events;
+        shot.hint = hint;
+        let ended = shot.outcome;
+        let mut status = lock(&shared.status);
+        // A snapshot the window has not taken keeps its click events.
+        if let Some(mut old) = status.latest.take() {
+            old.events.append(&mut shot.events);
+            shot.events = old.events;
+        }
+        status
+            .new_textures
+            .append(&mut loaders.library.new_textures);
+        status.new_models.append(&mut loaders.library.new_models);
+        status
+            .new_hud_textures
+            .append(&mut loaders.images.new_textures);
+        status.latest = Some(shot);
+        drop(status);
+        let _ = proxy.send_event(());
+        if let Some(outcome) = ended {
+            // The game is decided. Retail's logic runs on behind the
+            // victory message until the score screen; this one runs
+            // `END_GRACE` frames more (slow deaths and their sounds), then
+            // stops until the window closes.
+            let at = *decided.get_or_insert_with(|| {
+                eprintln!(
+                    "game over at frame {}: {} (alliance decided at frame {})",
+                    frame.ctx.frame,
+                    outcome.label(),
+                    frame.ctx.players.end_frame
+                );
+                frame.ctx.frame
+            });
+            if frame.ctx.frame < at + END_GRACE {
+                return Ok(true);
+            }
+            lock(&shared.status).grace_done = true;
+            let _ = proxy.send_event(());
+            while !lock(&shared.control).quit {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            return Ok(false);
+        }
+        Ok(true)
+    });
+    if let Some(audio) = audio {
+        audio.finish();
+    }
+    let summary = summary?;
+    Ok(format!(
+        "map {}; {} frames run{}",
+        summary.map_name,
+        summary.frames_run,
+        summary
+            .stop
+            .as_ref()
+            .map_or(String::new(), |(frame, e)| format!(
+                "; stopped at {frame}: {e}"
+            ))
+    ))
+}
+
+/// Where the camera looks from, as in watch3d.
+#[derive(Debug, Clone, Copy)]
+struct Camera {
+    target: [f32; 2],
+    height: f32,
+    yaw: f32,
+    pitch: f32,
+    ground: f32,
+}
+
+impl Camera {
+    fn eye(&self) -> Vec3 {
+        let back = self.height / self.pitch.tan();
+        let (s, c) = self.yaw.sin_cos();
+        [
+            self.target[0] + s * back,
+            self.target[1] - c * back,
+            self.ground + self.height,
+        ]
+    }
+
+    fn view(&self, width: f32, height: f32) -> View {
+        View {
+            eye: self.eye(),
+            target: [self.target[0], self.target[1], self.ground],
+            hfov: HFOV_DEGREES.to_radians(),
+            width,
+            height,
+        }
+    }
+
+    fn far(&self) -> f32 {
+        (self.height * 30.0).max(5000.0)
+    }
+
+    fn view_proj(&self, view: &View) -> [f32; 16] {
+        let look = look_at(view.eye, view.target, [0.0, 0.0, 1.0]);
+        let proj = perspective(
+            view.hfov,
+            view.width / view.height.max(1.0),
+            2.0,
+            self.far(),
+        );
+        mul(&proj, &look)
+    }
+
+    /// The camera's right and up directions in the world, for the
+    /// particles' billboards.
+    fn axes(&self) -> (Vec3, Vec3) {
+        let eye = self.eye();
+        let f = [
+            self.target[0] - eye[0],
+            self.target[1] - eye[1],
+            self.ground - eye[2],
+        ];
+        let l = (f[0] * f[0] + f[1] * f[1] + f[2] * f[2]).sqrt().max(1e-6);
+        let f = f.map(|c| c / l);
+        let (s, c) = self.yaw.sin_cos();
+        let right = [c, s, 0.0];
+        let up = [
+            right[1] * f[2] - right[2] * f[1],
+            right[2] * f[0] - right[0] * f[2],
+            right[0] * f[1] - right[1] * f[0],
+        ];
+        (right, up)
+    }
+
+    fn pan(&mut self, right: f32, forward: f32) {
+        let (s, c) = self.yaw.sin_cos();
+        self.target[0] += c * right - s * forward;
+        self.target[1] += s * right + c * forward;
+    }
+}
+
+/// A ring of thin boxes on the ground around `center`.
+fn ring(out: &mut Vec<BoxInstance>, center: Vec3, radius: f32, colour: [f32; 3]) {
+    const SEGMENTS: usize = 20;
+    let half = radius * std::f32::consts::PI / SEGMENTS as f32 * 1.05;
+    for i in 0..SEGMENTS {
+        let a = i as f32 / SEGMENTS as f32 * std::f32::consts::TAU;
+        out.push(BoxInstance {
+            center: [
+                center[0] + radius * a.cos(),
+                center[1] + radius * a.sin(),
+                center[2] + 0.5,
+            ],
+            half: [half, 0.6, 0.4],
+            angle: a + std::f32::consts::FRAC_PI_2,
+            colour,
+        });
+    }
+}
+
+/// A health bar's colour: green, through yellow, to red.
+fn health_colour(fraction: f32) -> [f32; 4] {
+    if fraction > 0.5 {
+        [(1.0 - fraction) * 2.0, 1.0, 0.1, 1.0]
+    } else {
+        [1.0, fraction * 2.0, 0.1, 1.0]
+    }
+}
+
+impl PickObject {
+    /// Where `ray` meets the object: a structure's box, a unit's sphere.
+    fn hit(&self, ray: &Ray) -> Option<f32> {
+        match self.footprint {
+            Some((half, angle)) => ray_box(ray, self.position, half, self.height.max(4.0), angle),
+            None => ray_sphere(ray, self.center, self.radius),
+        }
+    }
+}
+
+/// The object `ray` meets first: a unit before any structure. Retail
+/// casts the ray at the drawn meshes, so a unit in a building's yard or
+/// doorway is picked there; the structure's box would hide it.
+fn pick_nearest<'a>(ray: &Ray, candidates: &[&'a PickObject]) -> Option<&'a PickObject> {
+    let nearest = |structures: bool| {
+        candidates
+            .iter()
+            .filter(|o| o.footprint.is_some() == structures)
+            .filter_map(|o| o.hit(ray).map(|t| (*o, t)))
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(o, _)| o)
+    };
+    nearest(false).or_else(|| nearest(true))
+}
+
+fn flat(a: Vec3, b: Vec3) -> f32 {
+    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt()
+}
+
+/// The team a digit key (top row or keypad) names.
+fn digit_key(code: KeyCode) -> Option<usize> {
+    use KeyCode::*;
+    let digits = [
+        [Digit0, Numpad0],
+        [Digit1, Numpad1],
+        [Digit2, Numpad2],
+        [Digit3, Numpad3],
+        [Digit4, Numpad4],
+        [Digit5, Numpad5],
+        [Digit6, Numpad6],
+        [Digit7, Numpad7],
+        [Digit8, Numpad8],
+        [Digit9, Numpad9],
+    ];
+    digits.iter().position(|d| d.contains(&code))
+}
+
+/// `name.png` -> `name-<suffix>.png`.
+fn suffixed(path: &Path, suffix: &str) -> PathBuf {
+    let stem = path
+        .file_stem()
+        .map_or_else(String::new, |s| s.to_string_lossy().into_owned());
+    path.with_file_name(format!("{stem}-{suffix}.png"))
+}
+
+/// Tells the window when the logic thread panics, so it does not wait on
+/// a game that will never move again.
+struct PanicGuard {
+    shared: Arc<Shared>,
+    proxy: EventLoopProxy<()>,
+}
+
+impl Drop for PanicGuard {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            lock(&self.shared.status).finished = Some("error: the logic thread panicked".into());
+            let _ = self.proxy.send_event(());
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+enum Phase {
+    /// Waiting to click the starting dozer.
+    Select,
+    WaitSelected {
+        id: ObjectId,
+        since: u32,
+    },
+    Moving {
+        id: ObjectId,
+        start: Vec3,
+        dest: Vec3,
+        ordered: u32,
+    },
+    /// The dozer's bar is up: press the power structure's button.
+    PressConstruct {
+        dozer: ObjectId,
+        since: u32,
+    },
+    /// In placement: try sites around the dozer until one is legal.
+    FindSite {
+        dozer: ObjectId,
+        plan: usize,
+        candidate: usize,
+    },
+    /// The ghost's screenshot is due; then click.
+    ConfirmSite {
+        plan: usize,
+    },
+    Building {
+        plan: usize,
+        since: u32,
+    },
+    SelectFactory {
+        since: u32,
+    },
+    Producing {
+        factory: ObjectId,
+        unit: usize,
+        before: usize,
+        since: u32,
+        shot: bool,
+    },
+    /// ctrl+1 makes team 1 of the factory, a deselect, 1 recalls it; then a
+    /// left click on the radar's middle moves the camera there.
+    Teams {
+        factory: ObjectId,
+        step: u32,
+        since: u32,
+        report: String,
+    },
+    /// The screenshot is due; then the result.
+    Shot(Result<String, String>),
+}
+
+struct Autotest {
+    frames: u32,
+    phase: Phase,
+    computer_start: Option<Vec<(ObjectId, Vec3)>>,
+    moved: String,
+    money_start: Option<u32>,
+    built: String,
+    result: Option<Result<String, String>>,
+}
+
+struct App {
+    shared: Arc<Shared>,
+    window: Option<Arc<Window>>,
+    renderer: Option<Renderer>,
+    hud: Option<Arc<Hud>>,
+    camera: Option<Camera>,
+    defaults: [f32; 4],
+    grid: HeightGrid,
+    latest: Option<Snapshot>,
+    cursor: [f32; 2],
+    drag: Option<[f32; 2]>,
+    shift: bool,
+    attack_armed: bool,
+    placement: Option<Placement>,
+    /// The bar as last drawn.
+    layout: Layout,
+    /// Each factory's next production id, as this client counts them.
+    production_ids: HashMap<ObjectId, u32>,
+    held: HashSet<String>,
+    last_redraw: Instant,
+    title: Option<String>,
+    error: Option<io::Error>,
+    autotest: Option<Autotest>,
+    /// Why the logic stopped before the game had a result.
+    stopped: Option<String>,
+    /// The scripted whole game (`--game-test`).
+    game: Option<game::GameTest>,
+    screenshot: Option<PathBuf>,
+    /// A screenshot to take at the next redraw.
+    capture: Option<PathBuf>,
+    ctrl: bool,
+    /// Whether the cursor is in the window, for the edge scroll.
+    cursor_inside: bool,
+    double_click: DoubleClick,
+    started: Instant,
+    /// The playable area in world units, for the radar.
+    extent: [f32; 2],
+    /// The radar panel as last drawn.
+    radar_panel: Option<[f32; 4]>,
+    /// The radar shroud last sent to the HUD.
+    radar_shroud: Option<RadarShroud>,
+    /// The audio engine's voices, when there is one.
+    voices: Option<Box<dyn VoicePlayer>>,
+    /// `--debug-kill-enemy`: wait for the outcome, save it and quit.
+    end_check: bool,
+    /// The camera's target before the autotest's radar click.
+    autotest_camera: Option<[f32; 2]>,
+    /// The outcome the window has shown.
+    ended: Option<Outcome>,
+    end_captured: bool,
+    /// A command button waiting for its target, and its label.
+    gui_command: Option<(Pending, String)>,
+    /// Alt held: waypoint mode.
+    alt: bool,
+    /// The context clicks evaluated so far, for the autotest.
+    context_log: Vec<context::Event>,
+}
+
+impl App {
+    fn fail(&mut self, error: io::Error, event_loop: &ActiveEventLoop) {
+        self.error = Some(error);
+        lock(&self.shared.control).quit = true;
+        event_loop.exit();
+    }
+
+    fn view(&self) -> Option<View> {
+        let (renderer, camera) = (self.renderer.as_ref()?, self.camera.as_ref()?);
+        let (w, h) = renderer.size();
+        Some(camera.view(w as f32, h.max(1) as f32))
+    }
+
+    /// `Player::hasRadar` for the human.
+    fn has_radar(&self) -> bool {
+        self.latest.as_ref().is_some_and(|l| l.has_radar)
+    }
+
+    /// A script drives the mouse, not the person.
+    fn scripted(&self) -> bool {
+        self.autotest.is_some() || self.game.is_some()
+    }
+
+    fn send(&self, message: GameMessage) {
+        lock(&self.shared.orders).push(message);
+    }
+
+    fn message(&self, kind: i32) -> Option<GameMessage> {
+        let human = (*lock(&self.shared.human))?;
+        Some(GameMessage::new(kind, human as i32))
+    }
+
+    /// The ground under pixel `px`.
+    fn ground(&self, px: [f32; 2]) -> Option<Vec3> {
+        let view = self.view()?;
+        let far = self.camera?.far();
+        self.grid.intersect(&view.ray(px[0], px[1]), far, 2.0)
+    }
+
+    /// The object whose bounds the ray under `px` meets first.
+    fn pick(&self, px: [f32; 2]) -> Option<&PickObject> {
+        let view = self.view()?;
+        let objects = &self.latest.as_ref()?.objects;
+        let ray = view.ray(px[0], px[1]);
+        let candidates: Vec<&PickObject> =
+            objects.iter().filter(|o| o.selectable || o.enemy).collect();
+        pick_nearest(&ray, &candidates)
+    }
+
+    fn bar(&self) -> Option<&Bar> {
+        self.latest.as_ref()?.bar.as_ref()
+    }
+
+    /// What the bar has under `px`.
+    fn hud_hit(&self, px: [f32; 2]) -> Option<Hit> {
+        self.bar()?;
+        controlbar::hit(&self.layout, px)
+    }
+
+    /// `MSG_CREATE_SELECTED_GROUP(createNewGroup, ids...)`, or
+    /// `MSG_DESTROY_SELECTED_GROUP` for a new empty selection.
+    fn select(&self, ids: &[ObjectId], new_group: bool) {
+        if ids.is_empty() {
+            if new_group {
+                if let Some(mut m) = self.message(MSG_DESTROY_SELECTED_GROUP) {
+                    m.append_boolean_argument(true);
+                    self.send(m);
+                }
+            }
+            return;
+        }
+        if let Some(mut m) = self.message(MSG_CREATE_SELECTED_GROUP) {
+            m.append_boolean_argument(new_group);
+            for &id in ids {
+                m.append_object_id_argument(id);
+            }
+            self.send(m);
+        }
+    }
+
+    fn left_click(&mut self, px: [f32; 2]) {
+        if self.gui_command.is_some() {
+            // The target of the button's mode; the logic's answer ends the
+            // mode when the command went.
+            if let Some(click) = self.world_click(px) {
+                lock(&self.shared.clicks).push(click);
+            }
+            return;
+        }
+        if self.attack_armed {
+            self.attack_armed = false;
+            if let (Some(p), Some(mut m)) = (self.ground(px), self.message(MSG_DO_ATTACKMOVETO)) {
+                m.append_location_argument(p);
+                self.send(m);
+                self.order_voice(Voice::Move);
+            }
+            return;
+        }
+        let picked = self
+            .pick(px)
+            .filter(|o| o.own && o.selectable)
+            .map(|o| (o.id, o.template));
+        let t = self.started.elapsed().as_secs_f64();
+        let double = self.double_click.click(t, px, picked.map(|(id, _)| id));
+        match picked {
+            Some((_, template)) if double => {
+                let ids = self.on_screen(|o| o.template == template);
+                self.select(&ids, !self.shift);
+                self.voice(&ids, Voice::Select);
+            }
+            Some((id, _)) => {
+                self.select(&[id], !self.shift);
+                self.voice(&[id], Voice::Select);
+            }
+            None if !self.shift => self.select(&[], true),
+            None => {}
+        }
+    }
+
+    /// The human's selectable objects on screen that `pred` accepts.
+    fn on_screen(&self, pred: impl Fn(&PickObject) -> bool) -> Vec<ObjectId> {
+        let (Some(view), Some(latest)) = (self.view(), self.latest.as_ref()) else {
+            return Vec::new();
+        };
+        latest
+            .objects
+            .iter()
+            .filter(|o| o.own && o.selectable && pred(o))
+            .filter(|o| {
+                view.project(o.center).is_some_and(|p| {
+                    (0.0..view.width).contains(&p[0]) && (0.0..view.height).contains(&p[1])
+                })
+            })
+            .map(|o| o.id)
+            .collect()
+    }
+
+    /// The unit response for the first of `ids`, through the audio
+    /// engine's hook.
+    fn voice(&mut self, ids: &[ObjectId], kind: Voice) {
+        let Some(voices) = self.voices.as_mut() else {
+            return;
+        };
+        let Some(latest) = self.latest.as_ref() else {
+            return;
+        };
+        if let Some(o) = ids
+            .iter()
+            .find_map(|id| latest.objects.iter().find(|o| o.id == *id))
+        {
+            voices.play_voice(o.id, o.template, kind);
+        }
+    }
+
+    /// The selection's response to an order.
+    fn order_voice(&mut self, kind: Voice) {
+        let selected = self
+            .latest
+            .as_ref()
+            .map(|l| l.selected.clone())
+            .unwrap_or_default();
+        self.voice(&selected, kind);
+    }
+
+    /// A team key: ctrl makes team `n` of the selection, shift adds it to
+    /// the selection, the bare digit selects it.
+    fn team_key(&mut self, team: usize) {
+        let kind = input::team_message(team, self.ctrl, self.shift);
+        let Some(mut m) = self.message(kind) else {
+            return;
+        };
+        if self.ctrl {
+            for &id in self.latest.as_ref().map_or(&[][..], |l| &l.selected[..]) {
+                m.append_object_id_argument(id);
+            }
+        }
+        self.send(m);
+    }
+
+    /// ctrl+A: every unit of the human's (not structures).
+    fn select_all(&mut self) {
+        let ids: Vec<ObjectId> = self.latest.as_ref().map_or_else(Vec::new, |l| {
+            l.objects
+                .iter()
+                .filter(|o| o.own && o.selectable && !o.structure)
+                .map(|o| o.id)
+                .collect()
+        });
+        self.select(&ids, true);
+        self.voice(&ids, Voice::Select);
+    }
+
+    /// The world point under a radar pixel, on the ground.
+    fn radar_point(&self, px: [f32; 2]) -> Option<Vec3> {
+        let panel = self.radar_panel?;
+        radar::inside(&panel, px).then(|| {
+            let [x, y] = radar::to_world(&panel, self.extent, px);
+            [x, y, self.grid.at(x, y)]
+        })
+    }
+
+    /// The tactical view looks at a radar point (`TheTacticalView->lookAt`).
+    fn radar_look_at(&mut self, p: Vec3) {
+        if let Some(camera) = &mut self.camera {
+            camera.target = [p[0], p[1]];
+        }
+    }
+
+    /// A left click on the radar. Play orders with the right button, which
+    /// is retail's alternate mouse (`m_useAlternateMouse`): `LeftHUDInput`
+    /// then always looks at the point on a left click.
+    fn radar_left(&mut self, p: Vec3) {
+        self.radar_look_at(p);
+    }
+
+    /// A right click on the radar (`LeftHUDInput`, alternate mouse): with
+    /// nothing selected the view looks there; otherwise the logic thread
+    /// evaluates the command (a targeted special power, an attack move or
+    /// a plain move).
+    fn radar_right(&mut self, p: Vec3) {
+        if self.latest.as_ref().is_none_or(|l| l.selected.is_empty()) {
+            self.radar_look_at(p);
+            return;
+        }
+        let attack_move = std::mem::take(&mut self.attack_armed);
+        lock(&self.shared.clicks).push(Click {
+            target: None,
+            pos: p,
+            waypoint: false,
+            force_attack: false,
+            attack_move,
+            command: self.gui_command.as_ref().map(|(p, _)| *p),
+            radar: true,
+        });
+    }
+
+    fn box_select(&mut self, a: [f32; 2], b: [f32; 2]) {
+        let (Some(view), Some(latest)) = (self.view(), self.latest.as_ref()) else {
+            return;
+        };
+        let mine: Vec<&PickObject> = latest
+            .objects
+            .iter()
+            .filter(|o| o.own && o.selectable && !o.structure)
+            .collect();
+        let centers: Vec<Vec3> = mine.iter().map(|o| o.center).collect();
+        let ids: Vec<ObjectId> = box_select(&view, a, b, &centers)
+            .into_iter()
+            .map(|i| mine[i].id)
+            .collect();
+        if ids.is_empty() && self.shift {
+            return;
+        }
+        self.select(&ids, !self.shift);
+    }
+
+    /// The object under `px` a context command may take: anything
+    /// selectable, an enemy's or a structure (a dock, a garrison, a repair
+    /// bay).
+    fn pick_target(&self, px: [f32; 2]) -> Option<&PickObject> {
+        let view = self.view()?;
+        let objects = &self.latest.as_ref()?.objects;
+        let ray = view.ray(px[0], px[1]);
+        let candidates: Vec<&PickObject> = objects
+            .iter()
+            .filter(|o| o.selectable || o.enemy || o.structure)
+            .collect();
+        pick_nearest(&ray, &candidates)
+    }
+
+    /// A world click at `px` as `CommandTranslator` sees it: the picked
+    /// object, the ground under the mouse, the modifiers and the target
+    /// mode. The logic thread evaluates it (`evaluateContextCommand`).
+    fn world_click(&self, px: [f32; 2]) -> Option<Click> {
+        let pos = self.ground(px)?;
+        Some(Click {
+            target: self.pick_target(px).map(|o| o.id),
+            pos,
+            waypoint: self.alt,
+            force_attack: self.ctrl,
+            attack_move: false,
+            command: self.gui_command.as_ref().map(|(p, _)| *p),
+            radar: false,
+        })
+    }
+
+    /// A right click in the world: the context command (a right click in a
+    /// target mode leaves it instead).
+    fn right_click(&mut self, px: [f32; 2]) {
+        self.attack_armed = false;
+        if self.gui_command.take().is_some() {
+            return;
+        }
+        if self.latest.as_ref().is_none_or(|l| l.selected.is_empty()) {
+            return;
+        }
+        if let Some(click) = self.world_click(px) {
+            lock(&self.shared.clicks).push(click);
+        }
+    }
+
+    /// The events of the clicks the logic evaluated: the unit response,
+    /// and the end of a target mode.
+    fn context_events(&mut self, events: Vec<context::Event>) {
+        for event in events {
+            if !event.kinds.is_empty() {
+                if let Some(voice) = event.hint.voice() {
+                    self.order_voice(voice);
+                }
+            }
+            if event.command_done
+                && self.gui_command.as_ref().map(|(p, _)| *p) == event.click.command
+            {
+                self.gui_command = None;
+            }
+            self.context_log.push(event);
+        }
+    }
+
+    fn stop(&self) {
+        if let Some(m) = self.message(MSG_DO_STOP) {
+            self.send(m);
+        }
+    }
+
+    /// A command bar button pressed, as `ControlBar::processCommandUI`
+    /// turns it into a message (or the placement mode).
+    fn press_button(&mut self, index: usize) {
+        let Some(bar) = self.bar().cloned() else {
+            return;
+        };
+        let Some(button) = bar.buttons.get(index) else {
+            return;
+        };
+        if !button.enabled {
+            return;
+        }
+        match button.action {
+            Action::Construct { plan, template_id } => {
+                self.placement = Some(Placement::new(
+                    plan,
+                    template_id,
+                    bar.object,
+                    button.view_angle,
+                ));
+                self.mouse_moved();
+            }
+            Action::Build { template_id, .. } => {
+                // `pu->requestUniqueUnitID()`: the client's next id.
+                let next = self.production_ids.entry(bar.object).or_insert(0);
+                let id = (*next).max(bar.next_production_id);
+                *next = id.wrapping_add(1);
+                if let Some(mut m) = self.message(MSG_QUEUE_UNIT_CREATE) {
+                    m.append_integer_argument(i32::from(template_id));
+                    m.append_integer_argument(id as i32);
+                    self.send(m);
+                }
+            }
+            Action::Upgrade { key } => {
+                if let Some(mut m) = self.message(MSG_QUEUE_UPGRADE) {
+                    m.append_object_id_argument(bar.object);
+                    m.append_integer_argument(key as i32);
+                    self.send(m);
+                }
+            }
+            Action::Sell => {
+                if let Some(m) = self.message(MSG_SELL) {
+                    self.send(m);
+                }
+            }
+            Action::CancelConstruct => {
+                if let Some(m) = self.message(MSG_DOZER_CANCEL_CONSTRUCT) {
+                    self.send(m);
+                }
+            }
+            Action::Stop => self.stop(),
+            Action::Target { button: b } => {
+                // `setGUICommand`: the next left click is the target.
+                self.attack_armed = false;
+                self.gui_command = Some((
+                    Pending {
+                        button: b,
+                        source: bar.object,
+                    },
+                    button.label.clone(),
+                ));
+            }
+            Action::AttackMove => self.attack_armed = true,
+            Action::Other => {}
+            Action::SpecialPower { .. }
+            | Action::Evacuate
+            | Action::Exit { .. }
+            | Action::HackInternet
+            | Action::ToggleOvercharge
+            | Action::SwitchWeapon { .. }
+            | Action::FireWeapon { .. } => {
+                let Some(human) = *lock(&self.shared.human) else {
+                    return;
+                };
+                if let Some(m) = controlbar::button_message(&button.action, bar.object, human) {
+                    self.send(m);
+                }
+            }
+        }
+    }
+
+    /// A right click on a queued item: `MSG_CANCEL_UNIT_CREATE` or
+    /// `MSG_CANCEL_UPGRADE`.
+    fn cancel_queued(&mut self, index: usize) {
+        let Some(item) = self.bar().and_then(|b| b.queue.get(index)).cloned() else {
+            return;
+        };
+        let message = match item.upgrade_key {
+            Some(key) => self.message(MSG_CANCEL_UPGRADE).map(|mut m| {
+                m.append_integer_argument(key as i32);
+                m
+            }),
+            None => self.message(MSG_CANCEL_UNIT_CREATE).map(|mut m| {
+                m.append_integer_argument(item.production_id as i32);
+                m
+            }),
+        };
+        if let Some(m) = message {
+            self.send(m);
+        }
+    }
+
+    /// The placement follows the mouse; anchored, the mouse turns it.
+    fn mouse_moved(&mut self) {
+        let cursor = self.cursor;
+        // The cursor's hint, evaluated by the logic thread.
+        let hover = (self.placement.is_none()
+            && self.hud_hit(cursor).is_none()
+            && self.radar_point(cursor).is_none())
+        .then(|| self.world_click(cursor))
+        .flatten();
+        *lock(&self.shared.hover) = hover;
+        let ground = self.ground(cursor);
+        let Some(placement) = &mut self.placement else {
+            return;
+        };
+        match placement.anchor {
+            None => placement.at = ground,
+            Some(anchor) => {
+                if let Some(g) = ground {
+                    if flat(g, anchor) > 8.0 {
+                        placement.angle = (g[1] - anchor[1]).atan2(g[0] - anchor[0]);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The placement's latest answer, if it is for the current site.
+    fn placement_answer(&self) -> Option<&Answer> {
+        let query = self.placement.as_ref()?.query()?;
+        self.latest
+            .as_ref()?
+            .placement
+            .as_ref()
+            .filter(|a| a.query == query)
+    }
+
+    /// `PlaceEventTranslator`'s release: a legal site sends
+    /// `MSG_DOZER_CONSTRUCT(templateID, location, angle)` and leaves
+    /// placement; an illegal one unhooks the anchor to try again.
+    fn place(&mut self) {
+        let Some(placement) = self.placement.clone() else {
+            return;
+        };
+        let Some(query) = placement.query() else {
+            return;
+        };
+        let legal = self.placement_answer().is_some_and(|a| a.legal);
+        // `canMakeUnit` again: the money may have gone meanwhile.
+        let affordable = self.bar().is_some_and(|b| {
+            b.object == placement.builder
+                && b.buttons.iter().any(|button| {
+                    button.enabled
+                        && button.action
+                            == Action::Construct {
+                                plan: placement.plan,
+                                template_id: placement.template_id,
+                            }
+                })
+        });
+        if !(legal && affordable) {
+            if let Some(p) = &mut self.placement {
+                p.anchor = None;
+            }
+            self.mouse_moved();
+            return;
+        }
+        if let Some(mut m) = self.message(MSG_DOZER_CONSTRUCT) {
+            m.append_integer_argument(i32::from(placement.template_id));
+            m.append_location_argument(query.pos);
+            m.append_real_argument(query.angle);
+            self.send(m);
+        }
+        self.placement = None;
+    }
+
+    fn left_down(&mut self) {
+        let px = self.cursor;
+        if self.ended.is_some() {
+            return;
+        }
+        if self.placement.is_none() {
+            if let Some(p) = self.radar_point(px) {
+                // Without a radar the window eats the click (`LeftHUDInput`).
+                if self.has_radar() {
+                    self.radar_left(p);
+                }
+                return;
+            }
+        }
+        if let Some(hit) = self.hud_hit(px) {
+            if let Hit::Button(i) = hit {
+                self.press_button(i);
+            }
+            return;
+        }
+        if let Some(p) = &mut self.placement {
+            p.anchor = p.at;
+            return;
+        }
+        self.drag = Some(px);
+    }
+
+    fn left_up(&mut self) {
+        if self.placement.as_ref().is_some_and(|p| p.anchor.is_some()) {
+            self.place();
+            return;
+        }
+        if let Some(start) = self.drag.take() {
+            let end = self.cursor;
+            if (start[0] - end[0]).abs() + (start[1] - end[1]).abs() <= 6.0 {
+                self.left_click(end);
+            } else {
+                self.box_select(start, end);
+            }
+        }
+    }
+
+    fn right_down(&mut self) {
+        if self.placement.take().is_some() || self.ended.is_some() {
+            return;
+        }
+        let px = self.cursor;
+        if let Some(p) = self.radar_point(px) {
+            if self.has_radar() {
+                self.radar_right(p);
+            }
+            return;
+        }
+        match self.hud_hit(px) {
+            Some(Hit::Queue(i)) => self.cancel_queued(i),
+            Some(_) => {}
+            None => self.right_click(px),
+        }
+    }
+
+    /// Moves the mouse to `px` and clicks there, as a person would.
+    fn click_at(&mut self, px: [f32; 2]) {
+        self.cursor = px;
+        self.mouse_moved();
+        self.left_down();
+        self.left_up();
+    }
+
+    fn screen_point(&self, view: &View, p: Vec3) -> Option<[f32; 2]> {
+        let px = view.project(p)?;
+        let on_screen = (0.0..view.width).contains(&px[0]) && (30.0..view.height).contains(&px[1]);
+        (on_screen && self.hud_hit(px).is_none() && self.radar_point(px).is_none()).then_some(px)
+    }
+
+    /// The scripted check: click the dozer and move it; then build the
+    /// power structure with it, queue a unit at the command centre, and
+    /// check both are made and the money went down.
+    fn autotest_step(&mut self) {
+        let (Some(view), Some(latest)) = (self.view(), self.latest.as_ref()) else {
+            return;
+        };
+        let Some(test) = self.autotest.as_ref() else {
+            return;
+        };
+        if self.capture.is_some() {
+            return;
+        }
+        let frame = latest.frame;
+        let mine = |pred: &dyn Fn(&PickObject) -> bool| -> Vec<PickObject> {
+            latest
+                .objects
+                .iter()
+                .filter(|o| o.own && pred(o))
+                .cloned()
+                .collect()
+        };
+        let money = latest.money;
+        let selected = latest.selected.clone();
+        let bar = latest.bar.clone();
+        let computer = latest.computer.clone();
+        let answer = self.placement_answer().cloned();
+        let mut click = None;
+        let mut right = None;
+        let mut press = None;
+        let mut capture = None;
+        let mut moved = None;
+        let mut built = None;
+        let mut move_cursor = None;
+        let mut team = None;
+        let mut deselect = false;
+        let mut radar_click: Option<[f32; 2]> = None;
+        let mut camera_back = false;
+        let next = match test.phase.clone() {
+            Phase::Select if frame >= 15 => {
+                let unit = mine(&|o| o.selectable && !o.structure)
+                    .into_iter()
+                    .max_by_key(|o| o.dozer);
+                match unit.and_then(|u| self.screen_point(&view, u.center).map(|px| (u, px))) {
+                    Some((unit, px)) => {
+                        eprintln!(
+                            "autotest: clicking {}unit {} at pixel {:.0},{:.0}",
+                            if unit.dozer { "dozer " } else { "" },
+                            unit.id,
+                            px[0],
+                            px[1]
+                        );
+                        click = Some(px);
+                        Phase::WaitSelected {
+                            id: unit.id,
+                            since: frame,
+                        }
+                    }
+                    None => Phase::Shot(Err("no own unit on screen to select".into())),
+                }
+            }
+            Phase::WaitSelected { id, since } => {
+                if selected.contains(&id) {
+                    let unit = latest.objects.iter().find(|o| o.id == id);
+                    let target = unit
+                        .and_then(|u| view.project(u.position))
+                        .map(|p| [p[0] + 220.0, p[1] - 60.0])
+                        .filter(|p| self.hud_hit(*p).is_none());
+                    match (unit, target) {
+                        (Some(unit), Some(px)) => {
+                            eprintln!(
+                                "autotest: unit {id} selected at frame {frame}; right-clicking {:.0},{:.0}",
+                                px[0], px[1]
+                            );
+                            right = Some(px);
+                            Phase::Moving {
+                                id,
+                                start: unit.position,
+                                dest: self.ground(px).unwrap_or(unit.position),
+                                ordered: frame,
+                            }
+                        }
+                        _ => Phase::Shot(Err("no ground beside the unit to click".into())),
+                    }
+                } else if frame > since + 60 {
+                    Phase::Shot(Err(format!("unit {id} was not selected after 60 frames")))
+                } else {
+                    test.phase.clone()
+                }
+            }
+            Phase::Moving {
+                id,
+                start,
+                dest,
+                ordered,
+            } if frame >= ordered + test.frames => {
+                let now = latest
+                    .objects
+                    .iter()
+                    .find(|o| o.id == id)
+                    .map(|o| o.position);
+                let distance = now.map_or(0.0, |p| flat(p, start));
+                let closer = now.map_or(0.0, |p| flat(start, dest) - flat(p, dest));
+                let before = test.computer_start.clone().unwrap_or_default();
+                let computer_moved = computer.iter().any(|(cid, p)| {
+                    before
+                        .iter()
+                        .find(|(b, _)| b == cid)
+                        .is_none_or(|(_, q)| flat(*p, *q) > 5.0)
+                });
+                let report = format!(
+                    "unit {id} moved {distance:.1} ({closer:.1} closer to the target) in {} frames; computer objects {} -> {}{}",
+                    frame - ordered,
+                    before.len(),
+                    computer.len(),
+                    if computer_moved { ", the computer is acting" } else { "" },
+                );
+                eprintln!("autotest: {report}");
+                if distance > 20.0 && closer > 20.0 && computer_moved {
+                    moved = Some(report);
+                    Phase::PressConstruct {
+                        dozer: id,
+                        since: frame,
+                    }
+                } else {
+                    Phase::Shot(Err(report))
+                }
+            }
+            Phase::PressConstruct { dozer, since } => {
+                let button = bar.as_ref().filter(|b| b.object == dozer).and_then(|b| {
+                    b.buttons.iter().position(|button| {
+                        button.enabled
+                            && button.economy
+                            && matches!(button.action, Action::Construct { .. })
+                    })
+                });
+                match (button, bar.as_ref()) {
+                    (Some(i), Some(b)) => {
+                        let Action::Construct { plan, .. } = b.buttons[i].action else {
+                            unreachable!("a construct button");
+                        };
+                        eprintln!(
+                            "autotest: pressing {} (${}) with ${money}",
+                            b.buttons[i].label, b.buttons[i].cost
+                        );
+                        press = Some(i);
+                        Phase::FindSite {
+                            dozer,
+                            plan,
+                            candidate: 0,
+                        }
+                    }
+                    _ if frame > since + 60 => {
+                        Phase::Shot(Err("the dozer's bar has no power structure to build".into()))
+                    }
+                    _ => test.phase.clone(),
+                }
+            }
+            Phase::FindSite {
+                dozer,
+                plan,
+                candidate,
+            } => {
+                if self.placement.is_none() {
+                    Phase::Shot(Err("pressing the button did not start placement".into()))
+                } else if candidate >= 48 {
+                    Phase::Shot(Err("no legal site found around the dozer".into()))
+                } else {
+                    // Sites on rings around the dozer, tried in turn.
+                    let origin = latest
+                        .objects
+                        .iter()
+                        .find(|o| o.id == dozer)
+                        .map(|o| o.position);
+                    let ring = 70.0 + (candidate / 12) as f32 * 30.0;
+                    let a = (candidate % 12) as f32 / 12.0 * std::f32::consts::TAU;
+                    let site = origin.map(|o| [o[0] + ring * a.cos(), o[1] + ring * a.sin(), o[2]]);
+                    let px = site.and_then(|s| self.screen_point(&view, s));
+                    let current = self.placement.as_ref().and_then(|p| p.at);
+                    match (px, answer) {
+                        (None, _) => Phase::FindSite {
+                            dozer,
+                            plan,
+                            candidate: candidate + 1,
+                        },
+                        (Some(px), answer) => {
+                            let here = current
+                                .is_some_and(|c| self.ground(px).is_some_and(|g| flat(c, g) < 0.5));
+                            if !here {
+                                move_cursor = Some(px);
+                                test.phase.clone()
+                            } else if let Some(a) = answer {
+                                if a.legal {
+                                    eprintln!(
+                                        "autotest: site {:.0},{:.0} is legal",
+                                        a.query.pos[0], a.query.pos[1]
+                                    );
+                                    capture =
+                                        self.screenshot.as_ref().map(|p| suffixed(p, "ghost"));
+                                    Phase::ConfirmSite { plan }
+                                } else {
+                                    Phase::FindSite {
+                                        dozer,
+                                        plan,
+                                        candidate: candidate + 1,
+                                    }
+                                }
+                            } else {
+                                test.phase.clone()
+                            }
+                        }
+                    }
+                }
+            }
+            Phase::ConfirmSite { plan } => {
+                click = Some(self.cursor);
+                eprintln!("autotest: placing at frame {frame}");
+                Phase::Building { plan, since: frame }
+            }
+            Phase::Building { plan, since } => {
+                let site = mine(&|o| o.template == plan);
+                if site.iter().any(|o| !o.under_construction) {
+                    let report =
+                        format!("built structure {} in {} frames", site[0].id, frame - since);
+                    eprintln!("autotest: {report}");
+                    built = Some(report);
+                    Phase::SelectFactory { since: frame }
+                } else if frame > since + 3000 {
+                    Phase::Shot(Err(format!(
+                        "the structure was not finished in 3000 frames ({} placed)",
+                        site.len()
+                    )))
+                } else {
+                    test.phase.clone()
+                }
+            }
+            Phase::SelectFactory { since } => {
+                let cc = mine(&|o| o.command_center).into_iter().next();
+                match (cc, bar.as_ref()) {
+                    (Some(cc), Some(b)) if b.object == cc.id => {
+                        let unit = b.buttons.iter().position(|button| {
+                            button.enabled && matches!(button.action, Action::Build { .. })
+                        });
+                        match unit {
+                            Some(i) => {
+                                let Action::Build { unit, .. } = b.buttons[i].action else {
+                                    unreachable!("a build button");
+                                };
+                                eprintln!(
+                                    "autotest: queueing {} (${}) at the command centre",
+                                    b.buttons[i].label, b.buttons[i].cost
+                                );
+                                press = Some(i);
+                                Phase::Producing {
+                                    factory: cc.id,
+                                    unit,
+                                    before: mine(&|o| o.template == unit).len(),
+                                    since: frame,
+                                    shot: false,
+                                }
+                            }
+                            None => Phase::Shot(Err("the command centre builds nothing".into())),
+                        }
+                    }
+                    (Some(cc), _) if frame <= since + 90 => {
+                        if !selected.contains(&cc.id) {
+                            if let Some(px) = self.screen_point(&view, cc.center) {
+                                click = Some(px);
+                            }
+                        }
+                        test.phase.clone()
+                    }
+                    _ => Phase::Shot(Err("could not select the command centre".into())),
+                }
+            }
+            Phase::Producing {
+                factory,
+                unit,
+                before,
+                since,
+                shot,
+            } => {
+                let now = mine(&|o| o.template == unit).len();
+                let progress = bar
+                    .as_ref()
+                    .filter(|b| b.object == factory)
+                    .and_then(|b| b.queue.first())
+                    .map(|q| q.percent);
+                if !shot && progress.is_some_and(|p| p > 25.0) {
+                    capture = self.screenshot.as_ref().map(|p| suffixed(p, "hud"));
+                    Phase::Producing {
+                        factory,
+                        unit,
+                        before,
+                        since,
+                        shot: true,
+                    }
+                } else if shot && progress.is_none() && now > before {
+                    // Seen in the queue, gone from it and one more unit:
+                    // not a unit some other way made (a GLA stash's free
+                    // worker).
+                    let start = test.money_start.unwrap_or(0);
+                    let report = format!(
+                        "{}; {}; unit made in {} frames ({before} -> {now}); money {start} -> {money}",
+                        test.moved,
+                        test.built,
+                        frame - since
+                    );
+                    eprintln!("autotest: unit made; checking teams and the radar");
+                    if money < start {
+                        Phase::Teams {
+                            factory,
+                            step: 0,
+                            since: frame,
+                            report,
+                        }
+                    } else {
+                        Phase::Shot(Err(report))
+                    }
+                } else if frame > since + 3000 {
+                    Phase::Shot(Err(format!(
+                        "the unit was not made in 3000 frames (queue progress {progress:?})"
+                    )))
+                } else {
+                    test.phase.clone()
+                }
+            }
+            Phase::Teams {
+                factory,
+                step,
+                since,
+                report,
+            } => {
+                let advance = |step| Phase::Teams {
+                    factory,
+                    step,
+                    since: frame,
+                    report: report.clone(),
+                };
+                match step {
+                    _ if frame > since + 90 => Phase::Shot(Err(format!(
+                        "{report}; team/radar step {step} timed out (selected {selected:?})"
+                    ))),
+                    // ctrl+1 with the command centre selected.
+                    0 if selected == [factory] => {
+                        team = Some((1, true));
+                        advance(1)
+                    }
+                    // A click on nothing clears the selection.
+                    1 => {
+                        deselect = true;
+                        advance(2)
+                    }
+                    // 1 selects the team again.
+                    2 if selected.is_empty() => {
+                        team = Some((1, false));
+                        advance(3)
+                    }
+                    3 if selected == [factory] => {
+                        eprintln!("autotest: team 1 made and recalled at frame {frame}");
+                        radar_click = Some(self.extent.map(|e| e / 2.0));
+                        advance(4)
+                    }
+                    4 => {
+                        let target = self.camera.map(|c| c.target).unwrap_or_default();
+                        let centre = self.extent.map(|e| e / 2.0);
+                        let off = (target[0] - centre[0]).hypot(target[1] - centre[1]);
+                        let stayed = self
+                            .autotest_camera
+                            .is_some_and(|c| (target[0] - c[0]).hypot(target[1] - c[1]) < 1.0);
+                        if !latest.has_radar && stayed {
+                            // Without a radar the click is eaten
+                            // (`LeftHUDInput`).
+                            eprintln!("autotest: no radar yet, and the radar click was eaten");
+                            capture = self.screenshot.as_ref().map(|p| suffixed(p, "radar"));
+                            advance(5)
+                        } else if latest.has_radar && off < 2.0 * MAP_XY_FACTOR {
+                            eprintln!(
+                                "autotest: a radar click moved the camera to the map's middle"
+                            );
+                            capture = self.screenshot.as_ref().map(|p| suffixed(p, "radar"));
+                            advance(5)
+                        } else {
+                            Phase::Shot(Err(format!(
+                                "{report}; the radar click left the camera {off:.0} from the middle"
+                            )))
+                        }
+                    }
+                    5 => {
+                        camera_back = true;
+                        Phase::Shot(Ok(format!(
+                            "{report}; team 1 made with ctrl+1 and recalled with 1; radar click {}",
+                            if latest.has_radar {
+                                "moved the camera"
+                            } else {
+                                "eaten without a radar"
+                            }
+                        )))
+                    }
+                    _ => test.phase.clone(),
+                }
+            }
+            other => other,
+        };
+        if let Some(test) = self.autotest.as_mut() {
+            if test.computer_start.is_none() && frame >= 15 {
+                test.computer_start = Some(computer);
+            }
+            if test.money_start.is_none() && frame >= 15 {
+                test.money_start = Some(money);
+            }
+            if let Some(m) = moved {
+                test.moved = m;
+            }
+            if let Some(b) = built {
+                test.built = b;
+            }
+            test.phase = next;
+            if matches!(test.phase, Phase::Shot(_)) {
+                capture = Some(self.screenshot.clone().unwrap_or_default());
+            }
+        }
+        if let Some(px) = move_cursor {
+            self.cursor = px;
+            self.mouse_moved();
+        }
+        if let Some(i) = press {
+            // Through the same hit test a mouse click uses.
+            if let Some(r) = self.layout.buttons.get(i).copied() {
+                self.click_at([r[0] + r[2] / 2.0, r[1] + r[3] / 2.0]);
+            }
+        }
+        if let Some(px) = click {
+            self.click_at(px);
+        }
+        if let Some(px) = right {
+            self.cursor = px;
+            self.right_down();
+        }
+        if let Some((n, ctrl)) = team {
+            // As the keyboard handler does with the modifier held.
+            self.ctrl = ctrl;
+            self.team_key(n);
+            self.ctrl = false;
+        }
+        if deselect {
+            self.select(&[], true);
+        }
+        if let (Some(world), Some(panel)) = (radar_click, self.radar_panel) {
+            self.autotest_camera = self.camera.map(|c| c.target);
+            self.click_at(radar::to_panel(&panel, self.extent, world));
+        }
+        if camera_back {
+            if let (Some(camera), Some(target)) = (&mut self.camera, self.autotest_camera) {
+                camera.target = target;
+            }
+        }
+        self.capture = capture;
+    }
+
+    fn update_title(&mut self) {
+        let (Some(window), Some(latest)) = (&self.window, &self.latest) else {
+            return;
+        };
+        let paused = lock(&self.shared.control).paused;
+        let seconds = latest.frame / 30;
+        let title = format!(
+            "Iron Dunes - skirmish - {}:{:02} - {} selected{}{}{}",
+            seconds / 60,
+            seconds % 60,
+            latest.selected.len(),
+            if self.attack_armed {
+                " - attack-move: click a target"
+            } else {
+                ""
+            },
+            if self.placement.is_some() {
+                " - placing: click to build, wheel turns, right click cancels"
+            } else {
+                ""
+            },
+            match self.ended {
+                Some(outcome) => format!(" - {}", outcome.label()),
+                None if self.stopped.is_some() =>
+                    " - the game has stopped (see the terminal)".into(),
+                None if paused => " - paused".into(),
+                None => String::new(),
+            },
+        );
+        if self.title.as_ref() != Some(&title) {
+            window.set_title(&title);
+            self.title = Some(title);
+        }
+    }
+
+    /// The frame's boxes plus the selection rings and the drag box.
+    fn overlay_boxes(&self) -> Vec<BoxInstance> {
+        let Some(latest) = &self.latest else {
+            return Vec::new();
+        };
+        let mut boxes = latest.drawn.boxes.clone();
+        for o in latest
+            .objects
+            .iter()
+            .filter(|o| latest.selected.contains(&o.id))
+        {
+            let radius = (o.radius * 1.1).max(6.0);
+            ring(&mut boxes, o.position, radius, [0.2, 1.0, 0.3]);
+        }
+        if let Some(a) = self.drag {
+            let b = self.cursor;
+            if (a[0] - b[0]).abs() + (a[1] - b[1]).abs() > 6.0 {
+                let corners = [a, [b[0], a[1]], b, [a[0], b[1]], a];
+                for edge in corners.windows(2) {
+                    for i in 0..24 {
+                        let t = i as f32 / 24.0;
+                        let px = [
+                            edge[0][0] + (edge[1][0] - edge[0][0]) * t,
+                            edge[0][1] + (edge[1][1] - edge[0][1]) * t,
+                        ];
+                        if let Some(p) = self.ground(px) {
+                            boxes.push(BoxInstance {
+                                center: [p[0], p[1], p[2] + 0.5],
+                                half: [1.2, 1.2, 0.5],
+                                angle: 0.0,
+                                colour: [0.85, 1.0, 0.85],
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        boxes
+    }
+
+    /// The HUD: resources, health bars, the placement footprint and the
+    /// command bar.
+    fn hud_frame(&mut self, view: &View, view_proj: &[f32; 16], srgb: bool) -> HudFrame {
+        let mut frame = HudFrame::new(view.width, view.height, srgb);
+        let Some(latest) = &self.latest else {
+            return frame;
+        };
+        if let Some(answer) = self.placement_answer() {
+            let [r, g, b] = placement::tint(answer.legal);
+            frame.world_quad(view_proj, answer.footprint, [r, g, b, 0.35]);
+        }
+        for o in latest
+            .objects
+            .iter()
+            // Not the dead: a wreck or a dying soldier has no bar.
+            .filter(|o| o.health > 0.0 && (o.on_radar || o.own))
+            .filter(|o| (o.own || o.enemy) && (latest.selected.contains(&o.id) || o.health < 0.999))
+        {
+            let top = [o.position[0], o.position[1], o.position[2] + o.height + 4.0];
+            let Some(px) = view.project(top) else {
+                continue;
+            };
+            let w = if o.structure { 48.0 } else { 28.0 };
+            let (x, y) = (px[0] - w / 2.0, px[1] - 8.0);
+            frame.rect(x - 1.0, y - 1.0, w + 2.0, 6.0, [0.0, 0.0, 0.0, 0.8]);
+            frame.rect(x, y, w * o.health, 4.0, health_colour(o.health));
+            // A site shows how far it is built (retail's "Construction: n%").
+            if let Some(percent) = o.construction.filter(|_| o.own) {
+                let text = format!("{percent:.0}%");
+                let tw = HudFrame::text_width(&text, 1.5);
+                frame.rect(
+                    px[0] - tw / 2.0 - 2.0,
+                    y - 15.0,
+                    tw + 4.0,
+                    13.0,
+                    [0.0, 0.0, 0.0, 0.7],
+                );
+                frame.text(
+                    px[0] - tw / 2.0,
+                    y - 13.0,
+                    1.5,
+                    &text,
+                    [1.0, 0.95, 0.6, 1.0],
+                );
+            }
+        }
+        controlbar::draw_resources(
+            &mut frame,
+            view.width,
+            latest.money,
+            latest.power.0,
+            latest.power.1,
+        );
+        self.layout = match &latest.bar {
+            Some(bar) => {
+                let layout = controlbar::layout(bar, view.width, view.height);
+                let hover = controlbar::hit(&layout, self.cursor);
+                controlbar::draw(&mut frame, bar, &layout, hover);
+                layout
+            }
+            None => Layout::default(),
+        };
+        // The radar.
+        let panel = radar::panel(self.extent, view.height);
+        let blips: Vec<Blip> = latest
+            .objects
+            .iter()
+            .filter(|o| (o.own || o.enemy || o.selectable) && o.on_radar)
+            .map(|o| Blip {
+                position: [o.position[0], o.position[1]],
+                colour: o.colour,
+                structure: o.structure,
+                own: o.own,
+            })
+            .collect();
+        let corners = self
+            .camera
+            .map(|c| radar::view_corners(view, c.ground, c.far().min(4000.0)));
+        radar::draw(
+            &mut frame,
+            &panel,
+            self.extent,
+            &blips,
+            corners,
+            latest.has_radar,
+            self.radar_shroud.as_ref(),
+        );
+        self.radar_panel = Some(panel);
+        let over_hud = controlbar::hit(&self.layout, self.cursor).is_some();
+        if !over_hud && self.placement.is_none() {
+            let mode = self.gui_command.as_ref().map(|(_, label)| label.as_str());
+            context::draw_hint(&mut frame, self.cursor, latest.hint, mode);
+        }
+        if let Some(outcome) = latest.outcome {
+            endgame::draw(
+                &mut frame,
+                outcome,
+                view.width,
+                view.height,
+                latest.frame / 30,
+            );
+        }
+        frame
+    }
+
+    /// A redraw, timed for the scripted game's report.
+    fn redraw(&mut self) -> io::Result<()> {
+        let begun = Instant::now();
+        let result = self.draw_frame();
+        let took = begun.elapsed().as_secs_f32();
+        let playing = self.latest.as_ref().is_some_and(|l| l.frame > 60);
+        if let (Some(game), true) = (&mut self.game, playing) {
+            game.redraws += 1;
+            game.redraw_total += took;
+            game.redraw_worst = game.redraw_worst.max(took);
+            game.redraw_slow += u32::from(took > 1.0 / 30.0);
+        }
+        result
+    }
+
+    fn draw_frame(&mut self) -> io::Result<()> {
+        let dt = self.last_redraw.elapsed().as_secs_f32().min(0.1);
+        self.last_redraw = Instant::now();
+        let edge = match (&self.renderer, !self.scripted() && !self.end_check) {
+            (Some(renderer), true) => {
+                let (w, h) = renderer.size();
+                input::edge_scroll(self.cursor, [w as f32, h as f32], self.cursor_inside)
+            }
+            _ => [0.0, 0.0],
+        };
+        if let Some(camera) = &mut self.camera {
+            let rate = camera.height * 1.5 * dt;
+            let held = |k: &str| self.held.contains(k);
+            let (mut right, mut forward) = (edge[0] * rate, edge[1] * rate);
+            if held("left") {
+                right -= rate;
+            }
+            if held("right") {
+                right += rate;
+            }
+            if held("up") {
+                forward += rate;
+            }
+            if held("down") {
+                forward -= rate;
+            }
+            camera.pan(right, forward);
+            if held("q") {
+                camera.yaw -= 1.5 * dt;
+            }
+            if held("e") {
+                camera.yaw += 1.5 * dt;
+            }
+        }
+        *lock(&self.shared.placement) = self.placement.as_ref().and_then(Placement::query);
+        let boxes = self.overlay_boxes();
+        let (Some(view), Some(camera)) = (self.view(), self.camera) else {
+            return Ok(());
+        };
+        let view_proj = camera.view_proj(&view);
+        crate::audio::set_camera(
+            [camera.target[0], camera.target[1], camera.ground],
+            camera.eye(),
+        );
+        if let Some(hud) = self.hud.clone() {
+            let frame = self.hud_frame(&view, &view_proj, hud.srgb());
+            *lock(&hud.frame) = frame;
+        }
+        let capture = self.capture.clone();
+        let Some(renderer) = &mut self.renderer else {
+            return Ok(());
+        };
+        renderer.set_boxes(&boxes);
+        let (right, up) = camera.axes();
+        renderer.set_camera_axes(right, up);
+        let shot = renderer.draw(&view_proj, capture.is_some())?;
+        if let (Some((width, height, pixels)), Some(path)) = (shot, capture) {
+            self.capture = None;
+            if !path.as_os_str().is_empty() {
+                let image = Image {
+                    width,
+                    height,
+                    pixels,
+                };
+                if let Some(parent) = path.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                std::fs::write(&path, image.to_png())?;
+                eprintln!("screenshot written to {}", path.display());
+            }
+            if let Some(test) = &mut self.autotest {
+                if let Phase::Shot(result) = &test.phase {
+                    test.result = Some(result.clone());
+                    lock(&self.shared.control).quit = true;
+                }
+            }
+            if self.end_check && self.ended.is_some() {
+                lock(&self.shared.control).quit = true;
+            }
+            if self.game.as_ref().is_some_and(|g| g.end_shot) {
+                lock(&self.shared.control).quit = true;
+            }
+        }
+        Ok(())
+    }
+
+    fn key_name(key: &Key) -> Option<String> {
+        Some(match key {
+            Key::Named(NamedKey::ArrowLeft) => "left".into(),
+            Key::Named(NamedKey::ArrowRight) => "right".into(),
+            Key::Named(NamedKey::ArrowUp) => "up".into(),
+            Key::Named(NamedKey::ArrowDown) => "down".into(),
+            Key::Character(c) => c.to_lowercase(),
+            _ => return None,
+        })
+    }
+
+    fn key_pressed(&mut self, key: &Key, event_loop: &ActiveEventLoop) {
+        match key {
+            Key::Named(NamedKey::Escape) => {
+                if self.placement.is_some() {
+                    self.placement = None;
+                } else if self.gui_command.is_some() {
+                    self.gui_command = None;
+                } else if self.attack_armed {
+                    self.attack_armed = false;
+                } else {
+                    lock(&self.shared.control).quit = true;
+                    event_loop.exit();
+                }
+            }
+            Key::Named(NamedKey::Space) => {
+                let mut control = lock(&self.shared.control);
+                control.paused = !control.paused;
+            }
+            Key::Named(NamedKey::Home) => {
+                if let Some(camera) = &mut self.camera {
+                    camera.height = self.defaults[3];
+                    camera.yaw = self.defaults[1].to_radians();
+                }
+            }
+            Key::Character(c) => match c.to_lowercase().as_str() {
+                "a" => {
+                    if self.latest.as_ref().is_some_and(|l| !l.selected.is_empty()) {
+                        self.attack_armed = true;
+                    }
+                }
+                "s" => self.stop(),
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+}
+
+impl ApplicationHandler for App {
+    fn exiting(&mut self, _: &ActiveEventLoop) {
+        // The HUD's device handles go with the renderer, before the
+        // surface's window.
+        self.hud = None;
+        self.renderer = None;
+        self.window = None;
+    }
+
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.window.is_some() {
+            return;
+        }
+        let attributes = Window::default_attributes()
+            .with_title("Iron Dunes - skirmish")
+            .with_inner_size(LogicalSize::new(1280.0, 800.0));
+        let made = (|| -> io::Result<(Arc<Window>, Renderer)> {
+            let window = Arc::new(
+                event_loop
+                    .create_window(attributes)
+                    .map_err(|e| io::Error::other(e.to_string()))?,
+            );
+            let renderer = Renderer::new(window.clone())?;
+            Ok((window, renderer))
+        })();
+        match made {
+            Ok((window, mut renderer)) => {
+                let (device, queue, format) = renderer.gpu();
+                let hud = Arc::new(Hud::new(device, queue, format));
+                renderer.set_overlay(Box::new(HudOverlay(hud.clone())));
+                window.request_redraw();
+                self.window = Some(window);
+                self.renderer = Some(renderer);
+                self.hud = Some(hud);
+            }
+            Err(error) => self.fail(error, event_loop),
+        }
+    }
+
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, (): ()) {
+        let (map, latest, finished, new_textures, new_models, new_hud_textures) = {
+            let mut status = lock(&self.shared.status);
+            (
+                status.map.take(),
+                status.latest.take(),
+                status.finished.clone(),
+                std::mem::take(&mut status.new_textures),
+                std::mem::take(&mut status.new_models),
+                std::mem::take(&mut status.new_hud_textures),
+            )
+        };
+        if let Some(renderer) = &mut self.renderer {
+            for (id, texture) in &new_textures {
+                renderer.add_texture(*id, texture);
+            }
+            for (id, model) in &new_models {
+                renderer.add_model(*id, model);
+            }
+        }
+        if let Some(hud) = &self.hud {
+            for (id, texture) in &new_hud_textures {
+                hud.add_texture(*id, texture);
+            }
+        }
+        if let (Some(map), Some(renderer)) = (map, &mut self.renderer) {
+            renderer.set_map(&map.mesh, &map.atlas, &map.water);
+            renderer.set_object_lights(map.lights);
+            self.defaults = map.camera;
+            self.camera = Some(Camera {
+                target: map.start,
+                ground: map.ground,
+                height: map.camera[3],
+                yaw: map.camera[1].to_radians(),
+                pitch: map.camera[0].to_radians(),
+            });
+            self.grid = map.grid;
+            self.extent = map.extent;
+            if let Some(hud) = &self.hud {
+                hud.add_texture(radar::TEXTURE, &map.radar);
+            }
+        }
+        if let Some(mut latest) = latest {
+            let events = std::mem::take(&mut latest.events);
+            self.latest = Some(latest);
+            self.context_events(events);
+            // The ghost's models join the frame's while placing.
+            let ghost = self
+                .placement_answer()
+                .map(|a| (a.models.clone(), a.palette.clone()));
+            if let (Some(renderer), Some(latest)) = (&mut self.renderer, &self.latest) {
+                let drawn = &latest.drawn;
+                match ghost {
+                    Some((ghost, bones)) if !ghost.is_empty() => {
+                        // The ghost's bones follow the frame's.
+                        let base = drawn.palette.len() as u32;
+                        let mut models = drawn.models.clone();
+                        models.extend(ghost.into_iter().map(|m| ModelInstance {
+                            bone_base: m.bone_base + base,
+                            ..m
+                        }));
+                        let mut palette = drawn.palette.clone();
+                        palette.extend(bones);
+                        renderer.set_models(&models, &palette);
+                    }
+                    _ => renderer.set_models(&drawn.models, &drawn.palette),
+                }
+                renderer.set_sprites(&drawn.sprites);
+                renderer.set_shroud((drawn.shroud.width > 0).then_some(&drawn.shroud));
+            }
+            // The radar's shroud texture, when the shroud has changed.
+            if let (Some(hud), Some(latest)) = (&self.hud, &self.latest) {
+                if self.radar_shroud.as_ref() != Some(&latest.radar_shroud) {
+                    hud.add_texture(radar::SHROUD_TEXTURE, &latest.radar_shroud.texture());
+                    self.radar_shroud = Some(latest.radar_shroud.clone());
+                }
+            }
+            // A placement whose builder is gone ends.
+            if let (Some(p), Some(latest)) = (&self.placement, &self.latest) {
+                if !latest.objects.iter().any(|o| o.id == p.builder) {
+                    self.placement = None;
+                }
+            }
+            let outcome = self.latest.as_ref().and_then(|l| l.outcome);
+            if let (Some(outcome), None) = (outcome, self.ended) {
+                self.ended = Some(outcome);
+                self.placement = None;
+                self.attack_armed = false;
+                eprintln!("the game is over: {}", outcome.label());
+            }
+            if self.ended.is_none() {
+                self.autotest_step();
+            }
+            self.game_step();
+        }
+        // `--debug-kill-enemy` saves the picture once the logic has run
+        // its grace frames.
+        if self.end_check
+            && !self.end_captured
+            && self.ended.is_some()
+            && lock(&self.shared.status).grace_done
+        {
+            self.end_captured = true;
+            self.capture = Some(self.screenshot.clone().unwrap_or_default());
+        }
+        if let (Some(message), Some(game)) = (&finished, &mut self.game) {
+            // The logic stopped under the scripted game: that is its end.
+            if game.done.is_none() {
+                let frame = self.latest.as_ref().map_or(0, |l| l.frame);
+                game.done = Some(game.report(frame, &format!("the logic stopped ({message})")));
+                game.end_shot = true;
+                self.capture = Some(
+                    self.screenshot
+                        .as_ref()
+                        .map(|p| suffixed(p, "end"))
+                        .unwrap_or_default(),
+                );
+            }
+        }
+        if let Some(message) = finished {
+            if self.ended.is_none() && self.stopped.is_none() {
+                // The logic is gone before a result: say so, as the picture
+                // would otherwise just freeze.
+                eprintln!("the game has stopped: {message}");
+                self.stopped = Some(message.clone());
+            }
+            if self.autotest.as_ref().is_some_and(|t| t.result.is_none()) {
+                self.fail(
+                    io::Error::other(format!("the game ended before the autotest: {message}")),
+                    event_loop,
+                );
+                return;
+            }
+            if self.end_check && self.ended.is_none() {
+                self.fail(
+                    io::Error::other(format!(
+                        "the logic stopped before the game ended: {message}"
+                    )),
+                    event_loop,
+                );
+                return;
+            }
+        }
+        self.update_title();
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        match event {
+            WindowEvent::CloseRequested => {
+                lock(&self.shared.control).quit = true;
+                event_loop.exit();
+            }
+            WindowEvent::RedrawRequested => {
+                if let Err(error) = self.redraw() {
+                    self.fail(error, event_loop);
+                    return;
+                }
+                if lock(&self.shared.control).quit {
+                    event_loop.exit();
+                    return;
+                }
+                self.update_title();
+                if let Some(window) = &self.window {
+                    window.request_redraw();
+                }
+            }
+            WindowEvent::Resized(size) => {
+                if let Some(renderer) = &mut self.renderer {
+                    renderer.resize(size.width, size.height);
+                }
+            }
+            WindowEvent::ModifiersChanged(modifiers) => {
+                self.shift = modifiers.state().shift_key();
+                self.ctrl = modifiers.state().control_key();
+                // `BEGIN_WAYPOINTS`/`END_WAYPOINTS` are Alt down and up
+                // (`CommandMap.ini`).
+                self.alt = modifiers.state().alt_key();
+                self.mouse_moved();
+            }
+            WindowEvent::CursorEntered { .. } => self.cursor_inside = true,
+            WindowEvent::CursorLeft { .. } => self.cursor_inside = false,
+            // The autotest drives the mouse itself.
+            WindowEvent::CursorMoved { position, .. } if !self.scripted() => {
+                self.cursor_inside = true;
+                self.cursor = [position.x as f32, position.y as f32];
+                self.mouse_moved();
+            }
+            WindowEvent::MouseInput { state, button, .. } if !self.scripted() => {
+                match (button, state) {
+                    (MouseButton::Left, ElementState::Pressed) => self.left_down(),
+                    (MouseButton::Left, ElementState::Released) => self.left_up(),
+                    (MouseButton::Right, ElementState::Pressed) => self.right_down(),
+                    _ => {}
+                }
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let notches = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => y,
+                    MouseScrollDelta::PixelDelta(p) => p.y as f32 / 60.0,
+                };
+                if let Some(p) = &mut self.placement {
+                    p.angle += notches * 15f32.to_radians();
+                } else if let Some(camera) = &mut self.camera {
+                    camera.height = (camera.height / 1.15f32.powf(notches))
+                        .clamp(self.defaults[2] * 0.25, self.defaults[3] * 8.0);
+                }
+            }
+            WindowEvent::KeyboardInput { event, .. } => {
+                let name = Self::key_name(&event.logical_key);
+                match event.state {
+                    ElementState::Pressed => {
+                        if let Some(name) = name {
+                            self.held.insert(name);
+                        }
+                        if event.repeat {
+                            return;
+                        }
+                        // Team digits and ctrl+A go by the key's position,
+                        // so shift and ctrl do not change what they are.
+                        let code = match event.physical_key {
+                            PhysicalKey::Code(code) => Some(code),
+                            PhysicalKey::Unidentified(_) => None,
+                        };
+                        if let Some(team) = code.and_then(digit_key) {
+                            if self.ended.is_none() {
+                                self.team_key(team);
+                            }
+                        } else if self.ctrl && code == Some(KeyCode::KeyA) {
+                            if self.ended.is_none() {
+                                self.select_all();
+                            }
+                        } else {
+                            self.key_pressed(&event.logical_key, event_loop);
+                        }
+                    }
+                    ElementState::Released => {
+                        if let Some(name) = name {
+                            self.held.remove(&name);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+pub fn play(args: PlayArgs) -> io::Result<()> {
+    let event_loop = EventLoop::<()>::with_user_event()
+        .build()
+        .map_err(|e| io::Error::other(format!("opening the display: {e}")))?;
+    let proxy = event_loop.create_proxy();
+    let shared = Arc::new(Shared {
+        control: Mutex::new(Control {
+            paused: false,
+            quit: false,
+            speed: args.speed,
+        }),
+        status: Mutex::new(Status::default()),
+        orders: Mutex::new(Vec::new()),
+        human: Mutex::new(None),
+        placement: Mutex::new(None),
+        voices: VoiceQueue::default(),
+        clicks: Mutex::new(Vec::new()),
+        hover: Mutex::new(None),
+    });
+    let autotest = args.autotest.map(|frames| Autotest {
+        frames,
+        phase: Phase::Select,
+        computer_start: None,
+        moved: String::new(),
+        money_start: None,
+        built: String::new(),
+        result: None,
+    });
+    let game = args
+        .game_test
+        .map(|limit| game::GameTest::new(limit, args.speed));
+    let screenshot = args.screenshot.clone();
+    let end_check = args.debug_kill_enemy.is_some();
+    let args_autotest = args.autotest.is_some();
+    let args_audio = args.audio || args.audio_wav.is_some();
+    let worker = {
+        let shared = shared.clone();
+        std::thread::Builder::new()
+            .name("logic".into())
+            .stack_size(256 << 20)
+            .spawn(move || {
+                let _guard = PanicGuard {
+                    shared: shared.clone(),
+                    proxy: proxy.clone(),
+                };
+                let result = run_logic(&args, &shared, &proxy);
+                let message = match &result {
+                    Ok(summary) => summary.clone(),
+                    Err(error) => format!("error: {error}"),
+                };
+                lock(&shared.status).finished = Some(message);
+                let _ = proxy.send_event(());
+                result
+            })?
+    };
+    let mut app = App {
+        shared: shared.clone(),
+        window: None,
+        renderer: None,
+        hud: None,
+        camera: None,
+        defaults: [37.5, 0.0, 120.0, 310.0],
+        grid: HeightGrid::default(),
+        latest: None,
+        cursor: [0.0, 0.0],
+        drag: None,
+        shift: false,
+        attack_armed: false,
+        placement: None,
+        layout: Layout::default(),
+        production_ids: HashMap::new(),
+        held: HashSet::new(),
+        last_redraw: Instant::now(),
+        title: None,
+        error: None,
+        autotest,
+        stopped: None,
+        game,
+        screenshot,
+        capture: None,
+        ctrl: false,
+        cursor_inside: false,
+        double_click: DoubleClick::default(),
+        started: Instant::now(),
+        extent: [1.0, 1.0],
+        radar_panel: None,
+        radar_shroud: None,
+        // The audio engine (`audio/*`) plugs in here; the autotest logs
+        // the calls.
+        voices: if args_audio {
+            Some(Box::new(shared.voices.clone()))
+        } else if args_autotest {
+            Some(Box::new(VoiceEcho::default()))
+        } else {
+            None
+        },
+        end_check,
+        autotest_camera: None,
+        ended: None,
+        end_captured: false,
+        gui_command: None,
+        alt: false,
+        context_log: Vec::new(),
+    };
+    event_loop
+        .run_app(&mut app)
+        .map_err(|e| io::Error::other(e.to_string()))?;
+    lock(&shared.control).quit = true;
+    let logic = worker
+        .join()
+        .map_err(|_| io::Error::other("the logic thread panicked"))?;
+    if let Some(error) = app.error {
+        return Err(error);
+    }
+    eprintln!("{}", logic?);
+    if end_check {
+        return match app.ended {
+            Some(Outcome::Victory) => {
+                eprintln!("debug: the game ended in VICTORY");
+                Ok(())
+            }
+            other => Err(io::Error::other(format!(
+                "debug: expected VICTORY, the game ended with {other:?}"
+            ))),
+        };
+    }
+    if let Some(game) = app.game {
+        return match game.done {
+            Some(report) => {
+                eprintln!("game-test finished: {report}");
+                Ok(())
+            }
+            None => Err(io::Error::other("game-test: quit before the game ended")),
+        };
+    }
+    match app.autotest.map(|t| t.result) {
+        None => Ok(()),
+        Some(Some(Ok(report))) => {
+            eprintln!("autotest passed: {report}");
+            Ok(())
+        }
+        Some(Some(Err(report))) => Err(io::Error::other(format!("autotest failed: {report}"))),
+        Some(None) => Err(io::Error::other("autotest failed: quit before it finished")),
+    }
+}

@@ -15,6 +15,8 @@ pub mod bridge;
 pub mod build_assistant;
 pub mod capture;
 pub mod checkpoint;
+pub mod client;
+pub mod client_action;
 pub mod collide;
 pub mod command_button;
 pub mod command_list;

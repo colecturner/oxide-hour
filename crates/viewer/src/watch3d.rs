@@ -6,14 +6,19 @@
 //! `MaxCameraHeight` from `GameData.ini`, a 50 degree horizontal field of
 //! view).
 
-use crate::models::{Model, ModelInstance, ModelLibrary, TextureData};
-use crate::render3d::{look_at, mul, perspective, BoxInstance, ObjectLights, Renderer};
+use crate::animate::{turret_angles, turret_captures, Animator};
+use crate::effects::{model_root, Effects};
+use crate::models::{Model, ModelInstance, ModelLibrary, Rows, Shown, TextureData};
+use crate::particles::{Shader as ParticleShader, Sprite};
+use crate::render3d::{look_at, mul, perspective, BoxInstance, ObjectLights, Renderer, Shroud};
 use crate::terrain3d::{build_mesh, Atlas, Mesh, Tiles};
 use iron_dunes_data::thing::{GEOMETRY_NAMES, KIND_OF_NAMES};
 use iron_dunes_formats::ini::LoadType;
 use iron_dunes_formats::vfs::FileSystem;
-use iron_dunes_logic::art::{model_condition, orientation_rotation};
+use iron_dunes_logic::art::model_condition;
 use iron_dunes_logic::object::{NewObjectContext, ObjectList, OBJECT_STATUS_DESTROYED};
+use iron_dunes_logic::partition::CellShroudStatus;
+use iron_dunes_logic::player::PlayerType;
 use iron_dunes_map::height_map::WorldHeightMap;
 use iron_dunes_tools::headless::InstallPaths;
 use iron_dunes_tools::replay::{run_replay_observed, ReplayOptions};
@@ -26,7 +31,7 @@ use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, MouseScrollDelta, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::{Key, NamedKey};
 use winit::window::{Window, WindowId};
 
@@ -38,6 +43,17 @@ pub struct Watch3dArgs {
     pub height: Option<f32>,
     pub screenshot_after: Option<u32>,
     pub screenshot: Option<PathBuf>,
+    /// Where the camera looks first, in world units.
+    pub at: Option<[f32; 2]>,
+    /// A video of every frame from `from` to `until`, through ffmpeg.
+    pub record: Option<PathBuf>,
+    /// The last frame run.
+    pub until: Option<u32>,
+    /// Whose shroud is drawn: the first human player by default.
+    pub player: Option<usize>,
+    /// Play the game's sounds (`--audio`), and record them (`--audio-wav`).
+    pub audio: bool,
+    pub audio_wav: Option<PathBuf>,
 }
 
 /// The camera's settings from `GameData`, in degrees and world units.
@@ -70,14 +86,100 @@ struct Control {
     quit: bool,
 }
 
+/// A frame for the window.
+#[derive(Default)]
+struct DrawnFrame {
+    frame: u32,
+    boxes: Vec<BoxInstance>,
+    models: Vec<ModelInstance>,
+    /// The model instances' bone palette.
+    palette: Vec<Rows>,
+    sprites: Vec<Sprite>,
+    shroud: Shroud,
+}
+
 #[derive(Default)]
 struct Status {
     map: Option<MapData>,
-    latest: Option<(u32, Vec<BoxInstance>, Vec<ModelInstance>)>,
+    latest: Option<DrawnFrame>,
     /// Models and textures loaded since the window last took them.
     new_models: Vec<(u32, Model)>,
     new_textures: Vec<(u32, TextureData)>,
     finished: Option<String>,
+    /// The last frame the window recorded.
+    recorded: Option<u32>,
+    /// A frame the window is done with, for its memory.
+    spare: Option<DrawnFrame>,
+}
+
+/// `--record`: frames piped to ffmpeg as raw RGB.
+struct Recorder {
+    path: PathBuf,
+    child: Option<std::process::Child>,
+    size: (usize, usize),
+    last: Option<u32>,
+}
+
+impl Recorder {
+    fn write(&mut self, width: usize, height: usize, rgb: &[u8]) -> io::Result<()> {
+        use std::io::Write;
+        if self.child.is_none() {
+            self.size = (width, height);
+            if let Some(parent) = self.path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let child = std::process::Command::new("ffmpeg")
+                .args([
+                    "-y",
+                    "-loglevel",
+                    "error",
+                    "-f",
+                    "rawvideo",
+                    "-pix_fmt",
+                    "rgb24",
+                ])
+                .args(["-s", &format!("{width}x{height}"), "-r", "30", "-i", "-"])
+                .args(["-c:v", "libx264", "-preset", "medium", "-crf", "20"])
+                .args([
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-vf",
+                    "pad=ceil(iw/2)*2:ceil(ih/2)*2",
+                ])
+                .arg(&self.path)
+                .stdin(std::process::Stdio::piped())
+                .spawn()
+                .map_err(|e| io::Error::other(format!("starting ffmpeg: {e}")))?;
+            self.child = Some(child);
+        }
+        if (width, height) != self.size {
+            return Err(io::Error::other("the window changed size while recording"));
+        }
+        let stdin = self
+            .child
+            .as_mut()
+            .and_then(|c| c.stdin.as_mut())
+            .ok_or_else(|| io::Error::other("ffmpeg's input closed"))?;
+        stdin.write_all(rgb)
+    }
+
+    /// Closes ffmpeg's input and waits for it to write the file.
+    fn finish(&mut self) -> io::Result<()> {
+        let Some(mut child) = self.child.take() else {
+            return Ok(());
+        };
+        drop(child.stdin.take());
+        let status = child.wait()?;
+        if !status.success() {
+            return Err(io::Error::other(format!("ffmpeg failed: {status}")));
+        }
+        eprintln!(
+            "recorded up to frame {} to {}",
+            self.last.unwrap_or(0),
+            self.path.display()
+        );
+        Ok(())
+    }
 }
 
 struct Shared {
@@ -93,9 +195,17 @@ fn other(error: impl std::fmt::Display) -> io::Error {
     io::Error::other(error.to_string())
 }
 
+/// What the client reads from `GameData` besides the camera.
+#[derive(Debug, Clone, Copy)]
+struct ClientData {
+    /// `ClearAlpha`, `FogAlpha` and `ShroudAlpha`.
+    shroud_levels: [u8; 3],
+    particle_scale: f32,
+}
+
 /// `GameData`'s camera fields from `Data\INI\Default\GameData.ini` and
 /// `Data\INI\GameData.ini`; the retail values if they cannot be read.
-fn camera_defaults(fs: &mut FileSystem) -> CameraDefaults {
+fn camera_defaults(fs: &mut FileSystem) -> (CameraDefaults, ClientData) {
     let mut data = iron_dunes_data::GameData::default();
     let mut loaded = false;
     for name in [
@@ -110,20 +220,58 @@ fn camera_defaults(fs: &mut FileSystem) -> CameraDefaults {
         }
     }
     let g = &data.global_data;
+    let client = ClientData {
+        shroud_levels: [g.clear_alpha, g.fog_alpha, g.shroud_alpha],
+        particle_scale: g.particle_scale,
+    };
     if !loaded || g.camera_pitch <= 0.0 || g.max_camera_height <= 0.0 {
-        return CameraDefaults {
+        let camera = CameraDefaults {
             pitch: 37.5,
             yaw: 0.0,
             min_height: 120.0,
             max_height: 310.0,
         };
+        let client = ClientData {
+            shroud_levels: [255, 127, 0],
+            particle_scale: 1.0,
+        };
+        return (camera, client);
     }
-    CameraDefaults {
+    let camera = CameraDefaults {
         pitch: g.camera_pitch,
         yaw: g.camera_yaw,
         min_height: g.min_camera_height,
         max_height: g.max_camera_height,
-    }
+    };
+    (camera, client)
+}
+
+/// The first human player, else player 1.
+fn default_player(ctx: &NewObjectContext<'_>) -> usize {
+    ctx.players
+        .players
+        .iter()
+        .position(|p| p.player_type == PlayerType::Human)
+        .unwrap_or(1)
+}
+
+/// The player's shroud over the partition cells (`W3DDisplay::setShroudLevel`).
+fn player_shroud(list: &ObjectList, player: usize, levels: [u8; 3], out: &mut Shroud) {
+    let p = &list.partition;
+    out.width = p.cell_count[0].max(0) as u32;
+    out.height = p.cell_count[1].max(0) as u32;
+    out.cell_size = p.cell_size;
+    out.levels.clear();
+    out.levels.extend(p.cells.iter().map(|c| {
+        if player >= c.shroud.len() {
+            return levels[0];
+        }
+        match c.shroud_status(player) {
+            CellShroudStatus::Clear => levels[0],
+            CellShroudStatus::Fogged => levels[1],
+            CellShroudStatus::Shrouded => levels[2],
+        }
+    }));
 }
 
 /// The water sheet: two triangles over each cell whose centre is
@@ -202,20 +350,54 @@ fn object_lights(map: &WorldHeightMap) -> ObjectLights {
     }
 }
 
-/// Every drawn object: its models where they load, else its box.
-fn drawables(
+/// Runs one logic frame of every drawn object's animation.
+fn animate_frame(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     fs: &mut FileSystem,
     library: &mut ModelLibrary,
-) -> (Vec<BoxInstance>, Vec<ModelInstance>) {
-    let mut models = Vec::with_capacity(list.registered.len());
+    animator: &mut Animator,
+) {
+    for &index in &list.registered {
+        let object = &list.objects[index];
+        if object.status & OBJECT_STATUS_DESTROYED != 0 || object.contained_by.is_some() {
+            continue;
+        }
+        let condition = model_condition(list, ctx, index).unwrap_or(object.module_conditions);
+        animator.update_object(list, ctx, fs, library, index, condition);
+    }
+    animator.end_frame();
+}
+
+/// Every drawn object into `out`: its models where they load, a small
+/// billboard for a projectile without one, else its box. Each model's
+/// posed bones go to the palette.
+fn drawables(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    library: &ModelLibrary,
+    animator: &Animator,
+    effects: &Effects,
+    flare: Option<u32>,
+    out_frame: &mut DrawnFrame,
+) {
+    let DrawnFrame {
+        boxes: out,
+        models,
+        palette,
+        sprites,
+        ..
+    } = out_frame;
+    out.clear();
+    models.clear();
+    palette.clear();
+    sprites.clear();
     let structure = kind_bit("STRUCTURE");
     let projectile = kind_bit("PROJECTILE");
     let shrub = kind_bit("SHRUBBERY") | kind_bit("OPTIMIZED_TREE");
     let box_geometry = GEOMETRY_NAMES.iter().position(|n| *n == "BOX");
     let sphere_geometry = GEOMETRY_NAMES.iter().position(|n| *n == "SPHERE");
-    let mut out = Vec::with_capacity(list.registered.len());
+    let mut captures = Vec::new();
     for &index in &list.registered {
         let object = &list.objects[index];
         if object.status & OBJECT_STATUS_DESTROYED != 0 || object.contained_by.is_some() {
@@ -242,31 +424,59 @@ fn drawables(
             .get(owner)
             .map_or([150, 150, 150], |p| player_rgb(p.color));
         let mut colour = rgb.map(|c| f32::from(c) / 255.0);
-        let condition = model_condition(list, ctx, index).unwrap_or(object.module_conditions);
-        if let Some(ids) = library.models_for(fs, ctx.things, object.template, condition) {
-            let r = object
-                .rotation
-                .unwrap_or_else(|| orientation_rotation(object.orientation));
-            let s = if template.asset_scale == 0.0 {
-                1.0
-            } else {
-                template.asset_scale
-            };
-            let p = object.position;
-            let rows = [0, 1, 2].map(|i| [r[i][0] * s, r[i][1] * s, r[i][2] * s, p[i]]);
-            for &model in ids {
+        if let Some(anim) = animator.object(object.id) {
+            let mut failed = false;
+            let mut any = false;
+            let angles = turret_angles(list, index);
+            for (module, m) in anim.modules.iter().enumerate() {
+                let model = match m.shown {
+                    Shown::Model(model) => model,
+                    Shown::Failed => {
+                        failed = true;
+                        continue;
+                    }
+                    Shown::Nothing => continue,
+                };
+                any = true;
+                let Some(state) = m.state else { continue };
+                let info = library.state_info(object.template, module, state);
+                let rows = model_root(list, ctx, library, index, module, state);
+                captures.clear();
+                if let Some(info) = info {
+                    turret_captures(info, library.skeleton(model), ctx, angles, &mut captures);
+                }
+                let bone_base = palette.len() as u32;
+                let played = m.play.map(|play| (library.anim(play.anim), play.frame));
+                library
+                    .skeleton(model)
+                    .pose(&rows, played, &captures, palette);
                 models.push(ModelInstance {
                     model,
-                    rows,
+                    bone_base,
                     house: colour,
+                });
+            }
+            if any || !failed {
+                continue;
+            }
+        }
+        if kind & projectile != 0 {
+            // A projectile whose draw states run particle systems shows
+            // those; any other gets a small flare.
+            if !effects.has_state_systems(object.id) {
+                sprites.push(Sprite {
+                    pos: object.position,
+                    size: 5.0,
+                    colour: [1.0, 0.85, 0.55, 1.0],
+                    angle: 0.0,
+                    ground_aligned: false,
+                    texture: flare,
+                    shader: ParticleShader::Additive,
                 });
             }
             continue;
         }
-        let (half, z) = if kind & projectile != 0 {
-            colour = [1.0, 0.92, 0.45];
-            ([1.2, 1.2, 1.2], object.position[2] - 1.2)
-        } else if kind & shrub != 0 {
+        let (half, z) = if kind & shrub != 0 {
             colour = [0.2, 0.32, 0.16];
             (
                 [
@@ -290,7 +500,20 @@ fn drawables(
             colour,
         });
     }
-    (out, models)
+    effects.particles.sprites(sprites);
+}
+
+/// Where the worker's time goes, for `watch3d`'s closing line.
+#[derive(Default)]
+struct WorkerTimes {
+    frames: u32,
+    animate: Duration,
+    effects: Duration,
+    particles: usize,
+    draws: usize,
+    draw: Duration,
+    instances: usize,
+    bones: usize,
 }
 
 fn run_logic(
@@ -306,11 +529,21 @@ fn run_logic(
     if let Some(root) = &user_data_root {
         fs.set_user_data_root(root.clone());
     }
-    let camera = camera_defaults(&mut fs);
+    let (camera, client) = camera_defaults(&mut fs);
+    let mut audio = crate::audio::start_for_watch(&paths, args.audio, args.audio_wav.clone());
     eprintln!(
         "camera: pitch {} yaw {} height {}..{}",
         camera.pitch, camera.yaw, camera.min_height, camera.max_height
     );
+    let mut effects = Effects::new(&mut fs);
+    effects.particles.particle_scale = client.particle_scale;
+    // `MaxParticleCount` of the high `StaticGameLOD`.
+    effects.particles.max_particles = 3000;
+    eprintln!(
+        "particles: {} particle system templates",
+        effects.particles.template_count()
+    );
+    let mut player = args.player;
     let options = ReplayOptions {
         frames: None,
         user_data_root,
@@ -320,6 +553,10 @@ fn run_logic(
     };
     let mut have_map = false;
     let mut library = ModelLibrary::new();
+    let mut animator = Animator::new();
+    let mut spare = DrawnFrame::default();
+    let flare = library.texture(&mut fs, b"EXLnzFlar2.tga");
+    let mut times = WorkerTimes::default();
     let mut due = Instant::now();
     let mut last_draw: Option<Instant> = None;
     let summary = run_replay_observed(&paths, &args.replay, &options, &mut |list, ctx, map| {
@@ -349,11 +586,33 @@ fn run_logic(
                 .map(|&i| &list.objects[i])
                 .find(|o| ctx.things.templates[o.template].kind_of & command_center != 0)
                 .map(|o| [o.position[0], o.position[1]]);
+            for (i, p) in ctx.players.players.iter().enumerate() {
+                eprintln!(
+                    "player {i}: {:?} colour {:?}",
+                    p.player_type,
+                    player_rgb(p.color)
+                );
+            }
+            let shown = *player.get_or_insert_with(|| default_player(ctx));
+            eprintln!("shroud: player {shown}'s");
+            for o in list.registered.iter().map(|&i| &list.objects[i]) {
+                if ctx.things.templates[o.template].kind_of & command_center != 0 {
+                    let team = &ctx.teams.teams[o.team];
+                    let owner = ctx.teams.prototypes[team.prototype].owner;
+                    let rgb = ctx.players.players.get(owner).map(|p| player_rgb(p.color));
+                    eprintln!(
+                        "command centre: player {owner} colour {rgb:?} at {:.0},{:.0}",
+                        o.position[0], o.position[1]
+                    );
+                }
+            }
             let extent = [
                 cells_x as f32 * MAP_XY_FACTOR,
                 cells_y as f32 * MAP_XY_FACTOR,
             ];
-            let start_xy = start.unwrap_or([extent[0] / 2.0, extent[1] / 2.0]);
+            let start_xy = args
+                .at
+                .unwrap_or_else(|| start.unwrap_or([extent[0] / 2.0, extent[1] / 2.0]));
             lock(&shared.status).map = Some(MapData {
                 mesh,
                 atlas,
@@ -370,10 +629,25 @@ fn run_logic(
             due = Instant::now();
         }
         let frame = ctx.frame.saturating_sub(1);
-        if frame < args.from {
+        if let Some(audio) = &mut audio {
+            audio.observe(list, ctx, frame >= args.from);
+            if frame >= args.from {
+                audio.end_frame();
+            }
+        }
+        // Effects start a second before the first frame shown.
+        if frame + 30 < args.from {
             if lock(&shared.control).quit {
                 return Ok(false);
             }
+            due = Instant::now();
+            return Ok(true);
+        }
+        if frame < args.from {
+            let started = Instant::now();
+            animate_frame(list, ctx, &mut fs, &mut library, &mut animator);
+            effects.update(list, ctx, &mut fs, &mut library, &animator);
+            times.animate += started.elapsed();
             due = Instant::now();
             return Ok(true);
         }
@@ -396,7 +670,9 @@ fn run_logic(
             due = Instant::now();
         };
         let now = Instant::now();
-        if !stepped {
+        // A recording draws every frame, as fast as the window takes them.
+        let recording = args.record.is_some();
+        if !stepped && !recording {
             due += Duration::from_secs_f64(1.0 / (30.0 * f64::from(speed)));
             if due > now {
                 std::thread::sleep(due - now);
@@ -408,6 +684,7 @@ fn run_logic(
         let behind = now > due + Duration::from_millis(34);
         let since = last_draw.map(|t| now - t);
         let draw = stepped
+            || recording
             || since.is_none()
             || args
                 .screenshot_after
@@ -419,18 +696,83 @@ fn run_logic(
                     Duration::from_millis(16)
                 }
             });
+        let started = Instant::now();
+        animate_frame(list, ctx, &mut fs, &mut library, &mut animator);
+        times.animate += started.elapsed();
+        let started = Instant::now();
+        effects.update(list, ctx, &mut fs, &mut library, &animator);
+        times.effects += started.elapsed();
+        times.frames += 1;
+        times.particles += effects.particles.particle_count();
         if draw {
-            let (boxes, models) = drawables(list, ctx, &mut fs, &mut library);
+            let started = Instant::now();
+            if let Some(old) = lock(&shared.status).spare.take() {
+                spare = old;
+            }
+            let mut drawn = std::mem::take(&mut spare);
+            drawables(list, ctx, &library, &animator, &effects, flare, &mut drawn);
+            drawn.frame = frame;
+            if let Some(p) = player {
+                player_shroud(list, p, client.shroud_levels, &mut drawn.shroud);
+            }
+            times.draw += started.elapsed();
+            times.draws += 1;
+            times.instances += drawn.models.len();
+            times.bones += drawn.palette.len();
             let mut status = lock(&shared.status);
             status.new_textures.append(&mut library.new_textures);
             status.new_models.append(&mut library.new_models);
-            status.latest = Some((frame, boxes, models));
+            if let Some(old) = status.latest.replace(drawn) {
+                spare = old;
+            }
             drop(status);
             last_draw = Some(now);
             let _ = proxy.send_event(());
+            if recording {
+                // Wait for the window to record this frame.
+                loop {
+                    if lock(&shared.control).quit {
+                        return Ok(false);
+                    }
+                    if lock(&shared.status).recorded >= Some(frame) {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            }
+        }
+        if args.until.is_some_and(|u| frame >= u) {
+            if !recording {
+                // Let the window show the last frame.
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            lock(&shared.control).quit = true;
+            let _ = proxy.send_event(());
+            return Ok(false);
         }
         Ok(true)
     })?;
+    if let Some(audio) = audio {
+        crate::audio::finish_for_watch(audio);
+    }
+    if times.frames > 0 {
+        eprintln!(
+            "worker: {} frames, animation {:.3} ms/frame; {} draws, posing {:.3} ms/draw, {} instances and {} bones a draw",
+            times.frames,
+            times.animate.as_secs_f64() * 1000.0 / times.frames as f64,
+            times.draws,
+            times.draw.as_secs_f64() * 1000.0 / times.draws.max(1) as f64,
+            times.instances / times.draws.max(1),
+            times.bones / times.draws.max(1),
+        );
+        eprintln!(
+            "effects: {} particle systems played, {:.3} ms/frame, {} particles a frame, {} systems at the end",
+            effects.played,
+            times.effects.as_secs_f64() * 1000.0 / times.frames as f64,
+            times.particles / times.frames as usize,
+            effects.particles.system_count(),
+        );
+    }
     Ok(format!(
         "map {}; {} frames run{}",
         summary.map_name,
@@ -487,6 +829,26 @@ impl Camera {
         mul(&proj, &view)
     }
 
+    /// The camera's right and up directions in the world.
+    fn axes(&self, ground: f32) -> ([f32; 3], [f32; 3]) {
+        let eye = self.eye(ground);
+        let f = [
+            self.target[0] - eye[0],
+            self.target[1] - eye[1],
+            ground - eye[2],
+        ];
+        let l = (f[0] * f[0] + f[1] * f[1] + f[2] * f[2]).sqrt().max(1e-6);
+        let f = f.map(|c| c / l);
+        let (s, c) = self.yaw.sin_cos();
+        let right = [c, s, 0.0];
+        let up = [
+            right[1] * f[2] - right[2] * f[1],
+            right[2] * f[0] - right[0] * f[2],
+            right[0] * f[1] - right[1] * f[0],
+        ];
+        (right, up)
+    }
+
     /// Moves the target by `(right, forward)` screen directions.
     fn pan(&mut self, right: f32, forward: f32) {
         let (s, c) = self.yaw.sin_cos();
@@ -508,9 +870,40 @@ struct App {
     screenshot: Option<(u32, PathBuf)>,
     error: Option<io::Error>,
     title: Option<(u32, f32, bool)>,
+    /// The frame whose objects the renderer holds.
+    shown: Option<u32>,
+    recorder: Option<Recorder>,
+    /// Redraws and the time they took, for the closing line.
+    redraws: u32,
+    redraw_time: Duration,
 }
 
+/// The keys that move the camera while held.
+const CAMERA_KEYS: [&str; 10] = ["a", "d", "w", "s", "q", "e", "left", "right", "up", "down"];
+
 impl App {
+    fn request_redraw(&self) {
+        if let Some(window) = &self.window {
+            window.request_redraw();
+        }
+    }
+
+    /// Whether a held key moves the camera, so the next vsync redraws.
+    fn moving(&self) -> bool {
+        CAMERA_KEYS.iter().any(|k| self.held.contains(*k))
+    }
+
+    /// A recording or screenshot still waiting for the shown frame.
+    fn capture_pending(&self) -> bool {
+        self.recorder
+            .as_ref()
+            .is_some_and(|r| self.shown.is_some() && r.last < self.shown)
+            || self
+                .screenshot
+                .as_ref()
+                .is_some_and(|(after, _)| self.frame >= *after)
+    }
+
     fn fail(&mut self, error: io::Error, event_loop: &ActiveEventLoop) {
         self.error = Some(error);
         lock(&self.shared.control).quit = true;
@@ -570,11 +963,27 @@ impl App {
         }
         let (w, h) = renderer.size();
         let view_proj = camera.view_proj(w as f32 / h.max(1) as f32, camera.ground);
-        let capture = self
-            .screenshot
+        let (right, up) = camera.axes(camera.ground);
+        renderer.set_camera_axes(right, up);
+        let pivot = [camera.target[0], camera.target[1], camera.ground];
+        crate::audio::set_camera(pivot, camera.eye(camera.ground));
+        let record_now = self
+            .recorder
             .as_ref()
-            .is_some_and(|(after, _)| self.frame >= *after);
+            .is_some_and(|r| self.shown.is_some() && r.last < self.shown);
+        let capture = record_now
+            || self
+                .screenshot
+                .as_ref()
+                .is_some_and(|(after, _)| self.frame >= *after);
         let shot = renderer.draw(&view_proj, capture)?;
+        if let (true, Some((width, height, pixels)), Some(recorder)) =
+            (record_now, &shot, &mut self.recorder)
+        {
+            recorder.write(*width, *height, pixels)?;
+            recorder.last = self.shown;
+            lock(&self.shared.status).recorded = self.shown;
+        }
         if let (Some((width, height, pixels)), Some((_, path))) = (shot, self.screenshot.clone()) {
             let image = Image {
                 width,
@@ -669,6 +1078,8 @@ impl ApplicationHandler for App {
             let renderer = Renderer::new(window.clone())?;
             Ok((window, renderer))
         })();
+        // Redraws come from new frames, input and resizes only.
+        event_loop.set_control_flow(ControlFlow::Wait);
         match made {
             Ok((window, renderer)) => {
                 window.request_redraw();
@@ -704,10 +1115,20 @@ impl ApplicationHandler for App {
             self.camera = Some(Camera::new(&map, self.start_height));
             self.defaults = Some(map.camera);
         }
-        if let (Some((frame, boxes, models)), Some(renderer)) = (latest, &mut self.renderer) {
-            renderer.set_boxes(&boxes);
-            renderer.set_models(&models);
-            self.frame = frame;
+        let mut changed = false;
+        if let (Some(drawn), Some(renderer)) = (latest, &mut self.renderer) {
+            renderer.set_boxes(&drawn.boxes);
+            renderer.set_models(&drawn.models, &drawn.palette);
+            renderer.set_sprites(&drawn.sprites);
+            renderer.set_shroud((drawn.shroud.width > 0).then_some(&drawn.shroud));
+            self.frame = drawn.frame;
+            self.shown = Some(drawn.frame);
+            changed = true;
+            // Hand the frame's memory back to the worker.
+            let mut status = lock(&self.shared.status);
+            if status.latest.is_none() {
+                status.spare = Some(drawn);
+            }
         }
         if let Some(message) = finished {
             if self.screenshot.is_some() {
@@ -718,7 +1139,14 @@ impl ApplicationHandler for App {
                 return;
             }
         }
+        if lock(&self.shared.control).quit {
+            event_loop.exit();
+            return;
+        }
         self.update_title();
+        if changed || self.camera.is_some() && self.redraws == 0 {
+            self.request_redraw();
+        }
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
@@ -728,23 +1156,29 @@ impl ApplicationHandler for App {
                 event_loop.exit();
             }
             WindowEvent::RedrawRequested => {
+                let started = Instant::now();
                 if let Err(error) = self.redraw() {
                     self.fail(error, event_loop);
                     return;
                 }
+                self.redraws += 1;
+                self.redraw_time += started.elapsed();
                 if lock(&self.shared.control).quit {
                     event_loop.exit();
                     return;
                 }
                 self.update_title();
-                if let Some(window) = &self.window {
-                    window.request_redraw();
+                // Only a moving camera, or a capture the surface did not
+                // give a frame for, redraws without a new frame.
+                if self.moving() || self.capture_pending() {
+                    self.request_redraw();
                 }
             }
             WindowEvent::Resized(size) => {
                 if let Some(renderer) = &mut self.renderer {
                     renderer.resize(size.width, size.height);
                 }
+                self.request_redraw();
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 let notches = match delta {
@@ -757,17 +1191,25 @@ impl ApplicationHandler for App {
                     camera.height = (camera.height / 1.15f32.powf(notches))
                         .clamp(defaults.min_height * 0.25, defaults.max_height * 8.0);
                 }
+                self.request_redraw();
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 let name = Self::key_name(&event.logical_key);
                 match event.state {
                     ElementState::Pressed => {
+                        if !self.moving() {
+                            // Held keys move by the time since the last
+                            // redraw: start that clock now.
+                            self.last_redraw = Instant::now();
+                        }
                         if let Some(name) = name {
                             self.held.insert(name);
                         }
                         if !event.repeat {
                             self.key_pressed(&event.logical_key, event_loop);
                         }
+                        self.update_title();
+                        self.request_redraw();
                     }
                     ElementState::Released => {
                         if let Some(name) = name {
@@ -801,6 +1243,7 @@ pub fn watch3d(args: Watch3dArgs) -> io::Result<()> {
         .zip(args.screenshot_after)
         .map(|(path, after)| (after.max(args.from), path));
     let start_height = args.height;
+    let record = args.record.clone();
     let worker = {
         let shared = shared.clone();
         std::thread::Builder::new()
@@ -830,9 +1273,28 @@ pub fn watch3d(args: Watch3dArgs) -> io::Result<()> {
         screenshot,
         error: None,
         title: None,
+        shown: None,
+        redraws: 0,
+        redraw_time: Duration::ZERO,
+        recorder: record.map(|path| Recorder {
+            path,
+            child: None,
+            size: (0, 0),
+            last: None,
+        }),
     };
     event_loop.run_app(&mut app).map_err(other)?;
     lock(&shared.control).quit = true;
+    if app.redraws > 0 {
+        eprintln!(
+            "window: {} redraws, {:.2} ms each",
+            app.redraws,
+            app.redraw_time.as_secs_f64() * 1000.0 / f64::from(app.redraws)
+        );
+    }
+    if let Some(recorder) = &mut app.recorder {
+        recorder.finish()?;
+    }
     let logic = worker
         .join()
         .map_err(|_| io::Error::other("the logic thread panicked"))?;
@@ -841,4 +1303,98 @@ pub fn watch3d(args: Watch3dArgs) -> io::Result<()> {
     }
     eprintln!("{}", logic?);
     Ok(())
+}
+
+// Hooks for `play` (crates/viewer/src/play.rs): the scene pieces it shares
+// with watch3d. Nothing above uses them.
+
+/// `GameData`'s camera pitch and yaw (degrees) and minimum and maximum
+/// heights.
+pub(crate) fn play_camera_defaults(fs: &mut FileSystem) -> [f32; 4] {
+    let (c, _) = camera_defaults(fs);
+    [c.pitch, c.yaw, c.min_height, c.max_height]
+}
+
+pub(crate) fn play_water(map: &WorldHeightMap, ctx: &NewObjectContext<'_>) -> Vec<[f32; 3]> {
+    water_triangles(map, ctx)
+}
+
+pub(crate) fn play_lights(map: &WorldHeightMap) -> ObjectLights {
+    object_lights(map)
+}
+
+/// What a frame draws: boxes, posed models, particles and a player's shroud.
+#[derive(Default)]
+pub(crate) struct PlayDrawn {
+    pub(crate) boxes: Vec<BoxInstance>,
+    pub(crate) models: Vec<ModelInstance>,
+    pub(crate) palette: Vec<Rows>,
+    pub(crate) sprites: Vec<Sprite>,
+    pub(crate) shroud: Shroud,
+}
+
+/// The client side of a live game as watch3d's worker runs it: each logic
+/// frame the drawn objects' animation state machines, then the particle
+/// systems and FX that their states and the logic's events start.
+pub(crate) struct PlayScene {
+    animator: Animator,
+    effects: Effects,
+    flare: Option<u32>,
+    client: ClientData,
+}
+
+impl PlayScene {
+    pub(crate) fn new(fs: &mut FileSystem, library: &mut ModelLibrary) -> Self {
+        let (_, client) = camera_defaults(fs);
+        let mut effects = Effects::new(fs);
+        effects.particles.particle_scale = client.particle_scale;
+        // `MaxParticleCount` of the high `StaticGameLOD`.
+        effects.particles.max_particles = 3000;
+        Self {
+            animator: Animator::new(),
+            effects,
+            flare: library.texture(fs, b"EXLnzFlar2.tga"),
+            client,
+        }
+    }
+
+    /// One logic frame of the client: animation, then effects.
+    pub(crate) fn step(
+        &mut self,
+        list: &ObjectList,
+        ctx: &NewObjectContext<'_>,
+        fs: &mut FileSystem,
+        library: &mut ModelLibrary,
+    ) {
+        animate_frame(list, ctx, fs, library, &mut self.animator);
+        self.effects.update(list, ctx, fs, library, &self.animator);
+    }
+
+    /// The frame as `player` sees it.
+    pub(crate) fn draw(
+        &self,
+        list: &ObjectList,
+        ctx: &NewObjectContext<'_>,
+        library: &ModelLibrary,
+        player: usize,
+    ) -> PlayDrawn {
+        let mut drawn = DrawnFrame::default();
+        drawables(
+            list,
+            ctx,
+            library,
+            &self.animator,
+            &self.effects,
+            self.flare,
+            &mut drawn,
+        );
+        player_shroud(list, player, self.client.shroud_levels, &mut drawn.shroud);
+        PlayDrawn {
+            boxes: drawn.boxes,
+            models: drawn.models,
+            palette: drawn.palette,
+            sprites: drawn.sprites,
+            shroud: drawn.shroud,
+        }
+    }
 }

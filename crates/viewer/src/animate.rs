@@ -1,0 +1,638 @@
+//! The drawables' animation, as `W3DModelDraw` drives its render object:
+//! which condition or transition state each draw module is in, which of
+//! the state's animations plays from which frame, at what speed, and the
+//! turret bones the logic's turret angles turn.
+//!
+//! - `replaceModelConditionState`: when the object's model condition flags
+//!   change, `setModelState(findBestInfo(flags))`. A state already current
+//!   (with no next one pending), or already next, is ignored. A state whose
+//!   `AllowToFinish` key is the current state's `TransitionKey` waits as
+//!   the next state while the current animation is not complete. When
+//!   both states have transition keys and the module has a transition
+//!   between them, the transition plays first with the new state next.
+//! - A new model (a different `Model` name) restarts in the base pose;
+//!   `adjustAnimation` then picks the state's animation: its only one, a
+//!   random other one when the state is re-entered, else a random one. It
+//!   starts on frame 0 (the last for backwards modes), or a random frame
+//!   (`RANDOMSTART`), the first or last (`START_FRAME_FIRST/LAST`), or the
+//!   previous state's fraction when both share a `MAINTAIN_FRAME_ACROSS_
+//!   STATES` flag. Its frame-rate multiplier is random between the state's
+//!   `AnimationSpeedFactorRange`.
+//! - `doDrawModule` each frame: a complete animation (the last frame of a
+//!   `ONCE`, frame 0 of a `ONCE_BACKWARDS`) moves on to the next state;
+//!   then an idle animation re-picks, as does `RESTART_ANIM_WHEN_COMPLETE`.
+//!   An animation with a distance covered plays at the speed that covers
+//!   it at the object's physics speed (`adjustAnimSpeedToMovementSpeed`).
+//! - `Animatable3DObjClass::Compute_Current_Frame`: the frame moves by
+//!   `FrameRate * multiplier * direction * dt` with dt a logic frame here
+//!   (the client draws at the logic's rate at 1x); `ONCE` stops on the last
+//!   frame, `LOOP` wraps by `frames - 1`, `PINGPONG` reflects, the backwards
+//!   modes mirror them.
+//! - `handleClientTurretPositioning`: each turret's angle bone takes a turn
+//!   about z by the AI's turret angle plus `TurretArtAngle`, its pitch bone
+//!   one about y by minus the pitch plus `TurretArtPitch`, after the
+//!   animation (captured bones).
+//!
+//! The client's random values come from a local generator, not the
+//! original's `GameClientRandomValue` sequence.
+
+use crate::models::{ModelLibrary, Rows, Shown, Skeleton, StateRef};
+use iron_dunes_data::module::{ModelConditionInfo, AC_BITS_NAMES};
+use iron_dunes_formats::vfs::FileSystem;
+use iron_dunes_logic::module::ModuleState;
+use iron_dunes_logic::object::{NewObjectContext, ObjectId, ObjectList};
+use std::collections::HashMap;
+
+/// `RenderObjClass::AnimMode`, the index into `ANIM_MODE_NAMES`.
+pub const ANIM_MODE_MANUAL: usize = 0;
+pub const ANIM_MODE_LOOP: usize = 1;
+pub const ANIM_MODE_ONCE: usize = 2;
+pub const ANIM_MODE_LOOP_PINGPONG: usize = 3;
+pub const ANIM_MODE_LOOP_BACKWARDS: usize = 4;
+pub const ANIM_MODE_ONCE_BACKWARDS: usize = 5;
+
+/// `MSEC_PER_LOGICFRAME_REAL`.
+const MSEC_PER_LOGIC_FRAME: f32 = 1000.0 / 30.0;
+
+/// `NAMEKEY_INVALID`.
+const NAMEKEY_INVALID: u32 = 0;
+
+fn flag(name: &str) -> u32 {
+    1 << AC_BITS_NAMES
+        .iter()
+        .position(|n| *n == name)
+        .expect("an animation flag name")
+}
+
+/// An animation playing (`Animatable3DObjClass::ModeAnim`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Play {
+    pub anim: u32,
+    pub frame: f32,
+    pub frames: u32,
+    pub frame_rate: f32,
+    pub mode: usize,
+    pub direction: f32,
+    pub multiplier: f32,
+}
+
+impl Play {
+    /// `Is_Animation_Complete`.
+    fn complete(&self) -> bool {
+        match self.mode {
+            ANIM_MODE_ONCE => self.frame == self.frames as f32 - 1.0,
+            ANIM_MODE_ONCE_BACKWARDS => self.frame == 0.0,
+            _ => false,
+        }
+    }
+
+    /// `Compute_Current_Frame` after `ms` milliseconds.
+    pub fn advance(&mut self, ms: f32) {
+        if self.mode == ANIM_MODE_MANUAL {
+            return;
+        }
+        let last = self.frames as f32 - 1.0;
+        let mut frame =
+            self.frame + self.frame_rate * self.multiplier * self.direction * ms * 0.001;
+        match self.mode {
+            ANIM_MODE_ONCE => {
+                if frame >= last {
+                    frame = last;
+                }
+            }
+            ANIM_MODE_LOOP => {
+                if frame >= last {
+                    frame -= last;
+                }
+                if frame >= last {
+                    frame = 0.0;
+                }
+            }
+            ANIM_MODE_ONCE_BACKWARDS => {
+                if frame < 0.0 {
+                    frame = 0.0;
+                }
+            }
+            ANIM_MODE_LOOP_BACKWARDS => {
+                if frame < 0.0 {
+                    frame += last;
+                }
+                if frame < 0.0 {
+                    frame = last;
+                }
+            }
+            ANIM_MODE_LOOP_PINGPONG => {
+                if self.direction >= 1.0 {
+                    if frame >= last {
+                        frame = last * 2.0 - frame;
+                        if frame >= last {
+                            frame = last;
+                        }
+                        self.direction = -self.direction;
+                    }
+                } else if frame < 0.0 {
+                    frame = -frame;
+                    if frame >= last {
+                        frame = 0.0;
+                    }
+                    self.direction = -self.direction;
+                }
+            }
+            _ => {}
+        }
+        self.frame = frame;
+    }
+}
+
+/// One draw module of one drawable.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ModuleAnim {
+    pub state: Option<StateRef>,
+    next: Option<StateRef>,
+    pub shown: Shown,
+    /// `m_whichAnimInCurState`.
+    which: Option<usize>,
+    pub play: Option<Play>,
+}
+
+/// One drawable's draw modules.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ObjectAnim {
+    template: usize,
+    condition: Option<u128>,
+    seen: u32,
+    pub modules: Vec<ModuleAnim>,
+}
+
+/// Every drawable's animation state.
+#[derive(Debug, Default)]
+pub struct Animator {
+    pub objects: HashMap<ObjectId, ObjectAnim>,
+    rng: u64,
+    tick: u32,
+}
+
+/// A small generator standing in for `GameClientRandomValue`.
+fn next_random(state: &mut u64) -> u64 {
+    *state = state
+        .wrapping_mul(6_364_136_223_846_793_005)
+        .wrapping_add(1_442_695_040_888_963_407);
+    *state >> 33
+}
+
+/// `GameClientRandomValue(lo, hi)`, inclusive.
+fn random_int(state: &mut u64, lo: i64, hi: i64) -> i64 {
+    if hi <= lo {
+        return lo;
+    }
+    lo + (next_random(state) % (hi - lo + 1) as u64) as i64
+}
+
+fn random_real(state: &mut u64, lo: f32, hi: f32) -> f32 {
+    if hi <= lo {
+        return lo;
+    }
+    lo + (hi - lo) * (next_random(state) as f32 / (1u64 << 31) as f32)
+}
+
+fn maintain_flags() -> u32 {
+    flag("MAINTAIN_FRAME_ACROSS_STATES")
+        | flag("MAINTAIN_FRAME_ACROSS_STATES2")
+        | flag("MAINTAIN_FRAME_ACROSS_STATES3")
+        | flag("MAINTAIN_FRAME_ACROSS_STATES4")
+}
+
+/// The object's physics speed per frame (`getVelocityMagnitude`).
+fn physics_speed(list: &ObjectList, object: usize) -> Option<f32> {
+    list.objects[object]
+        .modules
+        .iter()
+        .find_map(|m| match &m.state {
+            ModuleState::Physics(p) => {
+                let v = p.vel;
+                Some((v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt())
+            }
+            _ => None,
+        })
+}
+
+/// `getTurretRotAndPitch` for each turret, 0 without one.
+pub fn turret_angles(list: &ObjectList, object: usize) -> [(f32, f32); 2] {
+    let mut out = [(0.0, 0.0); 2];
+    if let Some(m) = iron_dunes_logic::pathfind::ai_module(list, object) {
+        if let ModuleState::Ai(ai) = &list.objects[object].modules[m].state {
+            for (i, t) in ai.turrets.iter().enumerate() {
+                if let Some(t) = t {
+                    out[i] = (t.angle, t.pitch);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// A rotation about z by `a` radians (`Matrix3D::Rotate_Z` of the identity).
+pub fn rotate_z(a: f32) -> Rows {
+    let (s, c) = a.sin_cos();
+    [[c, -s, 0.0, 0.0], [s, c, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]]
+}
+
+/// A rotation about y by `a` radians (`Matrix3D::Rotate_Y`).
+pub fn rotate_y(a: f32) -> Rows {
+    let (s, c) = a.sin_cos();
+    [[c, 0.0, s, 0.0], [0.0, 1.0, 0.0, 0.0], [-s, 0.0, c, 0.0]]
+}
+
+struct Env<'a, 'b> {
+    fs: &'a mut FileSystem,
+    lib: &'a mut ModelLibrary,
+    ctx: &'a NewObjectContext<'b>,
+    template: usize,
+    module: usize,
+    rng: &'a mut u64,
+}
+
+impl Env<'_, '_> {
+    fn info(&self, s: StateRef) -> Option<&ModelConditionInfo> {
+        self.lib.state_info(self.template, self.module, s)
+    }
+
+    fn model_name(&self, s: StateRef) -> Option<Vec<u8>> {
+        self.info(s).map(|i| i.model_name.clone())
+    }
+}
+
+impl ModuleAnim {
+    fn new() -> Self {
+        Self {
+            state: None,
+            next: None,
+            shown: Shown::Nothing,
+            which: None,
+            play: None,
+        }
+    }
+
+    /// `isAnimationComplete`: true without a model; an HLod without an
+    /// animation (the base pose) is not complete.
+    fn complete(&self) -> bool {
+        match self.shown {
+            Shown::Model(_) => self.play.is_some_and(|p| p.complete()),
+            _ => true,
+        }
+    }
+
+    /// `getCurrentAnimFraction`.
+    fn anim_fraction(&self, env: &Env<'_, '_>) -> f32 {
+        let Some(cur) = self.state.and_then(|s| env.info(s)) else {
+            return -1.0;
+        };
+        if cur.flags & maintain_flags() == 0 {
+            return -1.0;
+        }
+        match (self.shown, self.play) {
+            (Shown::Model(_), Some(p)) => {
+                if p.frame < 0.0 {
+                    0.0
+                } else if p.frame >= p.frames as f32 {
+                    1.0
+                } else {
+                    p.frame / (p.frames as f32 - 1.0)
+                }
+            }
+            (Shown::Model(_), None) => 0.0,
+            _ => -1.0,
+        }
+    }
+
+    /// `W3DModelDraw::setModelState`.
+    fn set_model_state(&mut self, env: &mut Env<'_, '_>, new: StateRef) {
+        let mut new = new;
+        let mut next = None;
+        if let Some(cur) = self.state {
+            if (cur == new && self.next.is_none()) || self.next == Some(new) {
+                return;
+            }
+            if let (Some(c), Some(n)) = (env.info(cur), env.info(new)) {
+                let (c_key, n_key) = (c.transition_key, n.transition_key);
+                let invalid = NAMEKEY_INVALID;
+                if new != cur
+                    && n.allow_to_finish_key != invalid
+                    && n.allow_to_finish_key == c_key
+                    && matches!(self.shown, Shown::Model(_))
+                    && !self.complete()
+                {
+                    self.next = Some(new);
+                    return;
+                }
+                if new != cur && c_key != invalid && n_key != invalid {
+                    let sig = (u64::from(c_key) << 32) | u64::from(n_key);
+                    if env
+                        .lib
+                        .module_data(env.template, env.module)
+                        .is_some_and(|d| d.transition_map.contains_key(&sig))
+                    {
+                        next = Some(new);
+                        new = StateRef::Transition(sig);
+                    }
+                }
+            }
+        }
+        let prev_fraction = self.anim_fraction(env);
+        let model_changed = match self.state {
+            None => true,
+            Some(cur) => env.model_name(cur) != env.model_name(new) || cur == StateRef::Fixed,
+        };
+        let shown = env
+            .lib
+            .state_model(env.fs, env.ctx.things, env.template, env.module, new);
+        if model_changed || shown != self.shown {
+            // A new render object, in its base pose.
+            if model_changed {
+                self.play = None;
+            }
+            self.shown = shown;
+        }
+        let prev = self.state;
+        self.state = Some(new);
+        self.next = next;
+        self.adjust_animation(env, prev, prev_fraction);
+    }
+
+    /// `W3DModelDraw::adjustAnimation`.
+    fn adjust_animation(
+        &mut self,
+        env: &mut Env<'_, '_>,
+        prev: Option<StateRef>,
+        prev_fraction: f32,
+    ) {
+        let Some(cur_ref) = self.state else { return };
+        let Some(cur) = env.info(cur_ref).cloned() else {
+            return;
+        };
+        let count = cur.animations.len();
+        if count == 0 {
+            return;
+        }
+        let which = if count == 1 {
+            0
+        } else if prev == Some(cur_ref) {
+            let avoid = self.which;
+            let mut w = self.which.unwrap_or(0);
+            while Some(w) == avoid {
+                w = random_int(env.rng, 0, count as i64 - 1) as usize;
+            }
+            w
+        } else {
+            random_int(env.rng, 0, count as i64 - 1) as usize
+        };
+        self.which = Some(which);
+        if !matches!(self.shown, Shown::Model(_)) {
+            return;
+        }
+        let Some(anim_id) = env.lib.animation(env.fs, &cur.animations[which].name) else {
+            return;
+        };
+        let anim = env.lib.anim(anim_id);
+        let frames = anim.num_frames.max(1);
+        let frame_rate = anim.frame_rate;
+        let mut start = 0i64;
+        if cur.mode == ANIM_MODE_ONCE_BACKWARDS || cur.mode == ANIM_MODE_LOOP_BACKWARDS {
+            start = i64::from(frames) - 1;
+        }
+        let prev_flags = prev.and_then(|p| env.info(p)).map(|p| p.flags);
+        let maintain = maintain_flags();
+        if cur.flags & flag("RANDOMSTART") != 0 {
+            start = random_int(env.rng, 0, i64::from(frames) - 1);
+        } else if cur.flags & flag("START_FRAME_FIRST") != 0 {
+            start = 0;
+        } else if cur.flags & flag("START_FRAME_LAST") != 0 {
+            start = i64::from(frames) - 1;
+        } else if let Some(pf) = prev_flags.filter(|_| prev != Some(cur_ref)) {
+            if cur.flags & maintain != 0
+                && pf & maintain != 0
+                && cur.flags & pf & maintain != 0
+                && prev_fraction >= 0.0
+            {
+                // REAL_TO_INT(fraction * frames - 1).
+                start = (prev_fraction * frames as f32 - 1.0).round() as i64;
+            }
+        }
+        let mode = cur.mode;
+        let mut play = Play {
+            anim: anim_id,
+            frame: start as f32,
+            frames,
+            frame_rate,
+            mode,
+            direction: if mode < ANIM_MODE_LOOP_BACKWARDS {
+                1.0
+            } else {
+                -1.0
+            },
+            multiplier: 1.0,
+        };
+        play.multiplier = random_real(
+            env.rng,
+            cur.anim_min_speed_factor,
+            cur.anim_max_speed_factor,
+        );
+        self.play = Some(play);
+    }
+
+    /// `doDrawModule`'s animation part, then a logic frame of playback.
+    fn draw_frame(&mut self, env: &mut Env<'_, '_>, speed: Option<f32>) {
+        if self.complete() {
+            if self.state.is_some() {
+                if let Some(next) = self.next.take() {
+                    self.set_model_state(env, next);
+                }
+            }
+            if matches!(self.shown, Shown::Model(_)) {
+                if let (Some(s), Some(which)) = (self.state, self.which) {
+                    if let Some(info) = env.info(s) {
+                        let idle = info.animations.get(which).is_some_and(|a| a.is_idle);
+                        let restart = info.flags & flag("RESTART_ANIM_WHEN_COMPLETE") != 0;
+                        if idle || restart {
+                            self.adjust_animation(env, Some(s), -1.0);
+                        }
+                    }
+                }
+            }
+        }
+        // adjustAnimSpeedToMovementSpeed.
+        if let (Some(s), Some(which), Some(play)) = (self.state, self.which, self.play.as_mut()) {
+            let dist = env
+                .info(s)
+                .and_then(|i| i.animations.get(which))
+                .map_or(0.0, |a| a.distance_covered);
+            if dist > 0.0 {
+                if let Some(v) = speed.filter(|&v| v > 0.0) {
+                    let desired = dist / v * MSEC_PER_LOGIC_FRAME;
+                    let natural = play.frames as f32 * 1000.0 / play.frame_rate;
+                    if natural > 0.0 && desired > 0.0 {
+                        play.multiplier = natural / desired;
+                    }
+                }
+            }
+        }
+        if let Some(play) = self.play.as_mut() {
+            play.advance(MSEC_PER_LOGIC_FRAME);
+        }
+    }
+}
+
+impl Animator {
+    pub fn new() -> Self {
+        Self {
+            objects: HashMap::new(),
+            rng: 0x2545_f491_4f6c_dd1d,
+            tick: 0,
+        }
+    }
+
+    /// One logic frame for the drawable of `object` under `condition`.
+    pub fn update_object(
+        &mut self,
+        list: &ObjectList,
+        ctx: &NewObjectContext<'_>,
+        fs: &mut FileSystem,
+        lib: &mut ModelLibrary,
+        object: usize,
+        condition: u128,
+    ) {
+        let o = &list.objects[object];
+        let tick = self.tick;
+        let count = lib.module_count(ctx.things, o.template);
+        let entry = self.objects.entry(o.id).or_insert_with(|| ObjectAnim {
+            template: o.template,
+            condition: None,
+            seen: tick,
+            modules: Vec::new(),
+        });
+        if entry.template != o.template || entry.modules.len() != count {
+            *entry = ObjectAnim {
+                template: o.template,
+                condition: None,
+                seen: tick,
+                modules: (0..count).map(|_| ModuleAnim::new()).collect(),
+            };
+        }
+        entry.seen = tick;
+        let changed = entry.condition != Some(condition);
+        entry.condition = Some(condition);
+        let speed = physics_speed(list, object);
+        for (module, m) in entry.modules.iter_mut().enumerate() {
+            let mut env = Env {
+                fs,
+                lib,
+                ctx,
+                template: o.template,
+                module,
+                rng: &mut self.rng,
+            };
+            if changed {
+                if let Some(best) = env.lib.best_state(o.template, module, condition) {
+                    m.set_model_state(&mut env, best);
+                }
+            }
+            m.draw_frame(&mut env, speed);
+        }
+    }
+
+    /// Ends a logic frame: drawables not seen in it are gone.
+    pub fn end_frame(&mut self) {
+        let tick = self.tick;
+        self.objects.retain(|_, o| o.seen == tick);
+        self.tick = self.tick.wrapping_add(1);
+    }
+
+    /// The object's draw modules, if it has been updated.
+    pub fn object(&self, id: ObjectId) -> Option<&ObjectAnim> {
+        self.objects.get(&id)
+    }
+}
+
+/// The captured turret bones of a state (`info`) on its model's
+/// `skeleton`: each bone with its control transform.
+pub fn turret_captures(
+    info: &ModelConditionInfo,
+    skeleton: &Skeleton,
+    ctx: &NewObjectContext<'_>,
+    angles: [(f32, f32); 2],
+    out: &mut Vec<(usize, Rows)>,
+) {
+    let invalid = NAMEKEY_INVALID;
+    for (t, &(angle, pitch)) in info.turrets.iter().zip(angles.iter()) {
+        let bone = |key| {
+            if key == invalid {
+                return None;
+            }
+            let name = ctx.name_keys.key_to_name(key)?;
+            skeleton.bone(name).filter(|&b| b > 0)
+        };
+        if let Some(b) = bone(t.angle_key) {
+            out.push((b, rotate_z(angle + t.art_angle)));
+        }
+        if let Some(b) = bone(t.pitch_key) {
+            out.push((b, rotate_y(-(pitch + t.art_pitch))));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn play(mode: usize, frame: f32) -> Play {
+        Play {
+            anim: 0,
+            frame,
+            frames: 11,
+            frame_rate: 30.0,
+            mode,
+            direction: if mode < ANIM_MODE_LOOP_BACKWARDS {
+                1.0
+            } else {
+                -1.0
+            },
+            multiplier: 1.0,
+        }
+    }
+
+    #[test]
+    fn frames_advance_and_wrap_by_mode() {
+        // 30 fps for 100 ms is 3 frames.
+        let mut p = play(ANIM_MODE_LOOP, 8.0);
+        p.advance(100.0);
+        assert!((p.frame - 1.0).abs() < 1e-4, "{}", p.frame);
+        let mut p = play(ANIM_MODE_ONCE, 8.0);
+        p.advance(100.0);
+        assert_eq!(p.frame, 10.0);
+        assert!(p.complete());
+        let mut p = play(ANIM_MODE_ONCE_BACKWARDS, 2.0);
+        p.advance(100.0);
+        assert_eq!(p.frame, 0.0);
+        assert!(p.complete());
+        let mut p = play(ANIM_MODE_LOOP_PINGPONG, 9.0);
+        p.advance(100.0);
+        assert!((p.frame - 8.0).abs() < 1e-4);
+        assert_eq!(p.direction, -1.0);
+        let mut p = play(ANIM_MODE_LOOP_BACKWARDS, 1.0);
+        p.advance(100.0);
+        assert!((p.frame - 8.0).abs() < 1e-4);
+        let mut p = play(ANIM_MODE_MANUAL, 4.0);
+        p.advance(100.0);
+        assert_eq!(p.frame, 4.0);
+    }
+
+    #[test]
+    fn turret_rotations_turn_the_right_way() {
+        let z = rotate_z(std::f32::consts::FRAC_PI_2);
+        // +x turns to +y.
+        assert!((z[1][0] - 1.0).abs() < 1e-6);
+        let y = rotate_y(std::f32::consts::FRAC_PI_2);
+        // +x turns to -z.
+        assert!((y[2][0] + 1.0).abs() < 1e-6);
+    }
+}
