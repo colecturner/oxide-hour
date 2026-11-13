@@ -130,6 +130,14 @@ pub(crate) fn is_idle_now(list: &ObjectList, object: usize, module: usize) -> bo
     state.is_idle()
 }
 
+/// `AIUpdateInterface::checkForCrateToPickup`: it clears the crate it was
+/// told of before looking it up (`m_crateCreated = INVALID_ID` comes first,
+/// `ea-AIUpdate.cpp:900-918`), so it never finds one; only the clearing is
+/// observable.
+pub(crate) fn check_for_crate_to_pickup(list: &mut ObjectList, object: usize, module: usize) {
+    ai_mut(list, object, module).crate_created = INVALID_ID;
+}
+
 pub(crate) fn ai_mut(list: &mut ObjectList, object: usize, module: usize) -> &mut AiState {
     match &mut list.objects[object].modules[module].state {
         ModuleState::Ai(ai) => ai,
@@ -1497,9 +1505,8 @@ fn idle_update(
             return Ok(0);
         }
     }
+    check_for_crate_to_pickup(list, object, module);
     let o = &list.objects[object];
-    // checkForCrateToPickup clears the crate it was told of before
-    // looking it up, so it never finds one.
     if o.disabled_mask & DISABLED_STOPS_TARGETING == 0
         && !mood_action_adjustment_ignores_all(list, ctx, object, module)
     {

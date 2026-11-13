@@ -1814,7 +1814,7 @@ fn create_crate_die(
                 continue;
             }
         }
-        create_crate(list, ctx, object, template)?;
+        create_crate(list, ctx, object, template, killer)?;
     }
     Ok(())
 }
@@ -1823,13 +1823,15 @@ fn create_crate_die(
 /// crates, placed near the dead (whose allies and neutrals do not block),
 /// or failing that at the edge of something large like rubble. A crate
 /// owned by its maker joins the maker's controlling player's default team;
-/// the killer's computer AI is not told of it, as the port keeps no crate
-/// ID. The crate's decal is the drawable's.
+/// a killer whose controlling player is a computer is told of it
+/// (`notifyCrate`, `CreateCrateDie.cpp:110-121`). The crate's decal is the
+/// drawable's.
 fn create_crate(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     template: &iron_dunes_data::crate_data::CrateTemplate,
+    killer: Option<usize>,
 ) -> io::Result<()> {
     let (center, layer) = (list.objects[object].position, list.objects[object].layer);
     let pick = ctx.random.real_f32(0.0, 1.0);
@@ -1861,6 +1863,15 @@ fn create_crate(
         let player = controlling_player(list, ctx, object);
         if let Some(team) = ctx.players.players[player].default_team {
             crate::capture::set_team(list, ctx, made, team)?;
+        }
+    }
+    if let Some(killer) = killer {
+        let player = controlling_player(list, ctx, killer);
+        if ctx.players.players[player].player_type == crate::player::PlayerType::Computer {
+            if let Some(module) = crate::pathfind::ai_module(list, killer) {
+                let id = list.objects[made].id;
+                crate::ai::ai_mut(list, killer, module).crate_created = id;
+            }
         }
     }
     Ok(())

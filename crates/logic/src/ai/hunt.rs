@@ -383,7 +383,7 @@ pub(super) fn update(
         if is_out_of_ammo(list, ctx, object) && !is_projectile(list, ctx, object) {
             return leave(list, ctx, object, module);
         }
-        // checkForCrateToPickup forgets the crate before finding it.
+        super::check_for_crate_to_pickup(list, object, module);
         hunt(list, object, module).next_enemy_scan_time = now + ENEMY_SCAN_RATE as u32;
         let is_area = hunt(list, object, module).is_area;
         let area = ai(list, object, module).area_to_guard;
@@ -449,7 +449,7 @@ fn update_idle(list: &mut ObjectList, object: usize, module: usize) {
 }
 
 /// `AIAttackSquadState::update`: an attack going on carries on. Otherwise the
-/// next victim (a crate to pick up is never told of), or the state ends.
+/// next victim (a crate to pick up is never found), or the state ends.
 fn update_squad(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -464,6 +464,7 @@ fn update_squad(
         // The sub-machine's transition happened in this update, so its idle
         // state is seen at once.
     }
+    super::check_for_crate_to_pickup(list, object, module);
     let Some(victim) = choose_victim(list, ctx, object, module)? else {
         return leave(list, ctx, object, module);
     };

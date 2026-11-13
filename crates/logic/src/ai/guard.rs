@@ -980,7 +980,10 @@ fn enter_stage(
             Ok(Step::Continue)
         }
         // checkForCrateToPickup: no crate, so we're done.
-        GuardStage::GetCrate => Ok(Step::Success),
+        GuardStage::GetCrate => {
+            super::check_for_crate_to_pickup(list, object, module);
+            Ok(Step::Success)
+        }
     }
 }
 
@@ -1157,6 +1160,20 @@ fn update_stage(
             }
             let next = now + data.guard_enemy_scan_rate;
             guard(list, object, module).next_scan_time = next;
+            // A crate this unit made: `setState(AI_GUARD_GET_CRATE)`, whose
+            // entering finds none and goes back to guarding
+            // (`ea-AIGuard.cpp:730-734`). The sleep is the idle state's own
+            // scan time, drawn again if it was entered anew.
+            if super::ai(list, object, module).crate_created != INVALID_ID {
+                set_stage(list, ctx, object, module, GuardStage::GetCrate)?;
+                let state = guard(list, object, module);
+                let next = if state.stage == GuardStage::Idle {
+                    state.next_scan_time
+                } else {
+                    next
+                };
+                return Ok(Status::Sleep(next.saturating_sub(now)));
+            }
             if look_for_inner_target(list, ctx, object, module)? {
                 return Ok(Status::Step(Step::Success));
             }

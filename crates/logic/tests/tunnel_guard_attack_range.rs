@@ -3,6 +3,12 @@
 // test `WeaponSet::getAbleToUseWeaponAgainstTarget` makes of a contained
 // source (`WeaponSet.cpp:736-740`): the guard leaves by the tunnel nearest
 // the attacker rather than shooting from where it sits.
+//
+// A computer player's unit whose kill made a crate is told of it
+// (`CreateCrateDie.cpp:110-121`); a tunnel guard's idle scan then goes
+// through its crate state, whose `checkForCrateToPickup` clears the crate
+// before looking it up, back to returning to the tunnel
+// (`AITNGuard.cpp:700-704,750-764`, `AIUpdate.cpp:900-918`).
 use iron_dunes_core::dict::{Dict, DictValue};
 use iron_dunes_core::random::Random;
 use iron_dunes_data::GameData;
@@ -23,6 +29,31 @@ const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
   Side = America
   PlayableSide = Yes
+End
+CrateData Crate_Plain
+  CreationChance = 1.0
+  CrateObject = Goods 1.0
+End
+Object Goods
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 10
+    InitialHealth = 10
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 3
+  GeometryHeight = 3
+End
+Object CrateMaker
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 10
+    InitialHealth = 10
+  End
+  Behavior = CreateCrateDie ModuleTag_Death
+    CrateData = Crate_Plain
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5
+  GeometryHeight = 5
 End
 Object Tunnel
   KindOf = STRUCTURE SELECTABLE
@@ -51,6 +82,37 @@ Object Rifleman
   TransportSlotCount = 1
   VisionRange = 100
   ShroudClearingRange = 100
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 4
+  GeometryHeight = 8
+End
+Locomotor Legs
+  MinSpeed = 1
+  Surfaces = GROUND
+  Speed = 30
+  MinTurnSpeed = 0
+  TurnRate = 360
+  Acceleration = 100
+  Braking = 100
+  Appearance = TWO_LEGS
+End
+Object Guard
+  KindOf = INFANTRY SELECTABLE
+  WeaponSet
+    Weapon = PRIMARY Rifle
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 10
+  End
+  Locomotor = SET_NORMAL Legs
+  TransportSlotCount = 1
+  VisionRange = 100
   Body = ActiveBody ModuleTag_Body
     MaxHealth = 100
     InitialHealth = 100
@@ -202,5 +264,130 @@ fn a_tunnel_guard_may_go_after_an_attacker_out_of_its_range() {
             CommandSource::Ai
         )
         .unwrap());
+    });
+}
+
+fn ai_state(list: &ObjectList, object: usize) -> &iron_dunes_logic::module::AiState {
+    let module = pathfind::ai_module(list, object).expect("an AI module");
+    let iron_dunes_logic::module::ModuleState::Ai(ai) = &list.objects[object].modules[module].state
+    else {
+        unreachable!("an AI module");
+    };
+    ai
+}
+
+fn crate_created(list: &ObjectList, object: usize) -> u32 {
+    ai_state(list, object).crate_created
+}
+
+fn kill(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, victim: usize, killer: usize) {
+    use iron_dunes_logic::body::{attempt_damage, DamageInfo};
+    let info = DamageInfo {
+        damage_type: 0,
+        death_type: iron_dunes_data::armor::DEATH_NAMES
+            .iter()
+            .position(|n| *n == "NORMAL")
+            .expect("a death type"),
+        source: Some(killer),
+        amount: 1000.0,
+        kill: false,
+        status_type: 0,
+    };
+    attempt_damage(list, ctx, victim, &info).unwrap();
+}
+
+#[test]
+fn a_kill_tells_a_computer_killer_of_its_crate() {
+    with_game(|list, ctx, human, computer| {
+        let ours = ctx.players.players[human].default_team.unwrap();
+        let theirs = ctx.players.players[computer].default_team.unwrap();
+        let goods = ctx.things.find_index(b"Goods").unwrap();
+        let crate_of = |list: &ObjectList, made_before: usize| {
+            list.objects
+                .iter()
+                .skip(made_before)
+                .find(|o| o.template == goods)
+                .map(|o| o.id)
+                .expect("a crate")
+        };
+
+        let computers = spawn(list, ctx, b"Guard", theirs, [100.0, 100.0, 0.0]);
+        let maker = spawn(list, ctx, b"CrateMaker", ours, [150.0, 100.0, 0.0]);
+        let before = list.objects.len();
+        kill(list, ctx, maker, computers);
+        assert_eq!(crate_created(list, computers), crate_of(list, before));
+
+        // A human's killer is not told.
+        let humans = spawn(list, ctx, b"Guard", ours, [300.0, 100.0, 0.0]);
+        let maker = spawn(list, ctx, b"CrateMaker", theirs, [350.0, 100.0, 0.0]);
+        kill(list, ctx, maker, humans);
+        assert_eq!(
+            crate_created(list, humans),
+            iron_dunes_logic::object::INVALID_ID
+        );
+    });
+}
+
+#[test]
+fn a_tunnel_guard_told_of_a_crate_goes_through_its_crate_state() {
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::{AiStateId, CommandSource, GuardMode, GuardStage};
+    with_game(|list, ctx, _human, computer| {
+        let theirs = ctx.players.players[computer].default_team.unwrap();
+        let tunnel = spawn(list, ctx, b"Tunnel", theirs, [200.0, 200.0, 0.0]);
+        let guard = spawn(list, ctx, b"Guard", theirs, [205.0, 200.0, 0.0]);
+        let module = pathfind::ai_module(list, guard).unwrap();
+        iron_dunes_logic::ai::tunnel_guard::ai_guard_tunnel_network(
+            list,
+            ctx,
+            guard,
+            module,
+            GuardMode::Normal,
+            CommandSource::Script,
+        )
+        .unwrap();
+        let state = |list: &ObjectList| match &ai_state(list, guard).machine.as_ref().unwrap().state
+        {
+            AiStateId::Guard(g) => (g.stage, g.next_scan_time),
+            other => panic!("not guarding: {other:?}"),
+        };
+        // Its return walks it into the tunnel; inside, it goes idle.
+        for _ in 0..300 {
+            if list.objects[guard].contained_by == Some(tunnel) && state(list).0 == GuardStage::Idle
+            {
+                break;
+            }
+            update_objects(list, ctx).unwrap();
+        }
+        assert_eq!(list.objects[guard].contained_by, Some(tunnel));
+        let (stage, scan) = state(list);
+        assert_eq!(stage, GuardStage::Idle);
+
+        let cleared =
+            |list: &ObjectList| crate_created(list, guard) == iron_dunes_logic::object::INVALID_ID;
+        let module = pathfind::ai_module(list, guard).unwrap();
+        let iron_dunes_logic::module::ModuleState::Ai(ai) =
+            &mut list.objects[guard].modules[module].state
+        else {
+            unreachable!("an AI module");
+        };
+        ai.crate_created = 12345;
+        // `update_objects` runs the frame `ctx.frame`, then counts it. The
+        // scan due may already be past, so the next update makes it.
+        let scan = scan.max(ctx.frame);
+        while ctx.frame <= scan {
+            let frame = ctx.frame;
+            update_objects(list, ctx).unwrap();
+            assert!(!cleared(list) || frame == scan, "cleared before its scan");
+        }
+        assert!(cleared(list), "the crate state cleared the crate");
+        // Through the crate state and the return, which succeeds inside the
+        // tunnel, idle is entered anew: its scan time is drawn again, within
+        // the scan rate, rather than set a full rate ahead.
+        let (stage, next) = state(list);
+        assert_eq!(stage, GuardStage::Idle);
+        let rate = ctx.ai_data.guard_enemy_scan_rate;
+        assert!(next >= scan && next <= scan + rate, "{scan} {next} {rate}");
+        assert_ne!(next, scan + rate, "idle was not entered anew");
     });
 }

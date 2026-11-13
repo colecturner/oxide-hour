@@ -2308,6 +2308,7 @@ pub(crate) fn update_attack_move_to(
         should_repath = true;
         ai_mut(list, object, module).last_command_source = command_source;
     }
+    super::check_for_crate_to_pickup(list, object, module);
     if let Some(target) =
         super::mood::next_mood_target(list, ctx, object, module, !force_retarget, false)?
     {
@@ -3008,6 +3009,7 @@ fn update_attack_follow(
         }
         retarget = true;
     }
+    super::check_for_crate_to_pickup(list, object, module);
     if let Some(target) =
         super::mood::next_mood_target(list, ctx, object, module, !retarget, false)?
     {

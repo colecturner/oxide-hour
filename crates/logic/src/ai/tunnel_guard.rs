@@ -5,8 +5,8 @@
 // See LICENSE.md.
 //! `AITunnelNetworkGuardState` with its `AITNGuardMachine`: the unit goes into
 //! the nearest of its player's tunnels and waits, and comes out by the tunnel
-//! nearest whatever attacks the network. Nothing tells a unit of a crate to pick
-//! up, so that state always ends. `m_scanForEnemy` is never set by the original
+//! nearest whatever attacks the network. A crate the unit made sends its idle
+//! state through the crate state, which never finds the crate and ends. `m_scanForEnemy` is never set by the original
 //! (only left uninitialized and cleared), so `TunnelNetworkScan` is taken not to
 //! run. A goal taken by an enemy ends the return, as the guard's machine is
 //! locked against the attack `AIEnterState` would start.
@@ -389,8 +389,12 @@ fn enter_stage(
             machine(list, object, module).goal_object = INVALID_ID;
             Ok(Step::Continue)
         }
-        // AITNGuardPickUpCrateState::onEnter: no crate, so we're done.
-        GuardStage::GetCrate => Ok(Step::Success),
+        // AITNGuardPickUpCrateState::onEnter: checkForCrateToPickup finds
+        // no crate, so we're done.
+        GuardStage::GetCrate => {
+            super::check_for_crate_to_pickup(list, object, module);
+            Ok(Step::Success)
+        }
     }
 }
 
@@ -533,6 +537,20 @@ fn update_stage(
             let next = now + data.guard_enemy_scan_rate;
             guard(list, object, module).next_scan_time = next;
             machine(list, object, module).goal_object = INVALID_ID;
+            // A crate this unit made: `setState(AI_TN_GUARD_GET_CRATE)`,
+            // whose entering finds none and returns to the tunnel
+            // (`AITNGuard.cpp:700-704`). The sleep is the idle state's own
+            // scan time, drawn again if it was entered anew.
+            if super::ai(list, object, module).crate_created != INVALID_ID {
+                set_stage(list, ctx, object, module, GuardStage::GetCrate)?;
+                let state = guard(list, object, module);
+                let next = if state.stage == GuardStage::Idle {
+                    state.next_scan_time
+                } else {
+                    next
+                };
+                return Ok(Status::Sleep(next.saturating_sub(now)));
+            }
             if look_for_inner_target(list, ctx, object, module)? {
                 let nemesis = guard(list, object, module).nemesis;
                 let Some(nemesis) = list.find(nemesis) else {

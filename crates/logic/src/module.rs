@@ -585,6 +585,10 @@ pub struct AiState {
     pub path_extra_distance: f32,
     /// `m_lastCommandSource`.
     pub last_command_source: CommandSource,
+    /// `m_crateCreated`: a crate this computer player's unit made by a kill
+    /// (`CreateCrateDie`'s `notifyCrate`), until `checkForCrateToPickup`
+    /// clears it.
+    pub crate_created: crate::object::ObjectId,
     /// `m_path`, `m_retryPath` (whether the path is only the closest
     /// one) and `m_locomotorGoalType`.
     pub path: Option<Path>,
@@ -1677,6 +1681,7 @@ impl AiState {
             desired_speed: FAST_AS_POSSIBLE,
             path_extra_distance: 0.0,
             last_command_source: CommandSource::Ai,
+            crate_created: crate::object::INVALID_ID,
             path: None,
             retry_path: false,
             locomotor_goal: LocomotorGoalType::None,

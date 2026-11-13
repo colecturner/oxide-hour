@@ -9395,6 +9395,20 @@ validation are not ported.
      structure's rebuild hole. Test: attack_move_transferred_victim.rs
      `a_hunt_that_scans_after_the_kill_attacks_the_hole` (fails without the
      fix).
+309. d5 12122 (tunnel guard 751): ported `m_crateCreated`. CreateCrateDie
+     tells a killer whose controlling player is a computer of the crate it
+     made (CreateCrateDie.cpp:110-121). `checkForCrateToPickup` clears it
+     before looking the crate up (AIUpdate.cpp:900-918). It is called where
+     retail calls it: the idle, attack-move, attack-follow, hunt and
+     attack-squad updates, and the guard/TN-guard crate states. The guard
+     and TN-guard idle scans enter their GET_CRATE state when told of a
+     crate (AIGuard.cpp:730-734, AITNGuard.cpp:700-704). That state goes
+     straight back to returning, so idle is re-entered and its scan time is
+     drawn again (the extra draw at 12122). Tests:
+     tunnel_guard_attack_range.rs
+     `a_kill_tells_a_computer_killer_of_its_crate`
+     `a_tunnel_guard_told_of_a_crate_goes_through_its_crate_state` (fails
+     without the fix)
 
 ## Evidence and limitations
 
