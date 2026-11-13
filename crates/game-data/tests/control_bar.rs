@@ -94,6 +94,33 @@ fn command_buttons_and_sets_follow_the_original() {
         load(&mut data, "CommandSet Big\n  19 = Command_Stop\nEnd\n"),
         Err((IniErrorKind::UnknownToken, 2))
     );
+
+    // A map's override reads over a copy of the set, which takes its
+    // place: unnamed positions keep the set's buttons.
+    let sets = data.commands.sets.len();
+    assert_eq!(
+        data.load_ini(
+            b"CommandSet TankFactory\n  1 = Command_Stop\nEnd\n",
+            LoadType::CreateOverrides,
+            None
+        )
+        .map_err(|e| e.kind),
+        Ok(())
+    );
+    assert_eq!(data.commands.sets.len(), sets);
+    let set = &data.commands.sets[0];
+    assert_eq!((set.buttons[0], set.buttons[17]), (Some(1), Some(1)));
+    // What an override read before a failure stands.
+    assert_eq!(
+        data.load_ini(
+            b"CommandSet TankFactory\n  2 = Command_BuildTank\n  3 = Command_Nope\nEnd\n",
+            LoadType::CreateOverrides,
+            None
+        )
+        .map_err(|e| e.kind),
+        Err(IniErrorKind::InvalidData)
+    );
+    assert_eq!(data.commands.sets[0].buttons[1], Some(0));
 }
 
 /// Opt-in: IRON_DUNES_INSTALL=<Zero Hour dir> [IRON_DUNES_BASE_INSTALL=<Generals dir>].

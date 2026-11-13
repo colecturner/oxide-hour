@@ -212,8 +212,13 @@ fn block_types_are_matched_case_sensitively() {
         Err((IniErrorKind::UnknownToken, 3))
     );
     assert_eq!(
-        load(&mut data, "ParticleSystem X\nEnd\n"),
+        load(&mut data, "WebpageURL X\nEnd\n"),
         Err((IniErrorKind::NotPorted, 1))
+    );
+    // The particle systems are the client's: their blocks are read past.
+    assert_eq!(
+        load(&mut data, "ParticleSystem X\n  Priority = WEAPON_EXPLOSION\nEnd\n"),
+        Ok(())
     );
 }
 
@@ -1179,10 +1184,30 @@ fn locomotor_errors_and_redefinitions_follow_the_original() {
         data.locomotors.templates[&key].max_speed,
         fields::velocity_secs_to_frames(90.0)
     );
+    // A map's override is read into a copy nothing finds: the stored
+    // template keeps its values. A map's new name is stored.
+    let before = data.locomotors.templates[&key].clone();
     assert_eq!(
-        data.load_ini(b"Locomotor L\nEnd\n", LoadType::CreateOverrides, None)
-            .map_err(|error| error.kind),
-        Err(IniErrorKind::NotPorted)
+        data.load_ini(
+            b"Locomotor L\n  Speed = 10\nEnd\nLocomotor M\n  Speed = 30\nEnd\n",
+            LoadType::CreateOverrides,
+            None
+        )
+        .map_err(|error| error.kind),
+        Ok(())
+    );
+    assert_eq!(data.locomotors.templates[&key], before);
+    let m = data.name_keys.name_to_key(b"M");
+    assert_eq!(data.locomotors.templates[&m].max_speed, 1.0);
+    // The copy is read as the template would be.
+    assert_eq!(
+        data.load_ini(
+            b"Locomotor L\n  Bogus = 1\nEnd\n",
+            LoadType::CreateOverrides,
+            None
+        )
+        .map_err(|error| error.kind),
+        Err(IniErrorKind::UnknownToken)
     );
 }
 

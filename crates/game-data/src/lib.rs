@@ -373,6 +373,10 @@ impl GameData {
                 &mut self.name_keys,
             ),
             b"Terrain" => terrain::parse_definition(ini, &mut self.terrain),
+            // `TheParticleSystemManager`'s templates are the client's (the
+            // viewer reads `ParticleSystem.ini` itself); a map's are read
+            // past.
+            b"ParticleSystem" => ini.init_from_ini_any(&mut (), |_, _, _| Ok(())),
             b"Upgrade" => upgrade::parse_definition(ini, &mut self.upgrades, &mut self.name_keys),
             b"Weapon" => weapon::parse_definition(
                 ini,

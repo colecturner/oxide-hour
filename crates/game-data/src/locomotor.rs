@@ -456,7 +456,13 @@ const FIELDS: &[(&[u8], FieldParser<LocomotorTemplate>)] = &[
 /// stored only when its block and `validate` succeed; a name already
 /// defined is read over the stored template in place (taking the new
 /// name's spelling), so a failure part-way keeps the fields set so far.
-/// Map overrides are not ported.
+///
+/// A map's `INI_LOAD_CREATE_OVERRIDES` of a defined name reads into
+/// `newOverride`'s copy, chained behind the stored template; nothing finds
+/// that copy (`findLocomotorTemplate` and every locomotor set keep the
+/// stored template, `reference/ea-Locomotor.cpp:534-560`, `:587-638`), so
+/// it is read and validated, then dropped. A map's new name is stored as
+/// any other.
 pub fn parse_definition(
     ini: &mut Ini<'_>,
     store: &mut LocomotorStore,
@@ -466,14 +472,14 @@ pub fn parse_definition(
     let key = name_keys.name_to_key(&name);
     if let Some(loco) = store.templates.get_mut(&key) {
         if ini.load_type() == LoadType::CreateOverrides {
-            return Err(ini.error(IniErrorKind::NotPorted, "locomotor overrides"));
+            let mut copy = loco.clone();
+            copy.name = name;
+            ini.init_from_ini(&mut copy, FIELDS)?;
+            return copy.validate(ini);
         }
         loco.name = name;
         ini.init_from_ini(loco, FIELDS)?;
         return loco.validate(ini);
-    }
-    if ini.load_type() == LoadType::CreateOverrides {
-        return Err(ini.error(IniErrorKind::NotPorted, "locomotor overrides"));
     }
     let mut loco = LocomotorTemplate {
         name,

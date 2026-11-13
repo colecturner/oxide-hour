@@ -376,20 +376,24 @@ type SetParse<'a, 'b> = (&'a mut CommandSet, &'b CommandButtons);
 
 /// `ControlBar::parseCommandSetDefinition`: `CommandSet <name>`, then
 /// `<position> = <button>` for positions 1 to 18; a button not defined
-/// is invalid data. A name already defined is invalid data; overrides are
-/// not ported.
+/// is invalid data. A name already defined is invalid data, except in a
+/// map's `INI_LOAD_CREATE_OVERRIDES`: there `newCommandSetOverride` copies
+/// the defined set and reads over the copy, which `findCommandSet` then
+/// finds (`friend_getFinalOverride`, `reference/ea-ControlBar.cpp:
+/// 1973-2090`), so the copy takes the set's place.
 pub fn parse_set_definition(ini: &mut Ini<'_>, store: &mut CommandButtons) -> IniResult<()> {
-    if ini.load_type() == LoadType::CreateOverrides {
-        return Err(ini.error(IniErrorKind::NotPorted, "command set overrides"));
-    }
     let name = ini.token(SEPS)?.to_vec();
-    if store.find_set(&name).is_some() {
+    let existing = store.find_set(&name);
+    if existing.is_some() && ini.load_type() != LoadType::CreateOverrides {
         let detail = format!("duplicate command set {}", String::from_utf8_lossy(&name));
         return Err(invalid(ini, detail));
     }
-    let mut set = CommandSet {
-        name,
-        buttons: [None; MAX_COMMANDS_PER_SET],
+    let mut set = match existing {
+        Some(index) => store.sets[index].clone(),
+        None => CommandSet {
+            name,
+            buttons: [None; MAX_COMMANDS_PER_SET],
+        },
     };
     macro_rules! slots {
         ($($slot:literal),*) => {
@@ -411,7 +415,13 @@ pub fn parse_set_definition(ini: &mut Ini<'_>, store: &mut CommandButtons) -> In
     }
     let fields: &[(&[u8], FieldParser<SetParse<'_, '_>>)] =
         slots!(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18);
-    ini.init_from_ini(&mut (&mut set, &*store), fields)?;
-    store.sets.push(set);
-    Ok(())
+    let read = ini.init_from_ini(&mut (&mut set, &*store), fields);
+    // The override is chained before it is read, so what it read before
+    // a failure stands.
+    match existing {
+        Some(index) => store.sets[index] = set,
+        None if read.is_ok() => store.sets.push(set),
+        None => {}
+    }
+    read
 }
