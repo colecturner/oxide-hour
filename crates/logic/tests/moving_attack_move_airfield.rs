@@ -449,3 +449,47 @@ fn an_assault_transport_moves_out_of_the_way_of_an_allys_path() {
         assert!(state.path.is_some());
     });
 }
+
+/// `aiAttackPosition` runs `JetAIUpdate::aiDoCommand` like any other order
+/// (`reference/ea-JetAIUpdate.cpp:2467-2482`): an attack-position order is
+/// not a guard or a hunt, so it ends the interrupt-for-reload a guard set,
+/// and a jet out of ammo after that attack idles rather than leaving its
+/// guard to reload.
+#[test]
+fn an_attack_position_order_ends_a_jets_guard_reload_interrupt() {
+    with_game(|list, ctx, human, _computer| {
+        let team = team(ctx, human);
+        let jet = spawn(list, ctx, b"Fighter", team, [105.0, 105.0, 0.0]);
+        let module = list.objects[jet]
+            .modules
+            .iter()
+            .position(|m| matches!(m.state, ModuleState::Ai(_)))
+            .expect("an AI module");
+        let ModuleState::Ai(state) = &mut list.objects[jet].modules[module].state else {
+            unreachable!("an AI module");
+        };
+        let flags = state.jet.as_mut().expect("a jet");
+        flags.allow_air_loco = true;
+        flags.allow_interrupt_for_reload = true;
+        iron_dunes_logic::ai::chase::ai_attack_position(
+            list,
+            ctx,
+            jet,
+            module,
+            [150.0, 150.0, 0.0],
+            -1,
+            CommandSource::Player,
+        )
+        .unwrap();
+        let jet_state = ai_of(list, jet, module).jet.expect("a jet");
+        assert!(!jet_state.allow_interrupt_for_reload);
+        assert!(!jet_state.has_pending_command);
+        assert!(matches!(
+            jet_state.most_recent_command,
+            Some((
+                iron_dunes_logic::module::AiCommand::AttackPosition { .. },
+                CommandSource::Player
+            ))
+        ));
+    });
+}

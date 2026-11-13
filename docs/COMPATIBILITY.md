@@ -8733,6 +8733,29 @@ validation are not ported.
      check and the battery went idle, which drew one idle sleep offset that
      retail did not. 15-07-24's first recorded mismatch moves from 23700 to
      25700.
+272. `AIUpdateInterface::aiAttackPosition` issues its order through
+     `aiDoCommand`, so a jet's `JetAIUpdate::aiDoCommand` sees it first
+     (`reference/ea-JetAIUpdate.cpp:2401-2482`): it stores the order, keeps
+     it pending while taking off or landing, and otherwise sets
+     `ALLOW_INTERRUPT_AND_RESUME_OF_CUR_STATE_FOR_RELOAD` only for a guard,
+     a hunt or a guard-retaliate, clearing it for anything else. The port's
+     `ai_attack_position` skipped that gate (it ran only the hack
+     intercept and the assault transport's reset), so a guard's interrupt
+     flag outlived an attack-position order. It now goes through
+     `jet::intercept_command` like the other orders, which also covers the
+     dozer, deliver, hack and assault transport front ends. In
+     `!Golden Replay #1`, Auroras 9229 and 9130 had guarded and were then
+     ordered to attack a position (the attack replaced their guard as the
+     machine's state at 43752, before their AI update). Each fired its
+     last bomb at 43753. At 43754 retail's jets, no longer interruptible,
+     ended the attack and entered idle (`AIIdleState::onEnter` drew their
+     sleep offsets). The port's still-flagged jets left for the dead
+     airfield at once without idling, and the player's next attack-position
+     order at 43755 drew all six of their idle offsets in one frame. Their
+     transforms differed from 43755. With the fix, the rng window
+     bgold-rng43700 matches every draw and per-frame CRC through 43804.
+     Golden's first recorded mismatch moves from 43800 (recorded 43831) to
+     44800 (recorded 44837).
 
 ## Evidence and limitations
 

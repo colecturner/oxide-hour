@@ -1594,19 +1594,15 @@ pub fn ai_attack_position(
     max_shots: i32,
     source: CommandSource,
 ) -> io::Result<()> {
-    // `AssaultTransportAIUpdate::aiDoCommand` resets its orders for a
-    // command from outside the AI.
-    super::moving::assault_transport_command(
-        list,
-        object,
-        module,
-        source,
-        super::moving::AssaultCommand::Other,
-    );
     if list.objects[object].effectively_dead {
         return Ok(());
     }
-    if super::hack::intercept_pending(
+    // `aiAttackPosition` goes through `aiDoCommand`, whose subclasses come
+    // first: an assault transport resets its orders, a hacker waits to
+    // pack, and a jet may take the command to itself; a jet's base order
+    // also ends any guard's interrupt-for-reload (`JetAIUpdate::aiDoCommand`,
+    // `reference/ea-JetAIUpdate.cpp:2467-2482`).
+    if super::jet::intercept_command(
         list,
         ctx,
         object,
