@@ -724,7 +724,7 @@ pub(super) fn exit_flight(
 
 /// `OpenContain::hasObjectsWantingToEnterOrExit`: anyone in the state of
 /// entering it or leaving it.
-fn has_objects_wanting_to_enter_or_exit(list: &ObjectList, object: usize) -> bool {
+pub(crate) fn has_objects_wanting_to_enter_or_exit(list: &ObjectList, object: usize) -> bool {
     let id = list.objects[object].id;
     list.objects.iter().any(|o| {
         o.modules.iter().any(|m| match &m.state {

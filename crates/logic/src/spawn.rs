@@ -753,9 +753,8 @@ fn leave_open_contain_by_path(
         return Ok(());
     };
     let thing = &ctx.things.templates[list.objects[object].template];
-    let container_idle = ai_module(list, object).is_some_and(
-        |m| matches!(&list.objects[object].modules[m].state, ModuleState::Ai(a) if a.is_idle()),
-    );
+    let container_idle =
+        ai_module(list, object).is_some_and(|m| crate::ai::is_idle_now(list, object, m));
     if container_idle && crate::game_logic::is_kind_of(thing, "VEHICLE") {
         let at = list.objects[object].position;
         remove_unit_from_pathfind_map(list, ctx, object)?;
@@ -2263,7 +2262,7 @@ pub(crate) fn update_slaved(
         guard_point_offset[2] = ground;
     }
     if data.guard_max_range != 0 {
-        let idle = ai(list, object, my_ai).is_idle();
+        let idle = crate::ai::is_idle_now(list, object, my_ai);
         let pinned_distance = center_distance_sqr_3d_to_position(list, object, pinned);
         let master_distance = center_distance_sqr_3d(list, object, master);
         let stray = STRAY_MULTIPLIER * data.guard_max_range as f32;
@@ -2461,7 +2460,7 @@ pub(crate) fn update_mob_member(
     }) else {
         return Ok(UPDATE_SLEEP_NONE);
     };
-    if ai(list, master, master_ai).is_idle() {
+    if crate::ai::is_idle_now(list, master, master_ai) {
         crate::ai_player::ai_idle(list, ctx, object)?;
         let ModuleState::MobMemberSlaved { primary_victim, .. } =
             &mut list.objects[object].modules[module].state

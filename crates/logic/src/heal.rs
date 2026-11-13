@@ -507,7 +507,7 @@ pub(crate) fn update_cleanup_hazard(
     let mut h = hazard(list, object, module);
     if h.move_range > 0.0 {
         if let Some(ai) = crate::pathfind::ai_module(list, object) {
-            if crate::ai::ai(list, object, ai).is_idle() {
+            if crate::ai::is_idle_now(list, object, ai) {
                 crate::ai::moving::ai_busy(list, ctx, object, ai, CommandSource::Ai)?;
             } else if crate::ai::ai(list, object, ai).last_command_source != CommandSource::Ai {
                 h.move_range = 0.0;

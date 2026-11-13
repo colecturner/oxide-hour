@@ -304,7 +304,7 @@ fn validate_repair_task(
 /// most recent). It runs the idle state's `onExit` and
 /// `DozerActionState`'s `onEnter`, resetting its action machine.
 pub(crate) fn check_idle_transitions(list: &mut ObjectList, object: usize, module: usize) {
-    if !ai(list, object, module).is_idle() {
+    if !crate::ai::is_idle_now(list, object, module) {
         return;
     }
     let Some(kind) = most_recent_task(list, object, module) else {
@@ -866,7 +866,7 @@ fn move_to_action_position(
         dozer_mut(list, object, module).primary = kind.primary(action);
         return;
     }
-    if ai(list, object, module).is_idle() {
+    if crate::ai::is_idle_now(list, object, module) {
         dozer_mut(list, object, module).primary = kind.primary(DozerAction::PickActionPos);
     }
 }
@@ -921,7 +921,7 @@ fn do_build_action(
         }
         action = DozerAction::MovingToBuildDock;
     }
-    if action == DozerAction::MovingToBuildDock && ai(list, object, module).is_idle() {
+    if action == DozerAction::MovingToBuildDock && crate::ai::is_idle_now(list, object, module) {
         action = DozerAction::BuildAtDock;
     }
     dozer_mut(list, object, module).primary = DozerPrimary::Build(action);

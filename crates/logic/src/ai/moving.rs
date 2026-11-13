@@ -457,7 +457,7 @@ pub fn ai_move_to_position_even_if_sleeping(
     if intercept_command(list, ctx, object, module, AiCommand::MoveTo(pos), source)? {
         return Ok(());
     }
-    if source == CommandSource::Ai && !ai(list, object, module).is_idle() {
+    if source == CommandSource::Ai && !crate::ai::is_idle_now(list, object, module) {
         // Generated internally, perhaps by the state itself, which may not
         // take kindly to being booted out: it moves for 20 seconds.
         // `setTemporaryState` neither clears nor sets the machine's state,
@@ -673,7 +673,7 @@ pub fn ai_follow_path(
         state.ignore_obstacle = ignore;
         return Ok(());
     }
-    if !ai(list, object, module).is_idle() {
+    if !crate::ai::is_idle_now(list, object, module) {
         exit_state_to_clear(list, ctx, object, module)?;
     }
     // AIStateMachine::clear: StateMachine::clear and internalClear, the

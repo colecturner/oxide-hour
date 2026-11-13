@@ -1133,12 +1133,14 @@ fn update_team_state(
             let Some(module) = crate::pathfind::ai_module(list, member) else {
                 continue;
             };
-            let crate::module::ModuleState::Ai(ai) = &list.objects[member].modules[module].state
-            else {
+            if !matches!(
+                list.objects[member].modules[module].state,
+                crate::module::ModuleState::Ai(_)
+            ) {
                 continue;
-            };
+            }
             any_alive = true;
-            idle &= ai.is_idle();
+            idle &= crate::ai::is_idle_now(list, member, module);
         }
         let was_idle = ctx.teams.teams[team].was_idle;
         if any_alive && idle && was_idle {

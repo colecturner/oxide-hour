@@ -613,7 +613,7 @@ fn is_within_start_ability_range(
 
 /// `isFacing`: once begun, it is facing until idle, and then done.
 fn is_facing(list: &mut ObjectList, object: usize, module: usize, ai: usize) -> bool {
-    let idle = crate::ai::ai(list, object, ai).is_idle();
+    let idle = crate::ai::is_idle_now(list, object, ai);
     let s = state(list, object, module);
     if !s.facing_complete && s.facing_initiated {
         if idle {
@@ -1361,7 +1361,7 @@ pub(crate) fn update(
                 after_trigger(list, ctx, object, module, data)?;
             }
         }
-    } else if crate::ai::ai(list, object, ai).is_idle() {
+    } else if crate::ai::is_idle_now(list, object, ai) {
         approach_target(list, ctx, object, module)?;
     }
     Ok(calc_sleep_time(list, object, module, data))

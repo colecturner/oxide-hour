@@ -65,7 +65,9 @@ pub(super) fn update_machine(
 ) -> io::Result<()> {
     let status = match current(list, object, module) {
         SupplyTruckState::Wanting => update_wanting(list, ctx, object, module)?,
-        SupplyTruckState::Regrouping if ai(list, object, module).is_idle() => Status::Success,
+        SupplyTruckState::Regrouping if crate::ai::is_idle_now(list, object, module) => {
+            Status::Success
+        }
         _ => Status::Continue,
     };
     check_transitions(list, ctx, object, module, status)
@@ -83,8 +85,8 @@ fn check_transitions(
     use SupplyTruckState::{Busy, Docking, Idle, Regrouping, Wanting};
     let state = current(list, object, module);
     let docking = is_docking(list, object, module);
+    let idle = crate::ai::is_idle_now(list, object, module);
     let ai_state = ai(list, object, module);
-    let idle = ai_state.is_idle();
     let forced = ai_state.force_wanting;
     let player_commanded = ai_state.last_command_source == CommandSource::Player;
     let next = match status {
@@ -315,9 +317,8 @@ fn can_transfer_supplies_at(
 }
 
 /// `isAvailableForSupplying`: a Chinook only with a container, nobody
-/// wanting to enter or leave it, empty, and not overlord-style. The want is
-/// the container's state in the Chinook's last update, as
-/// `ChinookAIUpdate::update` keeps it.
+/// wanting to enter or leave it as of now, empty, and not overlord-style
+/// (`ChinookAIUpdate::isAvailableForSupplying`).
 pub(crate) fn is_available_for_supplying(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -330,7 +331,7 @@ pub(crate) fn is_available_for_supplying(
     let Some(contain) = crate::contain::contain_module_data(list, ctx, object) else {
         return false;
     };
-    if ai(list, object, module).chinook_waiting {
+    if super::chinook::has_objects_wanting_to_enter_or_exit(list, object) {
         return false;
     }
     if list.objects[object].modules.iter().any(|m| match &m.state {

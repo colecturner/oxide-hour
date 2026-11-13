@@ -1726,12 +1726,19 @@ impl AiState {
     /// a command waits, briefly idle though it may be between takeoff and
     /// landing.
     pub fn is_idle(&self) -> bool {
+        self.is_idle_with_waiting(self.chinook_waiting)
+    }
+
+    /// [`Self::is_idle`], with whether the Chinook's container has anyone
+    /// wanting to enter or leave it given as of now rather than as of its
+    /// last update.
+    pub fn is_idle_with_waiting(&self, chinook_waiting: bool) -> bool {
         // ChinookAIUpdate::isIdle: scripts rely on it never claiming to be
         // idle briefly between take-off or landing and what comes next.
         if self.chinook_pending.is_some()
             || self.chinook_pending_repair.is_some()
             || self.hack_pending.is_some()
-            || (self.chinook == Some(ChinookFlightStatus::Landed) && self.chinook_waiting)
+            || (self.chinook == Some(ChinookFlightStatus::Landed) && chinook_waiting)
         {
             return false;
         }

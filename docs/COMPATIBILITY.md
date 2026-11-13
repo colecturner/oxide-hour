@@ -9274,6 +9274,13 @@ validation are not ported.
      (`m_mostRecentCommand.store`, `JetAIUpdate.cpp:2412-2413`) before the
      base `privateDock` refuses. Both tests now assert that the jet is still
      idle and keeps the dock as its most recent command.
+299. ChinookAIUpdate::isIdle / isAvailableForSupplying check the live
+     `OpenContain::hasObjectsWantingToEnterOrExit` while landed. The port
+     used a flag cached at the Chinook's own update. New `ai::is_idle_now`;
+     every `ai(..).is_idle()` caller uses it (21 sites, plus contain/spawn
+     exit, team idle, supply transitions). d1: the rider now exits at its
+     own cell, 0 pathfinder cells as in retail. First divergence 5494 ->
+     5545 -> 5813. Test: tests/chinook_exit_wanting.rs.
 
 ## Evidence and limitations
 

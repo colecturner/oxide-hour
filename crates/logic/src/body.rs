@@ -1470,7 +1470,7 @@ fn should_retaliate(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize
     let Some(module) = crate::pathfind::ai_module(list, object) else {
         return false;
     };
-    if !crate::ai::ai(list, object, module).is_idle() {
+    if !crate::ai::is_idle_now(list, object, module) {
         return false;
     }
     let stealthed = crate::death::status_bit("STEALTHED");

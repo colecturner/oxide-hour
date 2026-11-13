@@ -1186,7 +1186,7 @@ impl TeamInQueue {
 
 fn any_idle(list: &ObjectList, ctx: &NewObjectContext<'_>, team: usize) -> bool {
     ctx.teams.teams[team].members.iter().any(|&member| {
-        ai_module(list, member).is_some_and(|module| crate::ai::ai(list, member, module).is_idle())
+        ai_module(list, member).is_some_and(|module| crate::ai::is_idle_now(list, member, module))
     })
 }
 
@@ -1302,13 +1302,13 @@ pub(crate) fn check_ready_teams(
         if queued.reinforcement {
             let unit = reinforcement(list, queued.reinforcement_id);
             all_idle =
-                unit.is_none_or(|(object, module)| crate::ai::ai(list, object, module).is_idle());
+                unit.is_none_or(|(object, module)| crate::ai::is_idle_now(list, object, module));
             some_idle = unit.is_some() && all_idle;
         } else {
             all_idle = ctx.teams.teams[team].members.iter().all(|&member| {
                 list.objects[member].effectively_dead
                     || ai_module(list, member)
-                        .is_none_or(|module| crate::ai::ai(list, member, module).is_idle())
+                        .is_none_or(|module| crate::ai::is_idle_now(list, member, module))
             });
             some_idle = any_idle(list, ctx, team);
         }
@@ -1399,7 +1399,7 @@ fn join_team(
         return Ok(());
     };
     let their_module = ai_module(list, other).expect("an AI");
-    if !crate::ai::ai(list, other, their_module).is_idle() {
+    if !crate::ai::is_idle_now(list, other, their_module) {
         // `if (ai->getGoalObject()) setGoalObject(...) else
         // setGoalPosition(ai->getGoalPosition())`. `getGoalObject` resolves
         // the ID now, so a goal that is gone leaves the position branch;

@@ -564,7 +564,7 @@ fn do_kill_state(
     list.objects[object].status |= OBJECT_STATUS_BRAKING;
     let max_accel = missile(list, object, module).max_accel;
     limit_locomotor(list, object, module, max_accel, BIGNUM);
-    if ai(list, object, module).is_idle() {
+    if crate::ai::is_idle_now(list, object, module) {
         if let Some(goal) = goal_object(list, object, module) {
             let state = ai(list, object, module);
             let close_enough = state.current_locomotor.map_or(1.0, |current| {

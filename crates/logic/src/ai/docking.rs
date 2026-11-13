@@ -127,7 +127,7 @@ pub fn ai_dock(
     if !mobile {
         return Ok(());
     }
-    if !ai(list, object, module).is_idle() {
+    if !crate::ai::is_idle_now(list, object, module) {
         super::moving::exit_state_to_clear(list, ctx, object, module)?;
     }
     let goal_position = list.objects[goal].position;

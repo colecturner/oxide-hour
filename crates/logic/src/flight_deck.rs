@@ -621,7 +621,7 @@ pub fn is_able_to_give_up_parking_space(
     let Some(jet_module) = ai_module(list, jet) else {
         return Ok(false);
     };
-    if ai(list, jet, jet_module).is_idle()
+    if crate::ai::is_idle_now(list, jet, jet_module)
         || crate::ai::jet::is_taxiing_to_parking(list, jet, jet_module)
     {
         return Ok(false);
@@ -664,7 +664,7 @@ fn is_able_to_move_forward(list: &ObjectList, jet: usize) -> io::Result<bool> {
     if list.objects[jet].status & OBJECT_STATUS_AIRBORNE_TARGET != 0 {
         return Ok(false);
     }
-    Ok(ai(list, jet, m).is_idle() || crate::ai::jet::is_reloading(list, jet, m))
+    Ok(crate::ai::is_idle_now(list, jet, m) || crate::ai::jet::is_reloading(list, jet, m))
 }
 
 /// `FlightDeckBehavior::hasReservedSpace`.

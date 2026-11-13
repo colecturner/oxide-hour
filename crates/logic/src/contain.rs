@@ -3063,9 +3063,12 @@ fn place_at_exit(
         return Ok(None);
     };
     let thing = &ctx.things.templates[list.objects[container].template];
-    let container_idle = ai_module(list, container).is_some_and(
-        |m| matches!(&list.objects[container].modules[m].state, ModuleState::Ai(a) if a.is_idle()),
-    );
+    // `ChinookAIUpdate::isIdle` asks its container now whether anyone wants
+    // to enter or leave it, and the rider leaving is still in `AIExitState`
+    // here (`OpenContain::onObjectWantsToEnterOrExit`, cleared in its
+    // `onExit`), so a landed Chinook stays on the pathfind map.
+    let container_idle =
+        ai_module(list, container).is_some_and(|m| crate::ai::is_idle_now(list, container, m));
     if container_idle && is_kind_of(thing, "VEHICLE") {
         let at = list.objects[container].position;
         crate::pathfind::remove_unit_from_pathfind_map(list, ctx, container)?;

@@ -117,6 +117,19 @@ pub(crate) fn ai(list: &ObjectList, object: usize, module: usize) -> &AiState {
     }
 }
 
+/// `isIdle`, virtually dispatched, as of now: a landed Chinook asks its
+/// container whether anyone wants to enter or leave it at the time of the
+/// call (`ChinookAIUpdate::isIdle`, `OpenContain::hasObjectsWantingToEnterOrExit`),
+/// not as of its own last update.
+pub(crate) fn is_idle_now(list: &ObjectList, object: usize, module: usize) -> bool {
+    let state = ai(list, object, module);
+    if state.chinook == Some(crate::module::ChinookFlightStatus::Landed) {
+        let waiting = chinook::has_objects_wanting_to_enter_or_exit(list, object);
+        return state.is_idle_with_waiting(waiting);
+    }
+    state.is_idle()
+}
+
 pub(crate) fn ai_mut(list: &mut ObjectList, object: usize, module: usize) -> &mut AiState {
     match &mut list.objects[object].modules[module].state {
         ModuleState::Ai(ai) => ai,
@@ -1533,7 +1546,7 @@ fn do_init_idle_state(
     let ultra_accurate = state
         .current_locomotor
         .is_some_and(|i| state.locomotor_set.locomotors[i].flags & ULTRA_ACCURATE != 0);
-    if state.is_idle() && is_doing_ground_movement(list, ctx, object, state)? {
+    if is_idle_now(list, object, module) && is_doing_ground_movement(list, ctx, object, state)? {
         let pos = list.objects[object].position;
         if pos != [0.0; 3] {
             let layer = list.objects[object].layer;
@@ -3094,7 +3107,7 @@ pub(crate) fn update_railed_transport(
         let p = list.objects[object].position;
         let v = [l[0] - p[0], l[1] - p[1], l[2] - p[2]];
         let dist = f64::from(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt() as f32;
-        if dist <= 5.0 || ai(list, object, module).is_idle() {
+        if dist <= 5.0 || crate::ai::is_idle_now(list, object, module) {
             ai_mut(list, object, module)
                 .railed
                 .as_mut()
