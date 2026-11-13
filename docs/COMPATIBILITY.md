@@ -9082,6 +9082,16 @@ validation are not ported.
      enemy's pad, a sold pad and a dead pad are refused, as is an unknown id
      or an empty selection. A fogged pad is refused for the player and
      accepted for a script.
+289. **MSG_DO_GUARD_POSITION: units that take no player commands ignore
+     it.** `ai_guard` now refuses player-sourced commands as upstream does:
+     a dead object does nothing; an object whose AIUpdate has
+     `ForbidPlayerCommands` ignores a guard command from the player
+     (`AIUpdate.cpp:2610-2615`, `isAllowedToRespondToAiCommands`); a
+     RailedTransportAIUpdate object ignores every player command except
+     EXECUTE_RAILED_TRANSPORT and EVACUATE
+     (`RailedTransportAIUpdate.cpp:263-267`). Script, AI and internal
+     sources are unaffected. Test:
+     `guard_position_is_refused_by_units_that_take_no_player_commands`.
 
 ## Evidence and limitations
 

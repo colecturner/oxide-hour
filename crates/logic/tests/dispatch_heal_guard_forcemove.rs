@@ -12,13 +12,16 @@ use iron_dunes_core::dict::{Dict, DictValue};
 use iron_dunes_core::random::Random;
 use iron_dunes_data::GameData;
 use iron_dunes_formats::ini::LoadType;
+use iron_dunes_logic::ai::guard::ai_guard;
 use iron_dunes_logic::ai::moving::ai_get_healed_at;
 use iron_dunes_logic::body::{health, BodyGlobals};
 use iron_dunes_logic::command_list::GameMessage;
 use iron_dunes_logic::dispatch::orders;
 use iron_dunes_logic::frame::update_objects;
 use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{AiState, AiStateId, CommandSource, GuardMode, ModuleState};
+use iron_dunes_logic::module::{
+    AiState, AiStateId, CommandSource, GuardMode, GuardTarget, ModuleState,
+};
 use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
 use iron_dunes_logic::player::{NewGameContext, PlayerList, Relationship};
 use iron_dunes_logic::team::TeamFactory;
@@ -31,6 +34,7 @@ use iron_dunes_map::sides::{SidesInfo, SidesList};
 const MSG_GET_HEALED: i32 = 1063;
 const MSG_DO_MOVETO: i32 = 1068;
 const MSG_DO_FORCEMOVETO: i32 = 1070;
+const MSG_DO_GUARD_POSITION: i32 = 1072;
 const MSG_DO_GUARD_OBJECT: i32 = 1073;
 
 const OBJECTS: &str = "\
@@ -144,6 +148,21 @@ Object HurtTruck
   Geometry = CYLINDER
   GeometryMajorRadius = 4
   GeometryHeight = 8
+End
+Object Ferry
+  KindOf = VEHICLE SELECTABLE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 1000
+    InitialHealth = 1000
+  End
+  Behavior = RailedTransportAIUpdate ModuleTag_AI
+    PathPrefixName = Ferry
+  End
+  Locomotor = SET_NORMAL Legs
+  Geometry = SPHERE
+  GeometryMajorRadius = 10
+  GeometryMinorRadius = 10
+  GeometryHeight = 10
 End
 Object HealPad
   KindOf = STRUCTURE IMMOBILE HEAL_PAD
@@ -538,4 +557,46 @@ fn force_moveto_is_the_group_move() {
     let forced = run(MSG_DO_FORCEMOVETO);
     assert!(!forced.is_empty());
     assert_eq!(forced, run(MSG_DO_MOVETO));
+}
+
+// `MSG_DO_GUARD_POSITION` goes through `aiDoCommand` like every command:
+// a unit whose AI has `ForbidPlayerCommands` ignores a player's order
+// (`isAllowedToRespondToAiCommands`, `AIUpdate.cpp:2610-2615`), and so
+// does a railed transport (`RailedTransportAIUpdate.cpp:263-267`); a
+// script's order still reaches both.
+#[test]
+fn guard_position_is_refused_by_units_that_take_no_player_commands() {
+    with_game(|list, ctx, human, _enemy| {
+        let rifleman = spawn(list, ctx, b"Rifleman", human, [40.0, 40.0, 0.0]);
+        let drone = spawn(list, ctx, b"HurtDrone", human, [70.0, 40.0, 0.0]);
+        let ferry = spawn(list, ctx, b"Ferry", human, [100.0, 40.0, 0.0]);
+        let was: Vec<AiStateId> = [drone, ferry]
+            .iter()
+            .map(|&o| state(list, o).clone())
+            .collect();
+        let id = list.create_team_ai_group(ctx, human);
+        let mut guard = GameMessage::new(MSG_DO_GUARD_POSITION, 1);
+        guard.append_location_argument([120.0, 120.0, 0.0]);
+        guard.append_integer_argument(0);
+        let mut transient = Some(id);
+        assert!(orders::handle(list, ctx, &guard, &mut transient).unwrap());
+        assert!(matches!(state(list, rifleman), AiStateId::Guard(_)));
+        for (object, was) in [drone, ferry].into_iter().zip(was) {
+            assert_eq!(state(list, object), &was);
+        }
+        for object in [drone, ferry] {
+            let module = ai_module(list, object);
+            ai_guard(
+                list,
+                ctx,
+                object,
+                module,
+                GuardTarget::Position([120.0, 120.0, 0.0]),
+                GuardMode::Normal,
+                CommandSource::Script,
+            )
+            .unwrap();
+            assert!(matches!(state(list, object), AiStateId::Guard(_)));
+        }
+    });
 }

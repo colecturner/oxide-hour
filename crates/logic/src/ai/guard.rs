@@ -72,7 +72,11 @@ pub(super) fn guard(list: &mut ObjectList, object: usize, module: usize) -> &mut
 /// `aiDoCommand`, then their `private` forms: a unit that is not
 /// `isMobile` (immobile, or disabled in any way) and a projectile ignore it
 /// (`ea-AIUpdate.cpp:4040-4044, 4094-4098, 4120-4124`). The machine is
-/// cleared and enters `AI_GUARD`.
+/// cleared and enters `AI_GUARD`. Before any of it, a unit whose AI has
+/// `ForbidPlayerCommands` ignores a player's command
+/// (`isAllowedToRespondToAiCommands`, `AIUpdate.cpp:2610-2615`), and so does
+/// a railed transport (`RailedTransportAIUpdate::aiDoCommand`,
+/// `RailedTransportAIUpdate.cpp:263-267`).
 pub fn ai_guard(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -82,16 +86,27 @@ pub fn ai_guard(
     mode: GuardMode,
     source: CommandSource,
 ) -> io::Result<()> {
-    if list.objects[object].effectively_dead
-        || intercept_command(
-            list,
-            ctx,
-            object,
-            module,
-            AiCommand::Guard(target, mode),
-            source,
-        )?
+    if list.objects[object].effectively_dead {
+        return Ok(());
+    }
+    if source == CommandSource::Player
+        && module_data(list, ctx, object, module)
+            .and_then(ModuleData::ai_update)
+            .is_some_and(|data| data.forbid_player_commands)
     {
+        return Ok(());
+    }
+    if super::moving::railed_transport_ignores_player_command(list, ctx, object, module, source) {
+        return Ok(());
+    }
+    if intercept_command(
+        list,
+        ctx,
+        object,
+        module,
+        AiCommand::Guard(target, mode),
+        source,
+    )? {
         return Ok(());
     }
     let thing = &ctx.things.templates[list.objects[object].template];
