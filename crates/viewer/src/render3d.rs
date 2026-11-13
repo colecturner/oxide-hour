@@ -42,6 +42,9 @@ const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth24PlusStencil8;
 /// `SHADOW_ALPHA_DECAL`'s alpha and `SHADOW_ADDITIVE_DECAL`'s additive.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum DecalBlend {
+    /// Alpha-blended with the terrain, under the shadows: scorch marks and
+    /// tracks.
+    Ground,
     Multiply,
     Alpha,
     Additive,
@@ -447,6 +450,27 @@ fn decal_vs(
     return out;
 }
 
+// Standing water (`drawTrapezoidWater`): a decal corner whose uv ripples
+// with the water's river origin, `g.right.w`.
+@vertex
+fn standing_water_vs(
+    @location(0) position: vec3<f32>,
+    @location(1) uv: vec2<f32>,
+    @location(2) colour: vec4<f32>,
+) -> SpriteOut {
+    let r = g.right.w;
+    let d = 3.14159265 / 40.0;
+    var out: SpriteOut;
+    out.clip = g.view_proj * vec4<f32>(position, 1.0);
+    out.uv = vec2<f32>(
+        uv.x + 0.02 * cos(11.0 * r) * sin(25.0 * r + position.x * d),
+        uv.y + 0.02 * cos(5.0 * r) * sin(25.0 * r + position.y * d),
+    );
+    out.colour = colour;
+    out.world = position;
+    return out;
+}
+
 fn gamma(rgb: vec3<f32>) -> vec3<f32> {
     return select(rgb, pow(rgb, vec3<f32>(2.2)), g.flags.x > 0.5);
 }
@@ -465,6 +489,15 @@ fn sprite_alpha_fs(v: SpriteOut) -> @location(0) vec4<f32> {
     let t = textureSample(sprite_texture, sprite_sampler, v.uv);
     let rgb = t.rgb * v.colour.rgb * shroud_at(v.world, g.shroud);
     return vec4<f32>(gamma(rgb), t.a * v.colour.a);
+}
+
+// Standing water: its texture times its colour, blended by the
+// shoreline's destination alpha (the corner's alpha here).
+@fragment
+fn standing_water_fs(v: SpriteOut) -> @location(0) vec4<f32> {
+    let t = textureSample(sprite_texture, sprite_sampler, v.uv);
+    let rgb = t.rgb * v.colour.rgb * shroud_at(v.world, g.shroud);
+    return vec4<f32>(gamma(rgb), v.colour.a);
 }
 
 // The alpha-test sprite shader.
@@ -644,6 +677,15 @@ pub struct Renderer {
     axes: ([f32; 3], [f32; 3]),
     /// Multiplied, alpha-blended and additive decals and streaks.
     decal_pipelines: [wgpu::RenderPipeline; 3],
+    /// The textured standing water, when set: its pipeline, a repeating
+    /// sampler, its corners, their count and texture, and its texture's
+    /// bind group once the texture is up.
+    standing_water_pipeline: wgpu::RenderPipeline,
+    water_sampler: wgpu::Sampler,
+    standing_water: Option<(wgpu::Buffer, u32, Option<u32>)>,
+    water_group: Option<wgpu::BindGroup>,
+    /// `WaterRenderObjClass::m_riverVOrigin`.
+    river_origin: f32,
     decal_buffer: wgpu::Buffer,
     decal_capacity: u64,
     /// The ground's decals and the streaks, made into triangles at each
@@ -1262,13 +1304,13 @@ impl Renderer {
         let decal_attributes = wgpu::vertex_attr_array![
             0 => Float32x3, 1 => Float32x2, 2 => Float32x4
         ];
-        let decal_pipeline = |label: &str, fs: &str, blend: wgpu::BlendState| {
+        let decal_pipeline_with = |label: &str, vs: &str, fs: &str, blend: wgpu::BlendState| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(&sprite_layout),
                 vertex: wgpu::VertexState {
                     module: &sprite_shader,
-                    entry_point: Some("decal_vs"),
+                    entry_point: Some(vs),
                     compilation_options: Default::default(),
                     buffers: &[wgpu::VertexBufferLayout {
                         array_stride: DECAL_VERTEX_BYTES,
@@ -1293,6 +1335,15 @@ impl Renderer {
                 cache: None,
             })
         };
+        let decal_pipeline = |label: &str, fs: &str, blend: wgpu::BlendState| {
+            decal_pipeline_with(label, "decal_vs", fs, blend)
+        };
+        let standing_water_pipeline = decal_pipeline_with(
+            "standing water",
+            "standing_water_vs",
+            "standing_water_fs",
+            wgpu::BlendState::ALPHA_BLENDING,
+        );
         let decal_pipelines = [
             decal_pipeline("decals multiply", "sprite_mul_fs", multiply_blend),
             decal_pipeline(
@@ -1402,6 +1453,19 @@ impl Renderer {
             sprite_draws: Vec::new(),
             axes: ([1.0, 0.0, 0.0], [0.0, 0.0, 1.0]),
             decal_pipelines,
+            standing_water_pipeline,
+            water_sampler: device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("water"),
+                address_mode_u: wgpu::AddressMode::Repeat,
+                address_mode_v: wgpu::AddressMode::Repeat,
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                mipmap_filter: wgpu::FilterMode::Linear,
+                ..Default::default()
+            }),
+            standing_water: None,
+            water_group: None,
+            river_origin: 0.0,
             decal_buffer,
             decal_capacity,
             ground_decals: Vec::new(),
@@ -1487,6 +1551,8 @@ impl Renderer {
 
     /// Hands the GPU the map's terrain, atlas and water triangles.
     pub fn set_map(&mut self, mesh: &Mesh, atlas: &Atlas, water: &[[f32; 3]]) {
+        self.standing_water = None;
+        self.water_group = None;
         let mut vertex_bytes = Vec::with_capacity(mesh.vertices.len() * VERTEX_BYTES);
         for v in &mesh.vertices {
             v.write(&mut vertex_bytes);
@@ -1762,6 +1828,30 @@ impl Renderer {
         self.instance_count = boxes.len() as u32;
     }
 
+    /// Draws the water triangles textured as `vertices` say, with
+    /// `texture`, in place of the plain water.
+    pub fn set_water(&mut self, vertices: &[DecalVertex], texture: Option<u32>) {
+        let mut bytes = Vec::with_capacity(vertices.len() * DECAL_VERTEX_BYTES as usize);
+        for v in vertices {
+            for f in v.pos.iter().chain(&v.uv).chain(&v.colour) {
+                bytes.extend_from_slice(&f.to_le_bytes());
+            }
+        }
+        self.water_group = None;
+        self.standing_water = (!vertices.is_empty()).then(|| {
+            (
+                self.buffer("standing water", &bytes, wgpu::BufferUsages::VERTEX),
+                vertices.len() as u32,
+                texture,
+            )
+        });
+    }
+
+    /// `WaterRenderObjClass::update`'s step of the ripple, once a frame.
+    pub fn step_water(&mut self) {
+        self.river_origin += 0.002;
+    }
+
     /// The decals on the ground and the streaks for the next draws.
     pub fn set_decals(&mut self, ground: &[Decal], streaks: &[Streak]) {
         self.ground_decals = ground.to_vec();
@@ -1812,7 +1902,7 @@ impl Renderer {
     fn upload_decals(&mut self) {
         let index = |b: DecalBlend| match b {
             DecalBlend::Multiply => 0,
-            DecalBlend::Alpha => 1,
+            DecalBlend::Ground | DecalBlend::Alpha => 1,
             DecalBlend::Additive => 2,
         };
         let (right, up) = self.axes;
@@ -1846,7 +1936,7 @@ impl Renderer {
         let mut batch =
             |decals: &[Decal], draws: &mut Vec<(usize, Option<u32>, std::ops::Range<u32>)>| {
                 let mut order: Vec<&Decal> = decals.iter().collect();
-                order.sort_by_key(|d| (index(d.blend), d.texture));
+                order.sort_by_key(|d| (d.blend, d.texture));
                 draws.clear();
                 for d in order {
                     let start = count;
@@ -1915,6 +2005,25 @@ impl Renderer {
                 ],
             });
             self.sprite_groups.insert(texture, group);
+        }
+        if let (None, Some((_, _, Some(t)))) = (&self.water_group, &self.standing_water) {
+            if let Some(view) = self.textures.get(*t as usize).and_then(Option::as_ref) {
+                self.water_group =
+                    Some(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("water texture"),
+                        layout: &self.sprite_texture_layout,
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: wgpu::BindingResource::TextureView(view),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: wgpu::BindingResource::Sampler(&self.water_sampler),
+                            },
+                        ],
+                    }));
+            }
         }
     }
 
@@ -2195,7 +2304,7 @@ impl Renderer {
             .write_buffer(&self.model_globals, 0, &model_globals);
         let (right, up) = self.axes;
         let mut sprite_globals: Vec<f32> = view_proj.to_vec();
-        sprite_globals.extend_from_slice(&[right[0], right[1], right[2], 0.0]);
+        sprite_globals.extend_from_slice(&[right[0], right[1], right[2], self.river_origin]);
         sprite_globals.extend_from_slice(&[up[0], up[1], up[2], 0.0]);
         sprite_globals.extend_from_slice(&[if self.srgb { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0]);
         sprite_globals.extend_from_slice(&self.shroud_params);
@@ -2279,7 +2388,15 @@ impl Renderer {
                 self.draw_decals(&mut pass, &self.decal_draws);
                 self.draw_shadows(&mut pass);
                 self.draw_models(&mut pass, &[Blend::Opaque, Blend::AlphaTest]);
-                if map.water_vertex_count > 0 {
+                if let (Some((buffer, count, _)), Some(group)) =
+                    (&self.standing_water, &self.water_group)
+                {
+                    pass.set_pipeline(&self.standing_water_pipeline);
+                    pass.set_bind_group(0, &self.sprite_globals_group, &[]);
+                    pass.set_bind_group(1, group, &[]);
+                    pass.set_vertex_buffer(0, buffer.slice(..));
+                    pass.draw(0..*count, 0..1);
+                } else if map.water_vertex_count > 0 {
                     pass.set_pipeline(&self.water_pipeline);
                     pass.set_bind_group(0, &map.bind_group, &[]);
                     pass.set_vertex_buffer(0, map.water_vertices.slice(..));

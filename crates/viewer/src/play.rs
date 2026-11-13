@@ -46,7 +46,9 @@ use crate::radar::{self, Blip, RadarShroud};
 use crate::render3d::{look_at, mul, perspective, BoxInstance, ObjectLights, Renderer};
 use crate::responses::{Voice, VoiceEcho, VoicePlayer};
 use crate::terrain3d::{build_mesh, Atlas, Mesh, Tiles};
-use crate::watch3d::{play_camera_defaults, play_lights, play_water, PlayDrawn, PlayScene};
+use crate::watch3d::{
+    play_camera_defaults, play_lights, play_standing_water, play_water, PlayDrawn, PlayScene,
+};
 use iron_dunes_data::game_text::{csf_file_name, GameText};
 use iron_dunes_data::thing::{GEOMETRY_BOX, GEOMETRY_NAMES, KIND_OF_NAMES};
 use iron_dunes_formats::vfs::FileSystem;
@@ -126,6 +128,8 @@ struct PlayMap {
     mesh: Mesh,
     atlas: Atlas,
     water: Vec<[f32; 3]>,
+    /// The water's textured corners and texture.
+    standing_water: (Vec<crate::render3d::DecalVertex>, Option<u32>),
     lights: ObjectLights,
     /// Pitch, yaw (degrees), minimum and maximum camera height.
     camera: [f32; 4],
@@ -259,12 +263,18 @@ fn owner(ctx: &NewObjectContext<'_>, object: &Object) -> usize {
     ctx.teams.prototypes[team.prototype].owner
 }
 
-fn build_map(frame: &LiveFrame<'_, '_>, fs: &mut FileSystem, camera: [f32; 4]) -> PlayMap {
+fn build_map(
+    frame: &LiveFrame<'_, '_>,
+    fs: &mut FileSystem,
+    library: &mut ModelLibrary,
+    camera: [f32; 4],
+) -> PlayMap {
     let (map, ctx, list) = (frame.height_map, &*frame.ctx, &*frame.list);
     let tiles = Tiles::load(map, ctx.terrain.and_then(|t| t.terrain_types), fs);
     let mesh = build_mesh(map, &tiles);
     let atlas = tiles.atlas();
     let water = play_water(map, ctx);
+    let standing_water = play_standing_water(map, ctx, &water, fs, library);
     let command_center = kind_bit("COMMANDCENTER");
     let start = list
         .registered
@@ -279,10 +289,18 @@ fn build_map(frame: &LiveFrame<'_, '_>, fs: &mut FileSystem, camera: [f32; 4]) -
         map.width - 2 * map.border_size,
         map.height - 2 * map.border_size,
     ));
-    let start = start.unwrap_or([
+    let middle = [
         cells_x as f32 * MAP_XY_FACTOR / 2.0,
         cells_y as f32 * MAP_XY_FACTOR / 2.0,
-    ]);
+    ];
+    let mut start = start.unwrap_or(middle);
+    // A debugging look at the shore: the water corner nearest the middle.
+    if std::env::var_os("IRON_DUNES_DEBUG_LOOK_AT_WATER").is_some() {
+        let d = |p: &[f32; 3]| (p[0] - middle[0]).powi(2) + (p[1] - middle[1]).powi(2);
+        if let Some(p) = water.iter().min_by(|a, b| d(a).total_cmp(&d(b))) {
+            start = [p[0], p[1]];
+        }
+    }
     let cells = [cells_x.max(1) as usize, cells_y.max(1) as usize];
     let radar = radar::texture(&mesh, &tiles, &water, cells);
     PlayMap {
@@ -294,6 +312,7 @@ fn build_map(frame: &LiveFrame<'_, '_>, fs: &mut FileSystem, camera: [f32; 4]) -
         mesh,
         atlas,
         water,
+        standing_water,
         lights: play_lights(map),
         camera,
         start,
@@ -509,7 +528,7 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
         if !have_map {
             have_map = true;
             let started = Instant::now();
-            let map = build_map(frame, &mut fs, camera);
+            let map = build_map(frame, &mut fs, &mut loaders.library, camera);
             eprintln!(
                 "terrain: {} cells ({:.1}s); you are player {}, the computer {}",
                 map.mesh.indices.len() / 6,
@@ -2838,6 +2857,7 @@ impl ApplicationHandler for App {
         }
         if let (Some(map), Some(renderer)) = (map, &mut self.renderer) {
             renderer.set_map(&map.mesh, &map.atlas, &map.water);
+            renderer.set_water(&map.standing_water.0, map.standing_water.1);
             renderer.set_object_lights(map.lights);
             self.defaults = map.camera;
             self.camera = Some(Camera {
@@ -2880,8 +2900,12 @@ impl ApplicationHandler for App {
                 }
                 renderer.set_sprites(&drawn.sprites);
                 renderer.set_decals(&drawn.decals, &drawn.streaks);
+                renderer.step_water();
                 renderer.set_shadows(&drawn.casters);
-                renderer.set_shroud((drawn.shroud.width > 0).then_some(&drawn.shroud));
+                // The debugging look at the shore sees through the shroud.
+                let shroud = drawn.shroud.width > 0
+                    && std::env::var_os("IRON_DUNES_DEBUG_LOOK_AT_WATER").is_none();
+                renderer.set_shroud(shroud.then_some(&drawn.shroud));
             }
             // The radar's shroud texture, when the shroud has changed.
             if let (Some(hud), Some(latest)) = (&self.hud, &self.latest) {

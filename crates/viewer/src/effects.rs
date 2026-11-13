@@ -15,10 +15,27 @@
 //!   (`W3DModelDraw`), stopped while the object is contained.
 //!
 //! A list's tracers (`TracerFXNugget`) fly from the fire point towards the
-//! victim as `W3DTracerDraw` moves them. Sounds, light pulses, scorch
-//! marks and view shakes are not drawn.
+//! victim as `W3DTracerDraw` moves them, and its scorch marks
+//! (`TerrainScorchFXNugget`) go to the terrain's. Sounds, light pulses and
+//! view shakes are not drawn.
+//!
+//! The body's damage state and a structure's collapse are followed too:
+//!
+//! - a body going to a worse damage state plays its `TransitionDamageFX`
+//!   lists and starts its particle systems at their (pristine) bones,
+//!   stopping those of the state it leaves;
+//! - a collapsing structure shudders and sinks (`StructureCollapseUpdate`'s
+//!   instance matrix, [`Effects::collapse_offsets`]) and plays its phase
+//!   lists: initial on starting, a burst when it begins to fall, a burst or
+//!   a delay list each time the burst frame moves on, the final one at the
+//!   end. The logic picks the lists, the big bursts and the random bones
+//!   from its own stream and keeps no record of them, so the client's
+//!   stream picks here;
+//! - a model draw with `TrackMarks` lays a track (`TerrainTracksRenderObj`)
+//!   as its object moves, capped while stealthed or contained.
 
 use crate::animate::Animator;
+use crate::decals::{Scorches, Track};
 use crate::models::{ModelLibrary, Rows, Shown, StateRef};
 use crate::particles::{parse_templates, Attach, ParticleSystems};
 use iron_dunes_data::fields::RandomVariable;
@@ -27,8 +44,10 @@ use iron_dunes_data::module::ModuleData;
 use iron_dunes_formats::vfs::FileSystem;
 use iron_dunes_logic::art::orientation_rotation;
 use iron_dunes_logic::collide::max_height_above_position;
+use iron_dunes_logic::death::StructureCollapseState;
 use iron_dunes_logic::module::{ModuleKind, ModuleState};
 use iron_dunes_logic::object::{NewObjectContext, ObjectId, ObjectList, OBJECT_STATUS_DESTROYED};
+use iron_dunes_viewer::MAP_XY_FACTOR;
 use std::collections::HashMap;
 
 /// `SLOW_DEATH_ACTIVATED` and `MIDPOINT_EXECUTED`.
@@ -142,6 +161,12 @@ struct Tracked {
     states: Vec<(Option<StateRef>, Vec<u32>)>,
     hidden: bool,
     seen: u32,
+    /// The body's damage state, and the particle systems each state's
+    /// `TransitionDamageFX` started.
+    damage: u8,
+    damage_systems: [Vec<u32>; 4],
+    /// Each structure collapse module's state and burst frame.
+    collapse: Vec<Collapse>,
 }
 
 /// Plays the effects of what the logic did.
@@ -159,6 +184,15 @@ pub struct Effects {
     /// The victim's position and the weapon's speed for the list being
     /// played, for its tracers.
     secondary: Option<([f32; 3], f32)>,
+    /// The terrain's scorch marks and their texture.
+    pub scorches: Scorches,
+    pub scorch_texture: Option<Option<u32>>,
+    /// Each model draw's track while its object lives, and the tracks
+    /// left to fade.
+    pub tracks: HashMap<(ObjectId, usize), Track>,
+    pub fading_tracks: Vec<Track>,
+    /// A collapsing structure's instance offset: its shudder and sinking.
+    pub collapse_offsets: HashMap<ObjectId, [f32; 3]>,
 }
 
 impl Effects {
@@ -183,6 +217,11 @@ impl Effects {
             played: 0,
             tracers: Vec::new(),
             secondary: None,
+            scorches: Scorches::default(),
+            scorch_texture: None,
+            tracks: HashMap::new(),
+            fading_tracks: Vec::new(),
+            collapse_offsets: HashMap::new(),
         }
     }
 
@@ -308,6 +347,16 @@ impl Effects {
                         left,
                     });
                 }
+                FxNugget::TerrainScorch(t) => {
+                    // `TerrainScorchFXNugget::doFXPos`: a random one of
+                    // `SCORCH_1`..`SCORCH_4` unless given.
+                    let kind = if t.scorch < 0 {
+                        self.particles.rng.int(0, 3)
+                    } else {
+                        t.scorch
+                    };
+                    self.scorches.add(pos, t.radius, kind);
+                }
                 FxNugget::FxListAtBonePos(b) if depth < MAX_FX_DEPTH => {
                     // doFXObj only: at each of the pristine model's bones.
                     let Some(object) = object else { continue };
@@ -411,6 +460,15 @@ impl Effects {
         // Lists to play: the list, where, and the object for `doFXObj`.
         let mut queued: Vec<Queued> = Vec::new();
         let mut new_states: Vec<(usize, usize)> = Vec::new();
+        // Damage state transitions and collapse phases to play: the object,
+        // the behavior, and the new state or phase.
+        let mut transitions: Vec<(usize, usize, usize)> = Vec::new();
+        let mut phases: Vec<(usize, usize, usize)> = Vec::new();
+        // `WW3D::Get_Sync_Time`: a logic frame's milliseconds a frame.
+        let now = tick as f32 * 1000.0 / 30.0;
+        if self.scorch_texture.is_none() {
+            self.scorch_texture = Some(library.texture(fs, crate::decals::SCORCH_TEXTURE));
+        }
         for &index in &list.registered {
             let o = &list.objects[index];
             if o.status & OBJECT_STATUS_DESTROYED != 0 {
@@ -442,8 +500,12 @@ impl Effects {
                 states: Vec::new(),
                 hidden: false,
                 seen: tick,
+                damage: body_damage(o).0,
+                damage_systems: Default::default(),
+                collapse: collapse_states(ctx, o),
             });
             entry.seen = tick;
+            let moved = entry.rows != rows;
             entry.rows = rows;
             entry.template = template;
             entry.veterancy = o.veterancy_level;
@@ -576,6 +638,110 @@ impl Effects {
                     }
                 }
             }
+            // `TransitionDamageFX::onBodyDamageStateChange`.
+            let (damage, _) = body_damage(o);
+            if damage != entry.damage {
+                let old = usize::from(entry.damage).min(3);
+                for s in std::mem::take(&mut entry.damage_systems[old]) {
+                    self.particles.destroy(s);
+                }
+                if damage > entry.damage {
+                    for m in &o.modules {
+                        if let ModuleKind::Behavior(b) = m.kind {
+                            if matches!(
+                                behavior_data(ctx, template, b),
+                                ModuleData::TransitionDamageFx(_)
+                            ) {
+                                transitions.push((index, b, usize::from(damage).min(3)));
+                            }
+                        }
+                    }
+                }
+                entry.damage = damage;
+            }
+            // `StructureCollapseUpdate::update`'s client side.
+            let collapse = collapse_states(ctx, o);
+            for c in &collapse {
+                use StructureCollapseState::*;
+                let (old_state, old_burst) = entry
+                    .collapse
+                    .iter()
+                    .find(|e| e.module == c.module)
+                    .map_or((Standing, 0), |e| (e.state, e.burst_frame));
+                let (state, b) = (c.state, c.behavior);
+                let rank = |s: StructureCollapseState| s as u8;
+                if rank(old_state) < rank(WaitingForCollapseStart)
+                    && rank(state) >= rank(WaitingForCollapseStart)
+                {
+                    phases.push((index, b, PHASE_INITIAL));
+                }
+                if rank(old_state) < rank(Collapsing) && rank(state) >= rank(Collapsing) {
+                    phases.push((index, b, PHASE_BURST));
+                } else if old_state == Collapsing && c.burst_frame != old_burst {
+                    phases.push((index, b, PHASE_BURST_OR_DELAY));
+                }
+                if old_state != Done && state == Done {
+                    phases.push((index, b, PHASE_FINAL));
+                }
+                if matches!(state, WaitingForCollapseStart | Collapsing) {
+                    let height = if state == Collapsing {
+                        c.current_height
+                    } else {
+                        0.0
+                    };
+                    let rng = &mut self.particles.rng;
+                    let shudder = [
+                        rng.real(-c.max_shudder, c.max_shudder),
+                        rng.real(-c.max_shudder, c.max_shudder),
+                        height,
+                    ];
+                    self.collapse_offsets.insert(o.id, shudder);
+                } else {
+                    self.collapse_offsets.remove(&o.id);
+                }
+            }
+            entry.collapse = collapse;
+            // `W3DModelDraw::reactToTransformChange`'s track.
+            if let Some(anim) = animator.object(o.id) {
+                for (module, m) in anim.modules.iter().enumerate() {
+                    let Shown::Model(model) = m.shown else {
+                        continue;
+                    };
+                    let key = (o.id, module);
+                    if !self.tracks.contains_key(&key)
+                        && self.tracks.len() + self.fading_tracks.len()
+                            < crate::decals::MAX_TERRAIN_TRACKS
+                    {
+                        let Some(track_file) = library
+                            .module_data(template, module)
+                            .filter(|d| !d.track_file.is_empty())
+                            .map(|d| d.track_file.clone())
+                        else {
+                            continue;
+                        };
+                        let width = track_width(&mut self.bones, ctx, library, template, model);
+                        let texture = library.texture(fs, &track_file);
+                        self.tracks
+                            .insert(key, Track::new(width, MAP_XY_FACTOR, texture));
+                    }
+                    let Some(track) = self.tracks.get_mut(&key) else {
+                        continue;
+                    };
+                    let ground = track_ground(list, ctx, index);
+                    if hidden && !entry.hidden {
+                        track.add_cap_edge(ground, now);
+                    } else if moved && !hidden {
+                        if o.status & OBJECT_STATUS_STEALTHED != 0 {
+                            track.add_cap_edge(ground, now);
+                        } else {
+                            if significantly_above_terrain(list, ctx, index) {
+                                track.set_airborne();
+                            }
+                            track.add_edge(ground, now);
+                        }
+                    }
+                }
+            }
             if hidden != entry.hidden {
                 entry.hidden = hidden;
                 for (_, systems) in &entry.states {
@@ -595,6 +761,19 @@ impl Effects {
             .collect();
         for id in gone {
             let t = self.tracked.remove(&id).expect("tracked");
+            self.collapse_offsets.remove(&id);
+            for systems in &t.damage_systems {
+                for &s in systems {
+                    self.particles.destroy(s);
+                }
+            }
+            let keys: Vec<(ObjectId, usize)> =
+                self.tracks.keys().filter(|k| k.0 == id).copied().collect();
+            for key in keys {
+                let mut track = self.tracks.remove(&key).expect("track");
+                track.bound = false;
+                self.fading_tracks.push(track);
+            }
             for (_, systems) in &t.states {
                 for &s in systems {
                     self.particles.destroy(s);
@@ -626,6 +805,19 @@ impl Effects {
             self.do_fx(list, ctx, library, animator, fx, (pos, mtx), object, 0);
         }
         self.secondary = None;
+        for (index, behavior, state) in transitions {
+            self.transition_damage_fx(list, ctx, library, animator, index, behavior, state);
+        }
+        for (index, behavior, phase) in phases {
+            self.collapse_phase(list, ctx, library, animator, index, behavior, phase);
+        }
+        for track in self.tracks.values_mut() {
+            track.update(now);
+        }
+        for track in &mut self.fading_tracks {
+            track.update(now);
+        }
+        self.fading_tracks.retain(|t| !t.is_empty());
         for (index, module) in new_states {
             self.start_state_systems(list, ctx, library, animator, index, module);
         }
@@ -700,6 +892,295 @@ impl Effects {
             entry.states[module].1 = systems;
         }
     }
+}
+
+impl Effects {
+    /// `getLocalEffectPos`: a bone of the pristine model (one of the
+    /// numbered set, picked, for a random bone) in the object's space,
+    /// else the given place.
+    fn local_effect_pos(
+        &mut self,
+        list: &ObjectList,
+        ctx: &NewObjectContext<'_>,
+        library: &ModelLibrary,
+        animator: &Animator,
+        index: usize,
+        loc: &iron_dunes_data::module::FxLocInfo,
+    ) -> [f32; 3] {
+        if !loc.is_bone {
+            return loc.loc;
+        }
+        let o = &list.objects[index];
+        let Some(anim) = animator.object(o.id) else {
+            return loc.loc;
+        };
+        let Some(model) = anim.modules.iter().find_map(|m| match m.shown {
+            Shown::Model(model) => Some(model),
+            _ => None,
+        }) else {
+            return loc.loc;
+        };
+        let s = asset_scale(ctx, o.template);
+        let root: Rows = [[s, 0.0, 0.0, 0.0], [0.0, s, 0.0, 0.0], [0.0, 0.0, s, 0.0]];
+        let skeleton = library.skeleton(model);
+        let mut bones = std::mem::take(&mut self.bones);
+        bones.clear();
+        skeleton.pose(&root, None, &[], &mut bones);
+        let mut found = Vec::new();
+        if loc.random_bone {
+            for n in 1..=32 {
+                let mut name = loc.bone_name.clone();
+                name.extend_from_slice(format!("{n:02}").as_bytes());
+                match skeleton.bone(&name).and_then(|i| bones.get(i)) {
+                    Some(m) => found.push([m[0][3], m[1][3], m[2][3]]),
+                    None => break,
+                }
+            }
+        } else if let Some(m) = skeleton.bone(&loc.bone_name).and_then(|i| bones.get(i)) {
+            found.push([m[0][3], m[1][3], m[2][3]]);
+        }
+        self.bones = bones;
+        match found.len() {
+            0 => loc.loc,
+            1 => found[0],
+            n => found[self.particles.rng.int(0, n as i32 - 1) as usize],
+        }
+    }
+
+    /// `TransitionDamageFX::onBodyDamageStateChange` going to `state`:
+    /// each slot's list at its place (`doFXPos`) and its particle system
+    /// there on the object, as the last damage's type allows them.
+    #[allow(clippy::too_many_arguments)]
+    fn transition_damage_fx(
+        &mut self,
+        list: &ObjectList,
+        ctx: &NewObjectContext<'_>,
+        library: &ModelLibrary,
+        animator: &Animator,
+        index: usize,
+        behavior: usize,
+        state: usize,
+    ) {
+        let o = &list.objects[index];
+        let ModuleData::TransitionDamageFx(d) = behavior_data(ctx, o.template, behavior) else {
+            return;
+        };
+        let (_, damage_type) = body_damage(o);
+        let allows = |types: u64| types & (1u64 << damage_type) != 0;
+        let rows = object_rows(list, index);
+        let id = o.id;
+        for i in 0..iron_dunes_data::module::DAMAGE_MODULE_MAX_FX {
+            let fx = &d.fx_list[state][i];
+            if fx.effect.is_some() && allows(d.damage_fx_types) {
+                let local =
+                    self.local_effect_pos(list, ctx, library, animator, index, &fx.loc_info);
+                let world = [0, 1, 2].map(|r| {
+                    rows[r][0] * local[0]
+                        + rows[r][1] * local[1]
+                        + rows[r][2] * local[2]
+                        + rows[r][3]
+                });
+                self.do_fx(
+                    list,
+                    ctx,
+                    library,
+                    animator,
+                    fx.effect,
+                    (world, None),
+                    None,
+                    0,
+                );
+            }
+            let p = &d.particle_system[state][i];
+            if !p.effect.is_empty() && allows(d.damage_particle_types) {
+                let Some(template) = self.particles.find(&p.effect) else {
+                    continue;
+                };
+                let sys = self.particles.create(template);
+                let local = self.local_effect_pos(list, ctx, library, animator, index, &p.loc_info);
+                self.particles.set_position(sys, local);
+                self.particles.attach(sys, Attach::Object(id));
+                if let Some(entry) = self.tracked.get_mut(&id) {
+                    entry.damage_systems[state].push(sys);
+                }
+            }
+        }
+    }
+
+    /// `StructureCollapseUpdate::doPhaseStuff`'s lists: `fxCount` of the
+    /// phase's, none twice (`buildNonDupRandomIndexList`), at the object.
+    /// A burst frame's phase is a big burst one time in
+    /// `BigBurstFrequency`, else a delay.
+    #[allow(clippy::too_many_arguments)]
+    fn collapse_phase(
+        &mut self,
+        list: &ObjectList,
+        ctx: &NewObjectContext<'_>,
+        library: &ModelLibrary,
+        animator: &Animator,
+        index: usize,
+        behavior: usize,
+        phase: usize,
+    ) {
+        let o = &list.objects[index];
+        let ModuleData::StructureCollapseUpdate(d) = behavior_data(ctx, o.template, behavior)
+        else {
+            return;
+        };
+        let phase = if phase == PHASE_BURST_OR_DELAY {
+            if self.particles.rng.int(1, d.big_burst_frequency) == 1 {
+                PHASE_BURST
+            } else {
+                PHASE_DELAY
+            }
+        } else {
+            phase
+        };
+        let lists = &d.fxs[phase];
+        if lists.is_empty() {
+            return;
+        }
+        let mut order: Vec<usize> = (0..lists.len()).collect();
+        let count = (d.fx_count[phase] as usize).min(order.len());
+        let pos = o.position;
+        for k in 0..count {
+            let pick = self.particles.rng.int(k as i32, order.len() as i32 - 1) as usize;
+            order.swap(k, pick);
+            self.do_fx(
+                list,
+                ctx,
+                library,
+                animator,
+                lists[order[k]],
+                (pos, None),
+                None,
+                0,
+            );
+        }
+    }
+}
+
+/// `computeTrackSpacing` on the pristine model.
+fn track_width(
+    bones: &mut Vec<Rows>,
+    ctx: &NewObjectContext<'_>,
+    library: &ModelLibrary,
+    template: usize,
+    model: u32,
+) -> f32 {
+    let s = asset_scale(ctx, template);
+    let root: Rows = [[s, 0.0, 0.0, 0.0], [0.0, s, 0.0, 0.0], [0.0, 0.0, s, 0.0]];
+    let skeleton = library.skeleton(model);
+    bones.clear();
+    skeleton.pose(&root, None, &[], bones);
+    let at = |name: &[u8]| {
+        skeleton
+            .bone(name)
+            .filter(|&i| i != 0)
+            .and_then(|i| bones.get(i))
+            .map(|m| [m[0][3], m[1][3], m[2][3]])
+    };
+    crate::decals::track_spacing(at(b"TREADFX01"), at(b"TREADFX02"))
+}
+
+/// `StructureCollapsePhaseType`: `INITIAL`, `DELAY`, `BURST`, `FINAL`, and
+/// a burst frame's burst or delay.
+const PHASE_INITIAL: usize = 0;
+const PHASE_DELAY: usize = 1;
+const PHASE_BURST: usize = 2;
+const PHASE_FINAL: usize = 3;
+const PHASE_BURST_OR_DELAY: usize = 4;
+/// `OBJECT_STATUS_STEALTHED`.
+const OBJECT_STATUS_STEALTHED: u128 = 1 << 16;
+
+/// The body's damage state and the last damage's type (an active body's
+/// `getLastDamageInfo` is never null).
+fn body_damage(o: &iron_dunes_logic::object::Object) -> (u8, usize) {
+    match o.body.map(|m| &o.modules[m].state) {
+        Some(ModuleState::ActiveBody(b)) => (b.damage_state, b.last_damage_type),
+        _ => (0, 0),
+    }
+}
+
+/// A `StructureCollapseUpdate`'s state as the client follows it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Collapse {
+    pub module: usize,
+    pub behavior: usize,
+    pub state: StructureCollapseState,
+    pub burst_frame: u32,
+    pub current_height: f32,
+    pub max_shudder: f32,
+}
+
+/// Each `StructureCollapseUpdate` module's state.
+pub fn collapse_states(
+    ctx: &NewObjectContext<'_>,
+    o: &iron_dunes_logic::object::Object,
+) -> Vec<Collapse> {
+    o.modules
+        .iter()
+        .enumerate()
+        .filter_map(|(i, m)| {
+            let (ModuleState::StructureCollapse(c), ModuleKind::Behavior(b)) = (&m.state, m.kind)
+            else {
+                return None;
+            };
+            let ModuleData::StructureCollapseUpdate(d) = behavior_data(ctx, o.template, b) else {
+                return None;
+            };
+            Some(Collapse {
+                module: i,
+                behavior: b,
+                state: c.state,
+                burst_frame: c.burst_frame,
+                current_height: c.current_height,
+                max_shudder: d.max_shudder,
+            })
+        })
+        .collect()
+}
+
+/// Where a track meets the ground under the object: on a bridge, the
+/// layer's height raised by `BRIDGE_OFFSET_FACTOR`; else the ground and its
+/// normal.
+fn track_ground(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    index: usize,
+) -> crate::decals::Ground {
+    let o = &list.objects[index];
+    let [x, y, z] = o.position;
+    if o.layer != 0 {
+        return (
+            [x, y, z + crate::decals::BRIDGE_OFFSET_FACTOR],
+            [0.0, 0.0, 1.0],
+        );
+    }
+    let h = |x: f32, y: f32| ctx.terrain.map_or(0.0, |t| t.ground_height(x, y));
+    let e = MAP_XY_FACTOR / 2.0;
+    let n = [
+        h(x - e, y) - h(x + e, y),
+        h(x, y - e) - h(x, y + e),
+        2.0 * e,
+    ];
+    let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+    ([x, y, h(x, y)], n.map(|c| c / l))
+}
+
+/// `Thing::isSignificantlyAboveTerrain` on the ground layer.
+fn significantly_above_terrain(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    index: usize,
+) -> bool {
+    let o = &list.objects[index];
+    if o.layer != 0 {
+        return false;
+    }
+    let [x, y, z] = o.position;
+    let ground = ctx.terrain.map_or(0.0, |t| t.ground_height(x, y));
+    z - ground > -(3.0 * 3.0) * ctx.minefield.gravity
 }
 
 /// A list to play, where, with what transform, for which object.

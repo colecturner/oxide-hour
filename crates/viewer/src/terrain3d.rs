@@ -224,6 +224,32 @@ pub fn tile_uv(ndx: i16, corner: usize, tiles: &Tiles) -> (u32, [f32; 2]) {
     (tile, [(qx + dx) * 0.5, (qy + dy) * 0.5])
 }
 
+/// Whether the cell at map index `x`, `y` runs its diagonal from corner 1
+/// to 3: its blend's flip, else the steeper of its diagonals
+/// (`getFlipState` as the mesh builds it).
+pub fn cell_flip(map: &WorldHeightMap, x: i32, y: i32) -> bool {
+    if x < 0 || y < 0 || x >= map.width - 1 || y >= map.height - 1 {
+        return false;
+    }
+    let ndx = (y * map.width + x) as usize;
+    let blend = map
+        .blend_tile_ndxes
+        .get(ndx)
+        .copied()
+        .filter(|b| *b > 0)
+        .and_then(|b| map.blended_tiles.get(b as usize));
+    match blend {
+        Some(b) => blend_alphas(b).1,
+        None => height_flip(map, x, y),
+    }
+}
+
+fn height_flip(map: &WorldHeightMap, x: i32, y: i32) -> bool {
+    let corners = [(x, y), (x + 1, y), (x + 1, y + 1), (x, y + 1)];
+    let z = |c: usize| i32::from(map.get_height(corners[c].0, corners[c].1));
+    (z(0) - z(2)).abs() > (z(1) - z(3)).abs()
+}
+
 /// The corners' offsets in cell units.
 const CORNERS: [(f32, f32); 4] = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)];
 
@@ -379,8 +405,7 @@ pub fn build_mesh(map: &WorldHeightMap, tiles: &Tiles) -> Mesh {
             let flip = if blend.is_some() {
                 blend_flip
             } else {
-                let z = |c: usize| i32::from(map.get_height(corners[c].0, corners[c].1));
-                (z(0) - z(2)).abs() > (z(1) - z(3)).abs()
+                height_flip(map, x, y)
             };
             let first = vertices.len() as u32;
             for (c, &(cx, cy)) in corners.iter().enumerate() {

@@ -1,0 +1,536 @@
+//! What the client lays on the terrain: scorch marks
+//! (`BaseHeightMapRenderObjClass::addScorch` / `updateScorches`), vehicle
+//! tracks (`TerrainTracksRenderObjClass`) and the standing water's surface
+//! (`WaterRenderObjClass::drawTrapezoidWater` with the soft shoreline of
+//! `renderShoreLines`' destination alpha).
+
+use crate::render3d::{Decal, DecalBlend, DecalVertex};
+use iron_dunes_map::height_map::{TerrainLighting, WorldHeightMap, MAP_HEIGHT_SCALE};
+use iron_dunes_viewer::MAP_XY_FACTOR;
+
+/// `MAX_SCORCH_MARKS`, `MAX_SCORCH_VERTEX`, `MAX_SCORCH_INDEX`.
+const MAX_SCORCH_MARKS: usize = 500;
+const MAX_SCORCH_VERTEX: usize = 8194;
+const MAX_SCORCH_INDEX: usize = 6 * 8194;
+/// `SCORCH_MARKS_IN_TEXTURE`, `SCORCH_PER_ROW`.
+const SCORCH_MARKS_IN_TEXTURE: i32 = 9;
+const SCORCH_PER_ROW: i32 = 3;
+/// `ScorchTextureClass`'s texture.
+pub const SCORCH_TEXTURE: &[u8] = b"EXScorch01.tga";
+
+/// One `TScorch`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Scorch {
+    pub location: [f32; 3],
+    pub radius: f32,
+    pub kind: i32,
+}
+
+/// The terrain's scorch marks, oldest first.
+#[derive(Debug, Default, Clone)]
+pub struct Scorches {
+    pub marks: Vec<Scorch>,
+}
+
+impl Scorches {
+    /// `addScorch`: the oldest goes when full; a near duplicate is dropped.
+    pub fn add(&mut self, location: [f32; 3], radius: f32, kind: i32) {
+        if self.marks.len() >= MAX_SCORCH_MARKS {
+            self.marks.remove(0);
+        }
+        let limit = radius / 4.0;
+        if self.marks.iter().any(|s| {
+            (location[0] - s.location[0]).abs() < limit
+                && (location[1] - s.location[1]).abs() < limit
+                && (radius - s.radius).abs() < limit
+                && s.kind == kind
+        }) {
+            return;
+        }
+        self.marks.push(Scorch {
+            location,
+            radius,
+            kind,
+        });
+    }
+}
+
+/// The first terrain light's ambient plus half its diffuse, as the scorch
+/// and track buffers shade their vertices.
+pub fn terrain_shade(map: &WorldHeightMap) -> [f32; 3] {
+    let Some(l) = map.lighting.as_ref() else {
+        return [1.0; 3];
+    };
+    let t = &l.terrain_lighting[time_index(l.time_of_day)][0];
+    [0, 1, 2].map(|i| (t.ambient[i] + t.diffuse[i] / 2.0).min(1.0))
+}
+
+fn time_index(time_of_day: i32) -> usize {
+    usize::try_from(time_of_day - 1).unwrap_or(1).min(3)
+}
+
+/// `getClipHeight`: the height at a map index clamped into the map.
+fn clip_height(map: &WorldHeightMap, x: i32, y: i32) -> f32 {
+    let x = x.clamp(0, map.width - 1);
+    let y = y.clamp(0, map.height - 1);
+    f32::from(map.get_height(x, y)) * MAP_HEIGHT_SCALE
+}
+
+/// `updateScorches`: newest first, each a grid over the map's vertices
+/// about its location, lifted a tenth of a height step, its uv the mark's
+/// cell of the 3-by-3 texture (spaced by 1.5 cells of a 4-cell texture).
+pub fn scorch_decal(
+    scorches: &Scorches,
+    map: &WorldHeightMap,
+    shade: [f32; 3],
+    texture: Option<u32>,
+) -> Option<Decal> {
+    if scorches.marks.is_empty() {
+        return None;
+    }
+    let border = map.border_size;
+    let colour = [shade[0], shade[1], shade[2], 1.0];
+    let amt_to_float = MAP_HEIGHT_SCALE / 10.0;
+    let mut vertices = Vec::new();
+    let (mut vertex_count, mut index_count) = (0usize, 0usize);
+    'marks: for s in scorches.marks.iter().rev() {
+        let (radius, loc) = (s.radius, s.location);
+        let kind = if (0..SCORCH_MARKS_IN_TEXTURE).contains(&s.kind) {
+            s.kind
+        } else {
+            0
+        };
+        let min_x = (((loc[0] - radius) / MAP_XY_FACTOR).floor() as i32).max(-border);
+        let min_y = (((loc[1] - radius) / MAP_XY_FACTOR).floor() as i32).max(-border);
+        let max_x = (((loc[0] + radius) / MAP_XY_FACTOR).ceil() as i32 + 1).min(map.width - border);
+        let max_y =
+            (((loc[1] + radius) / MAP_XY_FACTOR).ceil() as i32 + 1).min(map.height - border);
+        let u_offset = (kind % SCORCH_PER_ROW) as f32 * 1.5;
+        let v_offset = (kind / SCORCH_PER_ROW) as f32 * 1.5;
+        let corner = |i: i32, j: i32| {
+            let (x, y) = (i as f32 * MAP_XY_FACTOR, j as f32 * MAP_XY_FACTOR);
+            DecalVertex {
+                pos: [
+                    x,
+                    y,
+                    amt_to_float + clip_height(map, i + border, j + border),
+                ],
+                uv: [
+                    (u_offset + 0.5 + (x - loc[0]) / (2.0 * radius)) / (SCORCH_PER_ROW + 1) as f32,
+                    (v_offset + 0.5 + (y - loc[1]) / (2.0 * radius)) / (SCORCH_PER_ROW + 1) as f32,
+                ],
+                colour,
+            }
+        };
+        let grid = ((max_x - min_x).max(0) * (max_y - min_y).max(0)) as usize;
+        if vertex_count + grid > MAX_SCORCH_VERTEX {
+            break;
+        }
+        vertex_count += grid;
+        for j in min_y..max_y - 1 {
+            for i in min_x..max_x - 1 {
+                if index_count + 6 > MAX_SCORCH_INDEX {
+                    break 'marks;
+                }
+                index_count += 6;
+                let (a, b, c, d) = (
+                    corner(i, j),
+                    corner(i + 1, j),
+                    corner(i + 1, j + 1),
+                    corner(i, j + 1),
+                );
+                if crate::terrain3d::cell_flip(map, i + border, j + border) {
+                    vertices.extend_from_slice(&[b, d, a, b, c, d]);
+                } else {
+                    vertices.extend_from_slice(&[a, c, d, a, b, c]);
+                }
+            }
+        }
+    }
+    Some(Decal {
+        texture,
+        blend: DecalBlend::Ground,
+        vertices,
+    })
+}
+
+/// `MaxTankTrackEdges`, `MaxTankTrackOpaqueEdges` and
+/// `MaxTankTrackFadeDelay` (ms) of the high `StaticGameLOD`, and
+/// GameData's `MaxTerrainTracks`.
+pub const MAX_TANK_TRACK_EDGES: usize = 100;
+pub const MAX_TANK_TRACK_OPAQUE_EDGES: usize = 25;
+pub const MAX_TANK_TRACK_FADE_DELAY: f32 = 60000.0;
+pub const MAX_TERRAIN_TRACKS: usize = 100;
+/// `BRIDGE_OFFSET_FACTOR`.
+pub const BRIDGE_OFFSET_FACTOR: f32 = 0.25;
+/// `DEFAULT_TRACK_SPACING` and `DEFAULT_TRACK_WIDTH`.
+pub const DEFAULT_TRACK_SPACING: f32 = MAP_XY_FACTOR * 1.4;
+pub const DEFAULT_TRACK_WIDTH: f32 = 4.0;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct Edge {
+    pos: [[f32; 3]; 2],
+    uv: [[f32; 2]; 2],
+    time: f32,
+    alpha: f32,
+}
+
+/// One `TerrainTracksRenderObjClass`: a ring of edges across the track.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Track {
+    pub texture: Option<u32>,
+    width: f32,
+    length: f32,
+    edges: Vec<Edge>,
+    bottom: usize,
+    top: usize,
+    count: usize,
+    total: u32,
+    have_anchor: bool,
+    have_cap: bool,
+    airborne: bool,
+    last_anchor: [f32; 3],
+    /// Still bound to its object; unbound, it goes once its edges fade.
+    pub bound: bool,
+}
+
+/// Where the track meets the ground: its height and the ground's normal.
+pub type Ground = ([f32; 3], [f32; 3]);
+
+fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+impl Track {
+    /// `bindTrack` / `init`: `width` across, an edge each `length`.
+    pub fn new(width: f32, length: f32, texture: Option<u32>) -> Self {
+        Self {
+            texture,
+            width,
+            length,
+            edges: vec![Edge::default(); MAX_TANK_TRACK_EDGES],
+            bottom: 0,
+            top: 0,
+            count: 0,
+            total: 0,
+            have_anchor: false,
+            have_cap: false,
+            airborne: false,
+            last_anchor: [0.0; 3],
+            bound: true,
+        }
+    }
+
+    pub fn set_airborne(&mut self) {
+        self.airborne = true;
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+
+    /// The edge `addEdgeToTrack` and `addCapEdgeToTrack` both lay: across
+    /// the direction from the last anchor, raised a fifth of a cell.
+    fn push_edge(&mut self, ground: Ground, now: f32, alpha: f32) {
+        let (pos, normal) = ground;
+        if self.count >= MAX_TANK_TRACK_EDGES {
+            self.bottom += 1;
+            self.count -= 1;
+            if self.bottom >= MAX_TANK_TRACK_EDGES {
+                self.bottom = 0;
+            }
+        }
+        if self.top >= MAX_TANK_TRACK_EDGES {
+            self.top = 0;
+        }
+        let mut dir = [
+            pos[0] - self.last_anchor[0],
+            pos[1] - self.last_anchor[1],
+            0.0,
+        ];
+        let l = dir[0].hypot(dir[1]);
+        if l > 0.0 {
+            dir = dir.map(|c| c / l);
+        }
+        let x = cross(dir, normal);
+        let half = self.width * 0.5;
+        let mut left = [0, 1, 2].map(|i| pos[i] - half * x[i]);
+        let mut right = [0, 1, 2].map(|i| pos[i] + half * x[i]);
+        left[2] += 0.2 * MAP_XY_FACTOR;
+        right[2] += 0.2 * MAP_XY_FACTOR;
+        let v = if self.total & 1 != 0 { 0.0 } else { 1.0 };
+        self.edges[self.top] = Edge {
+            pos: [left, right],
+            uv: [[0.0, v], [1.0, v]],
+            time: now,
+            alpha,
+        };
+        self.last_anchor = pos;
+        self.count += 1;
+        self.total += 1;
+        self.top += 1;
+    }
+
+    fn far_enough(&self, pos: [f32; 3]) -> bool {
+        let d = [0, 1, 2].map(|i| pos[i] - self.last_anchor[i]);
+        d[0] * d[0] + d[1] * d[1] + d[2] * d[2] >= self.length * self.length
+    }
+
+    /// `addEdgeToTrack`.
+    pub fn add_edge(&mut self, ground: Ground, now: f32) {
+        if !self.have_anchor {
+            self.last_anchor = ground.0;
+            self.have_anchor = true;
+            self.airborne = true;
+            self.have_cap = true;
+            return;
+        }
+        self.have_cap = false;
+        if !self.far_enough(ground.0) {
+            return;
+        }
+        let alpha = if self.airborne || self.count <= 1 {
+            0.0
+        } else {
+            1.0
+        };
+        self.airborne = false;
+        self.push_edge(ground, now, alpha);
+    }
+
+    /// `addCapEdgeToTrack`: ends the track with a transparent edge.
+    pub fn add_cap_edge(&mut self, ground: Ground, now: f32) {
+        if self.have_cap {
+            return;
+        }
+        if self.count == 1 {
+            self.have_cap = true;
+            self.have_anchor = false;
+            return;
+        }
+        if !self.far_enough(ground.0) {
+            let last = self.top.checked_sub(1).unwrap_or(MAX_TANK_TRACK_EDGES - 1);
+            self.edges[last].alpha = 0.0;
+            self.have_cap = true;
+            self.have_anchor = false;
+            return;
+        }
+        self.push_edge(ground, now, 0.0);
+        self.have_cap = true;
+        self.have_anchor = false;
+    }
+
+    /// `TerrainTracksRenderObjClassSystem::update`'s fade of each edge
+    /// over the fade delay, dropping the bottom edge once one has gone.
+    pub fn update(&mut self, now: f32) {
+        let (mut i, mut index) = (0, self.bottom);
+        while i < self.count {
+            if index >= MAX_TANK_TRACK_EDGES {
+                index = 0;
+            }
+            let e = &mut self.edges[index];
+            let diff = (1.0 - (now - e.time) / MAX_TANK_TRACK_FADE_DELAY).max(0.0);
+            if e.alpha > 0.0 {
+                e.alpha = diff;
+            }
+            if diff == 0.0 {
+                self.bottom += 1;
+                self.count -= 1;
+                if self.bottom >= MAX_TANK_TRACK_EDGES {
+                    self.bottom = 0;
+                }
+            }
+            i += 1;
+            index += 1;
+        }
+    }
+
+    /// `flush`'s strip of the track's edges: older edges past the opaque
+    /// count fade out, each edge's own alpha on top.
+    pub fn decal(&self, shade: [f32; 3]) -> Option<Decal> {
+        if self.count < 2 {
+            return None;
+        }
+        let faded = (MAX_TANK_TRACK_EDGES - MAX_TANK_TRACK_OPAQUE_EDGES) as f32;
+        let mut corners = Vec::with_capacity(self.count);
+        for i in 0..self.count {
+            let e = &self.edges[(self.bottom + i) % MAX_TANK_TRACK_EDGES];
+            let mut fade = 1.0;
+            if self.count - 1 - i >= MAX_TANK_TRACK_OPAQUE_EDGES {
+                fade = 1.0 - ((self.count - i) - MAX_TANK_TRACK_OPAQUE_EDGES) as f32 / faded;
+            }
+            fade *= e.alpha;
+            // `REAL_TO_INT(distanceFade * 255)` into the diffuse's alpha.
+            let a = (fade * 255.0).round() / 255.0;
+            let colour = [shade[0], shade[1], shade[2], a];
+            corners.push([0, 1].map(|s| DecalVertex {
+                pos: e.pos[s],
+                uv: e.uv[s],
+                colour,
+            }));
+        }
+        let mut vertices = Vec::with_capacity((self.count - 1) * 6);
+        for w in corners.windows(2) {
+            let ([l0, r0], [l1, r1]) = (w[0], w[1]);
+            vertices.extend_from_slice(&[l0, r0, r1, l0, r1, l1]);
+        }
+        Some(Decal {
+            texture: self.texture,
+            blend: DecalBlend::Ground,
+            vertices,
+        })
+    }
+}
+
+/// `computeTrackSpacing`: the distance between the `TREADFX01` and
+/// `TREADFX02` bones plus a track's width, else the default spacing.
+pub fn track_spacing(left: Option<[f32; 3]>, right: Option<[f32; 3]>) -> f32 {
+    match (left, right) {
+        (Some(l), Some(r)) => {
+            let d = [r[0] - l[0], r[1] - l[1], r[2] - l[2]];
+            (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() + DEFAULT_TRACK_WIDTH
+        }
+        _ => DEFAULT_TRACK_SPACING,
+    }
+}
+
+/// How the standing water looks: `StandingWaterTexture` and the
+/// `WaterTransparency` depths.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WaterLook {
+    pub texture_name: Vec<u8>,
+    pub transparent_depth: f32,
+    pub min_opacity: f32,
+    pub standing_colour: [f32; 3],
+    pub additive: bool,
+    /// Each time of day's `DiffuseColor`, packed as the client keeps it
+    /// (alpha, red, green, blue from the high byte).
+    pub diffuse: [u32; 5],
+}
+
+impl Default for WaterLook {
+    fn default() -> Self {
+        Self {
+            texture_name: b"TWWater01.tga".to_vec(),
+            transparent_depth: 3.0,
+            min_opacity: 1.0,
+            standing_colour: [1.0; 3],
+            additive: false,
+            diffuse: [0xffff_ffff; 5],
+        }
+    }
+}
+
+/// `drawTrapezoidWater`'s vertex colour: with the standing colour left
+/// white, the terrain's ambient plus each light's diffuse by how much it
+/// shines down, times the time of day's water diffuse (whose low byte,
+/// blue, the original reads as red).
+pub fn water_shade(look: &WaterLook, map: &WorldHeightMap) -> [f32; 3] {
+    let s = look.standing_colour;
+    if s != [1.0; 3] {
+        if s == [0.0; 3] {
+            return [1.0; 3];
+        }
+        return s;
+    }
+    let Some(l) = map.lighting.as_ref() else {
+        return [1.0; 3];
+    };
+    let lights: &[TerrainLighting] = &l.terrain_lighting[time_index(l.time_of_day)];
+    let mut shade = lights[0].ambient;
+    for light in lights {
+        let down = -light.light_pos[2];
+        if down > 0.0 {
+            for (c, d) in shade.iter_mut().zip(light.diffuse) {
+                *c += down * d;
+            }
+        }
+    }
+    let tod = usize::try_from(l.time_of_day).unwrap_or(0).min(4);
+    let d = look.diffuse[tod];
+    let water = [d & 0xff, (d >> 8) & 0xff, (d >> 16) & 0xff].map(|c| c as f32 / 255.0);
+    [0, 1, 2].map(|i| (shade[i] * water[i]).min(1.0))
+}
+
+/// The water triangles as textured, shaded decal corners: `u`, `v` the
+/// position over 150 (the shader adds the ripple), and the alpha the
+/// shoreline's destination alpha: the depth over the transparent depth
+/// times the minimum opacity, held to the minimum opacity.
+pub fn water_vertices(
+    water: &[[f32; 3]],
+    look: &WaterLook,
+    shade: [f32; 3],
+    ground: &dyn Fn(f32, f32) -> f32,
+) -> Vec<DecalVertex> {
+    let transparent = look.transparent_depth * look.min_opacity;
+    water
+        .iter()
+        .map(|&p| {
+            let alpha = if transparent > 0.0 {
+                ((p[2] - ground(p[0], p[1])) / transparent)
+                    .clamp(0.0, 1.0)
+                    .min(look.min_opacity)
+            } else {
+                1.0
+            };
+            DecalVertex {
+                pos: p,
+                uv: [p[0] / 150.0, p[1] / 150.0],
+                colour: [shade[0], shade[1], shade[2], alpha],
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn flat(p: [f32; 3]) -> Ground {
+        (p, [0.0, 0.0, 1.0])
+    }
+
+    #[test]
+    fn a_track_lays_an_edge_each_length_and_fades_them() {
+        let mut t = Track::new(10.0, 10.0, None);
+        t.add_edge(flat([0.0; 3]), 0.0);
+        assert!(t.is_empty(), "the first point is only the anchor");
+        t.add_edge(flat([5.0, 0.0, 0.0]), 33.0);
+        assert!(t.is_empty(), "too close to the anchor");
+        for k in 1..=4 {
+            let p = [10.0 * k as f32, 0.0, 0.0];
+            t.add_edge(flat(p), 33.0 * k as f32);
+        }
+        assert_eq!(t.count, 4);
+        // Restarting from the air, the first edge is clear; then opaque.
+        assert_eq!(t.edges[0].alpha, 0.0);
+        assert_eq!(t.edges[2].alpha, 1.0);
+        // Across the direction of travel (+x): y from -5 to 5.
+        assert_eq!(t.edges[2].pos[0][1], 5.0);
+        assert_eq!(t.edges[2].pos[1][1], -5.0);
+        assert_eq!(t.edges[2].pos[0][2], 2.0);
+        let d = t.decal([1.0; 3]).expect("a strip");
+        assert_eq!(d.vertices.len(), 3 * 6);
+        t.update(33.0 * 3.0 + MAX_TANK_TRACK_FADE_DELAY);
+        assert!(t.count < 4, "faded edges leave");
+    }
+
+    #[test]
+    fn a_duplicate_scorch_is_dropped_and_the_oldest_goes_when_full() {
+        let mut s = Scorches::default();
+        s.add([0.0; 3], 8.0, 1);
+        s.add([1.0, 1.0, 0.0], 8.0, 1);
+        assert_eq!(s.marks.len(), 1);
+        s.add([1.0, 1.0, 0.0], 8.0, 2);
+        assert_eq!(s.marks.len(), 2);
+        for i in 0..MAX_SCORCH_MARKS {
+            s.add([100.0 * i as f32, 50.0, 0.0], 8.0, 0);
+        }
+        assert_eq!(s.marks.len(), MAX_SCORCH_MARKS);
+        assert_eq!(s.marks[0].kind, 0);
+    }
+}

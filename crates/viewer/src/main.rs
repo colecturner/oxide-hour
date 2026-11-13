@@ -8,6 +8,7 @@ mod context;
 mod context_test;
 mod controlbar;
 mod cursor;
+mod decals;
 mod effects;
 mod endgame;
 mod font;

@@ -19,7 +19,7 @@ use crate::visuals::VisualTextures;
 use iron_dunes_data::thing::{GEOMETRY_NAMES, KIND_OF_NAMES};
 use iron_dunes_formats::ini::LoadType;
 use iron_dunes_formats::vfs::FileSystem;
-use iron_dunes_logic::art::model_condition;
+use iron_dunes_logic::art::{condition_bit, model_condition};
 use iron_dunes_logic::object::{NewObjectContext, ObjectList, OBJECT_STATUS_DESTROYED};
 use iron_dunes_logic::partition::CellShroudStatus;
 use iron_dunes_logic::player::PlayerType;
@@ -372,7 +372,15 @@ fn animate_frame(
         if object.status & OBJECT_STATUS_DESTROYED != 0 || object.contained_by.is_some() {
             continue;
         }
-        let condition = model_condition(list, ctx, index).unwrap_or(object.module_conditions);
+        let mut condition = model_condition(list, ctx, index).unwrap_or(object.module_conditions);
+        // A collapse that has ended swaps the drawable's `RUBBLE` for
+        // `POST_COLLAPSE`.
+        if crate::effects::collapse_states(ctx, object)
+            .iter()
+            .any(|c| c.state == iron_dunes_logic::death::StructureCollapseState::Done)
+        {
+            condition = (condition & !condition_bit("RUBBLE")) | condition_bit("POST_COLLAPSE");
+        }
         animator.update_object(list, ctx, fs, library, index, condition);
     }
     animator.end_frame();
@@ -451,7 +459,14 @@ fn drawables(
                 any = true;
                 let Some(state) = m.state else { continue };
                 let info = library.state_info(object.template, module, state);
-                let rows = model_root(list, ctx, library, index, module, state);
+                let mut rows = model_root(list, ctx, library, index, module, state);
+                // A collapsing structure's instance matrix.
+                if let Some(off) = effects.collapse_offsets.get(&object.id) {
+                    let r = crate::effects::object_rows(list, index);
+                    for (row, o) in rows.iter_mut().zip(&r) {
+                        row[3] += o[0] * off[0] + o[1] * off[1] + o[2] * off[2];
+                    }
+                }
                 captures.clear();
                 if let Some(info) = info {
                     turret_captures(info, library.skeleton(model), ctx, angles, &mut captures);
@@ -1341,6 +1356,54 @@ pub(crate) fn play_water(map: &WorldHeightMap, ctx: &NewObjectContext<'_>) -> Ve
     water_triangles(map, ctx)
 }
 
+/// The standing water's textured corners and texture, from `Water.ini`'s
+/// `WaterTransparency` and time-of-day `WaterSet`s.
+pub(crate) fn play_standing_water(
+    map: &WorldHeightMap,
+    ctx: &NewObjectContext<'_>,
+    water: &[[f32; 3]],
+    fs: &mut FileSystem,
+    library: &mut ModelLibrary,
+) -> (Vec<crate::render3d::DecalVertex>, Option<u32>) {
+    let mut data = iron_dunes_data::GameData::default();
+    for name in [
+        &b"Data\\INI\\Default\\Water.ini"[..],
+        b"Data\\INI\\Water.ini",
+    ] {
+        let mut bytes = Vec::new();
+        if matches!(fs.copy(name, &mut bytes), Ok(Some(_))) {
+            let _ = data.load_ini(&bytes, LoadType::Overwrite, None);
+        }
+    }
+    let mut look = crate::decals::WaterLook::default();
+    if let Some(t) = data
+        .water
+        .transparency
+        .as_ref()
+        .or(data.water.transparency_base.as_ref())
+    {
+        look.transparent_depth = t.transparent_water_depth;
+        look.min_opacity = t.min_water_opacity;
+        let c = &t.standing_water_color;
+        look.standing_colour = [c.red, c.green, c.blue];
+        look.additive = t.additive_blend;
+        if !t.standing_water_texture.is_empty() {
+            look.texture_name = t.standing_water_texture.clone();
+        }
+    }
+    for (packed, s) in look.diffuse.iter_mut().zip(&data.water.settings) {
+        let c = &s.water_diffuse_color;
+        *packed = ((c.alpha as u32 & 0xff) << 24)
+            | ((c.red as u32 & 0xff) << 16)
+            | ((c.green as u32 & 0xff) << 8)
+            | (c.blue as u32 & 0xff);
+    }
+    let shade = crate::decals::water_shade(&look, map);
+    let ground = |x: f32, y: f32| ctx.terrain.map_or(0.0, |t| t.ground_height(x, y));
+    let vertices = crate::decals::water_vertices(water, &look, shade, &ground);
+    (vertices, library.texture(fs, &look.texture_name))
+}
+
 pub(crate) fn play_lights(map: &WorldHeightMap) -> ObjectLights {
     object_lights(map)
 }
@@ -1418,8 +1481,28 @@ impl PlayScene {
             &mut drawn,
         );
         player_shroud(list, player, self.client.shroud_levels, &mut drawn.shroud);
-        let (decals, casters) =
+        let (shadows, casters) =
             crate::visuals::shadows(list, ctx, &drawn.models, &drawn.owners, &self.textures);
+        // The terrain's scorches and tracks, then the decal shadows.
+        let mut decals = Vec::new();
+        if let Some(terrain) = ctx.terrain {
+            let shade = crate::decals::terrain_shade(terrain.height_map);
+            decals.extend(crate::decals::scorch_decal(
+                &self.effects.scorches,
+                terrain.height_map,
+                shade,
+                self.effects.scorch_texture.flatten(),
+            ));
+            for track in self
+                .effects
+                .tracks
+                .values()
+                .chain(&self.effects.fading_tracks)
+            {
+                decals.extend(track.decal(shade));
+            }
+        }
+        decals.extend(shadows);
         let mut streaks = Vec::new();
         crate::visuals::tracer_streaks(&self.effects.tracers, &mut streaks);
         crate::visuals::stream_streaks(list, ctx, &self.textures, ctx.frame, &mut streaks);
