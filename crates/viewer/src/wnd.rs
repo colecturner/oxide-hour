@@ -233,7 +233,7 @@ pub struct State {
 }
 
 /// A loaded layout: its windows, their images and labels, and their state.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Layout {
     pub windows: Vec<Window>,
     images: HashMap<String, (ImageRef, [f32; 2])>,
@@ -257,6 +257,30 @@ fn label(text: &Text, raw: &str) -> String {
 
 fn rgba(c: [u8; 4]) -> [f32; 4] {
     c.map(|v| f32::from(v) / 255.0)
+}
+
+/// `line` broken at spaces into lines no wider than `room` at `scale`; a
+/// word wider than that stands alone.
+fn wrap(line: &str, scale: f32, room: f32) -> Vec<String> {
+    if HudFrame::text_width(line, scale) <= room {
+        return vec![line.to_owned()];
+    }
+    let mut lines = Vec::new();
+    let mut current = String::new();
+    for word in line.split(' ') {
+        let candidate = if current.is_empty() {
+            word.to_owned()
+        } else {
+            format!("{current} {word}")
+        };
+        if !current.is_empty() && HudFrame::text_width(&candidate, scale) > room {
+            lines.push(std::mem::replace(&mut current, word.to_owned()));
+        } else {
+            current = candidate;
+        }
+    }
+    lines.push(current);
+    lines
 }
 
 /// A static text's scale for the window's font size at the display.
@@ -562,11 +586,21 @@ impl Layout {
             return;
         }
         let scale = text_scale(self.windows[i].font_size, height);
-        let lines: Vec<&str> = text.split('\n').collect();
+        // A static text's `DisplayString::setWordWrap` at the window's
+        // width: a line too wide breaks at its spaces.
+        let room = match (self.windows[i].kind.as_str(), centred) {
+            ("STATICTEXT", true) => r[2],
+            ("STATICTEXT", false) => r[2] - 14.0,
+            _ => f32::INFINITY,
+        };
+        let lines: Vec<String> = text
+            .split('\n')
+            .flat_map(|line| wrap(line, scale, room))
+            .collect();
         let step = 10.0 * scale;
         let block = 7.0 * scale + step * (lines.len() - 1) as f32;
         let mut y = r[1] + (r[3] - block) / 2.0;
-        for line in lines {
+        for line in &lines {
             let tw = HudFrame::text_width(line, scale);
             let x = if centred {
                 r[0] + (r[2] - tw) / 2.0
