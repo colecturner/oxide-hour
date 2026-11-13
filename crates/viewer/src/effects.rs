@@ -48,6 +48,7 @@ use iron_dunes_logic::death::StructureCollapseState;
 use iron_dunes_logic::fx_events::FxEvent;
 use iron_dunes_logic::module::{ModuleKind, ModuleState};
 use iron_dunes_logic::object::{NewObjectContext, ObjectId, ObjectList, OBJECT_STATUS_DESTROYED};
+use iron_dunes_logic::partition::CellShroudStatus;
 use iron_dunes_viewer::MAP_XY_FACTOR;
 use std::collections::HashMap;
 
@@ -158,6 +159,8 @@ struct Tracked {
     /// `TransitionDamageFX` started.
     damage: u8,
     damage_systems: [Vec<u32>; 4],
+    /// The weapon set and the frame its weapons were made.
+    weapon_set: (Option<usize>, u32),
 }
 
 /// Plays the effects of what the logic did.
@@ -184,6 +187,10 @@ pub struct Effects {
     pub collapse_offsets: HashMap<ObjectId, [f32; 3]>,
     /// The lasers drawn.
     pub lasers: Vec<Laser>,
+    /// Each particle uplink cannon's orbital beam.
+    pub uplink_beams: HashMap<ObjectId, Laser>,
+    /// The viewer's player: the one whose shroud is drawn.
+    pub local_player: Option<usize>,
 }
 
 impl Effects {
@@ -213,6 +220,8 @@ impl Effects {
             fading_tracks: Vec::new(),
             collapse_offsets: HashMap::new(),
             lasers: Vec::new(),
+            uplink_beams: HashMap::new(),
+            local_player: None,
         }
     }
 
@@ -493,8 +502,9 @@ impl Effects {
                     slot,
                     source_position,
                     target,
-                    ..
+                    projectile_detonation,
                 } => {
+                    let projectile_detonation = *projectile_detonation;
                     let Some(template) = ctx.weapons.get(*weapon) else {
                         continue;
                     };
@@ -509,8 +519,48 @@ impl Effects {
                         }
                     }
                     let Some(fx) = *fx else { continue };
+                    let found = list.find(*source);
+                    // `getSuspendFXFrame`: the firing weapon's creation
+                    // frame plus `SuspendFXDelay`. A weapon of the set was
+                    // made when the set was; any other (a detonation's or
+                    // another temporary weapon) is made as it fires.
+                    if template.suspend_fx_delay > 0 {
+                        let now = ctx.frame;
+                        let made = found
+                            .filter(|_| !projectile_detonation)
+                            .and_then(|i| {
+                                let o = &list.objects[i];
+                                let w = o.weapon_set.weapons.get(*slot)?.as_ref()?;
+                                (w.template == *weapon).then_some(o)
+                            })
+                            .map_or(now, |o| {
+                                self.tracked
+                                    .get(&o.id)
+                                    .filter(|t| t.weapon_set.0 == o.weapon_set.set)
+                                    .map_or(now, |t| t.weapon_set.1)
+                            });
+                        if now < made + template.suspend_fx_delay {
+                            continue;
+                        }
+                    }
+                    // A stealthed, undetected firer the viewer does not
+                    // control shows nothing (but a mine, a disguised one or
+                    // a weapon marked `PlayFXWhenStealthed`).
+                    if let Some(i) = found {
+                        let o = &list.objects[i];
+                        let local = self.local_player == Some(owner(ctx, o));
+                        let mine = ctx.things.templates[o.template].kind_of & kind_bit("MINE") != 0;
+                        if !local
+                            && o.status & OBJECT_STATUS_STEALTHED != 0
+                            && o.status & (OBJECT_STATUS_DETECTED | OBJECT_STATUS_DISGUISED) == 0
+                            && !mine
+                            && !template.play_fx_when_stealthed
+                        {
+                            continue;
+                        }
+                    }
                     let contact = is_contact_weapon(template.attack_range);
-                    let at = match list.find(*source) {
+                    let at = match found {
                         Some(index) => self.weapon_fx_at(
                             list, ctx, library, animator, index, *slot, contact, *target,
                         ),
@@ -607,11 +657,15 @@ impl Effects {
                 seen: tick,
                 damage: body_damage(o).0,
                 damage_systems: Default::default(),
+                weapon_set: (o.weapon_set.set, ctx.frame),
             });
             entry.seen = tick;
             let moved = entry.rows != rows;
             entry.rows = rows;
             entry.template = template;
+            if entry.weapon_set.0 != o.weapon_set.set {
+                entry.weapon_set = (o.weapon_set.set, ctx.frame);
+            }
             let hidden = o.contained_by.is_some();
             // Draw states whose particle systems change.
             if let Some(anim) = animator.object(o.id) {
@@ -833,27 +887,24 @@ impl Effects {
             let mut laser = Laser {
                 object: o.id,
                 template: o.template,
-                parent: shot.parent,
+                parent: Some(shot.parent),
                 bone: shot.bone,
                 start: list.objects[index].position,
                 end: shot.end,
                 systems: Vec::new(),
                 texture,
                 aspect,
+                width_scale: 1.0,
             };
             self.laser_start(list, ctx, library, animator, &mut laser);
-            for (name, at) in [
-                (&update.particle_system_name, laser.start),
-                (&update.target_particle_system_name, laser.end),
-            ] {
-                if name.is_empty() {
-                    continue;
-                }
-                if let Some(template) = self.particles.find(name) {
-                    let sys = self.particles.create(template);
-                    self.particles.set_position(sys, at);
-                    laser.systems.push(sys);
-                }
+            // The flares only when the firer is at least partly clear to
+            // the viewer.
+            let seen = match (list.find(shot.parent), self.local_player) {
+                (Some(parent), Some(player)) => !fogged_for(list, ctx, parent, player),
+                _ => true,
+            };
+            if seen {
+                laser.systems = self.laser_systems(update, laser.start, laser.end);
             }
             self.lasers.push(laser);
         }
@@ -862,6 +913,117 @@ impl Effects {
             self.laser_start(list, ctx, library, animator, laser);
         }
         self.lasers = lasers;
+        self.update_uplink_beams(list, ctx, fs, library);
+    }
+
+    /// `initLaser`'s muzzle (`MuzzleParticleSystem`) and target
+    /// (`TargetParticleSystem`) particle systems at the beam's ends.
+    fn laser_systems(
+        &mut self,
+        update: &LaserUpdateModuleData,
+        start: [f32; 3],
+        end: [f32; 3],
+    ) -> Vec<u32> {
+        let mut systems = Vec::new();
+        for (name, at) in [
+            (&update.particle_system_name, start),
+            (&update.target_particle_system_name, end),
+        ] {
+            if name.is_empty() {
+                continue;
+            }
+            if let Some(template) = self.particles.find(name) {
+                let sys = self.particles.create(template);
+                self.particles.set_position(sys, at);
+                systems.push(sys);
+            }
+        }
+        systems
+    }
+
+    /// `ParticleUplinkCannonUpdate`'s orbital beam (`ParticleBeamLaser`)
+    /// while the logic says it exists: from 500 above the current target
+    /// down to it (`initLaser` with no parent, each frame), as wide as the
+    /// logic's copy of `LaserUpdate`'s widening or decaying scalar. With
+    /// no parent its flares always start, and they follow both ends.
+    fn update_uplink_beams(
+        &mut self,
+        list: &ObjectList,
+        ctx: &NewObjectContext<'_>,
+        fs: &mut FileSystem,
+        library: &mut ModelLibrary,
+    ) {
+        let mut seen = Vec::new();
+        for &index in &list.registered {
+            let o = &list.objects[index];
+            if o.status & OBJECT_STATUS_DESTROYED != 0 {
+                continue;
+            }
+            for m in &o.modules {
+                let (ModuleState::Uplink(u), ModuleKind::Behavior(b)) = (&m.state, m.kind) else {
+                    continue;
+                };
+                if !u.beam_exists {
+                    continue;
+                }
+                let ModuleData::ParticleUplinkCannonUpdate(d) = behavior_data(ctx, o.template, b)
+                else {
+                    continue;
+                };
+                let Some(plan) = ctx.things.find_index(&d.particle_beam_laser_name) else {
+                    continue;
+                };
+                let Some((update, draw)) = laser_data(ctx, plan) else {
+                    continue;
+                };
+                let end = u.current_target_position;
+                let start = [end[0], end[1], end[2] + 500.0];
+                seen.push(o.id);
+                if !self.uplink_beams.contains_key(&o.id) {
+                    let texture = library.texture(fs, &draw.texture_name);
+                    let aspect = texture
+                        .and_then(|t| library.texture_aspect(t))
+                        .unwrap_or(1.0);
+                    let systems = self.laser_systems(update, start, end);
+                    self.uplink_beams.insert(
+                        o.id,
+                        Laser {
+                            object: o.id,
+                            template: plan,
+                            parent: None,
+                            bone: Vec::new(),
+                            start,
+                            end,
+                            systems,
+                            texture,
+                            aspect,
+                            width_scale: u.laser_width_scalar,
+                        },
+                    );
+                }
+                let beam = self.uplink_beams.get_mut(&o.id).expect("beam");
+                beam.start = start;
+                beam.end = end;
+                beam.width_scale = u.laser_width_scalar;
+                let ends = [start, end];
+                for (&s, at) in beam.systems.iter().zip(ends) {
+                    self.particles.set_position(s, at);
+                }
+                break;
+            }
+        }
+        let gone: Vec<ObjectId> = self
+            .uplink_beams
+            .keys()
+            .filter(|id| !seen.contains(id))
+            .copied()
+            .collect();
+        for id in gone {
+            let beam = self.uplink_beams.remove(&id).expect("beam");
+            for s in beam.systems {
+                self.particles.destroy(s);
+            }
+        }
     }
 
     /// `LaserUpdate::updateStartPos`: the firer's bone in the world, else
@@ -874,7 +1036,7 @@ impl Effects {
         animator: &Animator,
         laser: &mut Laser,
     ) {
-        let Some(index) = list.find(laser.parent) else {
+        let Some(index) = laser.parent.and_then(|p| list.find(p)) else {
             return;
         };
         let o = &list.objects[index];
@@ -1103,6 +1265,9 @@ fn track_width(
 
 /// `OBJECT_STATUS_STEALTHED`.
 const OBJECT_STATUS_STEALTHED: u128 = 1 << 16;
+/// `OBJECT_STATUS_DETECTED` and `OBJECT_STATUS_DISGUISED`.
+const OBJECT_STATUS_DETECTED: u128 = 1 << 17;
+const OBJECT_STATUS_DISGUISED: u128 = 1 << 43;
 /// `OBJECT_STATUS_AIRBORNE_TARGET`.
 const OBJECT_STATUS_AIRBORNE_TARGET: u128 = 1 << 7;
 
@@ -1261,7 +1426,8 @@ struct LaserShot {
 pub struct Laser {
     pub object: ObjectId,
     pub template: usize,
-    parent: ObjectId,
+    /// The firer whose bone the start follows, if any.
+    parent: Option<ObjectId>,
     bone: Vec<u8>,
     pub start: [f32; 3],
     pub end: [f32; 3],
@@ -1270,6 +1436,8 @@ pub struct Laser {
     pub texture: Option<u32>,
     /// The texture's width over its height.
     pub aspect: f32,
+    /// `LaserUpdate::getWidthScale`.
+    pub width_scale: f32,
 }
 
 /// A laser template's `LaserUpdate` and `W3DLaserDraw` data.
@@ -1292,6 +1460,41 @@ pub fn laser_data<'a>(
             _ => None,
         })?;
     Some((update, draw))
+}
+
+/// `Object::getShroudedStatus(player) > OBJECTSHROUD_PARTIAL_CLEAR`: on
+/// the map (once the partition has been updated), not `ALWAYS_VISIBLE`,
+/// and no cell the object is on is clear.
+fn fogged_for(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize, player: usize) -> bool {
+    let o = &list.objects[object];
+    if ctx.things.templates[o.template].kind_of & kind_bit("ALWAYS_VISIBLE") != 0 {
+        return false;
+    }
+    let pm = &list.partition;
+    let Some(data) = pm.data.get(object).and_then(Option::as_ref) else {
+        return false;
+    };
+    if !pm.updated_since_last_reset {
+        return false;
+    }
+    !data.cells.iter().any(|&c| {
+        let cell = &pm.cells[c];
+        player >= cell.shroud.len() || cell.shroud_status(player) == CellShroudStatus::Clear
+    })
+}
+
+/// A `KindOf` name's bit.
+fn kind_bit(name: &str) -> u128 {
+    1 << KIND_OF_NAMES
+        .iter()
+        .position(|k| *k == name)
+        .expect("a KindOf name")
+}
+
+/// The object's owner: its team's prototype's.
+fn owner(ctx: &NewObjectContext<'_>, o: &iron_dunes_logic::object::Object) -> usize {
+    let team = &ctx.teams.teams[o.team];
+    ctx.teams.prototypes[team.prototype].owner
 }
 
 /// `WeaponTemplate::isContactWeapon` (`RATIONALIZE_ATTACK_RANGE`): its

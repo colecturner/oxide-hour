@@ -324,8 +324,8 @@ pub fn tracer_streaks(tracers: &[Tracer], out: &mut Vec<Streak>) {
 /// alpha; a single beam's colour is the inner one times its alpha). A
 /// tiled texture repeats `length / width * aspect * TilingScalar` times
 /// along the line, which scrolls at `ScrollRate` a second.
-pub fn laser_streaks(
-    lasers: &[crate::effects::Laser],
+pub fn laser_streaks<'a>(
+    lasers: impl Iterator<Item = &'a crate::effects::Laser>,
     ctx: &NewObjectContext<'_>,
     frame: u32,
     out: &mut Vec<Streak>,
@@ -381,6 +381,7 @@ pub fn laser_streaks(
                         [0, 1, 2].map(|c| inner[c] + scale * (outer[c] - inner[c]) * inner[3]),
                     )
                 };
+                let width = width * laser.width_scale;
                 let tile = if laser.texture.is_some() && d.tile && width > 0.0 {
                     seg_length / width * laser.aspect * d.tiling_scalar
                 } else {

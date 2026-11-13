@@ -351,7 +351,9 @@ fn snapshot(
     query: Option<Query>,
 ) -> Snapshot {
     let (list, ctx) = (&*frame.list, &*frame.ctx);
-    loaders.scene.step(list, ctx, fs, &mut loaders.library);
+    loaders
+        .scene
+        .step(list, ctx, fs, &mut loaders.library, frame.human);
     let drawn = loaders.scene.draw(list, ctx, &loaders.library, frame.human);
     let selectable = kind_bit("SELECTABLE");
     let structure = kind_bit("STRUCTURE");

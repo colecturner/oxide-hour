@@ -632,6 +632,7 @@ fn run_logic(
             }
             let shown = *player.get_or_insert_with(|| default_player(ctx));
             eprintln!("shroud: player {shown}'s");
+            effects.local_player = Some(shown);
             for o in list.registered.iter().map(|&i| &list.objects[i]) {
                 if ctx.things.templates[o.template].kind_of & command_center != 0 {
                     let team = &ctx.teams.teams[o.team];
@@ -1464,7 +1465,9 @@ impl PlayScene {
         ctx: &NewObjectContext<'_>,
         fs: &mut FileSystem,
         library: &mut ModelLibrary,
+        local_player: usize,
     ) {
+        self.effects.local_player = Some(local_player);
         animate_frame(list, ctx, fs, library, &mut self.animator);
         self.effects.update(list, ctx, fs, library, &self.animator);
         self.textures.load(list, ctx, fs, library);
@@ -1514,7 +1517,9 @@ impl PlayScene {
         let mut streaks = Vec::new();
         crate::visuals::tracer_streaks(&self.effects.tracers, &mut streaks);
         crate::visuals::stream_streaks(list, ctx, &self.textures, ctx.frame, &mut streaks);
-        crate::visuals::laser_streaks(&self.effects.lasers, ctx, ctx.frame, &mut streaks);
+        let lasers = self.effects.lasers.iter();
+        let lasers = lasers.chain(self.effects.uplink_beams.values());
+        crate::visuals::laser_streaks(lasers, ctx, ctx.frame, &mut streaks);
         PlayDrawn {
             boxes: drawn.boxes,
             models: drawn.models,
