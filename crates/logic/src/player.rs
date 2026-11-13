@@ -277,6 +277,8 @@ pub struct Player {
     pub money: u32,
     /// `ScoreKeeper::m_totalMoneyEarned`.
     pub money_earned: i32,
+    /// The rest of `m_scoreKeeper`, which the logic never reads.
+    pub score_keeper: crate::score_keeper::ScoreKeeper,
     /// `ResourceGatheringManager::m_supplyWarehouses`.
     pub supply_warehouses: Vec<crate::object::ObjectId>,
     /// `ResourceGatheringManager::m_supplyCenters`.
@@ -421,6 +423,7 @@ impl Player {
             night_color: 0,
             money: 0,
             money_earned: 0,
+            score_keeper: crate::score_keeper::ScoreKeeper::new(0),
             supply_warehouses: Vec::new(),
             supply_centers: Vec::new(),
             handicap: NEW_HANDICAP,
@@ -747,6 +750,7 @@ impl Player {
         self.units_should_hunt = false;
         // m_scoreKeeper.reset.
         self.money_earned = 0;
+        self.score_keeper = crate::score_keeper::ScoreKeeper::new(self.index);
         self.supply_warehouses.clear();
         self.supply_centers.clear();
         self.player_type = PlayerType::Computer;
@@ -1287,6 +1291,8 @@ pub struct PlayerList {
     /// `VictoryConditions::m_localPlayerDefeated`: set once the local slot's
     /// own player is found defeated, and not checked again.
     pub local_player_defeated: bool,
+    /// `GameLogic::m_isScoringEnabled`: the score keepers count objects.
+    pub scoring_enabled: bool,
 }
 
 impl PlayerList {
@@ -1306,6 +1312,7 @@ impl PlayerList {
             single_alliance_remaining: false,
             end_frame: 0,
             is_defeated: [false; MAX_PLAYER_COUNT],
+            scoring_enabled: true,
         };
         let empty = name_keys.name_to_key(b"");
         for player in &mut list.players {

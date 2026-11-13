@@ -388,6 +388,8 @@ pub fn adopt_skirmish_build_list(
             continue;
         }
         start_pos = Some(list.objects[object].position);
+        // `Player::onStructureUndone`.
+        crate::score_keeper::remove_object_built(list, ctx, player, object);
         remove_object_from_pathfind_map(list, ctx, object)?;
         destroy_object(list, ctx, object)?;
         break;

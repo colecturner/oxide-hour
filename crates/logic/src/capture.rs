@@ -500,6 +500,7 @@ fn on_capture(
     if old_owner != new_owner {
         crate::ai_player::ai_idle(list, ctx, object)?;
     }
+    crate::score_keeper::add_object_captured(list, ctx, new_owner, object);
     for module in 0..list.objects[object].modules.len() {
         let upgraded = list.objects[object].modules[module]
             .upgrade
@@ -579,8 +580,7 @@ fn on_capture(
     // A power plant's upgrade gives no bonus yet, so has none to move.
     handle_partition_cell_maintenance(list, ctx, object);
     set_script_status(list, object, OBJECT_STATUS_SCRIPT_UNSELLABLE, false, ctx);
-    // `Object::onCapture`'s tail. The score keeper's `addObjectCaptured`
-    // call is not modelled; a skirmish computer hands a captured faction
+    // `Object::onCapture`'s tail: a skirmish computer hands a captured faction
     // structure to the build assistant to sell asynchronously.
     let skirmish = ctx.players.players[new_owner]
         .ai

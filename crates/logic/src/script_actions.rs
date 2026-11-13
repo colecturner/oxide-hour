@@ -3449,7 +3449,15 @@ pub(crate) fn execute_action(
             Ok(())
         }
         // The score screen is the client's.
-        action::ENABLE_SCORING | action::DISABLE_SCORING => Ok(()),
+        // `ScriptActions::enableScoring`.
+        action::ENABLE_SCORING => {
+            ctx.players.scoring_enabled = true;
+            Ok(())
+        }
+        action::DISABLE_SCORING => {
+            ctx.players.scoring_enabled = false;
+            Ok(())
+        }
         action::PLAYER_ENABLE_BASE_CONSTRUCTION | action::PLAYER_DISABLE_BASE_CONSTRUCTION => {
             if let Some(player) = player_named(list, ctx, &p[0].string) {
                 ctx.players.players[player].can_build_base =

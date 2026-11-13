@@ -395,6 +395,9 @@ fn finish_upgrade(
 ) -> io::Result<()> {
     let player = controlling_player(list, ctx, object);
     let id = list.objects[object].id;
+    // `addMoneySpent(upgrade->calcCostToBuild(player))`, which is its cost.
+    let cost = ctx.upgrades.templates[upgrade].cost;
+    crate::score_keeper::add_money_spent(ctx, player, cost);
     let template = &ctx.upgrades.templates[upgrade];
     if let Some(scripts) = list.scripts.as_mut() {
         scripts
@@ -897,6 +900,8 @@ fn finish_unit(
         entry.exit_door = None;
         entry.exit_door_none_needed = false;
         entry.parking_space_reserved = false;
+        // `Player::onUnitCreated`'s score.
+        crate::score_keeper::add_object_built(list, ctx, player, made);
         on_unit_produced(list, ctx, player, object, made)?;
         on_build_complete(list, made, ctx)?;
         state(list, object, module).queue[0].quantity_produced += 1;

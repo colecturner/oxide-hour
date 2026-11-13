@@ -359,7 +359,8 @@ fn capturing_an_inactive_spy_vision_building_changes_no_vision_state() {
         // and sleeps forever. The module's active state is not modelled, so
         // the only faithful capture effect is the early return. The
         // vision-spied marks are object properties in the original and are
-        // not modelled here: no player and no object state may change.
+        // not modelled here: no player and no object state may change
+        // but the new owner's `ScoreKeeper::addObjectCaptured`.
         let before_players = ctx.players.clone();
         let before_statuses: Vec<u128> = list.objects.iter().map(|object| object.status).collect();
         let before_modules: Vec<Vec<ModuleState>> = list
@@ -381,7 +382,14 @@ fn capturing_an_inactive_spy_vision_building_changes_no_vision_state() {
             list.objects[spy].script_status & OBJECT_STATUS_SCRIPT_UNSELLABLE,
             0
         );
-        assert_eq!(&*ctx.players, &before_players);
+        let captured = &ctx.players.players[p2].score_keeper;
+        assert_eq!(
+            captured.total_faction_buildings_captured + captured.total_tech_buildings_captured,
+            1
+        );
+        let mut after_players = ctx.players.clone();
+        after_players.players[p2].score_keeper = before_players.players[p2].score_keeper.clone();
+        assert_eq!(after_players, before_players);
         assert_eq!(
             before_statuses,
             list.objects

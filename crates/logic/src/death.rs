@@ -228,7 +228,7 @@ fn special_power_completion_on_die(
 
 /// `Object::scoreTheKill`: a kill of what no playable side owned, or of
 /// what the user interface ignores, does not count; nor does one of a
-/// friend or of its own. Scores are not kept. Then, but for what is under
+/// friend or of its own scores only as the victim's loss. Then, but for what is under
 /// construction, the player's skill points and bounty and the killer's
 /// experience, none from an ally.
 pub(crate) fn score_the_kill(
@@ -247,11 +247,17 @@ pub(crate) fn score_the_kill(
             &ctx.things.templates[list.objects[victim].template],
             "IGNORED_IN_GUI",
         )
-        || relationship(list, ctx, killer, victim) != Relationship::Enemies
+    {
+        return Ok(());
+    }
+    crate::score_keeper::add_object_lost(list, ctx, victim_player, victim);
+    if relationship(list, ctx, killer, victim) != Relationship::Enemies
         || controlling_player(list, ctx, killer) == victim_player
     {
         return Ok(());
     }
+    let killer_player = controlling_player(list, ctx, killer);
+    crate::score_keeper::add_object_destroyed(list, ctx, killer_player, victim, victim_player);
     if list.objects[victim].status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0 {
         return Ok(());
     }

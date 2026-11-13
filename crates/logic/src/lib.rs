@@ -68,6 +68,7 @@ pub mod rebuild_hole;
 pub mod reinforce;
 pub mod replay_slots;
 pub mod replay_start;
+pub mod score_keeper;
 pub mod script_actions;
 pub mod script_conditions;
 pub mod script_engine;

@@ -354,12 +354,12 @@ fn upgrade_implementation(
             // `Player::onStructureConstructionComplete(me, replacement,
             // FALSE)` (`reference/ea-Player.cpp` 1668-1689): the script
             // engine's object count changes, the footprint is made anew, the
-            // structure's power counts and the AI is told. Scores are not
-            // ported.
+            // structure scores, its power counts and the AI is told.
             let player = controlling_player(list, ctx, made);
             list.frame_object_count_changed = ctx.frame;
             crate::pathfind::remove_object_from_pathfind_map(list, ctx, made)?;
             crate::pathfind::add_object_to_pathfind_map(list, ctx, made);
+            crate::score_keeper::structure_completed(list, ctx, player, made, false);
             crate::energy::adjust_power_for_player(list, ctx, made, player, true);
             crate::ai_player::on_structure_produced(list, ctx, player, made)?;
         }

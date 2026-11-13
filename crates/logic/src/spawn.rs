@@ -256,7 +256,7 @@ fn compute_aggregate_states(
 /// parking place's, a tunnel's, a flight deck's and a contain's doors are
 /// ported (a tunnel's exit makes its slaves selectable again), and leaving
 /// by budding ([`exit_by_budding`], a mob's).
-/// `Player::onUnitCreated`'s score is not kept (nor read by the logic).
+/// `Player::onUnitCreated` scores the spawn.
 fn create_spawn(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -289,6 +289,7 @@ fn create_spawn(
     let team = list.objects[object].team;
     let made = new_object(list, ctx, template, Some(team), 0)?;
     let player = controlling_player(list, ctx, made);
+    crate::score_keeper::add_object_built(list, ctx, player, made);
     crate::ai_team::on_unit_produced(list, ctx, player, object, made)?;
     let s = spawn(list, object, module);
     s.template_index += 1;

@@ -989,7 +989,7 @@ fn do_repair_action(
 /// `Player::onStructureConstructionComplete`: its footprint made anew, its
 /// power counting, the AI told, the create modules' `onBuildComplete`, the
 /// partition's and the upgrade modules' turn; the dozer moves off to its
-/// end point and may clear mines. Scores are not ported.
+/// end point and may clear mines.
 fn finish_structure(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1007,6 +1007,8 @@ fn finish_structure(
     list.frame_object_count_changed = ctx.frame;
     remove_object_from_pathfind_map(list, ctx, goal)?;
     add_object_to_pathfind_map(list, ctx, goal);
+    let rebuild = crate::score_keeper::is_rebuild_worker(list, object);
+    crate::score_keeper::structure_completed(list, ctx, player, goal, rebuild);
     adjust_power_for_player(list, ctx, goal, player, true);
     on_structure_produced(list, ctx, player, goal)?;
     on_build_complete(list, goal, ctx)?;

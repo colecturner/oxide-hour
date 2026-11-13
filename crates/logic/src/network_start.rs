@@ -272,10 +272,11 @@ pub fn place_network_buildings_for_player(
 
     // `Player::onStructureCreated` is empty. Its
     // `onStructureConstructionComplete` makes the footprint anew, counts
-    // the building's power and tells the AI; the score keeper, the control
+    // the building's power and tells the AI after scoring it; the control
     // bar, the EVA speech and the client are not logic.
     remove_object_from_pathfind_map(list, ctx, con_yard)?;
     add_object_to_pathfind_map(list, ctx, con_yard);
+    crate::score_keeper::structure_completed(list, ctx, slot.player, con_yard, false);
     // `friend_adjustPowerForPlayer` counts it for its controlling player.
     let owner = controlling_player(list, ctx, con_yard);
     adjust_power_for_player(list, ctx, con_yard, owner, true);
@@ -303,11 +304,13 @@ pub fn place_network_buildings_for_player(
             continue;
         };
         // `Player::onUnitCreated`: the constructor already told the script
-        // engine of the new object; the score keeper is not kept and the
+        // engine of the new object; the score keeper counts it and the
         // AI's `onUnitProduced` returns at once without a factory (the
         // original's null factory at the start of the game).
         let mut unit_pos = unit_pos;
-        place_object_at_position(list, ctx, name, &mut unit_pos, slot.player)?;
+        if let Some(unit) = place_object_at_position(list, ctx, name, &mut unit_pos, slot.player)? {
+            crate::score_keeper::add_object_built(list, ctx, slot.player, unit);
+        }
     }
 
     Ok(Some(con_yard))
