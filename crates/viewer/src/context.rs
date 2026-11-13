@@ -34,14 +34,17 @@ pub const MSG_DO_ATTACK_OBJECT: i32 = 1059;
 pub const MSG_DO_FORCE_ATTACK_OBJECT: i32 = 1060;
 pub const MSG_DO_FORCE_ATTACK_GROUND: i32 = 1061;
 pub const MSG_GET_REPAIRED: i32 = 1062;
+pub const MSG_GET_HEALED: i32 = 1063;
 pub const MSG_DO_REPAIR: i32 = 1064;
 pub const MSG_RESUME_CONSTRUCTION: i32 = 1065;
 pub const MSG_ENTER: i32 = 1066;
 pub const MSG_DOCK: i32 = 1067;
 pub const MSG_DO_MOVETO: i32 = 1068;
 pub const MSG_DO_ATTACKMOVETO: i32 = 1069;
+pub const MSG_DO_FORCEMOVETO: i32 = 1070;
 pub const MSG_ADD_WAYPOINT: i32 = 1071;
 pub const MSG_DO_GUARD_POSITION: i32 = 1072;
+pub const MSG_DO_GUARD_OBJECT: i32 = 1073;
 pub const MSG_DO_STOP: i32 = 1074;
 pub const MSG_INTERNET_HACK: i32 = 1076;
 pub const MSG_TOGGLE_OVERCHARGE: i32 = 1078;
@@ -73,6 +76,11 @@ pub struct Click {
     pub force_attack: bool,
     /// An armed attack move (`isInAttackMoveToMode`).
     pub attack_move: bool,
+    /// Force move mode (`isInForceMoveToMode`): whatever is under the
+    /// cursor, the click is a move there, sent as `MSG_DO_FORCEMOVETO`.
+    /// Retail's `CommandMap.ini` leaves `BEGIN_FORCEMOVE` commented out, so
+    /// no key of the window's sets it.
+    pub force_move: bool,
     pub command: Option<Pending>,
     /// A command click on the radar rather than the world (`LeftHUDInput`).
     pub radar: bool,
@@ -92,8 +100,6 @@ pub enum Hint {
     Dock,
     Repair,
     GetRepaired,
-    /// `MSG_GET_HEALED`, which the port's dispatcher does not take yet: the
-    /// click does nothing rather than stop the game.
     GetHealed,
     Enter,
     Hijack,
@@ -125,7 +131,7 @@ impl Hint {
             Hint::Dock => "DOCK",
             Hint::Repair => "REPAIR",
             Hint::GetRepaired => "GET REPAIRED",
-            Hint::GetHealed => "HEAL (NOT PORTED)",
+            Hint::GetHealed => "GET HEALED",
             Hint::Enter => "ENTER",
             Hint::Hijack => "HIJACK",
             Hint::CarBomb => "CAR BOMB",
@@ -147,7 +153,7 @@ impl Hint {
     /// the client's voices go.
     pub fn voice(self) -> Option<Voice> {
         match self {
-            Hint::Nothing | Hint::Invalid | Hint::GetHealed => None,
+            Hint::Nothing | Hint::Invalid => None,
             Hint::Attack
             | Hint::ForceAttack
             | Hint::ForceAttackGround
@@ -244,6 +250,10 @@ impl Eval<'_, '_, '_> {
             });
         } else if click.attack_move {
             self.emit(Hint::AttackMove, MSG_DO_ATTACKMOVETO, |m| {
+                m.append_location_argument(pos);
+            });
+        } else if click.force_move {
+            self.emit(Hint::Move, MSG_DO_FORCEMOVETO, |m| {
                 m.append_location_argument(pos);
             });
         } else if click.force_attack && force_attackable {
@@ -422,6 +432,11 @@ pub fn evaluate(
     if obj.is_some_and(|o| act::is_controlled_by(list, ctx, o, player) && is(o, "MINE")) {
         obj = None;
     }
+    // Force move mode evaluates a position whatever was picked
+    // (`CommandXlat.cpp:1453-1459`).
+    if click.force_move {
+        obj = None;
+    }
     let drawable_in_way = obj;
     if !act::is_controllable(list, ctx, &e.selection, player) {
         return Ok(e.out);
@@ -516,8 +531,9 @@ pub fn evaluate(
             m.append_object_id_argument(id);
         });
     } else if !force && e.can(o, Action::GetHealedAt, Rule::Any)? {
-        // `MSG_GET_HEALED` is not dispatched by the port: no message.
-        e.out.hint = Hint::GetHealed;
+        e.emit(Hint::GetHealed, MSG_GET_HEALED, |m| {
+            m.append_object_id_argument(id);
+        });
     } else if !force && e.can(o, Action::HijackVehicle, Rule::Any)? {
         e.enter(Hint::Hijack, o);
     } else if !force && e.can(o, Action::ConvertToCarBomb, Rule::Any)? {
@@ -675,8 +691,10 @@ fn evaluate_gui_context(
 
 /// `GUICommandTranslator`'s target modes that are not context commands:
 /// fire a weapon, evacuate at a spot, guard, attack-move and a rally
-/// point. Guarding an object (`MSG_DO_GUARD_OBJECT`) is not dispatched by
-/// the port, so a guard button guards a position.
+/// point. A guard button whose options take an object target guards a
+/// valid one under the cursor (`doGuardCommand`,
+/// `GUICommandTranslator.cpp:209-260`); no stock button's do, so the stock
+/// ones guard a position.
 fn evaluate_gui_command(
     e: &mut Eval<'_, '_, '_>,
     click: &Click,
@@ -709,15 +727,32 @@ fn evaluate_gui_command(
                 "GUARD_FLYING_UNITS_ONLY" => 2,
                 _ => 0,
             };
-            let at = if button.options & option_bit("NEED_TARGET_POS") != 0 {
-                pos
-            } else {
-                e.list.objects[e.selection[0]].position
-            };
-            e.emit(Hint::Guard, MSG_DO_GUARD_POSITION, |m| {
-                m.append_location_argument(at);
-                m.append_integer_argument(guard_mode);
+            // `validUnderCursor`: a picked object of a relationship the
+            // button takes.
+            let target = obj.filter(|&o| {
+                button.options & need_object_target() != 0
+                    && act::is_valid_relationship_target(
+                        button,
+                        act::player_relationship(e.list, e.ctx, e.player, o),
+                    )
             });
+            if let Some(target) = target {
+                let id = e.id(target);
+                e.emit(Hint::Guard, MSG_DO_GUARD_OBJECT, |m| {
+                    m.append_object_id_argument(id);
+                    m.append_integer_argument(guard_mode);
+                });
+            } else {
+                let at = if button.options & option_bit("NEED_TARGET_POS") != 0 {
+                    pos
+                } else {
+                    e.list.objects[e.selection[0]].position
+                };
+                e.emit(Hint::Guard, MSG_DO_GUARD_POSITION, |m| {
+                    m.append_location_argument(at);
+                    m.append_integer_argument(guard_mode);
+                });
+            }
         }
         "ATTACK_MOVE" => e.emit(Hint::AttackMove, MSG_DO_ATTACKMOVETO, |m| {
             m.append_location_argument(pos);
@@ -838,7 +873,7 @@ pub fn draw_hint(frame: &mut HudFrame, cursor: [f32; 2], hint: Hint, mode: Optio
         (mode.map(|m| format!("[{m}]")), [0.6, 0.85, 1.0, 1.0]),
         (
             (hint != Hint::Nothing).then(|| hint.label().to_owned()),
-            if hint == Hint::Invalid || hint == Hint::GetHealed {
+            if hint == Hint::Invalid {
                 [1.0, 0.45, 0.4, 1.0]
             } else {
                 [1.0, 1.0, 0.7, 1.0]
@@ -871,6 +906,6 @@ mod tests {
         assert_eq!(Hint::Attack.voice(), Some(Voice::Attack));
         assert_eq!(Hint::Dock.voice(), Some(Voice::Move));
         assert_eq!(Hint::Invalid.voice(), None);
-        assert_eq!(Hint::GetHealed.voice(), None);
+        assert_eq!(Hint::GetHealed.voice(), Some(Voice::Move));
     }
 }

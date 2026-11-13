@@ -1160,6 +1160,7 @@ impl App {
             waypoint: self.alt,
             force_attack: self.ctrl,
             attack_move: false,
+            force_move: false,
             command: self.gui_command.as_ref().map(|(p, _)| *p),
             radar: false,
         })

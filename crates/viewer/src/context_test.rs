@@ -10,9 +10,9 @@
 
 use crate::context::{
     self, Click, Event, Pending, MSG_ADD_WAYPOINT, MSG_DOCK, MSG_DO_ATTACKMOVETO,
-    MSG_DO_FORCE_ATTACK_OBJECT, MSG_DO_GUARD_POSITION, MSG_DO_MOVETO, MSG_DO_REPAIR,
-    MSG_DO_SPECIAL_POWER_AT_OBJECT, MSG_ENTER, MSG_GET_REPAIRED, MSG_RESUME_CONSTRUCTION,
-    MSG_SET_RALLY_POINT,
+    MSG_DO_FORCEMOVETO, MSG_DO_FORCE_ATTACK_OBJECT, MSG_DO_GUARD_POSITION, MSG_DO_MOVETO,
+    MSG_DO_REPAIR, MSG_DO_SPECIAL_POWER_AT_OBJECT, MSG_ENTER, MSG_GET_HEALED, MSG_GET_REPAIRED,
+    MSG_RESUME_CONSTRUCTION, MSG_SET_RALLY_POINT,
 };
 use crate::controlbar::{self, Action, Bar, ImageLoader};
 use iron_dunes_data::command::GUI_COMMAND_NAMES;
@@ -140,6 +140,7 @@ fn at(target: Option<ObjectId>, pos: [f32; 3]) -> Click {
         waypoint: false,
         force_attack: false,
         attack_move: false,
+        force_move: false,
         command: None,
         radar: false,
     }
@@ -196,7 +197,7 @@ struct Tester {
     remembered: f32,
 }
 
-const STEPS: [&str; 24] = [
+const STEPS: [&str; 27] = [
     "bar states",
     "build power",
     "build barracks",
@@ -217,6 +218,9 @@ const STEPS: [&str; 24] = [
     "radar clicks",
     "damage humvee",
     "get repaired",
+    "hurt ranger",
+    "get healed",
+    "force move",
     "weapon buttons",
     "capture building",
     "garrison",
@@ -890,6 +894,125 @@ impl Tester {
                             ))
                         } else {
                             Tick::Wait
+                        }
+                    }
+                }
+            }
+            "hurt ranger" => {
+                let (victim, shooter) = (self.rangers[0], self.rangers[1]);
+                match sub {
+                    0 => {
+                        let id = self.id(f, shooter);
+                        select(f, &[id]);
+                        self.sub = 1;
+                        Tick::Wait
+                    }
+                    1 => {
+                        let id = self.id(f, victim);
+                        let mut c = at(Some(id), f.list.objects[victim].position);
+                        c.force_attack = true;
+                        match expect(click(f, c), MSG_DO_FORCE_ATTACK_OBJECT) {
+                            Ok(_) => {
+                                self.sub = 2;
+                                Tick::Wait
+                            }
+                            Err(e) => Tick::Fail(e),
+                        }
+                    }
+                    _ => {
+                        let (h, max) = health(f, victim);
+                        if !alive(f.list, victim) {
+                            Tick::Fail("the ranger died".into())
+                        } else if h < max {
+                            send(f, MSG_DO_STOP);
+                            Tick::Pass(format!("the ranger is down to {h:.0}/{max:.0}"))
+                        } else {
+                            Tick::Wait
+                        }
+                    }
+                }
+            }
+            "get healed" => {
+                let ranger = self.rangers[0];
+                let barracks = self.barracks.expect("built");
+                match sub {
+                    0 => {
+                        let id = self.id(f, ranger);
+                        select(f, &[id]);
+                        self.sub = 1;
+                        Tick::Wait
+                    }
+                    1 => {
+                        self.remembered = health(f, ranger).0;
+                        let id = self.id(f, barracks);
+                        let pos = f.list.objects[barracks].position;
+                        // A barracks heals through a `HealContain`, which
+                        // retail's click enters (`InGameUI.cpp:4331-4343`:
+                        // "this is NOT a transport"), so the click is
+                        // `MSG_ENTER`. `MSG_GET_HEALED` is what a heal pad
+                        // with any other contain gets; no stock one exists,
+                        // so the message itself is sent here.
+                        let plain =
+                            context::evaluate(f.list, f.ctx, f.human, &at(Some(id), pos), false)?;
+                        if plain.hint != context::Hint::Enter {
+                            return Ok(Tick::Fail(format!(
+                                "a hurt ranger's click on the barracks: {}",
+                                plain.hint.label()
+                            )));
+                        }
+                        let mut m = GameMessage::new(MSG_GET_HEALED, f.human as i32);
+                        m.append_object_id_argument(id);
+                        f.commands.append(m);
+                        self.sub = 2;
+                        Tick::Wait
+                    }
+                    2 => {
+                        if f.list.objects[ranger].contained_by == Some(barracks) {
+                            self.sub = 3;
+                        }
+                        Tick::Wait
+                    }
+                    _ => {
+                        let (h, max) = health(f, ranger);
+                        if h == max && f.list.objects[ranger].contained_by.is_none() {
+                            Tick::Pass(format!(
+                                "MSG_GET_HEALED: in the barracks at {:.0}, out healed at {h:.0}",
+                                self.remembered
+                            ))
+                        } else {
+                            Tick::Wait
+                        }
+                    }
+                }
+            }
+            "force move" => {
+                let humvee = self.humvee.expect("made");
+                let plant = self.plant.expect("built");
+                match sub {
+                    0 => {
+                        let id = self.id(f, humvee);
+                        select(f, &[id]);
+                        self.sub = 1;
+                        Tick::Wait
+                    }
+                    _ => {
+                        // Force move mode makes a move of a click on an
+                        // object a plain click does nothing with.
+                        let id = self.id(f, plant);
+                        let mut c = at(Some(id), f.list.objects[plant].position);
+                        let plain = context::evaluate(f.list, f.ctx, f.human, &c, false)?;
+                        if plain.hint != context::Hint::Nothing {
+                            return Ok(Tick::Fail(format!(
+                                "a Humvee's plain click on the plant: {}",
+                                plain.hint.label()
+                            )));
+                        }
+                        c.force_move = true;
+                        match expect(click(f, c), MSG_DO_FORCEMOVETO) {
+                            Ok(e) => {
+                                Tick::Pass(format!("a click on the plant: {}", e.hint.label()))
+                            }
+                            Err(e) => Tick::Fail(e),
                         }
                     }
                 }
