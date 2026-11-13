@@ -62,6 +62,20 @@ Object Chute
   GeometryMajorRadius = 6
   GeometryHeight = 4
 End
+Object OpenChute
+  KindOf = PARACHUTE UNATTACKABLE
+  Behavior = ParachuteContain ModuleTag_Contain
+    AllowInsideKindOf = INFANTRY
+    AllowNeutralInside = Yes
+  End
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 6
+  GeometryHeight = 4
+End
 ";
 
 fn with_game<F>(f: F)
@@ -278,5 +292,27 @@ fn a_change_of_the_chutes_art_redeploys_its_rider_to_the_chute() {
         let [x, y, _] = list.objects[rider].position;
         let [cx, cy, _] = list.objects[chute].position;
         assert_eq!((x, y), (cx, cy));
+    });
+}
+
+/// `ActionManager::canEnterObject` asks `ParachuteContain::isValidContainerFor`
+/// (`ParachuteContain.cpp:238-261`): an empty chute takes infantry it lets
+/// inside, whatever their transport slots, and one holding a rider takes
+/// nobody else.
+#[test]
+fn an_empty_chute_can_be_entered_and_an_occupied_one_cannot() {
+    use iron_dunes_logic::ai::guard::can_enter_object;
+    use iron_dunes_logic::module::CommandSource;
+    with_game(|list, ctx| {
+        let chute = spawn(list, ctx, b"OpenChute", [100.0, 100.0, 0.0]);
+        let first = spawn(list, ctx, b"Rider", [120.0, 100.0, 0.0]);
+        let second = spawn(list, ctx, b"Rider", [80.0, 100.0, 0.0]);
+        let can_enter = |list: &ObjectList, ctx: &NewObjectContext<'_>, rider| {
+            can_enter_object(list, ctx, rider, chute, CommandSource::Player, false).unwrap()
+        };
+        assert!(can_enter(list, ctx, first));
+        let module = parachute_module(list, chute);
+        iron_dunes_logic::parachute::add_to_contain(list, ctx, chute, module, first).unwrap();
+        assert!(!can_enter(list, ctx, second));
     });
 }

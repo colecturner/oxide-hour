@@ -9371,6 +9371,14 @@ validation are not ported.
      immobile and spawn-weapon sources. New
      `is_able_to_attack_specific_object_as_tunnel_guard`. Test: new
      tests/tunnel_guard_attack_range.rs.
+306. Parachute container entry: ContainModule arms for ParachuteContain
+     (`is_valid_for_entering`, `contain_max`, `add_entering`). These route
+     to the existing `parachute::is_valid_container_for` and
+     `add_to_contain`. Test: `parachute.rs`
+     `an_empty_chute_can_be_entered_and_an_occupied_one_cannot`.
+     MobNexusContain is not ported. No retail INI object uses it
+     (AngryMobNexus spawns through SpawnBehavior), so players cannot reach
+     it.
 
 ## Evidence and limitations
 

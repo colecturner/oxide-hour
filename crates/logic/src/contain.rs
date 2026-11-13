@@ -3176,6 +3176,11 @@ pub(crate) fn is_valid_for_entering(
                     && (!check_capacity || (t.contained.len() as i32) < ctx.max_tunnel_capacity)
             })
         }
+        // `ParachuteContain::isValidContainerFor`: one rider whatever the
+        // capacity check asks.
+        ModuleData::ParachuteContain(d) => {
+            crate::parachute::is_valid_container_for(list, ctx, container, module, rider, d)
+        }
         _ => return Err(not_enterable("this kind of container")),
     })
 }
@@ -3257,6 +3262,8 @@ pub(crate) fn get_contain_max(
         }
         ModuleData::HelixContain(d) => d.transport.slot_capacity,
         ModuleData::TunnelContain(_) | ModuleData::CaveContain(_) => ctx.max_tunnel_capacity,
+        // `OpenContain::getContainMax`.
+        ModuleData::ParachuteContain(d) => d.open.contain_max,
         _ => return Err(not_enterable("this kind of container")),
     })
 }
@@ -3323,6 +3330,9 @@ pub(crate) fn add_entering(
         }
         ModuleData::TunnelContain(_) | ModuleData::CaveContain(_) => {
             add_to_tunnel(list, ctx, container, rider)
+        }
+        ModuleData::ParachuteContain(_) => {
+            crate::parachute::add_to_contain(list, ctx, container, module, rider)
         }
         _ => Err(not_enterable("this kind of container")),
     }
