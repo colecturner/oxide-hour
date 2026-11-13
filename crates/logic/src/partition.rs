@@ -1986,8 +1986,10 @@ pub(crate) fn closest_object_by_center(
     max_dist: f32,
     allow: impl FnMut(usize) -> io::Result<bool>,
 ) -> io::Result<Option<usize>> {
+    // The search keeps going within the first find's radius and each
+    // nearer object replaces the best, so the closest is the last taken.
     let found = closest_objects(list, object, max_dist, DistanceCalc::Center2d, false, allow)?;
-    Ok(found.into_iter().next())
+    Ok(found.last().copied())
 }
 
 /// `getClosestObject` from an object, measured `FROM_CENTER_3D`.

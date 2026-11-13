@@ -8858,6 +8858,38 @@ validation are not ported.
      `physics::tests::a_unit_blocked_by_its_own_formation_keeps_to_55_percent`.
      First mismatch: Golden 49300 (recorded 49328) → 53200 (recorded 53235).
      366648 (13501 frames) and 00-03-45 (20866) still complete.
+278. A bored dozer clears the closest mine, not the first one found.
+     `DozerAIUpdate`'s `findMine` (`reference/ea-DozerAIUpdate.cpp:932-953`)
+     picks its mine with `PartitionManager::getClosestObject(...,
+     FROM_CENTER_2D, ...)`. Without an iterator, `getClosestObjects` keeps
+     scanning the rest of the first find's radius, and every nearer object
+     that passes the filters replaces the best
+     (`reference/ea-PartitionManager.cpp:3330-3346`). So the object it
+     returns is the *last* one taken. The port's
+     `partition::closest_object_by_center` returned the *first* one taken.
+     Every other `getClosestObject` wrapper already returned the last. The
+     same wrapper also serves `AIHuntState`'s closest-enemy search and the
+     script engine's team `see_enemy` check; the second only tests whether
+     any enemy exists. In 00-31-22, two China dozers go bored on frame
+     36358: 10036 attacks ChinaClusterMine 15267 at (1979.7, 1371.0). In the
+     port, 881 at (1999.1, 1294.4) found mine 15272 first, at about 94.6
+     units, and attacked it. Retail attacks 15267, which is about 79 units
+     away and is found next in the same radius. Retail hooks on
+     `removeFromOpenList` (0x70a2a0, logging the return address and each
+     cell's position and costs) confirm this. Retail's 881 search goes
+     toward 10036's goal cell (198,137). `internalFindPath` gives up early
+     there, because 10036 already claims that cell. The search then runs on
+     through `findClosestPath`/the hierarchical searches and allocates 24
+     cells, where the port allocated 20. That is the first logic CRC
+     difference, the pathfinder's `m_cumulativeCellsAllocated` at 36359, and
+     881's transforms drift from 36360. Test:
+     `crates/logic/tests/dozer_closest_mine.rs` puts a far mine and then a
+     near mine in the bored dozer's partition cell. The far one is found
+     first. The test fails without the fix. Old first mismatch: `CRC
+     MISMATCH computed frame 36400 recorded frame 36411 player 2 expected
+     BCF28C6D actual 91EEC042` (crc checks 364). New first mismatch: `CRC
+     MISMATCH computed frame 42600 recorded frame 42611 player 2 expected
+     4FE99BFA actual A0C10BB9` (crc checks 426).
 
 ## Evidence and limitations
 
