@@ -315,6 +315,46 @@ impl ImageLoader {
         })
     }
 
+    /// `Anim2DCollection::init`: the `Animation` templates of
+    /// `Data\INI\Animation2D` (the file, then its directory), each frame
+    /// as its image and size.
+    pub fn animations(&mut self, fs: &mut FileSystem) -> Vec<crate::anim2d::Template> {
+        let mut names = vec![b"Data\\INI\\Animation2D.ini".to_vec()];
+        names.extend(ini_directory_files(fs, b"Data\\INI\\Animation2D").unwrap_or_default());
+        for name in names {
+            let mut bytes = Vec::new();
+            if matches!(fs.copy(&name, &mut bytes), Ok(Some(_))) {
+                let _ = self.data.load_ini(&bytes, LoadType::Overwrite, None);
+            }
+        }
+        let templates = self.data.animations.clone();
+        templates
+            .into_iter()
+            .map(|t| crate::anim2d::Template {
+                name: String::from_utf8_lossy(&t.name).into_owned(),
+                frames: t
+                    .images
+                    .iter()
+                    .map(|key| {
+                        let image = self.data.images.images.get(key.as_ref()?)?.clone();
+                        let texture = self.texture(fs, &image.filename)?;
+                        Some(crate::icons::Icon {
+                            image: ImageRef {
+                                texture,
+                                lo: image.uv_coords.0,
+                                hi: image.uv_coords.1,
+                            },
+                            size: [image.image_size.x as f32, image.image_size.y as f32],
+                        })
+                    })
+                    .collect(),
+                delay: u32::from(t.frames_between_updates),
+                mode: t.anim_mode,
+                random_start: t.randomize_start_frame,
+            })
+            .collect()
+    }
+
     /// An image and its size in pixels (`getImageWidth`, `getImageHeight`).
     pub fn find_sized(&mut self, fs: &mut FileSystem, name: &[u8]) -> Option<(ImageRef, [f32; 2])> {
         let size = self
@@ -1259,6 +1299,31 @@ mod tests {
             Some(Hit::Panel)
         );
         assert_eq!(hit(&l, [5.0, 5.0]), None);
+    }
+
+    #[test]
+    fn the_icon_animations_load_with_every_frame() {
+        // Needs the game's install; skipped without it.
+        let Ok(mut fs) = iron_dunes_tools::headless::InstallPaths::from_env()
+            .and_then(|p| FileSystem::open(&p.game, p.base.as_deref()))
+        else {
+            return;
+        };
+        let mut images = ImageLoader::new(&mut fs);
+        let library = crate::anim2d::Library::new(images.animations(&mut fs));
+        for kind in crate::anim2d::Kind::ALL {
+            let t = library
+                .templates
+                .get(&kind)
+                .unwrap_or_else(|| panic!("{kind:?}"));
+            assert!(t.frames.iter().all(Option::is_some), "{kind:?}");
+        }
+        let heal = &library.templates[&crate::anim2d::Kind::DefaultHeal];
+        // `LOOP`, 30 ms (one frame), random start, 16 frames.
+        assert_eq!((heal.mode, heal.delay, heal.random_start), (3, 1, true));
+        assert_eq!(heal.frames.len(), 16);
+        let timed = &library.templates[&crate::anim2d::Kind::BombTimed];
+        assert_eq!((timed.mode, timed.delay, timed.frames.len()), (1, 30, 21));
     }
 
     #[test]

@@ -2,6 +2,7 @@
 //! above, piping the frames to `ffmpeg` (or writing PPM files), or watch it
 //! live in a window.
 
+mod anim2d;
 mod animate;
 mod audio;
 mod context;

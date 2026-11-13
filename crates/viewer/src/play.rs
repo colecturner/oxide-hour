@@ -41,6 +41,7 @@
 //! all of the human's units. Once `VictoryConditions` decides the game the
 //! logic stops and `endgame.rs` shows the outcome.
 
+use crate::anim2d;
 use crate::context::{self, Click, Hint, Pending, MSG_DO_ATTACKMOVETO};
 use crate::controlbar::{self, Action, Bar, Hit, ImageLoader, Layout};
 use crate::cursor;
@@ -63,7 +64,8 @@ use crate::watch3d::{
     play_camera_defaults, play_lights, play_standing_water, play_water, PlayDrawn, PlayScene,
 };
 use iron_dunes_data::game_text::{csf_file_name, GameText};
-use iron_dunes_data::thing::{GEOMETRY_BOX, GEOMETRY_NAMES, KIND_OF_NAMES};
+use iron_dunes_data::thing::{GEOMETRY_BOX, GEOMETRY_NAMES, KIND_OF_NAMES, WEAPON_SET_NAMES};
+use iron_dunes_data::weapon::WEAPON_BONUS_NAMES;
 use iron_dunes_formats::vfs::FileSystem;
 use iron_dunes_logic::command_list::{GameMessage, MSG_DO_STOP};
 use iron_dunes_logic::dispatch::economy::{
@@ -246,6 +248,8 @@ struct PickObject {
     veterancy: usize,
     /// `getAmmoPipShowingInfo`: the clip size and the rounds left.
     ammo: Option<(i32, i32)>,
+    /// What the `Anim2D` icons read.
+    icon: anim2d::Conditions,
     /// `drawAmmo`'s position, and its screen offset in pixels.
     ammo_at: Vec3,
     ammo_offset: f32,
@@ -273,6 +277,7 @@ struct Snapshot {
     /// The human's `Energy::getProduction` and `getConsumption`.
     power: (i32, i32),
     power_bar: Option<Arc<power::PowerBar>>,
+    anims: Arc<anim2d::Library>,
     placement: Option<Answer>,
     /// `Player::hasRadar` for the human.
     has_radar: bool,
@@ -535,6 +540,8 @@ struct Loaders {
     scene: PlayScene,
     text: generals::Text,
     ammo_place: icons::AmmoPipPlace,
+    /// The `Anim2D` icon templates.
+    anims: Arc<anim2d::Library>,
     /// The human's side's power meter, loaded on the first frame.
     power_bar: Option<Option<Arc<power::PowerBar>>>,
     /// Each outcome's window, loaded when the game ends.
@@ -564,6 +571,9 @@ fn snapshot(
     let ignored_in_gui = kind_bit("IGNORED_IN_GUI");
     let force_attackable = kind_bit("FORCEATTACKABLE");
     let mob_nexus = kind_bit("MOB_NEXUS");
+    let vehicle = kind_bit("VEHICLE");
+    let huge_vehicle = kind_bit("HUGE_VEHICLE");
+    let no_heal_icon = kind_bit("NO_HEAL_ICON");
     let place = loaders.ammo_place;
     let human = ctx.players.players.get(frame.human);
     let mut objects = Vec::new();
@@ -660,6 +670,18 @@ fn snapshot(
             sold: o.status & OBJECT_STATUS_SOLD != 0,
             veterancy: o.veterancy_level,
             ammo: own.then(|| ammo_pips(o, ctx)).flatten(),
+            icon: icon_conditions(
+                o,
+                list,
+                ctx,
+                IconKinds {
+                    structure: kind & structure != 0,
+                    vehicle: kind & vehicle != 0,
+                    huge_vehicle: kind & huge_vehicle != 0,
+                    no_heal_icon: kind & no_heal_icon != 0,
+                    own,
+                },
+            ),
             ammo_at: [
                 p[0] + place.world[0],
                 p[1] + place.world[1],
@@ -803,7 +825,66 @@ fn snapshot(
         money,
         power,
         power_bar,
+        anims: loaders.anims.clone(),
         placement,
+    }
+}
+
+/// The kinds `icon_conditions` reads.
+struct IconKinds {
+    structure: bool,
+    vehicle: bool,
+    huge_vehicle: bool,
+    no_heal_icon: bool,
+    own: bool,
+}
+
+/// `Drawable::drawHealing` .. `drawDisabled`'s view of the object.
+fn icon_conditions(
+    o: &Object,
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    kinds: IconKinds,
+) -> anim2d::Conditions {
+    let bit = |names: &[&str], name: &str| {
+        names
+            .iter()
+            .position(|n| *n == name)
+            .map_or(0, |i| 1u32 << i)
+    };
+    let last_healing = match o.body.map(|m| &o.modules[m].state) {
+        Some(ModuleState::ActiveBody(body)) => body.last_healing_timestamp,
+        _ => 0,
+    };
+    let healing = anim2d::healing_shown(
+        iron_dunes_logic::body::health(o),
+        iron_dunes_logic::body::max_health(o),
+        ctx.frame,
+        last_healing,
+    );
+    // `StickyBombUpdate::getTargetObject`, and its `m_dieFrame`.
+    let sticky_bomb = o.modules.iter().find_map(|m| match &m.state {
+        ModuleState::StickyBomb {
+            target, die_frame, ..
+        } if list.find(*target).is_some() => Some(*die_frame),
+        _ => None,
+    });
+    let bonus = o.weapon_bonus_condition;
+    let enthusiastic = bit(&WEAPON_BONUS_NAMES, "ENTHUSIASTIC");
+    let subliminal = bit(&WEAPON_BONUS_NAMES, "SUBLIMINAL");
+    // `DISABLED_HACKED`, `_EMP`, `_PARALYZED`, `_UNDERPOWERED` and
+    // `_SUBDUED`, as `DisabledType` numbers them.
+    let disabled = [1, 2, 4, 6, 10].iter().fold(0u32, |m, i| m | 1 << i);
+    anim2d::Conditions {
+        structure: kinds.structure,
+        vehicle: kinds.vehicle,
+        huge_vehicle: kinds.huge_vehicle,
+        no_heal_icon: kinds.no_heal_icon || o.status & OBJECT_STATUS_SOLD != 0,
+        healing,
+        car_bomb: kinds.own && o.weapon_set_flags & bit(&WEAPON_SET_NAMES, "CARBOMB") != 0,
+        sticky_bomb,
+        enthusiastic: (bonus & enthusiastic != 0).then_some(bonus & subliminal != 0),
+        disabled: o.disabled_mask & disabled != 0,
     }
 }
 
@@ -916,9 +997,12 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
     };
     let mut library = ModelLibrary::new();
     let scene = PlayScene::new(&mut fs, &mut library);
+    let mut images = ImageLoader::new(&mut fs);
+    let anims = Arc::new(anim2d::Library::new(images.animations(&mut fs)));
     let mut loaders = Loaders {
         library,
-        images: ImageLoader::new(&mut fs),
+        images,
+        anims,
         scene,
         text: generals::Text::load(&mut fs),
         end_screens: HashMap::new(),
@@ -1475,6 +1559,8 @@ struct App {
     /// `Mouse.ini`'s tooltip style and the tooltip's delay and sweep.
     tip_style: mouse_tip::Style,
     tip_timer: mouse_tip::Timer,
+    /// Each drawable's `Anim2D` icons.
+    icons: anim2d::Icons,
     /// The mouse moved since the last HUD frame (`m_stillTime`).
     mouse_moved_since_draw: bool,
     cursors: HashMap<String, Vec<Vec<CustomCursor>>>,
@@ -3332,6 +3418,9 @@ impl App {
             let [r, g, b] = placement::tint(answer.legal);
             frame.world_quad(view_proj, answer.footprint, [r, g, b, 0.35]);
         }
+        // `Anim2DCollection::update` (in `GameClient::update`, before the
+        // drawing) steps every icon instance.
+        self.icons.update(latest.frame);
         // `Drawable::drawIconUI` for each drawn object: the human sees
         // its own and what is not fogged.
         for o in latest.objects.iter().filter(|o| o.own || o.on_radar) {
@@ -3351,23 +3440,6 @@ impl App {
                     };
                     icons::draw_health_bar(&mut frame, region, state);
                 }
-                // `drawAmmo`: the human's selected or moused-over object,
-                // its pips from the bar's left end.
-                if shown && o.own && o.has_health {
-                    if let Some(ammo) = o.ammo {
-                        if let Some(at) = view.project(o.ammo_at) {
-                            let region = icons::health_region(center, width, zoom);
-                            icons::draw_ammo(
-                                &mut frame,
-                                &latest.ammo_icons,
-                                region,
-                                icons::screen_pixel(at)[1],
-                                o.ammo_offset,
-                                ammo,
-                            );
-                        }
-                    }
-                }
             }
             // `drawConstructPercent`: `Building: n%` on a site being built.
             if let (Some(percent), false) = (o.construction, o.sold) {
@@ -3381,11 +3453,43 @@ impl App {
             if !o.has_health {
                 continue;
             }
-            if let (Some(center), Some(width)) = (center, o.health_box) {
+            let Some(width) = o.health_box else {
+                continue;
+            };
+            // `drawHealing`, `drawBombed`, `drawEnthusiastic` and
+            // `drawDisabled`: the region is missing off screen.
+            let region = center.map(|c| icons::health_region(c, width, zoom));
+            self.icons.draw_object(
+                &mut frame,
+                &latest.anims,
+                o.id,
+                &o.icon,
+                region,
+                latest.frame,
+            );
+            // `drawAmmo`: the human's selected or moused-over object,
+            // its pips from the bar's left end.
+            let shown = latest.selected.contains(&o.id) || moused_over == Some(o.id);
+            if let (true, true, Some(region), Some(ammo)) = (shown, o.own, region, o.ammo) {
+                if let Some(at) = view.project(o.ammo_at) {
+                    icons::draw_ammo(
+                        &mut frame,
+                        &latest.ammo_icons,
+                        region,
+                        icons::screen_pixel(at)[1],
+                        o.ammo_offset,
+                        ammo,
+                    );
+                }
+            }
+            if let Some(center) = center {
                 let origin = icons::veterancy_origin(center, width, zoom);
                 icons::draw_veterancy(&mut frame, &latest.veterancy_icons, o.veterancy, origin);
             }
         }
+        // A destroyed drawable's icons go with it.
+        let alive: HashSet<ObjectId> = latest.objects.iter().map(|o| o.id).collect();
+        self.icons.retain(&alive);
         // The message area (`InGameUI::draw`): oldest at the top, from
         // `MessagePosition`, a black drop shadow at the line's alpha.
         let now = latest.frame;
@@ -4329,6 +4433,7 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         cursor_art,
         tip_style,
         tip_timer: mouse_tip::Timer::default(),
+        icons: anim2d::Icons::default(),
         mouse_moved_since_draw: false,
         cursors: HashMap::new(),
         cursor_shown: None,
