@@ -504,6 +504,20 @@ pub(super) fn intercept_command(
         store(list, command);
         return Ok(true);
     }
+    if command == AiCommand::Evacuate {
+        // `AICMD_EVACUATE` (and `AICMD_EXIT`, which does not come this way):
+        // not landed, it lands first and keeps the command.
+        if status != ChinookFlightStatus::Landed {
+            store(list, command);
+            set_flight_state(list, ctx, object, module, true)?;
+            return Ok(true);
+        }
+        // Passed through: `m_hasPendingCommand` clears, and
+        // `privateEvacuate` leaves the machine as it is.
+        ai_mut(list, object, module).chinook_pending = None;
+        ai_mut(list, object, module).chinook_pending_repair = None;
+        return Ok(false);
+    }
     let passes = matches!(
         command,
         AiCommand::Idle

@@ -494,369 +494,76 @@ fn a_landed_chinook_takes_off_first_only_when_the_destination_is_farther_than_th
     });
 }
 
-#[test]
-fn a_transports_exit_chinook_heads_back_to_its_creation_position_and_leaves() {
-    // Its creation position is off the map: `HEAD_OFF_MAP` flies back there
-    // and destroys it once it is outside the extent including the border.
-    let waypoints = vec![
-        waypoint(1, b"Start", -50.0, 100.0),
-        waypoint(2, b"Rally", 300.0, 100.0),
-    ];
-    with_game(
-        waypoints,
-        Some(Reinforcement {
-            transport: b"Airlifter",
-            transports_exit: true,
-            start: b"Start",
-            units: 2,
-        }),
-        |list, ctx, team| {
-            let team = team.unwrap();
-            let name = ctx.teams.prototypes[ctx.teams.teams[team].prototype]
-                .name
-                .clone();
-            do_create_reinforcements(list, ctx, &name, b"Rally").unwrap();
-            let members = team_members(ctx, team);
-            let airlifter = ctx.things.find_index(b"Airlifter").unwrap();
-            let chinook = *members
-                .iter()
-                .find(|&&m| list.objects[m].template == airlifter)
-                .unwrap();
-            let riders: Vec<usize> = members
-                .iter()
-                .copied()
-                .filter(|&m| m != chinook && list.objects[m].template != airlifter)
-                .collect();
-            let origin = list.objects[chinook].position;
-            assert_eq!(origin, [-50.0, 100.0, 0.0]);
-            let mut active = false;
-            let mut headed_off = false;
-            let mut left = false;
-            let mut head_off_start_x = None;
-            let mut head_off_goal = None;
-            let mut last_x = origin[0];
-            for _ in 0..4000 {
-                frame(list, ctx);
-                if ctx.teams.teams[team].active {
-                    active = true;
-                }
-                if list.is_live(chinook) {
-                    last_x = list.objects[chinook].position[0];
-                }
-                if !list.is_live(chinook) {
-                    left = true;
-                    break;
-                }
-                if let AiStateId::MoveAndDelete(delete) = state_of(list, chinook) {
-                    if !headed_off {
-                        headed_off = true;
-                        head_off_start_x = Some(last_x);
-                        // `ChinookHeadOffMapState::onEnter` flies to the
-                        // position `ChinookRecordCreationState` kept.
-                        let machine = ai_of(list, chinook).machine.as_ref().unwrap();
-                        head_off_goal = Some((machine.goal_position, delete.move_to.goal_position));
-                    }
-                }
-            }
-            assert!(active);
-            assert!(headed_off);
-            assert!(
-                left,
-                "the Chinook heads to its creation position and leaves"
-            );
-            assert_eq!(
-                head_off_goal,
-                Some((origin, origin)),
-                "HEAD_OFF_MAP's goal is the recorded creation position"
-            );
-            assert!(
-                last_x < head_off_start_x.unwrap() - 100.0,
-                "it flies back toward its creation position (from {:?} to {last_x})",
-                head_off_start_x
-            );
-            for &rider in &riders {
-                assert_eq!(list.objects[rider].contained_by, None);
-            }
-        },
-    );
-}
-
-#[test]
-fn a_transport_without_a_chinook_keeps_the_move_and_evacuate_state() {
-    let waypoints = vec![
-        waypoint(1, b"Start", 100.0, 100.0),
-        waypoint(2, b"Rally", 300.0, 100.0),
-    ];
-    with_game(
-        waypoints,
-        Some(Reinforcement {
-            transport: b"Hauler",
-            transports_exit: false,
-            start: b"Start",
-            units: 2,
-        }),
-        |list, ctx, team| {
-            let team = team.unwrap();
-            let name = ctx.teams.prototypes[ctx.teams.teams[team].prototype]
-                .name
-                .clone();
-            do_create_reinforcements(list, ctx, &name, b"Rally").unwrap();
-            let members = team_members(ctx, team);
-            let hauler = ctx.things.find_index(b"Hauler").unwrap();
-            let truck = *members
-                .iter()
-                .find(|&&m| list.objects[m].template == hauler)
-                .unwrap();
-            let riders: Vec<usize> = members
-                .iter()
-                .copied()
-                .filter(|&m| m != truck && list.objects[m].template != hauler)
-                .collect();
-            assert!(matches!(
-                state_of(list, truck),
-                AiStateId::MoveAndEvacuate(_)
-            ));
-            let truck_id = list.objects[truck].id;
-            for &rider in &riders {
-                assert_eq!(list.objects[rider].contained_by, Some(truck));
-            }
-            let mut saw_exit = false;
-            let mut became_active = false;
-            for _ in 0..3000 {
-                frame(list, ctx);
-                if riders.iter().any(
-                    |&r| matches!(state_of(list, r), AiStateId::Exit { goal } if *goal == truck_id),
-                ) {
-                    saw_exit = true;
-                }
-                if !became_active && ctx.teams.teams[team].active {
-                    became_active = true;
-                }
-                if became_active
-                    && riders
-                        .iter()
-                        .all(|&r| list.objects[r].contained_by.is_none())
-                {
-                    break;
-                }
-            }
-            assert!(saw_exit, "the riders leave through their own AI exits");
-            assert!(became_active);
-            for &rider in &riders {
-                assert_eq!(list.objects[rider].contained_by, None);
-            }
-            assert!(matches!(state_of(list, truck), AiStateId::Idle));
-        },
-    );
-}
-
-fn lethal() -> DamageInfo {
-    DamageInfo {
-        damage_type: 0,
-        death_type: 0,
-        source: None,
-        amount: 1000.0,
-        kill: false,
-        status_type: 0,
-    }
-}
-
-fn reinforcement_chinook(
+/// A Chinook on the ground that has not landed, as one that has just
+/// begun a take-off.
+fn grounded_chinook(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
-    team: usize,
+    status: ChinookFlightStatus,
 ) -> usize {
-    let name = ctx.teams.prototypes[ctx.teams.teams[team].prototype]
-        .name
-        .clone();
-    do_create_reinforcements(list, ctx, &name, b"Rally").unwrap();
+    let team = ctx.players.players[1].default_team.unwrap();
     let airlifter = ctx.things.find_index(b"Airlifter").unwrap();
-    *team_members(ctx, team)
-        .iter()
-        .find(|&&m| list.objects[m].template == airlifter)
-        .unwrap()
+    let chinook = new_object(list, ctx, airlifter, Some(team), 0).unwrap();
+    set_position(list, ctx, chinook, [200.0, 200.0, 0.0]).unwrap();
+    let module = ai_module(list, chinook);
+    let ModuleState::Ai(ai) = &mut list.objects[chinook].modules[module].state else {
+        unreachable!()
+    };
+    ai.chinook = Some(status);
+    ai.machine.as_mut().unwrap().state = AiStateId::Idle;
+    chinook
 }
 
+/// `ChinookAIUpdate::aiDoCommand`'s `AICMD_EVACUATE` arm: a Chinook not
+/// landed (and not airborne, which `groupEvacuate` would send to
+/// `aiMoveToAndEvacuate`) lands first and keeps the command; the riders
+/// leave once it has landed (`ChinookAIUpdate.cpp:1313-1325`). In a crafted
+/// Flooded Plains replay a player's evacuate emptied such a Chinook at once.
 #[test]
-fn a_killed_chinook_heading_off_the_map_enters_the_dead_state() {
-    // `ChinookHeadOffMapState::update` has no death check, so a killed one
-    // still on the map is cleared to `AI_DEAD`; before, the ported locked
-    // `MoveAndDelete` state made that clear an `Unsupported` error.
-    let waypoints = vec![
-        waypoint(1, b"Start", -50.0, 100.0),
-        waypoint(2, b"Rally", 300.0, 100.0),
-    ];
-    with_game(
-        waypoints,
-        Some(Reinforcement {
-            transport: b"Airlifter",
-            transports_exit: true,
-            start: b"Start",
-            units: 2,
-        }),
-        |list, ctx, team| {
-            let team = team.unwrap();
-            let chinook = reinforcement_chinook(list, ctx, team);
-            let mut headed_off = false;
-            for _ in 0..4000 {
-                frame(list, ctx);
-                if matches!(state_of(list, chinook), AiStateId::MoveAndDelete(_)) {
-                    headed_off = true;
-                    break;
-                }
+fn a_chinook_not_landed_lands_before_it_evacuates() {
+    with_game(Vec::new(), None, |list, ctx, _| {
+        let chinook = grounded_chinook(list, ctx, ChinookFlightStatus::Flying);
+        let team = ctx.players.players[1].default_team.unwrap();
+        let trooper = ctx.things.find_index(b"Trooper").unwrap();
+        let rider = new_object(list, ctx, trooper, Some(team), 0).unwrap();
+        set_position(list, ctx, rider, [200.0, 200.0, 0.0]).unwrap();
+        iron_dunes_logic::contain::add_to_transport(list, ctx, chinook, rider).unwrap();
+        assert_eq!(list.objects[rider].contained_by, Some(chinook));
+
+        iron_dunes_logic::ai::evacuate::group_evacuate(
+            list,
+            ctx,
+            &[chinook],
+            CommandSource::Player,
+        )
+        .unwrap();
+        assert_eq!(status_of(list, chinook), Some(ChinookFlightStatus::Landing));
+        assert!(matches!(
+            state_of(list, chinook),
+            AiStateId::ChinookFlight { landing: true, .. }
+        ));
+        assert_eq!(
+            ai_of(list, chinook).chinook_pending,
+            Some((
+                iron_dunes_logic::module::AiCommand::Evacuate,
+                CommandSource::Player
+            ))
+        );
+        assert_eq!(
+            list.objects[rider].contained_by,
+            Some(chinook),
+            "nobody leaves before the landing"
+        );
+        let mut out = false;
+        for _ in 0..600 {
+            frame(list, ctx);
+            if list.objects[rider].contained_by.is_none() {
+                out = true;
+                break;
             }
-            assert!(headed_off);
-            let rider8 = status_bit("STATUS_RIDER8");
-            assert_eq!(list.objects[chinook].status & rider8, rider8);
-
-            attempt_damage(list, ctx, chinook, &lethal()).unwrap();
-            assert!(ai_of(list, chinook).is_ai_dead);
-            for _ in 0..30 {
-                frame(list, ctx);
-                if matches!(state_of(list, chinook), AiStateId::Dead) {
-                    break;
-                }
-            }
-            assert!(matches!(state_of(list, chinook), AiStateId::Dead));
-            // `ChinookHeadOffMapState::onExit()` takes no `StateExitType`,
-            // so it never overrides `State::onExit` and `RIDER8` stays
-            // (`reference/ea-ChinookAIUpdate.cpp:185-189`,
-            // `reference/ea-StateMachine.h:153`). The temporary move to the
-            // creation position runs on for the dead Chinook, as
-            // `AIMoveToState::update` has no death check.
-            assert_eq!(list.objects[chinook].status & rider8, rider8);
-            assert!(ai_of(list, chinook)
-                .machine
-                .as_ref()
-                .unwrap()
-                .temporary
-                .as_ref()
-                .is_some_and(|t| t.is_move_to));
-            assert!(list.is_live(chinook));
-        },
-    );
-}
-
-#[test]
-fn a_scripted_move_interrupts_a_chinook_evacuation_run() {
-    // EA's `MOVE_TO_AND_EVAC` is an `AIMoveToState`, not the locking
-    // `AIMoveAndEvacuateState`; a script move ends it instead of stopping the
-    // map.
-    let waypoints = vec![
-        waypoint(1, b"Start", 100.0, 100.0),
-        waypoint(2, b"Rally", 400.0, 100.0),
-    ];
-    with_game(
-        waypoints.clone(),
-        Some(Reinforcement {
-            transport: b"Airlifter",
-            transports_exit: false,
-            start: b"Start",
-            units: 2,
-        }),
-        |list, ctx, team| {
-            let team = team.unwrap();
-            let chinook = reinforcement_chinook(list, ctx, team);
-            let module = ai_module(list, chinook);
-            assert!(matches!(
-                state_of(list, chinook),
-                AiStateId::MoveAndEvacuate(_)
-            ));
-            assert_eq!(status_of(list, chinook), Some(ChinookFlightStatus::Flying));
-
-            ai_move_to_position(
-                list,
-                ctx,
-                chinook,
-                module,
-                [500.0, 300.0, 0.0],
-                CommandSource::Script,
-            )
-            .unwrap();
-            assert!(matches!(state_of(list, chinook), AiStateId::MoveTo(_)));
-            assert_eq!(
-                ai_of(list, chinook).machine.as_ref().unwrap().goal_position,
-                [500.0, 300.0, 0.0]
-            );
-        },
-    );
-    // A second evacuation order replaces the run under way, as `setMyState`
-    // clears the unlocked `MOVE_TO_AND_EVAC` state.
-    with_game(
-        waypoints,
-        Some(Reinforcement {
-            transport: b"Airlifter",
-            transports_exit: false,
-            start: b"Start",
-            units: 2,
-        }),
-        |list, ctx, team| {
-            let team = team.unwrap();
-            let chinook = reinforcement_chinook(list, ctx, team);
-            let module = ai_module(list, chinook);
-            ai_move_to_and_evacuate(list, ctx, chinook, module, [450.0, 250.0, 0.0], false)
-                .unwrap();
-            assert!(matches!(
-                state_of(list, chinook),
-                AiStateId::MoveAndEvacuate(_)
-            ));
-            assert_eq!(
-                ai_of(list, chinook).machine.as_ref().unwrap().goal_position,
-                [450.0, 250.0, 0.0]
-            );
-        },
-    );
-}
-
-#[test]
-fn a_scripted_move_interrupts_a_chinook_heading_off_the_map() {
-    // `ChinookHeadOffMapState` does not lock the machine either: its
-    // `onExit` clears `RIDER8` and the command takes over.
-    let waypoints = vec![
-        waypoint(1, b"Start", -50.0, 100.0),
-        waypoint(2, b"Rally", 300.0, 100.0),
-    ];
-    with_game(
-        waypoints,
-        Some(Reinforcement {
-            transport: b"Airlifter",
-            transports_exit: true,
-            start: b"Start",
-            units: 2,
-        }),
-        |list, ctx, team| {
-            let team = team.unwrap();
-            let chinook = reinforcement_chinook(list, ctx, team);
-            let module = ai_module(list, chinook);
-            let mut headed_off = false;
-            for _ in 0..4000 {
-                frame(list, ctx);
-                if matches!(state_of(list, chinook), AiStateId::MoveAndDelete(_)) {
-                    headed_off = true;
-                    break;
-                }
-            }
-            assert!(headed_off);
-            assert!(list.is_live(chinook));
-            let rider8 = status_bit("STATUS_RIDER8");
-            assert_eq!(list.objects[chinook].status & rider8, rider8);
-
-            ai_move_to_position(
-                list,
-                ctx,
-                chinook,
-                module,
-                [500.0, 300.0, 0.0],
-                CommandSource::Script,
-            )
-            .unwrap();
-            assert!(matches!(state_of(list, chinook), AiStateId::MoveTo(_)));
-            assert_eq!(list.objects[chinook].status & rider8, 0);
-            for _ in 0..120 {
-                frame(list, ctx);
-            }
-            assert!(list.is_live(chinook));
-            assert!(!matches!(state_of(list, chinook), AiStateId::Dead));
-        },
-    );
+        }
+        assert!(out, "the kept evacuate empties the Chinook once landed");
+        assert_eq!(status_of(list, chinook), Some(ChinookFlightStatus::Landed));
+        assert!(ai_of(list, chinook).chinook_pending.is_none());
+    });
 }

@@ -9255,6 +9255,11 @@ validation are not ported.
      was the extra idle draw at d3 frame 3995. The script team-evacuate uses
      the same gate. Test:
      `assault_transport_follow_path::a_player_evacuate_forgets_an_attack_move`.
+297. **Chinook `AICMD_EVACUATE`** (`ChinookAIUpdate.cpp:1313-1325`). Not
+     landed: it lands first and keeps the command. Landed: the command
+     passes through and only the pending command is cleared. Test:
+     `chinook_evacuate::a_chinook_not_landed_lands_before_it_evacuates`.
+     Effect: d1's first divergence moved from 5409 to 5494.
 
 ## Evidence and limitations
 
