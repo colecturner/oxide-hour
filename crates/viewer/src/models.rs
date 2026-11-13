@@ -19,8 +19,9 @@
 //!   translation and rotation. A rigid mesh moves with its sub-object's
 //!   bone; a skin's vertices each with their influence's bone.
 //! - A state's `HideSubObject`/`ShowSubObject` and the mesh's
-//!   `W3D_MESH_FLAG_HIDDEN` hide meshes; muzzle flashes start hidden
-//!   (`hideAllMuzzleFlashes`).
+//!   `W3D_MESH_FLAG_HIDDEN` hide meshes. Muzzle flashes are baked on their
+//!   own bones, which the draw collapses while they are hidden
+//!   (`hideAllMuzzleFlashes`, `handleClientRecoil`; see `visuals.rs`).
 //! - House colour (`W3DAssetManager::Recolor_Mesh`): a mesh whose own name
 //!   starts with `HOUSECOLOR` takes the player's colour as its vertex
 //!   materials' ambient and diffuse; a texture whose name starts with
@@ -371,6 +372,10 @@ pub struct ModelLibrary {
     models: HashMap<Vec<u8>, Option<u32>>,
     /// Each model's hierarchy, by model id.
     skeletons: Vec<Skeleton>,
+    /// Each model's muzzle flash bones and their meshes' lowercase names:
+    /// bones only muzzle flashes hang on, which the draw collapses while a
+    /// flash is hidden.
+    muzzles: Vec<Vec<(usize, Vec<u8>)>>,
     textures: HashMap<Vec<u8>, Option<u32>>,
     texture_count: u32,
     /// Each template's draw modules.
@@ -421,6 +426,7 @@ impl ModelLibrary {
             animations: Vec::new(),
             models: HashMap::new(),
             skeletons: Vec::new(),
+            muzzles: Vec::new(),
             textures: HashMap::new(),
             texture_count: 0,
             templates: HashMap::new(),
@@ -676,6 +682,11 @@ impl ModelLibrary {
         &self.skeletons[model as usize]
     }
 
+    /// The model's muzzle flash bones, with their meshes' names.
+    pub fn muzzles(&self, model: u32) -> &[(usize, Vec<u8>)] {
+        self.muzzles.get(model as usize).map_or(&[], Vec::as_slice)
+    }
+
     /// `W3DAssetManager::Get_HAnim`: the animation `HIERARCHY.ANIMATION`,
     /// loaded from `Art\W3D\<ANIMATION>.w3d` if not yet known.
     pub fn animation(&mut self, fs: &mut FileSystem, name: &[u8]) -> Option<u32> {
@@ -717,9 +728,11 @@ impl ModelLibrary {
             return *id;
         }
         let built = self.build(fs, choice);
-        let id = built.map(|(model, skeleton)| {
+        let id = built.map(|(model, skeleton, muzzles)| {
             let id = self.skeletons.len() as u32;
             self.skeletons.push(skeleton);
+            self.muzzles.resize_with(id as usize, Vec::new);
+            self.muzzles.push(muzzles);
             self.new_models.push((id, model));
             id
         });
@@ -780,27 +793,50 @@ impl ModelLibrary {
         (skeleton, out)
     }
 
-    fn build(&mut self, fs: &mut FileSystem, choice: &DrawChoice) -> Option<(Model, Skeleton)> {
+    #[allow(clippy::type_complexity)]
+    fn build(
+        &mut self,
+        fs: &mut FileSystem,
+        choice: &DrawChoice,
+    ) -> Option<(Model, Skeleton, Vec<(usize, Vec<u8>)>)> {
         let (skeleton, meshes) = self.model_meshes(fs, &choice.model_name);
         let mut model = Model::default();
+        // `hideAllMuzzleFlashes` hides them; a fire shows its barrel's
+        // (`handleClientRecoil`). They are baked on their bones, and the
+        // draw collapses a bone whose flash is hidden.
+        let mut shown = Vec::new();
+        let mut solid_bones = std::collections::HashSet::new();
         for (mesh_key, bone) in meshes {
             let mesh = self.meshes.get(&mesh_key)?.clone();
             let own = mesh.mesh_name.to_ascii_lowercase();
             let full = mesh.name.to_ascii_lowercase();
             let named = |n: &Vec<u8>| *n == own || *n == full;
-            let mut hidden = mesh.is_hidden();
+            let muzzle = choice.muzzle_flashes.iter().any(|m| own.starts_with(m))
+                || own.windows(6).any(|w| w == b"muzzle");
+            // A flash's own hidden flag does not keep a fire from showing it.
+            let mut hidden = !muzzle && mesh.is_hidden();
             for (name, hide) in &choice.hide_show {
                 if named(name) {
                     hidden = *hide;
                 }
             }
-            if choice.muzzle_flashes.iter().any(|m| own.starts_with(m))
-                || own.windows(6).any(|w| w == b"muzzle")
-            {
-                hidden = true;
-            }
             if hidden {
                 continue;
+            }
+            if !muzzle {
+                solid_bones.insert(bone);
+            }
+            shown.push((mesh, bone, muzzle, own));
+        }
+        let mut muzzles: Vec<(usize, Vec<u8>)> = Vec::new();
+        for (mesh, bone, muzzle, own) in shown {
+            if muzzle {
+                // A bone that also carries other meshes cannot collapse:
+                // that flash stays hidden.
+                if solid_bones.contains(&bone) {
+                    continue;
+                }
+                muzzles.push((bone, own));
             }
             self.bake_mesh(
                 fs,
@@ -811,7 +847,7 @@ impl ModelLibrary {
                 &mut model,
             );
         }
-        (!model.parts.is_empty()).then_some((model, skeleton))
+        (!model.parts.is_empty()).then_some((model, skeleton, muzzles))
     }
 
     /// The mesh's first pass split by texture and shader into parts.

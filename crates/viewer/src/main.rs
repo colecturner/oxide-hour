@@ -10,6 +10,7 @@ mod controlbar;
 mod cursor;
 mod effects;
 mod endgame;
+mod font;
 mod hud;
 mod input;
 mod models;
@@ -23,6 +24,7 @@ mod render3d;
 mod responses;
 mod scene;
 mod terrain3d;
+mod visuals;
 mod watch;
 mod watch3d;
 

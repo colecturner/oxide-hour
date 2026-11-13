@@ -1,0 +1,397 @@
+//! What `W3DModelDraw` and the shadow managers add to a drawn object, and
+//! the weapon draws between objects:
+//!
+//! - Muzzle flashes (`handleClientRecoil`): a barrel's flash sub-object
+//!   shows from its fire while the barrel's recoil is starting, one frame
+//!   without a recoil bone; the draw collapses the flash's bone otherwise.
+//! - Shadows by the template's `ShadowType`: decals (`SHADOW_DECAL`,
+//!   `SHADOW_ALPHA_DECAL`, `SHADOW_ADDITIVE_DECAL`) as
+//!   `W3DProjectedShadowManager::queueDecal` lays them, `ShadowSizeX/Y` and
+//!   the offsets about the object, turned with it; volume and projected
+//!   shadows as the model pressed flat along the sun.
+//! - Tracers (`W3DTracerDraw`) and projectile streams
+//!   (`W3DProjectileStreamDraw`) as camera-facing bands.
+
+use crate::effects::Tracer;
+use crate::models::{ModelLibrary, Rows};
+use crate::render3d::{Decal, DecalBlend, DecalVertex, ShadowCaster, Streak};
+use iron_dunes_data::module::{
+    ModelConditionInfo, ModuleData, W3DModelDrawModuleData, W3DProjectileStreamDrawModuleData,
+};
+use iron_dunes_logic::module::ModuleState;
+use iron_dunes_logic::object::{NewObjectContext, Object, ObjectList, OBJECT_STATUS_DESTROYED};
+use std::collections::HashMap;
+
+/// `ShadowType` bits (`TheShadowNames`).
+const SHADOW_DECAL: u8 = 0x01;
+const SHADOW_VOLUME: u8 = 0x02;
+const SHADOW_PROJECTION: u8 = 0x04;
+const SHADOW_DYNAMIC_PROJECTION: u8 = 0x08;
+const SHADOW_ALPHA_DECAL: u8 = 0x20;
+const SHADOW_ADDITIVE_DECAL: u8 = 0x40;
+
+/// `MAX_PROJECTILE_STREAM`.
+const MAX_PROJECTILE_STREAM: usize = 20;
+
+/// The frames a fired barrel's flash shows: `handleClientRecoil` hides it
+/// once the recoil leaves `RECOIL_START` (at the maximum shift or when the
+/// rate is tiny), or at once without a recoil bone.
+fn flash_frames(info: &ModelConditionInfo, data: &W3DModelDrawModuleData, slot: usize) -> u32 {
+    if info.weapon_recoil_bone[slot].is_empty() {
+        return 1;
+    }
+    let (mut shift, mut rate) = (0.0f32, data.initial_recoil);
+    for n in 1..=30 {
+        shift += rate;
+        rate *= data.recoil_damping;
+        if shift >= data.max_recoil || rate.abs() < 0.01 {
+            return n;
+        }
+    }
+    30
+}
+
+/// `validateWeaponBarrelInfo`'s bone for a barrel (from 1): the numbered
+/// name, else the plain one.
+fn barrel_bone(library: &ModelLibrary, model: u32, name: &[u8], barrel: usize) -> Option<usize> {
+    let skeleton = library.skeleton(model);
+    let mut numbered = name.to_vec();
+    numbered.extend_from_slice(format!("{barrel:02}").as_bytes());
+    skeleton.bone(&numbered).or_else(|| skeleton.bone(name))
+}
+
+/// The barrel (from 0) the weapon last fired: `privateFireWeapon` moves
+/// to the next barrel once a barrel's `ShotsPerBarrel` are spent, so a
+/// full count means the shot came from the one before.
+pub fn fired_barrel(w: &iron_dunes_logic::weapon::Weapon, ctx: &NewObjectContext<'_>) -> usize {
+    let per = ctx
+        .weapons
+        .get(w.template)
+        .map_or(1, |t| t.shots_per_barrel);
+    if w.cur_barrel > 0 && w.num_shots_for_cur_barrel == per {
+        w.cur_barrel - 1
+    } else {
+        w.cur_barrel
+    }
+}
+
+/// Collapses the bones of the model's hidden muzzle flashes in the posed
+/// `palette` (from `bone_base`): all but each weapon's barrel that fired
+/// within its flash frames.
+#[allow(clippy::too_many_arguments)]
+pub fn collapse_muzzles(
+    palette: &mut [Rows],
+    bone_base: usize,
+    library: &ModelLibrary,
+    model: u32,
+    info: Option<&ModelConditionInfo>,
+    data: Option<&W3DModelDrawModuleData>,
+    object: &Object,
+    ctx: &NewObjectContext<'_>,
+) {
+    let frame = ctx.frame;
+    let muzzles = library.muzzles(model);
+    if muzzles.is_empty() {
+        return;
+    }
+    let mut shown = Vec::new();
+    if let (Some(info), Some(data)) = (info, data) {
+        for slot in 0..3 {
+            let name = &info.weapon_muzzle_flash[slot];
+            let Some(w) = object.weapon_set.weapons[slot].as_ref() else {
+                continue;
+            };
+            // The frame drawn after the logic's frame N reads N + 1: the
+            // fire's own draw is age 0.
+            if name.is_empty() || w.last_fire_frame == 0 || frame <= w.last_fire_frame {
+                continue;
+            }
+            if frame - w.last_fire_frame > flash_frames(info, data, slot) {
+                continue;
+            }
+            if let Some(bone) = barrel_bone(library, model, name, fired_barrel(w, ctx) + 1) {
+                shown.push(bone);
+            }
+        }
+    }
+    for (bone, _) in muzzles {
+        if !shown.contains(bone) {
+            if let Some(rows) = palette.get_mut(bone_base + bone) {
+                *rows = [[0.0; 4]; 3];
+            }
+        }
+    }
+}
+
+/// The decal textures and stream textures, loaded on the logic side.
+#[derive(Default)]
+pub struct VisualTextures {
+    /// Each template's shadow decal texture.
+    decals: HashMap<usize, Option<u32>>,
+    by_name: HashMap<Vec<u8>, Option<u32>>,
+}
+
+impl VisualTextures {
+    /// Loads what the frame's objects need.
+    pub fn load(
+        &mut self,
+        list: &ObjectList,
+        ctx: &NewObjectContext<'_>,
+        fs: &mut iron_dunes_formats::vfs::FileSystem,
+        library: &mut ModelLibrary,
+    ) {
+        for &i in &list.registered {
+            let o = &list.objects[i];
+            let t = &ctx.things.templates[o.template];
+            if t.shadow_type & (SHADOW_DECAL | SHADOW_ALPHA_DECAL | SHADOW_ADDITIVE_DECAL) != 0
+                && !self.decals.contains_key(&o.template)
+            {
+                let mut name = t.shadow_texture.clone();
+                name.extend_from_slice(b".tga");
+                let id = library.texture(fs, &name);
+                self.decals.insert(o.template, id);
+            }
+            if o.modules
+                .iter()
+                .any(|m| matches!(m.state, ModuleState::ProjectileStream(_)))
+            {
+                if let Some(d) = stream_data(ctx, o.template) {
+                    if !self.by_name.contains_key(&d.texture_name) {
+                        let id = library.texture(fs, &d.texture_name);
+                        self.by_name.insert(d.texture_name.clone(), id);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn stream_data<'a>(
+    ctx: &'a NewObjectContext<'_>,
+    template: usize,
+) -> Option<&'a W3DProjectileStreamDrawModuleData> {
+    ctx.things.templates[template]
+        .draw_modules
+        .iter()
+        .find_map(|n| match &ctx.things.module_data[n.data].data {
+            ModuleData::W3DProjectileStreamDraw(d) => Some(d),
+            _ => None,
+        })
+}
+
+fn ground(ctx: &NewObjectContext<'_>, x: f32, y: f32) -> f32 {
+    ctx.terrain.map_or(0.0, |t| t.ground_height(x, y))
+}
+
+/// A decal shadow (`queueDecal`): the texture stretched over
+/// `ShadowSizeX` by `ShadowSizeY` about the object, `u` along its x axis
+/// flattened, `v` that turned a quarter clockwise, shifted by the offsets;
+/// laid on the ground as a grid that follows it.
+fn decal_shadow(
+    ctx: &NewObjectContext<'_>,
+    o: &Object,
+    rows: &Rows,
+    texture: Option<u32>,
+) -> Option<Decal> {
+    let t = &ctx.things.templates[o.template];
+    let blend = if t.shadow_type & SHADOW_ALPHA_DECAL != 0 {
+        DecalBlend::Alpha
+    } else if t.shadow_type & SHADOW_ADDITIVE_DECAL != 0 {
+        DecalBlend::Additive
+    } else {
+        DecalBlend::Multiply
+    };
+    // Without a size, the model's box: the geometry's here.
+    let g = &o.geometry;
+    let dx = if t.shadow_size_x != 0.0 {
+        t.shadow_size_x
+    } else {
+        2.0 * g.major_radius
+    };
+    let dy = if t.shadow_size_y != 0.0 {
+        t.shadow_size_y
+    } else {
+        2.0 * g.minor_radius.max(g.major_radius * 0.5)
+    };
+    if dx <= 0.0 || dy <= 0.0 {
+        return None;
+    }
+    let (ou, ov) = (t.shadow_offset_x / dx, t.shadow_offset_y / dy);
+    let mut u = [rows[0][0], rows[1][0]];
+    let l = u[0].hypot(u[1]);
+    if l == 0.0 {
+        u = [1.0, 0.0];
+    } else {
+        u = [u[0] / l, u[1] / l];
+    }
+    // `Rotate_Z(-1, 0)`: a quarter turn clockwise.
+    let v = [u[1], -u[0]];
+    let p = o.position;
+    const N: usize = 4;
+    let corner = |i: usize, j: usize| {
+        let s = -(0.5 + ou) + i as f32 / N as f32;
+        let r = -(0.5 + ov) + j as f32 / N as f32;
+        let x = p[0] + u[0] * s * dx + v[0] * r * dy;
+        let y = p[1] + u[1] * s * dx + v[1] * r * dy;
+        DecalVertex {
+            pos: [x, y, ground(ctx, x, y) + 0.5],
+            uv: [s + ou + 0.5, r + ov + 0.5],
+            colour: [1.0; 4],
+        }
+    };
+    let mut vertices = Vec::with_capacity(N * N * 6);
+    for i in 0..N {
+        for j in 0..N {
+            let (a, b, c, d) = (
+                corner(i, j),
+                corner(i + 1, j),
+                corner(i + 1, j + 1),
+                corner(i, j + 1),
+            );
+            vertices.extend_from_slice(&[a, b, c, a, c, d]);
+        }
+    }
+    Some(Decal {
+        texture,
+        blend,
+        vertices,
+    })
+}
+
+/// Each drawn model's shadow: a decal per object with a decal type, a
+/// flattened model per model of one with a volume or projected type.
+pub fn shadows(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    models: &[crate::models::ModelInstance],
+    owners: &[usize],
+    textures: &VisualTextures,
+) -> (Vec<Decal>, Vec<ShadowCaster>) {
+    let mut decals = Vec::new();
+    let mut casters = Vec::new();
+    let mut last = None;
+    for (m, &index) in models.iter().zip(owners) {
+        let o = &list.objects[index];
+        let t = &ctx.things.templates[o.template];
+        if t.shadow_type & (SHADOW_DECAL | SHADOW_ALPHA_DECAL | SHADOW_ADDITIVE_DECAL) != 0 {
+            if last != Some(index) {
+                let rows = crate::effects::object_rows(list, index);
+                let texture = textures.decals.get(&o.template).copied().flatten();
+                if texture.is_some() {
+                    decals.extend(decal_shadow(ctx, o, &rows, texture));
+                }
+            }
+        } else if t.shadow_type & (SHADOW_VOLUME | SHADOW_PROJECTION | SHADOW_DYNAMIC_PROJECTION)
+            != 0
+        {
+            casters.push(ShadowCaster {
+                model: m.model,
+                bone_base: m.bone_base,
+                ground: ground(ctx, o.position[0], o.position[1]),
+            });
+        }
+        last = Some(index);
+    }
+    (decals, casters)
+}
+
+/// The tracers as bands, at their opacity.
+pub fn tracer_streaks(tracers: &[Tracer], out: &mut Vec<Streak>) {
+    for t in tracers {
+        let (a, b) = t.ends();
+        out.push(Streak {
+            a,
+            b,
+            width: t.width,
+            colour: [
+                t.colour[0],
+                t.colour[1],
+                t.colour[2],
+                t.opacity.clamp(0.0, 1.0),
+            ],
+            texture: None,
+            blend: DecalBlend::Alpha,
+            v: [0.0, 1.0],
+        });
+    }
+}
+
+/// `W3DProjectileStreamDraw::doDrawModule`: `getAllPoints`, from the first
+/// valid projectile to the next free slot (a gone one breaks the line),
+/// the last `MaxSegments` of them, each run of two or more as a textured
+/// additive line `Width` wide, the texture tiled `TileFactor` times a
+/// segment and scrolled at `ScrollRate`.
+pub fn stream_streaks(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    textures: &VisualTextures,
+    frame: u32,
+    out: &mut Vec<Streak>,
+) {
+    for &i in &list.registered {
+        let o = &list.objects[i];
+        if o.status & OBJECT_STATUS_DESTROYED != 0 {
+            continue;
+        }
+        let Some(stream) = o.modules.iter().find_map(|m| match &m.state {
+            ModuleState::ProjectileStream(s) => Some(s),
+            _ => None,
+        }) else {
+            continue;
+        };
+        let Some(d) = stream_data(ctx, o.template) else {
+            continue;
+        };
+        let mut points: Vec<Option<[f32; 3]>> = Vec::new();
+        let mut at = stream.first_valid;
+        while at != stream.next_free && points.len() < MAX_PROJECTILE_STREAM {
+            points.push(
+                list.find(stream.projectiles[at])
+                    .map(|p| list.objects[p].position)
+                    .filter(|p| *p != [0.0; 3]),
+            );
+            at = (at + 1) % MAX_PROJECTILE_STREAM;
+        }
+        let start = if d.max_segments > 0 {
+            points.len().saturating_sub(d.max_segments as usize)
+        } else {
+            0
+        };
+        let texture = textures.by_name.get(&d.texture_name).copied().flatten();
+        let scroll = d.scroll_rate * frame as f32 / 30.0;
+        let tile = if d.tile_factor > 0.0 {
+            d.tile_factor
+        } else {
+            1.0
+        };
+        for pair in points[start..].windows(2) {
+            let (Some(a), Some(b)) = (pair[0], pair[1]) else {
+                continue;
+            };
+            out.push(Streak {
+                a,
+                b,
+                width: d.width.max(0.5),
+                colour: [1.0; 4],
+                texture,
+                blend: DecalBlend::Additive,
+                v: [scroll, scroll + tile],
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_flash_shows_one_frame_or_while_the_recoil_starts() {
+        let data = W3DModelDrawModuleData::default();
+        let mut info = ModelConditionInfo::default();
+        assert_eq!(flash_frames(&info, &data, 0), 1);
+        // 2, then 2.8, then 3.12 >= MaxRecoilDistance 3: settling on the third.
+        info.weapon_recoil_bone[0] = b"barrel".to_vec();
+        assert_eq!(flash_frames(&info, &data, 0), 3);
+    }
+}

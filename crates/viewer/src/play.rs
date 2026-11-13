@@ -2786,6 +2786,8 @@ impl ApplicationHandler for App {
                     _ => renderer.set_models(&drawn.models, &drawn.palette),
                 }
                 renderer.set_sprites(&drawn.sprites);
+                renderer.set_decals(&drawn.decals, &drawn.streaks);
+                renderer.set_shadows(&drawn.casters);
                 renderer.set_shroud((drawn.shroud.width > 0).then_some(&drawn.shroud));
             }
             // The radar's shroud texture, when the shroud has changed.

@@ -14,8 +14,9 @@
 //! - each draw state's `ParticleSysBone`s run while the state shows
 //!   (`W3DModelDraw`), stopped while the object is contained.
 //!
-//! Sounds, tracers, light pulses, scorch marks and view shakes are not
-//! drawn.
+//! A list's tracers (`TracerFXNugget`) fly from the fire point towards the
+//! victim as `W3DTracerDraw` moves them. Sounds, light pulses, scorch
+//! marks and view shakes are not drawn.
 
 use crate::animate::Animator;
 use crate::models::{ModelLibrary, Rows, Shown, StateRef};
@@ -153,6 +154,11 @@ pub struct Effects {
     bones: Vec<Rows>,
     /// Effects played, for the closing line.
     pub played: usize,
+    /// The tracers in flight.
+    pub tracers: Vec<Tracer>,
+    /// The victim's position and the weapon's speed for the list being
+    /// played, for its tracers.
+    secondary: Option<([f32; 3], f32)>,
 }
 
 impl Effects {
@@ -175,6 +181,8 @@ impl Effects {
             tick: 0,
             bones: Vec::new(),
             played: 0,
+            tracers: Vec::new(),
+            secondary: None,
         }
     }
 
@@ -263,6 +271,42 @@ impl Effects {
                 FxNugget::ParticleSystem(p) => {
                     let attach = object.map(|o| list.objects[o].id);
                     self.particle_fx(ctx, p, pos, mtx.as_ref(), attach);
+                }
+                FxNugget::Tracer(t) => {
+                    // `TracerFXNugget::doFXPos`: towards the victim.
+                    let Some((victim, primary_speed)) = self.secondary else {
+                        continue;
+                    };
+                    if t.probability <= self.particles.rng.real(0.0, 1.0) {
+                        continue;
+                    }
+                    let d = [0, 1, 2].map(|i| victim[i] - pos[i]);
+                    let dist = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+                    if dist <= 0.0 {
+                        continue;
+                    }
+                    let speed = if t.speed == 0.0 {
+                        primary_speed
+                    } else {
+                        t.speed
+                    };
+                    let to_go = dist - t.length;
+                    let frames = if to_go >= 0.0 && speed >= 0.0 {
+                        to_go / speed
+                    } else {
+                        1.0
+                    };
+                    let left = (frames * t.decay_at).ceil().max(0.0) as u32;
+                    self.tracers.push(Tracer {
+                        pos,
+                        dir: d.map(|c| c / dist),
+                        speed,
+                        length: t.length,
+                        width: t.width,
+                        colour: [t.color.red, t.color.green, t.color.blue],
+                        opacity: 1.0,
+                        left,
+                    });
                 }
                 FxNugget::FxListAtBonePos(b) if depth < MAX_FX_DEPTH => {
                     // doFXObj only: at each of the pristine model's bones.
@@ -358,6 +402,12 @@ impl Effects {
     ) {
         let tick = self.tick;
         self.tick = self.tick.wrapping_add(1);
+        // A tracer drawn on its expiration frame is gone.
+        self.tracers.retain(|t| t.left > 0);
+        for t in &mut self.tracers {
+            t.step();
+            t.left -= 1;
+        }
         // Lists to play: the list, where, and the object for `doFXObj`.
         let mut queued: Vec<Queued> = Vec::new();
         let mut new_states: Vec<(usize, usize)> = Vec::new();
@@ -427,9 +477,11 @@ impl Effects {
                         if name.is_empty() {
                             continue;
                         }
-                        let Some(bone) =
-                            barrel_bone(library.skeleton(model), name, w.cur_barrel + 1)
-                        else {
+                        let Some(bone) = barrel_bone(
+                            library.skeleton(model),
+                            name,
+                            crate::visuals::fired_barrel(w, ctx) + 1,
+                        ) else {
                             continue;
                         };
                         let root = model_root(list, ctx, library, index, module, state);
@@ -443,7 +495,19 @@ impl Effects {
                         break;
                     }
                 }
-                queued.push((fx, at.0, at.1, None));
+                // `getCurrentVictimPos`: the victim object, else the
+                // machine's goal position while attacking a place.
+                let victim = iron_dunes_logic::pathfind::ai_module(list, index).and_then(|m| {
+                    match &o.modules[m].state {
+                        ModuleState::Ai(ai) => list
+                            .find(ai.current_victim)
+                            .map(|v| list.objects[v].position)
+                            .or_else(|| ai.machine.as_ref().map(|m| m.goal_position)),
+                        _ => None,
+                    }
+                });
+                let secondary = victim.map(|v| (v, weapon.weapon_speed));
+                queued.push((fx, at.0, at.1, None, secondary));
             }
             // A death: `FXListDie::onDie`.
             if o.effectively_dead && !entry.dead {
@@ -467,9 +531,15 @@ impl Effects {
                         continue;
                     }
                     if d.orient_to_object {
-                        queued.push((d.default_death_fx, o.position, Some(rows), Some(index)));
+                        queued.push((
+                            d.default_death_fx,
+                            o.position,
+                            Some(rows),
+                            Some(index),
+                            None,
+                        ));
                     } else {
-                        queued.push((d.default_death_fx, o.position, None, None));
+                        queued.push((d.default_death_fx, o.position, None, None, None));
                     }
                 }
             }
@@ -485,7 +555,7 @@ impl Effects {
                     if flags & bit != 0 && old & bit == 0 {
                         let fx =
                             slow_death_fx(ctx, template, behavior, phase, &mut self.particles.rng);
-                        queued.push((fx, o.position, Some(rows), Some(index)));
+                        queued.push((fx, o.position, Some(rows), Some(index), None));
                     }
                 }
             }
@@ -536,18 +606,26 @@ impl Effects {
                 .and_then(|key| ctx.weapons.get(key))
             {
                 let fxs = &weapon.projectile_detonate_fxs;
-                queued.push((fxs[t.veterancy.min(fxs.len() - 1)], pos, Some(t.rows), None));
+                queued.push((
+                    fxs[t.veterancy.min(fxs.len() - 1)],
+                    pos,
+                    Some(t.rows),
+                    None,
+                    None,
+                ));
             }
             for &(_, behavior, flags) in &t.slow {
                 if flags & SLOW_DEATH_ACTIVATED != 0 {
                     let fx = slow_death_fx(ctx, t.template, behavior, 2, &mut self.particles.rng);
-                    queued.push((fx, pos, Some(t.rows), None));
+                    queued.push((fx, pos, Some(t.rows), None, None));
                 }
             }
         }
-        for (fx, pos, mtx, object) in queued {
+        for (fx, pos, mtx, object, secondary) in queued {
+            self.secondary = secondary;
             self.do_fx(list, ctx, library, animator, fx, (pos, mtx), object, 0);
         }
+        self.secondary = None;
         for (index, module) in new_states {
             self.start_state_systems(list, ctx, library, animator, index, module);
         }
@@ -625,7 +703,47 @@ impl Effects {
 }
 
 /// A list to play, where, with what transform, for which object.
-type Queued = (Option<NameKey>, [f32; 3], Option<Rows>, Option<usize>);
+type Queued = (
+    Option<NameKey>,
+    [f32; 3],
+    Option<Rows>,
+    Option<usize>,
+    Option<([f32; 3], f32)>,
+);
+
+/// `W3DTracerDraw`'s line (a `Line3DClass`): from its position `length`
+/// along its direction, moving `speed` a frame, its opacity running down
+/// to its expiration frame.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tracer {
+    pub pos: [f32; 3],
+    pub dir: [f32; 3],
+    pub speed: f32,
+    pub length: f32,
+    pub width: f32,
+    pub colour: [f32; 3],
+    pub opacity: f32,
+    /// The frames left to its expiration date.
+    pub left: u32,
+}
+
+impl Tracer {
+    /// `doDrawModule` once a frame: the decay, then the move.
+    fn step(&mut self) {
+        if self.left > 0 {
+            self.opacity -= self.opacity / self.left as f32;
+        }
+        for (p, d) in self.pos.iter_mut().zip(self.dir) {
+            *p += d * self.speed;
+        }
+    }
+
+    /// The line's ends.
+    pub fn ends(&self) -> ([f32; 3], [f32; 3]) {
+        let b = [0, 1, 2].map(|i| self.pos[i] + self.dir[i] * self.length);
+        (self.pos, b)
+    }
+}
 
 /// `DEATH_NORMAL`'s bit in `DEATH_NAMES`.
 const DEATH_NORMAL: u32 = 0;

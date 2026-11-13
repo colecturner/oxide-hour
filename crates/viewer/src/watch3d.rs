@@ -10,8 +10,12 @@ use crate::animate::{turret_angles, turret_captures, Animator};
 use crate::effects::{model_root, Effects};
 use crate::models::{Model, ModelInstance, ModelLibrary, Rows, Shown, TextureData};
 use crate::particles::{Shader as ParticleShader, Sprite};
-use crate::render3d::{look_at, mul, perspective, BoxInstance, ObjectLights, Renderer, Shroud};
+use crate::render3d::{
+    look_at, mul, perspective, BoxInstance, Decal, ObjectLights, Renderer, ShadowCaster, Shroud,
+    Streak,
+};
 use crate::terrain3d::{build_mesh, Atlas, Mesh, Tiles};
+use crate::visuals::VisualTextures;
 use iron_dunes_data::thing::{GEOMETRY_NAMES, KIND_OF_NAMES};
 use iron_dunes_formats::ini::LoadType;
 use iron_dunes_formats::vfs::FileSystem;
@@ -94,6 +98,8 @@ struct DrawnFrame {
     models: Vec<ModelInstance>,
     /// The model instances' bone palette.
     palette: Vec<Rows>,
+    /// Each model instance's object.
+    owners: Vec<usize>,
     sprites: Vec<Sprite>,
     shroud: Shroud,
 }
@@ -344,9 +350,12 @@ fn object_lights(map: &WorldHeightMap) -> ObjectLights {
             [0.0, 0.0, 1.0]
         }
     };
+    // `W3DShadowManager::setShadowColor`, else its `0x7fa0a0a0`.
+    let shadow = lighting.shadow_color.unwrap_or(0x7fa0_a0a0);
     ObjectLights {
         ambient: lights[0].ambient,
         lights: [0, 1, 2].map(|i| (toward(lights[i].light_pos), lights[i].diffuse)),
+        shadow: [16, 8, 0].map(|b| ((shadow >> b) & 0xff) as f32 / 255.0),
     }
 }
 
@@ -385,11 +394,13 @@ fn drawables(
         boxes: out,
         models,
         palette,
+        owners,
         sprites,
         ..
     } = out_frame;
     out.clear();
     models.clear();
+    owners.clear();
     palette.clear();
     sprites.clear();
     let structure = kind_bit("STRUCTURE");
@@ -450,11 +461,22 @@ fn drawables(
                 library
                     .skeleton(model)
                     .pose(&rows, played, &captures, palette);
+                crate::visuals::collapse_muzzles(
+                    palette,
+                    bone_base as usize,
+                    library,
+                    model,
+                    info,
+                    library.module_data(object.template, module),
+                    object,
+                    ctx,
+                );
                 models.push(ModelInstance {
                     model,
                     bone_base,
                     house: colour,
                 });
+                owners.push(index);
             }
             if any || !failed {
                 continue;
@@ -1331,6 +1353,10 @@ pub(crate) struct PlayDrawn {
     pub(crate) palette: Vec<Rows>,
     pub(crate) sprites: Vec<Sprite>,
     pub(crate) shroud: Shroud,
+    /// Decal shadows, volume shadows' casters, and tracers and streams.
+    pub(crate) decals: Vec<Decal>,
+    pub(crate) casters: Vec<ShadowCaster>,
+    pub(crate) streaks: Vec<Streak>,
 }
 
 /// The client side of a live game as watch3d's worker runs it: each logic
@@ -1341,6 +1367,7 @@ pub(crate) struct PlayScene {
     effects: Effects,
     flare: Option<u32>,
     client: ClientData,
+    textures: VisualTextures,
 }
 
 impl PlayScene {
@@ -1355,6 +1382,7 @@ impl PlayScene {
             effects,
             flare: library.texture(fs, b"EXLnzFlar2.tga"),
             client,
+            textures: VisualTextures::default(),
         }
     }
 
@@ -1368,6 +1396,7 @@ impl PlayScene {
     ) {
         animate_frame(list, ctx, fs, library, &mut self.animator);
         self.effects.update(list, ctx, fs, library, &self.animator);
+        self.textures.load(list, ctx, fs, library);
     }
 
     /// The frame as `player` sees it.
@@ -1389,12 +1418,20 @@ impl PlayScene {
             &mut drawn,
         );
         player_shroud(list, player, self.client.shroud_levels, &mut drawn.shroud);
+        let (decals, casters) =
+            crate::visuals::shadows(list, ctx, &drawn.models, &drawn.owners, &self.textures);
+        let mut streaks = Vec::new();
+        crate::visuals::tracer_streaks(&self.effects.tracers, &mut streaks);
+        crate::visuals::stream_streaks(list, ctx, &self.textures, ctx.frame, &mut streaks);
         PlayDrawn {
             boxes: drawn.boxes,
             models: drawn.models,
             palette: drawn.palette,
             sprites: drawn.sprites,
             shroud: drawn.shroud,
+            decals,
+            casters,
+            streaks,
         }
     }
 }

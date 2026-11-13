@@ -235,13 +235,59 @@ impl HudFrame {
         self.screen_quad(image.texture, [x, y, w, h], image.lo, image.hi, tint);
     }
 
-    /// The width of `text` at `scale` pixels per font pixel.
+    /// The width of `text` at `scale` pixels per font pixel: capitals
+    /// `7 * scale` high in the system font, else the 5x7 cells.
     pub fn text_width(text: &str, scale: f32) -> f32 {
+        match crate::font::atlas() {
+            Some(atlas) => atlas.width(text, 7.0 * scale),
+            None => Self::bitmap_text_width(text, scale),
+        }
+    }
+
+    /// The width of `text` in the built-in 5x7 cells.
+    pub fn bitmap_text_width(text: &str, scale: f32) -> f32 {
         text.chars().count() as f32 * CELL.0 as f32 * scale
     }
 
-    /// `text` with its top left at pixel `(x, y)`.
+    /// `text` with its top left at pixel `(x, y)`: the capitals' tops at
+    /// `y`, `7 * scale` high.
     pub fn text(&mut self, x: f32, y: f32, scale: f32, text: &str, colour: [f32; 4]) {
+        if let Some(atlas) = crate::font::atlas() {
+            let Some((face, s)) = atlas.face_for(7.0 * scale) else {
+                return;
+            };
+            let (aw, ah) = (atlas.width as f32, atlas.height as f32);
+            // Whole pixels for the baseline keep the glyphs sharp.
+            let baseline = (y + face.cap * s).round();
+            let mut pen = x;
+            let mut last = None;
+            for c in text.chars() {
+                if let Some(p) = last {
+                    pen += face.kerning.get(&(p, c)).copied().unwrap_or(0.0) * s;
+                }
+                last = Some(c);
+                let Some(g) = face.glyphs.get(&c).or(face.glyphs.get(&'?')) else {
+                    continue;
+                };
+                if g.rect[2] > 0 {
+                    let [gx, gy, gw, gh] = g.rect.map(|v| v as f32);
+                    self.screen_quad(
+                        crate::font::FONT_TEXTURE,
+                        [
+                            (pen + g.offset[0] * s).round(),
+                            baseline + g.offset[1] * s,
+                            gw * s,
+                            gh * s,
+                        ],
+                        [gx / aw, gy / ah],
+                        [(gx + gw) / aw, (gy + gh) / ah],
+                        colour,
+                    );
+                }
+                pen += g.advance * s;
+            }
+            return;
+        }
         let (fw, fh) = (FONT_WIDTH as f32, FONT_HEIGHT as f32);
         for (i, c) in text.chars().enumerate() {
             if c == ' ' {
@@ -393,6 +439,16 @@ impl Hud {
             frame: Mutex::new(HudFrame::default()),
         };
         hud.add_texture(0, &font_texture());
+        if let Some(atlas) = crate::font::atlas() {
+            hud.add_texture(
+                crate::font::FONT_TEXTURE,
+                &HudTexture {
+                    width: atlas.width,
+                    height: atlas.height,
+                    rgba: atlas.rgba.clone(),
+                },
+            );
+        }
         hud
     }
 
@@ -550,6 +606,10 @@ mod tests {
         // Its third corner is pixel (100, 50): the centre.
         let third = &f.vertices[2 * FLOATS_PER_VERTEX..2 * FLOATS_PER_VERTEX + 2];
         assert_eq!(third, &[0.0, 0.0]);
-        assert_eq!(HudFrame::text_width("ABC", 2.0), 36.0);
+        assert_eq!(HudFrame::bitmap_text_width("ABC", 2.0), 36.0);
+        // A system font, where there is one, is proportional.
+        if crate::font::atlas().is_some() {
+            assert!(HudFrame::text_width("iii", 2.0) < HudFrame::text_width("WWW", 2.0));
+        }
     }
 }

@@ -35,7 +35,59 @@ const SPRITE_BYTES: u64 = 10 * 4;
 
 const INSTANCE_BYTES: u64 = 10 * 4;
 const GLOBALS_BYTES: u64 = 112;
-const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+/// With a stencil, which keeps a volume shadow from darkening a pixel twice.
+const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth24PlusStencil8;
+
+/// How a decal blends: `SHADOW_DECAL`'s multiplicative shader,
+/// `SHADOW_ALPHA_DECAL`'s alpha and `SHADOW_ADDITIVE_DECAL`'s additive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum DecalBlend {
+    Multiply,
+    Alpha,
+    Additive,
+}
+
+/// One corner of a decal's triangles.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DecalVertex {
+    pub pos: [f32; 3],
+    pub uv: [f32; 2],
+    pub colour: [f32; 4],
+}
+
+/// Triangles laid on the ground (a decal shadow), three corners each.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Decal {
+    pub texture: Option<u32>,
+    pub blend: DecalBlend,
+    pub vertices: Vec<DecalVertex>,
+}
+
+/// A line drawn as a band facing the camera (`Line3DClass`, a stream's
+/// segment): from `a` to `b`, `width` wide; the texture runs along it
+/// from `v[0]` to `v[1]`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Streak {
+    pub a: [f32; 3],
+    pub b: [f32; 3],
+    pub width: f32,
+    pub colour: [f32; 4],
+    pub texture: Option<u32>,
+    pub blend: DecalBlend,
+    pub v: [f32; 2],
+}
+
+/// A model drawn flat on the ground along the sun, for its volume shadow:
+/// its bones' base in the palette and the ground's height under it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ShadowCaster {
+    pub model: u32,
+    pub bone_base: u32,
+    pub ground: f32,
+}
+
+/// A decal corner: position, UV and colour.
+const DECAL_VERTEX_BYTES: u64 = 9 * 4;
 
 /// The shroud's lookup, shared by every shader: the level at a world
 /// point, the shroud texture's texels centred on the partition cells.
@@ -279,6 +331,50 @@ fn model_fs(v: ModelOut) -> @location(0) vec4<f32> {
     }
     return vec4<f32>(rgb, base.a);
 }
+
+// A volume shadow, as the stencil volumes leave it: the model pressed onto
+// the ground plane under it along the sun (light 0), the ground there
+// times the shadow colour once.
+struct ShadowOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+};
+
+@vertex
+fn shadow_vs(
+    @location(0) position: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) colour: vec4<f32>,
+    @location(4) bone: f32,
+    @location(5) bone_base: u32,
+    @location(6) ground: vec3<f32>,
+) -> ShadowOut {
+    let b = (bone_base + u32(bone + 0.5)) * 3u;
+    let p = vec4<f32>(position, 1.0);
+    let world = vec3<f32>(dot(bones[b], p), dot(bones[b + 1u], p), dot(bones[b + 2u], p));
+    var l = normalize(g.dirs[0].xyz);
+    l.z = max(l.z, 0.25);
+    let up = max(world.z - ground.x, 0.0);
+    var flat = world - l * (up / l.z);
+    flat.z = ground.x + 0.75;
+    var out: ShadowOut;
+    out.clip = g.view_proj * vec4<f32>(flat, 1.0);
+    out.uv = uv;
+    return out;
+}
+
+@fragment
+fn shadow_fs(v: ShadowOut) -> @location(0) vec4<f32> {
+    if (part.mode.x > 0.5 && textureSample(part_texture, part_sampler, v.uv).a < 0.375) {
+        discard;
+    }
+    var c = g.flags.yzw;
+    if (g.flags.x > 0.5) {
+        c = pow(c, vec3<f32>(2.2));
+    }
+    return vec4<f32>(c, 1.0);
+}
 ";
 
 /// Particles as `W3DParticleSystemManager` draws them through a point
@@ -333,6 +429,21 @@ fn sprite_vs(
     out.uv = vec2<f32>(c.x + 0.5, 0.5 - c.y);
     out.colour = colour;
     out.world = world;
+    return out;
+}
+
+// A decal's or streak's corner, already in the world.
+@vertex
+fn decal_vs(
+    @location(0) position: vec3<f32>,
+    @location(1) uv: vec2<f32>,
+    @location(2) colour: vec4<f32>,
+) -> SpriteOut {
+    var out: SpriteOut;
+    out.clip = g.view_proj * vec4<f32>(position, 1.0);
+    out.uv = uv;
+    out.colour = colour;
+    out.world = position;
     return out;
 }
 
@@ -391,6 +502,9 @@ const PART_PARAMS_BYTES: u64 = 32;
 pub struct ObjectLights {
     pub ambient: [f32; 3],
     pub lights: [([f32; 3], [f32; 3]); 3],
+    /// `W3DShadowManager`'s shadow colour (the map's, else `0x7fa0a0a0`):
+    /// what a volume shadow multiplies the ground by.
+    pub shadow: [f32; 3],
 }
 
 impl Default for ObjectLights {
@@ -403,6 +517,7 @@ impl Default for ObjectLights {
                 ([0.0, 0.0, 1.0], [0.0; 3]),
                 ([0.0, 0.0, 1.0], [0.0; 3]),
             ],
+            shadow: [160.0 / 255.0; 3],
         }
     }
 }
@@ -527,6 +642,23 @@ pub struct Renderer {
     sprite_draws: Vec<(usize, Option<u32>, std::ops::Range<u32>)>,
     /// The camera's right and up directions, for the sprites.
     axes: ([f32; 3], [f32; 3]),
+    /// Multiplied, alpha-blended and additive decals and streaks.
+    decal_pipelines: [wgpu::RenderPipeline; 3],
+    decal_buffer: wgpu::Buffer,
+    decal_capacity: u64,
+    /// The ground's decals and the streaks, made into triangles at each
+    /// draw (the streaks face the camera).
+    ground_decals: Vec<Decal>,
+    streaks: Vec<Streak>,
+    /// Each run of decal vertices with one pipeline and texture: the
+    /// ground's (before the models), then the streaks' (after them).
+    decal_draws: Vec<(usize, Option<u32>, std::ops::Range<u32>)>,
+    late_decal_draws: Vec<(usize, Option<u32>, std::ops::Range<u32>)>,
+    shadow_pipeline: wgpu::RenderPipeline,
+    shadow_instances: wgpu::Buffer,
+    shadow_capacity: u64,
+    /// Each casting model and its instances' range.
+    shadow_draws: Vec<(u32, std::ops::Range<u32>)>,
     /// `play`'s HUD hook: drawn over each frame.
     overlay: Option<Box<dyn Overlay>>,
 }
@@ -1127,6 +1259,118 @@ impl Renderer {
             sprite_pipeline("sprites multiply", "sprite_mul_fs", multiply_blend),
             sprite_pipeline("sprites additive", "sprite_add_fs", additive),
         ];
+        let decal_attributes = wgpu::vertex_attr_array![
+            0 => Float32x3, 1 => Float32x2, 2 => Float32x4
+        ];
+        let decal_pipeline = |label: &str, fs: &str, blend: wgpu::BlendState| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&sprite_layout),
+                vertex: wgpu::VertexState {
+                    module: &sprite_shader,
+                    entry_point: Some("decal_vs"),
+                    compilation_options: Default::default(),
+                    buffers: &[wgpu::VertexBufferLayout {
+                        array_stride: DECAL_VERTEX_BYTES,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &decal_attributes,
+                    }],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &sprite_shader,
+                    entry_point: Some(fs),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: Some(blend),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: Some(depth_state(false)),
+                multisample: wgpu::MultisampleState::default(),
+                multiview: None,
+                cache: None,
+            })
+        };
+        let decal_pipelines = [
+            decal_pipeline("decals multiply", "sprite_mul_fs", multiply_blend),
+            decal_pipeline(
+                "decals alpha",
+                "sprite_alpha_fs",
+                wgpu::BlendState::ALPHA_BLENDING,
+            ),
+            decal_pipeline("decals additive", "sprite_add_fs", additive),
+        ];
+        let decal_capacity = 1024;
+        let decal_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("decals"),
+            size: decal_capacity * DECAL_VERTEX_BYTES,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        // Volume shadows: each pixel darkened once, where the stencil is
+        // still clear.
+        let once = wgpu::StencilFaceState {
+            compare: wgpu::CompareFunction::Equal,
+            fail_op: wgpu::StencilOperation::Keep,
+            depth_fail_op: wgpu::StencilOperation::Keep,
+            pass_op: wgpu::StencilOperation::IncrementClamp,
+        };
+        let shadow_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("volume shadows"),
+            layout: Some(&model_layout),
+            vertex: wgpu::VertexState {
+                module: &model_shader,
+                entry_point: Some("shadow_vs"),
+                compilation_options: Default::default(),
+                buffers: &[
+                    wgpu::VertexBufferLayout {
+                        array_stride: (MODEL_VERTEX_FLOATS * 4) as u64,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &model_vertex_attributes,
+                    },
+                    wgpu::VertexBufferLayout {
+                        array_stride: MODEL_INSTANCE_BYTES,
+                        step_mode: wgpu::VertexStepMode::Instance,
+                        attributes: &model_instance_attributes,
+                    },
+                ],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &model_shader,
+                entry_point: Some("shadow_fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(multiply_blend),
+                    write_mask: wgpu::ColorWrites::COLOR,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH,
+                depth_write_enabled: false,
+                depth_compare: wgpu::CompareFunction::LessEqual,
+                stencil: wgpu::StencilState {
+                    front: once,
+                    back: once,
+                    read_mask: 0xff,
+                    write_mask: 0xff,
+                },
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+        let shadow_capacity = 256;
+        let shadow_instances = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("shadow instances"),
+            size: shadow_capacity * MODEL_INSTANCE_BYTES,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let sprite_capacity = 1024;
         let sprites = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("sprites"),
@@ -1157,6 +1401,17 @@ impl Renderer {
             sprite_capacity,
             sprite_draws: Vec::new(),
             axes: ([1.0, 0.0, 0.0], [0.0, 0.0, 1.0]),
+            decal_pipelines,
+            decal_buffer,
+            decal_capacity,
+            ground_decals: Vec::new(),
+            streaks: Vec::new(),
+            decal_draws: Vec::new(),
+            late_decal_draws: Vec::new(),
+            shadow_pipeline,
+            shadow_instances,
+            shadow_capacity,
+            shadow_draws: Vec::new(),
             model_globals,
             model_globals_layout,
             model_globals_group,
@@ -1507,6 +1762,207 @@ impl Renderer {
         self.instance_count = boxes.len() as u32;
     }
 
+    /// The decals on the ground and the streaks for the next draws.
+    pub fn set_decals(&mut self, ground: &[Decal], streaks: &[Streak]) {
+        self.ground_decals = ground.to_vec();
+        self.streaks = streaks.to_vec();
+    }
+
+    /// The models casting volume shadows for the next draws.
+    pub fn set_shadows(&mut self, casters: &[ShadowCaster]) {
+        let mut sorted: Vec<&ShadowCaster> = casters
+            .iter()
+            .filter(|c| {
+                self.models
+                    .get(c.model as usize)
+                    .is_some_and(Option::is_some)
+            })
+            .collect();
+        sorted.sort_by_key(|c| c.model);
+        let needed = sorted.len() as u64;
+        if needed > self.shadow_capacity {
+            self.shadow_capacity = needed.next_power_of_two();
+            self.shadow_instances = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("shadow instances"),
+                size: self.shadow_capacity * MODEL_INSTANCE_BYTES,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+        }
+        let mut bytes = Vec::with_capacity(sorted.len() * MODEL_INSTANCE_BYTES as usize);
+        self.shadow_draws.clear();
+        for (n, c) in sorted.iter().enumerate() {
+            bytes.extend_from_slice(&c.bone_base.to_le_bytes());
+            for v in [c.ground, 0.0, 0.0] {
+                bytes.extend_from_slice(&v.to_le_bytes());
+            }
+            let n = n as u32;
+            match self.shadow_draws.last_mut() {
+                Some((model, range)) if *model == c.model => range.end = n + 1,
+                _ => self.shadow_draws.push((c.model, n..n + 1)),
+            }
+        }
+        if !bytes.is_empty() {
+            self.queue.write_buffer(&self.shadow_instances, 0, &bytes);
+        }
+    }
+
+    /// The decals' and streaks' triangles for this camera, batched by
+    /// blend and texture, and the textures' bind groups.
+    fn upload_decals(&mut self) {
+        let index = |b: DecalBlend| match b {
+            DecalBlend::Multiply => 0,
+            DecalBlend::Alpha => 1,
+            DecalBlend::Additive => 2,
+        };
+        let (right, up) = self.axes;
+        // Towards the camera.
+        let toward = unit(cross(right, up));
+        let mut streak_decals = Vec::with_capacity(self.streaks.len());
+        for s in &self.streaks {
+            let along = sub(s.b, s.a);
+            let side = cross(along, toward);
+            let l = dot(side, side).sqrt();
+            if l < 1e-4 {
+                continue;
+            }
+            let h = side.map(|c| c / l * s.width / 2.0);
+            let corner = |p: [f32; 3], sign: f32, v: f32| DecalVertex {
+                pos: [p[0] + h[0] * sign, p[1] + h[1] * sign, p[2] + h[2] * sign],
+                // `TILED_TEXTURE_MAP`: u along the line.
+                uv: [v, if sign > 0.0 { 1.0 } else { 0.0 }],
+                colour: s.colour,
+            };
+            let (a0, a1) = (corner(s.a, -1.0, s.v[0]), corner(s.a, 1.0, s.v[0]));
+            let (b0, b1) = (corner(s.b, -1.0, s.v[1]), corner(s.b, 1.0, s.v[1]));
+            streak_decals.push(Decal {
+                texture: s.texture,
+                blend: s.blend,
+                vertices: vec![a0, a1, b1, a0, b1, b0],
+            });
+        }
+        let mut bytes = Vec::new();
+        let mut count = 0u32;
+        let mut batch =
+            |decals: &[Decal], draws: &mut Vec<(usize, Option<u32>, std::ops::Range<u32>)>| {
+                let mut order: Vec<&Decal> = decals.iter().collect();
+                order.sort_by_key(|d| (index(d.blend), d.texture));
+                draws.clear();
+                for d in order {
+                    let start = count;
+                    for v in &d.vertices {
+                        for f in v.pos.iter().chain(&v.uv).chain(&v.colour) {
+                            bytes.extend_from_slice(&f.to_le_bytes());
+                        }
+                    }
+                    count += d.vertices.len() as u32;
+                    let key = (index(d.blend), d.texture);
+                    match draws.last_mut() {
+                        Some((p, t, range)) if (*p, *t) == key && range.end == start => {
+                            range.end = count;
+                        }
+                        _ => draws.push((key.0, key.1, start..count)),
+                    }
+                }
+            };
+        let mut ground = std::mem::take(&mut self.decal_draws);
+        let mut late = std::mem::take(&mut self.late_decal_draws);
+        batch(&self.ground_decals, &mut ground);
+        batch(&streak_decals, &mut late);
+        self.decal_draws = ground;
+        self.late_decal_draws = late;
+        let needed = u64::from(count);
+        if needed > self.decal_capacity {
+            self.decal_capacity = needed.next_power_of_two();
+            self.decal_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("decals"),
+                size: self.decal_capacity * DECAL_VERTEX_BYTES,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+        }
+        if !bytes.is_empty() {
+            self.queue.write_buffer(&self.decal_buffer, 0, &bytes);
+        }
+        let textures: Vec<Option<u32>> = self
+            .decal_draws
+            .iter()
+            .chain(&self.late_decal_draws)
+            .map(|d| d.1)
+            .collect();
+        for texture in textures {
+            if self.sprite_groups.contains_key(&texture) {
+                continue;
+            }
+            let view = texture
+                .and_then(|t| self.textures.get(t as usize))
+                .and_then(Option::as_ref);
+            if texture.is_some() && view.is_none() {
+                continue;
+            }
+            let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("decal texture"),
+                layout: &self.sprite_texture_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(view.unwrap_or(&self.white)),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&self.sprite_sampler),
+                    },
+                ],
+            });
+            self.sprite_groups.insert(texture, group);
+        }
+    }
+
+    fn draw_decals(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        draws: &[(usize, Option<u32>, std::ops::Range<u32>)],
+    ) {
+        if draws.is_empty() {
+            return;
+        }
+        pass.set_bind_group(0, &self.sprite_globals_group, &[]);
+        pass.set_vertex_buffer(0, self.decal_buffer.slice(..));
+        for (pipeline, texture, range) in draws {
+            let Some(group) = self.sprite_groups.get(texture) else {
+                continue;
+            };
+            pass.set_pipeline(&self.decal_pipelines[*pipeline]);
+            pass.set_bind_group(1, group, &[]);
+            pass.draw(range.clone(), 0..1);
+        }
+    }
+
+    /// The volume shadows: each caster's opaque and alpha-tested parts.
+    fn draw_shadows(&self, pass: &mut wgpu::RenderPass<'_>) {
+        if self.shadow_draws.is_empty() {
+            return;
+        }
+        pass.set_pipeline(&self.shadow_pipeline);
+        pass.set_stencil_reference(0);
+        pass.set_bind_group(0, &self.model_globals_group, &[]);
+        pass.set_vertex_buffer(1, self.shadow_instances.slice(..));
+        for (model, range) in &self.shadow_draws {
+            let Some(Some(parts)) = self.models.get(*model as usize) else {
+                continue;
+            };
+            for part in parts
+                .iter()
+                .filter(|p| matches!(p.blend, Blend::Opaque | Blend::AlphaTest))
+            {
+                pass.set_bind_group(1, &part.bind_group, &[]);
+                pass.set_vertex_buffer(0, part.vertices.slice(..));
+                pass.set_index_buffer(part.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..part.index_count, 0, range.clone());
+            }
+        }
+    }
+
     pub fn set_object_lights(&mut self, lights: ObjectLights) {
         self.object_lights = lights;
     }
@@ -1717,7 +2173,12 @@ impl Renderer {
         let mut model_globals = Vec::with_capacity(MODEL_GLOBALS_BYTES as usize);
         let l = &self.object_lights;
         let mut floats: Vec<f32> = view_proj.to_vec();
-        floats.extend_from_slice(&[if self.srgb { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0]);
+        floats.extend_from_slice(&[
+            if self.srgb { 1.0 } else { 0.0 },
+            l.shadow[0],
+            l.shadow[1],
+            l.shadow[2],
+        ]);
         floats.extend_from_slice(&[l.ambient[0], l.ambient[1], l.ambient[2], 0.0]);
         for (dir, _) in &l.lights {
             floats.extend_from_slice(&[dir[0], dir[1], dir[2], 0.0]);
@@ -1794,7 +2255,10 @@ impl Renderer {
                         load: wgpu::LoadOp::Clear(1.0),
                         store: wgpu::StoreOp::Store,
                     }),
-                    stencil_ops: None,
+                    stencil_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(0),
+                        store: wgpu::StoreOp::Discard,
+                    }),
                 }),
                 timestamp_writes: None,
                 occlusion_query_set: None,
@@ -1811,6 +2275,9 @@ impl Renderer {
                     pass.set_vertex_buffer(1, self.instances.slice(..));
                     pass.draw(0..36, 0..self.instance_count);
                 }
+                // Shadows on the ground, under what stands on it.
+                self.draw_decals(&mut pass, &self.decal_draws);
+                self.draw_shadows(&mut pass);
                 self.draw_models(&mut pass, &[Blend::Opaque, Blend::AlphaTest]);
                 if map.water_vertex_count > 0 {
                     pass.set_pipeline(&self.water_pipeline);
@@ -1820,6 +2287,7 @@ impl Renderer {
                 }
                 self.draw_models(&mut pass, &[Blend::Alpha]);
                 self.draw_models(&mut pass, &[Blend::Additive]);
+                self.draw_decals(&mut pass, &self.late_decal_draws);
                 if !self.sprite_draws.is_empty() {
                     pass.set_bind_group(0, &self.sprite_globals_group, &[]);
                     pass.set_vertex_buffer(0, self.sprites.slice(..));
@@ -1859,6 +2327,7 @@ impl Renderer {
         let view = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
+        self.upload_decals();
         let commands = self.encode(&view, view_proj);
         let readback = capture.then(|| {
             let (w, h) = (self.config.width, self.config.height);
