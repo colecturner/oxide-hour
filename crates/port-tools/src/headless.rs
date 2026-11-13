@@ -903,6 +903,296 @@ where
     })
 }
 
+/// A skirmish as the shell's `TheSkirmishGameInfo` holds it: the map (its
+/// `MapCache` path), the seed, the starting cash, the superweapon
+/// restriction and the eight slots with their states, names, templates,
+/// colours, start positions and teams (`-1` for random or none), and
+/// `getLocalSlotNum`, the human at the keyboard.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkirmishGame {
+    pub game_info: iron_dunes_formats::game_info::GameInfo,
+    pub local_slot: usize,
+}
+
+/// `reallyDoStart` and `GameLogic::startNewGame` for a `GAME_SKIRMISH` game
+/// from its `GameInfo`, then frames as [`run_skirmish`] runs them, until
+/// `on_frame` returns `false` or a frame stops.
+///
+/// The start is retail's (`reference/ea-GameLogic.cpp:1105-2370`): the
+/// map's `map.ini`, the logic stream seeded with the game's seed, the
+/// duplicate-colour cleanup, the random factions, colours and start
+/// positions, one side per occupied slot with its allies and enemies by
+/// team, the observer, the multiplayer scripts for two or more teams, and,
+/// since `TheRecorder->isMultiplayer()` holds while `TheSkirmishGameInfo`
+/// exists, trees, client-side fluff and each player's command center
+/// selected. The callback's `human` is the local slot's player and its
+/// `computer` the first computer slot's.
+pub fn run_skirmish_game<F>(
+    paths: &InstallPaths,
+    game: &SkirmishGame,
+    mut on_frame: F,
+) -> io::Result<ScenarioSummary>
+where
+    F: FnMut(&mut LiveFrame<'_, '_>) -> io::Result<bool>,
+{
+    use iron_dunes_formats::game_info::{MAX_SLOTS, PLAYERTEMPLATE_OBSERVER};
+    use iron_dunes_logic::replay_start::{
+        map_cache_start_spots, start_skirmish_game, start_spot_layout, terrain_start_spots,
+        ReplayStartInfo,
+    };
+    let invalid = |message: String| io::Error::new(io::ErrorKind::InvalidData, message);
+    let mut game_info = game.game_info.clone();
+    let mut fs = FileSystem::open(&paths.game, paths.base.as_deref())?;
+    let mut data = load_game_data(&mut fs)?;
+    let mut map_cache_bytes = Vec::new();
+    if fs
+        .copy(b"Maps\\MapCache.ini", &mut map_cache_bytes)?
+        .is_some()
+    {
+        data.load_ini(&map_cache_bytes, LoadType::Overwrite, None)
+            .map_err(|error| invalid(format!("Maps\\MapCache.ini: {error:?}")))?;
+    }
+    let real_map = game_info.map.to_ascii_lowercase();
+    let map_name = String::from_utf8_lossy(&real_map).into_owned();
+    // `GameLogic::loadMapINI` runs before the map is loaded.
+    iron_dunes_logic::map_ini::load_map_ini(&mut fs, &mut data, &real_map)
+        .map_err(|error| invalid(format!("{map_name}: {error}")))?;
+    let mut stored_map = Vec::new();
+    if fs.copy(&real_map, &mut stored_map)?.is_none() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("the skirmish map {map_name} is not in the installation"),
+        ));
+    }
+    let bytes = read_chunk_file(stored_map)?;
+    let mut standard_scripts = Vec::new();
+    let standard_scripts = fs
+        .copy(b"Data\\Scripts\\SkirmishScripts.scb", &mut standard_scripts)?
+        .map(|_| standard_scripts);
+    let mut multiplayer_scripts = Vec::new();
+    let multiplayer_scripts = fs
+        .copy(
+            b"Data\\Scripts\\MultiplayerScripts.scb",
+            &mut multiplayer_scripts,
+        )?
+        .map(|_| multiplayer_scripts);
+
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let templates = ScriptTemplateKeys::new(&mut keys);
+    let mut map = LogicalMap::new(keys, templates);
+    map.load(&bytes)
+        .map_err(|error| invalid(format!("{map_name}: {error}")))?;
+    let mut logic = TerrainLogic::load_map(&mut map, &bytes, None)?;
+    data.name_keys = std::mem::take(&mut map.name_keys);
+
+    // `MapMetaData::m_numPlayers` and its start waypoints; a map outside
+    // the cache falls back to eight (`reference/ea-GameLogic.cpp:815`).
+    let (num_players, spots) = match data.map_cache.get(&real_map) {
+        Some(meta) => (meta.num_players, map_cache_start_spots(&meta.waypoints)),
+        None => (8, terrain_start_spots(&logic.waypoints)),
+    };
+    let layout = start_spot_layout(num_players, &spots);
+
+    let mut players = PlayerList::new(&mut data.name_keys);
+    let mut teams = TeamFactory::default();
+    let mut random = Random::new(game_info.seed as u32);
+    let scripts = {
+        let info = ReplayStartInfo {
+            game_info: &mut game_info,
+            layout: &layout,
+            local_slot: game.local_slot as i32,
+            standard_scripts: standard_scripts.as_deref(),
+            multiplayer_scripts: multiplayer_scripts.as_deref(),
+            // `reallyDoStart`'s `MSG_NEW_GAME` passes `DIFFICULTY_NORMAL`.
+            difficulty: iron_dunes_logic::player::DIFFICULTY_NORMAL,
+            templates: &map.script_templates,
+            waypoints: &logic.waypoints,
+        };
+        start_skirmish_game(
+            &mut players,
+            &mut teams,
+            &mut map.sides,
+            &mut data,
+            info,
+            &mut random,
+        )?
+    };
+
+    let height_map = WorldHeightMap::load(&bytes, 1)?;
+    let mut weather = data.global_data.weather;
+    if let Some(w) = map.world_info.as_ref().and_then(|w| w.weather) {
+        weather = w as usize;
+    }
+    let mut time_of_day = data.global_data.time_of_day;
+    if let Some(lighting) = &height_map.lighting {
+        time_of_day = lighting.time_of_day as usize;
+    }
+    logic.new_map(&height_map);
+    let art = std::cell::RefCell::new(ArtLibrary::new(move |name| {
+        let mut out = Vec::new();
+        Ok(fs.copy(name, &mut out)?.map(|_| out))
+    }));
+    art.borrow_mut().standard_public_bones = data.global_data.standard_public_bones.clone();
+    art.borrow_mut().time_and_weather = time_and_weather(
+        time_of_day,
+        weather,
+        data.global_data.force_models_to_follow_time_of_day,
+        data.global_data.force_models_to_follow_weather,
+    );
+    let mut terrain = Terrain::new(
+        &height_map,
+        &map.polygon_triggers.triggers,
+        logic.water_grid_enabled,
+    );
+    terrain.enable_water_grid(&data.global_data, map_name.as_bytes());
+    terrain.load_bridges(&map.objects, &data.roads, &mut art.borrow_mut())?;
+    terrain.terrain_types = Some(&data.terrain);
+    terrain.waypoints = &logic.waypoints;
+
+    let observer = player_with_name(&players, &mut data.name_keys, b"ReplayObserver")?;
+    let slot_player = |players: &PlayerList, keys: &mut NameKeyGenerator, slot: usize| {
+        let key = keys.name_to_key(format!("player{slot}").as_bytes());
+        players.find_player_with_name_key(key)
+    };
+    let human = slot_player(&players, &mut data.name_keys, game.local_slot)
+        .ok_or_else(|| invalid(format!("the local slot {} has no player", game.local_slot)))?;
+    let computer = (0..MAX_SLOTS)
+        .filter(|&slot| game_info.slots[slot].is_ai())
+        .find_map(|slot| slot_player(&players, &mut data.name_keys, slot))
+        .unwrap_or(human);
+
+    let mut list = ObjectList::default();
+    list.group_move_click_to_gather_factor = data.global_data.group_move_click_to_gather_factor;
+    list.sell_percentage = data.global_data.sell_percentage;
+    // `startNewGame` copies the restriction from `TheGameInfo`
+    // (`reference/ea-GameLogic.cpp:1213-1224`).
+    list.superweapon_restriction = game_info.superweapon_restriction;
+    list.max_beacons_per_player = data.multiplayer.max_beacons_per_player;
+    list.partition.init(&data.global_data, Some(&terrain));
+    // `startNewGame`'s shroud (`reference/ea-GameLogic.cpp:1727-1756`).
+    let mut shroud_slots = Vec::new();
+    for slot in 0..MAX_SLOTS {
+        if !game_info.slots[slot].is_occupied() {
+            continue;
+        }
+        if let Some(player) = slot_player(&players, &mut data.name_keys, slot) {
+            shroud_slots.push(StartupShroudSlot {
+                player,
+                observer_template: game_info.slots[slot].player_template == PLAYERTEMPLATE_OBSERVER,
+            });
+        }
+    }
+    reveal_start_new_game_shroud(
+        &mut list.partition,
+        observer,
+        &shroud_slots,
+        data.multiplayer.shroud_in_multiplayer,
+    );
+    list.scripts = Some(scripts);
+
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut data.name_keys,
+        random: &mut random,
+        enable_repulsors: data.ai_data.enable_repulsors,
+        frame: 0,
+        base_regen_health_percent_per_second: data.global_data.base_regen_health_percent_per_second,
+        force_idle_frames: data.ai_data.force_idle_frames_count,
+        base_value_per_supply_box: data.global_data.base_value_per_supply_box,
+        max_tunnel_capacity: data.global_data.max_tunnel_capacity,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        fx_lists: &data.fx_lists,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: Some(&art),
+    };
+
+    // `TheRecorder->isMultiplayer()` is true while `TheSkirmishGameInfo`
+    // exists: trees on and fluff to props (`reference/ea-GameLogic.cpp:
+    // 1770-1778`).
+    let placement = PlacementOptions {
+        use_trees: true,
+        force_fluff_to_prop: true,
+    };
+    place_map_objects(&mut map.objects, &mut list, &mut ctx, placement)?;
+
+    // Each occupied slot's starting buildings and units, an observer's
+    // aside (`reference/ea-GameLogic.cpp:1935-2010`).
+    for slot in 0..MAX_SLOTS {
+        let s = &game_info.slots[slot];
+        if !s.is_occupied() || s.player_template == PLAYERTEMPLATE_OBSERVER {
+            continue;
+        }
+        let Some(player) = slot_player(ctx.players, ctx.name_keys, slot) else {
+            continue;
+        };
+        if let Some(start) = NetworkStartSlot::from_player(&ctx, slot, player) {
+            place_network_buildings_for_player(&mut list, &mut ctx, &logic.waypoints, start)?;
+        }
+    }
+
+    let mut stop = partition::update(&mut list, &mut ctx)
+        .and_then(|()| ai_player::new_map(&mut list, &mut ctx))
+        .and_then(|()| {
+            // The multiplayer start selects each active player's first
+            // command center (`reference/ea-GameLogic.cpp:2289-2305`).
+            iron_dunes_logic::dispatch::selection::select_command_centers_at_start(&mut list, &ctx)
+        })
+        .err()
+        .map(|error| (ctx.frame, error));
+
+    let mut frames_run = 0;
+    let mut commands = CommandList::default();
+    if stop.is_none() {
+        loop {
+            let go = on_frame(&mut LiveFrame {
+                list: &mut list,
+                ctx: &mut ctx,
+                height_map: &height_map,
+                commands: &mut commands,
+                human,
+                computer,
+            })?;
+            if !go {
+                break;
+            }
+            frames_run += 1;
+            let mut hooks = FrameHooks {
+                commands: Some(&mut commands),
+                scheduled: None,
+                crc: None,
+                ai_overrides: &data.ai_data_overrides,
+            };
+            if let Err(error) = update_frame(&mut list, &mut ctx, Some(&mut hooks)) {
+                stop = Some((ctx.frame, error));
+                break;
+            }
+        }
+    }
+
+    Ok(ScenarioSummary {
+        map_name,
+        object_count: list.objects.len(),
+        player_count: ctx.players.player_count,
+        frames_run,
+        stop,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
