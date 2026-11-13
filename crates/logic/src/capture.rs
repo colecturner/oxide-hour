@@ -442,11 +442,7 @@ fn defect_all_parked_units(
             continue;
         }
         let takeoff_or_landing = crate::ai::jet::is_takeoff_or_landing_in_progress(list, jet);
-        let [x, y, z] = list.objects[jet].position;
-        let layer = list.objects[jet].layer;
-        let above_terrain =
-            z - crate::ai::clipped_layer_height(&list.bridges, &list.pathfinder, ctx, x, y, layer)?
-                > 0.0;
+        let above_terrain = crate::ai::height_above_terrain(list, ctx, jet)? > 0.0;
         if above_terrain && !takeoff_or_landing {
             if new_owner != controlling_player(list, ctx, jet) {
                 crate::parking_place::release_space(list, ctx, object, module, parked_id)?;

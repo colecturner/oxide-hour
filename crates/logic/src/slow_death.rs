@@ -238,15 +238,7 @@ fn begin_slow_death(
         if let Some(physics) = physics_module(list, ctx, object) {
             const MIN_ALTITUDE: f32 = 1.0;
             let mut pos = list.objects[object].position;
-            let terrain = crate::ai::clipped_layer_height(
-                &list.bridges,
-                &list.pathfinder,
-                ctx,
-                pos[0],
-                pos[1],
-                list.objects[object].layer,
-            )?;
-            if pos[2] - terrain < MIN_ALTITUDE {
+            if crate::ai::height_above_terrain(list, ctx, object)? < MIN_ALTITUDE {
                 pos[2] += MIN_ALTITUDE;
                 set_position(list, ctx, object, pos)?;
             }
@@ -342,15 +334,7 @@ pub(crate) fn update(
 ) -> io::Result<u32> {
     let now = ctx.frame;
     let above_terrain = |list: &ObjectList, ctx: &NewObjectContext<'_>| -> io::Result<bool> {
-        let [x, y, z] = list.objects[object].position;
-        Ok(z - crate::ai::clipped_layer_height(
-            &list.bridges,
-            &list.pathfinder,
-            ctx,
-            x,
-            y,
-            list.objects[object].layer,
-        )? > 0.0)
+        Ok(crate::ai::height_above_terrain(list, ctx, object)? > 0.0)
     };
     let state = *state_mut(list, object, module);
     if state.flags & FLUNG_INTO_AIR != 0 && state.flags & BOUNCED == 0 {

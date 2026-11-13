@@ -714,10 +714,7 @@ fn kill_all_parked_units(
         if list.objects[jet].effectively_dead {
             continue;
         }
-        let [x, y, z] = list.objects[jet].position;
-        let layer = list.objects[jet].layer;
-        if z - crate::ai::clipped_layer_height(&list.bridges, &list.pathfinder, ctx, x, y, layer)?
-            > 0.0
+        if crate::ai::height_above_terrain(list, ctx, jet)? > 0.0
             && !crate::ai::jet::is_takeoff_or_landing_in_progress(list, jet)
         {
             continue;

@@ -84,21 +84,16 @@ pub(crate) fn is_significantly_above_terrain(
     ctx: &NewObjectContext<'_>,
     object: usize,
 ) -> bool {
-    let [x, y, z] = list.objects[object].position;
-    // `Object::calculateHeightAboveTerrain` resolves the object's layer.
-    // A vertical bridge plane leaves retail's intersection fraction
-    // uninitialized; the port's clipped bridge height stops there, and
-    // this predicate falls back to the ground in that degenerate case.
-    let layer = crate::ai::clipped_layer_height(
-        &list.bridges,
-        &list.pathfinder,
-        ctx,
-        x,
-        y,
-        list.objects[object].layer,
-    )
-    .unwrap_or_else(|_| ground_height(ctx.terrain, x, y));
-    z - layer > -(3.0 * 3.0) * ctx.minefield.gravity
+    // `Object::calculateHeightAboveTerrain` resolves the object's layer,
+    // and `Thing` caches the result. A vertical bridge plane leaves
+    // retail's intersection fraction uninitialized; the port's clipped
+    // bridge height stops there, and this predicate falls back to the
+    // ground in that degenerate case.
+    let height = crate::ai::height_above_terrain(list, ctx, object).unwrap_or_else(|_| {
+        let [x, y, z] = list.objects[object].position;
+        z - ground_height(ctx.terrain, x, y)
+    });
+    height > -(3.0 * 3.0) * ctx.minefield.gravity
 }
 
 /// `Object::isMobile`.

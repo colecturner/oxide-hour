@@ -473,12 +473,9 @@ fn can_enter_airfield(
     {
         return Ok(false);
     }
-    let [x, y, z] = o.position;
     // `Object::isAboveTerrain` measures against `getLayerHeight` clipped to
     // the object's layer.
-    if z - crate::ai::clipped_layer_height(&list.bridges, &list.pathfinder, ctx, x, y, o.layer)?
-        <= 0.0
-    {
+    if crate::ai::height_above_terrain(list, ctx, object)? <= 0.0 {
         return Ok(false);
     }
     if controlling_player(list, ctx, object) != controlling_player(list, ctx, target) {

@@ -469,16 +469,7 @@ fn handle_objects_on_bridge_on_die(
         // `Object::isAboveTerrain` measures against the layer the object is
         // on, so a unit at the deck's height is not above it; measuring the
         // ground would skip everything standing on the bridge.
-        let above_terrain = pos[2]
-            - crate::ai::clipped_layer_height(
-                &list.bridges,
-                &list.pathfinder,
-                ctx,
-                pos[0],
-                pos[1],
-                other_layer,
-            )?
-            > 0.0;
+        let above_terrain = crate::ai::height_above_terrain(list, ctx, other)? > 0.0;
         if above_terrain
             || pos[2] < low_z
             || !point_inside_area_2d(pos, &polygon)

@@ -181,7 +181,7 @@ pub(crate) fn update(
             continue;
         }
         let them = &list.objects[other];
-        let [ox, oy, oz] = them.position;
+        let [ox, oy, _] = them.position;
         let dist_sqr = (ox - x) * (ox - x) + (oy - y) * (oy - y);
         if dist_sqr > range_sqr {
             continue;
@@ -198,17 +198,7 @@ pub(crate) fn update(
             }
             continue;
         }
-        if oz
-            - crate::ai::clipped_layer_height(
-                &list.bridges,
-                &list.pathfinder,
-                ctx,
-                ox,
-                oy,
-                them.layer,
-            )?
-            > 0.0
-        {
+        if crate::ai::height_above_terrain(list, ctx, other)? > 0.0 {
             continue;
         }
         shall_detonate = true;

@@ -820,6 +820,7 @@ pub fn place_map_objects(
         made.orientation = angle;
         made.rotation = Some(map_object_rotation(angle));
         made.position = position;
+        made.altitude_cache.set(None);
         if position.iter().any(|p| p.abs() > 0.01) {
             set_trigger_area_flags_for_change_in_position(list, ctx, created)?;
             set_off_map(list, ctx, created);
@@ -899,6 +900,7 @@ pub fn place_map_objects(
             made.orientation = angle;
             made.rotation = Some(map_object_rotation(angle));
             made.position = position;
+            made.altitude_cache.set(None);
         }
         // setOrientation and setPosition move a payload's riders with it,
         // and the position puts a unit on the pathfinder's cells.

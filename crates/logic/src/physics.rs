@@ -1687,15 +1687,10 @@ pub(crate) fn update(
         }
         ModuleKind::Helper(_) => false,
     });
-    let start_height = o.position[2]
-        - crate::ai::clipped_layer_height(
-            &list.bridges,
-            &list.pathfinder,
-            ctx,
-            o.position[0],
-            o.position[1],
-            o.layer,
-        )?;
+    // `isAboveTerrain` and `isSignificantlyAboveTerrain` read the height
+    // `Thing` caches: what it was when last asked since the object moved,
+    // even if the terrain under it has been flattened since.
+    let start_height = crate::ai::height_above_terrain(list, ctx, object)?;
     let airborne_at_start = start_height > 0.0;
     let held = o.disabled_mask & DISABLED_HELD != 0;
     let significantly_above = start_height > -(3.0 * 3.0) * globals.gravity;
@@ -1888,6 +1883,7 @@ pub(crate) fn update(
         crate::death::kill(list, ctx, object)?;
     }
     let airborne_at_end;
+    let end_height;
     let landed;
     let mut falling_damage = None;
     let splat;
@@ -1918,17 +1914,22 @@ pub(crate) fn update(
         if bounce_force > 0.0 && p.flags & ALLOW_BOUNCE != 0 {
             p.accel[2] += bounce_force * (1.0 / mass);
         }
-        let end_pos = if held { pos } else { new_pos };
-        airborne_at_end = end_pos[2]
-            - crate::ai::clipped_layer_height(
-                &list.bridges,
-                &list.pathfinder,
-                ctx,
-                end_pos[0],
-                end_pos[1],
-                layer,
-            )?
-            > 0.0;
+        // A held object was not moved: its cached height stands. Otherwise
+        // `setTransformMatrix` dropped it and this asks anew.
+        end_height = if held {
+            start_height
+        } else {
+            new_pos[2]
+                - crate::ai::clipped_layer_height(
+                    &list.bridges,
+                    &list.pathfinder,
+                    ctx,
+                    new_pos[0],
+                    new_pos[1],
+                    layer,
+                )?
+        };
+        airborne_at_end = end_height > 0.0;
         // Compared with last frame, since something holding the object may have
         // moved it. The speed tells how far it fell (v = sqrt(2*g*h)); a steep
         // fall hurts unless it is a projectile, and going down hills does not.
@@ -1975,6 +1976,8 @@ pub(crate) fn update(
         list.objects[object].rotation = Some(rotation);
         let angle = iron_dunes_core::fast_math::x87_atan2(s, c);
         set_transform(list, ctx, object, new_pos, angle)?;
+        // `airborneAtEnd` is asked after the transform is set, and caches.
+        list.objects[object].altitude_cache.set(Some(end_height));
     }
     if landed {
         // Object::onCollide with the ground: of the collide modules, only a

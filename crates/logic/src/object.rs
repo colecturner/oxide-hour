@@ -158,6 +158,10 @@ pub struct Object {
     /// `m_safeOcclusionFrame`.
     pub safe_occlusion_frame: u32,
     pub position: [f32; 3],
+    /// `Thing::m_cachedAltitudeAboveTerrain` while `VALID_ALTITUDE_TERRAIN`
+    /// is set: the height above the terrain as it was when last asked
+    /// since the position was set. Flattened terrain does not drop it.
+    pub altitude_cache: std::cell::Cell<Option<f32>>,
     /// `m_formationID`: the user formation the object belongs to, or
     /// [`NO_FORMATION_ID`].
     pub formation_id: FormationId,
@@ -783,6 +787,7 @@ pub fn new_object(
             .is_none_or(|e| e.objects_should_receive_difficulty_bonus),
         safe_occlusion_frame: ctx.frame.wrapping_add(thing.occlusion_delay),
         position: [0.0; 3],
+        altitude_cache: std::cell::Cell::new(None),
         formation_id: NO_FORMATION_ID,
         formation_offset: [0.0; 2],
         off_map: false,
@@ -1344,6 +1349,8 @@ pub fn set_position(
     }
     let old = object.position;
     object.position = pos;
+    // The cached altitude is dropped; `setOrientation` keeps it.
+    object.altitude_cache.set(None);
     let angle = object.orientation;
     react_to_transform_change(list, ctx, index, old, angle)
 }
@@ -1402,6 +1409,7 @@ pub(crate) fn set_transform_matrix(
         [r[2][0], r[2][1], r[2][2]],
     ]);
     object.position = m.translation();
+    object.altitude_cache.set(None);
     object.orientation = m.z_rotation();
     react_to_transform_change(list, ctx, index, old, old_angle)
 }
@@ -1418,6 +1426,7 @@ pub(crate) fn set_transform(
     let object = &mut list.objects[index];
     let (old, old_angle) = (object.position, object.orientation);
     object.position = pos;
+    object.altitude_cache.set(None);
     object.orientation = angle;
     react_to_transform_change(list, ctx, index, old, old_angle)
 }

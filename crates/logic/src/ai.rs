@@ -2011,6 +2011,26 @@ pub(crate) fn highest_layer_for_destination(
     Ok(best_layer)
 }
 
+/// `Thing::getHeightAboveTerrain` of an object: its height above its
+/// layer (`Object::calculateHeightAboveTerrain`), cached until its position
+/// is set again. `isAboveTerrain` and `isSignificantlyAboveTerrain` read
+/// this, so they keep the height from before the terrain under a unit was
+/// flattened or its layer changed, until it next moves.
+pub(crate) fn height_above_terrain(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> io::Result<f32> {
+    let o = &list.objects[object];
+    if let Some(height) = o.altitude_cache.get() {
+        return Ok(height);
+    }
+    let [x, y, z] = o.position;
+    let height = z - clipped_layer_height(&list.bridges, &list.pathfinder, ctx, x, y, o.layer)?;
+    o.altitude_cache.set(Some(height));
+    Ok(height)
+}
+
 /// `W3DTerrainLogic::getLayerHeight`, clipped: the ground's height, or
 /// the layer's where the point is on its wall, or on a bridge of its
 /// and above the ground.

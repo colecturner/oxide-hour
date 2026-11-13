@@ -8986,6 +8986,35 @@ validation are not ported.
      with the same one-cell detour). First mismatch: Golden 53200 (recorded
      53235) → 55200 (recorded 55234). 366648 (13501 frames) and 00-03-45
      (20866) still complete.
+284. Height above the terrain is cached until the object moves.
+     `Thing::getHeightAboveTerrain` computes
+     `Object::calculateHeightAboveTerrain` (the position's z less
+     `getLayerHeight` on the object's layer) once and keeps it in
+     `m_cachedAltitudeAboveTerrain` while `VALID_ALTITUDE_TERRAIN` is set.
+     `isAboveTerrain` and `isSignificantlyAboveTerrain` read it.
+     `setPosition` and `setTransformMatrix` clear the flag. `setOrientation`
+     keeps it, and `setPositionZ` adjusts it by the change in z. Nothing
+     clears it when the terrain under the object changes, for example when
+     `flattenTerrain` lowers the ground for a new structure, or when the
+     object's layer changes. The port measured the height afresh at each
+     check. In 15-07-24, missile defender 25192 stood still on the ground,
+     and at 36418 the terrain under it dropped by 1.25. Retail's physics
+     update still saw the cached height of 0: the unit was not significantly
+     above the terrain, so it took lateral friction. Then the ground slam
+     put it back on the lowered ground with a z velocity of −0.0711. The
+     port saw 1.25 > 0.64, treated the unit as airborne, skipped the legs'
+     motive force and friction, and ended the frame at a different x and y.
+     Its transform CRC differed at 36419. The port now keeps
+     `Object::altitude_cache`, which `set_position`, `set_transform_matrix`
+     and `set_transform` clear, and `ai::height_above_terrain` fills it. The
+     physics update's `airborneAtStart` and `airborneAtEnd` (end: after the
+     new transform, which recaches), `isSignificantlyAboveTerrain`, and the
+     `isAboveTerrain` sites read it: bridge damage, demo trap, flight deck,
+     parking place, capture, slow death, crate collide, and jet guard/combat
+     drop. Locomotion's `heightAboveSurface` calls `getLayerHeight`
+     directly, so it stays uncached. 15-07-24's first recorded mismatch
+     moves from 36500 (recorded 36511) to none: it replays to the end (85582
+     frames, 855 CRC checks, no mismatch).
 
 ## Evidence and limitations
 
