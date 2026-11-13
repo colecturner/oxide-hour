@@ -36,6 +36,7 @@ pub mod flammable;
 pub mod flight_deck;
 pub mod frame;
 mod frame_updates;
+pub mod fx_events;
 pub mod game_logic;
 pub mod heal;
 pub mod horde;

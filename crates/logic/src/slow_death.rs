@@ -301,19 +301,34 @@ fn do_phase_stuff(
     if d.mask_of_loaded_effects == 0 {
         return Ok(());
     }
+    let cause = crate::fx_events::FxCause::SlowDeath { phase };
     let size = d.fx[phase].len();
     if size > 0 {
-        ctx.random.inclusive_i32(0, size as i32 - 1);
+        let index = ctx.random.inclusive_i32(0, size as i32 - 1) as usize;
+        // `FXList::doFXObj(fxl, getObject())`.
+        crate::fx_events::record_fx_obj(list, ctx, d.fx[phase][index], cause, object, index);
     }
     let size = d.ocls[phase].len();
     if size > 0 {
         let index = ctx.random.inclusive_i32(0, size as i32 - 1) as usize;
+        list.fx_events.push(crate::fx_events::FxEvent::Ocl {
+            ocl: d.ocls[phase][index],
+            cause,
+            primary: list.objects[object].id,
+            index,
+        });
         crate::ocl::create(list, ctx, d.ocls[phase][index], object, None, 0)?;
     }
     let size = d.weapons[phase].len();
     if size > 0 {
         let index = ctx.random.inclusive_i32(0, size as i32 - 1) as usize;
         if let Some(key) = d.weapons[phase][index] {
+            list.fx_events.push(crate::fx_events::FxEvent::PhaseWeapon {
+                weapon: key,
+                cause,
+                primary: list.objects[object].id,
+                index,
+            });
             let weapons = ctx.weapons;
             let template = weapons.get(key).expect("a weapon's template");
             crate::weapon::fire_temp_weapon_at_self(list, ctx, object, template)?;

@@ -1046,6 +1046,8 @@ pub fn update_frame(
     ctx: &mut NewObjectContext<'_>,
     hooks: Option<&mut FrameHooks<'_>>,
 ) -> io::Result<()> {
+    // The client's record holds one frame's effects.
+    list.fx_events.clear();
     crate::script_engine::update(list, ctx)?;
     // Time frozen by a script: nothing else runs, and the frame stays.
     if list.scripts.as_ref().is_some_and(|e| e.freeze_by_script) {

@@ -1519,6 +1519,29 @@ fn fire_template(
             return Ok(());
         }
     }
+    // The firer's drawable gets the weapon's fire (or detonation) FX for
+    // its veterancy (`handleWeaponFireFX`); the client's record.
+    {
+        let vet = list.objects[source].veterancy_level;
+        let fxs = if shot.is_projectile_detonation {
+            &template.projectile_detonate_fxs
+        } else {
+            &template.fire_fxs
+        };
+        let target = match victim {
+            Some(v) => crate::physics::center_position(&list.objects[v]),
+            None => victim_pos,
+        };
+        list.fx_events.push(crate::fx_events::FxEvent::WeaponFx {
+            weapon: template.name_key,
+            fx: fxs.get(vet).copied().flatten(),
+            source: source_id,
+            slot: shot.wslot,
+            source_position: source_pos,
+            target,
+            projectile_detonation: shot.is_projectile_detonation,
+        });
+    }
     let ocls = if shot.is_projectile_detonation {
         &template.projectile_detonation_ocl_names
     } else {

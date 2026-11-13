@@ -1171,6 +1171,15 @@ pub(crate) fn on_die(
     info: &DamageInfo,
     out: DamageOut,
 ) -> io::Result<()> {
+    // The client's record of the death and its type.
+    let death = crate::fx_events::FxEvent::Death {
+        object: list.objects[object].id,
+        template: list.objects[object].template,
+        death_type: info.death_type,
+        position: list.objects[object].position,
+        player: controlling_player(list, ctx, object),
+    };
+    list.fx_events.push(death);
     // Already dying, so nothing more to do for the death it causes.
     crate::sticky_bomb::check_and_detonate(list, ctx, object, None)?;
     let o = &list.objects[object];
@@ -1297,6 +1306,9 @@ pub(crate) fn on_die(
         }
         if let Some(ModuleData::ProductionUpdate(_)) = module_data(list, ctx, object, module) {
             crate::production::cancel_and_refund_all_production(list, ctx, object, module);
+        }
+        if let Some(ModuleData::FxListDie(d)) = module_data(list, ctx, object, module) {
+            fx_list_die(list, ctx, object, module, d, info);
         }
         if let Some(ModuleData::InstantDeath(d)) = module_data(list, ctx, object, module) {
             instant_death(list, ctx, object, d, info)?;
@@ -1439,7 +1451,9 @@ fn instant_death(
         crate::ai::mark_as_dead(list, ctx, object, ai);
     }
     if !d.fx.is_empty() {
-        ctx.random.inclusive_i32(0, d.fx.len() as i32 - 1);
+        let pick = ctx.random.inclusive_i32(0, d.fx.len() as i32 - 1) as usize;
+        let cause = crate::fx_events::FxCause::InstantDeath;
+        crate::fx_events::record_fx_obj(list, ctx, d.fx[pick], cause, object, pick);
     }
     if !d.ocls.is_empty() {
         let pick = ctx.random.inclusive_i32(0, d.ocls.len() as i32 - 1) as usize;
@@ -1525,6 +1539,48 @@ pub(crate) fn build_non_dup_random_index_list(
     indices
 }
 
+/// `FXListDie::onDie`, for the client's record only: an active upgrade
+/// (`InitiallyActive` gives itself its upgrade), no conflicting upgrade
+/// on the object or its player, an applicable death, then `doFXObj` with
+/// `OrientToObject`, else `doFXPos` at the object.
+fn fx_list_die(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    d: &iron_dunes_data::module::FxListDieModuleData,
+    info: &DamageInfo,
+) {
+    let executed = list.objects[object].modules[module]
+        .upgrade
+        .as_ref()
+        .is_some_and(|u| u.executed);
+    if !(d.initially_active || executed) || !is_die_applicable(list, object, &d.die.die_mux, info) {
+        return;
+    }
+    // By name, so that no name is keyed here.
+    let conflicting = d
+        .upgrade_mux
+        .conflicting_upgrade_names
+        .iter()
+        .filter_map(|n| ctx.upgrades.templates.iter().find(|t| &t.name == n))
+        .fold(0, |mask, t| mask | crate::upgrade::template_mask(t));
+    let player = controlling_player(list, ctx, object);
+    let have =
+        list.objects[object].upgrades_completed | ctx.players.players[player].upgrades_completed;
+    if have & conflicting != 0 {
+        return;
+    }
+    let cause = crate::fx_events::FxCause::FxListDie;
+    if d.orient_to_object {
+        crate::fx_events::record_fx_obj(list, ctx, d.default_death_fx, cause, object, 0);
+    } else {
+        let o = &list.objects[object];
+        let (position, orientation) = (o.position, o.orientation);
+        crate::fx_events::record_fx_pos(list, d.default_death_fx, cause, position, orientation, 0);
+    }
+}
+
 /// `StructureCollapseUpdate::doPhaseStuff`: one or more of the phase's FX
 /// lists and OCLs, chosen without duplicates. An FX list is the client's,
 /// but its choice still draws from the logic random stream, as the
@@ -1541,7 +1597,14 @@ fn structure_collapse_do_phase(
     let size = d.fxs[phase].len();
     if size > 0 {
         let count = d.fx_count[phase] as usize;
-        build_non_dup_random_index_list(ctx, size, count);
+        let indices = build_non_dup_random_index_list(ctx, size, count);
+        // `FXList::doFXPos(fxl, target)` for each.
+        let cause = crate::fx_events::FxCause::StructureCollapse { phase };
+        let orientation = list.objects[object].orientation;
+        for index in indices {
+            let fx = d.fxs[phase][index];
+            crate::fx_events::record_fx_pos(list, fx, cause, target, orientation, index);
+        }
     }
     let size = d.ocls[phase].len();
     if size > 0 {
@@ -1549,6 +1612,12 @@ fn structure_collapse_do_phase(
         let indices = build_non_dup_random_index_list(ctx, size, count);
         let orientation = list.objects[object].orientation;
         for index in indices {
+            list.fx_events.push(crate::fx_events::FxEvent::Ocl {
+                ocl: d.ocls[phase][index],
+                cause: crate::fx_events::FxCause::StructureCollapse { phase },
+                primary: list.objects[object].id,
+                index,
+            });
             crate::ocl::create_at(
                 list,
                 ctx,

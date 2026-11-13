@@ -299,6 +299,8 @@ pub struct ObjectList {
     pub money_crate_boost_upgrade: Option<Option<crate::upgrade::UpgradeMask>>,
     /// `m_objectsToDestroy`.
     pub objects_to_destroy: Vec<usize>,
+    /// The effects the last frame asked of the client (not game state).
+    pub fx_events: crate::fx_events::FxEvents,
     /// `BuildAssistant::m_sellList`, newest first: a structure enters the
     /// front and leaves when sold or gone.
     pub sell_list: Vec<SellInfo>,
@@ -362,6 +364,7 @@ impl Default for ObjectList {
             morale_upgrades: None,
             money_crate_boost_upgrade: None,
             objects_to_destroy: Vec::new(),
+            fx_events: crate::fx_events::FxEvents::default(),
             sell_list: Vec::new(),
             sell_percentage: 1.0,
             group_move_click_to_gather_factor: 1.0,
