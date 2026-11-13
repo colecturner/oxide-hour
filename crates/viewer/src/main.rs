@@ -97,7 +97,7 @@ microphone over --at (default: following the latest sound out of earshot),
 and prints each second's peak and RMS level. --live also plays it.
 
   iron-dunes-viewer play [--map <name>] [--faction <F>] [--ai-faction <F>]
-      [--difficulty easy|normal|hard] [--seed <n>] [--speed <x>]
+      [--difficulty easy|normal|hard] [--opponents <1-7>] [--seed <n>] [--speed <x>]
       [--autotest <frames>] [--game-test <frames>] [--screenshot <file.png>]
       [--debug-kill-enemy <frame>] [--generals-shot <frame>]
       [--no-audio] [--no-music] [--audio-wav <file.wav>]
@@ -215,6 +215,7 @@ fn parse_play(args: &[String]) -> Result<play::PlayArgs, String> {
         map: None,
         faction: "FactionAmerica".into(),
         ai_faction: "FactionAmerica".into(),
+        opponents: 1,
         difficulty: 2,
         seed: 0,
         speed: 1.0,
@@ -255,6 +256,7 @@ fn parse_play(args: &[String]) -> Result<play::PlayArgs, String> {
             "--map" => parsed.map = Some(value.clone()),
             "--faction" => parsed.faction = value.clone(),
             "--ai-faction" => parsed.ai_faction = value.clone(),
+            "--opponents" => parsed.opponents = (number(args, i)? as usize).clamp(1, 7),
             "--difficulty" => {
                 parsed.difficulty = match value.as_str() {
                     "easy" => 0,

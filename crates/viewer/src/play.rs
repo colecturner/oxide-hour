@@ -125,6 +125,9 @@ pub struct PlayArgs {
     pub map: Option<String>,
     pub faction: String,
     pub ai_faction: String,
+    /// The setup's computer players by default, from slot 1 on (for a
+    /// scripted busy game).
+    pub opponents: usize,
     /// `skirmishDifficulty`: 0 easy, 1 normal, 2 hard.
     pub difficulty: i32,
     pub seed: u32,
@@ -5071,6 +5074,7 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
             args.difficulty,
             args.seed,
         )
+        .with_opponents(args.opponents)
     });
     // The menus and the saved options, whose volumes the game's audio
     // starts at.

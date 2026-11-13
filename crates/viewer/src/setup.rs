@@ -239,6 +239,15 @@ fn tick_count() -> u32 {
 }
 
 impl Setup {
+    /// The defaults with slot 1's computer copied into the next
+    /// `count - 1` slots, for a scripted game of more players.
+    pub fn with_opponents(mut self, count: usize) -> Self {
+        for i in 2..=count.min(MAX_SLOTS - 1) {
+            self.slots[i] = self.slots[1].clone();
+        }
+        self
+    }
+
     /// The multiplayer maps of two or more players from `MapCache.ini`,
     /// named as the game names them, the layouts and the defaults: the
     /// local player in slot 0 with `faction`, a computer of `difficulty`
@@ -1315,6 +1324,17 @@ mod tests {
         assert_eq!(info.slots[1].team_number, 0);
         assert_eq!(choice.fps, 30);
         assert!(s.starting);
+    }
+
+    #[test]
+    fn more_opponents_copy_slot_one_and_leave_the_rest_closed() {
+        let s = setup().with_opponents(3);
+        for i in 1..=3 {
+            assert_eq!(s.slots[i], s.slots[1], "slot {i}");
+        }
+        assert_eq!(s.slots[1].state, SlotState::MedAi);
+        assert_eq!(s.slots[4].state, SlotState::Closed);
+        assert_eq!(setup().with_opponents(1).slots[2].state, SlotState::Closed);
     }
 
     #[test]
