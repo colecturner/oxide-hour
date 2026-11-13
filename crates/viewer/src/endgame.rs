@@ -7,8 +7,8 @@
 //! which open `Menus/Victorious.wnd` or `Menus/Defeat.wnd`: a blue panel
 //! holding the `Victorious` or `Defeated` image, laid out at its
 //! `CREATIONRESOLUTION` and scaled to the screen (`parseScreenRect`), each
-//! window drawn by `W3DGameWinDefaultDraw`. Retail's score screen follows;
-//! this port has no `ScoreKeeper` yet, so a line says how to leave instead.
+//! window drawn by `W3DGameWinDefaultDraw`. When the end-game timer
+//! runs out, the score screen (`crate::score`) takes its place.
 
 use crate::controlbar::ImageLoader;
 use crate::hud::{HudFrame, ImageRef};
@@ -49,7 +49,7 @@ pub fn outcome(single_alliance_remaining: bool, human_defeated: bool) -> Option<
 }
 
 /// `GAME_COLOR_UNDEFINED`: white at zero alpha.
-const COLOR_UNDEFINED: [u8; 4] = [255, 255, 255, 0];
+pub(crate) const COLOR_UNDEFINED: [u8; 4] = [255, 255, 255, 0];
 
 /// One `WINDOW` of a `.wnd` script, as the default draw needs it.
 #[derive(Debug, Clone, PartialEq)]
@@ -66,6 +66,18 @@ pub struct WndWindow {
     pub image: Option<Vec<u8>>,
     pub color: [u8; 4],
     pub border: [u8; 4],
+    /// `NAME`, `WINDOWTYPE` and `WIN_STATUS_HIDDEN`.
+    pub name: String,
+    pub kind: String,
+    pub hidden: bool,
+    /// `TEXT` (a string label, or the text itself), `TEXTCOLOR`'s
+    /// `ENABLED` colour, `STATICTEXTDATA`'s `CENTERED` and the font size.
+    pub text: String,
+    pub text_color: [u8; 4],
+    pub centered: bool,
+    pub font_size: i32,
+    /// Every `ENABLEDDRAWDATA` image, `None` for `NoImage`.
+    pub images: Vec<Option<Vec<u8>>>,
 }
 
 /// The numbers after `key:` in a statement.
@@ -89,6 +101,13 @@ fn colour(values: &[i32]) -> [u8; 4] {
     }
 }
 
+/// The text between a statement's first pair of quotes.
+fn quoted(v: &str) -> String {
+    let mut parts = v.split('"');
+    parts.next();
+    parts.next().unwrap_or("").to_string()
+}
+
 /// The windows of a `.wnd` script, parents before their children.
 pub fn parse_wnd(text: &str) -> Vec<WndWindow> {
     let mut windows = Vec::new();
@@ -107,6 +126,14 @@ pub fn parse_wnd(text: &str) -> Vec<WndWindow> {
                     image: None,
                     color: COLOR_UNDEFINED,
                     border: COLOR_UNDEFINED,
+                    name: String::new(),
+                    kind: String::new(),
+                    hidden: false,
+                    text: String::new(),
+                    text_color: COLOR_UNDEFINED,
+                    centered: false,
+                    font_size: 0,
+                    images: Vec::new(),
                 });
                 continue;
             }
@@ -146,7 +173,26 @@ pub fn parse_wnd(text: &str) -> Vec<WndWindow> {
                 .collect();
             w.enabled = flags.contains(&"ENABLED");
             w.image_status = flags.contains(&"IMAGE");
+            w.hidden = flags.contains(&"HIDDEN");
+        } else if let Some(v) = s.strip_prefix("NAME =") {
+            w.name = quoted(v);
+        } else if let Some(v) = s.strip_prefix("WINDOWTYPE =") {
+            w.kind = v.trim().trim_end_matches(';').trim().to_string();
+        } else if let Some(v) = s.strip_prefix("TEXT =") {
+            w.text = quoted(v);
+        } else if s.starts_with("TEXTCOLOR =") {
+            w.text_color = colour(&numbers_after(s, "ENABLED:"));
+        } else if s.starts_with("STATICTEXTDATA =") {
+            w.centered = numbers_after(s, "CENTERED:") == [1];
+        } else if s.starts_with("FONT =") {
+            w.font_size = numbers_after(s, "SIZE:").first().copied().unwrap_or(0);
         } else if let Some(data) = s.strip_prefix("ENABLEDDRAWDATA =") {
+            w.images = data
+                .split("IMAGE:")
+                .skip(1)
+                .map(|r| r.split(',').next().unwrap_or("").trim())
+                .map(|n| (!n.is_empty() && n != "NoImage").then(|| n.as_bytes().to_vec()))
+                .collect();
             let image = data
                 .trim()
                 .strip_prefix("IMAGE:")
@@ -197,13 +243,18 @@ impl EndScreen {
     }
 }
 
-fn rgba(c: [u8; 4]) -> [f32; 4] {
+pub(crate) fn rgba(c: [u8; 4]) -> [f32; 4] {
     c.map(|v| f32::from(v) / 255.0)
 }
 
 /// `W3DGameWinDefaultDraw` of an enabled, unhilited window: its image, or
 /// its border and its fill one pixel inside.
-fn draw_window(frame: &mut HudFrame, w: &WndWindow, image: Option<&ImageRef>, r: [i32; 4]) {
+pub(crate) fn draw_window(
+    frame: &mut HudFrame,
+    w: &WndWindow,
+    image: Option<&ImageRef>,
+    r: [i32; 4],
+) {
     let [x0, y0, x1, y1] = r.map(|v| v as f32);
     let (cw, ch) = (x1 - x0, y1 - y0);
     if w.image_status {

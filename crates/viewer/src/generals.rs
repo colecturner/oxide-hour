@@ -63,6 +63,12 @@ impl Text {
         found.then(|| String::from_utf16_lossy(&text).replace('&', ""))
     }
 
+    /// `GameText::fetch` as a window shows it: the text, or the missing
+    /// label's stand-in.
+    pub fn fetch_shown(&self, label: &[u8]) -> String {
+        String::from_utf16_lossy(&self.0.fetch(label).0)
+    }
+
     /// The label's text as it is, or `None` when the label is missing.
     pub fn fetch_raw(&self, label: &[u8]) -> Option<String> {
         if label.is_empty() {

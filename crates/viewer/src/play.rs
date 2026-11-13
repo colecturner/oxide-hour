@@ -59,6 +59,7 @@ use crate::power;
 use crate::radar::{self, Blip, RadarShroud};
 use crate::render3d::{look_at, mul, perspective, BoxInstance, ObjectLights, Renderer};
 use crate::responses::{Voice, VoiceEcho, VoicePlayer};
+use crate::score;
 use crate::terrain3d::{build_mesh, Atlas, Mesh, Tiles};
 use crate::watch3d::{
     play_camera_defaults, play_lights, play_standing_water, play_water, PlayDrawn, PlayScene,
@@ -113,8 +114,11 @@ const IDENTITY: [f32; 16] = [
 /// `GameData.ini`'s `KeyboardCameraRotateSpeed`.
 const KEYBOARD_CAMERA_ROTATE_SPEED: f32 = 0.1;
 
-/// Logic frames run on after the game is decided (3 seconds).
-const END_GRACE: u32 = 90;
+/// Logic frames run on after the game is decided: `doVictory` and
+/// `doDefeat` start the end-game timer at `FRAMES_TO_SHOW_WIN_LOSE_MESSAGE`
+/// (`ScriptEngine.cpp:133`), and when it runs out `clearGameData` pushes
+/// the score screen.
+const END_GRACE: u32 = 120;
 
 pub struct PlayArgs {
     pub map: Option<String>,
@@ -278,6 +282,9 @@ struct Snapshot {
     power: (i32, i32),
     power_bar: Option<Arc<power::PowerBar>>,
     anims: Arc<anim2d::Library>,
+    /// `ScoreScreen.wnd` and its rows, once the game is over.
+    score_screen: Option<Arc<score::ScoreScreen>>,
+    scores: Vec<score::Row>,
     placement: Option<Answer>,
     /// `Player::hasRadar` for the human.
     has_radar: bool,
@@ -374,6 +381,7 @@ fn object_tip(
     human: usize,
     id: ObjectId,
     text: &generals::Text,
+    names: &[String],
 ) -> Option<mouse_tip::ObjectTip> {
     let o = &list.objects[list.find(id)?];
     let thing = &ctx.things.templates[o.template];
@@ -400,7 +408,7 @@ fn object_tip(
         .and_then(|t| ctx.player_templates.templates.get(t))
         .is_some_and(|t| t.playable_side);
     let tooltip = if playable {
-        format!("{str}\n{}", String::from_utf16_lossy(&player.display_name))
+        format!("{str}\n{}", player_name(names, who))
     } else {
         str
     };
@@ -542,6 +550,12 @@ struct Loaders {
     ammo_place: icons::AmmoPipPlace,
     /// The `Anim2D` icon templates.
     anims: Arc<anim2d::Library>,
+    /// The computer's `skirmishDifficulty`, which names its slot.
+    difficulty: i32,
+    /// Each player's name as the game shows it, made on the first frame.
+    names: Option<Vec<String>>,
+    /// `ScoreScreen.wnd`, loaded when the game ends.
+    score_screen: Option<Option<Arc<score::ScoreScreen>>>,
     /// The human's side's power meter, loaded on the first frame.
     power_bar: Option<Option<Arc<power::PowerBar>>>,
     /// Each outcome's window, loaded when the game ends.
@@ -575,6 +589,18 @@ fn snapshot(
     let huge_vehicle = kind_bit("HUGE_VEHICLE");
     let no_heal_icon = kind_bit("NO_HEAL_ICON");
     let place = loaders.ammo_place;
+    if loaders.names.is_none() {
+        let names = player_names(
+            ctx,
+            frame.human,
+            frame.computer,
+            loaders.difficulty,
+            &loaders.text,
+        );
+        loaders.names = Some(names);
+    }
+    let names = loaders.names.clone().unwrap_or_default();
+    let names = &names;
     let human = ctx.players.players.get(frame.human);
     let mut objects = Vec::new();
     let mut computer = Vec::new();
@@ -794,8 +820,20 @@ fn snapshot(
         .enumerate()
         .take(ctx.players.player_count)
         .filter(|(i, _)| ctx.players.is_defeated.get(*i).copied().unwrap_or(false))
-        .map(|(i, p)| (i, String::from_utf16_lossy(&p.display_name)))
+        .map(|(i, _)| (i, player_name(names, i)))
         .collect();
+    let score_screen = outcome.and_then(|_| {
+        let (images, text) = (&mut loaders.images, &loaders.text);
+        loaders
+            .score_screen
+            .get_or_insert_with(|| score::ScoreScreen::load(fs, images, text).map(Arc::new))
+            .clone()
+    });
+    let scores = if score_screen.is_some() {
+        score_rows(ctx, names, &mut loaders.images, fs)
+    } else {
+        Vec::new()
+    };
     Snapshot {
         home,
         hero,
@@ -826,8 +864,109 @@ fn snapshot(
         power,
         power_bar,
         anims: loaders.anims.clone(),
+        score_screen,
+        scores,
         placement,
     }
+}
+
+/// `getPlayerDisplayName` as a retail skirmish sets it from its slots
+/// (`GameSlot::setState`): the human's `SkirmishPreferences::getUserName`,
+/// which without a `Skirmish.ini` is the machine's name
+/// (`IPEnumeration::getMachineName`), and the computer's `GUI:EasyAI`,
+/// `GUI:MediumAI` or `GUI:HardAI`. Other players keep their own.
+fn player_names(
+    ctx: &NewObjectContext<'_>,
+    human: usize,
+    computer: usize,
+    difficulty: i32,
+    text: &generals::Text,
+) -> Vec<String> {
+    ctx.players
+        .players
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            if i == human {
+                machine_name().unwrap_or_else(|| String::from_utf16_lossy(&p.display_name))
+            } else if i == computer {
+                let label: &[u8] = match difficulty {
+                    0 => b"GUI:EasyAI",
+                    2 => b"GUI:HardAI",
+                    _ => b"GUI:MediumAI",
+                };
+                text.fetch_shown(label)
+            } else {
+                String::from_utf16_lossy(&p.display_name)
+            }
+        })
+        .collect()
+}
+
+/// `gethostname`, trimmed; `None` when it is empty or unreadable.
+fn machine_name() -> Option<String> {
+    let name = std::fs::read_to_string("/proc/sys/kernel/hostname")
+        .ok()
+        .or_else(|| std::env::var("HOSTNAME").ok())
+        .or_else(|| std::env::var("COMPUTERNAME").ok())?;
+    let name = name.trim().to_string();
+    (!name.is_empty()).then_some(name)
+}
+
+fn player_name(names: &[String], player: usize) -> String {
+    names.get(player).cloned().unwrap_or_default()
+}
+
+/// `grabMultiPlayerInfo`'s players: each `player<n>` slot's score, name,
+/// colour and side icon, and `populatePlayerInfo`'s counts. The slot is
+/// found by its name key (`findPlayerWithNameKey`), which keeps the slot's
+/// name after a computer's `m_playerName` becomes its qualified skirmish
+/// side (`Player::initFromDict`); the key is read back, not made, so the
+/// logic's name keys are left alone.
+fn score_rows(
+    ctx: &NewObjectContext<'_>,
+    names: &[String],
+    images: &mut ImageLoader,
+    fs: &mut FileSystem,
+) -> Vec<score::Row> {
+    let mut rows = Vec::new();
+    for slot in 0..score::MAX_SLOTS {
+        let wanted = format!("player{slot}");
+        let Some((index, p)) = ctx
+            .players
+            .players
+            .iter()
+            .enumerate()
+            .take(ctx.players.player_count)
+            .find(|(_, p)| ctx.name_keys.key_to_name(p.name_key) == Some(wanted.as_bytes()))
+        else {
+            continue;
+        };
+        let k = &p.score_keeper;
+        let side_icon = p
+            .template
+            .and_then(|t| ctx.player_templates.templates.get(t))
+            .and_then(|t| images.find(fs, &t.side_icon_image));
+        let c = p.color;
+        rows.push(score::Row {
+            slot,
+            name: player_name(names, index),
+            colour: [(c >> 16) as u8, (c >> 8) as u8, c as u8, (c >> 24) as u8],
+            observer: p.observer,
+            score: k.calculate_score(p.money_earned),
+            values: [
+                k.total_units_built,
+                k.total_units_lost,
+                k.total_units_destroyed(),
+                k.total_buildings_built,
+                k.total_buildings_lost,
+                k.total_buildings_destroyed(),
+                p.money_earned,
+            ],
+            side_icon,
+        });
+    }
+    rows
 }
 
 /// The kinds `icon_conditions` reads.
@@ -1003,6 +1142,9 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
         library,
         images,
         anims,
+        difficulty: args.difficulty,
+        names: None,
+        score_screen: None,
         scene,
         text: generals::Text::load(&mut fs),
         end_screens: HashMap::new(),
@@ -1095,8 +1237,10 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
         shot.last_radar_event = audio.as_ref().and_then(|a| a.last_radar_event());
         shot.events = events;
         shot.hint = hint;
-        shot.tip = lock(&shared.mouseover)
-            .and_then(|id| object_tip(frame.list, frame.ctx, frame.human, id, &loaders.text));
+        shot.tip = lock(&shared.mouseover).and_then(|id| {
+            let names = loaders.names.as_deref().unwrap_or_default();
+            object_tip(frame.list, frame.ctx, frame.human, id, &loaders.text, names)
+        });
         let ended = shot.outcome;
         let mut status = lock(&shared.status);
         // A snapshot the window has not taken keeps its click events.
@@ -3599,7 +3743,10 @@ impl App {
                 );
             }
         }
-        if let Some(outcome) = latest.outcome {
+        let score_shown = latest.outcome.is_some() && lock(&self.shared.status).grace_done;
+        if let (true, Some(screen)) = (score_shown, latest.score_screen.as_deref()) {
+            score::draw(&mut frame, screen, &latest.scores, view.width, view.height);
+        } else if let Some(outcome) = latest.outcome {
             endgame::draw(
                 &mut frame,
                 outcome,

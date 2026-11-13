@@ -1,0 +1,351 @@
+// Based on EA's ScoreScreen.cpp (initSkirmish, grabMultiPlayerInfo,
+// populatePlayerInfo, hideWindows) and Menus/ScoreScreen.wnd.
+// Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
+// Modified Rust implementation, 2026. GPL v3 or later with additional terms.
+// See LICENSE.md.
+//! The skirmish score screen `GameLogic::clearGameData` pushes once the
+//! end-game timer runs out: each `player<n>` ordered by
+//! `ScoreKeeper::calculateScore`, its name in its colour, its units and
+//! buildings built, lost and destroyed, its resources and its side icon,
+//! laid out as `ScoreScreen.wnd` places them.
+
+use std::collections::BTreeMap;
+
+use iron_dunes_formats::vfs::FileSystem;
+
+use crate::controlbar::ImageLoader;
+use crate::endgame::{draw_window, parse_wnd, rgba, scaled_rect, WndWindow, COLOR_UNDEFINED};
+use crate::generals::Text;
+use crate::hud::{HudFrame, ImageRef};
+
+/// `MAX_SLOTS`.
+pub const MAX_SLOTS: usize = 8;
+
+/// One player's row, as `populatePlayerInfo` fills it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Row {
+    /// The `player<n>` slot it was found as.
+    pub slot: usize,
+    pub name: String,
+    /// `getPlayerColor`.
+    pub colour: [u8; 4],
+    pub observer: bool,
+    pub score: i32,
+    /// Units built, lost, destroyed; buildings built, lost, destroyed;
+    /// money earned.
+    pub values: [i32; 7],
+    /// `PlayerTemplate::getSideIconImage`.
+    pub side_icon: Option<ImageRef>,
+}
+
+/// `grabMultiPlayerInfo`'s order: a map by score, a score already taken
+/// moved up by a growing `adder` (and a player whose moved score is taken
+/// too replacing that one), read highest first.
+pub fn order(rows: Vec<Row>) -> Vec<Row> {
+    let mut by_score: BTreeMap<i32, Row> = BTreeMap::new();
+    let mut adder = 1;
+    for row in rows {
+        let mut score = row.score;
+        if by_score.contains_key(&score) {
+            score = score.wrapping_add(adder);
+            adder += 1;
+        }
+        by_score.insert(score, row);
+    }
+    by_score.into_values().rev().collect()
+}
+
+/// The column windows of a row, in `Row::values` order.
+const COLUMNS: [&str; 7] = [
+    "StaticTextUnitsBuilt",
+    "StaticTextUnitsLost",
+    "StaticTextUnitsDestroyed",
+    "StaticTextBuildingsBuilt",
+    "StaticTextBuildingsLost",
+    "StaticTextBuildingsDestroyed",
+    "StaticTextResources",
+];
+
+/// The windows `initSkirmish` hides, and those no skirmish shows.
+const HIDDEN_IN_SKIRMISH: [&str; 7] = [
+    "TextEntryChat",
+    "ButtonEmote",
+    "ChatBoxBorder",
+    "ButtonBuddy",
+    "ButtonContinue",
+    "ListboxChatWindowScoreScreen",
+    "StaticTextGameSaveComplete",
+];
+
+/// A window, its images with their sizes, and its text.
+#[derive(Debug, Clone)]
+pub struct Window {
+    pub wnd: WndWindow,
+    pub images: Vec<Option<(ImageRef, [f32; 2])>>,
+    /// `TheGameText->fetch` of the `TEXT` label.
+    pub text: String,
+}
+
+/// `ScoreScreen.wnd`, loaded with its images and labels.
+#[derive(Debug, Clone)]
+pub struct ScoreScreen {
+    pub windows: Vec<Window>,
+    /// `MutiPlayer_ScoreScreen`, which `grabMultiPlayerInfo` gives the
+    /// parent.
+    pub backdrop: Option<ImageRef>,
+}
+
+impl ScoreScreen {
+    pub fn load(fs: &mut FileSystem, images: &mut ImageLoader, text: &Text) -> Option<Self> {
+        let mut bytes = Vec::new();
+        if !matches!(
+            fs.copy(b"Window\\Menus\\ScoreScreen.wnd", &mut bytes),
+            Ok(Some(_))
+        ) {
+            return None;
+        }
+        let windows: Vec<Window> = parse_wnd(&String::from_utf8_lossy(&bytes))
+            .into_iter()
+            .map(|wnd| Window {
+                images: wnd
+                    .images
+                    .iter()
+                    .map(|n| n.as_deref().and_then(|n| images.find_sized(fs, n)))
+                    .collect(),
+                text: if wnd.text.is_empty() {
+                    String::new()
+                } else {
+                    text.fetch_shown(wnd.text.as_bytes())
+                },
+                wnd,
+            })
+            .collect();
+        let backdrop = images.find(fs, b"MutiPlayer_ScoreScreen");
+        (!windows.is_empty()).then_some(Self { windows, backdrop })
+    }
+}
+
+/// The window's short name (after `ScoreScreen.wnd:`).
+fn short(w: &WndWindow) -> &str {
+    w.name.strip_prefix("ScoreScreen.wnd:").unwrap_or(&w.name)
+}
+
+/// A row window's slot, the trailing digit of a per-player window.
+fn row_slot(name: &str) -> Option<(&str, usize)> {
+    let digit = name.chars().last()?.to_digit(10)? as usize;
+    let base = &name[..name.len() - 1];
+    let per_player = COLUMNS.contains(&base)
+        || matches!(
+            base,
+            "StaticTextPlayer" | "StaticTextObserver" | "GameWindowWinner"
+        );
+    per_player.then_some((base, digit))
+}
+
+/// What a window shows: hidden, or its text (replaced for a row), colour
+/// and image.
+struct Shown<'a> {
+    text: &'a str,
+    colour: [u8; 4],
+    image: Option<ImageRef>,
+}
+
+fn scale_for(font_size: i32, height: f32) -> f32 {
+    (font_size.max(8) as f32 * 0.1 * height / 600.0).max(0.8)
+}
+
+/// A static text: its text centred down the window and, when `CENTERED`,
+/// across it.
+fn draw_text(
+    frame: &mut HudFrame,
+    w: &WndWindow,
+    r: [i32; 4],
+    text: &str,
+    colour: [u8; 4],
+    h: f32,
+) {
+    if text.is_empty() || colour[3] == 0 {
+        return;
+    }
+    let scale = scale_for(w.font_size, h);
+    let [x0, y0, x1, y1] = r.map(|v| v as f32);
+    // A label's `\n` breaks it into lines, each centred on its own.
+    let lines: Vec<&str> = text.split('\n').collect();
+    let step = 10.0 * scale;
+    let block = 7.0 * scale + step * (lines.len() - 1) as f32;
+    let mut y = y0 + ((y1 - y0) - block) / 2.0;
+    for line in lines {
+        let tw = HudFrame::text_width(line, scale);
+        let x = if w.centered {
+            x0 + ((x1 - x0) - tw) / 2.0
+        } else {
+            // `parseStaticTextData`'s `leftMargin` of 7.
+            x0 + 7.0
+        };
+        frame.text(x, y, scale, line, rgba(colour));
+        y += step;
+    }
+}
+
+/// A push button's image draw: the left and right ends at their width and
+/// the centre stretched between, then its label.
+fn draw_button(frame: &mut HudFrame, win: &Window, r: [i32; 4], h: f32) {
+    let [x0, y0, x1, y1] = r.map(|v| v as f32);
+    let (bh, white) = (y1 - y0, [1.0; 4]);
+    let size = |i: usize| win.images.get(i).cloned().flatten();
+    if let (Some((left, ls)), Some((right, rs))) = (size(0), size(1)) {
+        let lw = ls[0] * bh / ls[1].max(1.0);
+        let rw = rs[0] * bh / rs[1].max(1.0);
+        frame.image(&left, x0, y0, lw, bh, white);
+        frame.image(&right, x1 - rw, y0, rw, bh, white);
+        if let Some((centre, _)) = size(2) {
+            frame.image(&centre, x0 + lw, y0, (x1 - rw) - (x0 + lw), bh, white);
+        }
+    } else {
+        draw_window(frame, &win.wnd, size(0).map(|i| i.0).as_ref(), r);
+    }
+    let mut label = win.wnd.clone();
+    label.centered = true;
+    draw_text(
+        frame,
+        &label,
+        r,
+        &win.text.replace('&', ""),
+        win.wnd.text_color,
+        h,
+    );
+}
+
+/// The skirmish score screen over the whole display.
+pub fn draw(frame: &mut HudFrame, screen: &ScoreScreen, rows: &[Row], width: f32, height: f32) {
+    let ordered = order(rows.to_vec());
+    for win in &screen.windows {
+        let w = &win.wnd;
+        let name = short(w);
+        if w.hidden || HIDDEN_IN_SKIRMISH.contains(&name) {
+            continue;
+        }
+        let r = scaled_rect(w, width, height);
+        let mut shown = Shown {
+            text: &win.text,
+            colour: w.text_color,
+            image: win.images.first().cloned().flatten().map(|i| i.0),
+        };
+        let value;
+        if let Some((base, slot)) = row_slot(name) {
+            // `hideWindows` hides the rows past the player count;
+            // `populatePlayerInfo` fills the others in score order.
+            let Some(row) = ordered.get(slot) else {
+                continue;
+            };
+            match base {
+                "StaticTextObserver" if !row.observer => continue,
+                "StaticTextPlayer" => {
+                    shown.text = &row.name;
+                    shown.colour = row.colour;
+                }
+                "GameWindowWinner" => {
+                    if row.side_icon.is_none() {
+                        continue;
+                    }
+                    shown.image = row.side_icon;
+                }
+                _ => {
+                    if row.observer {
+                        continue;
+                    }
+                    let Some(column) = COLUMNS.iter().position(|c| *c == base) else {
+                        continue;
+                    };
+                    value = row.values[column].to_string();
+                    shown.text = &value;
+                    shown.colour = row.colour;
+                }
+            }
+        }
+        if name == "ParentScoreScreen" {
+            if let Some(backdrop) = screen.backdrop {
+                frame.image(
+                    &backdrop,
+                    r[0] as f32,
+                    r[1] as f32,
+                    (r[2] - r[0]) as f32,
+                    (r[3] - r[1]) as f32,
+                    [1.0; 4],
+                );
+                continue;
+            }
+        }
+        match w.kind.as_str() {
+            "PUSHBUTTON" => draw_button(frame, win, r, height),
+            "STATICTEXT" => draw_text(frame, w, r, shown.text, shown.colour, height),
+            _ => {
+                if w.image_status || w.color != COLOR_UNDEFINED || w.border != COLOR_UNDEFINED {
+                    draw_window(frame, w, shown.image.as_ref(), r);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(slot: usize, score: i32) -> Row {
+        Row {
+            slot,
+            name: format!("P{slot}"),
+            colour: [255; 4],
+            observer: false,
+            score,
+            values: [0; 7],
+            side_icon: None,
+        }
+    }
+
+    #[test]
+    fn rows_go_highest_score_first_and_ties_move_up() {
+        let got: Vec<usize> = order(vec![row(0, 500), row(1, 900), row(2, 500)])
+            .iter()
+            .map(|r| r.slot)
+            .collect();
+        // Slot 2's 500 is taken and becomes 501.
+        assert_eq!(got, [1, 2, 0]);
+        // A moved score that is taken replaces that row.
+        let got: Vec<usize> = order(vec![row(0, 5), row(1, 6), row(2, 5)])
+            .iter()
+            .map(|r| r.slot)
+            .collect();
+        assert_eq!(got, [2, 0]);
+    }
+
+    #[test]
+    fn row_windows_name_their_slot() {
+        assert_eq!(
+            row_slot("StaticTextUnitsBuilt3"),
+            Some(("StaticTextUnitsBuilt", 3))
+        );
+        assert_eq!(row_slot("GameWindowWinner0"), Some(("GameWindowWinner", 0)));
+        assert_eq!(row_slot("StaticTextUnitsBuilt"), None);
+        assert_eq!(row_slot("ButtonOk"), None);
+    }
+
+    #[test]
+    fn the_screen_loads_from_the_install() {
+        // Needs the game's install; skipped without it.
+        let Ok(mut fs) = iron_dunes_tools::headless::InstallPaths::from_env()
+            .and_then(|p| FileSystem::open(&p.game, p.base.as_deref()))
+        else {
+            return;
+        };
+        let mut images = ImageLoader::new(&mut fs);
+        let text = Text::load(&mut fs);
+        let screen = ScoreScreen::load(&mut fs, &mut images, &text).expect("ScoreScreen.wnd");
+        let find = |n: &str| screen.windows.iter().find(|w| short(&w.wnd) == n).unwrap();
+        assert_eq!(find("StaticTextPlayer0").wnd.rect, [65, 124, 189, 156]);
+        assert_eq!(find("ButtonOk").wnd.kind, "PUSHBUTTON");
+        assert!(find("StaticTextUnitsBuilt").wnd.centered);
+        assert!(screen.backdrop.is_some());
+    }
+}
