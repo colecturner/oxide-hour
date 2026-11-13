@@ -8890,6 +8890,36 @@ validation are not ported.
      BCF28C6D actual 91EEC042` (crc checks 364). New first mismatch: `CRC
      MISMATCH computed frame 42600 recorded frame 42611 player 2 expected
      4FE99BFA actual A0C10BB9` (crc checks 426).
+279. A neutron missile normalizes its heading z first.
+     `NeutronMissileUpdate::doAttack` normalizes the missile's forward
+     vector, `trueDir.Normalize()`
+     (`reference/ea-NeutronMissileUpdate.cpp:365-366`), before it builds
+     `m_accel = speed * trueDir - damping * m_vel`. Retail inlines that
+     `Normalize` at VA 0x6a424d, and the inlined copy sums the squares as
+     `z*z + y*y + x*x`. That is the reverse of `Length2`'s source order and
+     of the out-of-line `Vector3::Normalize` at 0x42ea50, which
+     `calcTransform` calls and which sums `x*x + y*y + z*z`. Each partial
+     sum rounds to 24 bits, so the two orders can give lengths an ulp apart.
+     The inverse square root is the same fast `0xbe6eb508` routine with
+     three Newton steps that the port's `inv_sqrt` already follows. The port
+     now uses a z-first `normalize_vector_inlined` for `trueDir` only.
+     `calcTransform`'s two normalizations keep the x-first order. In
+     00-31-22, NeutronMissile 18303 (player 2, launched at frame 42485)
+     matched retail's transform bit for bit through 42597. At 42597 the
+     x-first sum gave `trueDir` (3F792450, BE6B2133, 3C3FA0A1), while
+     retail's z-first sum gives (3F79244F, BE6B2132, 3C3FA0A0). The
+     velocity's y then came out C0928C40 instead of C0928C3F, so at 42598
+     the transform's y translation was 44266E3A where retail has 44266E3B.
+     That was the first logic CRC difference. The rotation and the x and z
+     translations still matched. Retail transforms are from the `mkxf.sh` XF
+     logger (frames 42590-42598); the rng draws match through the window.
+     Test:
+     `ai::missile::tests::the_neutron_missile_normalizes_its_heading_z_first`
+     (in `crates/logic/src/ai/missile.rs`) pins both orders' bits for that
+     vector. Old first mismatch: `CRC MISMATCH computed frame 42600 recorded
+     frame 42611 player 2 expected 4FE99BFA actual A0C10BB9` (crc checks
+     426). New: no mismatch; the replay runs to the end with `crc checks
+     554`.
 
 ## Evidence and limitations
 

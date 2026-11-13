@@ -761,6 +761,21 @@ fn normalize_vector(v: [f32; 3]) -> [f32; 3] {
     }
 }
 
+/// `Vector3::Normalize` as retail inlines it into
+/// `NeutronMissileUpdate::doAttack` (`trueDir.Normalize()`, VA 0x6a424d):
+/// that copy sums the squares as `z*z + y*y + x*x`, the reverse of the
+/// out-of-line `Normalize` (0x42ea50) and of `Length2`'s source order, and
+/// each partial sum rounds to 24 bits, so the length can differ by an ulp.
+fn normalize_vector_inlined(v: [f32; 3]) -> [f32; 3] {
+    let len2 = v[2] * v[2] + v[1] * v[1] + v[0] * v[0];
+    if len2 != 0.0 {
+        let oolen = inv_sqrt(len2);
+        [v[0] * oolen, v[1] * oolen, v[2] * oolen]
+    } else {
+        v
+    }
+}
+
 /// `Matrix3D::Set(const Vector3&, float)`: a rotation about a unit axis.
 fn rotation_about_axis(axis: [f32; 3], angle: f32) -> Matrix3D {
     let (s, c) = (
@@ -1008,7 +1023,7 @@ fn do_attack(
         calc_transform(list, object, target, data.max_turn_rate)
     };
 
-    let true_dir = normalize_vector([mx.0[0][0], mx.0[1][0], mx.0[2][0]]);
+    let true_dir = normalize_vector_inlined([mx.0[0][0], mx.0[1][0], mx.0[2][0]]);
     let damping = data.forward_damping;
     state.accel = [
         speed * true_dir[0] - damping * state.vel[0],
@@ -1214,4 +1229,27 @@ pub(crate) fn update_neutron(
     let result = update_neutron_missile(list, ctx, object, module, data, &mut state);
     list.objects[object].modules[module].state = ModuleState::NeutronMissile(Box::new(state));
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_neutron_missile_normalizes_its_heading_z_first() {
+        // 00-31-22's neutron missile 18303 at frame 42597: summing the
+        // squares z first, as retail's inlined `trueDir.Normalize()` does,
+        // lands each component an ulp below the x-first sum, which put its
+        // position an ulp off retail's on the next frame.
+        let v = [0x3F79_2450, 0xBE6B_2133, 0x3C3F_A0A1].map(f32::from_bits);
+        let bits = |d: [f32; 3]| d.map(f32::to_bits);
+        assert_eq!(
+            bits(normalize_vector_inlined(v)),
+            [0x3F79_244F, 0xBE6B_2132, 0x3C3F_A0A0]
+        );
+        assert_eq!(
+            bits(normalize_vector(v)),
+            [0x3F79_2450, 0xBE6B_2133, 0x3C3F_A0A1]
+        );
+    }
 }
