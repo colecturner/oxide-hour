@@ -1,0 +1,316 @@
+// Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
+// Modified Rust implementation, 2026. GPL v3 or later with additional terms.
+// See LICENSE.md.
+//! `craft-replay`: write a Zero Hour 1.04 `.rep` that retail can play,
+//! with the human seat played by [`iron_dunes_tools::bot::Bot`] against one
+//! computer player.
+//!
+//! The header is a retail recording's (`--template`): its version strings,
+//! EXE and INI CRCs, original game mode, map (`M=`, `MC=`, `MS=`), money and
+//! superweapon options are kept. The seed (`SD=`) and the slot list (`S=`)
+//! are replaced by a human in slot 0 and a computer player in slot 1, and
+//! the local player is slot 0. The template's commands are dropped.
+//!
+//! The game is then run by the port's replay playback (the same setup as
+//! `iron-dunes-tools replay`), and before each frame the bot sees the game
+//! and its messages are queued for that frame as recorded commands are.
+//! Every message it sent is written with its frame, followed by
+//! `MSG_CLEAR_GAME_DATA` on the last frame, which ends retail's playback.
+//! The file has no `MSG_LOGIC_CRC` records: compare the oracle's per-frame
+//! CRC log with the port's instead.
+//!
+//!   craft-replay --template <retail.rep> --out <new.rep>
+//!       [--faction <F>] [--ai-faction <F>] [--ai easy|normal|hard]
+//!       [--bot easy|normal|hard] [--seed <n>] [--frames <n>]
+//!       [--start-frame <n>] [--human-pos <n>] [--ai-pos <n>]
+//!       [--human-color <n>] [--ai-color <n>] [--name <text>]
+//!
+//! Faction names are `PlayerTemplate` names (`FactionAmerica`,
+//! `FactionGLAToxinGeneral`, ...). `--frames` is the last frame; the run
+//! stops a second after the game is decided.
+
+use iron_dunes_formats::replay::{parse_replay_strict, write_replay, ReplayCommand, ReplayFile};
+use iron_dunes_formats::vfs::FileSystem;
+use iron_dunes_tools::bot::{Bot, BotConfig};
+use iron_dunes_tools::headless::{load_game_data, InstallPaths};
+use iron_dunes_tools::replay::{replay_command, run_replay_file, LiveSeat, ReplayOptions};
+use std::path::PathBuf;
+
+/// `MSG_CLEAR_GAME_DATA`.
+const MSG_CLEAR_GAME_DATA: i32 = 27;
+
+struct Args {
+    template: PathBuf,
+    out: PathBuf,
+    faction: String,
+    ai_faction: String,
+    ai: char,
+    bot: i32,
+    seed: u32,
+    frames: u32,
+    start_frame: u32,
+    human_pos: i32,
+    ai_pos: i32,
+    human_color: i32,
+    ai_color: i32,
+    name: String,
+}
+
+fn difficulty(value: &str) -> Result<i32, String> {
+    match value {
+        "easy" => Ok(0),
+        "normal" => Ok(1),
+        "hard" => Ok(2),
+        _ => Err("a difficulty is easy, normal or hard".into()),
+    }
+}
+
+fn parse() -> Result<Args, String> {
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    let mut a = Args {
+        template: PathBuf::new(),
+        out: PathBuf::new(),
+        faction: "FactionAmerica".into(),
+        ai_faction: "FactionChina".into(),
+        ai: 'H',
+        bot: 2,
+        seed: 1,
+        frames: 20_000,
+        start_frame: 30,
+        human_pos: 0,
+        ai_pos: 1,
+        human_color: 0,
+        ai_color: 1,
+        name: "Bot".into(),
+    };
+    let int = |flag: &str, v: &str| v.parse::<i32>().map_err(|e| format!("{flag}: {e}"));
+    let mut i = 0;
+    while i < argv.len() {
+        let v = argv.get(i + 1).ok_or("a flag needs a value")?.clone();
+        match argv[i].as_str() {
+            "--template" => a.template = v.into(),
+            "--out" => a.out = v.into(),
+            "--faction" => a.faction = v,
+            "--ai-faction" => a.ai_faction = v,
+            "--ai" => a.ai = ['E', 'M', 'H'][difficulty(&v)? as usize],
+            "--bot" => a.bot = difficulty(&v)?,
+            "--seed" => a.seed = v.parse().map_err(|e| format!("--seed: {e}"))?,
+            "--frames" => a.frames = v.parse().map_err(|e| format!("--frames: {e}"))?,
+            "--start-frame" => {
+                a.start_frame = v.parse().map_err(|e| format!("--start-frame: {e}"))?
+            }
+            "--human-pos" => a.human_pos = int("--human-pos", &v)?,
+            "--ai-pos" => a.ai_pos = int("--ai-pos", &v)?,
+            "--human-color" => a.human_color = int("--human-color", &v)?,
+            "--ai-color" => a.ai_color = int("--ai-color", &v)?,
+            "--name" => a.name = v,
+            other => return Err(format!("unknown flag {other}")),
+        }
+        i += 2;
+    }
+    if a.template.as_os_str().is_empty() || a.out.as_os_str().is_empty() {
+        return Err("craft-replay needs --template <retail.rep> and --out <new.rep>".into());
+    }
+    Ok(a)
+}
+
+/// The `PlayerTemplate` index of each name, in the store's order.
+fn template_indices(paths: &InstallPaths, names: &[&str]) -> Result<Vec<i32>, String> {
+    let mut fs = FileSystem::open(&paths.game, paths.base.as_deref()).map_err(|e| e.to_string())?;
+    let data = load_game_data(&mut fs).map_err(|e| e.to_string())?;
+    let all: Vec<String> = data
+        .player_templates
+        .templates
+        .iter()
+        .map(|t| {
+            String::from_utf8_lossy(data.name_keys.key_to_name(t.name_key).unwrap_or_default())
+                .into_owned()
+        })
+        .collect();
+    names
+        .iter()
+        .map(|name| {
+            all.iter()
+                .position(|t| t.eq_ignore_ascii_case(name))
+                .map(|i| i as i32)
+                .ok_or_else(|| format!("no PlayerTemplate {name}; the store has {all:?}"))
+        })
+        .collect()
+}
+
+/// The template's `GameInfo` string with `SD=` and `S=` replaced, every
+/// other key kept in order (`GameInfoToAsciiString`'s layout).
+fn game_options(template: &[u8], seed: u32, slots: &str) -> Vec<u8> {
+    let text = String::from_utf8_lossy(template);
+    let mut out = String::new();
+    for field in text.split(';').filter(|f| !f.is_empty()) {
+        if field.starts_with("SD=") {
+            out.push_str(&format!("SD={seed};"));
+        } else if field.starts_with("S=") {
+            out.push_str(&format!("S={slots};"));
+        } else {
+            out.push_str(field);
+            out.push(';');
+        }
+    }
+    out.into_bytes()
+}
+
+fn craft(args: &Args) -> Result<String, String> {
+    let paths = InstallPaths::from_env().map_err(|e| e.to_string())?;
+    let bytes = std::fs::read(&args.template).map_err(|e| e.to_string())?;
+    let template = parse_replay_strict(&bytes).map_err(|e| e.to_string())?;
+    let indices = template_indices(&paths, &[&args.faction, &args.ai_faction])?;
+    // Human: name, IP, port, accepted and has-map, color, template, start
+    // position, team, NAT behaviour; computer: difficulty, color, template,
+    // start position, team (`GameInfo.cpp:940-985`).
+    let slots = format!(
+        "H{},1A000001,8088,TT,{},{},{},-1,1:C{},{},{},{},-1:X:X:X:X:X:X:",
+        args.name,
+        args.human_color,
+        indices[0],
+        args.human_pos,
+        args.ai,
+        args.ai_color,
+        indices[1],
+        args.ai_pos
+    );
+    let mut header = template.header.clone();
+    header.game_options = game_options(&header.game_options, args.seed, &slots);
+    header.game_info =
+        iron_dunes_formats::game_info::parse_ascii_string_to_game_info(&header.game_options);
+    if header.game_info.is_none() {
+        return Err(format!(
+            "the crafted GameInfo does not parse: {}",
+            String::from_utf8_lossy(&header.game_options)
+        ));
+    }
+    header.local_player_index = 0;
+    header.desync_game = false;
+    header.quit_early = false;
+    header.player_disconnections = Default::default();
+    let base = ReplayFile {
+        header: header.clone(),
+        commands: Vec::new(),
+    };
+
+    let mut bot = Bot::new(BotConfig::for_difficulty(args.bot));
+    let mut human_player = 0i32;
+    let mut outcome = "undecided";
+    let mut end = args.frames;
+    let mut hook = |frame: &mut iron_dunes_tools::headless::LiveFrame<'_, '_>| {
+        let now = frame.ctx.frame;
+        human_player = frame.human as i32;
+        if outcome == "undecided" {
+            let players = &frame.ctx.players;
+            if players.is_defeated[frame.human] {
+                outcome = "defeat";
+            } else if players.single_alliance_remaining {
+                outcome = "victory";
+            }
+            if outcome != "undecided" {
+                end = end.min(now + 30);
+            }
+        }
+        if now >= end {
+            return Ok(false);
+        }
+        if now >= args.start_frame && outcome == "undecided" {
+            bot.think(frame)?;
+        }
+        if now.is_multiple_of(5000) {
+            eprintln!("craft: frame {now}, bot {:?}", bot.stats);
+        }
+        Ok(true)
+    };
+    let mut seat = LiveSeat {
+        human_slot: 0,
+        computer_slot: 1,
+        hook: &mut hook,
+        recorded: Vec::new(),
+    };
+    let options = ReplayOptions {
+        frames: Some(args.frames + 1),
+        user_data_root: std::env::var_os("IRON_DUNES_REPLAY_CORPUS")
+            .map(PathBuf::from)
+            .filter(|root| root.join("Maps").is_dir()),
+        crc_dump: None,
+        rng_log: None,
+        continue_on_mismatch: true,
+    };
+    let summary = run_replay_file(
+        &paths,
+        &base,
+        &options,
+        &mut |_, _, _| Ok(true),
+        Some(&mut seat),
+    )
+    .map_err(|e| e.to_string())?;
+    if let Some((frame, error)) = &summary.stop {
+        return Err(format!("the port stopped at frame {frame}: {error}"));
+    }
+    let recorded = std::mem::take(&mut seat.recorded);
+    drop(seat);
+    let mut commands: Vec<ReplayCommand> = recorded.iter().map(replay_command).collect();
+    commands.push(ReplayCommand::new(
+        end,
+        MSG_CLEAR_GAME_DATA,
+        human_player,
+        Vec::new(),
+    ));
+    header.frame_duration = end;
+    let file = ReplayFile { header, commands };
+    let written = write_replay(&file);
+    // The file must read back as playback reads it.
+    let reread = parse_replay_strict(&written).map_err(|e| e.to_string())?;
+    if reread != file {
+        return Err("the written replay does not read back unchanged".into());
+    }
+    std::fs::write(&args.out, &written).map_err(|e| e.to_string())?;
+    Ok(format!(
+        "craft\t{}\tmap {}\t{} vs {} ({})\tseed {}\toutcome {outcome}\tend frame {end}\tcommands {}\tbot {:?}\tGameInfo {}",
+        args.out.display(),
+        summary.map_name,
+        args.faction,
+        args.ai_faction,
+        args.ai,
+        args.seed,
+        file.commands.len(),
+        bot.stats,
+        String::from_utf8_lossy(&file.header.game_options)
+    ))
+}
+
+fn main() -> std::process::ExitCode {
+    let args = match parse() {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("{e}");
+            return std::process::ExitCode::from(2);
+        }
+    };
+    // The logic recurses deeply; give it the viewer's stack.
+    let joined = std::thread::Builder::new()
+        .name("craft".into())
+        .stack_size(256 << 20)
+        .spawn(move || craft(&args))
+        .map(|h| h.join());
+    match joined {
+        Ok(Ok(Ok(line))) => {
+            println!("{line}");
+            std::process::ExitCode::SUCCESS
+        }
+        Ok(Ok(Err(e))) => {
+            eprintln!("craft-replay: {e}");
+            std::process::ExitCode::FAILURE
+        }
+        Ok(Err(_)) => {
+            eprintln!("craft-replay: the logic panicked");
+            std::process::ExitCode::FAILURE
+        }
+        Err(e) => {
+            eprintln!("craft-replay: {e}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}

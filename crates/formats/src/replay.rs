@@ -544,6 +544,123 @@ pub fn parse_replay(data: &[u8]) -> io::Result<ReplayFile> {
     Ok(ReplayFile { header, commands })
 }
 
+impl ReplayCommand {
+    /// A command whose descriptors group consecutive arguments of one type,
+    /// as `GameMessageParser`'s constructor does before
+    /// `RecorderClass::writeToFile` writes them (`Recorder.cpp:724-800`).
+    pub fn new(
+        frame: u32,
+        message_type: i32,
+        player_index: i32,
+        arguments: Vec<ReplayArgument>,
+    ) -> Self {
+        let mut argument_types: Vec<(u8, u8)> = Vec::new();
+        for argument in &arguments {
+            let data_type = argument.data_type();
+            match argument_types.last_mut() {
+                Some((last, count)) if *last == data_type && *count < u8::MAX => *count += 1,
+                _ => argument_types.push((data_type, 1)),
+            }
+        }
+        Self {
+            frame,
+            message_type,
+            player_index,
+            argument_types,
+            arguments,
+        }
+    }
+}
+
+fn write_utf16_string(out: &mut Vec<u8>, units: &[u16]) {
+    for unit in units {
+        out.extend_from_slice(&unit.to_le_bytes());
+    }
+    out.extend_from_slice(&0u16.to_le_bytes());
+}
+
+fn write_argument(out: &mut Vec<u8>, argument: &ReplayArgument) {
+    match *argument {
+        ReplayArgument::Integer(value)
+        | ReplayArgument::ObjectId(value)
+        | ReplayArgument::DrawableId(value) => out.extend_from_slice(&value.to_le_bytes()),
+        ReplayArgument::Real(value) => out.extend_from_slice(&value.to_bits().to_le_bytes()),
+        ReplayArgument::Boolean(value) => out.push(u8::from(value)),
+        ReplayArgument::TeamId(value) | ReplayArgument::Timestamp(value) => {
+            out.extend_from_slice(&value.to_le_bytes())
+        }
+        ReplayArgument::Location { x, y, z } => {
+            for part in [x, y, z] {
+                out.extend_from_slice(&part.to_bits().to_le_bytes());
+            }
+        }
+        ReplayArgument::Pixel { x, y } => {
+            for part in [x, y] {
+                out.extend_from_slice(&part.to_le_bytes());
+            }
+        }
+        ReplayArgument::PixelRegion {
+            lo_x,
+            lo_y,
+            hi_x,
+            hi_y,
+        } => {
+            for part in [lo_x, lo_y, hi_x, hi_y] {
+                out.extend_from_slice(&part.to_le_bytes());
+            }
+        }
+        ReplayArgument::WideChar(value) => out.extend_from_slice(&value.to_le_bytes()),
+    }
+}
+
+/// Encode a replay in the layout [`parse_replay`] reads:
+/// `RecorderClass::startRecording`'s header (`Recorder.cpp:553-696`), then
+/// each command as `writeToFile` writes it. `local_player_index` is written
+/// with `fprintf("%d")` and a NUL, as the original does. The descriptors in
+/// each command are written as stored; [`ReplayCommand::new`] builds them.
+pub fn write_replay(file: &ReplayFile) -> Vec<u8> {
+    let header = &file.header;
+    let mut out = Vec::new();
+    out.extend_from_slice(b"GENREP");
+    out.extend_from_slice(&header.start_time.to_le_bytes());
+    out.extend_from_slice(&header.end_time.to_le_bytes());
+    out.extend_from_slice(&header.frame_duration.to_le_bytes());
+    out.push(u8::from(header.desync_game));
+    out.push(u8::from(header.quit_early));
+    for &flag in &header.player_disconnections {
+        out.push(u8::from(flag));
+    }
+    write_utf16_string(&mut out, &header.replay_name);
+    out.extend_from_slice(&header.system_time.to_le_bytes());
+    write_utf16_string(&mut out, &header.version_string);
+    write_utf16_string(&mut out, &header.version_time_string);
+    out.extend_from_slice(&header.version_number.to_le_bytes());
+    out.extend_from_slice(&header.exe_crc.to_le_bytes());
+    out.extend_from_slice(&header.ini_crc.to_le_bytes());
+    out.extend_from_slice(&header.game_options);
+    out.push(0);
+    out.extend_from_slice(header.local_player_index.to_string().as_bytes());
+    out.push(0);
+    out.extend_from_slice(&header.difficulty.to_le_bytes());
+    out.extend_from_slice(&header.original_game_mode.to_le_bytes());
+    out.extend_from_slice(&header.rank_points.to_le_bytes());
+    out.extend_from_slice(&header.max_fps.to_le_bytes());
+    for command in &file.commands {
+        out.extend_from_slice(&command.frame.to_le_bytes());
+        out.extend_from_slice(&command.message_type.to_le_bytes());
+        out.extend_from_slice(&command.player_index.to_le_bytes());
+        out.push(command.argument_types.len() as u8);
+        for &(data_type, count) in &command.argument_types {
+            out.push(data_type);
+            out.push(count);
+        }
+        for argument in &command.arguments {
+            write_argument(&mut out, argument);
+        }
+    }
+    out
+}
+
 /// [`parse_replay`], followed by the validity check retail's
 /// `RecorderClass::readReplayHeader` applies: `ParseAsciiStringToGameInfo`
 /// must accept the game-options string (`Recorder.cpp:870-878`).

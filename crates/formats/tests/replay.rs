@@ -1,4 +1,7 @@
-use iron_dunes_formats::replay::{parse_replay, ReplayArgument, ReplaySystemTime, MAX_SLOTS};
+use iron_dunes_formats::replay::{
+    parse_replay, write_replay, ReplayArgument, ReplayCommand, ReplayFile, ReplaySystemTime,
+    MAX_SLOTS,
+};
 use std::io::ErrorKind;
 
 #[derive(Clone)]
@@ -526,4 +529,78 @@ fn every_prefix_of_a_valid_file_is_handled_without_panicking() {
     for length in 0..=full.len() {
         let _ = parse_replay(&full[..length]);
     }
+}
+
+#[test]
+fn write_replay_reproduces_the_parsed_bytes() {
+    let arguments = [
+        TestArgument::Integer(7),
+        TestArgument::Real(0x3F80_0000),
+        TestArgument::Boolean(true),
+        TestArgument::ObjectId(42),
+        TestArgument::DrawableId(43),
+        TestArgument::TeamId(44),
+        TestArgument::Location(10.5, -2.25, 0.0),
+        TestArgument::Pixel(1, 2),
+        TestArgument::PixelRegion(1, 2, 3, 4),
+        TestArgument::Timestamp(123_456),
+        TestArgument::WideChar(0x0041),
+    ];
+    let spec = HeaderSpec {
+        local_player_index: "3".to_string(),
+        frame_duration: 900,
+        ..HeaderSpec::default()
+    };
+    let mut bytes = encode_header(&spec);
+    push_command(&mut bytes, 31, 1068, 2, &arguments);
+    push_command(&mut bytes, 900, 27, 2, &[]);
+    let file = parse_replay(&bytes).unwrap();
+    assert_eq!(write_replay(&file), bytes);
+}
+
+#[test]
+fn write_replay_reproduces_every_retail_corpus_file() {
+    let Some(root) = std::env::var_os("IRON_DUNES_REPLAY_CORPUS") else {
+        eprintln!("skipped: IRON_DUNES_REPLAY_CORPUS is not set");
+        return;
+    };
+    let dir = std::path::Path::new(&root).join("Replays");
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        eprintln!("skipped: {} is missing", dir.display());
+        return;
+    };
+    for entry in entries {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|e| e != "rep") {
+            continue;
+        }
+        let bytes = std::fs::read(&path).unwrap();
+        let file = parse_replay(&bytes).unwrap();
+        assert!(write_replay(&file) == bytes, "{} differs", path.display());
+    }
+}
+
+#[test]
+fn replay_command_new_groups_runs_of_one_argument_type() {
+    let command = ReplayCommand::new(
+        5,
+        1001,
+        2,
+        vec![
+            ReplayArgument::Boolean(true),
+            ReplayArgument::ObjectId(1),
+            ReplayArgument::ObjectId(2),
+            ReplayArgument::ObjectId(3),
+            ReplayArgument::Boolean(false),
+        ],
+    );
+    assert_eq!(command.argument_types, vec![(2, 1), (3, 3), (2, 1)]);
+    let file = ReplayFile {
+        header: parse_replay(&encode_header(&HeaderSpec::default()))
+            .unwrap()
+            .header,
+        commands: vec![command.clone()],
+    };
+    let bytes = write_replay(&file);
+    assert_eq!(parse_replay(&bytes).unwrap().commands, vec![command]);
 }

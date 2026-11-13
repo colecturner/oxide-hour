@@ -12,6 +12,7 @@
 //! `reference/checkouts/ea/GeneralsMD/Code/GameEngine/Source/Common/
 //! Recorder.cpp:981-1016`). The record's own frame field is its delivery
 //! frame and is never used as the computation frame.
+use crate::headless::LiveFrame;
 use crate::headless::{load_game_data, InstallPaths};
 use iron_dunes_core::random::Random;
 use iron_dunes_data::map_cache::scan_user_maps;
@@ -19,7 +20,7 @@ use iron_dunes_formats::compression::read_chunk_file;
 use iron_dunes_formats::game_info::{GameInfo, MAX_SLOTS, PLAYERTEMPLATE_OBSERVER};
 use iron_dunes_formats::ini::LoadType;
 use iron_dunes_formats::ini::XferCrc;
-use iron_dunes_formats::replay::{parse_replay_strict, ReplayArgument, ReplayCommand};
+use iron_dunes_formats::replay::{parse_replay_strict, ReplayArgument, ReplayCommand, ReplayFile};
 use iron_dunes_formats::vfs::{portable_map_path_to_real_map_path, FileSystem, USER_MAP_DIR};
 use iron_dunes_logic::ai_crc::crc_ai_groups_with_debug;
 use iron_dunes_logic::ai_player;
@@ -153,6 +154,40 @@ fn scheduled_command(command: &ReplayCommand) -> ScheduledCommand {
     let mut message = GameMessage::new(command.message_type, command.player_index);
     message.arguments = command.arguments.iter().map(message_argument).collect();
     ScheduledCommand::new(command.frame, message)
+}
+
+/// The inverse of [`scheduled_command`]: the record `RecorderClass::
+/// writeToFile` would write for a message dispatched on `command.frame`.
+pub fn replay_command(command: &ScheduledCommand) -> ReplayCommand {
+    let arguments = command
+        .message
+        .arguments
+        .iter()
+        .map(|argument| match *argument {
+            MessageArgument::Integer(value) => ReplayArgument::Integer(value),
+            MessageArgument::Real(value) => ReplayArgument::Real(value),
+            MessageArgument::Boolean(value) => ReplayArgument::Boolean(value),
+            MessageArgument::ObjectId(value) => ReplayArgument::ObjectId(value as i32),
+            MessageArgument::DrawableId(value) => ReplayArgument::DrawableId(value as i32),
+            MessageArgument::TeamId(value) => ReplayArgument::TeamId(value),
+            MessageArgument::Location([x, y, z]) => ReplayArgument::Location { x, y, z },
+            MessageArgument::Pixel([x, y]) => ReplayArgument::Pixel { x, y },
+            MessageArgument::PixelRegion([lo_x, lo_y, hi_x, hi_y]) => ReplayArgument::PixelRegion {
+                lo_x,
+                lo_y,
+                hi_x,
+                hi_y,
+            },
+            MessageArgument::Timestamp(value) => ReplayArgument::Timestamp(value),
+            MessageArgument::WideChar(value) => ReplayArgument::WideChar(value),
+        })
+        .collect();
+    ReplayCommand::new(
+        command.frame,
+        command.message.kind,
+        command.message.player,
+        arguments,
+    )
 }
 
 /// One recorded `MSG_LOGIC_CRC` delivery group.
@@ -309,6 +344,32 @@ pub fn run_replay_observed(
 ) -> io::Result<ReplaySummary> {
     let bytes = std::fs::read(replay_path)?;
     let replay = parse_replay_strict(&bytes)?;
+    run_replay_file(paths, &replay, options, on_frame, None)
+}
+
+/// A live seat in a replay run: before each frame `hook` sees the game as
+/// [`crate::headless::run_skirmish`]'s callback does, with `human` and
+/// `computer` the players of `human_slot` and `computer_slot`. Messages it
+/// appends to `commands` are queued for that frame exactly as recorded
+/// commands are (`RecorderClass::updatePlayback`), and kept in `recorded`
+/// so they can be written to a `.rep`. The hook returning `false` ends the
+/// run.
+pub struct LiveSeat<'h> {
+    pub human_slot: usize,
+    pub computer_slot: usize,
+    pub hook: &'h mut dyn FnMut(&mut LiveFrame<'_, '_>) -> io::Result<bool>,
+    pub recorded: Vec<ScheduledCommand>,
+}
+
+/// [`run_replay_observed`] over an already parsed replay, with an optional
+/// live seat adding commands as the game runs.
+pub fn run_replay_file(
+    paths: &InstallPaths,
+    replay: &ReplayFile,
+    options: &ReplayOptions,
+    on_frame: &mut FrameObserver<'_>,
+    mut live: Option<&mut LiveSeat<'_>>,
+) -> io::Result<ReplaySummary> {
     // The sink covers the whole run, including `startNewGame`'s pre-frame-0
     // draws. Retail's `getFrame()` is 0 until the first update.
     let _rng_log_guard = if let Some(path) = &options.rng_log {
@@ -575,6 +636,20 @@ pub fn run_replay_observed(
     if is_multiplayer {
         iron_dunes_logic::dispatch::selection::select_command_centers_at_start(&mut list, &ctx)?;
     }
+    let live_players = match live.as_deref() {
+        Some(seat) => {
+            let mut player_of = |slot: usize| {
+                let key = ctx
+                    .name_keys
+                    .name_to_key(format!("player{slot}").as_bytes());
+                ctx.players
+                    .find_player_with_name_key(key)
+                    .ok_or_else(|| invalid(format!("the replay has no player{slot}")))
+            };
+            Some((player_of(seat.human_slot)?, player_of(seat.computer_slot)?))
+        }
+        None => None,
+    };
 
     let interval = game_info.crc_interval.max(1) as u32;
     let groups = recorded_crc_groups(
@@ -646,6 +721,34 @@ pub fn run_replay_observed(
 
     for _ in 0..frames {
         iron_dunes_core::random::set_logic_rng_frame(ctx.frame);
+        if let (Some(seat), Some((human, computer))) = (live.as_deref_mut(), live_players) {
+            let mut fresh = CommandList::default();
+            let go_on = {
+                let mut frame = LiveFrame {
+                    list: &mut list,
+                    ctx: &mut ctx,
+                    height_map: &height_map,
+                    commands: &mut fresh,
+                    human,
+                    computer,
+                };
+                (seat.hook)(&mut frame)?
+            };
+            if !go_on {
+                break;
+            }
+            // Playback queues a frame's records in file order ahead of
+            // every later frame's.
+            let at = scheduled
+                .iter()
+                .position(|command| command.frame > ctx.frame)
+                .unwrap_or(scheduled.len());
+            for (offset, message) in fresh.iter().enumerate() {
+                let command = ScheduledCommand::new(ctx.frame, message.clone());
+                scheduled.insert(at + offset, command.clone());
+                seat.recorded.push(command);
+            }
+        }
         // Frame 0's CRC is computed so it can be reported, then discarded:
         // retail's `startNewGame` runs inside frame 0 after that frame's CRC
         // point has passed with no game (the first interval the recorder
