@@ -8920,6 +8920,26 @@ validation are not ported.
      frame 42611 player 2 expected 4FE99BFA actual A0C10BB9` (crc checks
      426). New: no mismatch; the replay runs to the end with `crc checks
      554`.
+280. **A unit that leaves the partition manager during the contact list
+     drops its other contacts** (`PartitionData::detachFromObject` →
+     `PartitionContactList::removeSpecificPartitionData`,
+     PartitionManager.cpp:2320-2330, 2501-2511). While
+     `PartitionManager::update` processes the contact list, an object whose
+     data is detached (a unit entering a tunnel or other container in an
+     earlier, newer contact) has every remaining contact naming it nulled,
+     so those pairs neither collide nor re-dirty the other object. The port
+     kept processing them: in 18-13-02 at 33281 quad cannon 19467 entered
+     tunnel 1114, and its later contact with 22121 still collided and
+     re-dirtied 22121 before 15848. From 33282 the dirty list's order was
+     flipped against retail's (oracle hook at 0x51d62f logging every popped
+     PartitionData), so at 33288 15848 was re-celled before 22121 looked for
+     collisions and the stale coi in their shared cell no longer gave
+     retail's 15848↔22121 contact, so 15848 was not blocked.
+     `PartitionManager` now records objects unregistered while the contact
+     list is processed (`contact_list_removed`) and skips their pairs. Test:
+     crates/logic/tests/partition_contact_removed.rs (fails without the
+     fix). 18-13-02: first mismatch 33300 → none (all 360 CRC checks match,
+     41032 frames).
 
 ## Evidence and limitations
 
