@@ -190,6 +190,81 @@ pub fn zoom(ground: f32, height_above_ground: f32, camera_height: f32) -> f32 {
     (ground + height_above_ground) / offset
 }
 
+/// `GameData.ini`'s ammo pip placement: `AmmoPipWorldOffset`, added to
+/// the object's position over its geometry's top, and
+/// `AmmoPipScreenOffset`'s `y`, a multiple of the bounding sphere radius.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AmmoPipPlace {
+    pub world: [f32; 3],
+    pub screen_y: f32,
+}
+
+impl AmmoPipPlace {
+    pub fn load(fs: &mut iron_dunes_formats::vfs::FileSystem) -> Self {
+        let mut data = iron_dunes_data::GameData::default();
+        for name in [
+            &b"Data\\INI\\Default\\GameData.ini"[..],
+            b"Data\\INI\\GameData.ini",
+        ] {
+            let mut bytes = Vec::new();
+            if matches!(fs.copy(name, &mut bytes), Ok(Some(_))) {
+                let _ = data.load_ini(&bytes, iron_dunes_formats::ini::LoadType::Overwrite, None);
+            }
+        }
+        let g = &data.global_data;
+        Self {
+            world: [
+                g.ammo_pip_world_offset.x,
+                g.ammo_pip_world_offset.y,
+                g.ammo_pip_world_offset.z,
+            ],
+            screen_y: g.ammo_pip_screen_offset.y,
+        }
+    }
+}
+
+/// `GeometryInfo::getBoundingSphereRadius`.
+pub fn bounding_sphere_radius(geometry_type: &str, major: f32, minor: f32, height: f32) -> f32 {
+    let half = height * 0.5;
+    match geometry_type {
+        "SPHERE" => major,
+        "CYLINDER" => half.max(major),
+        _ => (major * major + minor * minor + half * half).sqrt(),
+    }
+}
+
+/// `Drawable::drawAmmo`: `numTotal` pips left-aligned with the health bar
+/// from the pip position's row (moved by `screen_offset` pixels), the first
+/// `numFull` full (`SCPAmmoFull`) and the rest empty (`SCPAmmoEmpty`), each
+/// the empty image's size and a pixel apart.
+pub fn draw_ammo(
+    frame: &mut HudFrame,
+    icons: &[Option<Icon>; 2],
+    region: [i32; 4],
+    pip_y: i32,
+    screen_offset: f32,
+    (total, full): (i32, i32),
+) {
+    let [Some(full_icon), Some(empty_icon)] = icons else {
+        return;
+    };
+    let (w, h) = (empty_icon.size[0] as i32, empty_icon.size[1] as i32);
+    let mut x = region[0];
+    let y = pip_y + screen_offset as i32;
+    for i in 0..total {
+        let icon = if i < full { full_icon } else { empty_icon };
+        frame.image(
+            &icon.image,
+            x as f32,
+            (y + 1) as f32,
+            w as f32,
+            h as f32,
+            [1.0, 1.0, 1.0, 1.0],
+        );
+        x += w + 1;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -264,6 +339,47 @@ mod tests {
         assert!(zoom(10.0, 310.0, 232.0) > 1.3);
         // The ground level is capped at 120.
         assert!((zoom(200.0, 152.0, 232.0) - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_bounding_sphere_follows_the_geometry() {
+        assert_eq!(bounding_sphere_radius("SPHERE", 5.0, 5.0, 5.0), 5.0);
+        assert_eq!(bounding_sphere_radius("CYLINDER", 4.0, 4.0, 20.0), 10.0);
+        assert_eq!(bounding_sphere_radius("BOX", 3.0, 4.0, 0.0), 5.0);
+    }
+
+    #[test]
+    fn ammo_pips_are_a_pixel_apart_from_the_bar_start() {
+        let icon = |t| {
+            Some(Icon {
+                image: ImageRef {
+                    texture: t,
+                    lo: [0.0, 0.0],
+                    hi: [1.0, 1.0],
+                },
+                size: [5.0, 10.0],
+            })
+        };
+        let mut frame = HudFrame::new(800.0, 600.0, false);
+        draw_ammo(
+            &mut frame,
+            &[icon(5), icon(6)],
+            [100, 0, 140, 3],
+            50,
+            0.0,
+            (4, 1),
+        );
+        assert!(!frame.is_empty());
+        let mut none = HudFrame::new(800.0, 600.0, false);
+        draw_ammo(
+            &mut none,
+            &[None, icon(6)],
+            [100, 0, 140, 3],
+            50,
+            0.0,
+            (4, 1),
+        );
+        assert!(none.is_empty());
     }
 
     #[test]

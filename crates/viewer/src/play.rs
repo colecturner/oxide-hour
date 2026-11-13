@@ -79,6 +79,7 @@ use iron_dunes_logic::object::{
 };
 use iron_dunes_logic::partition::CellShroudStatus;
 use iron_dunes_logic::player::Relationship;
+use iron_dunes_logic::weapon::WeaponStatus;
 use iron_dunes_tools::headless::{
     run_skirmish, InstallPaths, LiveFrame, ScenarioOptions, Seat, SkirmishOptions,
 };
@@ -242,6 +243,11 @@ struct PickObject {
     sold: bool,
     /// The experience tracker's level.
     veterancy: usize,
+    /// `getAmmoPipShowingInfo`: the clip size and the rounds left.
+    ammo: Option<(i32, i32)>,
+    /// `drawAmmo`'s position, and its screen offset in pixels.
+    ammo_at: Vec3,
+    ammo_offset: f32,
 }
 
 /// The state after a frame.
@@ -256,6 +262,8 @@ struct Snapshot {
     computer: Vec<(ObjectId, Vec3)>,
     /// The first selected object's command bar, if it is the human's.
     bar: Option<Bar>,
+    /// `Drawable::s_fullAmmo` and `s_emptyAmmo`.
+    ammo_icons: [Option<icons::Icon>; 2],
     /// `Drawable::s_veterancyImage` for veteran, elite and heroic.
     veterancy_icons: [Option<icons::Icon>; 3],
     /// The moused-over object's tooltip (`createMouseoverHint`).
@@ -409,6 +417,27 @@ fn object_tip(
     })
 }
 
+/// `Object::getAmmoPipShowingInfo`: the first weapon whose template
+/// `ShowsAmmoPips` (`findAmmoPipShowingWeapon`), its `ClipSize` and
+/// `getRemainingAmmo` (none while `RELOADING_CLIP`, with `getStatus`'s
+/// refresh: past the next fire frame it is ready or out of ammo).
+fn ammo_pips(o: &Object, ctx: &NewObjectContext<'_>) -> Option<(i32, i32)> {
+    let now = ctx.frame;
+    o.weapon_set.weapons.iter().flatten().find_map(|w| {
+        let template = ctx.weapons.get(w.template)?;
+        if !template.shows_ammo_pips {
+            return None;
+        }
+        let reloading = now >= w.pre_attack_finished_frame
+            && now < w.when_we_can_fire_again
+            && w.status == WeaponStatus::ReloadingClip;
+        Some((
+            template.clip_size,
+            if reloading { 0 } else { w.ammo_in_clip },
+        ))
+    })
+}
+
 /// The body's damage state (`BODY_PRISTINE` without an active body).
 fn damage_state(o: &Object) -> u8 {
     o.body
@@ -502,6 +531,7 @@ struct Loaders {
     images: ImageLoader,
     scene: PlayScene,
     text: generals::Text,
+    ammo_place: icons::AmmoPipPlace,
     /// Each outcome's window, loaded when the game ends.
     end_screens: HashMap<Outcome, Option<Arc<endgame::EndScreen>>>,
 }
@@ -529,6 +559,7 @@ fn snapshot(
     let ignored_in_gui = kind_bit("IGNORED_IN_GUI");
     let force_attackable = kind_bit("FORCEATTACKABLE");
     let mob_nexus = kind_bit("MOB_NEXUS");
+    let place = loaders.ammo_place;
     let human = ctx.players.players.get(frame.human);
     let mut objects = Vec::new();
     let mut computer = Vec::new();
@@ -623,6 +654,19 @@ fn snapshot(
             force_attackable: kind & force_attackable != 0,
             sold: o.status & OBJECT_STATUS_SOLD != 0,
             veterancy: o.veterancy_level,
+            ammo: own.then(|| ammo_pips(o, ctx)).flatten(),
+            ammo_at: [
+                p[0] + place.world[0],
+                p[1] + place.world[1],
+                p[2] + place.world[2] + top,
+            ],
+            ammo_offset: place.screen_y
+                * icons::bounding_sphere_radius(
+                    GEOMETRY_NAMES.get(g.geometry_type).copied().unwrap_or(""),
+                    g.major_radius,
+                    g.minor_radius,
+                    g.height,
+                ),
         });
     }
     let selected: Vec<ObjectId> = list
@@ -667,6 +711,12 @@ fn snapshot(
     } else {
         first.map(|i| controlbar::build_bar(frame.list, frame.ctx, i, &mut loaders.images, fs))
     };
+    let ammo_icons = [&b"SCPAmmoFull"[..], b"SCPAmmoEmpty"].map(|name| {
+        loaders
+            .images
+            .find_sized(fs, name)
+            .map(|(image, size)| icons::Icon { image, size })
+    });
     let veterancy_icons = [&b"SCVeter1"[..], b"SCVeter2", b"SCVeter3"].map(|name| {
         loaders
             .images
@@ -728,6 +778,7 @@ fn snapshot(
         computer,
         bar,
         veterancy_icons,
+        ammo_icons,
         tip: None,
         money,
         power,
@@ -850,6 +901,7 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
         scene,
         text: generals::Text::load(&mut fs),
         end_screens: HashMap::new(),
+        ammo_place: icons::AmmoPipPlace::load(&mut fs),
     };
     let mut audio = PlayAudio::start(
         &paths,
@@ -3270,6 +3322,23 @@ impl App {
                         damage_state: o.damage_state,
                     };
                     icons::draw_health_bar(&mut frame, region, state);
+                }
+                // `drawAmmo`: the human's selected or moused-over object,
+                // its pips from the bar's left end.
+                if shown && o.own && o.has_health {
+                    if let Some(ammo) = o.ammo {
+                        if let Some(at) = view.project(o.ammo_at) {
+                            let region = icons::health_region(center, width, zoom);
+                            icons::draw_ammo(
+                                &mut frame,
+                                &latest.ammo_icons,
+                                region,
+                                icons::screen_pixel(at)[1],
+                                o.ammo_offset,
+                                ammo,
+                            );
+                        }
+                    }
                 }
             }
             // `drawConstructPercent`: `Building: n%` on a site being built.
