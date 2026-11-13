@@ -424,10 +424,19 @@ fn a_non_cash_generator_uses_the_script_current_players_enemy() {
         // the real target. The AI's own enemy is deliberately different: the
         // neutral player has no structures, so using `getAiEnemy` would
         // offset from the origin instead.
+        // `Player::getCurrentEnemy` is `m_ai->getAiEnemy()`, which only a
+        // skirmish AI answers, so the script's current player is made one,
+        // holding its enemy until its next five-second look.
         list.scripts
             .as_mut()
             .expect("the script engine")
             .current_player = Some(0);
+        ctx.players.players[0].set_player_type(PlayerType::Computer, true, false);
+        ctx.players.players[0]
+            .ai
+            .as_mut()
+            .expect("a skirmish computer player")
+            .frame_to_check_enemy = ctx.frame + 5 * 30;
         ctx.players.players[0].current_enemy = Some(enemy);
         ctx.players.players[player].current_enemy = Some(0);
 

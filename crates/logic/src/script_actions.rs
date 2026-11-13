@@ -243,7 +243,7 @@ fn team_member_average(list: &ObjectList, members: &[usize]) -> Option<[f32; 3]>
 /// `AsciiString::format` makes it.
 fn skirmish_approach_waypoint(
     list: &ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     team: usize,
     path_label: &[u8],
 ) -> Option<usize> {

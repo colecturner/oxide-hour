@@ -626,14 +626,16 @@ pub(crate) fn player_named(
 /// is skipped (`reference/ea-ScriptEngine.cpp:5803-5827`).
 pub(crate) fn skirmish_enemy_player(
     list: &ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
 ) -> Option<usize> {
     let e = list.scripts.as_ref().expect("the script engine");
     let player = e.current_player?;
-    if let Some(enemy) = ctx.players.players[player].current_enemy {
+    let challenge = e.challenge;
+    // `m_currentPlayer->getCurrentEnemy()`: a skirmish player's
+    // `getAiEnemy` looks for a new enemy when five seconds have passed.
+    if let Some(enemy) = crate::ai_player::current_enemy(list, ctx, player) {
         return Some(enemy);
     }
-    let challenge = e.challenge;
     let mut enemy = None;
     for i in 0..ctx.players.player_count {
         enemy = Some(i);

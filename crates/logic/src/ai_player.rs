@@ -443,6 +443,21 @@ fn acquire_enemy(list: &ObjectList, ctx: &mut NewObjectContext<'_>, player: usiz
     }
 }
 
+/// `Player::getCurrentEnemy`: `m_ai->getAiEnemy()`, which only a skirmish
+/// player answers (and looks again every five seconds when asked); other
+/// computer players and humans have none (`Player.cpp:1173-1176`).
+pub(crate) fn current_enemy(
+    list: &ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    player: usize,
+) -> Option<usize> {
+    if is_skirmish_ai(ctx, player) {
+        get_ai_enemy(list, ctx, player)
+    } else {
+        None
+    }
+}
+
 /// `AISkirmishPlayer::getAiEnemy`: look again every five seconds.
 pub(crate) fn get_ai_enemy(
     list: &ObjectList,

@@ -186,9 +186,11 @@ where
     };
     players.new_game(&mut teams, &mut sides, &mut game).unwrap();
     // A skirmish game's players are computers; `newGame` otherwise makes
-    // the first named side human when none says it is.
+    // the first named side human when none says it is. They are skirmish
+    // AIs: only `AISkirmishPlayer::getAiEnemy` names an enemy, and a
+    // campaign AI's is always none.
     for player in &mut players.players {
-        player.set_player_type(PlayerType::Computer, false, false);
+        player.set_player_type(PlayerType::Computer, true, false);
     }
 
     let height_map = WorldHeightMap {
@@ -283,6 +285,12 @@ fn set_enemy(ctx: &mut NewObjectContext<'_>, enemy_start_index: i32) {
     ctx.players.players[1].mp_start_index = 0;
     ctx.players.players[2].mp_start_index = enemy_start_index;
     ctx.players.players[1].current_enemy = Some(2);
+    // `getSkirmishEnemyPlayer` asks `getCurrentEnemy`, whose `getAiEnemy`
+    // looks again once its five seconds are up; this enemy was acquired just
+    // now, so the next look is five seconds away.
+    if let Some(ai) = ctx.players.players[1].ai.as_mut() {
+        ai.frame_to_check_enemy = ctx.frame + 5 * 30;
+    }
 }
 
 /// Run the script list once for player 1, as the first frame of a game does.
@@ -397,6 +405,34 @@ fn move_to_approach_path_moves_the_group_to_the_waypoint() {
         let machine = ai(list, unit).machine.as_ref().expect("a state machine");
         assert_eq!(machine.goal_position, [705.0, 705.0, 10.0]);
         assert_eq!(ai(list, unit).last_command_source, CommandSource::Script);
+    });
+}
+
+/// `getSkirmishEnemyPlayer` asks `m_currentPlayer->getCurrentEnemy()`, so a
+/// skirmish AI whose five seconds are up looks for its enemy again then,
+/// not only at its own update. Retail crafted d1 frame 8134: the GLA
+/// player's re-look picks the enemy whose path is `Center1`, where the port
+/// read the stale enemy and sent the team along `Center3`.
+#[test]
+fn the_approach_path_looks_for_the_enemy_again_when_due() {
+    let scripts = vec![script(b"MoveToApproach", move_action())];
+    with_game(scripts, approach_waypoints(), |list, ctx, scripts| {
+        let team = approach_team(ctx);
+        spawn(list, ctx, team, [695.0, 705.0, 10.0]);
+        set_enemy(ctx, 1);
+        // The next look is due now.
+        ctx.players.players[1]
+            .ai
+            .as_mut()
+            .unwrap()
+            .frame_to_check_enemy = ctx.frame;
+        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        let frame = ctx.frame;
+
+        run_scripts(list, ctx, scripts);
+
+        let ai = ctx.players.players[1].ai.as_ref().unwrap();
+        assert_eq!(ai.frame_to_check_enemy, frame + 5 * 30);
     });
 }
 

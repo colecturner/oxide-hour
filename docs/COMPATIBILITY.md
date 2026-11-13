@@ -9339,6 +9339,27 @@ validation are not ported.
      The two only differ if DETECTED changes without that update (for
      example the `m_stealthAllowedFrame` early return). That case was not
      needed here and has no test, so I left it out.
+303. Skirmish AI's enemy (d1 8134 +4 cells): `Player::getCurrentEnemy` is
+     `AISkirmishPlayer::getAiEnemy`, which recalculates every 5 s; a
+     campaign AI's is null (Player.cpp:1173-1176). New
+     `ai_player::current_enemy`. It is used by the script engine's skirmish
+     enemy, the ENEMY_INNER/OUTER perimeter trigger conditions and the
+     skirmish approach path. As a result, `trigger_named`,
+     `skirmish_enemy_player` and `skirmish_approach_waypoint` now take `&mut
+     ctx`. Test: `the_approach_path_looks_for_the_enemy_again_when_due`.
+     Fixture changes (assertions unchanged):
+     tests/skirmish_approach_path_actions.rs: the fixture players are now
+     skirmish AIs (`set_player_type(Computer, true, false)`), and
+     `set_enemy` sets `frame_to_check_enemy = frame + 150`. Retail gives a
+     campaign AI no current enemy, so the old fixture relied on the port's
+     previous wrong fallback. The expected paths are unchanged.
+     tests/supply_center_and_nearest_team.rs
+     `a_non_cash_generator_uses_the_script_current_players_enemy`: the
+     script's current player (the neutral player) is now made a skirmish AI,
+     holding `current_enemy` with `frame_to_check_enemy = frame + 150`. In
+     retail a player with no `m_ai` has no current enemy
+     (Player.cpp:1210-1213), so the old setup was unreachable. The
+     assertions are unchanged.
 
 ## Evidence and limitations
 

@@ -77,7 +77,7 @@ fn energy_excess_at(player: &crate::player::Player, frame: u32) -> i32 {
 /// `getQualifiedTriggerAreaByName`, as an index into the map's triggers.
 pub(crate) fn trigger_named(
     list: &ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     name: &[u8],
 ) -> Option<usize> {
     let engine = list.scripts.as_ref().expect("the script engine");
@@ -93,9 +93,10 @@ pub(crate) fn trigger_named(
         qualified = format!("{area}{start}").into_bytes();
         &qualified
     } else if name == ENEMY_INNER_PERIMETER || name == ENEMY_OUTER_PERIMETER {
+        // `getCurrentPlayer()->getCurrentEnemy()`, which may look again.
         let enemy = engine
             .current_player
-            .and_then(|player| ctx.players.players[player].current_enemy);
+            .and_then(|player| crate::ai_player::current_enemy(list, ctx, player));
         let start = enemy.map_or(-1, |enemy| ctx.players.players[enemy].mp_start_index + 1);
         let area = if name == ENEMY_INNER_PERIMETER {
             "InnerPerimeter"
