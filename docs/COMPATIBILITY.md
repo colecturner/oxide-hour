@@ -8965,6 +8965,27 @@ validation are not ported.
      value; results are unchanged in release. Test:
      `art::tests::float_to_int_floor_wraps_its_mask_for_magnitudes_from_one_to_two`
      (1.0, ±1.5, -1.0, -2.0, 0.5, ±2^-32; panics without the fix in debug).
+283. Patched path start cell. `Pathfinder::patchPath`
+     (reference/ea-AIPathfind.cpp:10394-10414) shifts the start cell of a
+     unit between cells a cell east (it adds the half cell to x twice, never
+     to y) and passes it to `allocateInfo` for the cell the unit stands on.
+     `allocateInfo` only gives a *new* info those coordinates; a cell that
+     already has an info keeps its own. A ground unit's own position is
+     marked on the cell it stands on, so in practice the search starts from
+     that cell. The port always searched from the shifted cell. The
+     move-away search already had this rule (c1fa280); `patch_path` now has
+     it too. Evidence (Golden, window bgold-rng53100): tunnel defender 12997
+     is blocked and stuck at 53122 and patches its path. Retail's patched
+     path steps from the unit straight to the old path's diagonal cell
+     (3290.5, 2840.5) (the `computePointOnPath` dump has 5 segments). The
+     port's went around through (3300.5, 2860.5) and (3290.5, 2850.5) (7
+     segments), so the unit turned the other way and its transform split at
+     53126. Change: `pathfind::search::patch_path` sets the start alias only
+     when the parent cell had no info. Regression test:
+     `crates/logic/tests/patch_path_start_cell.rs` (fails without the fix
+     with the same one-cell detour). First mismatch: Golden 53200 (recorded
+     53235) → 55200 (recorded 55234). 366648 (13501 frames) and 00-03-45
+     (20866) still complete.
 
 ## Evidence and limitations
 

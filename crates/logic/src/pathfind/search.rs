@@ -1454,8 +1454,9 @@ pub(crate) fn patch_path(
     };
     list.pathfinder.set_all_passable(true);
 
-    // The cell the unit stands on, its info indexed by the start cell it
-    // is shifting out of when it is between cells.
+    // The cell the unit stands on; a new info for it is indexed by the
+    // start cell, a cell east for a unit between cells (the original adds
+    // the half cell to x twice and never to y).
     let mut start_pos = current;
     if !center {
         start_pos[0] += PATHFIND_CELL_SIZE_F * 0.5;
@@ -1467,12 +1468,17 @@ pub(crate) fn patch_path(
         .pathfinder
         .on(layer, cell[0], cell[1])
         .expect("a clipped cell");
+    // `allocateInfo` keeps an existing cell info's own coordinates; only a
+    // newly allocated one takes the shifted start cell. A unit whose
+    // position is marked on the cell it stands on therefore searches from
+    // that cell (reference/ea-AIPathfind.cpp:10394-10414).
+    let parent_had_info = list.pathfinder.c(parent).info.is_some();
     let pf = &mut list.pathfinder;
     pf.is_tunneling = false;
     if !pf.allocate(parent) {
         return Ok(None);
     }
-    pf.start_alias = (start_cell != cell).then_some((parent, start_cell));
+    pf.start_alias = (!parent_had_info && start_cell != cell).then_some((parent, start_cell));
     pf.start_pathfind(parent, None);
     pf.open_list = Some(parent);
     pf.closed_list = None;
