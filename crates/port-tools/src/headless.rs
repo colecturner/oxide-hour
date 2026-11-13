@@ -1193,6 +1193,374 @@ where
     })
 }
 
+/// [`load_game_data`] with what the shell's single player screens read:
+/// `CampaignManager::init`'s `Campaign.ini` when the startup list did not
+/// load it, and `TheMapCache`.
+pub fn load_campaign_data(fs: &mut FileSystem) -> io::Result<GameData> {
+    let mut data = load_game_data(fs)?;
+    let mut files: Vec<&[u8]> = vec![b"Maps\\MapCache.ini"];
+    if data.campaigns.campaigns.is_empty() {
+        files.push(b"Data\\INI\\Campaign.ini");
+    }
+    for name in files {
+        let mut bytes = Vec::new();
+        if fs.copy(name, &mut bytes)?.is_some() {
+            data.load_ini(&bytes, LoadType::Overwrite, None)
+                .map_err(|error| ini_error(name, error))?;
+        }
+    }
+    Ok(data)
+}
+
+/// A single player game as `MSG_NEW_GAME` starts one: the campaign and
+/// mission `TheCampaignManager` has, `setGameDifficulty`'s difficulty,
+/// the rank points carried from the last mission and, for a challenge
+/// campaign, the player's general (an index into `ChallengeGenerals`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CampaignGame {
+    pub campaign: Vec<u8>,
+    pub mission: usize,
+    /// 0 easy, 1 normal, 2 hard.
+    pub difficulty: i32,
+    pub rank_points: i32,
+    pub general: Option<usize>,
+}
+
+/// `GameLogic::startNewGame` for a `GAME_SINGLE_PLAYER` game, then frames
+/// as [`run_skirmish_game`] runs them. A campaign mission keeps its map's
+/// sides (`start_campaign_game`); a challenge mission adds the general's
+/// one game info slot as `player0` with a random colour and start, its
+/// network buildings, and the challenge relationships after `newMap`
+/// (`start_challenge_game`, `reference/ea-GameLogic.cpp:1200-1498`,
+/// `:1935-2144`). The script engine runs at the game's difficulty
+/// (`prepareNewGame`), and the human players get the carried rank points
+/// (`m_rankPointsToAddAtGameStart`, `:2147-2162`). The callback's `human`
+/// is the local player and its `computer` the first other computer
+/// player.
+pub fn run_campaign_game<F>(
+    paths: &InstallPaths,
+    game: &CampaignGame,
+    mut on_frame: F,
+) -> io::Result<ScenarioSummary>
+where
+    F: FnMut(&mut LiveFrame<'_, '_>) -> io::Result<bool>,
+{
+    use iron_dunes_logic::game_logic::{start_campaign_game, start_challenge_game};
+    use iron_dunes_logic::network_start::place_challenge_network_buildings;
+    use iron_dunes_logic::player::PlayerType;
+    let invalid = |message: String| io::Error::new(io::ErrorKind::InvalidData, message);
+    let mut fs = FileSystem::open(&paths.game, paths.base.as_deref())?;
+    let mut data = load_campaign_data(&mut fs)?;
+    data.campaigns.set_campaign(&game.campaign);
+    let (map_path, is_challenge) = {
+        let campaign = data.campaigns.current_campaign().ok_or_else(|| {
+            invalid(format!(
+                "no campaign {}",
+                String::from_utf8_lossy(&game.campaign)
+            ))
+        })?;
+        let mission = campaign.missions.get(game.mission).ok_or_else(|| {
+            invalid(format!(
+                "the campaign {} has no mission {}",
+                String::from_utf8_lossy(&game.campaign),
+                game.mission
+            ))
+        })?;
+        (
+            mission.map_name.to_ascii_lowercase(),
+            campaign.is_challenge_campaign,
+        )
+    };
+    data.campaigns.current_mission = Some(game.mission);
+    data.campaigns.current_difficulty = match game.difficulty {
+        0 => iron_dunes_data::campaign::GameDifficulty::Easy,
+        2 => iron_dunes_data::campaign::GameDifficulty::Hard,
+        _ => iron_dunes_data::campaign::GameDifficulty::Normal,
+    };
+    let map_name = String::from_utf8_lossy(&map_path).into_owned();
+    iron_dunes_logic::map_ini::load_map_ini(&mut fs, &mut data, &map_path)
+        .map_err(|error| invalid(format!("{map_name}: {error}")))?;
+    let mut stored_map = Vec::new();
+    if fs.copy(&map_path, &mut stored_map)?.is_none() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("the mission map {map_name} is not in the installation"),
+        ));
+    }
+    let bytes = read_chunk_file(stored_map)?;
+
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let templates = ScriptTemplateKeys::new(&mut keys);
+    let mut map = LogicalMap::new(keys, templates);
+    map.load(&bytes)
+        .map_err(|error| invalid(format!("{map_name}: {error}")))?;
+    let mut logic = TerrainLogic::load_map(&mut map, &bytes, None)?;
+
+    // The challenge game info's one slot: the general's template and
+    // display name, then `populateRandomSideAndColor`'s colour and
+    // `populateRandomStartPosition`'s start (`reference/ea-GameLogic.cpp:
+    // 781-820`, `ChallengeMenu.cpp:186-196`).
+    let mut random = Random::new(0);
+    let challenge_slot = if is_challenge {
+        let persona = game
+            .general
+            .and_then(|g| data.challenge_generals.position.get(g))
+            .filter(|p| !p.player_template_name.is_empty())
+            .cloned()
+            .ok_or_else(|| invalid("a challenge game needs its general".into()))?;
+        let key = map.name_keys.name_to_key(&persona.player_template_name);
+        let template = data
+            .player_templates
+            .find_index(key, &mut map.name_keys)
+            .ok_or_else(|| {
+                invalid(format!(
+                    "no player template {}",
+                    String::from_utf8_lossy(&persona.player_template_name)
+                ))
+            })?;
+        let display = data.player_templates.templates[template]
+            .display_name
+            .clone()
+            .unwrap_or_default();
+        let colours = i32::try_from(data.multiplayer.colors.len()).unwrap_or(i32::MAX);
+        if colours == 0 {
+            return Err(invalid("the multiplayer settings have no colours".into()));
+        }
+        let colour = &data.multiplayer.colors[random.inclusive_i32(0, colours - 1) as usize];
+        let seats = data.map_cache.get(&map_path).map_or(8, |m| m.num_players);
+        let start = random.inclusive_i32(0, seats - 1);
+        let keys = &mut map.name_keys;
+        let mut dict = Dict::default();
+        let mut text = |dict: &mut Dict, name: &[u8], value: &[u8]| {
+            dict.set(
+                keys.name_to_key(name),
+                DictValue::AsciiString(value.to_vec()),
+            );
+        };
+        text(&mut dict, b"playerName", b"player0");
+        text(&mut dict, b"playerFaction", &persona.player_template_name);
+        text(&mut dict, b"playerAllies", b"");
+        text(&mut dict, b"playerEnemies", b"");
+        dict.set(keys.name_to_key(b"playerIsHuman"), DictValue::Bool(true));
+        dict.set(
+            keys.name_to_key(b"playerDisplayName"),
+            DictValue::UnicodeString(display.iter().map(|&c| u16::from(c)).collect()),
+        );
+        dict.set(
+            keys.name_to_key(b"playerColor"),
+            DictValue::Int(colour.color as i32),
+        );
+        dict.set(
+            keys.name_to_key(b"playerNightColor"),
+            DictValue::Int(colour.color_night as i32),
+        );
+        dict.set(
+            keys.name_to_key(b"multiplayerStartIndex"),
+            DictValue::Int(start),
+        );
+        dict.set(
+            keys.name_to_key(b"multiplayerIsLocal"),
+            DictValue::Bool(true),
+        );
+        Some(dict)
+    } else {
+        None
+    };
+
+    let mut players = PlayerList::new(&mut map.name_keys);
+    let mut teams = TeamFactory::default();
+    let mut scripts = {
+        let mut ctx = NewGameContext {
+            name_keys: &mut map.name_keys,
+            player_templates: &mut data.player_templates,
+            default_starting_cash: data.global_data.default_starting_cash,
+            game_info_starting_cash: None,
+            force_skirmish_ai: data.ai_data.force_skirmish_ai,
+            ranks: &data.ranks,
+            network: false,
+            waypoints: &logic.waypoints,
+        };
+        match &challenge_slot {
+            Some(slot) => start_challenge_game(
+                &mut players,
+                &mut teams,
+                &mut map.sides,
+                &mut ctx,
+                &data.multiplayer,
+                &mut random,
+                slot,
+            )?,
+            None => start_campaign_game(
+                &mut players,
+                &mut teams,
+                &mut map.sides,
+                &mut ctx,
+                &data.multiplayer,
+                &mut random,
+            )?,
+        }
+    };
+    scripts.challenge = is_challenge;
+    scripts.global_difficulty = game.difficulty;
+    let local = players.local;
+    let computer = (0..players.player_count)
+        .find(|&p| p != local && players.players[p].player_type == PlayerType::Computer)
+        .unwrap_or(local);
+
+    let height_map = WorldHeightMap::load(&bytes, 1)?;
+    let mut weather = data.global_data.weather;
+    if let Some(w) = map.world_info.as_ref().and_then(|w| w.weather) {
+        weather = w as usize;
+    }
+    let mut time_of_day = data.global_data.time_of_day;
+    if let Some(lighting) = &height_map.lighting {
+        time_of_day = lighting.time_of_day as usize;
+    }
+    logic.new_map(&height_map);
+    let art = std::cell::RefCell::new(ArtLibrary::new(move |name| {
+        let mut out = Vec::new();
+        Ok(fs.copy(name, &mut out)?.map(|_| out))
+    }));
+    art.borrow_mut().standard_public_bones = data.global_data.standard_public_bones.clone();
+    art.borrow_mut().time_and_weather = time_and_weather(
+        time_of_day,
+        weather,
+        data.global_data.force_models_to_follow_time_of_day,
+        data.global_data.force_models_to_follow_weather,
+    );
+    let mut terrain = Terrain::new(
+        &height_map,
+        &map.polygon_triggers.triggers,
+        logic.water_grid_enabled,
+    );
+    terrain.enable_water_grid(&data.global_data, map_name.as_bytes());
+    terrain.load_bridges(&map.objects, &data.roads, &mut art.borrow_mut())?;
+    terrain.terrain_types = Some(&data.terrain);
+    terrain.waypoints = &logic.waypoints;
+
+    // The partition manager is made for the map, the local player sees
+    // all of it, and the script engine is in before the map's objects
+    // (`reference/ea-GameLogic.cpp:1643-1644`, `:2084`, `:2095`).
+    let challenge_generals = data.challenge_generals.clone();
+    let mut list = ObjectList::default();
+    list.group_move_click_to_gather_factor = data.global_data.group_move_click_to_gather_factor;
+    list.sell_percentage = data.global_data.sell_percentage;
+    list.partition.init(&data.global_data, Some(&terrain));
+    list.partition.reveal_map_for_player_permanently(local);
+    list.scripts = Some(scripts);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut map.name_keys,
+        random: &mut random,
+        enable_repulsors: data.ai_data.enable_repulsors,
+        frame: 0,
+        base_regen_health_percent_per_second: data.global_data.base_regen_health_percent_per_second,
+        force_idle_frames: data.ai_data.force_idle_frames_count,
+        base_value_per_supply_box: data.global_data.base_value_per_supply_box,
+        max_tunnel_capacity: data.global_data.max_tunnel_capacity,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        fx_lists: &data.fx_lists,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: Some(&art),
+    };
+    let placement = PlacementOptions {
+        use_trees: data.global_data.use_trees,
+        force_fluff_to_prop: false,
+    };
+    place_map_objects(&mut map.objects, &mut list, &mut ctx, placement)?;
+    // Only the game info's occupied slots get network buildings: a
+    // challenge's `player0`, unless its general is locked.
+    if challenge_slot.is_some() {
+        let start = NetworkStartSlot::from_player(&ctx, 0, local)
+            .ok_or_else(|| invalid("player0 has no template".into()))?;
+        place_challenge_network_buildings(
+            &mut list,
+            &mut ctx,
+            &logic.waypoints,
+            &[start],
+            &challenge_generals,
+        )?;
+    }
+
+    let mut stop = partition::update(&mut list, &mut ctx)
+        .and_then(|()| ai_player::new_map(&mut list, &mut ctx))
+        .err()
+        .map(|error| (ctx.frame, error));
+    if challenge_slot.is_some() && stop.is_none() {
+        let the_player = ctx.name_keys.name_to_key(b"ThePlayer");
+        let civilian = ctx.name_keys.name_to_key(b"PlyrCivilian");
+        let the_player = ctx.players.find_player_with_name_key(the_player);
+        ctx.players
+            .apply_challenge_relationships(ctx.teams, local, the_player, civilian);
+    }
+    for p in 0..ctx.players.player_count {
+        if stop.is_some() || ctx.players.players[p].player_type != PlayerType::Human {
+            continue;
+        }
+        let added = iron_dunes_logic::special_power::add_skill_points(
+            &mut list,
+            &mut ctx,
+            p,
+            game.rank_points,
+        );
+        if let Err(error) = added {
+            stop = Some((ctx.frame, error));
+        }
+    }
+
+    let mut frames_run = 0;
+    let mut commands = CommandList::default();
+    if stop.is_none() {
+        loop {
+            let go = on_frame(&mut LiveFrame {
+                list: &mut list,
+                ctx: &mut ctx,
+                height_map: &height_map,
+                commands: &mut commands,
+                human: local,
+                computer,
+            })?;
+            if !go {
+                break;
+            }
+            frames_run += 1;
+            let mut hooks = FrameHooks {
+                commands: Some(&mut commands),
+                scheduled: None,
+                crc: None,
+                ai_overrides: &data.ai_data_overrides,
+            };
+            if let Err(error) = update_frame(&mut list, &mut ctx, Some(&mut hooks)) {
+                stop = Some((ctx.frame, error));
+                break;
+            }
+        }
+    }
+
+    Ok(ScenarioSummary {
+        map_name,
+        object_count: list.objects.len(),
+        player_count: ctx.players.player_count,
+        frames_run,
+        stop,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
