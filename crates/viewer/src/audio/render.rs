@@ -130,11 +130,14 @@ pub fn audio_render(args: AudioRenderArgs) -> io::Result<()> {
     let (started, refused) = (engine.started, engine.refused);
     if local.is_some() {
         println!(
-            "as player {}: {} not for the local player, {} shrouded, {} EVA speeches",
+            "as player {}: {} not for the local player, {} shrouded, {} EVA speeches, \
+             {} construction and {} unit cues",
             local.unwrap_or_default(),
             engine.not_local,
             engine.shrouded,
-            engine.speeches
+            engine.speeches,
+            engine.built_cues,
+            engine.created_cues
         );
     }
     let Some((path, samples)) = engine.finish()? else {

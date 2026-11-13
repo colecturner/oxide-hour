@@ -215,9 +215,23 @@ impl Eva {
     }
 }
 
+/// What a [`Notice`] announces.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cue {
+    /// The radar's under-attack sound.
+    Radar,
+    /// A dozer's `VoiceTaskComplete` for a finished building.
+    Built,
+    /// A new unit's `VoiceCreated` or per-unit `VoiceCreate`.
+    Created,
+    /// An upgrade's `ResearchCompleteSound` or `UnitSpecificSound`.
+    Upgrade,
+}
+
 /// A sound the local player's client plays because of a logic event.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Notice {
+    pub cue: Cue,
     pub event: Vec<u8>,
     /// The object it is attached to (`setObjectID`), if any.
     pub owner: Option<ObjectId>,
@@ -298,7 +312,8 @@ struct Seen {
     damage_source: ObjectId,
     under_construction: bool,
     /// The units and upgrades in its production queue.
-    queue_units: Vec<usize>,
+    /// Each with whether none of its batch has been produced yet.
+    queue_units: Vec<(usize, bool)>,
     queue_upgrades: Vec<usize>,
 }
 
@@ -347,7 +362,7 @@ fn active_body(object: &Object) -> Option<&iron_dunes_logic::body::ActiveBody> {
     })
 }
 
-fn queue(object: &Object) -> (Vec<usize>, Vec<usize>) {
+fn queue(object: &Object) -> (Vec<(usize, bool)>, Vec<usize>) {
     let mut units = Vec::new();
     let mut upgrades = Vec::new();
     for m in &object.modules {
@@ -355,7 +370,7 @@ fn queue(object: &Object) -> (Vec<usize>, Vec<usize>) {
             for e in &p.queue {
                 match e.upgrade {
                     Some(u) => upgrades.push(u),
-                    None => units.push(e.unit),
+                    None => units.push((e.unit, e.quantity_produced == 0)),
                 }
             }
         }
@@ -441,6 +456,7 @@ impl Watch {
                                 ctx.things.templates[dozer.template].audio[9].clone()
                             {
                                 out.push(Notice {
+                                    cue: Cue::Built,
                                     event,
                                     owner: Some(dozer.id),
                                     player: None,
@@ -470,6 +486,7 @@ impl Watch {
                     self.radar.create(RadarEvent::Upgrade, object.position, now);
                     if !upgrade.research_sound.is_empty() {
                         out.push(Notice {
+                            cue: Cue::Upgrade,
                             event: upgrade.research_sound.clone(),
                             owner: Some(object.id),
                             player: None,
@@ -479,6 +496,7 @@ impl Watch {
                     }
                     if !upgrade.unit_specific_sound.is_empty() {
                         out.push(Notice {
+                            cue: Cue::Upgrade,
                             event: upgrade.unit_specific_sound.clone(),
                             owner: Some(object.id),
                             player: None,
@@ -490,10 +508,24 @@ impl Watch {
                 let factory = list
                     .find(object.producer)
                     .and_then(|f| previous.get(&list.objects[f].id));
-                if factory.is_some_and(|f| f.queue_units.contains(&object.template)) {
-                    if let Some(event) = template.audio[7].clone() {
+                let entry = factory.and_then(|f| {
+                    f.queue_units
+                        .iter()
+                        .find(|(unit, _)| *unit == object.template)
+                });
+                if let Some(&(_, first_of_batch)) = entry {
+                    // `getVoiceCreated()`, then for the first of a batch
+                    // (`getProductionQuantity() ==
+                    // getProductionQuantityRemaining()`) the per-unit
+                    // `VoiceCreate`, both on the new object.
+                    let per_unit = template
+                        .per_unit_sounds
+                        .get(&b"VoiceCreate"[..])
+                        .filter(|_| first_of_batch);
+                    for event in [template.audio[7].as_ref(), per_unit].into_iter().flatten() {
                         out.push(Notice {
-                            event,
+                            cue: Cue::Created,
+                            event: event.clone(),
                             owner: Some(object.id),
                             player: None,
                         });
@@ -595,6 +627,7 @@ impl Watch {
         };
         if !event.is_empty() {
             out.push(Notice {
+                cue: Cue::Radar,
                 event,
                 owner: None,
                 player: Some(local),

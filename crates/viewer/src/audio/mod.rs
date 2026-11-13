@@ -14,7 +14,6 @@
 //! - [`set_camera`] (any thread) moves the microphone.
 
 pub mod bank;
-pub mod death;
 pub mod eva;
 pub mod events;
 pub mod filter;
@@ -165,6 +164,10 @@ pub struct AudioEngine {
     eva_watch: eva::Watch,
     /// EVA speeches started.
     pub speeches: usize,
+    /// The local player's cues started: finished buildings
+    /// (`VoiceTaskComplete`) and new units (`VoiceCreated`).
+    pub built_cues: usize,
+    pub created_cues: usize,
     /// Sounds started and refused (by range, limit or channels), and those
     /// not for the local player or culled by the shroud.
     pub started: usize,
@@ -193,6 +196,8 @@ impl AudioEngine {
             eva: eva::Eva::new(eva_infos),
             eva_watch: eva::Watch::default(),
             speeches: 0,
+            built_cues: 0,
+            created_cues: 0,
             started: 0,
             refused: 0,
             not_local: 0,
@@ -554,7 +559,13 @@ impl AudioEngine {
         }
         for n in &sounds.notices {
             let at = n.owner.and_then(|id| positions.get(&id).copied());
-            self.play_owned(&n.event, at, n.owner, n.player);
+            if self.play_owned(&n.event, at, n.owner, n.player) != 0 {
+                match n.cue {
+                    eva::Cue::Built => self.built_cues += 1,
+                    eva::Cue::Created => self.created_cues += 1,
+                    eva::Cue::Radar | eva::Cue::Upgrade => {}
+                }
+            }
         }
         if let Some(speech) = &sounds.speech {
             // `m_evaSpeech.setPlayerIndex(local)`, then `addAudioEvent`.

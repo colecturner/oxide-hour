@@ -1,21 +1,19 @@
-//! Sound triggers read from the logic's state after each frame, without
-//! changing it:
+//! Sound triggers after each logic frame, without changing its state:
+//! - the logic's record of the effects it asked for
+//!   ([`iron_dunes_logic::fx_events`]): every `FXList::doFXObj` and
+//!   `doFXPos` of a death (`FXListDie`, `InstantDeathBehavior`, the slow
+//!   death and structure collapse phases, with the death type and list
+//!   the logic chose) and every weapon's `FireFX` or
+//!   `ProjectileDetonationFX` (`fireWeaponTemplate`) plays its sound
+//!   nuggets;
 //! - a weapon's `m_lastFireFrame` advancing means `Weapon::fireWeapon` ran:
 //!   `FiringTracker::shotFired` plays its `FireSound` on the shooter (kept
-//!   looping for `FireSoundLoopTime` after each shot when that is set) and
-//!   the weapon's veterancy `FireFX` sound nuggets play at the shooter;
-//! - an object turning effectively dead runs its die modules' sounds
-//!   (`FXListDie`, slow death and collapse phases: [`super::death`]),
-//!   even when `DestroyDie` removed it in the same frame;
-//! - a projectile (a `DumbProjectileBehavior` or `MissileAIUpdate` with a
-//!   detonation weapon) leaving the world detonated: its weapon's
-//!   `ProjectileDetonationFX` sound nuggets play where it was;
+//!   looping for `FireSoundLoopTime` after each shot when that is set);
 //! - each object's ambient sound for its body damage state
 //!   (`Drawable::startAmbientSound` with `getAmbientSoundByDamage`).
 
-use super::bank::AudioRandom;
-use super::death::{self, Dying};
 use iron_dunes_data::fx_list::{FxListStore, FxNugget};
+use iron_dunes_logic::fx_events::FxEvent;
 use iron_dunes_logic::module::ModuleState;
 use iron_dunes_logic::object::{NewObjectContext, Object, ObjectId, ObjectList};
 use std::collections::HashMap;
@@ -66,28 +64,23 @@ const AMBIENT_FIELDS: [usize; 4] = [20, 21, 22, 23];
 const BODY_PRISTINE: u8 = 0;
 const BODY_RUBBLE: u8 = 3;
 
-/// A projectile in flight: its detonation weapon, veterancy and position.
-#[derive(Debug, Clone, Copy)]
-struct Flight {
-    weapon: u32,
-    veterancy: usize,
-    at: [f32; 3],
-}
-
 #[derive(Default)]
 pub struct Tracker {
     /// Each live object's weapons: template and last fire frame per slot.
     fired: HashMap<ObjectId, [Option<(u32, u32)>; 3]>,
-    /// Each live object's slot, controlling player and die modules' state.
-    dying: HashMap<ObjectId, (usize, usize, Dying)>,
-    /// The client's picks where the logic's are not kept.
-    rng: Option<AudioRandom>,
     /// `FiringTracker::m_frameToStopLoopingSound` per object.
     loop_stop: HashMap<ObjectId, u32>,
-    flights: HashMap<ObjectId, Flight>,
 }
 
-fn fx_sounds(fx_lists: &FxListStore, key: Option<u32>, at: [f32; 3], out: &mut Vec<Trigger>) {
+/// The sound nuggets of an FX list (`SoundFXNugget::doFXObj` with the
+/// primary's `player`, `doFXPos` with none) at a position.
+pub fn fx_sounds(
+    fx_lists: &FxListStore,
+    key: Option<u32>,
+    at: [f32; 3],
+    player: Option<usize>,
+    out: &mut Vec<Trigger>,
+) {
     let Some(list) = key.and_then(|k| fx_lists.lists.get(&k)) else {
         return;
     };
@@ -98,7 +91,7 @@ fn fx_sounds(fx_lists: &FxListStore, key: Option<u32>, at: [f32; 3], out: &mut V
                     event: sound.sound_name.clone(),
                     at,
                     owner: None,
-                    player: None,
+                    player,
                     kind: Kind::OneShot,
                 });
             }
@@ -106,13 +99,26 @@ fn fx_sounds(fx_lists: &FxListStore, key: Option<u32>, at: [f32; 3], out: &mut V
     }
 }
 
-/// The detonation weapon of a projectile object.
-fn detonation_weapon(object: &Object) -> Option<u32> {
-    object.modules.iter().find_map(|m| match &m.state {
-        ModuleState::DumbProjectile(p) if !p.has_detonated => p.detonation_weapon,
-        ModuleState::Ai(ai) => ai.missile.as_ref().and_then(|m| m.detonation_weapon),
-        _ => None,
-    })
+/// The sounds of the effects the logic recorded this frame.
+pub fn recorded_sounds(events: &[FxEvent], fx_lists: &FxListStore, out: &mut Vec<Trigger>) {
+    for event in events {
+        match *event {
+            FxEvent::Fx {
+                fx,
+                position,
+                player,
+                ..
+            } => fx_sounds(fx_lists, Some(fx), position, player, out),
+            // `handleWeaponFireFX` plays the list at the firer's drawable
+            // (for a detonation, the projectile).
+            FxEvent::WeaponFx {
+                fx,
+                source_position,
+                ..
+            } => fx_sounds(fx_lists, fx, source_position, None, out),
+            FxEvent::Death { .. } | FxEvent::Ocl { .. } | FxEvent::PhaseWeapon { .. } => {}
+        }
+    }
 }
 
 /// `Drawable::startAmbientSound`'s choice: the state's sound, else (for
@@ -148,9 +154,9 @@ impl Tracker {
     ) -> FrameSounds {
         let now = ctx.frame.saturating_sub(1);
         let mut out = FrameSounds::default();
-        let rng = self
-            .rng
-            .get_or_insert_with(|| AudioRandom::new(0xdead_50de));
+        if audible {
+            recorded_sounds(&list.fx_events.0, ctx.fx_lists, &mut out.triggers);
+        }
         let mut seen = HashMap::with_capacity(list.registered.len());
         for &index in &list.registered {
             let object = &list.objects[index];
@@ -181,18 +187,14 @@ impl Tracker {
                     self.loop_stop.remove(&object.id);
                     Kind::OneShot
                 };
-                if audible {
-                    if !t.fire_sound.is_empty() {
-                        out.triggers.push(Trigger {
-                            event: t.fire_sound.clone(),
-                            at,
-                            owner: Some(object.id),
-                            player: None,
-                            kind,
-                        });
-                    }
-                    let vet = object.veterancy_level.min(t.fire_fxs.len() - 1);
-                    fx_sounds(ctx.fx_lists, t.fire_fxs[vet], at, &mut out.triggers);
+                if audible && !t.fire_sound.is_empty() {
+                    out.triggers.push(Trigger {
+                        event: t.fire_sound.clone(),
+                        at,
+                        owner: Some(object.id),
+                        player: None,
+                        kind,
+                    });
                 }
             }
             self.fired.insert(object.id, weapons);
@@ -203,78 +205,10 @@ impl Tracker {
                     out.fire_loops_ended.push(object.id);
                 }
             }
-            let player = super::filter::controlling_player(ctx, object.team);
-            let now_dying = Dying::of(object);
-            let before = self
-                .dying
-                .insert(object.id, (index, player, now_dying.clone()));
-            if let (Some((_, _, before)), true) = (before, audible) {
-                let mut sounds = death::Sounds {
-                    fx_lists: ctx.fx_lists,
-                    out: &mut out.triggers,
-                    rng,
-                };
-                if !before.dead && now_dying.dead {
-                    death::on_die(&mut sounds, object, player, &now_dying, ctx);
-                } else if before.dead {
-                    death::phases(&mut sounds, object, player, &before, &now_dying, ctx);
-                }
-            }
-            if let Some(weapon) = detonation_weapon(object) {
-                let veterancy = object.veterancy_level;
-                self.flights.insert(
-                    object.id,
-                    Flight {
-                        weapon,
-                        veterancy,
-                        at,
-                    },
-                );
-            }
             if audible {
                 if let Some(event) = ambient_for(object, ctx) {
                     out.ambients.push((object.id, event, at));
                 }
-            }
-        }
-        for (&id, flight) in &self.flights {
-            if seen.contains_key(&id) || !audible {
-                continue;
-            }
-            if let Some(t) = ctx.weapons.get(flight.weapon) {
-                let vet = flight.veterancy.min(t.projectile_detonate_fxs.len() - 1);
-                fx_sounds(
-                    ctx.fx_lists,
-                    t.projectile_detonate_fxs[vet],
-                    flight.at,
-                    &mut out.triggers,
-                );
-            }
-        }
-        // Objects that left the world: one that died this frame (its slot
-        // keeps `effectively_dead`, its template, position and status) runs
-        // its die modules; a slow death ends with its final phase. Sold and
-        // deleted objects never died and make no sound.
-        for (id, (slot, player, before)) in &self.dying {
-            if seen.contains_key(id) || !audible {
-                continue;
-            }
-            let Some(object) = list.objects.get(*slot) else {
-                continue;
-            };
-            let mut sounds = death::Sounds {
-                fx_lists: ctx.fx_lists,
-                out: &mut out.triggers,
-                rng,
-            };
-            if !before.dead && object.effectively_dead {
-                let gone = Dying {
-                    dead: true,
-                    modules: Vec::new(),
-                };
-                death::on_die(&mut sounds, object, *player, &gone, ctx);
-            } else if before.dead {
-                death::destroyed(&mut sounds, object, *player, before, now, ctx);
             }
         }
         out.gone = self
@@ -284,9 +218,7 @@ impl Tracker {
             .copied()
             .collect();
         self.fired.retain(|id, _| seen.contains_key(id));
-        self.dying.retain(|id, _| seen.contains_key(id));
         self.loop_stop.retain(|id, _| seen.contains_key(id));
-        self.flights.retain(|id, _| seen.contains_key(id));
         out
     }
 }
