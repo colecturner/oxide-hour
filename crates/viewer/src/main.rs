@@ -17,6 +17,7 @@ mod generals;
 mod hud;
 mod icons;
 mod input;
+mod menus;
 mod models;
 mod mouse_tip;
 mod particles;

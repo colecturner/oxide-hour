@@ -297,8 +297,11 @@ struct Snapshot {
     power: (i32, i32),
     power_bar: Option<Arc<power::PowerBar>>,
     anims: Arc<anim2d::Library>,
-    /// `ScoreScreen.wnd` and its rows, once the game is over.
+    /// `ScoreScreen.wnd` and its rows, once the game is over or quit.
     score_screen: Option<Arc<score::ScoreScreen>>,
+    /// The game was quit from the quit menu (`exitQuitMenu`): its score
+    /// screen comes up without an outcome.
+    exited: bool,
     scores: Vec<score::Row>,
     placement: Option<Answer>,
     /// `Player::hasRadar` for the human.
@@ -341,6 +344,12 @@ struct Control {
     quit: bool,
     /// The score screen was left for the shell: the finished game ends.
     leave: bool,
+    /// The quit menu's exit (`exitQuitMenu`): the game ends on its score
+    /// screen.
+    exit: bool,
+    /// The quit menu's restart (`restartMissionMenu`): the game ends and
+    /// the same one starts again.
+    restart: bool,
     speed: f32,
 }
 
@@ -379,6 +388,9 @@ struct Shared {
     mouseover: Mutex<Option<ObjectId>>,
     /// The setup screen's choice, which the logic thread waits for.
     setup: Mutex<Option<crate::setup::Choice>>,
+    /// The game playing as `TheSkirmishGameInfo` is once it started: its
+    /// random sides, colours and start spots resolved, for a restart.
+    restart_game: Mutex<Option<SkirmishGame>>,
 }
 
 /// `OBJECT_STATUS_SOLD`.
@@ -584,6 +596,7 @@ fn snapshot(
     fs: &mut FileSystem,
     loaders: &mut Loaders,
     query: Option<Query>,
+    exited: bool,
 ) -> Snapshot {
     let (list, ctx) = (&*frame.list, &*frame.ctx);
     loaders
@@ -854,13 +867,15 @@ fn snapshot(
         .filter(|(i, _)| ctx.players.is_defeated.get(*i).copied().unwrap_or(false))
         .map(|(i, _)| (i, player_name(names, i)))
         .collect();
-    let score_screen = outcome.and_then(|_| {
+    let score_screen = if outcome.is_some() || exited {
         let (images, text) = (&mut loaders.images, &loaders.text);
         loaders
             .score_screen
             .get_or_insert_with(|| score::ScoreScreen::load(fs, images, text).map(Arc::new))
             .clone()
-    });
+    } else {
+        None
+    };
     let scores = if score_screen.is_some() {
         score_rows(ctx, names, &mut loaders.images, fs)
     } else {
@@ -898,6 +913,7 @@ fn snapshot(
         power_bar,
         anims: loaders.anims.clone(),
         score_screen,
+        exited,
         scores,
         placement,
     }
@@ -1149,6 +1165,106 @@ fn hero_of(
     Some((s.id, s.position))
 }
 
+/// Hands the window a snapshot with the models and textures it needs.
+fn publish(shared: &Shared, loaders: &mut Loaders, mut shot: Snapshot) {
+    let mut status = lock(&shared.status);
+    // A snapshot the window has not taken keeps its click events.
+    if let Some(mut old) = status.latest.take() {
+        old.events.append(&mut shot.events);
+        shot.events = old.events;
+    }
+    status
+        .new_textures
+        .append(&mut loaders.library.new_textures);
+    status.new_models.append(&mut loaders.library.new_models);
+    status
+        .new_hud_textures
+        .append(&mut loaders.images.new_textures);
+    status.latest = Some(shot);
+}
+
+/// Whether the quit menu asked for a restart, clearing the request and the
+/// ended game's state (`clearGameData(FALSE)`: no score screen).
+fn take_restart(shared: &Shared) -> bool {
+    let mut control = lock(&shared.control);
+    if !control.restart || control.quit {
+        return false;
+    }
+    control.restart = false;
+    control.paused = false;
+    control.exit = false;
+    control.leave = false;
+    drop(control);
+    *lock(&shared.status) = Status::default();
+    lock(&shared.orders).clear();
+    lock(&shared.clicks).clear();
+    *lock(&shared.human) = None;
+    true
+}
+
+/// The ended game waits for its score screen to be left (or a quit).
+fn wait_to_leave(shared: &Shared) {
+    loop {
+        let control = lock(&shared.control);
+        if control.quit || control.leave || control.restart {
+            break;
+        }
+        drop(control);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// `MultiplayerSettings`' colours (`Multiplayer.ini`), in their order.
+fn multiplayer_colours(fs: &mut FileSystem) -> Vec<u32> {
+    let mut data = iron_dunes_data::GameData::default();
+    let mut bytes = Vec::new();
+    if matches!(
+        fs.copy(b"Data\\INI\\Multiplayer.ini", &mut bytes),
+        Ok(Some(_))
+    ) {
+        let _ = data.load_ini(&bytes, iron_dunes_formats::ini::LoadType::Overwrite, None);
+    }
+    data.multiplayer.colors.iter().map(|c| c.color).collect()
+}
+
+/// `TheSkirmishGameInfo` once the game has started: `startNewGame`'s
+/// `populateRandomSideAndColor` and `populateRandomStartPosition` replaced
+/// each random side, colour and start spot in its slots, which is what
+/// `restartMissionMenu` starts again from. They are read back from the
+/// players the slots became. The restart reseeds with `InitRandom(0)`.
+fn resolved_game(
+    game: &SkirmishGame,
+    frame: &mut LiveFrame<'_, '_>,
+    colours: &[u32],
+) -> SkirmishGame {
+    let mut resolved = game.clone();
+    for (index, slot) in resolved.game_info.slots.iter_mut().enumerate() {
+        if !slot.is_occupied() {
+            continue;
+        }
+        let key = frame
+            .ctx
+            .name_keys
+            .name_to_key(format!("player{index}").as_bytes());
+        let Some(p) = frame.ctx.players.find_player_with_name_key(key) else {
+            continue;
+        };
+        let player = &frame.ctx.players.players[p];
+        if let Some(template) = player.template {
+            slot.player_template = template as i32;
+        }
+        slot.start_pos = player.mp_start_index;
+        if let Some(c) = colours
+            .iter()
+            .position(|&c| c | 0xff00_0000 == player.color)
+        {
+            slot.color = c as i32;
+        }
+    }
+    resolved.game_info.seed = 0;
+    resolved
+}
+
 fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io::Result<String> {
     let paths = InstallPaths::from_env()?;
     let mut fs = FileSystem::open(&paths.game, paths.base.as_deref())?;
@@ -1200,9 +1316,18 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
     if args.skirmish.is_some() {
         loaders.difficulty = -1;
     }
+    // The multiplayer colours, to name each player's resolved colour.
+    let colours = if args.skirmish.is_some() {
+        multiplayer_colours(&mut fs)
+    } else {
+        Vec::new()
+    };
     let on_frame = |frame: &mut LiveFrame<'_, '_>| {
         if !have_map {
             have_map = true;
+            if let Some(game) = &args.skirmish {
+                *lock(&shared.restart_game) = Some(resolved_game(game, frame, &colours));
+            }
             let started = Instant::now();
             let map = build_map(frame, &mut fs, &mut loaders.library, camera);
             eprintln!(
@@ -1227,15 +1352,31 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
         }
         let speed = loop {
             let control = lock(&shared.control);
-            if control.quit {
+            if control.quit || control.restart {
                 return Ok(false);
             }
+            if control.exit {
+                break None;
+            }
             if !control.paused {
-                break control.speed;
+                break Some(control.speed);
             }
             drop(control);
+            if let Some(audio) = &mut audio {
+                audio.idle();
+            }
             std::thread::sleep(Duration::from_millis(5));
             due = Instant::now();
+        };
+        let Some(speed) = speed else {
+            // `exitQuitMenu`'s `MSG_CLEAR_GAME_DATA`: `clearGameData`
+            // shows the score screen, and the game waits to be left.
+            let shot = snapshot(frame, &mut fs, &mut loaders, None, true);
+            publish(shared, &mut loaders, shot);
+            lock(&shared.status).grace_done = true;
+            let _ = proxy.send_event(());
+            wait_to_leave(shared);
+            return Ok(false);
         };
         due += Duration::from_secs_f64(1.0 / (f64::from(args.fps.max(1)) * f64::from(speed)));
         let now = Instant::now();
@@ -1287,7 +1428,7 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
             audio.frame(frame.list, frame.ctx, frame.human);
         }
         let query = *lock(&shared.placement);
-        let mut shot = snapshot(frame, &mut fs, &mut loaders, query);
+        let mut shot = snapshot(frame, &mut fs, &mut loaders, query, false);
         shot.last_radar_event = audio.as_ref().and_then(|a| a.last_radar_event());
         shot.events = events;
         shot.hint = hint;
@@ -1296,21 +1437,7 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
             object_tip(frame.list, frame.ctx, frame.human, id, &loaders.text, names)
         });
         let ended = shot.outcome;
-        let mut status = lock(&shared.status);
-        // A snapshot the window has not taken keeps its click events.
-        if let Some(mut old) = status.latest.take() {
-            old.events.append(&mut shot.events);
-            shot.events = old.events;
-        }
-        status
-            .new_textures
-            .append(&mut loaders.library.new_textures);
-        status.new_models.append(&mut loaders.library.new_models);
-        status
-            .new_hud_textures
-            .append(&mut loaders.images.new_textures);
-        status.latest = Some(shot);
-        drop(status);
+        publish(shared, &mut loaders, shot);
         let _ = proxy.send_event(());
         if args.records(frame.ctx.frame) {
             // The window records every frame of the range.
@@ -1341,14 +1468,7 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
             }
             lock(&shared.status).grace_done = true;
             let _ = proxy.send_event(());
-            loop {
-                let control = lock(&shared.control);
-                if control.quit || control.leave {
-                    break;
-                }
-                drop(control);
-                std::thread::sleep(Duration::from_millis(20));
-            }
+            wait_to_leave(shared);
             return Ok(false);
         }
         Ok(true)
@@ -1726,6 +1846,13 @@ struct Autotest {
 }
 
 struct App {
+    /// The quit menu, the options and the message boxes.
+    menus: crate::menus::Menus,
+    /// The game was quit from the quit menu for its score screen.
+    exited: bool,
+    /// `IRON_DUNES_DEBUG_MENUS` under `--debug-kill-enemy`: the scripted
+    /// walk through the menus, the shell's step then the game's.
+    menu_script: Option<(u8, u8)>,
     /// The setup screen, until the map is up.
     setup: Option<crate::setup::Setup>,
     /// The shell while a game is up, back once it is left.
@@ -2500,6 +2627,126 @@ impl App {
     fn toggle_pause(&mut self) {
         let mut control = lock(&self.shared.control);
         control.paused = !control.paused;
+    }
+
+    /// In a game the menus can come up over: playing, not yet decided
+    /// (`ToggleQuitMenu` refuses while the game is ending).
+    fn in_game(&self) -> bool {
+        self.camera.is_some() && self.ended.is_none() && !self.exited
+    }
+
+    /// What the menus asked for.
+    fn menu_event(&mut self, event: Option<crate::menus::Event>, event_loop: &ActiveEventLoop) {
+        if self.handle_menu_event(event) {
+            event_loop.exit();
+        }
+    }
+
+    /// [`Self::menu_event`]; true when the program is to end.
+    fn handle_menu_event(&mut self, event: Option<crate::menus::Event>) -> bool {
+        use crate::menus::Event;
+        let Some(event) = event else { return false };
+        let mut quit = false;
+        match event {
+            Event::Pause => {
+                // `ToggleQuitMenu`: the arrow cursor, no placement.
+                self.placement = None;
+                self.drag = None;
+                self.held.clear();
+                lock(&self.shared.control).paused = true;
+            }
+            Event::Resume => lock(&self.shared.control).paused = false,
+            Event::ExitGame => {
+                eprintln!("quit menu: the game is quit for its score screen");
+                self.exited = true;
+                self.placement = None;
+                self.attack_armed = false;
+                let mut control = lock(&self.shared.control);
+                control.exit = true;
+                control.paused = false;
+            }
+            Event::Restart => {
+                eprintln!("quit menu: the game restarts");
+                self.restart_game();
+            }
+            Event::QuitProgram => {
+                lock(&self.shared.control).quit = true;
+                quit = true;
+            }
+            Event::Applied(settings) => {
+                eprintln!(
+                    "options: scroll {:.2}, music {:.2}, sound {:.2}/{:.2}, voice {:.2}",
+                    settings.scroll_factor,
+                    settings.volumes.music,
+                    settings.volumes.sound,
+                    settings.volumes.sound_3d,
+                    settings.volumes.speech
+                );
+                crate::audio::set_volumes(settings.volumes);
+            }
+        }
+        if let Some(window) = &self.window {
+            window.request_redraw();
+        }
+        quit
+    }
+
+    /// `IRON_DUNES_DEBUG_MENUS`: a step of the scripted walk through the
+    /// game's menus, at most one a redraw, each saved. The first game
+    /// opens the quit menu, sets the music volume in the options and
+    /// accepts it, then exits to the score screen; the second restarts.
+    fn menu_script_step(&mut self) {
+        let Some((shell, step)) = self.menu_script else {
+            return;
+        };
+        let frame = self.latest.as_ref().map_or(0, |l| l.frame);
+        if self.capture.is_some() || frame < 20 {
+            return;
+        }
+        let opening = step == 0 || step == 4;
+        if opening && (!self.in_game() || self.replayed != (step == 4)) {
+            return;
+        }
+        let (shot, event) = match step {
+            0 => (Some("quit-menu"), self.menus.toggle_quit_menu()),
+            1 => {
+                self.menus.press("ButtonOptions");
+                self.menus.set_slider("SliderMusicVolume", 30);
+                (Some("quit-options"), None)
+            }
+            2 => {
+                let accepted = self.menus.press("ButtonAccept");
+                self.handle_menu_event(accepted);
+                (Some("quit-exit"), self.menus.press("ButtonExit"))
+            }
+            3 | 5 => (None, self.menus.press("ButtonYes")),
+            4 => {
+                let paused = self.menus.toggle_quit_menu();
+                self.handle_menu_event(paused);
+                (Some("quit-restart"), self.menus.press("ButtonRestart"))
+            }
+            _ => return,
+        };
+        self.menu_script = Some((shell, step + 1));
+        if let Some(name) = shot {
+            self.capture = self.screenshot.as_deref().map(|p| suffixed(p, name));
+        }
+        self.handle_menu_event(event);
+    }
+
+    /// `restartMissionMenu`: the game ends without its score screen and
+    /// the same one loads again behind the shell's loading message.
+    fn restart_game(&mut self) {
+        {
+            let mut control = lock(&self.shared.control);
+            control.restart = true;
+            control.paused = false;
+        }
+        self.reset_game_state();
+        if let Some(mut setup) = self.parked_setup.take() {
+            setup.starting = true;
+            self.setup = Some(setup);
+        }
     }
 
     /// An interface sound (`AudioEventRTS` with no position).
@@ -3828,7 +4075,8 @@ impl App {
                 );
             }
         }
-        let score_shown = latest.outcome.is_some() && lock(&self.shared.status).grace_done;
+        let score_shown =
+            (latest.outcome.is_some() || latest.exited) && lock(&self.shared.status).grace_done;
         if let (true, Some(screen)) = (score_shown, latest.score_screen.as_deref()) {
             score::draw(&mut frame, screen, &latest.scores, view.width, view.height);
         } else if let Some(outcome) = latest.outcome {
@@ -3841,6 +4089,9 @@ impl App {
                 latest.frame / 30,
             );
         }
+        // The quit menu, the options and their message boxes over it all.
+        self.menus
+            .draw(&mut frame, view.width, view.height, self.cursor);
         frame
     }
 
@@ -3867,26 +4118,48 @@ impl App {
         else {
             return Ok(());
         };
-        for (id, texture) in setup.take_hud_textures() {
+        for (id, texture) in setup
+            .take_hud_textures()
+            .into_iter()
+            .chain(self.menus.take_hud_textures())
+        {
             hud.add_texture(id, &texture);
         }
         if let Some(picture) = setup.preview_texture() {
             hud.add_texture(crate::setup::PREVIEW_TEXTURE, &picture);
         }
+        // `IRON_DUNES_DEBUG_MENUS`: the main menu's options, then its quit
+        // box, each saved, before the walk goes on.
+        let menu_shot = match self.menu_script {
+            Some((step, game)) if self.setup_shot == 0 && !self.replayed && step < 3 => {
+                self.menus.close();
+                self.menu_script = Some((step + 1, game));
+                match step {
+                    0 => {
+                        self.menus.open_options();
+                        Some("menu-options")
+                    }
+                    1 => self.menus.confirm_quit().then_some("menu-quit"),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
         let (w, h) = renderer.size();
         let mut frame = HudFrame::new(w as f32, h as f32, hud.srgb());
-        setup.draw(&mut frame, w as f32, h as f32, self.cursor);
+        let menus_up = self.menus.is_open();
+        let cursor = if menus_up { [-1.0, -1.0] } else { self.cursor };
+        setup.draw(&mut frame, w as f32, h as f32, cursor);
+        self.menus.draw(&mut frame, w as f32, h as f32, self.cursor);
         *lock(&hud.frame) = frame;
         let scripted = self.autotest.is_some() || self.game.is_some() || self.end_check;
         const SHOTS: [&str; 3] = ["setup", "setup-options", "setup-maps"];
         let stage = usize::from(self.setup_shot);
-        let capture = (scripted && stage < SHOTS.len() && !setup.starting && !self.replayed)
-            .then(|| {
-                self.screenshot
-                    .as_deref()
-                    .map(|p| suffixed(p, SHOTS[stage]))
-            })
-            .flatten();
+        let name = menu_shot.or_else(|| {
+            (scripted && stage < SHOTS.len() && !setup.starting && !self.replayed)
+                .then(|| SHOTS[stage])
+        });
+        let capture = name.and_then(|name| self.screenshot.as_deref().map(|p| suffixed(p, name)));
         let shot = renderer.draw(&IDENTITY, capture.is_some())?;
         if let (Some((width, height, pixels)), Some(path)) = (shot, capture) {
             if let Some(parent) = path.parent() {
@@ -3899,6 +4172,12 @@ impl App {
             };
             std::fs::write(&path, image.to_png())?;
             eprintln!("screenshot written to {}", path.display());
+        }
+        if menu_shot.is_some() {
+            if let Some(window) = &self.window {
+                window.request_redraw();
+            }
+            return Ok(());
         }
         if scripted && stage + 1 < SHOTS.len() && !self.replayed {
             self.setup_shot += 1;
@@ -3929,7 +4208,7 @@ impl App {
 
     /// The score screen is up: the game is decided and its grace run.
     fn score_shown(&self) -> bool {
-        self.ended.is_some()
+        (self.ended.is_some() || self.exited)
             && lock(&self.shared.status).grace_done
             && self
                 .latest
@@ -3953,7 +4232,18 @@ impl App {
             return false;
         };
         lock(&self.shared.control).leave = true;
-        // The finished game's state, window and shared, goes with it.
+        self.reset_game_state();
+        setup.back_to_menu();
+        self.setup = Some(setup);
+        if let Some(window) = &self.window {
+            window.set_title("Iron Dunes - skirmish");
+            window.request_redraw();
+        }
+        true
+    }
+
+    /// The finished game's state, window and shared, goes with it.
+    fn reset_game_state(&mut self) {
         *lock(&self.shared.status) = Status::default();
         lock(&self.shared.orders).clear();
         lock(&self.shared.clicks).clear();
@@ -3988,13 +4278,8 @@ impl App {
         self.generals = generals::Ui::default();
         self.views = [None; 8];
         self.autotest_camera = None;
-        setup.back_to_menu();
-        self.setup = Some(setup);
-        if let Some(window) = &self.window {
-            window.set_title("Iron Dunes - skirmish");
-            window.request_redraw();
-        }
-        true
+        self.exited = false;
+        self.menus.close();
     }
 
     fn setup_action(&mut self, action: Option<crate::setup::Action>, event_loop: &ActiveEventLoop) {
@@ -4003,9 +4288,13 @@ impl App {
                 *lock(&self.shared.setup) = Some(*choice);
             }
             Some(crate::setup::Action::Quit) => {
-                lock(&self.shared.control).quit = true;
-                event_loop.exit();
+                // Without the message box's layout the exit is at once.
+                if !self.menus.confirm_quit() {
+                    lock(&self.shared.control).quit = true;
+                    event_loop.exit();
+                }
             }
+            Some(crate::setup::Action::Options) => self.menus.open_options(),
             None => {}
         }
     }
@@ -4017,17 +4306,29 @@ impl App {
             }
             self.parked_setup = self.setup.take();
         }
+        self.menu_script_step();
+        if self.setup.is_some() {
+            // The scripted restart is loading the game again.
+            return Ok(());
+        }
         let dt = self.last_redraw.elapsed().as_secs_f32().min(0.1);
         self.last_redraw = Instant::now();
-        let edge = match (&self.renderer, !self.scripted() && !self.end_check) {
+        let menus_up = self.menus.is_open();
+        let edge = match (
+            &self.renderer,
+            !self.scripted() && !self.end_check && !menus_up,
+        ) {
             (Some(renderer), true) => {
                 let (w, h) = renderer.size();
                 input::edge_scroll(self.cursor, [w as f32, h as f32], self.cursor_inside)
             }
             _ => [0.0, 0.0],
         };
+        let scroll_scale = self.menus.scroll_scale();
         if let Some(camera) = &mut self.camera {
-            let rate = camera.height * 1.5 * dt;
+            // The options' scroll speed scales the keyboard and edge
+            // scroll.
+            let rate = camera.height * 1.5 * dt * scroll_scale;
             let held = |k: &str| self.held.contains(k);
             let (mut right, mut forward) = (edge[0] * rate, edge[1] * rate);
             if held("left") {
@@ -4076,6 +4377,9 @@ impl App {
             camera.eye(),
         );
         if let Some(hud) = self.hud.clone() {
+            for (id, texture) in self.menus.take_hud_textures() {
+                hud.add_texture(id, &texture);
+            }
             let frame = self.hud_frame(&view, &view_proj, hud.srgb());
             *lock(&hud.frame) = frame;
         }
@@ -4123,7 +4427,7 @@ impl App {
                     lock(&self.shared.control).quit = true;
                 }
             }
-            if self.end_check && self.ended.is_some() {
+            if self.end_check && (self.ended.is_some() || self.exited) {
                 // Under the shell the first game's score screen goes back to
                 // the main menu and a second game is played to its end.
                 if !self.replayed && self.parked_setup.is_some() {
@@ -4216,7 +4520,11 @@ impl App {
                     self.attack_armed = false;
                 } else if self.parked_setup.is_some() && self.score_shown() {
                     self.leave_score_screen(event_loop);
-                } else {
+                } else if self.in_game() {
+                    // `TOGGLE_QUIT_MENU`.
+                    let event = self.menus.toggle_quit_menu();
+                    self.menu_event(event, event_loop);
+                } else if self.score_shown() || self.stopped.is_some() {
                     lock(&self.shared.control).quit = true;
                     event_loop.exit();
                 }
@@ -4416,7 +4724,7 @@ impl ApplicationHandler for App {
         // its grace frames.
         if self.end_check
             && !self.end_captured
-            && self.ended.is_some()
+            && (self.ended.is_some() || self.exited)
             && lock(&self.shared.status).grace_done
         {
             self.end_captured = true;
@@ -4503,7 +4811,38 @@ impl ApplicationHandler for App {
                 self.cursor_inside = true;
                 self.cursor = [position.x as f32, position.y as f32];
                 self.mouse_moved_since_draw = true;
+                if self.menus.is_open() {
+                    if let Some((w, h)) = self.renderer.as_ref().map(|r| r.size()) {
+                        self.menus.drag(self.cursor, w as f32, h as f32);
+                    }
+                    return;
+                }
                 self.mouse_moved();
+            }
+            // The menus are modal: they take the mouse and the keys.
+            WindowEvent::MouseInput {
+                state,
+                button: MouseButton::Left,
+                ..
+            } if self.menus.is_open() && !self.scripted() => {
+                let size = self.renderer.as_ref().map(|r| r.size());
+                match (state, size) {
+                    (ElementState::Pressed, Some((w, h))) => {
+                        let event = self.menus.click(self.cursor, w as f32, h as f32);
+                        self.menu_event(event, event_loop);
+                    }
+                    _ => self.menus.release(),
+                }
+            }
+            WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. }
+                if self.menus.is_open() => {}
+            WindowEvent::KeyboardInput { event, .. } if self.menus.is_open() => {
+                let escape = matches!(event.logical_key, Key::Named(NamedKey::Escape));
+                if escape && event.state == ElementState::Pressed && !event.repeat {
+                    let in_game = self.in_game();
+                    let event = self.menus.escape(in_game);
+                    self.menu_event(event, event_loop);
+                }
             }
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
@@ -4675,6 +5014,8 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
             paused: false,
             quit: false,
             leave: false,
+            exit: false,
+            restart: false,
             speed: args.speed,
         }),
         status: Mutex::new(Status::default()),
@@ -4686,6 +5027,7 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         hover: Mutex::new(None),
         mouseover: Mutex::new(None),
         setup: Mutex::new(None),
+        restart_game: Mutex::new(None),
     });
     let autotest = args.autotest.map(|frames| Autotest {
         frames,
@@ -4730,6 +5072,15 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
             args.seed,
         )
     });
+    // The menus and the saved options, whose volumes the game's audio
+    // starts at.
+    let menus = {
+        let mut fs = InstallPaths::from_env()
+            .and_then(|p| FileSystem::open(&p.game, p.base.as_deref()))
+            .ok();
+        crate::menus::Menus::new(fs.as_mut())
+    };
+    crate::audio::set_volumes(menus.settings.volumes);
     let screenshot = args.screenshot.clone();
     let (record, record_frames) = (args.record.clone(), args.record_frames.clone());
     let end_check = args.debug_kill_enemy.is_some();
@@ -4748,7 +5099,14 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
                 };
                 let mut args = args;
                 if !args.setup {
-                    let result = run_logic(&args, &shared, &proxy);
+                    // The quit menu's restart plays the command line's game
+                    // again.
+                    let result = loop {
+                        let result = run_logic(&args, &shared, &proxy);
+                        if result.is_err() || !take_restart(&shared) {
+                            break result;
+                        }
+                    };
                     let message = match &result {
                         Ok(summary) => summary.clone(),
                         Err(error) => format!("error: {error}"),
@@ -4761,6 +5119,22 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
                 // screen comes back for the next.
                 let mut played = Vec::new();
                 let result = loop {
+                    // `restartMissionMenu`: the same game again, as its
+                    // start resolved it.
+                    if take_restart(&shared) {
+                        let game = lock(&shared.restart_game).take();
+                        if let Some(game) = game {
+                            args.skirmish = Some(Box::new(game));
+                            match run_logic(&args, &shared, &proxy) {
+                                Ok(summary) => played.push(summary),
+                                Err(error) => break Err(error),
+                            }
+                            if lock(&shared.control).quit {
+                                break Ok(played.join("\n"));
+                            }
+                            continue;
+                        }
+                    }
                     let choice = loop {
                         if lock(&shared.control).quit {
                             break None;
@@ -4791,9 +5165,10 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
                         break Ok(played.join("\n"));
                     }
                     // `TheShell->showShell`: the window has gone back to
-                    // the menu.
+                    // the menu (or a restart follows).
                     control.leave = false;
                     control.paused = false;
+                    control.exit = false;
                 };
                 let message = match &result {
                     Ok(summary) => summary.clone(),
@@ -4805,6 +5180,10 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
             })?
     };
     let mut app = App {
+        menus,
+        exited: false,
+        menu_script: (end_check && std::env::var_os("IRON_DUNES_DEBUG_MENUS").is_some())
+            .then_some((0, 0)),
         shared: shared.clone(),
         window: None,
         renderer: None,

@@ -1,0 +1,864 @@
+// Based on EA's QuitMenu.cpp, OptionsMenu.cpp (saveOptions, setDefaults,
+// OptionsMenuInit and the OptionPreferences getters), MessageBox.cpp,
+// GameWindowManager::gogoMessageBox and UserPreferences.cpp, and the
+// Menus/QuitMenu.wnd, OptionsMenu.wnd, MessageBox.wnd and QuitMessageBox.wnd
+// layouts.
+// Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
+// Modified Rust implementation, 2026. GPL v3 or later with additional terms.
+// See LICENSE.md.
+//! The menus over a game and the shell: the quit menu Escape toggles in a
+//! skirmish (`ToggleQuitMenu`), the options menu, and the yes/no message
+//! boxes that confirm a quit or a restart.
+//!
+//! The options menu sets the music, sound effect and voice volumes and the
+//! scroll speed; its other controls (display, network, mouse) are greyed.
+//! Accept writes them as retail does to `Options.ini`, here under the user's
+//! configuration directory (`$XDG_CONFIG_HOME/iron-dunes`, else
+//! `~/.config/iron-dunes`; `IRON_DUNES_CONFIG_DIR` overrides it), never the
+//! game's install. The skirmish quit menu has no save and load in this
+//! port, so that button is greyed; surrender is the network games' and
+//! does not arise.
+
+use crate::audio::Volumes;
+use crate::controlbar::ImageLoader;
+use crate::generals::Text;
+use crate::hud::{HudFrame, HudTexture};
+use crate::wnd::Layout;
+use iron_dunes_data::GameData;
+use iron_dunes_formats::ini::LoadType;
+use iron_dunes_formats::vfs::FileSystem;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+/// The menus' first image texture id, clear of the shell's and a game's.
+const MENU_TEXTURES: u32 = 0x5000_0000;
+
+/// The options menu's controls this port does not have.
+const OPTIONS_UNAVAILABLE: [&str; 19] = [
+    "SliderGamma",
+    "ComboBoxDetail",
+    "ComboBoxResolution",
+    "ComboBoxAntiAliasing",
+    "CheckAlternateMouse",
+    "CheckDoubleClickAttackMove",
+    "Retaliation",
+    "CheckLanguageFilter",
+    "CheckSendDelay",
+    "ButtonFirewallRefresh",
+    "TextEntryHTTPProxy",
+    "TextEntryFirewallPortOverride",
+    "ComboBoxIP",
+    "ComboBoxOnlineIP",
+    "ButtonKeyboardOptions",
+    "CheckBoxSaveCamera",
+    "CheckBoxUseCamera",
+    "CheckBoxDrawAnchor",
+    "CheckBoxMoveAnchor",
+];
+
+/// `UserPreferences`: a file of `key = value` lines, kept in key order.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Prefs {
+    pub entries: BTreeMap<String, String>,
+}
+
+impl Prefs {
+    /// `UserPreferences::load`: each line trimmed and split at its first
+    /// `=`, both sides trimmed; a line without a key or a value is skipped.
+    pub fn parse(text: &str) -> Self {
+        let mut entries = BTreeMap::new();
+        for line in text.lines() {
+            let Some((key, value)) = line.trim().split_once('=') else {
+                continue;
+            };
+            let (key, value) = (key.trim(), value.trim());
+            if key.is_empty() || value.is_empty() {
+                continue;
+            }
+            entries.insert(key.to_owned(), value.to_owned());
+        }
+        Self { entries }
+    }
+
+    /// `UserPreferences::write`: `"%s = %s\n"` for each entry in order.
+    pub fn to_text(&self) -> String {
+        self.entries
+            .iter()
+            .map(|(k, v)| format!("{k} = {v}\n"))
+            .collect()
+    }
+
+    fn get(&self, key: &str) -> Option<&str> {
+        self.entries.get(key).map(String::as_str)
+    }
+
+    fn set(&mut self, key: &str, value: impl ToString) {
+        self.entries.insert(key.to_owned(), value.to_string());
+    }
+}
+
+/// `Options.ini` under the user's configuration directory.
+pub fn options_path() -> Option<PathBuf> {
+    let dir = match std::env::var_os("IRON_DUNES_CONFIG_DIR") {
+        Some(dir) => PathBuf::from(dir),
+        None => match std::env::var_os("XDG_CONFIG_HOME").filter(|d| !d.is_empty()) {
+            Some(dir) => PathBuf::from(dir).join("iron-dunes"),
+            None => PathBuf::from(std::env::var_os("HOME")?)
+                .join(".config")
+                .join("iron-dunes"),
+        },
+    };
+    Some(dir.join("Options.ini"))
+}
+
+/// C's `atoi`: leading blanks, a sign, then digits; 0 without any.
+fn atoi(s: &str) -> i32 {
+    let s = s.trim_start();
+    let (sign, digits) = match s.as_bytes().first() {
+        Some(b'-') => (-1i64, &s[1..]),
+        Some(b'+') => (1, &s[1..]),
+        _ => (1, s),
+    };
+    let mut value: i64 = 0;
+    for b in digits.bytes().take_while(u8::is_ascii_digit) {
+        value = (value * 10 + i64::from(b - b'0')).min(i64::from(i32::MAX) + 1);
+    }
+    (sign * value).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+}
+
+/// C's `atof`: the longest leading number; 0 without one.
+fn atof(s: &str) -> f32 {
+    let s = s.trim_start();
+    (1..=s.len())
+        .rev()
+        .filter(|&n| s.is_char_boundary(n))
+        .find_map(|n| s[..n].parse::<f64>().ok())
+        .map_or(0.0, |v| v as f32)
+}
+
+/// What the options fall back on: `AudioSettings.ini`'s default volumes
+/// and `Relative2DVolume`, and `GameData.ini`'s
+/// `KeyboardDefaultScrollSpeedFactor`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Defaults {
+    pub relative_2d: f32,
+    pub sound: f32,
+    pub sound_3d: f32,
+    pub speech: f32,
+    pub music: f32,
+    pub scroll: f32,
+}
+
+impl Defaults {
+    fn of(data: &GameData) -> Self {
+        let s = &data.audio.settings;
+        Self {
+            relative_2d: s.relative_2d_volume,
+            sound: s.default_sound_volume,
+            sound_3d: s.default_3d_sound_volume,
+            speech: s.default_speech_volume,
+            music: s.default_music_volume,
+            scroll: data.global_data.keyboard_default_scroll_factor,
+        }
+    }
+
+    fn load(fs: &mut FileSystem) -> Self {
+        let mut data = GameData::default();
+        for file in [
+            &b"Data\\INI\\AudioSettings.ini"[..],
+            b"Data\\INI\\GameData.ini",
+        ] {
+            let mut bytes = Vec::new();
+            if matches!(fs.copy(file, &mut bytes), Ok(Some(_))) {
+                let _ = data.load_ini(&bytes, LoadType::Overwrite, None);
+            }
+        }
+        Self::of(&data)
+    }
+}
+
+/// `OptionPreferences::getMusicVolume`, 0 to 100.
+fn music_pref(p: &Prefs, d: &Defaults) -> f32 {
+    match p.get("MusicVolume") {
+        Some(v) => atof(v).max(0.0),
+        None => d.music * 100.0,
+    }
+}
+
+/// `getSoundVolume`: the 2D volume, lowered by a negative relative volume.
+fn sound_pref(p: &Prefs, d: &Defaults) -> f32 {
+    match p.get("SFXVolume") {
+        Some(v) => atof(v).max(0.0),
+        None if d.relative_2d < 0.0 => d.sound * 100.0 * (1.0 + d.relative_2d),
+        None => d.sound * 100.0,
+    }
+}
+
+/// `get3DSoundVolume`: the 3D volume, lowered by a positive relative one.
+fn sound_3d_pref(p: &Prefs, d: &Defaults) -> f32 {
+    match p.get("SFX3DVolume") {
+        Some(v) => atof(v).max(0.0),
+        None if d.relative_2d > 0.0 => d.sound_3d * 100.0 * (1.0 - d.relative_2d),
+        None => d.sound_3d * 100.0,
+    }
+}
+
+/// `getSpeechVolume`.
+fn speech_pref(p: &Prefs, d: &Defaults) -> f32 {
+    match p.get("VoiceVolume") {
+        Some(v) => atof(v).max(0.0),
+        None => d.speech * 100.0,
+    }
+}
+
+/// `getScrollFactor`: 0 to 100 saved, a factor of 0 to 1.
+fn scroll_pref(p: &Prefs, d: &Defaults) -> f32 {
+    match p.get("ScrollFactor") {
+        Some(v) => atoi(v).clamp(0, 100) as f32 / 100.0,
+        None => d.scroll,
+    }
+}
+
+/// The settings the options decide.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Settings {
+    /// `GlobalData::m_keyboardScrollFactor`.
+    pub scroll_factor: f32,
+    pub volumes: Volumes,
+}
+
+impl Settings {
+    /// At start-up: `GlobalData`'s `m_keyboardScrollFactor =
+    /// getScrollFactor()` and `AudioManager::init`'s system volumes from
+    /// the preferred ones (`OptionPreferences` / 100).
+    pub fn from_prefs(p: &Prefs, d: &Defaults) -> Self {
+        Self {
+            scroll_factor: scroll_pref(p, d),
+            volumes: Volumes {
+                music: music_pref(p, d) / 100.0,
+                sound: sound_pref(p, d) / 100.0,
+                sound_3d: sound_3d_pref(p, d) / 100.0,
+                speech: speech_pref(p, d) / 100.0,
+            },
+        }
+    }
+}
+
+/// `saveOptions` for the sliders this port has: the settings and the
+/// preferences they write.
+fn save_sliders(
+    prefs: &mut Prefs,
+    settings: &mut Settings,
+    relative_2d: f32,
+    [scroll, music, sfx, voice]: [i32; 4],
+) {
+    settings.scroll_factor = scroll as f32 / 100.0;
+    prefs.set("ScrollFactor", scroll);
+    prefs.set("MusicVolume", music);
+    settings.volumes.music = music as f32 / 100.0;
+    // Both sound effect volumes share the slider; the relative volume
+    // lowers one of them.
+    let (mut sound_2d, mut sound_3d) = (sfx as f32 / 100.0, sfx as f32 / 100.0);
+    let relative = relative_2d.clamp(-1.0, 1.0);
+    if relative < 0.0 {
+        sound_2d *= 1.0 + relative;
+    } else {
+        sound_3d *= 1.0 - relative;
+    }
+    settings.volumes.sound = sound_2d;
+    settings.volumes.sound_3d = sound_3d;
+    prefs.set("SFXVolume", (sound_2d * 100.0) as i32);
+    prefs.set("SFX3DVolume", (sound_3d * 100.0) as i32);
+    prefs.set("VoiceVolume", voice);
+    settings.volumes.speech = voice as f32 / 100.0;
+}
+
+/// What a confirmation's yes does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Confirm {
+    /// The quit menu's exit (`exitQuitMenu`).
+    ExitGame,
+    /// The quit menu's restart (`restartMissionMenu`).
+    Restart,
+    /// The main menu's exit (`quitCallback`).
+    QuitProgram,
+}
+
+/// A message box up: its layout, filled, and its yes.
+struct Popup {
+    layout: Layout,
+    confirm: Confirm,
+}
+
+/// What the window does after a click or key.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Event {
+    /// The quit menu came up: `setGamePaused(TRUE)`.
+    Pause,
+    /// It went: `setGamePaused(FALSE)`.
+    Resume,
+    /// Out to the score screen.
+    ExitGame,
+    /// The same game again.
+    Restart,
+    /// Out of the program.
+    QuitProgram,
+    /// The options were accepted.
+    Applied(Settings),
+}
+
+pub struct Menus {
+    images: Option<ImageLoader>,
+    text: Option<Text>,
+    quit_menu: Option<Layout>,
+    options: Option<Layout>,
+    message_box: Option<Layout>,
+    quit_message_box: Option<Layout>,
+    quit_open: bool,
+    options_open: bool,
+    popup: Option<Popup>,
+    /// The slider the mouse holds.
+    dragging: Option<usize>,
+    prefs: Prefs,
+    path: Option<PathBuf>,
+    defaults: Defaults,
+    /// The settings in force.
+    pub settings: Settings,
+}
+
+impl Menus {
+    /// The layouts from the install and the saved options.
+    pub fn new(fs: Option<&mut FileSystem>) -> Self {
+        let path = options_path();
+        let prefs = path
+            .as_ref()
+            .and_then(|p| std::fs::read(p).ok())
+            .map(|bytes| Prefs::parse(&String::from_utf8_lossy(&bytes)))
+            .unwrap_or_default();
+        let (images, text, layouts, defaults) = match fs {
+            Some(fs) => {
+                let mut images = ImageLoader::new(fs).numbered_from(MENU_TEXTURES);
+                let text = Text::load(fs);
+                let mut load = |name: &[u8]| Layout::load(fs, &mut images, &text, name);
+                let layouts = [
+                    load(b"Window\\Menus\\QuitMenu.wnd"),
+                    load(b"Window\\Menus\\OptionsMenu.wnd"),
+                    load(b"Window\\Menus\\MessageBox.wnd"),
+                    load(b"Window\\Menus\\QuitMessageBox.wnd"),
+                ];
+                let defaults = Defaults::load(fs);
+                (Some(images), Some(text), layouts, defaults)
+            }
+            None => (
+                None,
+                None,
+                [None, None, None, None],
+                Defaults::of(&GameData::default()),
+            ),
+        };
+        let [quit_menu, options, message_box, quit_message_box] = layouts;
+        let settings = Settings::from_prefs(&prefs, &defaults);
+        let mut menus = Self {
+            images,
+            text,
+            quit_menu,
+            options,
+            message_box,
+            quit_message_box,
+            quit_open: false,
+            options_open: false,
+            popup: None,
+            dragging: None,
+            prefs,
+            path,
+            defaults,
+            settings,
+        };
+        menus.init_quit_menu();
+        menus
+    }
+
+    /// The keyboard and edge scroll's speed against the default:
+    /// `LookAtTranslator` scrolls `SCROLL_AMT * m_keyboardScrollFactor`,
+    /// and this client's own rate stands for the default factor's.
+    pub fn scroll_scale(&self) -> f32 {
+        if self.defaults.scroll > 0.0 {
+            self.settings.scroll_factor / self.defaults.scroll
+        } else {
+            1.0
+        }
+    }
+
+    pub fn take_hud_textures(&mut self) -> Vec<(u32, HudTexture)> {
+        self.images
+            .as_mut()
+            .map(|i| std::mem::take(&mut i.new_textures))
+            .unwrap_or_default()
+    }
+
+    fn fetch(&self, label: &str) -> String {
+        self.text
+            .as_ref()
+            .map_or_else(|| label.to_owned(), |t| t.fetch_shown(label.as_bytes()))
+    }
+
+    /// Something is up and takes the input.
+    pub fn is_open(&self) -> bool {
+        self.quit_open || self.options_open || self.popup.is_some()
+    }
+
+    /// Everything goes (a game's end, the shell's return).
+    pub fn close(&mut self) {
+        self.quit_open = false;
+        self.options_open = false;
+        self.popup = None;
+        self.dragging = None;
+    }
+
+    /// `QuitMenu.wnd` as `ToggleQuitMenu` shows it in a skirmish: the
+    /// restart keeps its text, the options are on, and save and load is
+    /// not in this port.
+    fn init_quit_menu(&mut self) {
+        let Some(q) = &mut self.quit_menu else { return };
+        if let Some(s) = q.state_of("ButtonSaveLoad") {
+            s.disabled = true;
+        }
+    }
+
+    /// `ToggleQuitMenu`: with the options up their back button is pressed;
+    /// else the menu goes (taking a confirmation with it) or comes.
+    pub fn toggle_quit_menu(&mut self) -> Option<Event> {
+        if self.options_open {
+            self.close_options();
+            return None;
+        }
+        if self.quit_open {
+            self.quit_open = false;
+            self.popup = None;
+            return Some(Event::Resume);
+        }
+        self.quit_menu.as_ref()?;
+        self.popup = None;
+        self.quit_open = true;
+        Some(Event::Pause)
+    }
+
+    /// `gogoMessageBox` with yes and no: the yes button where the layout
+    /// has the OK one and the no where it has the cancel one, the title and
+    /// the message filled.
+    fn message_box(&mut self, quit_box: bool, title: &str, body: &str, confirm: Confirm) {
+        let (title, body) = (self.fetch(title), self.fetch(body));
+        let template = if quit_box {
+            &self.quit_message_box
+        } else {
+            &self.message_box
+        };
+        let Some(mut layout) = template.clone() else {
+            return;
+        };
+        let top_left = |l: &Layout, name: &str| {
+            l.find(name).map(|i| {
+                let r = l.windows[i].rect;
+                [r[0], r[1]]
+            })
+        };
+        let ok = top_left(&layout, "ButtonOk");
+        let cancel = top_left(&layout, "ButtonCancel");
+        for (name, at) in [("ButtonYes", ok), ("ButtonNo", cancel)] {
+            if let Some(s) = layout.state_of(name) {
+                s.position = at;
+                s.hidden = Some(false);
+            }
+        }
+        if let Some(s) = layout.state_of("StaticTextTitle") {
+            s.text = Some(title);
+        }
+        if let Some(s) = layout.state_of("StaticTextMessage") {
+            s.text = Some(body);
+        }
+        self.popup = Some(Popup { layout, confirm });
+    }
+
+    /// The main menu's exit: `QuitMessageBoxYesNo(GUI:QuitPopupTitle,
+    /// GUI:QuitPopupMessage, quitCallback)`; false without the layout.
+    pub fn confirm_quit(&mut self) -> bool {
+        self.message_box(
+            true,
+            "GUI:QuitPopupTitle",
+            "GUI:QuitPopupMessage",
+            Confirm::QuitProgram,
+        );
+        self.popup.is_some()
+    }
+
+    /// `OptionsMenuInit`: the sliders from the settings and preferences,
+    /// the check boxes from the preferences, the controls this port lacks
+    /// greyed.
+    pub fn open_options(&mut self) {
+        let (p, d) = (&self.prefs, &self.defaults);
+        let scroll = (self.settings.scroll_factor * 100.0) as i32;
+        let music = music_pref(p, d) as i32;
+        let sfx = sound_pref(p, d).max(sound_3d_pref(p, d)) as i32;
+        let voice = speech_pref(p, d) as i32;
+        let gamma = p.get("Gamma").map_or(50, atoi);
+        let yes = |key: &str, default: bool| {
+            p.get(key)
+                .map_or(default, |v| v.eq_ignore_ascii_case("yes"))
+        };
+        let checks = [
+            ("CheckAlternateMouse", yes("UseAlternateMouse", false)),
+            ("Retaliation", yes("Retaliation", true)),
+            (
+                "CheckDoubleClickAttackMove",
+                yes("UseDoubleClickAttackMove", false),
+            ),
+        ];
+        let Some(o) = &mut self.options else { return };
+        for name in OPTIONS_UNAVAILABLE {
+            if let Some(s) = o.state_of(name) {
+                s.disabled = true;
+            }
+        }
+        for (name, checked) in checks {
+            if let Some(s) = o.state_of(name) {
+                s.checked = checked;
+            }
+        }
+        for (name, value) in [
+            ("SliderScrollSpeed", scroll),
+            ("SliderMusicVolume", music),
+            ("SliderSFXVolume", sfx),
+            ("SliderVoiceVolume", voice),
+            ("SliderGamma", gamma),
+        ] {
+            if let Some(s) = o.state_of(name) {
+                s.value = value;
+            }
+        }
+        // The proxy and port entries hold no text (`GadgetTextEntrySetText`).
+        for name in ["TextEntryHTTPProxy", "TextEntryFirewallPortOverride"] {
+            if let Some(s) = o.state_of(name) {
+                s.text = Some(String::new());
+            }
+        }
+        if let Some(s) = o.state_of("LabelVersion") {
+            s.text = Some(format!("Iron Dunes {}", env!("CARGO_PKG_VERSION")));
+        }
+        o.open = None;
+        self.options_open = true;
+    }
+
+    /// `DestroyOptionsLayout`.
+    fn close_options(&mut self) {
+        self.options_open = false;
+        self.dragging = None;
+    }
+
+    fn slider(&self, name: &str) -> i32 {
+        self.options
+            .as_ref()
+            .and_then(|o| o.find(name).map(|i| o.state[i].value))
+            .unwrap_or(0)
+    }
+
+    /// `setDefaults` for the sliders.
+    fn set_defaults(&mut self) {
+        let d = self.defaults;
+        let Some(o) = &mut self.options else { return };
+        for (name, value) in [
+            ("SliderScrollSpeed", (d.scroll * 100.0) as i32),
+            ("SliderMusicVolume", (d.music * 100.0) as i32),
+            ("SliderSFXVolume", (d.sound.max(d.sound_3d) * 100.0) as i32),
+            ("SliderVoiceVolume", (d.speech * 100.0) as i32),
+        ] {
+            if let Some(s) = o.state_of(name) {
+                s.value = value;
+            }
+        }
+    }
+
+    /// The accept button: `saveOptions` then `pref->write`.
+    fn accept(&mut self) -> Settings {
+        let sliders = [
+            "SliderScrollSpeed",
+            "SliderMusicVolume",
+            "SliderSFXVolume",
+            "SliderVoiceVolume",
+        ]
+        .map(|n| self.slider(n));
+        save_sliders(
+            &mut self.prefs,
+            &mut self.settings,
+            self.defaults.relative_2d,
+            sliders,
+        );
+        if let Some(path) = &self.path {
+            let written = path
+                .parent()
+                .map_or(Ok(()), std::fs::create_dir_all)
+                .and_then(|()| std::fs::write(path, self.prefs.to_text()));
+            match written {
+                Ok(()) => eprintln!("options: saved {}", path.display()),
+                Err(e) => eprintln!("options: {}: {e}", path.display()),
+            }
+        }
+        self.settings
+    }
+
+    /// A left click: the topmost layout's `GBM_SELECTED` (or a slider's
+    /// track).
+    pub fn click(&mut self, p: [f32; 2], w: f32, h: f32) -> Option<Event> {
+        let top = if let Some(popup) = &self.popup {
+            &popup.layout
+        } else if self.options_open {
+            let o = self.options.as_mut()?;
+            o.open = None;
+            let (i, _) = o.hit(p, w, h)?;
+            if o.windows[i].kind == "HORZSLIDER" {
+                o.state[i].value = o.slider_value_at(i, p[0], w, h);
+                self.dragging = Some(i);
+                return None;
+            }
+            self.options.as_ref()?
+        } else if self.quit_open {
+            self.quit_menu.as_ref()?
+        } else {
+            return None;
+        };
+        let (i, _) = top.hit(p, w, h)?;
+        let name = top.windows[i].name.clone();
+        self.press(&name)
+    }
+
+    /// The topmost layout's button `name` is pressed (`GBM_SELECTED`).
+    pub fn press(&mut self, name: &str) -> Option<Event> {
+        if let Some(popup) = &self.popup {
+            let confirm = popup.confirm;
+            return match name {
+                "ButtonYes" => {
+                    self.popup = None;
+                    self.confirmed(confirm)
+                }
+                "ButtonNo" => {
+                    self.popup = None;
+                    None
+                }
+                _ => None,
+            };
+        }
+        if self.options_open {
+            return self.options_press(name);
+        }
+        if self.quit_open {
+            return match name {
+                "ButtonExit" => {
+                    self.message_box(
+                        true,
+                        "GUI:QuitPopupTitle",
+                        "GUI:QuitPopupMessage",
+                        Confirm::ExitGame,
+                    );
+                    None
+                }
+                "ButtonReturn" => self.toggle_quit_menu(),
+                "ButtonOptions" => {
+                    self.open_options();
+                    None
+                }
+                "ButtonRestart" => {
+                    self.message_box(
+                        false,
+                        "GUI:RestartConfirmationTitle",
+                        "GUI:RestartConfirmation",
+                        Confirm::Restart,
+                    );
+                    None
+                }
+                _ => None,
+            };
+        }
+        None
+    }
+
+    /// A yes: `exitQuitMenu` and `restartMissionMenu` destroy the quit
+    /// menu first.
+    fn confirmed(&mut self, confirm: Confirm) -> Option<Event> {
+        match confirm {
+            Confirm::ExitGame => {
+                self.close();
+                Some(Event::ExitGame)
+            }
+            Confirm::Restart => {
+                self.close();
+                Some(Event::Restart)
+            }
+            Confirm::QuitProgram => Some(Event::QuitProgram),
+        }
+    }
+
+    fn options_press(&mut self, name: &str) -> Option<Event> {
+        match name {
+            "ButtonBack" => {
+                self.close_options();
+                None
+            }
+            "ButtonAccept" => {
+                let settings = self.accept();
+                self.close_options();
+                Some(Event::Applied(settings))
+            }
+            "ButtonDefaults" => {
+                self.set_defaults();
+                None
+            }
+            _ => None,
+        }
+    }
+
+    /// Moves an options slider, as a scripted run does.
+    pub fn set_slider(&mut self, name: &str, value: i32) {
+        if let Some(s) = self.options.as_mut().and_then(|o| o.state_of(name)) {
+            s.value = value;
+        }
+    }
+
+    /// The mouse moves with a slider held: `GSM_SLIDER_TRACK`.
+    pub fn drag(&mut self, p: [f32; 2], w: f32, h: f32) {
+        let (Some(i), Some(o)) = (self.dragging, &mut self.options) else {
+            return;
+        };
+        o.state[i].value = o.slider_value_at(i, p[0], w, h);
+    }
+
+    pub fn release(&mut self) {
+        self.dragging = None;
+    }
+
+    /// Escape. In a game it is `ToggleQuitMenu`; in the shell it backs out
+    /// of the options (`OptionsMenuInput`'s `KEY_ESC`) or a message box.
+    pub fn escape(&mut self, in_game: bool) -> Option<Event> {
+        if in_game {
+            return self.toggle_quit_menu();
+        }
+        if self.options_open {
+            self.close_options();
+        } else {
+            self.popup = None;
+        }
+        None
+    }
+
+    /// The menus up, bottom to top; only the topmost hilites under the
+    /// cursor.
+    pub fn draw(&self, frame: &mut HudFrame, w: f32, h: f32, cursor: [f32; 2]) {
+        let none = [-1.0, -1.0];
+        let top = if self.popup.is_some() {
+            2
+        } else if self.options_open {
+            1
+        } else {
+            0
+        };
+        if self.quit_open {
+            if let Some(q) = &self.quit_menu {
+                q.draw(frame, w, h, if top == 0 { cursor } else { none });
+            }
+        }
+        if self.options_open {
+            if let Some(o) = &self.options {
+                o.draw(frame, w, h, if top == 1 { cursor } else { none });
+            }
+        }
+        if let Some(popup) = &self.popup {
+            popup.layout.draw(frame, w, h, cursor);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn defaults() -> Defaults {
+        Defaults {
+            relative_2d: -0.25,
+            sound: 0.8,
+            sound_3d: 0.7,
+            speech: 0.6,
+            music: 0.5,
+            scroll: 0.5,
+        }
+    }
+
+    #[test]
+    fn preferences_read_and_write_as_retail_does() {
+        let p = Prefs::parse("  ScrollFactor =  40 \nMusicVolume=70\nbroken line\n = 3\nEmpty =\n");
+        assert_eq!(p.get("ScrollFactor"), Some("40"));
+        assert_eq!(p.get("MusicVolume"), Some("70"));
+        assert_eq!(p.entries.len(), 2);
+        // Written back in key order.
+        assert_eq!(p.to_text(), "MusicVolume = 70\nScrollFactor = 40\n");
+    }
+
+    #[test]
+    fn missing_preferences_fall_back_on_the_defaults() {
+        let s = Settings::from_prefs(&Prefs::default(), &defaults());
+        assert_eq!(s.scroll_factor, 0.5);
+        assert_eq!(s.volumes.music, 0.5);
+        // A negative relative volume lowers the 2D sound.
+        assert!((s.volumes.sound - 0.8 * 0.75).abs() < 1e-6);
+        assert!((s.volumes.sound_3d - 0.7).abs() < 1e-6);
+        assert!((s.volumes.speech - 0.6).abs() < 1e-6);
+        let p = Prefs::parse("ScrollFactor = 250\nVoiceVolume = -5\nSFXVolume = 33.5x\n");
+        let s = Settings::from_prefs(&p, &defaults());
+        assert_eq!(s.scroll_factor, 1.0);
+        assert_eq!(s.volumes.speech, 0.0);
+        assert!((s.volumes.sound - 0.335).abs() < 1e-6);
+    }
+
+    #[test]
+    fn accepting_saves_the_sliders_as_save_options_does() {
+        let (mut prefs, mut settings) = (
+            Prefs::default(),
+            Settings::from_prefs(&Prefs::default(), &defaults()),
+        );
+        save_sliders(&mut prefs, &mut settings, -0.25, [30, 80, 60, 40]);
+        assert_eq!(settings.scroll_factor, 0.3);
+        assert_eq!(settings.volumes.music, 0.8);
+        assert!((settings.volumes.sound - 0.45).abs() < 1e-6);
+        assert!((settings.volumes.sound_3d - 0.6).abs() < 1e-6);
+        assert_eq!(settings.volumes.speech, 0.4);
+        assert_eq!(
+            prefs.to_text(),
+            "MusicVolume = 80\nSFX3DVolume = 60\nSFXVolume = 45\nScrollFactor = 30\nVoiceVolume = 40\n"
+        );
+        // Read back, they give the same settings.
+        let again = Settings::from_prefs(&Prefs::parse(&prefs.to_text()), &defaults());
+        assert_eq!(again.scroll_factor, settings.scroll_factor);
+        assert!((again.volumes.sound - settings.volumes.sound).abs() < 1e-6);
+    }
+
+    #[test]
+    fn c_number_parsing() {
+        assert_eq!(atoi(" 42abc"), 42);
+        assert_eq!(atoi("-7"), -7);
+        assert_eq!(atoi("x"), 0);
+        assert_eq!(atof("12.5%"), 12.5);
+        assert_eq!(atof("nope"), 0.0);
+    }
+
+    #[test]
+    fn the_quit_menu_toggles_and_confirms() {
+        let mut m = Menus::new(None);
+        // Without the layouts nothing comes up.
+        assert_eq!(m.toggle_quit_menu(), None);
+        assert!(!m.is_open());
+        m.quit_menu = Some(Layout::default());
+        assert_eq!(m.toggle_quit_menu(), Some(Event::Pause));
+        assert!(m.is_open());
+        assert_eq!(m.confirmed(Confirm::Restart), Some(Event::Restart));
+        assert!(!m.is_open());
+        assert_eq!(m.escape(true), Some(Event::Pause));
+        assert_eq!(m.escape(true), Some(Event::Resume));
+    }
+}

@@ -15,10 +15,10 @@
 //! `handleStartPositionSelection`), redraws the gadgets from them as
 //! `UpdateSlotList` does, and starts the game from that `GameInfo`: the
 //! logic resolves the random sides, colours and start positions. Retail
-//! slides its menus in and out; this one swaps them at once. The main
-//! menu's other entries (campaigns, multiplayer, replays, options, credits)
-//! are greyed, the player's name is the machine's and the battle honors
-//! stay at zero.
+//! slides its menus in and out; this one swaps them at once. The options
+//! and the exit's confirmation are `menus.rs`'s. The main menu's other
+//! entries (campaigns, multiplayer, replays, credits) are greyed, the
+//! player's name is the machine's and the battle honors stay at zero.
 
 use crate::controlbar::ImageLoader;
 use crate::generals::Text;
@@ -76,7 +76,10 @@ pub struct Choice {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
     Start(Box<Choice>),
+    /// The main menu's exit, which `QuitMessageBoxYesNo` confirms.
     Quit,
+    /// The main menu's options (`TheShell->getOptionsLayout`).
+    Options,
 }
 
 /// What the map list hides of the options screen beneath it, the slot
@@ -181,10 +184,9 @@ const MAIN_HIDDEN: [&str; 32] = [
 ];
 
 /// The main menu's entries this port does not have.
-const MAIN_UNAVAILABLE: [&str; 9] = [
+const MAIN_UNAVAILABLE: [&str; 8] = [
     "ButtonMultiplayer",
     "ButtonLoadReplay",
-    "ButtonOptions",
     "ButtonCredits",
     "ButtonUSA",
     "ButtonGLA",
@@ -880,6 +882,7 @@ impl Setup {
                 None
             }
             (Screen::Main { .. }, "ButtonExit") => Some(Action::Quit),
+            (Screen::Main { .. }, "ButtonOptions") => Some(Action::Options),
             (Screen::Options, "ButtonBack") => {
                 self.screen = Screen::Main { single: false };
                 None
