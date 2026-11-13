@@ -38,6 +38,16 @@ Locomotor Legs
   Surfaces = GROUND
   Appearance = TWO_LEGS
 End
+Locomotor WalkLegs
+  MinSpeed = 0
+  Surfaces = GROUND
+  Speed = 30
+  MinTurnSpeed = 0
+  TurnRate = 360
+  Acceleration = 100
+  Braking = 100
+  Appearance = TWO_LEGS
+End
 Object Hunter
   KindOf = INFANTRY
   VisionRange = 200.0
@@ -140,6 +150,54 @@ Object BombTruck
   End
   Geometry = CYLINDER
   GeometryMajorRadius = 8.0
+End
+Object Bunker
+  KindOf = STRUCTURE IMMOBILE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 200.0
+    InitialHealth = 200.0
+  End
+  Behavior = GarrisonContain ModuleTag_Contain
+    ContainMax = 2
+    AllowInsideKindOf = INFANTRY
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 20.0
+  GeometryHeight = 20.0
+End
+Object Walker
+  KindOf = INFANTRY
+  TransportSlotCount = 1
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 5.0
+  End
+  Locomotor = SET_NORMAL WalkLegs
+  Geometry = CYLINDER
+  GeometryMajorRadius = 4.0
+  GeometryHeight = 8.0
+End
+Object SneakWalker
+  KindOf = INFANTRY STEALTH_GARRISON
+  TransportSlotCount = 1
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 5.0
+  End
+  Locomotor = SET_NORMAL WalkLegs
+  Geometry = CYLINDER
+  GeometryMajorRadius = 4.0
+  GeometryHeight = 8.0
 End
 Object LookModel
   KindOf = VEHICLE
@@ -685,4 +743,73 @@ fn a_forced_attack_on_ones_own_stealthed_unit_ignores_its_stealth() {
         list.objects[enemy].status |= status_bit("DETECTED");
         assert!(able(list, ctx, enemy, false));
     });
+}
+
+/// Order `rider` into `building` through `AIEnterState` and run until it is
+/// held: the real `addToContain` and `onContaining`, so the building joins
+/// the rider's team and can attack.
+fn enter_garrison(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    building: usize,
+    rider: usize,
+) {
+    use iron_dunes_logic::ai::moving::ai_enter;
+    use iron_dunes_logic::module::CommandSource;
+    partition::update(list, ctx).unwrap();
+    update_objects(list, ctx).unwrap();
+    let module = ai_module(list, rider);
+    ai_enter(list, ctx, rider, module, building, CommandSource::Script).unwrap();
+    for _ in 0..600 {
+        update_objects(list, ctx).unwrap();
+        if list.objects[rider].contained_by == Some(building) {
+            return;
+        }
+    }
+    panic!("the rider did not enter the garrison");
+}
+
+/// `PartitionFilterRejectBuildings::allow` takes a structure's player from
+/// its contain's `getApparentControllingPlayer` before its own
+/// (`reference/community-PartitionManager.cpp:5017-5027`). A neutral
+/// building held only by an undetected stealth garrisoner appears to a
+/// non-ally as its original, neutral team, so an idle scan rejects
+/// it even though the building is now an enemy's and can attack; held by
+/// an ordinary rider it is acquired. Retail Golden frame 56545: tank hunter
+/// 17952's mood scan found nothing, its filters stopping at RejectBuildings
+/// for TallTower02 (68), which held only Pathfinder 19217.
+#[test]
+fn a_neutral_building_hiding_a_stealth_garrison_is_not_acquired() {
+    for (rider_name, acquired) in [(&b"SneakWalker"[..], false), (b"Walker", true)] {
+        with_game(|list, ctx, player1, player2, _player3| {
+            set_enemies(ctx, player1, player2);
+            let neutral = team(ctx, 0);
+            let bunker = spawn(list, ctx, b"Bunker", neutral, [160.0, 100.0, 0.0]);
+            let rider = spawn(
+                list,
+                ctx,
+                rider_name,
+                team(ctx, player2),
+                [160.0, 130.0, 0.0],
+            );
+            enter_garrison(list, ctx, bunker, rider);
+            assert_eq!(list.objects[bunker].team, team(ctx, player2));
+            let hunter = spawn(
+                list,
+                ctx,
+                b"Hunter",
+                team(ctx, player1),
+                [100.0, 100.0, 0.0],
+            );
+            scan(list, ctx);
+
+            let goal = acquired.then(|| list.objects[bunker].id);
+            assert_eq!(
+                attack_goal(list, hunter),
+                goal,
+                "{}",
+                String::from_utf8_lossy(rider_name)
+            );
+        });
+    }
 }

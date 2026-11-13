@@ -9296,6 +9296,49 @@ validation are not ported.
      TEAM_GUARD_IN_TUNNEL_NETWORK). The port waited for the 60 s timeout
      (9146). First divergence 9058 -> 10620. Test: reinforcement_join_team
      `a_reinforcement_entry_activates_its_team_when_deleted`.
+302. forkAS5: PartitionFilterRejectBuildings sees a garrison's apparent
+     controller in mood and guard scans.
+     `PartitionFilterRejectBuildings::allow` takes the structure's player
+     from `contain->getApparentControllingPlayer(myPlayer)` before falling
+     back to `getControllingPlayer()`
+     (`reference/community-PartitionManager.cpp:5017-5027`). A neutral
+     building held only by undetected `STEALTH_GARRISON` riders appears to
+     non-allies as its original (civilian) team, so it is not an enemy's
+     building and is rejected. The port had three copies of this filter.
+     `ai::rejects_building` (used by `EnemyNearUpdate` and hunt) already
+     used the apparent controller. The mood scan's `allow_building`
+     (`ai/mood.rs`) and the retaliating guard's `retaliate_allow_building`
+     (`ai/guard.rs`) used the building's current controller, with a stale
+     comment that no garrison is occupied. Both now call
+     `ai::rejects_building`. That function is the faithful one: it also
+     checks the team-relation override in `Player::getRelationship`.
+     Evidence, Golden frame 56545: Tank hunter 17952 (player 6, human) went
+     idle at 56542 and ran its idle mood scan at 56545 (qualifiers 0x37). In
+     the port the scan acquired TallTower02 (68). The tower was civilian
+     until Pathfinder 19217 (player 2, STEALTH_GARRISON, undetected) entered
+     it at 56457. The acquire reset the launcher's `m_maxShotCount` to
+     NO_MAX_SHOTS_LIMIT: 2147483647 in the port against retail's 2147483646.
+     Two rng-build oracle hooks (`scratchpad/AS/mkmoodres.sh`, `mkfilt.sh`):
+     Retail's `findClosestEnemy` returned null for 17952 at 56545. For
+     object 68, the partition filter loop passed LiveMapEnemies (vtable
+     0x951978) and then stopped at vtable 0x951B44. That vtable is the
+     RejectBuildings filter (it is set by the constructor 0x521c30 that
+     findClosestEnemy calls). Test:
+     `crates/logic/tests/disguised_targets.rs`
+     `a_neutral_building_hiding_a_stealth_garrison_is_not_acquired`. Setup:
+     a computer hunter's idle scan; a neutral bunker that its human enemy's
+     rider entered through `AIEnterState`. With a STEALTH_GARRISON rider,
+     the bunker is not acquired. Without the fix the scan acquires it. With
+     an ordinary rider, the bunker is acquired. Mismatches: Golden: old
+     56600 (recorded 56631), new **57500** (recorded 57534). 366648 and
+     00-03-45 still complete (13501 and 20866 frames). Not changed: The
+     port's `apparent_controlling_player` evaluates the hide condition live.
+     Retail latches it in `m_hideGarrisonedStateFromNonallies` whenever it
+     recalculates. A recalculation happens: when a rider is contained or
+     removed; when `StealthUpdate` sees the first rider's detection change.
+     The two only differ if DETECTED changes without that update (for
+     example the `m_stealthAllowedFrame` early return). That case was not
+     needed here and has no test, so I left it out.
 
 ## Evidence and limitations
 

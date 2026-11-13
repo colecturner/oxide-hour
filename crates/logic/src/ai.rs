@@ -2882,7 +2882,7 @@ fn team_relationship_to_default_team(
 /// controlled by its original team while its riders are hidden
 /// ([`apparent_controlling_player`]), and a garrison holding anyone is able
 /// to attack (`Object::isAbleToAttack`).
-fn rejects_building(
+pub(crate) fn rejects_building(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,

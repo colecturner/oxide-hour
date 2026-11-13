@@ -442,28 +442,15 @@ fn find_retaliate_target(
     })
 }
 
-/// `PartitionFilterRejectBuildings::allow` for a retaliating guard.
+/// `PartitionFilterRejectBuildings::allow` for a retaliating guard
+/// ([`crate::ai::rejects_building`]).
 fn retaliate_allow_building(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
     other: usize,
 ) -> io::Result<bool> {
-    let thing = &ctx.things.templates[list.objects[other].template];
-    if !is_kind_of(thing, "STRUCTURE") {
-        return Ok(true);
-    }
-    let mine = controlling_player(list, ctx, object);
-    let theirs = controlling_player(list, ctx, other);
-    if crate::partition::relationship_to_default_team(ctx, mine, theirs) != Relationship::Enemies {
-        return Ok(false);
-    }
-    if ctx.players.players[mine].player_type == crate::player::PlayerType::Computer
-        || is_kind_of(thing, "FS_BASE_DEFENSE")
-    {
-        return Ok(true);
-    }
-    Ok(has_contain(list, ctx, other) && super::mood::is_able_to_attack(list, ctx, other)?)
+    Ok(!crate::ai::rejects_building(list, ctx, object, other)?)
 }
 
 /// `ActionManager::canHijackVehicle`: a live, enemy vehicle that is not an

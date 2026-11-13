@@ -1325,31 +1325,14 @@ fn live_map_enemy(list: &ObjectList, ctx: &NewObjectContext<'_>, me: usize, othe
         && relationship(list, ctx, me, other) == Relationship::Enemies
 }
 
-/// `PartitionFilterRejectBuildings::allow`: anything but a structure; an
-/// enemy's structure for a computer player, and for others a base defense
-/// or a garrison that can attack. Only a garrison's occupants could hide
-/// its controller, and no garrison is occupied yet.
+/// `PartitionFilterRejectBuildings::allow` ([`crate::ai::rejects_building`]).
 fn allow_building(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     me: usize,
     other: usize,
 ) -> io::Result<bool> {
-    let thing = &ctx.things.templates[list.objects[other].template];
-    if !is_kind_of(thing, "STRUCTURE") {
-        return Ok(true);
-    }
-    let mine = controlling_player(list, ctx, me);
-    let theirs = controlling_player(list, ctx, other);
-    if relationship_to_default_team(ctx, mine, theirs) != Relationship::Enemies {
-        return Ok(false);
-    }
-    if ctx.players.players[mine].player_type == PlayerType::Computer
-        || is_kind_of(thing, "FS_BASE_DEFENSE")
-    {
-        return Ok(true);
-    }
-    Ok(contained(list, ctx, other).is_some() && is_able_to_attack(list, ctx, other)?)
+    Ok(!crate::ai::rejects_building(list, ctx, me, other)?)
 }
 
 /// The riders in the object's contain module, if it has one: transports,
