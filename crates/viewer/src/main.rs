@@ -35,6 +35,7 @@ mod terrain3d;
 mod visuals;
 mod watch;
 mod watch3d;
+mod wnd;
 
 use iron_dunes_tools::headless::InstallPaths;
 use iron_dunes_tools::replay::{run_replay_observed, ReplayOptions};
@@ -227,6 +228,7 @@ fn parse_play(args: &[String]) -> Result<play::PlayArgs, String> {
         setup: args.len() == 1,
         record: None,
         record_frames: Vec::new(),
+        game_setup: iron_dunes_tools::headless::GameSetup::default(),
     };
     let mut i = 1;
     while i < args.len() {

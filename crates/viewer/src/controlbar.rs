@@ -298,6 +298,13 @@ impl ImageLoader {
         }
     }
 
+    /// Its texture ids from `first` on, for a loader beside a game's (the
+    /// shell's), whose textures the HUD keeps beside the game's.
+    pub fn numbered_from(mut self, first: u32) -> Self {
+        self.next = first;
+        self
+    }
+
     pub fn find(&mut self, fs: &mut FileSystem, name: &[u8]) -> Option<ImageRef> {
         if name.is_empty() {
             return None;

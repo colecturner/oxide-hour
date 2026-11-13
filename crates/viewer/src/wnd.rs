@@ -1,0 +1,699 @@
+// Based on EA's GameWindowManagerScript.cpp (the .wnd reader) and the
+// W3DGadget* draw functions (W3DPushButton.cpp, W3DStaticText.cpp,
+// W3DComboBox.cpp, W3DListBox.cpp, W3DCheckBox.cpp, W3DTextEntry.cpp,
+// W3DGameWindow.cpp).
+// Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
+// Modified Rust implementation, 2026. GPL v3 or later with additional terms.
+// See LICENSE.md.
+//! A shell layout as a `.wnd` script describes it, drawn the way the W3D
+//! gadgets draw: each window at its `SCREENRECT` scaled from its
+//! `CREATIONRESOLUTION`, hidden with its parent, its `ENABLED`, `HILITE`
+//! or `DISABLED` draw data by its state, and its label in its text colour.
+//! The menus fill in the per-window state (texts, list items, the
+//! selection, a check) the callbacks would set.
+
+use std::collections::HashMap;
+
+use iron_dunes_formats::vfs::FileSystem;
+
+use crate::controlbar::ImageLoader;
+use crate::generals::Text;
+use crate::hud::{HudFrame, ImageRef};
+
+/// One `IMAGE:`, `COLOR:`, `BORDERCOLOR:` triple of a draw data list.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Draw {
+    pub image: Option<String>,
+    pub color: [u8; 4],
+    pub border: [u8; 4],
+}
+
+/// `ENABLED`, `DISABLED` and `HILITE`.
+pub const ENABLED: usize = 0;
+pub const DISABLED: usize = 1;
+pub const HILITE: usize = 2;
+
+/// A window as the script defines it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Window {
+    /// The name after the file's `<layout>.wnd:`.
+    pub name: String,
+    pub kind: String,
+    pub parent: Option<usize>,
+    pub rect: [i32; 4],
+    pub resolution: [i32; 2],
+    pub hidden: bool,
+    pub enabled: bool,
+    pub image_status: bool,
+    /// `SEE_THRU`: the window draws nothing of its own (`winDrawWindow`
+    /// skips its draw function), its children still draw.
+    pub see_thru: bool,
+    /// `TEXT`: a string label (or the text itself).
+    pub text: String,
+    /// `TEXTCOLOR`'s `ENABLED`, `DISABLED` and `HILITE` colours.
+    pub text_colors: [[u8; 4]; 3],
+    pub font_size: i32,
+    /// `STATICTEXTDATA`'s `CENTERED`.
+    pub centered: bool,
+    /// `ENABLEDDRAWDATA`, `DISABLEDDRAWDATA` and `HILITEDRAWDATA`.
+    pub draw: [Vec<Draw>; 3],
+    /// `COMBOBOXDATA`'s `MAXDISPLAY`.
+    pub max_display: usize,
+}
+
+const UNDEFINED: [u8; 4] = [255, 255, 255, 0];
+
+fn numbers_after(statement: &str, key: &str) -> Vec<i32> {
+    let Some(at) = statement.find(key) else {
+        return Vec::new();
+    };
+    statement[at + key.len()..]
+        .split([',', ';'])
+        .next()
+        .unwrap_or("")
+        .split_whitespace()
+        .filter_map(|n| n.parse().ok())
+        .collect()
+}
+
+fn colour(values: &[i32]) -> [u8; 4] {
+    match values {
+        [r, g, b, a] => [*r, *g, *b, *a].map(|v| v.clamp(0, 255) as u8),
+        _ => UNDEFINED,
+    }
+}
+
+fn quoted(v: &str) -> String {
+    let mut parts = v.split('"');
+    parts.next();
+    parts.next().unwrap_or("").to_string()
+}
+
+/// A draw data statement's triples.
+fn draw_data(data: &str) -> Vec<Draw> {
+    data.split("IMAGE:")
+        .skip(1)
+        .map(|entry| {
+            let name = entry.split(',').next().unwrap_or("").trim();
+            Draw {
+                image: (!name.is_empty() && name != "NoImage").then(|| name.to_string()),
+                color: colour(&numbers_after(entry, "COLOR:")),
+                border: colour(&numbers_after(entry, "BORDERCOLOR:")),
+            }
+        })
+        .collect()
+}
+
+/// The windows of a script, parents before their children.
+pub fn parse(text: &str) -> Vec<Window> {
+    let mut windows: Vec<Window> = Vec::new();
+    let mut open: Vec<usize> = Vec::new();
+    let mut statement = String::new();
+    for line in text.lines() {
+        let line = line.trim();
+        match line {
+            "WINDOW" => {
+                open.push(windows.len());
+                windows.push(Window {
+                    parent: open.len().checked_sub(2).map(|i| open[i]),
+                    resolution: [800, 600],
+                    text_colors: [UNDEFINED; 3],
+                    max_display: 5,
+                    ..Window::default()
+                });
+                continue;
+            }
+            "END" => {
+                open.pop();
+                continue;
+            }
+            "CHILD" | "ENDALLCHILDREN" | "" => continue,
+            _ => {}
+        }
+        statement.push_str(line);
+        statement.push(' ');
+        if !line.ends_with(';') {
+            continue;
+        }
+        let s = std::mem::take(&mut statement);
+        let Some(&current) = open.last() else {
+            continue;
+        };
+        let w = &mut windows[current];
+        let s = s.trim();
+        if s.starts_with("SCREENRECT") {
+            if let ([x0, y0], [x1, y1]) = (
+                &numbers_after(s, "UPPERLEFT:")[..],
+                &numbers_after(s, "BOTTOMRIGHT:")[..],
+            ) {
+                w.rect = [*x0, *y0, *x1, *y1];
+            }
+            if let [rx, ry] = numbers_after(s, "CREATIONRESOLUTION:")[..] {
+                w.resolution = [rx, ry];
+            }
+        } else if let Some(status) = s.strip_prefix("STATUS =") {
+            let flags: Vec<&str> = status
+                .trim_end_matches(';')
+                .split('+')
+                .map(str::trim)
+                .collect();
+            w.enabled = flags.contains(&"ENABLED");
+            w.image_status = flags.contains(&"IMAGE");
+            w.hidden = flags.contains(&"HIDDEN");
+            w.see_thru = flags.contains(&"SEE_THRU");
+        } else if let Some(v) = s.strip_prefix("NAME =") {
+            let name = quoted(v);
+            w.name = name
+                .split_once(':')
+                .map_or(name.clone(), |(_, n)| n.to_string());
+        } else if let Some(v) = s.strip_prefix("WINDOWTYPE =") {
+            w.kind = v.trim().trim_end_matches(';').trim().to_string();
+        } else if let Some(v) = s.strip_prefix("TEXT =") {
+            w.text = quoted(v);
+        } else if s.starts_with("TEXTCOLOR =") {
+            w.text_colors = [
+                colour(&numbers_after(s, "ENABLED:")),
+                colour(&numbers_after(s, "DISABLED:")),
+                colour(&numbers_after(s, "HILITE:")),
+            ];
+        } else if s.starts_with("STATICTEXTDATA =") {
+            w.centered = numbers_after(s, "CENTERED:") == [1];
+        } else if s.starts_with("COMBOBOXDATA =") {
+            if let Some(&n) = numbers_after(s, "MAXDISPLAY:").first() {
+                w.max_display = n.max(1) as usize;
+            }
+        } else if s.starts_with("FONT =") {
+            w.font_size = numbers_after(s, "SIZE:").first().copied().unwrap_or(0);
+        } else if let Some(d) = s.strip_prefix("ENABLEDDRAWDATA =") {
+            w.draw[ENABLED] = draw_data(d);
+        } else if let Some(d) = s.strip_prefix("DISABLEDDRAWDATA =") {
+            w.draw[DISABLED] = draw_data(d);
+        } else if let Some(d) = s.strip_prefix("HILITEDRAWDATA =") {
+            w.draw[HILITE] = draw_data(d);
+        }
+    }
+    windows
+}
+
+/// What a menu's callbacks have set on a window.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct State {
+    /// Replaces the label (`GadgetStaticTextSetText` and the like).
+    pub text: Option<String>,
+    pub text_color: Option<[u8; 4]>,
+    /// `winHide`, over the script's.
+    pub hidden: Option<bool>,
+    /// `winEnable(FALSE)`.
+    pub disabled: bool,
+    /// A check box's check, a radio button's selection.
+    pub checked: bool,
+    /// A list box's or combo box's entries and their colours.
+    pub items: Vec<(String, [u8; 4])>,
+    pub selected: Option<usize>,
+    /// The first list row shown.
+    pub scroll: usize,
+    /// An image drawn over the window (a map preview).
+    pub picture: Option<ImageRef>,
+}
+
+/// A loaded layout: its windows, their images and labels, and their state.
+#[derive(Debug, Clone)]
+pub struct Layout {
+    pub windows: Vec<Window>,
+    images: HashMap<String, (ImageRef, [f32; 2])>,
+    labels: Vec<String>,
+    pub state: Vec<State>,
+    /// The combo box whose list is down.
+    pub open: Option<usize>,
+}
+
+/// The text a `TEXT` label shows: a `CATEGORY:Label` is fetched, anything
+/// else is the text itself.
+fn label(text: &Text, raw: &str) -> String {
+    if raw.is_empty() {
+        String::new()
+    } else if raw.contains(':') && !raw.contains(' ') {
+        text.fetch_shown(raw.as_bytes())
+    } else {
+        raw.to_string()
+    }
+}
+
+fn rgba(c: [u8; 4]) -> [f32; 4] {
+    c.map(|v| f32::from(v) / 255.0)
+}
+
+/// A static text's scale for the window's font size at the display.
+pub fn text_scale(font_size: i32, height: f32) -> f32 {
+    (font_size.max(8) as f32 * 0.1 * height / 600.0).max(0.8)
+}
+
+impl Layout {
+    /// `Window\<name>`, its images found among the mapped images.
+    pub fn load(
+        fs: &mut FileSystem,
+        images: &mut ImageLoader,
+        text: &Text,
+        name: &[u8],
+    ) -> Option<Self> {
+        let mut bytes = Vec::new();
+        if !matches!(fs.copy(name, &mut bytes), Ok(Some(_))) {
+            return None;
+        }
+        let windows = parse(&String::from_utf8_lossy(&bytes));
+        let mut found = HashMap::new();
+        for w in &windows {
+            for d in w.draw.iter().flatten() {
+                if let Some(n) = &d.image {
+                    if !found.contains_key(n) {
+                        if let Some(i) = images.find_sized(fs, n.as_bytes()) {
+                            found.insert(n.clone(), i);
+                        }
+                    }
+                }
+            }
+        }
+        let labels = windows.iter().map(|w| label(text, &w.text)).collect();
+        let state = vec![State::default(); windows.len()];
+        (!windows.is_empty()).then_some(Self {
+            windows,
+            images: found,
+            labels,
+            state,
+            open: None,
+        })
+    }
+
+    pub fn find(&self, name: &str) -> Option<usize> {
+        self.windows.iter().position(|w| w.name == name)
+    }
+
+    /// The named window's state, for its menu to fill.
+    pub fn state_of(&mut self, name: &str) -> Option<&mut State> {
+        let i = self.find(name)?;
+        self.state.get_mut(i)
+    }
+
+    pub fn hide(&mut self, name: &str, hidden: bool) {
+        if let Some(s) = self.state_of(name) {
+            s.hidden = Some(hidden);
+        }
+    }
+
+    fn hidden_self(&self, i: usize) -> bool {
+        self.state[i].hidden.unwrap_or(self.windows[i].hidden)
+    }
+
+    /// Shown: neither it nor a parent is hidden.
+    pub fn visible(&self, i: usize) -> bool {
+        let mut at = Some(i);
+        while let Some(j) = at {
+            if self.hidden_self(j) {
+                return false;
+            }
+            at = self.windows[j].parent;
+        }
+        true
+    }
+
+    /// The window's screen rectangle, x, y, width and height.
+    pub fn rect(&self, i: usize, width: f32, height: f32) -> [f32; 4] {
+        let w = &self.windows[i];
+        let sx = width / w.resolution[0].max(1) as f32;
+        let sy = height / w.resolution[1].max(1) as f32;
+        let [x0, y0, x1, y1] = w.rect;
+        let x = (x0 as f32 * sx).trunc();
+        let y = (y0 as f32 * sy).trunc();
+        [
+            x,
+            y,
+            (x1 as f32 * sx).trunc() - x,
+            (y1 as f32 * sy).trunc() - y,
+        ]
+    }
+
+    fn enabled(&self, i: usize) -> bool {
+        self.windows[i].enabled && !self.state[i].disabled
+    }
+
+    /// Whether the window takes clicks.
+    fn control(&self, i: usize) -> bool {
+        matches!(
+            self.windows[i].kind.as_str(),
+            "PUSHBUTTON" | "CHECKBOX" | "RADIOBUTTON" | "COMBOBOX" | "SCROLLLISTBOX" | "ENTRYFIELD"
+        )
+    }
+
+    /// The open combo box's list rows: the first shown and the rectangle of
+    /// each.
+    pub fn drop_rows(&self, width: f32, height: f32) -> Vec<(usize, [f32; 4])> {
+        let Some(i) = self.open else {
+            return Vec::new();
+        };
+        let [x, y, w, h] = self.rect(i, width, height);
+        let s = &self.state[i];
+        let shown = self.windows[i].max_display.min(s.items.len());
+        let first = s.scroll.min(s.items.len().saturating_sub(shown));
+        (0..shown)
+            .map(|k| (first + k, [x, y + h * (k + 1) as f32, w, h]))
+            .collect()
+    }
+
+    /// The topmost shown, enabled control under `p`, and for a list box the
+    /// row.
+    pub fn hit(&self, p: [f32; 2], width: f32, height: f32) -> Option<(usize, Option<usize>)> {
+        let inside =
+            |r: [f32; 4]| p[0] >= r[0] && p[0] < r[0] + r[2] && p[1] >= r[1] && p[1] < r[1] + r[3];
+        if let Some(open) = self.open {
+            for (item, r) in self.drop_rows(width, height) {
+                if inside(r) {
+                    return Some((open, Some(item)));
+                }
+            }
+        }
+        for i in (0..self.windows.len()).rev() {
+            if !self.control(i) || !self.visible(i) || !self.enabled(i) {
+                continue;
+            }
+            let r = self.rect(i, width, height);
+            if !inside(r) {
+                continue;
+            }
+            let row = (self.windows[i].kind == "SCROLLLISTBOX").then(|| {
+                let line = self.row_height(i, height);
+                self.state[i].scroll + ((p[1] - r[1] - 2.0) / line).max(0.0) as usize
+            });
+            return Some((i, row));
+        }
+        None
+    }
+
+    /// A list box's row height.
+    pub fn row_height(&self, i: usize, height: f32) -> f32 {
+        (text_scale(self.windows[i].font_size, height) * 7.0 + 6.0).round()
+    }
+
+    /// The list rows a list box shows.
+    pub fn rows_shown(&self, i: usize, width: f32, height: f32) -> usize {
+        let r = self.rect(i, width, height);
+        ((r[3] - 4.0) / self.row_height(i, height)).max(1.0) as usize
+    }
+
+    fn image(&self, d: Option<&Draw>) -> Option<(ImageRef, [f32; 2])> {
+        self.images.get(d?.image.as_ref()?).copied()
+    }
+
+    /// `W3DGameWinDefaultDraw`: the image, else the fill and the border.
+    fn plain(&self, frame: &mut HudFrame, d: Option<&Draw>, image: bool, r: [f32; 4]) {
+        let [x, y, w, h] = r;
+        if image {
+            if let Some((i, _)) = self.image(d) {
+                frame.image(&i, x, y, w, h, [1.0; 4]);
+            }
+            return;
+        }
+        let Some(d) = d else { return };
+        if d.color[3] > 0 {
+            frame.rect(x, y, w, h, rgba(d.color));
+        }
+        if d.border[3] > 0 {
+            frame.frame(x, y, w, h, 1.0, rgba(d.border));
+        }
+    }
+
+    /// The three-piece image (`W3DGadgetPushButtonImageDrawThree` and the
+    /// text entry's): the ends at their widths, the centre tiled between.
+    fn three(
+        &self,
+        frame: &mut HudFrame,
+        list: &[Draw],
+        [l, rt, c]: [usize; 3],
+        r: [f32; 4],
+    ) -> bool {
+        let (Some((left, ls)), Some((right, rs)), Some((centre, cs))) = (
+            self.image(list.get(l)),
+            self.image(list.get(rt)),
+            self.image(list.get(c)),
+        ) else {
+            return false;
+        };
+        let [x, y, w, h] = r;
+        let left_end = x + ls[0];
+        let right_start = x + w - rs[0];
+        if right_start - left_end <= 0.0 {
+            frame.image(&left, x, y, w / 2.0, h, [1.0; 4]);
+            frame.image(&right, x + w / 2.0, y, w / 2.0, h, [1.0; 4]);
+            return true;
+        }
+        frame.image(&left, x, y, ls[0], h, [1.0; 4]);
+        frame.image(&right, right_start, y, rs[0], h, [1.0; 4]);
+        let mut at = left_end;
+        let piece = cs[0].max(1.0);
+        while at < right_start {
+            let pw = piece.min(right_start - at);
+            let mut part = centre;
+            part.hi[0] = part.lo[0] + (centre.hi[0] - centre.lo[0]) * pw / piece;
+            frame.image(&part, at, y, pw, h, [1.0; 4]);
+            at += pw;
+        }
+        true
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn text(
+        &self,
+        frame: &mut HudFrame,
+        i: usize,
+        r: [f32; 4],
+        text: &str,
+        colour: [u8; 4],
+        centred: bool,
+        height: f32,
+    ) {
+        if text.is_empty() || colour[3] == 0 {
+            return;
+        }
+        let scale = text_scale(self.windows[i].font_size, height);
+        let lines: Vec<&str> = text.split('\n').collect();
+        let step = 10.0 * scale;
+        let block = 7.0 * scale + step * (lines.len() - 1) as f32;
+        let mut y = r[1] + (r[3] - block) / 2.0;
+        for line in lines {
+            let tw = HudFrame::text_width(line, scale);
+            let x = if centred {
+                r[0] + (r[2] - tw) / 2.0
+            } else {
+                r[0] + 7.0
+            };
+            frame.text(x, y, scale, line, rgba(colour));
+            y += step;
+        }
+    }
+
+    /// Everything shown, `cursor` hiliting the control under it.
+    pub fn draw(&self, frame: &mut HudFrame, width: f32, height: f32, cursor: [f32; 2]) {
+        let hover = self.hit(cursor, width, height).map(|(i, _)| i);
+        for i in 0..self.windows.len() {
+            if !self.visible(i) {
+                continue;
+            }
+            let w = &self.windows[i];
+            let s = &self.state[i];
+            let r = self.rect(i, width, height);
+            let which = if !self.enabled(i) {
+                DISABLED
+            } else if hover == Some(i) || (w.kind == "RADIOBUTTON" && s.checked) {
+                HILITE
+            } else {
+                ENABLED
+            };
+            let list = if w.draw[which].is_empty() {
+                &w.draw[ENABLED]
+            } else {
+                &w.draw[which]
+            };
+            let label = s.text.as_deref().unwrap_or(&self.labels[i]);
+            let text_colour = s.text_color.unwrap_or_else(|| {
+                let c = w.text_colors[which];
+                if c[3] == 0 {
+                    w.text_colors[ENABLED]
+                } else {
+                    c
+                }
+            });
+            if w.see_thru {
+                continue;
+            }
+            match w.kind.as_str() {
+                "PUSHBUTTON" | "RADIOBUTTON" => {
+                    // Image 5 is the middle: three pieces (0, 6, 5), else
+                    // the one image.
+                    if !(w.image_status && self.three(frame, list, [0, 6, 5], r)) {
+                        self.plain(frame, list.first(), w.image_status, r);
+                    }
+                    self.text(
+                        frame,
+                        i,
+                        r,
+                        &label.replace('&', ""),
+                        text_colour,
+                        true,
+                        height,
+                    );
+                }
+                "STATICTEXT" => {
+                    self.plain(frame, list.first(), w.image_status, r);
+                    self.text(frame, i, r, label, text_colour, w.centered, height);
+                }
+                "ENTRYFIELD" => {
+                    if !(w.image_status && self.three(frame, list, [0, 1, 2], r)) {
+                        self.plain(frame, list.first(), false, r);
+                    }
+                    self.text(frame, i, r, label, text_colour, false, height);
+                }
+                "CHECKBOX" => {
+                    // The box (1 unchecked, 2 checked) at the left, a
+                    // square of the window's height, then the label.
+                    let b = [r[0], r[1], r[3], r[3]];
+                    let k = if s.checked { 2 } else { 1 };
+                    if !(w.image_status && self.image(list.get(k)).is_some()) {
+                        self.plain(frame, list.get(k), false, b);
+                    } else {
+                        self.plain(frame, list.get(k), true, b);
+                    }
+                    let t = [r[0] + r[3], r[1], r[2] - r[3], r[3]];
+                    self.text(frame, i, t, label, text_colour, false, height);
+                }
+                "COMBOBOX" => {
+                    // `W3DGadgetComboBoxImageDraw` under `IMAGE`: image 0
+                    // alone; else the fill and the border.
+                    self.plain(frame, list.first(), w.image_status, r);
+                    let shown = s.selected.and_then(|k| s.items.get(k));
+                    if let Some((t, c)) = shown {
+                        self.text(frame, i, r, t, *c, false, height);
+                    }
+                    // The drop-down button's arrow.
+                    let a = r[3] * 0.3;
+                    let (cx, cy) = (r[0] + r[2] - r[3] / 2.0, r[1] + r[3] / 2.0);
+                    for k in 0..(a as i32).max(1) {
+                        let half = a - k as f32;
+                        frame.rect(
+                            cx - half,
+                            cy - a / 2.0 + k as f32,
+                            half * 2.0,
+                            1.0,
+                            rgba(text_colour),
+                        );
+                    }
+                }
+                "SCROLLLISTBOX" => {
+                    self.plain(frame, list.first(), false, r);
+                    let line = self.row_height(i, height);
+                    let rows = self.rows_shown(i, width, height);
+                    for (k, (t, c)) in s.items.iter().enumerate().skip(s.scroll).take(rows) {
+                        let y = r[1] + 2.0 + (k - s.scroll) as f32 * line;
+                        let row = [r[0] + 2.0, y, r[2] - 4.0, line];
+                        if s.selected == Some(k) {
+                            let sel = w.draw[ENABLED].get(1).map_or([0, 0, 128, 255], |d| d.color);
+                            frame.rect(row[0], row[1], row[2], row[3], rgba(sel));
+                        }
+                        self.text(frame, i, row, t, *c, false, height);
+                    }
+                }
+                _ => {
+                    self.plain(frame, list.first(), w.image_status, r);
+                }
+            }
+            if let Some(picture) = &s.picture {
+                frame.image(picture, r[0], r[1], r[2], r[3], [1.0; 4]);
+            }
+        }
+        // The open combo box's list over everything.
+        if let Some(open) = self.open {
+            let w = &self.windows[open];
+            let s = &self.state[open];
+            let hover_row = self
+                .hit(cursor, width, height)
+                .and_then(|(i, row)| (i == open).then_some(row).flatten());
+            for (item, r) in self.drop_rows(width, height) {
+                let fill = if hover_row == Some(item) {
+                    w.draw[HILITE].first().map_or([0, 128, 0, 255], |d| d.color)
+                } else {
+                    [0, 0, 0, 230]
+                };
+                frame.rect(r[0], r[1], r[2], r[3], rgba(fill));
+                frame.frame(
+                    r[0],
+                    r[1],
+                    r[2],
+                    r[3],
+                    1.0,
+                    rgba(w.draw[ENABLED].first().map_or([255; 4], |d| d.border)),
+                );
+                let (t, c) = &s.items[item];
+                self.text(frame, open, r, t, *c, false, height);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SCRIPT: &str = "WINDOW
+  WINDOWTYPE = USER;
+  SCREENRECT = UPPERLEFT: 0 0,
+               BOTTOMRIGHT: 800 600,
+               CREATIONRESOLUTION: 800 600;
+  NAME = \"Menu.wnd:Parent\";
+  STATUS = ENABLED+IMAGE;
+  ENABLEDDRAWDATA = IMAGE: Backdrop, COLOR: 0 0 128 255, BORDERCOLOR: 254 254 254 255;
+  CHILD
+  WINDOW
+    WINDOWTYPE = PUSHBUTTON;
+    SCREENRECT = UPPERLEFT: 100 50,
+                 BOTTOMRIGHT: 300 80,
+                 CREATIONRESOLUTION: 800 600;
+    NAME = \"Menu.wnd:ButtonGo\";
+    STATUS = ENABLED+HIDDEN+IMAGE;
+    TEXT = \"GUI:Go\";
+    TEXTCOLOR = ENABLED: 255 254 254 255, ENABLEDBORDER: 0 0 0 255,
+                DISABLED: 122 48 1 255, DISABLEDBORDER: 64 64 64 255,
+                HILITE: 168 255 12 255, HILITEBORDER: 1 1 1 255;
+    ENABLEDDRAWDATA = IMAGE: Left, COLOR: 1 2 3 4, BORDERCOLOR: 5 6 7 8,
+                      IMAGE: NoImage, COLOR: 0 0 0 0, BORDERCOLOR: 0 0 0 0;
+  END
+  ENDALLCHILDREN
+END
+";
+
+    #[test]
+    fn the_script_gives_names_parents_states_and_draw_data() {
+        let w = parse(SCRIPT);
+        assert_eq!(w.len(), 2);
+        assert_eq!(w[0].name, "Parent");
+        assert_eq!(w[1].name, "ButtonGo");
+        assert_eq!(w[1].parent, Some(0));
+        assert_eq!(w[0].parent, None);
+        assert_eq!(w[1].rect, [100, 50, 300, 80]);
+        assert!(w[1].hidden && w[1].enabled && w[1].image_status);
+        assert_eq!(w[1].text, "GUI:Go");
+        assert_eq!(w[1].text_colors[HILITE], [168, 255, 12, 255]);
+        assert_eq!(
+            w[1].draw[ENABLED],
+            vec![
+                Draw {
+                    image: Some("Left".into()),
+                    color: [1, 2, 3, 4],
+                    border: [5, 6, 7, 8]
+                },
+                Draw {
+                    image: None,
+                    color: [0; 4],
+                    border: [0; 4]
+                }
+            ]
+        );
+    }
+}

@@ -216,6 +216,19 @@ fn draw_button(frame: &mut HudFrame, win: &Window, r: [i32; 4], h: f32) {
     );
 }
 
+/// The shown push button under `p`, by its short name.
+pub fn button_at(screen: &ScoreScreen, p: [f32; 2], width: f32, height: f32) -> Option<&str> {
+    screen.windows.iter().rev().find_map(|win| {
+        let w = &win.wnd;
+        let name = short(w);
+        if w.kind != "PUSHBUTTON" || w.hidden || HIDDEN_IN_SKIRMISH.contains(&name) {
+            return None;
+        }
+        let [x0, y0, x1, y1] = scaled_rect(w, width, height).map(|v| v as f32);
+        (p[0] >= x0 && p[0] < x1 && p[1] >= y0 && p[1] < y1).then_some(name)
+    })
+}
+
 /// The skirmish score screen over the whole display.
 pub fn draw(frame: &mut HudFrame, screen: &ScoreScreen, rows: &[Row], width: f32, height: f32) {
     let ordered = order(rows.to_vec());
