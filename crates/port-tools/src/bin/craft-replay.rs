@@ -53,6 +53,10 @@ struct Args {
     ai_pos: i32,
     human_color: i32,
     ai_color: i32,
+    human_team: i32,
+    ai_team: i32,
+    /// More computer players: difficulty, faction, start position, team.
+    extra: Vec<(char, String, i32, i32)>,
     name: String,
 }
 
@@ -81,6 +85,9 @@ fn parse() -> Result<Args, String> {
         ai_pos: 1,
         human_color: 0,
         ai_color: 1,
+        human_team: -1,
+        ai_team: -1,
+        extra: Vec::new(),
         name: "Bot".into(),
     };
     let int = |flag: &str, v: &str| v.parse::<i32>().map_err(|e| format!("{flag}: {e}"));
@@ -104,6 +111,20 @@ fn parse() -> Result<Args, String> {
             "--human-color" => a.human_color = int("--human-color", &v)?,
             "--ai-color" => a.ai_color = int("--ai-color", &v)?,
             "--name" => a.name = v,
+            "--human-team" => a.human_team = int("--human-team", &v)?,
+            "--ai-team" => a.ai_team = int("--ai-team", &v)?,
+            "--extra" => {
+                let f: Vec<&str> = v.split(',').collect();
+                if f.len() != 4 {
+                    return Err("--extra takes easy|normal|hard,<faction>,<pos>,<team>".into());
+                }
+                a.extra.push((
+                    ['E', 'M', 'H'][difficulty(f[0])? as usize],
+                    f[1].to_string(),
+                    int("--extra", f[2])?,
+                    int("--extra", f[3])?,
+                ));
+            }
             other => return Err(format!("unknown flag {other}")),
         }
         i += 2;
@@ -160,21 +181,32 @@ fn craft(args: &Args) -> Result<String, String> {
     let paths = InstallPaths::from_env().map_err(|e| e.to_string())?;
     let bytes = std::fs::read(&args.template).map_err(|e| e.to_string())?;
     let template = parse_replay_strict(&bytes).map_err(|e| e.to_string())?;
-    let indices = template_indices(&paths, &[&args.faction, &args.ai_faction])?;
+    let mut names: Vec<&str> = vec![&args.faction, &args.ai_faction];
+    names.extend(args.extra.iter().map(|e| e.1.as_str()));
+    let indices = template_indices(&paths, &names)?;
     // Human: name, IP, port, accepted and has-map, color, template, start
     // position, team, NAT behaviour; computer: difficulty, color, template,
     // start position, team (`GameInfo.cpp:940-985`).
-    let slots = format!(
-        "H{},1A000001,8088,TT,{},{},{},-1,1:C{},{},{},{},-1:X:X:X:X:X:X:",
+    let mut slots = format!(
+        "H{},1A000001,8088,TT,{},{},{},{},1:C{},{},{},{},{}:",
         args.name,
         args.human_color,
         indices[0],
         args.human_pos,
+        args.human_team,
         args.ai,
         args.ai_color,
         indices[1],
-        args.ai_pos
+        args.ai_pos,
+        args.ai_team
     );
+    for (i, (d, _, pos, team)) in args.extra.iter().enumerate() {
+        let color = 2 + i as i32;
+        slots.push_str(&format!("C{d},{color},{},{pos},{team}:", indices[2 + i]));
+    }
+    for _ in 2 + args.extra.len()..8 {
+        slots.push_str("X:");
+    }
     let mut header = template.header.clone();
     header.game_options = game_options(&header.game_options, args.seed, &slots);
     header.game_info =
@@ -201,16 +233,17 @@ fn craft(args: &Args) -> Result<String, String> {
     let mut hook = |frame: &mut iron_dunes_tools::headless::LiveFrame<'_, '_>| {
         let now = frame.ctx.frame;
         human_player = frame.human as i32;
-        if outcome == "undecided" {
-            let players = &frame.ctx.players;
-            if players.is_defeated[frame.human] {
-                outcome = "defeat";
-            } else if players.single_alliance_remaining {
+        // A defeated bot stops playing, but the computers play on (to the
+        // frame limit) until one alliance is left.
+        let players = &frame.ctx.players;
+        if outcome == "undecided" && players.is_defeated[frame.human] {
+            outcome = "defeat";
+        }
+        if end == args.frames && players.single_alliance_remaining {
+            if outcome == "undecided" {
                 outcome = "victory";
             }
-            if outcome != "undecided" {
-                end = end.min(now + 30);
-            }
+            end = end.min(now + 30);
         }
         if now >= end {
             return Ok(false);

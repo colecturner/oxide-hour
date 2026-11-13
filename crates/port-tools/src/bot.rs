@@ -53,7 +53,9 @@ const MSG_DO_SPECIAL_POWER: i32 = 1040;
 const MSG_DO_SPECIAL_POWER_AT_LOCATION: i32 = 1041;
 const MSG_DO_SPECIAL_POWER_AT_OBJECT: i32 = 1042;
 const MSG_DO_ATTACK_OBJECT: i32 = 1059;
+const MSG_EVACUATE: i32 = 1054;
 const MSG_RESUME_CONSTRUCTION: i32 = 1065;
+const MSG_ENTER: i32 = 1066;
 const MSG_DOCK: i32 = 1067;
 const MSG_DO_ATTACKMOVETO: i32 = 1069;
 /// `INVALID_ANGLE`.
@@ -129,6 +131,7 @@ pub struct BotStats {
     pub attacks: u32,
     pub sciences: u32,
     pub powers_fired: u32,
+    pub entered: u32,
 }
 
 /// The bot's settings.
@@ -200,6 +203,16 @@ pub struct Bot {
     capturing: HashMap<ObjectId, (ObjectId, u32, u32)>,
     /// Plans that could not be placed, with the frame, to try later.
     unplaceable: HashMap<usize, u32>,
+    /// Units use their own abilities too (`IRON_DUNES_BOT_ABILITIES`).
+    abilities: bool,
+    /// Each located power is also sent at its target object first
+    /// (`IRON_DUNES_BOT_PROBE_AT_OBJECT`), a message retail refuses.
+    probe_at_object: bool,
+    /// Infantry garrison buildings and ride transports, which empty
+    /// now and then (`IRON_DUNES_BOT_OCCUPY`).
+    occupy: bool,
+    /// One superweapon once the base stands (`IRON_DUNES_BOT_SUPERWEAPON`).
+    superweapon: bool,
     pub stats: BotStats,
 }
 
@@ -320,10 +333,103 @@ enum Want {
 
 impl Bot {
     pub fn new(config: BotConfig) -> Self {
+        let on = |name: &str| std::env::var_os(name).is_some_and(|v| v != "0");
         Self {
             config,
+            abilities: on("IRON_DUNES_BOT_ABILITIES"),
+            probe_at_object: on("IRON_DUNES_BOT_PROBE_AT_OBJECT"),
+            occupy: on("IRON_DUNES_BOT_OCCUPY"),
+            superweapon: on("IRON_DUNES_BOT_SUPERWEAPON"),
             ..Self::default()
         }
+    }
+
+    /// Infantry not in the wave enter the nearest structure or transport
+    /// of the bot's (or a neutral one) that takes them, one order a pass;
+    /// every 1800 frames each occupied container is emptied.
+    fn occupy(&mut self, frame: &mut LiveFrame<'_, '_>, mine: &[Seen]) -> io::Result<()> {
+        let now = frame.ctx.frame;
+        let player = frame.human;
+        if now.is_multiple_of(1800) {
+            let (list, _) = (&*frame.list, &*frame.ctx);
+            let full: Vec<ObjectId> = mine
+                .iter()
+                .filter(|o| !act::contained(list, o.index).is_empty())
+                .map(|o| o.id)
+                .collect();
+            for c in full {
+                Self::select(frame, &[c]);
+                frame
+                    .commands
+                    .append(GameMessage::new(MSG_EVACUATE, player as i32));
+            }
+            return Ok(());
+        }
+        let (list, ctx) = (&*frame.list, &*frame.ctx);
+        let Some(centre) = mine
+            .iter()
+            .find(|o| o.is("COMMANDCENTER"))
+            .map(|o| o.position)
+        else {
+            return Ok(());
+        };
+        let capturing: Vec<ObjectId> = self.capturing.values().map(|&(u, _, _)| u).collect();
+        let riders: Vec<&Seen> = mine
+            .iter()
+            .filter(|o| o.is("INFANTRY") && !o.slave)
+            .filter(|o| !self.wave.contains(&o.id) && !capturing.contains(&o.id))
+            .collect();
+        // Own transports and structures, and neutral buildings near home.
+        let containers: Vec<(usize, ObjectId, [f32; 3])> = list
+            .registered
+            .iter()
+            .copied()
+            .filter(|&i| {
+                let o = &list.objects[i];
+                let who = owner(ctx, list, i);
+                !o.effectively_dead
+                    && o.status & OBJECT_STATUS_UNDER_CONSTRUCTION == 0
+                    && (who == player || (who == 0 && flat(o.position, centre) < 900.0))
+            })
+            .map(|i| (i, list.objects[i].id, list.objects[i].position))
+            .collect();
+        for r in riders {
+            let mut best: Option<(f32, ObjectId)> = None;
+            for &(i, id, at) in &containers {
+                if i == r.index {
+                    continue;
+                }
+                let d = flat(at, r.position);
+                if best.is_some_and(|(b, _)| b <= d) || d > 900.0 {
+                    continue;
+                }
+                // A container the port cannot enter yet (a mob nexus, a
+                // parachute) is passed over.
+                if act::can_do_action(
+                    list,
+                    ctx,
+                    r.index,
+                    Some(i),
+                    act::Action::EnterObject {
+                        check_capacity: true,
+                    },
+                )
+                .unwrap_or(false)
+                {
+                    best = Some((d, id));
+                }
+            }
+            if let Some((_, goal)) = best {
+                Self::select(frame, &[r.id]);
+                let mut m = GameMessage::new(MSG_ENTER, player as i32);
+                m.append_object_id_argument(r.id);
+                m.append_object_id_argument(goal);
+                frame.commands.append(m);
+                self.stats.entered += 1;
+                return Ok(());
+            }
+        }
+        Ok(())
     }
 
     fn objects(list: &ObjectList, ctx: &NewObjectContext<'_>, player: usize) -> Vec<Seen> {
@@ -406,6 +512,9 @@ impl Bot {
         if now.is_multiple_of(90) {
             self.capture(frame, &mine);
             self.generals(frame, &mine)?;
+            if self.occupy {
+                self.occupy(frame, &mine)?;
+            }
         }
         if std::env::var_os("IRON_DUNES_BOT_TRACE").is_some() && now.is_multiple_of(900) {
             let p = &frame.ctx.players.players[frame.human];
@@ -609,6 +718,13 @@ impl Bot {
         }
         if finished("FS_WARFACTORY") < 3 && now > 13500 {
             order.push(("FS_WARFACTORY", None, false));
+        }
+        if self.superweapon
+            && finished("FS_SUPERWEAPON") == 0
+            && finished("FS_WARFACTORY") > 0
+            && now > 6000
+        {
+            order.push(("FS_SUPERWEAPON", None, true));
         }
         // Money piling up: more factories.
         let money = frame.ctx.players.players[frame.human].money;
@@ -1519,15 +1635,28 @@ impl Bot {
                 let has_science = power.required_science
                     == iron_dunes_data::science::SCIENCE_INVALID
                     || ctx.players.players[player].has_science(power.required_science);
-                if !power.shortcut_power
-                    || !has_science
+                if !has_science
                     || act::percent_ready(list, ctx, source.index, name).is_none_or(|p| p < 1.0)
                 {
                     continue;
                 }
-                // The shortcut button gives the options and the target kind.
+                // A unit's own ability (not on the shortcut bar) is used
+                // with the bot's abilities on (`IRON_DUNES_BOT_ABILITIES`),
+                // at enemies near it.
+                let ability = !power.shortcut_power;
+                if ability && !self.abilities {
+                    continue;
+                }
+                // The shortcut button (or the unit's own button for an
+                // ability) gives the options and the target kind.
+                let own_buttons: Vec<usize> = if ability {
+                    client::command_buttons(list, ctx, source.index)
+                } else {
+                    Vec::new()
+                };
                 let Some(button) = shortcut_buttons
                     .iter()
+                    .chain(own_buttons.iter())
                     .map(|&b| &ctx.commands.buttons[b])
                     .find(|b| {
                         b.special_power
@@ -1542,9 +1671,10 @@ impl Bot {
                 let Some(power_id) = act::special_power_id(ctx, name) else {
                     continue;
                 };
+                let reach = |t: &&&Seen| !ability || flat(t.position, source.position) < 500.0;
                 let mut msg = None;
                 if options & act::need_object_target() != 0 {
-                    for t in &targets {
+                    for t in targets.iter().filter(reach) {
                         if act::can_do_special_power_at_object(
                             list,
                             ctx,
@@ -1563,7 +1693,7 @@ impl Bot {
                         }
                     }
                 } else if options & option_bit("NEED_TARGET_POS") != 0 {
-                    for t in &targets {
+                    for t in targets.iter().filter(reach) {
                         if act::can_do_special_power_at_location(
                             list,
                             ctx,
@@ -1571,6 +1701,19 @@ impl Bot {
                             t.position,
                             name,
                         )? {
+                            if self.probe_at_object {
+                                // The same power at the target object, as a
+                                // hand-made message would send it: retail's
+                                // `canDoSpecialPowerAtObject` refuses every
+                                // location kind.
+                                let mut p =
+                                    GameMessage::new(MSG_DO_SPECIAL_POWER_AT_OBJECT, player as i32);
+                                p.append_integer_argument(power_id as i32);
+                                p.append_object_id_argument(t.id);
+                                p.append_integer_argument(options as i32);
+                                p.append_object_id_argument(source.id);
+                                orders.push(p);
+                            }
                             let mut g =
                                 GameMessage::new(MSG_DO_SPECIAL_POWER_AT_LOCATION, player as i32);
                             g.append_integer_argument(power_id as i32);
