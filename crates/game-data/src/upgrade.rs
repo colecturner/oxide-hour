@@ -9,7 +9,7 @@ use crate::fields::parse_audio_event_rts;
 use crate::player_template::VETERANCY_NAMES;
 use crate::special_power::ACADEMY_CLASSIFICATION_NAMES;
 use iron_dunes_core::name_key::{NameKey, NameKeyGenerator, NAMEKEY_INVALID};
-use iron_dunes_formats::ini::{FieldParser, Ini, IniErrorKind, IniResult, LoadType, SEPS};
+use iron_dunes_formats::ini::{FieldParser, Ini, IniErrorKind, IniResult, SEPS};
 
 /// `TheUpgradeTypeNames`, in `UpgradeType` order.
 pub const UPGRADE_TYPE_NAMES: [&str; 2] = ["PLAYER", "OBJECT"];
@@ -188,16 +188,17 @@ field!(
 /// name already defined is read again into the same template, otherwise a
 /// new one is made (see [`UpgradeCenter::init`] for what that keys) and
 /// stored before its block is read, so a failed block keeps the fields
-/// read so far. Map overrides are not ported.
+/// read so far. Upgrades are not overridable: a map's `map.ini` reads
+/// into the stored template as any file does
+/// (`reference/ea-Upgrade.cpp:475-497`). Retail keeps the change for the
+/// rest of the session, as `UpgradeCenter::reset` does not reload; this
+/// port loads the store afresh for each game.
 pub fn parse_definition(
     ini: &mut Ini<'_>,
     center: &mut UpgradeCenter,
     name_keys: &mut NameKeyGenerator,
 ) -> IniResult<()> {
     let name = ini.token(SEPS)?.to_vec();
-    if ini.load_type() == LoadType::CreateOverrides {
-        return Err(ini.error(IniErrorKind::NotPorted, "upgrade overrides"));
-    }
     let key = name_keys.name_to_key(&name);
     let index = match center.index_by_key(key) {
         Some(index) => index,

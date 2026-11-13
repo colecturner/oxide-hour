@@ -1302,8 +1302,10 @@ fn special_power_errors_follow_the_original() {
     assert_eq!(
         data.load_ini(b"SpecialPower S\nEnd\n", LoadType::CreateOverrides, None)
             .map_err(|error| error.kind),
-        Err(IniErrorKind::NotPorted)
+        Ok(())
     );
+    // A map's new power is stored as any other.
+    assert_eq!(data.special_powers.templates.len(), 5);
 }
 
 #[test]
@@ -1416,7 +1418,13 @@ fn upgrade_errors_follow_the_original() {
     assert_eq!(
         data.load_ini(b"Upgrade U\nEnd\n", LoadType::CreateOverrides, None)
             .map_err(|error| error.kind),
-        Err(IniErrorKind::NotPorted)
+        Ok(())
+    );
+    // A map's new upgrade still needs a free bit.
+    assert_eq!(
+        data.load_ini(b"Upgrade MapOnly\nEnd\n", LoadType::CreateOverrides, None)
+            .map_err(|error| error.kind),
+        Err(IniErrorKind::InvalidData)
     );
 }
 
@@ -1693,8 +1701,9 @@ fn crate_errors_follow_the_original() {
     assert_eq!(
         data.load_ini(b"CrateData E\nEnd\n", LoadType::CreateOverrides, None)
             .map_err(|error| error.kind),
-        Err(IniErrorKind::NotPorted)
+        Ok(())
     );
+    assert!(data.crates.find(b"E").is_some());
 }
 
 #[test]

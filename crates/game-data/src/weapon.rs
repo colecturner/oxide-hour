@@ -797,7 +797,15 @@ fn scatter_target(ini: &mut Ini<'_>, parse: &mut Parse<'_>) -> IniResult<()> {
 /// leaves it partly read. Redefining a weapon outside a map override
 /// returns at once in retail builds (debug builds assert), leaving the
 /// block's lines to be read as blocks of their own; that is reproduced.
-/// Map overrides (`INI_LOAD_CREATE_OVERRIDES`) are not ported.
+///
+/// A map's `INI_LOAD_CREATE_OVERRIDES` of a defined weapon reads into
+/// `WeaponStore::newOverride`'s copy, which points back at the stored
+/// weapon but is never stored or chained from it: nothing finds it
+/// (`findWeaponTemplatePrivate` searches the stored weapons, and
+/// `WeaponStore::reset` only frees stored overrides,
+/// `reference/ea-Weapon.cpp:1570-1610`, `:1651-1667`). So the block is
+/// read, its errors kept, and the copy dropped: a map cannot change a
+/// weapon. A map's new weapon is stored as any other.
 pub fn parse_definition(
     ini: &mut Ini<'_>,
     store: &mut WeaponStore,
@@ -806,20 +814,17 @@ pub fn parse_definition(
 ) -> IniResult<()> {
     let name = ini.token(SEPS)?.to_vec();
     let key = name_keys.name_to_key(&name);
-    if store.get(key).is_some() {
-        return match ini.load_type() {
-            LoadType::CreateOverrides => {
-                Err(ini.error(IniErrorKind::NotPorted, "weapon overrides"))
-            }
-            _ => Ok(()),
-        };
+    let existing = store.get(key).cloned();
+    let is_override = existing.is_some();
+    if is_override && ini.load_type() != LoadType::CreateOverrides {
+        return Ok(());
     }
     let mut parse = Parse {
-        weapon: WeaponTemplate {
+        weapon: existing.unwrap_or_else(|| WeaponTemplate {
             name,
             name_key: key,
             ..WeaponTemplate::default()
-        },
+        }),
         store,
         fx_lists,
         name_keys,
@@ -913,6 +918,8 @@ pub fn parse_definition(
     if result.is_ok() && weapon.projectile_name.eq_ignore_ascii_case(b"None") {
         weapon.projectile_name.clear();
     }
-    store.templates.push(weapon);
+    if !is_override {
+        store.templates.push(weapon);
+    }
     result
 }

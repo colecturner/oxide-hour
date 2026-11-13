@@ -9,7 +9,7 @@ use crate::module::kind_of;
 use crate::player_template::VETERANCY_NAMES;
 use crate::science::{scan_science, ScienceStore, ScienceType, SCIENCE_INVALID};
 use iron_dunes_core::name_key::NameKeyGenerator;
-use iron_dunes_formats::ini::{scan_real, FieldParser, Ini, IniErrorKind, IniResult, LoadType};
+use iron_dunes_formats::ini::{scan_real, FieldParser, Ini, IniErrorKind, IniResult};
 
 /// The template new `CrateData` blocks copy once it is defined.
 pub const DEFAULT_CRATE: &[u8] = b"DefaultCrate";
@@ -120,7 +120,15 @@ fn crate_object(ini: &mut Ini<'_>, parse: &mut P<'_>) -> IniResult<()> {
 /// `DefaultCrate` when that exists and is stored before its block is read,
 /// so a failed block keeps the fields read so far. A name already defined
 /// is read again into the same template (the original crashes there in
-/// debug builds only). Names are not keyed. Map overrides are not ported.
+/// debug builds only). Names are not keyed.
+///
+/// A map's `INI_LOAD_CREATE_OVERRIDES` of a defined name reads into
+/// `newCrateTemplateOverride`'s copy of the final override chained behind
+/// it, which `findCrateTemplate` returns
+/// (`reference/ea-CrateSystem.cpp:90-163`). The system is loaded afresh
+/// for each game, where `CrateSystem::reset` drops the overrides, so the
+/// block is read into the stored template in place. A map's new name is
+/// stored as any other.
 pub fn parse_definition(
     ini: &mut Ini<'_>,
     system: &mut CrateSystem,
@@ -128,9 +136,6 @@ pub fn parse_definition(
     name_keys: &mut NameKeyGenerator,
 ) -> IniResult<()> {
     let name = ini.owned_token()?;
-    if ini.load_type() == LoadType::CreateOverrides {
-        return Err(ini.error(IniErrorKind::NotPorted, "crate overrides"));
-    }
     let index = match system
         .templates
         .iter()

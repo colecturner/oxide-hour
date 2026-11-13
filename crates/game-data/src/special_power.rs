@@ -230,7 +230,16 @@ field!(
 /// `DefaultSpecialPower` if that is defined, takes the next ID and is
 /// stored before its block is read, so a failed block keeps the fields read
 /// so far. Defining a name again is `INI_INVALID_DATA` before its block is
-/// read. Names are not keyed. Map overrides are not ported.
+/// read. Names are not keyed.
+///
+/// A map's `INI_LOAD_CREATE_OVERRIDES` of a defined name reads into a copy
+/// of its final override chained behind it, and every getter but the
+/// academy's classification reads the final override (`getFO`,
+/// `reference/ea-SpecialPower.cpp:144-190`, `SpecialPower.h`). The store
+/// is loaded afresh for each game, where `SpecialPowerStore::reset`
+/// drops the overrides, so the block is read into the stored template in
+/// place, its academy classification kept. A map's new name is stored as
+/// any other.
 pub fn parse_definition(
     ini: &mut Ini<'_>,
     store: &mut SpecialPowerStore,
@@ -239,7 +248,12 @@ pub fn parse_definition(
 ) -> IniResult<()> {
     let name = ini.token(SEPS)?.to_vec();
     if ini.load_type() == LoadType::CreateOverrides {
-        return Err(ini.error(IniErrorKind::NotPorted, "special power overrides"));
+        if let Some(index) = store.templates.iter().position(|p| p.name == name) {
+            let academy = store.templates[index].academy_classification;
+            let result = parse_fields(ini, &mut store.templates[index], sciences, name_keys);
+            store.templates[index].academy_classification = academy;
+            return result;
+        }
     }
     if store.find(&name).is_some() {
         let detail = format!(
@@ -256,8 +270,19 @@ pub fn parse_definition(
     power.name = name;
     power.id = store.next_id;
     store.templates.push(power);
+    let power = store.templates.last_mut().expect("just pushed");
+    parse_fields(ini, power, sciences, name_keys)
+}
+
+/// `initFromINI` with the special power's field table.
+fn parse_fields(
+    ini: &mut Ini<'_>,
+    power: &mut SpecialPowerTemplate,
+    sciences: &ScienceStore,
+    name_keys: &mut NameKeyGenerator,
+) -> IniResult<()> {
     let mut parse = Parse {
-        power: store.templates.last_mut().expect("just pushed"),
+        power,
         sciences,
         name_keys,
     };
