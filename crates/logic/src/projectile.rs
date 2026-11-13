@@ -723,12 +723,20 @@ pub(crate) fn update(
         if let Some(victim) = list.find(state.victim) {
             let new_pos = physics::center_position(&list.objects[victim]);
             let delta = sub(new_pos, state.flight_path_end);
-            let moved_sqr = delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2];
+            // Retail (VA 0x6598ed-0x65995e) sums the squares z first and x
+            // last, and its inlined `Coord3D::normalize` divides by the
+            // square root of that same sum.
+            let moved_sqr = (delta[2] * delta[2] + delta[1] * delta[1]) + delta[0] * delta[0];
             if moved_sqr > 0.1 {
                 let moved = moved_sqr.sqrt().min(data.flight_path_adjust_dist_per_frame);
                 // `Coord3D::normalize`: over the square root, not
                 // `Vector3`'s inverse square root.
-                let delta = crate::terrain::normalize(delta);
+                let len = moved_sqr.sqrt();
+                let delta = if len != 0.0 {
+                    delta.map(|c| c / len)
+                } else {
+                    delta
+                };
                 let state = dumb_mut(list, object, module);
                 for (end, d) in state.flight_path_end.iter_mut().zip(delta) {
                     *end += moved * d;

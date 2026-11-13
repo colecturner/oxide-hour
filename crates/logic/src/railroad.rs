@@ -195,9 +195,12 @@ fn put(list: &mut ObjectList, object: usize, module: usize, r: Box<Railroad>) {
     list.objects[object].modules[module].state = ModuleState::Railroad(r);
 }
 
-/// `Coord3D::length`, through the double precision square root.
+/// `Coord3D::length`, through the double precision square root. Every copy
+/// retail inlines in `RailroadGuideAIUpdate.cpp` (VAs 0x6a90a3-0x6ac946)
+/// adds `x*x` last, after `z*z` and `y*y`, each partial sum rounded to
+/// 24 bits.
 fn length(v: [f32; 3]) -> f32 {
-    f64::from(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt() as f32
+    f64::from((v[2] * v[2] + v[1] * v[1]) + v[0] * v[0]).sqrt() as f32
 }
 
 /// `AsciiString::endsWith`.
@@ -916,7 +919,7 @@ pub(crate) fn on_collide(
     let (o, t) = (&list.objects[object], &list.objects[other]);
     let (my_loc, their_loc) = (o.position, t.position);
     let mut dlt = [0, 1, 2].map(|k| their_loc[k] - my_loc[k]);
-    let dist = (dlt[0] * dlt[0] + dlt[1] * dlt[1] + dlt[2] * dlt[2]).sqrt();
+    let dist = length(dlt);
     let overlap = (o.geometry.major_radius + t.geometry.major_radius - dist) + 1.0;
     let len = length(dlt);
     if len != 0.0 {
@@ -1011,4 +1014,15 @@ pub(crate) fn on_collide(
         set_has_pitch_roll_yaw(p);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn length_adds_x_last_as_retail_inlines_it() {
+        let v = [202.55f32, 33.87, 85.38];
+        assert_eq!(length(v).to_bits(), 0x435e_675c);
+    }
 }

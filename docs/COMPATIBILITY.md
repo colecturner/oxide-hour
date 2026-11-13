@@ -9092,6 +9092,28 @@ validation are not ported.
      (`RailedTransportAIUpdate.cpp:263-267`). Script, AI and internal
      sources are unaffected. Test:
      `guard_position_is_refused_by_units_that_take_no_player_commands`.
+290. Inlined length and normalize summation order. Retail inlines
+     `Coord3D::length`, `Coord3D::normalize` and `Vector3::Normalize` at
+     most logic call sites, and the compiler picks the order of the squared
+     terms per site. Only the out-of-line `Vector3::Normalize` keeps source
+     order (x, y, z). At PC24 each partial sum rounds to 24 bits, so a site
+     matches only if the term added last is the same. The audit is in
+     `target/tmp/forkAP3-audit.md`. It scanned the rng build's disassembly,
+     so or16 itself was not re-checked. These sites now follow retail: **x
+     added last** (`(z*z + y*y) + x*x`): spectre gunship deployment,
+     override and strafe distances, plus its normalize; railroad distances;
+     tensile formation `initLinks` length and the per-link tensor normalize;
+     parking place and flight deck runway takeoff distance; stealth vision
+     distance; both `SlavedUpdate` normalizes and `MobMemberSlavedUpdate`'s
+     `nuPos.length()`; the pathfind layer's bridge direction normalize; dumb
+     projectile flight-path adjust, which retail also re-takes the sqrt for.
+     **y added last** (`(x*x + z*z) + y*y`): `computeAttackPath`'s
+     goal-offset length and `MobMemberSlavedUpdate`'s `goalDelta.length()`.
+     **Radius damage:** the damage vector is normalized z-first and the dot
+     product sums z, y, then x. Fork AG separately fixed
+     `NeutronMissileSlowDeath::doBlast`, which sums y², z², then x². Three
+     retail sites are still unmapped (0x658a88, 0x6899ab, 0x6c0429), and
+     squared-distance compares were not audited.
 
 ## Evidence and limitations
 

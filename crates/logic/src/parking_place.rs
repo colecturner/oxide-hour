@@ -548,9 +548,10 @@ pub(crate) fn calc_pp_info(
         runway_end: end,
         runway_approach: approach,
         runway_exit: approach,
-        runway_takeoff_dist: (vector[0] * vector[0]
-            + vector[1] * vector[1]
-            + vector[2] * vector[2])
+        // `vector.length()` as retail inlines it (VA 0x66ea4d-0x66ea63):
+        // `z*z + y*y`, then `x*x`.
+        runway_takeoff_dist: ((vector[2] * vector[2] + vector[1] * vector[1])
+            + vector[0] * vector[0])
             .sqrt(),
     };
     if let Some(runway) = state.runways.iter().find(|r| r.in_use_by == id) {

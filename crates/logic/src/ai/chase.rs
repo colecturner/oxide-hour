@@ -1257,6 +1257,13 @@ fn adjust_target_destination_to_position(
     Ok(false)
 }
 
+/// `goal.length()` in `computeAttackPath` (`reference/ea-AIUpdate.cpp:1987`)
+/// as retail inlines it (VA 0x5aa9bb-0x5aa9cf): `x*x + z*z`, then `y*y`,
+/// each partial sum rounded to 24 bits.
+fn goal_offset_length(d: [f32; 3]) -> f32 {
+    ((d[0] * d[0] + d[2] * d[2]) + d[1] * d[1]).sqrt()
+}
+
 /// `AIUpdateInterface::computeAttackPath` from the pathfinder's queue: whether
 /// it is settled, with a path or in range without one. An aircraft in the
 /// air heads straight for a place in range of its victim
@@ -1393,7 +1400,7 @@ pub(super) fn compute_attack_path(
             let goal = found.nodes[found.last().expect("a node")].position;
             if !goal_pos_within_attack_range_to_position(list, ctx, object, goal, local, weapon)? {
                 let d = [goal[0] - from[0], goal[1] - from[1], goal[2] - from[2]];
-                if (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() < 3.0 * PATHFIND_CELL_SIZE_F {
+                if goal_offset_length(d) < 3.0 * PATHFIND_CELL_SIZE_F {
                     let mut to = from;
                     adjust_destination(list, ctx, object, &mut to)?;
                     let downhill = ai(list, object, module).locomotor_set.downhill_only;
@@ -1500,7 +1507,7 @@ pub(super) fn compute_attack_path(
         let goal = found.nodes[found.last().expect("a node")].position;
         if !is_goal_pos_within_attack_range(list, ctx, object, goal, victim, weapon)? {
             let d = [goal[0] - from[0], goal[1] - from[1], goal[2] - from[2]];
-            if (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() < 3.0 * PATHFIND_CELL_SIZE_F {
+            if goal_offset_length(d) < 3.0 * PATHFIND_CELL_SIZE_F {
                 let mut to = from;
                 adjust_destination(list, ctx, object, &mut to)?;
                 let downhill = ai(list, object, module).locomotor_set.downhill_only;
@@ -1747,4 +1754,16 @@ pub fn ai_attack_position(
         super::moving::enter_idle(list, ctx, object, module);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod goal_length_tests {
+    use super::*;
+
+    #[test]
+    fn goal_offset_length_adds_y_last_as_retail_inlines_it() {
+        // (x*x + z*z) + y*y; x-first summation gives 0x43cd_d9ce.
+        let d = [-188.46f32, 295.53, 215.97];
+        assert_eq!(goal_offset_length(d).to_bits(), 0x43cd_d9cd);
+    }
 }

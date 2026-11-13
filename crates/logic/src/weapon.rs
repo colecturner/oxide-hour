@@ -2038,11 +2038,13 @@ fn radius_damage_allows(
             victim_position[1] - source_position[1],
             victim_position[2] - source_position[2],
         ];
+        // Retail (VA 0x5e3700-0x5e386a) sums the source vector's squares x
+        // first but the damage vector's z first, and the dot product z
+        // first too; each partial sum rounds to 24 bits.
         let source_vector = normalize(source_vector);
-        let damage_vector = normalize(damage_vector);
-        let dot = source_vector[0] * damage_vector[0]
-            + source_vector[1] * damage_vector[1]
-            + source_vector[2] * damage_vector[2];
+        let damage_vector = normalize_z_first(damage_vector);
+        let dot = (damage_vector[2] * source_vector[2] + damage_vector[1] * source_vector[1])
+            + damage_vector[0] * source_vector[0];
         // The original skips on `dot < cos`; a NaN comparison is false and
         // so does not skip.
         let cos = iron_dunes_core::fast_math::x87_cos(template.radius_damage_angle);
@@ -2057,6 +2059,17 @@ fn radius_damage_allows(
 /// left as it is.
 fn normalize(v: [f32; 3]) -> [f32; 3] {
     let len2 = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+    if len2 == 0.0 {
+        return v;
+    }
+    let oolen = iron_dunes_core::fast_math::inv_sqrt(len2);
+    v.map(|c| c * oolen)
+}
+
+/// [`normalize`] as retail inlines it for the damage vector: the squares
+/// summed `z*z + y*y + x*x`.
+fn normalize_z_first(v: [f32; 3]) -> [f32; 3] {
+    let len2 = v[2] * v[2] + v[1] * v[1] + v[0] * v[0];
     if len2 == 0.0 {
         return v;
     }
@@ -2376,4 +2389,20 @@ pub(crate) fn position_projectile_for_launch(
     list.objects[projectile].experience_sink = list.objects[launcher].id;
     crate::physics::launch_from(list, ctx, projectile, launcher);
     Ok(())
+}
+
+#[cfg(test)]
+mod normalize_tests {
+    use super::*;
+
+    #[test]
+    fn damage_vector_normalizes_z_first() {
+        let v = [202.55f32, 33.87, 85.38];
+        // Squares summed z first: 0x4741_376d; x first: 0x4741_376c.
+        let oolen = iron_dunes_core::fast_math::inv_sqrt(f32::from_bits(0x4741_376d));
+        let expected = v.map(|c| (c * oolen).to_bits());
+        assert_eq!(normalize_z_first(v).map(f32::to_bits), expected);
+        let x_first = iron_dunes_core::fast_math::inv_sqrt(f32::from_bits(0x4741_376c));
+        assert_ne!(oolen.to_bits(), x_first.to_bits());
+    }
 }

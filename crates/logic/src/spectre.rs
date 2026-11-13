@@ -321,7 +321,7 @@ pub(crate) fn deployment_initiate_intent(
             initial[1] - creation[1],
             initial[2] - creation[2],
         ];
-        let distance = (delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]).sqrt();
+        let distance = length(delta);
         normalize(&mut delta);
         delta[0] *= distance + data.gunship_orbit_radius;
         delta[1] *= distance + data.gunship_orbit_radius;
@@ -371,9 +371,17 @@ pub(crate) fn deployment_update(list: &ObjectList, object: usize) -> io::Result<
     Ok(UPDATE_SLEEP_NONE)
 }
 
-/// `normalize` of a vector, leaving a zero vector zero.
+/// `Coord3D::length` as retail inlines it in the gunship updates
+/// (VAs 0x69e493, 0x69eb83, 0x69ebd0, 0x69f562): the squares summed
+/// `z*z + y*y` before `x*x`, each partial sum rounded to 24 bits.
+fn length(v: [f32; 3]) -> f32 {
+    ((v[2] * v[2] + v[1] * v[1]) + v[0] * v[0]).sqrt()
+}
+
+/// `Coord3D::normalize` of a vector over its [`length`], leaving a zero
+/// vector zero.
 fn normalize(v: &mut [f32; 3]) {
-    let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    let len = length(*v);
     if len > 0.0 {
         v[0] /= len;
         v[1] /= len;
@@ -714,9 +722,7 @@ pub(crate) fn gunship_update(
             initial[1] - override_target[1],
             initial[2] - override_target[2],
         ];
-        if (delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]).sqrt()
-            > constraint_radius
-        {
+        if length(delta) > constraint_radius {
             normalize(&mut delta);
             delta[0] *= constraint_radius;
             delta[1] *= constraint_radius;
@@ -870,7 +876,7 @@ pub(crate) fn gunship_update(
                     state.position_to_shoot_at[1] - state.gattling_target_position[1],
                     state.position_to_shoot_at[2] - state.gattling_target_position[2],
                 ];
-                let dist = (delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]).sqrt();
+                let dist = length(delta);
                 if dist < data.strafing_increment {
                     state.gattling_target_position = state.position_to_shoot_at;
                     state.ok_to_fire_howitzer_counter =
@@ -945,4 +951,15 @@ pub(crate) fn passes_science_test(
     science: ScienceType,
 ) -> bool {
     science == SCIENCE_INVALID || ctx.players.players[player].has_science(science)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn length_adds_x_last_as_retail_inlines_it() {
+        let v = [202.55f32, 33.87, 85.38];
+        assert_eq!(length(v).to_bits(), 0x435e_675c);
+    }
 }

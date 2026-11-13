@@ -1701,9 +1701,10 @@ fn center_distance_sqr_3d_to_position(list: &ObjectList, object: usize, pos: [f3
     dx * dx + dy * dy + dz * dz
 }
 
-/// `Coord3D::normalize`: zero length is left alone.
+/// `Coord3D::normalize`: zero length is left alone. Retail inlines both
+/// `SlavedUpdate` copies (VA 0x6ad637, 0x6ad884) as `z*z + y*y`, then `x*x`.
 fn normalize_3d(v: [f32; 3]) -> [f32; 3] {
-    let length = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    let length = ((v[2] * v[2] + v[1] * v[1]) + v[0] * v[0]).sqrt();
     if length != 0.0 {
         [v[0] / length, v[1] / length, v[2] / length]
     } else {
@@ -2403,12 +2404,12 @@ pub(crate) fn update_mob_member(
             // `AIUpdateInterface::getGoalPosition` is the state machine's
             // goal position, not the pathfinder's goal cell.
             let new = machine_goal_position(list, master, master_ai);
-            if length(new) < 1.0 {
+            if length_x_last(new) < 1.0 {
                 ai_move_to_position(list, ctx, object, my_ai, master_position, CommandSource::Ai)?;
             } else {
                 let mine = machine_goal_position(list, object, my_ai);
                 let delta = [mine[0] - new[0], mine[1] - new[1], mine[2] - new[2]];
-                if length(delta) > 5.0 * PATHFIND_CELL_SIZE_F {
+                if length_y_last(delta) > 5.0 * PATHFIND_CELL_SIZE_F {
                     ai_move_to_position(list, ctx, object, my_ai, new, CommandSource::Ai)?;
                 }
             }
@@ -2537,8 +2538,16 @@ fn machine_goal_position(list: &ObjectList, object: usize, module: usize) -> [f3
         .map_or([0.0; 3], |m| m.goal_position)
 }
 
-fn length([x, y, z]: [f32; 3]) -> f32 {
-    (x * x + y * y + z * z).sqrt()
+/// `nuPos.length()` in `MobMemberSlavedUpdate::update` as retail inlines
+/// it (VA 0x6aeb1c-0x6aeb38): `y*y + z*z`, then `x*x`.
+fn length_x_last([x, y, z]: [f32; 3]) -> f32 {
+    ((y * y + z * z) + x * x).sqrt()
+}
+
+/// `goalDelta.length()` there (VA 0x6aeb89-0x6aeb9b): `x*x + z*z`, then
+/// `y*y`.
+fn length_y_last([x, y, z]: [f32; 3]) -> f32 {
+    ((x * x + z * z) + y * y).sqrt()
 }
 
 /// `AIUpdateInterface::chooseLocomotorSet`.
@@ -2559,4 +2568,24 @@ pub(crate) fn choose_locomotor_set(
         unreachable!("an AI module");
     };
     state.choose_locomotor_set(data, set, ctx.locomotors, now, ctx.random, surfaces);
+}
+
+#[cfg(test)]
+mod length_order_tests {
+    use super::*;
+
+    #[test]
+    fn slaved_and_mob_member_lengths_follow_retail_summation_order() {
+        // (z*z + y*y) + x*x: 0x435e_675c; x-first gives 0x435e_675b.
+        let v = [202.55f32, 33.87, 85.38];
+        assert_eq!(length_x_last(v).to_bits(), 0x435e_675c);
+        let len = f32::from_bits(0x435e_675c);
+        assert_eq!(
+            normalize_3d(v).map(f32::to_bits),
+            v.map(|c| (c / len).to_bits())
+        );
+        // (x*x + z*z) + y*y: 0x43cd_d9cd; x-first gives 0x43cd_d9ce.
+        let d = [-188.46f32, 295.53, 215.97];
+        assert_eq!(length_y_last(d).to_bits(), 0x43cd_d9cd);
+    }
 }

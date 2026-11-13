@@ -429,7 +429,7 @@ impl Pathfinder {
                 self.classify_layer_map_cell(index, i + origin[0], j + origin[1], bridge, terrain)?;
             }
             let info = &bridge.info;
-            let mut dir = crate::terrain::normalize([
+            let mut dir = bridge_dir_normalize([
                 info.to[0] - info.from[0],
                 info.to[1] - info.from[1],
                 info.to[2] - info.from[2],
@@ -531,5 +531,36 @@ impl Pathfinder {
         }
         layer.cells[at] = cell;
         Ok(())
+    }
+}
+
+/// `bridgeDir.normalize()` in `PathfindLayer::init`
+/// (`reference/ea-AIPathfind.cpp:3519`) as retail inlines it
+/// (VA 0x70c670-0x70c69c): the length sums `z*z + y*y`, then `x*x`.
+fn bridge_dir_normalize(v: [f32; 3]) -> [f32; 3] {
+    let len = ((v[2] * v[2] + v[1] * v[1]) + v[0] * v[0]).sqrt();
+    if len != 0.0 {
+        v.map(|c| c / len)
+    } else {
+        v
+    }
+}
+
+#[cfg(test)]
+mod bridge_dir_tests {
+    use super::*;
+
+    #[test]
+    fn bridge_direction_length_adds_x_last_as_retail_inlines_it() {
+        // (z*z + y*y) + x*x gives the length 0x435e_675c; x-first summation
+        // gives 0x435e_675b.
+        let v = [202.55f32, 33.87, 85.38];
+        let len = f32::from_bits(0x435e_675c);
+        assert_eq!(
+            bridge_dir_normalize(v).map(f32::to_bits),
+            v.map(|c| (c / len).to_bits())
+        );
+        let x_first = f32::from_bits(0x435e_675b);
+        assert_ne!((v[0] / len).to_bits(), (v[0] / x_first).to_bits());
     }
 }

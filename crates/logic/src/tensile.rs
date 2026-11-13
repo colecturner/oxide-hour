@@ -96,9 +96,16 @@ fn length(v: [f32; 3]) -> f32 {
     f64::from(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt() as f32
 }
 
+/// `Coord3D::length` as retail inlines it in `initLinks` and the
+/// tensor normalizations of `updateCollapse` (VA 0x68d238, 0x68d789,
+/// 0x68d82a, 0x68d858): `z*z + y*y`, then `x*x`.
+fn length_x_last(v: [f32; 3]) -> f32 {
+    f64::from((v[2] * v[2] + v[1] * v[1]) + v[0] * v[0]).sqrt() as f32
+}
+
 /// `Coord3D::normalize`: divide by the length unless it is zero.
 fn normalize(v: &mut [f32; 3]) {
-    let len = length(*v);
+    let len = length_x_last(*v);
     if len != 0.0 {
         v[0] /= len;
         v[1] /= len;
@@ -143,7 +150,7 @@ fn init_links(
                 their_pos[1] - my_pos[1],
                 their_pos[2] - my_pos[2],
             ];
-            (list.objects[other].id, delta, length(delta))
+            (list.objects[other].id, delta, length_x_last(delta))
         })
         .collect();
     let state = tensile_mut(list, object, module);
@@ -314,4 +321,17 @@ pub(crate) fn update(
     tensile_mut(list, object, module).lowest_slide_elevation = new_pos[2];
     set_position(list, ctx, object, new_pos)?;
     Ok(UPDATE_SLEEP_NONE)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn link_length_adds_x_last_as_retail_inlines_it() {
+        // (z*z + y*y) + x*x rounds differently from x*x + y*y + z*z here.
+        let v = [202.55f32, 33.87, 85.38];
+        assert_eq!(length_x_last(v).to_bits(), 0x435e_675c);
+        assert_eq!(length(v).to_bits(), 0x435e_675b);
+    }
 }

@@ -242,7 +242,9 @@ fn calc_pp_info(
             end[1] + (end[1] - start[1]) * APPROACH_DIST,
             end[2] + height,
         ],
-        runway_takeoff_dist: (delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2])
+        // `vector.length()` as retail inlines it (VA 0x671aba-0x671aca):
+        // `z*z + y*y`, then `x*x`.
+        runway_takeoff_dist: ((delta[2] * delta[2] + delta[1] * delta[1]) + delta[0] * delta[0])
             .sqrt(),
     };
     if reserved_for_takeoff {

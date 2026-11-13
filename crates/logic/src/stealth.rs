@@ -404,7 +404,9 @@ fn wake_enemies_in_range(list: &mut ObjectList, ctx: &NewObjectContext<'_>, vict
             o.position[1] - at[1],
             o.position[2] - at[2],
         ];
-        if (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() > o.vision_range {
+        // `srcpos.length()` as retail inlines it (VA 0x6b4e48-0x6b4e58):
+        // `z*z + y*y`, then `x*x`.
+        if ((d[2] * d[2] + d[1] * d[1]) + d[0] * d[0]).sqrt() > o.vision_range {
             continue;
         }
         let ModuleState::Ai(ai) = &mut list.objects[i].modules[ai].state else {
