@@ -257,6 +257,11 @@ struct PickObject {
     /// `drawAmmo`'s position, and its screen offset in pixels.
     ammo_at: Vec3,
     ammo_offset: f32,
+    /// `getContainerPipsToShow` and the infantry riders, and
+    /// `drawContained`'s position and screen offset.
+    contained: Option<(i32, i32, usize)>,
+    contained_at: Vec3,
+    contained_offset: f32,
 }
 
 /// The state after a frame.
@@ -273,6 +278,8 @@ struct Snapshot {
     bar: Option<Bar>,
     /// `Drawable::s_fullAmmo` and `s_emptyAmmo`.
     ammo_icons: [Option<icons::Icon>; 2],
+    /// `SCPPipFull` and `SCPPipEmpty`.
+    pip_icons: [Option<icons::Icon>; 2],
     /// `Drawable::s_veterancyImage` for veteran, elite and heroic.
     veterancy_icons: [Option<icons::Icon>; 3],
     /// The moused-over object's tooltip (`createMouseoverHint`).
@@ -629,6 +636,12 @@ fn snapshot(
         let hp = iron_dunes_logic::body::health(o);
         let p = o.position;
         let top = iron_dunes_logic::collide::max_height_above_position(g);
+        let bounding = icons::bounding_sphere_radius(
+            GEOMETRY_NAMES.get(g.geometry_type).copied().unwrap_or(""),
+            g.major_radius,
+            g.minor_radius,
+            g.height,
+        );
         let center_z = if Some(g.geometry_type) == sphere_geometry {
             0.0
         } else {
@@ -713,13 +726,16 @@ fn snapshot(
                 p[1] + place.world[1],
                 p[2] + place.world[2] + top,
             ],
-            ammo_offset: place.screen_y
-                * icons::bounding_sphere_radius(
-                    GEOMETRY_NAMES.get(g.geometry_type).copied().unwrap_or(""),
-                    g.major_radius,
-                    g.minor_radius,
-                    g.height,
-                ),
+            ammo_offset: place.screen_y * bounding,
+            contained: own
+                .then(|| iron_dunes_logic::client::container_pips(list, ctx, index))
+                .flatten(),
+            contained_at: [
+                p[0] + place.container_world[0],
+                p[1] + place.container_world[1],
+                p[2] + place.container_world[2] + top,
+            ],
+            contained_offset: place.container_screen_y * bounding,
         });
     }
     let selected: Vec<ObjectId> = list
@@ -779,6 +795,12 @@ fn snapshot(
     } else {
         first.map(|i| controlbar::build_bar(frame.list, frame.ctx, i, &mut loaders.images, fs))
     };
+    let pip_icons = [&b"SCPPipFull"[..], b"SCPPipEmpty"].map(|name| {
+        loaders
+            .images
+            .find_sized(fs, name)
+            .map(|(image, size)| icons::Icon { image, size })
+    });
     let ammo_icons = [&b"SCPAmmoFull"[..], b"SCPAmmoEmpty"].map(|name| {
         loaders
             .images
@@ -859,6 +881,7 @@ fn snapshot(
         bar,
         veterancy_icons,
         ammo_icons,
+        pip_icons,
         tip: None,
         money,
         power,
@@ -3623,6 +3646,19 @@ impl App {
                         icons::screen_pixel(at)[1],
                         o.ammo_offset,
                         ammo,
+                    );
+                }
+            }
+            // `drawContained`, after `drawAmmo` and for the same objects.
+            if let (true, true, Some(region), Some(pips)) = (shown, o.own, region, o.contained) {
+                if let Some(at) = view.project(o.contained_at) {
+                    icons::draw_contained(
+                        &mut frame,
+                        &latest.pip_icons,
+                        region,
+                        icons::screen_pixel(at)[1],
+                        o.contained_offset,
+                        pips,
                     );
                 }
             }

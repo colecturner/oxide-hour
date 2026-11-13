@@ -192,11 +192,14 @@ pub fn zoom(ground: f32, height_above_ground: f32, camera_height: f32) -> f32 {
 
 /// `GameData.ini`'s ammo pip placement: `AmmoPipWorldOffset`, added to
 /// the object's position over its geometry's top, and
-/// `AmmoPipScreenOffset`'s `y`, a multiple of the bounding sphere radius.
+/// `AmmoPipScreenOffset`'s `y`, a multiple of the bounding sphere radius;
+/// and the same pair for the container pips (`ContainerPip...`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AmmoPipPlace {
     pub world: [f32; 3],
     pub screen_y: f32,
+    pub container_world: [f32; 3],
+    pub container_screen_y: f32,
 }
 
 impl AmmoPipPlace {
@@ -219,6 +222,12 @@ impl AmmoPipPlace {
                 g.ammo_pip_world_offset.z,
             ],
             screen_y: g.ammo_pip_screen_offset.y,
+            container_world: [
+                g.container_pip_world_offset.x,
+                g.container_pip_world_offset.y,
+                g.container_pip_world_offset.z,
+            ],
+            container_screen_y: g.container_pip_screen_offset.y,
         }
     }
 }
@@ -261,6 +270,57 @@ pub fn draw_ammo(
             h as f32,
             [1.0, 1.0, 1.0, 1.0],
         );
+        x += w + 1;
+    }
+}
+
+/// `Drawable::drawContained`: `numTotal` pips left-aligned with the health
+/// bar from the pip position's row, the first `numFull` full
+/// (`SCPPipFull`), green for the first `numInfantry` and blue past them, the
+/// rest empty (`SCPPipEmpty`) a pixel lower; each the empty image's size
+/// and a pixel apart. Nothing while empty.
+pub fn draw_contained(
+    frame: &mut HudFrame,
+    icons: &[Option<Icon>; 2],
+    region: [i32; 4],
+    pip_y: i32,
+    screen_offset: f32,
+    (total, full, infantry): (i32, i32, usize),
+) {
+    let [Some(full_icon), Some(empty_icon)] = icons else {
+        return;
+    };
+    if full == 0 {
+        return;
+    }
+    let (w, h) = (empty_icon.size[0] as i32, empty_icon.size[1] as i32);
+    let mut x = region[0];
+    let y = pip_y + screen_offset as i32;
+    for i in 0..total {
+        if i < full {
+            let colour = if (i as usize) < infantry {
+                [0.0, 1.0, 0.0, 1.0]
+            } else {
+                [0.0, 0.0, 1.0, 1.0]
+            };
+            frame.image(
+                &full_icon.image,
+                x as f32,
+                y as f32,
+                w as f32,
+                h as f32,
+                colour,
+            );
+        } else {
+            frame.image(
+                &empty_icon.image,
+                x as f32,
+                (y + 1) as f32,
+                w as f32,
+                h as f32,
+                [1.0, 1.0, 1.0, 1.0],
+            );
+        }
         x += w + 1;
     }
 }
