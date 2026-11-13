@@ -9038,6 +9038,50 @@ validation are not ported.
      (fails without the fix). First mismatch: Golden 55200 (recorded 55234)
      → 56600 (recorded 56631). 366648 (13501 frames) and 00-03-45 (20866)
      still complete.
+286. **`MSG_DO_FORCEMOVETO` (1070) is a group move.**
+     `GameLogicDispatch.cpp:788-800` has its own case with the body of
+     `MSG_DO_MOVETO` (`:804-817`): release temporary weapon locks, then
+     `groupMoveToPosition(&dest, false, CMD_FROM_PLAYER)`. The community
+     source (`onDoForcemoveto`) is the same. There is no locomotor or
+     ignore-obstacle flag on the logic side. The "force" exists only in the
+     client, which drops the picked object so the click is evaluated as a
+     position (`CommandXlat.cpp:1453-1459`, `:886-889`). The port adds 1070
+     to the move arm. Test: the same order sent as 1070 and as 1068 leaves
+     identical machines and, 60 frames on, identical positions.
+287. **`MSG_DO_GUARD_OBJECT` (1073) guards the object through the existing
+     guard machine.** `GameLogicDispatch.cpp:847-860`: an id that finds no
+     object ends the case; otherwise `groupGuardObject(obj, mode,
+     CMD_FROM_PLAYER)` (`AIGroup.cpp:2522-2537`) calls `aiGuardObject` on
+     every member with an AI, in list order. `privateGuardObject`
+     (`AIUpdate.cpp:4092-4111`) ignores an immobile or disabled unit and a
+     projectile, then clears the machine and enters `AI_GUARD`. The guard
+     machine's object variant was already ported for scripts
+     (`GuardTarget::Object` in `ai/guard.rs`); nothing in it changed. New
+     `ai_guard_object` applies `isAllowedToRespondToAiCommands` and the
+     railed transport's player filter before `ai_guard`. Tests: both members
+     guard the object with the message's mode; a unit with
+     `ForbidPlayerCommands` keeps its state; an unknown id is consumed and
+     changes nothing; after 90 frames a guard has closed on the guarded
+     object and is still guarding.
+288. **`MSG_GET_HEALED` (1063) enters an allied heal pad.**
+     `GameLogicDispatch.cpp:1122-1136`: an id that finds no object ends the
+     case; otherwise `groupGetHealed` (`AIGroup.cpp:2352-2363`) calls
+     `aiGetHealed` on every member with an AI. `privateGetHealed`
+     (`AIUpdate.cpp:3735-3745`) returns unless
+     `ActionManager::canGetHealedAt` allows, then issues `aiEnter(healDepot,
+     cmdSource)`, a command of its own. `can_get_healed_at` follows
+     `ActionManager.cpp:331-379` in order: ally, pad alive, neither under
+     construction, pad not sold, INFANTRY, HEAL_PAD, not fogged for a
+     human's unit unless a script asks, and health below maximum. New
+     `AiCommand::GetHealed`, so a jet, Chinook or hacker that keeps a
+     command for later replays it through `private_get_healed`. The idle
+     heal search (`AutoFindHealingUpdate`) keeps its existing
+     `ai_get_healed` entry untouched. Tests: of a hurt rifleman, a whole
+     one, a hurt vehicle and a hurt unit that forbids player commands, only
+     the first enters, walks in and gains health. A non-heal-pad contain, an
+     enemy's pad, a sold pad and a dead pad are refused, as is an unknown id
+     or an empty selection. A fogged pad is refused for the player and
+     accepted for a script.
 
 ## Evidence and limitations
 

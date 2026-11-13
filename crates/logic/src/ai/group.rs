@@ -1871,6 +1871,51 @@ pub fn group_guard_position(
     Ok(())
 }
 
+/// `AIGroup::groupGuardObject`
+/// (`reference/checkouts/ea/GeneralsMD/Code/GameEngine/Source/GameLogic/AI/AIGroup.cpp:2522-2537`):
+/// every member with an AI, in list order.
+pub fn group_guard_object(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    group: &[usize],
+    object_to_guard: usize,
+    mode: GuardMode,
+    source: CommandSource,
+) -> io::Result<()> {
+    for &member in group {
+        if let Some(module) = ai_at(list, member) {
+            super::guard::ai_guard_object(
+                list,
+                ctx,
+                member,
+                module,
+                object_to_guard,
+                mode,
+                source,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// `AIGroup::groupGetHealed` (`AIGroup.cpp:2352-2363`): every member with
+/// an AI, in list order.
+pub fn group_get_healed(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    group: &[usize],
+    heal_dest: usize,
+    source: CommandSource,
+) -> io::Result<()> {
+    let id = list.objects[heal_dest].id;
+    for &member in group {
+        if let Some(module) = ai_at(list, member) {
+            super::moving::ai_get_healed_at(list, ctx, member, module, id, source)?;
+        }
+    }
+    Ok(())
+}
+
 /// `groupIdle`'s stealth delay: `Object::getStealth` and
 /// `StealthUpdate::getStealthDelay` for the first stealth module.
 fn stealth_delay(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> Option<u32> {

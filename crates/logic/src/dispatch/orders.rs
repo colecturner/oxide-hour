@@ -18,11 +18,12 @@ use std::io;
 use super::Message;
 use crate::ai::group::{
     group_attack_move_to_position, group_attack_object, group_attack_position, group_combat_drop,
-    group_create_formation, group_dock, group_enter, group_force_attack_object, group_get_repaired,
-    group_guard_position, group_hack_internet, group_idle, group_is_idle, group_move_to_position,
-    group_move_to_position_append, group_override_special_power_destination,
-    group_release_weapon_lock, group_repair, group_resume_construction, group_scatter,
-    group_set_mine_clearing_detail, group_set_weapon_lock,
+    group_create_formation, group_dock, group_enter, group_force_attack_object, group_get_healed,
+    group_get_repaired, group_guard_object, group_guard_position, group_hack_internet, group_idle,
+    group_is_idle, group_move_to_position, group_move_to_position_append,
+    group_override_special_power_destination, group_release_weapon_lock, group_repair,
+    group_resume_construction, group_scatter, group_set_mine_clearing_detail,
+    group_set_weapon_lock,
 };
 use crate::command_list::MessageArgument;
 use crate::module::{CommandSource, GuardMode};
@@ -58,6 +59,8 @@ const MSG_DO_FORCE_ATTACK_OBJECT: i32 = 1060;
 const MSG_DO_FORCE_ATTACK_GROUND: i32 = 1061;
 /// `MSG_GET_REPAIRED`.
 const MSG_GET_REPAIRED: i32 = 1062;
+/// `MSG_GET_HEALED`.
+const MSG_GET_HEALED: i32 = 1063;
 /// `MSG_DO_REPAIR`.
 const MSG_DO_REPAIR: i32 = 1064;
 /// `MSG_RESUME_CONSTRUCTION`.
@@ -70,10 +73,14 @@ const MSG_DOCK: i32 = 1067;
 const MSG_DO_MOVETO: i32 = 1068;
 /// `MSG_DO_ATTACKMOVETO`.
 const MSG_DO_ATTACKMOVETO: i32 = 1069;
+/// `MSG_DO_FORCEMOVETO`.
+const MSG_DO_FORCEMOVETO: i32 = 1070;
 /// `MSG_ADD_WAYPOINT`.
 const MSG_ADD_WAYPOINT: i32 = 1071;
 /// `MSG_DO_GUARD_POSITION`.
 const MSG_DO_GUARD_POSITION: i32 = 1072;
+/// `MSG_DO_GUARD_OBJECT`.
+const MSG_DO_GUARD_OBJECT: i32 = 1073;
 /// `MSG_DO_STOP`.
 const MSG_DO_STOP: i32 = 1074;
 /// `MSG_DO_SCATTER`.
@@ -292,7 +299,10 @@ pub fn handle(
     group: &mut Option<u32>,
 ) -> io::Result<bool> {
     match msg.kind {
-        MSG_DO_MOVETO | MSG_DO_SALVAGE => {
+        // `MSG_DO_FORCEMOVETO` (`:788-800`) has its own case with the same
+        // body as the move: the force is the client's choice of message,
+        // and the logic orders an ordinary group move.
+        MSG_DO_MOVETO | MSG_DO_SALVAGE | MSG_DO_FORCEMOVETO => {
             let dest = location_argument(msg, 0)?;
             if let Some(id) = *group {
                 let order = members(list, id);
@@ -315,6 +325,17 @@ pub fn handle(
             if let Some(id) = *group {
                 let order = members(list, id);
                 group_guard_position(list, ctx, &order, pos, mode, CommandSource::Player)?;
+            }
+        }
+        // `:847-860`: an object that is gone ends the case before the
+        // guard mode is read.
+        MSG_DO_GUARD_OBJECT => {
+            if let Some(guarded) = object_id_argument(msg, 0).and_then(|id| list.find(id)) {
+                let mode = guard_mode(msg, 1);
+                if let Some(id) = *group {
+                    let order = members(list, id);
+                    group_guard_object(list, ctx, &order, guarded, mode, CommandSource::Player)?;
+                }
             }
         }
         MSG_DO_STOP => {
@@ -582,6 +603,14 @@ pub fn handle(
             if let (Some(depot), Some(id)) = (depot, *group) {
                 let order = members(list, id);
                 group_get_repaired(list, ctx, &order, depot, CommandSource::Player)?;
+            }
+        }
+        // `:1122-1136`.
+        MSG_GET_HEALED => {
+            let heal_dest = object_id_argument(msg, 0).and_then(|id| list.find(id));
+            if let (Some(heal_dest), Some(id)) = (heal_dest, *group) {
+                let order = members(list, id);
+                group_get_healed(list, ctx, &order, heal_dest, CommandSource::Player)?;
             }
         }
         MSG_DO_REPAIR => {

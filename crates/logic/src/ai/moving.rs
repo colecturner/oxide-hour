@@ -195,7 +195,7 @@ pub(super) fn is_computer_controlled(
 /// not consult this filter yet, so a player's `STOP` still clears a railed
 /// transport's machine; AI and script commands continue to the base
 /// command.
-fn railed_transport_ignores_player_command(
+pub(super) fn railed_transport_ignores_player_command(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
@@ -1707,6 +1707,104 @@ pub(crate) fn ai_get_healed(
         )));
     }
     private_enter(list, ctx, object, module, heal_pad, source)
+}
+
+/// `ActionManager::canGetHealedAt`
+/// (`reference/checkouts/ea/GeneralsMD/Code/GameEngine/Source/Common/RTS/ActionManager.cpp:331-379`),
+/// in the original's order: an ally's heal pad, alive, neither side under
+/// construction, the pad not sold; only infantry; the pad not fogged or
+/// worse for a human's unit unless a script asks
+/// (`isObjectShroudedForAction`, `:100-126`); and health to gain.
+pub(crate) fn can_get_healed_at(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    heal_dest: usize,
+    source: CommandSource,
+) -> bool {
+    /// `OBJECT_STATUS_UNDER_CONSTRUCTION` and `OBJECT_STATUS_SOLD`.
+    const UNDER_CONSTRUCTION: u128 = crate::object::OBJECT_STATUS_UNDER_CONSTRUCTION;
+    const SOLD: u128 = 1 << 19;
+    if relationship(list, ctx, object, heal_dest) != Relationship::Allies {
+        return false;
+    }
+    let (o, dest) = (&list.objects[object], &list.objects[heal_dest]);
+    if dest.effectively_dead {
+        return false;
+    }
+    if o.status & UNDER_CONSTRUCTION != 0 || dest.status & UNDER_CONSTRUCTION != 0 {
+        return false;
+    }
+    if dest.status & SOLD != 0 {
+        return false;
+    }
+    if !is_kind_of(&ctx.things.templates[o.template], "INFANTRY") {
+        return false;
+    }
+    if !is_kind_of(&ctx.things.templates[dest.template], "HEAL_PAD") {
+        return false;
+    }
+    if ctx.players.players[controlling_player(list, ctx, object)].player_type == PlayerType::Human
+        && source != CommandSource::Script
+        && crate::partition::is_fogged_for(list, ctx, object, heal_dest)
+    {
+        return false;
+    }
+    // "No point in healing if you have full health": only a body can say.
+    if o.body.is_some() && crate::body::health(o) == crate::body::max_health(o) {
+        return false;
+    }
+    true
+}
+
+/// `AIUpdateInterface::aiGetHealed` (`AICMD_GET_HEALED` through
+/// `aiDoCommand`) for a command from outside the idle heal search:
+/// `isAllowedToRespondToAiCommands` (the dead, a unit that takes no more
+/// commands, a computer's sleeping units and a player's command to a unit
+/// that forbids them do not listen), the railed transport's player filter,
+/// each subclass's `aiDoCommand` (a jet or a Chinook may keep the order for
+/// later, a dozer's player command cancels its task), then
+/// `privateGetHealed`.
+pub fn ai_get_healed_at(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    heal_dest: ObjectId,
+    source: CommandSource,
+) -> io::Result<()> {
+    if !super::face::allowed_to_respond(list, ctx, object, module, source) {
+        return Ok(());
+    }
+    if railed_transport_ignores_player_command(list, ctx, object, module, source) {
+        return Ok(());
+    }
+    let command = AiCommand::GetHealed(heal_dest);
+    if intercept_command(list, ctx, object, module, command, source)? {
+        return Ok(());
+    }
+    private_get_healed(list, ctx, object, module, heal_dest, source)
+}
+
+/// `AIUpdateInterface::privateGetHealed`
+/// (`reference/checkouts/ea/GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate.cpp:2741-2742,
+/// 3735-3745`): where `canGetHealedAt` allows it, the unit enters the heal
+/// pad through `aiEnter`, a command of its own.
+pub(super) fn private_get_healed(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    heal_dest: ObjectId,
+    source: CommandSource,
+) -> io::Result<()> {
+    let Some(heal_dest) = list.find(heal_dest) else {
+        return Ok(());
+    };
+    if !can_get_healed_at(list, ctx, object, heal_dest, source) {
+        return Ok(());
+    }
+    ai_enter(list, ctx, object, module, heal_dest, source)
 }
 
 /// `aiEnter`, through `aiDoCommand`: `isAllowedToRespondToAiCommands`

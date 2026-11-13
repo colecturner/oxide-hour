@@ -886,6 +886,8 @@ pub enum AiCommand {
     FacePosition([f32; 3]),
     /// `AICMD_GET_REPAIRED`: the repair depot.
     GetRepaired(crate::object::ObjectId),
+    /// `AICMD_GET_HEALED`: the heal pad.
+    GetHealed(crate::object::ObjectId),
 }
 
 /// `GuardTargetType` with what is guarded: a position, an object or a trigger

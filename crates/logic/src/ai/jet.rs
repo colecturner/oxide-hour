@@ -956,6 +956,9 @@ pub(super) fn do_command(
         AiCommand::GetRepaired(depot) => {
             super::chinook::private_get_repaired_base(list, ctx, object, module, depot, source)
         }
+        AiCommand::GetHealed(heal_pad) => {
+            super::moving::private_get_healed(list, ctx, object, module, heal_pad, source)
+        }
     }
 }
 

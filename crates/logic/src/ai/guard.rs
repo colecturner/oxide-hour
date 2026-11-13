@@ -144,6 +144,32 @@ pub fn ai_guard(
     Ok(())
 }
 
+/// `aiGuardObject` for a group's order (`AICMD_GUARD_OBJECT` through
+/// `aiDoCommand`, then `AIUpdateInterface::privateGuardObject`,
+/// `reference/checkouts/ea/GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate.cpp:2799-2800,
+/// 4092-4111`). `isAllowedToRespondToAiCommands` comes first (the dead, a
+/// unit that takes no more commands, a computer's sleeping units and a
+/// player's command to a unit that forbids them do not listen), then the
+/// railed transport's player filter; [`ai_guard`] does the rest.
+pub fn ai_guard_object(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    object_to_guard: usize,
+    mode: GuardMode,
+    source: CommandSource,
+) -> io::Result<()> {
+    if !super::face::allowed_to_respond(list, ctx, object, module, source) {
+        return Ok(());
+    }
+    if super::moving::railed_transport_ignores_player_command(list, ctx, object, module, source) {
+        return Ok(());
+    }
+    let target = GuardTarget::Object(list.objects[object_to_guard].id);
+    ai_guard(list, ctx, object, module, target, mode, source)
+}
+
 /// `aiGuardRetaliate` (`reference/ea-AI.h:579`), through `aiDoCommand`,
 /// then `AIUpdateInterface::privateGuardRetaliate`
 /// (`reference/checkouts/ea/GeneralsMD/Code/GameEngine/Source/GameLogic/Object/Update/AIUpdate.cpp:3463-3474`)
