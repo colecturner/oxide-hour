@@ -9365,6 +9365,12 @@ validation are not ported.
      now takes the layer, and the callers pass the object's layer (ground
      for object creation). Test: `pathfind::search`
      `the_locomotor_surfaces_on_a_bridge_are_the_decks`.
+305. Tunnel guards (d5 10620; 5 return draws, AITNGuard.cpp:578):
+     lookForInnerTarget asks as ATTACK_TUNNEL_NETWORK_GUARD. That type skips
+     the range rejection WeaponSet.cpp:736-740 applies to contained,
+     immobile and spawn-weapon sources. New
+     `is_able_to_attack_specific_object_as_tunnel_guard`. Test: new
+     tests/tunnel_guard_attack_range.rs.
 
 ## Evidence and limitations
 

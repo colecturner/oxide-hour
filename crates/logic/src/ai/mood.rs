@@ -677,6 +677,33 @@ pub fn is_able_to_attack_specific_object_forced(
     command_source: CommandSource,
     forced: bool,
 ) -> io::Result<bool> {
+    able_to_attack_specific_object(list, ctx, source, victim, command_source, forced, false)
+}
+
+/// [`is_able_to_attack_specific_object`] as `ATTACK_TUNNEL_NETWORK_GUARD`:
+/// a guard waiting inside a tunnel is not held to its weapon's range from
+/// where it sits, as other contained, immobile or spawn-weapon sources are
+/// (`WeaponSet.cpp:736-740`), since it leaves by the tunnel nearest the
+/// attacker.
+pub fn is_able_to_attack_specific_object_as_tunnel_guard(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    source: usize,
+    victim: usize,
+    command_source: CommandSource,
+) -> io::Result<bool> {
+    able_to_attack_specific_object(list, ctx, source, victim, command_source, false, true)
+}
+
+fn able_to_attack_specific_object(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    source: usize,
+    victim: usize,
+    command_source: CommandSource,
+    forced: bool,
+    tunnel_guard: bool,
+) -> io::Result<bool> {
     let (s, v) = (&list.objects[source], &list.objects[victim]);
     if s.effectively_dead
         || v.effectively_dead
@@ -725,7 +752,10 @@ pub fn is_able_to_attack_specific_object_forced(
             return Ok(false);
         }
     }
-    is_able_to_use_weapon_against(list, ctx, source, victim)
+    Ok(
+        able_to_use_weapon_against_as(list, ctx, source, victim, tunnel_guard)?
+            != CanAttack::InvalidShot,
+    )
 }
 
 /// `WeaponSet::getAbleToAttackSpecificObject`'s disguised branch and
@@ -811,17 +841,6 @@ enum CanAttack {
     InvalidShot,
 }
 
-/// `WeaponSet::getAbleToUseWeaponAgainstTarget` as
-/// `getAbleToAttackSpecificObject` uses it: possible now or after moving.
-fn is_able_to_use_weapon_against(
-    list: &ObjectList,
-    ctx: &NewObjectContext<'_>,
-    source: usize,
-    victim: usize,
-) -> io::Result<bool> {
-    Ok(able_to_use_weapon_against(list, ctx, source, victim)? != CanAttack::InvalidShot)
-}
-
 /// The full `CanAttackResult` of `WeaponSet::getAbleToUseWeaponAgainstTarget`,
 /// which its spawner branch needs: there a slave must be `Possible` now,
 /// not only after moving. Only the current weapon (`m_weapons[m_curWeapon]`,
@@ -835,6 +854,18 @@ fn able_to_use_weapon_against(
     ctx: &NewObjectContext<'_>,
     source: usize,
     victim: usize,
+) -> io::Result<CanAttack> {
+    able_to_use_weapon_against_as(list, ctx, source, victim, false)
+}
+
+/// [`able_to_use_weapon_against`], or as `ATTACK_TUNNEL_NETWORK_GUARD`,
+/// which skips the range test for a source that cannot close in.
+fn able_to_use_weapon_against_as(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    source: usize,
+    victim: usize,
+    tunnel_guard: bool,
 ) -> io::Result<CanAttack> {
     let anti = victim_anti_mask(list, ctx, victim);
     let weapons = current_weapons(list, ctx, source);
@@ -868,6 +899,7 @@ fn able_to_use_weapon_against(
             };
         }
         if !within_range
+            && !tunnel_guard
             && (is_kind_of(thing, "IMMOBILE")
                 || is_kind_of(thing, "SPAWNS_ARE_THE_WEAPONS")
                 || o.contained_by.is_some())

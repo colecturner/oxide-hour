@@ -1,0 +1,206 @@
+// `AITNGuardMachine::lookForInnerTarget` asks whether a guard can attack a
+// tunnel's attacker as `ATTACK_TUNNEL_NETWORK_GUARD`, which skips the range
+// test `WeaponSet::getAbleToUseWeaponAgainstTarget` makes of a contained
+// source (`WeaponSet.cpp:736-740`): the guard leaves by the tunnel nearest
+// the attacker rather than shooting from where it sits.
+use iron_dunes_core::dict::{Dict, DictValue};
+use iron_dunes_core::random::Random;
+use iron_dunes_data::GameData;
+use iron_dunes_formats::ini::LoadType;
+use iron_dunes_logic::ai_player::new_map;
+use iron_dunes_logic::body::BodyGlobals;
+use iron_dunes_logic::contain::add_to_transport;
+use iron_dunes_logic::minefield::MinefieldGlobals;
+use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use iron_dunes_logic::pathfind;
+use iron_dunes_logic::player::{NewGameContext, PlayerList, Relationship};
+use iron_dunes_logic::team::TeamFactory;
+use iron_dunes_logic::terrain::Terrain;
+use iron_dunes_map::height_map::WorldHeightMap;
+use iron_dunes_map::sides::{SidesInfo, SidesList};
+
+const OBJECTS: &str = "\
+PlayerTemplate FactionAmerica
+  Side = America
+  PlayableSide = Yes
+End
+Object Tunnel
+  KindOf = STRUCTURE SELECTABLE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 200
+    InitialHealth = 200
+  End
+  Behavior = TunnelContain ModuleTag_Contain
+    PassengersAllowedToFire = Yes
+    TimeForFullHeal = 5000
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 12
+  GeometryHeight = 5
+End
+Weapon Rifle
+  AttackRange = 100.0
+  PrimaryDamage = 10.0
+  DelayBetweenShots = 10
+End
+Object Rifleman
+  KindOf = INFANTRY SELECTABLE
+  WeaponSet
+    Weapon = PRIMARY Rifle
+  End
+  TransportSlotCount = 1
+  VisionRange = 100
+  ShroudClearingRange = 100
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 4
+  GeometryHeight = 8
+End
+";
+
+fn with_game<F>(f: F)
+where
+    F: for<'a> FnOnce(&mut ObjectList, &mut NewObjectContext<'a>, usize, usize),
+{
+    let mut data = GameData::default();
+    data.global_data.partition_cell_size = 40.0;
+    data.load_ini(OBJECTS.as_bytes(), LoadType::Overwrite, None)
+        .unwrap();
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut sides = SidesList::default();
+    for (name, human) in [("", false), ("Human", true), ("Computer", false)] {
+        let mut dict = Dict::default();
+        let mut set = |key: &[u8], value| dict.set(keys.name_to_key(key), value);
+        set(b"playerName", DictValue::AsciiString(name.into()));
+        set(b"playerIsHuman", DictValue::Bool(human));
+        set(
+            b"playerFaction",
+            DictValue::AsciiString("FactionAmerica".into()),
+        );
+        sides.sides.push(SidesInfo {
+            dict,
+            ..SidesInfo::default()
+        });
+    }
+    sides.validate_sides(&mut keys).unwrap();
+    let mut players = PlayerList::new(&mut keys);
+    let mut teams = TeamFactory::default();
+    let mut game = NewGameContext {
+        name_keys: &mut keys,
+        player_templates: &mut data.player_templates,
+        default_starting_cash: 0,
+        game_info_starting_cash: None,
+        force_skirmish_ai: false,
+        ranks: &data.ranks,
+        network: false,
+        waypoints: &[],
+    };
+    players.new_game(&mut teams, &mut sides, &mut game).unwrap();
+    let human = players
+        .players
+        .iter()
+        .position(|p| p.player_type == iron_dunes_logic::player::PlayerType::Human)
+        .expect("a human player");
+    let computer = players
+        .players
+        .iter()
+        .position(|p| p.ai.is_some())
+        .expect("a computer player");
+    players.players[human]
+        .relations
+        .insert(computer, Relationship::Enemies);
+    let height_map = WorldHeightMap {
+        width: 21,
+        height: 21,
+        data: vec![0; 21 * 21],
+        boundaries: vec![(20, 20)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let mut random = Random::new(1);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 1000,
+        base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        fx_lists: &data.fx_lists,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    new_map(&mut list, &mut ctx).unwrap();
+    f(&mut list, &mut ctx, human, computer);
+}
+
+fn spawn(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    name: &[u8],
+    team: usize,
+    pos: [f32; 3],
+) -> usize {
+    let template = ctx.things.find_index(name).expect("a template");
+    let object = new_object(list, ctx, template, Some(team), 0).unwrap();
+    set_position(list, ctx, object, pos).unwrap();
+    object
+}
+
+#[test]
+fn a_tunnel_guard_may_go_after_an_attacker_out_of_its_range() {
+    use iron_dunes_logic::ai::mood::{
+        is_able_to_attack_specific_object, is_able_to_attack_specific_object_as_tunnel_guard,
+    };
+    use iron_dunes_logic::module::CommandSource;
+    with_game(|list, ctx, human, computer| {
+        ctx.players.players[computer]
+            .relations
+            .insert(human, Relationship::Enemies);
+        let ours = ctx.players.players[human].default_team.unwrap();
+        let theirs = ctx.players.players[computer].default_team.unwrap();
+        let tunnel = spawn(list, ctx, b"Tunnel", ours, [200.0, 200.0, 0.0]);
+        let guard = spawn(list, ctx, b"Rifleman", ours, [200.0, 200.0, 0.0]);
+        add_to_transport(list, ctx, tunnel, guard).unwrap();
+        assert_eq!(list.objects[guard].contained_by, Some(tunnel));
+        // Well beyond the rifle's 100 from the tunnel.
+        let attacker = spawn(list, ctx, b"Rifleman", theirs, [600.0, 200.0, 0.0]);
+
+        assert!(
+            !is_able_to_attack_specific_object(list, ctx, guard, attacker, CommandSource::Ai)
+                .unwrap()
+        );
+        assert!(is_able_to_attack_specific_object_as_tunnel_guard(
+            list,
+            ctx,
+            guard,
+            attacker,
+            CommandSource::Ai
+        )
+        .unwrap());
+    });
+}

@@ -207,9 +207,9 @@ fn look_for_inner_target(
         if relationship(list, ctx, object, attacker) != Relationship::Enemies {
             continue;
         }
-        // ATTACK_TUNNEL_NETWORK_GUARD only differs in not asking for range,
-        // which this does not ask for either.
-        if super::mood::is_able_to_attack_specific_object(
+        // `ATTACK_TUNNEL_NETWORK_GUARD`: a guard inside a tunnel need not
+        // be in range of the attacker from where it sits.
+        if super::mood::is_able_to_attack_specific_object_as_tunnel_guard(
             list,
             ctx,
             object,
