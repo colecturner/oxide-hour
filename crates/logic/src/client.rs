@@ -107,6 +107,18 @@ pub fn is_placement_legal(
     )
 }
 
+/// `ContainModuleInterface::getContainerPipsToShow` with its Helix,
+/// Overlord and bike overrides, and how many riders are infantry: the
+/// slots, the slots in use and the infantry count, or None when the
+/// container shows no pips.
+pub fn container_pips(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    container: usize,
+) -> Option<(i32, i32, usize)> {
+    crate::contain::container_pips(list, ctx, container)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

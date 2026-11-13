@@ -363,6 +363,22 @@ fn a_turret_rider_with_no_turn_sits_on_the_bone() {
 }
 
 #[test]
+fn an_overlord_not_redirecting_shows_no_pips_even_loaded() {
+    let mut game = Game::new();
+    let art = tank_art();
+    game.run(Some(&art), |list, ctx| {
+        let (carrier, rider) = enter_one(list, ctx, b"Carrier", 0.0);
+        assert_eq!(list.objects[rider].contained_by, Some(carrier));
+        // `OverlordContain::getContainerPipsToShow` is false without a
+        // redirected contain, whatever rides in it.
+        assert_eq!(
+            iron_dunes_logic::client::container_pips(list, ctx, carrier),
+            None
+        );
+    });
+}
+
+#[test]
 fn without_passengers_in_turret_the_fire_point_is_used_directly() {
     let mut game = Game::new();
     let art = tank_art();

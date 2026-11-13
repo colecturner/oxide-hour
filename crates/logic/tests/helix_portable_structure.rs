@@ -60,6 +60,22 @@ Object Helix
   GeometryMinorRadius = 8.0
   GeometryHeight = 6.0
 End
+Object QuietHelix
+  KindOf = VEHICLE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 300.0
+    InitialHealth = 300.0
+  End
+  Behavior = HelixContain ModuleTag_Contain
+    Slots = 5
+    AllowInsideKindOf = INFANTRY VEHICLE PORTABLE_STRUCTURE
+    ShouldDrawPips = No
+  End
+  Geometry = BOX
+  GeometryMajorRadius = 10.0
+  GeometryMinorRadius = 8.0
+  GeometryHeight = 6.0
+End
 Object ArmedHelix
   KindOf = VEHICLE CAN_ATTACK
   Body = ActiveBody ModuleTag_Body
@@ -281,6 +297,28 @@ fn a_helix_designates_a_portable_structure_off_its_contained_list() {
         );
         assert_eq!(list.objects[portable].weapon_bonus_condition & 1, 0);
         assert_eq!(contain.extra_slots_in_use, 0);
+    });
+}
+
+#[test]
+fn a_helix_shows_its_slots_with_extra_slots_and_quiet_helixes_show_none() {
+    use iron_dunes_logic::client::container_pips;
+    with_game(|list, ctx, mine| {
+        let helix = spawn(list, ctx, b"Helix", mine, [100.0, 100.0, 0.0]);
+        assert_eq!(container_pips(list, ctx, helix), Some((5, 0, 0)));
+        // The designated portable structure is off the list and takes no
+        // slot; the second rides in it and takes its two.
+        let first = spawn(list, ctx, b"HelixGattlingCannon", mine, [100.0, 100.0, 0.0]);
+        enter(list, ctx, helix, first);
+        assert_eq!(container_pips(list, ctx, helix), Some((5, 0, 0)));
+        let second = spawn(list, ctx, b"HelixGattlingCannon", mine, [100.0, 100.0, 0.0]);
+        enter(list, ctx, helix, second);
+        assert_eq!(container_pips(list, ctx, helix), Some((5, 2, 0)));
+        // `ShouldDrawPips = No`: `getContainerPipsToShow` is false.
+        let quiet = spawn(list, ctx, b"QuietHelix", mine, [140.0, 100.0, 0.0]);
+        assert_eq!(container_pips(list, ctx, quiet), None);
+        // Something with no contain shows none either.
+        assert_eq!(container_pips(list, ctx, first), None);
     });
 }
 

@@ -3268,6 +3268,54 @@ pub(crate) fn get_contain_max(
     })
 }
 
+/// `getContainerPipsToShow` and the infantry among
+/// `getContainedItemsList`, for `Drawable::drawContained`: the slots, those
+/// in use (`getContainCount` plus `getExtraSlotsInUse`) and the infantry
+/// riders. None where the original returns false: a bike, a Helix without
+/// `ShouldDrawPips`, an Overlord not redirecting to a rider's contain, and
+/// a kind of container whose maximum is not ported. Only reads.
+pub(crate) fn container_pips(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    container: usize,
+) -> Option<(i32, i32, usize)> {
+    let (module, data) = enterable(list, ctx, container).ok()??;
+    match data {
+        ModuleData::RiderChangeContain(_) => return None,
+        ModuleData::HelixContain(d) if !d.draw_pips => return None,
+        ModuleData::OverlordContain(_) => {
+            let (rider, _) = redirected_contain(list, ctx, container, module)?;
+            return container_pips(list, ctx, rider);
+        }
+        _ => {}
+    }
+    let total = get_contain_max(list, ctx, container).ok()?;
+    let extra = match &list.objects[container].modules[module].state {
+        ModuleState::Transport(contain) | ModuleState::Overlord(contain) => {
+            contain.extra_slots_in_use
+        }
+        _ => 0,
+    };
+    let full = contain_count(list, ctx, container) as i32 + extra;
+    // `getContainedItemsList`: a Helix's portable structure is not on it.
+    let riders = if has_tunnel_contain(list, ctx, container) {
+        tunnel_system(list, ctx, container).map_or_else(Vec::new, |t| t.contained.clone())
+    } else {
+        match &list.objects[container].modules[module].state {
+            ModuleState::Transport(contain) | ModuleState::Overlord(contain) => {
+                contain.contained.clone()
+            }
+            ModuleState::Garrison(state) => state.contain.contained.clone(),
+            _ => contained_by_riders(list, container),
+        }
+    };
+    let infantry = riders
+        .iter()
+        .filter(|&&r| is_kind_of(&ctx.things.templates[list.objects[r].template], "INFANTRY"))
+        .count();
+    Some((total, full, infantry))
+}
+
 /// `addToContain` of a unit entering, without asking: the kind of container
 /// decides how.
 pub(crate) fn add_entering(
