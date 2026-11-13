@@ -1444,10 +1444,19 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
             }
             let started = Instant::now();
             let map = build_map(frame, &mut fs, &mut loaders.library, camera);
+            // The camera the window starts the map with.
+            let start = script_ui::ViewPose {
+                target: map.start,
+                yaw: map.camera[1].to_radians(),
+                ground: map.ground,
+                height: map.camera[3],
+                fx_pitch: 1.0,
+            };
             let logic_view = Rc::new(RefCell::new(script_ui::LogicView::new(
                 map.grid.clone(),
                 camera[4],
                 camera[3],
+                start,
             )));
             view = Some(logic_view.clone());
             eprintln!(

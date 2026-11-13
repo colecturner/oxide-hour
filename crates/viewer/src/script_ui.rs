@@ -1318,11 +1318,17 @@ pub struct LogicView {
 
 impl LogicView {
     /// The view of a map with `grid`, the camera's `m_cameraOffset.z` and
-    /// `m_maxHeightAboveGround`.
-    pub fn new(grid: HeightGrid, offset_z: f32, max_height: f32) -> Self {
+    /// `m_maxHeightAboveGround`, the camera standing at `pose`.
+    pub fn new(grid: HeightGrid, offset_z: f32, max_height: f32, pose: ViewPose) -> Self {
+        let offset_z = offset_z.max(1.0);
         Self {
             camera: ScriptCamera {
-                offset_z: offset_z.max(1.0),
+                pos: pose.target,
+                angle: pose.yaw,
+                ground: pose.ground,
+                zoom: (pose.height + pose.ground) / offset_z,
+                fx_pitch: pose.fx_pitch,
+                offset_z,
                 max_height,
                 ..ScriptCamera::default()
             },
@@ -2016,7 +2022,6 @@ mod tests {
 
     #[test]
     fn the_view_moves_the_camera_only_on_drawn_frames_under_a_multiplier() {
-        let mut v = LogicView::new(flat(), 232.0, 310.0);
         let pose = ViewPose {
             target: [0.0, 0.0],
             yaw: 0.0,
@@ -2024,6 +2029,7 @@ mod tests {
             height: 222.0,
             fx_pitch: 1.0,
         };
+        let mut v = LogicView::new(flat(), 232.0, 310.0, pose);
         // An idle camera gives the window nothing.
         assert_eq!(v.update(Some((0, pose)), &|_| None), None);
         v.camera
@@ -2047,7 +2053,14 @@ mod tests {
 
     #[test]
     fn a_track_has_completed_once_it_played_through_that_often() {
-        let mut v = LogicView::new(flat(), 232.0, 310.0);
+        let pose = ViewPose {
+            target: [0.0, 0.0],
+            yaw: 0.0,
+            ground: 10.0,
+            height: 222.0,
+            fx_pitch: 1.0,
+        };
+        let mut v = LogicView::new(flat(), 232.0, 310.0, pose);
         assert!(!v.has_music_track_completed(b"Track", 0));
         v.music = Some((b"Track".to_vec(), 1));
         assert!(v.has_music_track_completed(b"Track", 0));
