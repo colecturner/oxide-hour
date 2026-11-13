@@ -704,6 +704,11 @@ impl AudioEngine {
         }
     }
 
+    /// `Radar::getLastEventLoc` for the local player's radar events.
+    pub fn last_radar_event(&self) -> Option<[f32; 2]> {
+        self.eva_watch.last_radar_event()
+    }
+
     /// Advances the recording by one logic frame.
     pub fn end_frame(&mut self) {
         let block = self.recording.is_some();

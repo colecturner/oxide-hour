@@ -139,17 +139,29 @@ Options: `--map` (any part of a map name; the default is Tournament
 Desert), `--faction` and `--ai-faction` (`FactionAmerica`, the default,
 `FactionChina`, `FactionGLA` or one of the generals' factions),
 `--difficulty easy|normal|hard` (default hard), `--seed N` and `--speed X`.
-`--no-audio`, `--no-music` and `--audio-wav FILE` control sound. The game
-stops at VICTORY or DEFEAT.
+`--no-audio`, `--no-music` and `--audio-wav FILE` control sound.
+`--record FILE.mp4` pipes the window's frames to `ffmpeg`, one per logic
+frame; `--record-frames a-b,c-d` keeps only those ranges of logic
+frames. The game stops at VICTORY or DEFEAT.
 
-Controls: a left click selects a unit or building (shift adds, a double click
-selects every unit of that type on screen, Ctrl+A selects all your units) and
-a drag box-selects. A right click gives the context command: move, attack,
-enter, dock, repair, get repaired, resume construction, capture and so on.
-Ctrl forces an attack and Alt adds waypoints. A then a left click attack-moves
-and S stops. Ctrl and a digit make a team of the selection, the digit selects
-it and Shift and the digit adds it. The arrows, or the mouse at the window's
-border, pan; Q and E turn, the wheel zooms, Space pauses and Esc quits.
+Controls follow retail's `CommandMap.ini`. A left click selects a unit or
+building (Shift adds, a double click selects every unit of that type on
+screen, Ctrl+A selects all your units) and a drag box-selects. A right click
+gives the context command: move, attack, enter, dock, repair, get repaired,
+resume construction, capture and so on. Ctrl forces an attack and Alt adds
+waypoints. A then a left click attack-moves and S stops. E selects the units
+matching the selection (on screen, else across the map), X all your combat
+units, H looks at your command centre, Ctrl+H selects your hero, and
+Ctrl+Left or Right picks the previous or next unit (Up or Down, a worker).
+Ctrl and a digit make a team of the selection, the digit selects it, Shift
+and the digit adds it and Alt and the digit looks at it; Ctrl+F1 to F8
+bookmark the camera and F1 to F8 return to it. A command bar button's
+underlined letter presses it when released. The arrows, or the mouse at the
+window's border, pan; keypad 4 and 6 turn (Q and E no longer do), keypad 8
+and 2 and the wheel zoom, keypad 5 or Home resets the camera, Space jumps to
+the last alert, P or Pause pauses and Esc quits. Holding the cursor on a
+button shows its name, cost, build time, description and missing
+prerequisites.
 
 The radar at the bottom left shows the map and the objects (only yours
 without a radar building): a left click moves the camera and a right click

@@ -69,9 +69,186 @@ impl DoubleClick {
     }
 }
 
+/// One drawable of `TheGameClient`'s list as the cycling keys see it; the
+/// list is prepended, so the first is the newest.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DrawableRef {
+    pub id: ObjectId,
+    pub position: [f32; 3],
+    /// `isLocallyControlled`.
+    pub own: bool,
+    /// `Object::isMobile`.
+    pub mobile: bool,
+    pub contained: bool,
+    pub no_select: bool,
+    pub dozer: bool,
+}
+
+/// `MSG_META_SELECT_NEXT_UNIT` and its siblings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cycle {
+    NextUnit,
+    PrevUnit,
+    NextWorker,
+    PrevWorker,
+}
+
+/// The drawable `CommandXlat`'s cycling key selects, as its loops walk the
+/// list: with nothing selected the next keys search from the last (oldest)
+/// drawable towards the first and the previous keys test only the first;
+/// otherwise the next keys walk towards the first from the selected
+/// drawable and wrap to the last, the previous keys walk towards the last
+/// and wrap to the first, each with retail's predicates and its wrap
+/// quirks (`hack`). `None` when nothing qualifies.
+pub fn cycle_pick(list: &[DrawableRef], selected: &[ObjectId], kind: Cycle) -> Option<usize> {
+    let n = list.len();
+    if n == 0 {
+        return None;
+    }
+    let is_selected = |i: usize| selected.contains(&list[i].id);
+    let unit = |d: &DrawableRef| d.own && d.mobile && !d.contained && !d.no_select;
+    let worker = |d: &DrawableRef| d.own && !d.contained && d.dozer;
+    let Some(&first_selected) = selected.first() else {
+        return match kind {
+            Cycle::NextUnit => (0..n).rev().find(|&i| unit(&list[i])),
+            Cycle::NextWorker => (0..n).rev().find(|&i| worker(&list[i])),
+            // `temp = firstDrawable(); temp; temp = temp->getPrevDrawable()`:
+            // the first's previous is null.
+            Cycle::PrevUnit => unit(&list[0]).then_some(0),
+            Cycle::PrevWorker => (list[0].mobile && worker(&list[0])).then_some(0),
+        };
+    };
+    let s = list.iter().position(|d| d.id == first_selected)?;
+    if !list[s].own {
+        return None;
+    }
+    let prev = |i: Option<usize>| i.and_then(|i| i.checked_sub(1));
+    let next = |i: Option<usize>| i.and_then(|i| (i + 1 < n).then_some(i + 1));
+    let cap = 4 * n + 8;
+    match kind {
+        Cycle::NextUnit | Cycle::NextWorker => {
+            let pred = |i: usize| match kind {
+                Cycle::NextUnit => unit(&list[i]),
+                _ => worker(&list[i]),
+            };
+            let (mut temp, mut hack) = (prev(Some(s)), false);
+            for _ in 0..cap {
+                if temp == Some(s) {
+                    return None;
+                }
+                if hack {
+                    temp = next(temp);
+                    hack = false;
+                }
+                match temp {
+                    None => {
+                        temp = Some(n - 1);
+                        hack = true;
+                    }
+                    Some(t) if pred(t) => return Some(t),
+                    Some(_) => {}
+                }
+                temp = prev(temp);
+            }
+            None
+        }
+        Cycle::PrevUnit | Cycle::PrevWorker => {
+            let base = |i: usize| {
+                let d = &list[i];
+                !is_selected(i) && d.mobile && d.own && !d.contained
+            };
+            // The wrapped first's own test, and the walk's.
+            let (wrapped, walk): (&dyn Fn(usize) -> bool, &dyn Fn(usize) -> bool) = match kind {
+                Cycle::PrevUnit => (&|i| base(i) && !list[i].no_select, &base),
+                _ => (&base, &|i| base(i) && list[i].dozer),
+            };
+            let (mut temp, mut hack) = (next(Some(s)), false);
+            for _ in 0..cap {
+                if temp == Some(s) {
+                    return None;
+                }
+                if hack {
+                    temp = Some(0);
+                    hack = false;
+                    if temp == Some(s) {
+                        return None;
+                    }
+                }
+                match temp {
+                    None => {
+                        temp = Some(0);
+                        hack = true;
+                        if next(Some(0)) == Some(s) && wrapped(0) {
+                            return Some(0);
+                        }
+                    }
+                    Some(t) if walk(t) => return Some(t),
+                    Some(_) => {}
+                }
+                temp = next(temp);
+            }
+            None
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn drawable(id: ObjectId, own: bool) -> DrawableRef {
+        DrawableRef {
+            id,
+            position: [0.0; 3],
+            own,
+            mobile: true,
+            contained: false,
+            no_select: false,
+            dozer: false,
+        }
+    }
+
+    #[test]
+    fn the_next_unit_walks_to_newer_drawables_and_wraps_to_the_oldest() {
+        // Newest first: ids 5, 4, 3 (an enemy), 2, 1.
+        let list: Vec<DrawableRef> = [5, 4, 3, 2, 1]
+            .iter()
+            .map(|&id| drawable(id, id != 3))
+            .collect();
+        assert_eq!(cycle_pick(&list, &[], Cycle::NextUnit), Some(4));
+        assert_eq!(cycle_pick(&list, &[2], Cycle::NextUnit), Some(1));
+        assert_eq!(cycle_pick(&list, &[5], Cycle::NextUnit), Some(4));
+        assert_eq!(cycle_pick(&list, &[1], Cycle::NextUnit), Some(3));
+        // Previous: towards older drawables, wrapping to the newest.
+        assert_eq!(cycle_pick(&list, &[4], Cycle::PrevUnit), Some(3));
+        assert_eq!(cycle_pick(&list, &[1], Cycle::PrevUnit), Some(0));
+        // Nothing selected: only the newest is tried.
+        assert_eq!(cycle_pick(&list, &[], Cycle::PrevUnit), Some(0));
+        let mut enemy_first = list.clone();
+        enemy_first[0].own = false;
+        assert_eq!(cycle_pick(&enemy_first, &[], Cycle::PrevUnit), None);
+    }
+
+    #[test]
+    fn the_next_unit_skips_the_oldest_when_the_selection_is_next_to_it() {
+        // Retail's wrap lands on the selection before testing the last.
+        let list: Vec<DrawableRef> = [3, 2, 1].iter().map(|&id| drawable(id, true)).collect();
+        assert_eq!(cycle_pick(&list, &[2], Cycle::NextUnit), Some(0));
+        let mut only = list.clone();
+        only[0].own = false;
+        assert_eq!(cycle_pick(&only, &[2], Cycle::NextUnit), None);
+    }
+
+    #[test]
+    fn workers_are_the_own_dozers() {
+        let mut list: Vec<DrawableRef> =
+            [4, 3, 2, 1].iter().map(|&id| drawable(id, true)).collect();
+        list[1].dozer = true;
+        list[3].dozer = true;
+        assert_eq!(cycle_pick(&list, &[], Cycle::NextWorker), Some(3));
+        assert_eq!(cycle_pick(&list, &[1], Cycle::NextWorker), Some(1));
+        assert_eq!(cycle_pick(&list, &[3], Cycle::PrevWorker), Some(3));
+    }
 
     #[test]
     fn modifiers_pick_the_team_message() {

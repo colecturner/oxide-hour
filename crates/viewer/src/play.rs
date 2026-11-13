@@ -15,7 +15,8 @@
 //! (`MSG_META_SELECT_ALL`), H looks at the command center, ctrl+H selects
 //! the hero, ctrl+arrows the next or previous unit or worker, F1..F8 and
 //! ctrl+F1..F8 view and save camera bookmarks, Alt and a digit views a
-//! team, and the keypad turns, zooms and resets the camera. A key up with
+//! team, Space looks at the last radar event, and the keypad turns, zooms
+//! and resets the camera; Pause or P pauses. A key up with
 //! no modifiers presses the bar button its `&` letter marks
 //! (`HotKeyTranslator`), as A for the attack move button (then a left
 //! click, `MSG_DO_ATTACKMOVETO`); a hovered button shows its tooltip.
@@ -203,10 +204,6 @@ struct PickObject {
     command_center: bool,
     /// `KINDOF_CAN_ATTACK`.
     can_attack: bool,
-    /// `Object::isMobile`: not `KINDOF_IMMOBILE` and not disabled.
-    mobile: bool,
-    /// `KINDOF_NO_SELECT`.
-    no_select: bool,
     /// What `MSG_META_SELECT_ALL` leaves out: `KINDOF_DOZER`,
     /// `KINDOF_HARVESTER` and `KINDOF_IGNORES_SELECT_ALL`.
     select_all_excluded: bool,
@@ -266,6 +263,10 @@ struct Snapshot {
     hero: Option<(ObjectId, Vec3)>,
     /// Where `VIEW_TEAMn` looks: the last live object of hotkey squad n.
     team_views: [Option<Vec3>; 10],
+    /// Every object's drawable, newest first (`TheGameClient`'s list).
+    drawables: Vec<input::DrawableRef>,
+    /// `Radar::getLastEventLoc`, from the audio engine's radar events.
+    last_radar_event: Option<[f32; 2]>,
 }
 
 struct Control {
@@ -411,8 +412,6 @@ fn snapshot(
     let command_center = kind_bit("COMMANDCENTER");
     let always_visible = kind_bit("ALWAYS_VISIBLE");
     let can_attack = kind_bit("CAN_ATTACK");
-    let immobile = kind_bit("IMMOBILE");
-    let no_select = kind_bit("NO_SELECT");
     let select_all_excluded =
         kind_bit("DOZER") | kind_bit("HARVESTER") | kind_bit("IGNORES_SELECT_ALL");
     let sphere_geometry = GEOMETRY_NAMES.iter().position(|n| *n == "SPHERE");
@@ -469,8 +468,6 @@ fn snapshot(
             dozer: kind & dozer != 0,
             command_center: kind & command_center != 0,
             can_attack: kind & can_attack != 0,
-            mobile: kind & immobile == 0 && o.disabled_mask == 0,
-            no_select: kind & no_select != 0,
             select_all_excluded: kind & select_all_excluded != 0,
             kin: thing
                 .reskinned_from
@@ -535,6 +532,7 @@ fn snapshot(
     let (list, ctx) = (&*frame.list, &*frame.ctx);
     let (waypoints, rallies) = selection_paths(list, ctx, &own);
     let hero = hero_of(list, ctx, frame.human);
+    let drawables = drawable_list(list, ctx, frame.human);
     let team_views = std::array::from_fn(|team| {
         let squad = list.selections.hotkey(frame.human, team)?;
         squad
@@ -557,6 +555,8 @@ fn snapshot(
         home,
         hero,
         team_views,
+        drawables,
+        last_radar_event: None,
         waypoints,
         rallies,
         defeated,
@@ -613,6 +613,39 @@ fn command_center_view(
         found = true;
     }
     found.then_some(at)
+}
+
+/// The client's drawable list: one drawable an object, made with it and
+/// prepended (`friend_createDrawable`), so newest (highest id) first.
+/// Drawables without objects are not modelled.
+fn drawable_list(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    human: usize,
+) -> Vec<input::DrawableRef> {
+    let immobile = kind_bit("IMMOBILE");
+    let no_select = kind_bit("NO_SELECT");
+    let dozer = kind_bit("DOZER");
+    let mut out: Vec<input::DrawableRef> = list
+        .registered
+        .iter()
+        .map(|&i| &list.objects[i])
+        .filter(|o| o.status & OBJECT_STATUS_DESTROYED == 0)
+        .map(|o| {
+            let kind = ctx.things.templates[o.template].kind_of;
+            input::DrawableRef {
+                id: o.id,
+                position: o.position,
+                own: owner(ctx, o) == human,
+                mobile: kind & immobile == 0 && o.disabled_mask == 0,
+                contained: o.contained_by.is_some(),
+                no_select: kind & no_select != 0,
+                dozer: kind & dozer != 0,
+            }
+        })
+        .collect();
+    out.sort_unstable_by_key(|d| std::cmp::Reverse(d.id));
+    out
 }
 
 /// `iNeedAHero`: the human's first `KINDOF_HERO`, or what contains it.
@@ -744,6 +777,7 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
         }
         let query = *lock(&shared.placement);
         let mut shot = snapshot(frame, &mut fs, &mut loaders, query);
+        shot.last_radar_event = audio.as_ref().and_then(|a| a.last_radar_event());
         shot.events = events;
         shot.hint = hint;
         let ended = shot.outcome;
@@ -1721,6 +1755,13 @@ impl App {
                 == Some(key)
         });
         if let Some(index) = index {
+            // Its click, or the disabled one.
+            let enabled = bar.buttons[index].enabled;
+            self.ui_sound(if enabled {
+                "GUIClick"
+            } else {
+                "GUIClickDisabled"
+            });
             self.press_button(index);
         }
     }
@@ -1740,11 +1781,47 @@ impl App {
                 format!("Build time: {:.1}s", b.build_time)
             }
         });
+        let mut description = self.csf(&b.description_label).unwrap_or_default();
+        // `getRequiresList` of each prerequisite, joined with ", ", as
+        // `CONTROLBAR:Requirements` ("Requires: %s") on a line of its own.
+        let lists: Vec<String> = b
+            .requires
+            .iter()
+            .map(|parts| {
+                parts
+                    .iter()
+                    .map(|part| match part {
+                        controlbar::Require::Name(label) => self
+                            .csf(label)
+                            .unwrap_or_else(|| String::from_utf8_lossy(label).into_owned()),
+                        controlbar::Require::Or => format!(
+                            " {} ",
+                            self.csf(b"CONTROLBAR:OrRequirement")
+                                .unwrap_or_else(|| "or".into())
+                        ),
+                        controlbar::Require::Break => "\n".into(),
+                        controlbar::Require::Promotion => self
+                            .csf(b"CONTROLBAR:GeneralsPromotion")
+                            .unwrap_or_default(),
+                    })
+                    .collect()
+            })
+            .collect();
+        if !lists.is_empty() {
+            let requires = self
+                .csf(b"CONTROLBAR:Requirements")
+                .unwrap_or_else(|| "Requires: %s".into())
+                .replacen("%s", &lists.join(", "), 1);
+            if !description.is_empty() {
+                description.push('\n');
+            }
+            description.push_str(&requires);
+        }
         Some(controlbar::Tooltip {
             name,
             cost,
             time,
-            description: self.csf(&b.description_label).unwrap_or_default(),
+            description,
         })
     }
 
@@ -1873,63 +1950,35 @@ impl App {
     }
 
     /// `MSG_META_SELECT_NEXT_UNIT`/`PREV_UNIT` (ctrl+right/left) and the
-    /// workers' (ctrl+up/down): the human's next mobile unit (or dozer)
-    /// after the first selected one in creation order, wrapping, selected
-    /// alone and looked at.
-    fn cycle_selection(&mut self, worker: bool, forward: bool) {
+    /// workers' (ctrl+up/down), over the client's drawable list
+    /// (`input::cycle_pick`): the pick is selected alone and looked at;
+    /// the next worker with nothing selected also plays its voice.
+    fn cycle_selection(&mut self, kind: input::Cycle) {
         let Some(latest) = self.latest.as_ref() else {
             return;
         };
-        let mut candidates: Vec<(ObjectId, Vec3)> = latest
-            .objects
-            .iter()
-            .filter(|o| {
-                o.own
-                    && if worker {
-                        o.dozer
-                    } else {
-                        o.mobile && !o.no_select
-                    }
-            })
-            .map(|o| (o.id, o.position))
-            .collect();
-        candidates.sort_unstable_by_key(|c| c.0);
-        let pick = match latest.selected.first() {
-            None => {
-                if forward {
-                    candidates.first()
-                } else {
-                    candidates.last()
-                }
-            }
-            Some(first) => {
-                if !latest.objects.iter().any(|o| o.id == *first && o.own) {
-                    return;
-                }
-                let others = candidates.iter().filter(|c| c.0 != *first);
-                if forward {
-                    others
-                        .clone()
-                        .find(|c| c.0 > *first)
-                        .or_else(|| others.clone().next())
-                } else {
-                    others
-                        .clone()
-                        .rev()
-                        .find(|c| c.0 < *first)
-                        .or_else(|| others.clone().next_back())
-                }
-            }
-        };
-        let Some(&(id, position)) = pick else {
+        let Some(i) = input::cycle_pick(&latest.drawables, &latest.selected, kind) else {
             return;
         };
-        let nothing_selected = latest.selected.is_empty();
+        let (id, position) = (latest.drawables[i].id, latest.drawables[i].position);
+        let voice = kind == input::Cycle::NextWorker && latest.selected.is_empty();
         self.select(&[id], true);
-        if worker && nothing_selected {
+        if voice {
             self.voice(&[id], Voice::Select);
         }
         self.radar_look_at(position);
+    }
+
+    fn toggle_pause(&mut self) {
+        let mut control = lock(&self.shared.control);
+        control.paused = !control.paused;
+    }
+
+    /// An interface sound (`AudioEventRTS` with no position).
+    fn ui_sound(&mut self, event: &'static str) {
+        if let Some(voices) = self.voices.as_mut() {
+            voices.play_ui(event);
+        }
     }
 
     /// `MSG_META_SELECT_HERO` (ctrl+H).
@@ -2246,6 +2295,13 @@ impl App {
             return;
         }
         if let Some(hit) = self.generals.hit(px) {
+            // The shortcut buttons' alt sound (`GUIGenShortcutClick`);
+            // the general's window's are plain buttons.
+            match hit {
+                generals::Hit::Shortcut(_) => self.ui_sound("GUIGenShortcutClick"),
+                generals::Hit::Window => {}
+                _ => self.ui_sound("GUIClick"),
+            }
             self.press_generals(hit);
             return;
         }
@@ -2260,6 +2316,15 @@ impl App {
         }
         if let Some(hit) = self.hud_hit(px) {
             if let Hit::Button(i) = hit {
+                // `GWM_LEFT_DOWN`'s click, the bar's alt sound
+                // (`GUICommandBarClick`), or `winPointInChild`'s disabled
+                // click.
+                let enabled = self.bar().and_then(|b| b.buttons.get(i)).map(|b| b.enabled);
+                match enabled {
+                    Some(true) => self.ui_sound("GUICommandBarClick"),
+                    Some(false) => self.ui_sound("GUIClickDisabled"),
+                    None => {}
+                }
                 self.press_button(i);
             }
             return;
@@ -2301,7 +2366,11 @@ impl App {
             return;
         }
         match self.hud_hit(px) {
-            Some(Hit::Queue(i)) => self.cancel_queued(i),
+            Some(Hit::Queue(i)) => {
+                // The queue's buttons have no alt sound: `GUIClick`.
+                self.ui_sound("GUIClick");
+                self.cancel_queued(i);
+            }
             Some(_) => {}
             None => self.right_click(px),
         }
@@ -2464,6 +2533,20 @@ impl App {
                         let Action::Construct { plan, .. } = b.buttons[i].action else {
                             unreachable!("a construct button");
                         };
+                        // A button still waiting for a prerequisite, as
+                        // its tooltip says.
+                        if let Some(tip) = b
+                            .buttons
+                            .iter()
+                            .find(|x| !x.requires.is_empty())
+                            .and_then(|x| self.tooltip(x))
+                        {
+                            eprintln!(
+                                "autotest: tooltip {}: {}",
+                                tip.name,
+                                tip.description.replace('\n', " / ")
+                            );
+                        }
                         // By its hotkey when its name marks one that is
                         // its own (`HotKeyManager` keeps the first).
                         let key = self
@@ -3343,14 +3426,22 @@ impl App {
                 return;
             }
             let named = match key {
-                Key::Named(NamedKey::ArrowRight) if ctrl => Some((false, true)),
-                Key::Named(NamedKey::ArrowLeft) if ctrl => Some((false, false)),
-                Key::Named(NamedKey::ArrowUp) if ctrl => Some((true, true)),
-                Key::Named(NamedKey::ArrowDown) if ctrl => Some((true, false)),
+                Key::Named(NamedKey::ArrowRight) if ctrl => Some(input::Cycle::NextUnit),
+                Key::Named(NamedKey::ArrowLeft) if ctrl => Some(input::Cycle::PrevUnit),
+                Key::Named(NamedKey::ArrowUp) if ctrl => Some(input::Cycle::NextWorker),
+                Key::Named(NamedKey::ArrowDown) if ctrl => Some(input::Cycle::PrevWorker),
                 _ => None,
             };
-            if let Some((worker, forward)) = named {
-                self.cycle_selection(worker, forward);
+            if let Some(kind) = named {
+                self.cycle_selection(kind);
+                return;
+            }
+            // `VIEW_LAST_RADAR_EVENT`: `TheRadar->getLastEventLoc`, radar
+            // or not.
+            if matches!(key, Key::Named(NamedKey::Space)) && plain {
+                if let Some([x, y]) = self.latest.as_ref().and_then(|l| l.last_radar_event) {
+                    self.radar_look_at([x, y, 0.0]);
+                }
                 return;
             }
             if let Key::Character(c) = key {
@@ -3378,10 +3469,9 @@ impl App {
                     event_loop.exit();
                 }
             }
-            Key::Named(NamedKey::Space) => {
-                let mut control = lock(&self.shared.control);
-                control.paused = !control.paused;
-            }
+            // The port's pause (retail's skirmish has none): Pause or P.
+            Key::Named(NamedKey::Pause) => self.toggle_pause(),
+            Key::Character(c) if c.eq_ignore_ascii_case("p") => self.toggle_pause(),
             Key::Named(NamedKey::Home) => self.reset_camera(),
             _ => {}
         }

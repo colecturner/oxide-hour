@@ -20,6 +20,8 @@ pub enum Voice {
 pub trait VoicePlayer: Send {
     /// Play `kind` for `object`, an instance of thing template `template`.
     fn play_voice(&mut self, object: ObjectId, template: usize, kind: Voice);
+    /// Play a 2D interface sound (`GUIClick` and the like).
+    fn play_ui(&mut self, event: &'static str);
 }
 
 /// A player without audio that logs the calls, for `--autotest`.
@@ -32,6 +34,10 @@ impl VoicePlayer for VoiceEcho {
     fn play_voice(&mut self, object: ObjectId, template: usize, kind: Voice) {
         self.calls += 1;
         eprintln!("voice: {kind:?} for object {object} (template {template})");
+    }
+
+    fn play_ui(&mut self, event: &'static str) {
+        eprintln!("ui sound: {event}");
     }
 }
 

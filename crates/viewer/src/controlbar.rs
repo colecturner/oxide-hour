@@ -87,6 +87,122 @@ pub struct Button {
     pub description_label: Vec<u8>,
     /// The thing's or upgrade's `BuildTime` in seconds, 0 for others.
     pub build_time: f32,
+    /// A thing button's unmet prerequisites, one list per
+    /// `ProductionPrerequisite` (`getRequiresList`), empty lists left out.
+    pub requires: Vec<Vec<Require>>,
+}
+
+/// A piece of `ProductionPrerequisite::getRequiresList`'s text.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Require {
+    /// A template's `DisplayName` label.
+    Name(Vec<u8>),
+    /// `" " + CONTROLBAR:OrRequirement + " "`, after the previous name.
+    Or,
+    /// The `"\n"` retail puts after every name but the first.
+    Break,
+    /// `CONTROLBAR:GeneralsPromotion`: a science is missing.
+    Promotion,
+}
+
+/// `ThingTemplate::isEquivalentTo`: the same template, one reskinned from
+/// the other or both from the same, or one a build variation of the other.
+fn equivalent(ctx: &NewObjectContext<'_>, a: usize, b: usize) -> bool {
+    if a == b {
+        return true;
+    }
+    let things = ctx.things;
+    let (ta, tb) = (&things.templates[a], &things.templates[b]);
+    let from = |t: &iron_dunes_data::thing::ThingTemplate| {
+        t.reskinned_from
+            .as_deref()
+            .and_then(|n| things.find_index(n))
+    };
+    let (fa, fb) = (from(ta), from(tb));
+    if fa == Some(b) || fb == Some(a) || (fa.is_some() && fa == fb) {
+        return true;
+    }
+    ta.build_variations
+        .iter()
+        .any(|v| v.eq_ignore_ascii_case(&tb.name))
+        || tb
+            .build_variations
+            .iter()
+            .any(|v| v.eq_ignore_ascii_case(&ta.name))
+}
+
+/// `MAX_PREREQ`.
+const MAX_PREREQ: usize = 32;
+
+/// `ProductionPrerequisite::getRequiresList` for each of the thing's
+/// prerequisites. `calcNumPrereqUnitsOwned` counts the player's live,
+/// finished objects (`countObjectsByThingTemplate`'s default
+/// `ignoreUnderConstruction`); an `Object` line's later names are
+/// `UNIT_OR_WITH_PREV`, lumped into the last one's count, which keeps
+/// retail's text: only the last two names of an unmet line show, "A or B".
+fn requires(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    player: usize,
+    thing: usize,
+) -> Vec<Vec<Require>> {
+    let Some(p) = ctx.players.players.get(player) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for pre in &ctx.things.templates[thing].prerequisites {
+        let units: Vec<usize> = pre
+            .units
+            .iter()
+            .filter_map(|name| ctx.things.find_index(name))
+            .take(MAX_PREREQ)
+            .collect();
+        let mut own: Vec<i32> = units
+            .iter()
+            .map(|&unit| {
+                (0..list.objects.len())
+                    .filter(|&i| {
+                        list.is_live(i)
+                            && list.objects[i].status & OBJECT_STATUS_UNDER_CONSTRUCTION == 0
+                            && client::controlling_player(list, ctx, i) == player
+                            && equivalent(ctx, list.objects[i].template, unit)
+                    })
+                    .count() as i32
+            })
+            .collect();
+        let mut or = vec![false; units.len()];
+        for i in 1..units.len() {
+            or[i] = true;
+            own[i] += own[i - 1];
+            own[i - 1] = -1;
+        }
+        let mut parts = Vec::new();
+        let mut first = true;
+        for i in 0..units.len() {
+            if own[i] == 0 {
+                if or[i] {
+                    let before = &ctx.things.templates[units[i - 1]];
+                    parts.push(Require::Name(before.display_name.clone()));
+                    parts.push(Require::Or);
+                }
+                parts.push(Require::Name(
+                    ctx.things.templates[units[i]].display_name.clone(),
+                ));
+                if first {
+                    first = false;
+                } else {
+                    parts.push(Require::Break);
+                }
+            }
+        }
+        if !pre.sciences.iter().all(|&science| p.has_science(science)) {
+            parts.push(Require::Promotion);
+        }
+        if !parts.is_empty() {
+            out.push(parts);
+        }
+    }
+    out
 }
 
 #[derive(Debug, Clone)]
@@ -285,6 +401,7 @@ pub fn build_bar(
             text_label: Vec::new(),
             description_label: Vec::new(),
             build_time: 0.0,
+            requires: Vec::new(),
         });
     }
     // `doTransportInventoryUI`: the exit buttons take the riders in turn;
@@ -378,6 +495,7 @@ fn make_button(
     let mut economy = false;
     let mut view_angle = 0.0;
     let mut build_time = 0.0;
+    let mut needs = Vec::new();
     let label_of =
         |b: &iron_dunes_data::command::CommandButton| short_name(&b.name).replace('_', " ");
     let (action, label) = if button.options & need_target != 0 {
@@ -396,6 +514,7 @@ fn make_button(
                 view_angle = t.placement_view_angle;
                 build_time = t.build_time;
                 let label = short_name(&t.name);
+                needs = requires(list, ctx, player, thing);
                 let template_id = t.template_id;
                 if kind == "DOZER_CONSTRUCT" {
                     (
@@ -494,6 +613,7 @@ fn make_button(
         text_label: button.text_label.clone(),
         description_label: button.description_label.clone(),
         build_time,
+        requires: needs,
     })
 }
 
@@ -1031,6 +1151,7 @@ mod tests {
             text_label: Vec::new(),
             description_label: Vec::new(),
             build_time: 0.0,
+            requires: Vec::new(),
         };
         let item = QueueItem {
             label: "DOZER".into(),

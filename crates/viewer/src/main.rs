@@ -117,8 +117,9 @@ ctrl+F1..F8 bookmark the camera and F1..F8 return to it. A command bar
 button's underlined letter (the & in its name) presses it when released,
 as A for attack move. The arrows or the mouse at the window's border pan,
 keypad 4 and 6 turn, 8 and 2 and the wheel zoom, keypad 5 or Home resets
-the camera, Space pauses and Esc quits. Holding the cursor on a button
-shows its name, cost, build time and description. The radar at the bottom left shows the
+the camera, Space looks at the latest radar event, Pause or P pauses and
+Esc quits. Holding the cursor on a button shows its name, cost, build
+time, description and missing prerequisites; buttons click as retail's do. The radar at the bottom left shows the
 map and the objects (only yours without a radar building): a left click
 there moves the camera, a right click orders the selection there.
 The command bar shows the selection's buttons: a structure button places

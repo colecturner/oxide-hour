@@ -15,9 +15,13 @@ use iron_dunes_tools::headless::InstallPaths;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-/// The window's side: responses wait here for the logic thread.
+/// The window's side: responses and interface sounds wait here for the
+/// logic thread.
 #[derive(Clone, Default)]
-pub struct VoiceQueue(pub Arc<Mutex<Vec<(ObjectId, Voice)>>>);
+pub struct VoiceQueue(
+    pub Arc<Mutex<Vec<(ObjectId, Voice)>>>,
+    pub Arc<Mutex<Vec<&'static str>>>,
+);
 
 impl VoicePlayer for VoiceQueue {
     fn play_voice(&mut self, object: ObjectId, _template: usize, kind: Voice) {
@@ -26,12 +30,19 @@ impl VoicePlayer for VoiceQueue {
             .unwrap_or_else(|p| p.into_inner())
             .push((object, kind));
     }
+
+    fn play_ui(&mut self, event: &'static str) {
+        self.1.lock().unwrap_or_else(|p| p.into_inner()).push(event);
+    }
 }
 
 /// What `PlayAudio` counted, for the autotest's report.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Counts {
     pub voices: usize,
+    /// Interface sounds started, and asked for.
+    pub ui: usize,
+    pub ui_asked: usize,
 }
 
 pub struct PlayAudio {
@@ -87,16 +98,31 @@ impl PlayAudio {
                 self.counts.voices += 1;
             }
         }
+        let ui = std::mem::take(&mut *self.queue.1.lock().unwrap_or_else(|p| p.into_inner()));
+        for event in ui {
+            // `TheAudio->addAudioEvent` of an event with no position: 2D.
+            self.counts.ui_asked += 1;
+            if self.engine.play_event(event.as_bytes(), None) {
+                self.counts.ui += 1;
+            }
+        }
         self.engine.end_frame();
+    }
+
+    /// `Radar::getLastEventLoc` for the local player.
+    pub fn last_radar_event(&self) -> Option<[f32; 2]> {
+        self.engine.last_radar_event()
     }
 
     /// Stops the output and writes the WAV.
     pub fn finish(self) {
         eprintln!(
-            "audio: {} sounds started, {} refused; {} responses, {} construction and {} unit cues",
+            "audio: {} sounds started, {} refused; {} responses, {} of {} interface sounds, {} construction and {} unit cues",
             self.engine.started,
             self.engine.refused,
             self.counts.voices,
+            self.counts.ui,
+            self.counts.ui_asked,
             self.engine.built_cues,
             self.engine.created_cues
         );

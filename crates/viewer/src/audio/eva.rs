@@ -244,6 +244,8 @@ pub struct Notice {
 struct RadarEvents {
     events: Vec<(RadarEvent, [f32; 2], u32)>,
     next: usize,
+    /// `m_lastRadarEvent`: the slot of the newest event.
+    last: Option<usize>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -263,6 +265,7 @@ impl Default for RadarEvents {
         Self {
             events: Vec::with_capacity(MAX_RADAR_EVENTS),
             next: 0,
+            last: None,
         }
     }
 }
@@ -271,6 +274,8 @@ impl RadarEvents {
     /// `Radar::createEvent`: the next slot of the ring.
     fn create(&mut self, event: RadarEvent, at: [f32; 3], frame: u32) {
         let entry = (event, [at[0], at[1]], frame);
+        // `RADAR_EVENT_BEACON_PULSE` would leave it; none comes here.
+        self.last = Some(self.next);
         if self.events.len() < MAX_RADAR_EVENTS {
             self.events.push(entry);
         } else {
@@ -386,6 +391,14 @@ fn damage_type(name: &str) -> usize {
 }
 
 impl Watch {
+    /// `Radar::getLastEventLoc`: where the newest radar event is.
+    pub fn last_radar_event(&self) -> Option<[f32; 2]> {
+        self.radar
+            .last
+            .and_then(|slot| self.radar.events.get(slot))
+            .map(|e| e.1)
+    }
+
     /// Compares the frame with the last one: raises `eva`'s flags and
     /// returns the frame's notices for the local player `local`.
     pub fn observe(
