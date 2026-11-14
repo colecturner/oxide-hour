@@ -6,21 +6,23 @@
 //! back, runs on with the same logic CRC every frame as the game left alone,
 //! for a bot skirmish against a GLA computer and for a corpus replay.
 //!
-//! The objects are not in the block yet ([`KeepObjects`]); the game that
-//! loads is the same game at the same frame, so only the block's values
-//! come from the file.
+//! The objects load in place: the game that loads is the same game at the
+//! same frame, each object's own values scrambled first. Module classes
+//! without an xfer yet are listed.
 
 use iron_dunes_core::xfer::{XferLoad, XferSave};
 use iron_dunes_logic::game_logic_xfer::{
-    game_logic_load_post_process, xfer_game_logic, GameLogicExtras, KeepObjects,
+    game_logic_load_post_process, xfer_game_logic, GameLogicExtras,
 };
 use iron_dunes_logic::object::{NewObjectContext, ObjectList};
+use iron_dunes_logic::object_xfer::{xfer_object_extras, ObjectsSnapshot};
 use iron_dunes_tools::bot::{Bot, BotConfig};
 use iron_dunes_tools::headless::{
     run_skirmish, InstallPaths, LiveFrame, ScenarioOptions, Seat, SkirmishOptions,
 };
 use iron_dunes_tools::replay::{run_replay_file, LiveSeat, ReplayOptions};
 use iron_dunes_tools::save_game::CampaignBlock;
+use std::collections::BTreeSet;
 use std::io::{self, Cursor};
 use std::path::PathBuf;
 
@@ -45,13 +47,14 @@ fn crc(list: &ObjectList, ctx: &NewObjectContext<'_>) -> u32 {
     )
 }
 
-fn save_block(frame: &mut LiveFrame<'_, '_>) -> io::Result<Vec<u8>> {
+fn save_block(frame: &mut LiveFrame<'_, '_>) -> io::Result<(Vec<u8>, BTreeSet<Vec<u8>>)> {
     let mut xfer = XferSave::new(Cursor::new(Vec::new()));
+    let mut objects = ObjectsSnapshot::new(frame.triggers);
     let pending = xfer_game_logic(
         &mut xfer,
         frame.list,
         frame.ctx,
-        &mut KeepObjects,
+        &mut objects,
         &mut CampaignBlock::default(),
         frame.triggers,
         &mut GameLogicExtras {
@@ -59,14 +62,78 @@ fn save_block(frame: &mut LiveFrame<'_, '_>) -> io::Result<Vec<u8>> {
         },
     )?;
     drop(pending);
-    Ok(xfer.into_inner().into_inner())
+    xfer_object_extras(&mut xfer, frame.list, frame.ctx)?;
+    Ok((xfer.into_inner().into_inner(), objects.missing))
+}
+
+/// Every live object's own values (not its modules') changed; a removed
+/// object's slot is not listed and stays.
+fn scramble_objects(list: &mut ObjectList) {
+    for o in list.objects.iter_mut().filter(|o| o.id != 0) {
+        o.position = [1.0, 2.0, 3.0];
+        o.orientation = 0.5;
+        o.rotation = None;
+        o.status = 0;
+        o.name = b"scrambled".to_vec();
+        o.script_status = 0;
+        o.effectively_dead = !o.effectively_dead;
+        o.captured = !o.captured;
+        o.off_map = !o.off_map;
+        o.experience = -3;
+        o.veterancy_level = 0;
+        o.experience_sink = 12345;
+        o.experience_scalar = 7.0;
+        o.disabled_mask = 0;
+        o.disabled_till_frame = Default::default();
+        o.producer = 999;
+        o.builder = 998;
+        o.contained_by = None;
+        o.contained_by_frame = 77;
+        o.construction_percent = 33.0;
+        o.upgrades_completed = 0;
+        o.original_team_name.clear();
+        o.vision_range = 1.0;
+        o.shroud_clearing_range = 1.0;
+        o.shroud_range = 1.0;
+        o.vision_spied_by = Default::default();
+        o.vision_spied_mask = 0;
+        o.sightings = Default::default();
+        o.trigger_info.clear();
+        o.entered_or_exited_frame = 5;
+        o.i_pos = [-1, -1];
+        o.is_selectable = !o.is_selectable;
+        o.safe_occlusion_frame = 4;
+        o.formation_offset = [9.0, 9.0];
+        o.sole_healing_benefactor = 3;
+        o.sole_healing_benefactor_expiration_frame = 3;
+        o.weapon_set_flags = 0;
+        o.weapon_bonus_condition = 0;
+        o.last_weapon_condition = [7; 3];
+        o.command_set_override = b"x".to_vec();
+        o.is_receiving_difficulty_bonus = !o.is_receiving_difficulty_bonus;
+        o.time_and_weather = 0;
+        o.module_conditions = 0;
+        o.defection_detection_end = 1;
+        o.weapon_set.current = 2;
+        o.weapon_set.firing_tracker = Default::default();
+        for w in o.weapon_set.weapons.iter_mut().flatten() {
+            w.ammo_in_clip = -1;
+            w.when_we_can_fire_again = 1;
+            w.last_fire_frame = 1;
+            w.max_shot_count = 1;
+            w.scatter_targets_unused.clear();
+            w.leech_range_active = !w.leech_range_active;
+        }
+    }
 }
 
 /// Saves the block, scrambles every value it holds, loads it back and
-/// checks that saving again gives the same bytes.
-fn reload_block(frame: &mut LiveFrame<'_, '_>) -> io::Result<usize> {
-    let saved = save_block(frame)?;
+/// checks that the list is as it was and that saving again gives the same
+/// bytes.
+fn reload_block(frame: &mut LiveFrame<'_, '_>) -> io::Result<(usize, BTreeSet<Vec<u8>>)> {
+    let (saved, missing) = save_block(frame)?;
     let caves = frame.list.cave_trackers.len();
+    let before = frame.list.clone();
 
     frame.ctx.frame = 0;
     frame.ctx.players.scoring_enabled = !frame.ctx.players.scoring_enabled;
@@ -78,26 +145,53 @@ fn reload_block(frame: &mut LiveFrame<'_, '_>) -> io::Result<usize> {
     list.hulk_max_lifetime_override = -5;
     list.control_bar_overrides.clear();
     list.superweapon_restriction = 0xbeef;
+    scramble_objects(list);
 
     let mut xfer = XferLoad::new(Cursor::new(&saved[..]));
     let mut extras = GameLogicExtras {
         rank_points_to_add: -1,
     };
+    let mut objects = ObjectsSnapshot::new(frame.triggers);
     let pending = xfer_game_logic(
         &mut xfer,
         frame.list,
         frame.ctx,
-        &mut KeepObjects,
+        &mut objects,
         &mut CampaignBlock::default(),
         frame.triggers,
         &mut extras,
     )?;
+    xfer_object_extras(&mut xfer, frame.list, frame.ctx)?;
     assert_eq!(xfer.position()?, saved.len() as u64, "the block read whole");
+    objects.load_post_process(frame.list)?;
     game_logic_load_post_process(pending, frame.list)?;
     assert_eq!(extras.rank_points_to_add, 0);
 
-    assert_eq!(save_block(frame)?, saved, "the loaded block saves the same");
-    Ok(caves)
+    if let Some(i) = (0..before.objects.len()).find(|&i| before.objects[i] != frame.list.objects[i])
+    {
+        let (a, b) = (
+            format!("{:?}", before.objects[i]),
+            format!("{:?}", frame.list.objects[i]),
+        );
+        let at = a
+            .bytes()
+            .zip(b.bytes())
+            .position(|(x, y)| x != y)
+            .unwrap_or(0);
+        let from = at.saturating_sub(200);
+        panic!(
+            "object {i} differs after the load:\nwas  ...{}\nnow  ...{}",
+            &a[from..(at + 200).min(a.len())],
+            &b[from..(at + 200).min(b.len())]
+        );
+    }
+    assert!(before == *frame.list, "the list differs after the load");
+    assert_eq!(
+        save_block(frame)?.0,
+        saved,
+        "the loaded block saves the same"
+    );
+    Ok((caves, missing))
 }
 
 fn first_difference(a: &[(u32, u32)], b: &[(u32, u32)]) -> Option<(u32, u32, u32)> {
@@ -111,23 +205,41 @@ fn first_difference(a: &[(u32, u32)], b: &[(u32, u32)]) -> Option<(u32, u32, u32
 const SAVE: u32 = 3000;
 const FRAMES: u32 = SAVE + 3100;
 
+/// `IRON_DUNES_XFER_SKIRMISH` as `human,computer,seed` (for example
+/// `FactionChina,FactionAmericaAirForceGeneral,5`) picks other armies.
+fn skirmish_seats() -> (String, String, u32) {
+    let spec = std::env::var("IRON_DUNES_XFER_SKIRMISH").unwrap_or_default();
+    let mut parts = spec.split(',').map(str::trim);
+    let human = parts
+        .next()
+        .filter(|s| !s.is_empty())
+        .unwrap_or("FactionAmerica");
+    let computer = parts.next().unwrap_or("FactionGLA");
+    let seed = parts.next().and_then(|s| s.parse().ok()).unwrap_or(11);
+    (human.to_owned(), computer.to_owned(), seed)
+}
+
 #[test]
 fn a_skirmish_reloads_its_game_logic_block() -> io::Result<()> {
     let Some(paths) = opt_in_install() else {
         return Ok(());
     };
+    let (human, computer, seed) = skirmish_seats();
     let options = SkirmishOptions {
         scenario: ScenarioOptions {
             map: Some("Tournament Desert".to_owned()),
-            seed: 11,
+            seed,
             start_frame: 0,
             frames: FRAMES,
         },
+        human: Seat {
+            faction: human,
+            difficulty: None,
+        },
         computer: Seat {
-            faction: "FactionGLA".to_owned(),
+            faction: computer,
             difficulty: Some(2),
         },
-        ..SkirmishOptions::default()
     };
     let run = |reload: bool| -> io::Result<(Vec<(u32, u32)>, usize)> {
         let mut bot = Bot::new(BotConfig::for_difficulty(1));
@@ -136,7 +248,12 @@ fn a_skirmish_reloads_its_game_logic_block() -> io::Result<()> {
         run_skirmish(&paths, &options, |frame| {
             let at = frame.ctx.frame;
             if reload && at == SAVE {
-                caves = reload_block(frame)?;
+                let (c, missing) = reload_block(frame)?;
+                caves = c;
+                eprintln!("module classes without an xfer: {}", missing.len());
+                for class in &missing {
+                    eprintln!("  {}", String::from_utf8_lossy(class));
+                }
             }
             if at >= FRAMES {
                 return Ok(false);
