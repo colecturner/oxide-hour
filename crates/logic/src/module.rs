@@ -60,6 +60,20 @@ pub enum Helper {
 }
 
 impl Helper {
+    /// The helper's class.
+    pub fn class_name(self) -> &'static [u8] {
+        match self {
+            Self::SpecialModelCondition => b"ObjectSMCHelper",
+            Self::StatusDamage => b"StatusDamageHelper",
+            Self::SubdualDamage => b"SubdualDamageHelper",
+            Self::Repulsor => b"ObjectRepulsorHelper",
+            Self::Defection => b"ObjectDefectionHelper",
+            Self::WeaponStatus => b"ObjectWeaponStatusHelper",
+            Self::FiringTracker => b"FiringTracker",
+            Self::TempWeaponBonus => b"TempWeaponBonusHelper",
+        }
+    }
+
     /// The module tag the helper's static module data names.
     pub fn tag(self) -> &'static [u8] {
         match self {
