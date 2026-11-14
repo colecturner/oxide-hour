@@ -9422,6 +9422,35 @@ validation are not ported.
      `aiIdle`. Test: team_stop_idles_slaves.rs
      `idling_a_slave_clears_its_goal`. Result: d5 now diverges first at
      22747.
+311. A thrown away weapon fired from a shared-reload source sets that
+     source's weapons. `WeaponStore::createAndFireTempWeapon` and
+     `handleProjectileDetonation` allocate a weapon, call
+     `loadAmmoNow(source)` and fire it from `source`
+     (`reference/community-Weapon.cpp:1609-1638`). Neither call knows the
+     weapon is not in the source's weapon set: `reloadWithBonus` and
+     `privateFireWeapon` test `sourceObj->isReloadTimeShared()` and, when it
+     is set, give every weapon in the source's slots the firing weapon's
+     next shot frame and `RELOADING_CLIP` (`community-Weapon.cpp:1993-2027`
+     for the reload, `2743-2786` for the shot's delay or auto-reload,
+     `2625-2669` for a disarming shot's reload). So a new weapon's instant
+     load makes the source's whole set ready at once, and the shot then sets
+     it to `now + DelayBetweenShots` (or a clip reload for a clip of one
+     that reloads). `BunkerBusterBehavior::bustTheBunker` fires its
+     shockwave weapon from the victim, not the missile
+     (`community-BunkerBusterBehavior.cpp:186-248`). In crafted e2-air-2v2 a
+     stealth fighter's bunker buster struck Lazr patriot battery 493
+     (`ShareWeaponReloadTime = Yes`) at frame 13073, during its 2 s clip
+     reload: retail's three weapons all went from 13114 to 13073 and the
+     battery fired at 13074. An oracle hook on `reloadWithBonus` (rng build
+     0x5e52f0, called from `createAndFireTempWeapon` 0x5e3e50 by
+     `bustTheBunker` 0x66b110) confirmed the call with source 493, a new
+     weapon (ammo 0) and `loadInstantly`. The port's thrown away weapons
+     (`fire_temp_weapon_at_object`, `_at_position`, `_at_self`,
+     `handle_projectile_detonation`) now do the same: `load_temp_weapon`
+     before the damage-type switch, `after_temp_shot` for the delay or
+     reload, and `temp_disarm` for a disarming shot. Test:
+     `bunker_buster_die.rs`
+     `a_shockwave_from_a_shared_reload_victim_resets_its_weapons_to_the_shot_delay`.
 
 ## Evidence and limitations
 

@@ -1281,12 +1281,10 @@ pub(crate) fn fire_temp_weapon_at_object(
     template: &WeaponTemplate,
     target: usize,
 ) -> io::Result<()> {
+    load_temp_weapon(list, ctx, source);
     match DAMAGE_TYPE_NAMES[template.damage_type] {
         "DEPLOY" => begin_deploy_assault(list, source, Some(target)),
-        "DISARM" => {
-            disarm_targets(list, ctx, Some(target))?;
-            return Ok(());
-        }
+        "DISARM" => return temp_disarm(list, ctx, source, template, Some(target)),
         _ => {}
     }
     let bonus = compute_bonus(list, ctx, source, template)?;
@@ -1297,17 +1295,95 @@ pub(crate) fn fire_temp_weapon_at_object(
         victim = None;
     }
     fire_template(list, ctx, source, template, victim, pos, &Shot::new(&bonus))?;
-    after_temp_shot(ctx, template, &bonus);
+    after_temp_shot(list, ctx, source, template, &bonus)
+}
+
+/// Whether `source->isReloadTimeShared()`: its weapon set's
+/// `ShareWeaponReloadTime`.
+fn reload_time_shared(list: &ObjectList, ctx: &NewObjectContext<'_>, source: usize) -> bool {
+    let o = &list.objects[source];
+    let thing = &ctx.things.templates[o.template];
+    o.weapon_set
+        .set
+        .is_some_and(|s| thing.weapon_sets[s].share_weapon_reload_time)
+}
+
+/// A shared reload's loop (`reloadWithBonus` and `privateFireWeapon`): every
+/// weapon in the source's slots takes the firing weapon's next shot frame
+/// (`setPossibleNextShotFrame`) and `RELOADING_CLIP`. A thrown away weapon
+/// is in no slot, but its source's weapons still follow it.
+fn share_next_shot_frame(list: &mut ObjectList, source: usize, frame: u32) {
+    for weapon in list.objects[source].weapon_set.weapons.iter_mut().flatten() {
+        weapon.status = WeaponStatus::ReloadingClip;
+        weapon.when_we_can_fire_again = frame;
+    }
+}
+
+/// `loadAmmoNow(source)` on a thrown away weapon: a new weapon's clip is
+/// never full, so `reloadWithBonus` always reloads it, instantly, and a
+/// source sharing its reload time has every slot's weapon ready now.
+fn load_temp_weapon(list: &mut ObjectList, ctx: &NewObjectContext<'_>, source: usize) {
+    if reload_time_shared(list, ctx, source) {
+        share_next_shot_frame(list, source, ctx.frame);
+    }
+}
+
+/// `reloadAmmo(source)` on an emptied thrown away weapon: the bonus
+/// computed anew, a clip reload away (`reloadWithBonus`), which a source
+/// sharing its reload time shares.
+fn reload_temp_weapon(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    source: usize,
+    template: &WeaponTemplate,
+) -> io::Result<()> {
+    if reload_time_shared(list, ctx, source) {
+        let bonus = compute_bonus(list, ctx, source, template)?;
+        let reload = (template.clip_reload_time as f32 / bonus[BONUS_RATE_OF_FIRE]).floor() as u32;
+        share_next_shot_frame(list, source, ctx.frame.wrapping_add(reload));
+    }
     Ok(())
 }
 
 /// What a thrown away weapon's `privateFireWeapon` does after its shot that
-/// matters: a clip of one is empty, to reload at no cost (or be out of
-/// ammo); otherwise the delay is drawn.
-fn after_temp_shot(ctx: &mut NewObjectContext<'_>, template: &WeaponTemplate, bonus: &WeaponBonus) {
+/// matters: a clip of one is empty, to reload (`reloadAmmo`) or be out of
+/// ammo; otherwise the delay between shots is drawn. A source sharing its
+/// reload time gives its own weapons the reload or the delay.
+fn after_temp_shot(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    source: usize,
+    template: &WeaponTemplate,
+    bonus: &WeaponBonus,
+) -> io::Result<()> {
     if template.clip_size != 1 {
-        delay_between_shots(ctx, template, bonus);
+        let delay = delay_between_shots(ctx, template, bonus);
+        if reload_time_shared(list, ctx, source) {
+            share_next_shot_frame(list, source, ctx.frame.wrapping_add_signed(delay));
+        }
+    } else if iron_dunes_data::weapon::WEAPON_RELOAD_NAMES[template.reload_type] == "YES" {
+        reload_temp_weapon(list, ctx, source, template)?;
     }
+    Ok(())
+}
+
+/// `privateFireWeapon`'s `DAMAGE_DISARM` for a thrown away weapon: the
+/// targets' effect, then one shot spent; a clip of one is empty and
+/// auto-reloads (`reloadAmmo`).
+fn temp_disarm(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    source: usize,
+    template: &WeaponTemplate,
+    victim: Option<usize>,
+) -> io::Result<()> {
+    disarm_targets(list, ctx, victim)?;
+    if template.clip_size == 1
+        && iron_dunes_data::weapon::WEAPON_RELOAD_NAMES[template.reload_type] == "YES"
+    {
+        reload_temp_weapon(list, ctx, source, template)?;
+    }
+    Ok(())
 }
 
 /// `WeaponStore::handleProjectileDetonation`: a weapon made, loaded and
@@ -1321,12 +1397,10 @@ pub(crate) fn handle_projectile_detonation(
     extra_flags: u32,
     inflict_damage: bool,
 ) -> io::Result<()> {
+    load_temp_weapon(list, ctx, source);
     match DAMAGE_TYPE_NAMES[template.damage_type] {
         "DEPLOY" => begin_deploy_assault(list, source, None),
-        "DISARM" => {
-            disarm_targets(list, ctx, None)?;
-            return Ok(());
-        }
+        "DISARM" => return temp_disarm(list, ctx, source, template, None),
         _ => {}
     }
     let bonus = compute_bonus_with(list, ctx, source, template, extra_flags)?;
@@ -1340,8 +1414,7 @@ pub(crate) fn handle_projectile_detonation(
         pos = temp_scatter_target_position(ctx, template, pos);
     }
     fire_template(list, ctx, source, template, None, pos, &shot)?;
-    after_temp_shot(ctx, template, &bonus);
-    Ok(())
+    after_temp_shot(list, ctx, source, template, &bonus)
 }
 
 /// A weapon made, loaded, fired once where its source stands and thrown
@@ -1365,12 +1438,10 @@ pub(crate) fn fire_temp_weapon_at_position(
     template: &WeaponTemplate,
     pos: [f32; 3],
 ) -> io::Result<()> {
+    load_temp_weapon(list, ctx, source);
     match DAMAGE_TYPE_NAMES[template.damage_type] {
         "DEPLOY" => begin_deploy_assault(list, source, None),
-        "DISARM" => {
-            disarm_targets(list, ctx, None)?;
-            return Ok(());
-        }
+        "DISARM" => return temp_disarm(list, ctx, source, template, None),
         _ => {}
     }
     let bonus = compute_bonus(list, ctx, source, template)?;
@@ -1379,8 +1450,7 @@ pub(crate) fn fire_temp_weapon_at_position(
         pos = temp_scatter_target_position(ctx, template, pos);
     }
     fire_template(list, ctx, source, template, None, pos, &Shot::new(&bonus))?;
-    after_temp_shot(ctx, template, &bonus);
-    Ok(())
+    after_temp_shot(list, ctx, source, template, &bonus)
 }
 
 /// Which weapon fired a shot, and so whose projectile stream it keeps.

@@ -19,6 +19,7 @@ use iron_dunes_logic::player::{NewGameContext, PlayerList, PlayerType, Relations
 use iron_dunes_logic::team::TeamFactory;
 use iron_dunes_logic::terrain::Terrain;
 use iron_dunes_logic::upgrade::on_build_complete;
+use iron_dunes_logic::weapon::WeaponStatus;
 use iron_dunes_map::height_map::WorldHeightMap;
 use iron_dunes_map::sides::{SidesInfo, SidesList};
 
@@ -224,6 +225,67 @@ Object BurnedMarker
   End
   Geometry = SPHERE
   GeometryMajorRadius = 1
+End
+Weapon DelayedShockwaveWeapon
+  AttackRange = 1000.0
+  PrimaryDamage = 10.0
+  PrimaryDamageRadius = 20.0
+  DamageType = EXPLOSION
+  DeathType = NORMAL
+  WeaponSpeed = 99999.0
+  RadiusDamageAffects = ENEMIES
+  DelayBetweenShots = 300
+End
+Weapon BatteryGun
+  AttackRange = 100.0
+  PrimaryDamage = 10.0
+  DelayBetweenShots = 100
+  ClipSize = 3
+  ClipReloadTime = 2000
+End
+Object BusterDelayed
+  KindOf = PROJECTILE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Behavior = BunkerBusterBehavior ModuleTag_Buster
+    ShockwaveWeaponTemplate = DelayedShockwaveWeapon
+  End
+  Locomotor = SET_NORMAL Legs
+  Geometry = SPHERE
+  GeometryMajorRadius = 5
+End
+Object SharedBattery
+  KindOf = STRUCTURE IMMOBILE
+  WeaponSet
+    Conditions = None
+    ShareWeaponReloadTime = Yes
+    Weapon = PRIMARY BatteryGun
+    Weapon = SECONDARY BatteryGun
+  End
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100000
+    InitialHealth = 100000
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5
+End
+Object OwnBattery
+  KindOf = STRUCTURE IMMOBILE
+  WeaponSet
+    Conditions = None
+    Weapon = PRIMARY BatteryGun
+    Weapon = SECONDARY BatteryGun
+  End
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100000
+    InitialHealth = 100000
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5
 End
 Object Witness
   KindOf = STRUCTURE IMMOBILE
@@ -851,5 +913,80 @@ fn a_non_bustable_victim_keeps_its_riders_but_still_takes_the_shockwave() {
         assert!(!list.objects[plain].effectively_dead);
         assert_eq!(health(&list.objects[plain_near]), 90.0);
         assert_eq!(health(&list.objects[far]), 100.0);
+    });
+}
+
+/// Each battery weapon's next shot frame and status.
+fn battery_timers(list: &ObjectList, battery: usize) -> Vec<(u32, WeaponStatus)> {
+    list.objects[battery]
+        .weapon_set
+        .weapons
+        .iter()
+        .flatten()
+        .map(|w| (w.when_we_can_fire_again, w.status))
+        .collect()
+}
+
+fn hold_battery_fire(list: &mut ObjectList, battery: usize, frame: u32) {
+    for weapon in list.objects[battery]
+        .weapon_set
+        .weapons
+        .iter_mut()
+        .flatten()
+    {
+        weapon.when_we_can_fire_again = frame;
+        weapon.status = WeaponStatus::ReloadingClip;
+    }
+}
+
+/// `bustTheBunker` fires the shockwave from the victim
+/// (`createAndFireTempWeapon(wt, objectForFX, ...)`,
+/// `reference/community-BunkerBusterBehavior.cpp:186-248`). The thrown
+/// away weapon's `loadAmmoNow` and `privateFireWeapon` take a source that
+/// shares its reload time as their own: `reloadWithBonus` and the shot's
+/// delay set every slot's next shot frame
+/// (`reference/community-Weapon.cpp:1609-1638,1993-2027,2743-2786`). A
+/// struck Lazr patriot battery fires again on the shockwave's delay, not on
+/// its own reload (crafted e2-air-2v2, frame 13074).
+#[test]
+fn a_shockwave_from_a_shared_reload_victim_resets_its_weapons_to_the_shot_delay() {
+    with_game(|list, ctx, human, computer| {
+        let human_team = ctx.players.players[human].default_team.unwrap();
+        let computer_team = ctx.players.players[computer].default_team.unwrap();
+        let lab = spawn(list, ctx, b"UpgradeLab", human_team, [80.0, 80.0, 0.0]);
+        on_build_complete(list, lab, ctx).unwrap();
+
+        let shared = spawn(
+            list,
+            ctx,
+            b"SharedBattery",
+            computer_team,
+            [150.0, 100.0, 0.0],
+        );
+        let own = spawn(list, ctx, b"OwnBattery", computer_team, [400.0, 100.0, 0.0]);
+        let shared_buster = spawn(list, ctx, b"BusterDelayed", human_team, [100.0, 100.0, 0.0]);
+        let own_buster = spawn(list, ctx, b"BusterDelayed", human_team, [350.0, 100.0, 0.0]);
+        run_idle_init(list, ctx);
+        set_current_victim(list, shared_buster, shared);
+        set_current_victim(list, own_buster, own);
+        run_frames(list, ctx);
+
+        let held = ctx.frame + 60;
+        hold_battery_fire(list, shared, held);
+        hold_battery_fire(list, own, held);
+        attempt_damage(list, ctx, shared_buster, &lethal("NORMAL")).unwrap();
+        attempt_damage(list, ctx, own_buster, &lethal("NORMAL")).unwrap();
+
+        // 300 ms between shots is 9 frames: the shared set's weapons follow
+        // the thrown away weapon, the other set's keep their own wait.
+        let delayed = ctx.frame + 9;
+        assert_eq!(
+            battery_timers(list, shared),
+            vec![(delayed, WeaponStatus::ReloadingClip); 2]
+        );
+        assert_eq!(
+            battery_timers(list, own),
+            vec![(held, WeaponStatus::ReloadingClip); 2]
+        );
     });
 }
