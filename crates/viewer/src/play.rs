@@ -2167,7 +2167,8 @@ impl Camera {
         (self.height * 30.0).max(5000.0)
     }
 
-    fn view_proj(&self, view: &View) -> [f32; 16] {
+    /// The tactical view's projection to its own clip space.
+    fn tactical_proj(&self, view: &View) -> [f32; 16] {
         let look = crate::view_fx::shaken_view(
             &look_at(view.eye, view.target, [0.0, 0.0, 1.0]),
             self.shaker,
@@ -2179,6 +2180,17 @@ impl Camera {
             self.far(),
         );
         mul(&proj, &look)
+    }
+
+    /// The projection to the screen's clip space: the tactical view's
+    /// (the 50 degree horizontal field of view over the view's own
+    /// aspect, `W3DView::setHeight`), in a viewport of the screen's top
+    /// `view.height` rows.
+    fn view_proj(&self, view: &View, screen_height: f32) -> [f32; 16] {
+        mul(
+            &tactical_viewport(view.height, screen_height),
+            &self.tactical_proj(view),
+        )
     }
 
     /// The camera's right and up directions in the world, for the
@@ -2524,7 +2536,7 @@ impl PanBlur {
             FilterDraw::Pan { factor } => {
                 let delta = match (camera, view, last, at) {
                     (Some(c), Some(v), Some(from), Some(to)) => {
-                        let vp = c.view_proj(&v);
+                        let vp = c.tactical_proj(&v);
                         match (project(&vp, from), project(&vp, to)) {
                             (Some(a), Some(b)) => [b[0] - a[0], b[1] - a[1]],
                             _ => [0.0; 2],
@@ -2581,6 +2593,32 @@ impl PanBlur {
 
 /// `CameraClass::Project`: a world point's normalized screen position,
 /// none outside the frustum.
+/// The tactical view's height on a `screen_height` screen: `ShowControlBar`
+/// and `ControlBar::setDefaultControlBarConfig` set it to
+/// `(Int)(TheDisplay->getHeight() * 0.80f)` while the control bar shows;
+/// `HideControlBar` (the letterbox) gives it the whole screen.
+fn tactical_height(screen_height: f32, bar_shown: bool) -> f32 {
+    if bar_shown {
+        (screen_height * 0.80).floor().max(1.0)
+    } else {
+        screen_height
+    }
+}
+
+/// `CameraClass::Set_Viewport` of a view `rows` high from the top of a
+/// `screen_height` screen: the view's clip y (-1 at its bottom, 1 at its
+/// top) to the screen's.
+fn tactical_viewport(rows: f32, screen_height: f32) -> [f32; 16] {
+    let share = rows / screen_height.max(1.0);
+    let mut m = [0.0; 16];
+    m[0] = 1.0;
+    m[5] = share;
+    m[13] = 1.0 - share;
+    m[10] = 1.0;
+    m[15] = 1.0;
+    m
+}
+
 fn project(view_proj: &[f32; 16], p: [f32; 3]) -> Option<[f32; 2]> {
     let m = view_proj;
     let clip = [0, 1, 2, 3].map(|r| m[r] * p[0] + m[4 + r] * p[1] + m[8 + r] * p[2] + m[12 + r]);
@@ -2781,10 +2819,19 @@ impl App {
         event_loop.exit();
     }
 
+    /// The tactical view: the screen's width, and its height less the
+    /// control bar's while the bar shows.
     fn view(&self) -> Option<View> {
         let (renderer, camera) = (self.renderer.as_ref()?, self.camera.as_ref()?);
         let (w, h) = renderer.size();
-        Some(camera.view(w as f32, h.max(1) as f32))
+        let bar_shown = !self.script_ui.control_bar_hidden();
+        Some(camera.view(w as f32, tactical_height(h.max(1) as f32, bar_shown)))
+    }
+
+    /// The screen (the window), which the HUD covers.
+    fn screen_size(&self) -> [f32; 2] {
+        let (w, h) = self.renderer.as_ref().map_or((1, 1), |r| r.size());
+        [w as f32, h.max(1) as f32]
     }
 
     /// `InGameUI::message`: the label's string from the CSF, `%s` and
@@ -4671,7 +4718,20 @@ impl App {
     /// The HUD: resources, health bars, the placement footprint and the
     /// command bar.
     fn hud_frame(&mut self, view: &View, view_proj: &[f32; 16], srgb: bool) -> HudFrame {
-        let mut frame = HudFrame::new(view.width, view.height, srgb);
+        // The HUD covers the screen; the tactical view only its top rows
+        // while the control bar shows. Below the view's viewport nothing
+        // 3D is drawn: the cleared back buffer shows under the bar.
+        let screen_wh = self.screen_size();
+        let mut frame = HudFrame::new(screen_wh[0], screen_wh[1], srgb);
+        if view.height < screen_wh[1] {
+            frame.rect(
+                0.0,
+                view.height,
+                screen_wh[0],
+                screen_wh[1] - view.height,
+                [0.0, 0.0, 0.0, 1.0],
+            );
+        }
         // `InGameUI::m_mousedOverDrawableID`: the object under the cursor
         // while the left button is up and no window is under it
         // (`SelectionTranslator`'s `MSG_MOUSEOVER_DRAWABLE_HINT`).
@@ -4708,7 +4768,7 @@ impl App {
         };
         // The scripts' fade covers the 3D view, under the interface.
         self.script_ui
-            .draw_fade(&mut frame, view.width, view.height);
+            .draw_fade(&mut frame, screen_wh[0], screen_wh[1]);
         if let Some(answer) = self.placement_answer() {
             let [r, g, b] = placement::tint(answer.legal);
             frame.world_quad(view_proj, answer.footprint, [r, g, b, 0.35]);
@@ -4820,7 +4880,7 @@ impl App {
         // general's button go.
         let bar_shown = !self.script_ui.control_bar_hidden();
         if bar_shown {
-            controlbar::draw_resources(&mut frame, view.width, latest.money);
+            controlbar::draw_resources(&mut frame, screen_wh[0], latest.money);
         }
         // `W3DPowerDraw`: the scheme's `PowerWindow`, its `PowerBarUL`/`LR`
         // scaled to the display (`ControlBarScheme::init`), along the top
@@ -4828,7 +4888,7 @@ impl App {
         // backdrop, so a dark frame stands in for the one under it, left out
         // with no power at all (a GLA player's bar shows nothing).
         if let Some(bar) = latest.power_bar.as_ref().filter(|_| bar_shown) {
-            let (pos, size) = bar.window([view.width, view.height]);
+            let (pos, size) = bar.window([screen_wh[0], screen_wh[1]]);
             let [x, y, w, h] = [pos[0], pos[1], size[0], size[1]].map(|v| v as f32);
             if latest.power != (0, 0) {
                 frame.rect(x - 2.0, y - 2.0, w + 4.0, h + 4.0, [0.05, 0.06, 0.08, 0.8]);
@@ -4845,19 +4905,19 @@ impl App {
                     [x, y + h + 6.0],
                     &power_name,
                     &description,
-                    view.width,
+                    screen_wh[0],
                 );
             }
         }
         self.layout = match latest.bar.as_ref().filter(|_| bar_shown) {
             Some(bar) => {
-                let layout = controlbar::layout(bar, view.width, view.height);
+                let layout = controlbar::layout(bar, screen_wh[0], screen_wh[1]);
                 let hover = controlbar::hit(&layout, self.cursor);
                 controlbar::draw(&mut frame, bar, &layout, hover);
                 // `commandButtonTooltip`: the hovered button's popup.
                 if let Some(Hit::Button(i)) = hover {
                     if let Some(tip) = bar.buttons.get(i).and_then(|b| self.tooltip(b)) {
-                        controlbar::draw_tooltip(&mut frame, &layout, i, &tip, view.width);
+                        controlbar::draw_tooltip(&mut frame, &layout, i, &tip, screen_wh[0]);
                     }
                 }
                 layout
@@ -4865,7 +4925,7 @@ impl App {
             None => Layout::default(),
         };
         // The radar.
-        let panel = radar::panel(self.extent, view.height);
+        let panel = radar::panel(self.extent, screen_wh[1]);
         let blips: Vec<Blip> = latest
             .objects
             .iter()
@@ -4893,8 +4953,8 @@ impl App {
             self.generals.draw(
                 &mut frame,
                 latest.generals.as_ref(),
-                view.width,
-                view.height,
+                screen_wh[0],
+                screen_wh[1],
                 self.cursor,
             );
         } else {
@@ -4915,7 +4975,7 @@ impl App {
                     &self.tip_style,
                     tip,
                     self.cursor,
-                    [view.width, view.height],
+                    [screen_wh[0], screen_wh[1]],
                     now_ms,
                 );
             }
@@ -4924,15 +4984,15 @@ impl App {
         // popup, then the display's letterbox over them.
         self.script_ui.draw_text(
             &mut frame,
-            view.width,
-            view.height,
+            screen_wh[0],
+            screen_wh[1],
             latest.frame,
             &latest.counters,
         );
         self.script_ui
-            .draw_popup(&mut frame, view.width, view.height);
+            .draw_popup(&mut frame, screen_wh[0], screen_wh[1]);
         self.script_ui
-            .draw_letterbox(&mut frame, view.width, view.height);
+            .draw_letterbox(&mut frame, screen_wh[0], screen_wh[1]);
         let score_shown =
             (latest.outcome.is_some() || latest.exited) && lock(&self.shared.status).grace_done;
         if let (true, Some(screen)) = (score_shown, latest.score_screen.as_deref()) {
@@ -4941,8 +5001,8 @@ impl App {
                 &mut frame,
                 screen,
                 &latest.scores,
-                view.width,
-                view.height,
+                screen_wh[0],
+                screen_wh[1],
                 label.as_deref(),
             );
         } else if let Some(outcome) = latest.outcome {
@@ -4950,14 +5010,14 @@ impl App {
                 &mut frame,
                 outcome,
                 latest.end_screen.as_deref(),
-                view.width,
-                view.height,
+                screen_wh[0],
+                screen_wh[1],
                 latest.frame / 30,
             );
         }
         // The quit menu, the options and their message boxes over it all.
         self.menus
-            .draw(&mut frame, view.width, view.height, self.cursor);
+            .draw(&mut frame, screen_wh[0], screen_wh[1], self.cursor);
         frame
     }
 
@@ -5291,7 +5351,7 @@ impl App {
         let (Some(view), Some(camera)) = (self.view(), self.camera) else {
             return Ok(());
         };
-        let view_proj = camera.view_proj(&view);
+        let view_proj = camera.view_proj(&view, self.screen_size()[1]);
         self.update_cursor();
         crate::audio::set_camera(
             [camera.target[0], camera.target[1], camera.ground],
@@ -6348,5 +6408,68 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         }
         Some(Some(Err(report))) => Err(io::Error::other(format!("autotest failed: {report}"))),
         Some(None) => Err(io::Error::other("autotest failed: quit before it finished")),
+    }
+}
+
+#[cfg(test)]
+mod tactical_view_tests {
+    use super::{project, tactical_height, Camera};
+
+    fn camera() -> Camera {
+        Camera {
+            target: [500.0, 400.0],
+            height: 310.0,
+            yaw: 0.0,
+            pitch: 37.5f32.to_radians(),
+            ground: 20.0,
+            fx_pitch: 1.0,
+            shake: [0.0; 2],
+            shaker: [0.0; 3],
+        }
+    }
+
+    #[test]
+    fn the_control_bar_leaves_the_tactical_view_the_top_80_percent() {
+        // `(Int)(768 * 0.80f)`.
+        assert_eq!(tactical_height(768.0, true), 614.0);
+        assert_eq!(tactical_height(600.0, true), 480.0);
+        assert_eq!(tactical_height(768.0, false), 768.0);
+    }
+
+    /// The renderer's matrix, the HUD's projection and picking agree: a
+    /// world point lands on the same screen pixel through each, inside
+    /// the view's rows, and the pick ray through that pixel passes it.
+    #[test]
+    fn drawing_projection_and_picking_share_the_tactical_view() {
+        let (w, h) = (1024.0, 768.0);
+        let camera = camera();
+        let view = camera.view(w, tactical_height(h, true));
+        let vp = camera.view_proj(&view, h);
+        for p in [
+            [500.0, 400.0, 20.0],
+            [420.0, 520.0, 20.0],
+            [650.0, 330.0, 60.0],
+        ] {
+            let ndc = project(&vp, p).expect("on screen");
+            let px = [(ndc[0] + 1.0) / 2.0 * w, (1.0 - ndc[1]) / 2.0 * h];
+            let by_view = view.project(p).expect("in the view");
+            assert!(
+                (px[0] - by_view[0]).abs() < 0.05 && (px[1] - by_view[1]).abs() < 0.05,
+                "{px:?} {by_view:?}"
+            );
+            assert!(px[1] < 614.0, "{px:?}");
+            let ray = view.ray(px[0], px[1]);
+            let d = [0, 1, 2].map(|i| p[i] - ray.origin[i]);
+            let along: f32 = (0..3).map(|i| d[i] * ray.dir[i]).sum();
+            let off: f32 = (0..3)
+                .map(|i| (d[i] - ray.dir[i] * along).powi(2))
+                .sum::<f32>()
+                .sqrt();
+            assert!(off < 0.05, "{off}");
+        }
+        // The look-at point sits at the middle of the view's rows, not
+        // the screen's.
+        let ndc = project(&vp, [500.0, 400.0, 20.0]).expect("on screen");
+        assert!(((1.0 - ndc[1]) / 2.0 * h - 307.0).abs() < 0.05, "{ndc:?}");
     }
 }
