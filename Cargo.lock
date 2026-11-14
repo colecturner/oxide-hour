@@ -715,6 +715,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "iron-dunes-net"
+version = "0.1.0"
+dependencies = [
+ "iron-dunes-formats",
+]
+
+[[package]]
 name = "iron-dunes-tools"
 version = "0.1.0"
 dependencies = [
@@ -723,6 +730,7 @@ dependencies = [
  "iron-dunes-formats",
  "iron-dunes-logic",
  "iron-dunes-map",
+ "iron-dunes-net",
 ]
 
 [[package]]
@@ -734,6 +742,7 @@ dependencies = [
  "iron-dunes-formats",
  "iron-dunes-logic",
  "iron-dunes-map",
+ "iron-dunes-net",
  "iron-dunes-tools",
  "pollster",
  "softbuffer",
