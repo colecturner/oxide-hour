@@ -129,6 +129,8 @@ pub struct Part {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Model {
     pub parts: Vec<Part>,
+    /// The meshes that cast a volume shadow, kept by the library.
+    pub shadow: Vec<crate::shadow::ShadowMesh>,
 }
 
 /// A texture decoded with its mip levels (RGBA8, top row first).
@@ -434,6 +436,8 @@ pub struct ModelLibrary {
     emitters: Vec<EmitterDef>,
     /// Each model's object-space box (centre, half extents), by model id.
     bounds: Vec<([f32; 3], [f32; 3])>,
+    /// Each model's volume shadow geometry, by model id.
+    shadows: Vec<Vec<crate::shadow::ShadowMesh>>,
     /// Animations by upper-case `HIERARCHY.ANIMATION` name.
     animation_names: HashMap<Vec<u8>, u32>,
     animations: Vec<Animation>,
@@ -516,6 +520,7 @@ impl ModelLibrary {
             emitter_names: HashMap::new(),
             emitters: Vec::new(),
             bounds: Vec::new(),
+            shadows: Vec::new(),
             animation_names: HashMap::new(),
             animations: Vec::new(),
             models: HashMap::new(),
@@ -832,6 +837,10 @@ impl ModelLibrary {
 
     /// The model's object-space box (`Get_Obj_Space_Bounding_Box`):
     /// centre and half extents.
+    pub fn shadow(&self, model: u32) -> &[crate::shadow::ShadowMesh] {
+        self.shadows.get(model as usize).map_or(&[], Vec::as_slice)
+    }
+
     pub fn bounds(&self, model: u32) -> ([f32; 3], [f32; 3]) {
         self.bounds
             .get(model as usize)
@@ -956,10 +965,12 @@ impl ModelLibrary {
             return *id;
         }
         let built = self.build(fs, choice);
-        let id = built.map(|(model, skeleton, muzzles)| {
+        let id = built.map(|(mut model, skeleton, muzzles)| {
             let id = self.skeletons.len() as u32;
             let bounds = self.object_box(&choice.model_name, &skeleton);
             self.bounds.push(bounds);
+            self.shadows.resize_with(id as usize, Vec::new);
+            self.shadows.push(std::mem::take(&mut model.shadow));
             self.skeletons.push(skeleton);
             self.muzzles.resize_with(id as usize, Vec::new);
             self.muzzles.push(muzzles);
@@ -1087,6 +1098,9 @@ impl ModelLibrary {
                 }
                 muzzles.push((bone, own));
             }
+            model
+                .shadow
+                .extend(crate::shadow::ShadowMesh::new(&mesh, bone));
             self.bake_mesh(
                 fs,
                 &mesh,

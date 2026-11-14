@@ -42,6 +42,7 @@ mod score;
 mod screen_filter;
 mod script_ui;
 mod setup;
+mod shadow;
 mod stealth_look;
 mod terrain3d;
 mod trees;

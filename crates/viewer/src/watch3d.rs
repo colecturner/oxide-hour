@@ -11,8 +11,7 @@ use crate::effects::{model_root, Effects};
 use crate::models::{Model, ModelInstance, ModelLibrary, Rows, Shown, TextureData};
 use crate::particles::{Shader as ParticleShader, Sprite};
 use crate::render3d::{
-    look_at, mul, perspective, BoxInstance, Decal, ObjectLights, Renderer, ShadowCaster, Shroud,
-    Streak,
+    look_at, mul, perspective, BoxInstance, Decal, ObjectLights, Renderer, Shroud, Streak,
 };
 use crate::terrain3d::{build_mesh, Atlas, Mesh, Tiles};
 use crate::visuals::VisualTextures;
@@ -117,15 +116,16 @@ struct DrawnFrame {
     sprites: Vec<Sprite>,
     shroud: Shroud,
     /// The terrain's scorches and tracks and the decal shadows; the volume
-    /// shadows' casters; tracers, streams and lasers.
+    /// shadows' triangles; tracers, streams and lasers.
     decals: Vec<Decal>,
-    casters: Vec<ShadowCaster>,
+    casters: Vec<[f32; 3]>,
     streaks: Vec<Streak>,
 }
 
 /// What a frame draws besides its objects, as `PlayScene::draw` and the
 /// replay's worker both lay it: the scorches and tracks, each drawn
-/// model's shadow (`models` and their `owners`), and the weapons' bands.
+/// model's shadow (`models` and their `owners`, posed in `palette`), and
+/// the weapons' bands.
 #[allow(clippy::too_many_arguments)]
 fn frame_extras(
     list: &ObjectList,
@@ -135,8 +135,10 @@ fn frame_extras(
     textures: &VisualTextures,
     models: &[ModelInstance],
     owners: &[usize],
-) -> (Vec<Decal>, Vec<ShadowCaster>, Vec<Streak>) {
+    palette: &[Rows],
+) -> (Vec<Decal>, Vec<[f32; 3]>, Vec<Streak>) {
     let (shadows, casters) = crate::visuals::shadows(list, ctx, models, owners, textures, library);
+    let casters = crate::shadow::volumes(ctx, &casters, library, palette);
     // The terrain's scorches and tracks, then the decal shadows.
     let mut decals = Vec::new();
     if let Some(terrain) = ctx.terrain {
@@ -1001,6 +1003,7 @@ fn run_logic(
                 &textures,
                 &drawn.models,
                 &drawn.owners,
+                &drawn.palette,
             );
             trees.draw(&library, &mut drawn.models, &mut drawn.palette);
             drawn.frame = frame;
@@ -1700,9 +1703,9 @@ pub(crate) struct PlayDrawn {
     pub(crate) palette: Vec<Rows>,
     pub(crate) sprites: Vec<Sprite>,
     pub(crate) shroud: Shroud,
-    /// Decal shadows, volume shadows' casters, and tracers and streams.
+    /// Decal shadows, volume shadows' triangles, and tracers and streams.
     pub(crate) decals: Vec<Decal>,
-    pub(crate) casters: Vec<ShadowCaster>,
+    pub(crate) casters: Vec<[f32; 3]>,
     pub(crate) streaks: Vec<Streak>,
     /// The object drawn by each of the first `owners.len()` models (the
     /// ghosts' models follow).
@@ -1843,6 +1846,7 @@ impl PlayScene {
             &self.textures,
             &drawn.models,
             &drawn.owners,
+            &drawn.palette,
         );
         // The ghost objects, as their drawables were when they fogged.
         for ghost in self.fog.drawn_ghosts() {

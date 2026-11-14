@@ -7,14 +7,15 @@
 //! - Shadows by the template's `ShadowType`: decals (`SHADOW_DECAL`,
 //!   `SHADOW_ALPHA_DECAL`, `SHADOW_ADDITIVE_DECAL`) as
 //!   `W3DProjectedShadowManager::queueDecal` lays them, `ShadowSizeX/Y` and
-//!   the offsets about the object, turned with it; volume and projected
-//!   shadows as the model pressed flat along the sun.
+//!   the offsets about the object, turned with it; volume shadows'
+//!   casters for [`crate::shadow`].
 //! - Tracers (`W3DTracerDraw`), lasers (`W3DLaserDraw`) and projectile streams
 //!   (`W3DProjectileStreamDraw`) as camera-facing bands.
 
 use crate::effects::Tracer;
 use crate::models::{ModelLibrary, Rows};
-use crate::render3d::{Decal, DecalBlend, DecalVertex, ShadowCaster, Streak};
+use crate::render3d::{Decal, DecalBlend, DecalVertex, Streak};
+use crate::shadow::Caster;
 use iron_dunes_data::module::{
     ModelConditionInfo, ModuleData, W3DModelDrawModuleData, W3DProjectileStreamDrawModuleData,
 };
@@ -25,8 +26,6 @@ use std::collections::HashMap;
 /// `ShadowType` bits (`TheShadowNames`).
 const SHADOW_DECAL: u8 = 0x01;
 const SHADOW_VOLUME: u8 = 0x02;
-const SHADOW_PROJECTION: u8 = 0x04;
-const SHADOW_DYNAMIC_PROJECTION: u8 = 0x08;
 const SHADOW_ALPHA_DECAL: u8 = 0x20;
 const SHADOW_ADDITIVE_DECAL: u8 = 0x40;
 
@@ -258,19 +257,26 @@ fn decal_shadow(
     })
 }
 
-/// Each drawn model's shadow: a decal per object with a decal type, a
-/// flattened model per model of one with a volume or projected type.
-pub fn shadows(
+/// Each drawn model's shadow (`W3DShadowManager::addShadow`): a decal per
+/// object with a decal type, and a volume caster per model of one whose
+/// type is exactly `SHADOW_VOLUME`. Any other type draws none here: the
+/// projected texture shadows of `SHADOW_PROJECTION` are not ported.
+pub fn shadows<'a>(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
-    models: &[crate::models::ModelInstance],
+    models: &'a [crate::models::ModelInstance],
     owners: &[usize],
     textures: &VisualTextures,
     library: &crate::models::ModelLibrary,
-) -> (Vec<Decal>, Vec<ShadowCaster>) {
+) -> (Vec<Decal>, Vec<Caster<'a>>) {
     let mut decals = Vec::new();
     let mut casters = Vec::new();
     let mut last = None;
+    let immobile = 1u128
+        << iron_dunes_data::thing::KIND_OF_NAMES
+            .iter()
+            .position(|kind| *kind == "IMMOBILE")
+            .expect("a KindOf name");
     for (m, &index) in models.iter().zip(owners) {
         let o = &list.objects[index];
         let t = &ctx.things.templates[o.template];
@@ -283,13 +289,11 @@ pub fn shadows(
                     decals.extend(decal_shadow(ctx, o, &rows, texture, extent));
                 }
             }
-        } else if t.shadow_type & (SHADOW_VOLUME | SHADOW_PROJECTION | SHADOW_DYNAMIC_PROJECTION)
-            != 0
-        {
-            casters.push(ShadowCaster {
-                model: m.model,
-                bone_base: m.bone_base,
-                ground: ground(ctx, o.position[0], o.position[1]),
+        } else if t.shadow_type == SHADOW_VOLUME {
+            casters.push(Caster {
+                instance: m,
+                size_x: t.shadow_size_x,
+                immobile: t.kind_of & immobile != 0,
             });
         }
         last = Some(index);
