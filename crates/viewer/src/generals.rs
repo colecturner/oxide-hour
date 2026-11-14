@@ -869,18 +869,12 @@ fn fit(label: &str, chars: usize) -> String {
     label.to_uppercase().chars().take(chars).collect()
 }
 
-/// `GadgetButtonDrawInverseClock`: the uncharged share dark, from the top.
+/// A shortcut that is not ready: `getCommandAvailability`'s
+/// `GadgetButtonDrawInverseClock` in `BuildUpClockColor` over what is left
+/// to charge, as the command bar draws it; retail writes no percentage.
 fn clock(frame: &mut HudFrame, r: [f32; 4], done: f32) {
     let left = (1.0 - done).clamp(0.0, 1.0);
-    frame.rect(r[0], r[1], r[2], r[3] * left, [0.0, 0.0, 0.0, 0.6]);
-    let text = format!("{:.0}%", done * 100.0);
-    frame.text(
-        r[0] + 3.0,
-        r[1] + r[3] - 11.0,
-        1.0,
-        &text,
-        [0.8, 0.9, 1.0, 1.0],
-    );
+    frame.rect(r[0], r[1], r[2], r[3] * left, [0.0, 0.0, 0.0, 160.0 / 255.0]);
 }
 
 fn button_face(
