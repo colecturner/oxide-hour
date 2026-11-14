@@ -141,7 +141,7 @@ impl PlayAudio {
     pub fn script_sounds(&mut self, sounds: &[crate::script_ui::ScriptSound], local: usize) {
         for sound in sounds {
             if sound.music {
-                self.engine.set_music_track(&sound.event);
+                self.engine.set_music_track(&sound.event, sound.fade);
             } else if !self.silent {
                 self.engine
                     .play_owned(&sound.event, sound.at, None, Some(local));

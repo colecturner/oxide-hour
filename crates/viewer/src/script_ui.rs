@@ -276,8 +276,11 @@ pub enum ScriptEvent {
 pub struct ScriptSound {
     pub event: Vec<u8>,
     pub at: Option<[f32; 3]>,
-    /// `doMusicTrackChange`'s new track.
+    /// `doMusicTrackChange`'s new track, and whether the old one fades
+    /// out (`AHSV_StopTheMusicFade`). Its fade in (`setShouldFade`) is
+    /// never read by retail's audio.
     pub music: bool,
+    pub fade: bool,
 }
 
 /// `TheTerrainLogic->getWaypointByName`: the first of that name.
@@ -539,6 +542,7 @@ pub fn resolve(
                     event: string(0),
                     at: None,
                     music: false,
+                    fade: false,
                 });
                 let mut label = b"DIALOGEVENT:".to_vec();
                 label.extend_from_slice(&string(0));
@@ -550,6 +554,7 @@ pub fn resolve(
                     event: string(0),
                     at: None,
                     music: true,
+                    fade: int(1) != 0,
                 });
                 None
             }
@@ -558,6 +563,7 @@ pub fn resolve(
                     event: string(0),
                     at: None,
                     music: false,
+                    fade: false,
                 });
                 None
             }
@@ -567,6 +573,7 @@ pub fn resolve(
                         event: string(0),
                         at: Some(w.location),
                         music: false,
+                        fade: false,
                     });
                 }
                 None

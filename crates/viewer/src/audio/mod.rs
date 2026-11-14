@@ -193,6 +193,9 @@ pub struct AudioEngine {
     fire_loops: HashMap<ObjectId, u64>,
     ambients: HashMap<ObjectId, Ambient>,
     music: Option<Music>,
+    /// `m_fadingAudio`: the music fading out, its gain and the frames
+    /// it has faded.
+    fading: Vec<(u64, f32, u32)>,
     /// The local (or observed) player whose ears decide what plays
     /// (`shouldPlayLocally`, the shroud test); `None` hears everything.
     local: Option<usize>,
@@ -230,6 +233,7 @@ impl AudioEngine {
             fire_loops: HashMap::new(),
             ambients: HashMap::new(),
             music: None,
+            fading: Vec::new(),
             local: None,
             shroud_query: None,
             view: None,
@@ -312,12 +316,25 @@ impl AudioEngine {
         count
     }
 
-    /// `doMusicTrackChange`: the music playing stops (`AHSV_StopTheMusic`;
-    /// the fade out is not here) and `track` plays, looping as an
-    /// `AT_Music` stream does.
-    pub fn set_music_track(&mut self, track: &[u8]) {
+    /// `doMusicTrackChange`: the music playing stops (`AHSV_StopTheMusic`)
+    /// or, with `fade`, fades out (`AHSV_StopTheMusicFade`), no longer the
+    /// music; `track` plays, looping as an `AT_Music` stream does.
+    pub fn set_music_track(&mut self, track: &[u8], fade: bool) {
         if let Some(handle) = self.music.as_ref().map(|m| m.handle).filter(|&h| h != 0) {
-            self.stop(handle);
+            if fade {
+                let mut gain = None;
+                self.with_mixers(|m| {
+                    if let Some(v) = m.voices.iter().find(|v| v.handle == handle) {
+                        gain.get_or_insert(v.gain);
+                    }
+                });
+                match gain {
+                    Some(gain) => self.fading.push((handle, gain, 0)),
+                    None => self.stop(handle),
+                }
+            } else {
+                self.stop(handle);
+            }
         }
         self.music = Some(Music {
             tracks: vec![track.to_vec()],
@@ -849,8 +866,32 @@ impl AudioEngine {
         self.eva_watch.last_radar_event()
     }
 
+    /// `processFadingList`: each fading track a frame quieter, down to
+    /// nothing over `TimeToFadeAudio`'s frames, then stopped.
+    fn process_fading(&mut self) {
+        let frames = self.bank.events.settings.fade_audio_frames;
+        let mut fading = std::mem::take(&mut self.fading);
+        fading.retain_mut(|(handle, gain, faded)| {
+            let handle = *handle;
+            if *faded >= frames {
+                self.stop(handle);
+                return false;
+            }
+            *faded += 1;
+            let volume = *gain * (1.0 - *faded as f32 / frames as f32);
+            self.with_mixers(|m| {
+                if let Some(v) = m.voices.iter_mut().find(|v| v.handle == handle) {
+                    v.gain = volume;
+                }
+            });
+            true
+        });
+        self.fading = fading;
+    }
+
     /// Advances the recording by one logic frame.
     pub fn end_frame(&mut self) {
+        self.process_fading();
         let block = self.recording.is_some();
         self.update_music(block);
         if let Some((path, m, samples)) = &mut self.recording {
@@ -970,7 +1011,7 @@ mod tests {
             return;
         };
         // Silence60.mp3: a minute long.
-        engine.set_music_track(b"Game_Silent");
+        engine.set_music_track(b"Game_Silent", false);
         engine.end_frame();
         assert_eq!(engine.music_status(), Some((b"Game_Silent".to_vec(), 0)));
         let mut frames = 1;
@@ -979,6 +1020,17 @@ mod tests {
             frames += 1;
         }
         assert!((1790..=1830).contains(&frames), "{frames}");
+        // A change that fades the track out: it fades over the settings'
+        // frames, no longer the music, while the new one plays.
+        engine.set_music_track(b"Game_Silent", true);
+        engine.end_frame();
+        let frames = engine.bank.events.settings.fade_audio_frames;
+        assert_eq!(engine.fading.len(), 1);
+        for _ in 0..frames {
+            engine.end_frame();
+        }
+        assert!(engine.fading.is_empty());
+        assert_eq!(engine.music_status(), Some((b"Game_Silent".to_vec(), 0)));
         assert_eq!(engine.finish().unwrap(), None);
     }
 
