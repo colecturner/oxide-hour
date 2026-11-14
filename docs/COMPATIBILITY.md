@@ -9618,6 +9618,13 @@ validation are not ported.
      was already id 0 at 11634 with its build timestamp 1113 unchanged, so
      the rebuild delay had long expired, where the port's entry still held
      the captured building until 11634 and waited to 12535.
+323. **`AISkirmishPlayer::doBaseBuilding` caps the running structure timer
+     at 90 frames** (ea-AISkirmishPlayer.cpp:881-883; retail 0x76d170, with
+     the cap at 0x76d19f-0x76d1a4). The port used AIPlayer's version for
+     skirmish AIs. Test: skirmish_build_process.rs
+     `a_skirmish_ai_caps_its_structure_timer_at_three_seconds`, covering
+     both the skirmish (90) and campaign (149) cases. On its own this did
+     not move e3, and nothing regressed.
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from

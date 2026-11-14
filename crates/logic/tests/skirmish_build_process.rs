@@ -581,6 +581,9 @@ fn a_missing_dozer_while_under_powered_queues_exactly_one() {
 
 #[test]
 fn one_frame_builds_at_most_one_entry_and_updates_the_structure_timer() {
+    // Priority entries: `canMakeUnit(dozer, bldgPlan)` is asked about the
+    // plan chosen so far (retail 0x76ba2d), so with none chosen an ordinary
+    // entry is never taken.
     with_skirmish_game(
         vec![
             entry(b"Barracks", [100.0, 100.0, 0.0], true, true, 1),
@@ -624,8 +627,27 @@ fn one_frame_builds_at_most_one_entry_and_updates_the_structure_timer() {
     );
 }
 
+// `AISkirmishPlayer::doBaseBuilding` (retail 0x76d170) caps the running
+// structure timer at 3 seconds (0x76d19f-0x76d1a4); `AIPlayer`'s does not.
+// e3-stealth-garrison-ffa3's player 4 rebuilt at 11815, not 11874.
+#[test]
+fn a_skirmish_ai_caps_its_structure_timer_at_three_seconds() {
+    for (skirmish, expected) in [(true, 90), (false, 149)] {
+        with_skirmish_game(vec![], skirmish, |list, ctx, computer| {
+            let ai = ctx.players.players[computer].ai.as_mut().unwrap();
+            ai.ready_to_build_structure = false;
+            ai.structure_timer = 150;
+            update_objects(list, ctx).unwrap();
+            let ai = ctx.players.players[computer].ai.as_ref().unwrap();
+            assert_eq!(ai.structure_timer, expected, "skirmish {skirmish}");
+            assert!(!ai.ready_to_build_structure);
+        });
+    }
+}
+
 #[test]
 fn a_destroyed_entry_waits_out_the_rebuild_delay() {
+    // A priority entry, for the reason above.
     with_skirmish_game(
         vec![entry(b"Barracks", [100.0, 100.0, 0.0], true, true, 1)],
         true,

@@ -1404,6 +1404,10 @@ fn do_upgrades_and_skills(
 
 /// `AIPlayer::doBaseBuilding`: the structure timer runs down until ready,
 /// and every two seconds a ready player processes its build list.
+/// `AISkirmishPlayer::doBaseBuilding` (retail 0x76d170) is the same but
+/// caps the running structure timer at three seconds (0x76d19f-0x76d1a4),
+/// so a skirmish AI waits at most 90 frames between structures whatever
+/// its `StructureSeconds`.
 fn do_base_building(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1412,12 +1416,16 @@ fn do_base_building(
     if !ctx.players.players[player].can_build_base {
         return Ok(());
     }
+    let skirmish = is_skirmish_ai(ctx, player);
     let ai = ai_player(ctx, player);
     if !ai.ready_to_build_structure {
         ai.structure_timer -= 1;
         if ai.structure_timer <= 0 {
             ai.ready_to_build_structure = true;
             ai.build_delay = 0;
+        }
+        if skirmish && ai.structure_timer > 3 * LOGICFRAMES_PER_SECOND {
+            ai.structure_timer = 3 * LOGICFRAMES_PER_SECOND;
         }
     }
     ai.build_delay -= 1;
