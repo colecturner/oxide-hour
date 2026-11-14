@@ -4988,7 +4988,14 @@ impl App {
             if let (Some(percent), false) = (o.construction, o.sold) {
                 if let Some(px) = view.project(o.geometry_center) {
                     let text = icons::construct_text(&construct_format, percent);
-                    icons::draw_construct_percent(&mut frame, icons::screen_pixel(px), &text, 1.5);
+                    // `DrawableCaptionFont`: Arial 10, adjusted.
+                    let scale = crate::font::adjusted_point_scale(10, screen_wh[0]);
+                    icons::draw_construct_percent(
+                        &mut frame,
+                        icons::screen_pixel(px),
+                        &text,
+                        scale,
+                    );
                 }
             }
             // The icons below draw only on the living (and `health_box`
@@ -5162,7 +5169,9 @@ impl App {
                     .csf(b"GUI:ControlBarMoneyDisplay")
                     .unwrap_or_else(|| "$ %d".into());
                 let text = format.replacen("%d", &latest.money.to_string(), 1);
-                let scale = 1.2 * sh / 600.0;
+                // The window's `HEADERTEMPLATE = "LabelSmall"`: Arial 8,
+                // through `adjustFontSize`.
+                let scale = crate::font::adjusted_point_scale(8, sw);
                 let tw = HudFrame::text_width(&text, scale);
                 let (tx, ty) = (x + (w - tw) / 2.0, y + (h - 7.0 * scale) / 2.0);
                 frame.text(tx + 1.0, ty + 1.0, scale, &text, [0.0, 0.0, 0.0, 1.0]);

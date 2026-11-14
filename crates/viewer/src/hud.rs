@@ -332,7 +332,7 @@ impl HudFrame {
             let (aw, ah) = (atlas.width as f32, atlas.height as f32);
             // Whole pixels for the baseline keep the glyphs sharp.
             let baseline = (y + face.cap * s).round();
-            let mut pen = x;
+            let mut pen = x.round();
             let mut last = None;
             for c in text.chars() {
                 if let Some(p) = last {

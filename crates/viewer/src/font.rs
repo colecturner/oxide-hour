@@ -12,9 +12,15 @@ use std::sync::OnceLock;
 /// The HUD texture id the atlas goes to.
 pub const FONT_TEXTURE: u32 = 0xFFFF_0001;
 
-/// The sizes rasterised, in pixels per em. 16 is a 12 point font's
-/// (`FontCharsClass`'s `-MulDiv(point size, 96, 72)` pixel height).
-const SIZES: [f32; 9] = [9.0, 11.0, 13.0, 15.0, 16.0, 18.0, 22.0, 28.0, 36.0];
+/// The sizes rasterised, in whole pixels per em: retail sets each font
+/// at its own size (`FontCharsClass::Create_GDI_Font`), never scaled.
+const SIZES: std::ops::RangeInclusive<u32> = 8..=40;
+
+/// Arial's `gasp` table, which GDI's `ANTIALIASED_QUALITY` follows: from 9
+/// to 16 pixels per em the glyphs are drawn without grey levels.
+fn monochrome(px: u32) -> bool {
+    (9..=16).contains(&px)
+}
 
 const ATLAS_WIDTH: u32 = 1024;
 
@@ -31,7 +37,9 @@ pub struct Glyph {
 /// The glyphs of one size.
 #[derive(Debug, Default)]
 pub struct Face {
-    /// Its pixels per em.
+    /// Its size in pixels per em.
+    pub px: u32,
+    /// The same, as a real.
     pub em: f32,
     /// The ascent above the baseline, whole pixels as GDI gives it.
     pub ascent: f32,
@@ -53,8 +61,8 @@ pub struct Atlas {
 }
 
 impl Atlas {
-    /// The face whose capitals are nearest `cap` pixels, and the scale
-    /// from it to that height.
+    /// The face whose capitals are nearest `cap` pixels, set at its own
+    /// size (a scale of 1) so each texel lands on one pixel.
     pub fn face_for(&self, cap: f32) -> Option<(&Face, f32)> {
         let face = self.faces.iter().min_by(|a, b| {
             (a.cap - cap)
@@ -62,7 +70,7 @@ impl Atlas {
                 .partial_cmp(&(b.cap - cap).abs())
                 .unwrap_or(std::cmp::Ordering::Equal)
         })?;
-        Some((face, cap / face.cap.max(1.0)))
+        Some((face, 1.0))
     }
 
     /// The face rasterised at `em` pixels per em, if one is.
@@ -92,6 +100,26 @@ impl Atlas {
     }
 }
 
+/// `HudFrame::text`'s scale for a font of `points` (`Create_GDI_Font`:
+/// `-MulDiv(points, 96, 72)` pixels per em), so the text takes that size's
+/// face; without the atlas, a 7-pixel capital per 7 pixels.
+pub fn point_scale(points: u32) -> f32 {
+    let em = (points * 96 + 36) / 72;
+    atlas()
+        .and_then(|a| a.faces.iter().find(|f| f.px == em))
+        .map_or(em as f32 * 0.716, |f| f.cap)
+        / 7.0
+}
+
+/// [`point_scale`] for an in-game font of `points` that retail sizes with
+/// `GlobalLanguage::adjustFontSize` (`Language.ini`'s
+/// `ResolutionFontAdjustment`, 0.7) on a screen `width` pixels wide.
+pub fn adjusted_point_scale(points: u32, width: f32) -> f32 {
+    let language = iron_dunes_data::language::GlobalLanguage::default();
+    let points = language.adjust_font_size(points as i32, width as i32);
+    point_scale(points.max(1) as u32)
+}
+
 /// The characters set: printable ASCII and Latin-1.
 fn charset() -> impl Iterator<Item = char> {
     (32u32..127).chain(160..256).filter_map(char::from_u32)
@@ -117,17 +145,24 @@ fn build(path: String, bytes: Vec<u8>) -> Option<Atlas> {
     // Rows of glyph cells, packed left to right.
     let mut cells: Vec<(u32, u32, Vec<f32>, u32, u32)> = Vec::new();
     let (mut x, mut y, mut row) = (1u32, 1u32, 0u32);
-    for px in SIZES {
-        let scaled = font.as_scaled(PxScale::from(px));
+    let units = font.units_per_em().unwrap_or(2048.0);
+    // The capital height in ems, from the H's outline.
+    let cap_em = font
+        .outline(font.glyph_id('H'))
+        .map_or(0.716, |o| (o.bounds.max.y - o.bounds.min.y).abs() / units);
+    for size in SIZES {
+        let px = size as f32;
+        let mono = monochrome(size);
+        // `PxScale` is the font's whole height; GDI's is its em.
+        let scale = PxScale::from(px * font.height_unscaled() / units);
+        let scaled = font.as_scaled(scale);
         let mut face = Face {
+            px: size,
             em: px,
             ascent: scaled.ascent().round(),
+            cap: px * cap_em,
             ..Face::default()
         };
-        let h = font.glyph_id('H').with_scale(PxScale::from(px));
-        face.cap = font
-            .outline_glyph(h)
-            .map_or(px * 0.716, |o| -o.px_bounds().min.y);
         let chars: Vec<char> = charset().collect();
         for &c in &chars {
             let id = font.glyph_id(c);
@@ -137,7 +172,7 @@ fn build(path: String, bytes: Vec<u8>) -> Option<Atlas> {
                 offset: [0.0; 2],
                 advance,
             };
-            if let Some(outline) = font.outline_glyph(id.with_scale(PxScale::from(px))) {
+            if let Some(outline) = font.outline_glyph(id.with_scale(scale)) {
                 let b = outline.px_bounds();
                 let (w, h) = (b.width().ceil() as u32, b.height().ceil() as u32);
                 if x + w + 1 > ATLAS_WIDTH {
@@ -148,6 +183,11 @@ fn build(path: String, bytes: Vec<u8>) -> Option<Atlas> {
                 let mut coverage = vec![0.0; (w * h) as usize];
                 outline.draw(|gx, gy, c| {
                     if gx < w && gy < h {
+                        let c = if mono {
+                            f32::from(u8::from(c >= 0.4))
+                        } else {
+                            c
+                        };
                         coverage[(gy * w + gx) as usize] = c;
                     }
                 });
