@@ -144,6 +144,7 @@ pub fn answer(
             opacity: 1.0,
             heat: 0.0,
             heat_only: false,
+            tint: [0.0; 3],
         });
     }
     Answer {

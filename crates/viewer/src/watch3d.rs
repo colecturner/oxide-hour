@@ -278,6 +278,8 @@ struct ClientData {
     /// `ClearAlpha`, `FogAlpha` and `ShroudAlpha`.
     shroud_levels: [u8; 3],
     particle_scale: f32,
+    /// `SelectionFlashSaturationFactor` and `SelectionFlashHouseColor`.
+    selection_flash: (f32, bool),
 }
 
 /// `GameData`'s camera fields from `Data\INI\Default\GameData.ini` and
@@ -300,6 +302,10 @@ fn camera_defaults(fs: &mut FileSystem) -> (CameraDefaults, ClientData) {
     let client = ClientData {
         shroud_levels: [g.clear_alpha, g.fog_alpha, g.shroud_alpha],
         particle_scale: g.particle_scale,
+        selection_flash: (
+            g.selection_flash_saturation_factor,
+            g.selection_flash_house_color,
+        ),
     };
     if !loaded || g.camera_pitch <= 0.0 || g.max_camera_height <= 0.0 {
         let camera = CameraDefaults {
@@ -312,6 +318,7 @@ fn camera_defaults(fs: &mut FileSystem) -> (CameraDefaults, ClientData) {
         let client = ClientData {
             shroud_levels: [255, 127, 0],
             particle_scale: 1.0,
+            selection_flash: (0.5, false),
         };
         return (camera, client);
     }
@@ -596,6 +603,7 @@ fn object_models(
             opacity: 1.0,
             heat: 0.0,
             heat_only: false,
+            tint: [0.0; 3],
         });
     }
     true
@@ -1693,6 +1701,12 @@ pub(crate) fn play_camera_defaults(fs: &mut FileSystem) -> [f32; 5] {
     [c.pitch, c.yaw, c.min_height, c.max_height, c.height]
 }
 
+/// `GameData`'s `SelectionFlashSaturationFactor` and
+/// `SelectionFlashHouseColor`.
+pub(crate) fn play_selection_flash(fs: &mut FileSystem) -> (f32, bool) {
+    camera_defaults(fs).1.selection_flash
+}
+
 pub(crate) fn play_water(map: &WorldHeightMap, ctx: &NewObjectContext<'_>) -> Vec<[f32; 3]> {
     water_triangles(map, ctx)
 }
@@ -1767,7 +1781,6 @@ pub(crate) struct PlayDrawn {
     pub(crate) streaks: Vec<Streak>,
     /// The object drawn by each of the first `owners.len()` models (the
     /// ghosts' models follow).
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) owners: Vec<usize>,
 }
 

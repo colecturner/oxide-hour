@@ -774,6 +774,10 @@ struct Loaders {
     chrome: Option<Option<Arc<crate::chrome::Chrome>>>,
     /// `--replay`: the client's selection, set by the start alone.
     replay_selection: Option<Option<Vec<ObjectId>>>,
+    /// `GameData`'s selection flash and each drawable's flash.
+    selection_flash: (f32, bool),
+    flashes: HashMap<ObjectId, TintEnvelope>,
+    was_selected: HashSet<ObjectId>,
     /// Each outcome's window, loaded when the game ends.
     end_screens: HashMap<Outcome, Option<Arc<endgame::EndScreen>>>,
     /// A single player mission: its scripts decide it, and its score
@@ -791,6 +795,123 @@ const STATUS_DETECTED: u128 = 1 << 17;
 const STATUS_IS_CARBOMB: u128 = 1 << 28;
 const STATUS_DISGUISED: u128 = 1 << 43;
 
+/// `Drawable::m_selectionFlashEnvelope`, a `TintEnvelope` with no
+/// sustain: from the current colour to the peak over the attack frames,
+/// then back to nothing by a quarter of the peak each update.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct TintEnvelope {
+    attack_rate: [f32; 3],
+    decay_rate: [f32; 3],
+    peak: [f32; 3],
+    current: [f32; 3],
+    /// 0 rest, 1 attack, 2 decay.
+    state: u8,
+    affect: bool,
+}
+
+/// `TintEnvelope`'s `FADE_RATE_EPSILON`.
+const FADE_RATE_EPSILON: f32 = 0.001;
+
+fn length(v: [f32; 3]) -> f32 {
+    (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
+}
+
+impl TintEnvelope {
+    /// `TintEnvelope::play`, as `flashAsSelected` calls it.
+    fn play(&mut self, peak: [f32; 3], attack: u32, decay: u32) {
+        self.peak = peak;
+        let attack = 1.0 / attack.max(1) as f32;
+        let decay = -1.0 / decay.max(1) as f32;
+        let delta = std::array::from_fn(|i| self.current[i] - peak[i]);
+        self.attack_rate = std::array::from_fn(|i| (peak[i] - self.current[i]) * attack);
+        self.decay_rate = peak.map(|c| c * decay);
+        self.state = 1;
+        self.affect = true;
+        if length(delta) <= FADE_RATE_EPSILON {
+            // Sustaining with no sustain frames releases to the decay.
+            self.state = 2;
+        }
+    }
+
+    /// `TintEnvelope::update`, each `Drawable::updateDrawable`.
+    fn update(&mut self) {
+        match self.state {
+            2 => {
+                if length(self.decay_rate) > length(self.current)
+                    || length(self.current) <= FADE_RATE_EPSILON
+                {
+                    self.state = 0;
+                    self.affect = false;
+                } else {
+                    for i in 0..3 {
+                        self.current[i] += self.decay_rate[i];
+                    }
+                    self.affect = true;
+                }
+            }
+            1 => {
+                let delta: [f32; 3] = std::array::from_fn(|i| self.current[i] - self.peak[i]);
+                if length(self.attack_rate) > length(delta) || length(delta) <= FADE_RATE_EPSILON {
+                    self.state = 2;
+                } else {
+                    for i in 0..3 {
+                        self.current[i] += self.attack_rate[i];
+                    }
+                    self.affect = true;
+                }
+            }
+            _ => {
+                self.current = [0.0; 3];
+                self.affect = false;
+            }
+        }
+    }
+}
+
+/// `Drawable::onSelected`'s `flashAsSelected` and the envelopes' updates
+/// before the frame's draw: white, or the house colour with
+/// `SelectionFlashHouseColor`, saturated (`saturateRGB`: by the factor,
+/// less half of it), which `W3DScene` adds to the drawable's lights.
+fn selection_flash(
+    loaders: &mut Loaders,
+    list: &ObjectList,
+    selected: &[ObjectId],
+    drawn: &mut PlayDrawn,
+) {
+    for envelope in loaders.flashes.values_mut() {
+        envelope.update();
+    }
+    loaders.flashes.retain(|_, e| e.affect || e.state != 0);
+    let (factor, house) = loaders.selection_flash;
+    let mut peaks: HashMap<ObjectId, [f32; 3]> = HashMap::new();
+    for (m, &owner) in drawn.models.iter().zip(&drawn.owners) {
+        peaks.entry(list.objects[owner].id).or_insert(m.house);
+    }
+    for &id in selected {
+        if loaders.was_selected.contains(&id) {
+            continue;
+        }
+        let colour = if house {
+            peaks.get(&id).copied().unwrap_or([1.0; 3])
+        } else {
+            [1.0; 3]
+        };
+        let peak = colour.map(|c| c * factor - factor * 0.5);
+        loaders.flashes.entry(id).or_default().play(peak, 0, 4);
+    }
+    loaders.was_selected = selected.iter().copied().collect();
+    if loaders.flashes.is_empty() {
+        return;
+    }
+    for (m, &owner) in drawn.models.iter_mut().zip(&drawn.owners) {
+        if let Some(e) = loaders.flashes.get(&list.objects[owner].id) {
+            if e.affect {
+                m.tint = e.current;
+            }
+        }
+    }
+}
+
 fn snapshot(
     frame: &mut LiveFrame<'_, '_>,
     fs: &mut FileSystem,
@@ -802,7 +923,7 @@ fn snapshot(
     loaders
         .scene
         .step(list, ctx, fs, &mut loaders.library, frame.human);
-    let drawn = loaders.scene.draw(list, ctx, &loaders.library, frame.human);
+    let mut drawn = loaders.scene.draw(list, ctx, &loaders.library, frame.human);
     let selectable = kind_bit("SELECTABLE");
     let structure = kind_bit("STRUCTURE");
     let dozer = kind_bit("DOZER");
@@ -1039,6 +1160,7 @@ fn snapshot(
         kept.retain(|&id| list.find(id).is_some());
         selected = kept.clone();
     }
+    selection_flash(loaders, list, &selected, &mut drawn);
     let first = selected
         .first()
         .and_then(|&id| list.find(id))
@@ -1856,6 +1978,9 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
             .as_ref()
             .filter(|_| !args.replay_selects)
             .map(|_| None),
+        selection_flash: crate::watch3d::play_selection_flash(&mut fs),
+        flashes: HashMap::new(),
+        was_selected: HashSet::new(),
         campaign: args.campaign.is_some(),
         radar_shroud: radar::RadarShroudState::default(),
         radar_overlay: None,

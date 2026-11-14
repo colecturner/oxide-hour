@@ -265,6 +265,9 @@ pub struct ModelInstance {
     /// `STEALTHLOOK_VISIBLE_DETECTED` with a heat pass: only the heat
     /// vision is drawn (`RINFO_OVERRIDE_ADDITIONAL_PASSES_ONLY`).
     pub heat_only: bool,
+    /// What `W3DScene` adds to every light's diffuse colour and to the
+    /// ambient (`Drawable::getTintColor` plus `getSelectionColor`).
+    pub tint: [f32; 3],
 }
 
 /// A model's hierarchy (`HTreeClass`): each pivot's parent, its base

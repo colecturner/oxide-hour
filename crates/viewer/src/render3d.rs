@@ -344,6 +344,7 @@ struct ModelOut {
     @location(7) detail_uv: vec2<f32>,
     @location(8) ambient: vec3<f32>,
     @location(9) @interpolate(flat) sources: u32,
+    @location(10) @interpolate(flat) tint: vec3<f32>,
 };
 
 @vertex
@@ -360,6 +361,7 @@ fn model_vs(
     @location(9) detail_uv: vec2<f32>,
     @location(10) ambient: vec3<f32>,
     @location(11) sources: f32,
+    @location(12) tint: vec3<f32>,
 ) -> ModelOut {
     let b = (bone_base + u32(bone + 0.5)) * 3u;
     let r0 = bones[b];
@@ -391,6 +393,7 @@ fn model_vs(
     out.detail_uv = detail_uv;
     out.ambient = ambient;
     out.sources = u32(sources + 0.5);
+    out.tint = tint;
     return out;
 }
 
@@ -473,9 +476,11 @@ fn model_fs(v: ModelOut) -> @location(0) vec4<f32> {
         let n = normalize(v.normal);
         var diffuse = vec3<f32>(0.0);
         for (var i = 0; i < 3; i++) {
-            diffuse += g.colours[i].rgb * max(dot(n, g.dirs[i].xyz), 0.0);
+            diffuse += (g.colours[i].rgb + v.tint) * max(dot(n, g.dirs[i].xyz), 0.0);
         }
-        lit = part.emissive.rgb + amb * g.ambient.rgb + c.rgb * diffuse;
+        // `W3DScene`'s drawable tint and selection flash: added to every
+        // light's diffuse colour and to the equivalent ambient.
+        lit = part.emissive.rgb + amb * (g.ambient.rgb + v.tint) + c.rgb * diffuse;
     }
     var base = t * vec4<f32>(clamp(lit, vec3<f32>(0.0), vec3<f32>(1.0)), c.a);
     if (part.mode.w > 0.5) {
@@ -680,8 +685,9 @@ fn sprite_mul_fs(v: SpriteOut) -> @location(0) vec4<f32> {
 
 const SPRITE_GLOBALS_BYTES: u64 = 128;
 
-/// A bone index base, the house colour, the opacity and the heat vision.
-const MODEL_INSTANCE_BYTES: u64 = 6 * 4;
+/// A bone index base, the house colour, the opacity, the heat vision and
+/// the tint.
+const MODEL_INSTANCE_BYTES: u64 = 9 * 4;
 /// Three rows of four floats.
 const BONE_BYTES: u64 = 3 * 16;
 const MODEL_GLOBALS_BYTES: u64 = 256;
@@ -1372,7 +1378,7 @@ impl Renderer {
             9 => Float32x2, 10 => Float32x3, 11 => Float32
         ];
         let model_instance_attributes = wgpu::vertex_attr_array![
-            5 => Uint32, 6 => Float32x3, 7 => Float32, 8 => Float32
+            5 => Uint32, 6 => Float32x3, 7 => Float32, 8 => Float32, 12 => Float32x3
         ];
         let additive = wgpu::BlendState {
             color: wgpu::BlendComponent {
@@ -2863,6 +2869,9 @@ impl Renderer {
             }
             bytes.extend_from_slice(&i.opacity.to_le_bytes());
             bytes.extend_from_slice(&i.heat.to_le_bytes());
+            for v in &i.tint {
+                bytes.extend_from_slice(&v.to_le_bytes());
+            }
             let draws = if n >= base {
                 &mut self.heat_draws
             } else if i.heat_only {
