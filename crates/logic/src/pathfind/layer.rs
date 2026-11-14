@@ -101,18 +101,50 @@ impl WallPiece {
     /// One piece of `PathfindLayer::isPointOnWall`: within the rectangle
     /// of its radii (a sphere's major both ways), turned with it.
     pub(super) fn holds(&self, x: f32, y: f32) -> bool {
-        let major = self.geometry.major_radius;
-        let minor = if GEOMETRY_NAMES[self.geometry.geometry_type] == "SPHERE" {
+        WallTest::new(self).holds(x, y)
+    }
+}
+
+/// [`WallPiece::holds`] with its turn worked out once, for testing many
+/// points: the same `Cos`/`Sin` of the same angle, so the same answers.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct WallTest {
+    position: [f32; 2],
+    major: f32,
+    minor: f32,
+    c: f32,
+    s: f32,
+    /// No point further than this from the centre on either axis can be
+    /// held: the rectangle's half-diagonal is at most `major + minor`.
+    reach: f32,
+}
+
+impl WallTest {
+    pub(super) fn new(piece: &WallPiece) -> Self {
+        let major = piece.geometry.major_radius;
+        let minor = if GEOMETRY_NAMES[piece.geometry.geometry_type] == "SPHERE" {
             major
         } else {
-            self.geometry.minor_radius
+            piece.geometry.minor_radius
         };
-        let (c, s) = (
-            iron_dunes_core::fast_math::x87_cos(-self.orientation),
-            iron_dunes_core::fast_math::x87_sin(-self.orientation),
-        );
+        Self {
+            position: [piece.position[0], piece.position[1]],
+            major,
+            minor,
+            c: iron_dunes_core::fast_math::x87_cos(-piece.orientation),
+            s: iron_dunes_core::fast_math::x87_sin(-piece.orientation),
+            reach: major.abs() + minor.abs() + 1.0,
+        }
+    }
+
+    pub(super) fn holds(&self, x: f32, y: f32) -> bool {
         let (ptx, pty) = (x - self.position[0], y - self.position[1]);
-        (ptx * c - pty * s).abs() <= major && (ptx * s + pty * c).abs() <= minor
+        // A shortcut only: such points fail both tests below anyway.
+        if ptx.abs() > self.reach || pty.abs() > self.reach {
+            return false;
+        }
+        let (c, s) = (self.c, self.s);
+        (ptx * c - pty * s).abs() <= self.major && (ptx * s + pty * c).abs() <= self.minor
     }
 }
 
@@ -350,6 +382,7 @@ impl Pathfinder {
     /// inside the layer with a neighbor that is not clear becomes a
     /// cliff. Walls are not destroyed yet, so that case is not here.
     pub(super) fn classify_wall_cells(&mut self, walls: &[WallPiece]) {
+        let tests: Vec<WallTest> = walls.iter().map(WallTest::new).collect();
         let layer = &mut self.layers[LAYER_WALL as usize];
         let [w, h] = layer.size;
         let origin = layer.origin;
@@ -360,7 +393,7 @@ impl Pathfinder {
                 let (right, bottom) = (left + PATHFIND_CELL_SIZE_F, top + PATHFIND_CELL_SIZE_F);
                 let count = [(left, top), (left, bottom), (right, bottom), (right, top)]
                     .iter()
-                    .filter(|&&(x, y)| walls.iter().any(|wall| wall.holds(x, y)))
+                    .filter(|&&(x, y)| tests.iter().any(|wall| wall.holds(x, y)))
                     .count();
                 let kind = match count {
                     4 => CellType::Clear,
@@ -562,5 +595,63 @@ mod bridge_dir_tests {
         );
         let x_first = f32::from_bits(0x435e_675b);
         assert_ne!((v[0] / len).to_bits(), (v[0] / x_first).to_bits());
+    }
+}
+
+#[cfg(test)]
+mod wall_test_tests {
+    use super::*;
+
+    /// `PathfindLayer::isPointOnWall`'s test as written, angle per call.
+    fn holds_as_retail(piece: &WallPiece, x: f32, y: f32) -> bool {
+        let major = piece.geometry.major_radius;
+        let minor = if GEOMETRY_NAMES[piece.geometry.geometry_type] == "SPHERE" {
+            major
+        } else {
+            piece.geometry.minor_radius
+        };
+        let (c, s) = (
+            iron_dunes_core::fast_math::x87_cos(-piece.orientation),
+            iron_dunes_core::fast_math::x87_sin(-piece.orientation),
+        );
+        let (ptx, pty) = (x - piece.position[0], y - piece.position[1]);
+        (ptx * c - pty * s).abs() <= major && (ptx * s + pty * c).abs() <= minor
+    }
+
+    /// The precomputed test, with its far-point shortcut, answers exactly
+    /// as the per-call one over a grid of points around turned walls of
+    /// each geometry, edges included.
+    #[test]
+    fn precomputed_wall_test_matches_the_per_call_one() {
+        let mut checked = 0;
+        for geometry_type in 0..3 {
+            for &(major, minor) in &[(30.0f32, 5.0f32), (12.5, 12.5), (0.0, 7.0)] {
+                for k in 0..16 {
+                    let piece = WallPiece {
+                        position: [503.25, 911.75, 0.0],
+                        orientation: k as f32 * 0.4127 - 3.1,
+                        geometry: GeometryInfo {
+                            geometry_type,
+                            major_radius: major,
+                            minor_radius: minor,
+                            ..GeometryInfo::default()
+                        },
+                    };
+                    let test = WallTest::new(&piece);
+                    for i in -90..=90 {
+                        for j in -90..=90 {
+                            let (x, y) = (503.25 + i as f32 * 0.5, 911.75 + j as f32 * 0.5);
+                            assert_eq!(
+                                test.holds(x, y),
+                                holds_as_retail(&piece, x, y),
+                                "{geometry_type} {major} {minor} {k} at {x},{y}"
+                            );
+                            checked += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(checked > 4_000_000);
     }
 }
