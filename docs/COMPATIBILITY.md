@@ -9679,6 +9679,36 @@ validation are not ported.
      UPDATE_EVER_RUN set. Test:
      `parachute_landing::a_rider_lifted_off_the_ground_on_landing_stays_awake`.
      It fails without the fix (it gets 1073741823).
+329. forkAS6: the toppled-rubble turn in
+     StructureToppleUpdate::doToppleDoneStuff keeps the acos and sine
+     extended. `StructureToppleUpdate::doToppleDoneStuff` stands the
+     building upright at its orientation, then calls
+     `In_Place_Pre_Rotate_Z(toppleAngle - origAngle)`
+     (`reference/community-StructureToppleUpdate.cpp:307-327`). In the
+     retail rng build the function is at `0x6baa70`, with `Coord3D::toAngle`
+     and the rotation both inlined: **The angle.** The length and `x / len`
+     are rounded to `Real` (the precision control is single). The CRT `acos`
+     (`0x8c89e0`, then `0x8e7bd0`) returns its `FPATAN` result on the stack
+     and it is not stored. `fchs` and `fsub origAngle` then round the exact
+     difference once (`0x6bab71`). The port rounded `toAngle()` to `Real`
+     before subtracting. **The rotation.** `fcos` is stored as `Real`, while
+     the `fsin` result stays on the stack. Per column, `row0 = c*a - b*s`
+     and `row1 = b*c + a*s`, so each sine product is rounded from the
+     extended sine (`0x6babda`-`0x6bac54`). The port's generic
+     `pre_rotate_z` stores both trig results. The fix adds
+     `topple_angle_minus` (built on `x87_acos_ext`) and
+     `Matrix3D::pre_rotate_z_x87_sin`. They are used only at this call site.
+     Evidence, Golden frame 57422: TallTower02 (68) finished toppling at
+     orientation `0x40097703`, toward `(0xBF5848FB, 0xBF08F491)`. The port
+     turned it by `0xC097332A`, giving a rubble transform with CRC
+     `AB63432B`. Retail's CRC was `A96343AB`. The turn `0xC0973329` (the
+     difference rounded once) gives `[BF5848F9 3F08F495; BF08F495
+     BF5848F9]`, whose CRC is exactly `A96343AB`. Test:
+     `structure_topple::tests::the_rubble_turns_by_the_unrounded_topple_angle`
+     pins the turn and the four rotation words. Mismatches: Golden: old
+     57500 (recorded 57534), new **59000** (recorded 59034). 366648 and
+     00-03-45 still complete (13501 and 20866 frames). Window bgold-rng57400
+     now matches through 57504.
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from

@@ -285,6 +285,19 @@ impl Matrix3D {
         }
     }
 
+    /// `In_Place_Pre_Rotate_Z` as `StructureToppleUpdate::doToppleDoneStuff`
+    /// inlines it (`0x6bab7f`-`0x6bac54`): the cosine is stored as `Real`
+    /// while the sine stays extended on the stack, so each sine product is
+    /// rounded from the extended value.
+    pub fn pre_rotate_z_x87_sin(&mut self, theta: f32) {
+        let (s, c) = sin_x87_cos_f32(theta);
+        for j in 0..3 {
+            let (a, b) = (self.0[0][j], self.0[1][j]);
+            self.0[0][j] = c * a - mul_x87_f32(b, s);
+            self.0[1][j] = b * c + mul_x87_f32(a, s);
+        }
+    }
+
     pub fn pre_rotate_z(&mut self, theta: f32) {
         let (s, c) = sin_cos_x87(theta);
         for j in 0..3 {

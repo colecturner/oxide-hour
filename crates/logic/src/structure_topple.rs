@@ -416,11 +416,34 @@ fn do_topple_done_stuff(
     crate::bonefx::stop_all_bone_fx(list, ctx, object);
     let orig_angle = list.objects[object].orientation;
     crate::object::set_orientation(list, ctx, object, orig_angle)?;
-    let topple_angle =
-        crate::terrain::to_angle(structure_topple(list, object, module).topple_direction);
+    let delta = topple_angle_minus(
+        structure_topple(list, object, module).topple_direction,
+        orig_angle,
+    );
     let mut xfrm = crate::art::object_transform(list, object);
-    xfrm.pre_rotate_z(topple_angle - orig_angle);
+    xfrm.pre_rotate_z_x87_sin(delta);
     crate::object::set_transform_matrix(list, ctx, object, &xfrm)
+}
+
+/// `m_toppleDirection.toAngle() - origAngle` as `doToppleDoneStuff`
+/// compiles it (`0x6baacd`-`0x6bab71`): `Coord3D::toAngle` is inlined, so
+/// the CRT `acos` result stays on the x87 stack at its 64-bit significand
+/// and the subtraction rounds the exact difference once to `Real` (the
+/// precision control is single), instead of rounding the angle first.
+fn topple_angle_minus(direction: [f32; 2], angle: f32) -> f32 {
+    use iron_dunes_core::fast_math::{x87_acos_ext, x87_round_to_f32, X87Dd};
+    let [x, y] = direction;
+    let len = (x * x + y * y).sqrt();
+    if len == 0.0 {
+        return 0.0 - angle;
+    }
+    let c = (x / len).clamp(-1.0, 1.0);
+    let mut value = x87_acos_ext(c);
+    if y < 0.0 {
+        value = value.neg();
+    }
+    let diff = value.sub(X87Dd::from_f64(f64::from(angle)));
+    x87_round_to_f32(diff.hi, diff.lo)
 }
 
 /// `StructureToppleUpdate::update`: wait for the drawn topple frame while
@@ -522,4 +545,33 @@ pub(crate) fn update(
         return Ok(UPDATE_SLEEP_FOREVER);
     }
     Ok(UPDATE_SLEEP_NONE)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::topple_angle_minus;
+    use crate::art::Matrix3D;
+
+    /// Retail Golden frame 57422: TallTower02 (68) finished toppling at
+    /// orientation `0x40097703` toward `(0xBF5848FB, 0xBF08F491)`. Retail's
+    /// rubble transform (CRC `A96343AB`) turns by `0xC0973329`, the acos
+    /// minus the orientation rounded once; rounding the topple angle to
+    /// `Real` first gives `0xC097332A` and a matrix several ULPs off.
+    #[test]
+    fn the_rubble_turns_by_the_unrounded_topple_angle() {
+        let f = f32::from_bits;
+        let delta = topple_angle_minus([f(0xBF58_48FB), f(0xBF08_F491)], f(0x4009_7703));
+        assert_eq!(delta.to_bits(), 0xC097_3329);
+        let mut m = Matrix3D([
+            [f(0xBF0B_ABC4), f(0xBF56_8A9B), 0.0, f(0x4535_4000)],
+            [f(0x3F56_8A9B), f(0xBF0B_ABC4), 0.0, f(0x44B2_C000)],
+            [0.0, 0.0, 1.0, f(0x4070_0000)],
+        ]);
+        m.pre_rotate_z_x87_sin(delta);
+        let bits = |r: usize, c: usize| m.0[r][c].to_bits();
+        assert_eq!(
+            [bits(0, 0), bits(0, 1), bits(1, 0), bits(1, 1)],
+            [0xBF58_48F9, 0x3F08_F495, 0xBF08_F495, 0xBF58_48F9]
+        );
+    }
 }
