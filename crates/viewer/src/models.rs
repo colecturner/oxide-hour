@@ -49,7 +49,7 @@ use iron_dunes_formats::w3d_anim::{read_animations, Animation};
 use iron_dunes_formats::w3d_render::{
     read_model_file, EmitterDef, MaterialPass, RenderBox, RenderMesh, Shader,
 };
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 /// How a part's pixels reach the screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -448,6 +448,23 @@ pub struct ModelLibrary {
     failed: HashMap<Vec<u8>, ()>,
     /// The model each (template, module, state) shows.
     state_models: HashMap<(usize, usize, StateRef), Shown>,
+    /// What the models built so far could not resolve.
+    pub unresolved: Unresolved,
+    /// Textures are only looked for, not decoded (the model sweep).
+    pub check_only: bool,
+}
+
+/// What building the models could not resolve, for the model sweep.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Unresolved {
+    /// Upper-case model names with no prototype in any file.
+    pub models: BTreeSet<Vec<u8>>,
+    /// HLod sub-objects with no mesh prototype: model, sub-object.
+    pub sub_objects: BTreeSet<(Vec<u8>, Vec<u8>)>,
+    /// Mesh material passes drawn without what they name: the mesh, and
+    /// a shader without a blend, or a shader or vertex material id past
+    /// the mesh's.
+    pub materials: BTreeSet<(Vec<u8>, String)>,
 }
 
 /// Which of a draw module's states a drawable is in.
@@ -503,6 +520,8 @@ impl ModelLibrary {
             new_textures: Vec::new(),
             failed: HashMap::new(),
             state_models: HashMap::new(),
+            unresolved: Unresolved::default(),
+            check_only: false,
         }
     }
 
@@ -553,6 +572,16 @@ impl ModelLibrary {
         }
     }
 
+    /// The texture names looked up that no file has.
+    #[cfg(test)]
+    pub fn missing_textures(&self) -> BTreeSet<Vec<u8>> {
+        self.textures
+            .iter()
+            .filter(|(_, id)| id.is_none())
+            .map(|(name, _)| name.clone())
+            .collect()
+    }
+
     /// A particle emitter prototype by its id.
     pub fn emitter(&self, id: u32) -> &EmitterDef {
         &self.emitters[id as usize]
@@ -580,6 +609,18 @@ impl ModelLibrary {
             p.extend_from_slice(stem);
             p.extend_from_slice(ext);
             candidates.push(p);
+        }
+        if self.check_only {
+            // The sweep only asks whether a file is there.
+            let found = candidates
+                .iter()
+                .any(|p| matches!(fs.resolve(p), Ok(Some(_))));
+            let id = found.then(|| {
+                self.texture_count += 1;
+                self.texture_count - 1
+            });
+            self.textures.insert(key, id);
+            return id;
         }
         let mut decoded: Option<Rgba> = None;
         for path in candidates {
@@ -759,6 +800,7 @@ impl ModelLibrary {
                     Shown::Emitter(self.emitter_names[&upper(&choice.model_name)])
                 }
                 None => {
+                    self.unresolved.models.insert(upper(&choice.model_name));
                     let name = things.templates[template].name.clone();
                     if self.failed.insert(name.clone(), ()).is_none() {
                         eprintln!(
@@ -975,6 +1017,10 @@ impl ModelLibrary {
                 self.load_file(fs, &stem);
             }
             if !self.meshes.contains_key(&mesh_key) {
+                // A box (a collision or pick box) is not drawn.
+                if !self.boxes.contains_key(&mesh_key) {
+                    self.unresolved.sub_objects.insert((key.clone(), mesh_key));
+                }
                 continue;
             }
             let bone = (sub.bone_index as usize).min(skeleton.bone_count() - 1);
@@ -1136,7 +1182,19 @@ impl ModelLibrary {
                     texturing: 1,
                     ..Shader::default()
                 });
+            if !mesh.shaders.is_empty() && shader_id as usize >= mesh.shaders.len() {
+                self.unresolved
+                    .materials
+                    .insert((upper(&mesh.name), format!("shader {shader_id}")));
+            }
             let Some(blend) = blend_of(&shader) else {
+                self.unresolved.materials.insert((
+                    upper(&mesh.name),
+                    format!(
+                        "shader blend src {} dest {}",
+                        shader.src_blend, shader.dest_blend
+                    ),
+                ));
                 continue;
             };
             let texture_name = match texture_override {
@@ -1150,6 +1208,14 @@ impl ModelLibrary {
                 texture_name.as_deref().and_then(|n| self.texture(fs, n))
             };
             let first_vertex = mesh.triangles[tris[0]][0] as usize;
+            if let Some(i) = pass
+                .vertex_material_for(first_vertex)
+                .filter(|&i| i as usize >= mesh.vertex_materials.len())
+            {
+                self.unresolved
+                    .materials
+                    .insert((upper(&mesh.name), format!("vertex material {i}")));
+            }
             let vm = pass
                 .vertex_material_for(first_vertex)
                 .and_then(|i| mesh.vertex_materials.get(i as usize))

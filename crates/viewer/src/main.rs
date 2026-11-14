@@ -20,6 +20,8 @@ mod hud;
 mod icons;
 mod input;
 mod menus;
+#[cfg(test)]
+mod model_sweep;
 mod models;
 mod mouse_tip;
 mod particles;
