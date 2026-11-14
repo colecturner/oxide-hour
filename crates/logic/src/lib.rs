@@ -76,6 +76,7 @@ pub mod score_keeper;
 pub mod script_actions;
 pub mod script_conditions;
 pub mod script_engine;
+pub mod script_xfer;
 pub mod sell;
 pub mod shroud_range;
 pub mod slow_death;

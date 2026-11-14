@@ -9,10 +9,11 @@
 //!
 //! [`save`] writes retail's block framing (each block's name, then its
 //! data in a sized block, then `SG_EOF`): `CHUNK_TeamFactory`,
-//! `CHUNK_Players`, `CHUNK_GameLogic` and `CHUNK_Partition` in retail's
-//! layouts and order, then the port's own `CHUNK_IronDunesObjects`,
-//! `CHUNK_IronDunesLogic` and `CHUNK_IronDunesPlayers` with what retail's
-//! layouts do not carry. The port's blocks come last,
+//! `CHUNK_Players`, `CHUNK_GameLogic`, `CHUNK_ScriptEngine`,
+//! `CHUNK_SidesList` and `CHUNK_Partition` in retail's layouts and order,
+//! then the port's own `CHUNK_IronDunesObjects`, `CHUNK_IronDunesLogic`,
+//! `CHUNK_IronDunesPlayers` and `CHUNK_IronDunesScripts` with what
+//! retail's layouts do not carry. The port's blocks come last,
 //! so a load restores them over what retail's loads reset. [`load`] reads the blocks it knows and skips
 //! the others, as `GameState::xferSaveData` does.
 //!
@@ -36,10 +37,13 @@ const EOF_BLOCK: &[u8] = b"SG_EOF";
 const TEAM_FACTORY_BLOCK: &[u8] = b"CHUNK_TeamFactory";
 const PLAYERS_BLOCK: &[u8] = b"CHUNK_Players";
 const GAME_LOGIC_BLOCK: &[u8] = b"CHUNK_GameLogic";
+const SCRIPT_ENGINE_BLOCK: &[u8] = b"CHUNK_ScriptEngine";
+const SIDES_LIST_BLOCK: &[u8] = b"CHUNK_SidesList";
 const PARTITION_BLOCK: &[u8] = b"CHUNK_Partition";
 const OBJECTS_BLOCK: &[u8] = b"CHUNK_IronDunesObjects";
 const LOGIC_BLOCK: &[u8] = b"CHUNK_IronDunesLogic";
 const PLAYER_EXTRAS_BLOCK: &[u8] = b"CHUNK_IronDunesPlayers";
+const SCRIPTS_BLOCK: &[u8] = b"CHUNK_IronDunesScripts";
 
 /// What the port keeps of the logic as a whole that retail's layouts do
 /// not carry, version 1:
@@ -175,6 +179,12 @@ pub fn save_reporting(state: &mut GameState<'_, '_>) -> io::Result<(Vec<u8>, BTr
         )
         .map(drop)
     })?;
+    block(&mut xfer, SCRIPT_ENGINE_BLOCK, |x| {
+        crate::script_xfer::xfer_script_engine(x, state.list, state.ctx)
+    })?;
+    block(&mut xfer, SIDES_LIST_BLOCK, |x| {
+        crate::script_xfer::xfer_sides_list(x, state.list)
+    })?;
     block(&mut xfer, PARTITION_BLOCK, |x| state.list.partition.xfer(x))?;
     block(&mut xfer, OBJECTS_BLOCK, |x| {
         xfer_object_extras(x, state.list, state.ctx)
@@ -184,6 +194,9 @@ pub fn save_reporting(state: &mut GameState<'_, '_>) -> io::Result<(Vec<u8>, BTr
     })?;
     block(&mut xfer, PLAYER_EXTRAS_BLOCK, |x| {
         xfer_player_extras(x, state.ctx)
+    })?;
+    block(&mut xfer, SCRIPTS_BLOCK, |x| {
+        crate::script_xfer::xfer_script_extras(x, state.list, state.ctx)
     })?;
     xfer.xfer_ascii_string(&mut EOF_BLOCK.to_vec())?;
     Ok((xfer.into_inner().into_inner(), objects.missing))
@@ -203,6 +216,7 @@ pub fn load(state: &mut GameState<'_, '_>, bytes: &[u8]) -> io::Result<LoadRepor
     let mut team_members = Vec::new();
     let mut players = None;
     let mut extras_loaded = false;
+    let (mut scripts_loaded, mut script_extras_loaded) = (false, false);
     loop {
         let mut name = Vec::new();
         xfer.xfer_ascii_string(&mut name)?;
@@ -220,6 +234,22 @@ pub fn load(state: &mut GameState<'_, '_>, bytes: &[u8]) -> io::Result<LoadRepor
             PLAYERS_BLOCK => players = Some(xfer_players(&mut xfer, state.list, state.ctx)?),
             PLAYER_EXTRAS_BLOCK => xfer_player_extras(&mut xfer, state.ctx)?,
             PARTITION_BLOCK => state.list.partition.xfer(&mut xfer)?,
+            // The scripts' blocks need the objects loaded.
+            SCRIPT_ENGINE_BLOCK | SIDES_LIST_BLOCK | SCRIPTS_BLOCK if pending.is_none() => {
+                return Err(invalid("the scripts before CHUNK_GameLogic"));
+            }
+            SCRIPT_ENGINE_BLOCK => {
+                crate::script_xfer::xfer_script_engine(&mut xfer, state.list, state.ctx)?;
+                scripts_loaded = true;
+            }
+            SIDES_LIST_BLOCK => crate::script_xfer::xfer_sides_list(&mut xfer, state.list)?,
+            SCRIPTS_BLOCK => {
+                if !scripts_loaded {
+                    return Err(invalid("the scripts' extras before CHUNK_ScriptEngine"));
+                }
+                crate::script_xfer::xfer_script_extras(&mut xfer, state.list, state.ctx)?;
+                script_extras_loaded = true;
+            }
             LOGIC_BLOCK => xfer_logic_extras(&mut xfer, state.list, state.ctx.teams)?,
             GAME_LOGIC_BLOCK => {
                 pending = Some(xfer_game_logic(
@@ -250,6 +280,9 @@ pub fn load(state: &mut GameState<'_, '_>, bytes: &[u8]) -> io::Result<LoadRepor
     if !extras_loaded {
         return Err(invalid("a snapshot without CHUNK_IronDunesObjects"));
     }
+    if scripts_loaded && !script_extras_loaded {
+        return Err(invalid("a snapshot without CHUNK_IronDunesScripts"));
+    }
     objects.load_post_process(state.list)?;
     for p in team_members {
         state.ctx.teams.teams[p.team].load_post_process(state.list, &p.member_ids)?;
@@ -258,6 +291,9 @@ pub fn load(state: &mut GameState<'_, '_>, bytes: &[u8]) -> io::Result<LoadRepor
         players_load_post_process(players, state.list, state.ctx)?;
     }
     game_logic_load_post_process(pending, state.list)?;
+    if scripts_loaded {
+        crate::script_xfer::script_engine_load_post_process(state.list);
+    }
     state.rank_points_to_add = extras.rank_points_to_add;
     report.missing = std::mem::take(&mut objects.missing);
     Ok(report)

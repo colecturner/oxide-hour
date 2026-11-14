@@ -14,7 +14,8 @@ use iron_dunes_logic::object::{NewObjectContext, ObjectList};
 use iron_dunes_logic::snapshot::{self, GameState};
 use iron_dunes_tools::bot::{Bot, BotConfig};
 use iron_dunes_tools::headless::{
-    run_skirmish, InstallPaths, LiveFrame, ScenarioOptions, Seat, SkirmishOptions,
+    run_campaign_game, run_skirmish, CampaignGame, InstallPaths, LiveFrame, ScenarioOptions, Seat,
+    SkirmishOptions,
 };
 use iron_dunes_tools::replay::{run_replay_file, LiveSeat, ReplayOptions};
 use iron_dunes_tools::save_game::CampaignBlock;
@@ -193,6 +194,90 @@ fn scramble_players(players: &mut iron_dunes_logic::player::PlayerList) {
     }
 }
 
+/// Every value of the script engine's that the snapshot carries changed:
+/// the sides' active flags and evaluation frames, the counters, flags,
+/// attack sets, named objects, sequential scripts, lists and caches. The
+/// scripts themselves and the client's hooks stay.
+fn scramble_scripts(list: &mut ObjectList) {
+    list.frame_object_count_changed = 0;
+    list.team_generic_scripts.clear();
+    let Some(e) = list.scripts.as_mut() else {
+        return;
+    };
+    for side in &mut e.sides {
+        for g in &mut side.groups {
+            g.active = !g.active;
+        }
+        let groups = side.groups.iter_mut().flat_map(|g| g.scripts.iter_mut());
+        for s in side.scripts.iter_mut().chain(groups) {
+            s.active = !s.active;
+            s.frame_to_evaluate = 12345;
+            s.condition_team_name = b"scrambled".to_vec();
+        }
+    }
+    for c in &mut e.counters {
+        c.value = -99;
+        c.is_countdown_timer = !c.is_countdown_timer;
+    }
+    e.counters.push(Default::default());
+    e.counter_at.clear();
+    for f in &mut e.flags {
+        f.1 = !f.1;
+    }
+    e.flag_at.clear();
+    e.end_game_timer = 9;
+    e.first_update = !e.first_update;
+    e.current_player = Some(7);
+    e.condition_team = None;
+    e.calling_team = None;
+    e.calling_object = None;
+    e.condition_object = None;
+    e.named.clear();
+    e.object_counts.clear();
+    e.sequential_scripts.clear();
+    e.freeze_by_script = !e.freeze_by_script;
+    e.victorious = Some(false);
+    e.attack_infos.truncate(1);
+    e.attack_infos[0].default_priority = 77;
+    e.choose_victim_always_uses_normal = !e.choose_victim_always_uses_normal;
+    e.triggered_special_powers.clear();
+    e.midway_special_powers.clear();
+    e.finished_special_powers.clear();
+    e.acquired_sciences.clear();
+    e.completed_upgrades.clear();
+    e.named_reveals.clear();
+    e.topple_directions.clear();
+    e.objects_should_receive_difficulty_bonus = !e.objects_should_receive_difficulty_bonus;
+    e.global_difficulty = 5;
+    e.object_type_lists.clear();
+    e.side_players.clear();
+    e.challenge = !e.challenge;
+    e.player_params.clear();
+    e.condition_caches.clear();
+    e.power_ready_frames.clear();
+    e.transport_statuses.clear();
+}
+
+/// Where two debug renderings first differ, with some of each around it.
+fn first_debug_difference(a: &str, b: &str) -> (String, String) {
+    let at = a
+        .bytes()
+        .zip(b.bytes())
+        .position(|(x, y)| x != y)
+        .unwrap_or(0);
+    let around = |s: &str| {
+        let (mut lo, mut hi) = (at.saturating_sub(300).min(s.len()), (at + 100).min(s.len()));
+        while !s.is_char_boundary(lo) {
+            lo -= 1;
+        }
+        while !s.is_char_boundary(hi) {
+            hi += 1;
+        }
+        s[lo..hi].to_owned()
+    };
+    (around(a), around(b))
+}
+
 /// Saves the block, scrambles every value it holds, loads it back and
 /// checks that the list is as it was and that saving again gives the same
 /// bytes.
@@ -213,9 +298,21 @@ fn reload_block(frame: &mut LiveFrame<'_, '_>) -> io::Result<(usize, BTreeSet<Ve
     list.hulk_max_lifetime_override = -5;
     list.control_bar_overrides.clear();
     list.superweapon_restriction = 0xbeef;
+    if let Some(e) = &list.scripts {
+        eprintln!(
+            "scripts at the save: {} counters, {} flags, {} named, {} sequential, {} attack sets, {} caches",
+            e.counters.len(),
+            e.flags.len(),
+            e.named.len(),
+            e.sequential_scripts.len(),
+            e.attack_infos.len(),
+            e.condition_caches.len() + e.player_params.len() + e.power_ready_frames.len()
+        );
+    }
     scramble_objects(list);
     list.reset_selections();
     scramble_players(frame.ctx.players);
+    scramble_scripts(list);
     for team in &mut frame.ctx.teams.teams {
         team.members.clear();
     }
@@ -233,6 +330,21 @@ fn reload_block(frame: &mut LiveFrame<'_, '_>) -> io::Result<(usize, BTreeSet<Ve
     assert!(report.skipped.is_empty());
     assert_eq!(state.rank_points_to_add, 0);
 
+    if before.scripts != frame.list.scripts {
+        let (a, b) = first_debug_difference(
+            &format!("{:?}", before.scripts),
+            &format!("{:?}", frame.list.scripts),
+        );
+        panic!("the scripts differ after the load:\nwas  ...{a}\nnow  ...{b}");
+    }
+    assert_eq!(
+        before.team_generic_scripts, frame.list.team_generic_scripts,
+        "the teams' generic scripts differ after the load"
+    );
+    assert_eq!(
+        before.frame_object_count_changed, frame.list.frame_object_count_changed,
+        "the object count frame differs after the load"
+    );
     if let Some(i) = (0..before.objects.len()).find(|&i| before.objects[i] != frame.list.objects[i])
     {
         let (a, b) = (
@@ -448,6 +560,44 @@ fn a_corpus_replay_reloads_its_game_logic_block() -> io::Result<()> {
     let straight = run(false)?;
     let reloaded = run(true)?;
     assert!(straight.len() >= 3100, "{} frames", straight.len());
+    assert_eq!(first_difference(&straight, &reloaded), None);
+    Ok(())
+}
+
+/// A campaign mission, whose scripts keep far more state than a
+/// skirmish's: GLA's first, its block reloaded mid-mission.
+#[test]
+fn a_campaign_mission_reloads_its_game_logic_block() -> io::Result<()> {
+    let Some(paths) = opt_in_install() else {
+        return Ok(());
+    };
+    let game = CampaignGame {
+        campaign: b"GLA".to_vec(),
+        mission: 0,
+        difficulty: 1,
+        rank_points: 0,
+        general: None,
+    };
+    let run = |reload: bool| -> io::Result<Vec<(u32, u32)>> {
+        let mut crcs = Vec::new();
+        let summary = run_campaign_game(&paths, &game, |frame| {
+            let at = frame.ctx.frame;
+            if reload && at == SAVE {
+                let (_, missing) = reload_block(frame)?;
+                eprintln!("module classes without an xfer: {}", missing.len());
+            }
+            if at >= FRAMES {
+                return Ok(false);
+            }
+            crcs.push((at, crc(frame.list, frame.ctx)));
+            Ok(true)
+        })?;
+        assert_eq!(summary.stop.map(|(f, e)| format!("{f}: {e}")), None);
+        Ok(crcs)
+    };
+    let straight = run(false)?;
+    let reloaded = run(true)?;
+    assert_eq!(straight.len() as u32, FRAMES);
     assert_eq!(first_difference(&straight, &reloaded), None);
     Ok(())
 }

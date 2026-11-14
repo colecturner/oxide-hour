@@ -92,6 +92,9 @@ pub struct RunningGroup {
 /// A side's `ScriptList`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SideScripts {
+    /// Whether the side has a `ScriptList` at all (`SidesList::xfer`
+    /// writes it); a side without one has no scripts.
+    pub has_list: bool,
     pub scripts: Vec<RunningScript>,
     pub groups: Vec<RunningGroup>,
 }
@@ -163,10 +166,12 @@ pub struct ScriptEngine {
     pub sides: Vec<SideScripts>,
     /// `m_counters`, starting at 1 in the original. Found by name.
     pub counters: Vec<Counter>,
-    counter_at: HashMap<Vec<u8>, usize>,
+    /// Each counter's place by its name.
+    pub counter_at: HashMap<Vec<u8>, usize>,
     /// `m_flags`, found by name.
     pub flags: Vec<(Vec<u8>, bool)>,
-    flag_at: HashMap<Vec<u8>, usize>,
+    /// Each flag's place by its name.
+    pub flag_at: HashMap<Vec<u8>, usize>,
     /// `m_endGameTimer`, -1 until the game is ending.
     pub end_game_timer: i32,
     pub first_update: bool,
@@ -191,7 +196,7 @@ pub struct ScriptEngine {
     /// `m_callingObject`.
     pub calling_object: Option<usize>,
     /// `m_namedObjects`: the object by each name, none once it has gone.
-    named: HashMap<Vec<u8>, Option<usize>>,
+    pub named: HashMap<Vec<u8>, Option<usize>>,
     /// `m_objectCounts`, by player and the type's name.
     pub object_counts: HashMap<(usize, Vec<u8>), i32>,
     /// `m_sequentialScripts`.
@@ -217,7 +222,7 @@ pub struct ScriptEngine {
     pub completed_upgrades: Vec<(usize, Vec<u8>, crate::object::ObjectId)>,
     /// What a `SKIRMISH_SPECIAL_POWER_READY` condition's power parameter
     /// keeps in its integer, by the parameter's address.
-    pub(crate) power_ready_frames: HashMap<usize, i32>,
+    pub power_ready_frames: HashMap<usize, i32>,
     /// `m_namedReveals`.
     pub named_reveals: Vec<NamedReveal>,
     /// `m_toppleDirections`, by object name.
@@ -231,13 +236,13 @@ pub struct ScriptEngine {
     /// `m_allObjectTypeLists`, by name.
     pub object_type_lists: HashMap<Vec<u8>, Vec<Vec<u8>>>,
     /// Each player parameter's resolved player, by its address.
-    pub(crate) player_params: HashMap<usize, Option<usize>>,
+    pub player_params: HashMap<usize, Option<usize>>,
     /// Each condition's cache, by its address.
-    pub(crate) condition_caches: HashMap<usize, ConditionCache>,
+    pub condition_caches: HashMap<usize, ConditionCache>,
     /// The templates that are build facilities, once asked for.
     pub(crate) build_facilities: Option<Rc<std::collections::HashSet<usize>>>,
     /// `s_transportStatuses`: frame and rider count by object id.
-    pub(crate) transport_statuses: HashMap<crate::object::ObjectId, (u32, usize)>,
+    pub transport_statuses: HashMap<crate::object::ObjectId, (u32, usize)>,
     /// The client's script actions (camera, sound, captions, the radar
     /// and the rest `executeAction` hands to the view and the in-game
     /// UI), in the order they ran, for a client to take; not kept unless
@@ -421,6 +426,7 @@ pub fn add_scripts_at_side_head(engine: &mut ScriptEngine, side: usize, scripts:
     if side >= engine.sides.len() {
         engine.sides.resize_with(side + 1, SideScripts::default);
     }
+    engine.sides[side].has_list = true;
     for script in scripts {
         engine.sides[side].scripts.insert(0, running(script));
     }
@@ -450,6 +456,7 @@ pub fn new_map(
             continue;
         };
         let mut scripts = SideScripts {
+            has_list: true,
             scripts: side.scripts.iter().map(running).collect(),
             groups: side
                 .groups
