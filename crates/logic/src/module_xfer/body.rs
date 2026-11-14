@@ -185,9 +185,9 @@ fn undead_body(xfer: &mut dyn Xfer, args: &mut ModuleXferArgs<'_, '_>) -> io::Re
     xfer.xfer_bool(&mut active_body_state(args)?.is_second_life)
 }
 
-/// The last damage's source template and player by index: retail names
+/// The last damage's source template and player by index (retail names
 /// the template, which finds only its final override, and keeps the
-/// player as a mask.
+/// player as a mask), and `UndeadBody`'s second life on the others.
 fn active_body_extras(xfer: &mut dyn Xfer, args: &mut ModuleXferArgs<'_, '_>) -> io::Result<()> {
     let body = active_body_state(args)?;
     for value in [
@@ -198,7 +198,9 @@ fn active_body_extras(xfer: &mut dyn Xfer, args: &mut ModuleXferArgs<'_, '_>) ->
         xfer.xfer_int(&mut v)?;
         *value = usize::try_from(v).ok();
     }
-    Ok(())
+    // `m_isSecondLife` is `UndeadBody`'s alone; the port keeps it on
+    // every active body.
+    xfer.xfer_bool(&mut body.is_second_life)
 }
 
 /// `InactiveBody::xfer` version 1 (`Body/InactiveBody.cpp:181-192`): the
