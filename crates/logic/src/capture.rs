@@ -574,10 +574,26 @@ fn on_capture(
             Some(ModuleData::TransportContain(_) | ModuleData::RiderChangeContain(_)) => {
                 crate::contain::transport_on_capture(list, ctx, object, old_owner, new_owner)?;
             }
+            // `PowerPlantUpgrade::onCapture`: an executed upgrade on an
+            // object that is not disabled takes its `EnergyBonus` from the
+            // old owner (`removePowerBonus`) and gives it to the new one
+            // (`addPowerBonus`), staying executed. The ordinary production
+            // has already moved in `becoming_team_member`.
+            Some(ModuleData::Upgrade(_)) if upgraded && !disabled => {
+                let ModuleKind::Behavior(i) = list.objects[object].modules[module].kind else {
+                    continue;
+                };
+                let thing = &ctx.things.templates[list.objects[object].template];
+                if thing.behavior_modules[i].name.as_slice() != b"PowerPlantUpgrade" {
+                    continue;
+                }
+                let bonus = thing.energy_bonus;
+                crate::energy::adjust_power(list, ctx, old_owner, bonus, false);
+                crate::energy::adjust_power(list, ctx, new_owner, bonus, true);
+            }
             _ => {}
         }
     }
-    // A power plant's upgrade gives no bonus yet, so has none to move.
     handle_partition_cell_maintenance(list, ctx, object);
     set_script_status(list, object, OBJECT_STATUS_SCRIPT_UNSELLABLE, false, ctx);
     // `Object::onCapture`'s tail: a skirmish computer hands a captured faction

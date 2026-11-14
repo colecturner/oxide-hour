@@ -9508,6 +9508,19 @@ validation are not ported.
      one (ea-BuildAssistant.cpp:1307-1308 returns CANMAKE_NO_PREREQ for a
      NULL template, ea-AISkirmishPlayer.cpp:224); their assertions are
      unchanged.
+316. **e6 21761: `PowerPlantUpgrade::onCapture` moves the power bonus.**
+     reference/checkouts/ea/GeneralsMD/.../Upgrade/PowerPlantUpgrade.cpp:78-106.
+     An executed upgrade on a plant that is not disabled does
+     `removePowerBonus` on the old owner and `addPowerBonus` on the new one.
+     Retail evidence: Energy hooks at 0x5bc560/0x5bc6b0/0x5bc770 show p4
+     capturing upgraded Lazr_AmericaPowerPlant 117 at 21759. p3 dropped
+     32→16 and p4 gained 16. The port moved only the base 8, so p3's fire
+     base build rate differed. Code: capture.rs `on_capture` arm. I removed
+     the stale comment "A power plant's upgrade gives no bonus yet". Tests:
+     structure_on_delete.rs
+     `capturing_an_upgraded_power_plant_moves_its_bonus_too` and
+     `capturing_a_disabled_upgraded_power_plant_moves_no_power`. **e6 now
+     matches the whole replay (25366 frames).**
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from

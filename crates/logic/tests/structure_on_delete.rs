@@ -9,6 +9,7 @@ use iron_dunes_core::random::Random;
 use iron_dunes_data::GameData;
 use iron_dunes_formats::ini::LoadType;
 use iron_dunes_logic::body::BodyGlobals;
+use iron_dunes_logic::capture::set_team;
 use iron_dunes_logic::destroy::{destroy_object, process_destroy_list};
 use iron_dunes_logic::minefield::MinefieldGlobals;
 use iron_dunes_logic::object::{
@@ -279,6 +280,55 @@ fn an_executed_power_plant_upgrade_removes_its_bonus_on_delete() {
     });
 }
 
+// `PowerPlantUpgrade::onCapture`
+// (reference/checkouts/ea/GeneralsMD/.../Upgrade/PowerPlantUpgrade.cpp:78-106):
+// an executed upgrade moves its `EnergyBonus` from the old owner to the new
+// one along with the ordinary production. The e6-demo-2v2 replay's capture
+// of an upgraded laser power plant at frame 21759 moves 16 power in retail.
+#[test]
+fn capturing_an_upgraded_power_plant_moves_its_bonus_too() {
+    with_game(|list, ctx| {
+        let (old, new) = (1, 2);
+        let old_team = ctx.players.players[old].default_team.unwrap();
+        let new_team = ctx.players.players[new].default_team.unwrap();
+        let plant = spawn(list, ctx, b"AmericaPowerPlant", old_team);
+        let granter = spawn_under_construction(list, ctx, b"ControlRods", old_team);
+        build(list, ctx, granter);
+        assert!(upgrade_executed(list, plant));
+        assert_eq!(ctx.players.players[old].energy_production, 10);
+        assert_eq!(ctx.players.players[new].energy_production, 0);
+
+        set_team(list, ctx, plant, new_team).unwrap();
+        assert_eq!(ctx.players.players[old].energy_production, 0);
+        assert_eq!(ctx.players.players[new].energy_production, 10);
+        assert!(upgrade_executed(list, plant));
+
+        // Deleting it afterwards takes the bonus from the new owner.
+        destroy_object(list, ctx, plant).unwrap();
+        assert_eq!(ctx.players.players[new].energy_production, 5);
+        process_destroy_list(list, ctx).unwrap();
+        assert_eq!(ctx.players.players[new].energy_production, 0);
+    });
+}
+
+// A disabled plant keeps its bonus where it is, as its ordinary production
+// does (`friend_adjustPowerForPlayer`).
+#[test]
+fn capturing_a_disabled_upgraded_power_plant_moves_no_power() {
+    with_game(|list, ctx| {
+        let (old, new) = (1, 2);
+        let old_team = ctx.players.players[old].default_team.unwrap();
+        let new_team = ctx.players.players[new].default_team.unwrap();
+        let plant = spawn(list, ctx, b"AmericaPowerPlant", old_team);
+        let granter = spawn_under_construction(list, ctx, b"ControlRods", old_team);
+        build(list, ctx, granter);
+        list.objects[plant].disabled_mask = 1;
+        set_team(list, ctx, plant, new_team).unwrap();
+        assert_eq!(ctx.players.players[old].energy_production, 10);
+        assert_eq!(ctx.players.players[new].energy_production, 0);
+        assert!(upgrade_executed(list, plant));
+    });
+}
 #[test]
 fn an_unupgraded_power_plant_destroys_cleanly() {
     with_game(|list, ctx| {
