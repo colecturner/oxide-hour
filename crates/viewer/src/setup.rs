@@ -171,8 +171,16 @@ pub enum ShellSound {
 }
 
 /// The shell updates after the general select opens before its
-/// announcer speaks (`introAudioMagicNumber`).
-const INTRO_AUDIO_UPDATES: f32 = 10.0;
+/// announcer speaks. `ChallengeMenuUpdate` counts the updates that find
+/// `TheTransitionHandler` finished (`introAudioMagicNumber`) and speaks on
+/// the tenth. The main menu's shutdown waits for its transitions, so the
+/// first update counts; the second (`initialGadgetDelay`) sets the
+/// `ChallengeMenuFade` group, a `FULLFADE` whose ten frames the window
+/// manager steps before each shell update, so it is finished again on
+/// the twelfth and the tenth count comes on the twentieth. The push runs
+/// within the main menu's update, and the stack's loop does not reach the
+/// new screen until the next.
+const INTRO_AUDIO_UPDATES: f32 = 20.0;
 
 pub struct Setup {
     pub maps: Vec<MapEntry>,
@@ -1968,14 +1976,18 @@ mod tests {
     }
 
     #[test]
-    fn the_general_select_announces_itself_once_after_ten_updates() {
+    fn the_general_select_announces_itself_once_after_twenty_updates() {
         let mut s = setup();
         s.screen = Screen::Challenge;
         s.intro_audio = Some(std::time::Instant::now());
         let mut frame = HudFrame::new(800.0, 600.0, false);
         s.draw(&mut frame, 800.0, 600.0, [-1.0, -1.0]);
         assert!(s.sounds.is_empty());
-        s.intro_audio = Some(std::time::Instant::now() - std::time::Duration::from_millis(400));
+        // Eighteen updates: the fade has run, the count is not there.
+        s.intro_audio = Some(std::time::Instant::now() - std::time::Duration::from_millis(600));
+        s.draw(&mut frame, 800.0, 600.0, [-1.0, -1.0]);
+        assert!(s.sounds.is_empty());
+        s.intro_audio = Some(std::time::Instant::now() - std::time::Duration::from_millis(700));
         s.draw(&mut frame, 800.0, 600.0, [-1.0, -1.0]);
         s.draw(&mut frame, 800.0, 600.0, [-1.0, -1.0]);
         assert_eq!(
