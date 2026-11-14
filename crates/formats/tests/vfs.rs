@@ -1,6 +1,6 @@
 use iron_dunes_formats::big::Entry;
 use iron_dunes_formats::vfs::{
-    find_archives, find_loose, ArchiveIndex, ArchiveTree, FileSystem, Source,
+    find_archives, find_loose, ArchiveIndex, ArchiveTree, FileSystem, GameProfile, ModDir, Source,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -282,4 +282,157 @@ fn duplicate_ini_archive_in_data_ini_is_never_mounted() {
         read(&mut system, b"Data\\INI\\b.ini").as_deref(),
         Some(b"kept".as_slice())
     );
+}
+
+/// A data mod installed into the game directory joins its single `_stricmp`
+/// ordered archive search: `!`-prefixed archives sort first and so keep
+/// their files (`Win32BIGFileSystem::loadBigFilesFromDirectory` without
+/// overwrite), names sorting after a stock archive lose to it, and the base
+/// game's archives still come last.
+#[test]
+fn mod_archives_merge_into_the_game_directory_order() {
+    let root = scratch("mod-order");
+    let game = root.join("ZeroHour");
+    let base = root.join("Generals");
+    let shw = root.join("Mod");
+    write(
+        &game.join("INIZH.big"),
+        &archive(&[(b"Data\\INI\\a.ini", b"zh"), (b"Data\\INI\\b.ini", b"zh")]),
+    );
+    write(
+        &base.join("INI.big"),
+        &archive(&[
+            (b"Data\\INI\\c.ini", b"base"),
+            (b"Data\\INI\\d.ini", b"base"),
+        ]),
+    );
+    write(
+        &shw.join("!Mod_ini.gib"),
+        &archive(&[(b"Data\\INI\\a.ini", b"mod"), (b"Data\\INI\\c.ini", b"mod")]),
+    );
+    write(
+        &shw.join("Zz.big"),
+        &archive(&[(b"Data\\INI\\b.ini", b"late")]),
+    );
+    write(
+        &shw.join("!!Icons.gib"),
+        &archive(&[(b"Data\\INI\\a.ini", b"icons")]),
+    );
+    write(&shw.join("notes.txt"), b"not an archive");
+
+    let mods = [ModDir::new(&shw)];
+    let mut system = FileSystem::open_with_mods(&game, &mods, Some(&base)).unwrap();
+    let archives: Vec<_> = system.archives().map(Path::to_path_buf).collect();
+    assert_eq!(
+        archives,
+        [
+            shw.join("!!Icons.gib"),
+            shw.join("!Mod_ini.gib"),
+            game.join("INIZH.big"),
+            shw.join("Zz.big"),
+            base.join("INI.big"),
+        ]
+    );
+    for (name, data) in [
+        (b"Data\\INI\\a.ini", b"icons".as_slice()),
+        (b"Data\\INI\\b.ini", b"zh"),
+        (b"Data\\INI\\c.ini", b"mod"),
+        (b"Data\\INI\\d.ini", b"base"),
+    ] {
+        assert_eq!(read(&mut system, name).as_deref(), Some(data));
+    }
+
+    // No mods: exactly the stock order.
+    let stock = FileSystem::open_with_mods(&game, &[], Some(&base)).unwrap();
+    let plain = FileSystem::open(&game, Some(&base)).unwrap();
+    assert!(stock.archives().eq(plain.archives()));
+}
+
+/// A GenLauncher-style file map mounts only the archives it renames to
+/// `.big` and hides the game directory's loose files it renames away, the
+/// way ShockWave's launcher prepares the directory before starting the game.
+#[test]
+fn launcher_file_map_selects_archives_and_hides_loose_files() {
+    let root = scratch("mod-map");
+    let game = root.join("ZeroHour");
+    let shw = root.join("Mod");
+    write(
+        &game.join("ScriptsZH.big"),
+        &archive(&[(b"Data\\Scripts\\SkirmishScripts.scb", b"stock big")]),
+    );
+    write(
+        &game.join("Data/Scripts/SkirmishScripts.scb"),
+        b"stock loose",
+    );
+    write(&game.join("Data/Scripts/Other.scb"), b"other");
+    write(
+        &shw.join("!Mod_scripts.gib"),
+        &archive(&[(b"Data\\Scripts\\SkirmishScripts.scb", b"mod")]),
+    );
+    write(
+        &shw.join("!!Classic.gib"),
+        &archive(&[(b"Data\\Scripts\\SkirmishScripts.scb", b"classic")]),
+    );
+    write(&shw.join("Data/Movies/Intro.bik"), b"mod movie");
+    write(&game.join("Data/Movies/Intro.bik"), b"stock movie");
+
+    let mut mod_dir = ModDir::new(&shw);
+    mod_dir.add_file_map(
+        b"!Mod_scripts.gib  > !Mod_scripts.big\r\n\
+          Data\\Scripts\\SkirmishScripts.scb > Data\\Scripts\\SkirmishScripts.bcs\r\n\
+          \r\n\
+          !Mod_scripts.gib  < !Mod_scripts.big\r\n",
+    );
+    assert_eq!(mod_dir.renames.len(), 2);
+    let mut system = FileSystem::open_with_mods(&game, &[mod_dir], None).unwrap();
+    let archives: Vec<_> = system.archives().map(Path::to_path_buf).collect();
+    assert_eq!(
+        archives,
+        [shw.join("!Mod_scripts.gib"), game.join("ScriptsZH.big")]
+    );
+    assert_eq!(
+        read(&mut system, b"Data\\Scripts\\SkirmishScripts.scb").as_deref(),
+        Some(b"mod".as_slice())
+    );
+    assert_eq!(
+        read(&mut system, b"data/scripts/skirmishscripts.bcs").as_deref(),
+        Some(b"stock loose".as_slice())
+    );
+    assert_eq!(
+        read(&mut system, b"Data\\Movies\\Intro.bik").as_deref(),
+        Some(b"mod movie".as_slice())
+    );
+    let listed = system.list_files(b"Data\\Scripts\\", b"*.scb").unwrap();
+    assert_eq!(
+        listed,
+        [
+            b"Data\\Scripts\\Other.scb".to_vec(),
+            b"Data\\Scripts\\skirmishscripts.scb".to_vec()
+        ]
+    );
+}
+
+#[test]
+fn game_profiles_resolve_their_mod_directories() {
+    let root = scratch("mod-profile");
+    let shw = root.join("ShockWave");
+    write(
+        &shw.join("Shockwave_Lnchr.dat"),
+        b"!Shw_ini.gib > !Shw_ini.big\r\n",
+    );
+    write(
+        &shw.join("Shw_ClassicCameos.dat"),
+        b"!!Icons.gib > !!Icons.big\r\n",
+    );
+    assert_eq!(
+        GameProfile::from_name("stock", None),
+        Ok(GameProfile::Stock)
+    );
+    assert!(GameProfile::from_name("shockwave", None).is_err());
+    let detected = GameProfile::detect(shw.clone());
+    assert_eq!(detected.name(), "shockwave");
+    assert_eq!(detected.mods().unwrap()[0].renames.len(), 1);
+    let classic = GameProfile::from_name("ShockWave+Classic", Some(shw.clone())).unwrap();
+    assert_eq!(classic.mods().unwrap()[0].renames.len(), 2);
+    assert_eq!(GameProfile::detect(root.clone()), GameProfile::Mod(root));
 }

@@ -364,7 +364,21 @@ fn name_bytes(name: &std::ffi::OsStr) -> &[u8] {
 /// Symbolic links to directories are not followed. Names differing only in
 /// case (possible off Windows) keep the bytewise-smallest, as one set entry.
 pub fn find_archives(dir: &Path) -> io::Result<Vec<PathBuf>> {
-    fn walk(dir: &Path, prefix: &[u8], out: &mut Vec<(Vec<u8>, PathBuf)>) -> io::Result<()> {
+    Ok(find_archives_named(dir, &[b".big"])?
+        .into_iter()
+        .map(|(_, path)| path)
+        .collect())
+}
+
+/// [`find_archives`] with each archive's `\`-joined relative name, accepting
+/// every extension in `extensions` (lowercase, with the dot).
+fn find_archives_named(dir: &Path, extensions: &[&[u8]]) -> io::Result<Vec<(Vec<u8>, PathBuf)>> {
+    fn walk(
+        dir: &Path,
+        prefix: &[u8],
+        extensions: &[&[u8]],
+        out: &mut Vec<(Vec<u8>, PathBuf)>,
+    ) -> io::Result<()> {
         for entry in std::fs::read_dir(dir)? {
             let entry = entry?;
             let name = entry.file_name();
@@ -373,19 +387,187 @@ pub fn find_archives(dir: &Path) -> io::Result<Vec<PathBuf>> {
             if entry.file_type()?.is_dir() {
                 if !name_bytes(&name).contains(&b'.') {
                     relative.push(b'\\');
-                    walk(&entry.path(), &relative, out)?;
+                    walk(&entry.path(), &relative, extensions, out)?;
                 }
-            } else if relative.to_ascii_lowercase().ends_with(b".big") && entry.path().is_file() {
+            } else if extensions
+                .iter()
+                .any(|ext| relative.to_ascii_lowercase().ends_with(ext))
+                && entry.path().is_file()
+            {
                 out.push((relative, entry.path()));
             }
         }
         Ok(())
     }
     let mut found = Vec::new();
-    walk(dir, b"", &mut found)?;
+    walk(dir, b"", extensions, &mut found)?;
     found.sort_by(|a, b| compare_no_case(&a.0, &b.0).then_with(|| a.0.cmp(&b.0)));
     found.dedup_by(|a, b| compare_no_case(&a.0, &b.0).is_eq());
-    Ok(found.into_iter().map(|(_, path)| path).collect())
+    Ok(found)
+}
+
+/// A file name as a lowercase `\`-separated key.
+fn name_key(name: &[u8]) -> Vec<u8> {
+    let mut key = lower(name);
+    for byte in &mut key {
+        if *byte == b'/' {
+            *byte = b'\\';
+        }
+    }
+    key
+}
+
+/// A mod laid out as its launcher installs it: its files sit in the Zero
+/// Hour directory, so its archives join that directory's `*.big` search and
+/// its loose files override the game directory's.
+///
+/// Retail 1.04 has no mod mount of its own that these mods use: data mods
+/// such as ShockWave copy their archives into the game directory under names
+/// that sort before the stock ones (`!` prefixes) and rely on
+/// `loadBigFilesFromDirectory`'s `_stricmp` order without overwrite, where
+/// the earliest archive keeps a name. [`FileSystem::open_with_mods`]
+/// reproduces that merge without writing anything.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ModDir {
+    pub root: PathBuf,
+    /// The launcher's `source > target` renames, as `\`-relative names. With
+    /// none, every `*.big` and `*.gib` below `root` is mounted (a `.gib`
+    /// under its `.big` name). With some, `*.big` files are mounted as they
+    /// are and each source is seen only under its target name; sources not
+    /// below `root` name game-directory files the launcher renames away.
+    pub renames: Vec<(Vec<u8>, Vec<u8>)>,
+}
+
+impl ModDir {
+    pub fn new(root: impl Into<PathBuf>) -> Self {
+        Self {
+            root: root.into(),
+            renames: Vec::new(),
+        }
+    }
+
+    /// Add the launch renames of a GenLauncher-style file map: lines
+    /// `source > target`. Restore lines (`source < target`) and anything
+    /// else are ignored.
+    pub fn add_file_map(&mut self, text: &[u8]) {
+        for line in text.split(|&b| b == b'\n') {
+            let Some(at) = line.iter().position(|&b| b == b'>') else {
+                continue;
+            };
+            let source = line[..at].trim_ascii();
+            let target = line[at + 1..].trim_ascii();
+            if !source.is_empty() && !target.is_empty() && !target.contains(&b'>') {
+                self.renames.push((source.to_vec(), target.to_vec()));
+            }
+        }
+    }
+}
+
+/// Which content set the engine runs: stock Zero Hour or a data mod laid
+/// over it. A profile resolves to the [`ModDir`]s [`FileSystem::open_with_mods`]
+/// mounts; mod content stays the mod's own files, read in place.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GameProfile {
+    Stock,
+    /// Any mod directory: every `*.big` and `*.gib` below it.
+    Mod(PathBuf),
+    /// ShockWave 1.2 (SWR Productions). Its launcher renames the archives
+    /// listed in `Shockwave_Lnchr.dat` to `.big` and, for Classic Cameos,
+    /// those in `Shw_ClassicCameos.dat`; both maps are read from the mod.
+    ShockWave {
+        root: PathBuf,
+        classic_cameos: bool,
+    },
+}
+
+impl GameProfile {
+    /// Parse a profile name: `stock`, `mod`, `shockwave` or
+    /// `shockwave+classic`. Mod profiles need `mod_dir`.
+    pub fn from_name(name: &str, mod_dir: Option<PathBuf>) -> Result<Self, String> {
+        let need = |dir: Option<PathBuf>| {
+            dir.ok_or_else(|| format!("profile {name} needs a mod directory"))
+        };
+        match name.to_ascii_lowercase().as_str() {
+            "" | "stock" | "zh" => Ok(Self::Stock),
+            "mod" => Ok(Self::Mod(need(mod_dir)?)),
+            "shockwave" | "shw" => Ok(Self::ShockWave {
+                root: need(mod_dir)?,
+                classic_cameos: false,
+            }),
+            "shockwave+classic" | "shw+classic" => Ok(Self::ShockWave {
+                root: need(mod_dir)?,
+                classic_cameos: true,
+            }),
+            other => Err(format!("unknown game profile {other}")),
+        }
+    }
+
+    /// The profile for a mod directory alone: ShockWave when its launcher
+    /// file map is present, otherwise a plain mod.
+    pub fn detect(mod_dir: PathBuf) -> Self {
+        match find_loose(&mod_dir, SHOCKWAVE_FILE_MAP) {
+            Ok(Some(_)) => Self::ShockWave {
+                root: mod_dir,
+                classic_cameos: false,
+            },
+            _ => Self::Mod(mod_dir),
+        }
+    }
+
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Stock => "stock",
+            Self::Mod(_) => "mod",
+            Self::ShockWave {
+                classic_cameos: false,
+                ..
+            } => "shockwave",
+            Self::ShockWave { .. } => "shockwave+classic",
+        }
+    }
+
+    pub fn mods(&self) -> io::Result<Vec<ModDir>> {
+        Ok(match self {
+            Self::Stock => Vec::new(),
+            Self::Mod(root) => vec![ModDir::new(root)],
+            Self::ShockWave {
+                root,
+                classic_cameos,
+            } => {
+                let mut dir = ModDir::new(root);
+                let mut maps = vec![SHOCKWAVE_FILE_MAP];
+                if *classic_cameos {
+                    maps.push(b"Shw_ClassicCameos.dat");
+                }
+                for map in maps {
+                    let path = find_loose(root, map)?.ok_or_else(|| {
+                        io::Error::new(
+                            io::ErrorKind::NotFound,
+                            format!("{} has no {}", root.display(), String::from_utf8_lossy(map)),
+                        )
+                    })?;
+                    dir.add_file_map(&std::fs::read(path)?);
+                }
+                vec![dir]
+            }
+        })
+    }
+
+    /// Open the profile's file system over the stock installation.
+    pub fn open(&self, game_dir: &Path, base_game_dir: Option<&Path>) -> io::Result<FileSystem> {
+        FileSystem::open_with_mods(game_dir, &self.mods()?, base_game_dir)
+    }
+}
+
+const SHOCKWAVE_FILE_MAP: &[u8] = b"Shockwave_Lnchr.dat";
+
+/// Renames applied by mod launchers to the virtual game directory.
+#[derive(Debug, Default)]
+struct Renames {
+    /// Keys of renamed-away sources: no loose lookup or listing sees them.
+    hidden: BTreeSet<Vec<u8>>,
+    /// Target key to the physical file now answering to it.
+    aliases: BTreeMap<Vec<u8>, PathBuf>,
 }
 
 /// Case-insensitive loose-file lookup below `root`, standing in for the
@@ -507,6 +689,9 @@ struct Mounted {
 /// Nothing here writes to an installation.
 pub struct FileSystem {
     game_dir: PathBuf,
+    /// Mod roots searched for loose files before `game_dir`, in mod order.
+    mod_dirs: Vec<PathBuf>,
+    renames: Renames,
     /// Opt-in user data root. `<root>\Maps` is `getUserMapDir()`; retail
     /// does not let it shadow the game directory or its archives.
     user_data_root: Option<PathBuf>,
@@ -525,26 +710,94 @@ impl FileSystem {
     /// Zero Hour directory: a stale duplicate some SKUs shipped. It is skipped
     /// here instead, since nothing may write to an installation.
     pub fn open(game_dir: &Path, base_game_dir: Option<&Path>) -> io::Result<Self> {
+        Self::open_with_mods(game_dir, &[], base_game_dir)
+    }
+
+    /// [`FileSystem::open`] as if each mod in `mods` were installed into
+    /// `game_dir`: its archives join the game directory's single `_stricmp`
+    /// ordered `*.big` list (an earlier name keeps a file), and its loose
+    /// files shadow the game directory's. An archive name present in both
+    /// keeps the mod's file, as installing would overwrite it; earlier mods
+    /// win. With no mods this is exactly [`FileSystem::open`].
+    pub fn open_with_mods(
+        game_dir: &Path,
+        mods: &[ModDir],
+        base_game_dir: Option<&Path>,
+    ) -> io::Result<Self> {
         let mut system = Self {
             game_dir: game_dir.to_path_buf(),
+            mod_dirs: mods.iter().map(|m| m.root.clone()).collect(),
+            renames: Renames::default(),
             user_data_root: None,
             mounted: Vec::new(),
             tree: ArchiveTree::default(),
             skipped: Vec::new(),
         };
-        let duplicate = |path: &PathBuf| {
-            path.strip_prefix(game_dir).is_ok_and(|relative| {
-                let relative = relative.as_os_str().as_encoded_bytes();
-                relative.len() == 18
-                    && relative.iter().zip(b"data/ini/inizh.big").all(|(&a, &b)| {
-                        a.to_ascii_lowercase() == b || (is_separator(a) && b == b'/')
-                    })
-            })
-        };
-        for path in find_archives(game_dir)?
-            .into_iter()
-            .filter(|p| !duplicate(p))
-        {
+        // (virtual relative name, file, rank): mods rank by position, the
+        // game directory after them.
+        let mut candidates: Vec<(Vec<u8>, PathBuf, usize)> = Vec::new();
+        let mut game_renames: BTreeMap<Vec<u8>, Vec<u8>> = BTreeMap::new();
+        for (rank, mod_dir) in mods.iter().enumerate() {
+            if mod_dir.renames.is_empty() {
+                for (mut name, path) in find_archives_named(&mod_dir.root, &[b".big", b".gib"])? {
+                    name.truncate(name.len() - 4);
+                    name.extend_from_slice(b".big");
+                    candidates.push((name, path, rank));
+                }
+                continue;
+            }
+            let mut sources = BTreeSet::new();
+            for (source, target) in &mod_dir.renames {
+                match find_loose(&mod_dir.root, source)? {
+                    Some(path) => {
+                        sources.insert(path.clone());
+                        let key = name_key(target);
+                        if key.ends_with(b".big") {
+                            candidates.push((target.clone(), path, rank));
+                        } else {
+                            system.renames.aliases.insert(key, path);
+                        }
+                    }
+                    None => {
+                        game_renames.insert(name_key(source), target.clone());
+                    }
+                }
+                system.renames.hidden.insert(name_key(source));
+            }
+            for (name, path) in find_archives_named(&mod_dir.root, &[b".big"])? {
+                if !sources.contains(&path) {
+                    candidates.push((name, path, rank));
+                }
+            }
+        }
+        for (name, path) in find_archives_named(game_dir, &[b".big"])? {
+            match game_renames.get(&name_key(&name)) {
+                None => candidates.push((name, path, mods.len())),
+                Some(target) if name_key(target).ends_with(b".big") => {
+                    candidates.push((target.clone(), path, mods.len()))
+                }
+                Some(_) => {}
+            }
+        }
+        for (source, target) in &game_renames {
+            let key = name_key(target);
+            if key.ends_with(b".big") {
+                continue;
+            }
+            if let Some(path) = find_loose(game_dir, source)? {
+                system.renames.aliases.entry(key).or_insert(path);
+            }
+        }
+        candidates.sort_by(|a, b| {
+            compare_no_case(&a.0, &b.0)
+                .then_with(|| a.2.cmp(&b.2))
+                .then_with(|| a.0.cmp(&b.0))
+        });
+        candidates.dedup_by(|a, b| compare_no_case(&a.0, &b.0).is_eq());
+        // `GameEngine::init` deletes `Data\INI\INIZH.big` from the game
+        // directory; it is skipped here instead.
+        let duplicate = |name: &[u8]| name_key(name) == b"data\\ini\\inizh.big";
+        for (_, path, _) in candidates.into_iter().filter(|c| !duplicate(&c.0)) {
             if let Err(error) = system.mount(path.clone(), false) {
                 system.skipped.push((path, error));
             }
@@ -627,7 +880,7 @@ impl FileSystem {
                 return Ok(find_loose(&root.join("Maps"), rest)?.map(Source::Loose));
             }
         }
-        if let Some(path) = find_loose(&self.game_dir, name)? {
+        if let Some(path) = self.find_loose_file(name)? {
             return Ok(Some(Source::Loose(path)));
         }
         // The merged tree names an archive; that archive's own tree then picks
@@ -636,6 +889,32 @@ impl FileSystem {
             let entry = self.mounted[archive].index.lookup(name)?;
             Some(Source::Archive { archive, entry })
         }))
+    }
+
+    /// A loose file: launcher renames, then mod roots, then the game
+    /// directory. Without mods this is `find_loose(game_dir, name)`.
+    fn find_loose_file(&self, name: &[u8]) -> io::Result<Option<PathBuf>> {
+        if self.mod_dirs.is_empty() {
+            return find_loose(&self.game_dir, name);
+        }
+        let key = name_key(name);
+        if let Some(path) = self.renames.aliases.get(&key) {
+            return Ok(Some(path.clone()));
+        }
+        if self.renames.hidden.contains(&key) {
+            return Ok(None);
+        }
+        for root in self.mod_dirs.iter().chain(std::iter::once(&self.game_dir)) {
+            if let Some(path) = find_loose(root, name)? {
+                return Ok(Some(path));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The mod roots mounted by [`FileSystem::open_with_mods`].
+    pub fn mod_dirs(&self) -> &[PathBuf] {
+        &self.mod_dirs
     }
 
     /// `portableMapPathToRealMapPath` then [`FileSystem::resolve`].
@@ -677,7 +956,14 @@ impl FileSystem {
     /// `directory` with its trailing `\\`, as the original callers do.
     pub fn list_files(&self, directory: &[u8], pattern: &[u8]) -> io::Result<Vec<Vec<u8>>> {
         let mut list = FilenameList::default();
+        for root in &self.mod_dirs {
+            list_loose(root, directory, pattern, &mut list)?;
+        }
         list_loose(&self.game_dir, directory, pattern, &mut list)?;
+        if !self.renames.hidden.is_empty() {
+            list.0
+                .retain(|key, _| !self.renames.hidden.contains(&name_key(key)));
+        }
         for mounted in &self.mounted {
             mounted.index.list_directory(directory, pattern, &mut list);
         }

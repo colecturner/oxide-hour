@@ -91,6 +91,24 @@ from both pinned trees (see `reference/archives.json`), plus EA's
    stale duplicate there, and patch 1.01 removes it at startup. The port skips
    that one path instead of deleting it, as the community tree now does for
    installs where the folder is read-only.
+8. Data mods for 1.04 (ShockWave 1.2, for one) do not use `-mod`: their
+   launcher copies or renames archives into the Zero Hour directory under
+   names that sort first (`!` is 0x21), so finding 2's single sorted pass
+   lets them keep their files over the stock archives. ShockWave ships its
+   archives as `.gib` and its launcher's file map (`Shockwave_Lnchr.dat`,
+   lines `source > target`) renames eleven of them to `.big` and the stock
+   `Data\Scripts\*.scb` and `Scripts.ini` loose files to `.bcs`, which
+   unhides the mod's own scripts; Classic Cameos adds two more archives
+   from `Shw_ClassicCameos.dat`. The port reads the mod in place instead:
+   `FileSystem::open_with_mods` merges each mod directory's archives (under
+   their renamed names) into the game directory's sorted list, an
+   identical name keeping the mod's file as an overwriting install would;
+   mod loose files shadow the game directory's, and renamed-away loose
+   files are hidden. Nothing is renamed or written. `GameProfile`
+   (`stock`, `mod`, `shockwave`, `shockwave+classic`) chooses the set;
+   `IRON_DUNES_PROFILE` and `IRON_DUNES_MOD_DIR` select it for the tools
+   and the viewer (`--profile`, `--mod-dir`). With no mod the archive order
+   is exactly finding 2's.
 
 ## Findings on the INI reader and INI CRC
 
