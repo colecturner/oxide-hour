@@ -422,9 +422,16 @@ impl Chrome {
                 Some([0.0, 0.0, 0.0, 128.0 / 255.0]),
                 Some(c),
             );
+            // `W3DCommandBarGridDraw`: `drawLine` takes whole pixels (the
+            // double sums truncated), and the 2D renderer's half-pixel
+            // screen bias puts a line at pixel n on the pixel before.
+            let at = |o: f32, size: f32, t: f64| {
+                (f64::from(o) + f64::from(size) * t) as i32 as f32 - 0.5
+            };
             for t in [0.33, 0.66] {
-                frame.line([x, y + rh * t], [x + rw, y + rh * t], 1.0, c);
-                frame.line([x + rw * t, y], [x + rw * t, y + rh], 1.0, c);
+                let (ly, lx) = (at(y, rh, t), at(x, rw, t));
+                frame.line([x, ly], [x + rw, ly], 1.0, c);
+                frame.line([lx, y], [lx, y + rh], 1.0, c);
             }
         }
         if let (Some(image), Some([x, y, rw, rh])) = (portrait, self.rect("CameoWindow", w, h)) {
