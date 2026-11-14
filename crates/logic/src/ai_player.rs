@@ -2513,24 +2513,31 @@ pub(crate) fn start_training(
 
 /// `AIPlayer::findFactory`: the first finished, unsold factory on the
 /// build list that can make the unit and is not busy, or if busy ones are
-/// fine, the last one that is. (A factory the player has lost has its
-/// entry cleared, which is not ported.)
+/// fine, the last one that is. A factory the player has lost (captured)
+/// has its entry's object cleared, leaving the timestamp as it was
+/// (`reference/ea-AIPlayer.cpp:1419-1423`), so `processBaseBuilding` later
+/// sees an entry that was never destroyed and need not wait out the
+/// rebuild delay. The walk stops at the first idle factory, so entries
+/// after it are not looked at.
 pub(crate) fn find_factory(
     list: &ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     player: usize,
     thing: usize,
     busy_ok: bool,
 ) -> Option<usize> {
     let mut busy_factory = None;
-    for info in &ctx.players.players[player].build_list {
-        let Some(factory) = list.find(info.object_id) else {
+    for index in 0..ctx.players.players[player].build_list.len() {
+        let Some(factory) = list.find(ctx.players.players[player].build_list[index].object_id)
+        else {
             continue;
         };
+        if controlling_player(list, ctx, factory) != player {
+            ctx.players.players[player].build_list[index].object_id = INVALID_ID;
+            continue;
+        }
         let status = list.objects[factory].status;
-        if controlling_player(list, ctx, factory) != player
-            || status & (OBJECT_STATUS_UNDER_CONSTRUCTION | OBJECT_STATUS_SOLD) != 0
-        {
+        if status & (OBJECT_STATUS_UNDER_CONSTRUCTION | OBJECT_STATUS_SOLD) != 0 {
             continue;
         }
         let Some(queue) = production(list, ctx, factory) else {
@@ -2960,6 +2967,39 @@ End
 
     fn player_team(ctx: &NewObjectContext<'_>, player: usize) -> Option<usize> {
         ctx.players.players[player].default_team
+    }
+
+    /// `AIPlayer::findFactory` (ea-AIPlayer.cpp:1419-1423) clears the
+    /// object of an entry whose building another player controls and
+    /// leaves its timestamp, so the rebuild delay later runs from when it
+    /// was built. e3-stealth-garrison-ffa3's player 4 rebuilt a captured
+    /// arms dealer at 11814 this way.
+    #[test]
+    fn finding_a_factory_clears_an_entry_another_player_controls() {
+        with_game(|list, ctx, computer| {
+            let human = (1..ctx.players.players.len())
+                .find(|&p| p != computer)
+                .expect("the human player");
+            let lost = depot(list, ctx, player_team(ctx, human));
+            let kept = depot(list, ctx, player_team(ctx, computer));
+            let (lost_id, kept_id) = (list.objects[lost].id, list.objects[kept].id);
+            ctx.players.players[computer].build_list = vec![
+                build_entry(b"Depot", lost_id),
+                build_entry(b"Depot", kept_id),
+            ];
+            let dozer = ctx.things.find_index(b"Dozer").unwrap();
+
+            assert_eq!(find_factory(list, ctx, computer, dozer, true), None);
+            let entries = &ctx.players.players[computer].build_list;
+            assert_eq!(
+                (entries[0].object_id, entries[0].object_timestamp),
+                (INVALID_ID, 7)
+            );
+            assert_eq!(
+                (entries[1].object_id, entries[1].object_timestamp),
+                (kept_id, 7)
+            );
+        });
     }
 
     #[test]

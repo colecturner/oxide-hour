@@ -582,7 +582,9 @@ fn select_team_to_reinforce(
 ) -> io::Result<bool> {
     let mut chosen = None;
     let mut cur_priority = min_priority;
-    for &proto in &ctx.players.players[player].team_prototypes {
+    // `findFactory` can clear a lost factory's entry, so the walk holds
+    // copies of the prototype lists rather than borrows.
+    for proto in ctx.players.players[player].team_prototypes.clone() {
         let prototype = &ctx.teams.prototypes[proto];
         let busy = ctx.players.players[player]
             .ai
@@ -597,11 +599,14 @@ fn select_team_to_reinforce(
         {
             continue;
         }
-        for &team in &prototype.instances {
+        let priority = prototype.template.production_priority;
+        let instances = prototype.instances.clone();
+        let units_info = prototype.template.units_info.clone();
+        for team in instances {
             if !has_any_units(list, ctx, team) {
                 continue;
             }
-            for unit in &prototype.template.units_info {
+            for unit in &units_info {
                 if unit.max_units < 1 {
                     continue;
                 }
@@ -616,7 +621,7 @@ fn select_team_to_reinforce(
                 if count < unit.max_units && find_factory(list, ctx, player, thing, false).is_some()
                 {
                     chosen = Some((team, thing));
-                    cur_priority = prototype.template.production_priority;
+                    cur_priority = priority;
                 }
             }
         }

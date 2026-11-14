@@ -9605,6 +9605,19 @@ validation are not ported.
      sum is the exact `first + second`. Test: physics.rs
      `a_rotation_by_zero_keeps_a_negative_zero`. Result: e4 now diverges at
      22081 (was 15425).
+322. **`AIPlayer::findFactory` clears an entry whose building another player
+     controls** (ea-AIPlayer.cpp:1419-1423, `info->setObjectID(INVALID_ID)`,
+     with the timestamp untouched). This was documented as "not ported". The
+     port now does it in order. The walk stops at the first idle factory, so
+     later entries are not visited. `find_factory` now takes `&mut
+     NewObjectContext`. `select_team_to_reinforce` walks copies of the
+     prototype lists. Test: ai_player.rs
+     `finding_a_factory_clears_an_entry_another_player_controls`. **e3 now
+     diverges at 34173 (was 11815).** Combined hook evidence: retail p4 ran
+     processBaseBuilding at 11814 and built the Arms Dealer 1565; its entry
+     was already id 0 at 11634 with its build timestamp 1113 unchanged, so
+     the rebuild delay had long expired, where the port's entry still held
+     the captured building until 11634 and waited to 12535.
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from
