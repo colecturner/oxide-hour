@@ -1360,7 +1360,8 @@ fn reinforcement(list: &ObjectList, id: ObjectId) -> Option<(usize, usize)> {
     ai_module(list, object).map(|module| (object, module))
 }
 
-/// `AIUpdateInterface::joinTeam`: it goes where the first other member able to
+/// `AIUpdateInterface::joinTeam`: the cleared machine wakes the AI; it goes
+/// where the first other member able to
 /// stands, if that one is idle. Otherwise it adopts the busy member's goal
 /// object (or its goal position, when it has none) and command source, and
 /// enters the state machine's default state.
@@ -1392,6 +1393,10 @@ fn join_team(
         machine.goal_position = [0.0; 3];
         machine.goal_path.clear();
     }
+    // `AIStateMachine::clear` ends with `friend_notifyStateMachineChanged`,
+    // whose `wakeUpNow` wakes an AI asleep past next frame (`call 0x5a8e90`
+    // from `joinTeam`'s `clear`, 0x5ab6b5, in the retail build).
+    crate::ai::moving::wake_up_now(list, ctx, object, module);
     let team = list.objects[object].team;
     let other = ctx.teams.teams[team]
         .members

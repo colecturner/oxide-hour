@@ -19,6 +19,7 @@ use iron_dunes_logic::object::{
 use iron_dunes_logic::pathfind::{self, ai_module};
 use iron_dunes_logic::player::{NewGameContext, PlayerList, Relationship};
 use iron_dunes_logic::team::TeamFactory;
+use iron_dunes_logic::update::{Phase, UpdateRef};
 use iron_dunes_map::sides::{SidesInfo, SidesList};
 
 /// `IDLE_COUNTDOWN_DELAY`: two seconds at 30 logic frames per second.
@@ -545,5 +546,59 @@ fn a_reinforcement_entry_activates_its_team_when_deleted() {
         // way, 88 frames before their own entry's minute runs out.
         assert!(ctx.teams.teams[ours].active);
         assert!(ctx.teams.teams[ours].created);
+    });
+}
+
+#[test]
+fn joining_a_team_wakes_a_sleeping_reinforcement() {
+    with_game(|list, ctx, _human, computer| {
+        let ours = ctx.players.players[computer].default_team.unwrap();
+        let member = spawn(list, ctx, b"Raider", ours, [200.0, 200.0, 0.0]);
+        let reinforcement = spawn(list, ctx, b"Raider", ours, [100.0, 200.0, 0.0]);
+        // Its AI asleep well past next frame, as an idle unit waits for its
+        // next mood check.
+        let (_, module) = ai_state(list, reinforcement);
+        let phase = match list.objects[reinforcement].modules[module]
+            .update
+            .unwrap()
+            .phase()
+        {
+            0 => Phase::Initial,
+            1 => Phase::Physics,
+            2 => Phase::Normal,
+            _ => Phase::Final,
+        };
+        list.sleepy_updates.set_wake_frame(
+            &mut list.objects,
+            UpdateRef {
+                object: reinforcement,
+                module,
+            },
+            ctx.frame,
+            14,
+            phase,
+        );
+        assert_eq!(ai_next_call_frame(list, reinforcement), ctx.frame + 14);
+        let (_, member_ai) = ai_state(list, member);
+        ai_face_command(
+            list,
+            ctx,
+            member,
+            member_ai,
+            None,
+            [200.0, 500.0, 0.0],
+            CommandSource::Ai,
+        )
+        .unwrap();
+
+        queue_reinforcement(ctx, computer, ours, list, reinforcement);
+        update_objects(list, ctx).unwrap();
+        // `joinTeam`'s `AIStateMachine::clear` ends with
+        // `friend_notifyStateMachineChanged`, whose `wakeUpNow` wakes the AI
+        // for the next frame. Retail crafted f6: the hard AI's reinforcement
+        // Scorpion 11227 joins its team at frame 33115 and its AIUpdate runs
+        // at 33116 instead of sleeping to 33129.
+        assert_eq!(machine(list, reinforcement).state, AiStateId::Idle);
+        assert_eq!(ai_next_call_frame(list, reinforcement), ctx.frame);
     });
 }

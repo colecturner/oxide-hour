@@ -9642,6 +9642,16 @@ validation are not ported.
      it. The harm now goes through the shared info (death.rs). Test:
      bunker_buster_die.rs
      `a_highlander_rider_binds_the_busters_damage_for_the_riders_after_it`.
+326. f6 33119 (mood wake): matches all 40000 frames. Retail's awaken hook
+     (friend_awakenUpdateModule) caught the AI's wake at 33115. The wake
+     moves to 33116 and comes from `AIUpdateInterface::joinTeam` (call
+     0x5ab680, from AIPlayer's reinforcement path at 0x774356). The cause is
+     `AIStateMachine::clear`. It ends with
+     `friend_notifyStateMachineChanged`, whose `wakeUpNow` (0x5a8e90) wakes
+     an AI that was asleep past the next frame. `ai_team.rs` `join_team` now
+     calls `ai::moving::wake_up_now` after the clear. Test:
+     `reinforcement_join_team::joining_a_team_wakes_a_sleeping_reinforcement`.
+     It fails without the fix (left 14, right 1).
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from
