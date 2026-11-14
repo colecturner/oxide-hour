@@ -28,6 +28,12 @@
 //!   (the client draws at the logic's rate at 1x); `ONCE` stops on the last
 //!   frame, `LOOP` wraps by `frames - 1`, `PINGPONG` reflects, the backwards
 //!   modes mirror them.
+//! - `BuildAssistant` selling a structure: `sellObject` sets its scaffold
+//!   conditions, then `setAnimationLoopDuration(TOTAL_FRAMES_TO_SELL_OBJECT
+//!   / 2)`, and so does the frame the sale sets `SOLD`. Each module's
+//!   current animation (a transition's too) then plays at the multiplier
+//!   that lasts it that long (`setCurAnimDurationInMsec`), so the scaffold
+//!   goes up, and later down, in a second and a half.
 //! - `handleClientTurretPositioning`: each turret's angle bone takes a turn
 //!   about z by the AI's turret angle plus `TurretArtAngle`, its pitch bone
 //!   one about y by minus the pitch plus `TurretArtPitch`, after the
@@ -56,6 +62,10 @@ const MSEC_PER_LOGIC_FRAME: f32 = 1000.0 / 30.0;
 
 /// `NAMEKEY_INVALID`.
 const NAMEKEY_INVALID: u32 = 0;
+
+/// `BuildAssistant`'s `TOTAL_FRAMES_TO_SELL_OBJECT / 2`, the animation
+/// loop duration a sale sets, in logic frames.
+const SELL_LOOP_DURATION_FRAMES: u32 = 45;
 
 fn flag(name: &str) -> u32 {
     1 << AC_BITS_NAMES
@@ -161,6 +171,8 @@ pub struct ObjectAnim {
     template: usize,
     condition: Option<u128>,
     seen: u32,
+    /// The object was on the logic's sell list when last updated.
+    selling: bool,
     pub modules: Vec<ModuleAnim>,
 }
 
@@ -480,6 +492,20 @@ impl ModuleAnim {
         self.play = Some(play);
     }
 
+    /// `W3DModelDraw::setAnimationLoopDuration` (`NO_DURATIONS_ON_
+    /// TRANSITIONS` is never defined): `setCurAnimDurationInMsec` of
+    /// `ceilf(frames * MSEC_PER_LOGICFRAME_REAL)`, which retimes the
+    /// animation the render object plays, if any.
+    fn set_animation_loop_duration(&mut self, frames: u32) {
+        let desired = (frames as f32 * MSEC_PER_LOGIC_FRAME).ceil();
+        if let (Shown::Model(_), Some(play)) = (self.shown, self.play.as_mut()) {
+            let natural = play.frames as f32 * 1000.0 / play.frame_rate;
+            if natural > 0.0 && desired > 0.0 {
+                play.multiplier = natural / desired;
+            }
+        }
+    }
+
     /// `doDrawModule`'s animation part, then a logic frame of playback.
     fn draw_frame(&mut self, env: &mut Env<'_, '_>, speed: Option<f32>) {
         if self.complete() {
@@ -548,6 +574,7 @@ impl Animator {
             template: o.template,
             condition: None,
             seen: tick,
+            selling: false,
             modules: Vec::new(),
         });
         if entry.template != o.template || entry.modules.len() != count {
@@ -555,11 +582,20 @@ impl Animator {
                 template: o.template,
                 condition: None,
                 seen: tick,
+                selling: false,
                 modules: (0..count).map(|_| ModuleAnim::new()).collect(),
             };
         }
         entry.seen = tick;
         let changed = entry.condition != Some(condition);
+        // The sale's two setAnimationLoopDuration calls follow its
+        // condition changes: when it starts, and when it sets SOLD.
+        let selling = list.sell_list.iter().any(|s| s.id == o.id);
+        let sold = iron_dunes_logic::art::condition_bit("SOLD");
+        let loop_duration = selling
+            && (!entry.selling
+                || (condition & sold != 0 && entry.condition.is_some_and(|c| c & sold == 0)));
+        entry.selling = selling;
         entry.condition = Some(condition);
         let speed = physics_speed(list, object);
         for (module, m) in entry.modules.iter_mut().enumerate() {
@@ -575,6 +611,9 @@ impl Animator {
                 if let Some(best) = env.lib.best_state(o.template, module, condition) {
                     m.set_model_state(&mut env, best);
                 }
+            }
+            if loop_duration {
+                m.set_animation_loop_duration(SELL_LOOP_DURATION_FRAMES);
             }
             m.draw_frame(&mut env, speed);
         }
@@ -664,6 +703,23 @@ mod tests {
         let mut p = play(ANIM_MODE_MANUAL, 4.0);
         p.advance(100.0);
         assert_eq!(p.frame, 4.0);
+    }
+
+    #[test]
+    fn a_sale_retimes_the_playing_animation() {
+        // 11 frames at 30 fps last 366.67 ms naturally; a sale's 45
+        // frames are ceilf(45 * 33.333) = 1500 ms.
+        let mut m = ModuleAnim::new();
+        m.shown = Shown::Model(0);
+        m.play = Some(play(ANIM_MODE_ONCE, 0.0));
+        m.set_animation_loop_duration(SELL_LOOP_DURATION_FRAMES);
+        let multiplier = m.play.unwrap().multiplier;
+        assert!((multiplier - 11.0 * 1000.0 / 30.0 / 1500.0).abs() < 1e-6);
+        // Without a model nothing plays to retime.
+        let mut m = ModuleAnim::new();
+        m.play = Some(play(ANIM_MODE_ONCE, 0.0));
+        m.set_animation_loop_duration(SELL_LOOP_DURATION_FRAMES);
+        assert_eq!(m.play.unwrap().multiplier, 1.0);
     }
 
     #[test]
