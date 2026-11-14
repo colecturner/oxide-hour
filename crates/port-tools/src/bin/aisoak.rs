@@ -182,6 +182,27 @@ fn run(args: &Args) -> Result<String, String> {
                 frame.ctx.frame,
                 started.elapsed().as_secs_f32()
             );
+            // What has been fielded so far, for runs cut short by a timeout.
+            let mut line = format!("aisoak-partial\tframe {}", frame.ctx.frame);
+            for (i, faction) in args.factions.iter().enumerate() {
+                let player = slot_players.get(i).copied().unwrap_or(0);
+                let names = fielded.get(&player);
+                line.push_str(&format!(
+                    "\t{faction}{} templates {}",
+                    if defeated.get(i).copied().unwrap_or(false) {
+                        " (defeated)"
+                    } else {
+                        ""
+                    },
+                    names.map_or(0, BTreeSet::len)
+                ));
+                if args.templates {
+                    for name in names.into_iter().flatten() {
+                        line.push_str(&format!("\npartial-template\t{faction}\t{name}"));
+                    }
+                }
+            }
+            eprintln!("{line}");
         }
         Ok(frame.ctx.frame < args.frames)
     })
