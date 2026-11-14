@@ -75,33 +75,68 @@ impl InstallPaths {
 
     /// The pair named by `IRON_DUNES_INSTALL` and the optional
     /// `IRON_DUNES_BASE_INSTALL`, with the profile from [`profile_from_env`].
+    /// A content pack needs no installation.
     pub fn from_env() -> io::Result<Self> {
-        let game = env_path("IRON_DUNES_INSTALL").ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::NotFound,
-                "IRON_DUNES_INSTALL is not set to a Zero Hour 1.04 directory",
-            )
-        })?;
+        let profile = profile_from_env()?;
+        let game = match (env_path("IRON_DUNES_INSTALL"), &profile) {
+            (Some(game), _) => game,
+            (None, GameProfile::Pack(_)) => PathBuf::new(),
+            (None, _) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "IRON_DUNES_INSTALL is not set to a Zero Hour 1.04 directory",
+                ))
+            }
+        };
         Ok(Self {
             game,
             base: env_path("IRON_DUNES_BASE_INSTALL"),
-            profile: profile_from_env()?,
+            profile,
         })
     }
 }
 
-/// `IRON_DUNES_PROFILE` (`stock`, `mod`, `shockwave`, `shockwave+classic`)
-/// over `IRON_DUNES_MOD_DIR`. A mod directory without a profile name is
-/// detected: ShockWave by its launcher file map, otherwise a plain mod.
+/// The content set to run, first match wins:
+/// 1. `IRON_DUNES_PACK=<file>`: a content pack;
+/// 2. `IRON_DUNES_PROFILE` (`stock`, `mod`, `shockwave`,
+///    `shockwave+classic`, `pack:<file>`) over `IRON_DUNES_MOD_DIR`;
+/// 3. `IRON_DUNES_MOD_DIR` alone: ShockWave when it holds its launcher's
+///    file map, otherwise a plain mod;
+/// 4. [`executable_pack`]: a pack beside or inside the running program;
+/// 5. stock.
 pub fn profile_from_env() -> io::Result<GameProfile> {
+    if let Some(pack) = env_path("IRON_DUNES_PACK") {
+        return Ok(GameProfile::Pack(pack));
+    }
     let mod_dir = env_path("IRON_DUNES_MOD_DIR");
-    match std::env::var("IRON_DUNES_PROFILE")
+    if let Some(name) = std::env::var("IRON_DUNES_PROFILE")
         .ok()
         .filter(|v| !v.is_empty())
     {
-        Some(name) => GameProfile::from_name(&name, mod_dir)
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e)),
-        None => Ok(mod_dir.map_or(GameProfile::Stock, GameProfile::detect)),
+        return GameProfile::from_name(&name, mod_dir)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e));
+    }
+    if let Some(dir) = mod_dir {
+        return Ok(GameProfile::detect(dir));
+    }
+    Ok(std::env::current_exe()
+        .ok()
+        .and_then(|exe| executable_pack(&exe))
+        .map_or(GameProfile::Stock, GameProfile::Pack))
+}
+
+/// The single-executable layout: `<exe>.idpk` beside the program (with
+/// any `.exe` extension replaced) overrides a pack appended to the
+/// program itself, found by its tail.
+pub fn executable_pack(exe: &Path) -> Option<PathBuf> {
+    let beside = exe.with_extension("idpk");
+    if beside.is_file() {
+        return Some(beside);
+    }
+    let mut file = std::fs::File::open(exe).ok()?;
+    match iron_dunes_formats::vfs::find_pack_start(&mut file) {
+        Ok(Some(_)) => Some(exe.to_path_buf()),
+        _ => None,
     }
 }
 
@@ -142,7 +177,7 @@ impl ArchiveIndex {
 }
 
 fn archive_paths(paths: &InstallPaths) -> io::Result<Vec<PathBuf>> {
-    if paths.profile != GameProfile::Stock {
+    if paths.profile != GameProfile::Stock && !matches!(paths.profile, GameProfile::Pack(_)) {
         // The mounted order already merges the mod into the game directory.
         let fs = paths.open_file_system()?;
         return Ok(fs.archives().map(Path::to_path_buf).collect());
@@ -165,6 +200,21 @@ fn archive_paths(paths: &InstallPaths) -> io::Result<Vec<PathBuf>> {
 /// The archive names the engine would load: the game directory's archives
 /// in `_stricmp` order, then the base game's, with duplicate paths kept once.
 pub fn archive_index(paths: &InstallPaths) -> io::Result<Vec<ArchiveIndex>> {
+    if let GameProfile::Pack(_) = paths.profile {
+        let fs = paths.open_file_system()?;
+        return Ok(fs
+            .archives()
+            .enumerate()
+            .map(|(i, path)| ArchiveIndex {
+                path: path.to_path_buf(),
+                entries: fs
+                    .archive_entries(i)
+                    .iter()
+                    .map(|entry| entry.escaped_name())
+                    .collect(),
+            })
+            .collect());
+    }
     let mut index = Vec::new();
     for path in archive_paths(paths)? {
         let archive = Archive::open(std::fs::File::open(&path)?)?;
@@ -231,6 +281,9 @@ pub fn find_stock_map(
     paths: &InstallPaths,
     requested: Option<&str>,
 ) -> io::Result<(String, Vec<u8>)> {
+    if let GameProfile::Pack(_) = paths.profile {
+        return find_pack_map(paths, requested);
+    }
     // The gate opens one archive at a time and returns on the first usable
     // match, so a later unreadable archive does not hide an earlier map.
     for path in archive_paths(paths)? {
@@ -250,6 +303,37 @@ pub fn find_stock_map(
         }
     }
     find_stock_map_in(&[], requested, &paths.game)
+}
+
+/// [`find_stock_map`] over a content pack's archives, in the same order and
+/// with the same first-usable-match rule.
+fn find_pack_map(paths: &InstallPaths, requested: Option<&str>) -> io::Result<(String, Vec<u8>)> {
+    let mut fs = paths.open_file_system()?;
+    let (wanted_name, from_env) = requested_map(requested);
+    let wanted = wanted_name.to_ascii_lowercase();
+    for archive in 0..fs.archives().count() {
+        let names: Vec<String> = fs
+            .archive_entries(archive)
+            .iter()
+            .map(|entry| display_name(&entry.escaped_name()))
+            .collect();
+        for (entry, name) in names.into_iter().enumerate() {
+            let lower = name.to_ascii_lowercase();
+            if !lower.ends_with(".map") || !lower.contains(&wanted) {
+                continue;
+            }
+            let mut stored = Vec::new();
+            fs.copy_archive_entry(archive, entry, &mut stored)?;
+            if let Ok(bytes) = read_chunk_file(stored) {
+                return Ok((name, bytes));
+            }
+        }
+    }
+    let mut message = format!("no stock map matching {wanted_name:?} in the content pack");
+    if let Some(from_env) = from_env {
+        message.push_str(&format!(" (IRON_DUNES_MAP={from_env})"));
+    }
+    Err(io::Error::new(io::ErrorKind::NotFound, message))
 }
 
 /// [`find_stock_map`] over an already-built archive index. An empty index is

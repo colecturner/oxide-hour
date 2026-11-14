@@ -15,6 +15,9 @@ use std::fs::File;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+mod pack;
+pub use pack::{find_pack_start, pack_tail, PackStats, PACK_MAGIC, PACK_TAIL_MAGIC, PACK_VERSION};
+
 fn is_separator(byte: u8) -> bool {
     byte == b'\\' || byte == b'/'
 }
@@ -478,12 +481,18 @@ pub enum GameProfile {
         root: PathBuf,
         classic_cameos: bool,
     },
+    /// A content pack ([`FileSystem::write_pack`]) standing in for the whole
+    /// installation, or an executable with one appended.
+    Pack(PathBuf),
 }
 
 impl GameProfile {
-    /// Parse a profile name: `stock`, `mod`, `shockwave` or
-    /// `shockwave+classic`. Mod profiles need `mod_dir`.
+    /// Parse a profile name: `stock`, `mod`, `shockwave`,
+    /// `shockwave+classic` or `pack:<file>`. Mod profiles need `mod_dir`.
     pub fn from_name(name: &str, mod_dir: Option<PathBuf>) -> Result<Self, String> {
+        if let Some(file) = name.strip_prefix("pack:") {
+            return Ok(Self::Pack(PathBuf::from(file)));
+        }
         let need = |dir: Option<PathBuf>| {
             dir.ok_or_else(|| format!("profile {name} needs a mod directory"))
         };
@@ -523,12 +532,13 @@ impl GameProfile {
                 ..
             } => "shockwave",
             Self::ShockWave { .. } => "shockwave+classic",
+            Self::Pack(_) => "pack",
         }
     }
 
     pub fn mods(&self) -> io::Result<Vec<ModDir>> {
         Ok(match self {
-            Self::Stock => Vec::new(),
+            Self::Stock | Self::Pack(_) => Vec::new(),
             Self::Mod(root) => vec![ModDir::new(root)],
             Self::ShockWave {
                 root,
@@ -554,7 +564,11 @@ impl GameProfile {
     }
 
     /// Open the profile's file system over the stock installation.
+    /// A pack profile ignores the directories.
     pub fn open(&self, game_dir: &Path, base_game_dir: Option<&Path>) -> io::Result<FileSystem> {
+        if let Self::Pack(file) = self {
+            return FileSystem::open_pack(file);
+        }
         FileSystem::open_with_mods(game_dir, &self.mods()?, base_game_dir)
     }
 }
@@ -675,13 +689,41 @@ fn list_loose(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Source {
     Loose(PathBuf),
-    Archive { archive: usize, entry: usize },
+    Archive {
+        archive: usize,
+        entry: usize,
+    },
+    /// A loose file stored in a content pack, by its index in the pack.
+    PackedLoose(usize),
+}
+
+/// Where a mounted archive's payloads live.
+enum Backing {
+    Big(Archive<File>),
+    /// An archive copied into a content pack: its directory records as
+    /// read, and each payload's absolute offset in the pack file, or
+    /// `None` for a record no lookup can reach (not stored).
+    Pack {
+        entries: Vec<Entry>,
+        offsets: Vec<Option<u64>>,
+    },
 }
 
 struct Mounted {
     path: PathBuf,
     index: ArchiveIndex,
-    archive: Archive<File>,
+    /// Whether it was loaded with `overwrite` (`-mod`, `-modDir`).
+    overwrite: bool,
+    backing: Backing,
+}
+
+impl Mounted {
+    fn entries(&self) -> &[Entry] {
+        match &self.backing {
+            Backing::Big(archive) => archive.entries(),
+            Backing::Pack { entries, .. } => entries,
+        }
+    }
 }
 
 /// The original read path (`FileSystem::openFile`): loose files under the game
@@ -698,6 +740,9 @@ pub struct FileSystem {
     mounted: Vec<Mounted>,
     tree: ArchiveTree,
     skipped: Vec<(PathBuf, io::Error)>,
+    /// Set when the file system is a content pack: its loose files stand in
+    /// for the game and mod directories.
+    pack: Option<pack::PackFile>,
 }
 
 impl FileSystem {
@@ -732,6 +777,7 @@ impl FileSystem {
             mounted: Vec::new(),
             tree: ArchiveTree::default(),
             skipped: Vec::new(),
+            pack: None,
         };
         // (virtual relative name, file, rank): mods rank by position, the
         // game directory after them.
@@ -829,14 +875,23 @@ impl FileSystem {
 
     fn mount(&mut self, path: PathBuf, overwrite: bool) -> io::Result<()> {
         let archive = Archive::open(File::open(&path)?)?;
-        let index = ArchiveIndex::new(archive.entries());
+        self.mount_backing(path, overwrite, Backing::Big(archive));
+        Ok(())
+    }
+
+    fn mount_backing(&mut self, path: PathBuf, overwrite: bool, backing: Backing) {
+        let entries = match &backing {
+            Backing::Big(archive) => archive.entries(),
+            Backing::Pack { entries, .. } => entries,
+        };
+        let index = ArchiveIndex::new(entries);
         self.tree.add(self.mounted.len(), &index, overwrite);
         self.mounted.push(Mounted {
             path,
             index,
-            archive,
+            overwrite,
+            backing,
         });
-        Ok(())
     }
 
     /// Archive paths in load order; `Source::Archive::archive` indexes this.
@@ -880,7 +935,11 @@ impl FileSystem {
                 return Ok(find_loose(&root.join("Maps"), rest)?.map(Source::Loose));
             }
         }
-        if let Some(path) = self.find_loose_file(name)? {
+        if let Some(pack) = &self.pack {
+            if let Some(loose) = pack.find_loose(name) {
+                return Ok(Some(Source::PackedLoose(loose)));
+            }
+        } else if let Some(path) = self.find_loose_file(name)? {
             return Ok(Some(Source::Loose(path)));
         }
         // The merged tree names an archive; that archive's own tree then picks
@@ -894,6 +953,9 @@ impl FileSystem {
     /// A loose file: launcher renames, then mod roots, then the game
     /// directory. Without mods this is `find_loose(game_dir, name)`.
     fn find_loose_file(&self, name: &[u8]) -> io::Result<Option<PathBuf>> {
+        if self.pack.is_some() {
+            return Ok(None);
+        }
         if self.mod_dirs.is_empty() {
             return find_loose(&self.game_dir, name);
         }
@@ -948,7 +1010,43 @@ impl FileSystem {
     }
 
     pub fn archive_entry(&self, archive: usize, entry: usize) -> Option<&Entry> {
-        self.mounted.get(archive)?.archive.entries().get(entry)
+        self.mounted.get(archive)?.entries().get(entry)
+    }
+
+    /// Every directory record of a mounted archive, in its own order.
+    pub fn archive_entries(&self, archive: usize) -> &[Entry] {
+        self.mounted.get(archive).map_or(&[], |m| m.entries())
+    }
+
+    /// Copy one mounted archive record's stored bytes.
+    pub fn copy_archive_entry(
+        &mut self,
+        archive: usize,
+        entry: usize,
+        output: &mut impl Write,
+    ) -> io::Result<u64> {
+        let mounted = self.mounted.get_mut(archive).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "archive index out of range")
+        })?;
+        match &mut mounted.backing {
+            Backing::Big(archive) => archive.copy_stored(entry, output),
+            Backing::Pack { entries, offsets } => {
+                let size = entries
+                    .get(entry)
+                    .ok_or_else(|| {
+                        io::Error::new(io::ErrorKind::InvalidInput, "entry index out of range")
+                    })?
+                    .size;
+                let offset = offsets[entry].ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::NotFound,
+                        "the content pack did not store this unreachable archive record",
+                    )
+                })?;
+                let pack = self.pack.as_mut().expect("pack archives come from a pack");
+                pack.copy_range(offset, u64::from(size), output)
+            }
+        }
     }
 
     /// `FileSystem::getFileListInDirectory(directory, pattern, list, TRUE)`:
@@ -956,10 +1054,21 @@ impl FileSystem {
     /// `directory` with its trailing `\\`, as the original callers do.
     pub fn list_files(&self, directory: &[u8], pattern: &[u8]) -> io::Result<Vec<Vec<u8>>> {
         let mut list = FilenameList::default();
-        for root in &self.mod_dirs {
-            list_loose(root, directory, pattern, &mut list)?;
+        if let Some(pack) = &self.pack {
+            pack.list_loose(directory, pattern, &mut list);
+        } else {
+            for root in &self.mod_dirs {
+                list_loose(root, directory, pattern, &mut list)?;
+            }
+            list_loose(&self.game_dir, directory, pattern, &mut list)?;
+            // A launcher renames the file itself, so the new name lists.
+            pack::list_names(
+                self.renames.aliases.keys().map(Vec::as_slice),
+                directory,
+                pattern,
+                &mut list,
+            );
         }
-        list_loose(&self.game_dir, directory, pattern, &mut list)?;
         if !self.renames.hidden.is_empty() {
             list.0
                 .retain(|key, _| !self.renames.hidden.contains(&name_key(key)));
@@ -976,7 +1085,14 @@ impl FileSystem {
             None => return Ok(None),
             Some(Source::Loose(path)) => io::copy(&mut File::open(path)?, output)?,
             Some(Source::Archive { archive, entry }) => {
-                self.mounted[archive].archive.copy_stored(entry, output)?
+                self.copy_archive_entry(archive, entry, output)?
+            }
+            Some(Source::PackedLoose(loose)) => {
+                let pack = self
+                    .pack
+                    .as_mut()
+                    .expect("a packed source comes from a pack");
+                pack.copy_loose(loose, output)?
             }
         }))
     }

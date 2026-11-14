@@ -5,6 +5,8 @@ use iron_dunes_formats::ini::engine_ini_crc;
 use iron_dunes_formats::vfs::{FileSystem, Source};
 use std::io::{self, Write};
 
+mod pack_cmd;
+
 const USAGE: &str = "\
 Usage:
   iron-dunes-tools rng <u32 seed> <count up to 1000000>
@@ -20,6 +22,9 @@ Usage:
   iron-dunes-tools lan-soak [frames] [--humans 2-4] [--computers 0-2] [--profile retail|enhanced]
                            [--link lossy|home-wifi] [--seed <n>] [--report <file>]
   iron-dunes-tools lan-doctor [--lan-ip A.B.C.D] [--listen <seconds>]
+  iron-dunes-tools pack <game dir> <out.idpk> [base game dir]
+  iron-dunes-tools pack-check <game dir> <pack.idpk> [base game dir]
+  iron-dunes-tools embed-pack <program> <pack.idpk> <out program>
   (IRON_DUNES_INSTALL names the game; --until is inclusive)
 
 big-read and vfs-read write raw stored bytes to stdout; redirect them to a file.
@@ -48,7 +53,13 @@ lan-doctor checks what a LAN game needs from this machine: the IPv4
 interfaces, the address the lobby advertises, UDP 8086 and 8088, a broadcast
 probe and a short lobby that lists every other lobby it hears (default 3 s),
 and prints a firewall hint; it fails when a port is taken or no address
-is found. Run it with no lobby or game open.";
+is found. Run it with no lobby or game open.
+pack writes the profile (IRON_DUNES_PROFILE / IRON_DUNES_MOD_DIR over the
+install) as one content pack; IRON_DUNES_PACK=<file> or
+IRON_DUNES_PROFILE=pack:<file> then runs every tool from it alone.
+pack-check proves each name reads the same bytes from both. embed-pack
+appends a pack to a program, which then mounts it at startup unless
+<program>.idpk sits beside it.";
 
 fn open_vfs(args: &[std::ffi::OsString], base: usize) -> std::io::Result<FileSystem> {
     let base = args.get(base).map(std::path::Path::new);
@@ -108,6 +119,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             match system.resolve(args[2].as_encoded_bytes())? {
                 None => return Err("Not found".into()),
                 Some(Source::Loose(path)) => writeln!(stdout, "loose\t{}", path.display())?,
+                Some(Source::PackedLoose(index)) => writeln!(stdout, "packed loose\t{index}")?,
                 Some(Source::Archive { archive, entry }) => {
                     let path = system.archives().nth(archive).unwrap();
                     let record = system.archive_entry(archive, entry).unwrap();
@@ -121,6 +133,26 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     )?;
                 }
             }
+        }
+        Some("pack") if (3..=4).contains(&args.len()) => {
+            let mut system = open_vfs(&args, 3)?;
+            let base = args.get(3).map(std::path::Path::new);
+            let line = pack_cmd::pack(&mut system, std::path::Path::new(&args[2]), base)?;
+            writeln!(stdout, "{line}")?;
+        }
+        Some("pack-check") if (3..=4).contains(&args.len()) => {
+            let mut install = open_vfs(&args, 3)?;
+            let mut pack = FileSystem::open_pack(std::path::Path::new(&args[2]))?;
+            let checked = pack_cmd::check(&mut install, &mut pack)?;
+            writeln!(stdout, "pack-check\tok\t{checked} names")?;
+        }
+        Some("embed-pack") if args.len() == 4 => {
+            let start = pack_cmd::embed(
+                std::path::Path::new(&args[1]),
+                std::path::Path::new(&args[2]),
+                std::path::Path::new(&args[3]),
+            )?;
+            writeln!(stdout, "embed-pack\tpack at {start}")?;
         }
         Some("vfs-read") if (3..=4).contains(&args.len()) => {
             let mut system = open_vfs(&args, 3)?;
