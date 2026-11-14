@@ -2,6 +2,8 @@
 //! (IRON_DUNES_INSTALL). With IRON_DUNES_MP3_REFERENCE naming ffmpeg's
 //! decode of the same track (`ffmpeg -i C_Chix01.mp3 -f s16le -acodec
 //! pcm_s16le ref.raw`), the decode must match it to within 1 LSB RMS.
+//! IRON_DUNES_MP3_LSF and IRON_DUNES_MP3_LSF_REFERENCE do the same for an
+//! MPEG-2 or 2.5 stream (`lame --resample 22.05 ...`) and its decode.
 
 use iron_dunes_formats::mp3::decode_mp3;
 use iron_dunes_formats::vfs::FileSystem;
@@ -46,6 +48,50 @@ fn decodes_a_game_track() {
     let Some(reference) = std::env::var_os("IRON_DUNES_MP3_REFERENCE") else {
         return;
     };
+    compare(&pcm.samples, pcm.channels as usize, &reference);
+}
+
+/// The game's one low sampling frequency stream: `Game_Silent`'s minute of
+/// MPEG-2 silence.
+#[test]
+fn decodes_the_silent_track() {
+    let Some(game) = std::env::var_os("IRON_DUNES_INSTALL").map(PathBuf::from) else {
+        return;
+    };
+    let base = std::env::var_os("IRON_DUNES_BASE_INSTALL").map(PathBuf::from);
+    let mut fs = FileSystem::open(&game, base.as_deref()).unwrap();
+    let mut bytes = Vec::new();
+    if !matches!(
+        fs.copy(b"Data\\Audio\\Tracks\\Silence60.mp3", &mut bytes),
+        Ok(Some(_))
+    ) {
+        return;
+    }
+    let pcm = decode_mp3(&bytes).unwrap();
+    let seconds = pcm.frames() as f64 / f64::from(pcm.sample_rate);
+    eprintln!(
+        "{} Hz, {} channels, {seconds:.2} s",
+        pcm.sample_rate, pcm.channels
+    );
+    assert!((59.5..61.0).contains(&seconds), "{seconds}");
+    assert!(pcm.samples.iter().all(|&s| s.abs() < 4));
+}
+
+#[test]
+fn decodes_a_low_rate_stream() {
+    let (Some(file), Some(reference)) = (
+        std::env::var_os("IRON_DUNES_MP3_LSF"),
+        std::env::var_os("IRON_DUNES_MP3_LSF_REFERENCE"),
+    ) else {
+        return;
+    };
+    let pcm = decode_mp3(&std::fs::read(file).unwrap()).unwrap();
+    eprintln!("{} Hz, {} channels", pcm.sample_rate, pcm.channels);
+    compare(&pcm.samples, pcm.channels as usize, &reference);
+}
+
+/// The decode against ffmpeg's, aligned, to within 1 LSB RMS.
+fn compare(samples: &[i16], channels: usize, reference: &std::ffi::OsStr) {
     let raw = std::fs::read(reference).unwrap();
     let reference: Vec<i16> = raw
         .as_chunks::<2>()
@@ -55,13 +101,13 @@ fn decodes_a_game_track() {
         .collect();
     // ffmpeg drops the decoder delay (529 samples) and the LAME/Xing frame;
     // find the alignment that matches best.
-    let probe = 44100 * 2 * 10;
+    let probe = 22050 * channels * 2;
     let best = (0..4000usize)
-        .map(|shift| shift * 2)
+        .map(|shift| shift * channels)
         .map(|offset| {
             let err: f64 = (0..20000)
                 .map(|i| {
-                    let a = f64::from(pcm.samples[probe + offset + i]);
+                    let a = f64::from(samples[probe + offset + i]);
                     let b = f64::from(reference[probe + i]);
                     (a - b).powi(2)
                 })
@@ -71,9 +117,9 @@ fn decodes_a_game_track() {
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .unwrap();
     let offset = best.0;
-    let n = reference.len().min(pcm.samples.len() - offset) - 2;
+    let n = reference.len().min(samples.len() - offset) - 2;
     let (mut err, mut power) = (0.0, 0.0);
-    for (&a, &b) in pcm.samples[offset..].iter().zip(&reference).take(n) {
+    for (&a, &b) in samples[offset..].iter().zip(&reference).take(n) {
         let (a, b) = (f64::from(a), f64::from(b));
         err += (a - b).powi(2);
         power += b * b;
@@ -85,7 +131,7 @@ fn decodes_a_game_track() {
     eprintln!(
         "against ffmpeg: offset {} frames, RMS error {rms_err:.3} LSB, SNR {snr:.1} dB; \
          reference RMS {ref_rms:.1} peak {ref_peak}",
-        offset / 2
+        offset / channels
     );
     assert!(rms_err < 1.0, "{rms_err}");
 }

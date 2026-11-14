@@ -2,8 +2,10 @@
 //! (`Data\Audio\Tracks\*.mp3`) and MP3 speech, which Miles decoded in
 //! retail. It handles the three MPEG-1 sample rates, mono, stereo, dual
 //! channel and joint stereo (mid/side and intensity), all block types and
-//! the bit reservoir. MPEG-2/2.5 low sampling frequency streams are not
-//! decoded. Output is 16-bit PCM, as for [`super::audio::Pcm`].
+//! the bit reservoir. MPEG-2 and MPEG-2.5 low sampling frequency streams
+//! (ISO/IEC 13818-3; the game's one is `Silence60.mp3`, the `Game_Silent`
+//! track) decode too, except their intensity stereo. Output is 16-bit
+//! PCM, as for [`super::audio::Pcm`].
 
 use super::audio::Pcm;
 use super::mp3_tables::{HuffmanTable, HUFFMAN_TABLES, SYNTH_DTBL};
@@ -14,7 +16,7 @@ use std::sync::OnceLock;
 pub enum Mp3Error {
     /// No MPEG-1 Layer III frame was found.
     NoFrames,
-    /// The stream is MPEG-2/2.5 or not Layer III.
+    /// The stream is not Layer III, or uses what is not decoded.
     Unsupported(&'static str),
 }
 
@@ -32,11 +34,15 @@ impl std::error::Error for Mp3Error {}
 const BITRATES: [u32; 15] = [
     0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320,
 ];
-const SAMPLE_RATES: [u32; 3] = [44100, 48000, 32000];
+/// The low sampling frequency Layer III bit rates (13818-3 table).
+const LSF_BITRATES: [u32; 15] = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160];
+/// MPEG-1, MPEG-2 and MPEG-2.5 rates: the header's index plus 0, 3 or 6.
+const SAMPLE_RATES: [u32; 9] = [44100, 48000, 32000, 22050, 24000, 16000, 11025, 12000, 8000];
 
 /// Scalefactor band boundaries per sample rate: long (22 bands) and short
-/// (13 bands, in lines per window). Table B.8.
-const SFB_LONG: [[usize; 23]; 3] = [
+/// (13 bands, in lines per window). Table B.8, and 13818-3's B.2 for the
+/// low rates (11.025 and 12 kHz share the 16 kHz bands).
+const SFB_LONG: [[usize; 23]; 9] = [
     [
         0, 4, 8, 12, 16, 20, 24, 30, 36, 44, 52, 62, 74, 90, 110, 134, 162, 196, 238, 288, 342,
         418, 576,
@@ -49,11 +55,42 @@ const SFB_LONG: [[usize; 23]; 3] = [
         0, 4, 8, 12, 16, 20, 24, 30, 36, 44, 54, 66, 82, 102, 126, 156, 194, 240, 296, 364, 448,
         550, 576,
     ],
+    LSF_LONG_22050,
+    [
+        0, 6, 12, 18, 24, 30, 36, 44, 54, 66, 80, 96, 114, 136, 162, 194, 232, 278, 332, 394, 464,
+        540, 576,
+    ],
+    LSF_LONG_22050,
+    LSF_LONG_22050,
+    LSF_LONG_22050,
+    [
+        0, 12, 24, 36, 48, 60, 72, 88, 108, 132, 160, 192, 232, 280, 336, 400, 476, 566, 568, 570,
+        572, 574, 576,
+    ],
 ];
-const SFB_SHORT: [[usize; 14]; 3] = [
+const LSF_LONG_22050: [usize; 23] = [
+    0, 6, 12, 18, 24, 30, 36, 44, 54, 66, 80, 96, 116, 140, 168, 200, 238, 284, 336, 396, 464, 522,
+    576,
+];
+const SFB_SHORT: [[usize; 14]; 9] = [
     [0, 4, 8, 12, 16, 22, 30, 40, 52, 66, 84, 106, 136, 192],
     [0, 4, 8, 12, 16, 22, 28, 38, 50, 64, 80, 100, 126, 192],
     [0, 4, 8, 12, 16, 22, 30, 42, 58, 78, 104, 138, 180, 192],
+    [0, 4, 8, 12, 18, 24, 32, 42, 56, 74, 100, 132, 174, 192],
+    [0, 4, 8, 12, 18, 26, 36, 48, 62, 80, 104, 136, 180, 192],
+    LSF_SHORT_16000,
+    LSF_SHORT_16000,
+    LSF_SHORT_16000,
+    [0, 8, 16, 24, 36, 52, 72, 96, 124, 160, 162, 164, 166, 192],
+];
+const LSF_SHORT_16000: [usize; 14] = [0, 4, 8, 12, 18, 26, 36, 48, 62, 80, 104, 134, 174, 192];
+/// `nr_of_sfb_block`: scalefactors per slen group, by `scalefac_compress`
+/// range and block kind (long, short, mixed). 13818-3 table B.6 (the
+/// intensity stereo rows are not used).
+const LSF_NR_OF_SFB: [[[usize; 4]; 3]; 3] = [
+    [[6, 5, 5, 5], [9, 9, 9, 9], [6, 9, 9, 9]],
+    [[6, 5, 7, 3], [9, 9, 12, 6], [6, 9, 12, 6]],
+    [[11, 10, 0, 0], [18, 18, 0, 0], [15, 18, 0, 0]],
 ];
 /// `slen1`, `slen2` by `scalefac_compress`.
 const SLEN: [(u32, u32); 16] = [
@@ -183,6 +220,8 @@ pub struct FrameHeader {
     pub bitrate: u32,
     pub sample_rate: u32,
     rate_index: usize,
+    /// MPEG-2 or 2.5: one granule of 576 lines a frame.
+    pub lsf: bool,
     pub padding: bool,
     pub protected: bool,
     /// 0 stereo, 1 joint stereo, 2 dual channel, 3 mono.
@@ -204,23 +243,32 @@ impl FrameHeader {
         if bitrate_index == 15 || rate_index == 3 || layer == 0 || version == 1 {
             return Ok(None);
         }
-        if version != 3 {
-            return Err(Mp3Error::Unsupported("MPEG-2/2.5"));
-        }
         if layer != 1 {
             return Err(Mp3Error::Unsupported("not Layer III"));
         }
         if bitrate_index == 0 {
             return Err(Mp3Error::Unsupported("free format"));
         }
+        let lsf = version != 3;
+        let (mode, mode_extension) = (b[3] >> 6, (b[3] >> 4) & 3);
+        if lsf && mode == 1 && mode_extension & 1 != 0 {
+            return Err(Mp3Error::Unsupported("MPEG-2 intensity stereo"));
+        }
+        let rate_index = rate_index
+            + match version {
+                3 => 0,
+                2 => 3,
+                _ => 6,
+            };
         Ok(Some(Self {
-            bitrate: BITRATES[bitrate_index],
+            bitrate: if lsf { LSF_BITRATES } else { BITRATES }[bitrate_index],
             sample_rate: SAMPLE_RATES[rate_index],
             rate_index,
+            lsf,
             padding: (b[2] >> 1) & 1 != 0,
             protected: b[1] & 1 == 0,
-            mode: b[3] >> 6,
-            mode_extension: (b[3] >> 4) & 3,
+            mode,
+            mode_extension,
         }))
     }
 
@@ -234,14 +282,24 @@ impl FrameHeader {
 
     /// The frame's length in bytes, header included.
     pub fn length(&self) -> usize {
-        (144 * self.bitrate * 1000 / self.sample_rate) as usize + usize::from(self.padding)
+        let slots = if self.lsf { 72 } else { 144 };
+        (slots * self.bitrate * 1000 / self.sample_rate) as usize + usize::from(self.padding)
     }
 
     fn side_info_length(&self) -> usize {
-        if self.channels() == 1 {
-            17
+        match (self.lsf, self.channels()) {
+            (false, 1) => 17,
+            (false, _) => 32,
+            (true, 1) => 9,
+            (true, _) => 17,
+        }
+    }
+
+    fn granules(&self) -> usize {
+        if self.lsf {
+            1
         } else {
-            32
+            2
         }
     }
 }
@@ -276,22 +334,29 @@ struct SideInfo {
     granules: [[Granule; 2]; 2],
 }
 
-fn read_side_info(bits: &mut Bits<'_>, channels: usize) -> SideInfo {
-    let main_data_begin = bits.read(9) as usize;
-    bits.read(if channels == 1 { 5 } else { 3 });
+fn read_side_info(bits: &mut Bits<'_>, channels: usize, lsf: bool) -> SideInfo {
+    let main_data_begin = bits.read(if lsf { 8 } else { 9 }) as usize;
+    bits.read(match (lsf, channels) {
+        (false, 1) => 5,
+        (false, _) => 3,
+        (true, 1) => 1,
+        (true, _) => 2,
+    });
     let mut scfsi = [[false; 4]; 2];
-    for s in scfsi.iter_mut().take(channels) {
-        for band in s.iter_mut() {
-            *band = bits.bit() != 0;
+    if !lsf {
+        for s in scfsi.iter_mut().take(channels) {
+            for band in s.iter_mut() {
+                *band = bits.bit() != 0;
+            }
         }
     }
     let mut granules = [[Granule::default(); 2]; 2];
-    for gr in &mut granules {
+    for gr in granules.iter_mut().take(if lsf { 1 } else { 2 }) {
         for g in gr.iter_mut().take(channels) {
             g.part2_3_length = bits.read(12);
             g.big_values = bits.read(9).min(288);
             g.global_gain = bits.read(8);
-            g.scalefac_compress = bits.read(4) as usize;
+            g.scalefac_compress = bits.read(if lsf { 9 } else { 4 }) as usize;
             g.window_switching = bits.bit() != 0;
             if g.window_switching {
                 g.block_type = bits.read(2) as u8;
@@ -310,7 +375,13 @@ fn read_side_info(bits: &mut Bits<'_>, channels: usize) -> SideInfo {
                 g.region0_count = bits.read(4);
                 g.region1_count = bits.read(3);
             }
-            g.preflag = bits.bit() != 0;
+            // The low rates have no preflag bit: the top `scalefac_compress`
+            // range sets it.
+            g.preflag = if lsf {
+                g.scalefac_compress >= 500
+            } else {
+                bits.bit() != 0
+            };
             g.scalefac_scale = bits.bit() != 0;
             g.count1_table = bits.bit() != 0;
         }
@@ -369,6 +440,54 @@ fn read_scalefactors(
     sf
 }
 
+/// The low rates' scalefactors (13818-3 2.4.3.2): `scalefac_compress`
+/// gives four slen groups, read in band order.
+fn read_lsf_scalefactors(bits: &mut Bits<'_>, g: &Granule) -> Scalefactors {
+    let c = g.scalefac_compress;
+    let (row, slen) = if c < 400 {
+        (0, [(c >> 4) / 5, (c >> 4) % 5, (c & 15) >> 2, c & 3])
+    } else if c < 500 {
+        let c = c - 400;
+        (1, [(c >> 2) / 5, (c >> 2) % 5, c & 3, 0])
+    } else {
+        let c = c - 500;
+        (2, [c / 3, c % 3, 0, 0])
+    };
+    let kind = match (g.short(), g.mixed) {
+        (false, _) => 0,
+        (true, false) => 1,
+        (true, true) => 2,
+    };
+    let mut values = Vec::with_capacity(39);
+    for (&count, &n) in LSF_NR_OF_SFB[row][kind].iter().zip(&slen) {
+        for _ in 0..count {
+            values.push(bits.read(n as u32) as i32);
+        }
+    }
+    let mut sf = Scalefactors::default();
+    let mut values = values.into_iter();
+    if g.short() {
+        let first_short = if g.mixed {
+            for band in sf.long.iter_mut().take(6) {
+                *band = values.next().unwrap_or(0);
+            }
+            3
+        } else {
+            0
+        };
+        for row in sf.short.iter_mut().take(12).skip(first_short) {
+            for w in row.iter_mut() {
+                *w = values.next().unwrap_or(0);
+            }
+        }
+    } else {
+        for band in sf.long.iter_mut().take(21) {
+            *band = values.next().unwrap_or(0);
+        }
+    }
+    sf
+}
+
 /// Decodes one Huffman pair (or quad) from `table`.
 fn huffman_pair(bits: &mut Bits<'_>, table: &HuffmanTable) -> (i32, i32) {
     if table.data.is_empty() {
@@ -419,7 +538,15 @@ fn read_huffman(
 ) -> usize {
     *lines = [0; 576];
     let (region1, region2) = if g.window_switching {
-        (36, 576)
+        // Region 0 is 9 short windows' bands, or 8 long bands (both 36
+        // lines at the MPEG-1 rates).
+        if g.short() && !g.mixed {
+            (SFB_SHORT[rate][3] * 3, 576)
+        } else if g.mixed {
+            (36, 576)
+        } else {
+            (SFB_LONG[rate][8], 576)
+        }
     } else {
         let a = (g.region0_count + 1) as usize;
         let b = (g.region0_count + g.region1_count + 2) as usize;
@@ -778,7 +905,12 @@ pub fn decode_mp3(bytes: &[u8]) -> Result<Pcm, Mp3Error> {
         if main_start > frame.len() {
             continue;
         }
-        let side = read_side_info(&mut Bits::new(&frame[side_start..main_start]), nch);
+        let side = read_side_info(
+            &mut Bits::new(&frame[side_start..main_start]),
+            nch,
+            header.lsf,
+        );
+        let granules = header.granules();
         let main = &frame[main_start..];
         let available = reservoir.len();
         let decodable = side.main_data_begin <= available;
@@ -794,17 +926,21 @@ pub fn decode_mp3(bytes: &[u8]) -> Result<Pcm, Mp3Error> {
         if !decodable {
             // The reservoir's start is missing (stream start or a cut):
             // the frame's samples are silent.
-            samples.resize(samples.len() + 1152 * nch, 0);
+            samples.resize(samples.len() + 576 * granules * nch, 0);
             continue;
         }
         let mut bits = Bits::new(&data);
         let rate = header.rate_index;
-        for gr in 0..2 {
+        for gr in 0..granules {
             let mut sfs = [Scalefactors::default(); 2];
             for ch in 0..nch {
                 let g = &side.granules[gr][ch];
                 let part_end = bits.pos + g.part2_3_length as usize;
-                sfs[ch] = read_scalefactors(&mut bits, g, &side.scfsi[ch], gr, &previous_sf[ch]);
+                sfs[ch] = if header.lsf {
+                    read_lsf_scalefactors(&mut bits, g)
+                } else {
+                    read_scalefactors(&mut bits, g, &side.scfsi[ch], gr, &previous_sf[ch])
+                };
                 previous_sf[ch] = sfs[ch];
                 read_huffman(&mut bits, g, rate, part_end, &mut lines);
                 requantize(g, &sfs[ch], rate, &lines, &mut xr[ch]);
@@ -873,9 +1009,21 @@ mod tests {
         );
         assert_eq!((h.mode, h.mode_extension, h.channels()), (1, 2, 2));
         assert_eq!(h.length(), 418);
-        // MPEG-2 and Layer II are refused; garbage is no sync.
-        assert!(FrameHeader::parse(&[0xff, 0xf3, 0x90, 0x00]).is_err());
+        // MPEG-2 at 64 kbit/s, 22.05 kHz, mono: 72 * 64000 / 22050 bytes.
+        let h = FrameHeader::parse(&[0xff, 0xf3, 0x80, 0xc0])
+            .unwrap()
+            .unwrap();
+        assert_eq!((h.bitrate, h.sample_rate, h.lsf), (64, 22050, true));
+        assert_eq!((h.length(), h.side_info_length()), (208, 9));
+        // MPEG-2.5 at 8 kHz.
+        let h = FrameHeader::parse(&[0xff, 0xe3, 0x18, 0xc0])
+            .unwrap()
+            .unwrap();
+        assert_eq!((h.bitrate, h.sample_rate), (8, 8000));
+        // Layer II and MPEG-2 intensity stereo are refused; garbage is no
+        // sync.
         assert!(FrameHeader::parse(&[0xff, 0xfd, 0x90, 0x00]).is_err());
+        assert!(FrameHeader::parse(&[0xff, 0xf3, 0x80, 0x50]).is_err());
         assert_eq!(FrameHeader::parse(&[0x12, 0x34, 0x56, 0x78]), Ok(None));
     }
 
