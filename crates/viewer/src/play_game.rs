@@ -367,6 +367,7 @@ impl App {
 
         let own: Vec<PickObject> = latest.objects.iter().filter(|o| o.own).cloned().collect();
         let enemies: Vec<PickObject> = latest.objects.iter().filter(|o| o.enemy).cloned().collect();
+        let computer_at = latest.computer.first().map(|(_, p)| [p[0], p[1]]);
         let army: Vec<PickObject> = own
             .iter()
             .filter(|o| o.can_attack && !o.structure && !o.dozer && o.selectable)
@@ -543,13 +544,16 @@ impl App {
                     .count();
                 if picked >= 3 {
                     // The enemy's base: its command centre, else any
-                    // structure, else anything of theirs.
+                    // structure, else anything of theirs in sight, else
+                    // (in the fog) where the computer is, as a player
+                    // knows the map's start positions.
                     let target = enemies
                         .iter()
                         .find(|e| e.command_center)
                         .or_else(|| enemies.iter().find(|e| e.structure))
                         .or_else(|| enemies.first())
-                        .map(|e| [e.position[0], e.position[1]]);
+                        .map(|e| [e.position[0], e.position[1]])
+                        .or(computer_at);
                     if let (Some(target), Some(panel)) = (target, self.radar_panel) {
                         // The attack-move key, then a right click on the
                         // radar.

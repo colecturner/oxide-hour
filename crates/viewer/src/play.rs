@@ -690,6 +690,13 @@ fn snapshot(
         if who == frame.computer {
             computer.push((o.id, o.position));
         }
+        // A drawable the local player does not see (fogged, shrouded or
+        // stealthed) is neither drawn nor picked (`pickDrawable` casts
+        // against shown render objects only), nor on the radar
+        // (`isTemporarilyHidden`, `getShroudedStatus`), nor given icons.
+        if !loaders.scene.shown(o.id) {
+            continue;
+        }
         let own = who == frame.human;
         let enemy = !own
             && human

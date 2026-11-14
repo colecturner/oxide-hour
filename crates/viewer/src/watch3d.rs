@@ -20,7 +20,7 @@ use iron_dunes_data::thing::{GEOMETRY_NAMES, KIND_OF_NAMES};
 use iron_dunes_formats::ini::LoadType;
 use iron_dunes_formats::vfs::FileSystem;
 use iron_dunes_logic::art::{condition_bit, model_condition};
-use iron_dunes_logic::object::{NewObjectContext, ObjectList, OBJECT_STATUS_DESTROYED};
+use iron_dunes_logic::object::{NewObjectContext, ObjectId, ObjectList, OBJECT_STATUS_DESTROYED};
 use iron_dunes_logic::partition::CellShroudStatus;
 use iron_dunes_logic::player::PlayerType;
 use iron_dunes_map::height_map::WorldHeightMap;
@@ -400,9 +400,92 @@ fn animate_frame(
     animator.end_frame();
 }
 
+/// The posed models of the drawable of `object` into `models` and
+/// `palette`; false when it has none to show (a box or flare stands in).
+#[allow(clippy::too_many_arguments)]
+fn object_models(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    library: &ModelLibrary,
+    animator: &Animator,
+    effects: &Effects,
+    index: usize,
+    colour: [f32; 3],
+    models: &mut Vec<ModelInstance>,
+    palette: &mut Vec<Rows>,
+    captures: &mut Vec<(usize, Rows)>,
+) -> bool {
+    let object = &list.objects[index];
+    let Some(anim) = animator.object(object.id) else {
+        return false;
+    };
+    let mut failed = false;
+    let mut any = false;
+    let angles = turret_angles(list, index);
+    for (module, m) in anim.modules.iter().enumerate() {
+        let model = match m.shown {
+            Shown::Model(model) => model,
+            Shown::Failed => {
+                failed = true;
+                continue;
+            }
+            Shown::Nothing => continue,
+        };
+        any = true;
+        let Some(state) = m.state else { continue };
+        let info = library.state_info(object.template, module, state);
+        let mut rows = model_root(list, ctx, library, index, module, state);
+        // A collapsing structure's instance matrix.
+        if let Some(off) = effects.collapse_offsets.get(&object.id) {
+            let r = crate::effects::object_rows(list, index);
+            for (row, o) in rows.iter_mut().zip(&r) {
+                row[3] += o[0] * off[0] + o[1] * off[1] + o[2] * off[2];
+            }
+        }
+        captures.clear();
+        if let Some(info) = info {
+            turret_captures(info, library.skeleton(model), ctx, angles, captures);
+        }
+        let bone_base = palette.len() as u32;
+        let played = m.play.map(|play| (library.anim(play.anim), play.frame));
+        library
+            .skeleton(model)
+            .pose(&rows, played, captures, palette);
+        crate::visuals::collapse_muzzles(
+            palette,
+            bone_base as usize,
+            library,
+            model,
+            info,
+            library.module_data(object.template, module),
+            object,
+            ctx,
+        );
+        models.push(ModelInstance {
+            model,
+            bone_base,
+            house: colour,
+        });
+    }
+    any || !failed
+}
+
+/// The house colour of the object's owner.
+fn house_colour(ctx: &NewObjectContext<'_>, object: &iron_dunes_logic::object::Object) -> [f32; 3] {
+    let team = &ctx.teams.teams[object.team];
+    let owner = ctx.teams.prototypes[team.prototype].owner;
+    let rgb = ctx
+        .players
+        .players
+        .get(owner)
+        .map_or([150, 150, 150], |p| player_rgb(p.color));
+    rgb.map(|c| f32::from(c) / 255.0)
+}
+
 /// Every drawn object into `out`: its models where they load, a small
 /// billboard for a projectile without one, else its box. Each model's
 /// posed bones go to the palette.
+#[allow(clippy::too_many_arguments)]
 fn drawables(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -410,6 +493,7 @@ fn drawables(
     animator: &Animator,
     effects: &Effects,
     flare: Option<u32>,
+    fog: Option<&crate::fog::Fog>,
     out_frame: &mut DrawnFrame,
 ) {
     let DrawnFrame {
@@ -436,6 +520,9 @@ fn drawables(
         if object.status & OBJECT_STATUS_DESTROYED != 0 || object.contained_by.is_some() {
             continue;
         }
+        if fog.is_some_and(|f| !f.shown(object.id)) {
+            continue;
+        }
         let template = &ctx.things.templates[object.template];
         let kind = template.kind_of;
         let g = &object.geometry;
@@ -449,67 +536,21 @@ fn drawables(
         } else {
             g.height
         };
-        let team = &ctx.teams.teams[object.team];
-        let owner = ctx.teams.prototypes[team.prototype].owner;
-        let rgb = ctx
-            .players
-            .players
-            .get(owner)
-            .map_or([150, 150, 150], |p| player_rgb(p.color));
-        let mut colour = rgb.map(|c| f32::from(c) / 255.0);
-        if let Some(anim) = animator.object(object.id) {
-            let mut failed = false;
-            let mut any = false;
-            let angles = turret_angles(list, index);
-            for (module, m) in anim.modules.iter().enumerate() {
-                let model = match m.shown {
-                    Shown::Model(model) => model,
-                    Shown::Failed => {
-                        failed = true;
-                        continue;
-                    }
-                    Shown::Nothing => continue,
-                };
-                any = true;
-                let Some(state) = m.state else { continue };
-                let info = library.state_info(object.template, module, state);
-                let mut rows = model_root(list, ctx, library, index, module, state);
-                // A collapsing structure's instance matrix.
-                if let Some(off) = effects.collapse_offsets.get(&object.id) {
-                    let r = crate::effects::object_rows(list, index);
-                    for (row, o) in rows.iter_mut().zip(&r) {
-                        row[3] += o[0] * off[0] + o[1] * off[1] + o[2] * off[2];
-                    }
-                }
-                captures.clear();
-                if let Some(info) = info {
-                    turret_captures(info, library.skeleton(model), ctx, angles, &mut captures);
-                }
-                let bone_base = palette.len() as u32;
-                let played = m.play.map(|play| (library.anim(play.anim), play.frame));
-                library
-                    .skeleton(model)
-                    .pose(&rows, played, &captures, palette);
-                crate::visuals::collapse_muzzles(
-                    palette,
-                    bone_base as usize,
-                    library,
-                    model,
-                    info,
-                    library.module_data(object.template, module),
-                    object,
-                    ctx,
-                );
-                models.push(ModelInstance {
-                    model,
-                    bone_base,
-                    house: colour,
-                });
-                owners.push(index);
-            }
-            if any || !failed {
-                continue;
-            }
+        let mut colour = house_colour(ctx, object);
+        if object_models(
+            list,
+            ctx,
+            library,
+            animator,
+            effects,
+            index,
+            colour,
+            models,
+            palette,
+            &mut captures,
+        ) {
+            owners.resize(models.len(), index);
+            continue;
         }
         if kind & projectile != 0 {
             // A projectile whose draw states run particle systems shows
@@ -762,7 +803,9 @@ fn run_logic(
                 spare = old;
             }
             let mut drawn = std::mem::take(&mut spare);
-            drawables(list, ctx, &library, &animator, &effects, flare, &mut drawn);
+            drawables(
+                list, ctx, &library, &animator, &effects, flare, None, &mut drawn,
+            );
             drawn.frame = frame;
             if let Some(p) = player {
                 player_shroud(list, p, client.shroud_levels, &mut drawn.shroud);
@@ -1441,6 +1484,8 @@ pub(crate) struct PlayScene {
     flare: Option<u32>,
     client: ClientData,
     textures: VisualTextures,
+    /// What the local player sees.
+    fog: crate::fog::Fog,
 }
 
 impl PlayScene {
@@ -1457,7 +1502,13 @@ impl PlayScene {
             flare: library.texture(fs, b"EXLnzFlar2.tga"),
             client,
             textures: VisualTextures::default(),
+            fog: crate::fog::Fog::new(),
         }
+    }
+
+    /// Whether the local player sees the drawable of `id`.
+    pub(crate) fn shown(&self, id: ObjectId) -> bool {
+        self.fog.shown(id)
     }
 
     /// The `ViewShake`s played since last asked.
@@ -1487,7 +1538,35 @@ impl PlayScene {
         local_player: usize,
     ) {
         self.effects.local_player = Some(local_player);
+        // `GameClient::update`: each drawable's shroud status, then its
+        // update. The ghosts' snapshots are posed after the update (a
+        // drawable's models are only known once it has animated; the
+        // structures they show do not move).
+        let snaps = self.fog.update(list, ctx, local_player, ctx.frame);
         animate_frame(list, ctx, fs, library, &mut self.animator);
+        let (mut models, mut palette, mut captures) = (Vec::new(), Vec::new(), Vec::new());
+        for index in snaps {
+            models.clear();
+            palette.clear();
+            let colour = house_colour(ctx, &list.objects[index]);
+            object_models(
+                list,
+                ctx,
+                library,
+                &self.animator,
+                &self.effects,
+                index,
+                colour,
+                &mut models,
+                &mut palette,
+                &mut captures,
+            );
+            self.fog.snapshot(list, index, &models, &palette);
+        }
+        self.effects
+            .particles
+            .obscured
+            .clone_from(&self.fog.obscured);
         self.effects.update(list, ctx, fs, library, &self.animator);
         self.textures.load(list, ctx, fs, library);
     }
@@ -1508,6 +1587,7 @@ impl PlayScene {
             &self.animator,
             &self.effects,
             self.flare,
+            Some(&self.fog),
             &mut drawn,
         );
         player_shroud(list, player, self.client.shroud_levels, &mut drawn.shroud);
@@ -1544,6 +1624,17 @@ impl PlayScene {
         crate::visuals::stream_streaks(list, ctx, &self.textures, ctx.frame, &mut streaks);
         let lasers = self.effects.all_lasers();
         crate::visuals::laser_streaks(lasers, ctx, ctx.frame, &mut streaks);
+        // The ghost objects, as their drawables were when they fogged.
+        for ghost in self.fog.drawn_ghosts() {
+            let base = drawn.palette.len() as u32;
+            drawn.palette.extend_from_slice(&ghost.palette);
+            drawn
+                .models
+                .extend(ghost.models.iter().map(|m| ModelInstance {
+                    bone_base: m.bone_base + base,
+                    ..*m
+                }));
+        }
         PlayDrawn {
             boxes: drawn.boxes,
             models: drawn.models,

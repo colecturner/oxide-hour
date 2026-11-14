@@ -659,6 +659,9 @@ pub struct ParticleSystems {
     pub max_particles: usize,
     /// `m_particleScale`.
     pub particle_scale: f32,
+    /// The objects whose drawables are fully obscured by the local
+    /// player's shroud: systems attached to them make no particles.
+    pub obscured: std::collections::HashSet<u32>,
 }
 
 fn transform_point(m: &Rows, p: [f32; 3]) -> [f32; 3] {
@@ -718,6 +721,7 @@ impl ParticleSystems {
             particle_count: 0,
             max_particles: 2500,
             particle_scale: 1.0,
+            obscured: std::collections::HashSet::new(),
         }
     }
 
@@ -1076,9 +1080,12 @@ impl ParticleSystems {
                         s.pos = c;
                     }
                 }
+                // `getFullyObscuredByShroud` of the drawable followed.
+                let shrouded = matches!(s.attach, Attach::Object(o) if self.obscured.contains(&o));
                 if !s.destroyed
                     && (s.forever || s.lifetime_left > 0)
                     && !s.stopped
+                    && !shrouded
                     && s.master.is_none()
                 {
                     if s.burst_delay_left == 0 {
@@ -1369,5 +1376,22 @@ End\r
         assert_eq!(systems.particle_count(), 0);
         systems.update(&none, &flat);
         assert_eq!(systems.system_count(), 0);
+    }
+
+    #[test]
+    fn a_system_on_a_drawable_obscured_by_the_shroud_makes_no_particles() {
+        let mut templates = Vec::new();
+        parse_templates(INI, &mut templates);
+        let mut systems = ParticleSystems::new(templates);
+        let id = systems.create(0);
+        systems.attach(id, Attach::Object(5));
+        let at = |_: u32| Some(IDENTITY);
+        let flat = |_: f32, _: f32| 0.0;
+        systems.obscured.insert(5);
+        systems.update(&at, &flat);
+        assert_eq!(systems.particle_count(), 0);
+        systems.obscured.clear();
+        systems.update(&at, &flat);
+        assert_eq!(systems.particle_count(), 3);
     }
 }

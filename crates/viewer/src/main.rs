@@ -13,6 +13,7 @@ mod cursor;
 mod decals;
 mod effects;
 mod endgame;
+mod fog;
 mod font;
 mod generals;
 mod hud;
