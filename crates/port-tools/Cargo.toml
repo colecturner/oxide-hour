@@ -11,6 +11,7 @@ iron-dunes-data = { path = "../game-data" }
 iron-dunes-formats = { path = "../formats" }
 iron-dunes-logic = { path = "../logic" }
 iron-dunes-map = { path = "../map" }
+iron-dunes-net = { path = "../net" }
 
 [lints]
 workspace = true

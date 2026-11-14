@@ -4,4 +4,5 @@
 //! Shared tooling for inspecting and running the port.
 pub mod bot;
 pub mod headless;
+pub mod lan_game;
 pub mod replay;

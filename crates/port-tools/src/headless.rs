@@ -997,13 +997,84 @@ pub fn run_skirmish_game<F>(
 where
     F: FnMut(&mut LiveFrame<'_, '_>) -> io::Result<bool>,
 {
+    start_game(
+        paths,
+        &game.game_info,
+        game.local_slot,
+        iron_dunes_logic::player::GameMode::Skirmish,
+        |started| {
+            let mut stop = started.stop.take();
+            let mut frames_run = 0;
+            let mut commands = CommandList::default();
+            if stop.is_none() {
+                loop {
+                    let go = on_frame(&mut LiveFrame {
+                        list: started.list,
+                        ctx: started.ctx,
+                        height_map: started.height_map,
+                        commands: &mut commands,
+                        human: started.human,
+                        computer: started.computer,
+                    })?;
+                    if !go {
+                        break;
+                    }
+                    frames_run += 1;
+                    let mut hooks = FrameHooks {
+                        commands: Some(&mut commands),
+                        scheduled: None,
+                        crc: None,
+                        ai_overrides: started.ai_overrides,
+                    };
+                    if let Err(error) = update_frame(started.list, started.ctx, Some(&mut hooks)) {
+                        stop = Some((started.ctx.frame, error));
+                        break;
+                    }
+                }
+            }
+            Ok(ScenarioSummary {
+                map_name: started.map_name.to_owned(),
+                object_count: started.list.objects.len(),
+                player_count: started.ctx.players.player_count,
+                frames_run,
+                stop,
+            })
+        },
+    )
+}
+
+/// A game [`start_game`] has set up, for its driver: the live state, the
+/// map, `map.ini`'s AI overrides for the logic CRC, the local slot's player
+/// (`human`), the first computer slot's (`computer`, else `human`), and the
+/// setup's first error (frame and error), if the start already stopped.
+pub struct StartedGame<'f, 'c> {
+    pub list: &'f mut ObjectList,
+    pub ctx: &'f mut NewObjectContext<'c>,
+    pub height_map: &'f WorldHeightMap,
+    pub ai_overrides: &'f [iron_dunes_data::ai_data::AiData],
+    pub human: usize,
+    pub computer: usize,
+    pub map_name: &'f str,
+    pub stop: Option<(u32, io::Error)>,
+}
+
+/// [`run_skirmish_game`]'s start for any multiplayer `mode` (`GAME_SKIRMISH`
+/// or `GAME_LAN`): everything up to the first frame, then `drive` with the
+/// started game.
+pub fn start_game<R>(
+    paths: &InstallPaths,
+    game_info: &iron_dunes_formats::game_info::GameInfo,
+    local_slot: usize,
+    mode: iron_dunes_logic::player::GameMode,
+    drive: impl FnOnce(&mut StartedGame<'_, '_>) -> io::Result<R>,
+) -> io::Result<R> {
     use iron_dunes_formats::game_info::{MAX_SLOTS, PLAYERTEMPLATE_OBSERVER};
     use iron_dunes_logic::replay_start::{
-        map_cache_start_spots, start_skirmish_game, start_spot_layout, terrain_start_spots,
+        map_cache_start_spots, start_game_from_info, start_spot_layout, terrain_start_spots,
         ReplayStartInfo,
     };
     let invalid = |message: String| io::Error::new(io::ErrorKind::InvalidData, message);
-    let mut game_info = game.game_info.clone();
+    let mut game_info = game_info.clone();
     let mut fs = paths.open_file_system()?;
     let mut data = load_game_data(&mut fs)?;
     let mut map_cache_bytes = Vec::new();
@@ -1062,7 +1133,7 @@ where
         let info = ReplayStartInfo {
             game_info: &mut game_info,
             layout: &layout,
-            local_slot: game.local_slot as i32,
+            local_slot: local_slot as i32,
             standard_scripts: standard_scripts.as_deref(),
             multiplayer_scripts: multiplayer_scripts.as_deref(),
             // `reallyDoStart`'s `MSG_NEW_GAME` passes `DIFFICULTY_NORMAL`.
@@ -1070,13 +1141,14 @@ where
             templates: &map.script_templates,
             waypoints: &logic.waypoints,
         };
-        start_skirmish_game(
+        start_game_from_info(
             &mut players,
             &mut teams,
             &mut map.sides,
             &mut data,
             info,
             &mut random,
+            mode,
         )?
     };
 
@@ -1116,8 +1188,8 @@ where
         let key = keys.name_to_key(format!("player{slot}").as_bytes());
         players.find_player_with_name_key(key)
     };
-    let human = slot_player(&players, &mut data.name_keys, game.local_slot)
-        .ok_or_else(|| invalid(format!("the local slot {} has no player", game.local_slot)))?;
+    let human = slot_player(&players, &mut data.name_keys, local_slot)
+        .ok_or_else(|| invalid(format!("the local slot {local_slot} has no player")))?;
     let computer = (0..MAX_SLOTS)
         .filter(|&slot| game_info.slots[slot].is_ai())
         .find_map(|slot| slot_player(&players, &mut data.name_keys, slot))
@@ -1208,7 +1280,7 @@ where
         }
     }
 
-    let mut stop = partition::update(&mut list, &mut ctx)
+    let stop = partition::update(&mut list, &mut ctx)
         .and_then(|()| ai_player::new_map(&mut list, &mut ctx))
         .and_then(|()| {
             // The multiplayer start selects each active player's first
@@ -1218,40 +1290,14 @@ where
         .err()
         .map(|error| (ctx.frame, error));
 
-    let mut frames_run = 0;
-    let mut commands = CommandList::default();
-    if stop.is_none() {
-        loop {
-            let go = on_frame(&mut LiveFrame {
-                list: &mut list,
-                ctx: &mut ctx,
-                height_map: &height_map,
-                commands: &mut commands,
-                human,
-                computer,
-            })?;
-            if !go {
-                break;
-            }
-            frames_run += 1;
-            let mut hooks = FrameHooks {
-                commands: Some(&mut commands),
-                scheduled: None,
-                crc: None,
-                ai_overrides: &data.ai_data_overrides,
-            };
-            if let Err(error) = update_frame(&mut list, &mut ctx, Some(&mut hooks)) {
-                stop = Some((ctx.frame, error));
-                break;
-            }
-        }
-    }
-
-    Ok(ScenarioSummary {
-        map_name,
-        object_count: list.objects.len(),
-        player_count: ctx.players.player_count,
-        frames_run,
+    drive(&mut StartedGame {
+        list: &mut list,
+        ctx: &mut ctx,
+        height_map: &height_map,
+        ai_overrides: &data.ai_data_overrides,
+        human,
+        computer,
+        map_name: &map_name,
         stop,
     })
 }

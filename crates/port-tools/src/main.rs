@@ -15,6 +15,7 @@ Usage:
   iron-dunes-tools ini-crc <game dir> [base game dir]
   iron-dunes-tools object-coverage <game dir> [base game dir]
   iron-dunes-tools replay <replay.rep> [--crc-dump <dir>] [--rng-log <file>] [--until <frame>]
+  iron-dunes-tools lan-selftest [frames] [--perturb <peer 0|1> <frame>]
   (IRON_DUNES_INSTALL names the game; --until is inclusive)
 
 big-read and vfs-read write raw stored bytes to stdout; redirect them to a file.
@@ -23,7 +24,9 @@ ini-crc recomputes the INI CRC the engine uses to compare game data.
 object-coverage reports how much of the Object directory the port parses.
 replay --crc-dump writes DebugFrame_%06d.txt for each CRC frame in the
 community build's frame:index text format. replay --rng-log writes every
-game-logic random draw in the community build's DEBUG_RANDOM_LOGIC format.";
+game-logic random draw in the community build's DEBUG_RANDOM_LOGIC format.
+lan-selftest runs two bot-driven LAN peers over 127.0.0.1/127.0.0.2:8088 in
+lockstep and compares their CRCs and commands (default 10000 frames).";
 
 fn open_vfs(args: &[std::ffi::OsString], base: usize) -> std::io::Result<FileSystem> {
     let base = args.get(base).map(std::path::Path::new);
@@ -228,6 +231,52 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             uses.sort_by_key(|&(module, count)| (std::cmp::Reverse(*count), module));
             for ((module, data), count) in uses {
                 writeln!(stdout, "unported\t{count}\t{module}\t{data}")?;
+            }
+        }
+        Some("lan-selftest") => {
+            use iron_dunes_tools::lan_game::{run_two_peer_selftest, SelfTestOptions};
+            let mut test = SelfTestOptions::default();
+            let mut rest = args[1..].iter().map(|a| a.to_str().unwrap_or(""));
+            while let Some(arg) = rest.next() {
+                if arg == "--perturb" {
+                    let peer = rest.next().ok_or(USAGE)?.parse::<usize>()?;
+                    let frame = rest.next().ok_or(USAGE)?.parse::<u32>()?;
+                    test.perturb = Some((peer.min(1), frame));
+                } else {
+                    test.frames = arg.parse()?;
+                }
+            }
+            let paths = iron_dunes_tools::headless::InstallPaths::from_env()?;
+            let started = std::time::Instant::now();
+            let [a, b] = run_two_peer_selftest(&paths, &test)?;
+            let elapsed = started.elapsed().as_secs_f64();
+            for (name, peer) in [("A", &a), ("B", &b)] {
+                writeln!(
+                    stdout,
+                    "peer {name}	frames {}	crc frames {}	checks {}	commands {}	desync {:?}	stop {:?}",
+                    peer.frames_run,
+                    peer.crc_history.len(),
+                    peer.crc_checks.len(),
+                    peer.executed.len(),
+                    peer.desync,
+                    peer.stop
+                )?;
+            }
+            let same_crcs = a.crc_history == b.crc_history;
+            let same_commands = a.executed == b.executed;
+            writeln!(
+                stdout,
+                "wall {elapsed:.1}s	same crcs {same_crcs}	same commands {same_commands}"
+            )?;
+            let ok = match test.perturb {
+                None => same_crcs && a.desync.is_none() && b.desync.is_none(),
+                Some(_) => {
+                    a.desync.is_some()
+                        && a.desync.as_ref().map(|d| d.frame) == b.desync.as_ref().map(|d| d.frame)
+                }
+            };
+            if !ok {
+                return Err("lan-selftest failed".into());
             }
         }
         _ => return Err(USAGE.into()),
