@@ -48,12 +48,18 @@ pub struct Counts {
 pub struct PlayAudio {
     engine: AudioEngine,
     queue: VoiceQueue,
+    /// `--no-audio`: only the scripts' music runs, unheard.
+    silent: bool,
     pub counts: Counts,
 }
 
 impl PlayAudio {
-    /// The engine, live unless `--no-audio`, recording to `wav` if given;
-    /// `None` when neither is wanted or the audio cannot load.
+    /// The engine, live unless `--no-audio`, recording to `wav` if given.
+    /// With neither it is silent: retail's `-noaudio` never finishes a
+    /// music track (`hasMusicTrackCompleted` finds no stream), which would
+    /// hold a mission's `MUSIC_TRACK_HAS_COMPLETED` forever, so the
+    /// scripts' music plays on as with the music volume at zero. `None`
+    /// when the audio cannot load.
     pub fn start(
         paths: &InstallPaths,
         live: bool,
@@ -65,10 +71,16 @@ impl PlayAudio {
             // The `Game_*` playlist, as `watch3d --music` plays it.
             audio::request_music();
         }
-        let engine = audio::start_for_watch(paths, live, wav)?;
+        let silent = !live && wav.is_none();
+        let engine = if silent {
+            audio::start_silent(paths)?
+        } else {
+            audio::start_for_watch(paths, live, wav)?
+        };
         Some(Self {
             engine,
             queue,
+            silent,
             counts: Counts::default(),
         })
     }
@@ -80,6 +92,20 @@ impl PlayAudio {
 
     /// Once per logic frame, after it ran.
     pub fn frame(&mut self, list: &ObjectList, ctx: &NewObjectContext<'_>, _human: usize) {
+        if self.silent {
+            self.queue
+                .0
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clear();
+            self.queue
+                .1
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clear();
+            self.engine.end_frame();
+            return;
+        }
         self.engine.observe(list, ctx, true);
         let requests = std::mem::take(&mut *self.queue.0.lock().unwrap_or_else(|p| p.into_inner()));
         for (id, kind) in requests {
@@ -116,7 +142,7 @@ impl PlayAudio {
         for sound in sounds {
             if sound.music {
                 self.engine.set_music_track(&sound.event);
-            } else {
+            } else if !self.silent {
                 self.engine
                     .play_owned(&sound.event, sound.at, None, Some(local));
             }
@@ -141,6 +167,9 @@ impl PlayAudio {
 
     /// Stops the output and writes the WAV.
     pub fn finish(self) {
+        if self.silent {
+            return;
+        }
         eprintln!(
             "audio: {} sounds started, {} refused; {} responses, {} of {} interface sounds, {} construction and {} unit cues",
             self.engine.started,

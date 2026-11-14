@@ -183,7 +183,9 @@ type Decoding = Receiver<Result<Pcm, String>>;
 pub struct AudioEngine {
     bank: Bank,
     live: Option<(Arc<Mutex<Mixer>>, Device)>,
-    recording: Option<(PathBuf, Mixer, Vec<i16>)>,
+    /// The logic-time mix: written to the path when one was given,
+    /// discarded when the engine is silent ([`Self::silent`]).
+    recording: Option<(Option<PathBuf>, Mixer, Vec<i16>)>,
     tracker: Tracker,
     listener: Listener,
     next_handle: u64,
@@ -272,7 +274,15 @@ impl AudioEngine {
     /// [`Self::finish`] to write to `path`.
     pub fn record(&mut self, path: PathBuf) {
         let mixer = self.new_mixer();
-        self.recording = Some((path, mixer, Vec::new()));
+        self.recording = Some((Some(path), mixer, Vec::new()));
+    }
+
+    /// Mixes at logic time and throws the mix away: the music still
+    /// plays through, unheard, as retail's does with its volume at zero,
+    /// so `MUSIC_TRACK_HAS_COMPLETED` sees a track end.
+    pub fn silent(&mut self) {
+        let mixer = self.new_mixer();
+        self.recording = Some((None, mixer, Vec::new()));
     }
 
     /// Plays the in-game music playlist: the `Game_` `MusicTrack`s in
@@ -843,8 +853,11 @@ impl AudioEngine {
     pub fn end_frame(&mut self) {
         let block = self.recording.is_some();
         self.update_music(block);
-        if let Some((_, m, samples)) = &mut self.recording {
-            samples.extend(m.render(FRAMES_PER_LOGIC_FRAME));
+        if let Some((path, m, samples)) = &mut self.recording {
+            let mix = m.render(FRAMES_PER_LOGIC_FRAME);
+            if path.is_some() {
+                samples.extend(mix);
+            }
         }
     }
     /// Stops live output and writes the recording; the recorded samples.
@@ -859,11 +872,11 @@ impl AudioEngine {
             eprintln!("audio: {} more files failed", self.bank.failures.len() - 10);
         }
         match self.recording.take() {
-            Some((path, _, samples)) => {
+            Some((Some(path), _, samples)) => {
                 output::write_wav(&path, &samples)?;
                 Ok(Some((path, samples)))
             }
-            None => Ok(None),
+            _ => Ok(None),
         }
     }
 }
@@ -902,6 +915,15 @@ pub fn start_for_watch(
     Some(engine)
 }
 
+/// The playing client's engine under `--no-audio`: [`AudioEngine::silent`],
+/// for the scripts' music alone.
+pub fn start_silent(paths: &iron_dunes_tools::headless::InstallPaths) -> Option<AudioEngine> {
+    let fs = FileSystem::open(&paths.game, paths.base.as_deref()).ok()?;
+    let mut engine = AudioEngine::new(fs);
+    engine.silent();
+    Some(engine)
+}
+
 /// `--music` for the windows: set while parsing the command line, so that
 /// the windows' argument structs need no new field.
 static MUSIC: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -935,6 +957,29 @@ mod tests {
         assert_eq!(AUDIO_FIELD_NAMES[VoiceKind::Select.field()], "VoiceSelect");
         assert_eq!(AUDIO_FIELD_NAMES[VoiceKind::Move.field()], "VoiceMove");
         assert_eq!(AUDIO_FIELD_NAMES[VoiceKind::Attack.field()], "VoiceAttack");
+    }
+
+    /// `--no-audio`'s silent engine still plays a script's track through,
+    /// so `MUSIC_TRACK_HAS_COMPLETED` can come true.
+    #[test]
+    fn silent_music_completes() {
+        let Ok(paths) = iron_dunes_tools::headless::InstallPaths::from_env() else {
+            return;
+        };
+        let Some(mut engine) = start_silent(&paths) else {
+            return;
+        };
+        // Silence60.mp3: a minute long.
+        engine.set_music_track(b"Game_Silent");
+        engine.end_frame();
+        assert_eq!(engine.music_status(), Some((b"Game_Silent".to_vec(), 0)));
+        let mut frames = 1;
+        while engine.music_status().map(|(_, n)| n) == Some(0) && frames < 3000 {
+            engine.end_frame();
+            frames += 1;
+        }
+        assert!((1790..=1830).contains(&frames), "{frames}");
+        assert_eq!(engine.finish().unwrap(), None);
     }
 
     #[test]
