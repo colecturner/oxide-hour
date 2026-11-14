@@ -55,7 +55,7 @@ const LOGIC_FRAMES_PER_SECOND: u32 = 30;
 const OBJECT_STATUS_STEALTHED: u128 = 1 << 16;
 const OBJECT_STATUS_DETECTED: u128 = 1 << 17;
 
-fn kind_bit(name: &str) -> u128 {
+pub(crate) fn kind_bit(name: &str) -> u128 {
     1 << KIND_OF_NAMES
         .iter()
         .position(|kind| *kind == name)
@@ -93,7 +93,11 @@ pub struct Fog {
 
 /// `Team::getRelationship` toward the player's default team: the team's
 /// overrides toward that team and its player, then its player's view.
-fn team_relationship(ctx: &NewObjectContext<'_>, team: usize, player: usize) -> Relationship {
+pub(crate) fn team_relationship(
+    ctx: &NewObjectContext<'_>,
+    team: usize,
+    player: usize,
+) -> Relationship {
     let players = &ctx.players.players;
     let Some(their) = players.get(player).and_then(|p| p.default_team) else {
         return Relationship::Neutral;

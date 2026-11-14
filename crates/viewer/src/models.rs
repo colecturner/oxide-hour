@@ -138,6 +138,9 @@ pub struct ModelInstance {
     /// palette, one per bone of the model's [`Skeleton`].
     pub bone_base: u32,
     pub house: [f32; 3],
+    /// The drawable's effective opacity (`Drawable::getEffectiveOpacity`):
+    /// below 1 it is drawn translucent after everything else.
+    pub opacity: f32,
 }
 
 /// A model's hierarchy (`HTreeClass`): each pivot's parent, its base

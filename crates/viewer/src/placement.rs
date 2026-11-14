@@ -141,6 +141,7 @@ pub fn answer(
             model,
             bone_base,
             house: tint(legal),
+            opacity: 1.0,
         });
     }
     Answer {

@@ -294,6 +294,7 @@ struct PartParams {
     // stage 0 mapping (0 uv, 1 environment, 2 cheap environment), decal
     // (1: the texture alone, GRADIENT_DISABLE).
     mode: vec4<f32>,
+    // The emissive colour, then 1 for an additive part.
     emissive: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> g: ModelGlobals;
@@ -312,6 +313,7 @@ struct ModelOut {
     @location(2) normal: vec3<f32>,
     @location(3) house: vec3<f32>,
     @location(4) world: vec3<f32>,
+    @location(5) opacity: f32,
 };
 
 @vertex
@@ -323,6 +325,7 @@ fn model_vs(
     @location(4) bone: f32,
     @location(5) bone_base: u32,
     @location(6) house: vec3<f32>,
+    @location(7) opacity: f32,
 ) -> ModelOut {
     let b = (bone_base + u32(bone + 0.5)) * 3u;
     let r0 = bones[b];
@@ -349,6 +352,7 @@ fn model_vs(
     }
     out.house = house;
     out.world = world;
+    out.opacity = opacity;
     return out;
 }
 
@@ -380,10 +384,15 @@ fn model_fs(v: ModelOut) -> @location(0) vec4<f32> {
         rgb = base.rgb;
     }
     rgb = min(rgb, vec3<f32>(1.0)) * shroud_at(v.world, g.shroud);
+    // The drawable's opacity (`RenderInfoClass::alphaOverride`): the
+    // material's opacity, or an additive part's diffuse, scaled by it.
+    if (part.emissive.w > 0.5) {
+        rgb *= v.opacity;
+    }
     if (g.flags.x > 0.5) {
         rgb = pow(rgb, vec3<f32>(2.2));
     }
-    return vec4<f32>(rgb, base.a);
+    return vec4<f32>(rgb, base.a * v.opacity);
 }
 
 // A volume shadow, as the stencil volumes leave it: the model pressed onto
@@ -573,8 +582,8 @@ fn sprite_mul_fs(v: SpriteOut) -> @location(0) vec4<f32> {
 
 const SPRITE_GLOBALS_BYTES: u64 = 128;
 
-/// A bone index base and the house colour.
-const MODEL_INSTANCE_BYTES: u64 = 4 * 4;
+/// A bone index base, the house colour and the opacity.
+const MODEL_INSTANCE_BYTES: u64 = 5 * 4;
 /// Three rows of four floats.
 const BONE_BYTES: u64 = 3 * 16;
 const MODEL_GLOBALS_BYTES: u64 = 256;
@@ -698,13 +707,15 @@ pub struct Renderer {
     model_sampler: wgpu::Sampler,
     white: wgpu::TextureView,
     /// Opaque and alpha-tested, alpha-blended, additive.
-    model_pipelines: [wgpu::RenderPipeline; 3],
+    model_pipelines: [wgpu::RenderPipeline; 4],
     textures: Vec<Option<wgpu::TextureView>>,
     models: Vec<Option<Vec<GpuPart>>>,
     model_instances: wgpu::Buffer,
     model_instance_capacity: u64,
     /// Each model drawn this frame and its instances' range.
     model_draws: Vec<(u32, std::ops::Range<u32>)>,
+    /// The same for the drawables drawn translucent.
+    translucent_draws: Vec<(u32, std::ops::Range<u32>)>,
     object_lights: ObjectLights,
     /// The shroud's texture (white until a shroud is set), its size, and
     /// the shaders' parameters for it.
@@ -1194,7 +1205,7 @@ impl Renderer {
             0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32x4, 4 => Float32
         ];
         let model_instance_attributes = wgpu::vertex_attr_array![
-            5 => Uint32, 6 => Float32x3
+            5 => Uint32, 6 => Float32x3, 7 => Float32
         ];
         let additive = wgpu::BlendState {
             color: wgpu::BlendComponent {
@@ -1252,6 +1263,12 @@ impl Renderer {
                 false,
             ),
             model_pipeline("models additive", Some(additive), false),
+            // `flushTranslucentObjects`: the alpha shader keeps writing depth.
+            model_pipeline(
+                "models translucent",
+                Some(wgpu::BlendState::ALPHA_BLENDING),
+                true,
+            ),
         ];
         let white = single_texel(&device, &queue, [255; 4]);
         // The particles' pipelines.
@@ -1543,6 +1560,7 @@ impl Renderer {
             model_instances,
             model_instance_capacity,
             model_draws: Vec::new(),
+            translucent_draws: Vec::new(),
             object_lights: ObjectLights::default(),
             overlay: None,
             filter: crate::screen_filter::FilterPass::new(&device, format),
@@ -1948,7 +1966,7 @@ impl Renderer {
         self.shadow_draws.clear();
         for (n, c) in sorted.iter().enumerate() {
             bytes.extend_from_slice(&c.bone_base.to_le_bytes());
-            for v in [c.ground, 0.0, 0.0] {
+            for v in [c.ground, 0.0, 0.0, 1.0] {
                 bytes.extend_from_slice(&v.to_le_bytes());
             }
             let n = n as u32;
@@ -2211,7 +2229,7 @@ impl Renderer {
                 part.emissive[0],
                 part.emissive[1],
                 part.emissive[2],
-                0.0,
+                f32::from(u8::from(part.blend == Blend::Additive)),
             ]
             .iter()
             .flat_map(|v| v.to_le_bytes())
@@ -2292,7 +2310,9 @@ impl Renderer {
                     .is_some_and(Option::is_some)
             })
             .collect();
-        sorted.sort_by_key(|i| i.model);
+        // The translucent drawables go after the rest
+        // (`RTS3DScene::flushTranslucentObjects`).
+        sorted.sort_by_key(|i| (i.opacity != 1.0, i.model));
         let needed = sorted.len() as u64;
         if needed > self.model_instance_capacity {
             self.model_instance_capacity = needed.next_power_of_two();
@@ -2305,15 +2325,22 @@ impl Renderer {
         }
         let mut bytes = Vec::with_capacity(sorted.len() * MODEL_INSTANCE_BYTES as usize);
         self.model_draws.clear();
+        self.translucent_draws.clear();
         for (n, i) in sorted.iter().enumerate() {
             bytes.extend_from_slice(&i.bone_base.to_le_bytes());
             for v in &i.house {
                 bytes.extend_from_slice(&v.to_le_bytes());
             }
+            bytes.extend_from_slice(&i.opacity.to_le_bytes());
             let n = n as u32;
-            match self.model_draws.last_mut() {
+            let draws = if i.opacity != 1.0 {
+                &mut self.translucent_draws
+            } else {
+                &mut self.model_draws
+            };
+            match draws.last_mut() {
                 Some((model, range)) if *model == i.model => range.end = n + 1,
-                _ => self.model_draws.push((i.model, n..n + 1)),
+                _ => draws.push((i.model, n..n + 1)),
             }
         }
         if !bytes.is_empty() {
@@ -2343,6 +2370,34 @@ impl Renderer {
                 pass.set_vertex_buffer(0, part.vertices.slice(..));
                 pass.set_index_buffer(part.indices.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..part.index_count, 0, range.clone());
+            }
+        }
+    }
+
+    /// `RTS3DScene::flushTranslucentObjects`: the drawables with an
+    /// opacity, every part alpha blended at that opacity but the additive
+    /// ones, which stay additive with their colour scaled.
+    fn draw_translucent(&self, pass: &mut wgpu::RenderPass<'_>) {
+        if self.translucent_draws.is_empty() {
+            return;
+        }
+        pass.set_bind_group(0, &self.model_globals_group, &[]);
+        pass.set_vertex_buffer(1, self.model_instances.slice(..));
+        for (pipeline, additive) in [(3, false), (2, true)] {
+            pass.set_pipeline(&self.model_pipelines[pipeline]);
+            for (model, range) in &self.translucent_draws {
+                let Some(Some(parts)) = self.models.get(*model as usize) else {
+                    continue;
+                };
+                for part in parts
+                    .iter()
+                    .filter(|p| (p.blend == Blend::Additive) == additive)
+                {
+                    pass.set_bind_group(1, &part.bind_group, &[]);
+                    pass.set_vertex_buffer(0, part.vertices.slice(..));
+                    pass.set_index_buffer(part.indices.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..part.index_count, 0, range.clone());
+                }
             }
         }
     }
@@ -2485,6 +2540,7 @@ impl Renderer {
                 }
                 self.draw_models(&mut pass, &[Blend::Alpha]);
                 self.draw_models(&mut pass, &[Blend::Additive]);
+                self.draw_translucent(&mut pass);
                 self.draw_decals(&mut pass, &self.late_decal_draws);
                 if !self.sprite_draws.is_empty() {
                     pass.set_bind_group(0, &self.sprite_globals_group, &[]);

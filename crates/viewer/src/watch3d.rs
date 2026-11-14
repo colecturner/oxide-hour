@@ -461,6 +461,7 @@ fn object_models(
             model,
             bone_base,
             house: colour,
+            opacity: 1.0,
         });
     }
     true
@@ -490,6 +491,7 @@ fn drawables(
     effects: &Effects,
     flare: Option<u32>,
     fog: Option<&crate::fog::Fog>,
+    looks: &crate::stealth_look::StealthLooks,
     out_frame: &mut DrawnFrame,
 ) {
     let DrawnFrame {
@@ -533,6 +535,7 @@ fn drawables(
             g.height
         };
         let mut colour = house_colour(ctx, object);
+        let first = models.len();
         if object_models(
             list,
             ctx,
@@ -545,6 +548,10 @@ fn drawables(
             palette,
             &mut captures,
         ) {
+            let opacity = looks.opacity(object.id);
+            for m in &mut models[first..] {
+                m.opacity = opacity;
+            }
             owners.resize(models.len(), index);
             continue;
         }
@@ -642,6 +649,7 @@ fn run_logic(
     let mut have_map = false;
     let mut library = ModelLibrary::new();
     let mut animator = Animator::new();
+    let mut looks = crate::stealth_look::StealthLooks::new();
     let mut spare = DrawnFrame::default();
     let flare = library.texture(&mut fs, b"EXLnzFlar2.tga");
     let mut times = WorkerTimes::default();
@@ -735,6 +743,7 @@ fn run_logic(
         if frame < args.from {
             let started = Instant::now();
             animate_frame(list, ctx, &mut fs, &mut library, &mut animator);
+            looks.update(list, ctx, None);
             effects.update(list, ctx, &mut fs, &mut library, &animator);
             times.animate += started.elapsed();
             due = Instant::now();
@@ -787,6 +796,7 @@ fn run_logic(
             });
         let started = Instant::now();
         animate_frame(list, ctx, &mut fs, &mut library, &mut animator);
+        looks.update(list, ctx, None);
         times.animate += started.elapsed();
         let started = Instant::now();
         effects.update(list, ctx, &mut fs, &mut library, &animator);
@@ -800,7 +810,7 @@ fn run_logic(
             }
             let mut drawn = std::mem::take(&mut spare);
             drawables(
-                list, ctx, &library, &animator, &effects, flare, None, &mut drawn,
+                list, ctx, &library, &animator, &effects, flare, None, &looks, &mut drawn,
             );
             drawn.frame = frame;
             if let Some(p) = player {
@@ -1482,6 +1492,7 @@ pub(crate) struct PlayScene {
     textures: VisualTextures,
     /// What the local player sees.
     fog: crate::fog::Fog,
+    looks: crate::stealth_look::StealthLooks,
 }
 
 impl PlayScene {
@@ -1499,6 +1510,7 @@ impl PlayScene {
             client,
             textures: VisualTextures::default(),
             fog: crate::fog::Fog::new(),
+            looks: crate::stealth_look::StealthLooks::new(),
         }
     }
 
@@ -1540,6 +1552,7 @@ impl PlayScene {
         // structures they show do not move).
         let snaps = self.fog.update(list, ctx, local_player, ctx.frame);
         animate_frame(list, ctx, fs, library, &mut self.animator);
+        self.looks.update(list, ctx, Some(local_player));
         let (mut models, mut palette, mut captures) = (Vec::new(), Vec::new(), Vec::new());
         for index in snaps {
             models.clear();
@@ -1584,6 +1597,7 @@ impl PlayScene {
             &self.effects,
             self.flare,
             Some(&self.fog),
+            &self.looks,
             &mut drawn,
         );
         player_shroud(list, player, self.client.shroud_levels, &mut drawn.shroud);
