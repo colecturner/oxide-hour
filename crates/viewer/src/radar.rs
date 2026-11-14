@@ -334,6 +334,7 @@ mod tests {
         };
         let tiles = Tiles {
             tiles: vec![Some([200u8, 100, 0, 255].repeat(4))],
+            ..Tiles::default()
         };
         let water = vec![[10.0, 0.0, 1.0]; 6];
         let t = texture(&mesh, &tiles, &water, [2, 2]);

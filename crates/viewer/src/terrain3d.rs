@@ -1,19 +1,23 @@
-//! The 3D terrain's CPU side: the map's tiles cut from its terrain
-//! textures into an atlas, and one quad per height-map cell with its base
-//! tile, its blend tile and the blend's corner alphas, the way
-//! `WorldHeightMap` and `HeightMapRenderObjClass` build them.
+//! The 3D terrain's CPU side: the map's tiles packed into the terrain
+//! texture, and one quad per height-map cell with its base tile, its blend
+//! tile and the blend's corner alphas, the way `WorldHeightMap` and
+//! `HeightMapRenderObjClass` build them.
 //!
 //! Ported: `readTexClass` / `countTiles` / `readTiles` (each texture class's
-//! Targa cut into 64-pixel tiles in file row order), `getUVForNdx`'s tile
-//! quadrants, `getAlphaUVData`'s blend tile and corner alphas with its
-//! triangle flip, the vertex positions (`ADJUST_FROM_INDEX_TO_REAL`, the
-//! display height times `MAP_HEIGHT_SCALE`), the per-vertex normal from the
-//! neighbouring heights and `doTheLight`'s ambient plus diffuse lighting
-//! from the map's terrain lights. Simplified: the atlas is a plain grid of
-//! tiles (one per source tile, with box-filtered mips) rather than
-//! `updateTileTexturePositions`' packed classes with 4-pixel borders; the
-//! extra (three-way) blend layer, custom blend edges and the cliff texture
-//! remapping (`m_cliffInfo`) are not drawn.
+//! Targa cut into 64-pixel tiles in file row order),
+//! `updateTileTexturePositions`' packing of the classes into the 2048-wide
+//! terrain texture and `TerrainTextureClass::update`'s A1R5G5B5 texels, the
+//! classes' wrapped 4-pixel borders, the box-filtered `MIP_LEVELS_3` and
+//! the `SetLOD` of the texture reduction; `getUVForNdx`'s tile quadrants,
+//! `getUVForTileIndex`'s cliff coordinates (`m_cliffInfo`) and its old
+//! stretched-cliff adjustment, `getAlphaUVData`'s blend tile and corner
+//! alphas with its triangle flip, the vertex positions
+//! (`ADJUST_FROM_INDEX_TO_REAL`, the display height times
+//! `MAP_HEIGHT_SCALE`), the per-vertex normal from the neighbouring heights
+//! and `doTheLight`'s ambient plus diffuse lighting from the map's terrain
+//! lights; the cloud (`TSCloudMed.tga`) and light map (`TSNoiseUrb.tga`)
+//! textures `ST_TERRAIN_BASE_NOISE12` multiplies in. Not drawn: the extra
+//! (three-way) blend layer and custom blend edges.
 
 use iron_dunes_formats::texture::decode_tga;
 use iron_dunes_formats::vfs::FileSystem;
@@ -22,8 +26,16 @@ use iron_dunes_viewer::MAP_XY_FACTOR;
 
 /// `TILE_PIXEL_EXTENT`.
 pub const TILE: usize = 64;
-/// Tiles across the atlas.
-pub const ATLAS_COLUMNS: usize = 32;
+/// `TEXTURE_WIDTH`: the terrain texture's width in texels.
+pub const TEXTURE_WIDTH: usize = 2048;
+/// `TILE_OFFSET`: the border texels between two classes.
+const TILE_OFFSET: usize = 8;
+/// `TerrainTextureClass(height)`'s `MIP_LEVELS_3`.
+const MIP_LEVELS: usize = 3;
+/// `m_textureReductionFactor`: `GameLOD.ini`'s `TextureReductionFactor`
+/// of the high `StaticGameLOD` the retail screenshots run at (the low
+/// level's 1 would halve the texture); `update` gives it to `SetLOD`.
+pub const TEXTURE_REDUCTION: usize = 0;
 /// `INVERTED_MASK`.
 const INVERTED_MASK: u8 = 0x1;
 /// `TERRAIN_TGA_DIR_PATH`.
@@ -31,10 +43,71 @@ const TERRAIN_DIR: &[u8] = b"Art\\Terrain\\";
 /// A missing tile's index.
 pub const NO_TILE: u32 = u32::MAX;
 
+/// A texture class's tiles and its place in the terrain texture.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Class {
+    pub first_tile: i32,
+    pub num_tiles: i32,
+    /// Tiles across (and down).
+    pub width: i32,
+    /// `positionInTexture`: the texel of its first tile's low-x, low-v
+    /// corner, 0 when it found no room.
+    pub position: [i32; 2],
+}
+
 /// The map's source tiles, `TILE * TILE` RGBA8 each, row 0 the first file
-/// row read (the world's low-y edge of the tile).
+/// row read (the world's low-y edge of the tile), and where
+/// `updateTileTexturePositions` puts them in the terrain texture.
+#[derive(Debug, Clone, Default)]
 pub struct Tiles {
     pub tiles: Vec<Option<Vec<u8>>>,
+    pub classes: Vec<Class>,
+    /// Each tile's `m_tileLocationInTexture` (0 when not placed).
+    pub positions: Vec<[i32; 2]>,
+    /// `m_terrainTexHeight`: the texture's height, a power of two.
+    pub texture_height: usize,
+    /// `CloudMapTerrainTextureClass`'s clouds, none at night.
+    pub cloud: Option<NoiseTexture>,
+    /// `LightMapTerrainTextureClass`'s noise.
+    pub light_map: Option<NoiseTexture>,
+}
+
+/// A cloud or light map texture: its levels, top-down RGBA8, each half the
+/// last.
+#[derive(Debug, Clone, Default)]
+pub struct NoiseTexture {
+    pub width: usize,
+    pub height: usize,
+    pub levels: Vec<Vec<u8>>,
+}
+
+/// `TIME_OF_DAY_NIGHT`.
+const TIME_OF_DAY_NIGHT: i32 = 4;
+
+impl NoiseTexture {
+    /// A texture under `Art\Textures\`, its `.dds` before its `.tga`.
+    fn load(fs: &mut FileSystem, stem: &[u8]) -> Option<Self> {
+        for ext in [&b".dds"[..], b".tga"] {
+            let mut path = b"Art\\Textures\\".to_vec();
+            path.extend_from_slice(stem);
+            path.extend_from_slice(ext);
+            let mut bytes = Vec::new();
+            if !matches!(fs.copy(&path, &mut bytes), Ok(Some(_))) {
+                continue;
+            }
+            let Ok(image) = iron_dunes_formats::texture::decode(&bytes) else {
+                continue;
+            };
+            let image = image.into_top_down();
+            let (width, height) = (image.width, image.height);
+            return Some(Self {
+                width,
+                height,
+                levels: crate::models::mip_levels(width as u32, height as u32, image.pixels),
+            });
+        }
+        None
+    }
 }
 
 /// `countTiles` without a half-tile pointer: whole 64-pixel tiles of a
@@ -54,7 +127,8 @@ impl Tiles {
     /// Each texture class's tiles, read as `readTexClass` does: the
     /// class's `TerrainType` texture under `Art\Terrain\`, cut into
     /// `width * width` tiles from `firstTile` when the file holds at least
-    /// the class's `numTiles`.
+    /// the class's `numTiles`; then placed as `getTerrainTexture` places
+    /// them.
     pub fn load(
         map: &WorldHeightMap,
         types: Option<&iron_dunes_data::terrain::TerrainTypes>,
@@ -106,66 +180,221 @@ impl Tiles {
                 }
             }
         }
-        Self { tiles }
-    }
-
-    /// The atlas: `ATLAS_COLUMNS` tiles across, its levels box-filtered
-    /// per tile down to one pixel a tile. A missing tile is mid grey.
-    pub fn atlas(&self) -> Atlas {
-        let rows = self.tiles.len().div_ceil(ATLAS_COLUMNS).max(1);
-        let mut levels = Vec::new();
-        let mut size = TILE;
-        let mut per_tile: Vec<Vec<u8>> = self
-            .tiles
+        let classes = map
+            .texture_classes
             .iter()
-            .map(|t| {
-                t.clone()
-                    .unwrap_or_else(|| [128, 128, 128, 255].repeat(TILE * TILE))
+            .map(|c| Class {
+                first_tile: c.first_tile,
+                num_tiles: c.num_tiles,
+                width: c.width,
+                position: [0, 0],
             })
             .collect();
-        loop {
-            let (width, height) = (ATLAS_COLUMNS * size, rows * size);
-            let mut pixels = vec![0u8; width * height * 4];
-            for (i, tile) in per_tile.iter().enumerate() {
-                let (cx, cy) = (i % ATLAS_COLUMNS, i / ATLAS_COLUMNS);
-                for y in 0..size {
-                    let dst = ((cy * size + y) * width + cx * size) * 4;
-                    pixels[dst..dst + size * 4].copy_from_slice(&tile[y * size * 4..][..size * 4]);
+        let mut placed = Self::placed(tiles, classes);
+        let night = map
+            .lighting
+            .as_ref()
+            .is_some_and(|l| l.time_of_day == TIME_OF_DAY_NIGHT);
+        if !night {
+            placed.cloud = NoiseTexture::load(fs, b"TSCloudMed");
+        }
+        placed.light_map = NoiseTexture::load(fs, b"TSNoiseUrb");
+        placed
+    }
+
+    /// The tiles placed by `updateTileTexturePositions`: the classes from
+    /// the widest down, each in the first open square found by checking
+    /// only each grid row's first open cell, `TILE_OFFSET / 2` texels in;
+    /// a class's tile row `j` goes `width - 1 - j` tiles down.
+    pub fn placed(tiles: Vec<Option<Vec<u8>>>, mut classes: Vec<Class>) -> Self {
+        const PER_ROW: usize = TEXTURE_WIDTH / (TILE + TILE_OFFSET);
+        let mut open = [[true; PER_ROW]; PER_ROW];
+        let mut positions = vec![[0i32; 2]; tiles.len()];
+        let mut max_height = 0usize;
+        for tile_width in (1..=PER_ROW).rev() {
+            for class in &mut classes {
+                if usize::try_from(class.width).ok() != Some(tile_width) {
+                    continue;
                 }
-            }
-            levels.push((width, height, pixels));
-            if size == 1 {
-                break;
-            }
-            let half = size / 2;
-            per_tile = per_tile
-                .iter()
-                .map(|tile| {
-                    let mut out = vec![0u8; half * half * 4];
-                    for y in 0..half {
-                        for x in 0..half {
-                            for c in 0..4 {
-                                let at = |dx: usize, dy: usize| {
-                                    u32::from(tile[((2 * y + dy) * size + 2 * x + dx) * 4 + c])
-                                };
-                                out[(y * half + x) * 4 + c] =
-                                    ((at(0, 0) + at(1, 0) + at(0, 1) + at(1, 1) + 2) / 4) as u8;
+                let width = tile_width;
+                let mut found = None;
+                'rows: for row in 0..PER_ROW + 1 - width {
+                    for column in 0..PER_ROW + 1 - width {
+                        if open[row][column] {
+                            let free =
+                                (0..width).all(|i| (0..width).all(|j| open[row + j][column + i]));
+                            if free {
+                                found = Some((row, column));
+                                break 'rows;
                             }
+                            break;
                         }
                     }
-                    out
-                })
-                .collect();
-            size = half;
+                }
+                let Some((row, column)) = found else {
+                    class.position = [0, 0];
+                    continue;
+                };
+                let x_origin = TILE_OFFSET / 2 + column * (TILE + TILE_OFFSET);
+                let y_origin = TILE_OFFSET / 2 + row * (TILE + TILE_OFFSET);
+                class.position = [x_origin as i32, y_origin as i32];
+                max_height = max_height.max(y_origin + width * TILE + TILE_OFFSET / 2);
+                for i in 0..width {
+                    for j in 0..width {
+                        open[row + j][column + i] = false;
+                        let Ok(ndx) = usize::try_from(class.first_tile + (i + j * width) as i32)
+                        else {
+                            continue;
+                        };
+                        if let (Some(Some(_)), Some(at)) = (tiles.get(ndx), positions.get_mut(ndx))
+                        {
+                            *at = [
+                                (x_origin + i * TILE) as i32,
+                                (y_origin + (width - j - 1) * TILE) as i32,
+                            ];
+                        }
+                    }
+                }
+            }
         }
-        Atlas { rows, levels }
+        Self {
+            tiles,
+            classes,
+            positions,
+            texture_height: max_height.max(1).next_power_of_two(),
+            cloud: None,
+            light_map: None,
+        }
+    }
+
+    /// The terrain texture as `TerrainTextureClass::update` fills it: each
+    /// placed tile's rows upside down (the texture's v runs against the
+    /// world's y) as A1R5G5B5, each class's 4-texel border wrapped from its
+    /// far side, then `D3DXFilterTexture`'s box-filtered levels; the levels
+    /// from `SetLOD(TEXTURE_REDUCTION)` on, expanded to RGBA8.
+    pub fn atlas(&self) -> Atlas {
+        let (width, height) = (TEXTURE_WIDTH, self.texture_height);
+        // 5-bit channels; alpha is always set.
+        let mut texels = vec![[0u8; 3]; width * height];
+        for (tile, at) in self.tiles.iter().zip(&self.positions) {
+            let Some(tile) = tile else { continue };
+            if at[0] <= 0 {
+                continue;
+            }
+            let (x0, y0) = (at[0] as usize, at[1] as usize);
+            for j in 0..TILE {
+                let source = &tile[(TILE - 1 - j) * TILE * 4..][..TILE * 4];
+                for i in 0..TILE {
+                    let p = &source[i * 4..][..3];
+                    texels[(y0 + j) * width + x0 + i] = [p[0] >> 3, p[1] >> 3, p[2] >> 3];
+                }
+            }
+        }
+        for class in &self.classes {
+            if class.position[0] <= 0 {
+                continue;
+            }
+            let (ox, oy) = (class.position[0] as usize, class.position[1] as usize);
+            let w = class.width.max(0) as usize * TILE;
+            for j in 0..w {
+                let row = (oy + j) * width + ox;
+                for k in 0..4 {
+                    texels[row - 4 + k] = texels[row + w - 4 + k];
+                    texels[row + w + k] = texels[row + k];
+                }
+            }
+            for j in 0..4 {
+                let before = oy - j - 1;
+                let after = oy + j;
+                for k in 0..w + 8 {
+                    let x = ox - 4 + k;
+                    texels[before * width + x] = texels[(before + w) * width + x];
+                    texels[(after + w) * width + x] = texels[after * width + x];
+                }
+            }
+        }
+        let mut levels = vec![(width, height, texels)];
+        while levels.len() < MIP_LEVELS {
+            let (w, h, last) = levels.last().unwrap();
+            let (w2, h2) = ((w / 2).max(1), (h / 2).max(1));
+            let mut next = vec![[0u8; 3]; w2 * h2];
+            for y in 0..h2 {
+                for x in 0..w2 {
+                    let at = |dx: usize, dy: usize| {
+                        last[((2 * y + dy).min(h - 1)) * w + (2 * x + dx).min(w - 1)]
+                    };
+                    for c in 0..3 {
+                        let sum: u32 = [at(0, 0), at(1, 0), at(0, 1), at(1, 1)]
+                            .iter()
+                            .map(|t| u32::from(t[c]))
+                            .sum();
+                        next[y * w2 + x][c] = ((sum + 2) / 4) as u8;
+                    }
+                }
+            }
+            levels.push((w2, h2, next));
+        }
+        let expand = |c: u8| (c << 3) | (c >> 2);
+        Atlas {
+            cloud: self.cloud.clone(),
+            light_map: self.light_map.clone(),
+            levels: levels
+                .into_iter()
+                .skip(TEXTURE_REDUCTION)
+                .map(|(w, h, texels)| {
+                    let rgba = texels
+                        .iter()
+                        .flat_map(|t| [expand(t[0]), expand(t[1]), expand(t[2]), 255])
+                        .collect();
+                    (w, h, rgba)
+                })
+                .collect(),
+        }
+    }
+
+    /// `getUVForNdx` for a quarter tile: `(minU, minV, maxU, maxV)` of
+    /// tile `ndx >> 2`'s quadrant, its right half when bit 0 is set and its
+    /// upper (high-y, low-v) half when bit 1 is; zero for a missing tile.
+    fn uv_for_ndx(&self, ndx: i16) -> [f32; 4] {
+        let base = (ndx >> 2) as usize;
+        if !matches!(self.tiles.get(base), Some(Some(_))) {
+            return [0.0; 4];
+        }
+        let pos = self.positions[base];
+        let height = self.texture_height as f32;
+        let (mut nu, mut nv) = (pos[0] as f32, pos[1] as f32);
+        let (mut xu, mut xv) = (nu + TILE as f32, nv + TILE as f32);
+        nu /= TEXTURE_WIDTH as f32;
+        nv /= height;
+        xu /= TEXTURE_WIDTH as f32;
+        xv /= height;
+        let (mid_x, mid_y) = ((nu + xu) / 2.0, (nv + xv) / 2.0);
+        if ndx & 2 != 0 {
+            xv = mid_y;
+        } else {
+            nv = mid_y;
+        }
+        if ndx & 1 != 0 {
+            nu = mid_x;
+        } else {
+            xu = mid_x;
+        }
+        [nu, nv, xu, xv]
+    }
+
+    /// The texture class holding tile `base`.
+    fn class_of(&self, base: i32) -> Option<&Class> {
+        self.classes
+            .iter()
+            .find(|c| base >= c.first_tile && base < c.first_tile + c.num_tiles)
     }
 }
 
-/// The atlas's mip levels, each `(width, height, RGBA8)`.
+/// The terrain texture's levels, each `(width, height, RGBA8)`.
 pub struct Atlas {
-    pub rows: usize,
     pub levels: Vec<(usize, usize, Vec<u8>)>,
+    pub cloud: Option<NoiseTexture>,
+    pub light_map: Option<NoiseTexture>,
 }
 
 /// One terrain vertex.
@@ -174,7 +403,8 @@ pub struct Vertex {
     pub position: [f32; 3],
     /// `doTheLight`'s colour.
     pub light: [f32; 3],
-    /// The base and blend tiles' coordinates within their tile.
+    /// The base and blend tiles' terrain texture coordinates (`u1, v1`
+    /// and `u2, v2`).
     pub base_uv: [f32; 2],
     pub blend_uv: [f32; 2],
     /// The blend tile's weight.
@@ -210,38 +440,231 @@ pub struct Mesh {
     pub indices: Vec<u32>,
 }
 
-/// `getUVForNdx` for a quarter tile: tile `ndx >> 2`, its right half when
-/// bit 0 is set and its upper (high-y) half when bit 1 is; corner `c`'s
-/// coordinates within the tile. A tile with no texture is [`NO_TILE`].
-pub fn tile_uv(ndx: i16, corner: usize, tiles: &Tiles) -> (u32, [f32; 2]) {
+/// A tile's index for the shader: [`NO_TILE`] when it has no texture.
+fn tile_id(ndx: i16, tiles: &Tiles) -> u32 {
     let base = (ndx >> 2) as usize;
-    let tile = match tiles.tiles.get(base) {
+    match tiles.tiles.get(base) {
         Some(Some(_)) => base as u32,
         _ => NO_TILE,
-    };
-    let (qx, qy) = (f32::from(ndx & 1), f32::from((ndx >> 1) & 1));
-    let (dx, dy) = CORNERS[corner];
-    (tile, [(qx + dx) * 0.5, (qy + dy) * 0.5])
+    }
 }
 
-/// Whether the cell at map index `x`, `y` runs its diagonal from corner 1
-/// to 3: its blend's flip, else the steeper of its diagonals
-/// (`getFlipState` as the mesh builds it).
-pub fn cell_flip(map: &WorldHeightMap, x: i32, y: i32) -> bool {
-    if x < 0 || y < 0 || x >= map.width - 1 || y >= map.height - 1 {
-        return false;
+/// `getUVForTileIndex`: the corners' `(U, V)` of tile quarter `tile_ndx`
+/// on cell `ndx` (an index into the height data), and whether a cliff
+/// stretched them. With `AdjustCliffTextures`, a cell with cliff info whose
+/// tile shares its texture class takes the info's coordinates (and its
+/// flip); else a cell steep enough has the old adjustment: a single low or
+/// high corner pulled along v, or with two up and two down, each side
+/// stretched by its slope's length.
+fn uv_for_tile_index(
+    map: &WorldHeightMap,
+    tiles: &Tiles,
+    ndx: usize,
+    tile_ndx: i16,
+) -> ([f32; 4], [f32; 4], bool) {
+    const STRETCH_LIMIT: f32 = 1.5;
+    const TILE_LIMIT: f32 = 4.0;
+    const TALL_STRETCH_LIMIT: f32 = 2.0;
+    const DIAMOND_STRETCH_LIMIT: f32 = 2.4;
+    const HEIGHT_SCALE: f32 = MAP_HEIGHT_SCALE / MAP_XY_FACTOR;
+    let [nu, nv, xu, xv] = tiles.uv_for_ndx(tile_ndx);
+    let mut u = [nu, xu, xu, nu];
+    let mut v = [xv, xv, nv, nv];
+    if nu == 0.0 {
+        return (u, v, false);
     }
+    let info = map
+        .cliff_info_ndxes
+        .get(ndx)
+        .copied()
+        .filter(|c| *c != 0)
+        .and_then(|c| map.cliff_info.get(c as usize));
+    if let Some(info) = info {
+        let class = tiles.class_of(i32::from(tile_ndx >> 2));
+        let ndx2 = i32::from(info.tile_index >> 2);
+        if let Some(class) =
+            class.filter(|c| ndx2 >= c.first_tile && ndx2 < c.first_tile + c.num_tiles)
+        {
+            let height = tiles.texture_height as f32;
+            let min_u = class.position[0] as f32 / TEXTURE_WIDTH as f32;
+            let max_v = (class.position[1] + class.width * TILE as i32) as f32 / height;
+            // `TEXTURE_WIDTH / m_terrainTexHeight`, in integers.
+            let v_factor = (TEXTURE_WIDTH / tiles.texture_height.max(1)) as f32;
+            for c in 0..4 {
+                u[c] = info.uv[2 * c] + min_u;
+                v[c] = info.uv[2 * c + 1] * v_factor + max_v;
+            }
+            return (u, v, info.flip);
+        }
+    }
+    let width = map.width.max(0) as usize;
+    if ndx + width + 1 >= map.data.len() {
+        return (u, v, true);
+    }
+    let h = [
+        i32::from(map.data[ndx]),
+        i32::from(map.data[ndx + 1]),
+        i32::from(map.data[ndx + width + 1]),
+        i32::from(map.data[ndx + width]),
+    ];
+    let (min_h, max_h) = (*h.iter().min().unwrap(), *h.iter().max().unwrap());
+    let delta_h = max_h - min_h;
+    let below_limit = min_h + (2 * delta_h + 1) / 3;
+    let above_limit = min_h + (delta_h + 1) / 3;
+    let below = h.iter().filter(|z| **z < below_limit).count();
+    let above = h.iter().filter(|z| **z > above_limit).count();
+    let stretch = delta_h as f32 * HEIGHT_SCALE;
+    if stretch < STRETCH_LIMIT {
+        return (u, v, false);
+    }
+    let base = i32::from(tile_ndx >> 2);
+    let Some(class) = tiles
+        .classes
+        .iter()
+        .filter(|c| c.first_tile >= 0)
+        .find(|c| base >= c.first_tile && base < c.first_tile + c.num_tiles)
+    else {
+        return (u, v, false);
+    };
+    let height = tiles.texture_height as f32;
+    let nvb = class.position[1] as f32 / height;
+    let xub = (class.position[0] + class.width * TILE as i32) as f32 / TEXTURE_WIDTH as f32;
+    let xvb = (class.position[1] + class.width * TILE as i32) as f32 / height;
+    let divisor = (TILE_LIMIT / stretch).clamp(1.0, TILE_LIMIT);
+    let delta_v = xvb - nvb;
+    if above != 1 && below != 1 && (above != 2 || below != 2) && stretch < DIAMOND_STRETCH_LIMIT {
+        return (u, v, false);
+    }
+    let pull = |v: &mut [f32; 4], corner: usize| {
+        v[corner] = if corner < 2 {
+            nv + delta_v / divisor
+        } else {
+            xv - delta_v / divisor
+        };
+    };
+    if below == 1 || above > below {
+        // One low corner.
+        if let Some(c) = h.iter().position(|z| *z == min_h) {
+            pull(&mut v, c);
+        }
+    } else if above == 1 || below > above {
+        // One high corner.
+        if let Some(c) = h.iter().position(|z| *z == max_h) {
+            pull(&mut v, c);
+        }
+    } else {
+        // Two up and two down.
+        if stretch < TALL_STRETCH_LIMIT {
+            return (u, v, false);
+        }
+        let side = |dz: i32, extent: f32| {
+            let d = dz as f32 * HEIGHT_SCALE;
+            let mut d = (1.0 + d * d).sqrt();
+            if d < STRETCH_LIMIT {
+                d = 1.0;
+            }
+            d.min(TILE_LIMIT) * extent
+        };
+        let dx = side(h[3] - h[2], xu - nu);
+        let dy = side(h[3] - h[0], xv - nv);
+        u = [nu, nu + dx, nu + dx, nu];
+        v = [nv + dy, nv + dy, nv, nv];
+        let dx = side(h[1] - h[0], xu - nu);
+        let dy = side(h[2] - h[1], xv - nv);
+        u[1] = u[0] + dx;
+        v[1] = v[3] + dy;
+    }
+    // Keep it within the class's texels.
+    let adj_v = v.iter().fold(0.0f32, |a, v| a.max(nvb - v));
+    for v in &mut v {
+        *v += adj_v;
+    }
+    let adj_u = u.iter().fold(0.0f32, |a, u| a.max(u - xub));
+    let adj_v = v.iter().fold(0.0f32, |a, v| a.max(v - xvb));
+    for c in 0..4 {
+        u[c] -= adj_u;
+        v[c] -= adj_v;
+    }
+    (u, v, true)
+}
+
+/// A cell's `getUVData` and `getAlphaUVData`.
+struct CellUv {
+    u: [f32; 4],
+    v: [f32; 4],
+    blend_u: [f32; 4],
+    blend_v: [f32; 4],
+    alpha: [u8; 4],
+    flip: bool,
+}
+
+/// `getUVData` and `getAlphaUVData` for the cell at map index `x`, `y`:
+/// a blend's tile, corner alphas and flip; a cliff-stretched tile flips
+/// to the cell's steeper diagonal instead.
+fn cell_uv(map: &WorldHeightMap, tiles: &Tiles, x: i32, y: i32) -> CellUv {
     let ndx = (y * map.width + x) as usize;
+    let tile_ndx = map.tile_ndxes.get(ndx).copied().unwrap_or(0);
+    let (u, v, _) = uv_for_tile_index(map, tiles, ndx, tile_ndx);
     let blend = map
         .blend_tile_ndxes
         .get(ndx)
         .copied()
-        .filter(|b| *b > 0)
+        .filter(|b| *b != 0)
         .and_then(|b| map.blended_tiles.get(b as usize));
-    match blend {
-        Some(b) => blend_alphas(b).1,
-        None => height_flip(map, x, y),
+    let (alpha, mut flip) = blend.map_or(([0; 4], false), blend_alphas);
+    let blend_ndx = blend.map_or(tile_ndx, |b| b.blend_ndx as i16);
+    let (blend_u, blend_v, stretched) = uv_for_tile_index(map, tiles, ndx, blend_ndx);
+    if stretched {
+        flip = height_flip(map, x, y);
     }
+    CellUv {
+        u,
+        v,
+        blend_u,
+        blend_v,
+        alpha,
+        flip,
+    }
+}
+
+/// Whether the cell at map index `x`, `y` runs its diagonal from corner 1
+/// to 3 (`getFlipState`, from `getAlphaUVData`'s flip). Without the
+/// tiles, every tile counts as present.
+pub fn cell_flip(map: &WorldHeightMap, x: i32, y: i32) -> bool {
+    if x < 0 || y < 0 || x >= map.width - 1 || y >= map.height - 1 {
+        return false;
+    }
+    thread_local! {
+        /// The last map's placement, keyed by its address and classes.
+        static PLACED: std::cell::RefCell<Option<(usize, Vec<Class>, Tiles)>> =
+            const { std::cell::RefCell::new(None) };
+    }
+    let key = std::ptr::from_ref(map) as usize;
+    let classes: Vec<Class> = map
+        .texture_classes
+        .iter()
+        .map(|c| Class {
+            first_tile: c.first_tile,
+            num_tiles: c.num_tiles,
+            width: c.width,
+            position: [0, 0],
+        })
+        .collect();
+    PLACED.with(|placed| {
+        let mut placed = placed.borrow_mut();
+        let fresh = placed
+            .as_ref()
+            .is_some_and(|(k, c, _)| *k == key && *c == classes);
+        if !fresh {
+            let tiles = Tiles::placed(
+                vec![Some(Vec::new()); usize::try_from(map.num_bitmap_tiles).unwrap_or(0)],
+                classes.clone(),
+            );
+            *placed = Some((key, classes, tiles));
+        }
+        let (_, _, tiles) = placed.as_ref().unwrap();
+        cell_uv(map, tiles, x, y).flip
+    })
 }
 
 fn height_flip(map: &WorldHeightMap, x: i32, y: i32) -> bool {
@@ -249,9 +672,6 @@ fn height_flip(map: &WorldHeightMap, x: i32, y: i32) -> bool {
     let z = |c: usize| i32::from(map.get_height(corners[c].0, corners[c].1));
     (z(0) - z(2)).abs() > (z(1) - z(3)).abs()
 }
-
-/// The corners' offsets in cell units.
-const CORNERS: [(f32, f32); 4] = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)];
 
 /// `getAlphaUVData`'s corner alphas and whether the blend flips the
 /// cell's triangles.
@@ -395,37 +815,30 @@ pub fn build_mesh(map: &WorldHeightMap, tiles: &Tiles) -> Mesh {
         for x in 0..w - 1 {
             let ndx = (y * w + x) as usize;
             let tile_ndx = map.tile_ndxes.get(ndx).copied().unwrap_or(0);
-            let blend = map
+            let blend_ndx = map
                 .blend_tile_ndxes
                 .get(ndx)
                 .copied()
-                .filter(|b| *b > 0)
-                .and_then(|b| map.blended_tiles.get(b as usize));
-            let (alpha, blend_flip) = blend.map_or(([0; 4], false), blend_alphas);
-            let blend_ndx = blend.map_or(tile_ndx, |b| b.blend_ndx as i16);
+                .filter(|b| *b != 0)
+                .and_then(|b| map.blended_tiles.get(b as usize))
+                .map_or(tile_ndx, |b| b.blend_ndx as i16);
+            let cell = cell_uv(map, tiles, x, y);
             let corners = [(x, y), (x + 1, y), (x + 1, y + 1), (x, y + 1)];
-            let flip = if blend.is_some() {
-                blend_flip
-            } else {
-                height_flip(map, x, y)
-            };
             let first = vertices.len() as u32;
             for (c, &(cx, cy)) in corners.iter().enumerate() {
-                let (base_tile, base_uv) = tile_uv(tile_ndx, c, tiles);
-                let (blend_tile, blend_uv) = tile_uv(blend_ndx, c, tiles);
                 vertices.push(Vertex {
                     position: sample_position(map, cx, cy),
                     light: lights[(cy * w + cx) as usize],
-                    base_uv,
-                    blend_uv,
-                    alpha: f32::from(alpha[c]) / 255.0,
-                    base_tile,
-                    blend_tile,
+                    base_uv: [cell.u[c], cell.v[c]],
+                    blend_uv: [cell.blend_u[c], cell.blend_v[c]],
+                    alpha: f32::from(cell.alpha[c]) / 255.0,
+                    base_tile: tile_id(tile_ndx, tiles),
+                    blend_tile: tile_id(blend_ndx, tiles),
                 });
             }
             // The index buffer's (0, 2, 3), (0, 1, 2); a flip rotates the
             // corners so the diagonal runs 1-3.
-            let order: [u32; 6] = if flip {
+            let order: [u32; 6] = if cell.flip {
                 [1, 3, 0, 1, 2, 3]
             } else {
                 [0, 2, 3, 0, 1, 2]
@@ -491,17 +904,30 @@ mod tests {
     }
 
     #[test]
-    fn a_quarter_tile_picks_its_half_in_x_and_y() {
-        let tiles = Tiles {
-            tiles: vec![None, Some(vec![0; TILE * TILE * 4])],
+    fn classes_pack_widest_first_with_their_rows_upside_down() {
+        let class = |first_tile, width| Class {
+            first_tile,
+            num_tiles: width * width,
+            width,
+            position: [0, 0],
         };
-        // Tile 1, quadrant 3: the right, upper quarter.
-        let (tile, uv) = tile_uv((1 << 2) | 3, 0, &tiles);
-        assert_eq!((tile, uv), (1, [0.5, 0.5]));
-        assert_eq!(tile_uv((1 << 2) | 3, 2, &tiles).1, [1.0, 1.0]);
-        // Quadrant 0's far corner is the tile's middle.
-        assert_eq!(tile_uv(1 << 2, 2, &tiles).1, [0.5, 0.5]);
-        assert_eq!(tile_uv(0, 0, &tiles).0, NO_TILE);
+        let tiles = Tiles::placed(vec![Some(Vec::new()); 5], vec![class(0, 1), class(1, 2)]);
+        // The 2-wide class goes first, at the corner; the 1-wide one next
+        // to it.
+        assert_eq!(tiles.classes[1].position, [4, 4]);
+        assert_eq!(tiles.classes[0].position, [4 + 2 * 72, 4]);
+        // Tile row 0 of the class is the lower one in the texture.
+        assert_eq!(tiles.positions[1], [4, 4 + 64]);
+        assert_eq!(tiles.positions[3], [4, 4]);
+        assert_eq!(tiles.positions[4], [68, 4]);
+        assert_eq!(tiles.texture_height, 256);
+        // Quarter 3 of tile 1: its right, upper (low-v) half.
+        let [nu, nv, xu, xv] = tiles.uv_for_ndx((1 << 2) | 3);
+        assert_eq!(
+            [nu * 2048.0, nv * 256.0, xu * 2048.0, xv * 256.0],
+            [36.0, 68.0, 68.0, 100.0]
+        );
+        assert_eq!(tiles.uv_for_ndx(9 << 2), [0.0; 4]);
     }
 
     #[test]
@@ -539,15 +965,32 @@ mod tests {
     }
 
     #[test]
-    fn the_atlas_halves_each_tile_down_to_a_pixel() {
-        let tiles = Tiles {
-            tiles: vec![Some([200, 100, 50, 255].repeat(TILE * TILE)), None],
-        };
+    fn the_atlas_is_5_bit_with_wrapped_borders_and_three_levels() {
+        let mut tile = [200u8, 100, 50, 255].repeat(TILE * TILE);
+        // The tile's last row (its high-y edge) is black.
+        for p in tile[(TILE - 1) * TILE * 4..].chunks_mut(4) {
+            p.copy_from_slice(&[0, 0, 0, 255]);
+        }
+        let tiles = Tiles::placed(
+            vec![Some(tile)],
+            vec![Class {
+                first_tile: 0,
+                num_tiles: 1,
+                width: 1,
+                position: [0, 0],
+            }],
+        );
         let atlas = tiles.atlas();
-        assert_eq!(atlas.levels.len(), 7);
-        let (w, h, last) = atlas.levels.last().unwrap();
-        assert_eq!((*w, *h), (ATLAS_COLUMNS, 1));
-        assert_eq!(&last[0..4], &[200, 100, 50, 255]);
-        assert_eq!(&last[4..8], &[128, 128, 128, 255]);
+        assert_eq!(atlas.levels.len(), MIP_LEVELS - TEXTURE_REDUCTION);
+        let (w, _, top) = &atlas.levels[0];
+        let at = |x: usize, y: usize| &top[(y * w + x) * 4..][..4];
+        // 200 >> 3 = 25, back to 206; 100 to 99; 50 to 49.
+        assert_eq!(at(4, 5), &[206, 99, 49, 255]);
+        // The high-y row is the texture's first; the border above wraps
+        // from the class's far (low-y) side, the one below from its first.
+        assert_eq!(at(4, 4), &[0, 0, 0, 255]);
+        assert_eq!(at(4, 3), &[206, 99, 49, 255]);
+        assert_eq!(at(4, 4 + 64), &[0, 0, 0, 255]);
+        assert_eq!(at(0, 5), &[206, 99, 49, 255]);
     }
 }

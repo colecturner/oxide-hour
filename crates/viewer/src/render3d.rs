@@ -7,7 +7,7 @@ use crate::models::{
     Blend, House, Mapping, Model, ModelInstance, Rows, TextureData, MODEL_VERTEX_FLOATS,
 };
 use crate::particles::{Shader as ParticleShader, Sprite};
-use crate::terrain3d::{Atlas, Mesh, ATLAS_COLUMNS, NO_TILE, VERTEX_BYTES};
+use crate::terrain3d::{Atlas, Mesh, NoiseTexture, NO_TILE, VERTEX_BYTES};
 use std::io;
 use std::sync::Arc;
 use winit::window::Window;
@@ -36,7 +36,7 @@ pub struct Shroud {
 const SPRITE_BYTES: u64 = 14 * 4;
 
 const INSTANCE_BYTES: u64 = 10 * 4;
-const GLOBALS_BYTES: u64 = 112;
+const GLOBALS_BYTES: u64 = 128;
 /// With a stencil, which keeps a volume shadow from darkening a pixel twice.
 const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth24PlusStencil8;
 
@@ -131,18 +131,24 @@ fn shroud_at(world: vec3<f32>, params: vec4<f32>) -> f32 {
 const SHADER: &str = r"
 struct Globals {
     view_proj: mat4x4<f32>,
-    // atlas columns, atlas rows, unused, 1 when the target is sRGB.
+    // terrain texture width and height, unused, 1 when the target is sRGB.
     atlas: vec4<f32>,
     // the sun's direction (towards it), unused.
     sun: vec4<f32>,
     // 1 / (cell size * cells) in x and y, 1 when the shroud is drawn.
     shroud: vec4<f32>,
+    // the cloud texture's slide in u and v, unused.
+    noise: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> g: Globals;
 @group(0) @binding(1) var atlas_texture: texture_2d<f32>;
 @group(0) @binding(2) var atlas_sampler: sampler;
 @group(0) @binding(3) var shroud_texture: texture_2d<f32>;
 @group(0) @binding(4) var shroud_sampler: sampler;
+@group(0) @binding(5) var cloud_texture: texture_2d<f32>;
+@group(0) @binding(6) var cloud_sampler: sampler;
+@group(0) @binding(7) var light_map_texture: texture_2d<f32>;
+@group(0) @binding(8) var light_map_sampler: sampler;
 
 fn to_target(c: vec3<f32>) -> vec3<f32> {
     // The original drew in gamma space; an sRGB target would encode again.
@@ -185,37 +191,25 @@ fn terrain_vs(
     return out;
 }
 
-// The tile's place in the atlas, kept inside the tile by half the
-// sampler's footprint (`footprint` texels of the tile) so distant mips and
-// anisotropic taps do not reach the neighbouring tiles.
-fn atlas_uv(tile: u32, uv: vec2<f32>, footprint: f32) -> vec2<f32> {
-    let t = select(tile, 0u, tile == 0xffffffffu);
-    let columns = u32(g.atlas.x);
-    let inset = min(0.5 * max(footprint, 1.0) / 64.0, 0.5);
-    let c = clamp(uv, vec2<f32>(inset), vec2<f32>(1.0 - inset));
-    return vec2<f32>((f32(t % columns) + c.x) / g.atlas.x, (f32(t / columns) + c.y) / g.atlas.y);
-}
+// `STRETCH_FACTOR`: the cloud and light map textures cover 31.5 cells.
+const STRETCH_FACTOR: f32 = 1.0 / (63.0 * 10.0 / 2.0);
 
-fn footprint(uv: vec2<f32>) -> f32 {
-    let dx = dpdx(uv * 64.0);
-    let dy = dpdy(uv * 64.0);
-    return max(length(dx), length(dy));
-}
-
+// `terrainnoise2.pso`: the blend texture over the base by the vertex
+// alpha (the texels' alpha is always one), from the terrain texture's own
+// coordinates, times the vertex diffuse, the sliding cloud texture and the
+// light map, both mapped from the world's x and y.
 @fragment
 fn terrain_fs(v: TerrainOut) -> @location(0) vec4<f32> {
     let grey = vec3<f32>(0.5);
-    let base_uv = atlas_uv(v.base_tile, v.base_uv, footprint(v.base_uv));
-    let blend_uv = atlas_uv(v.blend_tile, v.blend_uv, footprint(v.blend_uv));
-    // The level of detail from the unclamped coordinates, so the clamp's
-    // flat edge does not drop to the top level.
-    let base_sample = textureSampleGrad(atlas_texture, atlas_sampler, base_uv,
-        dpdx(v.base_uv) / g.atlas.xy, dpdy(v.base_uv) / g.atlas.xy).rgb;
-    let blend_sample = textureSampleGrad(atlas_texture, atlas_sampler, blend_uv,
-        dpdx(v.blend_uv) / g.atlas.xy, dpdy(v.blend_uv) / g.atlas.xy).rgb;
+    let base_sample = textureSample(atlas_texture, atlas_sampler, v.base_uv).rgb;
+    let blend_sample = textureSample(atlas_texture, atlas_sampler, v.blend_uv).rgb;
     let base = select(base_sample, grey, v.base_tile == 0xffffffffu);
     let blend = select(blend_sample, base, v.blend_tile == 0xffffffffu);
-    let colour = mix(base, blend, v.alpha) * v.light * shroud_at(v.world, g.shroud);
+    let noise_uv = v.world.xy * STRETCH_FACTOR;
+    let cloud = textureSample(cloud_texture, cloud_sampler, noise_uv + g.noise.xy).rgb;
+    let light_map = textureSample(light_map_texture, light_map_sampler, noise_uv).rgb;
+    let colour = mix(base, blend, v.alpha) * v.light * cloud * light_map
+        * shroud_at(v.world, g.shroud);
     return vec4<f32>(to_target(colour), 1.0);
 }
 
@@ -701,7 +695,9 @@ struct MapBuffers {
     water_vertex_count: u32,
     bind_group: wgpu::BindGroup,
     atlas: wgpu::TextureView,
-    atlas_rows: f32,
+    atlas_size: [f32; 2],
+    cloud: wgpu::TextureView,
+    light_map: wgpu::TextureView,
 }
 
 pub struct Renderer {
@@ -714,6 +710,10 @@ pub struct Renderer {
     globals: wgpu::Buffer,
     layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
+    cloud_sampler: wgpu::Sampler,
+    light_map_sampler: wgpu::Sampler,
+    /// `TerrainShader2Stage::updateNoise1`'s `m_xOffset`, `m_yOffset`.
+    cloud_offset: std::cell::Cell<[f32; 2]>,
     terrain_pipeline: wgpu::RenderPipeline,
     box_pipeline: wgpu::RenderPipeline,
     water_pipeline: wgpu::RenderPipeline,
@@ -1017,14 +1017,41 @@ impl Renderer {
                 },
                 texture_entries(3)[0],
                 texture_entries(3)[1],
+                texture_entries(5)[0],
+                texture_entries(5)[1],
+                texture_entries(7)[0],
+                texture_entries(7)[1],
             ],
         });
+        // `CloudMapTerrainTextureClass` (linear, its mips `FILTER_TYPE_FAST`)
+        // and `LightMapTerrainTextureClass` (the pixel shader's point
+        // minification, linear magnification), both repeating.
+        let cloud_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("cloud"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::FilterMode::Nearest,
+            ..Default::default()
+        });
+        let light_map_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("light map"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Nearest,
+            mipmap_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        // `TerrainShader2Stage::set` with `BilinearTerrainTex` and
+        // `TrilinearTerrainTex`: linear filters and mips, clamped, no
+        // anisotropy.
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("atlas"),
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             mipmap_filter: wgpu::FilterMode::Linear,
-            anisotropy_clamp: 8,
             ..Default::default()
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -1679,6 +1706,9 @@ impl Renderer {
             globals,
             layout,
             sampler,
+            cloud_sampler,
+            light_map_sampler,
+            cloud_offset: std::cell::Cell::new([0.0; 2]),
             terrain_pipeline,
             box_pipeline,
             water_pipeline,
@@ -1789,7 +1819,9 @@ impl Renderer {
             );
         }
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let bind_group = self.map_group(&view);
+        let cloud = self.noise_texture("cloud", atlas.cloud.as_ref());
+        let light_map = self.noise_texture("light map", atlas.light_map.as_ref());
+        let bind_group = self.map_group(&view, &cloud, &light_map);
         self.map = Some(MapBuffers {
             terrain_vertices: self.buffer("terrain", &vertex_bytes, wgpu::BufferUsages::VERTEX),
             terrain_indices: self.buffer(
@@ -1802,13 +1834,68 @@ impl Renderer {
             water_vertex_count: water.len() as u32,
             bind_group,
             atlas: view,
-            atlas_rows: atlas.rows as f32,
+            atlas_size: [width as f32, height as f32],
+            cloud,
+            light_map,
         });
         let _ = NO_TILE;
     }
 
-    /// The terrain's bind group: globals, atlas and shroud.
-    fn map_group(&self, atlas: &wgpu::TextureView) -> wgpu::BindGroup {
+    /// A cloud or light map texture with its levels, or one white texel.
+    fn noise_texture(&self, label: &str, noise: Option<&NoiseTexture>) -> wgpu::TextureView {
+        let Some(noise) = noise.filter(|n| !n.levels.is_empty()) else {
+            return single_texel(&self.device, &self.queue, [255; 4]);
+        };
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some(label),
+            size: wgpu::Extent3d {
+                width: noise.width as u32,
+                height: noise.height as u32,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: noise.levels.len() as u32,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        for (level, pixels) in noise.levels.iter().enumerate() {
+            let (w, h) = (
+                (noise.width >> level).max(1),
+                (noise.height >> level).max(1),
+            );
+            self.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &texture,
+                    mip_level: level as u32,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                pixels,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(w as u32 * 4),
+                    rows_per_image: Some(h as u32),
+                },
+                wgpu::Extent3d {
+                    width: w as u32,
+                    height: h as u32,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+        texture.create_view(&wgpu::TextureViewDescriptor::default())
+    }
+
+    /// The terrain's bind group: globals, atlas, shroud, cloud and light
+    /// map.
+    fn map_group(
+        &self,
+        atlas: &wgpu::TextureView,
+        cloud: &wgpu::TextureView,
+        light_map: &wgpu::TextureView,
+    ) -> wgpu::BindGroup {
         self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("globals"),
             layout: &self.layout,
@@ -1832,6 +1919,22 @@ impl Renderer {
                 wgpu::BindGroupEntry {
                     binding: 4,
                     resource: wgpu::BindingResource::Sampler(&self.shroud_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(cloud),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: wgpu::BindingResource::Sampler(&self.cloud_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: wgpu::BindingResource::TextureView(light_map),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: wgpu::BindingResource::Sampler(&self.light_map_sampler),
                 },
             ],
         })
@@ -1866,7 +1969,7 @@ impl Renderer {
             self.shroud_view = texture.create_view(&wgpu::TextureViewDescriptor::default());
             self.shroud_texture = Some(texture);
             if let Some(map) = &self.map {
-                let group = self.map_group(&map.atlas);
+                let group = self.map_group(&map.atlas, &map.cloud, &map.light_map);
                 if let Some(map) = &mut self.map {
                     map.bind_group = group;
                 }
@@ -2663,8 +2766,23 @@ impl Renderer {
         debug_assert_eq!(sprite_bytes.len() as u64, SPRITE_GLOBALS_BYTES);
         self.queue
             .write_buffer(&self.sprite_globals, 0, &sprite_bytes);
+        // `updateNoise1`: the clouds slide (-0.02, -0.03) a second, the
+        // sync time stepping a frame's length (`TheW3DFrameLengthInMsec`)
+        // each draw, the offsets kept within (-1, 1).
+        const FRAME_MSEC: f32 = 1000.0 / 30.0;
+        let mut cloud_offset = self.cloud_offset.get();
+        for (offset, per_second) in cloud_offset.iter_mut().zip([-0.02f32, 1.5 * -0.02]) {
+            *offset += per_second * FRAME_MSEC / 1000.0;
+            while *offset > 1.0 {
+                *offset -= 1.0;
+            }
+            while *offset < -1.0 {
+                *offset += 1.0;
+            }
+        }
+        self.cloud_offset.set(cloud_offset);
         let mut globals = Vec::with_capacity(GLOBALS_BYTES as usize);
-        let rows = self.map.as_ref().map_or(1.0, |m| m.atlas_rows);
+        let atlas_size = self.map.as_ref().map_or([1.0; 2], |m| m.atlas_size);
         let sun = {
             let s: [f32; 3] = [0.45, -0.35, 0.82];
             let l = (s[0] * s[0] + s[1] * s[1] + s[2] * s[2]).sqrt();
@@ -2673,13 +2791,14 @@ impl Renderer {
         for v in view_proj
             .iter()
             .chain(&[
-                ATLAS_COLUMNS as f32,
-                rows,
+                atlas_size[0],
+                atlas_size[1],
                 0.0,
                 if self.srgb { 1.0 } else { 0.0 },
             ])
             .chain(&[sun[0], sun[1], sun[2], 0.0])
             .chain(&self.shroud_params)
+            .chain(&[cloud_offset[0], cloud_offset[1], 0.0, 0.0])
         {
             globals.extend_from_slice(&v.to_le_bytes());
         }
