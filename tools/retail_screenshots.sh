@@ -1,0 +1,175 @@
+#!/bin/bash
+# retail_screenshots.sh <replay.rep> <out dir> FRAME...
+#
+# Play a replay windowed in the retail oracle (the rng build, as
+# tools/retail_per_frame_crc.sh sets it up) and save a PNG of the screen at
+# each FRAME, for comparison with the port's render of the same frame.
+#
+# GameLogic::update logs "Appended Playback CRC on frame N" on each CRC
+# frame (every 100th, as recorded). A cave on that log call calls
+# W3D_TakeCompressedScreenshot(SCREENSHOT_PNG) when N is one of FRAMES: it
+# copies the back buffer, which holds the frame drawn before that logic
+# update, and writes Screenshots/sshot_*.png on a thread. For a FRAME that
+# is not a multiple of 100 the replay is copied with C=100 changed to
+# C=001, so that every frame is a CRC frame, and the exe skips the
+# CRC-mismatch pause (as retail_per_frame_crc.sh does); the mismatch
+# messages that follow then show at the top of the screen.
+#
+# The view is the replay's own start: the camera at the local player's
+# start position with the default pitch, angle and height, which nothing
+# moves (no input reaches the window, skirmish maps script no camera).
+#
+# Environment:
+#   IRON_DUNES_TRACE_ROOT  oracle tree (default target/zh-shots: a copy of
+#                          an oracle slot's game/ and prefix/, made once with
+#                            mkdir -p target/zh-shots
+#                            cp -a --reflink=auto target/zh-trace/{game,prefix} \
+#                              target/zh-shots/
+#                          to which this adds DXVK's d3d8.dll and d3d9.dll;
+#                          Wine's own d3d8 crashes in DX8Wrapper's init).
+#                          The game runs in a window on the desktop.
+#   ZH_EXE                 oracle exe in game/ (default generalszh-rng.exe)
+#   XRES, YRES             window size (default 1024x768)
+#   PROTON                 Proton directory (default Proton 11.0)
+#
+# Output: <out dir>/retail-<frame>.png. Nothing is written to the
+# installation.
+set -euo pipefail
+if [ $# -lt 3 ]; then
+  sed -n '2,36p' "$0" >&2
+  exit 2
+fi
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+REP=$(realpath "$1")
+OUT=$(realpath -m "$2")
+shift 2
+FRAMES=("$@")
+Z=${IRON_DUNES_TRACE_ROOT:-$ROOT/target/zh-shots}
+GAME=$Z/game
+EXE=${ZH_EXE:-generalszh-rng.exe}
+XRES=${XRES:-1024}
+YRES=${YRES:-768}
+mkdir -p "$OUT"
+WORK=$OUT/work
+mkdir -p "$WORK"
+
+EVERY=100
+for f in "${FRAMES[@]}"; do
+  [ $((f % 100)) -eq 0 ] || EVERY=1
+done
+python3 -I - "$REP" "$WORK/replay.rep" "$EVERY" <<'PY'
+import sys
+d = open(sys.argv[1], "rb").read()
+if sys.argv[3] == "1":
+    if d.count(b"C=100;") != 1:
+        raise SystemExit("expected exactly one C=100; in the replay GameInfo")
+    d = d.replace(b"C=100;", b"C=001;", 1)
+open(sys.argv[2], "wb").write(d)
+PY
+
+# The cave, in the .text slack after the rng build's code (VirtualSize
+# raised to cover it). At 0x4ba781 GameLogic::update calls the logger
+# with edi = TheGameLogic, whose frame is at +0x3c.
+{
+  echo ".intel_syntax noprefix"
+  echo ".code32"
+  echo ".globl _start"
+  echo "_start:"
+  echo "    pushad"
+  echo "    mov eax, [edi+0x3c]"
+  for f in "${FRAMES[@]}"; do
+    echo "    cmp eax, $f"
+    echo "    je shoot"
+  done
+  echo "    jmp done"
+  echo "shoot:"
+  echo "    push 0"
+  echo "    push 1"
+  echo "    mov eax, 0x4909c0"
+  echo "    call eax"
+  echo "    add esp, 8"
+  echo "done:"
+  echo "    popad"
+  echo "    mov eax, 0x8c8550"
+  echo "    call eax"
+  echo "    push 0x4ba786"
+  echo "    ret"
+} > "$WORK/cave.s"
+as --32 "$WORK/cave.s" -o "$WORK/cave.o"
+ld -m elf_i386 -Ttext=0x944120 -o "$WORK/cave.elf" "$WORK/cave.o"
+objcopy -O binary -j .text "$WORK/cave.elf" "$WORK/cave.bin"
+PEXE=generalszh-shots.exe
+python3 -I - "$GAME/$EXE" "$GAME/$PEXE" "$WORK/cave.bin" <<'PY'
+import struct, sys
+src, dst, cave = sys.argv[1], sys.argv[2], open(sys.argv[3], "rb").read()
+exe = bytearray(open(src, "rb").read())
+# The CRC-mismatch pause, skipped.
+sig = b"\x8b\x11\xff\x92\x00\x01\x00\x00\x85\xc0\x75\x13"
+at = exe.find(sig)
+if at < 0 or exe.find(sig, at + 1) >= 0:
+    raise SystemExit("oracle exe does not have exactly one CRC-pause branch signature")
+exe[at + len(sig) - 2] = 0xEB
+assert exe[0x208:0x20D] == b".text"
+struct.pack_into("<I", exe, 0x208 + 8, 0x544000)
+cave_va = 0x944120
+cave_off = cave_va - 0x401000 + 0x1000
+if any(exe[cave_off:cave_off + len(cave)]) or len(cave) > 0x944FF0 - cave_va:
+    raise SystemExit("cave space not empty (not the rng build?)")
+exe[cave_off:cave_off + len(cave)] = cave
+hook_va = 0x4ba781
+hook_off = hook_va - 0x401000 + 0x1000
+want = b"\xe8" + struct.pack("<i", 0x8C8550 - (hook_va + 5))
+if bytes(exe[hook_off:hook_off + 5]) != want:
+    raise SystemExit("unexpected bytes at the CRC log call (not the rng build?)")
+exe[hook_off:hook_off + 5] = b"\xe9" + struct.pack("<i", cave_va - (hook_va + 5))
+# The screenshot function and the logger, checked by their prologues.
+def at_va(va):
+    return va - 0x401000 + 0x1000
+if exe[at_va(0x4909C0):at_va(0x4909C0) + 6] != bytes.fromhex("64a100000000"):
+    raise SystemExit("W3D_TakeCompressedScreenshot is not at 0x4909c0")
+open(dst, "wb").write(exe)
+PY
+
+P="${PROTON:-$HOME/.local/share/Steam/steamapps/common/Proton 11.0}/files"
+export WINEPREFIX=$Z/prefix WINEDEBUG=-all
+export PATH="$P/bin:$PATH" WINEDLLPATH="$P/lib/wine:$P/lib64/wine"
+export LD_LIBRARY_PATH="$P/lib:$P/lib64:${LD_LIBRARY_PATH:-}"
+# Proton's DXVK d3d8/d3d9, copied next to the exe and loaded native.
+for dll in d3d8 d3d9; do
+  [ -f "$GAME/$dll.dll" ] || cp "$P/lib/wine/dxvk/i386-windows/$dll.dll" "$GAME/"
+done
+export WINEDLLOVERRIDES="d3d8,d3d9=n,b"
+U="$WINEPREFIX/drive_c/users/steamuser/Documents/Command and Conquer Generals Zero Hour Data"
+mkdir -p "$U/Replays/perframe" "$U/Screenshots"
+rm -f "$U/Replays/perframe/"*.rep "$U/Screenshots/"sshot_*.png
+cp "$WORK/replay.rep" "$U/Replays/perframe/perframe.rep"
+cd "$GAME"
+rm -f DebugLogFile_Instance0*.txt
+LAST=$(printf '%s\n' "${FRAMES[@]}" | sort -n | tail -1)
+LIMIT=${IRON_DUNES_ORACLE_TIMEOUT:-1800}
+(
+  t=0
+  until tr -d '\r' 2>/dev/null < DebugLogFile_Instance02.txt |
+    grep -q "Appended Playback CRC on frame $((LAST + EVERY)):" || [ $t -ge "$LIMIT" ]; do
+    sleep 2
+    t=$((t + 2))
+  done
+  sleep 5
+  wineserver -k
+) &
+WATCH=$!
+wine "$PEXE" -win -xres "$XRES" -yres "$YRES" -noaudio -nomusic -novideo \
+  -replay 'perframe/*.rep' > "$WORK/oracle-stdout.txt" 2>&1 || true
+kill "$WATCH" 2>/dev/null || true
+cp DebugLogFile_Instance02.txt "$WORK/" 2>/dev/null || true
+# The shots in frame order: their names are their capture times.
+mapfile -t SHOTS < <(ls "$U/Screenshots/" | grep '^sshot_.*\.png$' | sort)
+mapfile -t SORTED < <(printf '%s\n' "${FRAMES[@]}" | sort -n -u)
+if [ ${#SHOTS[@]} -ne ${#SORTED[@]} ]; then
+  echo "error: ${#SHOTS[@]} screenshots for ${#SORTED[@]} frames" >&2
+fi
+for i in "${!SHOTS[@]}"; do
+  [ "$i" -lt ${#SORTED[@]} ] || break
+  mv "$U/Screenshots/${SHOTS[$i]}" "$OUT/retail-${SORTED[$i]}.png"
+done
+ls "$OUT"/retail-*.png 2>/dev/null
