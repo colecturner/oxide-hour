@@ -58,6 +58,20 @@ pub(crate) struct DamageOut {
     pub clipped: f32,
 }
 
+/// The model condition a slow death gives its drawable, which the client
+/// keeps: `EXPLODED_FLAILING` from the fling (`beginSlowDeath`), then
+/// `EXPLODED_BOUNCING` once it lands (`update`'s `clearAndSetModelCondition
+/// Flags`). A read-only view for the client.
+pub fn exploded_condition(state: &SlowDeathState) -> Option<&'static str> {
+    if state.flags & SLOW_DEATH_ACTIVATED == 0 || state.flags & FLUNG_INTO_AIR == 0 {
+        None
+    } else if state.flags & BOUNCED == 0 {
+        Some("EXPLODED_FLAILING")
+    } else {
+        Some("EXPLODED_BOUNCING")
+    }
+}
+
 /// `SlowDeathBehavior`'s state.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct SlowDeathState {
@@ -1150,5 +1164,18 @@ mod tests {
         assert_eq!(force[0].to_bits(), 0xC0FD_AD7B);
         assert_eq!(force[1].to_bits(), 0x4108_E728);
         assert_eq!(force[2], 0.0);
+    }
+
+    #[test]
+    fn a_flung_death_flails_then_bounces() {
+        let mut state = SlowDeathState {
+            flags: SLOW_DEATH_ACTIVATED,
+            ..SlowDeathState::default()
+        };
+        assert_eq!(exploded_condition(&state), None);
+        state.flags |= FLUNG_INTO_AIR;
+        assert_eq!(exploded_condition(&state), Some("EXPLODED_FLAILING"));
+        state.flags |= BOUNCED;
+        assert_eq!(exploded_condition(&state), Some("EXPLODED_BOUNCING"));
     }
 }
