@@ -4682,10 +4682,40 @@ impl App {
             Phase::WaitSelected { id, since } => {
                 if selected.contains(&id) {
                     let unit = latest.objects.iter().find(|o| o.id == id);
-                    let target = unit
-                        .and_then(|u| view.project(u.position))
-                        .map(|p| [p[0] + 220.0, p[1] - 60.0])
-                        .filter(|p| self.hud_hit(*p).is_none());
+                    // A spot 100 units from the unit on open ground, chosen
+                    // in the world and then projected, so that it does not
+                    // depend on the camera's height or pitch (a mod's
+                    // higher camera put a fixed pixel offset on the
+                    // command centre).
+                    let target = unit.and_then(|u| {
+                        (0..16)
+                            .filter_map(|k| {
+                                let angle = k as f32 * std::f32::consts::TAU / 16.0;
+                                let spot = [
+                                    u.position[0] + 100.0 * angle.cos(),
+                                    u.position[1] + 100.0 * angle.sin(),
+                                    u.position[2],
+                                ];
+                                let px = view.project(spot)?;
+                                let margin = 40.0;
+                                if px[0] < margin
+                                    || px[1] < margin
+                                    || px[0] > view.width - margin
+                                    || px[1] > view.height - margin
+                                    || self.hud_hit(px).is_some()
+                                {
+                                    return None;
+                                }
+                                let clear = latest
+                                    .objects
+                                    .iter()
+                                    .map(|o| flat(o.position, spot))
+                                    .fold(f32::INFINITY, f32::min);
+                                Some((clear, px))
+                            })
+                            .max_by(|a, b| a.0.total_cmp(&b.0))
+                            .map(|(_, px)| px)
+                    });
                     match (unit, target) {
                         (Some(unit), Some(px)) => {
                             eprintln!(
