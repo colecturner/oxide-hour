@@ -402,7 +402,7 @@ fn animate_frame(
 }
 
 /// The posed models of the drawable of `object` into `models` and
-/// `palette`; false when it has none to show (a box or flare stands in).
+/// `palette`; false when it has no drawable state yet (a box or flare stands in).
 #[allow(clippy::too_many_arguments)]
 fn object_models(
     list: &ObjectList,
@@ -420,19 +420,14 @@ fn object_models(
     let Some(anim) = animator.object(object.id) else {
         return false;
     };
-    let mut failed = false;
-    let mut any = false;
     let angles = turret_angles(list, index);
     for (module, m) in anim.modules.iter().enumerate() {
-        let model = match m.shown {
-            Shown::Model(model) => model,
-            Shown::Failed => {
-                failed = true;
-                continue;
-            }
-            Shown::Nothing => continue,
+        // A model that does not load leaves its draw module without a
+        // render object, which draws nothing (`W3DModelDraw::setModelState`
+        // after `Create_Render_Obj` returns null).
+        let Shown::Model(model) = m.shown else {
+            continue;
         };
-        any = true;
         let Some(state) = m.state else { continue };
         let info = library.state_info(object.template, module, state);
         let mut rows = model_root(list, ctx, library, index, module, state);
@@ -468,7 +463,7 @@ fn object_models(
             house: colour,
         });
     }
-    any || !failed
+    true
 }
 
 /// The house colour of the object's owner.

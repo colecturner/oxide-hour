@@ -728,7 +728,7 @@ impl ModelLibrary {
                     let name = things.templates[template].name.clone();
                     if self.failed.insert(name.clone(), ()).is_none() {
                         eprintln!(
-                            "model: {} ({}) did not load; drawn as a box (a flare for a projectile)",
+                            "model: {} ({}) did not load; nothing is drawn for it",
                             String::from_utf8_lossy(&name),
                             String::from_utf8_lossy(&choice.model_name)
                         );
@@ -881,22 +881,34 @@ impl ModelLibrary {
         id
     }
 
-    /// The model's hierarchy and its meshes, each with its sub-object bone.
+    /// The model's hierarchy and its meshes, each with its sub-object bone,
+    /// or `None` without a prototype of that name
+    /// (`W3DAssetManager::Create_Render_Obj`: `Find_Prototype` among
+    /// everything loaded so far, from any file, else `Load_3D_Assets` of
+    /// the name up to its first period plus `.w3d` and a second look).
+    #[allow(clippy::type_complexity)]
     fn model_meshes(
         &mut self,
         fs: &mut FileSystem,
         name: &[u8],
-    ) -> (Skeleton, Vec<(Vec<u8>, usize)>) {
+    ) -> Option<(Skeleton, Vec<(Vec<u8>, usize)>)> {
         let key = upper(name);
-        let stem = name.split(|&b| b == b'.').next().unwrap_or(name);
-        self.load_file(fs, stem);
+        let known = |l: &Self| {
+            l.hlods.contains_key(&key) || l.meshes.contains_key(&key) || l.boxes.contains_key(&key)
+        };
+        if !known(self) {
+            let stem = name.split(|&b| b == b'.').next().unwrap_or(name);
+            self.load_file(fs, stem);
+        }
         let Some(hlod) = self.hlods.get(&key).cloned() else {
-            let meshes = if self.meshes.contains_key(&key) {
-                vec![(key, 0)]
-            } else {
-                Vec::new()
-            };
-            return (Skeleton::single(), meshes);
+            if self.meshes.contains_key(&key) {
+                return Some((Skeleton::single(), vec![(key, 0)]));
+            }
+            // A box prototype draws nothing here.
+            return self
+                .boxes
+                .contains_key(&key)
+                .then(|| (Skeleton::single(), Vec::new()));
         };
         let skeleton = if hlod.hierarchy_name.is_empty() {
             Skeleton::single()
@@ -931,7 +943,7 @@ impl ModelLibrary {
             let bone = (sub.bone_index as usize).min(skeleton.bone_count() - 1);
             out.push((mesh_key, bone));
         }
-        (skeleton, out)
+        Some((skeleton, out))
     }
 
     #[allow(clippy::type_complexity)]
@@ -940,7 +952,7 @@ impl ModelLibrary {
         fs: &mut FileSystem,
         choice: &DrawChoice,
     ) -> Option<(Model, Skeleton, Vec<(usize, Vec<u8>)>)> {
-        let (skeleton, meshes) = self.model_meshes(fs, &choice.model_name);
+        let (skeleton, meshes) = self.model_meshes(fs, &choice.model_name)?;
         let mut model = Model::default();
         // `hideAllMuzzleFlashes` hides them; a fire shows its barrel's
         // (`handleClientRecoil`). They are baked on their bones, and the
@@ -988,7 +1000,10 @@ impl ModelLibrary {
                 &mut model,
             );
         }
-        (!model.parts.is_empty()).then_some((model, skeleton, muzzles))
+        // A render object whose meshes are all hidden, or an HLod with
+        // none (ShockWave's AVConstDoz_B, which only carries bones and an
+        // animation), exists and draws nothing.
+        Some((model, skeleton, muzzles))
     }
 
     /// Each of the mesh's material passes, in order, split by texture and
