@@ -735,7 +735,8 @@ pub struct Renderer {
     cloud_sampler: wgpu::Sampler,
     light_map_sampler: wgpu::Sampler,
     /// `TerrainShader2Stage::updateNoise1`'s `m_xOffset`, `m_yOffset`.
-    cloud_offset: std::cell::Cell<[f32; 2]>,
+    /// The logic frame drawn, which times the terrain's cloud scroll.
+    logic_frame: u32,
     terrain_pipeline: wgpu::RenderPipeline,
     box_pipeline: wgpu::RenderPipeline,
     water_pipeline: wgpu::RenderPipeline,
@@ -1806,7 +1807,7 @@ impl Renderer {
             sampler,
             cloud_sampler,
             light_map_sampler,
-            cloud_offset: std::cell::Cell::new([0.0; 2]),
+            logic_frame: 0,
             terrain_pipeline,
             box_pipeline,
             water_pipeline,
@@ -2314,6 +2315,11 @@ impl Renderer {
     }
 
     /// The shadow volumes' world-space triangles for the next draws.
+    /// Times the terrain's cloud scroll from the logic frame drawn.
+    pub fn set_logic_frame(&mut self, frame: u32) {
+        self.logic_frame = frame;
+    }
+
     pub fn set_shadows(&mut self, triangles: &[[f32; 3]]) {
         let needed = triangles.len() as u64;
         if needed > self.volume_capacity {
@@ -2854,20 +2860,11 @@ impl Renderer {
         self.queue
             .write_buffer(&self.sprite_globals, 0, &sprite_bytes);
         // `updateNoise1`: the clouds slide (-0.02, -0.03) a second, the
-        // sync time stepping a frame's length (`TheW3DFrameLengthInMsec`)
-        // each draw, the offsets kept within (-1, 1).
-        const FRAME_MSEC: f32 = 1000.0 / 30.0;
-        let mut cloud_offset = self.cloud_offset.get();
-        for (offset, per_second) in cloud_offset.iter_mut().zip([-0.02f32, 1.5 * -0.02]) {
-            *offset += per_second * FRAME_MSEC / 1000.0;
-            while *offset > 1.0 {
-                *offset -= 1.0;
-            }
-            while *offset < -1.0 {
-                *offset += 1.0;
-            }
-        }
-        self.cloud_offset.set(cloud_offset);
+        // offsets kept within (-1, 1). Retail steps them by GetTickCount
+        // deltas from whenever the shader started, an absolute offset no
+        // replay can reproduce; here the time is the logic frame's
+        // (`LOGICFRAMES_PER_SECOND`), so a frame draws the same every run.
+        let cloud_offset = cloud_offset(self.logic_frame);
         let mut globals = Vec::with_capacity(GLOBALS_BYTES as usize);
         let atlas_size = self.map.as_ref().map_or([1.0; 2], |m| m.atlas_size);
         let sun = {
@@ -3192,6 +3189,13 @@ pub fn perspective(horizontal_fov: f32, aspect: f32, near: f32, far: f32) -> [f3
         a * near,
         0.0,
     ]
+}
+
+/// TerrainShader's cloud offsets after `frame` logic frames: (-0.02, -0.03)
+/// a second, wrapped into (-1, 1) as `updateNoise1` keeps them.
+fn cloud_offset(frame: u32) -> [f32; 2] {
+    let seconds = f64::from(frame) / 30.0;
+    [-0.02f64, 1.5 * -0.02].map(|per_second| ((per_second * seconds) % 1.0) as f32)
 }
 
 #[cfg(test)]

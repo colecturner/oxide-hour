@@ -5698,6 +5698,7 @@ impl ApplicationHandler for App {
                 renderer.set_decals(&drawn.decals, &drawn.streaks);
                 renderer.step_water();
                 renderer.set_shadows(&drawn.casters);
+                renderer.set_logic_frame(latest.frame);
                 // The debugging look at the shore sees through the shroud.
                 let shroud = drawn.shroud.width > 0
                     && std::env::var_os("IRON_DUNES_DEBUG_LOOK_AT_WATER").is_none();

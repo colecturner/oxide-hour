@@ -1447,6 +1447,7 @@ impl ApplicationHandler for App {
             renderer.set_sprites(&drawn.sprites);
             renderer.set_decals(&drawn.decals, &drawn.streaks);
             renderer.set_shadows(&drawn.casters);
+            renderer.set_logic_frame(drawn.frame);
             renderer.set_shroud((drawn.shroud.width > 0).then_some(&drawn.shroud));
             self.frame = drawn.frame;
             self.shown = Some(drawn.frame);
