@@ -907,8 +907,11 @@ fn run_logic(
                 audio.end_frame();
             }
         }
-        // Effects start a second before the first frame shown.
-        if frame + 30 < args.from {
+        // Effects start a second before the first frame shown; for a
+        // retail comparison the client runs every frame, as retail's
+        // does, so that animations (a crane's, a flag's) and long-lived
+        // particles are in the same phase.
+        if frame + 30 < args.from && !args.retail_view {
             if lock(&shared.control).quit {
                 return Ok(false);
             }
