@@ -9558,6 +9558,19 @@ validation are not ported.
      uses that frame's Avenger rotation and a bone where the two orders
      differ. It fails on the old code. **Result:** e5 now matches through
      40000.
+319. f2 11675: a demo trap finds objects through the partition's cells.
+     **Lead:** f2 (Seaside Mutiny) diverged at 11675. GLADemoTrap 485 died
+     one frame early, on ChinaClusterMines made that frame. **Cause:**
+     `DemoTrapUpdate::update` uses `iterateObjectsInRange(pos, range,
+     FROM_CENTER_2D)`, which reads the cell lists. A just-made object is not
+     in those lists until `PartitionManager::update`. The port scanned every
+     registered object. **Fix:** the scan now goes through
+     `partition::objects_in_range_of_position` (ITER_FASTEST order), with
+     retail's loop order. That order matters for the friendly-detonation
+     early return and break. **Test:**
+     `demo_trap_detonation::an_enemy_in_range_...` now has a flat-map
+     partition. It checks no detonation before `partition::update` and
+     detonation after it. **Result:** f2 now matches all 29417 frames.
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from

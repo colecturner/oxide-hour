@@ -116,8 +116,9 @@ fn current_weapon_slot(
 /// original's `getCurrentWeapon()->getWeaponSlot()` does, so a weapon set
 /// the flags now select is followed. In the detonation slot (a command's
 /// doing) it detonates. Otherwise every scan rate, in proximity mode, it
-/// looks at everything within its range across the ground (itself too)
-/// but the ignored kinds and the dead: an idle dozer is never disarming
+/// looks at what the partition's cells hold within its range across the
+/// ground (itself too), in the iterator's order, but the ignored kinds and
+/// the dead: an idle dozer is never disarming
 /// it; a non-enemy stops the scan unless it detonates with friends near,
 /// and an enemy on the ground within the range detonates it. Client
 /// effects are the client's.
@@ -173,19 +174,16 @@ pub(crate) fn update(
     }
     trap.next_scan_frames = data.scan_frames as i32;
 
-    let [x, y, _] = list.objects[object].position;
-    let range_sqr = data.trigger_detonation_range * data.trigger_detonation_range;
+    // `iterateObjectsInRange(getPosition(), range, FROM_CENTER_2D)`: the
+    // partition's cells, so an object made or moved this frame is not
+    // found until the partition updates.
+    let pos = list.objects[object].position;
+    let range = data.trigger_detonation_range;
+    let found = crate::partition::objects_in_range_of_position(list, pos, range, |_| Ok(true))?;
+    let range_sqr = range * range;
     let mut shall_detonate = false;
-    for other in 0..list.objects.len() {
-        if !list.partition.data.get(other).is_some_and(Option::is_some) {
-            continue;
-        }
+    for other in found {
         let them = &list.objects[other];
-        let [ox, oy, _] = them.position;
-        let dist_sqr = (ox - x) * (ox - x) + (oy - y) * (oy - y);
-        if dist_sqr > range_sqr {
-            continue;
-        }
         let thing = &ctx.things.templates[them.template];
         if thing.kind_of & data.ignore_kind_of != 0 || them.effectively_dead {
             continue;
@@ -201,7 +199,14 @@ pub(crate) fn update(
         if crate::ai::height_above_terrain(list, ctx, other)? > 0.0 {
             continue;
         }
-        shall_detonate = true;
+        let [ox, oy, _] = list.objects[other].position;
+        let dist_sqr = (ox - pos[0]) * (ox - pos[0]) + (oy - pos[1]) * (oy - pos[1]);
+        if dist_sqr <= range_sqr {
+            shall_detonate = true;
+            if data.friendly_detonation {
+                break;
+            }
+        }
     }
     if shall_detonate {
         detonate(list, ctx, object, module, data)?;

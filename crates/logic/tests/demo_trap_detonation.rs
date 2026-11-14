@@ -21,6 +21,8 @@ use iron_dunes_logic::object::{
 use iron_dunes_logic::pathfind;
 use iron_dunes_logic::player::{NewGameContext, PlayerList, Relationship};
 use iron_dunes_logic::team::TeamFactory;
+use iron_dunes_logic::terrain::Terrain;
+use iron_dunes_map::height_map::WorldHeightMap;
 use iron_dunes_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
@@ -135,8 +137,18 @@ where
         .iter()
         .position(|p| p.ai.is_some())
         .expect("a computer player");
+    // A flat map, so the partition has cells to find objects in.
+    let height_map = WorldHeightMap {
+        width: 100,
+        height: 100,
+        data: vec![0; 100 * 100],
+        boundaries: vec![(99, 99)],
+        ..WorldHeightMap::default()
+    };
+    let terrain = Terrain::new(&height_map, &[], false);
     let mut list = ObjectList::default();
     let mut random = Random::new(1);
+    list.partition.init(&data.global_data, Some(&terrain));
     let mut ctx = NewObjectContext {
         things: &data.things,
         locomotors: &data.locomotors,
@@ -164,7 +176,7 @@ where
         player_templates: &data.player_templates,
         body: BodyGlobals::new(&data.global_data),
         minefield: MinefieldGlobals::new(&data.global_data),
-        terrain: None,
+        terrain: Some(&terrain),
         art: None,
     };
     pathfind::new_map(&mut list, &ctx);
@@ -250,7 +262,16 @@ fn an_enemy_in_range_fires_the_detonation_weapon_and_kills_the_trap() {
         assert_eq!(relationship(list, ctx, trap, enemy), Relationship::Enemies);
         let trap_id = list.objects[trap].id;
 
+        // `iterateObjectsInRange` reads the partition's cells, which the
+        // enemy made this frame is not in until `PartitionManager::update`
+        // (f2 at frame 11675: a trap one frame early on new cluster mines).
         update_modules(list, ctx).unwrap();
+        assert!(!trap_state(list, trap).detonated);
+        assert!(!list.objects[trap].effectively_dead);
+
+        iron_dunes_logic::partition::update(list, ctx).unwrap();
+        ctx.frame = 2;
+        update_sleepy_modules(list, ctx).unwrap();
 
         assert!(trap_state(list, trap).detonated);
         assert!(list.objects[trap].effectively_dead);
