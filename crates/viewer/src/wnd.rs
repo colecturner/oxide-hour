@@ -53,10 +53,21 @@ pub struct Window {
     /// `TEXTCOLOR`'s `ENABLED`, `DISABLED` and `HILITE` colours.
     pub text_colors: [[u8; 4]; 3],
     pub font_size: i32,
+    /// `HEADERTEMPLATE`: the template whose font replaces `FONT`, its
+    /// point size through `adjustFontSize` (`populateGameFonts`).
+    pub header_template: String,
+    pub font_adjusted: bool,
+    /// The font is "Generals": `Create_GDI_Font`'s narrowed Arial.
+    pub font_generals: bool,
     /// `STATICTEXTDATA`'s `CENTERED`.
     pub centered: bool,
     /// `ENABLEDDRAWDATA`, `DISABLEDDRAWDATA` and `HILITEDRAWDATA`.
     pub draw: [Vec<Draw>; 3],
+    /// A combo box's `COMBOBOXDROPDOWNBUTTON*DRAWDATA` and
+    /// `COMBOBOXEDITBOX*DRAWDATA`: its drop-down button's and its text
+    /// entry's, each enabled, disabled and hilite.
+    pub combo_button: [Vec<Draw>; 3],
+    pub combo_edit: [Vec<Draw>; 3],
     /// `COMBOBOXDATA`'s `MAXDISPLAY`.
     pub max_display: usize,
     /// `SLIDERDATA`'s `MINVALUE` and `MAXVALUE`.
@@ -191,14 +202,37 @@ pub fn parse(text: &str) -> Vec<Window> {
             ) {
                 w.slider = [lo, hi];
             }
-        } else if s.starts_with("FONT =") {
+        } else if let Some(v) = s.strip_prefix("HEADERTEMPLATE =") {
+            w.header_template = quoted(v);
+        } else if let Some(v) = s.strip_prefix("FONT =") {
             w.font_size = numbers_after(s, "SIZE:").first().copied().unwrap_or(0);
+            w.font_generals = quoted(v) == "Generals";
         } else if let Some(d) = s.strip_prefix("ENABLEDDRAWDATA =") {
             w.draw[ENABLED] = draw_data(d);
         } else if let Some(d) = s.strip_prefix("DISABLEDDRAWDATA =") {
             w.draw[DISABLED] = draw_data(d);
         } else if let Some(d) = s.strip_prefix("HILITEDRAWDATA =") {
             w.draw[HILITE] = draw_data(d);
+        } else if let Some(rest) = s.strip_prefix("COMBOBOXDROPDOWNBUTTON") {
+            for (key, k) in [
+                ("ENABLED", ENABLED),
+                ("DISABLED", DISABLED),
+                ("HILITE", HILITE),
+            ] {
+                if let Some(d) = rest.strip_prefix(&format!("{key}DRAWDATA =")) {
+                    w.combo_button[k] = draw_data(d);
+                }
+            }
+        } else if let Some(rest) = s.strip_prefix("COMBOBOXEDITBOX") {
+            for (key, k) in [
+                ("ENABLED", ENABLED),
+                ("DISABLED", DISABLED),
+                ("HILITE", HILITE),
+            ] {
+                if let Some(d) = rest.strip_prefix(&format!("{key}DRAWDATA =")) {
+                    w.combo_edit[k] = draw_data(d);
+                }
+            }
         }
     }
     windows
@@ -285,9 +319,19 @@ fn wrap(line: &str, scale: f32, room: f32) -> Vec<String> {
     lines
 }
 
-/// A static text's scale for the window's font size at the display.
-pub fn text_scale(font_size: i32, height: f32) -> f32 {
-    (font_size.max(8) as f32 * 0.1 * height / 600.0).max(0.8)
+/// `gogoGadgetComboBox`'s drop-down button width, in screen pixels.
+const COMBO_BUTTON_WIDTH: f32 = 21.0;
+
+/// `HeaderTemplateManager::init`'s templates (`Data\English\HeaderTemplate.ini`).
+fn header_templates(fs: &mut FileSystem) -> Vec<iron_dunes_data::language::HeaderTemplate> {
+    let mut bytes = Vec::new();
+    let name = iron_dunes_data::language::header_template_file_name("English");
+    if !matches!(fs.copy(&name, &mut bytes), Ok(Some(_))) {
+        return Vec::new();
+    }
+    let mut data = iron_dunes_data::GameData::default();
+    let _ = data.load_ini(&bytes, iron_dunes_formats::ini::LoadType::Overwrite, None);
+    data.header_templates
 }
 
 impl Layout {
@@ -302,10 +346,29 @@ impl Layout {
         if !matches!(fs.copy(name, &mut bytes), Ok(Some(_))) {
             return None;
         }
-        let windows = parse(&String::from_utf8_lossy(&bytes));
+        let mut windows = parse(&String::from_utf8_lossy(&bytes));
+        // `parseGameWindow`'s `END`: a header template's font replaces the
+        // window's own.
+        let templates = header_templates(fs);
+        for w in &mut windows {
+            if let Some(t) = iron_dunes_data::language::find_header_template(
+                &templates,
+                w.header_template.as_bytes(),
+            ) {
+                w.font_size = t.point;
+                w.font_adjusted = true;
+                w.font_generals = t.font_name == b"Generals";
+            }
+        }
         let mut found = HashMap::new();
         for w in &windows {
-            for d in w.draw.iter().flatten() {
+            for d in w
+                .draw
+                .iter()
+                .chain(&w.combo_button)
+                .chain(&w.combo_edit)
+                .flatten()
+            {
                 if let Some(n) = &d.image {
                     if !found.contains_key(n) {
                         if let Some(i) = images.find_sized(fs, n.as_bytes()) {
@@ -441,7 +504,7 @@ impl Layout {
                 continue;
             }
             let row = (self.windows[i].kind == "SCROLLLISTBOX").then(|| {
-                let line = self.row_height(i, height);
+                let line = self.row_height(i, width);
                 self.state[i].scroll + ((p[1] - r[1] - 2.0) / line).max(0.0) as usize
             });
             return Some((i, row));
@@ -449,15 +512,28 @@ impl Layout {
         None
     }
 
+    /// The scale `HudFrame::text` sets window `i`'s font at on a screen
+    /// `width` wide: its point size (`Create_GDI_Font`, not scaled to the
+    /// screen), through `adjustFontSize` when a header template gave it.
+    pub fn text_scale(&self, i: usize, width: f32) -> f32 {
+        let w = &self.windows[i];
+        let points = w.font_size.max(1) as u32;
+        if w.font_adjusted {
+            crate::font::adjusted_point_scale(points, width)
+        } else {
+            crate::font::point_scale(points)
+        }
+    }
+
     /// A list box's row height.
-    pub fn row_height(&self, i: usize, height: f32) -> f32 {
-        (text_scale(self.windows[i].font_size, height) * 7.0 + 6.0).round()
+    pub fn row_height(&self, i: usize, width: f32) -> f32 {
+        (self.text_scale(i, width) * 7.0 + 6.0).round()
     }
 
     /// The list rows a list box shows.
     pub fn rows_shown(&self, i: usize, width: f32, height: f32) -> usize {
         let r = self.rect(i, width, height);
-        ((r[3] - 4.0) / self.row_height(i, height)).max(1.0) as usize
+        ((r[3] - 4.0) / self.row_height(i, width)).max(1.0) as usize
     }
 
     fn image(&self, d: Option<&Draw>) -> Option<(ImageRef, [f32; 2])> {
@@ -591,12 +667,17 @@ impl Layout {
         text: &str,
         colour: [u8; 4],
         centred: bool,
-        height: f32,
+        width: f32,
     ) {
         if text.is_empty() || colour[3] == 0 {
             return;
         }
-        let scale = text_scale(self.windows[i].font_size, height);
+        let scale = self.text_scale(i, width);
+        let squeeze = if self.windows[i].font_generals {
+            crate::font::atlas().map_or(1.0, |a| a.generals_squeeze())
+        } else {
+            1.0
+        };
         // A static text's `DisplayString::setWordWrap` at the window's
         // width: a line too wide breaks at its spaces.
         let room = match (self.windows[i].kind.as_str(), centred) {
@@ -606,19 +687,19 @@ impl Layout {
         };
         let lines: Vec<String> = text
             .split('\n')
-            .flat_map(|line| wrap(line, scale, room))
+            .flat_map(|line| wrap(line, scale, room / squeeze))
             .collect();
         let step = 10.0 * scale;
         let block = 7.0 * scale + step * (lines.len() - 1) as f32;
         let mut y = r[1] + (r[3] - block) / 2.0;
         for line in &lines {
-            let tw = HudFrame::text_width(line, scale);
+            let tw = HudFrame::text_width_squeezed(line, scale, squeeze);
             let x = if centred {
                 r[0] + (r[2] - tw) / 2.0
             } else {
                 r[0] + 7.0
             };
-            frame.text(x, y, scale, line, rgba(colour));
+            frame.text_squeezed(x, y, scale, squeeze, line, rgba(colour));
             y += step;
         }
     }
@@ -671,18 +752,18 @@ impl Layout {
                         &label.replace('&', ""),
                         text_colour,
                         true,
-                        height,
+                        width,
                     );
                 }
                 "STATICTEXT" => {
                     self.plain(frame, list.first(), w.image_status, r);
-                    self.text(frame, i, r, label, text_colour, w.centered, height);
+                    self.text(frame, i, r, label, text_colour, w.centered, width);
                 }
                 "ENTRYFIELD" => {
                     if !(w.image_status && self.three(frame, list, [0, 1, 2], r)) {
                         self.plain(frame, list.first(), false, r);
                     }
-                    self.text(frame, i, r, label, text_colour, false, height);
+                    self.text(frame, i, r, label, text_colour, false, width);
                 }
                 "CHECKBOX" => {
                     // The box (1 unchecked, 2 checked) at the left, a
@@ -695,15 +776,41 @@ impl Layout {
                         self.plain(frame, list.get(k), true, b);
                     }
                     let t = [r[0] + r[3], r[1], r[2] - r[3], r[3]];
-                    self.text(frame, i, t, label, text_colour, false, height);
+                    self.text(frame, i, t, label, text_colour, false, width);
                 }
                 "COMBOBOX" => {
                     // `W3DGadgetComboBoxImageDraw` under `IMAGE`: image 0
                     // alone; else the fill and the border.
                     self.plain(frame, list.first(), w.image_status, r);
+                    // `gogoGadgetComboBox`'s children: the text entry over
+                    // all but the 21 pixels at the right, which the
+                    // drop-down push button takes.
+                    let pick = |lists: &[Vec<Draw>; 3]| -> Vec<Draw> {
+                        if lists[which].is_empty() {
+                            lists[ENABLED].clone()
+                        } else {
+                            lists[which].clone()
+                        }
+                    };
+                    let button_width = COMBO_BUTTON_WIDTH.min(r[2]);
+                    let edit = [r[0], r[1], r[2] - button_width, r[3]];
+                    let button = [r[0] + r[2] - button_width, r[1], button_width, r[3]];
+                    let edit_list = pick(&w.combo_edit);
+                    let button_list = pick(&w.combo_button);
+                    if w.image_status {
+                        // `W3DGadgetTextEntryImageDraw`: the ends and the
+                        // repeating centre.
+                        self.three(frame, &edit_list, [0, 1, 2], edit);
+                    }
                     let shown = s.selected.and_then(|k| s.items.get(k));
                     if let Some((t, c)) = shown {
-                        self.text(frame, i, r, t, *c, false, height);
+                        self.text(frame, i, edit, t, *c, false, width);
+                    }
+                    // `W3DGadgetPushButtonImageDraw`: image 0 over the
+                    // button.
+                    if w.image_status && self.image(button_list.first()).is_some() {
+                        self.plain(frame, button_list.first(), true, button);
+                        continue;
                     }
                     // The drop-down button's arrow.
                     let a = r[3] * 0.3;
@@ -721,7 +828,7 @@ impl Layout {
                 }
                 "SCROLLLISTBOX" => {
                     self.plain(frame, list.first(), false, r);
-                    let line = self.row_height(i, height);
+                    let line = self.row_height(i, width);
                     let rows = self.rows_shown(i, width, height);
                     for (k, (t, c)) in s.items.iter().enumerate().skip(s.scroll).take(rows) {
                         let y = r[1] + 2.0 + (k - s.scroll) as f32 * line;
@@ -730,7 +837,7 @@ impl Layout {
                             let sel = w.draw[ENABLED].get(1).map_or([0, 0, 128, 255], |d| d.color);
                             frame.rect(row[0], row[1], row[2], row[3], rgba(sel));
                         }
-                        self.text(frame, i, row, t, *c, false, height);
+                        self.text(frame, i, row, t, *c, false, width);
                     }
                 }
                 "HORZSLIDER" if w.image_status => {
@@ -767,7 +874,7 @@ impl Layout {
                     rgba(w.draw[ENABLED].first().map_or([255; 4], |d| d.border)),
                 );
                 let (t, c) = &s.items[item];
-                self.text(frame, open, r, t, *c, false, height);
+                self.text(frame, open, r, t, *c, false, width);
             }
         }
     }

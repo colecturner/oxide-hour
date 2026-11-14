@@ -382,6 +382,11 @@ impl HudFrame {
         }
     }
 
+    /// [`Self::text_width`] with the glyphs narrowed by `squeeze`.
+    pub fn text_width_squeezed(text: &str, scale: f32, squeeze: f32) -> f32 {
+        Self::text_width(text, scale) * squeeze
+    }
+
     /// The width of `text` in the built-in 5x7 cells.
     pub fn bitmap_text_width(text: &str, scale: f32) -> f32 {
         text.chars().count() as f32 * CELL.0 as f32 * scale
@@ -390,6 +395,21 @@ impl HudFrame {
     /// `text` with its top left at pixel `(x, y)`: the capitals' tops at
     /// `y`, `7 * scale` high.
     pub fn text(&mut self, x: f32, y: f32, scale: f32, text: &str, colour: [f32; 4]) {
+        self.text_squeezed(x, y, scale, 1.0, text, colour);
+    }
+
+    /// [`Self::text`] with the glyphs and their advances narrowed by
+    /// `squeeze` (a font asked for narrower characters, as GDI's
+    /// `lfWidth`).
+    pub fn text_squeezed(
+        &mut self,
+        x: f32,
+        y: f32,
+        scale: f32,
+        squeeze: f32,
+        text: &str,
+        colour: [f32; 4],
+    ) {
         if let Some(atlas) = crate::font::atlas() {
             let Some((face, s)) = atlas.face_for(7.0 * scale) else {
                 return;
@@ -401,7 +421,7 @@ impl HudFrame {
             let mut last = None;
             for c in text.chars() {
                 if let Some(p) = last {
-                    pen += face.kerning.get(&(p, c)).copied().unwrap_or(0.0) * s;
+                    pen += face.kerning.get(&(p, c)).copied().unwrap_or(0.0) * s * squeeze;
                 }
                 last = Some(c);
                 let Some(g) = face.glyphs.get(&c).or(face.glyphs.get(&'?')) else {
@@ -412,9 +432,9 @@ impl HudFrame {
                     self.screen_quad(
                         crate::font::FONT_TEXTURE,
                         [
-                            (pen + g.offset[0] * s).round(),
+                            (pen + g.offset[0] * s * squeeze).round(),
                             baseline + g.offset[1] * s,
-                            gw * s,
+                            gw * s * squeeze,
                             gh * s,
                         ],
                         [gx / aw, gy / ah],
@@ -422,7 +442,7 @@ impl HudFrame {
                         colour,
                     );
                 }
-                pen += g.advance * s;
+                pen += g.advance * s * squeeze;
             }
             return;
         }

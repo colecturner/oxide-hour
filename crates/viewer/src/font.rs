@@ -58,6 +58,9 @@ pub struct Atlas {
     pub height: u32,
     pub rgba: Vec<u8>,
     pub faces: Vec<Face>,
+    /// The font's average character width in ems (its `OS/2` table's
+    /// `xAvgCharWidth`, which GDI reports as `tmAveCharWidth`).
+    pub average_width: f32,
 }
 
 impl Atlas {
@@ -79,6 +82,17 @@ impl Atlas {
     }
 
     /// The width of `text` set with capitals `cap` pixels high.
+    /// `Create_GDI_Font`'s horizontal scale for the "Generals" font: Arial
+    /// asked for characters 0.4 of the em wide on average (`lfWidth`), so
+    /// GDI narrows the glyphs by that over the font's own average.
+    pub fn generals_squeeze(&self) -> f32 {
+        if self.average_width > 0.0 {
+            (0.4 / self.average_width).min(1.0)
+        } else {
+            1.0
+        }
+    }
+
     pub fn width(&self, text: &str, cap: f32) -> f32 {
         let Some((face, s)) = self.face_for(cap) else {
             return 0.0;
@@ -135,11 +149,43 @@ fn system_font(family: &str) -> Option<String> {
     (!path.is_empty()).then_some(path)
 }
 
+/// A TrueType font's `xAvgCharWidth` over its `unitsPerEm`, from the
+/// `OS/2` and `head` tables.
+fn average_char_width(bytes: &[u8]) -> Option<f32> {
+    let u16_at = |o: usize| Some(u16::from_be_bytes([*bytes.get(o)?, *bytes.get(o + 1)?]));
+    let u32_at = |o: usize| {
+        Some(u32::from_be_bytes([
+            *bytes.get(o)?,
+            *bytes.get(o + 1)?,
+            *bytes.get(o + 2)?,
+            *bytes.get(o + 3)?,
+        ]))
+    };
+    let tables = u16_at(4)? as usize;
+    let mut os2 = None;
+    let mut head = None;
+    for k in 0..tables {
+        let entry = 12 + 16 * k;
+        let tag = bytes.get(entry..entry + 4)?;
+        let offset = u32_at(entry + 8)? as usize;
+        match tag {
+            b"OS/2" => os2 = Some(offset),
+            b"head" => head = Some(offset),
+            _ => {}
+        }
+    }
+    let average = u16_at(os2? + 2)? as i16 as f32;
+    let units = u16_at(head? + 18)? as f32;
+    (units > 0.0 && average > 0.0).then(|| average / units)
+}
+
 fn build(path: String, bytes: Vec<u8>) -> Option<Atlas> {
+    let average_width = average_char_width(&bytes).unwrap_or(0.0);
     let font = FontVec::try_from_vec(bytes).ok()?;
     let mut atlas = Atlas {
         path,
         width: ATLAS_WIDTH,
+        average_width,
         ..Atlas::default()
     };
     // Rows of glyph cells, packed left to right.
