@@ -3,7 +3,9 @@
 //! down at `CameraPitch` with a 50 degree horizontal field of view, as
 //! `W3DView` sets it up.
 
-use crate::models::{Blend, House, Model, ModelInstance, Rows, TextureData, MODEL_VERTEX_FLOATS};
+use crate::models::{
+    Blend, House, Mapping, Model, ModelInstance, Rows, TextureData, MODEL_VERTEX_FLOATS,
+};
 use crate::particles::{Shader as ParticleShader, Sprite};
 use crate::terrain3d::{Atlas, Mesh, ATLAS_COLUMNS, NO_TILE, VERTEX_BYTES};
 use std::io;
@@ -91,6 +93,31 @@ pub struct ShadowCaster {
 
 /// A decal corner: position, UV and colour.
 const DECAL_VERTEX_BYTES: u64 = 9 * 4;
+
+/// The camera's position from a perspective `view_proj` (column-major):
+/// the point the clip x, y and w rows all take to zero.
+pub fn eye_of(m: &[f32; 16]) -> [f32; 3] {
+    let at = |row: usize, col: usize| m[col * 4 + row];
+    let rows = [0, 1, 3];
+    let a: [[f32; 3]; 3] = rows.map(|r| [at(r, 0), at(r, 1), at(r, 2)]);
+    let b: [f32; 3] = rows.map(|r| -at(r, 3));
+    let det = |m: &[[f32; 3]; 3]| {
+        m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+            - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+            + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
+    };
+    let d = det(&a);
+    if d.abs() < 1e-12 {
+        return [0.0; 3];
+    }
+    std::array::from_fn(|c| {
+        let mut m = a;
+        for (row, value) in m.iter_mut().zip(b) {
+            row[c] = value;
+        }
+        det(&m) / d
+    })
+}
 
 /// The shroud's lookup, shared by every shader: the level at a world
 /// point, the shroud texture's texels centred on the partition cells.
@@ -257,9 +284,14 @@ struct ModelGlobals {
     dirs: array<vec4<f32>, 3>,
     colours: array<vec4<f32>, 3>,
     shroud: vec4<f32>,
+    // The camera's position, right and up directions (camera space).
+    eye: vec4<f32>,
+    right: vec4<f32>,
+    up: vec4<f32>,
 };
 struct PartParams {
-    // alpha test (1), house mode (0 none, 1 material, 2 texture alpha), unused x2.
+    // alpha test (1), house mode (0 none, 1 material, 2 texture alpha),
+    // stage 0 mapping (0 uv, 1 environment, 2 cheap environment), unused.
     mode: vec4<f32>,
     emissive: vec4<f32>,
 };
@@ -299,9 +331,21 @@ fn model_vs(
     let world = vec3<f32>(dot(r0, p), dot(r1, p), dot(r2, p));
     var out: ModelOut;
     out.clip = g.view_proj * vec4<f32>(world, 1.0);
-    out.uv = uv;
     out.colour = colour;
     out.normal = vec3<f32>(dot(r0.xyz, normal), dot(r1.xyz, normal), dot(r2.xyz, normal));
+    out.uv = uv;
+    if (part.mode.z > 0.5) {
+        // The mappers' texture matrix: camera space x and y scaled by a
+        // half and moved by a half, of the reflection vector
+        // (D3DTSS_TCI_CAMERASPACEREFLECTIONVECTOR) or of the normal
+        // (D3DTSS_TCI_CAMERASPACENORMAL).
+        let n = normalize(out.normal);
+        var d = n;
+        if (part.mode.z < 1.5) {
+            d = reflect(normalize(world - g.eye.xyz), n);
+        }
+        out.uv = vec2<f32>(dot(d, g.right.xyz), dot(d, g.up.xyz)) * 0.5 + vec2<f32>(0.5);
+    }
     out.house = house;
     out.world = world;
     return out;
@@ -526,7 +570,7 @@ const SPRITE_GLOBALS_BYTES: u64 = 128;
 const MODEL_INSTANCE_BYTES: u64 = 4 * 4;
 /// Three rows of four floats.
 const BONE_BYTES: u64 = 3 * 16;
-const MODEL_GLOBALS_BYTES: u64 = 208;
+const MODEL_GLOBALS_BYTES: u64 = 256;
 const PART_PARAMS_BYTES: u64 = 32;
 
 /// The lights a map shines on its objects: ambient, then each light's
@@ -1094,7 +1138,7 @@ impl Renderer {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
-                uniform_entry(2, wgpu::ShaderStages::FRAGMENT),
+                uniform_entry(2, wgpu::ShaderStages::VERTEX_FRAGMENT),
             ],
         });
         let model_globals = device.create_buffer(&wgpu::BufferDescriptor {
@@ -2151,7 +2195,11 @@ impl Renderer {
                     House::Material => 1.0,
                     House::TextureAlpha => 2.0,
                 },
-                0.0,
+                match part.mapping {
+                    Mapping::Uv => 0.0,
+                    Mapping::Environment => 1.0,
+                    Mapping::CheapEnvironment => 2.0,
+                },
                 0.0,
                 part.emissive[0],
                 part.emissive[1],
@@ -2310,6 +2358,11 @@ impl Renderer {
             floats.extend_from_slice(&[colour[0], colour[1], colour[2], 0.0]);
         }
         floats.extend_from_slice(&self.shroud_params);
+        let eye = eye_of(view_proj);
+        let (right, up) = self.axes;
+        floats.extend_from_slice(&[eye[0], eye[1], eye[2], 0.0]);
+        floats.extend_from_slice(&[right[0], right[1], right[2], 0.0]);
+        floats.extend_from_slice(&[up[0], up[1], up[2], 0.0]);
         for v in floats {
             model_globals.extend_from_slice(&v.to_le_bytes());
         }
@@ -2650,6 +2703,19 @@ pub fn perspective(horizontal_fov: f32, aspect: f32, near: f32, far: f32) -> [f3
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_eye_comes_back_out_of_a_view_projection() {
+        let eye = [120.0, -40.0, 300.0];
+        let m = mul(
+            &perspective(50f32.to_radians(), 1.6, 1.0, 5000.0),
+            &look_at(eye, [400.0, 500.0, 0.0], [0.0, 0.0, 1.0]),
+        );
+        let got = eye_of(&m);
+        for i in 0..3 {
+            assert!((got[i] - eye[i]).abs() < 0.05, "{got:?}");
+        }
+    }
 
     fn apply(m: &[f32; 16], p: [f32; 3]) -> [f32; 3] {
         let v = [p[0], p[1], p[2], 1.0];

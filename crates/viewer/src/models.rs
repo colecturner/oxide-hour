@@ -33,8 +33,12 @@
 //!   [`Skeleton::pose`] poses an instance's bones (animation and turrets,
 //!   see [`crate::animate`]) and the GPU moves each vertex by its bone.
 //!
-//! Simplified: the top level of detail only, the first material pass and
-//! texture stage only, no tracks, recoil, shadows, particle effects, bone
+//! - Each material pass is drawn in turn over the one before (an
+//!   environment-mapped chrome pass under an alpha-blended paint pass, as
+//!   the Comanche's), its stage 0 mapper giving the coordinates.
+//!
+//! Simplified: the top level of detail only, the first texture stage of
+//! each pass only, no tracks, recoil, shadows, particle effects, bone
 //! attachments or animated visibility.
 
 use iron_dunes_data::module::{ModelConditionInfo, ModuleData, W3DModelDrawModuleData};
@@ -42,7 +46,9 @@ use iron_dunes_formats::texture::{self, Rgba};
 use iron_dunes_formats::vfs::FileSystem;
 use iron_dunes_formats::w3d::{HLod, Hierarchy};
 use iron_dunes_formats::w3d_anim::{read_animations, Animation};
-use iron_dunes_formats::w3d_render::{read_model_file, RenderBox, RenderMesh, Shader};
+use iron_dunes_formats::w3d_render::{
+    read_model_file, MaterialPass, RenderBox, RenderMesh, Shader,
+};
 use std::collections::HashMap;
 
 /// How a part's pixels reach the screen.
@@ -67,6 +73,30 @@ pub enum House {
     TextureAlpha,
 }
 
+/// How a part's first texture stage takes its coordinates
+/// (`VertexMaterialClass::Init_From_Material3`'s stage 0 mapper).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Mapping {
+    /// The mesh's own coordinates.
+    Uv,
+    /// `EnvironmentMapperClass`: the camera space reflection vector,
+    /// scaled by a half and moved by a half.
+    Environment,
+    /// `ClassicEnvironmentMapperClass`: the camera space normal, so.
+    CheapEnvironment,
+}
+
+/// The stage 0 mapper of a vertex material's attributes
+/// (`W3DVERTMAT_STAGE0_MAPPING_MASK`); the mappers not drawn yet keep the
+/// mesh's coordinates.
+pub fn mapping_of(attributes: u32) -> Mapping {
+    match attributes & 0x00FF_0000 {
+        0x0001_0000 => Mapping::Environment,
+        0x0002_0000 => Mapping::CheapEnvironment,
+        _ => Mapping::Uv,
+    }
+}
+
 /// Floats per model vertex: position, normal, uv, RGBA colour and the
 /// index of the bone it moves with.
 pub const MODEL_VERTEX_FLOATS: usize = 13;
@@ -81,6 +111,7 @@ pub struct Part {
     pub blend: Blend,
     pub house: House,
     pub emissive: [f32; 3],
+    pub mapping: Mapping,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -957,7 +988,8 @@ impl ModelLibrary {
         (!model.parts.is_empty()).then_some((model, skeleton, muzzles))
     }
 
-    /// The mesh's first pass split by texture and shader into parts.
+    /// Each of the mesh's material passes, in order, split by texture and
+    /// shader into parts.
     fn bake_mesh(
         &mut self,
         fs: &mut FileSystem,
@@ -967,8 +999,29 @@ impl ModelLibrary {
         texture_override: Option<&[u8]>,
         model: &mut Model,
     ) {
+        if mesh.passes.is_empty() {
+            let pass = MaterialPass::default();
+            self.bake_pass(fs, mesh, &pass, bone, bones, texture_override, model);
+        }
+        for pass in &mesh.passes {
+            self.bake_pass(fs, mesh, pass, bone, bones, texture_override, model);
+        }
+    }
+
+    /// One material pass of the mesh split by texture and shader into
+    /// parts.
+    #[allow(clippy::too_many_arguments)]
+    fn bake_pass(
+        &mut self,
+        fs: &mut FileSystem,
+        mesh: &RenderMesh,
+        pass: &MaterialPass,
+        bone: usize,
+        bones: usize,
+        texture_override: Option<&[u8]>,
+        model: &mut Model,
+    ) {
         let house_mesh = is_house_mesh(&mesh.mesh_name);
-        let pass = mesh.passes.first().cloned().unwrap_or_default();
         let stage = pass.stages.first().cloned().unwrap_or_default();
         // A rigid mesh's vertices are in its sub-object bone's space, a
         // skin's each in its influence bone's.
@@ -1048,6 +1101,7 @@ impl ModelLibrary {
                 .cloned()
                 .unwrap_or_default();
             let emissive = vm.emissive.map(|c| f32::from(c) / 255.0);
+            let mapping = mapping_of(vm.attributes);
             let mut part = Part {
                 vertices: Vec::with_capacity(tris.len() * 3 * MODEL_VERTEX_FLOATS),
                 indices: Vec::with_capacity(tris.len() * 3),
@@ -1061,6 +1115,7 @@ impl ModelLibrary {
                     House::None
                 },
                 emissive,
+                mapping,
             };
             let mut remap: HashMap<u32, u32> = HashMap::new();
             for &t in tris {
@@ -1212,6 +1267,16 @@ mod tests {
         assert_eq!(blend_of(&s(2, 5, 1)), Some(Blend::AlphaTest));
         assert_eq!(blend_of(&s(1, 1, 0)), Some(Blend::Additive));
         assert_eq!(blend_of(&s(0, 2, 0)), None);
+    }
+
+    #[test]
+    fn stage_zero_mappers_come_from_the_vertex_material() {
+        // The Comanche's chrome pass, then its paint pass.
+        assert_eq!(mapping_of(0x0001_0000), Mapping::Environment);
+        assert_eq!(mapping_of(0), Mapping::Uv);
+        assert_eq!(mapping_of(0x0002_0000), Mapping::CheapEnvironment);
+        // Stage 1's mapper bits are not stage 0's.
+        assert_eq!(mapping_of(0x0100_0000), Mapping::Uv);
     }
 
     #[test]
