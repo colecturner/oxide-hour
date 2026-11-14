@@ -115,6 +115,84 @@ fn scramble_objects(list: &mut ObjectList) {
     }
 }
 
+/// Every value `CHUNK_Players` and `CHUNK_IronDunesPlayers` hold changed
+/// for each player in use, as a bare game would have them or worse.
+fn scramble_players(players: &mut iron_dunes_logic::player::PlayerList) {
+    players.single_alliance_remaining = !players.single_alliance_remaining;
+    players.end_frame = 12345;
+    players.is_defeated = [true; iron_dunes_logic::player::MAX_PLAYER_COUNT];
+    players.local_player_defeated = !players.local_player_defeated;
+    for p in players.players.iter_mut().take(players.player_count) {
+        p.money = 7;
+        p.upgrades.clear();
+        p.upgrades_in_progress = 0;
+        p.upgrades_completed = 0;
+        p.is_preorder = !p.is_preorder;
+        p.sciences_disabled.clear();
+        p.sciences_hidden.clear();
+        p.sciences.clear();
+        p.radar_count = -3;
+        p.is_player_dead = !p.is_player_dead;
+        p.disable_proof_radar_count = -4;
+        p.radar_disabled = !p.radar_disabled;
+        p.power_sabotaged_till_frame = 1;
+        p.team_prototypes.clear();
+        p.build_list.clear();
+        p.supply_warehouses.clear();
+        p.supply_centers.clear();
+        if let Some(t) = p.tunnel_system.as_mut() {
+            t.tunnel_ids.clear();
+            t.contained.clear();
+            t.cur_nemesis = 5;
+            t.nemesis_timestamp = 6;
+        }
+        p.default_team = None;
+        p.rank_level = -1;
+        p.skill_points = -1;
+        p.science_purchase_points = -1;
+        p.level_up = -1;
+        p.level_down = -1;
+        p.relations.clear();
+        p.team_relations.clear();
+        p.can_build_units = !p.can_build_units;
+        p.can_build_base = !p.can_build_base;
+        p.observer = !p.observer;
+        p.skill_points_modifier = 3.0;
+        p.list_in_score_screen = !p.list_in_score_screen;
+        p.attacked_by.clear();
+        p.cash_bounty_percent = 9.0;
+        p.money_earned = -9;
+        p.score_keeper = iron_dunes_logic::score_keeper::ScoreKeeper::new(15);
+        p.kind_of_production_cost_changes.clear();
+        p.special_power_ready_timers.clear();
+        p.battle_plan_bonuses = match p.battle_plan_bonuses {
+            Some(_) => None,
+            None => Some(Default::default()),
+        };
+        p.bombard_battle_plans = -2;
+        p.hold_the_line_battle_plans = -2;
+        p.search_and_destroy_battle_plans = -2;
+        p.units_should_hunt = !p.units_should_hunt;
+        p.attacked_frame = 3;
+        p.current_enemy = Some(15);
+        p.retaliation_mode_enabled = !p.retaliation_mode_enabled;
+        p.supply_source_attack_check_frame = 8;
+        p.attacked_supply_center = 9;
+        p.energy_production = -1;
+        p.energy_consumption = -1;
+        p.handicap = [[2.0; 2]; 2];
+        if let Some(ai) = p.ai.as_mut() {
+            *ai = iron_dunes_logic::ai_player::AiPlayer::new(ai.kind);
+            ai.difficulty = 7;
+            ai.team_seconds = Some(99);
+            ai.skillset_selector = Some(9);
+            ai.frame_to_check_enemy = 1;
+            ai.repair_dozer_origin = [5.0; 3];
+            ai.structures_to_repair = vec![1, 2];
+        }
+    }
+}
+
 /// Saves the block, scrambles every value it holds, loads it back and
 /// checks that the list is as it was and that saving again gives the same
 /// bytes.
@@ -123,6 +201,7 @@ fn reload_block(frame: &mut LiveFrame<'_, '_>) -> io::Result<(usize, BTreeSet<Ve
     let caves = frame.list.cave_trackers.len();
     let before = frame.list.clone();
     let teams_before = frame.ctx.teams.clone();
+    let players_before = frame.ctx.players.clone();
 
     frame.ctx.frame = 0;
     frame.ctx.players.scoring_enabled = !frame.ctx.players.scoring_enabled;
@@ -135,6 +214,8 @@ fn reload_block(frame: &mut LiveFrame<'_, '_>) -> io::Result<(usize, BTreeSet<Ve
     list.control_bar_overrides.clear();
     list.superweapon_restriction = 0xbeef;
     scramble_objects(list);
+    list.reset_selections();
+    scramble_players(frame.ctx.players);
     for team in &mut frame.ctx.teams.teams {
         team.members.clear();
     }
@@ -201,6 +282,23 @@ fn reload_block(frame: &mut LiveFrame<'_, '_>) -> io::Result<(usize, BTreeSet<Ve
         let from = at.saturating_sub(300);
         panic!(
             "the teams differ after the load:\nwas  ...{}\nnow  ...{}",
+            &a[from..(at + 100).min(a.len())],
+            &b[from..(at + 100).min(b.len())]
+        );
+    }
+    if players_before != *frame.ctx.players {
+        let (a, b) = (
+            format!("{players_before:?}"),
+            format!("{:?}", frame.ctx.players),
+        );
+        let at = a
+            .bytes()
+            .zip(b.bytes())
+            .position(|(x, y)| x != y)
+            .unwrap_or(0);
+        let from = at.saturating_sub(300);
+        panic!(
+            "the players differ after the load:\nwas  ...{}\nnow  ...{}",
             &a[from..(at + 100).min(a.len())],
             &b[from..(at + 100).min(b.len())]
         );

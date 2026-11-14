@@ -9,9 +9,10 @@
 //!
 //! [`save`] writes retail's block framing (each block's name, then its
 //! data in a sized block, then `SG_EOF`): `CHUNK_TeamFactory`,
-//! `CHUNK_GameLogic` and `CHUNK_Partition` in retail's layouts and order,
-//! then the port's own `CHUNK_IronDunesObjects` and `CHUNK_IronDunesLogic`
-//! with what retail's layouts do not carry. The port's blocks come last,
+//! `CHUNK_Players`, `CHUNK_GameLogic` and `CHUNK_Partition` in retail's
+//! layouts and order, then the port's own `CHUNK_IronDunesObjects`,
+//! `CHUNK_IronDunesLogic` and `CHUNK_IronDunesPlayers` with what retail's
+//! layouts do not carry. The port's blocks come last,
 //! so a load restores them over what retail's loads reset. [`load`] reads the blocks it knows and skips
 //! the others, as `GameState::xferSaveData` does.
 //!
@@ -23,6 +24,7 @@
 use crate::game_logic_xfer::{game_logic_load_post_process, xfer_game_logic, GameLogicExtras};
 use crate::object::{NewObjectContext, ObjectList};
 use crate::object_xfer::{invalid, xfer_object_extras, ObjectsSnapshot};
+use crate::player_xfer::{players_load_post_process, xfer_player_extras, xfer_players};
 use iron_dunes_core::xfer::{Snapshot, Xfer, XferLoad, XferMode, XferSave};
 use iron_dunes_map::polygon_trigger::PolygonTrigger;
 use iron_dunes_map::terrain_logic::Waypoint;
@@ -32,10 +34,12 @@ use std::io::{self, Cursor};
 /// The end of the blocks.
 const EOF_BLOCK: &[u8] = b"SG_EOF";
 const TEAM_FACTORY_BLOCK: &[u8] = b"CHUNK_TeamFactory";
+const PLAYERS_BLOCK: &[u8] = b"CHUNK_Players";
 const GAME_LOGIC_BLOCK: &[u8] = b"CHUNK_GameLogic";
 const PARTITION_BLOCK: &[u8] = b"CHUNK_Partition";
 const OBJECTS_BLOCK: &[u8] = b"CHUNK_IronDunesObjects";
 const LOGIC_BLOCK: &[u8] = b"CHUNK_IronDunesLogic";
+const PLAYER_EXTRAS_BLOCK: &[u8] = b"CHUNK_IronDunesPlayers";
 
 /// What the port keeps of the logic as a whole that retail's layouts do
 /// not carry, version 1:
@@ -156,6 +160,9 @@ pub fn save_reporting(state: &mut GameState<'_, '_>) -> io::Result<(Vec<u8>, BTr
             .xfer(x, state.list, state.waypoints)
             .map(drop)
     })?;
+    block(&mut xfer, PLAYERS_BLOCK, |x| {
+        xfer_players(x, state.list, state.ctx).map(drop)
+    })?;
     block(&mut xfer, GAME_LOGIC_BLOCK, |x| {
         xfer_game_logic(
             x,
@@ -175,6 +182,9 @@ pub fn save_reporting(state: &mut GameState<'_, '_>) -> io::Result<(Vec<u8>, BTr
     block(&mut xfer, LOGIC_BLOCK, |x| {
         xfer_logic_extras(x, state.list, state.ctx.teams)
     })?;
+    block(&mut xfer, PLAYER_EXTRAS_BLOCK, |x| {
+        xfer_player_extras(x, state.ctx)
+    })?;
     xfer.xfer_ascii_string(&mut EOF_BLOCK.to_vec())?;
     Ok((xfer.into_inner().into_inner(), objects.missing))
 }
@@ -191,6 +201,7 @@ pub fn load(state: &mut GameState<'_, '_>, bytes: &[u8]) -> io::Result<LoadRepor
     };
     let mut pending = None;
     let mut team_members = Vec::new();
+    let mut players = None;
     let mut extras_loaded = false;
     loop {
         let mut name = Vec::new();
@@ -206,6 +217,8 @@ pub fn load(state: &mut GameState<'_, '_>, bytes: &[u8]) -> io::Result<LoadRepor
                     .teams
                     .xfer(&mut xfer, state.list, state.waypoints)?;
             }
+            PLAYERS_BLOCK => players = Some(xfer_players(&mut xfer, state.list, state.ctx)?),
+            PLAYER_EXTRAS_BLOCK => xfer_player_extras(&mut xfer, state.ctx)?,
             PARTITION_BLOCK => state.list.partition.xfer(&mut xfer)?,
             LOGIC_BLOCK => xfer_logic_extras(&mut xfer, state.list, state.ctx.teams)?,
             GAME_LOGIC_BLOCK => {
@@ -240,6 +253,9 @@ pub fn load(state: &mut GameState<'_, '_>, bytes: &[u8]) -> io::Result<LoadRepor
     objects.load_post_process(state.list)?;
     for p in team_members {
         state.ctx.teams.teams[p.team].load_post_process(state.list, &p.member_ids)?;
+    }
+    if let Some(players) = players {
+        players_load_post_process(players, state.list, state.ctx)?;
     }
     game_logic_load_post_process(pending, state.list)?;
     state.rank_points_to_add = extras.rank_points_to_add;

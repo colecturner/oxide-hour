@@ -973,7 +973,7 @@ impl TeamFactory {
 /// (`reference/community-Player.cpp:234-287`): a player index `Int` and a
 /// four-byte `Relationship` per entry. Ascending index order is
 /// deterministic; retail's `std::hash_map` order is unspecified.
-fn xfer_player_relations(
+pub(crate) fn xfer_player_relations(
     xfer: &mut dyn Xfer,
     relations: &mut BTreeMap<usize, crate::player::Relationship>,
 ) -> io::Result<()> {
@@ -1019,7 +1019,7 @@ fn xfer_player_relations(
 
 /// The four-byte value of `Relationship`
 /// (`reference/ea-GameCommon.h:498-503`).
-fn relationship_value(relationship: crate::player::Relationship) -> i32 {
+pub(crate) fn relationship_value(relationship: crate::player::Relationship) -> i32 {
     use crate::player::Relationship;
     match relationship {
         Relationship::Enemies => 0,
@@ -1030,7 +1030,7 @@ fn relationship_value(relationship: crate::player::Relationship) -> i32 {
 
 /// The `Relationship` an on-disk enum value names. A value outside the
 /// three retail constants is corrupt data rather than a fourth state.
-fn relationship_from_value(value: i32) -> io::Result<crate::player::Relationship> {
+pub(crate) fn relationship_from_value(value: i32) -> io::Result<crate::player::Relationship> {
     use crate::player::Relationship;
     match value {
         0 => Ok(Relationship::Enemies),
