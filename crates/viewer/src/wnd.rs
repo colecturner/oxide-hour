@@ -72,6 +72,51 @@ pub struct Window {
     pub max_display: usize,
     /// `SLIDERDATA`'s `MINVALUE` and `MAXVALUE`.
     pub slider: [i32; 2],
+    /// `LISTBOXDATA`'s `COLUMNSWIDTH`s: each column's percent of the width.
+    pub columns: Vec<i32>,
+}
+
+/// A list box image cell: its column, image, size and colour.
+pub type ImageCell = (usize, Option<ImageRef>, [i32; 2], [u8; 4]);
+
+/// A list box row of images (`GadgetListBoxAddEntryImage`): each cell's
+/// column, image (none for a spacer), size and colour. A `scaled` row's
+/// sizes are at 800 by 600, scaled to the display as `InsertBattleHonor`
+/// does; others are in pixels.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ImageRow {
+    pub cells: Vec<ImageCell>,
+    pub scaled: bool,
+}
+
+impl ImageRow {
+    /// A cell's size in pixels on a `width` by `height` display.
+    fn size(&self, [w, h]: [i32; 2], width: f32, height: f32) -> [i32; 2] {
+        if self.scaled {
+            [
+                (w as f32 * (width / 800.0)) as i32,
+                (h as f32 * (height / 600.0)) as i32,
+            ]
+        } else {
+            [w, h]
+        }
+    }
+
+    /// `computeTotalHeight`: the tallest cell, one more than its height.
+    fn height(&self, width: f32, height: f32) -> i32 {
+        self.cells
+            .iter()
+            .map(|&(_, _, size, _)| {
+                let h = self.size(size, width, height)[1];
+                if h > 0 {
+                    h + 1
+                } else {
+                    0
+                }
+            })
+            .max()
+            .unwrap_or(0)
+    }
 }
 
 const UNDEFINED: [u8; 4] = [255, 255, 255, 0];
@@ -191,6 +236,12 @@ pub fn parse(text: &str) -> Vec<Window> {
             ];
         } else if s.starts_with("STATICTEXTDATA =") {
             w.centered = numbers_after(s, "CENTERED:") == [1];
+        } else if s.starts_with("LISTBOXDATA =") {
+            w.columns = s
+                .split("COLUMNSWIDTH:")
+                .skip(1)
+                .filter_map(|c| c.split([',', ';']).next()?.trim().parse().ok())
+                .collect();
         } else if s.starts_with("COMBOBOXDATA =") {
             if let Some(&n) = numbers_after(s, "MAXDISPLAY:").first() {
                 w.max_display = n.max(1) as usize;
@@ -266,6 +317,8 @@ pub struct State {
     pub item_data: Vec<i32>,
     /// `GadgetSliderSetPosition`.
     pub value: i32,
+    /// A list box's rows of images, drawn in place of its text items.
+    pub image_rows: Vec<ImageRow>,
 }
 
 /// A loaded layout: its windows, their images and labels, and their state.
@@ -824,6 +877,48 @@ impl Layout {
                             1.0,
                             rgba(text_colour),
                         );
+                    }
+                }
+                "SCROLLLISTBOX" if !s.image_rows.is_empty() => {
+                    self.plain(frame, list.first(), false, r);
+                    // `W3DGadgetListBoxImageDraw`'s `drawListBoxText`: rows
+                    // from 4 below the top, each a line one more than its
+                    // height; a cell centred in its column (the first one
+                    // pixel narrower), one pixel down.
+                    let total = r[2] as i32;
+                    let widths: Vec<i32> = w.columns.iter().map(|p| p * total / 100).collect();
+                    let mut y = r[1] as i32 + 4;
+                    for row in &s.image_rows {
+                        let row_height = row.height(width, height);
+                        for &(column, image, size, colour) in &row.cells {
+                            let [cw, ch] = row.size(size, width, height);
+                            let Some(image) = image else { continue };
+                            let Some(&col_width) = widths.get(column) else {
+                                continue;
+                            };
+                            let x = r[0] as i32 + widths[..column].iter().sum::<i32>();
+                            let cw = if column == 0 { cw - 1 } else { cw };
+                            let ox = if cw < col_width {
+                                x + (col_width - cw) / 2
+                            } else {
+                                x
+                            };
+                            let oy = if ch < row_height {
+                                y + (row_height - ch) / 2
+                            } else {
+                                y
+                            } + 1;
+                            let ox = ox.max(r[0] as i32 + 1);
+                            frame.image(
+                                &image,
+                                ox as f32,
+                                oy as f32,
+                                cw as f32,
+                                ch as f32,
+                                rgba(colour),
+                            );
+                        }
+                        y += row_height + 1;
                     }
                 }
                 "SCROLLLISTBOX" => {

@@ -614,6 +614,10 @@ impl Setup {
         let cash_data: Vec<i32> = self.cash.iter().map(|&c| c as i32).collect();
         let name = self.user_name.clone();
         let speed = self.game_speed;
+        let honors = match (&mut self.fs, &mut self.images) {
+            (Some(fs), Some(images)) => battle_honor_rows(|n| images.find(fs, n.as_bytes())),
+            _ => Vec::new(),
+        };
         let Some(o) = &mut self.options else { return };
         for slot in 0..MAX_SLOTS {
             if let Some(s) = o.state_of(&format!("ComboBoxPlayer{slot}")) {
@@ -632,6 +636,9 @@ impl Setup {
         if let Some(s) = o.state_of("ComboBoxStartingCash") {
             s.items = cash;
             s.item_data = cash_data;
+        }
+        if let Some(s) = o.state_of("ListboxInfo") {
+            s.image_rows = honors;
         }
         if let Some(s) = o.state_of("TextEntryPlayerName") {
             s.text = Some(name);
@@ -1840,13 +1847,59 @@ fn set_state(slot: &mut GameSlot, state: SlotState, name: Vec<u16>) {
     slot.name = name;
 }
 
-/// `GUI:StartingMoneyFormat` (`%d`) of an amount.
+/// `GUI:StartingMoneyFormat` (`$%u`) of an amount.
 fn money(format: &str, amount: u32) -> String {
-    if format.contains("%d") {
-        format.replacen("%d", &amount.to_string(), 1)
-    } else {
-        amount.to_string()
+    match ["%u", "%d", "%i"].into_iter().find(|f| format.contains(f)) {
+        Some(f) => format.replacen(f, &amount.to_string(), 1),
+        None => amount.to_string(),
     }
+}
+
+/// `populateSkirmishBattleHonors`' list of medals. The port keeps no
+/// `SkirmishStats.ini`, so every honor is the unearned one: its lowest
+/// medal drawn in `InsertBattleHonor`'s disabled grey, a spacer row (an
+/// empty 10 by 10 image) above each row of six.
+fn battle_honor_rows(mut find: impl FnMut(&str) -> Option<ImageRef>) -> Vec<crate::wnd::ImageRow> {
+    const DISABLED: [u8; 4] = [80, 80, 80, 255];
+    let spacer = || crate::wnd::ImageRow {
+        cells: vec![(0, None, [10, 10], [255; 4])],
+        scaled: false,
+    };
+    let medals =
+        |names: [&str; 6], find: &mut dyn FnMut(&str) -> Option<ImageRef>| crate::wnd::ImageRow {
+            cells: names
+                .iter()
+                .enumerate()
+                .map(|(column, n)| (column, find(n), [40, 41], DISABLED))
+                .collect(),
+            scaled: true,
+        };
+    vec![
+        spacer(),
+        medals(
+            [
+                "ChinaCampaign_B",
+                "GLACampaign_B",
+                "USACampaign_B",
+                "Challenge_Bronz",
+                "HonorAirWing",
+                "HonorBattleTank",
+            ],
+            &mut find,
+        ),
+        spacer(),
+        medals(
+            [
+                "Endurance_B",
+                "Apocalypse",
+                "HonorBlitz10",
+                "HonorStreak_B",
+                "Domination_100",
+                "Ultimate",
+            ],
+            &mut find,
+        ),
+    ]
 }
 
 /// `setEnabledButtons`' and `setGeneralBio`'s look of each challenge
