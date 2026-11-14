@@ -373,6 +373,22 @@ impl HudFrame {
         self.screen_quad(image.texture, [x, y, w, h], image.lo, image.hi, tint);
     }
 
+    /// `drawImage` in `DRAW_IMAGE_GRAYSCALE` (`Render2DClass` with
+    /// `IsGrayScale`): opaque, the texture's colour through
+    /// `D3DTOP_MULTIPLYADD` by the factor `0x80A5CA8E`'s alpha and then
+    /// `D3DTOP_DOTPRODUCT3` with its colour, a grey of
+    /// `4 * sum((0.5 + c / 2 - 0.5) * (f - 0.5))` clamped.
+    pub fn image_grayscale(&mut self, image: &ImageRef, x: f32, y: f32, w: f32, h: f32) {
+        // A negative alpha tells the fragment shader to grey the sample
+        // (in the texture's sRGB values when the target decodes them).
+        let flag = if self.srgb { -2.0 } else { -1.0 };
+        let start = self.vertices.len();
+        self.screen_quad(image.texture, [x, y, w, h], image.lo, image.hi, [1.0; 4]);
+        for v in self.vertices[start..].chunks_mut(FLOATS_PER_VERTEX) {
+            v[9] = flag;
+        }
+    }
+
     /// The width of `text` at `scale` pixels per font pixel: capitals
     /// `7 * scale` high in the system font, else the 5x7 cells.
     pub fn text_width(text: &str, scale: f32) -> f32 {
@@ -497,7 +513,24 @@ fn vs(@location(0) clip: vec4<f32>, @location(1) uv: vec2<f32>, @location(2) col
 
 @fragment
 fn fs(v: VOut) -> @location(0) vec4<f32> {
-    return textureSample(tex, samp, v.uv) * v.colour;
+    let t = textureSample(tex, samp, v.uv);
+    if (v.colour.a < 0.0) {
+        // `DRAW_IMAGE_GRAYSCALE`: stage 0 is `0x80 + texture * 0x80`
+        // (the factor's alpha twice), stage 1 its `DOTPRODUCT3` with the
+        // factor's colour (0xA5, 0xCA, 0x8E), both in 8-bit steps.
+        var c = t.rgb;
+        if (v.colour.a < -1.5) {
+            c = pow(c, vec3<f32>(1.0 / 2.2));
+        }
+        let a = vec3<f32>(128.0 / 255.0) + c * (128.0 / 255.0) - vec3<f32>(0.5);
+        let f = vec3<f32>(165.0, 202.0, 142.0) / 255.0 - vec3<f32>(0.5);
+        var g = clamp(4.0 * dot(a, f), 0.0, 1.0);
+        if (v.colour.a < -1.5) {
+            g = pow(g, 2.2);
+        }
+        return vec4<f32>(g, g, g, 1.0);
+    }
+    return t * v.colour;
 }
 ";
 

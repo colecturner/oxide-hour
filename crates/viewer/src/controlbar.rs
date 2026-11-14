@@ -241,6 +241,63 @@ pub struct Bar {
     pub group: Vec<GroupEntry>,
     /// `setPortraitByObject`: the template's `SelectPortrait`.
     pub portrait: Option<ImageRef>,
+    /// `setPortraitByObject`'s `UnitUpgrade1` to `5`: each upgrade cameo's
+    /// `ButtonImage`, and whether the object or its player has it.
+    pub upgrade_cameos: [Option<(ImageRef, bool)>; 5],
+}
+
+/// `setPortraitByObject`'s upgrade cameos for `object`: the template's
+/// `UpgradeCameo1` to `5` that name an upgrade, each enabled once the
+/// object has it or its controlling player has completed it.
+fn upgrade_cameos(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    images: &mut ImageLoader,
+    fs: &mut FileSystem,
+) -> [Option<(ImageRef, bool)>; 5] {
+    let o = &list.objects[object];
+    let player = client::controlling_player(list, ctx, object);
+    let names = &ctx.things.templates[o.template].upgrade_cameos;
+    std::array::from_fn(|i| {
+        let name = &names[i];
+        if name.is_empty() {
+            return None;
+        }
+        let u = ctx
+            .upgrades
+            .templates
+            .iter()
+            .rev()
+            .find(|u| u.name == *name)?;
+        let image = images.find(fs, &u.button_image_name)?;
+        let mask = 1 << u.mask_bit;
+        let has = o.upgrades_completed & mask != 0
+            || ctx
+                .players
+                .players
+                .get(player)
+                .is_some_and(|p| p.upgrades_completed & mask != 0);
+        Some((image, has))
+    })
+}
+
+/// `UnitUpgrade1` to `5` over the right HUD (`W3DGadgetPushButtonImageDraw`
+/// with overlay states): each cameo's image, in grey while the upgrade is
+/// not had.
+pub fn draw_upgrade_cameos(frame: &mut HudFrame, bar: &Bar, chrome: &Chrome, w: f32, h: f32) {
+    for (i, cameo) in bar.upgrade_cameos.iter().enumerate() {
+        let (Some((image, has)), Some([x, y, cw, ch])) =
+            (cameo, chrome.rect(&format!("UnitUpgrade{}", i + 1), w, h))
+        else {
+            continue;
+        };
+        if *has {
+            frame.image(image, x, y, cw, ch, [1.0; 4]);
+        } else {
+            frame.image_grayscale(image, x, y, cw, ch);
+        }
+    }
 }
 
 /// One kind of object in a multiple selection.
@@ -490,6 +547,7 @@ pub fn build_bar(
             continue;
         }
         let availability = client_action::command_availability(list, ctx, object, b);
+        let availability = switch_weapon(list, ctx, object, &[object], player, b, availability);
         if availability == Availability::Hidden || lacks_science(ctx, player, b) {
             continue;
         }
@@ -541,8 +599,10 @@ pub fn build_bar(
         }
     }
     let portrait = images.find(fs, &ctx.things.templates[template].select_portrait);
+    let upgrade_cameos = upgrade_cameos(list, ctx, object, images, fs);
     Bar {
         portrait,
+        upgrade_cameos,
         object: o.id,
         name: short_name(&ctx.things.templates[template].name),
         buttons,
@@ -550,6 +610,49 @@ pub fn build_bar(
         factory: production.is_some(),
         next_production_id,
         group: Vec::new(),
+    }
+}
+
+/// `getCommandAvailability`'s `GUI_COMMAND_SWITCH_WEAPON` case, for a
+/// button the earlier checks left available: restricted without a weapon
+/// in the slot, else available while some selected object `player`
+/// controls has another slot's weapon current, else on.
+fn switch_weapon(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    selection: &[usize],
+    player: usize,
+    b: usize,
+    availability: Availability,
+) -> Availability {
+    let button = &ctx.commands.buttons[b];
+    if availability != Availability::Available
+        || GUI_COMMAND_NAMES[button.command] != "SWITCH_WEAPON"
+    {
+        return availability;
+    }
+    let Ok(slot) = usize::try_from(button.weapon_slot) else {
+        return Availability::Restricted;
+    };
+    if list.objects[object]
+        .weapon_set
+        .weapons
+        .get(slot)
+        .is_none_or(Option::is_none)
+    {
+        return Availability::Restricted;
+    }
+    let other = selection.iter().any(|&o| {
+        let set = &list.objects[o].weapon_set;
+        client::controlling_player(list, ctx, o) == player
+            && set.weapons.get(set.current).is_some_and(Option::is_some)
+            && set.current != slot
+    });
+    if other {
+        Availability::Available
+    } else {
+        Availability::Active
     }
 }
 
@@ -821,6 +924,7 @@ pub fn build_multi_bar(
         let mut shown = Availability::Restricted;
         for &o in &objects {
             let a = client_action::command_availability(list, ctx, o, b);
+            let a = switch_weapon(list, ctx, o, &objects, player, b, a);
             hidden |= a == Availability::Hidden;
             if matches!(a, Availability::Available | Availability::Active) {
                 able += 1;
@@ -863,8 +967,10 @@ pub fn build_multi_bar(
         fs,
         &ctx.things.templates[list.objects[first].template].select_portrait,
     );
+    let upgrade_cameos = upgrade_cameos(list, ctx, first, images, fs);
     Some(Bar {
         portrait,
+        upgrade_cameos,
         object: list.objects[first].id,
         name: format!("{} SELECTED", objects.len()),
         buttons,
@@ -1023,12 +1129,22 @@ pub fn draw_in(frame: &mut HudFrame, bar: &Bar, layout: &Layout, chrome: &Chrome
         if bw <= 0.0 {
             continue;
         }
-        let tint = if button.enabled || matches!(button.availability, Availability::NotReady(_)) {
-            [1.0; 4]
+        // `W3DGadgetPushButtonImageDrawOne` with overlay states: a
+        // disabled button in grey, but in colour while not ready (under its
+        // clock) and at 144/255 when it can't be afforded
+        // (`WIN_STATUS_ALWAYS_COLOR`).
+        let grey = !button.enabled
+            && !matches!(
+                button.availability,
+                Availability::NotReady(_) | Availability::CantAfford
+            );
+        let tint = if !button.enabled && button.availability == Availability::CantAfford {
+            [144.0 / 255.0, 144.0 / 255.0, 144.0 / 255.0, 1.0]
         } else {
-            [0.45, 0.45, 0.45, 1.0]
+            [1.0; 4]
         };
         match &button.image {
+            Some(image) if grey => frame.image_grayscale(image, bx, by, bw, bh),
             Some(image) => frame.image(image, bx, by, bw, bh, tint),
             None => frame.text(bx + 2.0, by + 2.0, 1.0, &fit(&button.label, 9), [0.9; 4]),
         }
@@ -1039,6 +1155,13 @@ pub fn draw_in(frame: &mut HudFrame, bar: &Bar, layout: &Layout, chrome: &Chrome
         }
         if let Some(c) = chrome.button_border(button.border) {
             frame.frame(bx - 1.0, by - 1.0, bw + 2.0, bh + 2.0, 1.0, c);
+        }
+        // The overlay states: an enabled `CHECK_LIKE` button that is on
+        // (`COMMAND_ACTIVE` sets its visual check) shows `Cameo_push`.
+        if button.enabled && button.availability == Availability::Active {
+            if let Some(push) = &chrome.cameo_push {
+                frame.image(push, bx, by, bw, bh, [1.0; 4]);
+            }
         }
     }
 }
@@ -1401,6 +1524,7 @@ mod tests {
             next_production_id: 2,
             group: Vec::new(),
             portrait: None,
+            upgrade_cameos: Default::default(),
         }
     }
 

@@ -5367,6 +5367,9 @@ impl App {
             let portrait = latest.bar.as_ref().and_then(|b| b.portrait.as_ref());
             chrome.draw_right_hud(&mut frame, sw, sh, selected && !queued, portrait);
             if let Some(bar) = &latest.bar {
+                if selected && !queued {
+                    controlbar::draw_upgrade_cameos(&mut frame, bar, chrome, sw, sh);
+                }
                 controlbar::draw_queue_in(&mut frame, bar, &self.layout);
             }
             chrome.draw_side_buttons(&mut frame, sw, sh, latest.idle_workers);

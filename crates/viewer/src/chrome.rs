@@ -169,6 +169,9 @@ pub struct Chrome {
     exp_bar: Option<ImageRef>,
     /// The player template's `SpecialPowerShortcutWinName` layout.
     shortcuts: Option<wnd::Layout>,
+    /// `Cameo_push`: `W3DGadgetPushButtonImageDraw`'s overlay on a
+    /// pushed (a `CHECK_LIKE` button that is on) cameo.
+    pub cameo_push: Option<ImageRef>,
 }
 
 /// Screen pixels of a window rectangle, as `x, y, width, height`.
@@ -248,6 +251,7 @@ impl Chrome {
         }
         let right_hud = image(value("RightHUDImage"));
         let exp_bar = image(value("ExpBarForegroundImage"));
+        let cameo_push = image("Cameo_push");
         Some(Chrome {
             layout,
             resolution: scheme.resolution,
@@ -263,6 +267,7 @@ impl Chrome {
             placed,
             exp_bar,
             shortcuts,
+            cameo_push,
         })
     }
 
