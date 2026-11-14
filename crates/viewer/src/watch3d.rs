@@ -736,6 +736,7 @@ fn run_logic(
     let mut library = ModelLibrary::new();
     let mut animator = Animator::new();
     let mut looks = crate::stealth_look::StealthLooks::new();
+    let mut trees = crate::trees::Trees::new();
     let mut spare = DrawnFrame::default();
     let flare = library.texture(&mut fs, b"EXLnzFlar2.tga");
     let mut times = WorkerTimes::default();
@@ -853,6 +854,7 @@ fn run_logic(
             animate_frame(list, ctx, &mut fs, &mut library, &mut animator);
             looks.update(list, ctx, None);
             effects.update(list, ctx, &mut fs, &mut library, &animator);
+            trees.step(ctx, &mut fs, &mut library);
             times.animate += started.elapsed();
             due = Instant::now();
             return Ok(true);
@@ -908,6 +910,7 @@ fn run_logic(
         times.animate += started.elapsed();
         let started = Instant::now();
         effects.update(list, ctx, &mut fs, &mut library, &animator);
+        trees.step(ctx, &mut fs, &mut library);
         times.effects += started.elapsed();
         times.frames += 1;
         times.particles += effects.particles.particle_count();
@@ -920,6 +923,7 @@ fn run_logic(
             drawables(
                 list, ctx, &library, &animator, &effects, flare, None, &looks, &mut drawn,
             );
+            trees.draw(&library, &mut drawn.models, &mut drawn.palette);
             drawn.frame = frame;
             if let Some(p) = player {
                 player_shroud(list, p, client.shroud_levels, &mut drawn.shroud);
@@ -1636,6 +1640,7 @@ pub(crate) struct PlayScene {
     /// What the local player sees.
     fog: crate::fog::Fog,
     looks: crate::stealth_look::StealthLooks,
+    trees: crate::trees::Trees,
 }
 
 impl PlayScene {
@@ -1654,6 +1659,7 @@ impl PlayScene {
             textures: VisualTextures::default(),
             fog: crate::fog::Fog::new(),
             looks: crate::stealth_look::StealthLooks::new(),
+            trees: crate::trees::Trees::new(),
         }
     }
 
@@ -1720,6 +1726,7 @@ impl PlayScene {
             .obscured
             .clone_from(&self.fog.obscured);
         self.effects.update(list, ctx, fs, library, &self.animator);
+        self.trees.step(ctx, fs, library);
         self.textures.load(list, ctx, fs, library);
     }
 
@@ -1744,6 +1751,8 @@ impl PlayScene {
             &mut drawn,
         );
         player_shroud(list, player, self.client.shroud_levels, &mut drawn.shroud);
+        self.trees
+            .draw(library, &mut drawn.models, &mut drawn.palette);
         let (shadows, casters) = crate::visuals::shadows(
             list,
             ctx,

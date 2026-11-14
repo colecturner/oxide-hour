@@ -43,6 +43,7 @@ mod script_ui;
 mod setup;
 mod stealth_look;
 mod terrain3d;
+mod trees;
 mod view_fx;
 mod visuals;
 mod w3d_particles;
