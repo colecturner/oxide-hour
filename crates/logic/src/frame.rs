@@ -12,6 +12,7 @@ use crate::ai_player;
 use crate::bonefx;
 use crate::contain;
 use crate::deposit;
+use crate::dispatch::misc::NetworkCrc;
 use crate::heal;
 use crate::horde;
 use crate::module::{slow_death, ModuleKind, ModuleState, AI_UPDATE_MODULES};
@@ -1046,6 +1047,32 @@ pub fn update_frame(
     ctx: &mut NewObjectContext<'_>,
     hooks: Option<&mut FrameHooks<'_>>,
 ) -> io::Result<()> {
+    update_frame_with(list, ctx, hooks, None)
+}
+
+/// [`update_frame`] in a network game (opt-in; replays and skirmishes use
+/// [`update_frame`]). The CRC computed at `hooks.crc`'s interval is left in
+/// [`NetworkCrc::outgoing`] for the driver to send as `MSG_LOGIC_CRC(crc,
+/// FALSE)` instead of being appended to the command list, and the frame's
+/// commands are dispatched by
+/// [`crate::dispatch::process_network_command_list`], which caches the
+/// relayed CRCs and validates them (`reference/ea-GameLogic.cpp:2540-2605`,
+/// `:3650-3693`).
+pub fn update_network_frame(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    hooks: &mut FrameHooks<'_>,
+    network_crc: &mut NetworkCrc,
+) -> io::Result<()> {
+    update_frame_with(list, ctx, Some(hooks), Some(network_crc))
+}
+
+fn update_frame_with(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    hooks: Option<&mut FrameHooks<'_>>,
+    mut network_crc: Option<&mut NetworkCrc>,
+) -> io::Result<()> {
     // The client's record holds one frame's effects.
     list.fx_events.clear();
     crate::script_engine::update(list, ctx)?;
@@ -1076,7 +1103,10 @@ pub fn update_frame(
                     &mut |crc| crate::ai_crc::crc_ai_groups(&list.ai_groups, crc),
                 );
                 crate::dispatch::misc::record_crc(ctx.frame, value);
-                computed_crc = Some(value);
+                match network_crc.as_deref_mut() {
+                    Some(net) => net.outgoing = Some(value),
+                    None => computed_crc = Some(value),
+                }
             }
         }
         // `TheRecorder->UPDATE()` -> `updatePlayback`: queue this frame's
@@ -1088,7 +1118,12 @@ pub fn update_frame(
             crate::command_list::append_frame_commands(commands, scheduled, ctx.frame);
         }
         if let Some(commands) = hooks.commands.as_deref_mut() {
-            crate::dispatch::process_command_list(list, ctx, commands)?;
+            match network_crc {
+                Some(net) => {
+                    crate::dispatch::process_network_command_list(list, ctx, commands, net)?
+                }
+                None => crate::dispatch::process_command_list(list, ctx, commands)?,
+            }
             // `TheCommandList->reset()` at the end of the frame
             // (`reference/ea-GameLogic.cpp:3795`).
             commands.reset();

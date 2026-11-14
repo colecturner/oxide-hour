@@ -131,7 +131,11 @@ pub fn start_skirmish_game(
     )
 }
 
-fn start_game_from_info(
+/// The shared `GameLogic::startNewGame` start from a `GameInfo` in `mode`:
+/// [`start_replay_game`] and [`start_skirmish_game`] are its replay and
+/// skirmish uses; a LAN game passes `GameMode::Lan`, which keeps the
+/// local slot's human as the local player.
+pub fn start_game_from_info(
     players: &mut PlayerList,
     teams: &mut TeamFactory,
     sides: &mut SidesList,

@@ -39,6 +39,29 @@ pub fn process_command_list(
     Ok(())
 }
 
+/// [`process_command_list`] in a network game: `MSG_LOGIC_CRC` takes the
+/// `TheNetwork` branch ([`misc::handle_network_crc_message`]; its prologue
+/// and epilogue do nothing for that type), and the cached CRCs are
+/// compared after the list (`GameLogic::processCommandList`,
+/// `GameLogic.cpp:2540-2605`).
+pub fn process_network_command_list(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    commands: &CommandList,
+    net: &mut misc::NetworkCrc,
+) -> io::Result<()> {
+    net.begin_command_list();
+    for msg in commands.iter() {
+        if msg.kind == crate::command_list::MSG_LOGIC_CRC {
+            misc::handle_network_crc_message(ctx, net, msg)?;
+        } else {
+            dispatch(list, ctx, msg)?;
+        }
+    }
+    net.validate(ctx.frame);
+    Ok(())
+}
+
 /// `logicMessageDispatcher` for one message.
 pub fn dispatch(
     list: &mut ObjectList,

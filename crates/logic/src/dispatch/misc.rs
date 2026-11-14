@@ -94,6 +94,141 @@ pub fn crc_mismatch() -> Option<CrcMismatch> {
     CRC_INFO.with(|info| info.borrow().first_mismatch)
 }
 
+/// `GameLogic`'s network-game CRC state (`m_cachedCRCs`,
+/// `m_shouldValidateCRCs`) and the `TheNetwork` queries its checks read.
+///
+/// Opt-in: a frame runs the network path only when its
+/// [`crate::frame::FrameHooks::network_crc`] is set. Then the frame's CRC
+/// is handed to the driver in [`Self::outgoing`] (retail appends
+/// `MSG_LOGIC_CRC(crc, FALSE)` to `TheMessageStream`, which carries it
+/// through `TheNetwork` like any command, `GameLogic.cpp:3650-3676`), and
+/// each relayed `MSG_LOGIC_CRC` goes to [`handle_network_crc_message`]
+/// instead of the recorder's playback comparison, as retail's `if
+/// (TheNetwork)` branch comes first (`GameLogicDispatch.cpp:1920-1965`).
+#[derive(Debug, Clone, Default)]
+pub struct NetworkCrc {
+    /// `TheNetwork->getPlayerName(slot)` for each slot, set by the driver
+    /// before the frame.
+    pub slot_names: [Vec<u16>; iron_dunes_formats::game_info::MAX_SLOTS],
+    /// `TheNetwork->isPlayerConnected(slot)` for each slot.
+    pub slot_connected: [bool; iron_dunes_formats::game_info::MAX_SLOTS],
+    /// `TheNetwork->sawCRCMismatch()`. The validation sets it, and the
+    /// driver forwards it with `setSawCRCMismatch`; once set, retail stops
+    /// validating (`GameLogic.cpp:2555`).
+    pub saw_crc_mismatch: bool,
+    /// The CRC this frame computed, for the driver to send as
+    /// `MSG_LOGIC_CRC(crc, FALSE)`. The frame sets it; the driver takes it.
+    pub outgoing: Option<u32>,
+    /// The most recent validation, whether or not it matched.
+    pub last_check: Option<NetworkCrcCheck>,
+    /// The validation that set [`Self::saw_crc_mismatch`].
+    pub mismatch: Option<NetworkCrcCheck>,
+    /// `m_cachedCRCs`, keyed by player index.
+    cached: std::collections::BTreeMap<i32, u32>,
+    /// `m_shouldValidateCRCs`.
+    should_validate: bool,
+}
+
+/// One `processCommandList` CRC validation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NetworkCrcCheck {
+    /// `TheGameLogic->getFrame()` while the CRC messages were dispatched.
+    pub frame: u32,
+    /// `m_cachedCRCs` in player-index order: (player index, CRC).
+    pub crcs: Vec<(i32, u32)>,
+    /// The connected players counted against the cache.
+    pub num_players: usize,
+    /// The comparison failed (too few CRCs or two different values).
+    pub mismatch: bool,
+}
+
+impl NetworkCrc {
+    /// The start of `processCommandList` (`GameLogic.cpp:2542-2543`).
+    pub(crate) fn begin_command_list(&mut self) {
+        self.cached.clear();
+        self.should_validate = false;
+    }
+
+    /// The end of `processCommandList` (`GameLogic.cpp:2555-2603`): once
+    /// the local player's CRC was in this frame's commands, every
+    /// connected player must have sent one and all must agree.
+    pub(crate) fn validate(&mut self, frame: u32) {
+        if !self.should_validate || self.saw_crc_mismatch {
+            return;
+        }
+        let num_players = self.slot_connected.iter().filter(|&&c| c).count();
+        let mut mismatch = false;
+        if self.cached.len() < num_players {
+            // "Not enough CRCs!"
+            mismatch = true;
+        } else {
+            let mut values = self.cached.values();
+            if let Some(validator) = values.next() {
+                for value in values {
+                    if value != validator {
+                        mismatch = true;
+                    }
+                }
+            }
+        }
+        let check = NetworkCrcCheck {
+            frame,
+            crcs: self.cached.iter().map(|(&p, &c)| (p, c)).collect(),
+            num_players,
+            mismatch,
+        };
+        if mismatch {
+            self.saw_crc_mismatch = true;
+            self.mismatch = Some(check.clone());
+        }
+        self.last_check = Some(check);
+    }
+}
+
+/// `logicMessageDispatcher`'s `MSG_LOGIC_CRC` case with `TheNetwork` set
+/// (`GameLogicDispatch.cpp:1920-1955`): the sender's slot is found by its
+/// network name; a CRC from a disconnected or unknown slot is ignored, the
+/// local player's own CRC arms the validation, and the value is cached by
+/// player index.
+pub(crate) fn handle_network_crc_message(
+    ctx: &NewObjectContext<'_>,
+    net: &mut NetworkCrc,
+    msg: &Message,
+) -> io::Result<()> {
+    let Some(MessageArgument::Integer(value)) = msg.arguments.first() else {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "MSG_LOGIC_CRC has no integer CRC argument",
+        ));
+    };
+    let Some(player) = ctx
+        .players
+        .players
+        .get(msg.player as usize)
+        .filter(|_| msg.player >= 0 && (msg.player as usize) < ctx.players.player_count)
+    else {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("MSG_LOGIC_CRC from unknown player {}", msg.player),
+        ));
+    };
+    let slot = (0..net.slot_names.len()).find(|&slot| {
+        player.player_type == crate::player::PlayerType::Human
+            && net.slot_names[slot] == player.display_name
+    });
+    let Some(slot) = slot else {
+        return Ok(());
+    };
+    if !net.slot_connected[slot] {
+        return Ok(());
+    }
+    if msg.player as usize == ctx.players.local {
+        net.should_validate = true;
+    }
+    net.cached.insert(msg.player, *value as u32);
+    Ok(())
+}
+
 /// `RecorderClass::handleCRCMessage`'s comparison (`Recorder.cpp:981-1016`).
 fn handle_crc_message(ctx: &NewObjectContext<'_>, msg: &Message) -> io::Result<()> {
     let Some(MessageArgument::Integer(recorded)) = msg.arguments.first() else {
