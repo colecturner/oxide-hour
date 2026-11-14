@@ -535,6 +535,8 @@ fn object_models(
             bone_base,
             house: colour,
             opacity: 1.0,
+            heat: 0.0,
+            heat_only: false,
         });
     }
     true
@@ -622,8 +624,11 @@ fn drawables(
             &mut captures,
         ) {
             let opacity = looks.opacity(object.id);
+            let (heat, heat_only) = looks.heat(object.id);
             for m in &mut models[first..] {
                 m.opacity = opacity;
+                m.heat = heat;
+                m.heat_only = heat_only;
             }
             owners.resize(models.len(), index);
             continue;

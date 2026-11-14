@@ -14,8 +14,16 @@
 //!   the stealth opacity, so the opacity follows a frame later.
 //!
 //! A drawable below full opacity is drawn translucent
-//! (`RTS3DScene::flushTranslucentObjects`). The detected looks' heat
-//! vision (`m_secondMaterialPassOpacity`) is not drawn.
+//! (`RTS3DScene::flushTranslucentObjects`).
+//!
+//! The heat vision (`m_secondMaterialPassOpacity`): a new detected look
+//! sets it to 1 (0 for a mine, kept by a disguised friend), any other new
+//! look to 0; a `StealthDetectorUpdate` that marks the object detected
+//! (seen here as its `m_detectionExpiresFrame` moving on) sets it to 1
+//! but on a mine. `Drawable::draw` then fades it by 0.8 a frame (one
+//! draw a logic frame) to 0 below 0.001, and zeroes it once the object is
+//! effectively dead. While it is not zero the scene adds the heat pass,
+//! alone for `STEALTHLOOK_VISIBLE_DETECTED`.
 
 use iron_dunes_data::module::{ModuleData, StealthUpdateModuleData};
 use iron_dunes_logic::module::{ModuleKind, ModuleState};
@@ -47,7 +55,17 @@ struct Drawn {
     effective: f32,
     /// `m_pulsePhase`.
     phase: f32,
+    /// `m_secondMaterialPassOpacity`.
+    heat: f32,
+    /// The `m_detectionExpiresFrame` last seen.
+    detection_expires: u32,
+    mine: bool,
 }
+
+/// `VERY_TRANSPARENT_MATERIAL_PASS_OPACITY` and
+/// `MATERIAL_PASS_OPACITY_FADE_SCALAR`.
+const VERY_TRANSPARENT_MATERIAL_PASS_OPACITY: f32 = 0.001;
+const MATERIAL_PASS_OPACITY_FADE_SCALAR: f32 = 0.8;
 
 /// The stealthy drawables' looks.
 #[derive(Debug, Default)]
@@ -103,6 +121,14 @@ impl StealthLooks {
         self.drawn.get(&id).map_or(1.0, |d| d.effective)
     }
 
+    /// The heat vision pass of the drawable of `id`: its emissive scale
+    /// (0 for none), and whether it is drawn alone.
+    pub fn heat(&self, id: ObjectId) -> (f32, bool) {
+        self.drawn.get(&id).map_or((0.0, false), |d| {
+            (d.heat, d.heat != 0.0 && d.look == Look::VisibleDetected)
+        })
+    }
+
     /// One logic frame of every enabled `StealthUpdate`'s drawable part,
     /// for `player` (`None` for an observer).
     pub fn update(&mut self, list: &ObjectList, ctx: &NewObjectContext<'_>, player: Option<usize>) {
@@ -139,13 +165,17 @@ impl StealthLooks {
                 if !enabled {
                     continue;
                 }
+                let is_mine = template.kind_of & mine != 0;
                 let d = self.drawn.entry(o.id).or_insert(Drawn {
                     look: Look::None,
                     stealth_opacity: 1.0,
                     effective: 1.0,
                     phase: first_phase(o.id),
+                    heat: 0.0,
+                    detection_expires: 0,
+                    mine: is_mine,
                 });
-                if template.kind_of & mine != 0 {
+                if is_mine {
                     set_effective(d, 0.0, Some(0.0));
                 } else if *disguise_transition_frames > 0 {
                     let total = if *transitioning_to_disguise {
@@ -162,8 +192,41 @@ impl StealthLooks {
                 }
                 let new = look(list, ctx, index, data, *disguised, player);
                 set_look(d, new, data, *disguised);
+                // `StealthDetectorUpdate::update`'s `markAsDetected`.
+                let ModuleState::Stealth {
+                    detection_expires_frame,
+                    ..
+                } = &m.state
+                else {
+                    continue;
+                };
+                if *detection_expires_frame != d.detection_expires
+                    && *detection_expires_frame > ctx.frame
+                    && !d.mine
+                {
+                    d.heat = 1.0;
+                }
+                d.detection_expires = *detection_expires_frame;
             }
         }
+        // `Drawable::draw`'s fade, for every drawable with a heat pass.
+        for (id, d) in &mut self.drawn {
+            let dead = list
+                .find(*id)
+                .is_some_and(|i| list.objects[i].effectively_dead);
+            fade_heat(d, dead);
+        }
+    }
+}
+
+/// `Drawable::draw`'s heat vision fade at one draw a logic frame.
+fn fade_heat(d: &mut Drawn, dead: bool) {
+    if dead {
+        d.heat = 0.0;
+    } else if d.heat > VERY_TRANSPARENT_MATERIAL_PASS_OPACITY {
+        d.heat *= MATERIAL_PASS_OPACITY_FADE_SCALAR;
+    } else {
+        d.heat = 0.0;
     }
 }
 
@@ -183,8 +246,19 @@ fn set_look(d: &mut Drawn, look: Look, data: &StealthUpdateModuleData, disguised
         return;
     }
     d.stealth_opacity = 1.0;
-    if matches!(look, Look::VisibleFriendly | Look::VisibleFriendlyDetected) && !disguised {
-        d.stealth_opacity = data.friendly_opacity_min;
+    match look {
+        // A disguised friend's opacity and heat follow its disguise.
+        Look::VisibleFriendly | Look::VisibleFriendlyDetected if disguised => {}
+        Look::VisibleFriendly | Look::VisibleFriendlyDetected => {
+            d.stealth_opacity = data.friendly_opacity_min;
+            d.heat = if look == Look::VisibleFriendlyDetected && !d.mine {
+                1.0
+            } else {
+                0.0
+            };
+        }
+        Look::VisibleDetected => d.heat = if d.mine { 0.0 } else { 1.0 },
+        Look::None | Look::DisguisedEnemy | Look::Invisible => d.heat = 0.0,
     }
     d.look = look;
 }
@@ -201,6 +275,9 @@ mod tests {
             stealth_opacity: 1.0,
             effective: 1.0,
             phase: 0.0,
+            heat: 0.0,
+            detection_expires: 0,
+            mine: false,
         };
         set_effective(&mut d, 0.5, None);
         set_look(&mut d, Look::VisibleFriendly, &data, false);
@@ -212,5 +289,37 @@ mod tests {
         set_look(&mut d, Look::None, &data, false);
         set_effective(&mut d, 0.0, None);
         assert_eq!(d.effective, 1.0);
+    }
+
+    #[test]
+    fn a_detected_look_glows_then_fades_by_a_fifth_a_frame() {
+        let data = StealthUpdateModuleData::default();
+        let mut d = Drawn {
+            look: Look::Invisible,
+            stealth_opacity: 1.0,
+            effective: 1.0,
+            phase: 0.0,
+            heat: 0.0,
+            detection_expires: 0,
+            mine: false,
+        };
+        set_look(&mut d, Look::VisibleDetected, &data, false);
+        fade_heat(&mut d, false);
+        assert_eq!(d.heat, 0.8);
+        let mut frames = 1;
+        while d.heat != 0.0 {
+            fade_heat(&mut d, false);
+            frames += 1;
+        }
+        // 0.8^31 is below 0.001; the next draw zeroes it.
+        assert_eq!(frames, 32);
+        d.mine = true;
+        set_look(&mut d, Look::Invisible, &data, false);
+        set_look(&mut d, Look::VisibleDetected, &data, false);
+        assert_eq!(d.heat, 0.0);
+        d.mine = false;
+        d.heat = 0.5;
+        fade_heat(&mut d, true);
+        assert_eq!(d.heat, 0.0);
     }
 }

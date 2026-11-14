@@ -121,6 +121,9 @@ pub struct Part {
     /// `GRADIENT_DISABLE` with texturing: the texture alone (D3D's
     /// `SELECTARG1` of the texture), neither lit nor coloured.
     pub decal: bool,
+    /// Of the mesh's first material pass: a pass pushed onto the render
+    /// object (the heat vision's) is drawn once per mesh, over these.
+    pub first_pass: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -147,6 +150,12 @@ pub struct ModelInstance {
     /// The drawable's effective opacity (`Drawable::getEffectiveOpacity`):
     /// below 1 it is drawn translucent after everything else.
     pub opacity: f32,
+    /// `Drawable::getSecondMaterialPassOpacity`: the heat vision pass's
+    /// emissive scale, drawn when not zero.
+    pub heat: f32,
+    /// `STEALTHLOOK_VISIBLE_DETECTED` with a heat pass: only the heat
+    /// vision is drawn (`RINFO_OVERRIDE_ADDITIONAL_PASSES_ONLY`).
+    pub heat_only: bool,
 }
 
 /// A model's hierarchy (`HTreeClass`): each pivot's parent, its base
@@ -1104,12 +1113,23 @@ impl ModelLibrary {
         texture_override: Option<&[u8]>,
         model: &mut Model,
     ) {
+        let start = model.parts.len();
         if mesh.passes.is_empty() {
             let pass = MaterialPass::default();
             self.bake_pass(fs, mesh, &pass, bone, bones, texture_override, model);
         }
-        for pass in &mesh.passes {
+        for (n, pass) in mesh.passes.iter().enumerate() {
+            if n == 1 {
+                for part in &mut model.parts[start..] {
+                    part.first_pass = true;
+                }
+            }
             self.bake_pass(fs, mesh, pass, bone, bones, texture_override, model);
+        }
+        if mesh.passes.len() < 2 {
+            for part in &mut model.parts[start..] {
+                part.first_pass = true;
+            }
         }
     }
 
@@ -1242,6 +1262,7 @@ impl ModelLibrary {
                 emissive,
                 mapping,
                 decal: shader.pri_gradient == 0 && texture.is_some(),
+                first_pass: false,
             };
             let mut remap: HashMap<u32, u32> = HashMap::new();
             for &t in tris {

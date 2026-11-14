@@ -142,6 +142,8 @@ pub fn answer(
             bone_base,
             house: tint(legal),
             opacity: 1.0,
+            heat: 0.0,
+            heat_only: false,
         });
     }
     Answer {

@@ -314,6 +314,7 @@ struct ModelOut {
     @location(3) house: vec3<f32>,
     @location(4) world: vec3<f32>,
     @location(5) opacity: f32,
+    @location(6) heat: f32,
 };
 
 @vertex
@@ -326,6 +327,7 @@ fn model_vs(
     @location(5) bone_base: u32,
     @location(6) house: vec3<f32>,
     @location(7) opacity: f32,
+    @location(8) heat: f32,
 ) -> ModelOut {
     let b = (bone_base + u32(bone + 0.5)) * 3u;
     let r0 = bones[b];
@@ -353,7 +355,27 @@ fn model_vs(
     out.house = house;
     out.world = world;
     out.opacity = opacity;
+    out.heat = heat;
     return out;
+}
+
+// The heat vision pass (`RTS3DScene`'s `m_heatVisionMaterialPass`): no
+// texture, lit with no ambient, diffuse (0.02, 0.01, 0) and emissive
+// (0.5, 0.2, 0) scaled by the drawable's second material pass opacity
+// (`materialPassEmissiveOverride`), added on.
+@fragment
+fn heat_fs(v: ModelOut) -> @location(0) vec4<f32> {
+    let n = normalize(v.normal);
+    var light = vec3<f32>(0.0);
+    for (var i = 0; i < 3; i++) {
+        light += g.colours[i].rgb * max(dot(n, g.dirs[i].xyz), 0.0);
+    }
+    var rgb = vec3<f32>(0.02, 0.01, 0.0) * light + vec3<f32>(0.5, 0.2, 0.0) * v.heat;
+    rgb = min(rgb, vec3<f32>(1.0)) * shroud_at(v.world, g.shroud);
+    if (g.flags.x > 0.5) {
+        rgb = pow(rgb, vec3<f32>(2.2));
+    }
+    return vec4<f32>(rgb, 1.0);
 }
 
 @fragment
@@ -582,8 +604,8 @@ fn sprite_mul_fs(v: SpriteOut) -> @location(0) vec4<f32> {
 
 const SPRITE_GLOBALS_BYTES: u64 = 128;
 
-/// A bone index base, the house colour and the opacity.
-const MODEL_INSTANCE_BYTES: u64 = 5 * 4;
+/// A bone index base, the house colour, the opacity and the heat vision.
+const MODEL_INSTANCE_BYTES: u64 = 6 * 4;
 /// Three rows of four floats.
 const BONE_BYTES: u64 = 3 * 16;
 const MODEL_GLOBALS_BYTES: u64 = 256;
@@ -621,6 +643,8 @@ struct GpuPart {
     index_count: u32,
     bind_group: wgpu::BindGroup,
     blend: Blend,
+    /// Of its mesh's first material pass.
+    first_pass: bool,
 }
 
 /// The unit cube's 36 corners (-1..1 in x and y, 0..2 in z, so a box
@@ -707,7 +731,7 @@ pub struct Renderer {
     model_sampler: wgpu::Sampler,
     white: wgpu::TextureView,
     /// Opaque and alpha-tested, alpha-blended, additive.
-    model_pipelines: [wgpu::RenderPipeline; 6],
+    model_pipelines: [wgpu::RenderPipeline; 8],
     textures: Vec<Option<wgpu::TextureView>>,
     models: Vec<Option<Vec<GpuPart>>>,
     model_instances: wgpu::Buffer,
@@ -716,6 +740,10 @@ pub struct Renderer {
     model_draws: Vec<(u32, std::ops::Range<u32>)>,
     /// The same for the drawables drawn translucent.
     translucent_draws: Vec<(u32, std::ops::Range<u32>)>,
+    /// The drawables with a heat vision pass over their meshes, and those
+    /// drawn with it alone.
+    heat_draws: Vec<(u32, std::ops::Range<u32>)>,
+    heat_only_draws: Vec<(u32, std::ops::Range<u32>)>,
     object_lights: ObjectLights,
     /// The shroud's texture (white until a shroud is set), its size, and
     /// the shaders' parameters for it.
@@ -1205,7 +1233,7 @@ impl Renderer {
             0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32x4, 4 => Float32
         ];
         let model_instance_attributes = wgpu::vertex_attr_array![
-            5 => Uint32, 6 => Float32x3, 7 => Float32
+            5 => Uint32, 6 => Float32x3, 7 => Float32, 8 => Float32
         ];
         let additive = wgpu::BlendState {
             color: wgpu::BlendComponent {
@@ -1231,45 +1259,62 @@ impl Renderer {
             },
             alpha: wgpu::BlendComponent::OVER,
         };
+        let model_pipeline_with =
+            |label: &str,
+             fs: &str,
+             blend: Option<wgpu::BlendState>,
+             write: bool,
+             compare: wgpu::CompareFunction| {
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some(label),
+                    layout: Some(&model_layout),
+                    vertex: wgpu::VertexState {
+                        module: &model_shader,
+                        entry_point: Some("model_vs"),
+                        compilation_options: Default::default(),
+                        buffers: &[
+                            wgpu::VertexBufferLayout {
+                                array_stride: (MODEL_VERTEX_FLOATS * 4) as u64,
+                                step_mode: wgpu::VertexStepMode::Vertex,
+                                attributes: &model_vertex_attributes,
+                            },
+                            wgpu::VertexBufferLayout {
+                                array_stride: MODEL_INSTANCE_BYTES,
+                                step_mode: wgpu::VertexStepMode::Instance,
+                                attributes: &model_instance_attributes,
+                            },
+                        ],
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &model_shader,
+                        entry_point: Some(fs),
+                        compilation_options: Default::default(),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format,
+                            blend,
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })],
+                    }),
+                    // W3D meshes are wound for culling, but two-sided and
+                    // mirrored ones would vanish: draw both faces.
+                    primitive: wgpu::PrimitiveState::default(),
+                    depth_stencil: Some(wgpu::DepthStencilState {
+                        depth_compare: compare,
+                        ..depth_state(write)
+                    }),
+                    multisample: wgpu::MultisampleState::default(),
+                    multiview: None,
+                    cache: None,
+                })
+            };
         let model_pipeline = |label: &str, blend: Option<wgpu::BlendState>, write: bool| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(label),
-                layout: Some(&model_layout),
-                vertex: wgpu::VertexState {
-                    module: &model_shader,
-                    entry_point: Some("model_vs"),
-                    compilation_options: Default::default(),
-                    buffers: &[
-                        wgpu::VertexBufferLayout {
-                            array_stride: (MODEL_VERTEX_FLOATS * 4) as u64,
-                            step_mode: wgpu::VertexStepMode::Vertex,
-                            attributes: &model_vertex_attributes,
-                        },
-                        wgpu::VertexBufferLayout {
-                            array_stride: MODEL_INSTANCE_BYTES,
-                            step_mode: wgpu::VertexStepMode::Instance,
-                            attributes: &model_instance_attributes,
-                        },
-                    ],
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &model_shader,
-                    entry_point: Some("model_fs"),
-                    compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format,
-                        blend,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                // W3D meshes are wound for culling, but two-sided and
-                // mirrored ones would vanish: draw both faces.
-                primitive: wgpu::PrimitiveState::default(),
-                depth_stencil: Some(depth_state(write)),
-                multisample: wgpu::MultisampleState::default(),
-                multiview: None,
-                cache: None,
-            })
+            model_pipeline_with(
+                label,
+                "model_fs",
+                blend,
+                write,
+                wgpu::CompareFunction::LessEqual,
+            )
         };
         let model_pipelines = [
             model_pipeline("models opaque", None, true),
@@ -1287,6 +1332,23 @@ impl Renderer {
             ),
             model_pipeline("models screen", Some(screen), false),
             model_pipeline("models multiply", Some(multiply), false),
+            // The heat vision: `_PresetAdditiveSolidShader` at
+            // `PASS_EQUAL` over the drawn mesh, or at `PASS_LEQUAL` with no
+            // depth writes alone.
+            model_pipeline_with(
+                "models heat",
+                "heat_fs",
+                Some(additive),
+                false,
+                wgpu::CompareFunction::Equal,
+            ),
+            model_pipeline_with(
+                "models heat only",
+                "heat_fs",
+                Some(additive),
+                false,
+                wgpu::CompareFunction::LessEqual,
+            ),
         ];
         let white = single_texel(&device, &queue, [255; 4]);
         // The particles' pipelines.
@@ -1579,6 +1641,8 @@ impl Renderer {
             model_instance_capacity,
             model_draws: Vec::new(),
             translucent_draws: Vec::new(),
+            heat_draws: Vec::new(),
+            heat_only_draws: Vec::new(),
             object_lights: ObjectLights::default(),
             overlay: None,
             filter: crate::screen_filter::FilterPass::new(&device, format),
@@ -1984,7 +2048,7 @@ impl Renderer {
         self.shadow_draws.clear();
         for (n, c) in sorted.iter().enumerate() {
             bytes.extend_from_slice(&c.bone_base.to_le_bytes());
-            for v in [c.ground, 0.0, 0.0, 1.0] {
+            for v in [c.ground, 0.0, 0.0, 1.0, 0.0] {
                 bytes.extend_from_slice(&v.to_le_bytes());
             }
             let n = n as u32;
@@ -2283,6 +2347,7 @@ impl Renderer {
                 index_count: part.indices.len() as u32,
                 bind_group,
                 blend: part.blend,
+                first_pass: part.first_pass,
             });
         }
         let id = id as usize;
@@ -2329,8 +2394,22 @@ impl Renderer {
             })
             .collect();
         // The translucent drawables go after the rest
-        // (`RTS3DScene::flushTranslucentObjects`).
-        sorted.sort_by_key(|i| (i.opacity != 1.0, i.model));
+        // (`RTS3DScene::flushTranslucentObjects`), then those drawn with
+        // the heat vision alone; then a copy of each other one with a heat
+        // vision pass.
+        let class = |i: &ModelInstance| match (i.heat_only, i.opacity != 1.0) {
+            (true, _) => 2,
+            (false, translucent) => u8::from(translucent),
+        };
+        sorted.sort_by_key(|i| (class(i), i.model));
+        let mut heat: Vec<&ModelInstance> = sorted
+            .iter()
+            .copied()
+            .filter(|i| i.heat != 0.0 && !i.heat_only)
+            .collect();
+        heat.sort_by_key(|i| i.model);
+        let base = sorted.len();
+        sorted.extend(heat);
         let needed = sorted.len() as u64;
         if needed > self.model_instance_capacity {
             self.model_instance_capacity = needed.next_power_of_two();
@@ -2344,18 +2423,25 @@ impl Renderer {
         let mut bytes = Vec::with_capacity(sorted.len() * MODEL_INSTANCE_BYTES as usize);
         self.model_draws.clear();
         self.translucent_draws.clear();
+        self.heat_draws.clear();
+        self.heat_only_draws.clear();
         for (n, i) in sorted.iter().enumerate() {
             bytes.extend_from_slice(&i.bone_base.to_le_bytes());
             for v in &i.house {
                 bytes.extend_from_slice(&v.to_le_bytes());
             }
             bytes.extend_from_slice(&i.opacity.to_le_bytes());
-            let n = n as u32;
-            let draws = if i.opacity != 1.0 {
+            bytes.extend_from_slice(&i.heat.to_le_bytes());
+            let draws = if n >= base {
+                &mut self.heat_draws
+            } else if i.heat_only {
+                &mut self.heat_only_draws
+            } else if i.opacity != 1.0 {
                 &mut self.translucent_draws
             } else {
                 &mut self.model_draws
             };
+            let n = n as u32;
             match draws.last_mut() {
                 Some((model, range)) if *model == i.model => range.end = n + 1,
                 _ => draws.push((i.model, n..n + 1)),
@@ -2413,6 +2499,30 @@ impl Renderer {
                     .iter()
                     .filter(|p| (p.blend == Blend::Additive) == additive)
                 {
+                    pass.set_bind_group(1, &part.bind_group, &[]);
+                    pass.set_vertex_buffer(0, part.vertices.slice(..));
+                    pass.set_index_buffer(part.indices.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..part.index_count, 0, range.clone());
+                }
+            }
+        }
+    }
+
+    /// The heat vision passes: over each first material pass of the
+    /// drawables' meshes, then the drawables drawn with it alone.
+    fn draw_heat(&self, pass: &mut wgpu::RenderPass<'_>) {
+        if self.heat_draws.is_empty() && self.heat_only_draws.is_empty() {
+            return;
+        }
+        pass.set_bind_group(0, &self.model_globals_group, &[]);
+        pass.set_vertex_buffer(1, self.model_instances.slice(..));
+        for (pipeline, draws) in [(6, &self.heat_draws), (7, &self.heat_only_draws)] {
+            pass.set_pipeline(&self.model_pipelines[pipeline]);
+            for (model, range) in draws {
+                let Some(Some(parts)) = self.models.get(*model as usize) else {
+                    continue;
+                };
+                for part in parts.iter().filter(|p| p.first_pass) {
                     pass.set_bind_group(1, &part.bind_group, &[]);
                     pass.set_vertex_buffer(0, part.vertices.slice(..));
                     pass.set_index_buffer(part.indices.slice(..), wgpu::IndexFormat::Uint32);
@@ -2563,6 +2673,7 @@ impl Renderer {
                 self.draw_models(&mut pass, &[Blend::Screen]);
                 self.draw_models(&mut pass, &[Blend::Multiply]);
                 self.draw_translucent(&mut pass);
+                self.draw_heat(&mut pass);
                 self.draw_decals(&mut pass, &self.late_decal_draws);
                 if !self.sprite_draws.is_empty() {
                     pass.set_bind_group(0, &self.sprite_globals_group, &[]);
