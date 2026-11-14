@@ -596,6 +596,7 @@ fn drawables(
         });
     }
     effects.particles.sprites(sprites);
+    effects.w3d.sprites(library, sprites);
 }
 
 /// Where the worker's time goes, for `watch3d`'s closing line.

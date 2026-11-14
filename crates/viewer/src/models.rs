@@ -47,7 +47,7 @@ use iron_dunes_formats::vfs::FileSystem;
 use iron_dunes_formats::w3d::{HLod, Hierarchy};
 use iron_dunes_formats::w3d_anim::{read_animations, Animation};
 use iron_dunes_formats::w3d_render::{
-    read_model_file, MaterialPass, RenderBox, RenderMesh, Shader,
+    read_model_file, EmitterDef, MaterialPass, RenderBox, RenderMesh, Shader,
 };
 use std::collections::HashMap;
 
@@ -413,6 +413,9 @@ pub struct ModelLibrary {
     meshes: HashMap<Vec<u8>, RenderMesh>,
     /// Box render objects by upper-case `Container.Box` name.
     boxes: HashMap<Vec<u8>, RenderBox>,
+    /// Particle emitter prototypes by upper-case name, and by id.
+    emitter_names: HashMap<Vec<u8>, u32>,
+    emitters: Vec<EmitterDef>,
     /// Each model's object-space box (centre, half extents), by model id.
     bounds: Vec<([f32; 3], [f32; 3])>,
     /// Animations by upper-case `HIERARCHY.ANIMATION` name.
@@ -457,6 +460,8 @@ pub enum Shown {
     /// No model (`None`).
     Nothing,
     Model(u32),
+    /// A particle emitter prototype (`ParticleEmitterClass`).
+    Emitter(u32),
     /// A model that does not load.
     Failed,
 }
@@ -475,6 +480,8 @@ impl ModelLibrary {
             trees: HashMap::new(),
             meshes: HashMap::new(),
             boxes: HashMap::new(),
+            emitter_names: HashMap::new(),
+            emitters: Vec::new(),
             bounds: Vec::new(),
             animation_names: HashMap::new(),
             animations: Vec::new(),
@@ -528,6 +535,20 @@ impl ModelLibrary {
         for b in file.boxes {
             self.boxes.entry(upper(&b.name)).or_insert(b);
         }
+        for e in file.emitters {
+            let id = self.emitters.len() as u32;
+            if let std::collections::hash_map::Entry::Vacant(v) =
+                self.emitter_names.entry(upper(&e.name))
+            {
+                v.insert(id);
+                self.emitters.push(e);
+            }
+        }
+    }
+
+    /// A particle emitter prototype by its id.
+    pub fn emitter(&self, id: u32) -> &EmitterDef {
+        &self.emitters[id as usize]
     }
 
     /// A texture by the name a mesh or tree gives it: `Art\Textures\`, the
@@ -727,6 +748,9 @@ impl ModelLibrary {
             None => Shown::Nothing,
             Some(choice) => match self.model(fs, &choice) {
                 Some(id) => Shown::Model(id),
+                None if self.emitter_names.contains_key(&upper(&choice.model_name)) => {
+                    Shown::Emitter(self.emitter_names[&upper(&choice.model_name)])
+                }
                 None => {
                     let name = things.templates[template].name.clone();
                     if self.failed.insert(name.clone(), ()).is_none() {
@@ -897,7 +921,10 @@ impl ModelLibrary {
     ) -> Option<(Skeleton, Vec<(Vec<u8>, usize)>)> {
         let key = upper(name);
         let known = |l: &Self| {
-            l.hlods.contains_key(&key) || l.meshes.contains_key(&key) || l.boxes.contains_key(&key)
+            l.hlods.contains_key(&key)
+                || l.meshes.contains_key(&key)
+                || l.boxes.contains_key(&key)
+                || l.emitter_names.contains_key(&key)
         };
         if !known(self) {
             let stem = name.split(|&b| b == b'.').next().unwrap_or(name);

@@ -1,5 +1,6 @@
-// Based on EA's w3d_file.h and meshmdlio.cpp (MeshModelClass::Load_W3D and
-// its read_* helpers); see reference/w3d.json.
+// Based on EA's w3d_file.h, meshmdlio.cpp (MeshModelClass::Load_W3D and
+// its read_* helpers) and part_ldr.cpp (ParticleEmitterDefClass::Load_W3D);
+// see reference/w3d.json.
 // Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
@@ -330,23 +331,27 @@ fn read_vertex_material(data: &[u8]) -> io::Result<VertexMaterial> {
     Ok(material)
 }
 
+/// A `W3dShaderStruct`.
+fn shader_of(b: &[u8]) -> Shader {
+    Shader {
+        depth_compare: b[0],
+        depth_mask: b[1],
+        dest_blend: b[3],
+        pri_gradient: b[5],
+        sec_gradient: b[6],
+        src_blend: b[7],
+        texturing: b[8],
+        detail_color_func: b[9],
+        detail_alpha_func: b[10],
+        alpha_test: b[12],
+    }
+}
+
 fn read_shaders(data: &[u8]) -> io::Result<Vec<Shader>> {
     let mut r = Reader { data };
     let mut out = Vec::with_capacity(data.len() / 16);
     while r.remaining() >= 16 {
-        let b = r.bytes(16)?;
-        out.push(Shader {
-            depth_compare: b[0],
-            depth_mask: b[1],
-            dest_blend: b[3],
-            pri_gradient: b[5],
-            sec_gradient: b[6],
-            src_blend: b[7],
-            texturing: b[8],
-            detail_color_func: b[9],
-            detail_alpha_func: b[10],
-            alpha_test: b[12],
-        });
+        out.push(shader_of(r.bytes(16)?));
     }
     Ok(out)
 }
@@ -531,6 +536,274 @@ pub struct ModelFile {
     pub hlods: Vec<HLod>,
     pub meshes: Vec<RenderMesh>,
     pub boxes: Vec<RenderBox>,
+    pub emitters: Vec<EmitterDef>,
+}
+
+pub const W3D_CHUNK_EMITTER: u32 = 0x500;
+const W3D_CHUNK_EMITTER_HEADER: u32 = 0x501;
+const W3D_CHUNK_EMITTER_INFO: u32 = 0x503;
+const W3D_CHUNK_EMITTER_INFOV2: u32 = 0x504;
+const W3D_CHUNK_EMITTER_PROPS: u32 = 0x505;
+const W3D_CHUNK_EMITTER_ROTATION_KEYFRAMES: u32 = 0x50a;
+const W3D_CHUNK_EMITTER_FRAME_KEYFRAMES: u32 = 0x50b;
+
+/// `Vector3Randomizer`'s volumes, as `ParticleEmitterDefClass::
+/// Create_Randomizer` makes them from a `W3dVolumeRandomizerStruct`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Randomizer {
+    /// `CLASSID_SOLIDBOX`: each axis within its extent either way.
+    SolidBox([f32; 3]),
+    SolidSphere(f32),
+    HollowSphere(f32),
+    /// Radius, then height.
+    SolidCylinder(f32, f32),
+    None,
+}
+
+/// A keyframed particle property (`ParticlePropertyStruct`): the value at
+/// birth, then each later key's time in seconds and value, and the
+/// randomizer's range.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Keys<T> {
+    pub start: T,
+    pub keys: Vec<(f32, T)>,
+    pub random: T,
+}
+
+/// A particle emitter prototype (`ParticleEmitterDefClass`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct EmitterDef {
+    pub name: Vec<u8>,
+    pub texture: Vec<u8>,
+    /// Seconds.
+    pub lifetime: f32,
+    /// Bursts a second.
+    pub emission_rate: f32,
+    /// 0 for no limit.
+    pub max_emissions: f32,
+    /// World units a second, and a second squared.
+    pub velocity: [f32; 3],
+    pub acceleration: [f32; 3],
+    pub burst_size: u32,
+    pub creation_volume: Randomizer,
+    pub velocity_random: Randomizer,
+    pub outward_velocity: f32,
+    pub velocity_inherit: f32,
+    pub shader: Shader,
+    /// `W3D_EMITTER_RENDER_MODE_*` and `W3D_EMITTER_FRAME_MODE_*`.
+    pub render_mode: u32,
+    pub frame_mode: u32,
+    /// Colours 0 to 1.
+    pub colors: Keys<[f32; 3]>,
+    pub opacities: Keys<f32>,
+    pub sizes: Keys<f32>,
+    /// Rotational velocity keys (rotations a second) with the random
+    /// initial rotational velocity, and the random initial orientation
+    /// (rotations).
+    pub rotations: Keys<f32>,
+    pub orientation_random: f32,
+    pub frames: Keys<f32>,
+}
+
+fn randomizer(r: &mut Reader<'_>) -> io::Result<Randomizer> {
+    let class = r.u32()?;
+    let v = [r.f32()?, r.f32()?, r.f32()?];
+    r.bytes(16)?;
+    Ok(match class {
+        0 => Randomizer::SolidBox(v),
+        1 => Randomizer::SolidSphere(v[0]),
+        2 => Randomizer::HollowSphere(v[0]),
+        3 => Randomizer::SolidCylinder(v[0], v[1]),
+        _ => Randomizer::None,
+    })
+}
+
+fn rgba(r: &mut Reader<'_>) -> io::Result<[u8; 4]> {
+    Ok([r.u8()?, r.u8()?, r.u8()?, r.u8()?])
+}
+
+fn unit(c: [u8; 4]) -> [f32; 3] {
+    [0, 1, 2].map(|i| f32::from(c[i]) / 255.0)
+}
+
+/// Keyframes as `Read_Props` reads them: the first is the start value.
+fn read_keys(r: &mut Reader<'_>, count: u32, keys: &mut Keys<f32>) -> io::Result<()> {
+    for i in 0..count {
+        let t = r.f32()?;
+        let v = r.f32()?;
+        if i == 0 {
+            keys.start = v;
+        } else {
+            keys.keys.push((t, v));
+        }
+    }
+    Ok(())
+}
+
+impl Default for EmitterDef {
+    fn default() -> Self {
+        Self {
+            name: Vec::new(),
+            texture: Vec::new(),
+            lifetime: 0.0,
+            emission_rate: 0.0,
+            max_emissions: 0.0,
+            velocity: [0.0; 3],
+            acceleration: [0.0; 3],
+            burst_size: 1,
+            creation_volume: Randomizer::SolidBox([0.0; 3]),
+            velocity_random: Randomizer::SolidBox([0.0; 3]),
+            outward_velocity: 0.0,
+            velocity_inherit: 0.0,
+            shader: Shader::default(),
+            render_mode: 0,
+            frame_mode: 0,
+            colors: Keys::default(),
+            opacities: Keys::default(),
+            sizes: Keys::default(),
+            rotations: Keys::default(),
+            orientation_random: 0.0,
+            frames: Keys::default(),
+        }
+    }
+}
+
+/// `ParticleEmitterDefClass::Load_W3D`: the header, user data and info,
+/// then for version 2 the second info and the properties (a version 1
+/// emitter is converted as `Convert_To_Ver2` does), then the later
+/// keyframe chunks.
+pub fn read_emitter(data: &[u8]) -> io::Result<EmitterDef> {
+    let mut def = EmitterDef::default();
+    let mut version = 0;
+    let mut info_v1 = None;
+    for chunk in chunks(data) {
+        let chunk = chunk?;
+        let mut r = Reader { data: chunk.data };
+        match chunk.id {
+            W3D_CHUNK_EMITTER_HEADER => {
+                version = r.u32()?;
+                def.name = r.name(W3D_NAME_LEN)?;
+            }
+            W3D_CHUNK_EMITTER_INFO => {
+                // The texture's file name without its path.
+                let path = r.name(260)?;
+                def.texture = path
+                    .rsplit(|&b| b == b'\\')
+                    .next()
+                    .unwrap_or(&path)
+                    .to_vec();
+                let start_size = r.f32()?;
+                let _end_size = r.f32()?;
+                def.lifetime = r.f32()?;
+                def.emission_rate = r.f32()?;
+                def.max_emissions = r.f32()?;
+                let velocity_random = r.f32()?;
+                let position_random = r.f32()?;
+                let fade_time = r.f32()?;
+                let _gravity = r.f32()?;
+                let _elasticity = r.f32()?;
+                def.velocity = r.vector()?;
+                def.acceleration = r.vector()?;
+                let start = rgba(&mut r)?;
+                let end = rgba(&mut r)?;
+                info_v1 = Some((
+                    start_size,
+                    velocity_random,
+                    position_random,
+                    fade_time,
+                    start,
+                    end,
+                ));
+            }
+            W3D_CHUNK_EMITTER_INFOV2 if version > 0x0001_0000 => {
+                def.burst_size = r.u32()?;
+                def.creation_volume = randomizer(&mut r)?;
+                def.velocity_random = randomizer(&mut r)?;
+                def.outward_velocity = r.f32()?;
+                def.velocity_inherit = r.f32()?;
+                def.shader = shader_of(r.bytes(16)?);
+                def.render_mode = r.u32()?;
+                def.frame_mode = r.u32()?;
+            }
+            W3D_CHUNK_EMITTER_PROPS if version > 0x0001_0000 => {
+                let counts = [r.u32()?, r.u32()?, r.u32()?];
+                let color_random = unit(rgba(&mut r)?);
+                def.colors.random = color_random;
+                def.opacities.random = r.f32()?;
+                def.sizes.random = r.f32()?;
+                r.bytes(16)?;
+                for i in 0..counts[0] {
+                    let t = r.f32()?;
+                    let c = unit(rgba(&mut r)?);
+                    if i == 0 {
+                        def.colors.start = c;
+                    } else {
+                        def.colors.keys.push((t, c));
+                    }
+                }
+                // A black last key under a colour randomizer goes below
+                // zero, so that every randomized colour ends black.
+                let n = def.colors.keys.len();
+                if n > 1
+                    && def.colors.keys[n - 1].1 == [0.0; 3]
+                    && color_random.iter().any(|&c| c > 0.0)
+                {
+                    def.colors.keys[n - 1].1 = color_random.map(|c| -c);
+                }
+                read_keys(&mut r, counts[1], &mut def.opacities)?;
+                read_keys(&mut r, counts[2], &mut def.sizes)?;
+            }
+            W3D_CHUNK_EMITTER_ROTATION_KEYFRAMES => {
+                let count = r.u32()?;
+                def.rotations.random = r.f32()?;
+                def.orientation_random = r.f32()?;
+                r.u32()?;
+                read_keys(&mut r, count, &mut def.rotations)?;
+            }
+            W3D_CHUNK_EMITTER_FRAME_KEYFRAMES => {
+                let count = r.u32()?;
+                def.frames.random = r.f32()?;
+                r.bytes(8)?;
+                read_keys(&mut r, count, &mut def.frames)?;
+            }
+            _ => {}
+        }
+    }
+    if version <= 0x0001_0000 {
+        let Some((start_size, velocity_random, position_random, fade_time, start, end)) = info_v1
+        else {
+            return Err(invalid("an emitter without its info"));
+        };
+        // `Convert_To_Ver2`: an additive shader (alpha blended for a
+        // texture with alpha, which is not looked at here), box
+        // randomizers, and a fade from the start colour to the end one.
+        def.shader = Shader {
+            depth_compare: 3,
+            dest_blend: 1,
+            src_blend: 1,
+            texturing: 1,
+            ..Shader::default()
+        };
+        let p = position_random / 1000.0;
+        def.creation_volume = Randomizer::SolidBox([p; 3]);
+        def.velocity_random = Randomizer::SolidBox([velocity_random; 3]);
+        def.colors = Keys {
+            start: unit(start),
+            keys: vec![(fade_time, unit(end))],
+            random: [0.0; 3],
+        };
+        def.opacities = Keys {
+            start: f32::from(start[3]) / 255.0,
+            keys: vec![(fade_time, f32::from(end[3]) / 255.0)],
+            random: 0.0,
+        };
+        def.sizes = Keys {
+            start: start_size,
+            keys: Vec::new(),
+            random: 0.0,
+        };
+    }
+    Ok(def)
 }
 
 pub fn read_model_file(data: &[u8]) -> ModelFile {
@@ -563,6 +836,11 @@ pub fn read_model_file(data: &[u8]) -> ModelFile {
             W3D_CHUNK_BOX => {
                 if let Ok(b) = read_box(chunk) {
                     file.boxes.push(b);
+                }
+            }
+            W3D_CHUNK_EMITTER => {
+                if let Ok(e) = read_emitter(chunk) {
+                    file.emitters.push(e);
                 }
             }
             _ => {}
@@ -787,5 +1065,60 @@ mod tests {
             }]
         );
         assert!(file.boxes[0].is_oriented());
+    }
+
+    #[test]
+    fn an_emitter_reads_its_info_and_keyframes() {
+        let mut header = 0x0002_0000u32.to_le_bytes().to_vec();
+        header.extend(name16(b"EXHydrant"));
+        let mut info = b"art\\exhydrant.tga".to_vec();
+        info.resize(260, 0);
+        info.extend(f(&[0.0, 0.0, 1.5, 30.3, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]));
+        info.extend(f(&[0.0, 0.0, 80.0, 0.0, 0.0, -100.0]));
+        info.extend([0; 8]);
+        let mut v2 = u(&[5, 0]);
+        v2.extend(f(&[0.1, 0.1, 0.1]));
+        v2.extend([0; 16]);
+        v2.extend(u(&[1]));
+        v2.extend(f(&[0.5, 0.0, 0.0]));
+        v2.extend([0; 16]);
+        v2.extend(f(&[7.0, 0.0]));
+        v2.extend([3, 1, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 1, 0, 0, 0]);
+        v2.extend(u(&[1, 0, 0, 0, 0, 0, 0, 0]));
+        let mut props = u(&[2, 1, 2]);
+        props.extend([0, 0, 0, 0]);
+        props.extend(f(&[0.0, 1.0]));
+        props.extend([0; 16]);
+        props.extend(f(&[0.0]));
+        props.extend([154, 235, 255, 0]);
+        props.extend(f(&[1.5]));
+        props.extend([0, 0, 0, 0]);
+        props.extend(f(&[0.0, 1.0, 0.0, 1.5, 1.5, 1.0]));
+        let mut body = chunk(0x501, &header, false);
+        body.extend(chunk(0x502, &[0; 12], false));
+        body.extend(chunk(0x503, &info, false));
+        body.extend(chunk(0x504, &v2, false));
+        body.extend(chunk(0x505, &props, false));
+        let file = read_model_file(&chunk(W3D_CHUNK_EMITTER, &body, true));
+        let e = &file.emitters[0];
+        assert_eq!(e.name, b"EXHydrant");
+        assert_eq!(e.texture, b"exhydrant.tga");
+        assert_eq!((e.lifetime, e.emission_rate, e.burst_size), (1.5, 30.3, 5));
+        assert_eq!(e.velocity, [0.0, 0.0, 80.0]);
+        assert_eq!(e.acceleration, [0.0, 0.0, -100.0]);
+        assert_eq!(e.creation_volume, Randomizer::SolidBox([0.1; 3]));
+        assert_eq!(e.velocity_random, Randomizer::SolidSphere(0.5));
+        assert_eq!(e.outward_velocity, 7.0);
+        assert_eq!((e.shader.src_blend, e.shader.alpha_test), (1, 1));
+        assert_eq!(e.render_mode, 1);
+        assert_eq!(e.colors.start, [154.0 / 255.0, 235.0 / 255.0, 1.0]);
+        // A black last colour under no randomizer stays black.
+        assert_eq!(e.colors.keys, [(1.5, [0.0; 3])]);
+        assert_eq!(e.opacities.start, 1.0);
+        assert_eq!(e.sizes.random, 1.0);
+        assert_eq!(
+            (e.sizes.start, e.sizes.keys.clone()),
+            (1.5, vec![(1.5, 1.0)])
+        );
     }
 }

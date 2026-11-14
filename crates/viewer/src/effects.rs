@@ -173,6 +173,8 @@ struct Tracked {
 /// Plays the effects of what the logic did.
 pub struct Effects {
     pub particles: ParticleSystems,
+    /// The W3D particle emitters drawables show.
+    pub w3d: crate::w3d_particles::W3dEmitters,
     tracked: HashMap<ObjectId, Tracked>,
     tick: u32,
     bones: Vec<Rows>,
@@ -220,6 +222,7 @@ impl Effects {
         }
         Self {
             particles: ParticleSystems::new(templates),
+            w3d: crate::w3d_particles::W3dEmitters::new(),
             tracked: HashMap::new(),
             tick: 0,
             bones: Vec::new(),
@@ -820,6 +823,12 @@ impl Effects {
             },
             &|x, y| ctx.terrain.map_or(0.0, |t| t.ground_height(x, y)),
         );
+        // `WW3D::Sync` a logic frame's whole milliseconds on.
+        let ms = |t: u32| (u64::from(t) * 1000 / 30) as u32;
+        let frame_ms = ms(tick.wrapping_add(1)).wrapping_sub(ms(tick));
+        let obscured = &self.particles.obscured;
+        self.w3d
+            .update(list, ctx, fs, library, animator, obscured, frame_ms);
     }
 
     /// `LaserUpdate`: each laser object the record notes (`createLaser`,

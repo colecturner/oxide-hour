@@ -41,6 +41,7 @@ mod stealth_look;
 mod terrain3d;
 mod view_fx;
 mod visuals;
+mod w3d_particles;
 mod watch;
 mod watch3d;
 mod wnd;
