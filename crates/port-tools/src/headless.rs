@@ -621,6 +621,9 @@ pub struct LiveFrame<'f, 'c> {
     pub commands: &'f mut CommandList,
     pub human: usize,
     pub computer: usize,
+    /// The map's path and its file's bytes, as a save embeds them.
+    pub map_name: &'f [u8],
+    pub map_file: &'f [u8],
 }
 
 /// [`run_scenario`]'s setup with each seat's faction and difficulty, then
@@ -938,6 +941,8 @@ where
                 commands: &mut commands,
                 human: player0,
                 computer,
+                map_name: map_name.as_bytes(),
+                map_file: &bytes,
             })?;
             if !go {
                 break;
@@ -1015,6 +1020,8 @@ where
                         commands: &mut commands,
                         human: started.human,
                         computer: started.computer,
+                        map_name: started.map_name.as_bytes(),
+                        map_file: started.map_file,
                     })?;
                     if !go {
                         break;
@@ -1055,6 +1062,8 @@ pub struct StartedGame<'f, 'c> {
     pub human: usize,
     pub computer: usize,
     pub map_name: &'f str,
+    /// The map file's bytes, as a save embeds them.
+    pub map_file: &'f [u8],
     pub stop: Option<(u32, io::Error)>,
 }
 
@@ -1298,6 +1307,7 @@ pub fn start_game<R>(
         human,
         computer,
         map_name: &map_name,
+        map_file: &bytes,
         stop,
     })
 }
@@ -1644,6 +1654,8 @@ where
                 commands: &mut commands,
                 human: local,
                 computer,
+                map_name: map_name.as_bytes(),
+                map_file: &bytes,
             })?;
             if !go {
                 break;

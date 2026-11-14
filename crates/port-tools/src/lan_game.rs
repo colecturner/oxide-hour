@@ -324,6 +324,8 @@ where
                         commands: &mut commands,
                         human,
                         computer,
+                        map_name: started.map_name.as_bytes(),
+                        map_file: started.map_file,
                     };
                     let mut frame = LanFrame {
                         live: &mut live,

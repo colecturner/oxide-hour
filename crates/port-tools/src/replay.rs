@@ -706,7 +706,7 @@ pub fn run_replay_file(
     }
 
     let mut summary = ReplaySummary {
-        map_name,
+        map_name: map_name.clone(),
         command_count: replay.commands.len(),
         frames_run: 0,
         crc_frame_0: None,
@@ -732,6 +732,8 @@ pub fn run_replay_file(
                     commands: &mut fresh,
                     human,
                     computer,
+                    map_name: map_name.as_bytes(),
+                    map_file: &map_bytes,
                 };
                 (seat.hook)(&mut frame)?
             };

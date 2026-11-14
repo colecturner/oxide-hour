@@ -67,6 +67,8 @@ fn save_of(frame: &LiveFrame<'_, '_>, journal: &Journal) -> io::Result<Vec<u8>> 
     };
     save.journal.frame = frame.ctx.frame;
     save.map.high_object_id = frame.list.next_id;
+    save.map.pristine_map_name = frame.map_name.to_vec();
+    save.map.embedded_map = frame.map_file.to_vec();
     save.write()
 }
 
@@ -109,6 +111,7 @@ fn a_mid_game_save_resumes_with_the_same_crcs() -> io::Result<()> {
     // The save read back and resumed.
     let save = SaveGame::read(&file, MapDirectories::default())?;
     assert_eq!(save.journal.frame, SAVE);
+    assert!(save.map.embedded_map.len() > 1000);
     let mut resume = Resume::new(save.journal.clone());
     let mut resumed = Vec::new();
     run_skirmish(&paths, &options(), |frame| {
