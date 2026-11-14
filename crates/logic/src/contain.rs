@@ -1801,7 +1801,7 @@ pub(crate) fn contain_rally_point(
 
 /// `OpenContainModuleData`, which every container class carries (directly or
 /// through a transport).
-fn open_contain_data(data: &ModuleData) -> Option<&OpenContainModuleData> {
+pub(crate) fn open_contain_data(data: &ModuleData) -> Option<&OpenContainModuleData> {
     match data {
         ModuleData::TransportContain(d) => Some(&d.open),
         ModuleData::InternetHackContain(d) => Some(&d.transport.open),
@@ -3600,7 +3600,7 @@ fn heal_riders(list: &ObjectList, container: usize) -> Vec<usize> {
 /// entered stands in for it, ties in object order. Plain `OpenContain` and
 /// `MobNexusContain` keep no state of their own in this port, so this is
 /// their contained list too.
-fn contained_by_riders(list: &ObjectList, container: usize) -> Vec<usize> {
+pub(crate) fn contained_by_riders(list: &ObjectList, container: usize) -> Vec<usize> {
     let mut riders: Vec<usize> = (0..list.objects.len())
         .filter(|&rider| list.objects[rider].contained_by == Some(container))
         .collect();
