@@ -1,5 +1,5 @@
-//! `play`'s radar panel, bottom left: the map's terrain (each cell the
-//! mean colour of its base tile under the terrain's light, water blue),
+//! `play`'s radar panel, bottom left: the map's terrain (`W3DRadar`'s
+//! height-shaded tile colours, water in `RadarWaterColor`),
 //! the objects as dots in their players' colours and the camera's view on
 //! the ground. A left click moves the camera there; a right click orders
 //! the selection there. Without `Player::hasRadar` it shows only the
@@ -7,72 +7,202 @@
 
 use crate::hud::{HudFrame, HudTexture, ImageRef};
 use crate::picking::View;
-use crate::terrain3d::{Mesh, Tiles};
+use crate::terrain3d::Tiles;
 use iron_dunes_logic::object::ObjectList;
 use iron_dunes_logic::partition::CellShroudStatus;
+use iron_dunes_map::height_map::{WorldHeightMap, MAP_HEIGHT_SCALE};
 use iron_dunes_viewer::MAP_XY_FACTOR;
 
 /// The radar's HUD texture id (the command bar's images start at 2).
 pub const TEXTURE: u32 = 1;
 
-/// The terrain picture, one pixel a cell, row 0 the map's high-y edge
-/// (the top of the screen at the camera's starting yaw).
-pub fn texture(mesh: &Mesh, tiles: &Tiles, water: &[[f32; 3]], cells: [usize; 2]) -> HudTexture {
-    let [w, h] = cells.map(|c| c.max(1));
-    let means: Vec<[f32; 3]> = tiles
-        .tiles
-        .iter()
-        .map(|t| match t {
-            Some(rgba) if !rgba.is_empty() => {
-                let n = (rgba.len() / 4) as f32;
-                let mut sum = [0.0f32; 3];
-                for p in rgba.as_chunks::<4>().0 {
-                    for c in 0..3 {
-                        sum[c] += f32::from(p[c]);
+/// `RADAR_CELL_WIDTH` and `RADAR_CELL_HEIGHT`: the terrain picture's size.
+pub const CELLS: usize = 128;
+
+/// `TileData::doMip`: one mip level down, each texel the rounded mean of
+/// four.
+fn do_mip(hi: &[u8], hi_row: usize) -> Vec<u8> {
+    let lo_row = hi_row / 2;
+    let mut lo = vec![0u8; lo_row * lo_row * 4];
+    for j in (0..hi_row).step_by(2) {
+        for i in (0..hi_row).step_by(2) {
+            let ndx = (j * hi_row + i) * 4;
+            let lo_ndx = ((j / 2) * lo_row + i / 2) * 4;
+            for p in 0..4 {
+                let sum = u32::from(hi[ndx + p])
+                    + u32::from(hi[ndx + 4 + p])
+                    + u32::from(hi[ndx + 4 * hi_row + p])
+                    + u32::from(hi[ndx + 4 * hi_row + 4 + p])
+                    + 2;
+                lo[lo_ndx + p] = (sum / 4) as u8;
+            }
+        }
+    }
+    lo
+}
+
+/// `getRGBDataForWidth(1)`: a tile mipped down to one texel, 0 to 1.
+fn tile_colour(rgba: &[u8]) -> Option<[f32; 3]> {
+    let mut row = crate::terrain3d::TILE;
+    if rgba.len() != row * row * 4 {
+        return None;
+    }
+    let mut data = rgba.to_vec();
+    while row > 1 {
+        data = do_mip(&data, row);
+        row /= 2;
+    }
+    Some([data[0], data[1], data[2]].map(|c| f32::from(c) / 255.0))
+}
+
+/// `W3DRadar::interpolateColorForHeight`: lighten a colour toward white
+/// for a height above `mid`, darken it toward black below.
+fn interpolate_color_for_height(color: &mut [f32; 3], height: f32, hi: f32, mid: f32, lo: f32) {
+    const HOW_BRIGHT: f32 = 0.95;
+    const HOW_DARK: f32 = 0.60;
+    let (mut hi, mut lo) = (hi, lo);
+    if hi == mid {
+        hi = mid + 0.1;
+    }
+    if mid == lo {
+        lo = mid - 0.1;
+    }
+    if hi == lo {
+        hi = lo + 0.2;
+    }
+    let (t, target) = if height >= mid {
+        (
+            (height - mid) / (hi - mid),
+            color.map(|c| c + (1.0 - c) * HOW_BRIGHT),
+        )
+    } else {
+        (
+            (mid - height) / (mid - lo),
+            color.map(|c| c + (0.0 - c) * HOW_DARK),
+        )
+    };
+    for (c, target) in color.iter_mut().zip(target) {
+        *c = (*c + (target - *c) * t).clamp(0.0, 1.0);
+    }
+}
+
+/// What the radar's terrain picture reads from the map.
+pub struct RadarTerrain<'a> {
+    pub map: &'a WorldHeightMap,
+    pub tiles: &'a Tiles,
+    /// The playable area's size in world units (`m_mapExtent`).
+    pub extent: [f32; 2],
+    /// `WaterTransparency`'s `RadarWaterColor`.
+    pub water_colour: [f32; 3],
+    /// `getGroundHeight`.
+    pub ground: &'a dyn Fn(f32, f32) -> f32,
+    /// `isUnderwater`: the water's height where the point is underwater.
+    pub water: &'a dyn Fn(f32, f32) -> Option<f32>,
+}
+
+impl RadarTerrain<'_> {
+    /// `WorldHeightMap::getTerrainColorAt`: the cell's source tile mipped
+    /// to one texel; black without one.
+    fn terrain_color_at(&self, colours: &[Option<[f32; 3]>], x: f32, y: f32) -> [f32; 3] {
+        let map = self.map;
+        let xi = ((x / MAP_XY_FACTOR).floor() as i32 + map.border_size).clamp(0, map.width - 1);
+        let yi = ((y / MAP_XY_FACTOR).floor() as i32 + map.border_size).clamp(0, map.height - 1);
+        let Some(&tile_ndx) = map.tile_ndxes.get((yi * map.width + xi) as usize) else {
+            return [0.0; 3];
+        };
+        colours
+            .get((tile_ndx >> 2) as usize)
+            .copied()
+            .flatten()
+            .unwrap_or([0.0; 3])
+    }
+
+    /// `W3DRadar::buildTerrainTexture`, with `Radar::newMap`'s average
+    /// terrain height; row 0 is the map's high-y edge. Bridges keep the
+    /// ground's colour for now.
+    pub fn texture(&self) -> HudTexture {
+        let colours: Vec<Option<[f32; 3]>> = self
+            .tiles
+            .tiles
+            .iter()
+            .map(|t| t.as_deref().and_then(tile_colour))
+            .collect();
+        let sample = [self.extent[0] / CELLS as f32, self.extent[1] / CELLS as f32];
+        // `W3DTerrainLogic::loadMap`'s m_mapMinZ and m_mapMaxZ.
+        let (mut min_ht, mut max_ht) = (255u8, 0u8);
+        for &h in &self.map.data {
+            min_ht = min_ht.min(h);
+            max_ht = max_ht.max(h);
+        }
+        let lo_z = f32::from(min_ht) * MAP_HEIGHT_SCALE;
+        let hi_z = f32::from(max_ht) * MAP_HEIGHT_SCALE;
+        // `Radar::newMap`: the mean ground height of every second sample
+        // that is not underwater.
+        let (mut sum, mut count) = (0.0f32, 0);
+        let mut wy = 0.0f32;
+        for _ in (0..CELLS).step_by(2) {
+            let mut wx = 0.0f32;
+            for _ in (0..CELLS).step_by(2) {
+                if (self.water)(wx, wy).is_none() {
+                    sum += (self.ground)(wx, wy);
+                    count += 1;
+                }
+                wx += 2.0 * sample[0];
+            }
+            wy += 2.0 * sample[1];
+        }
+        let average_z = sum / count.max(1) as f32;
+        let world = |i: usize, j: usize| (i as f32 * sample[0], j as f32 * sample[1]);
+        let mut rgba = vec![0u8; CELLS * CELLS * 4];
+        for y in 0..CELLS {
+            for x in 0..CELLS {
+                let (wx, wy) = world(x, y);
+                let neighbours = (y.saturating_sub(1)..=(y + 1).min(CELLS - 1)).flat_map(|j| {
+                    (x.saturating_sub(1)..=(x + 1).min(CELLS - 1)).map(move |i| (i, j))
+                });
+                let mut total = [0.0f32; 3];
+                let mut samples = 0;
+                let mut add = |c: [f32; 3]| {
+                    for k in 0..3 {
+                        total[k] += c[k];
+                    }
+                    samples += 1;
+                };
+                if let Some(water_z) = (self.water)(wx, wy) {
+                    for (i, j) in neighbours {
+                        let (sx, sy) = world(i, j);
+                        if (self.water)(sx, sy).is_some() {
+                            let mut c = self.water_colour;
+                            let z = (self.ground)(sx, sy);
+                            interpolate_color_for_height(&mut c, z, water_z, water_z, lo_z);
+                            add(c);
+                        }
+                    }
+                } else {
+                    // Retail passes the average as the high height and the
+                    // map's highest as the middle, so almost all ground
+                    // darkens with its depth below the highest point.
+                    for (i, j) in neighbours {
+                        let (sx, sy) = world(i, j);
+                        let mut c = self.terrain_color_at(&colours, sx, sy);
+                        let z = (self.ground)(sx, sy);
+                        interpolate_color_for_height(&mut c, z, average_z, hi_z, lo_z);
+                        add(c);
                     }
                 }
-                sum.map(|s| s / n / 255.0)
-            }
-            _ => [0.55, 0.45, 0.3],
-        })
-        .collect();
-    let mut rgba = vec![0u8; w * h * 4];
-    for px in rgba.as_chunks_mut::<4>().0 {
-        *px = [90, 80, 60, 255];
-    }
-    let cell = |x: f32, y: f32| -> Option<usize> {
-        let (cx, cy) = ((x / MAP_XY_FACTOR).floor(), (y / MAP_XY_FACTOR).floor());
-        if cx < 0.0 || cy < 0.0 || cx >= w as f32 || cy >= h as f32 {
-            return None;
-        }
-        let row = h - 1 - cy as usize;
-        Some((row * w + cx as usize) * 4)
-    };
-    for v in &mesh.vertices {
-        let Some(i) = cell(v.position[0], v.position[1]) else {
-            continue;
-        };
-        let base = means
-            .get(v.base_tile as usize)
-            .copied()
-            .unwrap_or([0.55, 0.45, 0.3]);
-        for c in 0..3 {
-            rgba[i + c] = ((base[c] * v.light[c].min(1.2)).min(1.0) * 255.0) as u8;
-        }
-    }
-    // The water sheet's cells (six corners each, the first its low corner).
-    for quad in water.as_chunks::<6>().0 {
-        let p = quad[0];
-        if let Some(i) = cell(p[0] + 1.0, p[1] + 1.0) {
-            for (c, water) in [40.0, 80.0, 150.0].iter().enumerate() {
-                rgba[i + c] = ((f32::from(rgba[i + c]) * 0.3) + water * 0.7) as u8;
+                let n = samples.max(1) as f32;
+                let px = ((CELLS - 1 - y) * CELLS + x) * 4;
+                for k in 0..3 {
+                    rgba[px + k] = (total[k] / n * 255.0) as u8;
+                }
+                rgba[px + 3] = 255;
             }
         }
-    }
-    HudTexture {
-        width: w as u32,
-        height: h as u32,
-        rgba,
+        HudTexture {
+            width: CELLS as u32,
+            height: CELLS as u32,
+            rgba,
+        }
     }
 }
 
@@ -269,8 +399,27 @@ pub fn draw(
                 let p = to_panel(panel, extent, world);
                 [p[0].clamp(x, x + w), p[1].clamp(y, y + h)]
             });
-            for i in 0..4 {
-                frame.line(c[i], c[(i + 1) % 4], 1.5, [1.0, 1.0, 1.0, 0.9]);
+            // `W3DRadar::drawViewBox`: one pixel wide, the top edge
+            // (225, 225, 0), the bottom (158, 158, 0) and the sides shading
+            // from one to the other.
+            let top = [225.0 / 255.0, 225.0 / 255.0, 0.0, 1.0];
+            let bottom = [158.0 / 255.0, 158.0 / 255.0, 0.0, 1.0];
+            frame.line(c[0], c[1], 1.0, top);
+            frame.line(c[2], c[3], 1.0, bottom);
+            const STEPS: usize = 8;
+            for (from, to) in [(c[1], c[2]), (c[0], c[3])] {
+                for s in 0..STEPS {
+                    let (a, b) = (s as f32 / STEPS as f32, (s + 1) as f32 / STEPS as f32);
+                    let at = |t: f32| {
+                        [
+                            from[0] + (to[0] - from[0]) * t,
+                            from[1] + (to[1] - from[1]) * t,
+                        ]
+                    };
+                    let m = (a + b) / 2.0;
+                    let colour = [0, 1, 2, 3].map(|k| top[k] + (bottom[k] - top[k]) * m);
+                    frame.line(at(a), at(b), 1.0, colour);
+                }
             }
         }
     }
@@ -324,35 +473,23 @@ mod tests {
     }
 
     #[test]
-    fn the_texture_takes_tile_colours_and_marks_water() {
-        use crate::terrain3d::Vertex;
-        let vertex = |x: f32, y: f32| Vertex {
-            position: [x, y, 0.0],
-            light: [1.0; 3],
-            base_uv: [0.0; 2],
-            blend_uv: [0.0; 2],
-            alpha: 0.0,
-            base_tile: 0,
-            blend_tile: 0,
-        };
-        let mesh = Mesh {
-            vertices: vec![vertex(5.0, 5.0), vertex(15.0, 5.0)],
-            indices: Vec::new(),
-            extra_blend: Vec::new(),
-        };
-        let tiles = Tiles {
-            tiles: vec![Some([200u8, 100, 0, 255].repeat(4))],
-            ..Tiles::default()
-        };
-        let water = vec![[10.0, 0.0, 1.0]; 6];
-        let t = texture(&mesh, &tiles, &water, [2, 2]);
-        assert_eq!((t.width, t.height), (2, 2));
-        // Cell (0, 0) is the bottom row's first pixel: the tile's colour.
-        let at = |x: usize, y: usize| &t.rgba[(y * 2 + x) * 4..(y * 2 + x) * 4 + 3];
-        assert_eq!(at(0, 1), &[200, 100, 0]);
-        // Cell (1, 0) is under water: mostly blue.
-        assert!(at(1, 1)[2] > at(1, 1)[0], "{:?}", at(1, 1));
-        // An untouched cell keeps the ground colour.
-        assert_eq!(at(0, 0), &[90, 80, 60]);
+    fn the_height_shading_follows_retail() {
+        // Below the middle height the colour darkens toward 40%.
+        let mut c = [0.5, 0.5, 0.5];
+        interpolate_color_for_height(&mut c, 0.0, 20.0, 10.0, 0.0);
+        assert!((c[0] - 0.2).abs() < 1e-6, "{c:?}");
+        // Above it, it lightens toward white.
+        let mut c = [0.0, 0.5, 1.0];
+        interpolate_color_for_height(&mut c, 20.0, 20.0, 10.0, 0.0);
+        assert!((c[0] - 0.95).abs() < 1e-6 && c[2] == 1.0, "{c:?}");
+    }
+
+    #[test]
+    fn a_tile_mips_to_its_rounded_mean() {
+        let mut rgba = [10u8, 20, 30, 255].repeat(crate::terrain3d::TILE * crate::terrain3d::TILE);
+        rgba[0] = 14;
+        let c = tile_colour(&rgba).unwrap();
+        // 14,10,10,10 rounds to 11 and the 11 then vanishes in the means.
+        assert_eq!(c.map(|v| (v * 255.0).round() as u8), [10, 20, 30]);
     }
 }

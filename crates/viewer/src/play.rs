@@ -583,6 +583,28 @@ fn owner(ctx: &NewObjectContext<'_>, object: &Object) -> usize {
     ctx.teams.prototypes[team.prototype].owner
 }
 
+/// `Water.ini`'s `WaterTransparency` `RadarWaterColor` (0 to 1), or the
+/// constructor's unscaled (140, 140, 255) without one.
+fn radar_water_colour(fs: &mut FileSystem) -> [f32; 3] {
+    let mut data = iron_dunes_data::GameData::default();
+    for name in [
+        &b"Data\\INI\\Default\\Water.ini"[..],
+        b"Data\\INI\\Water.ini",
+    ] {
+        let mut bytes = Vec::new();
+        if matches!(fs.copy(name, &mut bytes), Ok(Some(_))) {
+            let _ = data.load_ini(&bytes, iron_dunes_formats::ini::LoadType::Overwrite, None);
+        }
+    }
+    let t = data
+        .water
+        .transparency
+        .or(data.water.transparency_base)
+        .unwrap_or_default();
+    let c = t.radar_color;
+    [c.red, c.green, c.blue]
+}
+
 fn build_map(
     frame: &LiveFrame<'_, '_>,
     fs: &mut FileSystem,
@@ -622,7 +644,28 @@ fn build_map(
         }
     }
     let cells = [cells_x.max(1) as usize, cells_y.max(1) as usize];
-    let radar = radar::texture(&mesh, &tiles, &water, cells);
+    let extent = [
+        cells[0] as f32 * MAP_XY_FACTOR,
+        cells[1] as f32 * MAP_XY_FACTOR,
+    ];
+    let ground = |x: f32, y: f32| ctx.terrain.map_or(0.0, |t| t.ground_height(x, y));
+    let underwater = |x: f32, y: f32| {
+        let t = ctx.terrain?;
+        if t.is_underwater(x, y).ok()? {
+            t.surface_height(x, y).ok()
+        } else {
+            None
+        }
+    };
+    let radar = radar::RadarTerrain {
+        map,
+        tiles: &tiles,
+        extent,
+        water_colour: radar_water_colour(fs),
+        ground: &ground,
+        water: &underwater,
+    }
+    .texture();
     let road_points = ctx
         .art
         .map(|art| art.borrow().road_points.clone())
