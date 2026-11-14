@@ -103,9 +103,20 @@ pub fn mapping_of(attributes: u32) -> Mapping {
     }
 }
 
-/// Floats per model vertex: position, normal, uv, RGBA colour and the
-/// index of the bone it moves with.
-pub const MODEL_VERTEX_FLOATS: usize = 13;
+/// Floats per model vertex: position, normal, uv, RGBA colour, the
+/// index of the bone it moves with and the detail stage's uv.
+pub const MODEL_VERTEX_FLOATS: usize = 15;
+
+/// A pass's second texture stage as `ShaderClass::Apply` sets D3D's
+/// stage 1 up: its texture and the shader's detail colour and alpha
+/// functions (`DETAILCOLOR_*`, `DETAILALPHA_*`), applied to what stage 0
+/// left.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Detail {
+    pub texture: u32,
+    pub color: u8,
+    pub alpha: u8,
+}
 
 /// One draw call's worth of a model: one texture, blend and house mode.
 #[derive(Debug, Clone, PartialEq)]
@@ -124,6 +135,8 @@ pub struct Part {
     /// Of the mesh's first material pass: a pass pushed onto the render
     /// object (the heat vision's) is drawn once per mesh, over these.
     pub first_pass: bool,
+    /// The second texture stage, when the shader has detail functions.
+    pub detail: Option<Detail>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -1196,21 +1209,32 @@ impl ModelLibrary {
                 stage.uv(i)
             }
         };
-        // Parts by (texture, shader).
-        let mut groups: HashMap<(Option<u32>, u32), Vec<usize>> = HashMap::new();
+        // Stage 1 (`MeshMatDescClass`'s second texture stage) and its
+        // coordinates, else stage 0's.
+        let detail_stage = pass.stages.get(1);
+        let detail_uv_of = |i: usize| -> [f32; 2] {
+            match detail_stage {
+                Some(d) if !d.texcoords.is_empty() => d.uv(i),
+                _ => uv_of(i),
+            }
+        };
+        // Parts by (texture, shader, detail texture).
+        #[allow(clippy::type_complexity)]
+        let mut groups: HashMap<(Option<u32>, u32, Option<u32>), Vec<usize>> = HashMap::new();
         let mut order = Vec::new();
         for (t, _) in mesh.triangles.iter().enumerate() {
             let tex = stage.texture_for(t);
             let shader = pass.shader_for(t).unwrap_or(0);
-            let entry = groups.entry((tex, shader)).or_insert_with(|| {
-                order.push((tex, shader));
+            let detail = detail_stage.and_then(|d| d.texture_for(t));
+            let entry = groups.entry((tex, shader, detail)).or_insert_with(|| {
+                order.push((tex, shader, detail));
                 Vec::new()
             });
             entry.push(t);
         }
         for key in order {
             let tris = &groups[&key];
-            let (tex_id, shader_id) = key;
+            let (tex_id, shader_id, detail_id) = key;
             let shader = mesh
                 .shaders
                 .get(shader_id as usize)
@@ -1245,6 +1269,22 @@ impl ModelLibrary {
             } else {
                 texture_name.as_deref().and_then(|n| self.texture(fs, n))
             };
+            // `ShaderClass::Apply`: stage 1 only with texturing on and a
+            // detail function set.
+            let detail = if shader.texturing != 0
+                && (shader.detail_color_func != 0 || shader.detail_alpha_func != 0)
+            {
+                detail_id
+                    .and_then(|i| mesh.textures.get(i as usize).cloned())
+                    .and_then(|n| self.texture(fs, &n))
+                    .map(|texture| Detail {
+                        texture,
+                        color: shader.detail_color_func,
+                        alpha: shader.detail_alpha_func,
+                    })
+            } else {
+                None
+            };
             let first_vertex = mesh.triangles[tris[0]][0] as usize;
             if let Some(i) = pass
                 .vertex_material_for(first_vertex)
@@ -1277,6 +1317,7 @@ impl ModelLibrary {
                 mapping,
                 decal: shader.pri_gradient == 0 && texture.is_some(),
                 first_pass: false,
+                detail,
             };
             let mut remap: HashMap<u32, u32> = HashMap::new();
             for &t in tris {
@@ -1305,6 +1346,7 @@ impl ModelLibrary {
                         let p = positions[i];
                         let n = normals[i];
                         let uv = uv_of(i);
+                        let detail_uv = detail_uv_of(i);
                         part.vertices.extend_from_slice(&[
                             p[0],
                             p[1],
@@ -1319,6 +1361,8 @@ impl ModelLibrary {
                             colour[2],
                             colour[3],
                             bone_of(i),
+                            detail_uv[0],
+                            detail_uv[1],
                         ]);
                         next
                     });

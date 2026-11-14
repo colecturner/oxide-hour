@@ -281,6 +281,8 @@ struct PartParams {
     mode: vec4<f32>,
     // The emissive colour, then 1 for an additive part.
     emissive: vec4<f32>,
+    // The second stage's `DETAILCOLOR_*` and `DETAILALPHA_*` (0: none).
+    detail: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> g: ModelGlobals;
 // Every drawn bone's bone-to-world rows, three vec4s each.
@@ -290,6 +292,7 @@ struct PartParams {
 @group(1) @binding(0) var part_texture: texture_2d<f32>;
 @group(1) @binding(1) var part_sampler: sampler;
 @group(1) @binding(2) var<uniform> part: PartParams;
+@group(1) @binding(3) var detail_texture: texture_2d<f32>;
 
 struct ModelOut {
     @builtin(position) clip: vec4<f32>,
@@ -300,6 +303,7 @@ struct ModelOut {
     @location(4) world: vec3<f32>,
     @location(5) opacity: f32,
     @location(6) heat: f32,
+    @location(7) detail_uv: vec2<f32>,
 };
 
 @vertex
@@ -313,6 +317,7 @@ fn model_vs(
     @location(6) house: vec3<f32>,
     @location(7) opacity: f32,
     @location(8) heat: f32,
+    @location(9) detail_uv: vec2<f32>,
 ) -> ModelOut {
     let b = (bone_base + u32(bone + 0.5)) * 3u;
     let r0 = bones[b];
@@ -341,6 +346,7 @@ fn model_vs(
     out.world = world;
     out.opacity = opacity;
     out.heat = heat;
+    out.detail_uv = detail_uv;
     return out;
 }
 
@@ -363,9 +369,42 @@ fn heat_fs(v: ModelOut) -> @location(0) vec4<f32> {
     return vec4<f32>(rgb, 1.0);
 }
 
+// `ShaderClass::Apply`'s stage 1 colour operation on what stage 0 left
+// (`c`) and the detail texture (`d`).
+fn detail_colour(f: f32, c: vec4<f32>, d: vec4<f32>) -> vec3<f32> {
+    let k = i32(f + 0.5);
+    switch k {
+        case 1: { return d.rgb; }
+        case 2: { return d.rgb * c.rgb; }
+        case 3: { return d.rgb + c.rgb - d.rgb * c.rgb; }
+        case 4: { return d.rgb + c.rgb; }
+        case 5: { return d.rgb - c.rgb; }
+        case 6: { return c.rgb - d.rgb; }
+        case 7: { return mix(c.rgb, d.rgb, d.a); }
+        case 8: { return mix(c.rgb, d.rgb, c.a); }
+        case 9: { return d.rgb + c.rgb - vec3<f32>(0.5); }
+        case 10: { return (d.rgb + c.rgb - vec3<f32>(0.5)) * 2.0; }
+        case 11: { return d.rgb * c.rgb * 2.0; }
+        case 12: { return c.rgb + c.a * d.rgb; }
+        default: { return c.rgb; }
+    }
+}
+
+// Its alpha operation.
+fn detail_alpha(f: f32, c: f32, d: f32) -> f32 {
+    let k = i32(f + 0.5);
+    switch k {
+        case 1: { return d; }
+        case 2: { return d * c; }
+        case 3: { return d + c - d * c; }
+        default: { return c; }
+    }
+}
+
 @fragment
 fn model_fs(v: ModelOut) -> @location(0) vec4<f32> {
     var t = textureSample(part_texture, part_sampler, v.uv);
+    let d = textureSample(detail_texture, part_sampler, v.detail_uv);
     var c = v.colour;
     if (part.mode.y > 0.5 && part.mode.y < 1.5) {
         // Recolor_Mesh: the house colour is the material's.
@@ -383,12 +422,18 @@ fn model_fs(v: ModelOut) -> @location(0) vec4<f32> {
     if (part.mode.w > 0.5) {
         base = t;
     }
-    if (part.mode.x > 0.5 && base.a < 0.375) {
-        discard;
-    }
     var rgb = base.rgb * min(light, vec3<f32>(1.0)) + part.emissive.rgb * t.rgb;
     if (part.mode.w > 0.5) {
         rgb = base.rgb;
+    }
+    var alpha = base.a;
+    if (part.detail.x > 0.5 || part.detail.y > 0.5) {
+        let current = vec4<f32>(clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0)), alpha);
+        rgb = clamp(detail_colour(part.detail.x, current, d), vec3<f32>(0.0), vec3<f32>(1.0));
+        alpha = clamp(detail_alpha(part.detail.y, alpha, d.a), 0.0, 1.0);
+    }
+    if (part.mode.x > 0.5 && alpha < 0.375) {
+        discard;
     }
     rgb = min(rgb, vec3<f32>(1.0)) * shroud_at(v.world, g.shroud);
     // The drawable's opacity (`RenderInfoClass::alphaOverride`): the
@@ -399,7 +444,7 @@ fn model_fs(v: ModelOut) -> @location(0) vec4<f32> {
     if (g.flags.x > 0.5) {
         rgb = pow(rgb, vec3<f32>(2.2));
     }
-    return vec4<f32>(rgb, base.a * v.opacity);
+    return vec4<f32>(rgb, alpha * v.opacity);
 }
 
 // A shadow volume's side (`W3DVolumetricShadow::constructVolume`), in
@@ -581,7 +626,7 @@ const MODEL_INSTANCE_BYTES: u64 = 6 * 4;
 /// Three rows of four floats.
 const BONE_BYTES: u64 = 3 * 16;
 const MODEL_GLOBALS_BYTES: u64 = 256;
-const PART_PARAMS_BYTES: u64 = 32;
+const PART_PARAMS_BYTES: u64 = 48;
 
 /// The lights a map shines on its objects: ambient, then each light's
 /// direction towards it and diffuse colour.
@@ -1199,6 +1244,16 @@ impl Renderer {
                     count: None,
                 },
                 uniform_entry(2, wgpu::ShaderStages::VERTEX_FRAGMENT),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
         let model_globals = device.create_buffer(&wgpu::BufferDescriptor {
@@ -1244,7 +1299,8 @@ impl Renderer {
             push_constant_ranges: &[],
         });
         let model_vertex_attributes = wgpu::vertex_attr_array![
-            0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32x4, 4 => Float32
+            0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32x4, 4 => Float32,
+            9 => Float32x2
         ];
         let model_instance_attributes = wgpu::vertex_attr_array![
             5 => Uint32, 6 => Float32x3, 7 => Float32, 8 => Float32
@@ -2522,6 +2578,10 @@ impl Renderer {
                 part.emissive[1],
                 part.emissive[2],
                 f32::from(u8::from(part.blend == Blend::Additive)),
+                part.detail.map_or(0.0, |d| f32::from(d.color)),
+                part.detail.map_or(0.0, |d| f32::from(d.alpha)),
+                0.0,
+                0.0,
             ]
             .iter()
             .flat_map(|v| v.to_le_bytes())
@@ -2531,6 +2591,11 @@ impl Renderer {
             let view = part
                 .texture
                 .and_then(|t| self.textures.get(t as usize))
+                .and_then(Option::as_ref)
+                .unwrap_or(&self.white);
+            let detail_view = part
+                .detail
+                .and_then(|d| self.textures.get(d.texture as usize))
                 .and_then(Option::as_ref)
                 .unwrap_or(&self.white);
             let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -2548,6 +2613,10 @@ impl Renderer {
                     wgpu::BindGroupEntry {
                         binding: 2,
                         resource: params.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::TextureView(detail_view),
                     },
                 ],
             });
