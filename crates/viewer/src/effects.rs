@@ -168,6 +168,9 @@ struct Tracked {
     damage_systems: [Vec<u32>; 4],
     /// The weapon set and the frame its weapons were made.
     weapon_set: (Option<usize>, u32),
+    /// Each tank draw's left and right tread debris systems, made with
+    /// the drawable (`W3DTankDraw::createEmitters`); `None` until then.
+    treads: Option<Vec<[Option<u32>; 2]>>,
 }
 
 /// Plays the effects of what the logic did.
@@ -661,6 +664,7 @@ impl Effects {
                 damage: body_damage(o).0,
                 damage_systems: Default::default(),
                 weapon_set: (o.weapon_set.set, ctx.frame),
+                treads: None,
             });
             entry.seen = tick;
             let moved = entry.rows != rows;
@@ -758,6 +762,50 @@ impl Effects {
                     }
                 }
             }
+            // `W3DTankDraw::createEmitters`: each tread's debris, made
+            // stopped with the drawable and following it.
+            if entry.treads.is_none() {
+                if let Some(anim) = animator.object(o.id) {
+                    let mut treads = Vec::new();
+                    for module in 0..anim.modules.len() {
+                        let Some(t) = library.tread_data(template, module) else {
+                            continue;
+                        };
+                        let pair = [&t.debris_name_left, &t.debris_name_right].map(|name| {
+                            let template = self.particles.find(name)?;
+                            let sys = self.particles.create(template);
+                            self.particles.attach(sys, Attach::Object(o.id));
+                            self.particles.set_stopped(sys, true);
+                            Some(sys)
+                        });
+                        treads.push(pair);
+                    }
+                    entry.treads = Some(treads);
+                }
+            }
+            // `W3DTankDraw::doDrawModule`: a tank moving on the ground
+            // kicks up its treads' debris, higher and more of it the
+            // faster it goes.
+            if let Some(treads) = entry.treads.as_ref().filter(|t| !t.is_empty()) {
+                const DEBRIS_THRESHOLD: f32 = 0.00001;
+                let vel = o.modules.iter().find_map(|m| match &m.state {
+                    ModuleState::Physics(p) => Some(p.vel),
+                    _ => None,
+                });
+                if let Some(vel) = vel {
+                    let mag2 = vel[0] * vel[0] + vel[1] * vel[1];
+                    let obscured = self.particles.obscured.contains(&o.id);
+                    let moving = mag2 > DEBRIS_THRESHOLD && !hidden && !obscured;
+                    let mag = mag2.sqrt();
+                    let xy = (0.5 * mag + 0.1).min(1.0);
+                    let z = (mag + 0.1).min(1.0);
+                    for &sys in treads.iter().flatten().flatten() {
+                        self.particles.set_stopped(sys, !moving);
+                        self.particles.set_velocity_multiplier(sys, [xy, xy, z]);
+                        self.particles.set_burst_count_multiplier(sys, z);
+                    }
+                }
+            }
             if hidden != entry.hidden {
                 entry.hidden = hidden;
                 for (_, systems) in &entry.states {
@@ -777,6 +825,10 @@ impl Effects {
         for id in gone {
             let t = self.tracked.remove(&id).expect("tracked");
             self.collapse_offsets.remove(&id);
+            // `tossEmitters`.
+            for &s in t.treads.iter().flatten().flatten().flatten() {
+                self.particles.destroy(s);
+            }
             for systems in &t.damage_systems {
                 for &s in systems {
                     self.particles.destroy(s);

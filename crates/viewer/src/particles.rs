@@ -627,6 +627,10 @@ struct System {
     destroyed: bool,
     size_bonus: f32,
     colour_scale: Range,
+    /// `m_velCoeff` and `m_countCoeff`: a tread or tire draw's scaling of
+    /// the initial velocity and the burst count.
+    vel_coeff: [f32; 3],
+    count_coeff: f32,
     slave: Option<u32>,
     master: Option<u32>,
     particles: Vec<Particle>,
@@ -788,6 +792,8 @@ impl ParticleSystems {
             stopped: false,
             destroyed: false,
             size_bonus: 0.0,
+            vel_coeff: [1.0; 3],
+            count_coeff: 1.0,
             colour_scale: Range {
                 low: t.colour_scale.low / 255.0,
                 high: t.colour_scale.high / 255.0,
@@ -862,6 +868,20 @@ impl ParticleSystems {
         }
     }
 
+    /// `setVelocityMultiplier`.
+    pub fn set_velocity_multiplier(&mut self, id: u32, coeff: [f32; 3]) {
+        if let Some(s) = self.systems.get_mut(&id) {
+            s.vel_coeff = coeff;
+        }
+    }
+
+    /// `setBurstCountMultiplier`.
+    pub fn set_burst_count_multiplier(&mut self, id: u32, coeff: f32) {
+        if let Some(s) = self.systems.get_mut(&id) {
+            s.count_coeff = coeff;
+        }
+    }
+
     /// `stop` / `start`.
     pub fn set_stopped(&mut self, id: u32, stopped: bool) {
         if let Some(s) = self.systems.get_mut(&id) {
@@ -916,9 +936,9 @@ impl ParticleSystems {
     }
 
     /// `computeParticleVelocity`.
-    fn particle_velocity(t: &Template, rng: &mut Rng, pos: [f32; 3], scale: f32) -> [f32; 3] {
+    fn particle_velocity(t: &Template, rng: &mut Rng, pos: [f32; 3]) -> [f32; 3] {
         let v = &t.velocity;
-        let vel = match t.velocity_type {
+        match t.velocity_type {
             VelocityType::Ortho => [v[0].value(rng), v[1].value(rng), v[2].value(rng)],
             VelocityType::Cylindrical => {
                 let radial = v[0].value(rng);
@@ -968,8 +988,7 @@ impl ParticleSystems {
                 dir.map(|c| c * speed)
             }
             VelocityType::Invalid => [0.0; 3],
-        };
-        vel.map(|c| c * (0.5 + scale / 2.0))
+        }
     }
 
     /// `generateParticleInfo`.
@@ -982,7 +1001,10 @@ impl ParticleSystems {
         count: usize,
     ) -> ParticleInfo {
         let mut pos = Self::particle_position(t, rng, scale);
-        let mut vel = Self::particle_velocity(t, rng, pos, scale);
+        let mut vel = Self::particle_velocity(t, rng, pos);
+        for (v, k) in vel.iter_mut().zip(s.vel_coeff) {
+            *v *= k * (0.5 + scale / 2.0);
+        }
         if !s.identity {
             if s.first_pos {
                 s.last_pos = s.pos;
@@ -1095,7 +1117,9 @@ impl ParticleSystems {
                     && s.master.is_none()
                 {
                     if s.burst_delay_left == 0 {
-                        let count = t.burst_count.value(&mut self.rng).trunc().max(0.0) as usize;
+                        // `count *= m_countCoeff` on the whole count.
+                        let whole = t.burst_count.value(&mut self.rng).trunc().max(0.0);
+                        let count = (whole * s.count_coeff) as usize;
                         for i in 0..count {
                             let info = Self::particle_info(
                                 t,
