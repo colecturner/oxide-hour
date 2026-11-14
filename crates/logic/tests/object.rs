@@ -4440,6 +4440,7 @@ fn a_transport_makes_its_payload_inside_at_its_first_update() {
             containing: false,
             door_close_countdown: 0,
             which_exit_path: 1,
+            passengers_allowed_to_fire_set: false,
         }
     );
     // Its rifle (not its knife) arms the transport.
@@ -4687,6 +4688,7 @@ fn an_overlord_makes_its_payload_inside_its_constructor() {
             containing: false,
             door_close_countdown: 0,
             which_exit_path: 1,
+            passengers_allowed_to_fire_set: false,
         }
     );
     let turret = &list.objects[1];

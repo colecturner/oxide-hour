@@ -102,6 +102,11 @@ pub struct TransportContain {
     /// `m_doorCloseCountdown` and `m_whichExitPath`.
     pub door_close_countdown: u32,
     pub which_exit_path: i32,
+    /// `OpenContain::setPassengerAllowedToFire(TRUE)` has run (a
+    /// `PassengersFireUpgrade`): `m_passengerAllowedToFire`, copied from
+    /// the template's `PassengersAllowedToFire` at construction, is now
+    /// true whatever the template says.
+    pub passengers_allowed_to_fire_set: bool,
 }
 
 impl Default for TransportContain {
@@ -120,6 +125,7 @@ impl Default for TransportContain {
             which_exit_path: 1,
             frame_exit_not_busy: 0,
             containing: false,
+            passengers_allowed_to_fire_set: false,
         }
     }
 }
@@ -351,6 +357,41 @@ pub(crate) fn contain_module_data<'a>(
     })
 }
 
+/// The contain state whose `m_passengerAllowedToFire` an upgrade can set:
+/// a transport's, an overlord's or a Helix's, and a garrison's own
+/// `OpenContain` part.
+fn upgradable_contain(object: &crate::object::Object) -> Option<&TransportContain> {
+    object.modules.iter().find_map(|m| match &m.state {
+        ModuleState::Transport(c) | ModuleState::Overlord(c) => Some(&**c),
+        ModuleState::Garrison(g) => Some(&g.contain),
+        _ => None,
+    })
+}
+
+fn passengers_allowed_to_fire_set(list: &ObjectList, container: usize) -> bool {
+    upgradable_contain(&list.objects[container]).is_some_and(|c| c.passengers_allowed_to_fire_set)
+}
+
+/// `PassengersFireUpgrade::upgradeImplementation`: the object's contain
+/// module's `setPassengerAllowedToFire(TRUE)`
+/// (`reference/community-OpenContain.h:163`). Containers whose state is not
+/// ported keep their template's flag.
+pub(crate) fn set_passenger_allowed_to_fire(list: &mut ObjectList, object: usize) {
+    for m in &mut list.objects[object].modules {
+        match &mut m.state {
+            ModuleState::Transport(c) | ModuleState::Overlord(c) => {
+                c.passengers_allowed_to_fire_set = true;
+                return;
+            }
+            ModuleState::Garrison(g) => {
+                g.contain.passengers_allowed_to_fire_set = true;
+                return;
+            }
+            _ => {}
+        }
+    }
+}
+
 /// `OpenContain::isPassengerAllowedToFire` with its overrides, for a
 /// passenger or, with `None`, anyone: `TransportContain` lets only
 /// infantry, or asks an overlord-style container it rides on; an overlord
@@ -358,8 +399,8 @@ pub(crate) fn contain_module_data<'a>(
 /// helix does, which lets its own portable structure and infantry. A
 /// garrison always does unless subdued; the other containers ask
 /// only `OpenContain`'s flag and, nested, the outer container, as do these
-/// after their own tests. The `PassengersFireUpgrade` that sets the flag is
-/// not ported.
+/// after their own tests. The flag is the template's, or true once a
+/// `PassengersFireUpgrade` has set it ([`set_passenger_allowed_to_fire`]).
 pub(crate) fn is_passenger_allowed_to_fire(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -429,7 +470,7 @@ pub(crate) fn is_passenger_allowed_to_fire(
             return is_passenger_allowed_to_fire(list, ctx, outer, passenger);
         }
     }
-    if !open.passengers_allowed_to_fire {
+    if !open.passengers_allowed_to_fire && !passengers_allowed_to_fire_set(list, container) {
         return Ok(false);
     }
     match nested {

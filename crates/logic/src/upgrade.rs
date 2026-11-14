@@ -306,6 +306,14 @@ fn upgrade_implementation(
             crate::frame_updates::extend_power_plant_rods(list, ctx, object, true);
             return Ok(());
         }
+        // `PassengersFireUpgrade::upgradeImplementation`: the contain lets
+        // its passengers fire.
+        if ctx.things.templates[list.objects[object].template].behavior_modules[i].name
+            == b"PassengersFireUpgrade"
+        {
+            crate::contain::set_passenger_allowed_to_fire(list, object);
+            return Ok(());
+        }
         // `StealthUpgrade::upgradeImplementation`: the object gains
         // `CAN_STEALTH`, which its (already awake) `StealthUpdate` notices
         // on its next update. A `SPAWNS_ARE_THE_WEAPONS` spawner gives the

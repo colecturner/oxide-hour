@@ -2,7 +2,9 @@
 // passengers join the attack. A rider with no victim of its own gets the
 // Chinook's victim with `aiAttackObject(victim, 999, CMD_FROM_AI)`; a rider
 // already attacking is left alone, and `PassengersAllowedToFire = No` stops
-// the loop entirely.
+// the loop entirely, until a `PassengersFireUpgrade` sets the flag
+// (`OpenContain::setPassengerAllowedToFire(TRUE)`), as the Battle Bunker
+// upgrade does for the Infantry General's Helix in Golden.
 use iron_dunes_core::dict::{Dict, DictValue};
 use iron_dunes_core::random::Random;
 use iron_dunes_data::GameData;
@@ -18,6 +20,7 @@ use iron_dunes_logic::object::{
 use iron_dunes_logic::player::{NewGameContext, PlayerList, Relationship};
 use iron_dunes_logic::team::TeamFactory;
 use iron_dunes_logic::terrain::Terrain;
+use iron_dunes_logic::upgrade::on_build_complete;
 use iron_dunes_logic::{partition, pathfind};
 use iron_dunes_map::height_map::WorldHeightMap;
 use iron_dunes_map::sides::{SidesInfo, SidesList};
@@ -26,6 +29,8 @@ const OBJECTS: &str = "\
 PlayerTemplate FactionAmerica
   Side = America
   PlayableSide = Yes
+End
+Upgrade Upgrade_BattleBunker
 End
 Locomotor Legs
   Surfaces = GROUND
@@ -125,6 +130,47 @@ Object SilentAirlifter
   Geometry = CYLINDER
   GeometryMajorRadius = 5
 End
+Object BunkerAirlifter
+  KindOf = VEHICLE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 10
+  End
+  Behavior = ChinookAIUpdate ModuleTag_AI
+    MaxBoxes = 2
+    SupplyWarehouseActionDelay = 3
+    SupplyWarehouseScanDistance = 300
+  End
+  Behavior = TransportContain ModuleTag_Contain
+    ContainMax = 2
+    Slots = 2
+    AllowInsideKindOf = INFANTRY
+    PassengersAllowedToFire = No
+  End
+  Behavior = PassengersFireUpgrade ModuleTag_Bunker
+    TriggeredBy = Upgrade_BattleBunker
+  End
+  Behavior = InstantDeathBehavior ModuleTag_Die
+  End
+  Locomotor = SET_NORMAL Rotor
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5
+End
+Object BunkerLab
+  KindOf = STRUCTURE IMMOBILE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Behavior = GrantUpgradeCreate ModuleTag_Grant
+    UpgradeToGrant = Upgrade_BattleBunker
+  End
+  Geometry = BOX
+  GeometryMajorRadius = 10
+End
 ";
 
 fn with_game<F>(f: F)
@@ -132,6 +178,7 @@ where
     F: for<'a> FnOnce(&mut ObjectList, &mut NewObjectContext<'a>, usize, usize),
 {
     let mut data = GameData::default();
+    data.init_upgrade_center();
     data.load_ini(OBJECTS.as_bytes(), LoadType::Overwrite, None)
         .unwrap();
     let mut keys = std::mem::take(&mut data.name_keys);
@@ -434,5 +481,48 @@ fn a_rider_with_a_victim_keeps_it() {
             "a rider with its own victim is not retargeted"
         );
         assert_eq!(attack_goal(list, busy), None);
+    });
+}
+
+#[test]
+fn a_passengers_fire_upgrade_lets_the_riders_join_the_attack() {
+    with_game(|list, ctx, human, computer| {
+        let team = ctx.players.players[human].default_team.unwrap();
+        let enemy_team = ctx.players.players[computer].default_team.unwrap();
+        let chinook = spawn(list, ctx, b"BunkerAirlifter", team, [100.0, 100.0, 0.0]);
+        let rider = spawn(list, ctx, b"Trooper", team, [100.0, 100.0, 0.0]);
+        let enemy = spawn(list, ctx, b"Trooper", enemy_team, [160.0, 100.0, 0.0]);
+        let lab = spawn(list, ctx, b"BunkerLab", team, [400.0, 300.0, 0.0]);
+        contain(list, ctx, chinook, rider);
+        let enemy_id = list.objects[enemy].id;
+        // The player's upgrade completes and the transport's
+        // `PassengersFireUpgrade` overrides `PassengersAllowedToFire = No`.
+        on_build_complete(list, lab, ctx).unwrap();
+        run_after_idle_init_until_the_rider_attacks(list, ctx, chinook, rider, enemy_id);
+
+        assert_eq!(
+            current_victim(list, rider),
+            enemy_id,
+            "the upgraded transport's rider takes its victim"
+        );
+        assert_eq!(attack_goal(list, rider), Some(enemy_id));
+        assert_eq!(list.objects[rider].contained_by, Some(chinook));
+    });
+}
+
+#[test]
+fn without_its_upgrade_the_bunker_transport_keeps_its_riders_quiet() {
+    with_game(|list, ctx, human, computer| {
+        let team = ctx.players.players[human].default_team.unwrap();
+        let enemy_team = ctx.players.players[computer].default_team.unwrap();
+        let chinook = spawn(list, ctx, b"BunkerAirlifter", team, [100.0, 100.0, 0.0]);
+        let rider = spawn(list, ctx, b"Trooper", team, [100.0, 100.0, 0.0]);
+        let enemy = spawn(list, ctx, b"Trooper", enemy_team, [160.0, 100.0, 0.0]);
+        contain(list, ctx, chinook, rider);
+        let enemy_id = list.objects[enemy].id;
+        run_after_idle_init_until_the_rider_attacks(list, ctx, chinook, rider, enemy_id);
+
+        assert_eq!(current_victim(list, rider), INVALID_ID);
+        assert_eq!(attack_goal(list, rider), None);
     });
 }

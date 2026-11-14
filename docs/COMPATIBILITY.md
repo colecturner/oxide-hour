@@ -9709,6 +9709,43 @@ validation are not ported.
      57500 (recorded 57534), new **59000** (recorded 59034). 366648 and
      00-03-45 still complete (13501 and 20866 frames). Window bgold-rng57400
      now matches through 57504.
+330. A PassengersFireUpgrade lets a container's passengers fire.
+     `PassengersFireUpgrade::upgradeImplementation` calls the contain's
+     `setPassengerAllowedToFire(TRUE)`
+     (`reference/community-OpenContain.h:163`). That overrides
+     `m_passengerAllowedToFire`, which `OpenContain`'s constructor copies
+     from `PassengersAllowedToFire` (`community-OpenContain.cpp:145`). The
+     port never ported this upgrade, so `is_passenger_allowed_to_fire` only
+     read the template flag. In Golden, the Infantry General's Helix
+     (`Infa_ChinaVehicleHelix`, set to `PassengersAllowedToFire = No`) has
+     `Upgrade_Infa_ChinaHelixBattleBunker`. At 94273 player 7's
+     MSG_DO_ATTACK_OBJECT sends Helix 39787 against FakeGLABarracks 31203.
+     In retail, the Chinook passenger loop orders its 8 infantry to attack.
+     Their attacks enter idle, which costs 8 AIStates.cpp:1333 draws
+     (another 8 come at 94276). In the port, the riders stayed quiet.
+     Change `TransportContain` gets a new runtime flag,
+     `passengers_allowed_to_fire_set`. `TransportContain` is the state for
+     transport, overlord and Helix containers, and for a garrison's
+     `OpenContain` part. `upgrade_implementation` handles
+     `PassengersFireUpgrade` by setting the flag
+     (`contain::set_passenger_allowed_to_fire`).
+     `is_passenger_allowed_to_fire` accepts the template flag or the runtime
+     flag. Test: `chinook_passenger_attack.rs` has two new tests on a
+     `PassengersAllowedToFire = No` transport with a
+     `PassengersFireUpgrade`:
+     **`a_passengers_fire_upgrade_lets_the_riders_join_the_attack`:** fails
+     without the fix.
+     **`without_its_upgrade_the_bunker_transport_keeps_its_riders_quiet`:**
+     the control case. `object.rs` has two struct literals that now name the
+     new field. Results: **Golden:** first mismatch moves from 94300
+     (recorded 94326) to 96700 (recorded 96732). The 94200-94304 window
+     matches retail in both draws and transforms. **Other replays:** 366648
+     matches through all 134 CRC checks and 00-03-45 through all 208.
+     **Checks:** fmt, workspace Clippy (`-D warnings`) and the release logic
+     suite pass. The patch (`git diff HEAD~1 HEAD`) touches only contain.rs,
+     upgrade.rs and the two test files. It does not depend on AS6 and
+     applies cleanly to origin/main b87ce59. The Golden numbers above were
+     measured with AS6 included.
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from
