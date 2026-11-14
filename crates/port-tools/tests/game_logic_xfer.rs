@@ -48,6 +48,7 @@ fn save_block(frame: &mut LiveFrame<'_, '_>) -> io::Result<(Vec<u8>, BTreeSet<Ve
         list: frame.list,
         ctx: frame.ctx,
         triggers: frame.triggers,
+        waypoints: frame.waypoints,
         campaign: &mut CampaignBlock::default(),
         rank_points_to_add: 0,
     })
@@ -121,6 +122,7 @@ fn reload_block(frame: &mut LiveFrame<'_, '_>) -> io::Result<(usize, BTreeSet<Ve
     let (saved, missing) = save_block(frame)?;
     let caves = frame.list.cave_trackers.len();
     let before = frame.list.clone();
+    let teams_before = frame.ctx.teams.clone();
 
     frame.ctx.frame = 0;
     frame.ctx.players.scoring_enabled = !frame.ctx.players.scoring_enabled;
@@ -133,11 +135,15 @@ fn reload_block(frame: &mut LiveFrame<'_, '_>) -> io::Result<(usize, BTreeSet<Ve
     list.control_bar_overrides.clear();
     list.superweapon_restriction = 0xbeef;
     scramble_objects(list);
+    for team in &mut frame.ctx.teams.teams {
+        team.members.clear();
+    }
 
     let mut state = GameState {
         list: frame.list,
         ctx: frame.ctx,
         triggers: frame.triggers,
+        waypoints: frame.waypoints,
         campaign: &mut CampaignBlock::default(),
         rank_points_to_add: -1,
     };
@@ -164,7 +170,41 @@ fn reload_block(frame: &mut LiveFrame<'_, '_>) -> io::Result<(usize, BTreeSet<Ve
             &b[from..(at + 200).min(b.len())]
         );
     }
-    assert!(before == *frame.list, "the list differs after the load");
+    if before != *frame.list {
+        let (a, b) = (format!("{before:?}"), format!("{:?}", frame.list));
+        let at = a
+            .bytes()
+            .zip(b.bytes())
+            .position(|(x, y)| x != y)
+            .unwrap_or(0);
+        let from = at.saturating_sub(300);
+        let field = a[..at]
+            .rfind(": ")
+            .map_or(0, |i| a[..i].rfind(", ").unwrap_or(0));
+        panic!(
+            "the list differs after the load near {}:\nwas  ...{}\nnow  ...{}",
+            &a[field..(field + 60).min(a.len())],
+            &a[from..(at + 100).min(a.len())],
+            &b[from..(at + 100).min(b.len())]
+        );
+    }
+    if teams_before != *frame.ctx.teams {
+        let (a, b) = (
+            format!("{teams_before:?}"),
+            format!("{:?}", frame.ctx.teams),
+        );
+        let at = a
+            .bytes()
+            .zip(b.bytes())
+            .position(|(x, y)| x != y)
+            .unwrap_or(0);
+        let from = at.saturating_sub(300);
+        panic!(
+            "the teams differ after the load:\nwas  ...{}\nnow  ...{}",
+            &a[from..(at + 100).min(a.len())],
+            &b[from..(at + 100).min(b.len())]
+        );
+    }
     assert_eq!(
         save_block(frame)?.0,
         saved,

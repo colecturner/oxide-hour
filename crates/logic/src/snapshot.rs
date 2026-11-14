@@ -8,9 +8,11 @@
 //! blocks hold, and what a LAN game sends a desynced peer to resync.
 //!
 //! [`save`] writes retail's block framing (each block's name, then its
-//! data in a sized block, then `SG_EOF`): `CHUNK_GameLogic` in retail's
-//! layout, then the port's own `CHUNK_IronDunesObjects` with what retail's
-//! layout does not carry. [`load`] reads the blocks it knows and skips
+//! data in a sized block, then `SG_EOF`): `CHUNK_TeamFactory`,
+//! `CHUNK_GameLogic` and `CHUNK_Partition` in retail's layouts and order,
+//! then the port's own `CHUNK_IronDunesObjects` and `CHUNK_IronDunesLogic`
+//! with what retail's layouts do not carry. The port's blocks come last,
+//! so a load restores them over what retail's loads reset. [`load`] reads the blocks it knows and skips
 //! the others, as `GameState::xferSaveData` does.
 //!
 //! The snapshot grows subsystem by subsystem (players, AI, partition,
@@ -23,13 +25,81 @@ use crate::object::{NewObjectContext, ObjectList};
 use crate::object_xfer::{invalid, xfer_object_extras, ObjectsSnapshot};
 use iron_dunes_core::xfer::{Snapshot, Xfer, XferLoad, XferMode, XferSave};
 use iron_dunes_map::polygon_trigger::PolygonTrigger;
+use iron_dunes_map::terrain_logic::Waypoint;
 use std::collections::BTreeSet;
 use std::io::{self, Cursor};
 
 /// The end of the blocks.
 const EOF_BLOCK: &[u8] = b"SG_EOF";
+const TEAM_FACTORY_BLOCK: &[u8] = b"CHUNK_TeamFactory";
 const GAME_LOGIC_BLOCK: &[u8] = b"CHUNK_GameLogic";
+const PARTITION_BLOCK: &[u8] = b"CHUNK_Partition";
 const OBJECTS_BLOCK: &[u8] = b"CHUNK_IronDunesObjects";
+const LOGIC_BLOCK: &[u8] = b"CHUNK_IronDunesLogic";
+
+/// What the port keeps of the logic as a whole that retail's layouts do
+/// not carry, version 1:
+/// - the partition manager's `m_updatedSinceLastReset`, which retail's
+///   load clears though the game that saved had it set;
+/// - which teams have their `m_shouldAttemptGenericScript` flags made: the
+///   team factory's load makes every team's, where the port makes them on
+///   first use (a team without them has them all set);
+/// - each team prototype's production condition script as found, and the
+///   frame it is next evaluated at, which retail keeps in the script's
+///   copy and loses on a load.
+fn xfer_logic_extras(
+    xfer: &mut dyn Xfer,
+    list: &mut ObjectList,
+    teams: &mut crate::team::TeamFactory,
+) -> io::Result<()> {
+    crate::object_xfer::version(xfer, 1)?;
+    xfer.xfer_bool(&mut list.partition.updated_since_last_reset)?;
+    let mut made: Vec<u32> = list
+        .team_generic_script_attempted
+        .keys()
+        .map(|&t| t as u32)
+        .collect();
+    let mut count = made.len() as u32;
+    xfer.xfer_unsigned_int(&mut count)?;
+    if xfer.mode() == XferMode::Load {
+        made = vec![0; count as usize];
+    }
+    for team in &mut made {
+        xfer.xfer_unsigned_int(team)?;
+    }
+    if xfer.mode() == XferMode::Load {
+        let made: BTreeSet<usize> = made.into_iter().map(|t| t as usize).collect();
+        let flags = &mut list.team_generic_script_attempted;
+        flags.retain(|team, _| made.contains(team));
+        for team in made {
+            flags
+                .entry(team)
+                .or_insert([true; crate::team::MAX_GENERIC_SCRIPTS]);
+        }
+    }
+    let mut prototypes = teams.prototypes.len() as u32;
+    xfer.xfer_unsigned_int(&mut prototypes)?;
+    if prototypes as usize != teams.prototypes.len() {
+        return Err(invalid("the extras' team prototypes are not the factory's"));
+    }
+    for proto in &mut teams.prototypes {
+        let mut found = proto.production_condition_script.is_some();
+        xfer.xfer_bool(&mut found)?;
+        xfer.xfer_unsigned_int(&mut proto.production_condition_frame)?;
+        if xfer.mode() == XferMode::Load {
+            proto.production_condition_script = if found {
+                let name = proto.template.production_condition.clone();
+                Some(
+                    crate::script_engine::find_script_by_name(list, &name)
+                        .ok_or_else(|| invalid("a production condition script is gone"))?,
+                )
+            } else {
+                None
+            };
+        }
+    }
+    Ok(())
+}
 
 /// The game a snapshot is taken of or loaded into.
 pub struct GameState<'a, 'c> {
@@ -37,6 +107,8 @@ pub struct GameState<'a, 'c> {
     pub ctx: &'a mut NewObjectContext<'c>,
     /// The map's polygon triggers.
     pub triggers: &'a [PolygonTrigger],
+    /// The map's waypoints.
+    pub waypoints: &'a [Waypoint],
     /// `TheCampaignManager`, which the client keeps.
     pub campaign: &'a mut dyn Snapshot,
     /// `m_rankPointsToAddAtGameStart`.
@@ -77,6 +149,13 @@ pub fn save_reporting(state: &mut GameState<'_, '_>) -> io::Result<(Vec<u8>, BTr
     let mut extras = GameLogicExtras {
         rank_points_to_add: state.rank_points_to_add,
     };
+    block(&mut xfer, TEAM_FACTORY_BLOCK, |x| {
+        state
+            .ctx
+            .teams
+            .xfer(x, state.list, state.waypoints)
+            .map(drop)
+    })?;
     block(&mut xfer, GAME_LOGIC_BLOCK, |x| {
         xfer_game_logic(
             x,
@@ -89,8 +168,12 @@ pub fn save_reporting(state: &mut GameState<'_, '_>) -> io::Result<(Vec<u8>, BTr
         )
         .map(drop)
     })?;
+    block(&mut xfer, PARTITION_BLOCK, |x| state.list.partition.xfer(x))?;
     block(&mut xfer, OBJECTS_BLOCK, |x| {
         xfer_object_extras(x, state.list, state.ctx)
+    })?;
+    block(&mut xfer, LOGIC_BLOCK, |x| {
+        xfer_logic_extras(x, state.list, state.ctx.teams)
     })?;
     xfer.xfer_ascii_string(&mut EOF_BLOCK.to_vec())?;
     Ok((xfer.into_inner().into_inner(), objects.missing))
@@ -107,6 +190,7 @@ pub fn load(state: &mut GameState<'_, '_>, bytes: &[u8]) -> io::Result<LoadRepor
         rank_points_to_add: state.rank_points_to_add,
     };
     let mut pending = None;
+    let mut team_members = Vec::new();
     let mut extras_loaded = false;
     loop {
         let mut name = Vec::new();
@@ -116,6 +200,14 @@ pub fn load(state: &mut GameState<'_, '_>, bytes: &[u8]) -> io::Result<LoadRepor
         }
         let size = xfer.begin_block()?;
         match name.as_slice() {
+            TEAM_FACTORY_BLOCK => {
+                team_members = state
+                    .ctx
+                    .teams
+                    .xfer(&mut xfer, state.list, state.waypoints)?;
+            }
+            PARTITION_BLOCK => state.list.partition.xfer(&mut xfer)?,
+            LOGIC_BLOCK => xfer_logic_extras(&mut xfer, state.list, state.ctx.teams)?,
             GAME_LOGIC_BLOCK => {
                 pending = Some(xfer_game_logic(
                     &mut xfer,
@@ -146,6 +238,9 @@ pub fn load(state: &mut GameState<'_, '_>, bytes: &[u8]) -> io::Result<LoadRepor
         return Err(invalid("a snapshot without CHUNK_IronDunesObjects"));
     }
     objects.load_post_process(state.list)?;
+    for p in team_members {
+        state.ctx.teams.teams[p.team].load_post_process(state.list, &p.member_ids)?;
+    }
     game_logic_load_post_process(pending, state.list)?;
     state.rank_points_to_add = extras.rank_points_to_add;
     report.missing = std::mem::take(&mut objects.missing);

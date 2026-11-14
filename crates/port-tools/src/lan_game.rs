@@ -676,6 +676,7 @@ where
                         map_name: started.map_name.as_bytes(),
                         map_file: started.map_file,
                         triggers: started.triggers,
+                        waypoints: started.waypoints,
                     };
                     let mut frame = LanFrame {
                         idle: false,
