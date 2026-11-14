@@ -90,6 +90,8 @@ struct MapData {
     ground: f32,
     /// The camera's height above `ground`, if not `MaxCameraHeight`.
     height: Option<f32>,
+    /// The tactical view's share of the window's height.
+    view_height: f32,
     lights: ObjectLights,
 }
 
@@ -823,6 +825,9 @@ fn run_logic(
                 start: start_xy,
                 ground,
                 height,
+                // `ShowControlBar`: the tactical view stops at 80% of the
+                // screen's height while the control bar shows.
+                view_height: if args.retail_view { 0.8 } else { 1.0 },
                 lights: object_lights(map),
             });
             let _ = proxy.send_event(());
@@ -999,6 +1004,8 @@ struct Camera {
     yaw: f32,
     pitch: f32,
     ground: f32,
+    /// The tactical view's share of the window's height, from its top.
+    view_height: f32,
 }
 
 impl Camera {
@@ -1009,6 +1016,7 @@ impl Camera {
             height: height.or(map.height).unwrap_or(map.camera.max_height),
             yaw: map.camera.yaw.to_radians(),
             pitch: map.camera.pitch.to_radians(),
+            view_height: map.view_height,
         }
     }
 
@@ -1024,13 +1032,32 @@ impl Camera {
         ]
     }
 
-    fn view_proj(&self, aspect: f32, ground: f32) -> [f32; 16] {
+    /// The projection for a `width` by `height` window. A tactical view
+    /// shorter than the window (`W3DView::setHeight`) keeps the 50 degree
+    /// horizontal field of view over its own aspect ratio and is drawn in
+    /// the window's top rows (its viewport).
+    fn view_proj(&self, width: u32, height: u32, ground: f32) -> [f32; 16] {
         let eye = self.eye(ground);
         let target = [self.target[0], self.target[1], ground];
         let view = look_at(eye, target, [0.0, 0.0, 1.0]);
         let far = (self.height * 30.0).max(5000.0);
-        let proj = perspective(50f32.to_radians(), aspect, 2.0, far);
-        mul(&proj, &view)
+        let window = height.max(1) as f32;
+        let rows = if self.view_height < 1.0 {
+            // `(Int)(TheDisplay->getHeight() * 0.80f)`.
+            (window * self.view_height).floor().max(1.0)
+        } else {
+            window
+        };
+        let proj = perspective(50f32.to_radians(), width as f32 / rows, 2.0, far);
+        // The viewport: clip y in -1..1 to the top `rows` of the window.
+        let share = rows / window;
+        let mut viewport = [0.0; 16];
+        viewport[0] = 1.0;
+        viewport[5] = share;
+        viewport[13] = 1.0 - share;
+        viewport[10] = 1.0;
+        viewport[15] = 1.0;
+        mul(&viewport, &mul(&proj, &view))
     }
 
     /// The camera's right and up directions in the world.
@@ -1168,7 +1195,7 @@ impl App {
             camera.yaw += 1.5 * dt;
         }
         let (w, h) = renderer.size();
-        let view_proj = camera.view_proj(w as f32 / h.max(1) as f32, camera.ground);
+        let view_proj = camera.view_proj(w, h, camera.ground);
         let (right, up) = camera.axes(camera.ground);
         renderer.set_camera_axes(right, up);
         let pivot = [camera.target[0], camera.target[1], camera.ground];
