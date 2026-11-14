@@ -7,7 +7,6 @@
 //! same `GameMessage`s a replay records. A hover over the world is
 //! evaluated the same way without a message, for the cursor's hint.
 
-use crate::hud::HudFrame;
 use crate::responses::Voice;
 use iron_dunes_data::command::{CommandButton, GUI_COMMAND_NAMES};
 use iron_dunes_data::special_power::SPECIAL_POWER_NAMES;
@@ -927,36 +926,6 @@ pub fn run_clicks(
         .and_then(|h| evaluate(list, ctx, player, &h, false).ok())
         .map_or(Hint::Nothing, |o| o.hint);
     (messages, events, hint)
-}
-
-/// The cursor's hint beside the mouse, and the mode a button left.
-pub fn draw_hint(frame: &mut HudFrame, cursor: [f32; 2], hint: Hint, mode: Option<&str>) {
-    let mut y = cursor[1] + 18.0;
-    for (text, colour) in [
-        (mode.map(|m| format!("[{m}]")), [0.6, 0.85, 1.0, 1.0]),
-        (
-            (hint != Hint::Nothing).then(|| hint.label().to_owned()),
-            if hint == Hint::Invalid {
-                [1.0, 0.45, 0.4, 1.0]
-            } else {
-                [1.0, 1.0, 0.7, 1.0]
-            },
-        ),
-    ] {
-        let Some(text) = text else {
-            continue;
-        };
-        let w = HudFrame::text_width(&text, 1.0);
-        frame.rect(
-            cursor[0] + 14.0,
-            y - 2.0,
-            w + 6.0,
-            12.0,
-            [0.0, 0.0, 0.0, 0.7],
-        );
-        frame.text(cursor[0] + 17.0, y, 1.0, &text, colour);
-        y += 13.0;
-    }
 }
 
 #[cfg(test)]

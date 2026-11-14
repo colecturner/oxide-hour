@@ -4853,7 +4853,7 @@ impl App {
         }
     }
 
-    /// The frame's boxes plus the selection rings and the drag box.
+    /// The frame's boxes plus the rally paths and the drag box.
     fn overlay_boxes(&self) -> Vec<BoxInstance> {
         let Some(latest) = &self.latest else {
             return Vec::new();
@@ -4875,14 +4875,8 @@ impl App {
                 }
             }
         }
-        for o in latest
-            .objects
-            .iter()
-            .filter(|o| latest.selected.contains(&o.id))
-        {
-            let radius = (o.radius * 1.1).max(6.0);
-            ring(&mut boxes, o.position, radius, [0.2, 1.0, 0.3]);
-        }
+        // Retail marks a selected object with its health bar
+        // (`Drawable::drawIconUI`) and no ring on the ground.
         if let Some(a) = self.drag {
             let b = self.cursor;
             if (a[0] - b[0]).abs() + (a[1] - b[1]).abs() > 6.0 {
@@ -5225,13 +5219,9 @@ impl App {
                 chrome.as_deref(),
             );
         }
-        let over_hud = controlbar::hit(&self.layout, self.cursor).is_some()
-            || self.generals.hit(self.cursor).is_some();
+        // Retail shows the hint and a button's mode with the cursor alone
+        // (`InGameUI::updateCursor`), never as text beside it.
         let input = self.script_ui.input_enabled;
-        if !over_hud && self.placement.is_none() && input {
-            let mode = self.gui_command.as_ref().map(|(_, label)| label.as_str());
-            context::draw_hint(&mut frame, self.cursor, latest.hint, mode);
-        }
         // `Mouse::drawTooltip` for the moused-over object.
         if let Some(tip) = latest.tip.as_ref().filter(|t| Some(t.id) == moused_over) {
             if self.placement.is_none() && input {
