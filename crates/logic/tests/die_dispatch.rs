@@ -102,6 +102,21 @@ Object TestVehicle
   Geometry = CYLINDER
   GeometryMajorRadius = 5
 End
+Object TestVeteranVehicle
+  KindOf = VEHICLE
+  IsTrainable = Yes
+  ExperienceValue = 5 5 5 5
+  ExperienceRequired = 0 40 80 160
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Locomotor = SET_NORMAL Legs
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5
+End
 Object TestBike
   KindOf = VEHICLE CLIFF_JUMPER
   Body = ActiveBody ModuleTag_Body
@@ -552,6 +567,41 @@ fn a_neutron_blast_kills_infantry_and_unmans_vehicles() {
         assert!(!list.objects[airborne].effectively_dead);
         assert_eq!(list.objects[airborne].disabled_mask, 0);
         assert_eq!(list.objects[airborne].team, computer_team);
+    });
+}
+
+#[test]
+fn a_neutron_blast_takes_an_unmanned_vehicles_veterancy() {
+    with_game(|list, ctx, human_team, computer_team| {
+        let shell = spawn(
+            list,
+            ctx,
+            b"TestNeutronShell",
+            human_team,
+            [100.0, 100.0, 0.0],
+        );
+        let vehicle = spawn(
+            list,
+            ctx,
+            b"TestVeteranVehicle",
+            computer_team,
+            [100.0, 110.0, 0.0],
+        );
+        iron_dunes_logic::object::set_veterancy_level(list, vehicle, 1, ctx).unwrap();
+        list.objects[vehicle].experience = 45;
+        assert_eq!(list.objects[vehicle].veterancy_level, 1);
+        iron_dunes_logic::partition::update(list, ctx).unwrap();
+
+        attempt_damage(list, ctx, shell, &lethal("NORMAL")).unwrap();
+
+        // `setDisabled(DISABLED_UNMANNED)` clears the pilot's veterancy with
+        // `setExperienceAndLevel(0, FALSE)`, whichever way he dies. Retail
+        // crafted f5: GLA Scorpion 16690 drops from veteran with 45 points to
+        // regular, and its health from 2.49997 to 2.08331, at frame 36487
+        // when a neutron shell lands.
+        assert_ne!(list.objects[vehicle].disabled_mask & (1 << 5), 0);
+        assert_eq!(list.objects[vehicle].veterancy_level, 0);
+        assert_eq!(list.objects[vehicle].experience, 0);
     });
 }
 

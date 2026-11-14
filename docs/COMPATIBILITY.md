@@ -9652,6 +9652,17 @@ validation are not ported.
      calls `ai::moving::wake_up_now` after the clear. Test:
      `reinforcement_join_team::joining_a_team_wakes_a_sleeping_reinforcement`.
      It fails without the fix (left 14, right 1).
+327. f5 36487: matches all 37386 frames. A NeutronBlast unmanned the GLA
+     Scorpion 16690. Retail then zeroed its experience (45 to 0) and dropped
+     its veterancy, so its health went from 2.49997 to 2.08331. In retail
+     this happens in `Object::setDisabledUntil(DISABLED_UNMANNED)`, for any
+     non-drone. A carbomb scores the kill for its last damager and dies.
+     Otherwise the object gets `setExperienceAndLevel(0)` and AutoHeal
+     `undoUpgrade`. The port did this only in `body.rs` `kill_pilot`. The
+     block is now moved to `properties.rs` `unmanned_losses`, which
+     `set_disabled_until` calls. The `kill_pilot` copy is removed. Test:
+     `die_dispatch::a_neutron_blast_takes_an_unmanned_vehicles_veterancy`.
+     It fails without the fix.
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from

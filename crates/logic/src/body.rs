@@ -15,9 +15,7 @@ use crate::object::{NewObjectContext, Object, ObjectList};
 use iron_dunes_data::armor::{ArmorStore, DAMAGE_TYPE_NAMES};
 use iron_dunes_data::global_data::GlobalData;
 use iron_dunes_data::module::{ActiveBodyModuleData, ModuleData, MODULEINTERFACE_DAMAGE};
-use iron_dunes_data::thing::{
-    ArmorTemplateSet, GeometryInfo, ThingTemplate, GEOMETRY_NAMES, WEAPON_SET_NAMES,
-};
+use iron_dunes_data::thing::{ArmorTemplateSet, GeometryInfo, ThingTemplate, GEOMETRY_NAMES};
 use std::io;
 
 /// `BodyDamageType`.
@@ -1183,64 +1181,6 @@ fn kill_pilot(
     // player before idling it and making it neutral
     // (`reference/ea-ActiveBody.cpp:427`).
     crate::dispatch::selection::deselect_object_from_all_players(list, ctx, object);
-    // `Object::setDisabledUntil(DISABLED_UNMANNED)` on a non-drone: a
-    // carbomb has a dead-man's trigger; otherwise the vehicle loses its
-    // veterancy and any auto-heal upgrade.
-    if !is_kind_of(
-        &ctx.things.templates[list.objects[object].template],
-        "DRONE",
-    ) {
-        let carbomb = 1u32
-            << WEAPON_SET_NAMES
-                .iter()
-                .position(|&name| name == "CARBOMB")
-                .expect("a weapon set");
-        let thing = &ctx.things.templates[list.objects[object].template];
-        let is_carbomb = crate::object::find_weapon_template_set(thing, carbomb)
-            .is_some_and(|set| thing.weapon_sets[set].conditions & u128::from(carbomb) != 0);
-        if is_carbomb {
-            let last_source = match list.objects[object]
-                .body
-                .map(|module| &list.objects[object].modules[module].state)
-            {
-                Some(ModuleState::ActiveBody(body)) => body.last_damage_source,
-                _ => crate::object::INVALID_ID,
-            };
-            if let Some(sniper) = list.find(last_source) {
-                crate::death::score_the_kill(list, ctx, sniper, object)?;
-            }
-            crate::death::kill(list, ctx, object)?;
-        } else {
-            // `ExperienceTracker::setExperienceAndLevel(0, FALSE)` clears
-            // the points even when the vehicle is already at the first
-            // level; an untrainable one ignores the request. The level
-            // helper keeps a level's minimum experience, so zero the points
-            // around it to match the original's unconditional assignment.
-            if ctx.things.templates[list.objects[object].template].is_trainable {
-                list.objects[object].experience = 0;
-                crate::object::set_veterancy_level(list, object, 0, ctx)?;
-                list.objects[object].experience = 0;
-            }
-            // `AutoHealBehavior::undoUpgrade`: the first one stops being
-            // active and its next heal is unbounded.
-            let auto_heal = list.objects[object]
-                .modules
-                .iter()
-                .position(|m| matches!(m.state, ModuleState::AutoHeal { .. }));
-            if let Some(module) = auto_heal {
-                let m = &mut list.objects[object].modules[module];
-                if let ModuleState::AutoHeal {
-                    soonest_heal_frame, ..
-                } = &mut m.state
-                {
-                    *soonest_heal_frame = 0;
-                }
-                if let Some(upgrade) = m.upgrade.as_mut() {
-                    upgrade.executed = false;
-                }
-            }
-        }
-    }
     if crate::pathfind::ai_module(list, object).is_some() {
         crate::ai_player::ai_idle(list, ctx, object)?;
     }

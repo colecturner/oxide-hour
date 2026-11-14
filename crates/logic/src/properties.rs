@@ -18,7 +18,7 @@ use iron_dunes_core::dict::Dict;
 use iron_dunes_core::random::Random;
 use iron_dunes_data::module::{EmpUpdateModuleData, ModuleData};
 use iron_dunes_data::player_template::VETERANCY_NAMES;
-use iron_dunes_data::thing::{GeometryInfo, GEOMETRY_BOX};
+use iron_dunes_data::thing::{GeometryInfo, GEOMETRY_BOX, WEAPON_SET_NAMES};
 use std::io;
 
 /// The `StatusDamageHelper` state, re-exported here beside the object
@@ -297,8 +297,8 @@ pub fn clear_object_status(
 /// special-power countdown (never for `DISABLED_HELD`), the container's
 /// `friend_getRider` takes the same disabledness, and a spawner idles
 /// then passes it to its live slaves. The first disabledness of all runs
-/// `onDisabledEdge`. Not ported: the drawable's tint, the disabled
-/// sounds, and what an unmanned vehicle loses.
+/// `onDisabledEdge`. Not ported: the drawable's tint and the disabled
+/// sounds.
 pub fn set_disabled(
     list: &mut ObjectList,
     index: usize,
@@ -328,8 +328,8 @@ pub(crate) fn set_disabled_result(
 /// and a spawner idles then passes it to its live slaves. The bit counts
 /// only while the frame is still in the future. The first disabledness of
 /// all runs `onDisabledEdge`, even when the frame has already passed.
-/// Not ported: the drawable's tint, the disabled sounds, and what an
-/// unmanned vehicle loses.
+/// An unmanned non-drone then loses what [`unmanned_losses`] takes. Not
+/// ported: the drawable's tint and the disabled sounds.
 pub fn set_disabled_until(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -374,6 +374,13 @@ pub fn set_disabled_until(
             }
         }
     }
+    if disabled == crate::physics::DISABLED_UNMANNED.trailing_zeros() as usize
+        && !is_kind_of(&ctx.things.templates[list.objects[index].template], "DRONE")
+    {
+        if let Err(e) = unmanned_losses(list, ctx, index) {
+            error.get_or_insert(e);
+        }
+    }
     if edge {
         if let Err(e) = on_disabled_edge(list, index, ctx, true) {
             error.get_or_insert(e);
@@ -383,6 +390,69 @@ pub fn set_disabled_until(
         Some(error) => Err(error),
         None => Ok(()),
     }
+}
+
+/// `Object::setDisabledUntil(DISABLED_UNMANNED)` on a non-drone, after the
+/// disabledness is set: a carbomb has a dead-man's trigger, scoring its
+/// last damager the kill and dying; otherwise the vehicle loses its
+/// veterancy and any auto-heal upgrade (`ea-Object.cpp:2169-2205`). Its
+/// pilot sniped or killed by a neutron blast, a vehicle goes through here.
+fn unmanned_losses(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+) -> io::Result<()> {
+    let carbomb = 1u32
+        << WEAPON_SET_NAMES
+            .iter()
+            .position(|&name| name == "CARBOMB")
+            .expect("a weapon set");
+    let thing = &ctx.things.templates[list.objects[object].template];
+    let is_carbomb = crate::object::find_weapon_template_set(thing, carbomb)
+        .is_some_and(|set| thing.weapon_sets[set].conditions & u128::from(carbomb) != 0);
+    if is_carbomb {
+        let last_source = match list.objects[object]
+            .body
+            .map(|module| &list.objects[object].modules[module].state)
+        {
+            Some(ModuleState::ActiveBody(body)) => body.last_damage_source,
+            _ => crate::object::INVALID_ID,
+        };
+        if let Some(sniper) = list.find(last_source) {
+            crate::death::score_the_kill(list, ctx, sniper, object)?;
+        }
+        crate::death::kill(list, ctx, object)?;
+    } else {
+        // `ExperienceTracker::setExperienceAndLevel(0, FALSE)` clears
+        // the points even when the vehicle is already at the first
+        // level; an untrainable one ignores the request. The level
+        // helper keeps a level's minimum experience, so zero the points
+        // around it to match the original's unconditional assignment.
+        if ctx.things.templates[list.objects[object].template].is_trainable {
+            list.objects[object].experience = 0;
+            crate::object::set_veterancy_level(list, object, 0, ctx)?;
+            list.objects[object].experience = 0;
+        }
+        // `AutoHealBehavior::undoUpgrade`: the first one stops being
+        // active and its next heal is unbounded.
+        let auto_heal = list.objects[object]
+            .modules
+            .iter()
+            .position(|m| matches!(m.state, ModuleState::AutoHeal { .. }));
+        if let Some(module) = auto_heal {
+            let m = &mut list.objects[object].modules[module];
+            if let ModuleState::AutoHeal {
+                soonest_heal_frame, ..
+            } = &mut m.state
+            {
+                *soonest_heal_frame = 0;
+            }
+            if let Some(upgrade) = m.upgrade.as_mut() {
+                upgrade.executed = false;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// `WEAPON_AFFECTS_ALLIES`, the only `DoesNotAffect` bit
