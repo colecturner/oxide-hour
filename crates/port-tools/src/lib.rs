@@ -6,3 +6,4 @@ pub mod bot;
 pub mod headless;
 pub mod lan_game;
 pub mod replay;
+pub mod save_game;
