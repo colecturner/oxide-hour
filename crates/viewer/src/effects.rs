@@ -171,6 +171,13 @@ struct Tracked {
     /// Each tank draw's left and right tread debris systems, made with
     /// the drawable (`W3DTankDraw::createEmitters`); `None` until then.
     treads: Option<Vec<[Option<u32>; 2]>>,
+    /// Each truck draw's module and its dust, dirt spray and powerslide
+    /// spray systems (`W3DTruckDraw::createEmitters`), made on demand and
+    /// tossed while the drawable is fully shrouded.
+    tires: Vec<(usize, [Option<u32>; 3])>,
+    /// Whether the drawable was fully obscured by the shroud last frame
+    /// (`setFullyObscuredByShroud`'s comparison).
+    tires_obscured: bool,
 }
 
 /// Plays the effects of what the logic did.
@@ -665,6 +672,8 @@ impl Effects {
                 damage_systems: Default::default(),
                 weapon_set: (o.weapon_set.set, ctx.frame),
                 treads: None,
+                tires: Vec::new(),
+                tires_obscured: false,
             });
             entry.seen = tick;
             let moved = entry.rows != rows;
@@ -806,6 +815,104 @@ impl Effects {
                     }
                 }
             }
+            // `W3DTruckDraw` (and `W3DTankTruckDraw`): dust, a dirt spray
+            // while it accelerates slowly and a spray while it turns.
+            let physics = o.modules.iter().find_map(|m| match &m.state {
+                ModuleState::Physics(p) => Some(p),
+                _ => None,
+            });
+            if let (Some(anim), Some(p)) = (animator.object(o.id), physics) {
+                const ACCEL_THRESHOLD: f32 = 0.01;
+                const SIZE_CAP: f32 = 2.0;
+                let obscured = self.particles.obscured.contains(&o.id);
+                // `setFullyObscuredByShroud`: the emitters go while the
+                // drawable is fully shrouded and come back after.
+                if obscured != entry.tires_obscured {
+                    entry.tires_obscured = obscured;
+                    if obscured {
+                        for (_, systems) in &mut entry.tires {
+                            for s in systems.iter_mut() {
+                                if let Some(id) = s.take() {
+                                    self.particles.attach(id, Attach::None);
+                                    self.particles.destroy(id);
+                                }
+                            }
+                        }
+                    }
+                }
+                let motive = p.motive_force_expires > ctx.frame
+                    && !iron_dunes_logic::ai::chase::is_significantly_above_terrain(
+                        list, ctx, index,
+                    );
+                let vel = p.vel;
+                let mut speed = (vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]).sqrt();
+                let accel = [p.prev_accel[0], p.prev_accel[1]];
+                let mut accelerating =
+                    (accel[0] * accel[0] + accel[1] * accel[1]).sqrt() > ACCEL_THRESHOLD;
+                if accelerating && accel[0] * vel[0] + accel[1] * vel[1] < 0.0 {
+                    // Decelerating, actually.
+                    accelerating = false;
+                }
+                for module in 0..anim.modules.len() {
+                    let Some(t) = library.tire_data(template, module) else {
+                        continue;
+                    };
+                    let slot = match entry.tires.iter().position(|(m, _)| *m == module) {
+                        Some(i) => i,
+                        None => {
+                            entry.tires.push((module, [None; 3]));
+                            entry.tires.len() - 1
+                        }
+                    };
+                    let systems = &mut entry.tires[slot].1;
+                    // `enableEmitters` makes any missing (`createEmitters`
+                    // makes none while the drawable is hidden).
+                    if !hidden {
+                        let names = [
+                            &t.dust_effect_name,
+                            &t.dirt_effect_name,
+                            &t.powerslide_effect_name,
+                        ];
+                        for (s, name) in systems.iter_mut().zip(names) {
+                            if s.is_none() {
+                                if let Some(template) = self.particles.find(name) {
+                                    let id = self.particles.create(template);
+                                    self.particles.attach(id, Attach::Object(o.id));
+                                    *s = Some(id);
+                                }
+                            }
+                        }
+                    }
+                    let [dust, dirt, slide] = *systems;
+                    if motive && !hidden {
+                        for id in [dust, dirt].into_iter().flatten() {
+                            self.particles.set_stopped(id, false);
+                        }
+                        if let Some(id) = dust {
+                            // More dust the faster it goes.
+                            speed = speed.min(SIZE_CAP);
+                            self.particles.set_size_multiplier(id, speed);
+                        }
+                        // (A landing after more than 3 frames airborne,
+                        // from the drawable's wheel physics, is not
+                        // tracked.)
+                        if let Some(id) = dirt {
+                            if !accelerating || speed > 2.0 {
+                                self.particles.set_stopped(id, true);
+                            }
+                        }
+                        if let Some(id) = slide {
+                            self.particles.set_stopped(id, p.turning == 0);
+                        }
+                    } else {
+                        // `enableEmitters(false)`, as `setHidden(true)`
+                        // also calls.
+                        for id in [dust, dirt, slide].into_iter().flatten() {
+                            self.particles.set_stopped(id, true);
+                        }
+                    }
+                }
+            }
             if hidden != entry.hidden {
                 entry.hidden = hidden;
                 for (_, systems) in &entry.states {
@@ -827,6 +934,10 @@ impl Effects {
             self.collapse_offsets.remove(&id);
             // `tossEmitters`.
             for &s in t.treads.iter().flatten().flatten().flatten() {
+                self.particles.destroy(s);
+            }
+            for &s in t.tires.iter().flat_map(|(_, s)| s).flatten() {
+                self.particles.attach(s, Attach::None);
                 self.particles.destroy(s);
             }
             for systems in &t.damage_systems {

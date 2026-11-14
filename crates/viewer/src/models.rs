@@ -42,7 +42,9 @@
 //! attachments. An animation's visibility channels collapse the bones
 //! they hide ([`collapse_hidden_bones`]).
 
-use iron_dunes_data::module::{ModelConditionInfo, ModuleData, TreadData, W3DModelDrawModuleData};
+use iron_dunes_data::module::{
+    ModelConditionInfo, ModuleData, TireData, TreadData, W3DModelDrawModuleData,
+};
 use iron_dunes_formats::texture::{self, Rgba};
 use iron_dunes_formats::vfs::FileSystem;
 use iron_dunes_formats::w3d::{HLod, Hierarchy};
@@ -375,9 +377,14 @@ struct DrawChoice {
 /// A template's drawing modules, resolved once.
 #[derive(Debug, Clone)]
 enum DrawModule {
-    /// A model draw, and a tank draw's tread fields (`W3DTankDraw`,
-    /// `W3DOverlordTankDraw`, `W3DTankTruckDraw`).
-    Model(W3DModelDrawModuleData, Option<Box<TreadData>>),
+    /// A model draw, a tank draw's tread fields (`W3DTankDraw`,
+    /// `W3DOverlordTankDraw`, `W3DTankTruckDraw`) and a truck draw's tire
+    /// effects (`W3DTruckDraw` and its kin, `W3DTankTruckDraw`).
+    Model(
+        W3DModelDrawModuleData,
+        Option<Box<TreadData>>,
+        Option<Box<TireData>>,
+    ),
     Fixed {
         model: Vec<u8>,
         texture: Option<Vec<u8>>,
@@ -833,7 +840,12 @@ impl ModelLibrary {
                                 ModuleData::W3DTankTruckDraw(t) => Some(Box::new(t.tread.clone())),
                                 _ => None,
                             };
-                            out.push(DrawModule::Model(d.clone(), tread));
+                            let tires = match other {
+                                ModuleData::W3DTruckDraw(t) => Some(Box::new(t.tires.clone())),
+                                ModuleData::W3DTankTruckDraw(t) => Some(Box::new(t.tires.clone())),
+                                _ => None,
+                            };
+                            out.push(DrawModule::Model(d.clone(), tread, tires));
                         }
                     }
                 }
@@ -854,7 +866,15 @@ impl ModelLibrary {
     /// A `W3DModelDraw`-like module's data; `None` for a tree or prop.
     pub fn module_data(&self, template: usize, module: usize) -> Option<&W3DModelDrawModuleData> {
         match self.templates.get(&template)?.get(module)? {
-            DrawModule::Model(d, _) => Some(d),
+            DrawModule::Model(d, _, _) => Some(d),
+            DrawModule::Fixed { .. } => None,
+        }
+    }
+
+    /// A truck draw's tire fields: the dust and sprays it kicks up.
+    pub fn tire_data(&self, template: usize, module: usize) -> Option<&TireData> {
+        match self.templates.get(&template)?.get(module)? {
+            DrawModule::Model(_, _, t) => t.as_deref(),
             DrawModule::Fixed { .. } => None,
         }
     }
@@ -862,7 +882,7 @@ impl ModelLibrary {
     /// A tank draw's tread fields: the debris its treads kick up.
     pub fn tread_data(&self, template: usize, module: usize) -> Option<&TreadData> {
         match self.templates.get(&template)?.get(module)? {
-            DrawModule::Model(_, t) => t.as_deref(),
+            DrawModule::Model(_, t, _) => t.as_deref(),
             DrawModule::Fixed { .. } => None,
         }
     }
@@ -870,7 +890,7 @@ impl ModelLibrary {
     /// The state `findBestInfo` picks for the module under `condition`.
     pub fn best_state(&self, template: usize, module: usize, condition: u128) -> Option<StateRef> {
         match self.templates.get(&template)?.get(module)? {
-            DrawModule::Model(d, _) => {
+            DrawModule::Model(d, _, _) => {
                 let info = find_best_info(d, condition)?;
                 let index = d
                     .condition_states
@@ -912,7 +932,7 @@ impl ModelLibrary {
         }
         self.draw_modules(things, template);
         let choice = match self.templates[&template].get(module) {
-            Some(DrawModule::Model(d, _)) => {
+            Some(DrawModule::Model(d, _, _)) => {
                 let info = match state {
                     StateRef::State(i) => d.condition_states.get(i),
                     StateRef::Transition(sig) => d.transition_map.get(&sig),

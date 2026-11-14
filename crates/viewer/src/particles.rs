@@ -631,6 +631,8 @@ struct System {
     /// the initial velocity and the burst count.
     vel_coeff: [f32; 3],
     count_coeff: f32,
+    /// `m_sizeCoeff`: a truck's dust grows with its speed.
+    size_coeff: f32,
     slave: Option<u32>,
     master: Option<u32>,
     particles: Vec<Particle>,
@@ -794,6 +796,7 @@ impl ParticleSystems {
             size_bonus: 0.0,
             vel_coeff: [1.0; 3],
             count_coeff: 1.0,
+            size_coeff: 1.0,
             colour_scale: Range {
                 low: t.colour_scale.low / 255.0,
                 high: t.colour_scale.high / 255.0,
@@ -879,6 +882,13 @@ impl ParticleSystems {
     pub fn set_burst_count_multiplier(&mut self, id: u32, coeff: f32) {
         if let Some(s) = self.systems.get_mut(&id) {
             s.count_coeff = coeff;
+        }
+    }
+
+    /// `setSizeMultiplier`.
+    pub fn set_size_multiplier(&mut self, id: u32, coeff: f32) {
+        if let Some(s) = self.systems.get_mut(&id) {
+            s.size_coeff = coeff;
         }
     }
 
@@ -1027,8 +1037,8 @@ impl ParticleSystems {
             angle_z: t.angle_z.value(rng),
             angular_rate_z: t.angular_rate_z.value(rng),
             lifetime: t.lifetime.value(rng) as u32,
-            size: t.size.value(rng) * scale,
-            size_rate: t.size_rate.value(rng) * scale,
+            size: t.size.value(rng) * s.size_coeff * scale,
+            size_rate: t.size_rate.value(rng) * s.size_coeff * scale,
             size_rate_damping: t.size_rate_damping.value(rng),
             alpha,
             colour: t.colour,

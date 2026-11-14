@@ -81,7 +81,7 @@ fn guard_retaliating(list: &ObjectList, object: usize, module: usize) -> bool {
 }
 
 /// `Thing::isSignificantlyAboveTerrain`.
-pub(crate) fn is_significantly_above_terrain(
+pub fn is_significantly_above_terrain(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
