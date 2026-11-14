@@ -661,6 +661,25 @@ pub fn unit_named(list: &ObjectList, name: &[u8]) -> Option<usize> {
     e.named.get(name).copied().flatten()
 }
 
+/// `isUsingAirborneLocomotor() && isAboveTerrainOrWater()`: whether the
+/// object a tactical view's camera follows (`LOCK_FOLLOW`) flies, so that
+/// the camera turns with it. Above water the height is the water's.
+pub fn is_flying(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> io::Result<bool> {
+    if !crate::ai::mood::is_using_airborne_locomotor(list, ctx, object) {
+        return Ok(false);
+    }
+    let [x, y, z] = list.objects[object].position;
+    let water = match ctx.terrain {
+        Some(t) if t.is_underwater(x, y)? => t.water_height(x, y)?,
+        _ => None,
+    };
+    let above = match water {
+        Some(water) => z - water,
+        None => crate::ai::height_above_terrain(list, ctx, object)?,
+    };
+    Ok(above > 0.0)
+}
+
 /// `didUnitExist`: known by that name, and gone.
 pub(crate) fn did_unit_exist(list: &ObjectList, name: &[u8]) -> bool {
     let e = list.scripts.as_ref().expect("the script engine");

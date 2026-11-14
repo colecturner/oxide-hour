@@ -1458,6 +1458,7 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
                 camera[3],
                 start,
             )));
+            logic_view.borrow_mut().partition_cell = frame.list.partition.cell_size;
             view = Some(logic_view.clone());
             eprintln!(
                 "terrain: {} cells ({:.1}s); you are player {}, the computer {}",
@@ -1580,10 +1581,14 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
         // The client's update before the logic's: the scripted camera moves.
         tick += 1;
         let pose = view.as_ref().and_then(|v| {
-            let list = &*frame.list;
+            let (list, ctx) = (&*frame.list, &*frame.ctx);
             let object_at = |id| {
-                list.find(id)
-                    .map(|i| [list.objects[i].position[0], list.objects[i].position[1]])
+                list.find(id).map(|i| script_ui::Tracked {
+                    pos: list.objects[i].position,
+                    orientation: list.objects[i].orientation,
+                    flying: iron_dunes_logic::script_engine::is_flying(list, ctx, i)
+                        .unwrap_or(false),
+                })
             };
             v.borrow_mut().update(*lock(&shared.view_pose), &object_at)
         });

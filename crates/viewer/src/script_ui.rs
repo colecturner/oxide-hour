@@ -172,6 +172,34 @@ pub enum CameraOp {
     RollingAverage(i32),
     /// `cameraModFreezeTime`.
     FreezeTime,
+    /// `setCameraLock`, `snapToCameraLock` when `snap`, and
+    /// `setSnapMode`: `CAMERA_FOLLOW_NAMED` (`LOCK_FOLLOW`) and
+    /// `CAMERA_TETHER_NAMED` (`LOCK_TETHER` with its play).
+    Lock {
+        id: ObjectId,
+        snap: bool,
+        tether: Option<f32>,
+    },
+    /// `setCameraLock(INVALID_ID)`: `CAMERA_STOP_FOLLOW` and
+    /// `CAMERA_STOP_TETHER_NAMED`.
+    Unlock,
+}
+
+/// What the view sees of an object it tracks.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Tracked {
+    pub pos: [f32; 3],
+    pub orientation: f32,
+    /// `isUsingAirborneLocomotor() && isAboveTerrainOrWater()`.
+    pub flying: bool,
+}
+
+/// `m_cameraLock` with its `m_lockType` and `m_lockDist`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct CameraLock {
+    id: ObjectId,
+    /// `LOCK_TETHER`'s play; `None` follows.
+    tether: Option<f32>,
 }
 
 /// `ScriptEngine::TFade`.
@@ -377,6 +405,17 @@ pub fn camera_op(
         }
         action::CAMERA_MOD_SET_ROLLING_AVERAGE => camera(CameraOp::RollingAverage(int(0))),
         action::CAMERA_MOD_FREEZE_TIME => camera(CameraOp::FreezeTime),
+        // `doCameraFollowNamed` and `doCameraTetherNamed`: nothing for a
+        // unit not there.
+        action::CAMERA_FOLLOW_NAMED | action::CAMERA_TETHER_NAMED => {
+            let unit = iron_dunes_logic::script_engine::unit_named(list, &string(0))?;
+            camera(CameraOp::Lock {
+                id: list.objects[unit].id,
+                snap: int(1) != 0,
+                tether: (a.action_type == action::CAMERA_TETHER_NAMED).then(|| real(2)),
+            })
+        }
+        action::CAMERA_STOP_FOLLOW | action::CAMERA_STOP_TETHER_NAMED => camera(CameraOp::Unlock),
         _ => None,
     }
 }
@@ -657,6 +696,11 @@ pub struct ScriptCamera {
     pub time_multiplier: i32,
     /// `m_freezeTimeForCameraMovement`.
     pub freeze_time: bool,
+    lock: Option<CameraLock>,
+    /// `m_snapImmediate`.
+    snap_immediate: bool,
+    /// `W3DView::update`'s static `followFactor`.
+    follow_factor: f32,
 }
 
 impl Default for ScriptCamera {
@@ -677,6 +721,9 @@ impl Default for ScriptCamera {
             pitching: None,
             time_multiplier: 1,
             freeze_time: false,
+            lock: None,
+            snap_immediate: false,
+            follow_factor: -1.0,
         }
     }
 }
@@ -876,7 +923,88 @@ impl ScriptCamera {
             }
             CameraOp::RollingAverage(n) => self.path.rolling_average_frames = n.max(1),
             CameraOp::FreezeTime => self.freeze_time = true,
+            CameraOp::Lock { id, snap, tether } => {
+                self.lock = Some(CameraLock { id, tether });
+                if snap {
+                    self.snap_immediate = true;
+                }
+            }
+            CameraOp::Unlock => self.lock = None,
         }
+    }
+
+    /// Whether the camera follows or is tethered to an object.
+    pub fn is_locked(&self) -> bool {
+        self.lock.is_some()
+    }
+
+    /// The start of `W3DView::update`: a camera locked to an object
+    /// stops its waypoint path and moves toward the object (at once when
+    /// told to snap): following, by a factor that grows a twentieth an
+    /// update; tethered, halfway to within a partition cell of it, then
+    /// by a hundredth of its play. A followed flyer turns the camera to
+    /// its heading. The lock ends with the object. True when the camera
+    /// moved.
+    fn follow_lock(
+        &mut self,
+        partition_cell: f32,
+        object_at: &dyn Fn(ObjectId) -> Option<Tracked>,
+    ) -> bool {
+        let Some(lock) = self.lock else {
+            self.follow_factor = -1.0;
+            return false;
+        };
+        self.moving = false;
+        let Some(object) = object_at(lock.id) else {
+            self.lock = None;
+            self.follow_factor = -1.0;
+            return false;
+        };
+        if self.follow_factor < 0.0 {
+            self.follow_factor = 0.05;
+        } else {
+            self.follow_factor = (self.follow_factor + 0.05).min(1.0);
+        }
+        let [ox, oy, oz] = object.pos;
+        let mut pos = self.pos;
+        let snap_thresh_sqr = partition_cell * partition_cell;
+        let cur_dist_sqr = (pos[0] - ox) * (pos[0] - ox) + (pos[1] - oy) * (pos[1] - oy);
+        if self.snap_immediate {
+            pos = [ox, oy];
+        } else {
+            let (dx, dy) = (ox - pos[0], oy - pos[1]);
+            match lock.tether {
+                Some(_) if cur_dist_sqr >= snap_thresh_sqr => {
+                    let ratio = 1.0 - snap_thresh_sqr / cur_dist_sqr;
+                    pos[0] += dx * ratio * 0.5;
+                    pos[1] += dy * ratio * 0.5;
+                }
+                Some(play) => {
+                    let ratio = 0.01 * play;
+                    pos[0] += dx * ratio;
+                    pos[1] += dy * ratio;
+                }
+                None => {
+                    pos[0] += dx * self.follow_factor;
+                    pos[1] += dy * self.follow_factor;
+                }
+            }
+        }
+        self.pos = pos;
+        if lock.tether.is_none() && object.flying {
+            let old = norm_angle(self.angle);
+            let ideal = norm_angle(object.orientation - std::f32::consts::FRAC_PI_2);
+            let diff = norm_angle(ideal - old);
+            if self.snap_immediate {
+                self.angle = ideal;
+            } else {
+                self.angle += diff * 0.1;
+            }
+            self.angle = norm_angle(self.angle);
+        }
+        self.snap_immediate = false;
+        self.ground = oz;
+        true
     }
 
     /// `moveCameraTo`.
@@ -1141,7 +1269,7 @@ impl ScriptCamera {
 
     /// `updateCameraMovements`: one frame of each movement, `object_at`
     /// where a tracked object is (none once it is gone).
-    pub fn step(&mut self, object_at: &dyn Fn(ObjectId) -> Option<[f32; 2]>) {
+    pub fn step(&mut self, object_at: &dyn Fn(ObjectId) -> Option<Tracked>) {
         if let Some(z) = &mut self.zooming {
             z.cur_frame += 1;
             if z.cur_frame <= z.num_frames {
@@ -1172,7 +1300,7 @@ impl ScriptCamera {
     }
 
     /// `rotateCameraOneFrame`.
-    fn rotate_one_frame(&mut self, object_at: &dyn Fn(ObjectId) -> Option<[f32; 2]>) {
+    fn rotate_one_frame(&mut self, object_at: &dyn Fn(ObjectId) -> Option<Tracked>) {
         let r = &mut self.rotation;
         r.cur_frame += 1;
         // `REAL_TO_INT_FLOOR(0.5 + ...)` of the multiplier's change.
@@ -1181,7 +1309,7 @@ impl ScriptCamera {
         if let Some((id, seen)) = &mut r.track {
             if r.cur_frame <= r.num_frames + r.num_hold_frames {
                 if let Some(at) = object_at(*id) {
-                    *seen = at;
+                    *seen = [at.pos[0], at.pos[1]];
                 }
                 if let Some(angle) = angle_toward(self.pos, *seen) {
                     if r.cur_frame <= r.num_frames {
@@ -1314,6 +1442,8 @@ pub struct LogicView {
     multiplier_counter: i32,
     /// The music track playing and the times it has played through.
     pub music: Option<(Vec<u8>, i32)>,
+    /// `GlobalData::m_partitionCellSize`, a tethered camera's slack.
+    pub partition_cell: f32,
 }
 
 impl LogicView {
@@ -1337,6 +1467,7 @@ impl LogicView {
             touched: false,
             multiplier_counter: 1,
             music: None,
+            partition_cell: 0.0,
         }
     }
 
@@ -1348,11 +1479,11 @@ impl LogicView {
     pub fn update(
         &mut self,
         window: Option<(u64, ViewPose)>,
-        object_at: &dyn Fn(ObjectId) -> Option<[f32; 2]>,
+        object_at: &dyn Fn(ObjectId) -> Option<Tracked>,
     ) -> Option<(u64, ViewPose)> {
         let c = &mut self.camera;
         if let Some((serial, pose)) = window {
-            if serial == self.serial && !c.busy() && !self.touched {
+            if serial == self.serial && !c.busy() && !c.is_locked() && !self.touched {
                 c.pos = pose.target;
                 c.angle = pose.yaw;
                 c.ground = pose.ground;
@@ -1367,9 +1498,10 @@ impl LogicView {
             }
             self.multiplier_counter = c.time_multiplier;
         }
+        let locked = c.follow_lock(self.partition_cell, object_at);
         let was_busy = c.busy();
         c.step(object_at);
-        if !(was_busy || self.touched || c.busy()) {
+        if !(locked || was_busy || self.touched || c.busy()) {
             return None;
         }
         self.touched = false;
@@ -2008,7 +2140,13 @@ mod tests {
         );
         c.apply(&CameraOp::FreezeTime, &grid);
         // The object has moved east: the camera turns to it.
-        let east = |_| Some([100.0, 0.0]);
+        let east = |_| {
+            Some(Tracked {
+                pos: [100.0, 0.0, 0.0],
+                orientation: 0.0,
+                flying: false,
+            })
+        };
         for _ in 0..10 {
             c.step(&east);
         }
@@ -2049,6 +2187,72 @@ mod tests {
         // `timeMultiplierCounter` draws every other frame at 3.
         assert_eq!(drawn, [true, false, true, false, true, false]);
         assert_eq!(v.time_multiplier(), 3);
+    }
+
+    #[test]
+    fn a_locked_camera_follows_or_is_tethered_to_its_object() {
+        let pose = ViewPose {
+            target: [0.0, 0.0],
+            yaw: 0.0,
+            ground: 10.0,
+            height: 222.0,
+            fx_pitch: 1.0,
+        };
+        let mut v = LogicView::new(flat(), 232.0, 310.0, pose);
+        v.partition_cell = 40.0;
+        let grid = v.grid.clone();
+        let flyer = |_| {
+            Some(Tracked {
+                pos: [100.0, 0.0, 30.0],
+                orientation: std::f32::consts::PI,
+                flying: true,
+            })
+        };
+        // Following: 5% of the way, then 10% of what is left.
+        v.camera.apply(
+            &CameraOp::Lock {
+                id: 1,
+                snap: false,
+                tether: None,
+            },
+            &grid,
+        );
+        let (_, p) = v.update(Some((0, pose)), &flyer).unwrap();
+        assert!((p.target[0] - 5.0).abs() < 1e-4, "{:?}", p.target);
+        assert_eq!(p.ground, 30.0);
+        // The flyer heads west: the camera turns a tenth toward PI / 2.
+        assert!((p.yaw - 0.1 * std::f32::consts::FRAC_PI_2).abs() < 1e-5);
+        let (_, p) = v.update(None, &flyer).unwrap();
+        assert!((p.target[0] - (5.0 + 95.0 * 0.1)).abs() < 1e-3);
+        // Tethered with a play of 10: halfway to within a cell, then a
+        // tenth of the way a frame.
+        v.camera.apply(&CameraOp::Unlock, &grid);
+        v.camera.pos = [0.0, 0.0];
+        v.camera.apply(
+            &CameraOp::Lock {
+                id: 1,
+                snap: false,
+                tether: Some(10.0),
+            },
+            &grid,
+        );
+        let (_, p) = v.update(None, &flyer).unwrap();
+        let ratio = 1.0 - 1600.0 / 10000.0;
+        assert!((p.target[0] - 100.0 * ratio * 0.5).abs() < 1e-3);
+        // Snapping lands on it; the object gone, the lock ends.
+        v.camera.apply(
+            &CameraOp::Lock {
+                id: 1,
+                snap: true,
+                tether: None,
+            },
+            &grid,
+        );
+        let (_, p) = v.update(None, &flyer).unwrap();
+        assert_eq!(p.target, [100.0, 0.0]);
+        assert_eq!(p.yaw, std::f32::consts::FRAC_PI_2);
+        assert!(v.update(None, &|_| None).is_none());
+        assert!(!v.camera.is_locked());
     }
 
     #[test]
