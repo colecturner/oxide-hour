@@ -418,3 +418,32 @@ fn a_team_idle_for_framecount_idles_its_spawners_slaves() {
         assert_eq!(member_state(list, member), (true, CommandSource::Script));
     });
 }
+
+/// `privateIdle`'s `clear()` ends in `StateMachine::internalClear`, which
+/// forgets the goal object and zeroes the goal position
+/// (`StateMachine.cpp:333-338`). In d5 a mob member idled by its stopped
+/// nexus kept the victim position it had attacked, so its catch-up found
+/// itself already headed near the nexus's goal and asked for no path, where
+/// retail's zeroed goal made it move.
+#[test]
+fn idling_a_slave_clears_its_goal() {
+    with_game("0.0", |list, ctx, human, computer| {
+        let (member, team) = nexus_and_member(list, ctx, human, computer);
+        let module = ai_module(list, member);
+        let ModuleState::Ai(ai) = &mut list.objects[member].modules[module].state else {
+            unreachable!("an AI module");
+        };
+        let machine = ai.machine.as_mut().expect("a machine");
+        machine.goal_position = [300.0, 250.0, 10.0];
+        machine.goal_object = 12345;
+        let name = team_name(ctx, team);
+        run_team_action(list, ctx, action::TEAM_STOP, vec![parameter(&name, 0)]);
+        let ModuleState::Ai(ai) = &list.objects[member].modules[module].state else {
+            unreachable!("an AI module");
+        };
+        let machine = ai.machine.as_ref().expect("a machine");
+        assert_eq!(machine.state, AiStateId::Idle);
+        assert_eq!(machine.goal_position, [0.0; 3]);
+        assert_eq!(machine.goal_object, iron_dunes_logic::object::INVALID_ID);
+    });
+}

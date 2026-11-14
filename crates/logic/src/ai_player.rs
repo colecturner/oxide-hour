@@ -1749,10 +1749,15 @@ pub(crate) fn ai_idle_from(
     crate::ai::moving::exit_state_to_clear(list, ctx, object, module)?;
     // `privateIdle` calls `clear()` and then `setState(AI_IDLE)`; the port's
     // `exit_state_to_clear` leaves a current Busy state alone, so set it
-    // here (`reference/ea-AIUpdate.cpp:3091-3098`).
+    // here (`reference/ea-AIUpdate.cpp:3091-3098`). `clear()`'s
+    // `internalClear` forgets the goal object and zeroes the goal position
+    // (`reference/ea-StateMachine.cpp:333-338`), which a mob member's
+    // catch-up later compares with its nexus's goal.
     if let ModuleState::Ai(state) = &mut list.objects[object].modules[module].state {
         if let Some(machine) = state.machine.as_mut() {
             machine.state = crate::module::AiStateId::Idle;
+            machine.goal_object = crate::object::INVALID_ID;
+            machine.goal_position = [0.0; 3];
         }
     }
     let ModuleState::Ai(state) = &mut list.objects[object].modules[module].state else {

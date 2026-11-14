@@ -452,9 +452,9 @@ fn a_no_ai_hijacker_takes_a_valid_enemy_dozer_and_cancels_its_tasks() {
         let machine = state.machine.as_ref().expect("a state machine");
         // The move to its own position was entered and then idled.
         assert_eq!(machine.state, iron_dunes_logic::module::AiStateId::Idle);
-        // The destination is its own position, snapped to its path cell.
-        let goal = machine.goal_position;
-        assert!((goal[0] - 104.0).abs() < 10.0 && (goal[1] - 100.0).abs() < 10.0);
+        // Idling clears the machine: internalClear zeroes the goal position
+        // (StateMachine.cpp:326-331).
+        assert_eq!(machine.goal_position, [0.0, 0.0, 0.0]);
         assert!(!state.is_moving);
         assert_eq!(
             state.last_command_source,

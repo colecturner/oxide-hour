@@ -9409,6 +9409,19 @@ validation are not ported.
      `a_kill_tells_a_computer_killer_of_its_crate`
      `a_tunnel_guard_told_of_a_crate_goes_through_its_crate_state` (fails
      without the fix)
+310. Clear the goal object and position when an AI idles. d5 18051 (mob
+     member 3361). Cause: `privateIdle` calls `StateMachine::clear()`, whose
+     `internalClear` forgets the goal object and zeroes the goal position
+     (ea-StateMachine.cpp:326-331). `ai_idle_from` kept both. What diverged:
+     a mob member idled by its idle nexus kept the position of the aircraft
+     it had tried to attack. `MobMemberSlavedUpdate`'s catch-up check
+     (`goalDelta.length() > 5 cells`) therefore saw it as already headed
+     near the nexus's goal, and it asked for no path. Retail's zeroed goal
+     made it move. Evidence: or16 hooks on the catch-up (0x6ae9e2) and on
+     `AIStateMachine::clear` (0x5cbe00) showed retail's goal at 0 after each
+     `aiIdle`. Test: team_stop_idles_slaves.rs
+     `idling_a_slave_clears_its_goal`. Result: d5 now diverges first at
+     22747.
 
 ## Evidence and limitations
 
