@@ -342,6 +342,8 @@ struct ModelOut {
     @location(5) opacity: f32,
     @location(6) heat: f32,
     @location(7) detail_uv: vec2<f32>,
+    @location(8) ambient: vec3<f32>,
+    @location(9) @interpolate(flat) sources: u32,
 };
 
 @vertex
@@ -356,6 +358,8 @@ fn model_vs(
     @location(7) opacity: f32,
     @location(8) heat: f32,
     @location(9) detail_uv: vec2<f32>,
+    @location(10) ambient: vec3<f32>,
+    @location(11) sources: f32,
 ) -> ModelOut {
     let b = (bone_base + u32(bone + 0.5)) * 3u;
     let r0 = bones[b];
@@ -385,6 +389,8 @@ fn model_vs(
     out.opacity = opacity;
     out.heat = heat;
     out.detail_uv = detail_uv;
+    out.ambient = ambient;
+    out.sources = u32(sources + 0.5);
     return out;
 }
 
@@ -443,27 +449,39 @@ fn detail_alpha(f: f32, c: f32, d: f32) -> f32 {
 fn model_fs(v: ModelOut) -> @location(0) vec4<f32> {
     var t = textureSample(part_texture, part_sampler, v.uv);
     let d = textureSample(detail_texture, part_sampler, v.detail_uv);
+    // The diffuse and ambient colours (`D3DRS_*MATERIALSOURCE`): a
+    // house colour mesh's recoloured materials give the house colour
+    // (`Recolor_Vertex_Material`) where the material is the source.
     var c = v.colour;
+    var amb = v.ambient;
     if (part.mode.y > 0.5 && part.mode.y < 1.5) {
-        // Recolor_Mesh: the house colour is the material's.
-        c = vec4<f32>(v.house, c.a);
+        if ((v.sources & 1u) != 0u) {
+            c = vec4<f32>(v.house, c.a);
+        }
+        if ((v.sources & 2u) != 0u) {
+            amb = v.house;
+        }
     } else if (part.mode.y > 1.5) {
         // remapAlphaTexture32Bit: towards the colour by 1 - alpha, opaque.
         t = vec4<f32>(mix(t.rgb, v.house, 1.0 - t.a), 1.0);
     }
-    let n = normalize(v.normal);
-    var light = g.ambient.rgb;
-    for (var i = 0; i < 3; i++) {
-        light += g.colours[i].rgb * max(dot(n, g.dirs[i].xyz), 0.0);
+    // D3D's vertex lighting: the emissive colour, the ambient colour by
+    // the scene's ambient light and the diffuse colour by each light,
+    // clamped, then modulated by the texture.
+    var lit = c.rgb;
+    if ((v.sources & 4u) != 0u) {
+        let n = normalize(v.normal);
+        var diffuse = vec3<f32>(0.0);
+        for (var i = 0; i < 3; i++) {
+            diffuse += g.colours[i].rgb * max(dot(n, g.dirs[i].xyz), 0.0);
+        }
+        lit = part.emissive.rgb + amb * g.ambient.rgb + c.rgb * diffuse;
     }
-    var base = t * c;
+    var base = t * vec4<f32>(clamp(lit, vec3<f32>(0.0), vec3<f32>(1.0)), c.a);
     if (part.mode.w > 0.5) {
         base = t;
     }
-    var rgb = base.rgb * min(light, vec3<f32>(1.0)) + part.emissive.rgb * t.rgb;
-    if (part.mode.w > 0.5) {
-        rgb = base.rgb;
-    }
+    var rgb = base.rgb;
     var alpha = base.a;
     if (part.detail.x > 0.5 || part.detail.y > 0.5) {
         let current = vec4<f32>(clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0)), alpha);
@@ -703,6 +721,8 @@ struct GpuPart {
     blend: Blend,
     /// Of its mesh's first material pass.
     first_pass: bool,
+    /// Drawn without backface culling (`W3D_MESH_FLAG_TWO_SIDED`).
+    two_sided: bool,
 }
 
 /// The unit cube's 36 corners (-1..1 in x and y, 0..2 in z, so a box
@@ -800,7 +820,8 @@ pub struct Renderer {
     model_sampler: wgpu::Sampler,
     white: wgpu::TextureView,
     /// Opaque and alpha-tested, alpha-blended, additive.
-    model_pipelines: [wgpu::RenderPipeline; 8],
+    /// Culled, then two-sided.
+    model_pipelines: [[wgpu::RenderPipeline; 8]; 2],
     textures: Vec<Option<wgpu::TextureView>>,
     models: Vec<Option<Vec<GpuPart>>>,
     model_instances: wgpu::Buffer,
@@ -1348,7 +1369,7 @@ impl Renderer {
         });
         let model_vertex_attributes = wgpu::vertex_attr_array![
             0 => Float32x3, 1 => Float32x3, 2 => Float32x2, 3 => Float32x4, 4 => Float32,
-            9 => Float32x2
+            9 => Float32x2, 10 => Float32x3, 11 => Float32
         ];
         let model_instance_attributes = wgpu::vertex_attr_array![
             5 => Uint32, 6 => Float32x3, 7 => Float32, 8 => Float32
@@ -1377,97 +1398,105 @@ impl Renderer {
             },
             alpha: wgpu::BlendComponent::OVER,
         };
-        let model_pipeline_with =
-            |label: &str,
-             fs: &str,
-             blend: Option<wgpu::BlendState>,
-             write: bool,
-             compare: wgpu::CompareFunction| {
-                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                    label: Some(label),
-                    layout: Some(&model_layout),
-                    vertex: wgpu::VertexState {
-                        module: &model_shader,
-                        entry_point: Some("model_vs"),
-                        compilation_options: Default::default(),
-                        buffers: &[
-                            wgpu::VertexBufferLayout {
-                                array_stride: (MODEL_VERTEX_FLOATS * 4) as u64,
-                                step_mode: wgpu::VertexStepMode::Vertex,
-                                attributes: &model_vertex_attributes,
-                            },
-                            wgpu::VertexBufferLayout {
-                                array_stride: MODEL_INSTANCE_BYTES,
-                                step_mode: wgpu::VertexStepMode::Instance,
-                                attributes: &model_instance_attributes,
-                            },
-                        ],
-                    },
-                    fragment: Some(wgpu::FragmentState {
-                        module: &model_shader,
-                        entry_point: Some(fs),
-                        compilation_options: Default::default(),
-                        targets: &[Some(wgpu::ColorTargetState {
-                            format,
-                            blend,
-                            write_mask: wgpu::ColorWrites::ALL,
-                        })],
-                    }),
-                    // W3D meshes are wound for culling, but two-sided and
-                    // mirrored ones would vanish: draw both faces.
-                    primitive: wgpu::PrimitiveState::default(),
-                    depth_stencil: Some(wgpu::DepthStencilState {
-                        depth_compare: compare,
-                        ..depth_state(write)
-                    }),
-                    multisample: wgpu::MultisampleState::default(),
-                    multiview: None,
-                    cache: None,
-                })
-            };
-        let model_pipeline = |label: &str, blend: Option<wgpu::BlendState>, write: bool| {
-            model_pipeline_with(
-                label,
-                "model_fs",
-                blend,
-                write,
-                wgpu::CompareFunction::LessEqual,
-            )
+        let model_pipeline_with = |label: &str,
+                                   fs: &str,
+                                   blend: Option<wgpu::BlendState>,
+                                   write: bool,
+                                   compare: wgpu::CompareFunction,
+                                   cull: Option<wgpu::Face>| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&model_layout),
+                vertex: wgpu::VertexState {
+                    module: &model_shader,
+                    entry_point: Some("model_vs"),
+                    compilation_options: Default::default(),
+                    buffers: &[
+                        wgpu::VertexBufferLayout {
+                            array_stride: (MODEL_VERTEX_FLOATS * 4) as u64,
+                            step_mode: wgpu::VertexStepMode::Vertex,
+                            attributes: &model_vertex_attributes,
+                        },
+                        wgpu::VertexBufferLayout {
+                            array_stride: MODEL_INSTANCE_BYTES,
+                            step_mode: wgpu::VertexStepMode::Instance,
+                            attributes: &model_instance_attributes,
+                        },
+                    ],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &model_shader,
+                    entry_point: Some(fs),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                // `ShaderClass::Apply`'s `D3DRS_CULLMODE`: the back
+                // faces culled, but for a two-sided mesh's.
+                primitive: wgpu::PrimitiveState {
+                    cull_mode: cull,
+                    ..Default::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    depth_compare: compare,
+                    ..depth_state(write)
+                }),
+                multisample: wgpu::MultisampleState::default(),
+                multiview: None,
+                cache: None,
+            })
         };
-        let model_pipelines = [
-            model_pipeline("models opaque", None, true),
-            model_pipeline(
-                "models alpha",
-                Some(wgpu::BlendState::ALPHA_BLENDING),
-                false,
-            ),
-            model_pipeline("models additive", Some(additive), false),
-            // `flushTranslucentObjects`: the alpha shader keeps writing depth.
-            model_pipeline(
-                "models translucent",
-                Some(wgpu::BlendState::ALPHA_BLENDING),
-                true,
-            ),
-            model_pipeline("models screen", Some(screen), false),
-            model_pipeline("models multiply", Some(multiply), false),
-            // The heat vision: `_PresetAdditiveSolidShader` at
-            // `PASS_EQUAL` over the drawn mesh, or at `PASS_LEQUAL` with no
-            // depth writes alone.
-            model_pipeline_with(
-                "models heat",
-                "heat_fs",
-                Some(additive),
-                false,
-                wgpu::CompareFunction::Equal,
-            ),
-            model_pipeline_with(
-                "models heat only",
-                "heat_fs",
-                Some(additive),
-                false,
-                wgpu::CompareFunction::LessEqual,
-            ),
-        ];
+        let model_pipelines = [Some(wgpu::Face::Back), None].map(|cull| {
+            let model_pipeline = |label: &str, blend: Option<wgpu::BlendState>, write: bool| {
+                model_pipeline_with(
+                    label,
+                    "model_fs",
+                    blend,
+                    write,
+                    wgpu::CompareFunction::LessEqual,
+                    cull,
+                )
+            };
+            [
+                model_pipeline("models opaque", None, true),
+                model_pipeline(
+                    "models alpha",
+                    Some(wgpu::BlendState::ALPHA_BLENDING),
+                    false,
+                ),
+                model_pipeline("models additive", Some(additive), false),
+                // `flushTranslucentObjects`: the alpha shader keeps writing depth.
+                model_pipeline(
+                    "models translucent",
+                    Some(wgpu::BlendState::ALPHA_BLENDING),
+                    true,
+                ),
+                model_pipeline("models screen", Some(screen), false),
+                model_pipeline("models multiply", Some(multiply), false),
+                // The heat vision: `_PresetAdditiveSolidShader` at
+                // `PASS_EQUAL` over the drawn mesh, or at `PASS_LEQUAL` with no
+                // depth writes alone.
+                model_pipeline_with(
+                    "models heat",
+                    "heat_fs",
+                    Some(additive),
+                    false,
+                    wgpu::CompareFunction::Equal,
+                    cull,
+                ),
+                model_pipeline_with(
+                    "models heat only",
+                    "heat_fs",
+                    Some(additive),
+                    false,
+                    wgpu::CompareFunction::LessEqual,
+                    cull,
+                ),
+            ]
+        });
         let white = single_texel(&device, &queue, [255; 4]);
         // The particles' pipelines.
         let sprite_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -2749,6 +2778,7 @@ impl Renderer {
                 bind_group,
                 blend: part.blend,
                 first_pass: part.first_pass,
+                two_sided: part.two_sided,
             });
         }
         let id = id as usize;
@@ -2865,7 +2895,6 @@ impl Renderer {
             Blend::Screen => 4,
             Blend::Multiply => 5,
         };
-        pass.set_pipeline(&self.model_pipelines[pipeline]);
         pass.set_bind_group(0, &self.model_globals_group, &[]);
         pass.set_vertex_buffer(1, self.model_instances.slice(..));
         for (model, range) in &self.model_draws {
@@ -2873,6 +2902,7 @@ impl Renderer {
                 continue;
             };
             for part in parts.iter().filter(|p| blends.contains(&p.blend)) {
+                pass.set_pipeline(&self.model_pipelines[usize::from(part.two_sided)][pipeline]);
                 pass.set_bind_group(1, &part.bind_group, &[]);
                 pass.set_vertex_buffer(0, part.vertices.slice(..));
                 pass.set_index_buffer(part.indices.slice(..), wgpu::IndexFormat::Uint32);
@@ -2891,7 +2921,6 @@ impl Renderer {
         pass.set_bind_group(0, &self.model_globals_group, &[]);
         pass.set_vertex_buffer(1, self.model_instances.slice(..));
         for (pipeline, additive) in [(3, false), (2, true)] {
-            pass.set_pipeline(&self.model_pipelines[pipeline]);
             for (model, range) in &self.translucent_draws {
                 let Some(Some(parts)) = self.models.get(*model as usize) else {
                     continue;
@@ -2900,6 +2929,7 @@ impl Renderer {
                     .iter()
                     .filter(|p| (p.blend == Blend::Additive) == additive)
                 {
+                    pass.set_pipeline(&self.model_pipelines[usize::from(part.two_sided)][pipeline]);
                     pass.set_bind_group(1, &part.bind_group, &[]);
                     pass.set_vertex_buffer(0, part.vertices.slice(..));
                     pass.set_index_buffer(part.indices.slice(..), wgpu::IndexFormat::Uint32);
@@ -2918,12 +2948,12 @@ impl Renderer {
         pass.set_bind_group(0, &self.model_globals_group, &[]);
         pass.set_vertex_buffer(1, self.model_instances.slice(..));
         for (pipeline, draws) in [(6, &self.heat_draws), (7, &self.heat_only_draws)] {
-            pass.set_pipeline(&self.model_pipelines[pipeline]);
             for (model, range) in draws {
                 let Some(Some(parts)) = self.models.get(*model as usize) else {
                     continue;
                 };
                 for part in parts.iter().filter(|p| p.first_pass) {
+                    pass.set_pipeline(&self.model_pipelines[usize::from(part.two_sided)][pipeline]);
                     pass.set_bind_group(1, &part.bind_group, &[]);
                     pass.set_vertex_buffer(0, part.vertices.slice(..));
                     pass.set_index_buffer(part.indices.slice(..), wgpu::IndexFormat::Uint32);

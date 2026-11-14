@@ -47,7 +47,7 @@ use iron_dunes_formats::vfs::FileSystem;
 use iron_dunes_formats::w3d::{HLod, Hierarchy};
 use iron_dunes_formats::w3d_anim::{read_animations, Animation};
 use iron_dunes_formats::w3d_render::{
-    read_model_file, EmitterDef, MaterialPass, RenderBox, RenderMesh, Shader,
+    read_model_file, EmitterDef, MaterialPass, RenderBox, RenderMesh, Shader, VertexMaterial,
 };
 use std::collections::{BTreeSet, HashMap};
 
@@ -103,9 +103,98 @@ pub fn mapping_of(attributes: u32) -> Mapping {
     }
 }
 
-/// Floats per model vertex: position, normal, uv, RGBA colour, the
-/// index of the bone it moves with and the detail stage's uv.
-pub const MODEL_VERTEX_FLOATS: usize = 15;
+/// `W3D_MESH_FLAG_TWO_SIDED`.
+const W3D_MESH_FLAG_TWO_SIDED: u32 = 0x0000_2000;
+
+/// Floats per model vertex: position, normal, uv, RGBA diffuse colour,
+/// the index of the bone it moves with, the detail stage's uv, the RGB
+/// ambient colour and the vertex's [`LIGHT_SOURCES`] bits.
+pub const MODEL_VERTEX_FLOATS: usize = 19;
+
+/// A vertex's lighting bits (its last float): its diffuse colour is the
+/// vertex material's (`D3DMCS_MATERIAL`, which a house colour mesh's
+/// recolouring replaces), its ambient colour is, and it is lit
+/// (`D3DRS_LIGHTING`).
+pub const LIGHT_SOURCES: [f32; 3] = [1.0, 2.0, 4.0];
+
+/// Which of a material pass's vertex materials' colours are not black
+/// (`MeshMatDescClass::Post_Load_Process`'s `diffuse_used`,
+/// `ambient_used` and `emissive_used`), over the first vertex's material
+/// and every vertex's.
+fn colours_used(mesh: &RenderMesh, pass: &MaterialPass) -> (bool, bool, bool) {
+    let mut used = (false, false, false);
+    let mut add = |m: &VertexMaterial| {
+        used.0 |= m.diffuse != [0; 3];
+        used.1 |= m.ambient != [0; 3];
+        used.2 |= m.emissive != [0; 3];
+    };
+    let default = VertexMaterial::default();
+    let material = |v: usize| {
+        pass.vertex_material_for(v)
+            .and_then(|i| mesh.vertex_materials.get(i as usize))
+            .unwrap_or(&default)
+    };
+    add(material(0));
+    for v in 0..mesh.vertices.len() {
+        add(material(v));
+    }
+    used
+}
+
+/// How `Post_Load_Process` sources a pass's vertex colours: with a
+/// diffuse colour array (`DCGSource` `COLOR1`), the array scaled by the
+/// one material colour in use (diffuse alone, diffuse and ambient,
+/// ambient alone, or emissive alone, which turns lighting off when every
+/// pass with an array asks for it); otherwise the material's colours.
+/// Returns vertex `v`'s diffuse RGBA, ambient RGB and [`LIGHT_SOURCES`]
+/// bits.
+fn vertex_colours(
+    vmat: &VertexMaterial,
+    dcg: Option<[u8; 4]>,
+    used: (bool, bool, bool),
+    unlit: bool,
+) -> ([f32; 4], [f32; 3], f32) {
+    let unit = |c: [u8; 3]| c.map(|x| f32::from(x) / 255.0);
+    let diffuse = unit(vmat.diffuse);
+    let ambient = unit(vmat.ambient);
+    let emissive = unit(vmat.emissive);
+    let [d, a, on] = LIGHT_SOURCES;
+    let lit = if unlit { 0.0 } else { on };
+    let Some(c) = dcg else {
+        let rgba = [diffuse[0], diffuse[1], diffuse[2], vmat.opacity];
+        return (rgba, ambient, d + a + lit);
+    };
+    let colour = unit([c[0], c[1], c[2]]);
+    let alpha = f32::from(c[3]) / 255.0;
+    let scaled = |by: [f32; 3]| {
+        [
+            colour[0] * by[0],
+            colour[1] * by[1],
+            colour[2] * by[2],
+            alpha * vmat.opacity,
+        ]
+    };
+    match used {
+        // Diffuse alone: the array is the diffuse colour.
+        (true, false, false) => (scaled(diffuse), ambient, a + lit),
+        // Diffuse and ambient: the array is both.
+        (true, true, false) => {
+            let s = scaled(diffuse);
+            (s, [s[0], s[1], s[2]], lit)
+        }
+        // Ambient alone: the array is the ambient colour.
+        (false, true, false) => {
+            let s = scaled(ambient);
+            let rgba = [diffuse[0], diffuse[1], diffuse[2], vmat.opacity];
+            (rgba, [s[0], s[1], s[2]], d + lit)
+        }
+        // Emissive alone: the array is the diffuse colour.
+        (false, false, true) => (scaled(emissive), ambient, a + lit),
+        // Otherwise `Configure_Material` alone: the raw array as the
+        // diffuse colour.
+        _ => ([colour[0], colour[1], colour[2], alpha], ambient, a + lit),
+    }
+}
 
 /// A pass's second texture stage as `ShaderClass::Apply` sets D3D's
 /// stage 1 up: its texture and the shader's detail colour and alpha
@@ -137,6 +226,8 @@ pub struct Part {
     pub first_pass: bool,
     /// The second texture stage, when the shader has detail functions.
     pub detail: Option<Detail>,
+    /// `W3D_MESH_FLAG_TWO_SIDED`: `Disable_Backface_Culling`.
+    pub two_sided: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -1175,6 +1266,17 @@ impl ModelLibrary {
     ) {
         let house_mesh = is_house_mesh(&mesh.mesh_name);
         let stage = pass.stages.first().cloned().unwrap_or_default();
+        let used = colours_used(mesh, pass);
+        // `set_lighting_to_false`: every pass with a colour array uses
+        // the emissive colour alone (a lone pass always counts).
+        let emissive_alone = |p: &MaterialPass| colours_used(mesh, p) == (false, false, true);
+        let unlit = !pass.dcg.is_empty()
+            && used == (false, false, true)
+            && (mesh.passes.len() < 2
+                || mesh
+                    .passes
+                    .iter()
+                    .all(|p| p.dcg.is_empty() || emissive_alone(p)));
         // A rigid mesh's vertices are in its sub-object bone's space, a
         // skin's each in its influence bone's.
         let skin = mesh.is_skin() && mesh.influences.len() == mesh.vertices.len();
@@ -1318,6 +1420,7 @@ impl ModelLibrary {
                 decal: shader.pri_gradient == 0 && texture.is_some(),
                 first_pass: false,
                 detail,
+                two_sided: mesh.attributes & W3D_MESH_FLAG_TWO_SIDED != 0,
             };
             let mut remap: HashMap<u32, u32> = HashMap::new();
             for &t in tris {
@@ -1329,20 +1432,8 @@ impl ModelLibrary {
                             .vertex_material_for(i)
                             .and_then(|m| mesh.vertex_materials.get(m as usize))
                             .unwrap_or(&vm);
-                        let mut colour = [
-                            f32::from(vmat.diffuse[0]) / 255.0,
-                            f32::from(vmat.diffuse[1]) / 255.0,
-                            f32::from(vmat.diffuse[2]) / 255.0,
-                            vmat.opacity,
-                        ];
-                        if let Some(c) = pass.dcg.get(i) {
-                            colour = [
-                                f32::from(c[0]) / 255.0,
-                                f32::from(c[1]) / 255.0,
-                                f32::from(c[2]) / 255.0,
-                                f32::from(c[3]) / 255.0 * vmat.opacity,
-                            ];
-                        }
+                        let (colour, ambient, sources) =
+                            vertex_colours(vmat, pass.dcg.get(i).copied(), used, unlit);
                         let p = positions[i];
                         let n = normals[i];
                         let uv = uv_of(i);
@@ -1363,6 +1454,10 @@ impl ModelLibrary {
                             bone_of(i),
                             detail_uv[0],
                             detail_uv[1],
+                            ambient[0],
+                            ambient[1],
+                            ambient[2],
+                            sources,
                         ]);
                         next
                     });
@@ -1380,6 +1475,35 @@ impl ModelLibrary {
 mod tests {
     use super::*;
     use iron_dunes_formats::w3d::Pivot;
+
+    #[test]
+    fn vertex_colours_follow_post_load_process() {
+        let vmat = VertexMaterial {
+            ambient: [255, 0, 0],
+            diffuse: [128, 128, 128],
+            emissive: [0; 3],
+            opacity: 0.5,
+            ..VertexMaterial::default()
+        };
+        // No colour array: both colours are the material's, lit.
+        let (d, a, s) = vertex_colours(&vmat, None, (true, true, false), false);
+        assert_eq!(d, [128.0 / 255.0, 128.0 / 255.0, 128.0 / 255.0, 0.5]);
+        assert_eq!(a, [1.0, 0.0, 0.0]);
+        assert_eq!(s, 7.0);
+        // Diffuse and ambient with an array: the array scaled by the
+        // diffuse colour is both, and the alpha is scaled by the opacity.
+        let (d, a, s) = vertex_colours(&vmat, Some([255, 0, 255, 255]), (true, true, false), false);
+        assert_eq!(d, [128.0 / 255.0, 0.0, 128.0 / 255.0, 0.5]);
+        assert_eq!(a, [128.0 / 255.0, 0.0, 128.0 / 255.0]);
+        assert_eq!(s, 4.0);
+        // Diffuse alone: the ambient colour stays the material's.
+        let (_, a, s) = vertex_colours(&vmat, Some([255; 4]), (true, false, false), true);
+        assert_eq!(a, [1.0, 0.0, 0.0]);
+        assert_eq!(s, 2.0);
+        // Every colour in use: the raw array, alpha unscaled.
+        let (d, _, _) = vertex_colours(&vmat, Some([255; 4]), (true, true, true), false);
+        assert_eq!(d, [1.0; 4]);
+    }
 
     fn pivot(parent: Option<usize>, t: [f32; 3], q: [f32; 4]) -> Pivot {
         Pivot {
