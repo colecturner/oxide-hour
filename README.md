@@ -134,6 +134,17 @@ mod's `.big`/`.gib` archives over the game in retail load order, and
 `shockwave+classic`; a directory holding `Shockwave_Lnchr.dat` is ShockWave
 by default. Every tool and viewer mode honours it.
 
+A whole profile also packs into one file, read in place of the
+installation with the same results: `iron-dunes-tools pack <game dir>
+<out.idpk> [base game dir]` (honouring the mod settings above) writes it,
+`pack-check` compares it with the directories byte for byte, and
+`IRON_DUNES_PACK=<file>` (or `IRON_DUNES_PROFILE=pack:<file>`) mounts it.
+`embed-pack <program> <pack> <out>` appends a pack to a program; with no
+other setting the program then runs from `<program>.idpk` beside it, else
+from the pack inside it. The format is described in
+`crates/formats/src/vfs/pack.rs`. A pack holds the game's assets: keep it
+out of version control like the installation.
+
 `iron_dunes_tools::replay::run_replay_observed` (used by the viewer) runs a
 replay and shows a callback the object list, context and height map after
 every frame; `ReplayOptions::continue_on_mismatch` keeps it going past the
