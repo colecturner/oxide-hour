@@ -164,6 +164,11 @@ pub struct PlayArgs {
     /// Show the setup screen first (`play` alone, or `--setup`); its
     /// choice replaces the map, the sides and the difficulty.
     pub setup: bool,
+    /// `--shell-script <file>`: the shell driven by a script's mouse
+    /// moves, clicks and screenshots, one step a shell redraw
+    /// (tools/retail_shell_screenshots.sh's script, whose passes are
+    /// retail's main loop passes).
+    pub shell_script: Vec<(u32, ShellStep)>,
     /// `--record <file.mp4>`: the window's frames piped to ffmpeg, one a
     /// logic frame (the logic waits for each), as `--audio-wav` records
     /// one logic frame of sound per frame.
@@ -2595,6 +2600,43 @@ fn digit_key(code: KeyCode) -> Option<usize> {
     digits.iter().position(|d| *d == code)
 }
 
+/// A step of `--shell-script`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ShellStep {
+    Move(f32, f32),
+    Click(f32, f32),
+    Shot(String),
+    Quit,
+}
+
+/// `--shell-script`'s file: `PASS move X Y`, `PASS click X Y`,
+/// `PASS shot NAME`, `PASS quit` (`#` starts a comment), sorted by pass.
+pub fn parse_shell_script(text: &str) -> Result<Vec<(u32, ShellStep)>, String> {
+    let mut steps = Vec::new();
+    for line in text.lines() {
+        let line = line.split('#').next().unwrap_or("");
+        let words: Vec<&str> = line.split_whitespace().collect();
+        if words.is_empty() {
+            continue;
+        }
+        let bad = || format!("bad shell script line: {line}");
+        let pass: u32 = words[0].parse().map_err(|_| bad())?;
+        let xy = |i: usize| -> Result<f32, String> {
+            words.get(i).and_then(|v| v.parse().ok()).ok_or_else(bad)
+        };
+        let step = match words.get(1).copied() {
+            Some("move") => ShellStep::Move(xy(2)?, xy(3)?),
+            Some("click") => ShellStep::Click(xy(2)?, xy(3)?),
+            Some("shot") => ShellStep::Shot(words.get(2).ok_or_else(bad)?.to_string()),
+            Some("quit") => ShellStep::Quit,
+            _ => return Err(bad()),
+        };
+        steps.push((pass, step));
+    }
+    steps.sort_by_key(|(p, _)| *p);
+    Ok(steps)
+}
+
 /// `name.png` -> `name-<suffix>.png`.
 fn suffixed(path: &Path, suffix: &str) -> PathBuf {
     let stem = path
@@ -2704,6 +2746,11 @@ struct App {
     /// A scripted run's walk through the shell: the screens saved so far
     /// (the main menu, the skirmish setup, the map list), then started.
     setup_shot: u8,
+    /// `--shell-script`'s steps still to come, the shell redraws so far
+    /// and the picture the next shell redraw saves.
+    shell_script: Vec<(u32, ShellStep)>,
+    shell_pass: u32,
+    shell_capture: Option<PathBuf>,
     /// `--debug-kill-enemy` under the shell has come back for a second
     /// game, as a player leaving the score screen does.
     replayed: bool,
@@ -3264,7 +3311,49 @@ impl App {
 
     /// A script drives the mouse, not the person.
     fn scripted(&self) -> bool {
-        self.autotest.is_some() || self.game.is_some()
+        self.autotest.is_some() || self.game.is_some() || !self.shell_script.is_empty()
+    }
+
+    /// `--shell-script`'s steps due at this shell redraw: the cursor
+    /// moved, a left click (as the window's own goes to the menus or the
+    /// shell), a picture saved by the redraw, the end.
+    fn shell_script_step(&mut self, event_loop: &ActiveEventLoop) {
+        if self.shell_script.is_empty() || self.setup.is_none() || self.camera.is_some() {
+            return;
+        }
+        self.shell_pass += 1;
+        while self
+            .shell_script
+            .first()
+            .is_some_and(|(p, _)| *p <= self.shell_pass)
+        {
+            let (_, step) = self.shell_script.remove(0);
+            let size = self.renderer.as_ref().map(|r| r.size());
+            match step {
+                ShellStep::Move(x, y) => self.cursor = [x, y],
+                ShellStep::Click(x, y) => {
+                    self.cursor = [x, y];
+                    let Some((w, h)) = size else { continue };
+                    if self.menus.is_open() {
+                        if self.menus.clicks(self.cursor, w as f32, h as f32) {
+                            self.ui_sound("GUIClick");
+                        }
+                        let event = self.menus.click(self.cursor, w as f32, h as f32);
+                        self.menu_event(event, event_loop);
+                        self.menus.release();
+                    } else if let Some(setup) = &mut self.setup {
+                        let action = setup.click(self.cursor, w as f32, h as f32);
+                        self.setup_action(action, event_loop);
+                    }
+                }
+                ShellStep::Shot(name) => {
+                    self.shell_capture = self.screenshot.as_deref().map(|p| suffixed(p, &name));
+                }
+                ShellStep::Quit => {
+                    lock(&self.shared.control).quit = true;
+                }
+            }
+        }
     }
 
     fn send(&self, message: GameMessage) {
@@ -5486,7 +5575,9 @@ impl App {
             (scripted && stage < SHOTS.len() && !setup.starting && !self.replayed)
                 .then(|| SHOTS[stage])
         });
-        let capture = name.and_then(|name| self.screenshot.as_deref().map(|p| suffixed(p, name)));
+        let capture = self.shell_capture.take().or_else(|| {
+            name.and_then(|name| self.screenshot.as_deref().map(|p| suffixed(p, name)))
+        });
         renderer.set_screen_filter(Default::default(), false);
         let shot = renderer.draw(&IDENTITY, capture.is_some())?;
         if let (Some((width, height, pixels)), Some(path)) = (shot, capture) {
@@ -6192,6 +6283,7 @@ impl ApplicationHandler for App {
                 event_loop.exit();
             }
             WindowEvent::RedrawRequested => {
+                self.shell_script_step(event_loop);
                 if let Err(error) = self.redraw() {
                     self.fail(error, event_loop);
                     return;
@@ -6577,6 +6669,7 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
             )
         });
     let generals_shot = args.generals_shot;
+    let shell_script = args.shell_script.clone();
     let (shot_after, size) = (args.shot_after, args.size);
     let args_autotest = args.autotest.is_some();
     let args_audio = args.audio || args.audio_wav.is_some();
@@ -6760,6 +6853,9 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         setup,
         parked_setup: None,
         setup_shot: 0,
+        shell_script,
+        shell_pass: 0,
+        shell_capture: None,
         replayed: false,
         views: [None; 8],
         recorder: record.map(crate::watch3d::Recorder::new),

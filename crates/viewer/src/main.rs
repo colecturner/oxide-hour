@@ -132,6 +132,7 @@ and prints each second's peak and RMS level. --live also plays it.
       [--record <file.mp4> [--record-frames <a-b,c-d...>]]
       [--lan-name <name>] [--lan-ip <A.B.C.D>] [--lan-loopback]
       [--replay <file.rep>] [--screenshot-after <frame>] [--size <W>x<H>]
+      [--shell-script <file> --screenshot <file.png>]
   iron-dunes-viewer play --campaign <USA|GLA|China|CHALLENGE_n>[:<mission>]
       [--general <n>] [--difficulty easy|normal|hard] [options as above]
   iron-dunes-viewer play --list-maps
@@ -189,6 +190,11 @@ sees a live game, HUD and all; --screenshot-after saves --screenshot once
 that frame is drawn and quits, and --size fixes the window's size in
 pixels. tools/compare_retail.sh --play compares such screenshots with
 retail's (tools/retail_screenshots.sh with PLAYER_VIEW=1).
+--shell-script opens the shell and walks it as a script says, one line
+a shell redraw: `PASS move X Y`, `PASS click X Y`, `PASS shot NAME`
+(saving --screenshot with -NAME added) and `PASS quit`, the script
+tools/retail_shell_screenshots.sh runs in retail;
+tools/compare_retail.sh --shell compares the two.
 --campaign plays a single player mission of Campaign.ini (the first,
 or the 0-based <mission>) with its map's scripts; a Generals' Challenge
 campaign (CHALLENGE_0..) plays as --general <n> (0-based in
@@ -272,6 +278,7 @@ fn parse_play(args: &[String]) -> Result<play::PlayArgs, String> {
         music: true,
         generals_shot: None,
         setup: args.len() == 1,
+        shell_script: Vec::new(),
         record: None,
         record_frames: Vec::new(),
         game_setup: iron_dunes_tools::headless::GameSetup::default(),
@@ -352,6 +359,12 @@ fn parse_play(args: &[String]) -> Result<play::PlayArgs, String> {
             }
             "--screenshot-after" => parsed.shot_after = Some(number(args, i)? as u32),
             "--size" => parsed.size = Some(window_size(value)?),
+            "--shell-script" => {
+                let text = std::fs::read_to_string(value)
+                    .map_err(|e| format!("--shell-script {value}: {e}"))?;
+                parsed.shell_script = play::parse_shell_script(&text)?;
+                parsed.setup = true;
+            }
             _ => return Err(USAGE.into()),
         }
         i += 2;

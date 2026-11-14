@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compare retail and port screenshots of the same replay frame.
 
-    tools/compare_retail.py [--hud] <retail.png> <port.png> <out prefix>
+    tools/compare_retail.py [--hud | --shell] <retail.png> <port.png> <out prefix>
 
 Both images are the same size (tools/retail_screenshots.sh and
 `iron-dunes-viewer watch3d --retail-view --size WxH`). Retail's HUD (the
@@ -20,6 +20,10 @@ with PLAYER_VIEW=1): only the top strip of retail's debug counters and
 messages is masked, and the control bar's windows (the bottom fifth, the
 HUD) are also scored on their own, as "HUD SSIM", next to the 3D view's
 "view SSIM".
+
+--shell compares the shell's menus (tools/retail_shell_screenshots.sh and
+`iron-dunes-viewer play --shell-script`): the whole screen but the top
+strip of retail's counters is scored.
 
 Writes <out prefix>-side.png (retail | port | SSIM heat map, dark where
 they differ, the mask in blue) and <out prefix>.txt, and prints the
@@ -110,7 +114,8 @@ def window_ssim(a, b, width, x0, y0):
 def main():
     args = sys.argv[1:]
     hud = args[:1] == ["--hud"]
-    if hud:
+    shell = args[:1] == ["--shell"]
+    if hud or shell:
         args = args[1:]
     if len(args) != 3:
         sys.exit(__doc__)
@@ -120,7 +125,7 @@ def main():
         sys.exit(f"sizes differ: retail {full}, port {read_rgb(port_path)[:2]}")
     w, h, retail = read_rgb(retail_path, SCALE)
     _, _, port = read_rgb(port_path, SCALE)
-    rects = scaled(TOP, w, h) if hud else hud_mask(w, h)
+    rects = scaled(TOP, w, h) if hud or shell else hud_mask(w, h)
     bar = scaled(BAR, w, h)
     la, lb = luminance(w, h, retail), luminance(w, h, port)
     cols, rows = w // WINDOW, h // WINDOW
@@ -175,7 +180,7 @@ def main():
         f"retail {retail_path}",
         f"port   {port_path}",
         f"mean SSIM {total / max(count, 1):.3f} over {count} {WINDOW * SCALE}x{WINDOW * SCALE} "
-        f"windows at 1/{SCALE} scale ({'top strip' if hud else 'HUD'} masked); "
+        f"windows at 1/{SCALE} scale ({'top strip' if hud or shell else 'HUD'} masked); "
         f"regions {gx}x{gy}, * = colour offset over 20:",
         *lines,
         "worst regions (column,row: SSIM, port-retail RGB):",
