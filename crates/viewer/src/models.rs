@@ -61,6 +61,12 @@ pub enum Blend {
     Alpha,
     /// Added to the destination.
     Additive,
+    /// Added to the destination scaled by one minus the source
+    /// (`SRCBLEND_ONE`, `DSTBLEND_ONE_MINUS_SRC_COLOR`).
+    Screen,
+    /// The destination times the source (`SRCBLEND_ZERO`,
+    /// `DSTBLEND_SRC_COLOR`).
+    Multiply,
 }
 
 /// How a part takes its owner's house colour.
@@ -345,8 +351,7 @@ fn pivot_rows(t: [f32; 3], q: [f32; 4]) -> Rows {
 }
 
 /// How the shader's blend reaches the screen, or `None` for blends the
-/// viewer does not draw (multiplying the destination, as decals and
-/// shadow meshes do).
+/// viewer does not draw.
 pub fn blend_of(shader: &Shader) -> Option<Blend> {
     // `W3DSHADER_SRCBLENDFUNC_*` / `W3DSHADER_DESTBLENDFUNC_*`.
     match (shader.src_blend, shader.dest_blend) {
@@ -361,6 +366,8 @@ pub fn blend_of(shader: &Shader) -> Option<Blend> {
             Blend::Alpha
         }),
         (_, 1) => Some(Blend::Additive),
+        (1, 3) => Some(Blend::Screen),
+        (0, 2) => Some(Blend::Multiply),
         (0, _) | (_, 2) | (_, 3) => None,
         _ => Some(Blend::Opaque),
     }
@@ -1315,7 +1322,9 @@ mod tests {
         assert_eq!(blend_of(&s(2, 5, 0)), Some(Blend::Alpha));
         assert_eq!(blend_of(&s(2, 5, 1)), Some(Blend::AlphaTest));
         assert_eq!(blend_of(&s(1, 1, 0)), Some(Blend::Additive));
-        assert_eq!(blend_of(&s(0, 2, 0)), None);
+        assert_eq!(blend_of(&s(1, 3, 0)), Some(Blend::Screen));
+        assert_eq!(blend_of(&s(0, 2, 0)), Some(Blend::Multiply));
+        assert_eq!(blend_of(&s(0, 3, 0)), None);
     }
 
     #[test]

@@ -707,7 +707,7 @@ pub struct Renderer {
     model_sampler: wgpu::Sampler,
     white: wgpu::TextureView,
     /// Opaque and alpha-tested, alpha-blended, additive.
-    model_pipelines: [wgpu::RenderPipeline; 4],
+    model_pipelines: [wgpu::RenderPipeline; 6],
     textures: Vec<Option<wgpu::TextureView>>,
     models: Vec<Option<Vec<GpuPart>>>,
     model_instances: wgpu::Buffer,
@@ -1215,6 +1215,22 @@ impl Renderer {
             },
             alpha: wgpu::BlendComponent::OVER,
         };
+        let screen = wgpu::BlendState {
+            color: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::One,
+                dst_factor: wgpu::BlendFactor::OneMinusSrc,
+                operation: wgpu::BlendOperation::Add,
+            },
+            alpha: wgpu::BlendComponent::OVER,
+        };
+        let multiply = wgpu::BlendState {
+            color: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::Zero,
+                dst_factor: wgpu::BlendFactor::Src,
+                operation: wgpu::BlendOperation::Add,
+            },
+            alpha: wgpu::BlendComponent::OVER,
+        };
         let model_pipeline = |label: &str, blend: Option<wgpu::BlendState>, write: bool| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
@@ -1269,6 +1285,8 @@ impl Renderer {
                 Some(wgpu::BlendState::ALPHA_BLENDING),
                 true,
             ),
+            model_pipeline("models screen", Some(screen), false),
+            model_pipeline("models multiply", Some(multiply), false),
         ];
         let white = single_texel(&device, &queue, [255; 4]);
         // The particles' pipelines.
@@ -2357,6 +2375,8 @@ impl Renderer {
             Blend::Opaque | Blend::AlphaTest => 0,
             Blend::Alpha => 1,
             Blend::Additive => 2,
+            Blend::Screen => 4,
+            Blend::Multiply => 5,
         };
         pass.set_pipeline(&self.model_pipelines[pipeline]);
         pass.set_bind_group(0, &self.model_globals_group, &[]);
@@ -2540,6 +2560,8 @@ impl Renderer {
                 }
                 self.draw_models(&mut pass, &[Blend::Alpha]);
                 self.draw_models(&mut pass, &[Blend::Additive]);
+                self.draw_models(&mut pass, &[Blend::Screen]);
+                self.draw_models(&mut pass, &[Blend::Multiply]);
                 self.draw_translucent(&mut pass);
                 self.draw_decals(&mut pass, &self.late_decal_draws);
                 if !self.sprite_draws.is_empty() {
