@@ -53,6 +53,7 @@ mod w3d_particles;
 mod watch;
 mod watch3d;
 mod wnd;
+mod world_text;
 
 use iron_dunes_tools::headless::InstallPaths;
 use iron_dunes_tools::replay::{run_replay_observed, ReplayOptions};

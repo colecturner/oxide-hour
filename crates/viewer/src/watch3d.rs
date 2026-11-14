@@ -15,6 +15,8 @@ use crate::render3d::{
 };
 use crate::terrain3d::{build_mesh, Atlas, Mesh, Tiles};
 use crate::visuals::VisualTextures;
+use crate::world_text::{construct_labels, draw_labels, FloatingTexts, WorldLabel};
+use iron_dunes_data::game_text::{csf_file_name, GameText};
 use iron_dunes_data::thing::{GEOMETRY_NAMES, KIND_OF_NAMES};
 use iron_dunes_formats::ini::LoadType;
 use iron_dunes_formats::vfs::FileSystem;
@@ -120,6 +122,8 @@ struct DrawnFrame {
     decals: Vec<Decal>,
     casters: Vec<[f32; 3]>,
     streaks: Vec<Streak>,
+    /// The construction percents and the floating text.
+    labels: Vec<WorldLabel>,
 }
 
 /// What a frame draws besides its objects, as `PlayScene::draw` and the
@@ -788,6 +792,22 @@ fn run_logic(
     let mut times = WorkerTimes::default();
     let mut due = Instant::now();
     let mut last_draw: Option<Instant> = None;
+    // The strings the world's text takes (`GUI:AddCash`,
+    // `CONTROLBAR:UnderConstructionDesc`).
+    let text = {
+        let mut csf = Vec::new();
+        matches!(fs.copy(&csf_file_name("English"), &mut csf), Ok(Some(_)))
+            .then(|| GameText::load_csf(Some(&csf)))
+    };
+    let fetch = |label: &[u8]| {
+        text.as_ref().and_then(|t| {
+            let (s, found) = t.fetch(label);
+            found.then(|| String::from_utf16_lossy(&s))
+        })
+    };
+    let mut floating = FloatingTexts::new(fetch(b"GUI:AddCash"));
+    let construct_format =
+        fetch(b"CONTROLBAR:UnderConstructionDesc").unwrap_or_else(|| "Building: %.0f%%".into());
     let summary = run_replay_observed(&paths, &args.replay, &options, &mut |list, ctx, map| {
         if !have_map {
             have_map = true;
@@ -920,6 +940,7 @@ fn run_logic(
             due = Instant::now();
             return Ok(true);
         }
+        floating.step(list, player, ctx.frame);
         if frame < args.from {
             let started = Instant::now();
             animate_frame(list, ctx, &mut fs, &mut library, &mut animator);
@@ -1009,6 +1030,9 @@ fn run_logic(
             if let Some(terrain) = ctx.terrain {
                 trees.shadows(terrain.height_map, &mut drawn.decals);
             }
+            drawn.labels.clear();
+            construct_labels(list, &construct_format, |_| true, &mut drawn.labels);
+            floating.labels(&mut drawn.labels);
             drawn.frame = frame;
             if let Some(p) = player {
                 player_shroud(list, p, client.shroud_levels, &mut drawn.shroud);
@@ -1198,6 +1222,9 @@ struct App {
     /// Redraws and the time they took, for the closing line.
     redraws: u32,
     redraw_time: Duration,
+    /// The text over the world, on the HUD's layer.
+    hud: Option<Arc<crate::hud::Hud>>,
+    labels: Vec<WorldLabel>,
 }
 
 /// The keys that move the camera while held.
@@ -1285,6 +1312,11 @@ impl App {
         }
         let (w, h) = renderer.size();
         let view_proj = camera.view_proj(w, h, camera.ground);
+        if let Some(hud) = &self.hud {
+            let mut frame = crate::hud::HudFrame::new(w as f32, h as f32, hud.srgb());
+            draw_labels(&mut frame, &self.labels, &view_proj, [w as f32, h as f32]);
+            *lock(&hud.frame) = frame;
+        }
         let (right, up) = camera.axes(camera.ground);
         renderer.set_camera_axes(right, up);
         let pivot = [camera.target[0], camera.target[1], camera.ground];
@@ -1384,6 +1416,9 @@ impl App {
 impl ApplicationHandler for App {
     /// The GPU's surface goes before the window it draws to.
     fn exiting(&mut self, _: &ActiveEventLoop) {
+        // The HUD's device handles go with the renderer, before the
+        // surface's window.
+        self.hud = None;
         self.renderer = None;
         self.window = None;
     }
@@ -1408,7 +1443,11 @@ impl ApplicationHandler for App {
         // Redraws come from new frames, input and resizes only.
         event_loop.set_control_flow(ControlFlow::Wait);
         match made {
-            Ok((window, renderer)) => {
+            Ok((window, mut renderer)) => {
+                let (device, queue, format) = renderer.gpu();
+                let hud = Arc::new(crate::hud::Hud::new(device, queue, format));
+                renderer.set_overlay(Box::new(crate::hud::HudOverlay(hud.clone())));
+                self.hud = Some(hud);
                 window.request_redraw();
                 self.window = Some(window);
                 self.renderer = Some(renderer);
@@ -1444,7 +1483,7 @@ impl ApplicationHandler for App {
             self.defaults = Some(map.camera);
         }
         let mut changed = false;
-        if let (Some(drawn), Some(renderer)) = (latest, &mut self.renderer) {
+        if let (Some(mut drawn), Some(renderer)) = (latest, &mut self.renderer) {
             renderer.set_boxes(&drawn.boxes);
             renderer.set_models(&drawn.models, &drawn.palette);
             renderer.set_sprites(&drawn.sprites);
@@ -1452,6 +1491,7 @@ impl ApplicationHandler for App {
             renderer.set_shadows(&drawn.casters);
             renderer.set_logic_frame(drawn.frame);
             renderer.set_shroud((drawn.shroud.width > 0).then_some(&drawn.shroud));
+            std::mem::swap(&mut self.labels, &mut drawn.labels);
             self.frame = drawn.frame;
             self.shown = Some(drawn.frame);
             changed = true;
@@ -1609,6 +1649,8 @@ pub fn watch3d(args: Watch3dArgs) -> io::Result<()> {
         shown: None,
         redraws: 0,
         redraw_time: Duration::ZERO,
+        hud: None,
+        labels: Vec::new(),
         recorder: record.map(Recorder::new),
     };
     event_loop.run_app(&mut app).map_err(other)?;
