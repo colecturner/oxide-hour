@@ -5160,9 +5160,15 @@ impl App {
         let moved = std::mem::take(&mut self.mouse_moved_since_draw);
         self.tip_timer
             .update(&self.tip_style, now_ms, moved, moused_over);
+        // `getZoom` over the camera offset `initHeightForMap` sets. Retail's
+        // health bars at the default view are `getHealthBoxDimensions`'s
+        // full width (a ranger's 40 pixels over the start at 1024x768, not
+        // 40 / 1.34), so the offset is the ground level plus
+        // `MaxCameraHeight`: the eye, at the offset times the zoom, sits
+        // where the default height puts it either way.
         let zoom = self
             .camera
-            .map_or(1.0, |c| icons::zoom(c.ground, c.height, self.defaults[4]));
+            .map_or(1.0, |c| icons::zoom(c.ground, c.height, self.defaults[3]));
         let construct_format = self
             .csf(b"CONTROLBAR:UnderConstructionDesc")
             .unwrap_or_else(|| "Building: %.0f%%".into());
