@@ -334,6 +334,9 @@ pub struct Menus {
     defaults: Defaults,
     /// The settings in force.
     pub settings: Settings,
+    /// The screen the menus were last drawn on: the display mode the game
+    /// runs in, which the options' resolution box shows.
+    screen: std::cell::Cell<[f32; 2]>,
 }
 
 impl Menus {
@@ -387,6 +390,7 @@ impl Menus {
             path,
             defaults,
             settings,
+            screen: std::cell::Cell::new([0.0, 0.0]),
         };
         menus.init_quit_menu();
         menus
@@ -578,6 +582,25 @@ impl Menus {
             p.get(key)
                 .map_or(default, |v| v.eq_ignore_ascii_case("yes"))
         };
+        // `OptionsMenuInit`: the display modes (here the one the game runs
+        // in, `%d x %d`) and the detail presets, each showing the setting
+        // in force (the static LOD; the port draws High).
+        let [sw, sh] = self.screen.get();
+        let resolution = if sw > 0.0 {
+            format!("{} x {}", sw as i32, sh as i32)
+        } else {
+            "800 x 600".to_owned()
+        };
+        let details: Vec<String> = ["GUI:High", "GUI:Medium", "GUI:Low", "GUI:Custom"]
+            .iter()
+            .map(|l| self.fetch(l))
+            .collect();
+        let detail = match p.get("StaticGameLOD").map(|v| v.to_ascii_lowercase()) {
+            Some(v) if v == "low" => 2,
+            Some(v) if v == "medium" => 1,
+            Some(v) if v == "custom" => 3,
+            _ => 0,
+        };
         let checks = [
             ("CheckAlternateMouse", yes("UseAlternateMouse", false)),
             ("Retaliation", yes("Retaliation", true)),
@@ -587,6 +610,15 @@ impl Menus {
             ),
         ];
         let Some(o) = &mut self.options else { return };
+        let white = [255, 255, 255, 255];
+        if let Some(s) = o.state_of("ComboBoxResolution") {
+            s.items = vec![(resolution, white)];
+            s.selected = Some(0);
+        }
+        if let Some(s) = o.state_of("ComboBoxDetail") {
+            s.items = details.into_iter().map(|t| (t, white)).collect();
+            s.selected = Some(detail);
+        }
         for name in OPTIONS_UNAVAILABLE {
             if let Some(s) = o.state_of(name) {
                 s.disabled = true;
@@ -859,6 +891,7 @@ impl Menus {
     /// The menus up, bottom to top; only the topmost hilites under the
     /// cursor.
     pub fn draw(&self, frame: &mut HudFrame, w: f32, h: f32, cursor: [f32; 2]) {
+        self.screen.set([w, h]);
         let none = [-1.0, -1.0];
         let top = if self.popup.is_some() {
             2
