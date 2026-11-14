@@ -93,6 +93,8 @@ struct MapData {
     /// The tactical view's share of the window's height.
     view_height: f32,
     lights: ObjectLights,
+    /// The map's roads, a decal per road type in drawing order.
+    roads: Vec<crate::render3d::Decal>,
 }
 
 struct Control {
@@ -751,6 +753,23 @@ fn run_logic(
             let mesh = build_mesh(map, &tiles);
             let atlas = tiles.atlas();
             let water = water_triangles(map, ctx);
+            let road_points = ctx
+                .art
+                .map(|art| art.borrow().road_points.clone())
+                .unwrap_or_default();
+            let roads = crate::roads::road_decals(
+                &road_points,
+                ctx.terrain.and_then(|t| t.roads),
+                map,
+                &mesh,
+                &mut fs,
+                &mut library,
+            );
+            eprintln!(
+                "roads: {} road points, {} road types drawn",
+                road_points.len(),
+                roads.len()
+            );
             let (cells_x, cells_y) = map.boundaries.first().copied().unwrap_or((
                 map.width - 2 * map.border_size,
                 map.height - 2 * map.border_size,
@@ -818,7 +837,10 @@ fn run_logic(
                 ground = view.ground;
                 height = Some(view.height);
             }
-            lock(&shared.status).map = Some(MapData {
+            let mut status = lock(&shared.status);
+            // The roads' textures go up before the roads.
+            status.new_textures.append(&mut library.new_textures);
+            status.map = Some(MapData {
                 mesh,
                 atlas,
                 water,
@@ -830,7 +852,9 @@ fn run_logic(
                 // screen's height while the control bar shows.
                 view_height: if args.retail_view { 0.8 } else { 1.0 },
                 lights: object_lights(map),
+                roads,
             });
+            drop(status);
             let _ = proxy.send_event(());
             due = Instant::now();
         }
@@ -1354,6 +1378,7 @@ impl ApplicationHandler for App {
         if let (Some(map), Some(renderer)) = (map, &mut self.renderer) {
             renderer.set_map(&map.mesh, &map.atlas, &map.water);
             renderer.set_object_lights(map.lights);
+            renderer.set_roads(&map.roads);
             self.camera = Some(Camera::new(&map, self.start_height));
             self.defaults = Some(map.camera);
         }

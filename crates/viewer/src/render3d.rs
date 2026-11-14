@@ -768,6 +768,12 @@ pub struct Renderer {
     axes: ([f32; 3], [f32; 3]),
     /// Multiplied, alpha-blended and additive decals and streaks.
     decal_pipelines: [wgpu::RenderPipeline; 3],
+    /// The roads (`W3DRoadBuffer`): their pipeline, repeating sampler,
+    /// triangles and each road type's texture and run of them.
+    road_pipeline: wgpu::RenderPipeline,
+    road_sampler: wgpu::Sampler,
+    road_buffer: Option<wgpu::Buffer>,
+    road_draws: Vec<(wgpu::BindGroup, std::ops::Range<u32>)>,
     /// The textured standing water, when set: its pipeline, a repeating
     /// sampler, its corners, their count and texture, and its texture's
     /// bind group once the texture is up.
@@ -1505,6 +1511,10 @@ impl Renderer {
             ),
             decal_pipeline("decals additive", "sprite_add_fs", additive),
         ];
+        // `RoadShader2Stage`: texture times diffuse, alpha blended over the
+        // terrain, depth tested without writing.
+        let road_pipeline =
+            decal_pipeline("roads", "sprite_alpha_fs", wgpu::BlendState::ALPHA_BLENDING);
         let decal_capacity = 1024;
         let decal_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("decals"),
@@ -1605,6 +1615,18 @@ impl Renderer {
             sprite_draws: Vec::new(),
             axes: ([1.0, 0.0, 0.0], [0.0, 0.0, 1.0]),
             decal_pipelines,
+            road_pipeline,
+            road_sampler: device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("roads"),
+                address_mode_u: wgpu::AddressMode::Repeat,
+                address_mode_v: wgpu::AddressMode::Repeat,
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                mipmap_filter: wgpu::FilterMode::Linear,
+                ..Default::default()
+            }),
+            road_buffer: None,
+            road_draws: Vec::new(),
             standing_water_pipeline,
             water_sampler: device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some("water"),
@@ -2018,6 +2040,70 @@ impl Renderer {
     /// `WaterRenderObjClass::update`'s step of the ripple, once a frame.
     pub fn step_water(&mut self) {
         self.river_origin += 0.002;
+    }
+
+    /// The map's roads, one decal a road type in drawing order; their
+    /// textures must already be added.
+    pub fn set_roads(&mut self, roads: &[Decal]) {
+        let mut bytes = Vec::new();
+        let mut draws = Vec::new();
+        let mut count = 0u32;
+        for road in roads {
+            let view = road
+                .texture
+                .and_then(|t| self.textures.get(t as usize))
+                .and_then(Option::as_ref);
+            let Some(view) = view else {
+                continue;
+            };
+            let start = count;
+            for v in &road.vertices {
+                for f in v.pos.iter().chain(&v.uv).chain(&v.colour) {
+                    bytes.extend_from_slice(&f.to_le_bytes());
+                }
+            }
+            count += road.vertices.len() as u32;
+            let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("road texture"),
+                layout: &self.sprite_texture_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&self.road_sampler),
+                    },
+                ],
+            });
+            draws.push((group, start..count));
+        }
+        self.road_draws = draws;
+        self.road_buffer = (!bytes.is_empty()).then(|| {
+            let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("roads"),
+                size: bytes.len() as u64,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            self.queue.write_buffer(&buffer, 0, &bytes);
+            buffer
+        });
+    }
+
+    /// The roads, after the terrain and before what lies on it.
+    fn draw_roads(&self, pass: &mut wgpu::RenderPass<'_>) {
+        let Some(buffer) = &self.road_buffer else {
+            return;
+        };
+        pass.set_pipeline(&self.road_pipeline);
+        pass.set_bind_group(0, &self.sprite_globals_group, &[]);
+        pass.set_vertex_buffer(0, buffer.slice(..));
+        for (group, range) in &self.road_draws {
+            pass.set_bind_group(1, group, &[]);
+            pass.draw(range.clone(), 0..1);
+        }
     }
 
     /// The decals on the ground and the streaks for the next draws.
@@ -2647,6 +2733,7 @@ impl Renderer {
                 pass.set_vertex_buffer(0, map.terrain_vertices.slice(..));
                 pass.set_index_buffer(map.terrain_indices.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..map.terrain_index_count, 0, 0..1);
+                self.draw_roads(&mut pass);
                 if self.instance_count > 0 {
                     pass.set_pipeline(&self.box_pipeline);
                     pass.set_vertex_buffer(0, self.cube.slice(..));

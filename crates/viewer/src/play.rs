@@ -219,6 +219,8 @@ struct PlayMap {
     extent: [f32; 2],
     radar: HudTexture,
     shake: crate::view_fx::ShakeSettings,
+    /// The map's roads, a decal per road type in drawing order.
+    roads: Vec<crate::render3d::Decal>,
 }
 
 /// One object as picking, the rings and the health bars see it.
@@ -605,7 +607,20 @@ fn build_map(
     }
     let cells = [cells_x.max(1) as usize, cells_y.max(1) as usize];
     let radar = radar::texture(&mesh, &tiles, &water, cells);
+    let road_points = ctx
+        .art
+        .map(|art| art.borrow().road_points.clone())
+        .unwrap_or_default();
+    let roads = crate::roads::road_decals(
+        &road_points,
+        ctx.terrain.and_then(|t| t.roads),
+        map,
+        &mesh,
+        fs,
+        library,
+    );
     PlayMap {
+        roads,
         shake: crate::view_fx::ShakeSettings::load(fs),
         extent: [
             cells[0] as f32 * MAP_XY_FACTOR,
@@ -1706,7 +1721,14 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
             if let Some(audio) = &mut audio {
                 audio.set_local_player(Some(frame.human));
             }
-            lock(&shared.status).map = Some(map);
+            {
+                // The roads' textures go up before the roads.
+                let mut status = lock(&shared.status);
+                status
+                    .new_textures
+                    .append(&mut loaders.library.new_textures);
+                status.map = Some(map);
+            }
             let _ = proxy.send_event(());
             due = Instant::now();
         }
@@ -5624,6 +5646,7 @@ impl ApplicationHandler for App {
             renderer.set_map(&map.mesh, &map.atlas, &map.water);
             renderer.set_water(&map.standing_water.0, map.standing_water.1);
             renderer.set_object_lights(map.lights);
+            renderer.set_roads(&map.roads);
             self.defaults = map.camera;
             self.camera = Some(Camera {
                 target: map.start,

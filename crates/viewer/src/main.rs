@@ -34,6 +34,7 @@ mod profile_args;
 mod radar;
 mod render3d;
 mod responses;
+mod roads;
 mod save_menu;
 mod save_play;
 mod scene;
