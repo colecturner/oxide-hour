@@ -1190,7 +1190,7 @@ fn initialize_bone_positions(
     let transform = object_transform(list, object);
     let exit = spawn_point_exit(list, object, module);
     for bone in &bones {
-        let world = Matrix3D::multiply(&transform, bone);
+        let world = Matrix3D::multiply_retail(&transform, bone);
         let [x, y, _] = world.translation();
         exit.points.push([x, y]);
         exit.angles.push(world.z_rotation());

@@ -85,7 +85,7 @@ pub(crate) fn bone_position_and_angle(
     let transform = object_transform(list, object);
     Ok(match bones.first() {
         Some(bone) => {
-            let world = Matrix3D::multiply(&transform, bone);
+            let world = Matrix3D::multiply_retail(&transform, bone);
             (world.translation(), world.z_rotation())
         }
         None => (list.objects[object].position, transform.z_rotation()),

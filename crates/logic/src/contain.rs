@@ -1283,10 +1283,11 @@ pub(crate) fn put_at_fire_points(
         }
         return Ok(());
     }
+    // `convertBonePosToWorldPos` inlines `Matrix3D::mul`'s summation order.
     let transform = object_transform(list, container);
     let fire_points: Vec<Matrix3D> = bones
         .iter()
-        .map(|bone| Matrix3D::multiply(&transform, bone))
+        .map(|bone| Matrix3D::multiply_retail(&transform, bone))
         .collect();
     let mut next = 0;
     for &rider in riders.iter().rev() {

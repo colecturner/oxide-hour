@@ -9540,6 +9540,24 @@ validation are not ported.
      OpenContain:1451, NeutronMissileSlowDeathUpdate:366 and
      TerrainLogic:2389. Weapon.cpp resets the amount for each victim, so it
      is fine. A hive's slaves are not followed by the helper either.
+318. e5 21717: fire points use Matrix3D::mul's summation order. **Lead:**
+     e5 (toxin FFA4) first diverged at 21717. Avenger 5320 carries an
+     AmericaTankAvengerLaserTurret (5321), and the turret's transform was
+     one bit off. In the XF hook, the rotation and x/y match; z is 42DB84A7
+     in retail and ...A8 in the port. **Cause:**
+     `OpenContain::containReactToTransformChange` calls
+     `getMultiLogicalBonePosition(..., TRUE)`, which goes through
+     `Thing::convertBonePosToWorldPos` (0x55cdc0). That function inlines
+     `Matrix3D::mul`'s order: row 0 is (k0+k2)+k1 and rows 1–2 are
+     (k1+k2)+k0. The port summed left to right. **Fix:**
+     `put_at_fire_points` now uses `Matrix3D::multiply_retail`. So do the
+     other pristine-bone → world sites, which are the same retail call:
+     parking_place `bone_position_and_angle` spawn-point bones combat-drop
+     rope ends **Test:**
+     `overlord_turret_riders::a_fire_point_on_a_tilted_container_sums_as_retail`
+     uses that frame's Avenger rotation and a bone where the two orders
+     differ. It fails on the old code. **Result:** e5 now matches through
+     40000.
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from

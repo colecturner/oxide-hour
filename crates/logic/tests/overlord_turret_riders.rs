@@ -10,7 +10,7 @@ use iron_dunes_core::random::Random;
 use iron_dunes_data::GameData;
 use iron_dunes_formats::ini::LoadType;
 use iron_dunes_logic::ai::moving::ai_enter;
-use iron_dunes_logic::art::ArtLibrary;
+use iron_dunes_logic::art::{ArtLibrary, Matrix3D};
 use iron_dunes_logic::body::BodyGlobals;
 use iron_dunes_logic::frame::update_objects;
 use iron_dunes_logic::minefield::MinefieldGlobals;
@@ -102,6 +102,35 @@ Object CarrierDirect
     DefaultConditionState
       Model = TANK
       Turret = TURRET_MAIN
+    End
+  End
+  Behavior = OverlordContain ModuleTag_Contain
+    Slots = 1
+    AllowInsideKindOf = PORTABLE_STRUCTURE
+    PassengersInTurret = No
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+    Turret
+      ControlledWeaponSlots = PRIMARY
+      MinIdleScanInterval = 9999999
+      MaxIdleScanInterval = 9999999
+    End
+  End
+  Locomotor = SET_NORMAL Tracks
+  Geometry = CYLINDER
+  GeometryMajorRadius = 12
+  GeometryHeight = 6
+End
+Object CarrierTilt
+  KindOf = VEHICLE
+  Scale = 1.0
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 200
+    InitialHealth = 200
+  End
+  Draw = W3DModelDraw ModuleTag_Draw
+    DefaultConditionState
+      Model = TILT
     End
   End
   Behavior = OverlordContain ModuleTag_Contain
@@ -283,6 +312,22 @@ fn tank_art() -> RefCell<ArtLibrary> {
     art
 }
 
+/// `Art\W3D\TILT.w3d`: `FIREPOINT01` at (-10.48, 1.77, -5.2) off the root.
+fn tilt_art() -> RefCell<ArtLibrary> {
+    let w3d = w3d_model(
+        "TILT",
+        &[("FIREPOINT01", 0, [-10.48, 1.77, -5.2], [0.0, 0.0, 0.0, 1.0])],
+    );
+    let file = "Art\\W3D\\TILT.w3d".to_owned();
+    let art = RefCell::new(ArtLibrary::new(move |name| {
+        Ok(name
+            .eq_ignore_ascii_case(file.as_bytes())
+            .then(|| w3d.clone()))
+    }));
+    art.borrow_mut().standard_public_bones = vec![b"FirePoint".to_vec()];
+    art
+}
+
 fn ai_module(object: &iron_dunes_logic::object::Object) -> usize {
     object
         .modules
@@ -400,5 +445,38 @@ fn without_art_a_turret_rider_falls_back_to_the_container() {
         let o = &list.objects[rider];
         assert_eq!(o.contained_by, Some(carrier));
         assert!(close(o.position, [100.0, 100.0, 0.0]), "{:?}", o.position);
+    });
+}
+
+/// `Thing::convertBonePosToWorldPos` inlines `Matrix3D::mul`, which sums a
+/// row's second and third products before the first (e5 at frame 21717:
+/// an Avenger's laser turret one bit off in height).
+#[test]
+fn a_fire_point_on_a_tilted_container_sums_as_retail() {
+    let mut game = Game::new();
+    let art = tilt_art();
+    game.run(Some(&art), |list, ctx| {
+        let (carrier, rider) = enter_one(list, ctx, b"CarrierTilt", 0.0);
+        assert_eq!(list.objects[rider].contained_by, Some(carrier));
+        let bits = |v: [u32; 3]| v.map(f32::from_bits);
+        // An Avenger's pitched and rolled rotation from that frame.
+        let r = [
+            bits([0xBEA64AD4, 0x3F67FB36, 0x3E8AABAD]),
+            bits([0xBF71BBB8, 0xBE96C69D, 0xBE169B9B]),
+            bits([0xBD5B381C, 0xBE9B668A, 0x3F7389D3]),
+        ];
+        list.objects[carrier].rotation = Some(r);
+        set_position(list, ctx, carrier, [100.0, 100.0, 1.0]).unwrap();
+        let p = [100.0, 100.0, 1.0];
+        let t = Matrix3D([0, 1, 2].map(|i| [r[i][0], r[i][1], r[i][2], p[i]]));
+        let mut bone = Matrix3D::IDENTITY;
+        bone.translate([-10.48, 1.77, -5.2]);
+        let retail = Matrix3D::multiply_retail(&t, &bone).translation();
+        let plain = Matrix3D::multiply(&t, &bone).translation();
+        assert_ne!(retail[2].to_bits(), plain[2].to_bits());
+        assert_eq!(
+            list.objects[rider].position.map(f32::to_bits),
+            retail.map(f32::to_bits)
+        );
     });
 }
