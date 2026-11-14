@@ -51,7 +51,7 @@ fn choose(
         power_under_construction,
         |index| built.contains(&index),
         |_| true,
-        |_| Ok(Some(true)),
+        |_, _| Ok(Some(true)),
     )
     .unwrap()
 }
@@ -237,7 +237,7 @@ fn an_unsafe_location_skips_priority_and_ordinary_entries() {
             false,
             |_| false,
             |index| Some(index) != unsafe_index,
-            |_| Ok(Some(true)),
+            |_, _| Ok(Some(true)),
         )
         .unwrap()
     };
@@ -251,7 +251,7 @@ fn an_unsafe_location_skips_priority_and_ordinary_entries() {
             false,
             |_| false,
             |index| index != 0 && index != 1,
-            |_| Ok(Some(true)),
+            |_, _| Ok(Some(true)),
         )
         .unwrap(),
         None
@@ -273,7 +273,7 @@ fn ordinary_entries_need_a_dozer_that_can_build_them() {
             false,
             |_| false,
             |_| true,
-            |index| {
+            |index, _| {
                 Ok(if index == 0 {
                     barracks_can_build
                 } else {
@@ -286,4 +286,43 @@ fn ordinary_entries_need_a_dozer_that_can_build_them() {
     assert_eq!(choose(Some(true)), Some(0));
     assert_eq!(choose(Some(false)), Some(1));
     assert_eq!(choose(None), Some(1));
+}
+
+/// `reference/ea-AISkirmishPlayer.cpp:224-245` (the retail binary passes the
+/// chosen `bldgPlan` to `canMakeUnit` at 0x76ba2d): each ordinary entry's
+/// dozer is asked about the plan chosen so far, not the entry's own. A null
+/// plan is `CANMAKE_NO_PREREQ`, so with no priority entry ahead no ordinary
+/// entry is taken; after one, the dozer is asked about the priority plan.
+#[test]
+fn the_dozer_is_asked_about_the_plan_chosen_so_far() {
+    let data = data();
+    let barracks = data.things.find_index(b"Barracks");
+    let mut asked = Vec::new();
+    let mut choose = |entries: &[BuildListInfo]| {
+        choose_skirmish_build_entry(
+            entries,
+            &data.things,
+            false,
+            false,
+            |_| false,
+            |_| true,
+            |index, chosen| {
+                asked.push((index, chosen));
+                Ok(Some(chosen.is_some()))
+            },
+        )
+        .unwrap()
+    };
+    let ordinary = [entry(b"Barracks", true, 1), entry(b"Barracks", true, 1)];
+    assert_eq!(choose(&ordinary), None);
+    let priority = [
+        entry(b"Barracks", true, 1),
+        BuildListInfo {
+            priority_build: true,
+            ..entry(b"Barracks", false, 1)
+        },
+        entry(b"Barracks", true, 1),
+    ];
+    assert_eq!(choose(&priority), Some(1));
+    assert_eq!(asked, [(0, None), (1, None), (0, None), (2, barracks)]);
 }

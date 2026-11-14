@@ -2,8 +2,8 @@
 //! (`AISkirmishPlayer::buildSpecificAIBuilding` and its build processing).
 use crate::ai::dozer::{ai_resume_construction, choose_skirmish_build_entry};
 use crate::ai_player::{
-    build_structure_with_dozer, find_dozer, is_location_safe, is_possible_to_make_unit,
-    queue_dozer, repair_structure,
+    build_structure_with_dozer, can_make_unit, find_dozer, is_location_safe, queue_dozer,
+    repair_structure,
 };
 use crate::game_logic::is_kind_of;
 use crate::module::ModuleState;
@@ -217,18 +217,18 @@ pub fn process_skirmish_base_building(
         power_under_construction,
         |index| built[index] || delayed[index],
         |index| safe[index],
-        |index| {
+        |index, chosen| {
             let info = &entries[index];
-            let plan = things
-                .find_index(&info.template_name)
-                .expect("a build-list template checked by the selector");
             let Some(dozer) = find_dozer(list, ctx, player, info.location)? else {
                 if under_powered {
                     queue_dozer(list, ctx, player)?;
                 }
                 return Ok(None);
             };
-            Ok(Some(is_possible_to_make_unit(list, ctx, dozer, plan)))
+            // `canMakeUnit(dozer, bldgPlan)`, a null plan making nothing.
+            Ok(Some(
+                chosen.is_some_and(|plan| can_make_unit(list, ctx, dozer, plan)),
+            ))
         },
     )?
     else {

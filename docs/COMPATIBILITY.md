@@ -9492,6 +9492,22 @@ validation are not ported.
      callers in chase.rs (contact weapon) and moving.rs (ultra accurate).
      Test: path.rs `the_last_node_takes_the_layer_of_its_new_point`. e4 now
      diverges at 15425 (was 11355).
+315. **Skirmish build selection asks `canMakeUnit(dozer, bldgPlan)`.**
+     ea-AISkirmishPlayer.cpp:224-237. Retail calls this at 0x76ba2d with the
+     plan chosen so far, not the entry's own plan. A null plan gives
+     CANMAKE_NO_PREREQ. Code: dozer.rs `choose_skirmish_build_entry` closure
+     gets `(index, chosen)`. skirmish_build.rs uses `can_make_unit`. Test:
+     skirmish_power_plant_priority.rs
+     `the_dozer_is_asked_about_the_plan_chosen_so_far`. The other closures
+     there were adapted to the new signature; their expectations are
+     unchanged. This did not move e3 and regressed nothing.
+     The two skirmish_build_process.rs tests that built an ordinary entry
+     alone (`one_frame_builds_at_most_one_entry_and_updates_the_structure_timer`
+     and `a_destroyed_entry_waits_out_the_rebuild_delay`) now make that
+     entry a priority build, since retail takes an ordinary entry only after
+     one (ea-BuildAssistant.cpp:1307-1308 returns CANMAKE_NO_PREREQ for a
+     NULL template, ea-AISkirmishPlayer.cpp:224); their assertions are
+     unchanged.
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from

@@ -98,7 +98,7 @@ pub fn choose_skirmish_build_entry(
     power_under_construction: bool,
     is_built: impl Fn(usize) -> bool,
     is_safe: impl Fn(usize) -> bool,
-    mut dozer_can_build: impl FnMut(usize) -> io::Result<Option<bool>>,
+    mut dozer_can_build: impl FnMut(usize, Option<usize>) -> io::Result<Option<bool>>,
 ) -> io::Result<Option<usize>> {
     let mut chosen: Option<(usize, usize)> = None;
     let mut is_priority = false;
@@ -131,7 +131,12 @@ pub fn choose_skirmish_build_entry(
         if !entry.automatically_build {
             continue;
         }
-        let Some(can_build) = dozer_can_build(index)? else {
+        // The original asks `canMakeUnit(dozer, bldgPlan)`: whether the
+        // entry's dozer can make the plan chosen so far, not the entry's own
+        // (`reference/ea-AISkirmishPlayer.cpp:224-237`). With none chosen
+        // yet that is `CANMAKE_NO_PREREQ`, so an ordinary entry is only
+        // taken after a priority one, which it then leaves in place.
+        let Some(can_build) = dozer_can_build(index, chosen.map(|(_, plan)| plan))? else {
             continue;
         };
         if !can_build {

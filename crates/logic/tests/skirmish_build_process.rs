@@ -583,11 +583,18 @@ fn a_missing_dozer_while_under_powered_queues_exactly_one() {
 fn one_frame_builds_at_most_one_entry_and_updates_the_structure_timer() {
     with_skirmish_game(
         vec![
-            entry(b"Barracks", [100.0, 100.0, 0.0], true, false, 1),
+            entry(b"Barracks", [100.0, 100.0, 0.0], true, true, 1),
             entry(b"Barracks", [200.0, 200.0, 0.0], true, false, 1),
         ],
         true,
         |list, ctx, computer| {
+            // The entry is a priority build because `AISkirmishPlayer`'s
+            // selection asks `canMakeUnit(dozer, bldgPlan)` with the plan
+            // chosen so far: `bldgPlan` is NULL until a priority entry is
+            // chosen, and `canMakeUnit` returns CANMAKE_NO_PREREQ for a NULL
+            // template (`ea-AISkirmishPlayer.cpp:224`,
+            // `ea-BuildAssistant.cpp:1307-1308`), so retail takes an
+            // ordinary entry only after one.
             let team = ctx.players.players[computer].default_team;
             let _dozer = object_at(list, ctx, b"Dozer", team, [300.0, 300.0, 10.0]);
             ctx.players.players[computer].money = 1_000;
@@ -620,9 +627,16 @@ fn one_frame_builds_at_most_one_entry_and_updates_the_structure_timer() {
 #[test]
 fn a_destroyed_entry_waits_out_the_rebuild_delay() {
     with_skirmish_game(
-        vec![entry(b"Barracks", [100.0, 100.0, 0.0], true, false, 1)],
+        vec![entry(b"Barracks", [100.0, 100.0, 0.0], true, true, 1)],
         true,
         |list, ctx, computer| {
+            // The entry is a priority build because `AISkirmishPlayer`'s
+            // selection asks `canMakeUnit(dozer, bldgPlan)` with the plan
+            // chosen so far: `bldgPlan` is NULL until a priority entry is
+            // chosen, and `canMakeUnit` returns CANMAKE_NO_PREREQ for a NULL
+            // template (`ea-AISkirmishPlayer.cpp:224`,
+            // `ea-BuildAssistant.cpp:1307-1308`), so retail takes an
+            // ordinary entry only after one.
             let team = ctx.players.players[computer].default_team;
             let _dozer = object_at(list, ctx, b"Dozer", team, [300.0, 300.0, 10.0]);
             ctx.players.players[computer].money = 1_000;
