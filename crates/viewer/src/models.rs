@@ -664,13 +664,17 @@ impl ModelLibrary {
         ctx_things: &iron_dunes_data::thing::ThingFactory,
         template: usize,
     ) -> &[DrawModule] {
+        let sweep = self.check_only;
         self.templates.entry(template).or_insert_with(|| {
             let t = &ctx_things.templates[template];
             let mut out = Vec::new();
             for nugget in &t.draw_modules {
                 // Dependency draws follow their container, science draws
-                // need a science: neither is shown here.
-                if nugget.name == b"W3DDependencyModelDraw" || nugget.name == b"W3DScienceModelDraw"
+                // need a science: neither is shown here, but the sweep
+                // resolves their models too.
+                if !sweep
+                    && (nugget.name == b"W3DDependencyModelDraw"
+                        || nugget.name == b"W3DScienceModelDraw")
                 {
                     continue;
                 }

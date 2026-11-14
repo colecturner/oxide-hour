@@ -1,4 +1,5 @@
-//! The model sweep: every model a template's draw modules name, in each
+//! The model sweep: every model a template's draw modules name (the
+//! `W3DDependencyModelDraw` and `W3DScienceModelDraw` ones included), in each
 //! of their condition and transition states, built as the drawing builds
 //! it, listing what does not resolve: models with no prototype in any
 //! file (`W3DAssetManager::Create_Render_Obj` gives none, so nothing is
