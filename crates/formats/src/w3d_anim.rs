@@ -20,7 +20,12 @@
 //!   (slerps) between the frame's floor and the next, both clamped to the
 //!   last frame.
 //!
-//! Bit (visibility) channels are not kept.
+//! - Visibility (`BitChannelClass`, `TimeCodedBitChannelClass`): only
+//!   `BIT_CHANNEL_VIS` channels are kept (`add_bit_channel`). A pivot with
+//!   one is shown on a frame whose bit is set: raw, the bit at the whole
+//!   frame `Anim_Update` samples, the default outside the channel's frames;
+//!   time-coded, the last time code at or before the truncated frame (the
+//!   first before them all). Without one it is shown.
 
 use crate::w3d::{
     chunks, W3D_CHUNK_ANIMATION, W3D_CHUNK_ANIMATION_CHANNEL, W3D_CHUNK_ANIMATION_HEADER,
@@ -28,6 +33,14 @@ use crate::w3d::{
 };
 
 pub const W3D_CHUNK_COMPRESSED_ANIMATION_CHANNEL: u32 = 0x282;
+pub const W3D_CHUNK_BIT_CHANNEL: u32 = 0x203;
+pub const W3D_CHUNK_COMPRESSED_BIT_CHANNEL: u32 = 0x283;
+
+/// `BIT_CHANNEL_VIS`.
+pub const BIT_CHANNEL_VIS: u8 = 0;
+
+/// `W3D_TIMECODED_BIT_MASK`.
+pub const TIMECODED_BIT_MASK: u32 = 0x8000_0000;
 
 pub const ANIM_CHANNEL_X: u8 = 0;
 pub const ANIM_CHANNEL_Y: u8 = 1;
@@ -66,13 +79,60 @@ pub enum Channel {
     },
 }
 
-/// A pivot's translation and rotation channels.
+/// A visibility channel.
+#[derive(Debug, Clone, PartialEq)]
+pub enum BitChannel {
+    /// `BitChannelClass`: a bit per frame from `first` to `last`, the
+    /// default outside them.
+    Raw {
+        first: u32,
+        last: u32,
+        default: bool,
+        bits: Vec<u8>,
+    },
+    /// `TimeCodedBitChannelClass`: time codes, each with its bit in
+    /// [`TIMECODED_BIT_MASK`].
+    TimeCoded { codes: Vec<u32> },
+}
+
+impl BitChannel {
+    /// `Get_Bit` at a whole frame.
+    pub fn bit(&self, frame: i64) -> bool {
+        match self {
+            BitChannel::Raw {
+                first,
+                last,
+                default,
+                bits,
+            } => {
+                if frame < i64::from(*first) || frame > i64::from(*last) {
+                    return *default;
+                }
+                let bit = (frame - i64::from(*first)) as usize;
+                bits.get(bit / 8).is_some_and(|b| b & (1 << (bit % 8)) != 0)
+            }
+            BitChannel::TimeCoded { codes } => {
+                let idx = codes
+                    .iter()
+                    .position(|c| frame < i64::from(c & !TIMECODED_BIT_MASK))
+                    .unwrap_or(codes.len())
+                    .saturating_sub(1);
+                codes
+                    .get(idx)
+                    .is_some_and(|c| c & TIMECODED_BIT_MASK == TIMECODED_BIT_MASK)
+            }
+        }
+    }
+}
+
+/// A pivot's translation, rotation and visibility channels.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PivotMotion {
     pub x: Option<Channel>,
     pub y: Option<Channel>,
     pub z: Option<Channel>,
     pub q: Option<Channel>,
+    pub vis: Option<BitChannel>,
 }
 
 /// A hierarchy animation, by pivot index.
@@ -158,6 +218,36 @@ impl Animation {
             ANIM_CHANNEL_Q => Some(&mut p.q),
             _ => None,
         }
+    }
+
+    fn pivot_mut(&mut self, pivot: usize) -> Option<&mut PivotMotion> {
+        if pivot >= 4096 {
+            return None;
+        }
+        if self.pivots.len() <= pivot {
+            self.pivots.resize_with(pivot + 1, PivotMotion::default);
+        }
+        self.pivots.get_mut(pivot)
+    }
+
+    /// `Get_Visibility`, as `HTreeClass::Anim_Update` asks it: whether the
+    /// pivot is shown at `frame` (raw: the frame `sample` reads; compressed:
+    /// the frame truncated).
+    pub fn visible(&self, pivot: usize, frame: f32) -> bool {
+        let Some(vis) = self.pivots.get(pivot).and_then(|p| p.vis.as_ref()) else {
+            return true;
+        };
+        let f = if self.raw {
+            let f = frame.round_ties_even() as i64;
+            if f >= i64::from(self.num_frames) {
+                0
+            } else {
+                f
+            }
+        } else {
+            frame as i64
+        };
+        vis.bit(f)
     }
 
     /// The pivot's translation and rotation (x, y, z, w) at `frame`,
@@ -360,6 +450,52 @@ fn read_raw_channel(d: &[u8]) -> Option<(usize, u8, Channel)> {
     ))
 }
 
+/// `BitChannelClass::Load_W3D`: its pivot, type and channel.
+fn read_raw_bit_channel(d: &[u8]) -> Option<(usize, u8, BitChannel)> {
+    let first = u16_at(d, 0)?;
+    let last = u16_at(d, 2)?;
+    let kind = u16_at(d, 4)?;
+    let pivot = usize::from(u16_at(d, 6)?);
+    let default = *d.get(8)? != 0;
+    let bytes = (usize::from(last.checked_sub(first)?) + 1).div_ceil(8);
+    let bits = d.get(9..9 + bytes)?.to_vec();
+    Some((
+        pivot,
+        kind as u8,
+        BitChannel::Raw {
+            first: u32::from(first),
+            last: u32::from(last),
+            default,
+            bits,
+        },
+    ))
+}
+
+/// `TimeCodedBitChannelClass::Load_W3D`: its pivot, type and channel.
+fn read_time_coded_bit_channel(d: &[u8]) -> Option<(usize, u8, BitChannel)> {
+    let count = u32_at(d, 0)? as usize;
+    let pivot = usize::from(u16_at(d, 4)?);
+    let kind = *d.get(6)?;
+    if count == 0 {
+        return None;
+    }
+    let codes = (0..count)
+        .map(|i| u32_at(d, 8 + i * 4))
+        .collect::<Option<Vec<u32>>>()?;
+    Some((pivot, kind, BitChannel::TimeCoded { codes }))
+}
+
+/// `add_bit_channel`: a visibility channel goes to its pivot.
+fn add_bit_channel(anim: &mut Animation, read: Option<(usize, u8, BitChannel)>) -> Option<()> {
+    let (pivot, kind, channel) = read?;
+    if kind == BIT_CHANNEL_VIS {
+        if let Some(p) = anim.pivot_mut(pivot) {
+            p.vis = Some(channel);
+        }
+    }
+    Some(())
+}
+
 /// `TimeCodedMotionChannelClass::Load_W3D`.
 fn read_time_coded_channel(d: &[u8]) -> Option<(usize, u8, Channel)> {
     let count = u32_at(d, 0)? as usize;
@@ -451,6 +587,10 @@ fn read_raw_animation(data: &[u8]) -> Option<Animation> {
                     *slot = Some(channel);
                 }
             }
+            W3D_CHUNK_BIT_CHANNEL => {
+                let a = anim.as_mut()?;
+                add_bit_channel(a, read_raw_bit_channel(chunk.data))?;
+            }
             _ => {}
         }
     }
@@ -486,6 +626,10 @@ fn read_compressed_animation(data: &[u8], table: &[f32; 256]) -> Option<Animatio
                 if let Some(slot) = a.slot(pivot, kind) {
                     *slot = Some(channel);
                 }
+            }
+            W3D_CHUNK_COMPRESSED_BIT_CHANNEL => {
+                let a = anim.as_mut()?;
+                add_bit_channel(a, read_time_coded_bit_channel(chunk.data))?;
             }
             _ => {}
         }
@@ -583,6 +727,31 @@ mod tests {
         assert_eq!(a.sample(1, 5.0).1, [0.0, 0.0, 1.0, 0.0]);
         // A pivot without channels is the identity.
         assert_eq!(a.sample(0, 1.0), ([0.0; 3], [0.0, 0.0, 0.0, 1.0]));
+    }
+
+    #[test]
+    fn visibility_channels_hide_their_pivots() {
+        // Pivot 1: frames 1..3 shown, hidden, shown; shown outside.
+        let mut vis = Vec::new();
+        for v in [1u16, 3, u16::from(BIT_CHANNEL_VIS), 1] {
+            vis.extend(v.to_le_bytes());
+        }
+        vis.extend([1, 0b101]);
+        let mut body = chunk(W3D_CHUNK_ANIMATION_HEADER, &header(5, 30), false);
+        body.extend(chunk(W3D_CHUNK_BIT_CHANNEL, &vis, false));
+        let a = &read_animations(&chunk(W3D_CHUNK_ANIMATION, &body, true))[0];
+        assert!(a.visible(1, 1.0));
+        // 1.6 rounds to frame 2, the hidden one.
+        assert!(!a.visible(1, 1.6));
+        assert!(a.visible(1, 3.0));
+        assert!(a.visible(1, 4.0));
+        assert!(a.visible(0, 2.0));
+        // Time codes hold each bit until the next code.
+        let tc = BitChannel::TimeCoded {
+            codes: vec![TIMECODED_BIT_MASK, 3, 6 | TIMECODED_BIT_MASK],
+        };
+        let bits: Vec<bool> = (0..8).map(|f| tc.bit(f)).collect();
+        assert_eq!(bits, [true, true, true, false, false, false, true, true]);
     }
 
     #[test]

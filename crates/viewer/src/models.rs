@@ -38,8 +38,9 @@
 //!   the Comanche's), its stage 0 mapper giving the coordinates.
 //!
 //! Simplified: the top level of detail only, the first texture stage of
-//! each pass only, no tracks, recoil, shadows, particle effects, bone
-//! attachments or animated visibility.
+//! each pass only, no tracks, recoil, shadows, particle effects or bone
+//! attachments. An animation's visibility channels collapse the bones
+//! they hide ([`collapse_hidden_bones`]).
 
 use iron_dunes_data::module::{ModelConditionInfo, ModuleData, W3DModelDrawModuleData};
 use iron_dunes_formats::texture::{self, Rgba};
@@ -340,6 +341,23 @@ impl Skeleton {
                 }
             }
             out.push(m);
+        }
+    }
+}
+
+/// `HLodClass::Update_Sub_Object_Transforms`' `Set_Animation_Hidden`: the
+/// sub-objects on a bone the animation hides at `frame` are not drawn, so
+/// the posed bone (`bones`, from the root) collapses. A captured bone
+/// (a turret's) is always shown.
+pub fn collapse_hidden_bones(
+    anim: &Animation,
+    frame: f32,
+    captures: &[(usize, Rows)],
+    bones: &mut [Rows],
+) {
+    for (i, rows) in bones.iter_mut().enumerate().skip(1) {
+        if !anim.visible(i, frame) && !captures.iter().any(|(b, _)| *b == i) {
+            *rows = [[0.0; 4]; 3];
         }
     }
 }

@@ -571,6 +571,14 @@ fn object_models(
         library
             .skeleton(model)
             .pose(&rows, played, captures, palette);
+        if let Some((anim, frame)) = played {
+            crate::models::collapse_hidden_bones(
+                anim,
+                frame,
+                captures,
+                &mut palette[bone_base as usize..],
+            );
+        }
         crate::visuals::collapse_muzzles(
             palette,
             bone_base as usize,
