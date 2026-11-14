@@ -216,6 +216,38 @@ fn physics_speed(list: &ObjectList, object: usize) -> Option<f32> {
         })
 }
 
+/// The model conditions of a death that the port's logic leaves to the
+/// client: `DYING` while the AI is in `AIDeadState` (`onEnter` sets it,
+/// `onExit` clears it; the logic itself clears the firing and moving
+/// flags), and a flung slow death's `EXPLODED_FLAILING`, then
+/// `EXPLODED_BOUNCING`. The draw module then picks the state's death
+/// animation, which runs `ONCE` and holds its last frame while the body
+/// sinks and the slow death destroys it.
+pub fn death_conditions(list: &ObjectList, object: usize) -> u128 {
+    use iron_dunes_logic::art::condition_bit;
+    use iron_dunes_logic::module::AiStateId;
+    let mut c = 0;
+    for m in &list.objects[object].modules {
+        match &m.state {
+            ModuleState::Ai(ai)
+                if ai
+                    .machine
+                    .as_ref()
+                    .is_some_and(|machine| machine.state == AiStateId::Dead) =>
+            {
+                c |= condition_bit("DYING");
+            }
+            ModuleState::SlowDeath(s) => {
+                if let Some(name) = iron_dunes_logic::slow_death::exploded_condition(s) {
+                    c |= condition_bit(name);
+                }
+            }
+            _ => {}
+        }
+    }
+    c
+}
+
 /// `getTurretRotAndPitch` for each turret, 0 without one.
 pub fn turret_angles(list: &ObjectList, object: usize) -> [(f32, f32); 2] {
     let mut out = [(0.0, 0.0); 2];
