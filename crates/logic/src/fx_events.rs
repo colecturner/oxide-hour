@@ -116,6 +116,19 @@ pub enum FxEvent {
         slot: usize,
         local: Option<[f32; 3]>,
     },
+    /// `InGameUI::addFloatingText` of `GUI:AddCash` with `amount` at
+    /// `position`, in `color` (a `Color`, ARGB). `only_for`: the source is
+    /// stealthed and undetected, so only a local player in control of it
+    /// is shown the text (`isLocallyControlled`). `jitter`: the half
+    /// extents of the `GameClientRandomValue` offsets a structure's
+    /// deposit takes on the client (`AutoDepositUpdate`).
+    FloatingCash {
+        amount: i32,
+        position: [f32; 3],
+        color: u32,
+        only_for: Option<usize>,
+        jitter: [f32; 2],
+    },
 }
 
 /// The frame's events. Not game state: it never compares unequal, so

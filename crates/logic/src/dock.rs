@@ -606,6 +606,19 @@ fn upgraded_supply_boost(
     }
 }
 
+/// The `displayMoney` test of the deposits' floating text: a stealthed
+/// object not detected shows it only to the local player controlling it.
+pub(crate) fn hidden_cash(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> Option<usize> {
+    const OBJECT_STATUS_DETECTED: u128 = 1 << 17;
+    let status = list.objects[object].status;
+    (status & OBJECT_STATUS_STEALTHED != 0 && status & OBJECT_STATUS_DETECTED == 0)
+        .then(|| controlling_player(list, ctx, object))
+}
+
 /// `SupplyCenterDockUpdate::action`: the docker's boxes and any boost
 /// become the center's player's money, at once. Stealth a stealthed
 /// center would grant is not ported.
@@ -629,6 +642,18 @@ fn center_action(
         if grant_stealth_frames > 0 && list.objects[object].status & OBJECT_STATUS_STEALTHED != 0 {
             crate::stealth::grant_temporary_stealth(list, ctx, docker, grant_stealth_frames)?;
         }
+        // The money floating at the docker's foot, in the center's
+        // player's colour (`GameMakeColor( 0, 0, 0, 230 )` adds nothing
+        // to an opaque colour).
+        let [x, y, _] = list.objects[docker].position;
+        list.fx_events
+            .push(crate::fx_events::FxEvent::FloatingCash {
+                amount: value,
+                position: [x, y, crate::terrain::ground_height(ctx.terrain, x, y)],
+                color: ctx.players.players[owner].color | 0xe600_0000,
+                only_for: hidden_cash(list, ctx, object),
+                jitter: [0.0; 2],
+            });
     }
     Ok(false)
 }

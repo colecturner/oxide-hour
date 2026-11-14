@@ -5,6 +5,8 @@
 // See LICENSE.md.
 //! `AutoDepositUpdate`: money paid to the controlling player at a fixed
 //! interval.
+use crate::fx_events::FxEvent;
+use crate::game_logic::is_kind_of;
 use crate::module::ModuleState;
 use crate::object::{NewObjectContext, ObjectList, CONSTRUCTION_COMPLETE};
 use crate::update::UPDATE_SLEEP_NONE;
@@ -62,14 +64,23 @@ pub(crate) fn award_initial_capture_bonus(
     let p = &mut ctx.players.players[player];
     p.money = p.money.wrapping_add(bonus as u32);
     p.money_earned = p.money_earned.wrapping_add(bonus);
+    // The bonus floating 10 over the object.
+    let [x, y, z] = list.objects[object].position;
+    list.fx_events.push(FxEvent::FloatingCash {
+        amount: bonus,
+        position: [x, y, z + 10.0],
+        color: ctx.players.players[player].color | 0xe600_0000,
+        only_for: None,
+        jitter: [0.0; 2],
+    });
 }
 
 /// `AutoDepositUpdate::update`, every frame: once the deposit frame has
 /// come, the next is set (the first time also allowing the capture
 /// bonus), and a complete object of a player other than the neutral one
-/// deposits its amount plus the upgrade boost. The deposit's sound, the
-/// academy's income record (advice for the user interface) and the
-/// floating text are not modelled.
+/// deposits its amount plus the upgrade boost, and records its floating
+/// text for the client. The deposit's sound and the academy's income
+/// record (advice for the user interface) are not modelled.
 pub(crate) fn update(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -104,6 +115,24 @@ pub(crate) fn update(
         // Money::deposit takes it unsigned.
         player.money = player.money.wrapping_add(amount as u32);
         player.money_earned = player.money_earned.wrapping_add(data.deposit_amount);
+    }
+    // The amount floating 10 over the object; a structure's somewhere
+    // over its middle.
+    if amount > 0 {
+        let o = &list.objects[object];
+        let [x, y, z] = o.position;
+        let jitter = if is_kind_of(&ctx.things.templates[o.template], "STRUCTURE") {
+            [o.geometry.major_radius * 0.3, o.geometry.minor_radius * 0.3]
+        } else {
+            [0.0; 2]
+        };
+        list.fx_events.push(FxEvent::FloatingCash {
+            amount,
+            position: [x, y, z + 10.0],
+            color: ctx.players.players[player].color | 0xe600_0000,
+            only_for: crate::dock::hidden_cash(list, ctx, object),
+            jitter,
+        });
     }
     UPDATE_SLEEP_NONE
 }

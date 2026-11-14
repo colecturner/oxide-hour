@@ -124,7 +124,8 @@ pub fn recorded_sounds(events: &[FxEvent], fx_lists: &FxListStore, out: &mut Vec
             | FxEvent::Ocl { .. }
             | FxEvent::PhaseWeapon { .. }
             | FxEvent::Laser { .. }
-            | FxEvent::TransitionParticles { .. } => {}
+            | FxEvent::TransitionParticles { .. }
+            | FxEvent::FloatingCash { .. } => {}
         }
     }
 }

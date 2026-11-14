@@ -278,6 +278,16 @@ pub(crate) fn score_the_kill(
         let p = &mut ctx.players.players[player];
         p.money = p.money.wrapping_add(bounty as u32);
         p.money_earned = p.money_earned.wrapping_add(bounty);
+        // The bounty floating 10 over the killer, yellow.
+        let [x, y, z] = list.objects[killer].position;
+        list.fx_events
+            .push(crate::fx_events::FxEvent::FloatingCash {
+                amount: bounty,
+                position: [x, y, z + 10.0],
+                color: 0xffff_ff00,
+                only_for: None,
+                jitter: [0.0; 2],
+            });
     }
     let accepting = things.templates[list.objects[killer].template].is_trainable
         || list.objects[killer].experience_sink != crate::object::INVALID_ID;

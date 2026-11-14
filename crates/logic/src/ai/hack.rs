@@ -392,6 +392,24 @@ pub(super) fn update_state(
             account.money = account.money.wrapping_add(amount);
             account.money_earned = account.money_earned.wrapping_add(amount as i32);
             crate::object::add_experience_points(list, object, xp as i32, ctx)?;
+            // The cash floating 20 over the hacker, green; over an
+            // internet center somewhere over its middle.
+            let container = list.objects[object].contained_by;
+            let only_for = crate::dock::hidden_cash(list, ctx, object)
+                .or_else(|| container.and_then(|c| crate::dock::hidden_cash(list, ctx, c)));
+            let [x, y, z] = list.objects[object].position;
+            let jitter = container.map_or([0.0; 2], |c| {
+                let g = &list.objects[c].geometry;
+                [g.major_radius * 0.3, g.minor_radius * 0.3]
+            });
+            list.fx_events
+                .push(crate::fx_events::FxEvent::FloatingCash {
+                    amount: amount as i32,
+                    position: [x, y, z + 20.0],
+                    color: 0xff00_ff00,
+                    only_for,
+                    jitter,
+                });
             // Reset the timer and start a new cycle.
             let delay = cash_update_delay(list, ctx, object, module);
             set_timer(list, object, module, HackTimer::Hacking(delay));
