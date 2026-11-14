@@ -116,6 +116,47 @@ struct DrawnFrame {
     owners: Vec<usize>,
     sprites: Vec<Sprite>,
     shroud: Shroud,
+    /// The terrain's scorches and tracks and the decal shadows; the volume
+    /// shadows' casters; tracers, streams and lasers.
+    decals: Vec<Decal>,
+    casters: Vec<ShadowCaster>,
+    streaks: Vec<Streak>,
+}
+
+/// What a frame draws besides its objects, as `PlayScene::draw` and the
+/// replay's worker both lay it: the scorches and tracks, each drawn
+/// model's shadow (`models` and their `owners`), and the weapons' bands.
+#[allow(clippy::too_many_arguments)]
+fn frame_extras(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    library: &ModelLibrary,
+    effects: &Effects,
+    textures: &VisualTextures,
+    models: &[ModelInstance],
+    owners: &[usize],
+) -> (Vec<Decal>, Vec<ShadowCaster>, Vec<Streak>) {
+    let (shadows, casters) = crate::visuals::shadows(list, ctx, models, owners, textures, library);
+    // The terrain's scorches and tracks, then the decal shadows.
+    let mut decals = Vec::new();
+    if let Some(terrain) = ctx.terrain {
+        let shade = crate::decals::terrain_shade(terrain.height_map);
+        decals.extend(crate::decals::scorch_decal(
+            &effects.scorches,
+            terrain.height_map,
+            shade,
+            effects.scorch_texture.flatten(),
+        ));
+        for track in effects.tracks.values().chain(&effects.fading_tracks) {
+            decals.extend(track.decal(shade));
+        }
+    }
+    decals.extend(shadows);
+    let mut streaks = Vec::new();
+    crate::visuals::tracer_streaks(&effects.tracers, &mut streaks);
+    crate::visuals::stream_streaks(list, ctx, textures, ctx.frame, &mut streaks);
+    crate::visuals::laser_streaks(effects.all_lasers(), ctx, ctx.frame, &mut streaks);
+    (decals, casters, streaks)
 }
 
 #[derive(Default)]
@@ -739,6 +780,7 @@ fn run_logic(
     let mut animator = Animator::new();
     let mut looks = crate::stealth_look::StealthLooks::new();
     let mut trees = crate::trees::Trees::new();
+    let mut textures = VisualTextures::default();
     let mut spare = DrawnFrame::default();
     let flare = library.texture(&mut fs, b"EXLnzFlar2.tga");
     let mut times = WorkerTimes::default();
@@ -935,6 +977,7 @@ fn run_logic(
         let started = Instant::now();
         effects.update(list, ctx, &mut fs, &mut library, &animator);
         trees.step(ctx, &mut fs, &mut library);
+        textures.load(list, ctx, &mut fs, &mut library);
         times.effects += started.elapsed();
         times.frames += 1;
         times.particles += effects.particles.particle_count();
@@ -946,6 +989,15 @@ fn run_logic(
             let mut drawn = std::mem::take(&mut spare);
             drawables(
                 list, ctx, &library, &animator, &effects, flare, None, &looks, &mut drawn,
+            );
+            (drawn.decals, drawn.casters, drawn.streaks) = frame_extras(
+                list,
+                ctx,
+                &library,
+                &effects,
+                &textures,
+                &drawn.models,
+                &drawn.owners,
             );
             trees.draw(&library, &mut drawn.models, &mut drawn.palette);
             drawn.frame = frame;
@@ -1387,6 +1439,8 @@ impl ApplicationHandler for App {
             renderer.set_boxes(&drawn.boxes);
             renderer.set_models(&drawn.models, &drawn.palette);
             renderer.set_sprites(&drawn.sprites);
+            renderer.set_decals(&drawn.decals, &drawn.streaks);
+            renderer.set_shadows(&drawn.casters);
             renderer.set_shroud((drawn.shroud.width > 0).then_some(&drawn.shroud));
             self.frame = drawn.frame;
             self.shown = Some(drawn.frame);
@@ -1778,39 +1832,15 @@ impl PlayScene {
         player_shroud(list, player, self.client.shroud_levels, &mut drawn.shroud);
         self.trees
             .draw(library, &mut drawn.models, &mut drawn.palette);
-        let (shadows, casters) = crate::visuals::shadows(
+        let (decals, casters, streaks) = frame_extras(
             list,
             ctx,
+            library,
+            &self.effects,
+            &self.textures,
             &drawn.models,
             &drawn.owners,
-            &self.textures,
-            library,
         );
-        // The terrain's scorches and tracks, then the decal shadows.
-        let mut decals = Vec::new();
-        if let Some(terrain) = ctx.terrain {
-            let shade = crate::decals::terrain_shade(terrain.height_map);
-            decals.extend(crate::decals::scorch_decal(
-                &self.effects.scorches,
-                terrain.height_map,
-                shade,
-                self.effects.scorch_texture.flatten(),
-            ));
-            for track in self
-                .effects
-                .tracks
-                .values()
-                .chain(&self.effects.fading_tracks)
-            {
-                decals.extend(track.decal(shade));
-            }
-        }
-        decals.extend(shadows);
-        let mut streaks = Vec::new();
-        crate::visuals::tracer_streaks(&self.effects.tracers, &mut streaks);
-        crate::visuals::stream_streaks(list, ctx, &self.textures, ctx.frame, &mut streaks);
-        let lasers = self.effects.all_lasers();
-        crate::visuals::laser_streaks(lasers, ctx, ctx.frame, &mut streaks);
         // The ghost objects, as their drawables were when they fogged.
         for ghost in self.fog.drawn_ghosts() {
             let base = drawn.palette.len() as u32;
