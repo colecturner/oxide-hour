@@ -608,7 +608,8 @@ pub fn run_replay_file(
         use_trees: is_multiplayer || data.global_data.use_trees,
         force_fluff_to_prop: is_multiplayer,
     };
-    place_map_objects(&mut map.objects, &mut list, &mut ctx, placement)?;
+    let placed = place_map_objects(&mut map.objects, &mut list, &mut ctx, placement)?;
+    crate::client_map::record(&placed);
 
     // `startNewGame`'s initial network buildings for every occupied slot,
     // except an observer template (`reference/ea-GameLogic.cpp:1935-2010`).

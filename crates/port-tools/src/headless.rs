@@ -897,7 +897,8 @@ where
         art: Some(&art),
     };
 
-    place_map_objects(&mut map.objects, &mut list, &mut ctx, options_for_placement)?;
+    let placed = place_map_objects(&mut map.objects, &mut list, &mut ctx, options_for_placement)?;
+    crate::client_map::record(&placed);
 
     // `startNewGame` places every occupied slot's starting network building
     // and units after the map's objects and before the initial partition
@@ -1272,7 +1273,8 @@ pub fn start_game<R>(
         use_trees: true,
         force_fluff_to_prop: true,
     };
-    place_map_objects(&mut map.objects, &mut list, &mut ctx, placement)?;
+    let placed = place_map_objects(&mut map.objects, &mut list, &mut ctx, placement)?;
+    crate::client_map::record(&placed);
 
     // Each occupied slot's starting buildings and units, an observer's
     // aside (`reference/ea-GameLogic.cpp:1935-2010`).
@@ -1602,7 +1604,8 @@ where
         use_trees: data.global_data.use_trees,
         force_fluff_to_prop: false,
     };
-    place_map_objects(&mut map.objects, &mut list, &mut ctx, placement)?;
+    let placed = place_map_objects(&mut map.objects, &mut list, &mut ctx, placement)?;
+    crate::client_map::record(&placed);
     // Only the game info's occupied slots get network buildings: a
     // challenge's `player0`, unless its general is locked.
     if challenge_slot.is_some() {
