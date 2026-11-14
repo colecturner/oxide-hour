@@ -11,8 +11,11 @@
 //! - A particle starts at a random point of the creation volume, moving
 //!   at the base velocity plus a random one plus the outward velocity
 //!   (along its offset, or x without one), both turned by the emitter's
-//!   transform; it moves under the constant acceleration and dies at the
-//!   lifetime. The buffer keeps `BurstSize * EmissionRate * (Lifetime +
+//!   transform at the moment of its burst: the frame's start and end
+//!   transforms slerped (`Cached_Slerp`, with its `1 / Theta` in place of
+//!   `1 / sin(Theta)`) and their origins lerped. It also inherits
+//!   `VelocityInherit` times the emitter's velocity over the frame. It
+//!   moves under the constant acceleration and dies at the lifetime. The buffer keeps `BurstSize * EmissionRate * (Lifetime +
 //!   1)` particles at most, dropping the oldest.
 //! - Colour, opacity, size, spin and orientation run through their
 //!   keyframes linearly (keys at or past the lifetime end the table; the
@@ -23,9 +26,8 @@
 //! - The frame mode splits the texture into a grid of frames, each
 //!   particle showing the cell its frame keys pick.
 //!
-//! The random tables are drawn per particle, the emitter's transform is
-//! not interpolated over the frame (no velocity inheritance), and the line
-//! render modes are not drawn.
+//! The random tables are drawn per particle, and the line render modes are
+//! not drawn (no stock or ShockWave emitter uses them).
 
 use crate::models::{ModelLibrary, Rows, Shown};
 use crate::particles::{Rng, Shader, Sprite};
@@ -71,6 +73,129 @@ struct Emitter {
     active: bool,
     /// Seen this frame.
     seen: bool,
+    /// `PrevQ` and `PrevOrig`: the transform at the end of the last frame.
+    prev: Option<Pose>,
+}
+
+/// An emitter transform as `Build_Quaternion` and the translation keep
+/// it: the quaternion (x, y, z, w) and the origin.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Pose {
+    q: [f32; 4],
+    origin: [f32; 3],
+}
+
+impl Pose {
+    fn of(rows: &Rows) -> Self {
+        Self {
+            q: build_quaternion(&rotation(rows)),
+            origin: [rows[0][3], rows[1][3], rows[2][3]],
+        }
+    }
+}
+
+/// `Build_Quaternion(const Matrix3D &)`.
+fn build_quaternion(m: &Rows) -> [f32; 4] {
+    let mut q = [0.0f32; 4];
+    let tr = m[0][0] + m[1][1] + m[2][2];
+    if tr > 0.0 {
+        let mut s = (f64::from(tr) + 1.0).sqrt() as f32;
+        q[3] = (f64::from(s) * 0.5) as f32;
+        s = (0.5 / f64::from(s)) as f32;
+        q[0] = (m[2][1] - m[1][2]) * s;
+        q[1] = (m[0][2] - m[2][0]) * s;
+        q[2] = (m[1][0] - m[0][1]) * s;
+    } else {
+        const NEXT: [usize; 3] = [1, 2, 0];
+        let mut i = 0;
+        if m[1][1] > m[0][0] {
+            i = 1;
+        }
+        if m[2][2] > m[i][i] {
+            i = 2;
+        }
+        let j = NEXT[i];
+        let k = NEXT[j];
+        let mut s = (f64::from(m[i][i] - (m[j][j] + m[k][k])) + 1.0).sqrt() as f32;
+        q[i] = (f64::from(s) * 0.5) as f32;
+        if s != 0.0 {
+            s = (0.5 / f64::from(s)) as f32;
+        }
+        q[3] = (m[k][j] - m[j][k]) * s;
+        q[j] = (m[j][i] + m[i][j]) * s;
+        q[k] = (m[k][i] + m[i][k]) * s;
+    }
+    q
+}
+
+/// `SlerpInfoStruct` as `Slerp_Setup` fills it.
+#[derive(Debug, Clone, Copy)]
+struct Slerp {
+    flip: bool,
+    linear: bool,
+    theta: f32,
+}
+
+/// `SLERP_EPSILON`.
+const SLERP_EPSILON: f32 = 0.001;
+
+fn slerp_setup(p: [f32; 4], q: [f32; 4]) -> Slerp {
+    let mut cos_t = p[0] * q[0] + p[1] * q[1] + p[2] * q[2] + p[3] * q[3];
+    let flip = cos_t < 0.0;
+    if flip {
+        cos_t = -cos_t;
+    }
+    if 1.0 - cos_t < SLERP_EPSILON {
+        Slerp {
+            flip,
+            linear: true,
+            theta: 0.0,
+        }
+    } else {
+        Slerp {
+            flip,
+            linear: false,
+            theta: cos_t.min(1.0).acos(),
+        }
+    }
+}
+
+/// `Cached_Slerp`, which divides by `Theta` where a slerp divides by
+/// `sin(Theta)`.
+fn cached_slerp(p: [f32; 4], q: [f32; 4], mut alpha: f32, info: Slerp) -> [f32; 4] {
+    let beta;
+    if info.linear {
+        beta = 1.0 - alpha;
+    } else {
+        let oo_sin_t = 1.0 / info.theta;
+        beta = (info.theta - alpha * info.theta).sin() * oo_sin_t;
+        alpha = (alpha * info.theta).sin() * oo_sin_t;
+    }
+    if info.flip {
+        alpha = -alpha;
+    }
+    [0, 1, 2, 3].map(|i| beta * p[i] + alpha * q[i])
+}
+
+/// `Quaternion::Rotate_Vector`.
+fn rotate_vector(q: [f32; 4], v: [f32; 3]) -> [f32; 3] {
+    let [qx, qy, qz, qw] = q;
+    let x = qw * v[0] + (qy * v[2] - v[1] * qz);
+    let y = qw * v[1] - (qx * v[2] - v[0] * qz);
+    let z = qw * v[2] + (qx * v[1] - v[0] * qy);
+    let w = -(qx * v[0] + qy * v[1] + qz * v[2]);
+    [
+        w * (-qx) + qw * x + (y * (-qz) - (-qy) * z),
+        w * (-qy) + qw * y - (x * (-qz) - (-qx) * z),
+        w * (-qz) + qw * z + (x * (-qy) - (-qx) * y),
+    ]
+}
+
+fn gcd(mut a: u32, mut b: u32) -> u32 {
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
 }
 
 /// The emitters of the drawn objects and the buffers left by those gone.
@@ -110,10 +235,6 @@ fn random_vector(r: Randomizer, rng: &mut Rng) -> [f32; 3] {
         },
         Randomizer::None => [0.0; 3],
     }
-}
-
-fn rotate(rows: &Rows, v: [f32; 3]) -> [f32; 3] {
-    [0, 1, 2].map(|i| rows[i][0] * v[0] + rows[i][1] * v[1] + rows[i][2] * v[2])
 }
 
 /// The rotation part of `rows`, its scale taken out.
@@ -318,14 +439,19 @@ impl W3dEmitters {
                         complete: false,
                         active: false,
                         seen: true,
+                        prev: None,
                     }
                 });
                 e.seen = true;
                 // `Update_On_Visibilty`: `Start` when it shows, `Stop`
                 // when it is hidden.
+                let rows = crate::effects::model_root(list, ctx, library, index, module, state);
+                let pose = Pose::of(&rows);
                 let visible = !obscured.contains(&o.id);
                 if visible && !e.active {
+                    // `Start`.
                     e.active = true;
+                    e.prev = Some(pose);
                     if e.complete {
                         e.particles_left = def.max_emissions as i32;
                         e.complete = false;
@@ -333,11 +459,11 @@ impl W3dEmitters {
                 } else if !visible {
                     e.active = false;
                 }
-                if !e.active || e.complete {
-                    continue;
+                if e.active && !e.complete {
+                    emit(e, def, pose, frame_ms, sync, &mut self.rng);
                 }
-                let rows = crate::effects::model_root(list, ctx, library, index, module, state);
-                emit(e, def, &rows, frame_ms, sync, &mut self.rng);
+                // `Emit` keeps the frame's transform either way.
+                e.prev = Some(pose);
             }
         }
         let gone: Vec<_> = self
@@ -441,16 +567,37 @@ impl Default for W3dEmitters {
     }
 }
 
-/// `ParticleEmitterClass::Create_New_Particles` for one frame.
-fn emit(e: &mut Emitter, def: &EmitterDef, rows: &Rows, frame_ms: u32, sync: u32, rng: &mut Rng) {
-    e.emit_remain += frame_ms;
+/// `ParticleEmitterClass::Create_New_Particles` for one frame ending at
+/// the transform `pose`.
+fn emit(e: &mut Emitter, def: &EmitterDef, pose: Pose, frame_ms: u32, sync: u32, rng: &mut Rng) {
     let burst = def.burst_size.max(1);
-    let rot = rotation(rows);
-    let origin = [rows[0][3], rows[1][3], rows[2][3]];
+    let mut frame_ms = frame_ms;
+    if frame_ms > 100 * e.emit_rate {
+        // The buffer fills in a cycle of whole bursts; only the frame's
+        // remainder of one counts.
+        let buf_size = e.buffer.max_num as u32;
+        let bursts = buf_size / gcd(buf_size, burst);
+        let cycle = e.emit_rate * bursts;
+        frame_ms = if cycle > 1 { frame_ms % cycle } else { 1 };
+    }
+    e.emit_remain += frame_ms;
+    let prev = e.prev.unwrap_or(pose);
+    let ft = frame_ms as f32;
+    let mut alpha = 1.0 - e.emit_remain as f32 / ft;
+    let d_alpha = e.emit_rate as f32 / ft;
+    let slerp = slerp_setup(prev.q, pose.q);
+    let inherited = if def.velocity_inherit != 0.0 {
+        [0, 1, 2].map(|i| (pose.origin[i] - prev.origin[i]) * (def.velocity_inherit / ft))
+    } else {
+        [0.0; 3]
+    };
     let base = def.velocity.map(|v| v * 0.001);
     let outward = def.outward_velocity * 0.001;
     while e.emit_remain > e.emit_rate {
         e.emit_remain -= e.emit_rate;
+        alpha += d_alpha;
+        let q = cached_slerp(prev.q, pose.q, alpha, slerp);
+        let origin = [0, 1, 2].map(|i| prev.origin[i] + (pose.origin[i] - prev.origin[i]) * alpha);
         let stamp = sync.wrapping_sub(e.emit_remain);
         let mut n = burst;
         if e.particles_left > 0 {
@@ -477,12 +624,13 @@ fn emit(e: &mut Emitter, def: &EmitterDef, rows: &Rows, frame_ms: u32, sync: u32
                 velocity = [0, 1, 2].map(|i| velocity[i] + out[i]);
             }
             velocity = [0, 1, 2].map(|i| velocity[i] + base[i]);
-            let p = rotate(&rot, offset);
+            let p = rotate_vector(q, offset);
+            let turned = rotate_vector(q, velocity);
             let mut signed = |range: f32| rng.real(-1.0, 1.0) * range;
             let particle = Particle {
                 stamp,
                 position: [0, 1, 2].map(|i| p[i] + origin[i]),
-                velocity: rotate(&rot, velocity),
+                velocity: [0, 1, 2].map(|i| inherited[i] + turned[i]),
                 colour: def.colors.random.map(&mut signed),
                 opacity: signed(def.opacities.random),
                 size: signed(def.sizes.random),
@@ -526,6 +674,71 @@ mod tests {
     }
 
     #[test]
+    fn a_burst_takes_the_transform_of_its_moment_and_the_emitters_velocity() {
+        let def = EmitterDef {
+            emission_rate: 40.0,
+            burst_size: 1,
+            lifetime: 1.0,
+            velocity_inherit: 0.5,
+            ..EmitterDef::default()
+        };
+        let mut e = Emitter {
+            buffer: Buffer {
+                emitter: 0,
+                texture: None,
+                particles: VecDeque::new(),
+                max_num: 100,
+            },
+            emit_rate: 25,
+            emit_remain: 0,
+            particles_left: 0,
+            complete: false,
+            active: true,
+            seen: true,
+            prev: None,
+        };
+        let at = |x: f32, turn: f32| {
+            let (s, c) = turn.sin_cos();
+            Pose::of(&[[c, -s, 0.0, x], [s, c, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]])
+        };
+        e.prev = Some(at(0.0, 0.0));
+        let mut rng = Rng::new(1);
+        // 33 ms from x 0 to 33: the burst 25 ms in is at x 25, moving at
+        // half the emitter's 1 unit a millisecond.
+        emit(&mut e, &def, at(33.0, 0.0), 33, 33, &mut rng);
+        let p = e.buffer.particles[0];
+        assert!((p.position[0] - 25.0).abs() < 1e-4, "{:?}", p.position);
+        assert!((p.velocity[0] - 0.5).abs() < 1e-6, "{:?}", p.velocity);
+        // A quarter turn over a frame with an emission halfway: the base
+        // velocity along x is turned by the slerp's eighth of a turn, at
+        // the length Cached_Slerp's 1 / Theta leaves it.
+        let def = EmitterDef {
+            velocity: [1000.0, 0.0, 0.0],
+            ..def
+        };
+        e.emit_remain = 0;
+        e.prev = Some(at(0.0, 0.0));
+        e.emit_rate = 25;
+        emit(
+            &mut e,
+            &def,
+            at(0.0, std::f32::consts::FRAC_PI_2),
+            50,
+            83,
+            &mut rng,
+        );
+        let v = e.buffer.particles[1].velocity;
+        assert!((v[0] - v[1]).abs() < 1e-5, "{v:?}");
+        let theta = std::f32::consts::FRAC_PI_4;
+        let len = (theta * 0.5).sin() / theta * 2.0 * (theta * 0.5).cos();
+        let scale = len * len;
+        assert!(
+            ((v[0] * v[0] + v[1] * v[1]).sqrt() - scale).abs() < 1e-4,
+            "{v:?}"
+        );
+    }
+
+    #[test]
     fn a_frame_picks_its_grid_cell_along_the_rows() {
         let grid = FrameGrid::new(2);
         assert_eq!(grid.cell(0.0), [0.0, 0.0, 0.25, 0.25]);
@@ -558,6 +771,7 @@ mod tests {
             complete: false,
             active: true,
             seen: true,
+            prev: None,
         };
         let rows = [
             [1.0, 0.0, 0.0, 0.0],
@@ -566,16 +780,16 @@ mod tests {
         ];
         let mut rng = Rng::new(1);
         // 33 ms: one interval, 8 left over.
-        emit(&mut e, &def, &rows, 33, 33, &mut rng);
+        emit(&mut e, &def, Pose::of(&rows), 33, 33, &mut rng);
         let stamps: Vec<u32> = e.buffer.particles.iter().map(|p| p.stamp).collect();
         assert_eq!(stamps, [25, 25]);
         // 41 ms: one more, 16 left over.
-        emit(&mut e, &def, &rows, 33, 66, &mut rng);
+        emit(&mut e, &def, Pose::of(&rows), 33, 66, &mut rng);
         assert_eq!(e.buffer.particles.len(), 4);
         assert_eq!(e.buffer.particles[2].stamp, 50);
         // 49 ms: the burst is cut to the one particle left, which
         // completes the emitter.
-        emit(&mut e, &def, &rows, 33, 99, &mut rng);
+        emit(&mut e, &def, Pose::of(&rows), 33, 99, &mut rng);
         let stamps: Vec<u32> = e.buffer.particles.iter().map(|p| p.stamp).collect();
         assert_eq!(stamps, [25, 25, 50, 50, 75]);
         assert!(e.complete);
