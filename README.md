@@ -43,7 +43,7 @@ with C++ functions compiled from both pinned upstream sources. Optional
 tests run against a real installation. Agreement with the retail
 executable is measured against the logic CRCs recorded in a corpus of ten
 1.04 replays: nine match retail to their end, and the other one matches for
-its first 56,600 frames (`tools/replay_progress.sh`).
+its first 96,700 frames (`tools/replay_progress.sh`).
 
 ## Build and test
 
