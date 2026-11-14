@@ -158,6 +158,8 @@ fn loaders(fs: &mut FileSystem) -> Loaders {
         end_screens: HashMap::new(),
         ammo_place: icons::AmmoPipPlace::load(fs),
         power_bar: None,
+        chrome: None,
+        replay_selection: None,
         campaign: false,
     }
 }

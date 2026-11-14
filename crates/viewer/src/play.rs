@@ -328,6 +328,8 @@ struct Snapshot {
     /// The human's `Energy::getProduction` and `getConsumption`.
     power: (i32, i32),
     power_bar: Option<Arc<power::PowerBar>>,
+    /// The control bar's frame for the human's side.
+    chrome: Option<Arc<crate::chrome::Chrome>>,
     anims: Arc<anim2d::Library>,
     /// `ScoreScreen.wnd` and its rows, once the game is over or quit.
     score_screen: Option<Arc<score::ScoreScreen>>,
@@ -670,6 +672,10 @@ struct Loaders {
     score_screen: Option<Option<Arc<score::ScoreScreen>>>,
     /// The human's side's power meter, loaded on the first frame.
     power_bar: Option<Option<Arc<power::PowerBar>>>,
+    /// The human's side's control bar frame, loaded on the first frame.
+    chrome: Option<Option<Arc<crate::chrome::Chrome>>>,
+    /// `--replay`: the client's selection, set by the start alone.
+    replay_selection: Option<Option<Vec<ObjectId>>>,
     /// Each outcome's window, loaded when the game ends.
     end_screens: HashMap<Outcome, Option<Arc<endgame::EndScreen>>>,
     /// A single player mission: its scripts decide it, and its score
@@ -861,11 +867,19 @@ fn snapshot(
             contained_offset: place.container_screen_y * bounding,
         });
     }
-    let selected: Vec<ObjectId> = list
+    let mut selected: Vec<ObjectId> = list
         .selections
         .current(frame.human)
         .map(|s| s.ids().to_vec())
         .unwrap_or_default();
+    if let Some(kept) = loaders.replay_selection.as_mut() {
+        // Playback: the recorded selection messages change the logic's
+        // groups, not `TheInGameUI`'s selection, which keeps what the
+        // start selected (each player's command center) less the dead.
+        let kept = kept.get_or_insert_with(|| selected.clone());
+        kept.retain(|&id| list.find(id).is_some());
+        selected = kept.clone();
+    }
     let first = selected
         .first()
         .and_then(|&id| list.find(id))
@@ -886,6 +900,24 @@ fn snapshot(
                 String::from_utf8_lossy(&p.side).into_owned()
             });
             power::PowerBar::load(fs, &mut loaders.images, &side).map(Arc::new)
+        })
+        .clone();
+    let chrome = loaders
+        .chrome
+        .get_or_insert_with(|| {
+            let side = human.map_or(String::new(), |p| {
+                String::from_utf8_lossy(&p.side).into_owned()
+            });
+            let shortcuts = human
+                .and_then(|p| p.template)
+                .map(|t| {
+                    ctx.player_templates.templates[t]
+                        .special_power_shortcut_win_name
+                        .clone()
+                })
+                .unwrap_or_default();
+            crate::chrome::Chrome::load(fs, &mut loaders.images, &loaders.text, &side, &shortcuts)
+                .map(Arc::new)
         })
         .clone();
     let placement = query.map(|q| placement::answer(q, list, ctx, fs, &mut loaders.library));
@@ -1035,6 +1067,7 @@ fn snapshot(
         money,
         power,
         power_bar,
+        chrome,
         anims: loaders.anims.clone(),
         score_screen,
         exited,
@@ -1629,6 +1662,8 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
         end_screens: HashMap::new(),
         ammo_place: icons::AmmoPipPlace::load(&mut fs),
         power_bar: None,
+        chrome: None,
+        replay_selection: args.replay.as_ref().map(|_| None),
         campaign: args.campaign.is_some(),
     };
     *lock(&shared.campaign) = args.campaign.clone();
@@ -4980,18 +5015,122 @@ impl App {
         // `doLetterBoxMode`'s `HideControlBar`: the bar, its radar and the
         // general's button go.
         let bar_shown = !self.script_ui.control_bar_hidden();
+        let chrome = latest.chrome.clone().filter(|_| bar_shown);
+        let [sw, sh] = screen_wh;
+        if let Some(chrome) = &chrome {
+            // `ControlBar.wnd` in its windows' order: the scheme's
+            // background parts, the command buttons, the radar, the
+            // experience bar, the right HUD, the small buttons, the
+            // foreground parts, then the general's button, the money, the
+            // power window and the bar's toggle.
+            chrome.draw_background(&mut frame, sw, sh);
+            self.layout = match &latest.bar {
+                Some(bar) => {
+                    let layout = controlbar::layout_in(bar, chrome, sw, sh);
+                    controlbar::draw_in(&mut frame, bar, &layout, chrome);
+                    layout
+                }
+                None => Layout {
+                    panel: chrome.rect("ControlBarParent", sw, sh).unwrap_or_default(),
+                    ..Layout::default()
+                },
+            };
+        } else {
+            if bar_shown {
+                controlbar::draw_resources(&mut frame, screen_wh[0], latest.money);
+            }
+            self.layout = match latest.bar.as_ref().filter(|_| bar_shown) {
+                Some(bar) => {
+                    let layout = controlbar::layout(bar, screen_wh[0], screen_wh[1]);
+                    let hover = controlbar::hit(&layout, self.cursor);
+                    controlbar::draw(&mut frame, bar, &layout, hover);
+                    layout
+                }
+                None => Layout::default(),
+            };
+        }
+        // The radar.
+        let radar_area = chrome.as_ref().and_then(|c| c.radar_area(sw, sh));
+        let panel = match radar_area {
+            Some(area) => crate::chrome::radar_fit(area, self.extent),
+            None => radar::panel(self.extent, screen_wh[1]),
+        };
+        let blips: Vec<Blip> = latest
+            .objects
+            .iter()
+            .filter(|o| (o.own || o.enemy || o.selectable) && o.on_radar)
+            .map(|o| Blip {
+                position: [o.position[0], o.position[1]],
+                colour: o.colour,
+                structure: o.structure,
+            })
+            .collect();
+        let corners = self
+            .camera
+            .map(|c| radar::view_corners(view, c.ground, c.far().min(4000.0)));
+        let radar_on = self.script_ui.radar_shown(latest.has_radar);
+        if let (Some([x, y, w, h]), true) = (radar_area, radar_on) {
+            // `W3DRadar::draw`'s black bars beside the map.
+            frame.rect(x, y, w, h, [0.0, 0.0, 0.0, 1.0]);
+        }
         if bar_shown {
-            controlbar::draw_resources(&mut frame, screen_wh[0], latest.money);
+            radar::draw(
+                &mut frame,
+                &panel,
+                self.extent,
+                &blips,
+                corners,
+                radar_on,
+                self.radar_shroud.as_ref(),
+                chrome.is_none(),
+            );
+            self.radar_panel = Some(panel);
+        } else {
+            self.radar_panel = None;
+        }
+        if let Some(chrome) = &chrome {
+            chrome.draw_exp_bar(&mut frame, sw, sh);
+            let selected = latest.bar.is_some();
+            let queued = latest.bar.as_ref().is_some_and(|b| !b.queue.is_empty());
+            // A factory with a queue shows it (`ProductionQueueWindow`,
+            // drawn with the buttons) over the right HUD's own image, with
+            // `WinUnitSelected` hidden.
+            let portrait = latest.bar.as_ref().and_then(|b| b.portrait.as_ref());
+            chrome.draw_right_hud(&mut frame, sw, sh, selected && !queued, portrait);
+            if let Some(bar) = &latest.bar {
+                controlbar::draw_queue_in(&mut frame, bar, &self.layout);
+            }
+            chrome.draw_side_buttons(&mut frame, sw, sh);
+            chrome.draw_foreground(&mut frame, sw, sh);
+            chrome.draw_top_buttons(&mut frame, sw, sh);
+            // `MoneyDisplay`: `GUI:ControlBarMoneyDisplay` centred in the
+            // window, white with a black drop.
+            if let Some([x, y, w, h]) = chrome.rect("MoneyDisplay", sw, sh) {
+                let format = self
+                    .csf(b"GUI:ControlBarMoneyDisplay")
+                    .unwrap_or_else(|| "$ %d".into());
+                let text = format.replacen("%d", &latest.money.to_string(), 1);
+                let scale = 1.2 * sh / 600.0;
+                let tw = HudFrame::text_width(&text, scale);
+                let (tx, ty) = (x + (w - tw) / 2.0, y + (h - 7.0 * scale) / 2.0);
+                frame.text(tx + 1.0, ty + 1.0, scale, &text, [0.0, 0.0, 0.0, 1.0]);
+                frame.text(
+                    tx,
+                    ty,
+                    scale,
+                    &text,
+                    [254.0 / 255.0, 254.0 / 255.0, 254.0 / 255.0, 1.0],
+                );
+            }
         }
         // `W3DPowerDraw`: the scheme's `PowerWindow`, its `PowerBarUL`/`LR`
-        // scaled to the display (`ControlBarScheme::init`), along the top
-        // edge of retail's control bar. This client draws no control-bar
-        // backdrop, so a dark frame stands in for the one under it, left out
+        // scaled to the display (`ControlBarScheme::init`). Without the
+        // bar's frame a dark box stands in for the art under it, left out
         // with no power at all (a GLA player's bar shows nothing).
         if let Some(bar) = latest.power_bar.as_ref().filter(|_| bar_shown) {
             let (pos, size) = bar.window([screen_wh[0], screen_wh[1]]);
             let [x, y, w, h] = [pos[0], pos[1], size[0], size[1]].map(|v| v as f32);
-            if latest.power != (0, 0) {
+            if latest.power != (0, 0) && chrome.is_none() {
                 frame.rect(x - 2.0, y - 2.0, w + 4.0, h + 4.0, [0.05, 0.06, 0.08, 0.8]);
                 frame.rect(x, y, w, h, [0.0, 0.0, 0.0, 0.9]);
             }
@@ -5010,56 +5149,23 @@ impl App {
                 );
             }
         }
-        self.layout = match latest.bar.as_ref().filter(|_| bar_shown) {
-            Some(bar) => {
-                let layout = controlbar::layout(bar, screen_wh[0], screen_wh[1]);
-                let hover = controlbar::hit(&layout, self.cursor);
-                controlbar::draw(&mut frame, bar, &layout, hover);
-                // `commandButtonTooltip`: the hovered button's popup.
-                if let Some(Hit::Button(i)) = hover {
-                    if let Some(tip) = bar.buttons.get(i).and_then(|b| self.tooltip(b)) {
-                        controlbar::draw_tooltip(&mut frame, &layout, i, &tip, screen_wh[0]);
-                    }
+        // `commandButtonTooltip`: the hovered button's popup.
+        if let Some(bar) = latest.bar.as_ref().filter(|_| bar_shown) {
+            if let Some(Hit::Button(i)) = controlbar::hit(&self.layout, self.cursor) {
+                if let Some(tip) = bar.buttons.get(i).and_then(|b| self.tooltip(b)) {
+                    controlbar::draw_tooltip(&mut frame, &self.layout, i, &tip, screen_wh[0]);
                 }
-                layout
             }
-            None => Layout::default(),
-        };
-        // The radar.
-        let panel = radar::panel(self.extent, screen_wh[1]);
-        let blips: Vec<Blip> = latest
-            .objects
-            .iter()
-            .filter(|o| (o.own || o.enemy || o.selectable) && o.on_radar)
-            .map(|o| Blip {
-                position: [o.position[0], o.position[1]],
-                colour: o.colour,
-                structure: o.structure,
-            })
-            .collect();
-        let corners = self
-            .camera
-            .map(|c| radar::view_corners(view, c.ground, c.far().min(4000.0)));
+        }
         if bar_shown {
-            radar::draw(
-                &mut frame,
-                &panel,
-                self.extent,
-                &blips,
-                corners,
-                self.script_ui.radar_shown(latest.has_radar),
-                self.radar_shroud.as_ref(),
-            );
-            self.radar_panel = Some(panel);
             self.generals.draw(
                 &mut frame,
                 latest.generals.as_ref(),
                 screen_wh[0],
                 screen_wh[1],
                 self.cursor,
+                chrome.as_deref(),
             );
-        } else {
-            self.radar_panel = None;
         }
         let over_hud = controlbar::hit(&self.layout, self.cursor).is_some()
             || self.generals.hit(self.cursor).is_some();

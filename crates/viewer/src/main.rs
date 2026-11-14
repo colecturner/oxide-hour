@@ -6,6 +6,7 @@ mod anim2d;
 mod animate;
 mod audio;
 mod campaign;
+mod chrome;
 mod context;
 mod context_test;
 mod controlbar;

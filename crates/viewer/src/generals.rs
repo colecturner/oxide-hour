@@ -1120,6 +1120,7 @@ impl Ui {
         width: f32,
         height: f32,
         cursor: [f32; 2],
+        chrome: Option<&crate::chrome::Chrome>,
     ) {
         let Some(g) = g else {
             self.layout = Layout::default();
@@ -1129,8 +1130,61 @@ impl Ui {
             self.open = false;
         }
         self.layout = layout(g, self.open, width, height);
+        let Some(chrome) = chrome else {
+            let hover = hit(&self.layout, cursor);
+            draw(frame, g, &self.layout, hover);
+            return;
+        };
+        // In the control bar's frame: the general's button is the bar's
+        // `ButtonGeneral` (drawn with the bar), and each shortcut sits in
+        // its `ButtonCommandN` over its tray, as the player template's
+        // shortcut window places them.
+        self.layout.toggle = g
+            .purchase
+            .as_ref()
+            .and_then(|_| chrome.rect("ButtonGeneral", width, height));
+        let mut trays = Vec::new();
+        self.layout.shortcuts = (0..g.shortcuts.len())
+            .map(|i| match chrome.shortcut(i, width, height) {
+                Some((tray, image, button)) => {
+                    trays.push((tray, image));
+                    button
+                }
+                None => [0.0; 4],
+            })
+            .collect();
+        for (r, image) in &trays {
+            if let Some(image) = image {
+                frame.image(image, r[0], r[1], r[2], r[3], [1.0; 4]);
+            }
+        }
+        for (s, &r) in g.shortcuts.iter().zip(&self.layout.shortcuts) {
+            if r[2] <= 0.0 {
+                continue;
+            }
+            let tint = if s.enabled() || matches!(s.availability, Availability::NotReady(_)) {
+                [1.0; 4]
+            } else {
+                [0.45, 0.45, 0.45, 1.0]
+            };
+            if let Some(image) = &s.image {
+                frame.image(image, r[0], r[1], r[2], r[3], tint);
+            }
+            if let Availability::NotReady(done) = s.availability {
+                clock(frame, r, done);
+            }
+        }
         let hover = hit(&self.layout, cursor);
-        draw(frame, g, &self.layout, hover);
+        let purchase_only = Layout {
+            toggle: None,
+            shortcuts: Vec::new(),
+            ..self.layout.clone()
+        };
+        let none = Generals {
+            shortcuts: Vec::new(),
+            ..g.clone()
+        };
+        draw(frame, &none, &purchase_only, hover);
     }
 }
 

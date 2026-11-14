@@ -227,6 +227,7 @@ pub struct Blip {
     pub structure: bool,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn draw(
     frame: &mut HudFrame,
     panel: &[f32; 4],
@@ -235,9 +236,13 @@ pub fn draw(
     view: Option<[[f32; 2]; 4]>,
     has_radar: bool,
     shroud: Option<&RadarShroud>,
+    framed: bool,
 ) {
     let [x, y, w, h] = *panel;
-    frame.rect(x - 3.0, y - 3.0, w + 6.0, h + 6.0, [0.05, 0.06, 0.08, 0.9]);
+    // Without the control bar's art, a dark frame stands in for it.
+    if framed {
+        frame.rect(x - 3.0, y - 3.0, w + 6.0, h + 6.0, [0.05, 0.06, 0.08, 0.9]);
+    }
     // `W3DLeftHUDDraw` draws the radar only while the player `hasRadar`
     // (a brownout or a lost radar building takes it away); otherwise the
     // window draws nothing over the control bar's art: no terrain, blips
@@ -269,14 +274,16 @@ pub fn draw(
             }
         }
     }
-    frame.frame(
-        x - 1.0,
-        y - 1.0,
-        w + 2.0,
-        h + 2.0,
-        1.0,
-        [0.55, 0.6, 0.7, 0.9],
-    );
+    if framed {
+        frame.frame(
+            x - 1.0,
+            y - 1.0,
+            w + 2.0,
+            h + 2.0,
+            1.0,
+            [0.55, 0.6, 0.7, 0.9],
+        );
+    }
 }
 
 #[cfg(test)]

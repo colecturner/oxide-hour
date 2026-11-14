@@ -326,6 +326,12 @@ impl Layout {
         })
     }
 
+    /// The first image of the window's `ENABLEDDRAWDATA`.
+    pub fn image_of(&self, i: usize) -> Option<ImageRef> {
+        let name = self.windows[i].draw[ENABLED].first()?.image.as_ref()?;
+        self.images.get(name).map(|(image, _)| *image)
+    }
+
     pub fn find(&self, name: &str) -> Option<usize> {
         self.windows.iter().position(|w| w.name == name)
     }

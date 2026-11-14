@@ -6,6 +6,7 @@
 //! `iron_dunes_logic::client` queries; the window lays it out, draws it and
 //! turns clicks into the `GameMessage`s a replay records.
 
+use crate::chrome::Chrome;
 use crate::hud::{HudFrame, HudTexture, ImageRef};
 use iron_dunes_data::command::{GUI_COMMAND_NAMES, MAX_COMMANDS_PER_SET};
 use iron_dunes_formats::ini::{ini_directory_files, LoadType};
@@ -21,6 +22,9 @@ use std::collections::HashMap;
 
 /// `MAX_BUILD_QUEUE_BUTTONS`.
 pub const MAX_BUILD_QUEUE: usize = 9;
+
+/// The slot of `UnderConstructionWindow`'s `ButtonCancelConstruction`.
+pub const CANCEL_SLOT: usize = usize::MAX;
 
 /// `OBJECT_STATUS_SOLD`.
 const OBJECT_STATUS_SOLD: u128 = 1 << 19;
@@ -78,6 +82,11 @@ pub struct Button {
     pub economy: bool,
     /// The template's `PlacementViewAngle`, for a construct button.
     pub view_angle: f32,
+    /// The command set slot (`ButtonCommand01` is 0), or [`CANCEL_SLOT`]
+    /// for the under-construction context's cancel.
+    pub slot: usize,
+    /// `ButtonBorderType`, into `BORDER_NAMES`.
+    pub border: i32,
     /// `CursorName` and `InvalidCursorName`, for a target mode.
     pub cursors: (String, String),
     /// `TextLabel`: the CSF label of the tooltip's name, whose `&` marks
@@ -230,6 +239,8 @@ pub struct Bar {
     pub next_production_id: u32,
     /// A multiple selection's kinds, with how many of each.
     pub group: Vec<GroupEntry>,
+    /// `setPortraitByObject`: the template's `SelectPortrait`.
+    pub portrait: Option<ImageRef>,
 }
 
 /// One kind of object in a multiple selection.
@@ -439,12 +450,18 @@ pub fn build_bar(
     let player = client::controlling_player(list, ctx, object);
     let production = iron_dunes_logic::production::production(list, ctx, object).cloned();
     let mut buttons = Vec::new();
-    let button_ids = if o.status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0 {
+    let slots: Vec<(usize, usize)> = if o.status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0 {
         // `ControlBar`'s under-construction context: only the cancel.
         Vec::new()
     } else {
-        client::command_buttons(list, ctx, object)
+        command_slots(list, ctx, object)
+            .unwrap_or_default()
+            .into_iter()
+            .enumerate()
+            .filter_map(|(slot, b)| Some((slot, b?)))
+            .collect()
     };
+    let button_ids: Vec<usize> = slots.iter().map(|&(_, b)| b).collect();
     if o.status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0 {
         buttons.push(Button {
             action: Action::CancelConstruct,
@@ -455,6 +472,8 @@ pub fn build_bar(
             cost: 0,
             economy: false,
             view_angle: 0.0,
+            slot: CANCEL_SLOT,
+            border: 0,
             cursors: Default::default(),
             text_label: Vec::new(),
             description_label: Vec::new(),
@@ -466,17 +485,18 @@ pub fn build_bar(
     // those left over are hidden.
     let mut riders = client_action::contained(list, object).into_iter();
     let script_only = client_action::option_bit("SCRIPT_ONLY");
-    for &b in &button_ids {
+    for &(slot, b) in &slots {
         if ctx.commands.buttons[b].options & script_only != 0 {
             continue;
         }
         let availability = client_action::command_availability(list, ctx, object, b);
-        if availability == Availability::Hidden {
+        if availability == Availability::Hidden || lacks_science(ctx, player, b) {
             continue;
         }
-        if let Some(button) =
+        if let Some(mut button) =
             make_button(list, ctx, player, b, availability, &mut riders, images, fs)
         {
+            button.slot = slot;
             buttons.push(button);
         }
     }
@@ -520,7 +540,9 @@ pub fn build_bar(
             });
         }
     }
+    let portrait = images.find(fs, &ctx.things.templates[template].select_portrait);
     Bar {
+        portrait,
         object: o.id,
         name: short_name(&ctx.things.templates[template].name),
         buttons,
@@ -664,6 +686,8 @@ fn make_button(
         cost,
         economy,
         view_angle,
+        slot: 0,
+        border: button.border,
         cursors: (
             String::from_utf8_lossy(&button.cursor_name).into_owned(),
             String::from_utf8_lossy(&button.invalid_cursor_name).into_owned(),
@@ -673,6 +697,31 @@ fn make_button(
         build_time,
         requires: needs,
     })
+}
+
+/// `populateCommand`: a `NEED_SPECIAL_POWER_SCIENCE` button (other than a
+/// science purchase or an upgrade) whose power needs a science the player
+/// lacks is hidden, as it can never be had.
+fn lacks_science(ctx: &NewObjectContext<'_>, player: usize, b: usize) -> bool {
+    let button = &ctx.commands.buttons[b];
+    if button.options & client_action::option_bit("NEED_SPECIAL_POWER_SCIENCE") == 0 {
+        return false;
+    }
+    if matches!(
+        GUI_COMMAND_NAMES[button.command],
+        "PURCHASE_SCIENCE" | "PLAYER_UPGRADE" | "OBJECT_UPGRADE"
+    ) {
+        return false;
+    }
+    let Some(power) = button
+        .special_power
+        .as_deref()
+        .and_then(|n| ctx.special_powers.find(n))
+    else {
+        return false;
+    };
+    power.required_science != iron_dunes_data::science::SCIENCE_INVALID
+        && !ctx.players.players[player].has_science(power.required_science)
 }
 
 /// The command set's buttons of `object` by slot (`CommandSet`'s
@@ -759,8 +808,12 @@ pub fn build_multi_bar(
     let script_only = client_action::option_bit("SCRIPT_ONLY");
     let mut buttons = Vec::new();
     let mut riders = std::iter::empty();
-    for b in common.into_iter().flatten() {
-        if ctx.commands.buttons[b].options & script_only != 0 {
+    for (slot, b) in common
+        .into_iter()
+        .enumerate()
+        .filter_map(|(slot, b)| Some((slot, b?)))
+    {
+        if ctx.commands.buttons[b].options & script_only != 0 || lacks_science(ctx, player, b) {
             continue;
         }
         let mut hidden = false;
@@ -781,6 +834,7 @@ pub fn build_multi_bar(
         }
         if let Some(mut button) = make_button(list, ctx, player, b, shown, &mut riders, images, fs)
         {
+            button.slot = slot;
             button.enabled = button.action != Action::Other && able > 0;
             buttons.push(button);
         }
@@ -805,7 +859,12 @@ pub fn build_multi_bar(
             }
         })
         .collect();
+    let portrait = images.find(
+        fs,
+        &ctx.things.templates[list.objects[first].template].select_portrait,
+    );
     Some(Bar {
+        portrait,
         object: list.objects[first].id,
         name: format!("{} SELECTED", objects.len()),
         buttons,
@@ -921,6 +980,85 @@ pub fn layout(bar: &Bar, width: f32, height: f32) -> Layout {
         panel: [x0, y0, panel_w, panel_h],
         buttons,
         queue,
+    }
+}
+
+/// The bar in `ControlBar.wnd`'s windows: each button in its slot's
+/// `ButtonCommandNN` (a slot without a window is not shown), the cancel in
+/// `ButtonCancelConstruction`, the queue in `ButtonQueueNN`, and the
+/// whole `ControlBarParent` taking the clicks that miss them.
+pub fn layout_in(bar: &Bar, chrome: &Chrome, width: f32, height: f32) -> Layout {
+    let none = [0.0; 4];
+    let buttons = bar
+        .buttons
+        .iter()
+        .map(|b| {
+            let rect = if b.slot == CANCEL_SLOT {
+                chrome.rect("ButtonCancelConstruction", width, height)
+            } else {
+                chrome.command_rect(b.slot, width, height)
+            };
+            rect.unwrap_or(none)
+        })
+        .collect();
+    let queue = (0..bar.queue.len().min(MAX_BUILD_QUEUE))
+        .map(|i| chrome.queue_rect(i, width, height).unwrap_or(none))
+        .collect();
+    Layout {
+        panel: chrome
+            .rect("ControlBarParent", width, height)
+            .unwrap_or(none),
+        buttons,
+        queue,
+    }
+}
+
+/// The bar's buttons and queue as the windows draw them
+/// (`W3DGadgetPushButtonImageDraw`): the image over the window, greyed
+/// while disabled, the build-up clock over what is left to charge, and
+/// the border of the button's `ButtonBorderType` a pixel outside it.
+pub fn draw_in(frame: &mut HudFrame, bar: &Bar, layout: &Layout, chrome: &Chrome) {
+    for (button, r) in bar.buttons.iter().zip(&layout.buttons) {
+        let [bx, by, bw, bh] = *r;
+        if bw <= 0.0 {
+            continue;
+        }
+        let tint = if button.enabled || matches!(button.availability, Availability::NotReady(_)) {
+            [1.0; 4]
+        } else {
+            [0.45, 0.45, 0.45, 1.0]
+        };
+        match &button.image {
+            Some(image) => frame.image(image, bx, by, bw, bh, tint),
+            None => frame.text(bx + 2.0, by + 2.0, 1.0, &fit(&button.label, 9), [0.9; 4]),
+        }
+        if let Availability::NotReady(done) = button.availability {
+            // `drawRemainingRectClock` in `BuildUpClockColor`.
+            let left = (1.0 - done).clamp(0.0, 1.0);
+            frame.rect(bx, by, bw, bh * left, [0.0, 0.0, 0.0, 160.0 / 255.0]);
+        }
+        if let Some(c) = chrome.button_border(button.border) {
+            frame.frame(bx - 1.0, by - 1.0, bw + 2.0, bh + 2.0, 1.0, c);
+        }
+    }
+}
+
+/// The production queue in `ButtonQueueNN`, over the right HUD.
+pub fn draw_queue_in(frame: &mut HudFrame, bar: &Bar, layout: &Layout) {
+    for (i, (item, r)) in bar.queue.iter().zip(&layout.queue).enumerate() {
+        let [qx, qy, qw, qh] = *r;
+        if qw <= 0.0 {
+            continue;
+        }
+        match &item.image {
+            Some(image) => frame.image(image, qx, qy, qw, qh, [1.0; 4]),
+            None => frame.text(qx + 2.0, qy + 3.0, 1.0, &fit(&item.label, 7), [0.9; 4]),
+        }
+        if i == 0 {
+            // The head of the queue's clock over what is left to build.
+            let left = (1.0 - item.percent / 100.0).clamp(0.0, 1.0);
+            frame.rect(qx, qy, qw, qh * left, [0.0, 0.0, 0.0, 160.0 / 255.0]);
+        }
     }
 }
 
@@ -1236,6 +1374,8 @@ mod tests {
             cost: 0,
             economy: false,
             view_angle: 0.0,
+            slot: 0,
+            border: 0,
             cursors: Default::default(),
             text_label: Vec::new(),
             description_label: Vec::new(),
@@ -1257,6 +1397,7 @@ mod tests {
             factory,
             next_production_id: 2,
             group: Vec::new(),
+            portrait: None,
         }
     }
 
