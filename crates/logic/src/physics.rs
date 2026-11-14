@@ -2016,6 +2016,10 @@ pub(crate) fn update(
             status_type: 0,
         };
         crate::body::attempt_damage(list, ctx, object, &info)?;
+        // If this killed it, SPLATTED gives it the splatted death.
+        if list.objects[object].effectively_dead {
+            list.objects[object].module_conditions |= crate::art::condition_bit("SPLATTED");
+        }
     }
     if entered_freefall {
         crate::properties::set_disabled(list, object, DISABLED_FREEFALL_INDEX, ctx);
