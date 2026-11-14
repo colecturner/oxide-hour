@@ -30,13 +30,15 @@
 #                          The game runs in a window on the desktop.
 #   ZH_EXE                 oracle exe in game/ (default generalszh-rng.exe)
 #   XRES, YRES             window size (default 1024x768)
+#   LOD                    static game LOD preset written to the prefix's
+#                          options (default High, the detail the port draws)
 #   PROTON                 Proton directory (default Proton 11.0)
 #
 # Output: <out dir>/retail-<frame>.png. Nothing is written to the
 # installation.
 set -euo pipefail
 if [ $# -lt 3 ]; then
-  sed -n '2,36p' "$0" >&2
+  sed -n '2,38p' "$0" >&2
   exit 2
 fi
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -141,6 +143,16 @@ done
 export WINEDLLOVERRIDES="d3d8,d3d9=n,b"
 U="$WINEPREFIX/drive_c/users/steamuser/Documents/Command and Conquer Generals Zero Hour Data"
 mkdir -p "$U/Replays/perframe" "$U/Screenshots"
+# The detail the port draws: the High static LOD preset (GameLOD.ini),
+# with no dynamic LOD dropping effects when the frame rate falls. The
+# prefix's options default to Low, which, for one, skips every draw
+# module with MinLODRequired = MEDIUM (China's construction scaffolds).
+LOD=${LOD:-High}
+for f in Options.ini Options_Instance02.ini; do
+  touch "$U/$f"
+  sed -i -E '/^(Ideal)?StaticGameLOD|^DynamicLOD/d' "$U/$f"
+  printf 'StaticGameLOD = %s\r\nIdealStaticGameLOD = %s\r\nDynamicLOD = no\r\n' "$LOD" "$LOD" >> "$U/$f"
+done
 rm -f "$U/Replays/perframe/"*.rep "$U/Screenshots/"sshot_*.png
 cp "$WORK/replay.rep" "$U/Replays/perframe/perframe.rep"
 cd "$GAME"
