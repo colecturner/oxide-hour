@@ -56,6 +56,10 @@ pub struct WorldLabel {
     /// Off the view, it is not drawn (`worldToScreen`'s answer); a
     /// construction percent draws anyway.
     pub needs_view: bool,
+    /// Its font's point size, and whether `adjustFontSize` scales it for
+    /// the screen's width.
+    pub points: u32,
+    pub adjusted: bool,
 }
 
 impl FloatingTexts {
@@ -134,6 +138,9 @@ impl FloatingTexts {
                 colour: argb(f.color),
                 rise: f.frame_count as f32 * FLOATING_TEXT_MOVE_UP_SPEED,
                 needs_view: true,
+                // `addFloatingText`: `winFindFont("Arial", 8, FALSE)`.
+                points: 8,
+                adjusted: false,
             });
         }
     }
@@ -176,6 +183,10 @@ pub fn construct_labels(
             colour: [1.0; 4],
             rise: 0.0,
             needs_view: false,
+            // `Drawable`'s constructor: `DrawableCaptionFont` (Arial 10)
+            // through `adjustFontSize`.
+            points: 10,
+            adjusted: true,
         });
     }
 }
@@ -211,7 +222,16 @@ pub fn draw_labels(
         }
         let y = px[1] - l.rise;
         let a = l.colour[3];
-        if let Some(face) = crate::font::atlas().and_then(|f| f.face_at(DISPLAY_STRING_EM)) {
+        let points = if l.adjusted {
+            iron_dunes_data::language::GlobalLanguage::default()
+                .adjust_font_size(l.points as i32, size[0] as i32)
+                .max(1) as u32
+        } else {
+            l.points
+        };
+        // `Create_GDI_Font`: `-MulDiv(points, 96, 72)` pixels per em.
+        let em = ((points * 96 + 36) / 72) as f32;
+        if let Some(face) = crate::font::atlas().and_then(|f| f.face_at(em)) {
             // `DisplayString::draw`: the string's cell from its top left,
             // the drop shadow a pixel down and right first.
             let x = px[0] - (cell_width(face, &l.text) / 2.0).trunc();
@@ -224,10 +244,6 @@ pub fn draw_labels(
         frame.text(x, y, TEXT_SCALE, &l.text, l.colour);
     }
 }
-
-/// The pixels per em of `newDisplayString`'s font, Language.ini's
-/// `DefaultDisplayStringFont` (12 points), which both texts keep.
-const DISPLAY_STRING_EM: f32 = 16.0;
 
 /// `getWidth`: the glyphs' whole pixel advances, as `FontCharsClass`
 /// keeps them (no kerning).
