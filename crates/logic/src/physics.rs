@@ -1505,7 +1505,7 @@ fn x87_mul_to_f32(value: X87Dd, factor: f32) -> f32 {
 /// `hi + lo` rounded to the 24-bit significand the precision control
 /// gives an x87 register, whose exponent range is the extended one: a
 /// result below `f32::MIN_POSITIVE` keeps all 24 bits until it is stored.
-fn x87_round_to_reg24(hi: f64, lo: f64) -> f64 {
+pub(crate) fn x87_round_to_reg24(hi: f64, lo: f64) -> f64 {
     if !hi.is_finite() || hi == 0.0 {
         return hi;
     }

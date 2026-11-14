@@ -113,6 +113,43 @@ impl Matrix3D {
         Self(out)
     }
 
+    /// [`Self::multiply_retail`] with the x87 registers' exponent range:
+    /// each product and sum is rounded to the 24-bit significand the
+    /// precision control gives, and only the store (`FSTP` to a `Real`)
+    /// rounds to `f32`. This differs from `f32` arithmetic only where an
+    /// intermediate falls below `f32::MIN_POSITIVE`, as the denormal
+    /// pitch and roll drift of a ground vehicle's Z axis does.
+    pub fn multiply_retail_x87(a: &Self, b: &Self) -> Self {
+        use crate::physics::x87_round_to_reg24;
+        use iron_dunes_core::fast_math::X87Dd;
+        let mul = |x: f32, y: f32| x87_round_to_reg24(f64::from(x) * f64::from(y), 0.0);
+        let add = |x: f64, y: f64| {
+            let sum = X87Dd::from_f64(x).add(X87Dd::from_f64(y));
+            x87_round_to_reg24(sum.hi, sum.lo)
+        };
+        let (a, b) = (&a.0, &b.0);
+        let mut out = [[0.0; 4]; 3];
+        for (i, row) in out.iter_mut().enumerate() {
+            for (j, cell) in row.iter_mut().enumerate() {
+                let k = [
+                    mul(a[i][0], b[0][j]),
+                    mul(a[i][1], b[1][j]),
+                    mul(a[i][2], b[2][j]),
+                ];
+                let mut sum = if i == 0 {
+                    add(add(k[0], k[2]), k[1])
+                } else {
+                    add(add(k[1], k[2]), k[0])
+                };
+                if j == 3 {
+                    sum = add(sum, f64::from(a[i][3]));
+                }
+                *cell = sum as f32;
+            }
+        }
+        Self(out)
+    }
+
     /// `Matrix3D::Transform_Vector`: a point through the rotation, summed
     /// left to right, then the translation.
     pub fn transform_vector(&self, v: [f32; 3]) -> [f32; 3] {
@@ -2154,6 +2191,59 @@ mod tests {
             m.0[2][2].to_bits(),
             m.0[2][3].to_bits(),
         ]
+    }
+
+    fn matrix(rows: [[u32; 4]; 3]) -> Matrix3D {
+        Matrix3D(rows.map(|row| row.map(f)))
+    }
+
+    /// Two products of half a denormal step: `f32` arithmetic rounds each
+    /// to zero, while the x87 keeps them in its register's exponent range
+    /// and only the store rounds their sum, one step.
+    #[test]
+    fn x87_multiply_keeps_denormal_products_until_the_store() {
+        let half = 0x3F00_0000;
+        let a = matrix([
+            [0x3F80_0000, 0, 0, 0],
+            [half, half, 0, 0],
+            [0, 0, 0x3F80_0000, 0],
+        ]);
+        let b = matrix([[0, 0, 1, 0], [0, 0, 1, 0], [0, 0, 0, 0]]);
+        assert_eq!(Matrix3D::multiply_retail(&a, &b).0[1][2].to_bits(), 0);
+        assert_eq!(Matrix3D::multiply_retail_x87(&a, &b).0[1][2].to_bits(), 1);
+    }
+
+    /// `Locomotor::rotateTowardsPosition`'s turn about the pivot
+    /// (`mtx.mul(tmp, *obj->getTransformMatrix())`,
+    /// `reference/community-Locomotor.cpp:2279-2285`) for crafted
+    /// e2-air-2v2's Humvee 4314 at frame 19777, whose Z axis has drifted by
+    /// denormal steps. `f32` products give 0x8E6 for the Y row's Z; the x87
+    /// gives 0x8E5, which the frame's physics rotations then carry to the
+    /// oracle's 0x8EC at frame 19778.
+    #[test]
+    fn x87_multiply_turns_a_denormal_z_axis_as_retail() {
+        let tmp = matrix([
+            [0x3F7E9CA0, 0x3DD4FD50, 0, 0xC2ABD860],
+            [0xBDD4FD50, 0x3F7E9CA0, 0, 0x43915B26],
+            [0, 0, 0x3F800000, 0],
+        ]);
+        let transform = matrix([
+            [0xBDB3AE9C, 0x3F7F0349, 0x800006AD, 0x452B8590],
+            [0xBF7F0349, 0xBDB3AE9C, 0x0000083F, 0x44710A3A],
+            [0x00000780, 0x00000780, 0x3F800000, 0x41200000],
+        ]);
+        assert_eq!(
+            Matrix3D::multiply(&tmp, &transform).0[1][2].to_bits(),
+            0x8E6
+        );
+        assert_eq!(
+            bits(&Matrix3D::multiply_retail_x87(&tmp, &transform)),
+            [
+                0xBE43701E, 0x3F7B4B4E, 0x800005C8, 0x452B7D0A, //
+                0xBF7B4B4E, 0xBE43701E, 0x000008E5, 0x44710F07, //
+                0x00000780, 0x00000780, 0x3F800000, 0x41200000,
+            ]
+        );
     }
 
     /// The first `ToppleUpdate::update` of 00-31-22's object 86: the Z

@@ -447,7 +447,7 @@ fn rotate_obj_around_loco_pivot(
             [r[1][0], r[1][1], r[1][2], p[1]],
             [r[2][0], r[2][1], r[2][2], p[2]],
         ]);
-        let m = Matrix3D::multiply(&tmp, &transform);
+        let m = Matrix3D::multiply_retail_x87(&tmp, &transform);
         crate::logic_crc::with_crc_debug(|debug| {
             if let Some(debug) = debug {
                 debug.log(format!(

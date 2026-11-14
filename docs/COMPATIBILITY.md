@@ -9451,6 +9451,25 @@ validation are not ported.
      reload, and `temp_disarm` for a disarming shot. Test:
      `bunker_buster_die.rs`
      `a_shockwave_from_a_shared_reload_victim_resets_its_weapons_to_the_shot_delay`.
+312. Locomotor pivot turns keep denormal products in x87 registers.
+     `Locomotor::rotateTowardsPosition` with a turn pivot offset turns the
+     object by `mtx.mul(tmp, *obj->getTransformMatrix())`
+     (`community-Locomotor.cpp:2279-2285`; `Matrix3D::mul`, rng build
+     0x443070). The vc6 build sums each element on the x87 stack: precision
+     control rounds every product and sum to a 24-bit significand but keeps
+     the extended exponent, and only the `FSTP` rounds to `Real`. A ground
+     vehicle's Z axis drifts by denormal steps (the physics pitch and roll
+     rates are themselves denormal), and there `f32` arithmetic rounds each
+     product to a denormal before summing. Crafted e2's Humvee 4314 at frame
+     19777: `f32` gives 0x8E6 for the Y row's Z, the x87 0x8E5, which the
+     frame's `Rotate_X/Y/Z` carry to the oracle's 0x8EC (the port had 0x8ED;
+     oracle transform log, `mkxf.sh`). `Matrix3D::multiply_retail_x87` keeps
+     `multiply_retail`'s summation order with that rounding (identical to
+     `f32` whenever no intermediate is below `f32::MIN_POSITIVE`); the pivot
+     turn uses it. The same drift explained crafted e5's dozer 237 at 15329.
+     Tests:
+     `art::tests::x87_multiply_keeps_denormal_products_until_the_store`,
+     `x87_multiply_turns_a_denormal_z_axis_as_retail`.
 
 ## Evidence and limitations
 
