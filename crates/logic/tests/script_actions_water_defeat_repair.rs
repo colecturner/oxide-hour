@@ -519,3 +519,82 @@ fn camera_mod_freeze_time_stops_on_the_unported_camera_freeze() {
         assert!(error.to_string().contains("CAMERA_MOD_FREEZE_TIME"));
     });
 }
+
+const AUDIO: &str = "\
+AudioEvent Thunder
+  Sounds = a b c
+  Attack = x y
+  Control = RANDOM
+End
+AudioEvent Ordered
+  Sounds = a b
+  Decay = z
+End
+DialogEvent Speech
+  Filename = s
+End
+";
+
+/// The logic random state after the first frame of a game whose script
+/// plays these sounds, with or without the audio events' draws.
+fn random_after_sounds(audio: Option<&iron_dunes_data::audio::AudioEvents>) -> Random {
+    let play = |name: &[u8]| {
+        then(
+            action::PLAY_SOUND_EFFECT,
+            vec![name_parameter(parameter::SOUND, name)],
+        )
+    };
+    let scripts = |_team: &[u8]| ScriptList {
+        scripts: vec![script(
+            b"Start",
+            vec![
+                play(b"Thunder"),
+                play(b"Ordered"),
+                play(b"Missing"),
+                play(b"NoSound"),
+                then(
+                    action::SPEECH_PLAY,
+                    vec![
+                        name_parameter(parameter::DIALOG, b"Speech"),
+                        int_parameter(1),
+                    ],
+                ),
+            ],
+        )],
+        groups: Vec::new(),
+    };
+    let mut out = None;
+    with_game(None, scripts, &[], |list, ctx, _| {
+        if let Some(audio) = audio {
+            script_engine::set_logical_audio(list, audio);
+        }
+        update_objects(list, ctx).unwrap();
+        out = Some(ctx.random.clone());
+    });
+    out.unwrap()
+}
+
+/// `doPlaySoundEffect` and `doSpeechPlay` make a logical sound, so
+/// `AudioManager::addAudioEvent` draws from the logic random stream:
+/// `generateFilename` a sound for a random sound effect, then
+/// `generatePlayInfo` an attack and a decay (f5 at frame 456: a map's
+/// scripted thunder). An unknown event, `NoSound` and a speech with no
+/// attack or decay draw nothing.
+#[test]
+fn a_scripted_sound_draws_its_logical_random_values() {
+    let mut data = GameData::default();
+    data.load_ini(AUDIO.as_bytes(), LoadType::Overwrite, None)
+        .unwrap();
+    let draws = script_engine::logical_audio_draws(&data.audio);
+    assert_eq!(draws[&b"Thunder".to_vec()], vec![2, 1]);
+    assert_eq!(draws[&b"Ordered".to_vec()], vec![0]);
+    assert_eq!(draws[&b"Speech".to_vec()], Vec::<i32>::new());
+
+    let mut silent = random_after_sounds(None);
+    let played = random_after_sounds(Some(&data.audio));
+    assert_ne!(played, silent);
+    for _ in 0..3 {
+        silent.next_u32();
+    }
+    assert_eq!(played, silent);
+}

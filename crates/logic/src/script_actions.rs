@@ -1107,6 +1107,20 @@ fn create_object(
     Ok(Some(made))
 }
 
+/// `AudioManager::addAudioEvent`'s logic random draws for a logical
+/// sound: none for an empty name, `NoSound` or an unknown event.
+fn play_logical_audio(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, name: &[u8]) {
+    if name.is_empty() || name == b"NoSound" {
+        return;
+    }
+    let Some(table) = engine(list).logical_audio.clone() else {
+        return;
+    };
+    for &hi in table.get(name).map_or(&[][..], Vec::as_slice) {
+        ctx.random.inclusive_i32(0, hi);
+    }
+}
+
 /// `ScriptActions::executeAction`.
 pub(crate) fn execute_action(
     list: &mut ObjectList,
@@ -1131,6 +1145,29 @@ pub(crate) fn execute_action(
         eprintln!("T {} 0 script {name} {params:?}", ctx.frame);
     }
     match a.action_type {
+        // `doPlaySoundEffect`, `doPlaySoundEffectAt` (a known waypoint),
+        // `doSoundPlayFromNamed` (a known unit) and `doSpeechPlay`: a
+        // logical sound, whose `addAudioEvent` draws from the logic random
+        // stream; the playing is the client's.
+        action::PLAY_SOUND_EFFECT
+        | action::PLAY_SOUND_EFFECT_AT
+        | action::SOUND_PLAY_NAMED
+        | action::SPEECH_PLAY => {
+            let played = match a.action_type {
+                action::PLAY_SOUND_EFFECT_AT => waypoint_location(ctx, &p[1].string).is_some(),
+                action::SOUND_PLAY_NAMED => {
+                    crate::script_engine::unit_named(list, &p[1].string).is_some()
+                }
+                _ => true,
+            };
+            if played {
+                play_logical_audio(list, ctx, &p[0].string);
+            }
+            if let Some(actions) = &mut engine(list).client_actions {
+                actions.push(a.clone());
+            }
+            Ok(())
+        }
         action::MAP_REVEAL_ALL_PERM | action::MAP_REVEAL_ALL_UNDO_PERM => {
             for player in player_or_humans(list, ctx, &p[0].string) {
                 if a.action_type == action::MAP_REVEAL_ALL_PERM {
@@ -3790,10 +3827,6 @@ pub(crate) fn execute_action(
         | action::RESIZE_VIEW_GUARDBAND
         | action::OVERSIZE_TERRAIN
         // Sound and music.
-        | action::SPEECH_PLAY
-        | action::PLAY_SOUND_EFFECT
-        | action::PLAY_SOUND_EFFECT_AT
-        | action::SOUND_PLAY_NAMED
         | action::MUSIC_SET_TRACK
         | action::MUSIC_SET_VOLUME
         | action::SOUND_SET_VOLUME

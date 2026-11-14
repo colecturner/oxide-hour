@@ -246,6 +246,9 @@ pub struct ScriptEngine {
     /// The tactical view and the audio the client's actions reach as they
     /// run, for what the logic asks back of them; none without a client.
     pub view: Option<ViewHook>,
+    /// The logic random draws a scripted (logical) sound makes, by event
+    /// name; see [`logical_audio_draws`]. `None` makes none.
+    pub logical_audio: Option<Rc<HashMap<Vec<u8>, Vec<i32>>>>,
 }
 
 /// What the logic asks of the client's tactical view (`TheTacticalView`)
@@ -290,6 +293,51 @@ pub fn time_frozen_by_view(list: &ObjectList) -> bool {
         let v = v.0.borrow();
         v.is_time_frozen() && !v.is_camera_movement_finished()
     })
+}
+
+/// Give the list's script engine the audio events' logical draws.
+pub fn set_logical_audio(list: &mut ObjectList, audio: &iron_dunes_data::audio::AudioEvents) {
+    if let Some(engine) = &mut list.scripts {
+        engine.logical_audio = Some(Rc::new(logical_audio_draws(audio)));
+    }
+}
+
+/// `AudioManager::addAudioEvent` for an `AudioEventRTS` a script marked
+/// logical (`setIsLogicalAudio(true)`), with every audio type on and no
+/// uninterruptible speech playing: each event's logic random draws, as
+/// the upper bound of each `GameLogicRandomValue(0, hi)`.
+/// `generateFilename` draws a sound index for a sound effect with
+/// `AC_RANDOM` and sounds (music and streams take their file); then
+/// `generatePlayInfo` draws an attack and a decay sound where the event
+/// has any. Pitch, volume and delay use the audio random stream.
+pub fn logical_audio_draws(
+    audio: &iron_dunes_data::audio::AudioEvents,
+) -> HashMap<Vec<u8>, Vec<i32>> {
+    use iron_dunes_data::audio::{AudioType, AUDIO_CONTROL_NAMES};
+    let random = 1
+        << AUDIO_CONTROL_NAMES
+            .iter()
+            .position(|n| *n == "RANDOM")
+            .expect("AC_RANDOM");
+    audio
+        .infos
+        .iter()
+        .map(|(name, info)| {
+            let mut draws = Vec::new();
+            if info.sound_type == AudioType::SoundEffect
+                && !info.sounds.is_empty()
+                && info.control & random != 0
+            {
+                draws.push(info.sounds.len() as i32 - 1);
+            }
+            for sounds in [&info.attack_sounds, &info.decay_sounds] {
+                if !sounds.is_empty() {
+                    draws.push(sounds.len() as i32 - 1);
+                }
+            }
+            (name.clone(), draws)
+        })
+        .collect()
 }
 
 pub(crate) fn engine(list: &mut ObjectList) -> &mut ScriptEngine {

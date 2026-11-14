@@ -343,8 +343,35 @@ pub fn load_game_data(fs: &mut FileSystem) -> io::Result<GameData> {
     iron_dunes_logic::special_power::set_special_power_view_object_name(
         &data.global_data.special_power_view_object_name,
     );
+    // `AudioManager::init`'s event infos, which a script's logical sounds
+    // draw from the logic random stream by. They are read into a store of
+    // their own so the logic's stores and name keys are as before.
+    let mut audio = GameData::default();
+    for name in AUDIO_INIS {
+        let mut bytes = Vec::new();
+        if fs.copy(name, &mut bytes)?.is_some() {
+            audio
+                .load_ini(&bytes, LoadType::Overwrite, None)
+                .map_err(|error| ini_error(name, error))?;
+        }
+    }
+    data.audio = audio.audio;
     Ok(data)
 }
+
+/// The INI files `AudioManager::init` loads, in order.
+const AUDIO_INIS: [&[u8]; 10] = [
+    b"Data\\INI\\AudioSettings.ini",
+    b"Data\\INI\\Default\\Music.ini",
+    b"Data\\INI\\Music.ini",
+    b"Data\\INI\\Default\\SoundEffects.ini",
+    b"Data\\INI\\SoundEffects.ini",
+    b"Data\\INI\\Default\\Speech.ini",
+    b"Data\\INI\\Speech.ini",
+    b"Data\\INI\\Default\\Voice.ini",
+    b"Data\\INI\\Voice.ini",
+    b"Data\\INI\\MiscAudio.ini",
+];
 
 /// What to run: a stock map (or the environment's fallback), the logic
 /// random seed, a warmup frame count and the number of callback frames.
@@ -797,6 +824,7 @@ where
         data.multiplayer.shroud_in_multiplayer,
     );
     list.scripts = Some(scripts);
+    iron_dunes_logic::script_engine::set_logical_audio(&mut list, &data.audio);
     let options_for_placement = PlacementOptions {
         use_trees: data.global_data.use_trees,
         force_fluff_to_prop: false,
@@ -1089,6 +1117,7 @@ where
         data.multiplayer.shroud_in_multiplayer,
     );
     list.scripts = Some(scripts);
+    iron_dunes_logic::script_engine::set_logical_audio(&mut list, &data.audio);
 
     let mut ctx = NewObjectContext {
         things: &data.things,
@@ -1448,6 +1477,7 @@ where
     list.partition.init(&data.global_data, Some(&terrain));
     list.partition.reveal_map_for_player_permanently(local);
     list.scripts = Some(scripts);
+    iron_dunes_logic::script_engine::set_logical_audio(&mut list, &data.audio);
     let mut ctx = NewObjectContext {
         things: &data.things,
         locomotors: &data.locomotors,

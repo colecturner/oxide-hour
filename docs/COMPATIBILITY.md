@@ -9571,6 +9571,29 @@ validation are not ported.
      `demo_trap_detonation::an_enemy_in_range_...` now has a flat-map
      partition. It checks no detonation before `partition::update` and
      detonation after it. **Result:** f2 now matches all 29417 frames.
+320. f5 456: scripted (logical) sounds draw from the logic random stream.
+     **Lead:** f5 (Eastern Everglades) diverged at 456 on RandomSeed alone.
+     Retail logged an extra `GameLogicRandomValue` at
+     `AudioEventRTS.cpp:343`, from the map's `PLAY_SOUND_EFFECT
+     ThunderStrikesStereo`. **Cause:** `doPlaySoundEffect`,
+     `doPlaySoundEffectAt`, `doSoundPlayFromNamed` and `doSpeechPlay` mark
+     their event logical. `AudioManager::addAudioEvent` then draws from the
+     logic stream: `generateFilename` draws an index for an AC_RANDOM sound
+     effect with sounds, and `generatePlayInfo` draws an attack and a decay
+     where the event has them. EA's 1.04 `addAudioEvent` has the same
+     early-outs. The port treated these actions as client-only. **Fix:**
+     `script_engine::logical_audio_draws` builds a per-event list of draw
+     bounds from the AudioEvent infos. `set_logical_audio` stores it on the
+     engine. The replay tool and the headless starts call it.
+     `load_game_data` reads AudioManager::init's ten INIs into a separate
+     store, so the logic's stores and name keys are unchanged. The four
+     actions draw. PLAY_SOUND_EFFECT_AT needs a known waypoint and
+     SOUND_PLAY_NAMED a known unit. Empty, NoSound and unknown events draw
+     nothing. **Assumption, recorded:** every audio type is on, and no
+     uninterruptible speech is playing (`getDisallowSpeech`). That matches
+     the oracle. **Test:**
+     `script_actions_water_defeat_repair::a_scripted_sound_draws_its_logical_random_values`.
+     **Result:** f5's first divergence moved from 456 to 36487.
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from
