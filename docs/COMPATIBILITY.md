@@ -9636,6 +9636,12 @@ validation are not ported.
      OpenContain::processDamageToContained, WaveGuide, Railroad, MissileAI,
      Physics fall, GameLogicDispatch and Weapon.cpp set the amount for each
      victim or use a new info, so they need no change.
+325. **`OpenContain`/`TunnelContain::harmAndForceExitAllContained` (a bunker
+     buster) hands one DamageInfo to every rider** (retail 0x65d7f3 /
+     0x6666e2), so a Highlander rider's bound carries to the riders after
+     it. The harm now goes through the shared info (death.rs). Test:
+     bunker_buster_die.rs
+     `a_highlander_rider_binds_the_busters_damage_for_the_riders_after_it`.
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from

@@ -580,7 +580,11 @@ fn bunker_buster_on_die(
             if let Some(key) = data.occupant_damage_weapon {
                 let weapons = ctx.weapons;
                 let template = weapons.get(key).expect("a weapon's template");
-                let info = DamageInfo {
+                // Every rider is handed the buster's one damage info
+                // (retail OpenContain 0x65d7f3 and TunnelContain 0x6666e2
+                // pass the same pointer to each `attemptDamage`), so a
+                // highlander or undead rider's bound carries on.
+                let mut info = DamageInfo {
                     damage_type: template.damage_type,
                     death_type: template.death_type,
                     source: Some(object),
@@ -607,7 +611,7 @@ fn bunker_buster_on_die(
                         crate::stealth::mark_as_detected_by_ability(list, ctx, rider)?;
                     }
                     crate::contain::remove_from_contain(list, ctx, target, rider)?;
-                    body::attempt_damage(list, ctx, rider, &info)?;
+                    body::attempt_damage_shared(list, ctx, rider, &mut info)?;
                 }
             } else {
                 kill_all_contained(list, ctx, target)?;

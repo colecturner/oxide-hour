@@ -218,6 +218,17 @@ Object FragileRider
   GeometryMajorRadius = 4
   GeometryHeight = 8
 End
+Object HighlanderRider
+  KindOf = INFANTRY
+  TransportSlotCount = 1
+  Body = HighlanderBody ModuleTag_Body
+    MaxHealth = 150
+    InitialHealth = 30
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 4
+  GeometryHeight = 8
+End
 Object BurnedMarker
   Body = ActiveBody ModuleTag_Body
     MaxHealth = 10
@@ -628,6 +639,43 @@ fn an_occupied_garrison_takes_the_occupant_weapons_types_at_100() {
         // The victim's body is not itself a bustable contain.
         assert_eq!(health(&list.objects[garrison]), 200.0);
         assert!(!list.objects[garrison].effectively_dead);
+    });
+}
+
+// `harmAndForceExitAllContained` hands every rider the buster's one damage
+// info (retail OpenContain 0x65d7f3), so a highlander rider at 30 health,
+// which binds the 100 to 29, leaves only 29 for the riders after it.
+#[test]
+fn a_highlander_rider_binds_the_busters_damage_for_the_riders_after_it() {
+    with_game(|list, ctx, human, computer| {
+        let human_team = ctx.players.players[human].default_team.unwrap();
+        let computer_team = ctx.players.players[computer].default_team.unwrap();
+        let buster = spawn(
+            list,
+            ctx,
+            b"BusterOccupantOnly",
+            human_team,
+            [100.0, 100.0, 0.0],
+        );
+        let garrison = spawn(list, ctx, b"Garrison", computer_team, [150.0, 100.0, 0.0]);
+        let highlander = spawn(
+            list,
+            ctx,
+            b"HighlanderRider",
+            computer_team,
+            [150.0, 100.0, 0.0],
+        );
+        let rider = spawn(list, ctx, b"Rider", computer_team, [151.0, 100.0, 0.0]);
+        contain_in_garrison(list, garrison, &[highlander, rider]);
+        run_idle_init(list, ctx);
+        set_current_victim(list, buster, garrison);
+        run_frames(list, ctx);
+
+        attempt_damage(list, ctx, buster, &lethal("NORMAL")).unwrap();
+
+        assert!(garrison_riders(list, garrison).is_empty());
+        assert_eq!(health(&list.objects[highlander]), 1.0);
+        assert_eq!(health(&list.objects[rider]), 150.0 - 29.0);
     });
 }
 
