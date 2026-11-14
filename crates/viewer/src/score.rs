@@ -84,6 +84,19 @@ pub struct Window {
     pub images: Vec<Option<(ImageRef, [f32; 2])>>,
     /// `TheGameText->fetch` of the `TEXT` label.
     pub text: String,
+    /// Its font's point size and whether a header template gave it (then
+    /// through `adjustFontSize`), as the shell's windows.
+    pub font: (u32, bool),
+}
+
+impl Window {
+    /// The scale its text is set at on a `width` wide display.
+    fn text_scale(&self, width: f32) -> f32 {
+        match self.font {
+            (points, true) => crate::font::adjusted_point_scale(points, width),
+            (points, false) => crate::font::point_scale(points),
+        }
+    }
 }
 
 /// `ScoreScreen.wnd`, loaded with its images and labels.
@@ -93,6 +106,9 @@ pub struct ScoreScreen {
     /// `MutiPlayer_ScoreScreen`, which `grabMultiPlayerInfo` gives the
     /// parent.
     pub backdrop: Option<ImageRef>,
+    /// The game was a replay's: `initReplayMultiPlayer` also hides the
+    /// academy's tactical analysis, and `ButtonSaveReplay` is hidden.
+    pub replay: bool,
 }
 
 impl ScoreScreen {
@@ -104,9 +120,30 @@ impl ScoreScreen {
         ) {
             return None;
         }
-        let windows: Vec<Window> = parse_wnd(&String::from_utf8_lossy(&bytes))
+        let script = String::from_utf8_lossy(&bytes);
+        // The same windows in the same order, with their header templates
+        // applied.
+        let templates = crate::wnd::header_templates(fs);
+        let fonts: Vec<(u32, bool)> = crate::wnd::parse(&script)
+            .iter()
+            .map(|w| {
+                iron_dunes_data::language::find_header_template(
+                    &templates,
+                    w.header_template.as_bytes(),
+                )
+                .map_or((w.font_size.max(1) as u32, false), |t| {
+                    (t.point.max(1) as u32, true)
+                })
+            })
+            .collect();
+        let windows: Vec<Window> = parse_wnd(&script)
             .into_iter()
-            .map(|wnd| Window {
+            .enumerate()
+            .map(|(k, wnd)| Window {
+                font: fonts
+                    .get(k)
+                    .copied()
+                    .unwrap_or((wnd.font_size.max(1) as u32, false)),
                 images: wnd
                     .images
                     .iter()
@@ -121,7 +158,11 @@ impl ScoreScreen {
             })
             .collect();
         let backdrop = images.find(fs, b"MutiPlayer_ScoreScreen");
-        (!windows.is_empty()).then_some(Self { windows, backdrop })
+        (!windows.is_empty()).then_some(Self {
+            windows,
+            backdrop,
+            replay: false,
+        })
     }
 }
 
@@ -150,10 +191,6 @@ struct Shown<'a> {
     image: Option<ImageRef>,
 }
 
-fn scale_for(font_size: i32, height: f32) -> f32 {
-    (font_size.max(8) as f32 * 0.1 * height / 600.0).max(0.8)
-}
-
 /// A static text: its text centred down the window and, when `CENTERED`,
 /// across it.
 fn draw_text(
@@ -162,12 +199,11 @@ fn draw_text(
     r: [i32; 4],
     text: &str,
     colour: [u8; 4],
-    h: f32,
+    scale: f32,
 ) {
     if text.is_empty() || colour[3] == 0 {
         return;
     }
-    let scale = scale_for(w.font_size, h);
     let [x0, y0, x1, y1] = r.map(|v| v as f32);
     // A label's `\n` breaks it into lines, each centred on its own.
     let lines: Vec<&str> = text.split('\n').collect();
@@ -189,7 +225,7 @@ fn draw_text(
 
 /// A push button's image draw: the left and right ends at their width and
 /// the centre stretched between, then its label.
-fn draw_button(frame: &mut HudFrame, win: &Window, r: [i32; 4], h: f32) {
+fn draw_button(frame: &mut HudFrame, win: &Window, r: [i32; 4], width: f32) {
     let [x0, y0, x1, y1] = r.map(|v| v as f32);
     let (bh, white) = (y1 - y0, [1.0; 4]);
     let size = |i: usize| win.images.get(i).cloned().flatten();
@@ -212,19 +248,26 @@ fn draw_button(frame: &mut HudFrame, win: &Window, r: [i32; 4], h: f32) {
         r,
         &win.text.replace('&', ""),
         win.wnd.text_color,
-        h,
+        win.text_scale(width),
     );
 }
 
 /// Whether a single player screen shows the window: `finishSinglePlayerInit`
 /// shows `ButtonContinue` with its label (`continue_label`), which a
 /// skirmish hides.
-fn hidden(name: &str, continue_label: Option<&str>) -> bool {
+fn hidden(name: &str, continue_label: Option<&str>, replay: bool) -> bool {
     if name == "ButtonContinue" && continue_label.is_some() {
         return false;
     }
-    HIDDEN_IN_SKIRMISH.contains(&name)
+    HIDDEN_IN_SKIRMISH.contains(&name) || (replay && HIDDEN_IN_REPLAY.contains(&name))
 }
+
+/// The windows a replay's score screen hides besides the skirmish's.
+const HIDDEN_IN_REPLAY: [&str; 3] = [
+    "ButtonSaveReplay",
+    "ListboxWarschoolAdvice",
+    "StaticTextWarSchool",
+];
 
 /// The shown push button under `p`, by its short name.
 pub fn button_at<'a>(
@@ -237,7 +280,7 @@ pub fn button_at<'a>(
     screen.windows.iter().rev().find_map(|win| {
         let w = &win.wnd;
         let name = short(w);
-        if w.kind != "PUSHBUTTON" || w.hidden || hidden(name, continue_label) {
+        if w.kind != "PUSHBUTTON" || w.hidden || hidden(name, continue_label, screen.replay) {
             return None;
         }
         let [x0, y0, x1, y1] = scaled_rect(w, width, height).map(|v| v as f32);
@@ -259,7 +302,7 @@ pub fn draw(
     for win in &screen.windows {
         let w = &win.wnd;
         let name = short(w);
-        if w.hidden || hidden(name, continue_label) {
+        if w.hidden || hidden(name, continue_label, screen.replay) {
             continue;
         }
         let r = scaled_rect(w, width, height);
@@ -318,10 +361,10 @@ pub fn draw(
                 // `GadgetButtonSetText`.
                 let mut labelled = win.clone();
                 labelled.text = continue_label.unwrap_or_default().to_owned();
-                draw_button(frame, &labelled, r, height)
+                draw_button(frame, &labelled, r, width)
             }
-            "PUSHBUTTON" => draw_button(frame, win, r, height),
-            "STATICTEXT" => draw_text(frame, w, r, shown.text, shown.colour, height),
+            "PUSHBUTTON" => draw_button(frame, win, r, width),
+            "STATICTEXT" => draw_text(frame, w, r, shown.text, shown.colour, win.text_scale(width)),
             _ => {
                 if w.image_status || w.color != COLOR_UNDEFINED || w.border != COLOR_UNDEFINED {
                     draw_window(frame, w, shown.image.as_ref(), r);

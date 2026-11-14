@@ -371,7 +371,6 @@ fn parse_play(args: &[String]) -> Result<play::PlayArgs, String> {
                 let text = std::fs::read_to_string(value)
                     .map_err(|e| format!("--shell-script {value}: {e}"))?;
                 parsed.shell_script = play::parse_shell_script(&text)?;
-                parsed.setup = true;
             }
             _ => return Err(USAGE.into()),
         }
@@ -398,6 +397,11 @@ fn parse_play(args: &[String]) -> Result<play::PlayArgs, String> {
     }
     if parsed.autotest.is_some() && parsed.debug_kill_enemy.is_some() {
         return Err("--autotest and --debug-kill-enemy are separate checks".into());
+    }
+    // The script walks the shell, or with `--replay` the score screen the
+    // recording ends on.
+    if !parsed.shell_script.is_empty() && parsed.replay.is_none() {
+        parsed.setup = true;
     }
     Ok(parsed)
 }

@@ -941,8 +941,9 @@ fn snapshot(
     let huge_vehicle = kind_bit("HUGE_VEHICLE");
     let no_heal_icon = kind_bit("NO_HEAL_ICON");
     let place = loaders.ammo_place;
-    if loaders.names.is_none() && loaders.campaign {
-        // A mission's players keep the map's display names.
+    if loaders.names.is_none() && (loaders.campaign || loaders.replay_selection.is_some()) {
+        // A mission's players keep the map's display names, a replay's
+        // the recorded slots' names.
         let names = ctx.players.players.iter();
         let names = names.map(|p| String::from_utf16_lossy(&p.display_name));
         loaders.names = Some(names.collect());
@@ -1286,9 +1287,15 @@ fn snapshot(
         .collect();
     let score_screen = if outcome.is_some() || exited {
         let (images, text) = (&mut loaders.images, &loaders.text);
+        let replay = loaders.replay_selection.is_some();
         loaders
             .score_screen
-            .get_or_insert_with(|| score::ScoreScreen::load(fs, images, text).map(Arc::new))
+            .get_or_insert_with(|| {
+                score::ScoreScreen::load(fs, images, text).map(|mut s| {
+                    s.replay = replay;
+                    Arc::new(s)
+                })
+            })
             .clone()
     } else {
         None
@@ -2030,6 +2037,13 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
     } else {
         Vec::new()
     };
+    // `RecorderClass::stopPlayback`: once the recording's last command is
+    // played, `MSG_CLEAR_GAME_DATA` ends the game on its score screen.
+    let replay_end = args.replay.as_ref().and_then(|path| {
+        let bytes = std::fs::read(path).ok()?;
+        let replay = iron_dunes_formats::replay::parse_replay_strict(&bytes).ok()?;
+        replay.commands.iter().map(|c| c.frame).max()
+    });
     let mut on_frame = |frame: &mut LiveFrame<'_, '_>| {
         if !have_map {
             have_map = true;
@@ -2187,9 +2201,12 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
             std::thread::sleep(Duration::from_millis(5));
             due = Instant::now();
         };
+        let replay_over = replay_end.is_some_and(|end| frame.ctx.frame > end);
+        let speed = speed.filter(|_| !replay_over);
         let Some(speed) = speed else {
-            // `exitQuitMenu`'s `MSG_CLEAR_GAME_DATA`: `clearGameData`
-            // shows the score screen, and the game waits to be left.
+            // `exitQuitMenu`'s `MSG_CLEAR_GAME_DATA` (or a replay's end):
+            // `clearGameData` shows the score screen, and the game waits
+            // to be left.
             let shot = snapshot(frame, &mut fs, &mut loaders, None, true);
             publish(shared, &mut loaders, shot);
             lock(&shared.status).grace_done = true;
@@ -3451,8 +3468,18 @@ impl App {
     /// `--shell-script`'s steps due at this shell redraw: the cursor
     /// moved, a left click (as the window's own goes to the menus or the
     /// shell), a picture saved by the redraw, the end.
+    ///
+    /// In a game the steps wait for its score screen (a replay's ends on
+    /// it), the passes counting its redraws.
     fn shell_script_step(&mut self, event_loop: &ActiveEventLoop) {
-        if self.shell_script.is_empty() || self.setup.is_none() || self.camera.is_some() {
+        let in_shell = self.setup.is_some() && self.camera.is_none();
+        let on_score = self.camera.is_some()
+            && self
+                .latest
+                .as_ref()
+                .is_some_and(|l| l.outcome.is_some() || l.exited)
+            && lock(&self.shared.status).grace_done;
+        if self.shell_script.is_empty() || !(in_shell || on_score) {
             return;
         }
         self.shell_pass += 1;
@@ -3481,7 +3508,12 @@ impl App {
                     }
                 }
                 ShellStep::Shot(name) => {
-                    self.shell_capture = self.screenshot.as_deref().map(|p| suffixed(p, &name));
+                    let path = self.screenshot.as_deref().map(|p| suffixed(p, &name));
+                    if on_score {
+                        self.capture = path;
+                    } else {
+                        self.shell_capture = path;
+                    }
                 }
                 ShellStep::Quit => {
                     lock(&self.shared.control).quit = true;

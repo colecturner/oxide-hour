@@ -376,7 +376,9 @@ fn wrap(line: &str, scale: f32, room: f32) -> Vec<String> {
 const COMBO_BUTTON_WIDTH: f32 = 21.0;
 
 /// `HeaderTemplateManager::init`'s templates (`Data\English\HeaderTemplate.ini`).
-fn header_templates(fs: &mut FileSystem) -> Vec<iron_dunes_data::language::HeaderTemplate> {
+pub(crate) fn header_templates(
+    fs: &mut FileSystem,
+) -> Vec<iron_dunes_data::language::HeaderTemplate> {
     let mut bytes = Vec::new();
     let name = iron_dunes_data::language::header_template_file_name("English");
     if !matches!(fs.copy(&name, &mut bytes), Ok(Some(_))) {
