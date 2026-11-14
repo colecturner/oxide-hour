@@ -213,6 +213,13 @@ pub struct Bot {
     occupy: bool,
     /// One superweapon once the base stands (`IRON_DUNES_BOT_SUPERWEAPON`).
     superweapon: bool,
+    /// Units preferred over the usual army, by the end of their template
+    /// names (`IRON_DUNES_BOT_ARMY=ChinaTankOverlord,AmericaJetAurora`);
+    /// aircraft among them are built too.
+    army_extra: Vec<String>,
+    /// Structures of these `KindOf`s, one each once a war factory stands
+    /// (`IRON_DUNES_BOT_STRUCTURES=FS_AIRFIELD,FS_STRATEGY_CENTER`).
+    structures_extra: Vec<&'static str>,
     pub stats: BotStats,
 }
 
@@ -334,12 +341,28 @@ enum Want {
 impl Bot {
     pub fn new(config: BotConfig) -> Self {
         let on = |name: &str| std::env::var_os(name).is_some_and(|v| v != "0");
+        let list = |name: &str| -> Vec<String> {
+            std::env::var(name)
+                .unwrap_or_default()
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+                .collect()
+        };
+        let structures_extra = list("IRON_DUNES_BOT_STRUCTURES")
+            .into_iter()
+            .filter(|k| KIND_OF_NAMES.contains(&k.as_str()))
+            .map(|k| &*Box::leak(k.into_boxed_str()))
+            .collect();
         Self {
             config,
             abilities: on("IRON_DUNES_BOT_ABILITIES"),
             probe_at_object: on("IRON_DUNES_BOT_PROBE_AT_OBJECT"),
             occupy: on("IRON_DUNES_BOT_OCCUPY"),
             superweapon: on("IRON_DUNES_BOT_SUPERWEAPON"),
+            army_extra: list("IRON_DUNES_BOT_ARMY"),
+            structures_extra,
             ..Self::default()
         }
     }
@@ -726,6 +749,13 @@ impl Bot {
         {
             order.push(("FS_SUPERWEAPON", None, true));
         }
+        if finished("FS_WARFACTORY") > 0 && now > 6000 {
+            for &kind in &self.structures_extra {
+                if finished(kind) == 0 {
+                    order.push((kind, None, false));
+                }
+            }
+        }
         // Money piling up: more factories.
         let money = frame.ctx.players.players[frame.human].money;
         if money > 4000 && finished("FS_WARFACTORY") < 4 {
@@ -1017,7 +1047,18 @@ impl Bot {
                     && kind & kind_bit("CAN_ATTACK") != 0
                     && cost <= 1000
             });
-            let pick = if options.iter().any(|&(t, _, _)| named(t).is_some()) {
+            let extra = |thing: usize| {
+                let name = &ctx.things.templates[thing].name;
+                self.army_extra
+                    .iter()
+                    .position(|n| name.ends_with(n.as_bytes()))
+            };
+            let pick = if options.iter().any(|&(t, _, _)| extra(t).is_some()) {
+                options
+                    .iter()
+                    .filter(|&&(t, _, _)| extra(t).is_some())
+                    .min_by_key(|&&(t, _, _)| (count(t), extra(t)))
+            } else if options.iter().any(|&(t, _, _)| named(t).is_some()) {
                 options
                     .iter()
                     .filter(|&&(t, _, _)| named(t).is_some())
@@ -1078,7 +1119,8 @@ impl Bot {
                 o.kind & not_army == 0
                     && o.is("SELECTABLE")
                     && o.is("CAN_ATTACK")
-                    && !o.is("AIRCRAFT")
+                    // Aircraft fly with the waves only when asked for.
+                    && (!o.is("AIRCRAFT") || !self.army_extra.is_empty())
                     && !o.is("DRONE")
                     && !o.slave
                     && !self.capturing.values().any(|c| c.0 == o.id)
