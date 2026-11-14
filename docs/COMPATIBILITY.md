@@ -9484,7 +9484,14 @@ validation are not ported.
      factor now returns the IEEE product and `add` an exact zero with IEEE's
      sign; nonzero results are unchanged. Test:
      `fast_math::tests::double_double_arithmetic_keeps_zero_signs`.
-
+314. **e4 11355: `Path::updateLastNode` takes the new point's layer.**
+     ea-AIPathfind.cpp:452-458: the last node gets the layer from
+     `getLayerForDestination`. The port kept the old layer, so the chase
+     path's end on bridge layer 4 was read as ground (findAttackPath cell
+     compare). The fix is in path.rs `update_last_node(pos, layer)`, with
+     callers in chase.rs (contact weapon) and moving.rs (ultra accurate).
+     Test: path.rs `the_last_node_takes_the_layer_of_its_new_point`. e4 now
+     diverges at 15425 (was 11355).
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from

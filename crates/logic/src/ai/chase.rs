@@ -27,7 +27,9 @@ use crate::module::{
     AiCommand, AiStateId, AttackStage, AttackState, CommandSource, LocomotorGoalType, MoveToState,
     FAST_AS_POSSIBLE,
 };
-use crate::object::{set_position, NewObjectContext, ObjectList, INVALID_ID};
+use crate::object::{
+    layer_for_destination, set_position, NewObjectContext, ObjectList, INVALID_ID,
+};
 use crate::partition::{
     boundary_distance_2d, boundary_distance_2d_to_position, boundary_distance_3d_from,
 };
@@ -1321,6 +1323,7 @@ pub(super) fn compute_attack_path(
         }
         compute_path(list, ctx, object, module, destination)?;
         let at = list.objects[object].position;
+        let layer = layer_for_destination(list, ctx, destination)?;
         let state = ai_mut(list, object, module);
         let Some(path) = &mut state.path else {
             return Ok(false);
@@ -1328,7 +1331,7 @@ pub(super) fn compute_attack_path(
         let last = path.nodes[path.last().expect("a node")].position;
         let (dx, dy) = (destination[0] - last[0], destination[1] - last[1]);
         if dx * dx + dy * dy < (PATHFIND_CELL_SIZE_F * 3.0) * (PATHFIND_CELL_SIZE_F * 3.0) {
-            path.update_last_node(destination);
+            path.update_last_node(destination, layer);
         }
         let last = path.nodes[path.last().expect("a node")].position;
         let (dx, dy) = (at[0] - last[0], at[1] - last[1]);

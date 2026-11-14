@@ -5,7 +5,6 @@
 //! `Path`: the nodes of a unit's path, from its feet to its goal, and the
 //! optimized links that skip the nodes a unit can walk past in a
 //! straight line.
-use crate::object::LAYER_GROUND;
 
 /// `PathNode`. The nodes are the path's, linked by their indices.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -185,15 +184,16 @@ impl Path {
         }
     }
 
-    /// `updateLastNode`: the tail moves to a point (on the ground layer,
-    /// the only one ported), and the optimized link to it is measured
-    /// again.
-    pub fn update_last_node(&mut self, pos: [f32; 3]) {
+    /// `updateLastNode`: the tail moves to a point, onto the layer
+    /// `getLayerForDestination` gives it (the caller's `layer`,
+    /// `ea-AIPathfind.cpp:452-458`), and the optimized link to it is
+    /// measured again.
+    pub fn update_last_node(&mut self, pos: [f32; 3], layer: u8) {
         let Some(tail) = self.tail else {
             return;
         };
         self.nodes[tail].position = pos;
-        self.nodes[tail].layer = LAYER_GROUND;
+        self.nodes[tail].layer = layer;
         if self.is_optimized {
             let mut node = self.head;
             while let Some(n) = node {
@@ -212,6 +212,7 @@ impl Path {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::object::LAYER_GROUND;
 
     /// A flight path with a jog: (0,0) to (10,0) to (10,10).
     fn flight() -> Path {
@@ -253,5 +254,20 @@ mod tests {
         // Back before the jog, it is not the goal again.
         let (goal, _) = path.compute_flight_dist_to_goal([4.0, 0.0, 0.0]);
         assert_eq!(goal, [10.0, 10.0, 5.0]);
+    }
+
+    /// `updateLastNode` moves the tail onto the layer given for the new
+    /// point (a bridge's, for a victim on a bridge), not the ground's, and
+    /// measures the optimized link to it again.
+    #[test]
+    fn the_last_node_takes_the_layer_of_its_new_point() {
+        let mut path = flight();
+        path.is_optimized = true;
+        let jog = path.nodes[path.first().unwrap()].next.unwrap();
+        path.update_last_node([10.0, 20.0, 7.0], 4);
+        let last = path.last().unwrap();
+        assert_eq!(path.nodes[last].position, [10.0, 20.0, 7.0]);
+        assert_eq!(path.nodes[last].layer, 4);
+        assert_eq!(path.nodes[jog].next_optimized_dist, 20.0);
     }
 }

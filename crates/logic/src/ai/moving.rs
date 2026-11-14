@@ -4151,7 +4151,7 @@ pub(super) fn compute_path(
             .current_locomotor
             .is_some_and(|c| state.locomotor_set.locomotors[c].flags & ULTRA_ACCURATE != 0);
         if ultra_accurate {
-            path.update_last_node(destination);
+            path.update_last_node(destination, layer_for_destination(list, ctx, destination)?);
         }
         let no_collide = is_kind_of(thing, "NO_COLLIDE");
         let state = ai_mut(list, object, module);
