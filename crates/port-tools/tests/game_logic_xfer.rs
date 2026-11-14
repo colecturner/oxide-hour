@@ -10,12 +10,8 @@
 //! same frame, each object's own values scrambled first. Module classes
 //! without an xfer yet are listed.
 
-use iron_dunes_core::xfer::{XferLoad, XferSave};
-use iron_dunes_logic::game_logic_xfer::{
-    game_logic_load_post_process, xfer_game_logic, GameLogicExtras,
-};
 use iron_dunes_logic::object::{NewObjectContext, ObjectList};
-use iron_dunes_logic::object_xfer::{xfer_object_extras, ObjectsSnapshot};
+use iron_dunes_logic::snapshot::{self, GameState};
 use iron_dunes_tools::bot::{Bot, BotConfig};
 use iron_dunes_tools::headless::{
     run_skirmish, InstallPaths, LiveFrame, ScenarioOptions, Seat, SkirmishOptions,
@@ -23,7 +19,7 @@ use iron_dunes_tools::headless::{
 use iron_dunes_tools::replay::{run_replay_file, LiveSeat, ReplayOptions};
 use iron_dunes_tools::save_game::CampaignBlock;
 use std::collections::BTreeSet;
-use std::io::{self, Cursor};
+use std::io;
 use std::path::PathBuf;
 
 fn opt_in_install() -> Option<InstallPaths> {
@@ -48,22 +44,13 @@ fn crc(list: &ObjectList, ctx: &NewObjectContext<'_>) -> u32 {
 }
 
 fn save_block(frame: &mut LiveFrame<'_, '_>) -> io::Result<(Vec<u8>, BTreeSet<Vec<u8>>)> {
-    let mut xfer = XferSave::new(Cursor::new(Vec::new()));
-    let mut objects = ObjectsSnapshot::new(frame.triggers);
-    let pending = xfer_game_logic(
-        &mut xfer,
-        frame.list,
-        frame.ctx,
-        &mut objects,
-        &mut CampaignBlock::default(),
-        frame.triggers,
-        &mut GameLogicExtras {
-            rank_points_to_add: 0,
-        },
-    )?;
-    drop(pending);
-    xfer_object_extras(&mut xfer, frame.list, frame.ctx)?;
-    Ok((xfer.into_inner().into_inner(), objects.missing))
+    snapshot::save_reporting(&mut GameState {
+        list: frame.list,
+        ctx: frame.ctx,
+        triggers: frame.triggers,
+        campaign: &mut CampaignBlock::default(),
+        rank_points_to_add: 0,
+    })
 }
 
 /// Every live object's own values (not its modules') changed; a removed
@@ -147,25 +134,17 @@ fn reload_block(frame: &mut LiveFrame<'_, '_>) -> io::Result<(usize, BTreeSet<Ve
     list.superweapon_restriction = 0xbeef;
     scramble_objects(list);
 
-    let mut xfer = XferLoad::new(Cursor::new(&saved[..]));
-    let mut extras = GameLogicExtras {
+    let mut state = GameState {
+        list: frame.list,
+        ctx: frame.ctx,
+        triggers: frame.triggers,
+        campaign: &mut CampaignBlock::default(),
         rank_points_to_add: -1,
     };
-    let mut objects = ObjectsSnapshot::new(frame.triggers);
-    let pending = xfer_game_logic(
-        &mut xfer,
-        frame.list,
-        frame.ctx,
-        &mut objects,
-        &mut CampaignBlock::default(),
-        frame.triggers,
-        &mut extras,
-    )?;
-    xfer_object_extras(&mut xfer, frame.list, frame.ctx)?;
-    assert_eq!(xfer.position()?, saved.len() as u64, "the block read whole");
-    objects.load_post_process(frame.list)?;
-    game_logic_load_post_process(pending, frame.list)?;
-    assert_eq!(extras.rank_points_to_add, 0);
+    let report = snapshot::load(&mut state, &saved)?;
+    assert_eq!(report.missing, missing);
+    assert!(report.skipped.is_empty());
+    assert_eq!(state.rank_points_to_add, 0);
 
     if let Some(i) = (0..before.objects.len()).find(|&i| before.objects[i] != frame.list.objects[i])
     {
