@@ -39,12 +39,17 @@
 #                          ReplayObserver's (startNewGame's GAME_REPLAY
 #                          branch at 0x4b9111 is skipped, so the local
 #                          player stays the replay's local slot)
+#   SELECT_CLIENT          1: the recorded selections select on screen too,
+#                          as the click that made them did in the live
+#                          game (playback changes only the logic's groups);
+#                          for selection boxes and health bars, with the
+#                          port's play --replay-selects
 #
 # Output: <out dir>/retail-<frame>.png. Nothing is written to the
 # installation.
 set -euo pipefail
 if [ $# -lt 3 ]; then
-  sed -n '2,44p' "$0" >&2
+  sed -n '2,48p' "$0" >&2
   exit 2
 fi
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -106,11 +111,54 @@ PY
 as --32 "$WORK/cave.s" -o "$WORK/cave.o"
 ld -m elf_i386 -Ttext=0x944120 -o "$WORK/cave.elf" "$WORK/cave.o"
 objcopy -O binary -j .text "$WORK/cave.elf" "$WORK/cave.bin"
+# SELECT_CLIENT=1: GameLogic::selectObject (0x4ba140) passes the recorded
+# selections to TheInGameUI as a live game's click does, as if each
+# MSG_CREATE_SELECTED_GROUP were sent with affectClient TRUE: a new group
+# first deselects every drawable (deselectAllDrawables, vtable
+# +0xd4), then selectDrawable (+0xcc) marks the object's drawable
+# ([obj+0x70]). Hooked at 0x4ba1d6, `if (affectClient)`; bl holds
+# createNewSelection, ebp the object.
+cat > "$WORK/select.s" <<'EOS'
+.intel_syntax noprefix
+.code32
+.globl _start
+_start:
+    test bl, bl
+    je 1f
+    mov ecx, dword ptr ds:0xa4aac4
+    mov edx, [ecx]
+    call dword ptr [edx+0xd4]
+1:
+    mov eax, [ebp+0x70]
+    test eax, eax
+    je 2f
+    mov ecx, dword ptr ds:0xa4aac4
+    push eax
+    mov edx, [ecx]
+    call dword ptr [edx+0xcc]
+2:
+    push 0x4ba1f4
+    ret
+EOS
+as --32 "$WORK/select.s" -o "$WORK/select.o"
+ld -m elf_i386 -Ttext=0x944400 -o "$WORK/select.elf" "$WORK/select.o"
+objcopy -O binary -j .text "$WORK/select.elf" "$WORK/select.bin"
 PEXE=generalszh-shots.exe
-python3 -I - "$GAME/$EXE" "$GAME/$PEXE" "$WORK/cave.bin" "${PLAYER_VIEW:-0}" <<'PY'
+python3 -I - "$GAME/$EXE" "$GAME/$PEXE" "$WORK/cave.bin" "${PLAYER_VIEW:-0}" \
+  "$WORK/select.bin" "${SELECT_CLIENT:-0}" <<'PY'
 import struct, sys
 src, dst, cave = sys.argv[1], sys.argv[2], open(sys.argv[3], "rb").read()
 exe = bytearray(open(src, "rb").read())
+if sys.argv[6] == "1":
+    sel = open(sys.argv[5], "rb").read()
+    at = 0x4BA1D6 - 0x401000 + 0x1000
+    if exe[at:at + 8] != bytes.fromhex("8a44242084c07416"):
+        raise SystemExit("unexpected bytes at selectObject's affectClient test")
+    exe[at:at + 8] = b"\xe9" + struct.pack("<i", 0x944400 - (0x4BA1D6 + 5)) + b"\x90" * 3
+    off = 0x944400 - 0x401000 + 0x1000
+    if any(exe[off:off + len(sel)]):
+        raise SystemExit("select cave space not empty")
+    exe[off:off + len(sel)] = sel
 if sys.argv[4] == "1":
     # startNewGame: `if (m_gameMode == GAME_REPLAY)` makes the
     # ReplayObserver the local player; the jne becomes a jmp to the

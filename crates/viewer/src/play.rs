@@ -197,6 +197,11 @@ pub struct PlayArgs {
     /// the HUD with retail's (`tools/retail_screenshots.sh` with
     /// `PLAYER_VIEW=1`).
     pub replay: Option<PathBuf>,
+    /// `--replay-selects`: the local player's recorded selections select
+    /// on screen as well, as the clicks that sent them did in the live
+    /// game; playback alone changes only the logic's groups
+    /// (`GameLogic::selectObject`'s `affectClient` is FALSE).
+    pub replay_selects: bool,
     /// `--screenshot-after <frame>`: save --screenshot once the frame is
     /// drawn (the logic waits for it), then quit.
     pub shot_after: Option<u32>,
@@ -1846,7 +1851,11 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
         ammo_place: icons::AmmoPipPlace::load(&mut fs),
         power_bar: None,
         chrome: None,
-        replay_selection: args.replay.as_ref().map(|_| None),
+        replay_selection: args
+            .replay
+            .as_ref()
+            .filter(|_| !args.replay_selects)
+            .map(|_| None),
         campaign: args.campaign.is_some(),
         radar_shroud: radar::RadarShroudState::default(),
         radar_overlay: None,

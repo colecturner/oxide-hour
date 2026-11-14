@@ -13,6 +13,8 @@
 # game instead (`iron-dunes-viewer play --replay`, with the control bar
 # and the rest of the HUD), for retail shots taken with PLAYER_VIEW=1,
 # and scores the HUD too (compare_retail.py --hud).
+# With SELECT_CLIENT=1 (as for the retail shots) the recorded selections
+# select on screen too (play --replay-selects).
 #
 # Environment: IRON_DUNES_INSTALL (and the corpus variables) as for the
 # viewer; VIEWER names the viewer binary (default
@@ -47,6 +49,7 @@ for f in "$@"; do
   if [ $PLAY = 1 ]; then
     run=("$VIEWER" play --replay "$REP" --no-audio --no-music --speed 16 --size "$size"
       --screenshot-after "$f" --screenshot "$OUT/port-$f.png")
+    [ "${SELECT_CLIENT:-0}" = 1 ] && run+=(--replay-selects)
   else
     run=("$VIEWER" watch3d "$REP" --from "$from" --retail-view --size "$size"
       --screenshot-after "$f" --screenshot "$OUT/port-$f.png")

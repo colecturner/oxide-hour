@@ -131,8 +131,8 @@ and prints each second's peak and RMS level. --live also plays it.
       [--no-audio] [--no-music] [--audio-wav <file.wav>]
       [--record <file.mp4> [--record-frames <a-b,c-d...>]]
       [--lan-name <name>] [--lan-ip <A.B.C.D>] [--lan-loopback]
-      [--replay <file.rep>] [--screenshot-after <frame>] [--size <W>x<H>]
-      [--shell-script <file> --screenshot <file.png>]
+      [--replay <file.rep> [--replay-selects]] [--screenshot-after <frame>]
+      [--size <W>x<H>] [--shell-script <file> --screenshot <file.png>]
   iron-dunes-viewer play --campaign <USA|GLA|China|CHALLENGE_n>[:<mission>]
       [--general <n>] [--difficulty easy|normal|hard] [options as above]
   iron-dunes-viewer play --list-maps
@@ -189,7 +189,9 @@ playback starts it, its commands on their frames) as its local player
 sees a live game, HUD and all; --screenshot-after saves --screenshot once
 that frame is drawn and quits, and --size fixes the window's size in
 pixels. tools/compare_retail.sh --play compares such screenshots with
-retail's (tools/retail_screenshots.sh with PLAYER_VIEW=1).
+retail's (tools/retail_screenshots.sh with PLAYER_VIEW=1). --replay-selects
+puts the local player's recorded selections on screen too, as the clicks
+that made them did (retail_screenshots.sh's SELECT_CLIENT=1).
 --shell-script opens the shell and walks it as a script says, one line
 a shell redraw: `PASS move X Y`, `PASS click X Y`, `PASS shot NAME`
 (saving --screenshot with -NAME added) and `PASS quit`, the script
@@ -288,6 +290,7 @@ fn parse_play(args: &[String]) -> Result<play::PlayArgs, String> {
         lan: None,
         resume: None,
         replay: None,
+        replay_selects: false,
         shot_after: None,
         size: None,
     };
@@ -313,6 +316,11 @@ fn parse_play(args: &[String]) -> Result<play::PlayArgs, String> {
         }
         if args[i] == "--no-music" {
             parsed.music = false;
+            i += 1;
+            continue;
+        }
+        if args[i] == "--replay-selects" {
+            parsed.replay_selects = true;
             i += 1;
             continue;
         }
