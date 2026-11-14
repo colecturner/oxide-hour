@@ -4098,6 +4098,7 @@ impl App {
         let frame = self.latest.as_ref().map_or(0, |l| l.frame);
         if !clicked && frame >= 45 {
             self.generals.open = true;
+            self.generals.star.flash = false;
             let slot = self
                 .latest
                 .as_ref()
@@ -5161,7 +5162,11 @@ impl App {
             }
             chrome.draw_side_buttons(&mut frame, sw, sh, latest.idle_workers);
             chrome.draw_foreground(&mut frame, sw, sh);
-            chrome.draw_top_buttons(&mut frame, sw, sh);
+            let general_lit = latest
+                .generals
+                .as_ref()
+                .is_some_and(|g| self.generals.star.update(g.rank, g.points, latest.frame));
+            chrome.draw_top_buttons(&mut frame, sw, sh, general_lit);
             // `MoneyDisplay`: `GUI:ControlBarMoneyDisplay` centred in the
             // window, white with a black drop.
             if let Some([x, y, w, h]) = chrome.rect("MoneyDisplay", sw, sh) {

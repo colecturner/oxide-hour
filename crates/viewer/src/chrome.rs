@@ -228,6 +228,7 @@ impl Chrome {
             ("MoneyDisplay", "Money", ""),
             ("PowerWindow", "PowerBar", ""),
             ("ButtonGeneral", "General", "GeneralButtonEnable"),
+            ("ButtonGeneralLit", "General", "GeneralButtonHightlited"),
             // `setUpDownImages`: the bar is up, its button points down.
             ("ButtonLarge", "MinMax", "ToggleButtonDownOn"),
             ("WinUAttack", "UAttack", "UAttackButtonEnable"),
@@ -370,9 +371,15 @@ impl Chrome {
 
     /// The windows after the foreground parts: the general's button, the
     /// bar's toggle and the radar's attack glow (the money and the power
-    /// window are drawn by their owners in between).
-    pub fn draw_top_buttons(&self, frame: &mut HudFrame, w: f32, h: f32) {
-        for name in ["ButtonGeneral", "ButtonLarge", "WinUAttack"] {
+    /// window are drawn by their owners in between). The general's
+    /// button shows its highlight while it flashes (`getStarImage`).
+    pub fn draw_top_buttons(&self, frame: &mut HudFrame, w: f32, h: f32, general_lit: bool) {
+        let general = if general_lit {
+            "ButtonGeneralLit"
+        } else {
+            "ButtonGeneral"
+        };
+        for name in [general, "ButtonLarge", "WinUAttack"] {
             self.draw_placed(frame, name, w, h);
         }
     }

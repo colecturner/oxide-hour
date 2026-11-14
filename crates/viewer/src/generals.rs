@@ -1058,7 +1058,51 @@ pub struct Ui {
     /// `showPurchaseScience` / `hidePurchaseScience`.
     pub open: bool,
     pub layout: Layout,
+    pub star: StarFlash,
 }
+
+/// The general's button flash: `ControlBar`'s `m_genStarFlash` and
+/// `m_lastFlashedAtPointValue`, both set by `ControlBar::reset`.
+#[derive(Debug, Clone)]
+pub struct StarFlash {
+    pub flash: bool,
+    last_flashed_at: i32,
+    /// The rank and points last seen, to raise the change events.
+    seen: Option<(i32, i32)>,
+}
+
+impl Default for StarFlash {
+    fn default() -> Self {
+        Self {
+            flash: true,
+            last_flashed_at: -1,
+            seen: None,
+        }
+    }
+}
+
+impl StarFlash {
+    /// `onPlayerRankChanged` and `onPlayerSciencePurchasePointsChanged`
+    /// set the flash; `getStarImage` (each `ControlBar::update`) clears it
+    /// once the points run out or fall below the value it last flashed at,
+    /// and while it flashes the button shows `GeneralButtonHightlited`
+    /// for the frames past half a second in each second. Whether it shows
+    /// that image now.
+    pub fn update(&mut self, rank: i32, points: i32, frame: u32) -> bool {
+        if self.seen.is_some_and(|seen| seen != (rank, points)) {
+            self.flash = true;
+        }
+        self.seen = Some((rank, points));
+        if self.last_flashed_at > points || points <= 0 {
+            self.flash = false;
+        } else {
+            self.last_flashed_at = points;
+        }
+        self.flash && frame % LOGICFRAMES_PER_SECOND > LOGICFRAMES_PER_SECOND / 2
+    }
+}
+
+const LOGICFRAMES_PER_SECOND: u32 = 30;
 
 impl Ui {
     pub fn hit(&self, p: [f32; 2]) -> Option<Hit> {
@@ -1075,6 +1119,10 @@ impl Ui {
         match hit {
             Hit::Toggle => {
                 self.open = !self.open;
+                if self.open {
+                    // `showPurchaseScience`.
+                    self.star.flash = false;
+                }
                 Press::Nothing
             }
             Hit::Exit => {
@@ -1270,6 +1318,21 @@ mod tests {
         let m = shortcut_message(&g.shortcuts[0], 2).unwrap();
         assert_eq!(m.kind, crate::context::MSG_DO_SPECIAL_POWER);
         assert!(!g.shortcuts[0].enabled());
+    }
+
+    #[test]
+    fn the_general_button_flashes_while_points_wait() {
+        let mut star = StarFlash::default();
+        // No points: no flash.
+        assert!(!star.update(1, 0, 20));
+        assert!(!star.flash);
+        // A point arrives: the second half of each second is lit.
+        assert!(star.update(1, 1, 20));
+        assert!(!star.update(1, 1, 10));
+        // Opening the window stops it until the points change again.
+        star.flash = false;
+        assert!(!star.update(1, 1, 20));
+        assert!(star.update(2, 2, 50));
     }
 
     #[test]
