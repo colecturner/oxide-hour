@@ -330,6 +330,9 @@ struct Snapshot {
     power_bar: Option<Arc<power::PowerBar>>,
     /// The control bar's frame for the human's side.
     chrome: Option<Arc<crate::chrome::Chrome>>,
+    /// `InGameUI::getIdleWorkerCount` is above zero: one of the human's
+    /// dozers sits idle (`DozerPrimaryIdleState::update`).
+    idle_workers: bool,
     anims: Arc<anim2d::Library>,
     /// `ScoreScreen.wnd` and its rows, once the game is over or quit.
     score_screen: Option<Arc<score::ScoreScreen>>,
@@ -867,6 +870,17 @@ fn snapshot(
             contained_offset: place.container_screen_y * bounding,
         });
     }
+    // `InGameUI::getIdleWorkerCount`: the dozers `DozerPrimaryIdleState`
+    // lists while their AI is idle.
+    let idle_workers = list.objects.iter().any(|o| {
+        !o.effectively_dead
+            && ctx.things.templates[o.template].kind_of & dozer != 0
+            && owner(ctx, o) == frame.human
+            && o.modules.iter().rev().find_map(|m| match &m.state {
+                ModuleState::Ai(ai) => Some(ai.dozer.as_ref().is_some_and(|d| d.is_marked_as_idle)),
+                _ => None,
+            }) == Some(true)
+    });
     let mut selected: Vec<ObjectId> = list
         .selections
         .current(frame.human)
@@ -1068,6 +1082,7 @@ fn snapshot(
         power,
         power_bar,
         chrome,
+        idle_workers,
         anims: loaders.anims.clone(),
         score_screen,
         exited,
@@ -5100,7 +5115,7 @@ impl App {
             if let Some(bar) = &latest.bar {
                 controlbar::draw_queue_in(&mut frame, bar, &self.layout);
             }
-            chrome.draw_side_buttons(&mut frame, sw, sh);
+            chrome.draw_side_buttons(&mut frame, sw, sh, latest.idle_workers);
             chrome.draw_foreground(&mut frame, sw, sh);
             chrome.draw_top_buttons(&mut frame, sw, sh);
             // `MoneyDisplay`: `GUI:ControlBarMoneyDisplay` centred in the

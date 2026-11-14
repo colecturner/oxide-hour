@@ -222,6 +222,7 @@ impl Chrome {
         for (window, corners, picture) in [
             ("PopupCommunicator", "Chat", "BuddyButtonEnable"),
             ("ButtonIdleWorker", "Worker", "IdleWorkerButtonDisabled"),
+            ("ButtonIdleWorkerOn", "Worker", "IdleWorkerButtonEnable"),
             ("ButtonOptions", "Options", "OptionsButtonEnable"),
             ("ButtonPlaceBeacon", "Beacon", "BeaconButtonEnable"),
             ("MoneyDisplay", "Money", ""),
@@ -354,8 +355,15 @@ impl Chrome {
     /// The small buttons left of the command buttons, drawn after the
     /// right HUD and before the foreground parts. `setControlBarScheme
     /// ByPlayer` hides the beacon's outside a LAN or online game.
-    pub fn draw_side_buttons(&self, frame: &mut HudFrame, w: f32, h: f32) {
-        for name in ["ButtonIdleWorker", "PopupCommunicator", "ButtonOptions"] {
+    /// The idle worker button is enabled while a worker idles
+    /// (`showIdleWorkerLayout`).
+    pub fn draw_side_buttons(&self, frame: &mut HudFrame, w: f32, h: f32, idle_workers: bool) {
+        let worker = if idle_workers {
+            "ButtonIdleWorkerOn"
+        } else {
+            "ButtonIdleWorker"
+        };
+        for name in [worker, "PopupCommunicator", "ButtonOptions"] {
             self.draw_placed(frame, name, w, h);
         }
     }
