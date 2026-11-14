@@ -209,11 +209,74 @@ pub fn draw_labels(
         if !l.needs_view && px[0] < 1.0 {
             continue;
         }
-        let x = px[0] - (HudFrame::text_width(&l.text, TEXT_SCALE) / 2.0).trunc();
         let y = px[1] - l.rise;
         let a = l.colour[3];
+        if let Some(face) = crate::font::atlas().and_then(|f| f.face_at(DISPLAY_STRING_EM)) {
+            // `DisplayString::draw`: the string's cell from its top left,
+            // the drop shadow a pixel down and right first.
+            let x = px[0] - (cell_width(face, &l.text) / 2.0).trunc();
+            draw_cell(frame, face, x + 1.0, y + 1.0, &l.text, [0.0, 0.0, 0.0, a]);
+            draw_cell(frame, face, x, y, &l.text, l.colour);
+            continue;
+        }
+        let x = px[0] - (HudFrame::text_width(&l.text, TEXT_SCALE) / 2.0).trunc();
         frame.text(x + 1.0, y + 1.0, TEXT_SCALE, &l.text, [0.0, 0.0, 0.0, a]);
         frame.text(x, y, TEXT_SCALE, &l.text, l.colour);
+    }
+}
+
+/// The pixels per em of `newDisplayString`'s font, Language.ini's
+/// `DefaultDisplayStringFont` (12 points), which both texts keep.
+const DISPLAY_STRING_EM: f32 = 16.0;
+
+/// `getWidth`: the glyphs' whole pixel advances, as `FontCharsClass`
+/// keeps them (no kerning).
+fn cell_width(face: &crate::font::Face, text: &str) -> f32 {
+    text.chars()
+        .map(|c| glyph(face, c).map_or(0.0, |g| g.advance.round()))
+        .sum()
+}
+
+fn glyph(face: &crate::font::Face, c: char) -> Option<&crate::font::Glyph> {
+    face.glyphs.get(&c).or(face.glyphs.get(&'?'))
+}
+
+/// `Render2DSentenceClass`: each glyph unscaled at whole pixels, the
+/// baseline the font's ascent below the cell's top.
+fn draw_cell(
+    frame: &mut HudFrame,
+    face: &crate::font::Face,
+    x: f32,
+    y: f32,
+    text: &str,
+    colour: [f32; 4],
+) {
+    let Some(atlas) = crate::font::atlas() else {
+        return;
+    };
+    let (aw, ah) = (atlas.width as f32, atlas.height as f32);
+    let baseline = y.round() + face.ascent;
+    let mut pen = x.round();
+    for c in text.chars() {
+        let Some(g) = glyph(face, c) else {
+            continue;
+        };
+        if g.rect[2] > 0 {
+            let [gx, gy, gw, gh] = g.rect.map(|v| v as f32);
+            frame.screen_quad(
+                crate::font::FONT_TEXTURE,
+                [
+                    pen + g.offset[0].floor(),
+                    baseline + g.offset[1].floor(),
+                    gw,
+                    gh,
+                ],
+                [gx / aw, gy / ah],
+                [(gx + gw) / aw, (gy + gh) / ah],
+                colour,
+            );
+        }
+        pen += g.advance.round();
     }
 }
 

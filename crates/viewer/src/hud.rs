@@ -255,7 +255,14 @@ impl HudFrame {
         ]
     }
 
-    fn screen_quad(&mut self, texture: u32, r: [f32; 4], lo: [f32; 2], hi: [f32; 2], c: [f32; 4]) {
+    pub(crate) fn screen_quad(
+        &mut self,
+        texture: u32,
+        r: [f32; 4],
+        lo: [f32; 2],
+        hi: [f32; 2],
+        c: [f32; 4],
+    ) {
         let [x, y, w, h] = r;
         let clip = [
             self.to_clip(x, y),

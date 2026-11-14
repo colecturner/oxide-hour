@@ -12,8 +12,9 @@ use std::sync::OnceLock;
 /// The HUD texture id the atlas goes to.
 pub const FONT_TEXTURE: u32 = 0xFFFF_0001;
 
-/// The sizes rasterised, in pixels per em.
-const SIZES: [f32; 8] = [9.0, 11.0, 13.0, 15.0, 18.0, 22.0, 28.0, 36.0];
+/// The sizes rasterised, in pixels per em. 16 is a 12 point font's
+/// (`FontCharsClass`'s `-MulDiv(point size, 96, 72)` pixel height).
+const SIZES: [f32; 9] = [9.0, 11.0, 13.0, 15.0, 16.0, 18.0, 22.0, 28.0, 36.0];
 
 const ATLAS_WIDTH: u32 = 1024;
 
@@ -30,6 +31,10 @@ pub struct Glyph {
 /// The glyphs of one size.
 #[derive(Debug, Default)]
 pub struct Face {
+    /// Its pixels per em.
+    pub em: f32,
+    /// The ascent above the baseline, whole pixels as GDI gives it.
+    pub ascent: f32,
     /// The capital height, from the baseline up.
     pub cap: f32,
     pub glyphs: HashMap<char, Glyph>,
@@ -58,6 +63,11 @@ impl Atlas {
                 .unwrap_or(std::cmp::Ordering::Equal)
         })?;
         Some((face, cap / face.cap.max(1.0)))
+    }
+
+    /// The face rasterised at `em` pixels per em, if one is.
+    pub fn face_at(&self, em: f32) -> Option<&Face> {
+        self.faces.iter().find(|f| f.em == em)
     }
 
     /// The width of `text` set with capitals `cap` pixels high.
@@ -109,7 +119,11 @@ fn build(path: String, bytes: Vec<u8>) -> Option<Atlas> {
     let (mut x, mut y, mut row) = (1u32, 1u32, 0u32);
     for px in SIZES {
         let scaled = font.as_scaled(PxScale::from(px));
-        let mut face = Face::default();
+        let mut face = Face {
+            em: px,
+            ascent: scaled.ascent().round(),
+            ..Face::default()
+        };
         let h = font.glyph_id('H').with_scale(PxScale::from(px));
         face.cap = font
             .outline_glyph(h)
