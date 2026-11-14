@@ -205,8 +205,8 @@ struct PlayMap {
     mesh: Mesh,
     atlas: Atlas,
     water: Vec<[f32; 3]>,
-    /// The water's textured corners and texture.
-    standing_water: (Vec<crate::render3d::DecalVertex>, Option<u32>),
+    /// The water's textured corners, texture and shoreline alpha limit.
+    standing_water: (Vec<crate::render3d::DecalVertex>, Option<u32>, f32),
     lights: ObjectLights,
     /// Pitch, yaw (degrees), minimum and maximum camera height and
     /// `CameraHeight`.
@@ -5644,7 +5644,11 @@ impl ApplicationHandler for App {
         }
         if let (Some(map), Some(renderer)) = (map, &mut self.renderer) {
             renderer.set_map(&map.mesh, &map.atlas, &map.water);
-            renderer.set_water(&map.standing_water.0, map.standing_water.1);
+            renderer.set_water(
+                &map.standing_water.0,
+                map.standing_water.1,
+                map.standing_water.2,
+            );
             renderer.set_object_lights(map.lights);
             renderer.set_roads(&map.roads);
             self.defaults = map.camera;

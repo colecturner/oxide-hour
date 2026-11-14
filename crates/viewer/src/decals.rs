@@ -462,9 +462,11 @@ pub fn water_shade(look: &WaterLook, map: &WorldHeightMap) -> [f32; 3] {
 }
 
 /// The water triangles as textured, shaded decal corners: `u`, `v` the
-/// position over 150 (the shader adds the ripple), and the alpha the
-/// shoreline's destination alpha: the depth over the transparent depth
-/// times the minimum opacity, held to the minimum opacity.
+/// position over 150 (the shader adds the ripple), and the alpha
+/// `renderShoreLines`' texture coordinate into the destination alpha
+/// table: the depth over the transparent depth times the minimum opacity,
+/// unclamped, for the shader to clamp per pixel (see
+/// [`water_alpha_limit`]); 1 without a transparent depth.
 pub fn water_vertices(
     water: &[[f32; 3]],
     look: &WaterLook,
@@ -476,9 +478,7 @@ pub fn water_vertices(
         .iter()
         .map(|&p| {
             let alpha = if transparent > 0.0 {
-                ((p[2] - ground(p[0], p[1])) / transparent)
-                    .clamp(0.0, 1.0)
-                    .min(look.min_opacity)
+                (p[2] - ground(p[0], p[1])) / transparent
             } else {
                 1.0
             };
@@ -491,12 +491,49 @@ pub fn water_vertices(
         .collect()
 }
 
+/// `initDestAlphaLUT`'s ceiling: the table's alpha is its coordinate
+/// clamped to [0, 1], held to the minimum opacity; without a transparent
+/// depth there are no shorelines and the water is opaque.
+pub fn water_alpha_limit(look: &WaterLook) -> f32 {
+    if look.transparent_depth * look.min_opacity > 0.0 {
+        look.min_opacity
+    } else {
+        1.0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn flat(p: [f32; 3]) -> Ground {
         (p, [0.0, 0.0, 1.0])
+    }
+
+    #[test]
+    fn water_corners_carry_the_unclamped_shoreline_coordinate() {
+        let look = WaterLook {
+            transparent_depth: 10.0,
+            min_opacity: 0.5,
+            ..WaterLook::default()
+        };
+        let ground = |x: f32, _y: f32| x;
+        // Depth 10 - x over 10 * 0.5: past the table at x = 0, below it
+        // on the dry side at x = 20.
+        let v = water_vertices(
+            &[[0.0, 0.0, 10.0], [20.0, 0.0, 10.0]],
+            &look,
+            [1.0; 3],
+            &ground,
+        );
+        assert_eq!(v[0].colour[3], 2.0);
+        assert_eq!(v[1].colour[3], -2.0);
+        assert_eq!(water_alpha_limit(&look), 0.5);
+        let opaque = WaterLook {
+            transparent_depth: 0.0,
+            ..look
+        };
+        assert_eq!(water_alpha_limit(&opaque), 1.0);
     }
 
     #[test]

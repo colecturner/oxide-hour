@@ -1655,7 +1655,7 @@ pub(crate) fn play_standing_water(
     water: &[[f32; 3]],
     fs: &mut FileSystem,
     library: &mut ModelLibrary,
-) -> (Vec<crate::render3d::DecalVertex>, Option<u32>) {
+) -> (Vec<crate::render3d::DecalVertex>, Option<u32>, f32) {
     let mut data = iron_dunes_data::GameData::default();
     for name in [
         &b"Data\\INI\\Default\\Water.ini"[..],
@@ -1692,7 +1692,11 @@ pub(crate) fn play_standing_water(
     let shade = crate::decals::water_shade(&look, map);
     let ground = |x: f32, y: f32| ctx.terrain.map_or(0.0, |t| t.ground_height(x, y));
     let vertices = crate::decals::water_vertices(water, &look, shade, &ground);
-    (vertices, library.texture(fs, &look.texture_name))
+    (
+        vertices,
+        library.texture(fs, &look.texture_name),
+        crate::decals::water_alpha_limit(&look),
+    )
 }
 
 pub(crate) fn play_lights(map: &WorldHeightMap) -> ObjectLights {

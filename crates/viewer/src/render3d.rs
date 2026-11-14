@@ -526,7 +526,8 @@ struct SpriteGlobals {
     // The camera's right and up directions.
     right: vec4<f32>,
     up: vec4<f32>,
-    // 1 when the target is sRGB, unused x3.
+    // 1 when the target is sRGB, the standing water's alpha ceiling,
+    // unused x2.
     flags: vec4<f32>,
     shroud: vec4<f32>,
 };
@@ -629,12 +630,14 @@ fn sprite_alpha_fs(v: SpriteOut) -> @location(0) vec4<f32> {
 }
 
 // Standing water: its texture times its colour, blended by the
-// shoreline's destination alpha (the corner's alpha here).
+// shoreline's destination alpha: the corners' coordinates into
+// `initDestAlphaLUT`'s table, interpolated over the triangle, then looked
+// up per pixel (clamped to the table, held to the minimum opacity).
 @fragment
 fn standing_water_fs(v: SpriteOut) -> @location(0) vec4<f32> {
     let t = textureSample(sprite_texture, sprite_sampler, v.uv);
     let rgb = t.rgb * v.colour.rgb * shroud_at(v.world, g.shroud);
-    return vec4<f32>(gamma(rgb), v.colour.a);
+    return vec4<f32>(gamma(rgb), min(clamp(v.colour.a, 0.0, 1.0), g.flags.y));
 }
 
 // The alpha-test sprite shader.
@@ -848,6 +851,8 @@ pub struct Renderer {
     water_group: Option<wgpu::BindGroup>,
     /// `WaterRenderObjClass::m_riverVOrigin`.
     river_origin: f32,
+    /// The standing water's destination alpha ceiling (`initDestAlphaLUT`).
+    water_alpha_limit: f32,
     decal_buffer: wgpu::Buffer,
     decal_capacity: u64,
     /// The ground's decals and the streaks, made into triangles at each
@@ -1840,6 +1845,7 @@ impl Renderer {
             standing_water: None,
             water_group: None,
             river_origin: 0.0,
+            water_alpha_limit: 1.0,
             decal_buffer,
             decal_capacity,
             ground_decals: Vec::new(),
@@ -2329,8 +2335,10 @@ impl Renderer {
     }
 
     /// Draws the water triangles textured as `vertices` say, with
-    /// `texture`, in place of the plain water.
-    pub fn set_water(&mut self, vertices: &[DecalVertex], texture: Option<u32>) {
+    /// `texture`, in place of the plain water; their alphas clamp per
+    /// pixel to [0, `alpha_limit`].
+    pub fn set_water(&mut self, vertices: &[DecalVertex], texture: Option<u32>, alpha_limit: f32) {
+        self.water_alpha_limit = alpha_limit;
         let mut bytes = Vec::with_capacity(vertices.len() * DECAL_VERTEX_BYTES as usize);
         for v in vertices {
             for f in v.pos.iter().chain(&v.uv).chain(&v.colour) {
@@ -2958,7 +2966,12 @@ impl Renderer {
         let mut sprite_globals: Vec<f32> = view_proj.to_vec();
         sprite_globals.extend_from_slice(&[right[0], right[1], right[2], self.river_origin]);
         sprite_globals.extend_from_slice(&[up[0], up[1], up[2], 0.0]);
-        sprite_globals.extend_from_slice(&[if self.srgb { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0]);
+        sprite_globals.extend_from_slice(&[
+            if self.srgb { 1.0 } else { 0.0 },
+            self.water_alpha_limit,
+            0.0,
+            0.0,
+        ]);
         sprite_globals.extend_from_slice(&self.shroud_params);
         let sprite_bytes: Vec<u8> = sprite_globals
             .iter()
