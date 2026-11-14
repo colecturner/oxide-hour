@@ -495,6 +495,58 @@ fn a_stateless_reinforcement_updates_every_frame_until_given_a_state() {
 }
 
 #[test]
+fn a_sleeping_reinforcement_wakes_when_its_machine_is_cleared() {
+    with_game(|list, ctx, _human, computer| {
+        let ours = ctx.players.players[computer].default_team.unwrap();
+        let member = spawn(list, ctx, b"Raider", ours, [200.0, 200.0, 0.0]);
+        let reinforcement = spawn(list, ctx, b"Raider", ours, [100.0, 200.0, 0.0]);
+        // Put the reinforcement's AI to sleep past the next frame, as an idle
+        // unit between its idle checks is.
+        update_objects(list, ctx).unwrap();
+        let module = ai_module(list, reinforcement).expect("an AIUpdateInterface");
+        let at = iron_dunes_logic::update::UpdateRef {
+            object: reinforcement,
+            module,
+        };
+        let phase = match list.objects[reinforcement].modules[module]
+            .update
+            .expect("an update module")
+            .phase()
+        {
+            0 => Phase::Initial,
+            1 => Phase::Physics,
+            2 => Phase::Normal,
+            _ => Phase::Final,
+        };
+        list.sleepy_updates
+            .set_wake_frame(&mut list.objects, at, ctx.frame, 30, phase);
+        assert_eq!(ai_next_call_frame(list, reinforcement), ctx.frame + 30);
+        // A busy member: `joinTeam` then copies its goal and `setState`
+        // enters `AI_IDLE` rather than moving.
+        let (_, member_ai) = ai_state(list, member);
+        ai_face_command(
+            list,
+            ctx,
+            member,
+            member_ai,
+            None,
+            [200.0, 500.0, 0.0],
+            CommandSource::Ai,
+        )
+        .unwrap();
+
+        queue_reinforcement(ctx, computer, ours, list, reinforcement);
+        update_objects(list, ctx).unwrap();
+        assert_eq!(machine(list, reinforcement).state, AiStateId::Idle);
+        // `AIStateMachine::clear` ends with
+        // `friend_notifyStateMachineChanged`, so the AI wakes for the next
+        // frame, now current. Retail e3 (crafted 3): MiniGunner 6895 slept
+        // from 34045 to 34047, joined its team at 34045 and updated at 34046.
+        assert_eq!(ai_next_call_frame(list, reinforcement), ctx.frame);
+    });
+}
+
+#[test]
 fn a_stateless_reinforcement_counts_as_attacking() {
     with_game(|list, ctx, _human, computer| {
         let ours = ctx.players.players[computer].default_team.unwrap();
