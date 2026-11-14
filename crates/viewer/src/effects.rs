@@ -200,6 +200,9 @@ pub struct Effects {
     pub local_player: Option<usize>,
     /// Each particle uplink cannon's client effects.
     uplinks: HashMap<ObjectId, UplinkClient>,
+    /// The `ViewShake`s played (where and their `CameraShakeType`), when
+    /// a view takes them.
+    pub shakes: Option<Vec<([f32; 3], usize)>>,
 }
 
 impl Effects {
@@ -232,6 +235,7 @@ impl Effects {
             uplink_beams: HashMap::new(),
             local_player: None,
             uplinks: HashMap::new(),
+            shakes: None,
         }
     }
 
@@ -366,6 +370,12 @@ impl Effects {
                         t.scorch
                     };
                     self.scorches.add(pos, t.radius, kind);
+                }
+                FxNugget::ViewShake(s) => {
+                    // `ViewShakeFXNugget::doFXPos`: the tactical view's.
+                    if let Some(shakes) = &mut self.shakes {
+                        shakes.push((pos, s.shake));
+                    }
                 }
                 FxNugget::FxListAtBonePos(b) if depth < MAX_FX_DEPTH => {
                     // doFXObj only: at each of the pristine model's bones.

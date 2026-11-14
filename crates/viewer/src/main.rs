@@ -35,6 +35,7 @@ mod score;
 mod script_ui;
 mod setup;
 mod terrain3d;
+mod view_fx;
 mod visuals;
 mod watch;
 mod watch3d;

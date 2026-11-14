@@ -210,6 +210,7 @@ struct PlayMap {
     /// The playable area in world units.
     extent: [f32; 2],
     radar: HudTexture,
+    shake: crate::view_fx::ShakeSettings,
 }
 
 /// One object as picking, the rings and the health bars see it.
@@ -582,6 +583,7 @@ fn build_map(
     let cells = [cells_x.max(1) as usize, cells_y.max(1) as usize];
     let radar = radar::texture(&mesh, &tiles, &water, cells);
     PlayMap {
+        shake: crate::view_fx::ShakeSettings::load(fs),
         extent: [
             cells[0] as f32 * MAP_XY_FACTOR,
             cells[1] as f32 * MAP_XY_FACTOR,
@@ -934,7 +936,16 @@ fn snapshot(
         team_views,
         drawables,
         last_radar_event: None,
-        script: Vec::new(),
+        // The frame's `ViewShake`s; the caller stamps them with its tick.
+        script: loaders
+            .scene
+            .take_shakes()
+            .into_iter()
+            .map(|(at, kind)| {
+                let at = Some([at[0], at[1]]);
+                (0, script_ui::ScriptEvent::Shake { at, kind })
+            })
+            .collect(),
         script_ticks: Vec::new(),
         camera: None,
         counters: list.scripts.as_ref().map_or(Vec::new(), |s| {
@@ -1601,7 +1612,12 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
         }
         let query = *lock(&shared.placement);
         let mut shot = snapshot(frame, &mut fs, &mut loaders, query, false);
-        shot.script = script.into_iter().map(|e| (tick, e)).collect();
+        let shakes = std::mem::take(&mut shot.script);
+        shot.script = script
+            .into_iter()
+            .chain(shakes.into_iter().map(|(_, e)| e))
+            .map(|e| (tick, e))
+            .collect();
         shot.script_ticks = vec![(tick, frame.ctx.frame)];
         shot.camera = pose;
         shot.last_radar_event = audio.as_ref().and_then(|a| a.last_radar_event());
@@ -1804,6 +1820,10 @@ struct Camera {
     /// at a point that much of the way down from it; over 1 it comes that
     /// many times closer above the target.
     fx_pitch: f32,
+    /// The view's shake: `m_shakeOffset` on the look-at point and the
+    /// shakers' `m_shakerAngles`.
+    shake: [f32; 2],
+    shaker: [f32; 3],
 }
 
 impl Camera {
@@ -1832,9 +1852,12 @@ impl Camera {
     }
 
     fn view(&self, width: f32, height: f32) -> View {
+        let [dx, dy] = self.shake;
+        let [ex, ey, ez] = self.eye();
+        let [tx, ty, tz] = self.look_at();
         View {
-            eye: self.eye(),
-            target: self.look_at(),
+            eye: [ex + dx, ey + dy, ez],
+            target: [tx + dx, ty + dy, tz],
             hfov: HFOV_DEGREES.to_radians(),
             width,
             height,
@@ -1846,7 +1869,10 @@ impl Camera {
     }
 
     fn view_proj(&self, view: &View) -> [f32; 16] {
-        let look = look_at(view.eye, view.target, [0.0, 0.0, 1.0]);
+        let look = crate::view_fx::shaken_view(
+            &look_at(view.eye, view.target, [0.0, 0.0, 1.0]),
+            self.shaker,
+        );
         let proj = perspective(
             view.hfov,
             view.width / view.height.max(1.0),
@@ -2155,6 +2181,8 @@ struct App {
     script_ui: script_ui::ScriptUi,
     script_tick: u64,
     pose_serial: u64,
+    /// The view's shakes, a client update at a time.
+    shake: crate::view_fx::ViewShake,
 }
 
 impl App {
@@ -2188,15 +2216,24 @@ impl App {
             frame = f;
             ui.begin_frame();
             while let Some((_, event)) = queued.next_if(|(at, _)| *at <= t) {
+                Self::shake_event(&mut self.shake, self.camera.as_ref(), &event);
                 requests.extend(ui.apply(&event, f, &fetch));
             }
             if ui.end_frame(f) {
                 requests.push(script_ui::Request::Typing);
             }
+            if let Some(c) = &self.camera {
+                self.shake.update(c.eye());
+            }
             self.script_tick = t;
         }
         for (_, event) in queued {
+            Self::shake_event(&mut self.shake, self.camera.as_ref(), &event);
             requests.extend(ui.apply(&event, frame, &fetch));
+        }
+        if let Some(c) = &mut self.camera {
+            c.shake = self.shake.offset;
+            c.shaker = self.shake.angles;
         }
         if let Some((serial, pose)) = pose.filter(|(s, _)| *s > self.pose_serial) {
             self.pose_serial = serial;
@@ -2246,6 +2283,30 @@ impl App {
                 script_ui::Request::Typing => self.ui_sound("MilitarySubtitlesTyping"),
                 script_ui::Request::Pause(paused) => lock(&self.shared.control).paused = paused,
             }
+        }
+    }
+
+    /// `View::shake` (at the view's look-at point when the event has no
+    /// epicenter) and `Add_Camera_Shake`.
+    fn shake_event(
+        shake: &mut crate::view_fx::ViewShake,
+        camera: Option<&Camera>,
+        event: &script_ui::ScriptEvent,
+    ) {
+        let Some(c) = camera else {
+            return;
+        };
+        match *event {
+            script_ui::ScriptEvent::Shake { at, kind } => {
+                shake.shake(at.unwrap_or(c.target), c.target, kind);
+            }
+            script_ui::ScriptEvent::Shaker {
+                at,
+                amplitude,
+                seconds,
+                radius,
+            } => shake.add_shaker(at, radius, seconds, amplitude),
+            _ => {}
         }
     }
 
@@ -5071,7 +5132,10 @@ impl ApplicationHandler for App {
                 yaw: map.camera[1].to_radians(),
                 pitch: map.camera[0].to_radians(),
                 fx_pitch: 1.0,
+                shake: [0.0; 2],
+                shaker: [0.0; 3],
             });
+            self.shake = crate::view_fx::ViewShake::new(map.shake);
             self.grid = map.grid;
             self.extent = map.extent;
             if let Some(hud) = &self.hud {
@@ -5776,6 +5840,7 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         script_ui: script_ui::ScriptUi::default(),
         script_tick: 0,
         pose_serial: 0,
+        shake: crate::view_fx::ViewShake::new(Default::default()),
     };
     event_loop
         .run_app(&mut app)

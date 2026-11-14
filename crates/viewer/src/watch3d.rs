@@ -1450,6 +1450,7 @@ impl PlayScene {
         effects.particles.particle_scale = client.particle_scale;
         // `MaxParticleCount` of the high `StaticGameLOD`.
         effects.particles.max_particles = 3000;
+        effects.shakes = Some(Vec::new());
         Self {
             animator: Animator::new(),
             effects,
@@ -1457,6 +1458,15 @@ impl PlayScene {
             client,
             textures: VisualTextures::default(),
         }
+    }
+
+    /// The `ViewShake`s played since last asked.
+    pub(crate) fn take_shakes(&mut self) -> Vec<([f32; 3], usize)> {
+        self.effects
+            .shakes
+            .as_mut()
+            .map(std::mem::take)
+            .unwrap_or_default()
     }
 
     /// The middle of the first laser drawn, on the ground's plane.

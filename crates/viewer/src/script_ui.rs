@@ -215,6 +215,20 @@ pub enum FadeKind {
 #[derive(Debug, Clone, PartialEq)]
 pub enum ScriptEvent {
     Letterbox(bool),
+    /// `View::shake` of a `CameraShakeType` at a point, or (`SCREEN_SHAKE`)
+    /// where the view looks.
+    Shake {
+        at: Option<[f32; 2]>,
+        kind: usize,
+    },
+    /// `doC3CameraShake` (`CAMERA_ADD_SHAKER_AT`): `amplitude` degrees for
+    /// `seconds` within `radius` of the waypoint.
+    Shaker {
+        at: [f32; 3],
+        amplitude: f32,
+        seconds: f32,
+        radius: f32,
+    },
     Input(bool),
     /// `militarySubtitle(label, duration)`.
     Caption {
@@ -436,6 +450,18 @@ pub fn resolve(
         let string = |i: usize| p.get(i).map_or(Vec::new(), |p| p.string.clone());
         let event = match a.action_type {
             action::CAMERA_LETTERBOX_BEGIN => Some(ScriptEvent::Letterbox(true)),
+            action::SCREEN_SHAKE => Some(ScriptEvent::Shake {
+                at: None,
+                kind: usize::try_from(int(0)).unwrap_or(usize::MAX),
+            }),
+            action::CAMERA_ADD_SHAKER_AT => {
+                waypoint(waypoints, &string(0)).map(|w| ScriptEvent::Shaker {
+                    at: w.location,
+                    amplitude: real(1),
+                    seconds: real(2),
+                    radius: real(3),
+                })
+            }
             action::CAMERA_LETTERBOX_END => Some(ScriptEvent::Letterbox(false)),
             action::DISABLE_INPUT => Some(ScriptEvent::Input(false)),
             action::ENABLE_INPUT => Some(ScriptEvent::Input(true)),
@@ -1705,6 +1731,8 @@ impl ScriptUi {
         fetch: &dyn Fn(&[u8]) -> Option<String>,
     ) -> Option<Request> {
         match event {
+            // The window's view shakes itself.
+            ScriptEvent::Shake { .. } | ScriptEvent::Shaker { .. } => {}
             ScriptEvent::Letterbox(on) => {
                 if *on != self.letterbox {
                     self.letterbox = *on;
