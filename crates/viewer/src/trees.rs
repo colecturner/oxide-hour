@@ -14,11 +14,20 @@
 //!
 //! The buffer lights its vertices once with the terrain objects' lights
 //! (`doLighting`); the model pass here lights them with the same lights.
+//!
+//! A tree type with `DoShadow` casts `shadow.tga` as a decal
+//! (`drawTrees`' `queueDecal`), its size the sum of its model's
+//! object-space box's extents in x and y (`addTreeType`), unscaled and
+//! unturned.
 
 use crate::models::{ModelInstance, ModelLibrary, Rows, Shown, StateRef};
 use crate::particles::Rng;
+use crate::render3d::{Decal, DecalBlend};
+use crate::visuals::{queue_decal, ProjectedDecal};
+use iron_dunes_data::module::ModuleData;
 use iron_dunes_formats::vfs::FileSystem;
 use iron_dunes_logic::object::NewObjectContext;
+use iron_dunes_map::height_map::WorldHeightMap;
 use iron_dunes_tools::client_map::{client_trees, ClientTree};
 use std::collections::HashMap;
 use std::f32::consts::PI;
@@ -60,12 +69,16 @@ struct Tree {
     scale: f32,
     /// `swayType`: 0 stands still, 1..=10 follow a wave.
     sway: usize,
+    /// Its type's `m_shadowSize` when the type has `DoShadow`.
+    shadow: Option<f32>,
 }
 
 /// `W3DTreeBuffer`: the trees and the breeze's state.
 pub(crate) struct Trees {
     loaded: bool,
     trees: Vec<Tree>,
+    /// `createDecalShadow`'s `shadow.tga`.
+    shadow_texture: Option<u32>,
     offsets: [[f32; 3]; NUM_SWAY_ENTRIES],
     step: [f32; MAX_SWAY_TYPES],
     offset: [f32; MAX_SWAY_TYPES],
@@ -83,6 +96,7 @@ impl Trees {
         Self {
             loaded: false,
             trees: Vec::new(),
+            shadow_texture: None,
             offsets: [[0.0; 3]; NUM_SWAY_ENTRIES],
             step: [0.0; MAX_SWAY_TYPES],
             offset: [0.0; MAX_SWAY_TYPES],
@@ -106,6 +120,7 @@ impl Trees {
         }
         self.loaded = true;
         let mut models: HashMap<usize, Option<u32>> = HashMap::new();
+        let mut any_shadow = false;
         for ClientTree {
             template,
             position,
@@ -121,6 +136,19 @@ impl Trees {
                 })
             });
             let Some(model) = model else { continue };
+            let do_shadow = ctx.things.templates[template]
+                .draw_modules
+                .iter()
+                .find_map(|n| match &ctx.things.module_data[n.data].data {
+                    ModuleData::W3DTreeDraw(d) => Some(d.do_shadow),
+                    _ => None,
+                })
+                .unwrap_or(false);
+            let shadow = do_shadow.then(|| {
+                let (_, extent) = library.bounds(model);
+                extent[0] + extent[1]
+            });
+            any_shadow |= shadow.is_some();
             // `addTree`'s first sway type, replaced by `updateSway`'s.
             let sway = self.rng.int(0, MAX_SWAY_TYPES as i32 - 1) as usize;
             self.trees.push(Tree {
@@ -129,7 +157,11 @@ impl Trees {
                 angle,
                 scale: crate::effects::asset_scale(ctx, template),
                 sway,
+                shadow,
             });
+        }
+        if any_shadow {
+            self.shadow_texture = library.texture(fs, b"shadow.tga");
         }
     }
 
@@ -181,6 +213,31 @@ impl Trees {
                 let (a, b) = (self.offsets[lo as usize], self.offsets[lo as usize + 1]);
                 self.waves[i] = [0, 1, 2].map(|k| (f1 * a[k] + f2 * b[k]) * self.factor[i]);
             }
+        }
+    }
+
+    /// `drawTrees`' shadows: each tree whose type has `DoShadow`,
+    /// `setSize(m_shadowSize, -m_shadowSize)` at the tree, multiplied in.
+    pub(crate) fn shadows(&self, map: &WorldHeightMap, out: &mut Vec<Decal>) {
+        if self.shadow_texture.is_none() {
+            return;
+        }
+        let oow = |s: f32| if s == 0.0 { 0.0 } else { 1.0 / s };
+        for tree in &self.trees {
+            let Some(size) = tree.shadow else { continue };
+            out.extend(queue_decal(
+                map,
+                &ProjectedDecal {
+                    position: [tree.position[0], tree.position[1]],
+                    axes: None,
+                    size: [size, -size],
+                    oow_size: [oow(size), oow(-size)],
+                    offset: [0.0, 0.0],
+                    layer_height: 0.0,
+                },
+                self.shadow_texture,
+                DecalBlend::Multiply,
+            ));
         }
     }
 

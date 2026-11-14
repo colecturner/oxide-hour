@@ -1006,6 +1006,9 @@ fn run_logic(
                 &drawn.palette,
             );
             trees.draw(&library, &mut drawn.models, &mut drawn.palette);
+            if let Some(terrain) = ctx.terrain {
+                trees.shadows(terrain.height_map, &mut drawn.decals);
+            }
             drawn.frame = frame;
             if let Some(p) = player {
                 player_shroud(list, p, client.shroud_levels, &mut drawn.shroud);
@@ -1839,7 +1842,7 @@ impl PlayScene {
         player_shroud(list, player, self.client.shroud_levels, &mut drawn.shroud);
         self.trees
             .draw(library, &mut drawn.models, &mut drawn.palette);
-        let (decals, casters, streaks) = frame_extras(
+        let (mut decals, casters, streaks) = frame_extras(
             list,
             ctx,
             library,
@@ -1849,6 +1852,9 @@ impl PlayScene {
             &drawn.owners,
             &drawn.palette,
         );
+        if let Some(terrain) = ctx.terrain {
+            self.trees.shadows(terrain.height_map, &mut decals);
+        }
         // The ghost objects, as their drawables were when they fogged.
         for ghost in self.fog.drawn_ghosts() {
             let base = drawn.palette.len() as u32;
