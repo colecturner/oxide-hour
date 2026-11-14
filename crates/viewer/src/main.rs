@@ -89,6 +89,7 @@ quits. --screenshot writes the window's picture once a frame at or after
       [--height <camera height>] [--at <x>,<y>] [--until <frame>]
       [--player <n>] [--record <file.mp4> --until <frame>]
       [--screenshot-after <frame> --screenshot <file.png|.ppm>]
+      [--retail-view] [--size <W>x<H>]
 
 Plays the replay in 3D (wgpu): the map's textured terrain under the game's
 camera pitch, water, and every live object's animated W3D model (a box in
@@ -102,6 +103,11 @@ camera; Space, `.`, + and - and Esc as for watch. --audio plays the
 game's sounds (weapon fire and loops, deaths, detonations, ambients)
 through PipeWire's pw-cat or pacat; --audio-wav <file.wav> also records
 the mix, written on exit; --music adds the in-game music playlist.
+--retail-view starts the camera where a retail replay does (the
+recorder's start position at the default pitch and zoom) and draws no
+shroud, as the replay observer sees it; --size fixes the window's size
+in pixels. tools/compare_retail.sh compares such screenshots with
+retail's.
 
   iron-dunes-viewer audio-render <replay.rep> --until <frame> [--from <frame>]
       [--at <x>,<y>] [--out <file.wav>] [--live] [--music]
@@ -432,10 +438,28 @@ fn parse_watch3d(args: &[String]) -> Result<watch3d::Watch3dArgs, String> {
     let mut height = None;
     let (mut at, mut record, mut until, mut player) = (None, None, None, None);
     let (mut audio, mut audio_wav) = (false, None);
+    let (mut retail_view, mut size) = (false, None);
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "--height" => height = Some(number(args, i)? as f32),
+            "--retail-view" => {
+                retail_view = true;
+                i += 1;
+                continue;
+            }
+            "--size" => {
+                let value = args.get(i + 1).ok_or(USAGE)?;
+                let wh: Vec<u32> = value
+                    .split('x')
+                    .map(str::parse::<u32>)
+                    .collect::<Result<_, _>>()
+                    .map_err(|e| format!("--size: {e}"))?;
+                let [w, h] = wh[..] else {
+                    return Err("--size takes WxH".into());
+                };
+                size = Some([w, h]);
+            }
             "--audio" | "--music" => {
                 audio = true;
                 if args[i] == "--music" {
@@ -485,6 +509,8 @@ fn parse_watch3d(args: &[String]) -> Result<watch3d::Watch3dArgs, String> {
         player,
         audio: audio || audio_wav.is_some(),
         audio_wav,
+        retail_view,
+        size,
     })
 }
 

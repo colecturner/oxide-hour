@@ -58,6 +58,12 @@ pub struct Watch3dArgs {
     /// Play the game's sounds (`--audio`), and record them (`--audio-wav`).
     pub audio: bool,
     pub audio_wav: Option<PathBuf>,
+    /// `--retail-view`: the camera a retail replay starts with (the
+    /// recorder's start position, the default angle, pitch and zoom) and
+    /// the replay observer's unshrouded view, for screenshot comparison.
+    pub retail_view: bool,
+    /// `--size WxH`: the window's size in physical pixels.
+    pub size: Option<[u32; 2]>,
 }
 
 /// The camera's settings from `GameData`, in degrees and world units.
@@ -82,6 +88,8 @@ struct MapData {
     start: [f32; 2],
     /// The terrain's height there, which the camera looks at.
     ground: f32,
+    /// The camera's height above `ground`, if not `MaxCameraHeight`.
+    height: Option<f32>,
     lights: ObjectLights,
 }
 
@@ -264,6 +272,71 @@ fn camera_defaults(fs: &mut FileSystem) -> (CameraDefaults, ClientData) {
         height: g.camera_height,
     };
     (camera, client)
+}
+
+/// The camera `GameLogic::startNewGame` sets up for a replay, as
+/// `W3DView` builds it: `lookAt` the recorder's `Player_<n>_Start`
+/// waypoint, then `initHeightForMap` (the ground level there, at most 120,
+/// and `m_cameraOffset` from `CameraHeight` and the default pitch), and
+/// the default zoom, whose height is the highest of five terrain samples
+/// 40 apart (`getHeightAroundPos`) plus `MaxCameraHeight`.
+/// `buildCameraTransform` scales the offset by `1 - groundLevel / z`, so
+/// the eye stands that height minus the ground level above the ground
+/// level, behind the target by it over the pitch's tangent.
+struct RetailView {
+    target: [f32; 2],
+    ground: f32,
+    height: f32,
+}
+
+fn retail_start_view(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    local_slot: i32,
+    camera: CameraDefaults,
+) -> Option<RetailView> {
+    let terrain = ctx.terrain?;
+    // The recorder's player, and the start waypoint its buildings were
+    // placed on (the slot's start position is resolved by then).
+    let name = format!("player{local_slot}");
+    let player = ctx
+        .players
+        .players
+        .iter()
+        .position(|p| ctx.name_keys.key_to_name(p.name_key) == Some(name.as_bytes()))?;
+    let command_center = kind_bit("COMMANDCENTER");
+    let building = list
+        .registered
+        .iter()
+        .map(|&i| &list.objects[i])
+        .find(|o| {
+            ctx.things.templates[o.template].kind_of & command_center != 0 && {
+                let team = &ctx.teams.teams[o.team];
+                ctx.teams.prototypes[team.prototype].owner == player
+            }
+        })?;
+    let at = building.position;
+    let distance = |w: &iron_dunes_map::terrain_logic::Waypoint| {
+        (w.location[0] - at[0]).powi(2) + (w.location[1] - at[1]).powi(2)
+    };
+    let waypoint = terrain
+        .waypoints
+        .iter()
+        .filter(|w| w.name.starts_with(b"Player_") && w.name.ends_with(b"_Start"))
+        .min_by(|a, b| distance(a).total_cmp(&distance(b)))?;
+    let [x, y, _] = waypoint.location;
+    let ground_level = terrain.ground_height(x, y).min(120.0);
+    const TERRAIN_SAMPLE_SIZE: f32 = 40.0;
+    let mut highest = terrain.ground_height(x, y);
+    for (dx, dy) in [(1.0, -1.0), (-1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+        highest = highest
+            .max(terrain.ground_height(x + dx * TERRAIN_SAMPLE_SIZE, y + dy * TERRAIN_SAMPLE_SIZE));
+    }
+    Some(RetailView {
+        target: [x, y],
+        ground: ground_level,
+        height: highest + camera.max_height - ground_level,
+    })
 }
 
 /// The first human player, else player 1.
@@ -640,6 +713,10 @@ fn run_logic(
         effects.particles.template_count()
     );
     let mut player = args.player;
+    // The recorder's slot, whose start position a retail replay looks at.
+    let local_slot = iron_dunes_formats::replay::parse_replay(&std::fs::read(&args.replay)?)?
+        .header
+        .local_player_index;
     let options = ReplayOptions {
         frames: None,
         user_data_root,
@@ -690,9 +767,14 @@ fn run_logic(
                     player_rgb(p.color)
                 );
             }
-            let shown = *player.get_or_insert_with(|| default_player(ctx));
-            eprintln!("shroud: player {shown}'s");
-            effects.local_player = Some(shown);
+            if args.retail_view {
+                // A replay's local player is the observer: no shroud.
+                eprintln!("shroud: none (the replay observer's view)");
+            } else {
+                let shown = *player.get_or_insert_with(|| default_player(ctx));
+                eprintln!("shroud: player {shown}'s");
+                effects.local_player = Some(shown);
+            }
             for o in list.registered.iter().map(|&i| &list.objects[i]) {
                 if ctx.things.templates[o.template].kind_of & command_center != 0 {
                     let team = &ctx.teams.teams[o.team];
@@ -708,19 +790,33 @@ fn run_logic(
                 cells_x as f32 * MAP_XY_FACTOR,
                 cells_y as f32 * MAP_XY_FACTOR,
             ];
-            let start_xy = args
+            let mut start_xy = args
                 .at
                 .unwrap_or_else(|| start.unwrap_or([extent[0] / 2.0, extent[1] / 2.0]));
+            let mut ground = ctx
+                .terrain
+                .and_then(|t| t.surface_height(start_xy[0], start_xy[1]).ok())
+                .unwrap_or(0.0);
+            let mut height = None;
+            if args.retail_view {
+                let view = retail_start_view(list, ctx, local_slot, camera)
+                    .ok_or_else(|| other("--retail-view: no start position for the recorder"))?;
+                eprintln!(
+                    "retail view: looking at {:.1},{:.1}, ground level {:.2}, {:.2} above it",
+                    view.target[0], view.target[1], view.ground, view.height
+                );
+                start_xy = view.target;
+                ground = view.ground;
+                height = Some(view.height);
+            }
             lock(&shared.status).map = Some(MapData {
                 mesh,
                 atlas,
                 water,
                 camera,
                 start: start_xy,
-                ground: ctx
-                    .terrain
-                    .and_then(|t| t.surface_height(start_xy[0], start_xy[1]).ok())
-                    .unwrap_or(0.0),
+                ground,
+                height,
                 lights: object_lights(map),
             });
             let _ = proxy.send_event(());
@@ -904,7 +1000,7 @@ impl Camera {
         Self {
             target: map.start,
             ground: map.ground,
-            height: height.unwrap_or(map.camera.max_height),
+            height: height.or(map.height).unwrap_or(map.camera.max_height),
             yaw: map.camera.yaw.to_radians(),
             pitch: map.camera.pitch.to_radians(),
         }
@@ -966,6 +1062,8 @@ struct App {
     camera: Option<Camera>,
     defaults: Option<CameraDefaults>,
     start_height: Option<f32>,
+    /// The window's physical size, if fixed.
+    size: Option<[u32; 2]>,
     frame: u32,
     held: HashSet<String>,
     last_redraw: Instant,
@@ -1172,9 +1270,14 @@ impl ApplicationHandler for App {
         if self.window.is_some() {
             return;
         }
-        let attributes = Window::default_attributes()
+        let mut attributes = Window::default_attributes()
             .with_title("Iron Dunes 3D viewer")
             .with_inner_size(LogicalSize::new(1280.0, 800.0));
+        if let Some([w, h]) = self.size {
+            attributes = attributes
+                .with_inner_size(winit::dpi::PhysicalSize::new(w, h))
+                .with_resizable(false);
+        }
         let made = (|| -> io::Result<(Arc<Window>, Renderer)> {
             let window = Arc::new(event_loop.create_window(attributes).map_err(other)?);
             let renderer = Renderer::new(window.clone())?;
@@ -1345,6 +1448,7 @@ pub fn watch3d(args: Watch3dArgs) -> io::Result<()> {
         .zip(args.screenshot_after)
         .map(|(path, after)| (after.max(args.from), path));
     let start_height = args.height;
+    let size = args.size;
     let record = args.record.clone();
     let worker = {
         let shared = shared.clone();
@@ -1369,6 +1473,7 @@ pub fn watch3d(args: Watch3dArgs) -> io::Result<()> {
         camera: None,
         defaults: None,
         start_height,
+        size,
         frame: 0,
         held: HashSet::new(),
         last_redraw: Instant::now(),
