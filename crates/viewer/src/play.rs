@@ -186,6 +186,17 @@ pub struct PlayArgs {
     /// A loaded save: the game runs its journal to the saved frame, then
     /// goes on.
     pub resume: Option<Box<iron_dunes_tools::save_game::SaveGame>>,
+    /// `--replay <file.rep>`: the game is the recording's (its `GameInfo`,
+    /// started as playback starts it, its commands queued on their
+    /// frames), seen as its local player sees a live game, for comparing
+    /// the HUD with retail's (`tools/retail_screenshots.sh` with
+    /// `PLAYER_VIEW=1`).
+    pub replay: Option<PathBuf>,
+    /// `--screenshot-after <frame>`: save --screenshot once the frame is
+    /// drawn (the logic waits for it), then quit.
+    pub shot_after: Option<u32>,
+    /// `--size WxH`: the window's size in physical pixels.
+    pub size: Option<[u32; 2]>,
 }
 
 impl PlayArgs {
@@ -1665,7 +1676,7 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
     } else {
         Vec::new()
     };
-    let on_frame = |frame: &mut LiveFrame<'_, '_>| {
+    let mut on_frame = |frame: &mut LiveFrame<'_, '_>| {
         if !have_map {
             have_map = true;
             if let Some(game) = &args.skirmish {
@@ -1947,6 +1958,17 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
         let ended = shot.outcome;
         publish(shared, &mut loaders, shot);
         let _ = proxy.send_event(());
+        if args.shot_after == Some(frame.ctx.frame) {
+            // `--screenshot-after`: the window draws this frame before the
+            // logic goes on.
+            while lock(&shared.status).recorded < Some(frame.ctx.frame) {
+                if lock(&shared.control).quit {
+                    return Ok(false);
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            due = Instant::now();
+        }
         if args.records(frame.ctx.frame) {
             // The window records every frame of the range.
             while lock(&shared.status).recorded < Some(frame.ctx.frame) {
@@ -1981,14 +2003,15 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
         }
         Ok(true)
     };
-    let summary = match (&args.campaign, &args.skirmish) {
-        (None, Some(_)) if args.lan.is_some() => {
+    let summary = match (&args.replay, &args.campaign, &args.skirmish) {
+        (Some(path), _, _) => run_replay_seat(&paths, path, &mut on_frame),
+        (None, None, Some(_)) if args.lan.is_some() => {
             let start = args.lan.as_deref().expect("LAN start");
             crate::setup::lan_shell::run_lan(&paths, start, on_frame)
         }
-        (Some(game), _) => run_campaign_game(&paths, game, on_frame),
-        (None, Some(game)) => run_skirmish_game(&paths, game, on_frame),
-        (None, None) => run_skirmish_with(&paths, &options, &args.game_setup, on_frame),
+        (None, Some(game), _) => run_campaign_game(&paths, game, on_frame),
+        (None, None, Some(game)) => run_skirmish_game(&paths, game, on_frame),
+        (None, None, None) => run_skirmish_with(&paths, &options, &args.game_setup, on_frame),
     };
     if let Some(audio) = audio {
         audio.finish();
@@ -2005,6 +2028,57 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
                 "; stopped at {frame}: {e}"
             ))
     ))
+}
+
+/// `--replay`: the recording played as a replay is (`run_replay_file`),
+/// its local slot the live seat whose frames `on_frame` sees, the first
+/// other occupied slot its computer.
+fn run_replay_seat(
+    paths: &InstallPaths,
+    path: &Path,
+    on_frame: &mut dyn FnMut(&mut LiveFrame<'_, '_>) -> io::Result<bool>,
+) -> io::Result<iron_dunes_tools::headless::ScenarioSummary> {
+    use iron_dunes_tools::replay::{run_replay_file, LiveSeat, ReplayOptions};
+    let replay = iron_dunes_formats::replay::parse_replay_strict(&std::fs::read(path)?)?;
+    let human_slot = usize::try_from(replay.header.local_player_index)
+        .map_err(|_| io::Error::other("the replay has no local player"))?;
+    let computer_slot = replay
+        .header
+        .game_info
+        .as_ref()
+        .and_then(|info| {
+            (0..info.slots.len()).find(|&s| s != human_slot && info.slots[s].is_occupied())
+        })
+        .unwrap_or(usize::from(human_slot == 0));
+    let mut seat = LiveSeat {
+        human_slot,
+        computer_slot,
+        hook: on_frame,
+        recorded: Vec::new(),
+    };
+    let options = ReplayOptions {
+        frames: None,
+        user_data_root: std::env::var_os("IRON_DUNES_REPLAY_CORPUS")
+            .map(PathBuf::from)
+            .filter(|root| root.join("Maps").is_dir()),
+        crc_dump: None,
+        rng_log: None,
+        continue_on_mismatch: true,
+    };
+    let summary = run_replay_file(
+        paths,
+        &replay,
+        &options,
+        &mut |_, _, _| Ok(true),
+        Some(&mut seat),
+    )?;
+    Ok(iron_dunes_tools::headless::ScenarioSummary {
+        map_name: summary.map_name,
+        object_count: 0,
+        player_count: 0,
+        frames_run: summary.frames_run,
+        stop: summary.stop,
+    })
 }
 
 /// The selected objects' waypoint paths and rally lines.
@@ -2500,6 +2574,11 @@ struct App {
     /// `--generals-shot`: the frame, and whether the click went and the
     /// picture was asked for.
     generals_shot: Option<(u32, bool, bool)>,
+    /// `--screenshot-after`: the frame, and whether the picture was asked
+    /// for.
+    frame_shot: Option<(u32, bool)>,
+    /// `--size`.
+    size: Option<[u32; 2]>,
     /// `LookAtTranslator::m_viewLocation`: the camera bookmarks of
     /// `SAVE_VIEW1`..`SAVE_VIEW8`.
     views: [Option<Camera>; 8],
@@ -5462,6 +5541,10 @@ impl App {
             if self.generals_shot.is_some_and(|(_, _, asked)| asked) {
                 lock(&self.shared.control).quit = true;
             }
+            if let Some((at, true)) = self.frame_shot {
+                lock(&self.shared.status).recorded = Some(at);
+                lock(&self.shared.control).quit = true;
+            }
         }
         Ok(())
     }
@@ -5572,6 +5655,12 @@ impl ApplicationHandler for App {
         let attributes = Window::default_attributes()
             .with_title("Iron Dunes - skirmish")
             .with_inner_size(LogicalSize::new(1280.0, 800.0));
+        let attributes = match self.size {
+            Some([w, h]) => attributes
+                .with_inner_size(winit::dpi::PhysicalSize::new(w, h))
+                .with_resizable(false),
+            None => attributes,
+        };
         let made = (|| -> io::Result<(Arc<Window>, Renderer)> {
             let window = Arc::new(
                 event_loop
@@ -5752,6 +5841,12 @@ impl ApplicationHandler for App {
             self.game_step();
         }
         self.generals_shot_step();
+        if let Some((at, false)) = self.frame_shot {
+            if self.latest.as_ref().is_some_and(|l| l.frame >= at) {
+                self.capture = Some(self.screenshot.clone().unwrap_or_default());
+                self.frame_shot = Some((at, true));
+            }
+        }
         // `--debug-kill-enemy` saves the picture once the logic has run
         // its grace frames.
         if self.end_check
@@ -6202,6 +6297,7 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
             )
         });
     let generals_shot = args.generals_shot;
+    let (shot_after, size) = (args.shot_after, args.size);
     let args_autotest = args.autotest.is_some();
     let args_audio = args.audio || args.audio_wav.is_some();
     let worker = {
@@ -6379,6 +6475,8 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         context_log: Vec::new(),
         generals: generals::Ui::default(),
         generals_shot: generals_shot.map(|at| (at, false, false)),
+        frame_shot: shot_after.map(|at| (at, false)),
+        size,
         setup,
         parked_setup: None,
         setup_shot: 0,

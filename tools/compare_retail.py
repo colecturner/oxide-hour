@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compare retail and port screenshots of the same replay frame.
 
-    tools/compare_retail.py <retail.png> <port.png> <out prefix>
+    tools/compare_retail.py [--hud] <retail.png> <port.png> <out prefix>
 
 Both images are the same size (tools/retail_screenshots.sh and
 `iron-dunes-viewer watch3d --retail-view --size WxH`). Retail's HUD (the
@@ -14,6 +14,12 @@ better than a pixel difference. A grid of regions then
 reports the mean SSIM and the mean colour difference (port minus retail)
 of each, to tell geometry and texture differences (low SSIM) from
 lighting and tint ones (a colour offset with high SSIM).
+
+--hud compares a live player's view (`play --replay`, retail's shots
+with PLAYER_VIEW=1): only the top strip of retail's debug counters and
+messages is masked, and the control bar's windows (the bottom fifth, the
+HUD) are also scored on their own, as "HUD SSIM", next to the 3D view's
+"view SSIM".
 
 Writes <out prefix>-side.png (retail | port | SSIM heat map, dark where
 they differ, the mask in blue) and <out prefix>.txt, and prints the
@@ -47,6 +53,20 @@ def read_rgb(path, scale=1):
     return width, height, parts[3]
 
 
+def scaled(rects, width, height):
+    sx, sy = width / 1024.0, height / 768.0
+    return [
+        (int(x0 * sx), int(y0 * sy), int(x1 * sx + 0.999), int(y1 * sy + 0.999))
+        for x0, y0, x1, y1 in rects
+    ]
+
+
+# The control bar at 1024x768: the bottom fifth, under the 3D view.
+BAR = [(0, 614, 1024, 768)]
+# Retail's debug counters and the "Screen Captured" message, along the top.
+TOP = [(0, 0, 1024, 34)]
+
+
 def hud_mask(width, height):
     """Retail's HUD at 1024x768, scaled to other sizes: the control bar
     along the bottom, the replay's counters and the previous shot's
@@ -54,16 +74,7 @@ def hud_mask(width, height):
     list at the left (room for eight players). (Retail draws the 3D view
     only in the top 80% of the screen while the control bar shows; the bar
     covers the rest.)"""
-    sx, sy = width / 1024.0, height / 768.0
-    rects = [
-        (0, 528, 1024, 768),
-        (0, 0, 1024, 34),
-        (0, 300, 215, 470),
-    ]
-    return [
-        (int(x0 * sx), int(y0 * sy), int(x1 * sx + 0.999), int(y1 * sy + 0.999))
-        for x0, y0, x1, y1 in rects
-    ]
+    return scaled([(0, 528, 1024, 768), *TOP, (0, 300, 215, 470)], width, height)
 
 
 def masked(rects, x0, y0, x1, y1):
@@ -97,15 +108,20 @@ def window_ssim(a, b, width, x0, y0):
 
 
 def main():
-    if len(sys.argv) != 4:
+    args = sys.argv[1:]
+    hud = args[:1] == ["--hud"]
+    if hud:
+        args = args[1:]
+    if len(args) != 3:
         sys.exit(__doc__)
-    retail_path, port_path, prefix = sys.argv[1:]
+    retail_path, port_path, prefix = args
     full = read_rgb(retail_path)[:2]
     if read_rgb(port_path)[:2] != full:
         sys.exit(f"sizes differ: retail {full}, port {read_rgb(port_path)[:2]}")
     w, h, retail = read_rgb(retail_path, SCALE)
     _, _, port = read_rgb(port_path, SCALE)
-    rects = hud_mask(w, h)
+    rects = scaled(TOP, w, h) if hud else hud_mask(w, h)
+    bar = scaled(BAR, w, h)
     la, lb = luminance(w, h, retail), luminance(w, h, port)
     cols, rows = w // WINDOW, h // WINDOW
     ssim = [[None] * cols for _ in range(rows)]
@@ -148,14 +164,24 @@ def main():
             total += sum(values)
             count += len(values)
         lines.append(" ".join(cells))
+    part = {True: [], False: []}
+    for j in range(rows):
+        for i in range(cols):
+            if ssim[j][i] is not None:
+                x0, y0 = i * WINDOW, j * WINDOW
+                part[masked(bar, x0, y0, x0 + WINDOW, y0 + WINDOW)].append(ssim[j][i])
+    mean = lambda v: sum(v) / max(len(v), 1)
     report = [
         f"retail {retail_path}",
         f"port   {port_path}",
         f"mean SSIM {total / max(count, 1):.3f} over {count} {WINDOW * SCALE}x{WINDOW * SCALE} "
-        f"windows at 1/{SCALE} scale (HUD masked); regions {gx}x{gy}, * = colour offset over 20:",
+        f"windows at 1/{SCALE} scale ({'top strip' if hud else 'HUD'} masked); "
+        f"regions {gx}x{gy}, * = colour offset over 20:",
         *lines,
         "worst regions (column,row: SSIM, port-retail RGB):",
     ]
+    if hud:
+        report.insert(3, f"HUD SSIM {mean(part[True]):.3f}, view SSIM {mean(part[False]):.3f}")
     for mean, ri, rj, d in sorted(regions)[:5]:
         report.append(f"  {ri},{rj}: {mean:.2f}, {d[0]:+.0f} {d[1]:+.0f} {d[2]:+.0f}")
     text = "\n".join(report) + "\n"

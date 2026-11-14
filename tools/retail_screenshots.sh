@@ -33,12 +33,18 @@
 #   LOD                    static game LOD preset written to the prefix's
 #                          options (default High, the detail the port draws)
 #   PROTON                 Proton directory (default Proton 11.0)
+#   PLAYER_VIEW            1: watch as the recording's local player, with
+#                          that player's shroud, control bar scheme and
+#                          HUD, as a live game shows them, in place of the
+#                          ReplayObserver's (startNewGame's GAME_REPLAY
+#                          branch at 0x4b9111 is skipped, so the local
+#                          player stays the replay's local slot)
 #
 # Output: <out dir>/retail-<frame>.png. Nothing is written to the
 # installation.
 set -euo pipefail
 if [ $# -lt 3 ]; then
-  sed -n '2,38p' "$0" >&2
+  sed -n '2,44p' "$0" >&2
   exit 2
 fi
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -101,10 +107,18 @@ as --32 "$WORK/cave.s" -o "$WORK/cave.o"
 ld -m elf_i386 -Ttext=0x944120 -o "$WORK/cave.elf" "$WORK/cave.o"
 objcopy -O binary -j .text "$WORK/cave.elf" "$WORK/cave.bin"
 PEXE=generalszh-shots.exe
-python3 -I - "$GAME/$EXE" "$GAME/$PEXE" "$WORK/cave.bin" <<'PY'
+python3 -I - "$GAME/$EXE" "$GAME/$PEXE" "$WORK/cave.bin" "${PLAYER_VIEW:-0}" <<'PY'
 import struct, sys
 src, dst, cave = sys.argv[1], sys.argv[2], open(sys.argv[3], "rb").read()
 exe = bytearray(open(src, "rb").read())
+if sys.argv[4] == "1":
+    # startNewGame: `if (m_gameMode == GAME_REPLAY)` makes the
+    # ReplayObserver the local player; the jne becomes a jmp to the
+    # live game's `setControlBarSchemeByPlayer(local player)`.
+    at = 0x4B9111 - 0x401000 + 0x1000
+    if exe[at - 7:at + 2] != bytes.fromhex("83bd9c000000037548"):
+        raise SystemExit("unexpected bytes at the GAME_REPLAY branch (not the rng build?)")
+    exe[at] = 0xEB
 # The CRC-mismatch pause, skipped.
 sig = b"\x8b\x11\xff\x92\x00\x01\x00\x00\x85\xc0\x75\x13"
 at = exe.find(sig)

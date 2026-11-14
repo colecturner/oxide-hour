@@ -1,5 +1,5 @@
 #!/bin/bash
-# compare_retail.sh <replay.rep> <out dir> FRAME...
+# compare_retail.sh [--play] <replay.rep> <out dir> FRAME...
 #
 # Render each FRAME of a replay in the port as a retail replay shows it
 # (`iron-dunes-viewer watch3d --retail-view`, the window at retail's
@@ -9,14 +9,24 @@
 # compare-<frame>-side.png and compare-<frame>.txt, and a summary of the
 # mean SSIM per frame in <out dir>/summary.txt.
 #
+# --play renders the frame as the recording's local player sees a live
+# game instead (`iron-dunes-viewer play --replay`, with the control bar
+# and the rest of the HUD), for retail shots taken with PLAYER_VIEW=1,
+# and scores the HUD too (compare_retail.py --hud).
+#
 # Environment: IRON_DUNES_INSTALL (and the corpus variables) as for the
 # viewer; VIEWER names the viewer binary (default
 # $CARGO_TARGET_DIR/release/iron-dunes-viewer, else target/release's).
 # Each frame plays the replay from its start; effects warm up for two
 # seconds before the frame.
 set -euo pipefail
+PLAY=0
+if [ "${1:-}" = --play ]; then
+  PLAY=1
+  shift
+fi
 if [ $# -lt 3 ]; then
-  sed -n '2,17p' "$0" >&2
+  sed -n '2,23p' "$0" >&2
   exit 2
 fi
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -34,11 +44,21 @@ for f in "$@"; do
   fi
   size=$(magick identify -format '%wx%h' "$R")
   from=$((f > 60 ? f - 60 : 0))
-  "$VIEWER" watch3d "$REP" --from "$from" --retail-view --size "$size" \
-    --screenshot-after "$f" --screenshot "$OUT/port-$f.png" > "$OUT/port-$f.log" 2>&1 || {
+  if [ $PLAY = 1 ]; then
+    run=("$VIEWER" play --replay "$REP" --no-audio --no-music --speed 16 --size "$size"
+      --screenshot-after "$f" --screenshot "$OUT/port-$f.png")
+  else
+    run=("$VIEWER" watch3d "$REP" --from "$from" --retail-view --size "$size"
+      --screenshot-after "$f" --screenshot "$OUT/port-$f.png")
+  fi
+  "${run[@]}" > "$OUT/port-$f.log" 2>&1 || {
     echo "frame $f: the port's render failed (see $OUT/port-$f.log)" | tee -a "$OUT/summary.txt"
     continue
   }
-  python3 -I "$ROOT/tools/compare_retail.py" "$R" "$OUT/port-$f.png" "$OUT/compare-$f" > /dev/null
-  echo "frame $f: $(sed -n 3p "$OUT/compare-$f.txt")" | tee -a "$OUT/summary.txt"
+  flags=()
+  [ $PLAY = 1 ] && flags=(--hud)
+  python3 -I "$ROOT/tools/compare_retail.py" "${flags[@]}" "$R" "$OUT/port-$f.png" "$OUT/compare-$f" > /dev/null
+  line="frame $f: $(sed -n 3p "$OUT/compare-$f.txt")"
+  [ $PLAY = 1 ] && line="$line; $(sed -n 4p "$OUT/compare-$f.txt")"
+  echo "$line" | tee -a "$OUT/summary.txt"
 done

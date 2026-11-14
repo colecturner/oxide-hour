@@ -129,6 +129,7 @@ and prints each second's peak and RMS level. --live also plays it.
       [--no-audio] [--no-music] [--audio-wav <file.wav>]
       [--record <file.mp4> [--record-frames <a-b,c-d...>]]
       [--lan-name <name>] [--lan-ip <A.B.C.D>] [--lan-loopback]
+      [--replay <file.rep>] [--screenshot-after <frame>] [--size <W>x<H>]
   iron-dunes-viewer play --campaign <USA|GLA|China|CHALLENGE_n>[:<mission>]
       [--general <n>] [--difficulty easy|normal|hard] [options as above]
   iron-dunes-viewer play --list-maps
@@ -180,6 +181,12 @@ end, plus -ghost, -hud and -radar pictures on the way.
 its own MSG_SELF_DESTRUCT, waits for VICTORY, saves --screenshot and
 exits 0 on a victory; in a mission it is the debug build's DEMO_WIN,
 which runs the scripts' VICTORY.
+--replay plays a recording's game (its map, sides and seed, started as
+playback starts it, its commands on their frames) as its local player
+sees a live game, HUD and all; --screenshot-after saves --screenshot once
+that frame is drawn and quits, and --size fixes the window's size in
+pixels. tools/compare_retail.sh --play compares such screenshots with
+retail's (tools/retail_screenshots.sh with PLAYER_VIEW=1).
 --campaign plays a single player mission of Campaign.ini (the first,
 or the 0-based <mission>) with its map's scripts; a Generals' Challenge
 campaign (CHALLENGE_0..) plays as --general <n> (0-based in
@@ -271,6 +278,9 @@ fn parse_play(args: &[String]) -> Result<play::PlayArgs, String> {
         fps: 30,
         lan: None,
         resume: None,
+        replay: None,
+        shot_after: None,
+        size: None,
     };
     let mut campaign: Option<(String, usize)> = None;
     let mut general = None;
@@ -334,6 +344,12 @@ fn parse_play(args: &[String]) -> Result<play::PlayArgs, String> {
                 campaign = Some((name.to_owned(), mission));
             }
             "--general" => general = Some(number(args, i)? as usize),
+            "--replay" => {
+                parsed.replay = Some(PathBuf::from(value));
+                parsed.setup = false;
+            }
+            "--screenshot-after" => parsed.shot_after = Some(number(args, i)? as u32),
+            "--size" => parsed.size = Some(window_size(value)?),
             _ => return Err(USAGE.into()),
         }
         i += 2;
@@ -354,10 +370,26 @@ fn parse_play(args: &[String]) -> Result<play::PlayArgs, String> {
     if !parsed.record_frames.is_empty() && parsed.record.is_none() {
         return Err("--record-frames needs --record".into());
     }
+    if parsed.shot_after.is_some() && parsed.screenshot.is_none() {
+        return Err("--screenshot-after needs --screenshot".into());
+    }
     if parsed.autotest.is_some() && parsed.debug_kill_enemy.is_some() {
         return Err("--autotest and --debug-kill-enemy are separate checks".into());
     }
     Ok(parsed)
+}
+
+/// `--size WxH`: a window size in pixels.
+fn window_size(value: &str) -> Result<[u32; 2], String> {
+    let wh: Vec<u32> = value
+        .split('x')
+        .map(str::parse::<u32>)
+        .collect::<Result<_, _>>()
+        .map_err(|e| format!("--size: {e}"))?;
+    let [w, h] = wh[..] else {
+        return Err("--size takes WxH".into());
+    };
+    Ok([w, h])
 }
 
 /// `a-b,c-d`: inclusive ranges of logic frames.
@@ -462,18 +494,7 @@ fn parse_watch3d(args: &[String]) -> Result<watch3d::Watch3dArgs, String> {
                 i += 1;
                 continue;
             }
-            "--size" => {
-                let value = args.get(i + 1).ok_or(USAGE)?;
-                let wh: Vec<u32> = value
-                    .split('x')
-                    .map(str::parse::<u32>)
-                    .collect::<Result<_, _>>()
-                    .map_err(|e| format!("--size: {e}"))?;
-                let [w, h] = wh[..] else {
-                    return Err("--size takes WxH".into());
-                };
-                size = Some([w, h]);
-            }
+            "--size" => size = Some(window_size(args.get(i + 1).ok_or(USAGE)?)?),
             "--audio" | "--music" => {
                 audio = true;
                 if args[i] == "--music" {
