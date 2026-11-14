@@ -206,6 +206,378 @@ impl ViewShake {
     }
 }
 
+/// The scripts' view filter calls: `doBlackWhiteMode`,
+/// `doCameraMotionBlur`, `doCameraMotionBlurJump` and the follow modes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum FilterOp {
+    /// `CAMERA_BW_MODE_BEGIN` / `_END` over that many frames.
+    Bw {
+        begin: bool,
+        frames: i32,
+    },
+    /// `CAMERA_MOTION_BLUR`.
+    Blur {
+        zoom_in: bool,
+        saturate: bool,
+    },
+    /// `CAMERA_MOTION_BLUR_JUMP`: in, a look at the waypoint, out.
+    BlurJump {
+        to: [f32; 2],
+        saturate: bool,
+    },
+    /// `CAMERA_MOTION_BLUR_FOLLOW` with its pan factor, and
+    /// `CAMERA_MOTION_BLUR_END_FOLLOW`.
+    BlurFollow(i32),
+    BlurEndFollow,
+}
+
+/// `FilterTypes`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FilterType {
+    Null,
+    Bw,
+    MotionBlur,
+    Default,
+}
+
+/// `FilterModes`.
+const FM_NULL_MODE: i32 = 0;
+const FM_VIEW_BW_BLACK_AND_WHITE: i32 = 1;
+const FM_VIEW_BW_RED_AND_WHITE: i32 = 2;
+const FM_VIEW_BW_GREEN_AND_WHITE: i32 = 3;
+const FM_VIEW_MB_IN_AND_OUT_ALPHA: i32 = 6;
+const FM_VIEW_MB_IN_AND_OUT_SATURATE: i32 = 7;
+const FM_VIEW_MB_IN_ALPHA: i32 = 8;
+const FM_VIEW_MB_OUT_ALPHA: i32 = 9;
+const FM_VIEW_MB_IN_SATURATE: i32 = 10;
+const FM_VIEW_MB_OUT_SATURATE: i32 = 11;
+const FM_VIEW_MB_END_PAN_ALPHA: i32 = 12;
+const FM_VIEW_DEFAULT: i32 = 13;
+const FM_VIEW_MB_PAN_ALPHA: i32 = 14;
+/// `ScreenMotionBlurFilter`'s `COUNT_STEP` and `DEFAULT_PAN_FACTOR`.
+const COUNT_STEP: i32 = 5;
+pub const DEFAULT_PAN_FACTOR: i32 = 30;
+
+/// What a draw of the view's filter shows.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum FilterDraw {
+    #[default]
+    None,
+    /// `ScreenBWFilter`: `fade` of the way to grey tinted `colour`.
+    Grey {
+        fade: f32,
+        colour: [f32; 3],
+    },
+    /// The motion blur at `count`; `skip` keeps the last scene drawn.
+    Blur {
+        count: i32,
+        additive: bool,
+        skip: bool,
+    },
+    /// The follow modes, which the window counts from its scrolling.
+    Pan {
+        factor: i32,
+    },
+    EndPan,
+}
+
+/// `W3DView`'s `m_viewFilter` and `m_viewFilterMode`, with the black and
+/// white filter's fade and the motion blur filter's count (their
+/// statics and members).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ViewFilters {
+    filter: FilterType,
+    mode: i32,
+    fade_frames: i32,
+    cur_fade_frame: i32,
+    cur_fade_value: f32,
+    fade_direction: i32,
+    decrement: bool,
+    max_count: i32,
+    additive: bool,
+    do_zoom_to: bool,
+    pan_factor: i32,
+    skip_render: bool,
+    /// `m_zoomToPos` while `m_zoomToValid`.
+    zoom_to: Option<[f32; 2]>,
+}
+
+impl Default for ViewFilters {
+    fn default() -> Self {
+        Self {
+            filter: FilterType::Default,
+            mode: FM_VIEW_DEFAULT,
+            fade_frames: 0,
+            cur_fade_frame: 0,
+            cur_fade_value: 0.0,
+            fade_direction: 0,
+            decrement: false,
+            max_count: 0,
+            additive: false,
+            do_zoom_to: false,
+            pan_factor: DEFAULT_PAN_FACTOR,
+            skip_render: false,
+            zoom_to: None,
+        }
+    }
+}
+
+impl ViewFilters {
+    /// `W3DShaderManager::filterSetup`: the motion blur's `setup`; the
+    /// others need none. No filter has nothing to set up.
+    fn setup(&mut self, filter: FilterType, mode: i32) -> bool {
+        match filter {
+            FilterType::Null => false,
+            FilterType::Bw | FilterType::Default => true,
+            FilterType::MotionBlur => {
+                self.additive = matches!(
+                    mode,
+                    FM_VIEW_MB_IN_AND_OUT_SATURATE
+                        | FM_VIEW_MB_IN_SATURATE
+                        | FM_VIEW_MB_OUT_SATURATE
+                );
+                self.do_zoom_to = matches!(
+                    mode,
+                    FM_VIEW_MB_IN_AND_OUT_SATURATE | FM_VIEW_MB_IN_AND_OUT_ALPHA
+                );
+                if mode >= FM_VIEW_MB_PAN_ALPHA {
+                    self.pan_factor = mode - FM_VIEW_MB_PAN_ALPHA;
+                    if self.pan_factor < 1 {
+                        self.pan_factor = DEFAULT_PAN_FACTOR;
+                    }
+                }
+                if mode != FM_VIEW_MB_END_PAN_ALPHA {
+                    self.max_count = 0;
+                }
+                self.decrement = false;
+                self.skip_render = false;
+                if matches!(mode, FM_VIEW_MB_OUT_SATURATE | FM_VIEW_MB_OUT_ALPHA) {
+                    self.max_count = crate::screen_filter::MAX_COUNT;
+                    self.decrement = true;
+                }
+                true
+            }
+        }
+    }
+
+    /// `setViewFilterMode`: kept unless the filter's setup fails.
+    fn set_mode(&mut self, mode: i32) -> bool {
+        let old = self.mode;
+        self.mode = mode;
+        if mode != FM_NULL_MODE && self.filter != FilterType::Null && !self.setup(self.filter, mode)
+        {
+            self.mode = old;
+            return false;
+        }
+        true
+    }
+
+    /// `setViewFilter`.
+    fn set_filter(&mut self, filter: FilterType) -> bool {
+        let old = self.filter;
+        self.filter = filter;
+        if self.mode != FM_NULL_MODE && filter != FilterType::Null && !self.setup(filter, self.mode)
+        {
+            self.filter = old;
+            return false;
+        }
+        true
+    }
+
+    /// `setFadeParameters`.
+    fn set_fade(&mut self, frames: i32, direction: i32) {
+        self.cur_fade_frame = 0;
+        self.fade_frames = frames;
+        self.fade_direction = direction;
+    }
+
+    /// A script's filter call.
+    pub fn apply(&mut self, op: FilterOp) {
+        match op {
+            FilterOp::Bw {
+                begin: true,
+                frames,
+            } => {
+                self.set_mode(FM_VIEW_BW_BLACK_AND_WHITE);
+                self.set_filter(FilterType::Bw);
+                self.set_fade(frames, 1);
+            }
+            FilterOp::Bw {
+                begin: false,
+                frames,
+            } => {
+                if self.filter == FilterType::Bw {
+                    self.set_fade(frames, -1);
+                }
+            }
+            FilterOp::Blur { zoom_in, saturate } => {
+                if self.set_filter(FilterType::MotionBlur) {
+                    let mode = match (saturate, zoom_in) {
+                        (true, true) => FM_VIEW_MB_IN_SATURATE,
+                        (true, false) => FM_VIEW_MB_OUT_SATURATE,
+                        (false, true) => FM_VIEW_MB_IN_ALPHA,
+                        (false, false) => FM_VIEW_MB_OUT_ALPHA,
+                    };
+                    if !self.set_mode(mode) {
+                        self.set_filter(FilterType::Null);
+                    }
+                }
+            }
+            FilterOp::BlurJump { to, saturate } => {
+                // The motion blur always sets up here, so retail's fallback
+                // (a look at the point at once) never runs.
+                if self.set_filter(FilterType::MotionBlur) {
+                    let mode = if saturate {
+                        FM_VIEW_MB_IN_AND_OUT_SATURATE
+                    } else {
+                        FM_VIEW_MB_IN_AND_OUT_ALPHA
+                    };
+                    if self.set_mode(mode) {
+                        self.zoom_to = Some(to);
+                    } else {
+                        self.set_filter(FilterType::Null);
+                    }
+                }
+            }
+            FilterOp::BlurFollow(factor) => {
+                self.set_mode(FM_VIEW_MB_PAN_ALPHA + factor);
+                self.set_filter(FilterType::MotionBlur);
+            }
+            FilterOp::BlurEndFollow => {
+                self.set_mode(FM_VIEW_MB_END_PAN_ALPHA);
+                self.set_filter(FilterType::MotionBlur);
+            }
+        }
+    }
+
+    /// `isCameraMovementFinished`'s first test: the motion blur's zooms
+    /// count as a finished camera movement.
+    pub fn blur_moves(&self) -> bool {
+        self.filter == FilterType::MotionBlur
+            && (FM_VIEW_MB_IN_AND_OUT_ALPHA..=FM_VIEW_MB_OUT_SATURATE).contains(&self.mode)
+    }
+
+    /// `W3DView::draw`'s filter, once a logic frame: what it draws, and
+    /// where the motion blur jump looks at its peak. An effect that ends
+    /// leaves the default filter. The follow modes' counts are the
+    /// window's (they come from its scrolling), so they never end here;
+    /// once ended, retail's default filter is no more black and white
+    /// than their mode is.
+    pub fn draw(&mut self) -> (FilterDraw, Option<[f32; 2]>) {
+        if self.mode == FM_NULL_MODE {
+            return (FilterDraw::None, None);
+        }
+        let skip = match self.filter {
+            FilterType::Null => return (FilterDraw::None, None),
+            FilterType::Bw => false,
+            FilterType::MotionBlur => self.skip_render,
+            // `ScreenDefaultFilter` only draws smudges: its pre-render
+            // fails, which ends the effect.
+            FilterType::Default => {
+                self.filter = FilterType::Default;
+                self.mode = FM_VIEW_DEFAULT;
+                return (FilterDraw::None, None);
+            }
+        };
+        let (go_on, draw, look) = match self.filter {
+            FilterType::Bw => self.bw_post(),
+            _ => self.blur_post(skip),
+        };
+        if !go_on {
+            self.filter = FilterType::Default;
+            self.mode = FM_VIEW_DEFAULT;
+        }
+        (draw, look)
+    }
+
+    /// `ScreenBWFilter::set`'s fade, a frame on; a fade out over clears
+    /// the filter.
+    fn bw_post(&mut self) -> (bool, FilterDraw, Option<[f32; 2]>) {
+        let mode = self.mode;
+        if self.fade_direction > 0 {
+            self.cur_fade_frame += 1;
+            if self.cur_fade_frame < self.fade_frames {
+                self.cur_fade_value = self.cur_fade_frame as f32 / self.fade_frames as f32;
+            } else {
+                self.cur_fade_frame = 0;
+                self.cur_fade_value = 1.0;
+                self.fade_direction = 0;
+            }
+        } else if self.fade_direction < 0 {
+            self.cur_fade_frame += 1;
+            if self.cur_fade_frame < self.fade_frames {
+                self.cur_fade_value = 1.0 - self.cur_fade_frame as f32 / self.fade_frames as f32;
+            } else {
+                self.cur_fade_value = 0.0;
+                self.set_mode(FM_NULL_MODE);
+                self.set_filter(FilterType::Null);
+                self.cur_fade_frame = 0;
+                self.fade_direction = 0;
+            }
+        }
+        let colour = match mode {
+            FM_VIEW_BW_RED_AND_WHITE => [1.0, 0.0, 0.0],
+            FM_VIEW_BW_GREEN_AND_WHITE => [0.0, 1.0, 0.0],
+            _ => [1.0; 3],
+        };
+        let draw = FilterDraw::Grey {
+            fade: self.cur_fade_value,
+            colour,
+        };
+        (true, draw, None)
+    }
+
+    /// `ScreenMotionBlurFilter::postRender`'s count: up a step a frame to
+    /// the top, where the jump looks at its point and comes back down
+    /// (the others end there), then down to nothing. The scene is frozen
+    /// between the ends.
+    fn blur_post(&mut self, skip: bool) -> (bool, FilterDraw, Option<[f32; 2]>) {
+        if self.mode >= FM_VIEW_MB_PAN_ALPHA {
+            self.decrement = false;
+            self.skip_render = false;
+            let factor = self.pan_factor;
+            return (true, FilterDraw::Pan { factor }, None);
+        }
+        if self.mode == FM_VIEW_MB_END_PAN_ALPHA {
+            self.decrement = false;
+            self.skip_render = false;
+            return (true, FilterDraw::EndPan, None);
+        }
+        let mut go_on = true;
+        let mut look = None;
+        self.skip_render = false;
+        if self.decrement {
+            self.max_count -= COUNT_STEP;
+            if self.max_count < 1 {
+                self.decrement = false;
+                go_on = false;
+            } else {
+                self.skip_render = true;
+            }
+        } else {
+            self.max_count += COUNT_STEP;
+            if self.max_count >= crate::screen_filter::MAX_COUNT {
+                self.decrement = true;
+                match self.zoom_to.filter(|_| self.do_zoom_to) {
+                    Some(to) => look = Some(to),
+                    None => go_on = false,
+                }
+            } else {
+                self.skip_render = true;
+            }
+        }
+        if !go_on {
+            self.zoom_to = None;
+        }
+        let draw = FilterDraw::Blur {
+            count: self.max_count,
+            additive: self.additive,
+            skip,
+        };
+        (go_on, draw, look)
+    }
+}
+
 /// The view matrix turned by the shaker's angles: `Rotate_X`, `Rotate_Y`
 /// then `Rotate_Z` of the camera's own transform, which turns the world
 /// the other way before the look-at.
@@ -277,6 +649,83 @@ mod tests {
         }
         assert_eq!(v.angles, [0.0; 3]);
         assert!(!v.is_shaking());
+    }
+
+    #[test]
+    fn black_and_white_fades_in_and_out() {
+        let mut f = ViewFilters::default();
+        f.apply(FilterOp::Bw {
+            begin: true,
+            frames: 4,
+        });
+        let fades: Vec<f32> = (0..5)
+            .map(|_| match f.draw().0 {
+                FilterDraw::Grey { fade, .. } => fade,
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(fades, [0.25, 0.5, 0.75, 1.0, 1.0]);
+        f.apply(FilterOp::Bw {
+            begin: false,
+            frames: 2,
+        });
+        let grey = |fade| FilterDraw::Grey {
+            fade,
+            colour: [1.0; 3],
+        };
+        assert_eq!(f.draw().0, grey(0.5));
+        assert_eq!(f.draw().0, grey(0.0));
+        assert_eq!(f.draw().0, FilterDraw::None);
+        // Ending it again does nothing: the filter is gone.
+        f.apply(FilterOp::Bw {
+            begin: false,
+            frames: 2,
+        });
+        assert_eq!(f.draw().0, FilterDraw::None);
+    }
+
+    #[test]
+    fn the_motion_blur_jump_looks_at_its_peak() {
+        let mut f = ViewFilters::default();
+        f.apply(FilterOp::BlurJump {
+            to: [10.0, 20.0],
+            saturate: false,
+        });
+        assert!(f.blur_moves());
+        let mut counts = Vec::new();
+        let mut looked = None;
+        for frame in 0..30 {
+            let (draw, look) = f.draw();
+            if let Some(at) = look {
+                looked = Some((frame, at));
+            }
+            match draw {
+                FilterDraw::Blur { count, skip, .. } => counts.push((count, skip)),
+                FilterDraw::None => break,
+                other => panic!("{other:?}"),
+            }
+        }
+        // Up by 5 to 60 (frozen after the first), the look, down to 0.
+        assert_eq!(counts.len(), 24);
+        assert_eq!(counts[0], (5, false));
+        assert_eq!(counts[1], (10, true));
+        assert_eq!(counts[11], (60, true));
+        assert_eq!(counts[12], (55, false));
+        assert_eq!(counts[23], (0, true));
+        assert_eq!(looked, Some((11, [10.0, 20.0])));
+        assert!(!f.blur_moves());
+        // A plain zoom in ends at the top.
+        f.apply(FilterOp::Blur {
+            zoom_in: true,
+            saturate: true,
+        });
+        let n = std::iter::from_fn(|| match f.draw().0 {
+            FilterDraw::Blur { additive, .. } => Some(additive),
+            _ => None,
+        })
+        .inspect(|additive| assert!(additive))
+        .count();
+        assert_eq!(n, 12);
     }
 
     #[test]

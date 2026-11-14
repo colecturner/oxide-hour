@@ -703,6 +703,8 @@ pub struct Renderer {
     shadow_draws: Vec<(u32, std::ops::Range<u32>)>,
     /// `play`'s HUD hook: drawn over each frame.
     overlay: Option<Box<dyn Overlay>>,
+    /// The view's screen filter, between the scene and the HUD.
+    filter: crate::screen_filter::FilterPass,
 }
 
 /// A hook for `play`'s HUD (crates/viewer/src/hud.rs): encoded after the
@@ -1492,6 +1494,7 @@ impl Renderer {
             model_draws: Vec::new(),
             object_lights: ObjectLights::default(),
             overlay: None,
+            filter: crate::screen_filter::FilterPass::new(&device, format),
             surface,
             device,
             queue,
@@ -1530,6 +1533,17 @@ impl Renderer {
     /// overlay with, and the overlay to draw.
     pub fn gpu(&self) -> (&wgpu::Device, &wgpu::Queue, wgpu::TextureFormat) {
         (&self.device, &self.queue, self.config.format)
+    }
+
+    /// The view's screen filter for the frames from now; with
+    /// `skip_scene` the filtered scene stays the last one drawn.
+    pub fn set_screen_filter(
+        &mut self,
+        filter: crate::screen_filter::ScreenFilter,
+        skip_scene: bool,
+    ) {
+        self.filter.filter = filter;
+        self.filter.skip_scene = skip_scene;
     }
 
     pub fn set_overlay(&mut self, overlay: Box<dyn Overlay>) {
@@ -2342,11 +2356,18 @@ impl Renderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("frame"),
             });
-        {
+        // Through the screen filter, the scene goes to its texture (unless
+        // it keeps the last), and the filter draws that to the target.
+        let filtered = self.filter.scene_target();
+        let scene = match filtered {
+            Some((view, draw)) => draw.then_some(view),
+            None => Some(target),
+        };
+        if let Some(scene) = scene {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("frame"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: target,
+                    view: scene,
                     resolve_target: None,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color {
@@ -2419,6 +2440,9 @@ impl Renderer {
                 }
             }
         }
+        if filtered.is_some() {
+            self.filter.encode(&mut encoder, target);
+        }
         if let Some(overlay) = &self.overlay {
             overlay.encode(&mut encoder, target);
         }
@@ -2445,6 +2469,12 @@ impl Renderer {
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
         self.upload_decals();
+        self.filter.prepare(
+            &self.device,
+            &self.queue,
+            (self.config.width, self.config.height),
+            self.srgb,
+        );
         let commands = self.encode(&view, view_proj);
         let readback = capture.then(|| {
             let (w, h) = (self.config.width, self.config.height);

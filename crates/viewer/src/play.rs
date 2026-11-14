@@ -353,7 +353,8 @@ struct Snapshot {
     script: Vec<(u64, script_ui::ScriptEvent)>,
     /// The client updates since the last snapshot the window took, with
     /// their logic frames: a frame frozen for a camera movement has many.
-    script_ticks: Vec<(u64, u32)>,
+    /// Each client update's tick, logic frame and view filter draw.
+    script_ticks: Vec<(u64, u32, crate::view_fx::FilterDraw)>,
     /// The scripted camera's pose, counted, when the scripts moved it.
     camera: Option<(u64, script_ui::ViewPose)>,
     /// The script counters, for the named timers.
@@ -1618,7 +1619,10 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
             .chain(shakes.into_iter().map(|(_, e)| e))
             .map(|e| (tick, e))
             .collect();
-        shot.script_ticks = vec![(tick, frame.ctx.frame)];
+        let filter = view
+            .as_ref()
+            .map_or(Default::default(), |v| v.borrow().filter_draw);
+        shot.script_ticks = vec![(tick, frame.ctx.frame, filter)];
         shot.camera = pose;
         shot.last_radar_event = audio.as_ref().and_then(|a| a.last_radar_event());
         shot.events = events;
@@ -2183,6 +2187,114 @@ struct App {
     pose_serial: u64,
     /// The view's shakes, a client update at a time.
     shake: crate::view_fx::ViewShake,
+    /// The view filter's draw, and the motion blur follow's count.
+    screen_filter: (crate::screen_filter::ScreenFilter, bool),
+    pan_blur: PanBlur,
+}
+
+/// `ScreenMotionBlurFilter`'s follow modes, counted from the camera's
+/// scrolling: `calcDeltaScroll`'s move of the look-at point on the screen
+/// since the last update.
+#[derive(Debug, Default)]
+struct PanBlur {
+    count: i32,
+    prior: [f32; 2],
+    ended: bool,
+    last: Option<[f32; 3]>,
+}
+
+impl PanBlur {
+    /// The filter's quads for a client update.
+    fn draw(
+        &mut self,
+        filter: crate::view_fx::FilterDraw,
+        camera: Option<&Camera>,
+        view: Option<View>,
+    ) -> (crate::screen_filter::ScreenFilter, bool) {
+        use crate::screen_filter::{blur_quads, ScreenFilter};
+        use crate::view_fx::FilterDraw;
+        let at = camera.map(|c| [c.target[0], c.target[1], c.ground]);
+        let last = std::mem::replace(&mut self.last, at);
+        match filter {
+            FilterDraw::None => (ScreenFilter::None, false),
+            FilterDraw::Grey { fade, colour } => (ScreenFilter::Grey { fade, colour }, false),
+            FilterDraw::Blur {
+                count,
+                additive,
+                skip,
+            } => {
+                let quads = blur_quads(count, additive, [0.5, 0.5], false);
+                (ScreenFilter::Layers { additive, quads }, skip)
+            }
+            FilterDraw::Pan { factor } => {
+                let delta = match (camera, view, last, at) {
+                    (Some(c), Some(v), Some(from), Some(to)) => {
+                        let vp = c.view_proj(&v);
+                        match (project(&vp, from), project(&vp, to)) {
+                            (Some(a), Some(b)) => [b[0] - a[0], b[1] - a[1]],
+                            _ => [0.0; 2],
+                        }
+                    }
+                    _ => [0.0; 2],
+                };
+                let len = (delta[0] * delta[0] + delta[1] * delta[1]).sqrt();
+                let defaults = crate::view_fx::DEFAULT_PAN_FACTOR as f32;
+                let mut count = (len * 200.0 * factor as f32 / defaults) as i32;
+                if count < factor / 2 {
+                    count = factor / 2;
+                }
+                if count > factor {
+                    count = factor;
+                }
+                self.count = count;
+                self.prior = delta;
+                self.ended = false;
+                let quads = blur_quads(count, false, [0.5, 0.0], true);
+                (
+                    ScreenFilter::Layers {
+                        additive: false,
+                        quads,
+                    },
+                    false,
+                )
+            }
+            FilterDraw::EndPan if self.ended => (ScreenFilter::None, false),
+            FilterDraw::EndPan => {
+                let [dx, dy] = self.prior;
+                let len = (dx * dx + dy * dy).sqrt();
+                let center = if len > 0.0 {
+                    [0.5 + 0.5 * (dx / len), 0.5 - 0.5 * (dy / len)]
+                } else {
+                    [0.5, 0.5]
+                };
+                self.count -= 1;
+                if self.count < 2 {
+                    self.ended = true;
+                }
+                let quads = blur_quads(self.count, false, center, true);
+                (
+                    ScreenFilter::Layers {
+                        additive: false,
+                        quads,
+                    },
+                    false,
+                )
+            }
+        }
+    }
+}
+
+/// `CameraClass::Project`: a world point's normalized screen position,
+/// none outside the frustum.
+fn project(view_proj: &[f32; 16], p: [f32; 3]) -> Option<[f32; 2]> {
+    let m = view_proj;
+    let clip = [0, 1, 2, 3].map(|r| m[r] * p[0] + m[4 + r] * p[1] + m[8 + r] * p[2] + m[12 + r]);
+    if clip[3] <= 0.0 {
+        return None;
+    }
+    let ndc = [clip[0] / clip[3], clip[1] / clip[3], clip[2] / clip[3]];
+    (ndc[0].abs() <= 1.0 && ndc[1].abs() <= 1.0 && (0.0..=1.0).contains(&ndc[2]))
+        .then_some([ndc[0], ndc[1]])
 }
 
 impl App {
@@ -2192,12 +2304,13 @@ impl App {
     fn script_frames(
         &mut self,
         mut events: Vec<(u64, script_ui::ScriptEvent)>,
-        ticks: Vec<(u64, u32)>,
+        ticks: Vec<(u64, u32, crate::view_fx::FilterDraw)>,
         pose: Option<(u64, script_ui::ViewPose)>,
     ) {
         if self.camera.is_none() {
             return;
         }
+        let view = self.view();
         let ui = &mut self.script_ui;
         let input_before = ui.input_enabled;
         let text = &self.text;
@@ -2209,10 +2322,11 @@ impl App {
         events.sort_by_key(|(t, _)| *t);
         let mut queued = events.into_iter().peekable();
         let mut frame = 0;
-        for (t, f) in ticks {
+        for (t, f, filter) in ticks {
             if t <= self.script_tick {
                 continue;
             }
+            self.screen_filter = self.pan_blur.draw(filter, self.camera.as_ref(), view);
             frame = f;
             ui.begin_frame();
             while let Some((_, event)) = queued.next_if(|(at, _)| *at <= t) {
@@ -4618,6 +4732,7 @@ impl App {
                 .then(|| SHOTS[stage])
         });
         let capture = name.and_then(|name| self.screenshot.as_deref().map(|p| suffixed(p, name)));
+        renderer.set_screen_filter(Default::default(), false);
         let shot = renderer.draw(&IDENTITY, capture.is_some())?;
         if let (Some((width, height, pixels)), Some(path)) = (shot, capture) {
             if let Some(parent) = path.parent() {
@@ -4886,6 +5001,8 @@ impl App {
         renderer.set_boxes(&boxes);
         let (right, up) = camera.axes();
         renderer.set_camera_axes(right, up);
+        let (filter, skip) = self.screen_filter.clone();
+        renderer.set_screen_filter(filter, skip);
         let shot = renderer.draw(&view_proj, capture.is_some() || record.is_some())?;
         if let (Some(frame), Some((width, height, pixels)), Some(recorder)) =
             (record, &shot, &mut self.recorder)
@@ -5841,6 +5958,8 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         script_tick: 0,
         pose_serial: 0,
         shake: crate::view_fx::ViewShake::new(Default::default()),
+        screen_filter: Default::default(),
+        pan_blur: PanBlur::default(),
     };
     event_loop
         .run_app(&mut app)

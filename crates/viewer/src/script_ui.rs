@@ -42,6 +42,7 @@
 
 use crate::hud::{Blend, HudFrame};
 use crate::picking::HeightGrid;
+use crate::view_fx::{FilterDraw, FilterOp, ViewFilters};
 use iron_dunes_logic::object::{NewObjectContext, ObjectId, ObjectList};
 use iron_dunes_logic::script_engine::ScriptView;
 use iron_dunes_map::script::ScriptAction;
@@ -410,9 +411,6 @@ pub fn camera_op(
                 ease_out: real(4) * 1000.0,
             })
         }
-        // `doCameraMotionBlurJump`: with no motion blur filter to set
-        // up, retail's fallback looks at the waypoint at once.
-        action::CAMERA_MOTION_BLUR_JUMP => at(&string(0)).and_then(|w| camera(CameraOp::LookAt(w))),
         action::SET_VISUAL_SPEED_MULTIPLIER => camera(CameraOp::TimeMultiplier(int(0))),
         action::CAMERA_MOD_SET_FINAL_SPEED_MULTIPLIER => {
             camera(CameraOp::FinalTimeMultiplier(int(0)))
@@ -430,6 +428,35 @@ pub fn camera_op(
             })
         }
         action::CAMERA_STOP_FOLLOW | action::CAMERA_STOP_TETHER_NAMED => camera(CameraOp::Unlock),
+        _ => None,
+    }
+}
+
+/// A script's view filter call (`doBlackWhiteMode`,
+/// `doCameraMotionBlur`, `doCameraMotionBlurJump` and the follow modes);
+/// a jump to no waypoint does nothing.
+pub fn filter_op(a: &ScriptAction, ctx: &NewObjectContext<'_>) -> Option<FilterOp> {
+    let waypoints = ctx.terrain.map_or(&[][..], |t| t.waypoints);
+    let p = &a.parameters;
+    let int = |i: usize| p.get(i).map_or(0, |p| p.int);
+    let string = |i: usize| p.get(i).map_or(Vec::new(), |p| p.string.clone());
+    match a.action_type {
+        action::CAMERA_BW_MODE_BEGIN | action::CAMERA_BW_MODE_END => Some(FilterOp::Bw {
+            begin: a.action_type == action::CAMERA_BW_MODE_BEGIN,
+            frames: int(0),
+        }),
+        action::CAMERA_MOTION_BLUR => Some(FilterOp::Blur {
+            zoom_in: int(0) != 0,
+            saturate: int(1) != 0,
+        }),
+        action::CAMERA_MOTION_BLUR_JUMP => {
+            waypoint(waypoints, &string(0)).map(|w| FilterOp::BlurJump {
+                to: [w.location[0], w.location[1]],
+                saturate: int(1) != 0,
+            })
+        }
+        action::CAMERA_MOTION_BLUR_FOLLOW => Some(FilterOp::BlurFollow(int(0))),
+        action::CAMERA_MOTION_BLUR_END_FOLLOW => Some(FilterOp::BlurEndFollow),
         _ => None,
     }
 }
@@ -1470,6 +1497,9 @@ pub struct LogicView {
     pub music: Option<(Vec<u8>, i32)>,
     /// `GlobalData::m_partitionCellSize`, a tethered camera's slack.
     pub partition_cell: f32,
+    /// The view filter, and what its last draw showed.
+    filters: ViewFilters,
+    pub filter_draw: FilterDraw,
 }
 
 impl LogicView {
@@ -1494,6 +1524,8 @@ impl LogicView {
             multiplier_counter: 1,
             music: None,
             partition_cell: 0.0,
+            filters: ViewFilters::default(),
+            filter_draw: FilterDraw::None,
         }
     }
 
@@ -1527,7 +1559,14 @@ impl LogicView {
         let locked = c.follow_lock(self.partition_cell, object_at);
         let was_busy = c.busy();
         c.step(object_at);
-        if !(locked || was_busy || self.touched || c.busy()) {
+        // Then the draw: its filter, whose motion blur jump looks at its
+        // point at the peak.
+        let (draw, look) = self.filters.draw();
+        self.filter_draw = draw;
+        if let Some(to) = look {
+            c.apply(&CameraOp::LookAt(to), &self.grid);
+        }
+        if !(locked || look.is_some() || was_busy || self.touched || c.busy()) {
             return None;
         }
         self.touched = false;
@@ -1556,6 +1595,9 @@ impl ScriptView for LogicView {
             self.camera.apply(&op, &self.grid);
             self.touched = true;
         }
+        if let Some(op) = filter_op(action, ctx) {
+            self.filters.apply(op);
+        }
     }
 
     fn is_time_frozen(&self) -> bool {
@@ -1563,7 +1605,7 @@ impl ScriptView for LogicView {
     }
 
     fn is_camera_movement_finished(&self) -> bool {
-        !self.camera.busy()
+        self.filters.blur_moves() || !self.camera.busy()
     }
 
     /// `MilesAudioManager::hasMusicTrackCompleted`: the track plays and
