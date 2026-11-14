@@ -5456,6 +5456,9 @@ impl ApplicationHandler for App {
                 let size = self.renderer.as_ref().map(|r| r.size());
                 match (state, size) {
                     (ElementState::Pressed, Some((w, h))) => {
+                        if self.menus.clicks(self.cursor, w as f32, h as f32) {
+                            self.ui_sound("GUIClick");
+                        }
                         let event = self.menus.click(self.cursor, w as f32, h as f32);
                         self.menu_event(event, event_loop);
                     }

@@ -124,6 +124,12 @@ impl PlayAudio {
                 self.counts.voices += 1;
             }
         }
+        self.play_ui();
+        self.engine.end_frame();
+    }
+
+    /// The interface sounds asked for.
+    fn play_ui(&mut self) {
         let ui = std::mem::take(&mut *self.queue.1.lock().unwrap_or_else(|p| p.into_inner()));
         for event in ui {
             // `TheAudio->addAudioEvent` of an event with no position: 2D.
@@ -132,7 +138,6 @@ impl PlayAudio {
                 self.counts.ui += 1;
             }
         }
-        self.engine.end_frame();
     }
 
     /// The scripts' `doSpeechPlay`, `doPlaySoundEffect` and
@@ -155,8 +160,12 @@ impl PlayAudio {
     }
 
     /// While the game is paused: the options' volume changes still reach
-    /// the sounds playing.
+    /// the sounds playing, and the quit menu's buttons click (the audio
+    /// updates with the client, not the logic).
     pub fn idle(&mut self) {
+        if !self.silent {
+            self.play_ui();
+        }
         self.engine.update_volumes();
     }
 

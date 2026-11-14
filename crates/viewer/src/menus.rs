@@ -605,6 +605,23 @@ impl Menus {
         self.settings
     }
 
+    /// Whether a left click at `p` goes down on a push button of the
+    /// topmost layout, which clicks (`GadgetPushButton`'s `GWM_LEFT_DOWN`
+    /// plays `GUIClick`).
+    pub fn clicks(&self, p: [f32; 2], w: f32, h: f32) -> bool {
+        let top = if let Some(popup) = &self.popup {
+            Some(&popup.layout)
+        } else if self.options_open {
+            self.options.as_ref()
+        } else if self.quit_open {
+            self.quit_menu.as_ref()
+        } else {
+            None
+        };
+        top.and_then(|l| l.hit(p, w, h))
+            .is_some_and(|(i, _)| top.is_some_and(|l| l.windows[i].kind == "PUSHBUTTON"))
+    }
+
     /// A left click: the topmost layout's `GBM_SELECTED` (or a slider's
     /// track).
     pub fn click(&mut self, p: [f32; 2], w: f32, h: f32) -> Option<Event> {
@@ -860,5 +877,33 @@ mod tests {
         assert!(!m.is_open());
         assert_eq!(m.escape(true), Some(Event::Pause));
         assert_eq!(m.escape(true), Some(Event::Resume));
+    }
+
+    #[test]
+    fn a_push_button_clicks_as_it_goes_down() {
+        use crate::wnd::{State, Window};
+        let window = |name: &str, kind: &str, rect| Window {
+            name: name.into(),
+            kind: kind.into(),
+            rect,
+            resolution: [800, 600],
+            enabled: true,
+            ..Window::default()
+        };
+        let mut layout = Layout::default();
+        layout.windows = vec![
+            window("Parent", "USER", [0, 0, 800, 600]),
+            window("ButtonReturn", "PUSHBUTTON", [100, 100, 200, 140]),
+            window("Slider", "HORZSLIDER", [100, 200, 200, 220]),
+        ];
+        layout.state = vec![State::default(); 3];
+        let mut m = Menus::new(None);
+        m.quit_menu = Some(layout);
+        // Nothing is up: no click.
+        assert!(!m.clicks([150.0, 120.0], 800.0, 600.0));
+        assert_eq!(m.toggle_quit_menu(), Some(Event::Pause));
+        assert!(m.clicks([150.0, 120.0], 800.0, 600.0));
+        assert!(!m.clicks([150.0, 210.0], 800.0, 600.0));
+        assert!(!m.clicks([10.0, 10.0], 800.0, 600.0));
     }
 }
