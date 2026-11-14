@@ -204,6 +204,44 @@ fn terrain_fs(v: TerrainOut) -> @location(0) vec4<f32> {
     return vec4<f32>(to_target(colour), 1.0);
 }
 
+@group(1) @binding(0) var road_texture: texture_2d<f32>;
+@group(1) @binding(1) var road_sampler: sampler;
+
+struct RoadOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) colour: vec4<f32>,
+    @location(2) world: vec3<f32>,
+};
+
+@vertex
+fn road_vs(
+    @location(0) position: vec3<f32>,
+    @location(1) uv: vec2<f32>,
+    @location(2) colour: vec4<f32>,
+) -> RoadOut {
+    var out: RoadOut;
+    out.clip = g.view_proj * vec4<f32>(position, 1.0);
+    out.uv = uv;
+    out.colour = colour;
+    out.world = position;
+    return out;
+}
+
+// `roadnoise2.pso` (`ST_ROAD_BASE_NOISE12`): the road texture times the
+// cloud texture, the light map and the vertex diffuse, colour and alpha
+// alike (the cloud and light map are opaque), mapped as the terrain maps
+// them; alpha blended over the terrain.
+@fragment
+fn road_fs(v: RoadOut) -> @location(0) vec4<f32> {
+    let t = textureSample(road_texture, road_sampler, v.uv);
+    let noise_uv = v.world.xy * STRETCH_FACTOR;
+    let cloud = textureSample(cloud_texture, cloud_sampler, noise_uv + g.noise.xy);
+    let light_map = textureSample(light_map_texture, light_map_sampler, noise_uv);
+    let c = t * cloud * light_map * v.colour;
+    return vec4<f32>(to_target(c.rgb * shroud_at(v.world, g.shroud)), c.a);
+}
+
 struct BoxOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) colour: vec3<f32>,
@@ -1575,10 +1613,43 @@ impl Renderer {
             ),
             decal_pipeline("decals additive", "sprite_add_fs", additive),
         ];
-        // `RoadShader2Stage`: texture times diffuse, alpha blended over the
-        // terrain, depth tested without writing.
-        let road_pipeline =
-            decal_pipeline("roads", "sprite_alpha_fs", wgpu::BlendState::ALPHA_BLENDING);
+        // `RoadShaderPixelShader`: the terrain's globals, cloud and light
+        // map, and the road type's texture; alpha blended over the terrain,
+        // depth tested without writing.
+        let road_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("roads"),
+            bind_group_layouts: &[&layout, &sprite_texture_layout],
+            push_constant_ranges: &[],
+        });
+        let road_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("roads"),
+            layout: Some(&road_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("road_vs"),
+                compilation_options: Default::default(),
+                buffers: &[wgpu::VertexBufferLayout {
+                    array_stride: DECAL_VERTEX_BYTES,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &decal_attributes,
+                }],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("road_fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: Some(depth_state(false)),
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
         let decal_capacity = 1024;
         let decal_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("decals"),
@@ -2295,12 +2366,12 @@ impl Renderer {
     }
 
     /// The roads, after the terrain and before what lies on it.
-    fn draw_roads(&self, pass: &mut wgpu::RenderPass<'_>) {
+    fn draw_roads(&self, pass: &mut wgpu::RenderPass<'_>, map_group: &wgpu::BindGroup) {
         let Some(buffer) = &self.road_buffer else {
             return;
         };
         pass.set_pipeline(&self.road_pipeline);
-        pass.set_bind_group(0, &self.sprite_globals_group, &[]);
+        pass.set_bind_group(0, map_group, &[]);
         pass.set_vertex_buffer(0, buffer.slice(..));
         for (group, range) in &self.road_draws {
             pass.set_bind_group(1, group, &[]);
@@ -2936,7 +3007,7 @@ impl Renderer {
                 pass.set_vertex_buffer(0, map.terrain_vertices.slice(..));
                 pass.set_index_buffer(map.terrain_indices.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..map.terrain_index_count, 0, 0..1);
-                self.draw_roads(&mut pass);
+                self.draw_roads(&mut pass, &map.bind_group);
                 if self.instance_count > 0 {
                     pass.set_pipeline(&self.box_pipeline);
                     pass.set_vertex_buffer(0, self.cube.slice(..));
