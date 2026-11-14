@@ -28,6 +28,7 @@ mod placement;
 mod play;
 mod play_audio;
 mod power;
+mod profile_args;
 mod radar;
 mod render3d;
 mod responses;
@@ -53,6 +54,11 @@ use std::process::{Child, Command, Stdio};
 
 const USAGE: &str = "\
 Usage:
+  Every mode takes --profile <stock|mod|shockwave|shockwave+classic> and
+  --mod-dir <dir> (or IRON_DUNES_PROFILE and IRON_DUNES_MOD_DIR): the mod's
+  archives (.big or .gib) are read in place in retail load order. A mod
+  directory alone is ShockWave when it holds Shockwave_Lnchr.dat.
+
   iron-dunes-viewer replay <replay.rep> [--out <video.mp4>] [--ppm-dir <dir>]
       [--from <frame>] [--until <frame>] [--every <n>] [--speed <x>] [--scale <px per cell>]
 
@@ -210,7 +216,7 @@ fn parse_context_test(args: &[String]) -> Result<context_test::ContextTestArgs, 
 }
 
 fn parse_args() -> Result<Mode, String> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args = profile_args::strip(std::env::args().skip(1).collect())?;
     match args.first().map(String::as_str) {
         Some("replay") if args.len() >= 2 => parse_replay(&args).map(Mode::Replay),
         Some("watch") if args.len() >= 2 => parse_watch(&args).map(Mode::Watch),

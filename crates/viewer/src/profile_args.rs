@@ -1,0 +1,29 @@
+//! `--profile <stock|mod|shockwave|shockwave+classic>` and `--mod-dir <dir>`,
+//! accepted before or after any mode's own flags. They set
+//! `IRON_DUNES_PROFILE` and `IRON_DUNES_MOD_DIR`, which every
+//! `InstallPaths::from_env` reads, so each file system the viewer opens
+//! (data, models, windows, audio, maps) sees the same game profile.
+
+const FLAGS: [(&str, &str); 2] = [
+    ("--profile", "IRON_DUNES_PROFILE"),
+    ("--mod-dir", "IRON_DUNES_MOD_DIR"),
+];
+
+/// Remove the profile flags from `args`, exporting their values. Call it
+/// before any thread starts.
+pub fn strip(args: Vec<String>) -> Result<Vec<String>, String> {
+    let mut kept = Vec::with_capacity(args.len());
+    let mut iter = args.into_iter();
+    while let Some(arg) = iter.next() {
+        match FLAGS.iter().find(|(flag, _)| *flag == arg) {
+            Some((flag, var)) => {
+                let value = iter.next().ok_or(format!("{flag} needs a value"))?;
+                std::env::set_var(var, value);
+            }
+            None => kept.push(arg),
+        }
+    }
+    // Fail early on a bad profile rather than in the first file system.
+    iron_dunes_tools::headless::profile_from_env().map_err(|e| e.to_string())?;
+    Ok(kept)
+}
