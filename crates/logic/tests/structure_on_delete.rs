@@ -6,9 +6,10 @@
 // target/ini_dump/Data_INI_Object_factionbuilding.ini:4819-4820 and :4854.
 use iron_dunes_core::dict::{Dict, DictValue};
 use iron_dunes_core::random::Random;
+use iron_dunes_data::armor::DAMAGE_TYPE_NAMES;
 use iron_dunes_data::GameData;
 use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::body::BodyGlobals;
+use iron_dunes_logic::body::{attempt_damage_shared, health, BodyGlobals, DamageInfo};
 use iron_dunes_logic::capture::set_team;
 use iron_dunes_logic::destroy::{destroy_object, process_destroy_list};
 use iron_dunes_logic::minefield::MinefieldGlobals;
@@ -96,6 +97,20 @@ Object RadarBunker
   End
   Behavior = RadarUpgrade ModuleTag_02
     TriggeredBy = Upgrade_Radar
+  End
+End
+Object HighlanderTree
+  KindOf = IMMOBILE
+  Body = HighlanderBody ModuleTag_Body
+    MaxHealth = 50.0
+    InitialHealth = 50.0
+  End
+End
+Object TrailRemnant
+  KindOf = NO_COLLIDE UNATTACKABLE IMMOBILE
+  Body = ImmortalBody ModuleTag_Body
+    MaxHealth = 50.0
+    InitialHealth = 50.0
   End
 End
 Object PrisonProbe
@@ -329,6 +344,51 @@ fn capturing_a_disabled_upgraded_power_plant_moves_no_power() {
         assert!(upgrade_executed(list, plant));
     });
 }
+
+// `HighlanderBody::attemptDamage` writes its one-hit-point bound into the
+// caller's damage info, which a particle cannon pulse hands to every object
+// in range in turn (retail d5-infantry-2v2-island frame 22746: a palm tree
+// at one hit point leaves nothing of the pulse for the remnants after it).
+#[test]
+fn a_highlander_body_binds_a_shared_damage_info_for_later_victims() {
+    with_game(|list, ctx| {
+        let team = ctx.players.players[1].default_team.unwrap();
+        let tree = spawn(list, ctx, b"HighlanderTree", team);
+        let remnant = spawn(list, ctx, b"TrailRemnant", team);
+        let beam = DAMAGE_TYPE_NAMES
+            .iter()
+            .position(|&name| name == "PARTICLE_BEAM")
+            .unwrap();
+        let pulse = || DamageInfo {
+            damage_type: beam,
+            death_type: 0,
+            source: None,
+            amount: 100.0,
+            kill: false,
+            status_type: 0,
+        };
+
+        // 50 health binds the pulse to 49: the tree keeps one hit point and
+        // the remnant takes the 49 its immortal body leaves at one.
+        let mut info = pulse();
+        attempt_damage_shared(list, ctx, tree, &mut info).unwrap();
+        assert_eq!(info.amount, 49.0);
+        assert_eq!(health(&list.objects[tree]), 1.0);
+        attempt_damage_shared(list, ctx, remnant, &mut info).unwrap();
+        assert_eq!(info.amount, 49.0);
+        assert_eq!(health(&list.objects[remnant]), 1.0);
+
+        // At one hit point the tree binds the next pulse to nothing, so a
+        // fresh remnant after it is left alone.
+        let fresh = spawn(list, ctx, b"TrailRemnant", team);
+        let mut info = pulse();
+        attempt_damage_shared(list, ctx, tree, &mut info).unwrap();
+        assert_eq!(info.amount, 0.0);
+        attempt_damage_shared(list, ctx, fresh, &mut info).unwrap();
+        assert_eq!(health(&list.objects[fresh]), 50.0);
+    });
+}
+
 #[test]
 fn an_unupgraded_power_plant_destroys_cleanly() {
     with_game(|list, ctx| {

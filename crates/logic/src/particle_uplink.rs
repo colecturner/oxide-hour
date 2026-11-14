@@ -9,7 +9,7 @@
 //! state, arming, target movement and damage are here.
 
 use crate::art::condition_bit;
-use crate::body::{attempt_damage, DamageInfo};
+use crate::body::{attempt_damage_shared, DamageInfo};
 use crate::module::ModuleState;
 use crate::object::{
     new_object, set_position, NewObjectContext, ObjectList, OBJECT_STATUS_UNDER_CONSTRUCTION,
@@ -817,7 +817,7 @@ pub(crate) fn update(
                     let total_firing_seconds = data.total_firing_frames / LOGIC_FRAMES_PER_SECOND;
                     let damage_per_pulse = total_firing_seconds as f32 * data.damage_per_second
                         / data.total_damage_pulses as f32;
-                    let info = DamageInfo {
+                    let mut info = DamageInfo {
                         damage_type: data.damage_type,
                         death_type: data.death_type,
                         source: Some(object),
@@ -830,8 +830,12 @@ pub(crate) fn update(
                         objects_in_range_of_position(list, position, damage_radius, |other| {
                             Ok(!list.objects[other].effectively_dead)
                         })?;
+                    // One damage info serves every victim, so a highlander
+                    // or undead body's bound carries on to those after it
+                    // (retail d5-infantry-2v2-island frame 22746: a palm
+                    // tree at one hit point zeroes the pulse for the rest).
                     for target in targets {
-                        attempt_damage(list, ctx, target, &info)?;
+                        attempt_damage_shared(list, ctx, target, &mut info)?;
                     }
                 }
                 if !data.damage_pulse_remnant_object_name.is_empty() {

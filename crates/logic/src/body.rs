@@ -900,6 +900,75 @@ pub fn attempt_damage(
     attempt_damage_reporting(list, ctx, object, info).map(drop)
 }
 
+/// [`attempt_damage`] through a `DamageInfo` the caller goes on using for
+/// further victims. `HighlanderBody::attemptDamage` and
+/// `UndeadBody::attemptDamage` bind the damage by writing it into the
+/// caller's `damageInfo->in.m_amount` before `ActiveBody::attemptDamage`
+/// runs, so a loop that hands one damage info to every object in range
+/// passes the bound amount on to the victims after it
+/// (`HighlanderBody.cpp` attemptDamage; retail 0x6ce5f0 stores it at
+/// `[damageInfo+0x24]`; `reference/checkouts/ea/GeneralsMD/.../Body/
+/// UndeadBody.cpp:78-91`). A hive's slaves are not followed here.
+pub fn attempt_damage_shared(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    info: &mut DamageInfo,
+) -> io::Result<()> {
+    let bound = bound_damage_amount(list, ctx, object, info);
+    attempt_damage(list, ctx, object, info)?;
+    info.amount = bound;
+    Ok(())
+}
+
+/// The `in.m_amount` a body's own `attemptDamage` leaves in the damage info
+/// it was given, from its health before the damage.
+fn bound_damage_amount(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    info: &DamageInfo,
+) -> f32 {
+    let o = &list.objects[object];
+    let Some(module) = o.body else {
+        return info.amount;
+    };
+    let crate::module::ModuleKind::Behavior(i) = o.modules[module].kind else {
+        return info.amount;
+    };
+    let ModuleState::ActiveBody(state) = &o.modules[module].state else {
+        return info.amount;
+    };
+    let name = ctx.things.templates[o.template].behavior_modules[i]
+        .name
+        .as_slice();
+    let type_name = DAMAGE_TYPE_NAMES[info.damage_type];
+    if type_name == "UNRESISTABLE" {
+        return info.amount;
+    }
+    match name {
+        b"HighlanderBody" => info.amount.min(state.current_health - 1.0),
+        b"UndeadBody" => {
+            let health_damaging = !matches!(
+                type_name,
+                "STATUS"
+                    | "SUBDUAL_MISSILE"
+                    | "SUBDUAL_VEHICLE"
+                    | "SUBDUAL_BUILDING"
+                    | "SUBDUAL_UNRESISTABLE"
+                    | "KILL_PILOT"
+                    | "KILL_GARRISONED"
+            );
+            if !state.is_second_life && info.amount >= state.current_health && health_damaging {
+                info.amount.min(state.current_health - 1.0)
+            } else {
+                info.amount
+            }
+        }
+        _ => info.amount,
+    }
+}
+
 /// [`attempt_damage`], with what it dealt. `UndeadBody::attemptDamage`:
 /// on its first life, health-damaging damage (healing counts) other than
 /// unresistable that would kill it leaves it a hit point, and once taken

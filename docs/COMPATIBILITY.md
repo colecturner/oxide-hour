@@ -9521,6 +9521,25 @@ validation are not ported.
      `capturing_an_upgraded_power_plant_moves_its_bonus_too` and
      `capturing_a_disabled_upgraded_power_plant_moves_no_power`. **e6 now
      matches the whole replay (25366 frames).**
+317. **d5 22747: Highlander and Undead bodies bind a shared DamageInfo.**
+     `HighlanderBody::attemptDamage` (retail 0x6ce5f0) writes `min(amount,
+     health-1)` into the caller's `damageInfo->in.m_amount` (`[edi+0x24]`)
+     before `ActiveBody::attemptDamage`. UndeadBody.cpp:78-91 does the same.
+     ParticleUplinkCannonUpdate's pulse loop
+     (ea-ParticleUplinkCannonUpdate.cpp:663-671) reuses one damage info for
+     every victim. At 22746, palm tree 254 (HighlanderBody) at 1 hp zeroed
+     the pulse for the remnants after it. Retail evidence: an attemptDamage
+     hook at 0x6cc5b0 shows in.m_amount going 100 → 49 (tree at 50 hp, frame
+     22737) and 100 → 0 (tree at 1 hp, frame 22746) after victim 254. Code:
+     new body.rs `attempt_damage_shared` (with `bound_damage_amount`), used
+     by the uplink pulse. Test: structure_on_delete.rs
+     `a_highlander_body_binds_a_shared_damage_info_for_later_victims`. **d5
+     now matches the whole replay.** Not done: other loops that reuse one
+     DamageInfo may need the same helper. In the original, these are
+     StickyBombUpdate:265, FirestormDynamicGeometryInfoUpdate:257,
+     OpenContain:1451, NeutronMissileSlowDeathUpdate:366 and
+     TerrainLogic:2389. Weapon.cpp resets the amount for each victim, so it
+     is fine. A hive's slaves are not followed by the helper either.
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from
