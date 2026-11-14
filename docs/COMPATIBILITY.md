@@ -9625,6 +9625,17 @@ validation are not ported.
      `a_skirmish_ai_caps_its_structure_timer_at_three_seconds`, covering
      both the skirmish (90) and campaign (149) cases. On its own this did
      not move e3, and nothing regressed.
+324. **`FirestormDynamicGeometryInfoUpdate::doDamageScan` hands one
+     DamageInfo to every victim** (retail 0x68bbb9-0x68bc55: one info set
+     before the scan), so a Highlander or Undead body's bound carries to the
+     victims after it. The scan now uses `attempt_damage_shared`
+     (frame_updates.rs). Test: dynamic_geometry_firestorm.rs
+     `a_highlander_in_a_firestorm_binds_the_damage_for_later_victims`. Audit
+     of the other shared-DamageInfo loops: StickyBombUpdate,
+     NeutronMissileSlowDeathUpdate, TerrainLogic,
+     OpenContain::processDamageToContained, WaveGuide, Railroad, MissileAI,
+     Physics fall, GameLogicDispatch and Weapon.cpp set the amount for each
+     victim or use a new info, so they need no change.
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from

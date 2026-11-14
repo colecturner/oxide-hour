@@ -659,23 +659,23 @@ fn do_firestorm_damage_scan(
         crate::partition::objects_in_range_of_position_2d(list, position, bounding_circle, |_| {
             Ok(true)
         })?;
+    // One damage info, set before the scan, serves every victim (retail
+    // 0x68bbb9-0x68bc55: the loop only passes `&damageInfo` to
+    // `Object::attemptDamage`), so a highlander or undead body's bound
+    // carries on to those after it.
+    let mut info = DamageInfo {
+        damage_type,
+        death_type,
+        source: Some(object),
+        amount: data.damage_amount,
+        kill: false,
+        status_type: 0,
+    };
     for other in targets {
         if list.objects[other].position[2] > position[2] + data.max_height_for_damage {
             continue;
         }
-        body::attempt_damage(
-            list,
-            ctx,
-            other,
-            &DamageInfo {
-                damage_type,
-                death_type,
-                source: Some(object),
-                amount: data.damage_amount,
-                kill: false,
-                status_type: 0,
-            },
-        )?;
+        body::attempt_damage_shared(list, ctx, other, &mut info)?;
     }
     Ok(())
 }

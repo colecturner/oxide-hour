@@ -58,6 +58,16 @@ Object Pulsing
   GeometryMinorRadius = 1
   GeometryHeight = 1
 End
+Object Tree
+  KindOf = IMMOBILE
+  Body = HighlanderBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 1
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 4
+  GeometryHeight = 8
+End
 Object Victim
   KindOf = VEHICLE
   Body = ActiveBody ModuleTag_Body
@@ -188,6 +198,24 @@ fn a_firestorm_grows_its_cylinder_and_burns_what_it_covers_on_its_damage_frames(
         assert_eq!(geometry.major_radius, 30.0);
         assert_eq!(geometry.minor_radius, 30.0);
         assert_eq!(geometry.height, 40.0);
+    });
+}
+
+// `doDamageScan` sets one damage info before the scan and hands it to every
+// object in range (retail 0x68bbb9-0x68bc55), so a highlander body at one
+// hit point, which binds the amount to nothing, spares the victims scanned
+// after it. The scan order is the partition's: here the tree comes first.
+#[test]
+fn a_highlander_in_a_firestorm_binds_the_damage_for_later_victims() {
+    with_game(|list, ctx| {
+        let _firestorm = spawn(list, ctx, b"Firestorm", [200.0, 200.0, 0.0]);
+        let near = spawn(list, ctx, b"Victim", [205.0, 200.0, 0.0]);
+        let tree = spawn(list, ctx, b"Tree", [212.0, 200.0, 0.0]);
+        partition::update(list, ctx).unwrap();
+
+        run_until(list, ctx, 16);
+        assert_eq!(health(&list.objects[tree]), 1.0);
+        assert_eq!(health(&list.objects[near]), 100.0);
     });
 }
 
