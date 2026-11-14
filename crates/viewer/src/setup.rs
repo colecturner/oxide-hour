@@ -19,7 +19,8 @@
 //! logic resolves the random sides, colours and start positions. Retail
 //! slides its menus in and out; this one swaps them at once. The options
 //! and the exit's confirmation are `menus.rs`'s. The main menu's other
-//! entries (multiplayer, replays, credits, custom missions) are greyed,
+//! entries (replays, credits, custom missions) are greyed
+//! (multiplayer is LAN only, `lan_shell`),
 //! the player's name is the machine's and the battle honors stay at zero.
 //!
 //! A campaign (`ButtonUSA`, `ButtonGLA`, `ButtonChina`) sets
@@ -34,6 +35,8 @@
 //! `GWM_LEFT_DOWN`), a combo box's (its `GWM_LEFT_UP`), and the general
 //! select's announcer, `GUILogoMouseOver` over another general and the
 //! chosen general's preview.
+
+pub(crate) mod lan_shell;
 
 use crate::campaign::Campaigns;
 use crate::controlbar::ImageLoader;
@@ -88,6 +91,8 @@ pub struct Choice {
     pub fps: u32,
     /// A single player mission, which plays in place of the skirmish.
     pub campaign: Option<CampaignGame>,
+    /// A LAN game: the lobby's start, for the game network.
+    pub lan: Option<Box<iron_dunes_net::lan::api::LanGameStart>>,
 }
 
 /// What a click or key asks for.
@@ -127,6 +132,8 @@ pub enum Screen {
     MapSelect,
     /// `ChallengeMenu.wnd`.
     Challenge,
+    /// The multiplayer drop-down and the LAN screens (`lan_shell`).
+    Lan(lan_shell::LanScreen),
 }
 
 /// `NUM_GENERALS`.
@@ -245,6 +252,8 @@ pub struct Setup {
     /// A single player game's load screen, while its map loads, and the
     /// movie it would have played.
     load_screen: Option<(Layout, String)>,
+    /// The LAN lobby and its screens.
+    lan: lan_shell::LanShell,
 }
 
 /// `MainMenuInit`'s hidden windows: the drop-downs but the main one,
@@ -286,12 +295,7 @@ const MAIN_HIDDEN: [&str; 32] = [
 ];
 
 /// The main menu's entries this port does not have.
-const MAIN_UNAVAILABLE: [&str; 4] = [
-    "ButtonMultiplayer",
-    "ButtonLoadReplay",
-    "ButtonCredits",
-    "ButtonCustomMission",
-];
+const MAIN_UNAVAILABLE: [&str; 3] = ["ButtonLoadReplay", "ButtonCredits", "ButtonCustomMission"];
 
 /// `PopulatePlayerTemplateComboBox`'s factions: every template with a
 /// starting building whose general is not locked, one per side, named
@@ -551,6 +555,7 @@ impl Setup {
             intro_audio: None,
             sounds: Vec::new(),
             load_screen: None,
+            lan: lan_shell::LanShell::default(),
         };
         setup.init_main();
         setup.init_options();
@@ -864,6 +869,7 @@ impl Setup {
             }
         }
         self.sync_challenge();
+        self.sync_lan();
     }
 
     /// `ChallengeMenuInit`'s and the callbacks' state of the general
@@ -1004,6 +1010,7 @@ impl Setup {
             },
             fps: self.default_fps.max(15) as u32,
             campaign: Some(game.clone()),
+            lan: None,
         };
         self.starting = true;
         self.campaign_load_screen(&game);
@@ -1160,6 +1167,7 @@ impl Setup {
             Screen::Challenge => "setup-challenge",
             Screen::Options => "setup-options",
             Screen::MapSelect => "setup-maps",
+            Screen::Lan(_) => "setup-lan",
         }
     }
 
@@ -1200,6 +1208,7 @@ impl Setup {
             },
             fps: fps as u32,
             campaign: None,
+            lan: None,
         })
     }
 
@@ -1277,6 +1286,7 @@ impl Setup {
             Screen::Options => self.options.as_ref(),
             Screen::MapSelect => self.map_select.as_ref(),
             Screen::Challenge => self.challenge.as_ref(),
+            Screen::Lan(s) => self.lan_layout(s),
         }
     }
 
@@ -1286,6 +1296,7 @@ impl Setup {
             Screen::Options => self.options.as_mut(),
             Screen::MapSelect => self.map_select.as_mut(),
             Screen::Challenge => self.challenge.as_mut(),
+            Screen::Lan(s) => self.lan_layout_mut(s),
         }
     }
 
@@ -1353,6 +1364,10 @@ impl Setup {
         let action = match (self.screen, name.as_str()) {
             (Screen::Main { .. }, "ButtonSinglePlayer") => {
                 self.screen = Screen::Main { single: true };
+                None
+            }
+            (Screen::Main { .. }, "ButtonMultiplayer") => {
+                self.screen = Screen::Lan(lan_shell::LanScreen::Multi);
                 None
             }
             (Screen::Main { .. }, "ButtonSingleBack") => {
@@ -1447,6 +1462,7 @@ impl Setup {
                 self.screen = Screen::Options;
                 None
             }
+            (Screen::Lan(s), name) => self.lan_click(s, name, row),
             _ => None,
         };
         self.sync();
@@ -1539,6 +1555,9 @@ impl Setup {
                 .and_then(|n| n.parse::<usize>().ok())
                 .filter(|&n| n < MAX_SLOTS)
         };
+        if let Screen::Lan(_) = self.screen {
+            return self.lan_combo_selected(name, item, value);
+        }
         let value = value.unwrap_or(item as i32);
         if name == "ComboBoxStartingCash" {
             self.cash_choice = item.min(self.cash.len().saturating_sub(1));
@@ -1619,6 +1638,7 @@ impl Setup {
                 None
             }
             Screen::Challenge => self.play_challenge(),
+            Screen::Lan(_) => None,
         }
     }
 
@@ -1650,6 +1670,7 @@ impl Setup {
                 self.screen = Screen::Options;
             }
             Screen::Main { single: false } => return Some(Action::Quit),
+            Screen::Lan(s) => self.lan_escape(s),
         }
         self.sync();
         None

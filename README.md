@@ -201,6 +201,30 @@ A directory holding `Shockwave_Lnchr.dat` is recognised as ShockWave, and
 mode and tool takes the same options (or `IRON_DUNES_MOD_DIR` and
 `IRON_DUNES_PROFILE`); without them the stock game loads exactly as before.
 
+## LAN play
+
+The `iron-dunes-net` crate ports retail's LAN stack (the 0xFADE-obfuscated UDP
+packets, the lobby, lockstep with run-ahead and the logic CRC exchange) and
+the viewer's Multiplayer, then Network, then LAN lobby menus drive it. Two
+players on one network each run the viewer; the lobby listens on UDP 8086, so
+allow it through the firewall. The host refuses a joiner whose build or
+INI checksum differs. A logic CRC mismatch shows "DESYNC DETECTED AT FRAME N"
+on both peers; the game keeps running, as in retail. Recovery from a desync,
+lag tolerance and reconnecting are not done, and the lobby has no chat or
+name entry yet.
+
+```sh
+iron-dunes-viewer play --lan-name Alice            # one machine
+iron-dunes-viewer play --lan-name Bob              # the other
+```
+
+`--lan-ip ADDR` picks the interface when it is not detected, and
+`--lan-loopback` lets two viewers on one machine find each other, for
+example `--lan-loopback --lan-ip 127.0.0.1 --lan-name A` and
+`--lan-loopback --lan-ip 127.0.0.2 --lan-name B`. Without a display,
+`iron-dunes-tools lan-selftest` runs two bot peers over loopback and checks
+that their CRC histories match; it is also the `lan_two_peer` test.
+
 ## Layout
 
 | Crate | Contents |

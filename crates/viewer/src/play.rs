@@ -181,6 +181,8 @@ pub struct PlayArgs {
     pub campaign: Option<CampaignGame>,
     /// Logic frames a second: the shell's game speed, else 30.
     pub fps: u32,
+    /// A LAN game (the shell's lobby start), played over the game network.
+    pub lan: Option<Box<iron_dunes_net::lan::api::LanGameStart>>,
 }
 
 impl PlayArgs {
@@ -1543,7 +1545,10 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
             1.0 / (f64::from(args.fps.max(1)) * f64::from(speed) * f64::from(multiplier)),
         );
         let now = Instant::now();
-        if due > now {
+        if args.lan.is_some() {
+            // The LAN game network paces the frames.
+            due = now;
+        } else if due > now {
             std::thread::sleep(due - now);
         } else if now - due > Duration::from_millis(250) {
             due = now - Duration::from_millis(250);
@@ -1679,6 +1684,10 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
         Ok(true)
     };
     let summary = match (&args.campaign, &args.skirmish) {
+        (None, Some(_)) if args.lan.is_some() => {
+            let start = args.lan.as_deref().expect("LAN start");
+            crate::setup::lan_shell::run_lan(&paths, start, on_frame)
+        }
         (Some(game), _) => run_campaign_game(&paths, game, on_frame),
         (None, Some(game)) => run_skirmish_game(&paths, game, on_frame),
         (None, None) => run_skirmish_with(&paths, &options, &args.game_setup, on_frame),
@@ -4721,6 +4730,15 @@ impl App {
         let cursor = if menus_up { [-1.0, -1.0] } else { self.cursor };
         setup.draw(&mut frame, w as f32, h as f32, cursor);
         lock(&self.shared.shell_sounds).append(&mut setup.sounds);
+        // The LAN lobby polls each shell tick, and keeps the shell drawing.
+        if let Some(crate::setup::Action::Start(choice)) = setup.lan_tick() {
+            *lock(&self.shared.setup) = Some(*choice);
+        }
+        if setup.in_lan() {
+            if let Some(window) = &self.window {
+                window.request_redraw();
+            }
+        }
         self.menus.draw(&mut frame, w as f32, h as f32, self.cursor);
         *lock(&hud.frame) = frame;
         let scripted = self.autotest.is_some() || self.game.is_some() || self.end_check;
@@ -4992,7 +5010,11 @@ impl App {
             for (id, texture) in self.menus.take_hud_textures() {
                 hud.add_texture(id, &texture);
             }
-            let frame = self.hud_frame(&view, &view_proj, hud.srgb());
+            let mut frame = self.hud_frame(&view, &view_proj, hud.srgb());
+            if let Some(renderer) = &self.renderer {
+                let (w, h) = renderer.size();
+                crate::setup::lan_shell::draw_desync(&mut frame, w as f32, h as f32);
+            }
             *lock(&hud.frame) = frame;
         }
         let capture = self.capture.clone();
@@ -5824,6 +5846,7 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
                         let game = lock(&shared.restart_game).take();
                         if let Some(game) = game {
                             args.campaign = None;
+                            args.lan = None;
                             args.skirmish = Some(Box::new(game));
                             match run_chain(&mut args, &shared, &proxy) {
                                 Ok(summary) => played.push(summary),
@@ -5867,6 +5890,7 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
                         Some(String::from_utf8_lossy(&choice.game.game_info.map).into_owned());
                     args.fps = choice.fps;
                     args.campaign = choice.campaign;
+                    args.lan = choice.lan;
                     args.skirmish = Some(Box::new(choice.game));
                     match run_chain(&mut args, &shared, &proxy) {
                         Ok(summary) => played.push(summary),

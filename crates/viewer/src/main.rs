@@ -123,6 +123,7 @@ and prints each second's peak and RMS level. --live also plays it.
       [--debug-kill-enemy <frame>] [--generals-shot <frame>]
       [--no-audio] [--no-music] [--audio-wav <file.wav>]
       [--record <file.mp4> [--record-frames <a-b,c-d...>]]
+      [--lan-name <name>] [--lan-ip <A.B.C.D>] [--lan-loopback]
   iron-dunes-viewer play --campaign <USA|GLA|China|CHALLENGE_n>[:<mission>]
       [--general <n>] [--difficulty easy|normal|hard] [options as above]
   iron-dunes-viewer play --list-maps
@@ -263,6 +264,7 @@ fn parse_play(args: &[String]) -> Result<play::PlayArgs, String> {
         skirmish: None,
         campaign: None,
         fps: 30,
+        lan: None,
     };
     let mut campaign: Option<(String, usize)> = None;
     let mut general = None;
@@ -276,6 +278,12 @@ fn parse_play(args: &[String]) -> Result<play::PlayArgs, String> {
         if args[i] == "--no-audio" {
             parsed.audio = false;
             i += 1;
+            continue;
+        }
+        // The LAN lobby's name and address; they open the shell.
+        if let Some(taken) = setup::lan_shell::parse_arg(args, i)? {
+            parsed.setup = true;
+            i += taken;
             continue;
         }
         if args[i] == "--no-music" {
