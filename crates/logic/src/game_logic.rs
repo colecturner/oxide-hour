@@ -796,6 +796,10 @@ pub fn place_map_objects(
         let position = [x, y, z + ground_height(terrain, x, y)];
         Ok((position, normalize_angle(object.angle)?))
     };
+    // The client's road buffer reads the road points as the map loads.
+    if let Some(art) = ctx.art {
+        art.borrow_mut().road_points = crate::art::road_point_pairs(objects);
+    }
     // The terrain logic's newMap, through the client's bridge buffer,
     // adds the bridges the terrain loaded.
     if let Some(terrain) = terrain {

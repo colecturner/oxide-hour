@@ -25,6 +25,7 @@ use iron_dunes_data::module::{
 };
 use iron_dunes_data::thing::WEAPON_SET_NAMES;
 use iron_dunes_formats::w3d::{self, HLod, Hierarchy, Item, MotionChannel, Pivot, W3D_VERSION_3_0};
+use iron_dunes_map::map_object::{MapObject, FLAG_ROAD_POINT1, FLAG_ROAD_POINT2};
 use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::sync::OnceLock;
@@ -1107,6 +1108,27 @@ fn other_animations(data: &[u8]) -> HashMap<Vec<u8>, VecDeque<OtherAnimation>> {
 /// Reads a file by name from the game's file system, if it is there.
 pub type Loader = dyn FnMut(&[u8]) -> io::Result<Option<Vec<u8>>>;
 
+/// `W3DRoadBuffer::addMapObjects`' walk of the map objects: a
+/// `FLAG_ROAD_POINT1` object pairs with the object after it if that one
+/// is a `FLAG_ROAD_POINT2`; the last object ends the walk.
+pub fn road_point_pairs(objects: &[MapObject]) -> Vec<(MapObject, MapObject)> {
+    let mut pairs = Vec::new();
+    let mut i = 0;
+    while i < objects.len() {
+        if objects[i].flags & FLAG_ROAD_POINT1 != 0 {
+            let Some(second) = objects.get(i + 1) else {
+                break;
+            };
+            if second.flags & FLAG_ROAD_POINT2 != 0 {
+                pairs.push((objects[i].clone(), second.clone()));
+                i += 1;
+            }
+        }
+        i += 1;
+    }
+    pairs
+}
+
 /// What the asset manager has loaded: HLods and hierarchy trees by name
 /// (its prototypes; the first of a name wins), and the files it has
 /// tried. `load` reads `Art\W3D\<name>` from the file system, if there.
@@ -1122,6 +1144,11 @@ pub struct ArtLibrary {
     /// (the map's world dictionary may), each if models are forced to
     /// follow it. See [`time_and_weather`].
     pub time_and_weather: u128,
+    /// The map's road segments for the client's road buffer: each
+    /// `FLAG_ROAD_POINT1` map object with the `FLAG_ROAD_POINT2` object
+    /// after it, in map order (`W3DRoadBuffer::addMapObjects` walks the
+    /// map object list for them). [`road_point_pairs`] makes them.
+    pub road_points: Vec<(MapObject, MapObject)>,
     tried: HashMap<Vec<u8>, ()>,
     hlods: HashMap<Vec<u8>, HLod>,
     trees: HashMap<Vec<u8>, Hierarchy>,
@@ -1151,6 +1178,7 @@ impl ArtLibrary {
             anims: HashMap::new(),
             standard_public_bones: Vec::new(),
             time_and_weather: 0,
+            road_points: Vec::new(),
             tried: HashMap::new(),
             hlods: HashMap::new(),
             trees: HashMap::new(),
