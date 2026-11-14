@@ -185,6 +185,22 @@ whichever is installed; without either, nothing is heard. The sounds of a
 replay can be mixed and played the same way with `watch3d --audio` and
 `audio-render`.
 
+## Playing ShockWave
+
+Iron Dunes can run the ShockWave 1.2 data mod for Zero Hour 1.04, read in
+place: it never copies, renames or writes anything in either installation.
+You need your own installed copy of ShockWave 1.2, which is not included.
+Point the viewer at its directory:
+
+```sh
+iron-dunes-viewer --mod-dir PATH/TO/ShockWave play
+```
+
+A directory holding `Shockwave_Lnchr.dat` is recognised as ShockWave, and
+`--profile shockwave+classic` adds the Classic Cameos archives. Every viewer
+mode and tool takes the same options (or `IRON_DUNES_MOD_DIR` and
+`IRON_DUNES_PROFILE`); without them the stock game loads exactly as before.
+
 ## Layout
 
 | Crate | Contents |
