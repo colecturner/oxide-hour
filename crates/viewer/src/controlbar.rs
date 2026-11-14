@@ -1055,9 +1055,12 @@ pub fn draw_queue_in(frame: &mut HudFrame, bar: &Bar, layout: &Layout) {
             None => frame.text(qx + 2.0, qy + 3.0, 1.0, &fit(&item.label, 7), [0.9; 4]),
         }
         if i == 0 {
-            // The head of the queue's clock over what is left to build.
-            let left = (1.0 - item.percent / 100.0).clamp(0.0, 1.0);
-            frame.rect(qx, qy, qw, qh * left, [0.0, 0.0, 0.0, 160.0 / 255.0]);
+            // `updateContextCommand`: `GadgetButtonDrawInverseClock` over
+            // `ButtonQueue01` with the percent complete (an `Int`, the
+            // `Real` truncated), `drawRemainingRectClock` in
+            // `BuildUpClockColor`.
+            let percent = item.percent as i32;
+            frame.remaining_rect_clock(*r, percent, [0.0, 0.0, 0.0, 160.0 / 255.0]);
         }
     }
 }
