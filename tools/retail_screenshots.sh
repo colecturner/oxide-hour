@@ -162,7 +162,7 @@ LIMIT=${IRON_DUNES_ORACLE_TIMEOUT:-1800}
 (
   t=0
   until tr -d '\r' 2>/dev/null < DebugLogFile_Instance02.txt |
-    grep -q "Appended Playback CRC on frame $((LAST + EVERY)):" || [ $t -ge "$LIMIT" ]; do
+    grep "Appended Playback CRC on frame $((LAST + EVERY)):" > /dev/null || [ $t -ge "$LIMIT" ]; do
     sleep 2
     t=$((t + 2))
   done

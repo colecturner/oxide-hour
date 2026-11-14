@@ -51,13 +51,14 @@ def hud_mask(width, height):
     """Retail's HUD at 1024x768, scaled to other sizes: the control bar
     along the bottom, the replay's counters and the previous shot's
     "Screen Captured" message along the top, and the observer's player
-    list at the left. (Retail draws the 3D view only in the top 80% of the
-    screen while the control bar shows; the bar covers the rest.)"""
+    list at the left (room for eight players). (Retail draws the 3D view
+    only in the top 80% of the screen while the control bar shows; the bar
+    covers the rest.)"""
     sx, sy = width / 1024.0, height / 768.0
     rects = [
         (0, 528, 1024, 768),
         (0, 0, 1024, 34),
-        (0, 366, 215, 402),
+        (0, 300, 215, 470),
     ]
     return [
         (int(x0 * sx), int(y0 * sy), int(x1 * sx + 0.999), int(y1 * sy + 0.999))
