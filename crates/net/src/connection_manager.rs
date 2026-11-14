@@ -1,0 +1,2380 @@
+//! A port of `ConnectionManager.cpp` and `DisconnectManager.cpp`: the
+//! per-peer lockstep engine. It turns local game messages into net
+//! commands for an execution frame, routes every command through the
+//! packet router (slot 0 unless it leaves), acks and relays what arrives,
+//! counts each player's commands per frame, and says when a frame has
+//! every player's commands.
+//!
+//! What retail reads from globals is explicit state here:
+//! - `TheGameLogic->getFrame()` and `timeGetTime()` are the
+//!   [`ConnectionManager::set_clock`] values the facade sets before each
+//!   call;
+//! - `TheDisplay->getAverageFPS()` is [`ConnectionManager::set_display_fps`];
+//! - `TheGlobalData`'s network values are a [`NetworkTiming`];
+//! - `GenerateNextCommandID`'s static counter is one
+//!   [`CommandIdGenerator`] per peer;
+//! - deviation: the function-local statics of `updateRunAhead`
+//!   (`lasttimesent`) and `doKeepAlive` (`nextIndex`, `startTime`) are
+//!   per-instance fields, reset with each new connection manager (each
+//!   `Network::init`, so each game). Retail keeps them for the life of the
+//!   process, so a second game in one session starts with the previous
+//!   game's timers; here several peers can live in one process and every
+//!   game starts as retail's first game does;
+//! - `GameSlot::lastFrameInGame` is mirrored from the game info at
+//!   `parseUserList` and kept live through
+//!   [`ConnectionCore::set_slot_last_frame_in_game`];
+//! - the network's `m_runAhead` and `m_lastExecutionFrame` live here,
+//!   because the disconnect manager's `sendPlayerDestruct` asks
+//!   `TheNetwork->getExecutionFrame()`;
+//! - everything retail shows in the UI, plays as sound, writes to disk or
+//!   hands to `TheGameLogic` outside the frame's command list is a
+//!   [`NetEvent`] for the caller to drain with
+//!   [`ConnectionManager::take_events`].
+//!
+//! The disconnect manager is ported in full except for the GameSpy ping
+//! servers (`ThePinger`), which only feed disconnect blame statistics; the
+//! disconnect menu's calls become [`NetEvent`]s. Its state is a separate
+//! [`DisconnectManager`] so that phase 2 (lag tolerance, reconnect, desync
+//! recovery) can build on it.
+
+use std::collections::BTreeMap;
+
+use iron_dunes_formats::game_info::GameInfo;
+
+use crate::command::{
+    command_requires_ack, command_requires_direct_send, CommandIdGenerator, GameMessage,
+    NetCommandBody, NetCommandMsg, NetCommandType, PlayerLeaveCode, SharedCommand, MAX_SLOTS,
+};
+use crate::command_list::{NetCommandList, NetCommandRef, NetCommandWrapperList};
+use crate::connection::{Connection, User};
+use crate::frame_data::{
+    FrameDataManager, FrameDataReturnType, FRAMES_TO_KEEP, MAX_FRAMES_AHEAD, MIN_RUNAHEAD,
+};
+use crate::frame_metrics::{FrameMetrics, NetMillis, NetworkTiming};
+use crate::packet::NetPacket;
+use crate::transport::{Transport, TransportMessage};
+
+/// A slot value retail stores as `UnsignedInt` -1 ("no slot").
+pub const NO_SLOT: u32 = u32::MAX;
+
+/// `1 << slot` as an x86 `shl` computes it (the count is masked to five
+/// bits), truncated to the `UnsignedByte` relay mask.
+fn bit(slot: u32) -> u8 {
+    1u32.wrapping_shl(slot) as u8
+}
+
+/// Something retail shows, logs, plays or hands to another subsystem.
+#[derive(Debug, Clone, PartialEq)]
+pub enum NetEvent {
+    /// `processChat`: a chat line. Retail shows it when `player_mask`
+    /// contains the local slot and observer/mute rules allow.
+    Chat {
+        from_slot: u32,
+        name: Vec<u16>,
+        text: Vec<u16>,
+        player_mask: i32,
+    },
+    /// `processDisconnectChat`: a line for the disconnect screen.
+    DisconnectChat {
+        from_slot: u32,
+        name: Vec<u16>,
+        text: Vec<u16>,
+    },
+    /// `disconnectPlayer`: "Network:PlayerLeftGame" and its sound.
+    PlayerLeftGame { slot: u32, name: Vec<u16> },
+    /// `GameSlot::setLastFrameInGame`.
+    SlotLastFrameInGame { slot: u32, frame: u32 },
+    /// `GameSlot::markAsDisconnected` (and `TheRecorder->logPlayerDisconnect`).
+    SlotDisconnected { slot: u32 },
+    /// `TheGameLogic->processProgress`.
+    LoadProgress { slot: u32, percentage: u8 },
+    /// `TheGameLogic->processProgressComplete`.
+    LoadComplete { slot: u32 },
+    /// `TheGameLogic->timeOutGameStart`.
+    TimeOutGameStart,
+    /// `processFile`: retail writes the data to the real path of
+    /// `portable_filename`.
+    FileReceived {
+        from_slot: u32,
+        portable_filename: Vec<u8>,
+        data: Vec<u8>,
+    },
+    /// `TheDisconnectMenu->showScreen`.
+    DisconnectScreenOn,
+    /// `TheDisconnectMenu->hideScreen`.
+    DisconnectScreenOff,
+    /// `TheDisconnectMenu->setPlayerName` (menu position, not slot).
+    DisconnectPlayerName { position: i32, name: Vec<u16> },
+    /// `TheDisconnectMenu->setPlayerTimeoutTime`, milliseconds left.
+    DisconnectPlayerTimeout { position: i32, time_left: i32 },
+    /// `TheDisconnectMenu->updateVotes`.
+    DisconnectVotes { position: i32, votes: i32 },
+    /// `TheDisconnectMenu->removePlayer`.
+    DisconnectPlayerRemoved {
+        position: i32,
+        slot: u32,
+        name: Vec<u16>,
+    },
+}
+
+/// A hook on the packets [`Transport::take_incoming`] returns, before
+/// `doRelay` parses them. Tests use it to drop, delay and reorder packets.
+pub type IncomingFilter = Box<dyn FnMut(Vec<TransportMessage>) -> Vec<TransportMessage> + Send>;
+
+/// The `ConnectionManager` fields and every method that does not need the
+/// disconnect manager.
+pub struct ConnectionCore {
+    connections: [Option<Connection>; MAX_SLOTS],
+    transport: Option<Transport>,
+    local_slot: u32,
+    packet_router_slot: u32,
+    packet_router_fallback: [u32; MAX_SLOTS],
+    local_addr: u32,
+    local_port: u16,
+    local_user: User,
+    frame_data: [Option<FrameDataManager>; MAX_SLOTS],
+    pending_commands: NetCommandList,
+    relayed_commands: NetCommandList,
+    frame_metrics: FrameMetrics,
+    net_command_wrapper_list: NetCommandWrapperList,
+    latency_averages: [f32; MAX_SLOTS],
+    fps_averages: [i32; MAX_SLOTS],
+    smallest_packet_arrival_cushion: u32,
+    file_command_map: BTreeMap<u16, Vec<u8>>,
+    file_recipient_mask_map: BTreeMap<u16, u8>,
+    file_progress_map: [BTreeMap<u16, i32>; MAX_SLOTS],
+    /// `GameSlot::lastFrameInGame` for each slot, from the game info.
+    last_frame_in_game: [u32; MAX_SLOTS],
+
+    ids: CommandIdGenerator,
+    timing: NetworkTiming,
+    logic_frame: u32,
+    now: NetMillis,
+    display_fps: f32,
+    /// `Network::m_runAhead`.
+    run_ahead: i32,
+    /// `Network::m_lastExecutionFrame`.
+    last_execution_frame: i32,
+    /// `updateRunAhead`'s `static time_t lasttimesent`.
+    run_ahead_last_time_sent: i32,
+    /// `doKeepAlive`'s `static Int nextIndex`.
+    keep_alive_next_index: usize,
+    /// `doKeepAlive`'s `static time_t startTime`.
+    keep_alive_start_time: i32,
+    events: Vec<NetEvent>,
+    incoming_filter: Option<IncomingFilter>,
+}
+
+/// `DisconnectStateType`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DisconnectState {
+    ScreenOn,
+    ScreenOff,
+}
+
+/// `DisconnectVoteStruct`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DisconnectVote {
+    pub vote: bool,
+    pub frame: u32,
+}
+
+/// `DisconnectManager`.
+#[derive(Debug, Clone)]
+pub struct DisconnectManager {
+    last_frame: u32,
+    last_frame_time: i32,
+    disconnect_state: DisconnectState,
+    current_packet_router_index: u32,
+    last_keep_alive_send_time: i32,
+    player_timeouts: [i32; MAX_SLOTS - 1],
+    packet_router_timeout: i32,
+    player_votes: [[DisconnectVote; MAX_SLOTS]; MAX_SLOTS],
+    disconnect_frames: [u32; MAX_SLOTS],
+    disconnect_frames_received: [bool; MAX_SLOTS],
+    have_notified_other_players_of_current_frame: bool,
+    time_of_disconnect_screen_on: i32,
+    pings_sent: i32,
+    pings_received: i32,
+    ping_frame: u32,
+}
+
+/// `ConnectionManager`.
+pub struct ConnectionManager {
+    core: ConnectionCore,
+    disconnect: DisconnectManager,
+}
+
+impl ConnectionCore {
+    fn new(timing: NetworkTiming) -> Self {
+        Self {
+            connections: Default::default(),
+            transport: None,
+            local_slot: NO_SLOT,
+            packet_router_slot: 0,
+            packet_router_fallback: [NO_SLOT; MAX_SLOTS],
+            local_addr: 0,
+            local_port: 0,
+            local_user: User::default(),
+            frame_data: Default::default(),
+            pending_commands: NetCommandList::new(),
+            relayed_commands: NetCommandList::new(),
+            frame_metrics: FrameMetrics::new(timing),
+            net_command_wrapper_list: NetCommandWrapperList::new(),
+            latency_averages: [0.0; MAX_SLOTS],
+            fps_averages: [-1; MAX_SLOTS],
+            smallest_packet_arrival_cushion: u32::MAX,
+            file_command_map: BTreeMap::new(),
+            file_recipient_mask_map: BTreeMap::new(),
+            file_progress_map: Default::default(),
+            last_frame_in_game: [0; MAX_SLOTS],
+            ids: CommandIdGenerator::new(),
+            timing,
+            logic_frame: 0,
+            now: 0,
+            display_fps: 30.0,
+            run_ahead: 0,
+            last_execution_frame: 0,
+            run_ahead_last_time_sent: 0,
+            keep_alive_next_index: 0,
+            keep_alive_start_time: 0,
+            events: Vec::new(),
+            incoming_filter: None,
+        }
+    }
+
+    fn connection(&self, slot: u32) -> Option<&Connection> {
+        self.connections.get(slot as usize).and_then(Option::as_ref)
+    }
+
+    fn connection_mut(&mut self, slot: u32) -> Option<&mut Connection> {
+        self.connections
+            .get_mut(slot as usize)
+            .and_then(Option::as_mut)
+    }
+
+    fn live_connection(&self, slot: u32) -> bool {
+        self.connection(slot).is_some_and(|c| !c.is_quitting())
+    }
+
+    fn frame_data_mut(&mut self, slot: u32) -> Option<&mut FrameDataManager> {
+        self.frame_data
+            .get_mut(slot as usize)
+            .and_then(Option::as_mut)
+    }
+
+    fn next_id(&mut self) -> u16 {
+        self.ids.next_id()
+    }
+
+    /// A message from the local player with a fresh ID when its type
+    /// takes one.
+    fn local_msg(&mut self, body: NetCommandBody) -> NetCommandMsg {
+        let mut msg = NetCommandMsg::new(body);
+        msg.player_id = self.local_slot;
+        if msg.command_type().requires_command_id() {
+            msg.id = self.next_id();
+        }
+        msg
+    }
+
+    /// `isPlayerConnected`.
+    pub fn is_player_connected(&self, player_id: u32) -> bool {
+        player_id == self.local_slot || self.live_connection(player_id)
+    }
+
+    /// `Network::getExecutionFrame`: the frame a command issued now runs
+    /// on, never earlier than one already handed out.
+    pub fn get_execution_frame(&mut self) -> i32 {
+        let logic_frame = (self.logic_frame as i32).wrapping_add(self.run_ahead);
+        if logic_frame > self.last_execution_frame {
+            self.last_execution_frame = logic_frame;
+            return logic_frame;
+        }
+        self.last_execution_frame
+    }
+
+    /// `zeroFrames`.
+    pub fn zero_frames(&mut self, starting_frame: u32, num_frames: u32) {
+        for data in self.frame_data.iter_mut().flatten() {
+            data.zero_frames(starting_frame, num_frames);
+        }
+    }
+
+    /// `destroyGameMessages`.
+    pub fn destroy_game_messages(&mut self) {
+        for data in self.frame_data.iter_mut().flatten() {
+            data.destroy_game_messages();
+        }
+    }
+
+    /// `processFrameResendRequest`.
+    fn process_frame_resend_request(&mut self, msg: &NetCommandMsg) {
+        let NetCommandBody::FrameResendRequest { frame_to_resend } = msg.body else {
+            return;
+        };
+        let player_id = msg.player_id;
+        if player_id as usize >= MAX_SLOTS || !self.live_connection(player_id) {
+            return;
+        }
+        self.send_frame_data_to_player(player_id, frame_to_resend);
+    }
+
+    /// `processWrapper`.
+    fn process_wrapper(&mut self, msg: &NetCommandMsg) {
+        let NetCommandBody::Wrapper(wrapper) = &msg.body else {
+            return;
+        };
+        let command_id = wrapper.wrapped_command_id;
+        let local = self.local_slot as usize;
+        let is_file = self.file_command_map.contains_key(&command_id);
+        let mut orig_progress = 0;
+        if is_file && local < MAX_SLOTS {
+            orig_progress = *self.file_progress_map[local].entry(command_id).or_insert(0);
+        }
+
+        self.net_command_wrapper_list.process_wrapper(msg);
+
+        if is_file && local < MAX_SLOTS {
+            let new_progress = self.net_command_wrapper_list.percent_complete(command_id);
+            if new_progress > orig_progress && new_progress < 100 {
+                self.file_progress_map[local].insert(command_id, new_progress);
+                let progress_mask = 0xff ^ bit(self.local_slot);
+                let progress = self.local_msg(NetCommandBody::FileProgress {
+                    file_id: command_id,
+                    progress: new_progress,
+                });
+                let progress = progress.shared();
+                self.send_local_command(&progress, progress_mask);
+                self.process_file_progress(&progress);
+            }
+        }
+    }
+
+    /// `processRunAheadMetrics`: fps reports are capped at 100.
+    fn process_run_ahead_metrics(&mut self, msg: &NetCommandMsg) {
+        let NetCommandBody::RunAheadMetrics {
+            average_latency,
+            average_fps,
+        } = msg.body
+        else {
+            return;
+        };
+        let player = msg.player_id;
+        if (player as usize) < MAX_SLOTS && self.is_player_connected(player) {
+            self.latency_averages[player as usize] = average_latency;
+            self.fps_averages[player as usize] = average_fps.min(100);
+        }
+    }
+
+    fn sender_name(&self, player_id: u32) -> Vec<u16> {
+        if player_id == self.local_slot {
+            self.local_user.name.clone()
+        } else if self.live_connection(player_id) {
+            self.connection(player_id)
+                .and_then(Connection::user)
+                .map(|user| user.name.clone())
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// `processDisconnectChat`.
+    fn process_disconnect_chat(&mut self, msg: &NetCommandMsg) {
+        if let NetCommandBody::DisconnectChat { text } = &msg.body {
+            let name = self.sender_name(msg.player_id);
+            self.events.push(NetEvent::DisconnectChat {
+                from_slot: msg.player_id,
+                name,
+                text: text.clone(),
+            });
+        }
+    }
+
+    /// `processChat`.
+    fn process_chat(&mut self, msg: &NetCommandMsg) {
+        if let NetCommandBody::Chat { text, player_mask } = &msg.body {
+            let name = self.sender_name(msg.player_id);
+            self.events.push(NetEvent::Chat {
+                from_slot: msg.player_id,
+                name,
+                text: text.clone(),
+                player_mask: *player_mask,
+            });
+        }
+    }
+
+    /// `processFile`: hands the file over and reports it complete.
+    fn process_file(&mut self, msg: &NetCommandMsg) {
+        let NetCommandBody::File {
+            portable_filename,
+            data,
+        } = &msg.body
+        else {
+            return;
+        };
+        self.events.push(NetEvent::FileReceived {
+            from_slot: msg.player_id,
+            portable_filename: portable_filename.clone(),
+            data: data.clone(),
+        });
+        let command_id = msg.id;
+        let new_progress = 100;
+        if let Some(map) = self.file_progress_map.get_mut(self.local_slot as usize) {
+            map.insert(command_id, new_progress);
+        }
+        let progress_mask = 0xff ^ bit(self.local_slot);
+        let progress = self
+            .local_msg(NetCommandBody::FileProgress {
+                file_id: command_id,
+                progress: new_progress,
+            })
+            .shared();
+        self.send_local_command(&progress, progress_mask);
+        self.process_file_progress(&progress);
+    }
+
+    /// `processFileAnnounce`.
+    fn process_file_announce(&mut self, msg: &NetCommandMsg) {
+        let NetCommandBody::FileAnnounce {
+            portable_filename,
+            file_id,
+            player_mask,
+        } = &msg.body
+        else {
+            return;
+        };
+        self.file_command_map
+            .insert(*file_id, portable_filename.clone());
+        self.file_recipient_mask_map.insert(*file_id, *player_mask);
+        for (slot, map) in self.file_progress_map.iter_mut().enumerate() {
+            let progress = if bit(slot as u32) & player_mask != 0 {
+                0
+            } else {
+                100
+            };
+            map.insert(*file_id, progress);
+        }
+    }
+
+    /// `processFileProgress`.
+    fn process_file_progress(&mut self, msg: &NetCommandMsg) {
+        let NetCommandBody::FileProgress { file_id, progress } = msg.body else {
+            return;
+        };
+        if let Some(map) = self.file_progress_map.get_mut(msg.player_id as usize) {
+            let old = *map.entry(file_id).or_insert(0);
+            map.insert(file_id, old.max(progress));
+        }
+    }
+
+    /// `processProgress`.
+    fn process_progress(&mut self, msg: &NetCommandMsg) {
+        if let NetCommandBody::Progress { percentage } = msg.body {
+            self.events.push(NetEvent::LoadProgress {
+                slot: msg.player_id,
+                percentage,
+            });
+        }
+    }
+
+    /// `processFrameInfo`: another player's command count for a frame.
+    fn process_frame_info(&mut self, msg: &NetCommandMsg) {
+        let NetCommandBody::FrameInfo { command_count } = msg.body else {
+            return;
+        };
+        if let Some(data) = self.frame_data_mut(msg.player_id) {
+            data.set_frame_command_count(msg.execution_frame, u32::from(command_count));
+        }
+    }
+
+    /// `processAckStage1`: the acking player has the command, so stop
+    /// resending it to them.
+    fn process_ack_stage1(&mut self, msg: &NetCommandMsg) {
+        let Some(ack) = msg.body.ack() else {
+            return;
+        };
+        let now = self.now;
+        let acked = self
+            .connection_mut(msg.player_id)
+            .and_then(|c| c.process_ack(ack.command_id, ack.original_player_id, now));
+        if let Some(node) = acked {
+            if node.command.command_type() == NetCommandType::FrameInfo {
+                let frame = node.command.execution_frame;
+                self.frame_metrics.process_latency_response(frame, now);
+            }
+        }
+    }
+
+    /// `processAckStage2`: every recipient has the command, so the
+    /// originator can forget it and the router can stop tracking it.
+    fn process_ack_stage2(&mut self, msg: &NetCommandMsg) {
+        let ack = match &msg.body {
+            NetCommandBody::AckStage2(ack) | NetCommandBody::AckBoth(ack) => *ack,
+            _ => return,
+        };
+        if let Some(index) = self
+            .pending_commands
+            .find_message_by_id(ack.command_id, ack.original_player_id)
+        {
+            self.pending_commands.remove(index);
+        }
+        if let Some(index) = self
+            .relayed_commands
+            .find_message_by_id(ack.command_id, ack.original_player_id)
+        {
+            let node = self.relayed_commands.get_mut(index).expect("found index");
+            let relay = node.relay & !bit(msg.player_id);
+            if relay == 0 {
+                let node = self.relayed_commands.remove(index);
+                let ack_msg = NetCommandMsg::ack_for(NetCommandType::AckStage2, &node.command)
+                    .expect("ack type")
+                    .shared();
+                let original = ack.original_player_id;
+                self.send_local_command(&ack_msg, bit(u32::from(original)));
+            } else {
+                node.relay = relay;
+            }
+        }
+    }
+
+    /// `processAck`.
+    fn process_ack(&mut self, msg: &NetCommandMsg) {
+        let command_type = msg.command_type();
+        if matches!(
+            command_type,
+            NetCommandType::AckStage1 | NetCommandType::AckBoth
+        ) {
+            self.process_ack_stage1(msg);
+        }
+        if matches!(
+            command_type,
+            NetCommandType::AckStage2 | NetCommandType::AckBoth
+        ) {
+            self.process_ack_stage2(msg);
+        }
+    }
+
+    /// `processPlayerLeave`: a frame-synchronised leave. The leaver's
+    /// frame data survives `FRAMES_TO_KEEP` more frames so it can still be
+    /// resent to players who are behind.
+    pub fn process_player_leave(&mut self, msg: &NetCommandMsg) -> PlayerLeaveCode {
+        let NetCommandBody::PlayerLeave { leaving_player_id } = msg.body else {
+            return PlayerLeaveCode::Unknown;
+        };
+        let player_id = u32::from(leaving_player_id);
+        let now = self.now;
+        let local = self.local_slot;
+        if player_id != local {
+            if let Some(connection) = self.connection_mut(player_id) {
+                connection.set_quitting(now);
+            }
+        }
+        let quit_frame = self.logic_frame + FRAMES_TO_KEEP + 1;
+        if player_id != local {
+            if let Some(data) = self.frame_data_mut(player_id) {
+                if !data.is_quitting() {
+                    data.set_quit_frame(quit_frame);
+                }
+            }
+        }
+        if player_id == local {
+            for connection in self.connections.iter_mut().flatten() {
+                connection.clear_commands_except_from(local);
+                connection.set_quitting(now);
+            }
+        }
+        let code = self.disconnect_player(player_id);
+        if code == PlayerLeaveCode::PacketRouter {
+            self.resend_pending_commands();
+        }
+        code
+    }
+
+    /// `getPacketRouterFallbackSlot`.
+    pub fn get_packet_router_fallback_slot(&self, packet_router_number: i32) -> u32 {
+        if (0..MAX_SLOTS as i32).contains(&packet_router_number) {
+            return self.packet_router_fallback[packet_router_number as usize];
+        }
+        MAX_SLOTS as u32
+    }
+
+    /// `getPacketRouterSlot`.
+    pub fn packet_router_slot(&self) -> u32 {
+        self.packet_router_slot
+    }
+
+    /// `areAllQueuesEmpty` (and `canILeave`).
+    pub fn are_all_queues_empty(&self) -> bool {
+        self.connections
+            .iter()
+            .flatten()
+            .all(Connection::is_queue_empty)
+    }
+
+    /// `handleLocalPlayerLeaving`: tells everyone (and ourselves) that we
+    /// leave on `frame`.
+    pub fn handle_local_player_leaving(&mut self, frame: u32) {
+        let mut msg = self.local_msg(NetCommandBody::PlayerLeave {
+            leaving_player_id: self.local_slot as u8,
+        });
+        msg.execution_frame = frame;
+        self.send_local_command(&msg.shared(), 0xff);
+    }
+
+    /// `ackCommand`: a stage-1 ack while the command still has to reach
+    /// other players through us, else an ack of both stages.
+    fn ack_command(&mut self, node: &NetCommandRef) {
+        let msg = node.command();
+        let mut send_relay: u8 = 0;
+        for slot in 0..MAX_SLOTS as u32 {
+            if self.live_connection(slot) {
+                send_relay |= bit(slot);
+            }
+        }
+        send_relay &= node.relay;
+        let ack_type = if send_relay == 0 {
+            NetCommandType::AckBoth
+        } else {
+            NetCommandType::AckStage1
+        };
+        let mut ack = NetCommandMsg::ack_for(ack_type, msg).expect("ack type");
+        ack.player_id = self.local_slot;
+        let ack = ack.shared();
+
+        let sender = msg.player_id;
+        if command_requires_direct_send(msg) && command_requires_ack(msg) {
+            if let Some(connection) = self
+                .connections
+                .get_mut(sender as usize)
+                .and_then(Option::as_mut)
+            {
+                connection.send_net_command_msg(&ack, bit(sender), &mut self.ids);
+            }
+        } else {
+            let router = self.packet_router_slot;
+            if (router as usize) < MAX_SLOTS {
+                if let Some(connection) = self.connections[router as usize].as_mut() {
+                    connection.send_net_command_msg(&ack, bit(router), &mut self.ids);
+                } else if self.local_slot == router {
+                    if let Some(connection) = self
+                        .connections
+                        .get_mut(sender as usize)
+                        .and_then(Option::as_mut)
+                    {
+                        connection.send_net_command_msg(&ack, bit(sender), &mut self.ids);
+                    }
+                }
+            }
+        }
+    }
+
+    /// `sendRemoteCommand`: files a command addressed to us under its
+    /// sender and passes it on to everyone else in its relay. Also
+    /// measures the packet arrival cushion: how many frames early a
+    /// command completed its frame.
+    fn send_remote_command(&mut self, node: &NetCommandRef) {
+        let command = node.command.clone();
+        let relay = node.relay;
+        let command_type = command.command_type();
+        let sender = command.player_id;
+        if relay & bit(self.local_slot) != 0 && command_type.is_synchronized() {
+            if let Some(data) = self.frame_data_mut(sender) {
+                data.add_net_command_msg(command.clone());
+            }
+        }
+
+        let mut actual_relay: u8 = 0;
+        for slot in 0..MAX_SLOTS as u32 {
+            if relay & bit(slot) != 0 && self.live_connection(slot) {
+                if let Some(connection) = self.connections[slot as usize].as_mut() {
+                    connection.send_net_command_msg(&command, bit(slot), &mut self.ids);
+                }
+                actual_relay |= bit(slot);
+            }
+        }
+
+        if actual_relay != 0 && command_requires_ack(&command) {
+            self.relayed_commands
+                .add_message_with_relay(command.clone(), actual_relay);
+        }
+
+        if command_type.is_synchronized() && self.all_commands_ready(command.execution_frame, true)
+        {
+            let cushion = command.execution_frame.wrapping_sub(self.logic_frame);
+            if cushion < self.smallest_packet_arrival_cushion
+                || self.smallest_packet_arrival_cushion == u32::MAX
+            {
+                self.smallest_packet_arrival_cushion = cushion;
+            }
+            self.frame_metrics.add_cushion(cushion as i32);
+        }
+    }
+
+    /// `updateRunAhead`: every `NetworkRunAheadMetricsTime` the packet
+    /// router turns the players' latencies and frame rates into a new
+    /// run-ahead and frame rate (the slowest player gets ten percent
+    /// more), and everyone else reports their metrics to the router.
+    pub fn update_run_ahead(
+        &mut self,
+        old_run_ahead: i32,
+        frame_rate: i32,
+        _did_self_slug: bool,
+        next_execution_frame: i32,
+    ) {
+        let cur_time = self.now as i32;
+        let last = self.run_ahead_last_time_sent;
+        if last != 0 && cur_time.wrapping_sub(last) <= self.timing.run_ahead_metrics_time {
+            return;
+        }
+        if self.local_slot == self.packet_router_slot {
+            let local = self.local_slot as usize;
+            if local < MAX_SLOTS {
+                self.latency_averages[local] = self.frame_metrics.average_latency();
+                self.fps_averages[local] = self.frame_metrics.average_fps();
+            }
+            let (mut min_fps, min_fps_player) = self.get_minimum_fps();
+            if min_fps >= (frame_rate * 9) / 10 && min_fps < frame_rate {
+                min_fps = frame_rate;
+            }
+            if min_fps < 5 {
+                min_fps = 5;
+            }
+            if min_fps > self.timing.frames_per_second_limit {
+                min_fps = self.timing.frames_per_second_limit;
+            }
+            // `(getMaximumLatency() / 2.0) * (Real)minFps`: the double
+            // literal makes this a double expression.
+            let mut new_run_ahead =
+                ((f64::from(self.get_maximum_latency()) / 2.0) * f64::from(min_fps as f32)) as i32;
+            new_run_ahead += (new_run_ahead * self.timing.run_ahead_slack) / 100;
+            if new_run_ahead < MIN_RUNAHEAD as i32 {
+                new_run_ahead = MIN_RUNAHEAD as i32;
+            }
+            if new_run_ahead > (MAX_FRAMES_AHEAD / 2) as i32 {
+                new_run_ahead = (MAX_FRAMES_AHEAD / 2) as i32;
+            }
+
+            // At least the old run-ahead past now, so frames whose counts
+            // already went out under the old run-ahead get no extra command.
+            let floor = self.logic_frame.wrapping_add(old_run_ahead as u32);
+            let execution_frame = if (next_execution_frame as u32) > floor {
+                next_execution_frame as u32
+            } else {
+                floor
+            };
+
+            let mut msg = self.local_msg(NetCommandBody::RunAhead {
+                run_ahead: new_run_ahead as u16,
+                frame_rate: min_fps as u8,
+            });
+            msg.execution_frame = execution_frame;
+            let id = msg.id;
+            let min_bit = bit(min_fps_player as u32);
+            self.send_local_command(&msg.shared(), 0xff ^ min_bit);
+
+            let mut new_min_fps = (min_fps * 11) / 10;
+            if new_min_fps == min_fps {
+                new_min_fps = min_fps + 1;
+            }
+            if new_min_fps > 30 {
+                new_min_fps = 30;
+            }
+            // Both copies share one command ID so that frame data copied
+            // between players by the disconnect screen stays consistent.
+            let mut msg2 = NetCommandMsg::new(NetCommandBody::RunAhead {
+                run_ahead: new_run_ahead as u16,
+                frame_rate: new_min_fps as u8,
+            });
+            msg2.player_id = self.local_slot;
+            msg2.id = id;
+            msg2.execution_frame = execution_frame;
+            self.send_local_command(&msg2.shared(), min_bit);
+        } else {
+            let msg = self.local_msg(NetCommandBody::RunAheadMetrics {
+                average_latency: self.frame_metrics.average_latency(),
+                average_fps: self.frame_metrics.average_fps(),
+            });
+            let router = self.packet_router_slot;
+            if let Some(connection) = self
+                .connections
+                .get_mut(router as usize)
+                .and_then(Option::as_mut)
+            {
+                connection.send_net_command_msg(&msg.shared(), bit(router), &mut self.ids);
+            }
+        }
+        self.run_ahead_last_time_sent = cur_time;
+    }
+
+    /// `getMaximumLatency`: the sum of the two largest latencies.
+    fn get_maximum_latency(&self) -> f32 {
+        let mut lat1: f32 = 0.0;
+        let mut lat2: f32 = 0.0;
+        for slot in 0..MAX_SLOTS {
+            if self.is_player_connected(slot as u32) {
+                let latency = self.latency_averages[slot];
+                if latency != 0.0 {
+                    if latency > lat1 {
+                        lat2 = lat1;
+                        lat1 = latency;
+                    } else if latency > lat2 {
+                        lat2 = latency;
+                    }
+                }
+            }
+        }
+        lat1 + lat2
+    }
+
+    /// `getMinimumFps`: (fps, slot), -1 for both when nobody reported.
+    fn get_minimum_fps(&self) -> (i32, i32) {
+        let mut min_fps = -1;
+        let mut min_fps_player = -1;
+        for slot in 0..MAX_SLOTS {
+            if self.connections[slot].is_some() || slot as u32 == self.local_slot {
+                let fps = self.fps_averages[slot];
+                if fps != -1 && (min_fps == -1 || fps < min_fps) {
+                    min_fps = fps;
+                    min_fps_player = slot as i32;
+                }
+            }
+        }
+        (min_fps, min_fps_player)
+    }
+
+    /// `getMinimumCushion`, as the `UnsignedInt` retail returns (so "no
+    /// cushion yet" is `u32::MAX`).
+    pub fn get_minimum_cushion(&self) -> u32 {
+        self.frame_metrics.minimum_cushion() as u32
+    }
+
+    /// `processFrameTick`: sends our command count for `frame`.
+    pub fn process_frame_tick(&mut self, frame: u32) {
+        let local = self.local_slot;
+        let Some(data) = self.frame_data.get(local as usize).and_then(Option::as_ref) else {
+            return;
+        };
+        if data.is_quitting() {
+            return;
+        }
+        let command_count = data.command_count(frame) as u16;
+        let mut msg = NetCommandMsg::new(NetCommandBody::FrameInfo { command_count });
+        msg.execution_frame = frame;
+        msg.id = self.next_id();
+        msg.player_id = local;
+        let (now, fps) = (self.now, self.display_fps);
+        self.frame_metrics.do_per_frame_metrics(frame, now, fps);
+        self.send_local_command(&msg.shared(), !bit(local));
+    }
+
+    /// `sendLocalGameMessage`.
+    pub fn send_local_game_message(&mut self, message: &GameMessage, frame: u32) {
+        let current_id = self.next_id();
+        let mut msg = NetCommandMsg::game_command(message.clone());
+        msg.execution_frame = frame;
+        msg.player_id = self.local_slot;
+        msg.id = current_id;
+        self.send_local_command(&msg.shared(), 0xff);
+    }
+
+    /// `sendLocalCommand`: a local command to everyone in `relay`, via the
+    /// packet router (which is us, or the connection to it). Commands we
+    /// send through a remote router stay pending until it confirms every
+    /// recipient has them.
+    pub fn send_local_command(&mut self, msg: &SharedCommand, relay: u8) {
+        let router = self.packet_router_slot;
+        if command_requires_direct_send(msg)
+            || router as usize >= MAX_SLOTS
+            || self.connections[router as usize].is_none()
+        {
+            self.send_local_command_direct(msg, relay);
+            return;
+        }
+        let local = self.local_slot;
+        if relay & bit(local) != 0 {
+            if let Some(data) = self.frame_data_mut(local) {
+                data.add_net_command_msg(msg.clone());
+            }
+        }
+        if local == router {
+            for slot in 0..MAX_SLOTS as u32 {
+                if self.live_connection(slot) && relay & bit(slot) != 0 {
+                    if let Some(connection) = self.connections[slot as usize].as_mut() {
+                        connection.send_net_command_msg(msg, bit(slot), &mut self.ids);
+                    }
+                }
+            }
+        } else {
+            let temp_relay = relay & !bit(local);
+            if let Some(connection) = self.connections[router as usize].as_mut() {
+                connection.send_net_command_msg(msg, temp_relay, &mut self.ids);
+            }
+            if command_requires_ack(msg) {
+                self.pending_commands
+                    .add_message_with_relay(msg.clone(), temp_relay);
+            }
+        }
+    }
+
+    /// `sendLocalCommandDirect`: straight to each player in `relay`.
+    pub fn send_local_command_direct(&mut self, msg: &SharedCommand, relay: u8) {
+        let local = self.local_slot;
+        if relay & bit(local) != 0 && msg.command_type().is_synchronized() {
+            if let Some(data) = self.frame_data_mut(local) {
+                data.add_net_command_msg(msg.clone());
+            }
+        }
+        for slot in 0..MAX_SLOTS as u32 {
+            if relay & bit(slot) != 0 && self.live_connection(slot) {
+                if let Some(connection) = self.connections[slot as usize].as_mut() {
+                    connection.send_net_command_msg(msg, bit(slot), &mut self.ids);
+                }
+            }
+        }
+    }
+
+    /// The frame-data half of `ConnectionManager::allCommandsReady`. A
+    /// player who sent more commands than they announced has the frame
+    /// cleared and is asked to resend it.
+    fn all_commands_ready(&mut self, frame: u32, just_testing: bool) -> bool {
+        let mut retval = true;
+        let mut frame_ret_val = None;
+        let mut slot = 0;
+        while slot < MAX_SLOTS && retval {
+            if let Some(data) = self.frame_data[slot].as_mut() {
+                if !data.is_quitting() {
+                    let result = data.all_commands_ready(frame, !just_testing);
+                    frame_ret_val = Some(result);
+                    match result {
+                        FrameDataReturnType::NotReady => retval = false,
+                        FrameDataReturnType::Resend => {
+                            self.request_frame_data_resend(slot as u32, frame);
+                            retval = false;
+                        }
+                        FrameDataReturnType::Ready => {}
+                    }
+                }
+            }
+            slot += 1;
+        }
+        if frame_ret_val == Some(FrameDataReturnType::Resend) {
+            let local = self.local_slot as usize;
+            for (slot, data) in self.frame_data.iter_mut().enumerate() {
+                if slot != local {
+                    if let Some(data) = data.as_mut() {
+                        data.reset_frame(frame, false);
+                    }
+                }
+            }
+        }
+        retval
+    }
+
+    /// `getFrameCommandList`: every player's commands for `frame` in
+    /// slot order, merged into one list sorted by command type, then
+    /// player, then command ID. Also releases the frame `FRAMES_TO_KEEP`
+    /// back, which was kept for resends.
+    pub fn get_frame_command_list(&mut self, frame: u32) -> NetCommandList {
+        let mut list = NetCommandList::new();
+        for data in self.frame_data.iter_mut().flatten() {
+            if let Some(frame_list) = data.frame_command_list(frame) {
+                list.append_list(frame_list);
+            }
+            if frame > FRAMES_TO_KEEP {
+                data.reset_frame(frame - FRAMES_TO_KEEP, true);
+            }
+        }
+        list
+    }
+
+    /// `setFrameGrouping`: the router sends twice as often.
+    pub fn set_frame_grouping(&mut self, mut frame_grouping: i32) {
+        if self.local_slot == self.packet_router_slot {
+            frame_grouping /= 2;
+        }
+        for connection in self.connections.iter_mut().flatten() {
+            connection.set_frame_grouping(frame_grouping);
+        }
+    }
+
+    /// `doKeepAlive`: one keep-alive per connection per second, slot by
+    /// slot.
+    fn do_keep_alive(&mut self) {
+        let cur_time = self.now as i32;
+        if self.keep_alive_start_time == 0 {
+            self.keep_alive_start_time = cur_time;
+            return;
+        }
+        let num_seconds = cur_time.wrapping_sub(self.keep_alive_start_time) / 1000;
+        while (self.keep_alive_next_index as i32) <= num_seconds
+            && self.keep_alive_next_index < MAX_SLOTS
+        {
+            let slot = self.keep_alive_next_index;
+            if self.connections[slot].is_some() {
+                let msg = self.local_msg(NetCommandBody::KeepAlive).shared();
+                self.send_local_command_direct(&msg, bit(slot as u32));
+            }
+            self.keep_alive_next_index += 1;
+        }
+        if self.keep_alive_next_index == MAX_SLOTS {
+            self.keep_alive_next_index = 0;
+            self.keep_alive_start_time = cur_time;
+        }
+    }
+
+    /// `disconnectPlayer`: drops a player's connection and frame data
+    /// (unless they are still flushing a leave), moves the packet router
+    /// down the fallback plan if it was them, and takes them out of the
+    /// plan.
+    pub fn disconnect_player(&mut self, slot: u32) -> PlayerLeaveCode {
+        let mut retval = PlayerLeaveCode::Client;
+        if slot as usize >= MAX_SLOTS {
+            return PlayerLeaveCode::Unknown;
+        }
+        let index = slot as usize;
+        if self.last_frame_in_game[index] == 0 {
+            self.last_frame_in_game[index] = self.logic_frame;
+            self.events.push(NetEvent::SlotLastFrameInGame {
+                slot,
+                frame: self.logic_frame,
+            });
+        }
+
+        let name = self.get_player_name(slot);
+        if !name.is_empty() && self.connections[index].is_some() {
+            self.events.push(NetEvent::PlayerLeftGame { slot, name });
+        }
+
+        if self.frame_data[index]
+            .as_ref()
+            .is_some_and(|data| !data.is_quitting())
+        {
+            self.frame_data[index] = None;
+        }
+        if self.connections[index]
+            .as_ref()
+            .is_some_and(|c| !c.is_quitting())
+        {
+            self.connections[index] = None;
+        }
+
+        if slot == self.packet_router_slot {
+            let mut fallback = 0;
+            while fallback < MAX_SLOTS - 1 && self.packet_router_fallback[fallback] != slot {
+                fallback += 1;
+            }
+            fallback += 1;
+            // Retail reads one past the array when the router was last.
+            self.packet_router_slot = self
+                .packet_router_fallback
+                .get(fallback)
+                .copied()
+                .unwrap_or(NO_SLOT);
+            retval = PlayerLeaveCode::PacketRouter;
+        }
+        if self.local_slot == slot {
+            retval = PlayerLeaveCode::Local;
+        }
+
+        let mut fallback = 0;
+        while fallback < MAX_SLOTS && self.packet_router_fallback[fallback] != slot {
+            fallback += 1;
+        }
+        for i in fallback..MAX_SLOTS - 1 {
+            self.packet_router_fallback[i] = self.packet_router_fallback[i + 1];
+        }
+        self.packet_router_fallback[MAX_SLOTS - 1] = NO_SLOT;
+        retval
+    }
+
+    /// `disconnectLocalPlayer`.
+    pub fn disconnect_local_player(&mut self) {
+        for slot in 0..MAX_SLOTS as u32 {
+            if slot != self.local_slot {
+                self.disconnect_player(slot);
+            }
+        }
+    }
+
+    /// `flushConnections`: sends everything queued right now.
+    pub fn flush_connections(&mut self) {
+        let now = self.now;
+        if let Some(transport) = self.transport.as_mut() {
+            for connection in self.connections.iter_mut().flatten() {
+                connection.do_send(transport, now);
+            }
+            transport.do_send();
+        }
+    }
+
+    /// `resendPendingCommands`: after the router changes.
+    pub fn resend_pending_commands(&mut self) {
+        let pending: Vec<NetCommandRef> = self.pending_commands.iter().cloned().collect();
+        for node in pending {
+            self.send_local_command(&node.command, node.relay);
+        }
+    }
+
+    /// `getLocalPlayerID`.
+    pub fn local_player_id(&self) -> u32 {
+        self.local_slot
+    }
+
+    /// `getPlayerName`.
+    pub fn get_player_name(&self, player_num: u32) -> Vec<u16> {
+        self.sender_name(player_num)
+    }
+
+    /// `getNumPlayers`.
+    pub fn get_num_players(&self) -> i32 {
+        (0..MAX_SLOTS as u32)
+            .filter(|&slot| self.is_player_connected(slot))
+            .count() as i32
+    }
+
+    /// `parseUserList`: a connection and remote frame data for every other
+    /// human slot, local frame data for ours, and the fallback plan in
+    /// slot order.
+    pub fn parse_user_list(&mut self, game: &GameInfo, local_slot: usize) {
+        let mut num_users = 0;
+        self.local_slot = NO_SLOT;
+        for (i, slot) in game.slots.iter().enumerate() {
+            self.last_frame_in_game[i] = slot.last_frame_in_game;
+            if !slot.is_human() {
+                continue;
+            }
+            if local_slot == i {
+                self.local_slot = i as u32;
+                self.local_user.name = slot.name.clone();
+            }
+            let mut data = if self.local_slot != i as u32 {
+                let mut connection = Connection::new();
+                connection.set_user(User::new(slot.name.clone(), slot.ip, slot.port));
+                self.connections[i] = Some(connection);
+                FrameDataManager::new(false)
+            } else {
+                FrameDataManager::new(true)
+            };
+            data.init();
+            data.reset();
+            self.frame_data[i] = Some(data);
+            self.packet_router_fallback[num_users] = i as u32;
+            num_users += 1;
+        }
+    }
+
+    /// Keeps the live `GameSlot::lastFrameInGame` in step with the game
+    /// info: `VictoryConditions` also sets it when a player is defeated,
+    /// and `disconnectPlayer` only sets it while it is still 0. The game
+    /// driver calls this whenever it changes the slot's value.
+    pub fn set_slot_last_frame_in_game(&mut self, slot: usize, frame: u32) {
+        if slot < MAX_SLOTS {
+            self.last_frame_in_game[slot] = frame;
+        }
+    }
+
+    /// The `GameSlot::lastFrameInGame` value the manager reads.
+    pub fn slot_last_frame_in_game(&self, slot: usize) -> u32 {
+        self.last_frame_in_game.get(slot).copied().unwrap_or(0)
+    }
+
+    /// `getPacketArrivalCushion`: the smallest cushion since the last call.
+    pub fn get_packet_arrival_cushion(&mut self) -> u32 {
+        std::mem::replace(&mut self.smallest_packet_arrival_cushion, u32::MAX)
+    }
+
+    /// `sendChat`.
+    pub fn send_chat(&mut self, text: Vec<u16>, player_mask: i32, execution_frame: u32) {
+        let mut msg = self.local_msg(NetCommandBody::Chat { text, player_mask });
+        msg.execution_frame = execution_frame;
+        let msg = msg.shared();
+        self.send_local_command(&msg, 0xff ^ bit(self.local_slot));
+        self.process_chat(&msg);
+    }
+
+    /// `sendDisconnectChat`.
+    pub fn send_disconnect_chat(&mut self, text: Vec<u16>) {
+        let msg = self
+            .local_msg(NetCommandBody::DisconnectChat { text })
+            .shared();
+        self.send_local_command_direct(&msg, 0xff ^ bit(self.local_slot));
+        self.process_disconnect_chat(&msg);
+    }
+
+    /// `sendFileAnnounce`. Retail first checks that the file exists and is
+    /// not empty, and announces its real path; the caller does that check
+    /// here and the portable name is the file's key.
+    pub fn send_file_announce(&mut self, portable_filename: Vec<u8>, player_mask: u8) -> u16 {
+        let announce_mask = 0xff ^ bit(self.local_slot);
+        let mut msg = NetCommandMsg::new(NetCommandBody::FileAnnounce {
+            portable_filename: portable_filename.clone(),
+            file_id: 0,
+            player_mask,
+        });
+        msg.player_id = self.local_slot;
+        msg.id = self.next_id();
+        let file_id = self.next_id();
+        msg.body = NetCommandBody::FileAnnounce {
+            portable_filename,
+            file_id,
+            player_mask,
+        };
+        let msg = msg.shared();
+        self.process_file_announce(&msg);
+        self.send_local_command(&msg, announce_mask);
+        file_id
+    }
+
+    /// `sendFile`, with the file's bytes passed in (retail reads them, and
+    /// compresses Targas only when built with `COMPRESS_TARGAS`).
+    pub fn send_file(
+        &mut self,
+        portable_filename: Vec<u8>,
+        data: Vec<u8>,
+        player_mask: u8,
+        command_id: u16,
+    ) {
+        let mut msg = NetCommandMsg::new(NetCommandBody::File {
+            portable_filename,
+            data,
+        });
+        msg.player_id = self.local_slot;
+        msg.id = command_id;
+        self.send_local_command(&msg.shared(), player_mask);
+    }
+
+    /// `getFileTransferProgress`.
+    pub fn get_file_transfer_progress(&self, player_id: u32, portable_filename: &[u8]) -> i32 {
+        for (id, name) in &self.file_command_map {
+            if name.as_slice() == portable_filename {
+                return self
+                    .file_progress_map
+                    .get(player_id as usize)
+                    .and_then(|map| map.get(id))
+                    .copied()
+                    .unwrap_or(0);
+            }
+        }
+        0
+    }
+
+    /// `updateLoadProgress`.
+    pub fn update_load_progress(&mut self, progress: u8) {
+        let msg = self
+            .local_msg(NetCommandBody::Progress {
+                percentage: progress,
+            })
+            .shared();
+        self.process_progress(&msg);
+        self.send_local_command(&msg, 0xff ^ bit(self.local_slot));
+    }
+
+    /// `loadProgressComplete`.
+    ///
+    /// Retail asks `DoesCommandRequireACommandID` while the plain
+    /// `NetCommandMsg`'s type is still `NETCOMMANDTYPE_UNKNOWN` and sets
+    /// `NETCOMMANDTYPE_LOADCOMPLETE` afterwards, so the command goes out
+    /// with ID 0 and the generator does not advance. (`sendTimeOutGameStart`
+    /// sets its type first and does take an ID.)
+    pub fn load_progress_complete(&mut self) {
+        let mut msg = NetCommandMsg::new(NetCommandBody::LoadComplete);
+        msg.player_id = self.local_slot;
+        let msg = msg.shared();
+        self.events.push(NetEvent::LoadComplete {
+            slot: self.local_slot,
+        });
+        self.send_local_command(&msg, 0xff ^ bit(self.local_slot));
+    }
+
+    /// `sendTimeOutGameStart`.
+    pub fn send_time_out_game_start(&mut self) {
+        let msg = self.local_msg(NetCommandBody::TimeoutStart).shared();
+        self.events.push(NetEvent::TimeOutGameStart);
+        self.send_local_command(&msg, 0xff ^ bit(self.local_slot));
+    }
+
+    /// `isPacketRouter`.
+    pub fn is_packet_router(&self) -> bool {
+        self.local_slot == self.packet_router_slot
+    }
+
+    /// `getAverageFPS`.
+    pub fn get_average_fps(&self) -> i32 {
+        self.frame_metrics.average_fps()
+    }
+
+    /// `getSlotAverageFPS`: only the router knows other players' rates.
+    pub fn get_slot_average_fps(&self, slot: i32) -> i32 {
+        if !(0..MAX_SLOTS as i32).contains(&slot) {
+            return -1;
+        }
+        if self.packet_router_slot != self.local_slot && slot as u32 == self.local_slot {
+            return -1;
+        }
+        self.fps_averages[slot as usize]
+    }
+
+    /// `sendFrameDataToPlayer`: every frame from `starting_frame` up to the
+    /// current one.
+    pub fn send_frame_data_to_player(&mut self, player_id: u32, starting_frame: u32) {
+        let mut frame = starting_frame;
+        while frame < self.logic_frame {
+            self.send_single_frame_to_player(player_id, frame);
+            frame += 1;
+        }
+    }
+
+    /// `sendSingleFrameToPlayer`: other players' commands and counts for
+    /// one frame. The age check is unsigned, so before frame
+    /// `FRAMES_TO_KEEP` it wraps and nothing is sent, as in retail.
+    pub fn send_single_frame_to_player(&mut self, player_id: u32, frame: u32) {
+        if self.logic_frame.wrapping_sub(FRAMES_TO_KEEP) > frame {
+            return;
+        }
+        let relay = bit(player_id);
+        for slot in 0..MAX_SLOTS as u32 {
+            if slot == player_id {
+                continue;
+            }
+            let Some(data) = self.frame_data[slot as usize].as_ref() else {
+                continue;
+            };
+            let commands: Vec<SharedCommand> = data
+                .frame_command_list(frame)
+                .map(|list| list.iter().map(|node| node.command.clone()).collect())
+                .unwrap_or_default();
+            let frame_command_count = data.frame_command_count(frame);
+            for command in &commands {
+                self.send_local_command_direct(command, relay);
+            }
+            let mut msg = NetCommandMsg::new(NetCommandBody::FrameInfo {
+                command_count: frame_command_count as u16,
+            });
+            msg.execution_frame = frame;
+            msg.id = self.next_id();
+            msg.player_id = slot;
+            self.send_local_command_direct(&msg.shared(), relay);
+        }
+    }
+
+    /// `getNextPacketRouterSlot`.
+    pub fn get_next_packet_router_slot(&self, player_id: u32) -> u32 {
+        let mut index = 0;
+        while index < MAX_SLOTS - 1 && self.packet_router_fallback[index] != player_id {
+            index += 1;
+        }
+        index += 1;
+        self.packet_router_fallback
+            .get(index)
+            .copied()
+            .unwrap_or(NO_SLOT)
+    }
+
+    /// `requestFrameDataResend`: asks `player_id` (or the first connected
+    /// player when they are gone) to resend `frame`.
+    fn request_frame_data_resend(&mut self, mut player_id: u32, frame: u32) {
+        let msg = self
+            .local_msg(NetCommandBody::FrameResendRequest {
+                frame_to_resend: frame,
+            })
+            .shared();
+        if !self.is_player_connected(player_id) {
+            player_id = 0;
+            while (player_id as usize) < MAX_SLOTS && !self.is_player_connected(player_id) {
+                player_id += 1;
+            }
+        }
+        if (player_id as usize) < MAX_SLOTS {
+            self.send_local_command_direct(&msg, bit(player_id));
+        }
+    }
+}
+
+impl Default for DisconnectManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl DisconnectManager {
+    /// `DisconnectManager::DisconnectManager` followed by `init`.
+    pub fn new() -> Self {
+        let mut manager = Self {
+            last_frame: 0,
+            last_frame_time: 0,
+            disconnect_state: DisconnectState::ScreenOff,
+            current_packet_router_index: 0,
+            last_keep_alive_send_time: 0,
+            player_timeouts: [0; MAX_SLOTS - 1],
+            packet_router_timeout: 0,
+            player_votes: [[DisconnectVote::default(); MAX_SLOTS]; MAX_SLOTS],
+            disconnect_frames: [0; MAX_SLOTS],
+            disconnect_frames_received: [false; MAX_SLOTS],
+            have_notified_other_players_of_current_frame: false,
+            time_of_disconnect_screen_on: 0,
+            pings_sent: 0,
+            pings_received: 0,
+            ping_frame: 0,
+        };
+        manager.init();
+        manager
+    }
+
+    /// `DisconnectManager::init`.
+    pub fn init(&mut self) {
+        self.last_frame = 0;
+        self.last_frame_time = -1;
+        self.last_keep_alive_send_time = -1;
+        self.disconnect_state = DisconnectState::ScreenOff;
+        self.current_packet_router_index = 0;
+        self.time_of_disconnect_screen_on = 0;
+        self.player_votes = [[DisconnectVote::default(); MAX_SLOTS]; MAX_SLOTS];
+        self.disconnect_frames = [0; MAX_SLOTS];
+        self.disconnect_frames_received = [false; MAX_SLOTS];
+        self.ping_frame = 0;
+        self.pings_sent = 0;
+        self.pings_received = 0;
+    }
+
+    /// The disconnect screen's state.
+    pub fn state(&self) -> DisconnectState {
+        self.disconnect_state
+    }
+
+    /// `getPingFrame`.
+    pub fn ping_frame(&self) -> u32 {
+        self.ping_frame
+    }
+
+    /// `getPingsSent`.
+    pub fn pings_sent(&self) -> i32 {
+        self.pings_sent
+    }
+
+    /// `getPingsRecieved`.
+    pub fn pings_received(&self) -> i32 {
+        self.pings_received
+    }
+
+    /// `DisconnectManager::update`: after `NetworkDisconnectTime` stuck on
+    /// one frame the disconnect screen comes up and keep-alives go out;
+    /// while it is up, timeouts and votes are checked. The GameSpy ping
+    /// requests are not ported.
+    fn update(&mut self, cm: &mut ConnectionCore) {
+        let now = cm.now as i32;
+        if self.last_frame_time == -1 {
+            self.last_frame_time = now;
+        }
+        if cm.logic_frame == self.last_frame {
+            if now.wrapping_sub(self.last_frame_time) > cm.timing.disconnect_time {
+                if self.disconnect_state == DisconnectState::ScreenOff {
+                    self.turn_on_screen(cm);
+                }
+                self.send_keep_alive(cm);
+            }
+        } else {
+            self.next_frame(cm.logic_frame, cm);
+        }
+        if self.disconnect_state != DisconnectState::ScreenOff {
+            self.update_disconnect_status(cm);
+            // Retail restarts the ping round here whether or not
+            // `ThePinger` exists; only the GameSpy ping requests and
+            // responses are not ported, so both counters stay 0.
+            if self.ping_frame < cm.logic_frame && now.wrapping_sub(self.last_frame_time) > 10000 {
+                self.ping_frame = cm.logic_frame;
+                self.pings_sent = 0;
+                self.pings_received = 0;
+            }
+        }
+    }
+
+    /// `updateDisconnectStatus`.
+    fn update_disconnect_status(&mut self, cm: &mut ConnectionCore) {
+        let local = cm.local_slot as i32;
+        for i in 0..MAX_SLOTS as i32 {
+            if !cm.is_player_connected(i as u32) {
+                continue;
+            }
+            let slot = translated_slot_position(i, local);
+            if slot == -1 {
+                continue;
+            }
+            let cur_time = cm.now as i32;
+            let timeout = cm.timing.player_timeout_time;
+            let mut new_time =
+                timeout.wrapping_sub(cur_time.wrapping_sub(self.player_timeouts[slot as usize]));
+
+            if !self.have_notified_other_players_of_current_frame {
+                if new_time < timeout / 3 || self.is_player_voted_out(slot, cm) {
+                    let frame = cm.logic_frame;
+                    self.notify_others_of_current_frame(cm, frame);
+                    self.have_notified_other_players_of_current_frame = true;
+                }
+                if self.time_of_disconnect_screen_on != 0
+                    && cur_time.wrapping_sub(self.time_of_disconnect_screen_on)
+                        > cm.timing.disconnect_screen_notify_time
+                {
+                    let frame = cm.logic_frame;
+                    self.notify_others_of_current_frame(cm, frame);
+                    self.have_notified_other_players_of_current_frame = true;
+                }
+            }
+
+            if new_time < 0 || self.is_player_voted_out(slot, cm) {
+                new_time = 0;
+                if self.all_on_same_frame(cm) && self.is_local_player_next_packet_router(cm) {
+                    self.send_disconnect_command(i, cm);
+                    self.disconnect_player(i, cm);
+                    self.send_player_destruct(i, cm);
+                }
+            }
+            cm.events.push(NetEvent::DisconnectPlayerTimeout {
+                position: slot,
+                time_left: new_time,
+            });
+        }
+    }
+
+    /// `processDisconnectCommand`.
+    fn process_disconnect_command(&mut self, msg: &NetCommandMsg, cm: &mut ConnectionCore) {
+        match &msg.body {
+            NetCommandBody::DisconnectKeepAlive => {
+                let slot = translated_slot_position(msg.player_id as i32, cm.local_slot as i32);
+                if slot != -1 {
+                    self.reset_player_timeout(slot, cm);
+                }
+            }
+            NetCommandBody::DisconnectPlayer {
+                disconnect_slot, ..
+            } => {
+                self.disconnect_player(i32::from(*disconnect_slot), cm);
+            }
+            NetCommandBody::PacketRouterQuery => {
+                if cm.packet_router_slot == cm.local_slot {
+                    let ack = cm.local_msg(NetCommandBody::PacketRouterAck).shared();
+                    cm.send_local_command_direct(&ack, bit(msg.player_id));
+                }
+            }
+            NetCommandBody::PacketRouterAck => {
+                if cm.packet_router_slot == msg.player_id {
+                    self.packet_router_timeout = cm.now as i32;
+                    let current = cm.packet_router_slot;
+                    let mut index = 0;
+                    while index < MAX_SLOTS as i32
+                        && current != cm.get_packet_router_fallback_slot(index)
+                    {
+                        index += 1;
+                    }
+                    cm.resend_pending_commands();
+                    self.current_packet_router_index = index as u32;
+                    self.disconnect_state = DisconnectState::ScreenOn;
+                }
+            }
+            NetCommandBody::DisconnectVote { slot, vote_frame } => {
+                let trans = translated_slot_position(msg.player_id as i32, cm.local_slot as i32);
+                if !self.is_player_in_game(trans, cm) {
+                    return;
+                }
+                self.apply_disconnect_vote(i32::from(*slot), *vote_frame, msg.player_id as i32, cm);
+            }
+            NetCommandBody::DisconnectFrame { disconnect_frame } => {
+                self.process_disconnect_frame(msg.player_id, *disconnect_frame, cm);
+            }
+            NetCommandBody::DisconnectScreenOff { new_frame } => {
+                let player_id = msg.player_id as usize;
+                if player_id >= MAX_SLOTS {
+                    return;
+                }
+                if *new_frame >= self.disconnect_frames[player_id] {
+                    self.disconnect_frames_received[player_id] = false;
+                    self.disconnect_frames[player_id] = *new_frame;
+                    self.reset_players_votes(player_id as i32, *new_frame, cm);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// `processDisconnectFrame`: a player's stuck frame. Whoever is ahead
+    /// sends the frames in between to whoever is behind.
+    fn process_disconnect_frame(
+        &mut self,
+        player_id: u32,
+        disconnect_frame: u32,
+        cm: &mut ConnectionCore,
+    ) {
+        let player = player_id as usize;
+        if player >= MAX_SLOTS || self.disconnect_frames[player] >= disconnect_frame {
+            return;
+        }
+        self.reset_players_votes(player as i32, disconnect_frame.wrapping_sub(1), cm);
+        self.disconnect_frames[player] = disconnect_frame;
+        self.disconnect_frames_received[player] = true;
+
+        let local = cm.local_slot;
+        let local_index = local as usize;
+        if player_id == local {
+            for i in 0..MAX_SLOTS {
+                if i == player {
+                    continue;
+                }
+                let trans = translated_slot_position(i as i32, local as i32);
+                if self.is_player_in_game(trans, cm)
+                    && self.disconnect_frames[i] < self.disconnect_frames[player]
+                    && self.disconnect_frames_received[i]
+                {
+                    let start = self.disconnect_frames[i];
+                    cm.send_frame_data_to_player(i as u32, start);
+                }
+            }
+        } else if local_index < MAX_SLOTS
+            && self.disconnect_frames[player] < self.disconnect_frames[local_index]
+            && self.disconnect_frames_received[player]
+        {
+            let start = self.disconnect_frames[player];
+            cm.send_frame_data_to_player(player_id, start);
+        }
+    }
+
+    /// `applyDisconnectVote`.
+    fn apply_disconnect_vote(
+        &mut self,
+        slot: i32,
+        frame: u32,
+        from_slot: i32,
+        cm: &mut ConnectionCore,
+    ) {
+        if !(0..MAX_SLOTS as i32).contains(&slot) || !(0..MAX_SLOTS as i32).contains(&from_slot) {
+            return;
+        }
+        self.player_votes[slot as usize][from_slot as usize] = DisconnectVote { vote: true, frame };
+        let votes = self.count_votes_for_player(slot, cm);
+        let trans = translated_slot_position(slot, cm.local_slot as i32);
+        if trans != -1 {
+            cm.events.push(NetEvent::DisconnectVotes {
+                position: trans,
+                votes,
+            });
+        }
+    }
+
+    /// `nextFrame`.
+    fn next_frame(&mut self, frame: u32, cm: &mut ConnectionCore) {
+        self.last_frame = frame;
+        self.last_frame_time = cm.now as i32;
+        self.reset_player_timeouts(cm);
+    }
+
+    /// `DisconnectManager::allCommandsReady`: the frame can go ahead, so
+    /// the screen comes down and everyone hears which frame we move to.
+    fn all_commands_ready(&mut self, frame: u32, cm: &mut ConnectionCore, _wait: bool) {
+        if self.disconnect_state != DisconnectState::ScreenOff {
+            cm.events.push(NetEvent::DisconnectScreenOff);
+            self.disconnect_state = DisconnectState::ScreenOff;
+            self.notify_others_of_new_frame(cm, frame);
+            let local = cm.local_slot as usize;
+            if local < MAX_SLOTS {
+                for votes in &mut self.player_votes {
+                    votes[local].vote = false;
+                }
+            }
+            self.time_of_disconnect_screen_on = 0;
+        }
+    }
+
+    /// `allowedToContinue`.
+    pub fn allowed_to_continue(&self) -> bool {
+        self.disconnect_state == DisconnectState::ScreenOff
+    }
+
+    /// `sendKeepAlive`: at most every half second.
+    fn send_keep_alive(&mut self, cm: &mut ConnectionCore) {
+        let cur_time = cm.now as i32;
+        if cur_time.wrapping_sub(self.last_keep_alive_send_time) > 500
+            || self.last_keep_alive_send_time == -1
+        {
+            let msg = cm.local_msg(NetCommandBody::DisconnectKeepAlive).shared();
+            let relay = 0xff ^ bit(msg.player_id);
+            cm.send_local_command_direct(&msg, relay);
+            self.last_keep_alive_send_time = cur_time;
+        }
+    }
+
+    /// `populateDisconnectScreen`.
+    fn populate_disconnect_screen(&mut self, cm: &mut ConnectionCore) {
+        for i in 0..MAX_SLOTS as i32 {
+            let name = cm.get_player_name(i as u32);
+            let slot = translated_slot_position(i, cm.local_slot as i32);
+            if slot != -1 {
+                cm.events.push(NetEvent::DisconnectPlayerName {
+                    position: slot,
+                    name,
+                });
+                let votes = self.count_votes_for_player(i, cm);
+                cm.events.push(NetEvent::DisconnectVotes {
+                    position: slot,
+                    votes,
+                });
+            }
+        }
+    }
+
+    /// `resetPlayerTimeouts`.
+    fn reset_player_timeouts(&mut self, cm: &ConnectionCore) {
+        for i in 0..MAX_SLOTS as i32 {
+            let slot = translated_slot_position(i, cm.local_slot as i32);
+            if slot != -1 {
+                self.reset_player_timeout(slot, cm);
+            }
+        }
+    }
+
+    /// `resetPlayerTimeout`.
+    fn reset_player_timeout(&mut self, slot: i32, cm: &ConnectionCore) {
+        if let Some(timeout) = self.player_timeouts.get_mut(slot as usize) {
+            *timeout = cm.now as i32;
+        }
+    }
+
+    /// `turnOnScreen`.
+    fn turn_on_screen(&mut self, cm: &mut ConnectionCore) {
+        cm.events.push(NetEvent::DisconnectScreenOn);
+        self.disconnect_state = DisconnectState::ScreenOn;
+        self.last_keep_alive_send_time = -1;
+        self.populate_disconnect_screen(cm);
+        self.reset_player_timeouts(cm);
+        self.have_notified_other_players_of_current_frame = false;
+        self.time_of_disconnect_screen_on = cm.now as i32;
+    }
+
+    /// `DisconnectManager::disconnectPlayer`.
+    fn disconnect_player(&mut self, slot: i32, cm: &mut ConnectionCore) {
+        if !(0..MAX_SLOTS as i32).contains(&slot) {
+            return;
+        }
+        cm.events
+            .push(NetEvent::SlotDisconnected { slot: slot as u32 });
+        let trans = translated_slot_position(slot, cm.local_slot as i32);
+        if trans != -1 {
+            let name = cm.get_player_name(slot as u32);
+            cm.events.push(NetEvent::DisconnectPlayerRemoved {
+                position: trans,
+                slot: slot as u32,
+                name,
+            });
+            if cm.disconnect_player(slot as u32) == PlayerLeaveCode::PacketRouter {
+                cm.resend_pending_commands();
+            }
+        }
+    }
+
+    /// `sendDisconnectCommand`.
+    fn send_disconnect_command(&mut self, slot: i32, cm: &mut ConnectionCore) {
+        if !(0..MAX_SLOTS as i32).contains(&slot) {
+            return;
+        }
+        let disconnect_frame = self.get_max_disconnect_frame();
+        let msg = cm
+            .local_msg(NetCommandBody::DisconnectPlayer {
+                disconnect_slot: slot as u8,
+                disconnect_frame,
+            })
+            .shared();
+        cm.send_local_command(&msg, 0xff);
+    }
+
+    /// `sendVoteCommand`.
+    fn send_vote_command(&mut self, slot: i32, cm: &mut ConnectionCore) {
+        let msg = cm
+            .local_msg(NetCommandBody::DisconnectVote {
+                slot: slot as u8,
+                vote_frame: cm.logic_frame,
+            })
+            .shared();
+        cm.send_local_command_direct(&msg, !bit(cm.local_slot));
+    }
+
+    /// `voteForPlayerDisconnect`: `slot` is a disconnect menu position.
+    fn vote_for_player_disconnect(&mut self, slot: i32, cm: &mut ConnectionCore) {
+        let local = cm.local_slot as i32;
+        let trans = untranslated_slot_position(slot, local);
+        if !(0..MAX_SLOTS as i32).contains(&trans) || !(0..MAX_SLOTS as i32).contains(&local) {
+            return;
+        }
+        if !self.player_votes[trans as usize][local as usize].vote {
+            self.player_votes[trans as usize][local as usize].vote = true;
+            self.send_vote_command(trans, cm);
+            let frame = cm.logic_frame;
+            self.apply_disconnect_vote(trans, frame, local, cm);
+        }
+    }
+
+    /// `allOnSameFrame`.
+    fn all_on_same_frame(&self, cm: &ConnectionCore) -> bool {
+        let local = cm.local_slot as i32;
+        let local_frame = self
+            .disconnect_frames
+            .get(local as usize)
+            .copied()
+            .unwrap_or(0);
+        let mut retval = true;
+        let mut i = 0;
+        while i < MAX_SLOTS && retval {
+            let trans = translated_slot_position(i as i32, local);
+            if trans != -1 && cm.is_player_connected(i as u32) && self.is_player_in_game(trans, cm)
+            {
+                if !self.disconnect_frames_received[i] {
+                    retval = false;
+                }
+                if self.disconnect_frames_received[i] && local_frame != self.disconnect_frames[i] {
+                    retval = false;
+                }
+            }
+            i += 1;
+        }
+        retval
+    }
+
+    /// `isLocalPlayerNextPacketRouter`: skipping timed-out or voted-out
+    /// players down the fallback plan.
+    fn is_local_player_next_packet_router(&self, cm: &ConnectionCore) -> bool {
+        let local = cm.local_slot;
+        let mut router = cm.packet_router_slot;
+        let mut trans = translated_slot_position(router as i32, local as i32);
+        while trans != -1 && !self.is_player_in_game(trans, cm) {
+            router = cm.get_next_packet_router_slot(router);
+            if router as usize >= MAX_SLOTS {
+                return false;
+            }
+            trans = translated_slot_position(router as i32, local as i32);
+        }
+        router == local
+    }
+
+    /// `hasPlayerTimedOut`.
+    fn has_player_timed_out(&self, slot: i32, cm: &ConnectionCore) -> bool {
+        if slot == -1 {
+            return false;
+        }
+        let last = self
+            .player_timeouts
+            .get(slot as usize)
+            .copied()
+            .unwrap_or(0);
+        let new_time = cm
+            .timing
+            .player_timeout_time
+            .wrapping_sub((cm.now as i32).wrapping_sub(last));
+        new_time <= 0
+    }
+
+    /// `sendPlayerDestruct`: a frame-synchronised order to blow up `slot`'s
+    /// units one frame past the next execution frame.
+    fn send_player_destruct(&mut self, slot: i32, cm: &mut ConnectionCore) {
+        let current_id = cm.next_id();
+        let mut msg = NetCommandMsg::new(NetCommandBody::DestroyPlayer {
+            player_index: slot as u32,
+        });
+        msg.execution_frame = (cm.get_execution_frame() + 1) as u32;
+        msg.player_id = cm.local_slot;
+        msg.id = current_id;
+        cm.send_local_command(&msg.shared(), 0xff);
+    }
+
+    /// `isPlayerVotedOut`: `slot` is a menu position.
+    fn is_player_voted_out(&self, slot: i32, cm: &ConnectionCore) -> bool {
+        if slot == -1 {
+            return false;
+        }
+        let trans = untranslated_slot_position(slot, cm.local_slot as i32);
+        self.count_votes_for_player(trans, cm) >= cm.get_num_players() - 1
+    }
+
+    /// `getMaxDisconnectFrame`.
+    fn get_max_disconnect_frame(&self) -> u32 {
+        self.disconnect_frames.iter().copied().max().unwrap_or(0)
+    }
+
+    /// `isPlayerInGame`: `slot` is a menu position.
+    fn is_player_in_game(&self, slot: i32, cm: &ConnectionCore) -> bool {
+        let trans = untranslated_slot_position(slot, cm.local_slot as i32);
+        if !(0..MAX_SLOTS as i32).contains(&trans) || !cm.is_player_connected(trans as u32) {
+            return false;
+        }
+        !self.is_player_voted_out(slot, cm) && !self.has_player_timed_out(slot, cm)
+    }
+
+    /// `playerHasAdvancedAFrame`.
+    pub fn player_has_advanced_a_frame(&mut self, slot: usize, frame: u32) {
+        if slot < MAX_SLOTS && frame >= self.disconnect_frames[slot] {
+            self.disconnect_frames[slot] = frame;
+            self.disconnect_frames_received[slot] = false;
+        }
+    }
+
+    /// `countVotesForPlayer`: only votes cast on the current frame count.
+    fn count_votes_for_player(&self, slot: i32, cm: &ConnectionCore) -> i32 {
+        if !(0..MAX_SLOTS as i32).contains(&slot) {
+            return 0;
+        }
+        self.player_votes[slot as usize]
+            .iter()
+            .filter(|vote| vote.vote && vote.frame == cm.logic_frame)
+            .count() as i32
+    }
+
+    /// `resetPlayersVotes`: drops `player_id`'s votes cast on or before
+    /// `frame`.
+    fn reset_players_votes(&mut self, player_id: i32, frame: u32, cm: &mut ConnectionCore) {
+        if !(0..MAX_SLOTS as i32).contains(&player_id) {
+            return;
+        }
+        for votes in &mut self.player_votes {
+            if votes[player_id as usize].frame <= frame {
+                votes[player_id as usize].vote = false;
+            }
+        }
+        let votes = self.count_votes_for_player(player_id, cm);
+        let trans = translated_slot_position(player_id, cm.local_slot as i32);
+        if trans != -1 {
+            cm.events.push(NetEvent::DisconnectVotes {
+                position: trans,
+                votes,
+            });
+        }
+    }
+
+    /// `ConnectionManager::notifyOthersOfCurrentFrame`, which also feeds
+    /// our own disconnect frame to the disconnect manager.
+    fn notify_others_of_current_frame(&mut self, cm: &mut ConnectionCore, frame: u32) {
+        let msg = cm
+            .local_msg(NetCommandBody::DisconnectFrame {
+                disconnect_frame: frame,
+            })
+            .shared();
+        cm.send_local_command_direct(&msg, 0xff ^ bit(cm.local_slot));
+        self.process_disconnect_command(&msg, cm);
+    }
+
+    /// `ConnectionManager::notifyOthersOfNewFrame`.
+    fn notify_others_of_new_frame(&mut self, cm: &mut ConnectionCore, frame: u32) {
+        let msg = cm
+            .local_msg(NetCommandBody::DisconnectScreenOff { new_frame: frame })
+            .shared();
+        cm.send_local_command_direct(&msg, 0xff ^ bit(cm.local_slot));
+        self.process_disconnect_command(&msg, cm);
+    }
+}
+
+/// `translatedSlotPosition`: a slot's position in the disconnect menu,
+/// which leaves out the local player (-1).
+pub fn translated_slot_position(slot: i32, local_slot: i32) -> i32 {
+    if slot < local_slot {
+        return slot;
+    }
+    if slot == local_slot {
+        return -1;
+    }
+    slot - 1
+}
+
+/// `untranslatedSlotPosition`.
+pub fn untranslated_slot_position(slot: i32, local_slot: i32) -> i32 {
+    if slot == -1 {
+        return local_slot;
+    }
+    if slot < local_slot {
+        return slot;
+    }
+    slot + 1
+}
+
+impl ConnectionManager {
+    /// `ConnectionManager::ConnectionManager` followed by `init`.
+    pub fn new(timing: NetworkTiming) -> Self {
+        Self {
+            core: ConnectionCore::new(timing),
+            disconnect: DisconnectManager::new(),
+        }
+    }
+
+    /// The state shared with the disconnect manager.
+    pub fn core(&self) -> &ConnectionCore {
+        &self.core
+    }
+
+    /// Mutable access to the shared state.
+    pub fn core_mut(&mut self) -> &mut ConnectionCore {
+        &mut self.core
+    }
+
+    /// The disconnect manager.
+    pub fn disconnect_manager(&self) -> &DisconnectManager {
+        &self.disconnect
+    }
+
+    /// Sets what retail reads from `TheGameLogic->getFrame()` and
+    /// `timeGetTime()` for the calls that follow.
+    pub fn set_clock(&mut self, logic_frame: u32, now: NetMillis) {
+        self.core.logic_frame = logic_frame;
+        self.core.now = now;
+    }
+
+    /// What `TheDisplay->getAverageFPS()` reports to the fps history.
+    pub fn set_display_fps(&mut self, fps: f32) {
+        self.core.display_fps = fps;
+    }
+
+    /// The network's run-ahead (`Network::m_runAhead`).
+    pub fn run_ahead(&self) -> i32 {
+        self.core.run_ahead
+    }
+
+    /// Sets the run-ahead.
+    pub fn set_run_ahead(&mut self, run_ahead: i32) {
+        self.core.run_ahead = run_ahead;
+    }
+
+    /// Sets `Network::m_lastExecutionFrame`.
+    pub fn set_last_execution_frame(&mut self, frame: i32) {
+        self.core.last_execution_frame = frame;
+    }
+
+    /// Installs or clears the [`IncomingFilter`].
+    pub fn set_incoming_filter(&mut self, filter: Option<IncomingFilter>) {
+        self.core.incoming_filter = filter;
+    }
+
+    /// Drains the queued [`NetEvent`]s.
+    pub fn take_events(&mut self) -> Vec<NetEvent> {
+        std::mem::take(&mut self.core.events)
+    }
+
+    /// `attachTransport`.
+    pub fn attach_transport(&mut self, transport: Transport) {
+        self.core.transport = Some(transport);
+    }
+
+    /// `setLocalAddress`.
+    pub fn set_local_address(&mut self, ip: u32, port: u16) {
+        self.core.local_addr = ip;
+        self.core.local_port = port;
+    }
+
+    /// `initTransport`: binds the game socket to the local address.
+    pub fn init_transport(&mut self) -> std::io::Result<()> {
+        let mut transport = Transport::new();
+        transport.reset();
+        transport.init(self.core.local_addr, self.core.local_port)?;
+        self.core.transport = Some(transport);
+        Ok(())
+    }
+
+    /// The bound transport.
+    pub fn transport(&self) -> Option<&Transport> {
+        self.core.transport.as_ref()
+    }
+
+    /// `ConnectionManager::update`: receive, run the disconnect manager,
+    /// relay, keep alive, send per connection, drop finished leavers, send.
+    pub fn update(&mut self, is_in_game: bool) {
+        if self.core.local_addr == 0 || self.core.local_port == 0 {
+            return;
+        }
+        let Some(transport) = self.core.transport.as_mut() else {
+            return;
+        };
+        transport.do_recv();
+        if is_in_game {
+            self.disconnect.update(&mut self.core);
+        }
+        self.do_relay();
+        self.core.do_keep_alive();
+
+        let core = &mut self.core;
+        let now = core.now;
+        let logic_frame = core.logic_frame;
+        let Some(transport) = core.transport.as_mut() else {
+            return;
+        };
+        for slot in 0..MAX_SLOTS {
+            if let Some(connection) = core.connections[slot].as_mut() {
+                connection.do_send(transport, now);
+                if connection.is_quitting() && connection.is_queue_empty() {
+                    core.connections[slot] = None;
+                }
+            }
+            if core.frame_data[slot]
+                .as_ref()
+                .is_some_and(|data| data.is_quitting() && data.quit_frame() == logic_frame)
+            {
+                core.frame_data[slot] = None;
+            }
+        }
+        transport.do_send();
+    }
+
+    /// `doRelay`: parses every received packet and the reassembled
+    /// wrapped commands; acks what needs it, handles what is ours and
+    /// passes the rest on.
+    fn do_relay(&mut self) {
+        let mut incoming = match self.core.transport.as_mut() {
+            Some(transport) => transport.take_incoming(),
+            None => Vec::new(),
+        };
+        if let Some(filter) = self.core.incoming_filter.as_mut() {
+            incoming = filter(incoming);
+        }
+        for message in &incoming {
+            let mut list = NetPacket::from_transport(message).get_command_list();
+            for mut node in list.take_all() {
+                self.relay_one(&mut node);
+            }
+        }
+        let mut ready = self.core.net_command_wrapper_list.get_ready_commands();
+        for mut node in ready.take_all() {
+            self.relay_one(&mut node);
+        }
+    }
+
+    fn relay_one(&mut self, node: &mut NetCommandRef) {
+        if command_requires_ack(node.command()) {
+            self.core.ack_command(node);
+        }
+        if !self.process_net_command(node) {
+            self.core.send_remote_command(node);
+        }
+    }
+
+    /// `processNetCommand`: handles the unsynchronised commands. Returns
+    /// true when the command should not be relayed.
+    fn process_net_command(&mut self, node: &mut NetCommandRef) -> bool {
+        let msg = node.command.clone();
+        let core = &mut self.core;
+        let command_type = msg.command_type();
+        if matches!(
+            command_type,
+            NetCommandType::AckStage1 | NetCommandType::AckStage2 | NetCommandType::AckBoth
+        ) {
+            core.process_ack(&msg);
+            return false;
+        }
+        if core.connection(msg.player_id).is_none() && msg.player_id != core.local_slot {
+            return true;
+        }
+        if command_type == NetCommandType::Wrapper {
+            core.process_wrapper(&msg);
+            return false;
+        }
+        // Stale synchronised commands would land in the slot 258 frames
+        // on and spoil its count.
+        if command_type.is_synchronized() && msg.execution_frame < core.logic_frame {
+            return true;
+        }
+        match command_type {
+            NetCommandType::FrameInfo => {
+                core.process_frame_info(&msg);
+                node.relay &= 0xff ^ bit(core.local_slot);
+                return false;
+            }
+            NetCommandType::Progress => {
+                core.process_progress(&msg);
+                node.relay &= 0xff ^ bit(core.local_slot);
+                return false;
+            }
+            NetCommandType::TimeoutStart => {
+                core.events.push(NetEvent::TimeOutGameStart);
+                return false;
+            }
+            NetCommandType::RunAheadMetrics => {
+                core.process_run_ahead_metrics(&msg);
+                return true;
+            }
+            NetCommandType::KeepAlive => return true,
+            _ => {}
+        }
+        if command_type > NetCommandType::DisconnectStart
+            && command_type < NetCommandType::DisconnectEnd
+        {
+            self.disconnect
+                .process_disconnect_command(&msg, &mut self.core);
+            return true;
+        }
+        let core = &mut self.core;
+        if command_type == NetCommandType::DisconnectChat {
+            // Retail falls through to the checks below and relays it.
+            core.process_disconnect_chat(&msg);
+        }
+        match command_type {
+            NetCommandType::LoadComplete => {
+                core.events.push(NetEvent::LoadComplete {
+                    slot: msg.player_id,
+                });
+                false
+            }
+            NetCommandType::Chat => {
+                core.process_chat(&msg);
+                false
+            }
+            NetCommandType::File => {
+                core.process_file(&msg);
+                false
+            }
+            NetCommandType::FileAnnounce => {
+                core.process_file_announce(&msg);
+                false
+            }
+            NetCommandType::FileProgress => {
+                core.process_file_progress(&msg);
+                false
+            }
+            NetCommandType::FrameResendRequest => {
+                core.process_frame_resend_request(&msg);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// `ConnectionManager::allCommandsReady`: also lets the disconnect
+    /// manager hold the frame (and take its screen down) unless only
+    /// testing.
+    pub fn all_commands_ready(&mut self, frame: u32, just_testing: bool) -> bool {
+        let mut retval = self.core.all_commands_ready(frame, just_testing);
+        if retval && !just_testing {
+            let logic_frame = self.core.logic_frame;
+            self.disconnect
+                .all_commands_ready(logic_frame, &mut self.core, true);
+            retval = self.disconnect.allowed_to_continue();
+        }
+        retval
+    }
+
+    /// `handleAllCommandsReady`.
+    pub fn handle_all_commands_ready(&mut self) {
+        let logic_frame = self.core.logic_frame;
+        self.disconnect
+            .all_commands_ready(logic_frame, &mut self.core, false);
+    }
+
+    /// `notifyOthersOfCurrentFrame`.
+    pub fn notify_others_of_current_frame(&mut self, frame: u32) {
+        self.disconnect
+            .notify_others_of_current_frame(&mut self.core, frame);
+    }
+
+    /// `notifyOthersOfNewFrame`.
+    pub fn notify_others_of_new_frame(&mut self, frame: u32) {
+        self.disconnect
+            .notify_others_of_new_frame(&mut self.core, frame);
+    }
+
+    /// `voteForPlayerDisconnect`, by disconnect menu position.
+    pub fn vote_for_player_disconnect(&mut self, slot: i32) {
+        self.disconnect
+            .vote_for_player_disconnect(slot, &mut self.core);
+    }
+
+    /// `quitGame`: tells everyone directly, flushes, and drops them.
+    pub fn quit_game(&mut self) {
+        let core = &mut self.core;
+        let local = core.local_slot;
+        let msg = core
+            .local_msg(NetCommandBody::DisconnectPlayer {
+                disconnect_slot: local as u8,
+                disconnect_frame: 0,
+            })
+            .shared();
+        core.send_local_command_direct(&msg, 0xff ^ bit(local));
+        core.flush_connections();
+        core.disconnect_local_player();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slot_translation_skips_the_local_player() {
+        assert_eq!(translated_slot_position(0, 2), 0);
+        assert_eq!(translated_slot_position(2, 2), -1);
+        assert_eq!(translated_slot_position(5, 2), 4);
+        assert_eq!(untranslated_slot_position(4, 2), 5);
+        assert_eq!(untranslated_slot_position(-1, 2), 2);
+    }
+
+    #[test]
+    fn relay_bit_masks_shift_like_x86() {
+        assert_eq!(bit(3), 0x08);
+        assert_eq!(bit(NO_SLOT), 0);
+    }
+
+    fn game_info(humans: &[usize]) -> GameInfo {
+        let mut info = GameInfo::default();
+        for &slot in humans {
+            info.slots[slot].state = iron_dunes_formats::game_info::SlotState::Player;
+            info.slots[slot].name = "p".encode_utf16().collect();
+            info.slots[slot].ip = 0x7f00_0001;
+            info.slots[slot].port = 9000 + slot as u16;
+        }
+        info
+    }
+
+    #[test]
+    fn user_list_builds_the_fallback_plan_in_slot_order() {
+        let mut cm = ConnectionManager::new(NetworkTiming::RETAIL);
+        cm.core.parse_user_list(&game_info(&[0, 2, 5]), 2);
+        assert_eq!(cm.core.local_player_id(), 2);
+        assert_eq!(cm.core.packet_router_slot(), 0);
+        assert_eq!(&cm.core.packet_router_fallback[..4], &[0, 2, 5, NO_SLOT]);
+        assert!(cm.core.connections[0].is_some());
+        assert!(cm.core.connections[2].is_none());
+        assert!(cm.core.is_player_connected(5));
+        assert_eq!(cm.core.get_num_players(), 3);
+
+        // The router leaving hands routing to the next in the plan.
+        assert_eq!(cm.core.disconnect_player(0), PlayerLeaveCode::PacketRouter);
+        assert_eq!(cm.core.packet_router_slot(), 2);
+        assert!(cm.core.is_packet_router());
+        assert_eq!(&cm.core.packet_router_fallback[..3], &[2, 5, NO_SLOT]);
+    }
+
+    #[test]
+    fn run_ahead_from_latency_and_fps() {
+        let mut cm = ConnectionManager::new(NetworkTiming::RETAIL);
+        cm.core.parse_user_list(&game_info(&[0, 1]), 0);
+        cm.set_clock(100, 50_000);
+        cm.core.latency_averages[1] = 0.5;
+        cm.core.fps_averages[1] = 20;
+        // Router: latency 0.2 (initial history), fps 30.
+        cm.core.update_run_ahead(30, 30, false, 130);
+        let list = cm.core.frame_data[0]
+            .as_ref()
+            .unwrap()
+            .frame_command_list(130);
+        let node = list.and_then(|l| l.first()).expect("router keeps its copy");
+        // ((0.5 + 0.2) / 2) * 20 = 7 (truncated) + 0 slack -> MIN_RUNAHEAD;
+        // the router is not the slowest, so it gets the slow player's rate.
+        assert_eq!(
+            node.command.body,
+            NetCommandBody::RunAhead {
+                run_ahead: 10,
+                frame_rate: 20
+            }
+        );
+        // The slowest player's copy is queued for them with 10% more fps.
+        let queued = cm.core.connections[1].as_ref().unwrap().queue();
+        let to_slow = queued.first().unwrap();
+        assert_eq!(
+            to_slow.command.body,
+            NetCommandBody::RunAhead {
+                run_ahead: 10,
+                frame_rate: 22
+            }
+        );
+        assert_eq!(to_slow.command.id, node.command.id);
+    }
+}

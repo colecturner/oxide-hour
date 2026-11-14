@@ -1,0 +1,751 @@
+//! A port of `Network.cpp`: the facade a game loop drives once per client
+//! frame.
+//!
+//! Retail's `GameEngine::update` runs `TheNetwork->update()` after the
+//! message stream has filled `TheCommandList`, then runs
+//! `TheGameLogic->update()` only if `TheNetwork->isFrameDataReady()`. The
+//! port's loop is the same with the globals made explicit:
+//!
+//! ```text
+//! net.update(logic.frame(), &mut local_messages, clock.elapsed());
+//! if net.is_frame_data_ready() {
+//!     let commands = net.take_frame_commands();
+//!     logic.run_frame(local_messages_left_over, commands);
+//! }
+//! ```
+//!
+//! - `logic_frame` is `TheGameLogic->getFrame()`: the frame the logic will
+//!   run next (commands relayed for frame F execute while the logic's
+//!   frame counter is F).
+//! - `local` is `TheCommandList`: the local player's messages for this
+//!   client frame. Network-range messages (`MSG_BEGIN_NETWORK_MESSAGES` <
+//!   type < `MSG_END_NETWORK_MESSAGES`, so 1001..=1998) are taken out and
+//!   sent for execution `run_ahead` frames on; everything else stays in
+//!   `local` for the logic, as it stays on `TheCommandList` in retail.
+//!   `MSG_CLEAR_GAME_DATA` in `local` while in game starts the local
+//!   player's leave, and is eaten.
+//! - `now` is a monotonic clock. It stands in for both `timeGetTime()`
+//!   (whole milliseconds, wrapping at 2^32) and `QueryPerformanceCounter`
+//!   (nanoseconds, so the performance frequency is 10^9; retail's frame
+//!   delay is `frequency / frameRate` in counter ticks, and the truncation
+//!   of that division is the only place the unit shows). Retail's clock is
+//!   never 0 in practice and some timers treat 0 as "not started", so the
+//!   clock should not start at exactly zero.
+//! - The per-logic-frame work (sending our command counts for the frames
+//!   up to the execution frame) runs at the first non-network message in
+//!   `local`, as in retail's `GetCommandsFromCommandList`; network messages
+//!   ahead of it are sent first. Retail's `GameClient::update` appends a
+//!   `MSG_FRAME_TICK` ([`MSG_FRAME_TICK`], type 1) every client frame, so
+//!   the caller must append one to `local` where `GameClient` would.
+//!   Without any non-network message the step does not run, as in retail.
+//!
+//! `MSG_LOGIC_CRC` (1095) is an ordinary network-range message: the game
+//! loop puts the local logic CRC message into `local` on the CRC frames,
+//! it travels like any command, and each peer's logic compares the CRCs it
+//! receives in [`Network::take_frame_commands`]; the logic reports a
+//! mismatch back with [`Network::set_saw_crc_mismatch`].
+
+use std::io;
+use std::time::Duration;
+
+use iron_dunes_formats::game_info::GameInfo;
+use iron_dunes_formats::replay::ReplayArgument;
+
+use crate::command::{
+    GameMessage, NetCommandBody, NetCommandMsg, NetLocalStatus, PlayerLeaveCode, MAX_SLOTS,
+};
+use crate::command_list::NetCommandRef;
+use crate::connection_manager::{ConnectionManager, IncomingFilter, NetEvent};
+use crate::frame_data::{MAX_FRAMES_AHEAD, MIN_RUNAHEAD};
+use crate::frame_metrics::{NetMillis, NetworkTiming};
+use crate::transport::Transport;
+
+/// `GameMessage::MSG_CLEAR_GAME_DATA`.
+pub const MSG_CLEAR_GAME_DATA: i32 = 27;
+/// `GameMessage::MSG_FRAME_TICK`: `GameClient::update` appends one every
+/// client frame.
+pub const MSG_FRAME_TICK: i32 = 1;
+/// `GameMessage::MSG_BEGIN_NETWORK_MESSAGES`.
+pub const MSG_BEGIN_NETWORK_MESSAGES: i32 = 1000;
+/// `GameMessage::MSG_SELF_DESTRUCT`.
+pub const MSG_SELF_DESTRUCT: i32 = 1093;
+/// `GameMessage::MSG_LOGIC_CRC`.
+pub const MSG_LOGIC_CRC: i32 = 1095;
+/// `GameMessage::MSG_END_NETWORK_MESSAGES`.
+pub const MSG_END_NETWORK_MESSAGES: i32 = 1999;
+
+/// The `QueryPerformanceFrequency` of the port's clock: nanoseconds.
+const PERF_COUNT_FREQ: i64 = 1_000_000_000;
+
+/// `Network::isTransferCommand`.
+pub fn is_transfer_command(message_type: i32) -> bool {
+    message_type > MSG_BEGIN_NETWORK_MESSAGES && message_type < MSG_END_NETWORK_MESSAGES
+}
+
+/// `Network`.
+pub struct Network {
+    timing: NetworkTiming,
+    conn_mgr: ConnectionManager,
+    last_frame: u32,
+    local_status: NetLocalStatus,
+    frame_rate: i32,
+    last_frame_completed: i32,
+    did_self_slug: bool,
+    next_frame_time: i64,
+    frame_data_ready: bool,
+    saw_crc_mismatch: bool,
+    players_to_disconnect: Vec<i32>,
+    logic_frame: u32,
+    now_ms: NetMillis,
+    now_counts: i64,
+    /// The commands `RelayCommandsToCommandList` put on the list for the
+    /// frame just made ready.
+    frame_commands: Vec<GameMessage>,
+    /// What retail appends to `TheMessageStream`.
+    stream_messages: Vec<GameMessage>,
+    /// `ThePlayerList` index of `"player%d"` for each slot.
+    slot_player_index: [Option<i32>; MAX_SLOTS],
+}
+
+impl Default for Network {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Network {
+    /// `NetworkInterface::createNetwork` followed by `init`, with retail
+    /// 1.04's timing values.
+    pub fn new() -> Self {
+        Self::with_timing(NetworkTiming::RETAIL)
+    }
+
+    /// A network with other `TheGlobalData` timing values.
+    pub fn with_timing(timing: NetworkTiming) -> Self {
+        let mut network = Self {
+            timing,
+            conn_mgr: ConnectionManager::new(timing),
+            last_frame: 0,
+            local_status: NetLocalStatus::Pregame,
+            frame_rate: 30,
+            last_frame_completed: 0,
+            did_self_slug: false,
+            next_frame_time: 0,
+            frame_data_ready: false,
+            saw_crc_mismatch: false,
+            players_to_disconnect: Vec::new(),
+            logic_frame: 0,
+            now_ms: 0,
+            now_counts: 0,
+            frame_commands: Vec::new(),
+            stream_messages: Vec::new(),
+            slot_player_index: [None; MAX_SLOTS],
+        };
+        network.init();
+        network
+    }
+
+    /// `Network::init`: a fresh connection manager and a run-ahead of 30.
+    pub fn init(&mut self) {
+        self.conn_mgr = ConnectionManager::new(self.timing);
+        self.last_frame = 0;
+        let run_ahead = 30i32
+            .max(MIN_RUNAHEAD as i32)
+            .min((MAX_FRAMES_AHEAD / 2) as i32);
+        self.conn_mgr.set_run_ahead(run_ahead);
+        self.frame_rate = 30;
+        self.conn_mgr.set_last_execution_frame(run_ahead - 1);
+        self.last_frame_completed = run_ahead - 1;
+        self.frame_data_ready = false;
+        self.did_self_slug = false;
+        self.local_status = NetLocalStatus::Pregame;
+        self.next_frame_time = 0;
+        self.saw_crc_mismatch = false;
+        self.players_to_disconnect.clear();
+        self.frame_commands.clear();
+        self.stream_messages.clear();
+    }
+
+    /// `Network::reset`.
+    pub fn reset(&mut self) {
+        self.init();
+    }
+
+    /// `setLocalAddress`: the address and port the game socket binds to.
+    pub fn set_local_address(&mut self, ip: u32, port: u16) {
+        self.conn_mgr.set_local_address(ip, port);
+    }
+
+    /// `initTransport`.
+    pub fn init_transport(&mut self) -> io::Result<()> {
+        self.conn_mgr.init_transport()
+    }
+
+    /// `attachTransport`.
+    pub fn attach_transport(&mut self, transport: Transport) {
+        self.conn_mgr.attach_transport(transport);
+    }
+
+    /// `Network::parseUserList`: connections for the game's human slots,
+    /// then frames 1 to `run_ahead - 1` marked as having no commands.
+    pub fn parse_user_list(&mut self, game: &GameInfo, local_slot: usize) {
+        self.conn_mgr.core_mut().parse_user_list(game, local_slot);
+        let run_ahead = self.conn_mgr.run_ahead();
+        let core = self.conn_mgr.core_mut();
+        core.destroy_game_messages();
+        core.zero_frames(1, (run_ahead - 1) as u32);
+    }
+
+    /// The `ThePlayerList` index of slot `slot`'s player (`"player%d"`),
+    /// which `constructGameMessage` stamps on relayed commands and
+    /// `processDestroyPlayerCommand` needs. Without one, relayed commands
+    /// keep the index they were sent with and a destroy order is dropped,
+    /// as retail drops it when the player is not found.
+    pub fn set_slot_player_index(&mut self, slot: usize, player_index: Option<i32>) {
+        if slot < MAX_SLOTS {
+            self.slot_player_index[slot] = player_index;
+        }
+    }
+
+    /// Mirrors a change to the slot's `GameSlot::lastFrameInGame` (for
+    /// example a defeat recorded by `VictoryConditions`).
+    pub fn set_slot_last_frame_in_game(&mut self, slot: usize, frame: u32) {
+        self.conn_mgr
+            .core_mut()
+            .set_slot_last_frame_in_game(slot, frame);
+    }
+
+    /// What `TheDisplay->getAverageFPS()` reports; the fps history samples
+    /// it once a second.
+    pub fn set_display_fps(&mut self, fps: f32) {
+        self.conn_mgr.set_display_fps(fps);
+    }
+
+    /// Installs a hook on received packets (for impairment tests).
+    pub fn set_incoming_filter(&mut self, filter: Option<IncomingFilter>) {
+        self.conn_mgr.set_incoming_filter(filter);
+    }
+
+    fn set_clock(&mut self, logic_frame: u32, now: Duration) {
+        self.logic_frame = logic_frame;
+        self.now_ms = now.as_millis() as u32;
+        self.now_counts = now.as_nanos() as i64;
+        self.conn_mgr.set_clock(logic_frame, self.now_ms);
+    }
+
+    /// `Network::update`: sends the local commands, updates the run-ahead,
+    /// services the connections, and when every player's commands for
+    /// `logic_frame` are in and the frame pacing allows, makes them
+    /// available through [`Network::take_frame_commands`].
+    pub fn update(&mut self, logic_frame: u32, local: &mut Vec<GameMessage>, now: Duration) {
+        self.set_clock(logic_frame, now);
+        self.frame_data_ready = false;
+        self.get_commands_from_command_list(local);
+        if self.local_status == NetLocalStatus::Ingame {
+            let run_ahead = self.conn_mgr.run_ahead();
+            let execution_frame = self.get_execution_frame();
+            self.conn_mgr.core_mut().update_run_ahead(
+                run_ahead,
+                self.frame_rate,
+                self.did_self_slug,
+                execution_frame,
+            );
+            self.did_self_slug = false;
+        }
+        self.do_liteupdate();
+        if self.local_status == NetLocalStatus::Left {
+            self.end_of_game_check();
+        }
+        if self.all_commands_ready(logic_frame) {
+            self.conn_mgr.handle_all_commands_ready();
+            if self.time_for_new_frame() {
+                self.relay_commands_to_command_list(logic_frame);
+                self.frame_data_ready = true;
+            }
+        }
+    }
+
+    /// `Network::liteupdate`: services the connections only (retail calls
+    /// it from the loading screen).
+    pub fn liteupdate(&mut self, logic_frame: u32, now: Duration) {
+        self.set_clock(logic_frame, now);
+        self.do_liteupdate();
+    }
+
+    fn do_liteupdate(&mut self) {
+        let in_game = self.local_status != NetLocalStatus::Pregame;
+        self.conn_mgr.update(in_game);
+    }
+
+    /// `GetCommandsFromCommandList`.
+    fn get_commands_from_command_list(&mut self, local: &mut Vec<GameMessage>) {
+        let messages = std::mem::take(local);
+        for message in messages {
+            if is_transfer_command(message.message_type) {
+                if self.local_status == NetLocalStatus::Ingame {
+                    let frame = self.get_execution_frame() as u32;
+                    self.conn_mgr
+                        .core_mut()
+                        .send_local_game_message(&message, frame);
+                }
+            } else if !self.process_command(message.message_type) {
+                local.push(message);
+            }
+        }
+    }
+
+    /// `Network::getExecutionFrame`.
+    pub fn get_execution_frame(&mut self) -> i32 {
+        self.conn_mgr.core_mut().get_execution_frame()
+    }
+
+    /// `Network::processCommand` for a non-network message (normally the
+    /// `MSG_FRAME_TICK`). On the first message of a new logic frame it sends our
+    /// command counts for every frame up to the execution frame. Returns
+    /// true when the message is eaten.
+    fn process_command(&mut self, message_type: i32) -> bool {
+        if self.last_frame != self.logic_frame || self.local_status == NetLocalStatus::Pregame {
+            if self.local_status == NetLocalStatus::Pregame {
+                // Frame 0 runs before the game starts; skip its commands.
+                if self.logic_frame == 1 {
+                    self.local_status = NetLocalStatus::Ingame;
+                    let _ = self.conn_mgr.core_mut().get_frame_command_list(0);
+                } else {
+                    return false;
+                }
+            }
+            if self.local_status == NetLocalStatus::Ingame {
+                let execution_frame = self.get_execution_frame();
+                let mut frame = self.last_frame_completed + 1;
+                while frame < execution_frame {
+                    self.conn_mgr.core_mut().process_frame_tick(frame as u32);
+                    self.last_frame_completed = frame;
+                    frame += 1;
+                }
+            }
+            self.last_frame = self.logic_frame;
+        }
+
+        if message_type == MSG_CLEAR_GAME_DATA && self.local_status == NetLocalStatus::Ingame {
+            let execution_frame = self.get_execution_frame();
+            let core = self.conn_mgr.core_mut();
+            core.handle_local_player_leaving((execution_frame + 1) as u32);
+            // Our last commands are for the execution frame; count it and
+            // the leave frame.
+            core.process_frame_tick(execution_frame as u32);
+            core.process_frame_tick((execution_frame + 1) as u32);
+            self.last_frame_completed = execution_frame;
+            self.local_status = NetLocalStatus::Leaving;
+            return true;
+        }
+        false
+    }
+
+    /// `Network::AllCommandsReady`.
+    fn all_commands_ready(&mut self, frame: u32) -> bool {
+        if matches!(
+            self.local_status,
+            NetLocalStatus::Pregame | NetLocalStatus::Postgame
+        ) {
+            return true;
+        }
+        self.conn_mgr.all_commands_ready(frame, false)
+    }
+
+    /// `RelayCommandsToCommandList`: the frame's game commands in list
+    /// order; frame-synchronised net commands are applied here.
+    fn relay_commands_to_command_list(&mut self, frame: u32) {
+        if self.local_status == NetLocalStatus::Pregame {
+            return;
+        }
+        let mut list = self.conn_mgr.core_mut().get_frame_command_list(frame);
+        for node in list.take_all() {
+            if let NetCommandBody::GameCommand(message) = &node.command.body {
+                let mut message = message.clone();
+                if let Some(Some(index)) =
+                    self.slot_player_index.get(node.command.player_id as usize)
+                {
+                    message.player_index = *index;
+                }
+                self.frame_commands.push(message);
+            } else {
+                self.process_frame_synchronized_net_command(&node);
+            }
+        }
+        // Retail's self-destruct of players in this list is commented out.
+        self.players_to_disconnect.clear();
+    }
+
+    /// `processFrameSynchronizedNetCommand`.
+    fn process_frame_synchronized_net_command(&mut self, node: &NetCommandRef) {
+        let msg: &NetCommandMsg = &node.command;
+        match msg.body {
+            NetCommandBody::PlayerLeave { .. } => {
+                let code = self.conn_mgr.core_mut().process_player_leave(msg);
+                if code == PlayerLeaveCode::Local {
+                    self.local_status = NetLocalStatus::Left;
+                }
+            }
+            NetCommandBody::RunAhead {
+                run_ahead,
+                frame_rate,
+            } => self.process_run_ahead_command(i32::from(run_ahead), i32::from(frame_rate)),
+            NetCommandBody::DestroyPlayer { player_index } => {
+                self.process_destroy_player_command(player_index)
+            }
+            _ => {}
+        }
+    }
+
+    /// `processRunAheadCommand`: the new run-ahead and frame rate, and a
+    /// packet send interval of half the run-ahead's duration (1..500 ms).
+    fn process_run_ahead_command(&mut self, run_ahead: i32, frame_rate: i32) {
+        self.conn_mgr.set_run_ahead(run_ahead);
+        self.frame_rate = frame_rate;
+        // Retail divides by zero on a zero frame rate.
+        let mut frame_grouping = (1000 * run_ahead) / frame_rate.max(1);
+        frame_grouping /= 2;
+        frame_grouping = frame_grouping.clamp(1, 500);
+        self.conn_mgr.core_mut().set_frame_grouping(frame_grouping);
+    }
+
+    /// `processDestroyPlayerCommand`: a `MSG_SELF_DESTRUCT(FALSE)` for the
+    /// slot's player on this frame.
+    fn process_destroy_player_command(&mut self, player_index: u32) {
+        if player_index as usize >= MAX_SLOTS {
+            return;
+        }
+        if let Some(index) = self.slot_player_index[player_index as usize] {
+            let mut message = GameMessage::new(MSG_SELF_DESTRUCT);
+            message.arguments.push(ReplayArgument::Boolean(false));
+            message.player_index = index;
+            self.frame_commands.push(message);
+        }
+    }
+
+    /// `endOfGameCheck`: once our queues drain after leaving, clear the
+    /// game.
+    fn end_of_game_check(&mut self) {
+        if self.conn_mgr.core().are_all_queues_empty() {
+            self.conn_mgr.core_mut().disconnect_local_player();
+            self.stream_messages
+                .push(GameMessage::new(MSG_CLEAR_GAME_DATA));
+            self.local_status = NetLocalStatus::Postgame;
+        }
+    }
+
+    /// `timeForNewFrame`: holds frames to the frame rate, ten percent
+    /// slower while the arrival cushion is under `NetworkRunAheadSlack`
+    /// percent of the run-ahead.
+    fn time_for_new_frame(&mut self) -> bool {
+        let cur_time = self.now_counts;
+        let mut frame_delay = PERF_COUNT_FREQ / i64::from(self.frame_rate.max(1));
+
+        let cushion = self.conn_mgr.core().get_minimum_cushion() as f32;
+        let run_ahead_percentage =
+            self.conn_mgr.run_ahead() as f32 * (self.timing.run_ahead_slack as f32 / 100.0);
+        if cushion < run_ahead_percentage {
+            frame_delay += frame_delay / 10;
+            self.did_self_slug = true;
+        }
+
+        if cur_time >= self.next_frame_time {
+            if self.next_frame_time + 2 * frame_delay < cur_time {
+                self.next_frame_time = cur_time;
+            } else {
+                self.next_frame_time += frame_delay;
+            }
+            return true;
+        }
+        false
+    }
+
+    /// `isFrameDataReady`: the logic may run `logic_frame`.
+    pub fn is_frame_data_ready(&self) -> bool {
+        self.frame_data_ready || self.local_status == NetLocalStatus::Left
+    }
+
+    /// The game commands for the frame just made ready, in the order every
+    /// peer executes them. Frame-synchronised net commands have already
+    /// been applied; a DESTROYPLAYER appears as `MSG_SELF_DESTRUCT`.
+    pub fn take_frame_commands(&mut self) -> Vec<GameMessage> {
+        std::mem::take(&mut self.frame_commands)
+    }
+
+    /// Messages retail appends to `TheMessageStream` (`MSG_CLEAR_GAME_DATA`
+    /// when the game ends, and `quitGame`'s `MSG_SELF_DESTRUCT`); the
+    /// caller feeds them through its message stream.
+    pub fn take_stream_messages(&mut self) -> Vec<GameMessage> {
+        std::mem::take(&mut self.stream_messages)
+    }
+
+    /// UI, sound and game-logic notifications ([`NetEvent`]).
+    pub fn take_events(&mut self) -> Vec<NetEvent> {
+        self.conn_mgr.take_events()
+    }
+
+    /// `getRunAhead`.
+    pub fn run_ahead(&self) -> u32 {
+        self.conn_mgr.run_ahead() as u32
+    }
+
+    /// `getFrameRate`.
+    pub fn frame_rate(&self) -> u32 {
+        self.frame_rate as u32
+    }
+
+    /// `getPacketArrivalCushion`.
+    pub fn packet_arrival_cushion(&mut self) -> u32 {
+        self.conn_mgr.core_mut().get_packet_arrival_cushion()
+    }
+
+    /// `getLocalPlayerID`.
+    pub fn local_player_id(&self) -> u32 {
+        self.conn_mgr.core().local_player_id()
+    }
+
+    /// The local `NetLocalStatus`.
+    pub fn local_status(&self) -> NetLocalStatus {
+        self.local_status
+    }
+
+    /// `getPlayerName`: empty for ourselves once we are leaving.
+    pub fn player_name(&self, player_num: u32) -> Vec<u16> {
+        if player_num == self.local_player_id() && self.local_status != NetLocalStatus::Ingame {
+            return Vec::new();
+        }
+        self.conn_mgr.core().get_player_name(player_num)
+    }
+
+    /// `getNumPlayers`.
+    pub fn num_players(&self) -> i32 {
+        self.conn_mgr.core().get_num_players()
+    }
+
+    /// `isPlayerConnected`.
+    pub fn is_player_connected(&self, player_id: u32) -> bool {
+        if player_id == self.local_player_id() {
+            return matches!(
+                self.local_status,
+                NetLocalStatus::Ingame | NetLocalStatus::Leaving
+            );
+        }
+        self.conn_mgr.core().is_player_connected(player_id)
+    }
+
+    /// `isPacketRouter`.
+    pub fn is_packet_router(&self) -> bool {
+        self.conn_mgr.core().is_packet_router()
+    }
+
+    /// `getAverageFPS`.
+    pub fn average_fps(&self) -> i32 {
+        self.conn_mgr.core().get_average_fps()
+    }
+
+    /// `getSlotAverageFPS`.
+    pub fn slot_average_fps(&self, slot: i32) -> i32 {
+        self.conn_mgr.core().get_slot_average_fps(slot)
+    }
+
+    /// `sawCRCMismatch`.
+    pub fn saw_crc_mismatch(&self) -> bool {
+        self.saw_crc_mismatch
+    }
+
+    /// `setSawCRCMismatch`. Retail also opens the mismatch window, starts
+    /// the end-game timer and logs the mismatch to the replay; that is the
+    /// caller's job.
+    pub fn set_saw_crc_mismatch(&mut self) {
+        self.saw_crc_mismatch = true;
+    }
+
+    /// `quitGame`: leave right now (from the disconnect screen).
+    pub fn quit_game(&mut self) {
+        self.conn_mgr.quit_game();
+        let mut destruct = GameMessage::new(MSG_SELF_DESTRUCT);
+        destruct.arguments.push(ReplayArgument::Boolean(true));
+        self.stream_messages.push(destruct);
+        self.stream_messages
+            .push(GameMessage::new(MSG_CLEAR_GAME_DATA));
+        self.local_status = NetLocalStatus::Postgame;
+    }
+
+    /// `selfDestructPlayer` (its effect is commented out in retail).
+    pub fn self_destruct_player(&mut self, index: i32) {
+        self.players_to_disconnect.push(index);
+    }
+
+    /// `voteForPlayerDisconnect`, by disconnect menu position.
+    pub fn vote_for_player_disconnect(&mut self, slot: i32) {
+        self.conn_mgr.vote_for_player_disconnect(slot);
+    }
+
+    /// `sendChat`.
+    pub fn send_chat(&mut self, text: Vec<u16>, player_mask: i32) {
+        let execution_frame = self.get_execution_frame() as u32;
+        self.conn_mgr
+            .core_mut()
+            .send_chat(text, player_mask, execution_frame);
+    }
+
+    /// `sendDisconnectChat`.
+    pub fn send_disconnect_chat(&mut self, text: Vec<u16>) {
+        self.conn_mgr.core_mut().send_disconnect_chat(text);
+    }
+
+    /// `sendFileAnnounce`.
+    pub fn send_file_announce(&mut self, portable_filename: Vec<u8>, player_mask: u8) -> u16 {
+        self.conn_mgr
+            .core_mut()
+            .send_file_announce(portable_filename, player_mask)
+    }
+
+    /// `sendFile`.
+    pub fn send_file(
+        &mut self,
+        portable_filename: Vec<u8>,
+        data: Vec<u8>,
+        player_mask: u8,
+        command_id: u16,
+    ) {
+        self.conn_mgr
+            .core_mut()
+            .send_file(portable_filename, data, player_mask, command_id);
+    }
+
+    /// `getFileTransferProgress`.
+    pub fn file_transfer_progress(&self, player_id: u32, portable_filename: &[u8]) -> i32 {
+        self.conn_mgr
+            .core()
+            .get_file_transfer_progress(player_id, portable_filename)
+    }
+
+    /// `areAllQueuesEmpty`.
+    pub fn are_all_queues_empty(&self) -> bool {
+        self.conn_mgr.core().are_all_queues_empty()
+    }
+
+    /// `updateLoadProgress`.
+    pub fn update_load_progress(&mut self, percent: u8) {
+        self.conn_mgr.core_mut().update_load_progress(percent);
+    }
+
+    /// `loadProgressComplete`.
+    pub fn load_progress_complete(&mut self) {
+        self.conn_mgr.core_mut().load_progress_complete();
+    }
+
+    /// `sendTimeOutGameStart`.
+    pub fn send_time_out_game_start(&mut self) {
+        self.conn_mgr.core_mut().send_time_out_game_start();
+    }
+
+    /// `notifyOthersOfCurrentFrame`.
+    pub fn notify_others_of_current_frame(&mut self) {
+        let frame = self.logic_frame;
+        self.conn_mgr.notify_others_of_current_frame(frame);
+    }
+
+    /// `notifyOthersOfNewFrame`.
+    pub fn notify_others_of_new_frame(&mut self, frame: u32) {
+        self.conn_mgr.notify_others_of_new_frame(frame);
+    }
+
+    /// `getPingFrame`.
+    pub fn ping_frame(&self) -> u32 {
+        self.conn_mgr.disconnect_manager().ping_frame()
+    }
+
+    /// `getPingsSent`.
+    pub fn pings_sent(&self) -> i32 {
+        self.conn_mgr.disconnect_manager().pings_sent()
+    }
+
+    /// `getPingsRecieved`.
+    pub fn pings_received(&self) -> i32 {
+        self.conn_mgr.disconnect_manager().pings_received()
+    }
+
+    fn transport_stat(&self, stat: fn(&Transport) -> f32) -> f32 {
+        self.conn_mgr.transport().map(stat).unwrap_or(0.0)
+    }
+
+    /// `getIncomingBytesPerSecond`.
+    pub fn incoming_bytes_per_second(&self) -> f32 {
+        self.transport_stat(Transport::incoming_bytes_per_second)
+    }
+
+    /// `getIncomingPacketsPerSecond`.
+    pub fn incoming_packets_per_second(&self) -> f32 {
+        self.transport_stat(Transport::incoming_packets_per_second)
+    }
+
+    /// `getOutgoingBytesPerSecond`.
+    pub fn outgoing_bytes_per_second(&self) -> f32 {
+        self.transport_stat(Transport::outgoing_bytes_per_second)
+    }
+
+    /// `getOutgoingPacketsPerSecond`.
+    pub fn outgoing_packets_per_second(&self) -> f32 {
+        self.transport_stat(Transport::outgoing_packets_per_second)
+    }
+
+    /// `getUnknownBytesPerSecond`.
+    pub fn unknown_bytes_per_second(&self) -> f32 {
+        self.transport_stat(Transport::unknown_bytes_per_second)
+    }
+
+    /// `getUnknownPacketsPerSecond`.
+    pub fn unknown_packets_per_second(&self) -> f32 {
+        self.transport_stat(Transport::unknown_packets_per_second)
+    }
+
+    /// The connection manager, for inspection.
+    pub fn connection_manager(&self) -> &ConnectionManager {
+        &self.conn_mgr
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn network_range_is_exclusive() {
+        assert!(!is_transfer_command(1000));
+        assert!(is_transfer_command(1001));
+        assert!(is_transfer_command(MSG_LOGIC_CRC));
+        assert!(!is_transfer_command(1999));
+        assert!(!is_transfer_command(MSG_CLEAR_GAME_DATA));
+    }
+
+    #[test]
+    fn starts_at_run_ahead_thirty() {
+        let network = Network::new();
+        assert_eq!(network.run_ahead(), 30);
+        assert_eq!(network.frame_rate(), 30);
+        assert_eq!(network.local_status(), NetLocalStatus::Pregame);
+    }
+
+    #[test]
+    fn frame_pacing_follows_the_frame_rate() {
+        let mut network = Network::new();
+        network.set_clock(0, Duration::from_millis(1000));
+        // No cushion yet (u32::MAX), so no slug. The first frame resets
+        // the schedule to now, which lets one more frame through at once.
+        assert!(network.time_for_new_frame());
+        assert_eq!(network.next_frame_time, 1_000_000_000);
+        assert!(network.time_for_new_frame());
+        assert!(!network.time_for_new_frame());
+        network.set_clock(0, Duration::from_nanos(1_000_000_000 + 33_333_332));
+        assert!(!network.time_for_new_frame());
+        network.set_clock(0, Duration::from_nanos(1_000_000_000 + 33_333_333));
+        assert!(network.time_for_new_frame());
+        assert!(!network.did_self_slug);
+        // Far behind: the schedule restarts from now instead of bursting.
+        network.set_clock(0, Duration::from_millis(5000));
+        assert!(network.time_for_new_frame());
+        assert_eq!(network.next_frame_time, 5_000_000_000);
+    }
+}
