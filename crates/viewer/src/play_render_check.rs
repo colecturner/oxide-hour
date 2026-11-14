@@ -161,6 +161,8 @@ fn loaders(fs: &mut FileSystem) -> Loaders {
         chrome: None,
         replay_selection: None,
         campaign: false,
+        radar_shroud: Default::default(),
+        radar_overlay: None,
     }
 }
 

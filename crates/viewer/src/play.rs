@@ -267,8 +267,6 @@ struct PickObject {
     construction: Option<f32>,
     /// Health over maximum health.
     health: f32,
-    /// The owner's colour.
-    colour: [f32; 3],
     /// Not fogged or shrouded for the human, so the radar shows it.
     on_radar: bool,
     /// `getHealthBoxDimensions`' width, `None` for `KINDOF_IGNORED_IN_GUI`.
@@ -345,6 +343,8 @@ struct Snapshot {
     has_radar: bool,
     /// The human's shroud on the radar.
     radar_shroud: RadarShroud,
+    /// The radar's objects (`W3DRadar`'s overlay texture).
+    radar_overlay: crate::hud::HudTexture,
     outcome: Option<Outcome>,
     /// The outcome's window (`Victorious.wnd`, `Defeat.wnd`).
     end_screen: Option<Arc<endgame::EndScreen>>,
@@ -605,6 +605,18 @@ fn radar_water_colour(fs: &mut FileSystem) -> [f32; 3] {
     [c.red, c.green, c.blue]
 }
 
+/// The playable area's size in world units (`m_mapExtent`).
+fn play_extent(map: &iron_dunes_map::height_map::WorldHeightMap) -> [f32; 2] {
+    let (cells_x, cells_y) = map.boundaries.first().copied().unwrap_or((
+        map.width - 2 * map.border_size,
+        map.height - 2 * map.border_size,
+    ));
+    [
+        cells_x.max(1) as f32 * MAP_XY_FACTOR,
+        cells_y.max(1) as f32 * MAP_XY_FACTOR,
+    ]
+}
+
 fn build_map(
     frame: &LiveFrame<'_, '_>,
     fs: &mut FileSystem,
@@ -657,6 +669,35 @@ fn build_map(
             None
         }
     };
+    // `TerrainLogic::findBridgeAt` (the newest bridge first) and whether
+    // its object stands, not rubble.
+    let bridge = |x: f32, y: f32| {
+        let b = list
+            .bridges
+            .iter()
+            .rev()
+            .find(|b| b.is_point_on_bridge(x, y))?;
+        let o = &list.objects[list.find(b.object?)?];
+        let rubble = match o.body.map(|m| &o.modules[m].state) {
+            Some(ModuleState::ActiveBody(body)) => {
+                body.damage_state == iron_dunes_logic::body::BODY_RUBBLE
+            }
+            _ => false,
+        };
+        if rubble {
+            return None;
+        }
+        let colour = ctx
+            .terrain
+            .and_then(|t| t.roads)
+            .and_then(|r| r.find_bridge(&b.template))
+            .map_or([1.0; 3], |t| {
+                [t.radar_color.red, t.radar_color.green, t.radar_color.blue]
+            });
+        let i = &b.info;
+        let z = (i.from_left[2] + i.from_right[2] + i.to_left[2] + i.to_right[2]) / 4.0;
+        Some((colour, z))
+    };
     let radar = radar::RadarTerrain {
         map,
         tiles: &tiles,
@@ -664,6 +705,7 @@ fn build_map(
         water_colour: radar_water_colour(fs),
         ground: &ground,
         water: &underwater,
+        bridge: &bridge,
     }
     .texture();
     let road_points = ctx
@@ -727,7 +769,17 @@ struct Loaders {
     /// A single player mission: its scripts decide it, and its score
     /// screen shows the local player alone.
     campaign: bool,
+    /// The radar's copy of the human's shroud.
+    radar_shroud: radar::RadarShroudState,
+    /// The radar's objects as last drawn, and the refresh that drew them.
+    radar_overlay: Option<(u32, crate::hud::HudTexture)>,
 }
+
+/// `OBJECT_STATUS_STEALTHED`, `_DETECTED`, `_IS_CARBOMB` and `_DISGUISED`.
+const STATUS_STEALTHED: u128 = 1 << 16;
+const STATUS_DETECTED: u128 = 1 << 17;
+const STATUS_IS_CARBOMB: u128 = 1 << 28;
+const STATUS_DISGUISED: u128 = 1 << 43;
 
 fn snapshot(
     frame: &mut LiveFrame<'_, '_>,
@@ -746,6 +798,7 @@ fn snapshot(
     let dozer = kind_bit("DOZER");
     let command_center = kind_bit("COMMANDCENTER");
     let always_visible = kind_bit("ALWAYS_VISIBLE");
+    let capturable = kind_bit("CAPTURABLE");
     let can_attack = kind_bit("CAN_ATTACK");
     let select_all_excluded =
         kind_bit("DOZER") | kind_bit("HARVESTER") | kind_bit("IGNORES_SELECT_ALL");
@@ -779,6 +832,9 @@ fn snapshot(
     let rank_points = human.map_or(0, |p| p.skill_points);
     let mut objects = Vec::new();
     let mut computer = Vec::new();
+    // The radar's two lists, the human's own objects last: (priority,
+    // newest first, the blip).
+    let mut radar_blips: [Vec<(u8, std::cmp::Reverse<ObjectId>, Blip)>; 2] = Default::default();
     for &index in &list.registered {
         let o = &list.objects[index];
         if o.status & OBJECT_STATUS_DESTROYED != 0 || o.contained_by.is_some() {
@@ -827,6 +883,43 @@ fn snapshot(
             .players
             .get(who)
             .map_or([150, 150, 150], |p| player_rgb(p.color));
+        let on_radar = radar::object_visible(list, index, frame.human, kind & always_visible != 0);
+        // `Radar::addObject` takes what `Object::getRadarPriority` puts on
+        // the radar; `renderObjectList` skips the fogged and shrouded, a
+        // local-only unit not the human's, and an enemy's stealthed
+        // object undetected and undisguised, and twinkles the stealthed.
+        let mut priority = thing.radar_priority;
+        if priority == radar::RADAR_PRIORITY_INVALID
+            && (iron_dunes_logic::partition::is_garrisonable(list, ctx, index)
+                || kind & capturable != 0)
+        {
+            priority = radar::RADAR_PRIORITY_STRUCTURE;
+        }
+        if o.status & STATUS_IS_CARBOMB != 0 {
+            priority = radar::RADAR_PRIORITY_UNIT;
+        }
+        let stealthed = o.status & STATUS_STEALTHED != 0;
+        let unseen_stealth =
+            stealthed && enemy && o.status & (STATUS_DETECTED | STATUS_DISGUISED) == 0;
+        if on_radar
+            && priority > radar::RADAR_PRIORITY_NOT_ON_RADAR
+            && !(priority == radar::RADAR_PRIORITY_LOCAL_UNIT_ONLY && !own)
+            && !unseen_stealth
+        {
+            let alpha = if stealthed {
+                radar::stealth_alpha(ctx.frame)
+            } else {
+                255
+            };
+            radar_blips[usize::from(own)].push((
+                priority,
+                std::cmp::Reverse(o.id),
+                Blip {
+                    position: [o.position[0], o.position[1]],
+                    colour: [rgb[0], rgb[1], rgb[2], alpha],
+                },
+            ));
+        }
         objects.push(PickObject {
             id: o.id,
             template: o.template,
@@ -863,8 +956,7 @@ fn snapshot(
             } else {
                 1.0
             },
-            colour: rgb.map(|c| f32::from(c) / 255.0),
-            on_radar: radar::object_visible(list, index, frame.human, kind & always_visible != 0),
+            on_radar,
             health_box: icons::health_box_width(
                 g.major_radius,
                 g.minor_radius,
@@ -1108,7 +1200,35 @@ fn snapshot(
         events: Vec::new(),
         hint: Hint::Nothing,
         has_radar,
-        radar_shroud: RadarShroud::of(list, frame.human),
+        radar_shroud: loaders
+            .radar_shroud
+            .update(list, frame.human, play_extent(frame.height_map)),
+        radar_overlay: {
+            // `W3DRadar::draw` rebuilds the overlay once every
+            // `OVERLAY_REFRESH_RATE` (6) client frames. The client's frame
+            // count runs ahead of the logic's by the frames drawn before
+            // the game; one ahead matches the retail shots' stealth
+            // twinkle.
+            let refresh = (ctx.frame + 1) / 6;
+            if loaders
+                .radar_overlay
+                .as_ref()
+                .is_none_or(|(at, _)| *at != refresh)
+            {
+                let mut blips = Vec::new();
+                for l in &mut radar_blips {
+                    l.sort_by_key(|(p, id, _)| (*p, *id));
+                    blips.extend(l.iter().map(|(_, _, b)| *b));
+                }
+                let texture = radar::overlay(&blips, play_extent(frame.height_map));
+                loaders.radar_overlay = Some((refresh, texture));
+            }
+            loaders
+                .radar_overlay
+                .as_ref()
+                .map(|(_, t)| t.clone())
+                .unwrap_or_else(|| radar::overlay(&[], [1.0; 2]))
+        },
         outcome,
         end_screen,
         frame: frame.ctx.frame,
@@ -1723,6 +1843,8 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
         chrome: None,
         replay_selection: args.replay.as_ref().map(|_| None),
         campaign: args.campaign.is_some(),
+        radar_shroud: radar::RadarShroudState::default(),
+        radar_overlay: None,
     };
     *lock(&shared.campaign) = args.campaign.clone();
     if args.campaign.is_some() {
@@ -5115,16 +5237,6 @@ impl App {
             Some(area) => crate::chrome::radar_fit(area, self.extent),
             None => radar::panel(self.extent, screen_wh[1]),
         };
-        let blips: Vec<Blip> = latest
-            .objects
-            .iter()
-            .filter(|o| (o.own || o.enemy || o.selectable) && o.on_radar)
-            .map(|o| Blip {
-                position: [o.position[0], o.position[1]],
-                colour: o.colour,
-                structure: o.structure,
-            })
-            .collect();
         let corners = self
             .camera
             .map(|c| radar::view_corners(view, c.ground, c.far().min(4000.0)));
@@ -5138,7 +5250,6 @@ impl App {
                 &mut frame,
                 &panel,
                 self.extent,
-                &blips,
                 corners,
                 radar_on,
                 self.radar_shroud.as_ref(),
@@ -5967,6 +6078,7 @@ impl ApplicationHandler for App {
             }
             // The radar's shroud texture, when the shroud has changed.
             if let (Some(hud), Some(latest)) = (&self.hud, &self.latest) {
+                hud.add_texture(radar::OVERLAY_TEXTURE, &latest.radar_overlay);
                 if self.radar_shroud.as_ref() != Some(&latest.radar_shroud) {
                     hud.add_texture(radar::SHROUD_TEXTURE, &latest.radar_shroud.texture());
                     self.radar_shroud = Some(latest.radar_shroud.clone());

@@ -98,6 +98,10 @@ pub struct RadarTerrain<'a> {
     pub ground: &'a dyn Fn(f32, f32) -> f32,
     /// `isUnderwater`: the water's height where the point is underwater.
     pub water: &'a dyn Fn(f32, f32) -> Option<f32>,
+    /// `findBridgeAt`, when the bridge's object is not rubble: its
+    /// template's `RadarColor` (white without one) and the mean height of
+    /// its four corners.
+    pub bridge: &'a dyn Fn(f32, f32) -> Option<([f32; 3], f32)>,
 }
 
 impl RadarTerrain<'_> {
@@ -118,8 +122,7 @@ impl RadarTerrain<'_> {
     }
 
     /// `W3DRadar::buildTerrainTexture`, with `Radar::newMap`'s average
-    /// terrain height; row 0 is the map's high-y edge. Bridges keep the
-    /// ground's colour for now.
+    /// terrain height; row 0 is the map's high-y edge.
     pub fn texture(&self) -> HudTexture {
         let colours: Vec<Option<[f32; 3]>> = self
             .tiles
@@ -168,7 +171,10 @@ impl RadarTerrain<'_> {
                     }
                     samples += 1;
                 };
-                if let Some(water_z) = (self.water)(wx, wy) {
+                // A working bridge here colours every sample, at the
+                // bridge's height, and is never water.
+                let bridge = (self.bridge)(wx, wy);
+                if let (None, Some(water_z)) = (bridge, (self.water)(wx, wy)) {
                     for (i, j) in neighbours {
                         let (sx, sy) = world(i, j);
                         if (self.water)(sx, sy).is_some() {
@@ -184,8 +190,13 @@ impl RadarTerrain<'_> {
                     // darkens with its depth below the highest point.
                     for (i, j) in neighbours {
                         let (sx, sy) = world(i, j);
-                        let mut c = self.terrain_color_at(&colours, sx, sy);
-                        let z = (self.ground)(sx, sy);
+                        let (mut c, z) = match bridge {
+                            Some(b) => b,
+                            None => (
+                                self.terrain_color_at(&colours, sx, sy),
+                                (self.ground)(sx, sy),
+                            ),
+                        };
                         interpolate_color_for_height(&mut c, z, average_z, hi_z, lo_z);
                         add(c);
                     }
@@ -264,68 +275,122 @@ pub fn view_corners(view: &View, ground: f32, far: f32) -> [[f32; 2]; 4] {
 /// can take.
 pub const SHROUD_TEXTURE: u32 = u32::MAX;
 
-/// The radar's shroud (`W3DRadar::setShroudLevel`): one byte a partition
-/// cell, row-major from the low corner, the black overlay's alpha: 255
-/// shrouded, 127 fogged, 0 clear.
+/// The radar's object overlay texture id.
+pub const OVERLAY_TEXTURE: u32 = u32::MAX - 1;
+
+/// `worldToRadar`: the radar cell of a world point, clamped to the grid.
+fn world_to_radar(extent: [f32; 2], x: f32, y: f32) -> (i32, i32) {
+    let sample = [extent[0] / CELLS as f32, extent[1] / CELLS as f32];
+    let clamp = |v: f32| (v as i32).clamp(0, CELLS as i32 - 1);
+    (clamp(x / sample[0]), clamp(y / sample[1]))
+}
+
+/// `legalRadarPoint`.
+fn legal(x: i32, y: i32) -> bool {
+    (0..CELLS as i32).contains(&x) && (0..CELLS as i32).contains(&y)
+}
+
+/// The radar's shroud picture (`W3DRadar::m_shroudTexture`): a black
+/// texel a radar cell, its alpha 255 shrouded, 127 fogged and 0 clear,
+/// row-major from the map's low corner.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RadarShroud {
-    pub width: usize,
-    pub height: usize,
-    pub cell_size: f32,
     pub alphas: Vec<u8>,
 }
 
 impl RadarShroud {
-    pub fn of(list: &ObjectList, player: usize) -> Self {
-        let p = &list.partition;
-        Self {
-            width: p.cell_count[0].max(0) as usize,
-            height: p.cell_count[1].max(0) as usize,
-            cell_size: p.cell_size,
-            alphas: p
-                .cells
-                .iter()
-                .map(|c| {
-                    if player >= c.shroud.len() {
-                        return 0;
-                    }
-                    match c.shroud_status(player) {
-                        CellShroudStatus::Shrouded => 255,
-                        CellShroudStatus::Fogged => 127,
-                        CellShroudStatus::Clear => 0,
-                    }
-                })
-                .collect(),
-        }
-    }
-
-    /// The overlay, row 0 the high-y edge as the terrain picture's.
+    /// The texture, row 0 the map's high-y edge as the terrain picture's.
     pub fn texture(&self) -> HudTexture {
-        let (w, h) = (self.width.max(1), self.height.max(1));
-        let mut rgba = vec![0u8; w * h * 4];
-        for y in 0..self.height {
-            for x in 0..self.width {
-                let a = self.alphas.get(y * self.width + x).copied().unwrap_or(0);
-                rgba[((h - 1 - y) * w + x) * 4 + 3] = a;
-            }
+        let mut rgba = vec![0u8; CELLS * CELLS * 4];
+        for (i, &a) in self.alphas.iter().enumerate().take(CELLS * CELLS) {
+            let (x, y) = (i % CELLS, i / CELLS);
+            rgba[((CELLS - 1 - y) * CELLS + x) * 4 + 3] = a;
         }
         HudTexture {
-            width: w as u32,
-            height: h as u32,
+            width: CELLS as u32,
+            height: CELLS as u32,
             rgba,
         }
     }
+}
 
-    /// The overlay's texture corners covering the playable `extent`.
-    fn image(&self, extent: [f32; 2]) -> ImageRef {
-        let size = [
-            (self.width.max(1) as f32 * self.cell_size).max(1.0),
-            (self.height.max(1) as f32 * self.cell_size).max(1.0),
-        ];
-        ImageRef {
-            texture: SHROUD_TEXTURE,
-            lo: [0.0, 1.0 - (extent[1] / size[1]).min(1.0)],
-            hi: [(extent[0] / size[0]).min(1.0), 1.0],
+/// The client's copy of the local player's shroud, kept across frames:
+/// `W3DRadar::setShroudLevel` paints each partition cell that changes over
+/// the radar cells from its low corner's to its high corner's, both
+/// included, so neighbouring cells share an edge of texels and the last
+/// painted wins.
+#[derive(Debug, Clone, Default)]
+pub struct RadarShroudState {
+    /// The status each cell was last painted with.
+    statuses: Vec<Option<CellShroudStatus>>,
+    /// Row-major from the low corner.
+    alphas: Vec<u8>,
+}
+
+impl RadarShroudState {
+    /// Paints the cells whose status changed since the last call (on the
+    /// first, `refreshShroudForLocalPlayer`'s every cell in cell order):
+    /// first those losing sight, then those gaining it, as a frame's
+    /// looker updates take sight away before they give it.
+    pub fn update(&mut self, list: &ObjectList, player: usize, extent: [f32; 2]) -> RadarShroud {
+        let p = &list.partition;
+        if self.statuses.len() != p.cells.len() {
+            // `clearShroud`.
+            self.statuses = vec![None; p.cells.len()];
+            self.alphas = vec![0; CELLS * CELLS];
+        }
+        let width = p.cell_count[0].max(1) as usize;
+        let status = |i: usize| {
+            let c = &p.cells[i];
+            if player >= c.shroud.len() {
+                CellShroudStatus::Clear
+            } else {
+                c.shroud_status(player)
+            }
+        };
+        let rank = |s: CellShroudStatus| match s {
+            CellShroudStatus::Clear => 0,
+            CellShroudStatus::Fogged => 1,
+            CellShroudStatus::Shrouded => 2,
+        };
+        let mut darker = Vec::new();
+        let mut lighter = Vec::new();
+        for (i, old) in self.statuses.iter().enumerate() {
+            let new = status(i);
+            match old {
+                None => lighter.push(i),
+                Some(old) if *old == new => {}
+                Some(old) if rank(new) > rank(*old) => darker.push(i),
+                Some(_) => lighter.push(i),
+            }
+        }
+        for i in darker.into_iter().chain(lighter) {
+            let new = status(i);
+            self.statuses[i] = Some(new);
+            let alpha = match new {
+                CellShroudStatus::Shrouded => 255,
+                CellShroudStatus::Fogged => 127,
+                CellShroudStatus::Clear => 0,
+            };
+            let (cx, cy) = ((i % width) as f32, (i / width) as f32);
+            // `Int mapMinX = shroudX * getCellWidth()` and so on.
+            let lo = [(cx * p.cell_size) as i32, (cy * p.cell_size) as i32];
+            let hi = [
+                ((cx + 1.0) * p.cell_size) as i32,
+                ((cy + 1.0) * p.cell_size) as i32,
+            ];
+            let (x0, y0) = world_to_radar(extent, lo[0] as f32, lo[1] as f32);
+            let (x1, y1) = world_to_radar(extent, hi[0] as f32, hi[1] as f32);
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    if legal(x, y) {
+                        self.alphas[y as usize * CELLS + x as usize] = alpha;
+                    }
+                }
+            }
+        }
+        RadarShroud {
+            alphas: self.alphas.clone(),
         }
     }
 }
@@ -349,12 +414,59 @@ pub fn object_visible(list: &ObjectList, object: usize, player: usize, always: b
         })
 }
 
-/// A dot on the radar.
+/// An object on the radar (`RadarObject`), in the order drawn.
 #[derive(Debug, Clone, Copy)]
 pub struct Blip {
     pub position: [f32; 2],
-    pub colour: [f32; 3],
-    pub structure: bool,
+    /// Its colour and alpha, 0 to 255.
+    pub colour: [u8; 4],
+}
+
+/// `W3DRadar::renderObjectList` over both lists into the overlay
+/// texture: each object two radar cells square from its cell up and right,
+/// later ones over earlier, unblended; row 0 the map's high-y edge.
+pub fn overlay(blips: &[Blip], extent: [f32; 2]) -> HudTexture {
+    let mut rgba = vec![0u8; CELLS * CELLS * 4];
+    let sample = [extent[0] / CELLS as f32, extent[1] / CELLS as f32];
+    for b in blips {
+        let (x, y) = (
+            (b.position[0] / sample[0]) as i32,
+            (b.position[1] / sample[1]) as i32,
+        );
+        for (dx, dy) in [(0, 0), (0, 1), (1, 1), (1, 0)] {
+            let (px, py) = (x + dx, y + dy);
+            if legal(px, py) {
+                let at = ((CELLS - 1 - py as usize) * CELLS + px as usize) * 4;
+                rgba[at..at + 4].copy_from_slice(&b.colour);
+            }
+        }
+    }
+    HudTexture {
+        width: CELLS as u32,
+        height: CELLS as u32,
+        rgba,
+    }
+}
+
+/// `RadarPriorityType`'s values the radar compares.
+pub const RADAR_PRIORITY_INVALID: u8 = 0;
+pub const RADAR_PRIORITY_NOT_ON_RADAR: u8 = 1;
+pub const RADAR_PRIORITY_STRUCTURE: u8 = 2;
+pub const RADAR_PRIORITY_UNIT: u8 = 3;
+pub const RADAR_PRIORITY_LOCAL_UNIT_ONLY: u8 = 4;
+
+/// The stealth twinkle's alpha on `frame` (`renderObjectList`): a second's
+/// cycle up from 32.
+pub fn stealth_alpha(frame: u32) -> u8 {
+    const FRAMES: u32 = 30;
+    const MIN_ALPHA: f32 = 32.0;
+    let scale = (frame % FRAMES) as f32 / (FRAMES as f32 / 2.0);
+    let a = if scale > 0.0 {
+        (scale - 1.0) * (255.0 - MIN_ALPHA) + MIN_ALPHA
+    } else {
+        scale * (255.0 - MIN_ALPHA) + MIN_ALPHA
+    };
+    a.trunc() as i32 as u8
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -362,7 +474,6 @@ pub fn draw(
     frame: &mut HudFrame,
     panel: &[f32; 4],
     extent: [f32; 2],
-    blips: &[Blip],
     view: Option<[[f32; 2]; 4]>,
     has_radar: bool,
     shroud: Option<&RadarShroud>,
@@ -384,15 +495,20 @@ pub fn draw(
             hi: [1.0, 1.0],
         };
         frame.image(&image, x, y, w, h, [1.0; 4]);
-        // The shroud goes over the terrain, under the blips and the view box.
-        if let Some(s) = shroud.filter(|s| s.width > 0 && s.height > 0) {
-            frame.image(&s.image(extent), x, y, w, h, [1.0; 4]);
-        }
-        for blip in blips {
-            let p = to_panel(panel, extent, blip.position);
-            let s = if blip.structure { 4.0 } else { 2.5 };
-            let [r, g, b] = blip.colour;
-            frame.rect(p[0] - s / 2.0, p[1] - s / 2.0, s, s, [r, g, b, 1.0]);
+        // The objects, then the shroud over them, then the view box.
+        let overlay = ImageRef {
+            texture: OVERLAY_TEXTURE,
+            lo: [0.0, 0.0],
+            hi: [1.0, 1.0],
+        };
+        frame.image(&overlay, x, y, w, h, [1.0; 4]);
+        if shroud.is_some_and(|s| !s.alphas.is_empty()) {
+            let image = ImageRef {
+                texture: SHROUD_TEXTURE,
+                lo: [0.0, 0.0],
+                hi: [1.0, 1.0],
+            };
+            frame.image(&image, x, y, w, h, [1.0; 4]);
         }
         if let Some(corners) = view {
             let c = corners.map(|world| {
