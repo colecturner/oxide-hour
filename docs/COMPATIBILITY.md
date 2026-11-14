@@ -9663,6 +9663,22 @@ validation are not ported.
      `set_disabled_until` calls. The `kill_pilot` copy is removed. Test:
      `die_dispatch::a_neutron_blast_takes_an_unmanned_vehicles_veterancy`.
      It fails without the fix.
+328. f4 20991 (MissileDefenderMissile speed): matches all frames. The
+     missile's goal differed because the scatter random draws ran in a
+     different order. That came from a difference in update-heap order first
+     seen at frame 20883. At 20883, parachute rider Ranger 3732 lands while
+     still HELD. Its physics `onCollide` with the ground tells the chute,
+     and `ParachuteContain::onCollide` releases the rider. `onRemoving` then
+     has `positionRider` lift him 0.55 off the ground. Retail asks
+     `calcSleepTime` last, after all of that. It sees him above the terrain
+     and keeps the physics awake (wake 20884). The port computed `asleep`
+     before the landing collision and slept forever. `physics.rs` `update`
+     now evaluates `calcSleepTime` at the end, with retail's full condition:
+     vel and accel zero, no pitch/roll/yaw, not motive, on the ground layer,
+     not above terrain (cached height), both overlaps invalid, and
+     UPDATE_EVER_RUN set. Test:
+     `parachute_landing::a_rider_lifted_off_the_ground_on_landing_stays_awake`.
+     It fails without the fix (it gets 1073741823).
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from

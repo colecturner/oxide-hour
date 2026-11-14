@@ -404,6 +404,60 @@ fn a_landing_rider_collides_its_chute_with_the_ground() {
     });
 }
 
+/// `PhysicsBehavior::update` asks `calcSleepTime` after `onCollide`: the
+/// landing rider that `positionRider` lifts off the ground as its chute
+/// lets go stays awake to fall, instead of sleeping where it landed. Retail
+/// crafted f4: Ranger 3732's physics lands at frame 20883 and runs again at
+/// 20884, which keeps the update heap's order.
+#[test]
+fn a_rider_lifted_off_the_ground_on_landing_stays_awake() {
+    with_game(true, |list, ctx| {
+        let human = ctx.players.local;
+        let team = ctx.players.players[human].default_team;
+        let (chute, rider) = airborne_pair(list, ctx, [100.0, 100.0, 0.0], team);
+        let module = parachute_module(list, chute);
+        let ModuleState::ParachuteContain(p) = &mut list.objects[chute].modules[module].state
+        else {
+            unreachable!("a parachute module")
+        };
+        p.opened = true;
+        p.start_z = 100.0;
+        let physics = list.objects[rider]
+            .modules
+            .iter()
+            .position(|m| matches!(m.state, ModuleState::Physics(_)))
+            .expect("a physics module");
+        if let ModuleState::Physics(p) = &mut list.objects[rider].modules[physics].state {
+            p.flags |= iron_dunes_logic::physics::WAS_AIRBORNE_LAST_FRAME
+                | iron_dunes_logic::physics::UPDATE_EVER_RUN;
+        }
+
+        iron_dunes_logic::frame::update_objects(list, ctx).unwrap();
+        ctx.frame += 1;
+        // The chute's update keeps the rider's offset from its bones: lift
+        // him so that the release puts him above the ground.
+        let ModuleState::ParachuteContain(p) = &mut list.objects[chute].modules[module].state
+        else {
+            unreachable!("a parachute module")
+        };
+        p.rider_attach_offset = [0.0, 0.0, 5.0];
+        let at = list.objects[chute].position;
+        set_position(list, ctx, rider, at).unwrap();
+        iron_dunes_logic::frame::update_objects(list, ctx).unwrap();
+
+        assert_eq!(list.objects[rider].contained_by, None, "the rider is out");
+        assert!(
+            list.objects[rider].position[2] > 0.0,
+            "lifted off the ground"
+        );
+        let next = list.objects[rider].modules[physics]
+            .update
+            .expect("an update module")
+            .next_call_frame();
+        assert_eq!(next, ctx.frame, "the rider's physics runs next frame");
+    });
+}
+
 /// `OpenContain::removeFromContainViaIterator` erases the rider before
 /// `ParachuteContain::onRemoving`, so its `positionRider` finds the chute
 /// empty and `updateOffsetsFromBones` keeps the rider's attach offset from

@@ -1903,7 +1903,6 @@ pub(crate) fn update(
     let landed;
     let mut falling_damage = None;
     let splat;
-    let asleep;
     {
         let ModuleState::Physics(p) = &mut list.objects[object].modules[module].state else {
             unreachable!("a physics module");
@@ -1968,13 +1967,6 @@ pub(crate) fn update(
         splat = data.kill_when_resting_on_ground && !airborne_at_end && small;
         p.flags |= UPDATE_EVER_RUN;
         set_flag(p, WAS_AIRBORNE_LAST_FRAME, airborne_at_end);
-        // calcSleepTime (SLEEPY_PHYSICS).
-        asleep = p.vel == [0.0; 3]
-            && p.flags & HAS_PITCHROLLYAW == 0
-            && p.motive_force_expires <= now
-            && layer == LAYER_GROUND
-            && !airborne_at_end
-            && p.previous_overlap == INVALID_ID;
     }
     if bounced {
         // Right the object after the bounce since the pitch and roll may have
@@ -2062,6 +2054,24 @@ pub(crate) fn update(
             crate::death::kill(list, ctx, object)?;
         }
     }
+    // `calcSleepTime` (SLEEPY_PHYSICS), asked last: the ground collision
+    // may have let a parachute's rider go, which `positionRider` lifted
+    // off the ground, so he stays awake to fall (retail crafted f4: Ranger
+    // 3732 lands at frame 20883 and its physics runs the next frame).
+    let height = crate::ai::height_above_terrain(list, ctx, object)?;
+    let o = &list.objects[object];
+    let ModuleState::Physics(p) = &o.modules[module].state else {
+        unreachable!("a physics module");
+    };
+    let asleep = p.vel == [0.0; 3]
+        && p.accel == [0.0; 3]
+        && p.flags & HAS_PITCHROLLYAW == 0
+        && p.motive_force_expires <= now
+        && o.layer == LAYER_GROUND
+        && height <= 0.0
+        && p.current_overlap == INVALID_ID
+        && p.previous_overlap == INVALID_ID
+        && p.flags & UPDATE_EVER_RUN != 0;
     Ok(if asleep {
         UPDATE_SLEEP_FOREVER
     } else {
