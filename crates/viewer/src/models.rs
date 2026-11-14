@@ -112,6 +112,9 @@ pub struct Part {
     pub house: House,
     pub emissive: [f32; 3],
     pub mapping: Mapping,
+    /// `GRADIENT_DISABLE` with texturing: the texture alone (D3D's
+    /// `SELECTARG1` of the texture), neither lit nor coloured.
+    pub decal: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -1116,6 +1119,7 @@ impl ModelLibrary {
                 },
                 emissive,
                 mapping,
+                decal: shader.pri_gradient == 0 && texture.is_some(),
             };
             let mut remap: HashMap<u32, u32> = HashMap::new();
             for &t in tris {

@@ -291,7 +291,8 @@ struct ModelGlobals {
 };
 struct PartParams {
     // alpha test (1), house mode (0 none, 1 material, 2 texture alpha),
-    // stage 0 mapping (0 uv, 1 environment, 2 cheap environment), unused.
+    // stage 0 mapping (0 uv, 1 environment, 2 cheap environment), decal
+    // (1: the texture alone, GRADIENT_DISABLE).
     mode: vec4<f32>,
     emissive: vec4<f32>,
 };
@@ -367,11 +368,17 @@ fn model_fs(v: ModelOut) -> @location(0) vec4<f32> {
     for (var i = 0; i < 3; i++) {
         light += g.colours[i].rgb * max(dot(n, g.dirs[i].xyz), 0.0);
     }
-    let base = t * c;
+    var base = t * c;
+    if (part.mode.w > 0.5) {
+        base = t;
+    }
     if (part.mode.x > 0.5 && base.a < 0.375) {
         discard;
     }
     var rgb = base.rgb * min(light, vec3<f32>(1.0)) + part.emissive.rgb * t.rgb;
+    if (part.mode.w > 0.5) {
+        rgb = base.rgb;
+    }
     rgb = min(rgb, vec3<f32>(1.0)) * shroud_at(v.world, g.shroud);
     if (g.flags.x > 0.5) {
         rgb = pow(rgb, vec3<f32>(2.2));
@@ -2200,7 +2207,7 @@ impl Renderer {
                     Mapping::Environment => 1.0,
                     Mapping::CheapEnvironment => 2.0,
                 },
-                0.0,
+                f32::from(u8::from(part.decal)),
                 part.emissive[0],
                 part.emissive[1],
                 part.emissive[2],
