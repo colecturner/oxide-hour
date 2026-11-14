@@ -21,7 +21,7 @@ use iron_dunes_formats::game_info::{GameInfo, MAX_SLOTS, PLAYERTEMPLATE_OBSERVER
 use iron_dunes_formats::ini::LoadType;
 use iron_dunes_formats::ini::XferCrc;
 use iron_dunes_formats::replay::{parse_replay_strict, ReplayArgument, ReplayCommand, ReplayFile};
-use iron_dunes_formats::vfs::{portable_map_path_to_real_map_path, FileSystem, USER_MAP_DIR};
+use iron_dunes_formats::vfs::{portable_map_path_to_real_map_path, USER_MAP_DIR};
 use iron_dunes_logic::ai_crc::crc_ai_groups_with_debug;
 use iron_dunes_logic::ai_player;
 use iron_dunes_logic::art::object_crc::crc_object_list;
@@ -386,7 +386,7 @@ pub fn run_replay_file(
         .clone()
         .ok_or_else(|| invalid("the replay header has no parsed GameInfo"))?;
 
-    let mut fs = FileSystem::open(&paths.game, paths.base.as_deref())?;
+    let mut fs = paths.open_file_system()?;
     if let Some(root) = &options.user_data_root {
         fs.set_user_data_root(root.clone());
     }

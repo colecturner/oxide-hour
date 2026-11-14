@@ -27,7 +27,9 @@ game-logic random draw in the community build's DEBUG_RANDOM_LOGIC format.";
 
 fn open_vfs(args: &[std::ffi::OsString], base: usize) -> std::io::Result<FileSystem> {
     let base = args.get(base).map(std::path::Path::new);
-    let system = FileSystem::open(std::path::Path::new(&args[1]), base)?;
+    // IRON_DUNES_PROFILE / IRON_DUNES_MOD_DIR lay a mod over the named install.
+    let profile = iron_dunes_tools::headless::profile_from_env()?;
+    let system = profile.open(std::path::Path::new(&args[1]), base)?;
     for (path, error) in system.skipped() {
         eprintln!("skipped {}: {error}", path.display());
     }

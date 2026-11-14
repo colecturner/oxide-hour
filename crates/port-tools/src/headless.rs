@@ -18,7 +18,7 @@ use iron_dunes_data::GameData;
 use iron_dunes_formats::big::Archive;
 use iron_dunes_formats::compression::read_chunk_file;
 use iron_dunes_formats::ini::{engine_ini_crc, ini_directory_files, LoadType};
-use iron_dunes_formats::vfs::{find_archives, FileSystem};
+use iron_dunes_formats::vfs::{find_archives, FileSystem, GameProfile};
 use iron_dunes_logic::ai_player;
 use iron_dunes_logic::art::{time_and_weather, ArtLibrary};
 use iron_dunes_logic::body::BodyGlobals;
@@ -47,6 +47,8 @@ use std::path::{Path, PathBuf};
 pub struct InstallPaths {
     pub game: PathBuf,
     pub base: Option<PathBuf>,
+    /// The content set laid over the installation; stock by default.
+    pub profile: GameProfile,
 }
 
 impl InstallPaths {
@@ -55,11 +57,22 @@ impl InstallPaths {
         Self {
             game: game.into(),
             base,
+            profile: GameProfile::Stock,
         }
     }
 
+    pub fn with_profile(mut self, profile: GameProfile) -> Self {
+        self.profile = profile;
+        self
+    }
+
+    /// The installation's file system under [`InstallPaths::profile`].
+    pub fn open_file_system(&self) -> io::Result<FileSystem> {
+        self.profile.open(&self.game, self.base.as_deref())
+    }
+
     /// The pair named by `IRON_DUNES_INSTALL` and the optional
-    /// `IRON_DUNES_BASE_INSTALL`.
+    /// `IRON_DUNES_BASE_INSTALL`, with the profile from [`profile_from_env`].
     pub fn from_env() -> io::Result<Self> {
         let game = env_path("IRON_DUNES_INSTALL").ok_or_else(|| {
             io::Error::new(
@@ -70,7 +83,23 @@ impl InstallPaths {
         Ok(Self {
             game,
             base: env_path("IRON_DUNES_BASE_INSTALL"),
+            profile: profile_from_env()?,
         })
+    }
+}
+
+/// `IRON_DUNES_PROFILE` (`stock`, `mod`, `shockwave`, `shockwave+classic`)
+/// over `IRON_DUNES_MOD_DIR`. A mod directory without a profile name is
+/// detected: ShockWave by its launcher file map, otherwise a plain mod.
+pub fn profile_from_env() -> io::Result<GameProfile> {
+    let mod_dir = env_path("IRON_DUNES_MOD_DIR");
+    match std::env::var("IRON_DUNES_PROFILE")
+        .ok()
+        .filter(|v| !v.is_empty())
+    {
+        Some(name) => GameProfile::from_name(&name, mod_dir)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e)),
+        None => Ok(mod_dir.map_or(GameProfile::Stock, GameProfile::detect)),
     }
 }
 
@@ -111,6 +140,11 @@ impl ArchiveIndex {
 }
 
 fn archive_paths(paths: &InstallPaths) -> io::Result<Vec<PathBuf>> {
+    if paths.profile != GameProfile::Stock {
+        // The mounted order already merges the mod into the game directory.
+        let fs = paths.open_file_system()?;
+        return Ok(fs.archives().map(Path::to_path_buf).collect());
+    }
     // `Win32BIGFileSystem::init` loads the Zero Hour directory's archives
     // first, then the base game's (`reference/ea-BIGFileSystem.cpp:61,73`);
     // each directory's `getFileListInDirectory` is in `_stricmp` order, and
@@ -646,7 +680,7 @@ fn run_game<F>(
 where
     F: FnMut(&mut LiveFrame<'_, '_>) -> io::Result<bool>,
 {
-    let mut fs = FileSystem::open(&paths.game, paths.base.as_deref())?;
+    let mut fs = paths.open_file_system()?;
     let mut data = load_game_data(&mut fs)?;
 
     let mut standard_scripts = Vec::new();
@@ -970,7 +1004,7 @@ where
     };
     let invalid = |message: String| io::Error::new(io::ErrorKind::InvalidData, message);
     let mut game_info = game.game_info.clone();
-    let mut fs = FileSystem::open(&paths.game, paths.base.as_deref())?;
+    let mut fs = paths.open_file_system()?;
     let mut data = load_game_data(&mut fs)?;
     let mut map_cache_bytes = Vec::new();
     if fs
@@ -1278,7 +1312,7 @@ where
     use iron_dunes_logic::network_start::place_challenge_network_buildings;
     use iron_dunes_logic::player::PlayerType;
     let invalid = |message: String| io::Error::new(io::ErrorKind::InvalidData, message);
-    let mut fs = FileSystem::open(&paths.game, paths.base.as_deref())?;
+    let mut fs = paths.open_file_system()?;
     let mut data = load_campaign_data(&mut fs)?;
     data.campaigns.set_campaign(&game.campaign);
     let (map_path, is_challenge) = {

@@ -377,8 +377,8 @@ mod tests {
     #[test]
     fn the_screen_loads_from_the_install() {
         // Needs the game's install; skipped without it.
-        let Ok(mut fs) = iron_dunes_tools::headless::InstallPaths::from_env()
-            .and_then(|p| FileSystem::open(&p.game, p.base.as_deref()))
+        let Ok(mut fs) =
+            iron_dunes_tools::headless::InstallPaths::from_env().and_then(|p| p.open_file_system())
         else {
             return;
         };

@@ -36,7 +36,6 @@
 //! stops a second after the game is decided.
 
 use iron_dunes_formats::replay::{parse_replay_strict, write_replay, ReplayCommand, ReplayFile};
-use iron_dunes_formats::vfs::FileSystem;
 use iron_dunes_tools::bot::{Bot, BotConfig};
 use iron_dunes_tools::headless::{load_game_data, InstallPaths};
 use iron_dunes_tools::replay::{replay_command, run_replay_file, LiveSeat, ReplayOptions};
@@ -147,7 +146,7 @@ fn parse() -> Result<Args, String> {
 
 /// The `PlayerTemplate` index of each name, in the store's order.
 fn template_indices(paths: &InstallPaths, names: &[&str]) -> Result<Vec<i32>, String> {
-    let mut fs = FileSystem::open(&paths.game, paths.base.as_deref()).map_err(|e| e.to_string())?;
+    let mut fs = paths.open_file_system().map_err(|e| e.to_string())?;
     let data = load_game_data(&mut fs).map_err(|e| e.to_string())?;
     let all: Vec<String> = data
         .player_templates
@@ -181,7 +180,7 @@ fn map_crc(bytes: &[u8]) -> u32 {
 
 /// The `M=` value, CRC and size of an installed map.
 fn map_fields(paths: &InstallPaths, portable: &str) -> Result<(String, u32, usize), String> {
-    let mut fs = FileSystem::open(&paths.game, paths.base.as_deref()).map_err(|e| e.to_string())?;
+    let mut fs = paths.open_file_system().map_err(|e| e.to_string())?;
     let value = format!("03{}", portable.to_ascii_lowercase());
     let mut bytes = Vec::new();
     fs.copy_replay_map(value.as_bytes(), &mut bytes)

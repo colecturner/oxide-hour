@@ -207,8 +207,7 @@ impl ShellAudio {
         if !live {
             return None;
         }
-        let fs =
-            iron_dunes_formats::vfs::FileSystem::open(&paths.game, paths.base.as_deref()).ok()?;
+        let fs = paths.open_file_system().ok()?;
         let mut engine = AudioEngine::new(fs);
         if let Err(e) = engine.open_device() {
             eprintln!("audio: no output device for the shell ({e})");

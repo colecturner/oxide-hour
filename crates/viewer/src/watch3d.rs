@@ -613,7 +613,7 @@ fn run_logic(
     let user_data_root = std::env::var_os("IRON_DUNES_REPLAY_CORPUS")
         .map(PathBuf::from)
         .filter(|root| Path::new(root).join("Maps").is_dir());
-    let mut fs = FileSystem::open(&paths.game, paths.base.as_deref())?;
+    let mut fs = paths.open_file_system()?;
     if let Some(root) = &user_data_root {
         fs.set_user_data_root(root.clone());
     }

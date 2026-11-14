@@ -1407,7 +1407,7 @@ impl Tester {
 
 pub fn context_test(args: ContextTestArgs) -> io::Result<()> {
     let paths = InstallPaths::from_env()?;
-    let mut fs = FileSystem::open(&paths.game, paths.base.as_deref())?;
+    let mut fs = paths.open_file_system()?;
     let images = ImageLoader::new(&mut fs);
     let text = generals::Text::load(&mut fs);
     let options = SkirmishOptions {

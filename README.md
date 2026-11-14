@@ -105,6 +105,13 @@ mismatches, so a replay can be watched to its end even where the port has
 diverged from retail. World `+x` is right and `+y` up, matching the map
 preview. Write videos under `target/`, never into the game installation.
 
+Data mods are read in place, never copied into the installation:
+`IRON_DUNES_MOD_DIR=.../ShockWave` (or the viewer's `--mod-dir`) lays the
+mod's `.big`/`.gib` archives over the game in retail load order, and
+`IRON_DUNES_PROFILE` (`--profile`) picks `stock`, `mod`, `shockwave` or
+`shockwave+classic`; a directory holding `Shockwave_Lnchr.dat` is ShockWave
+by default. Every tool and viewer mode honours it.
+
 `iron_dunes_tools::replay::run_replay_observed` (used by the viewer) runs a
 replay and shows a callback the object list, context and height map after
 every frame; `ReplayOptions::continue_on_mismatch` keeps it going past the

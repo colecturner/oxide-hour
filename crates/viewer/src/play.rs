@@ -1391,7 +1391,7 @@ fn resolved_game(
 
 fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io::Result<String> {
     let paths = InstallPaths::from_env()?;
-    let mut fs = FileSystem::open(&paths.game, paths.base.as_deref())?;
+    let mut fs = paths.open_file_system()?;
     let camera = play_camera_defaults(&mut fs);
     let options = SkirmishOptions {
         scenario: ScenarioOptions {
@@ -5707,7 +5707,7 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         .map(|limit| game::GameTest::new(limit, args.speed));
     // The client's own data: strings and cursors.
     let (text, cursor_art, tip_style) =
-        match InstallPaths::from_env().and_then(|p| FileSystem::open(&p.game, p.base.as_deref())) {
+        match InstallPaths::from_env().and_then(|p| p.open_file_system()) {
             Ok(mut fs) => {
                 let mut csf = Vec::new();
                 let text = matches!(fs.copy(&csf_file_name("English"), &mut csf), Ok(Some(_)))
@@ -5724,7 +5724,7 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
     eprintln!("cursors: {} from Mouse.ini", cursor_art.len());
     let setup = args.setup.then(|| {
         let fs = InstallPaths::from_env()
-            .and_then(|p| FileSystem::open(&p.game, p.base.as_deref()))
+            .and_then(|p| p.open_file_system())
             .ok();
         crate::setup::Setup::new(
             fs,
@@ -5741,13 +5741,13 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
     // starts at.
     let menus = {
         let mut fs = InstallPaths::from_env()
-            .and_then(|p| FileSystem::open(&p.game, p.base.as_deref()))
+            .and_then(|p| p.open_file_system())
             .ok();
         crate::menus::Menus::new(fs.as_mut())
     };
     crate::audio::set_volumes(menus.settings.volumes);
     let campaigns = InstallPaths::from_env()
-        .and_then(|p| FileSystem::open(&p.game, p.base.as_deref()))
+        .and_then(|p| p.open_file_system())
         .map(|mut fs| crate::campaign::Campaigns::load(&mut fs))
         .unwrap_or_default();
     // A challenge campaign without --general plays as the general whose

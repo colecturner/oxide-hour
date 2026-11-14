@@ -932,7 +932,7 @@ pub fn start_for_watch(
     if !live && wav.is_none() {
         return None;
     }
-    let fs = match FileSystem::open(&paths.game, paths.base.as_deref()) {
+    let fs = match paths.open_file_system() {
         Ok(fs) => fs,
         Err(e) => {
             eprintln!("audio: off ({e})");
@@ -959,7 +959,7 @@ pub fn start_for_watch(
 /// The playing client's engine under `--no-audio`: [`AudioEngine::silent`],
 /// for the scripts' music alone.
 pub fn start_silent(paths: &iron_dunes_tools::headless::InstallPaths) -> Option<AudioEngine> {
-    let fs = FileSystem::open(&paths.game, paths.base.as_deref()).ok()?;
+    let fs = paths.open_file_system().ok()?;
     let mut engine = AudioEngine::new(fs);
     engine.silent();
     Some(engine)

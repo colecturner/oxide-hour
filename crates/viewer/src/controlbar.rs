@@ -1311,8 +1311,8 @@ mod tests {
     #[test]
     fn the_icon_animations_load_with_every_frame() {
         // Needs the game's install; skipped without it.
-        let Ok(mut fs) = iron_dunes_tools::headless::InstallPaths::from_env()
-            .and_then(|p| FileSystem::open(&p.game, p.base.as_deref()))
+        let Ok(mut fs) =
+            iron_dunes_tools::headless::InstallPaths::from_env().and_then(|p| p.open_file_system())
         else {
             return;
         };
@@ -1336,8 +1336,8 @@ mod tests {
     #[test]
     fn veterancy_images_load_at_their_mapped_size() {
         // Needs the game's install; skipped without it.
-        let Ok(mut fs) = iron_dunes_tools::headless::InstallPaths::from_env()
-            .and_then(|p| FileSystem::open(&p.game, p.base.as_deref()))
+        let Ok(mut fs) =
+            iron_dunes_tools::headless::InstallPaths::from_env().and_then(|p| p.open_file_system())
         else {
             return;
         };

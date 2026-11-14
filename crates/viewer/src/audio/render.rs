@@ -3,7 +3,6 @@
 
 use super::mixer::Listener;
 use super::{camera_listener, output, AudioEngine};
-use iron_dunes_formats::vfs::FileSystem;
 use iron_dunes_tools::headless::InstallPaths;
 use iron_dunes_tools::replay::{run_replay_observed, ReplayOptions};
 use std::io;
@@ -37,7 +36,7 @@ pub fn audio_render(args: AudioRenderArgs) -> io::Result<()> {
     let user_data_root = std::env::var_os("IRON_DUNES_REPLAY_CORPUS")
         .map(PathBuf::from)
         .filter(|root| Path::new(root).join("Maps").is_dir());
-    let fs = FileSystem::open(&paths.game, paths.base.as_deref())?;
+    let fs = paths.open_file_system()?;
     let mut engine = AudioEngine::new(fs);
     eprintln!("audio: {} events defined", engine.event_count());
     engine.record(args.out.clone());

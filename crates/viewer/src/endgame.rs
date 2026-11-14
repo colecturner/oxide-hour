@@ -398,8 +398,8 @@ END
     #[test]
     fn both_retail_windows_load_with_their_images() {
         // Needs the game's install; skipped without it.
-        let Ok(mut fs) = iron_dunes_tools::headless::InstallPaths::from_env()
-            .and_then(|p| FileSystem::open(&p.game, p.base.as_deref()))
+        let Ok(mut fs) =
+            iron_dunes_tools::headless::InstallPaths::from_env().and_then(|p| p.open_file_system())
         else {
             return;
         };
