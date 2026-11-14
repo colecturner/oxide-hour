@@ -24,8 +24,8 @@
 //!   An animation with a distance covered plays at the speed that covers
 //!   it at the object's physics speed (`adjustAnimSpeedToMovementSpeed`).
 //! - `Animatable3DObjClass::Compute_Current_Frame`: the frame moves by
-//!   `FrameRate * multiplier * direction * dt` with dt a logic frame here
-//!   (the client draws at the logic's rate at 1x); `ONCE` stops on the last
+//!   `FrameRate * multiplier * direction * dt` with dt the 33 ms the sync
+//!   time takes a drawn frame (the client draws at the logic's rate at 1x); `ONCE` stops on the last
 //!   frame, `LOOP` wraps by `frames - 1`, `PINGPONG` reflects, the backwards
 //!   modes mirror them.
 //! - `BuildAssistant` selling a structure: `sellObject` sets its scaffold
@@ -59,6 +59,12 @@ pub const ANIM_MODE_ONCE_BACKWARDS: usize = 5;
 
 /// `MSEC_PER_LOGICFRAME_REAL`.
 const MSEC_PER_LOGIC_FRAME: f32 = 1000.0 / 30.0;
+
+/// `TheW3DFrameLengthInMsec` (`1000/LOGICFRAMES_PER_SECOND`, integer
+/// division): `W3DDisplay::draw` adds it to the sync time on each drawn
+/// client frame, so `Compute_Current_Frame` steps an animation 33 ms a
+/// frame, not a logic frame's 33.3.
+const W3D_FRAME_LENGTH_MSEC: f32 = (1000 / 30) as f32;
 
 /// `NAMEKEY_INVALID`.
 const NAMEKEY_INVALID: u32 = 0;
@@ -543,7 +549,7 @@ impl ModuleAnim {
             }
         }
         if let Some(play) = self.play.as_mut() {
-            play.advance(MSEC_PER_LOGIC_FRAME);
+            play.advance(W3D_FRAME_LENGTH_MSEC);
         }
     }
 }
