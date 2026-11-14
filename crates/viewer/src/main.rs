@@ -34,6 +34,8 @@ mod profile_args;
 mod radar;
 mod render3d;
 mod responses;
+mod save_menu;
+mod save_play;
 mod scene;
 mod score;
 mod screen_filter;
@@ -265,6 +267,7 @@ fn parse_play(args: &[String]) -> Result<play::PlayArgs, String> {
         campaign: None,
         fps: 30,
         lan: None,
+        resume: None,
     };
     let mut campaign: Option<(String, usize)> = None;
     let mut general = None;

@@ -738,6 +738,7 @@ name = "iron-dunes-viewer"
 version = "0.1.0"
 dependencies = [
  "ab_glyph",
+ "iron-dunes-core",
  "iron-dunes-data",
  "iron-dunes-formats",
  "iron-dunes-logic",

@@ -44,6 +44,7 @@ pub const MAX_SHORTCUTS: usize = 11;
 const OBJECT_STATUS_SOLD: u128 = 1 << 19;
 
 /// The game's strings (`TheGameText`), for button labels and the title.
+#[derive(Clone)]
 pub struct Text(GameText);
 
 impl Text {

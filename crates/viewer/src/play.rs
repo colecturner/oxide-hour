@@ -183,6 +183,9 @@ pub struct PlayArgs {
     pub fps: u32,
     /// A LAN game (the shell's lobby start), played over the game network.
     pub lan: Option<Box<iron_dunes_net::lan::api::LanGameStart>>,
+    /// A loaded save: the game runs its journal to the saved frame, then
+    /// goes on.
+    pub resume: Option<Box<iron_dunes_tools::save_game::SaveGame>>,
 }
 
 impl PlayArgs {
@@ -430,6 +433,20 @@ struct Shared {
     view_pose: Mutex<Option<(u64, script_ui::ViewPose)>>,
     /// The shell's sounds, for the logic thread's shell audio.
     shell_sounds: Mutex<Vec<crate::setup::ShellSound>>,
+    /// While the game can be saved, the save menu's default description.
+    save_description: Mutex<Option<String>>,
+    /// The save menu's save, for the logic thread to make: the file and
+    /// the description.
+    save_request: Mutex<Option<(PathBuf, String)>>,
+    /// A loaded save's game, for the logic thread to start and resume.
+    load_request: Mutex<
+        Option<(
+            crate::save_play::GameStart,
+            Box<iron_dunes_tools::save_game::SaveGame>,
+        )>,
+    >,
+    /// `IRON_DUNES_DEBUG_SAVELOAD`'s CRCs of the frames after the save.
+    debug_crcs: Mutex<Vec<(u32, u32)>>,
 }
 
 /// `OBJECT_STATUS_SOLD`.
@@ -1319,7 +1336,18 @@ fn run_chain(
 ) -> io::Result<String> {
     let mut played = Vec::new();
     loop {
-        played.push(run_logic(args, shared, proxy)?);
+        let result = run_logic(args, shared, proxy);
+        args.resume = None;
+        *lock(&shared.save_description) = None;
+        played.push(result?);
+        // `loadGame`: the saved game's start, resumed.
+        let load = lock(&shared.load_request).take();
+        if let Some((start, save)) = load {
+            take_restart(shared);
+            start_game(args, start);
+            args.resume = Some(save);
+            continue;
+        }
         if let Some(next) = take_next_campaign(shared) {
             args.campaign = Some(next);
             continue;
@@ -1328,6 +1356,152 @@ fn run_chain(
             continue;
         }
         return Ok(played.join("\n"));
+    }
+}
+
+/// The frames `IRON_DUNES_DEBUG_SAVELOAD` compares after its save.
+const DEBUG_SAVE_LOAD_FRAMES: u32 = 300;
+
+/// The logic CRC, as the replay check computes it.
+fn logic_crc_of(frame: &LiveFrame<'_, '_>) -> u32 {
+    let list = &*frame.list;
+    iron_dunes_logic::logic_crc::logic_crc(
+        list,
+        frame.ctx.weapons,
+        frame.ctx.random,
+        frame.ctx.players,
+        frame.ctx.ai_data,
+        &[],
+        &mut |crc| iron_dunes_logic::ai_crc::crc_ai_groups(&list.ai_groups, crc),
+    )
+}
+
+/// `IRON_DUNES_DEBUG_SAVELOAD=<frame>`: the game saves itself before that
+/// frame, runs on [`DEBUG_SAVE_LOAD_FRAMES`] frames, then loads the save
+/// and checks that the resumed game has the same logic CRC each of those
+/// frames; then the program ends. True when the game is to stop here.
+fn debug_save_load_step(
+    at: u32,
+    frame: &mut LiveFrame<'_, '_>,
+    shared: &Shared,
+    start: &crate::save_play::GameStart,
+    journal: &iron_dunes_tools::save_game::JournalState,
+    resumed: bool,
+) -> io::Result<bool> {
+    let f = frame.ctx.frame;
+    if f < at {
+        return Ok(false);
+    }
+    let file = std::env::temp_dir().join("iron-dunes-debug.sav");
+    let end = at + DEBUG_SAVE_LOAD_FRAMES;
+    if !resumed {
+        if f == at {
+            let context = crate::save_play::SaveContext {
+                start,
+                map_name: frame.map_name,
+                map_bytes: frame.map_file,
+                campaign: None,
+            };
+            let save = crate::save_play::make_save(frame, &context, journal, "debug")?;
+            std::fs::write(&file, save.write()?)?;
+            eprintln!("saveload: saved {} before frame {f}", file.display());
+        }
+        if f < end {
+            let crc = logic_crc_of(frame);
+            lock(&shared.debug_crcs).push((f, crc));
+            return Ok(false);
+        }
+        let (start, save) = crate::save_play::load(&file)?;
+        *lock(&shared.load_request) = Some((start, Box::new(save)));
+        lock(&shared.control).restart = true;
+        return Ok(true);
+    }
+    if f < end {
+        let crc = logic_crc_of(frame);
+        let expected = lock(&shared.debug_crcs)
+            .iter()
+            .find(|(g, _)| *g == f)
+            .map(|&(_, c)| c);
+        if expected != Some(crc) {
+            eprintln!("saveload: frame {f}: CRC {crc:08X}, the saved game's {expected:08X?}");
+            lock(&shared.control).quit = true;
+            return Ok(true);
+        }
+        return Ok(false);
+    }
+    eprintln!("saveload: the resumed game matched {DEBUG_SAVE_LOAD_FRAMES} frames from frame {at}");
+    let _ = std::fs::remove_file(&file);
+    lock(&shared.control).quit = true;
+    Ok(true)
+}
+
+/// What `args` starts, for a save's journal.
+fn game_start(args: &PlayArgs) -> crate::save_play::GameStart {
+    use crate::save_play::{CommandGame, GameStart};
+    match (&args.campaign, &args.skirmish) {
+        (Some(c), _) => GameStart::Campaign(c.clone()),
+        (None, Some(s)) => GameStart::Skirmish(s.clone()),
+        (None, None) => GameStart::Command(CommandGame {
+            map: args.map.clone(),
+            faction: args.faction.clone(),
+            ai_faction: args.ai_faction.clone(),
+            difficulty: args.difficulty,
+            seed: args.seed,
+            opponents: args.opponents,
+            setup: args.game_setup.clone(),
+        }),
+    }
+}
+
+/// `args` set to start a loaded save's game.
+fn start_game(args: &mut PlayArgs, start: crate::save_play::GameStart) {
+    use crate::save_play::GameStart;
+    match start {
+        GameStart::Campaign(c) => {
+            args.campaign = Some(c);
+            args.skirmish = None;
+        }
+        GameStart::Skirmish(s) => {
+            args.campaign = None;
+            args.skirmish = Some(s);
+        }
+        GameStart::Command(c) => {
+            args.campaign = None;
+            args.skirmish = None;
+            args.map = c.map;
+            args.faction = c.faction;
+            args.ai_faction = c.ai_faction;
+            args.difficulty = c.difficulty;
+            args.seed = c.seed;
+            args.opponents = c.opponents;
+            args.game_setup = c.setup;
+        }
+    }
+}
+
+/// `setEditDescription`: a campaign's name and mission number, else the
+/// map's file name without its extension.
+fn save_description(
+    args: &PlayArgs,
+    fs: &mut FileSystem,
+    text: &generals::Text,
+    map: &[u8],
+) -> String {
+    if let Some(game) = &args.campaign {
+        let campaigns = crate::campaign::Campaigns::load(fs);
+        if let Some(c) = campaigns.campaign(game) {
+            return format!(
+                "{} {}",
+                text.fetch_shown(&c.campaign_name_label),
+                game.mission + 1
+            );
+        }
+    }
+    let leaf = map.rsplit(|&b| b == b'\\').next().unwrap_or(map);
+    let leaf = String::from_utf8_lossy(leaf).into_owned();
+    match leaf.len().checked_sub(4) {
+        Some(n) if leaf.as_bytes()[n] == b'.' => leaf[..n].to_owned(),
+        _ => leaf,
     }
 }
 
@@ -1444,6 +1618,22 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
         shared.voices.clone(),
     );
     let mut have_map = false;
+    // The journal a save holds, and a loaded save's run to its frame.
+    let start = game_start(args);
+    let saved = args.resume.clone();
+    let mut resume = saved
+        .as_ref()
+        .map(|s| iron_dunes_tools::save_game::Resume::new(s.journal.clone()));
+    let journal = match &resume {
+        Some(r) => iron_dunes_tools::save_game::JournalState::resumed(r),
+        None => iron_dunes_tools::save_game::JournalState::new(start.to_bytes()?),
+    };
+    if let Some(r) = &resume {
+        eprintln!("load: running the save's journal to frame {}", r.frame());
+    }
+    let debug_save_load = std::env::var("IRON_DUNES_DEBUG_SAVELOAD")
+        .ok()
+        .and_then(|f| f.parse::<u32>().ok());
     // The scripts' `TheTacticalView`, and the client updates so far.
     let mut view: Option<Rc<RefCell<script_ui::LogicView>>> = None;
     let mut tick: u64 = 0;
@@ -1493,11 +1683,21 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
             );
             *lock(&shared.human) = Some(frame.human);
             // The window takes the scripts' client actions, and the view
-            // their camera.
+            // their camera; its answers are journaled.
             if let Some(scripts) = frame.list.scripts.as_mut() {
                 scripts.client_actions = Some(Vec::new());
-                scripts.view = Some(ViewHook(logic_view));
+                let journaled = iron_dunes_tools::save_game::JournalView {
+                    inner: ViewHook(logic_view),
+                    state: journal.clone(),
+                };
+                scripts.view = Some(ViewHook(Rc::new(RefCell::new(journaled))));
             }
+            *lock(&shared.save_description) = Some(save_description(
+                args,
+                &mut fs,
+                &loaders.text,
+                frame.map_name,
+            ));
             if args.audio_wav.is_some() {
                 eprintln!("audio: the recording starts at frame {}", frame.ctx.frame);
             }
@@ -1510,7 +1710,79 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
             let _ = proxy.send_event(());
             due = Instant::now();
         }
+        journal.frame.set(frame.ctx.frame);
+        // A loaded save runs its journal unpaced and undrawn to its frame.
+        if let Some(r) = &mut resume {
+            if r.replaying(frame.ctx.frame) {
+                lock(&shared.orders).clear();
+                lock(&shared.clicks).clear();
+                r.append(frame.ctx.frame, frame.commands)?;
+                journal
+                    .journal
+                    .borrow_mut()
+                    .record(frame.ctx.frame, frame.commands);
+                // The window's share of the scripts' actions is not shown.
+                let _ = frame
+                    .list
+                    .scripts
+                    .as_mut()
+                    .and_then(|s| s.client_actions.as_mut())
+                    .map(std::mem::take);
+                if let Some(v) = &view {
+                    let (list, ctx) = (&*frame.list, &*frame.ctx);
+                    let object_at = |id| {
+                        list.find(id).map(|i| script_ui::Tracked {
+                            pos: list.objects[i].position,
+                            orientation: list.objects[i].orientation,
+                            flying: iron_dunes_logic::script_engine::is_flying(list, ctx, i)
+                                .unwrap_or(false),
+                        })
+                    };
+                    v.borrow_mut().update(None, &object_at);
+                }
+                if lock(&shared.control).quit {
+                    return Ok(false);
+                }
+                return Ok(true);
+            }
+            if let Some(diverged) = journal.diverged.get() {
+                eprintln!("load: the client's answers diverged at frame {diverged}");
+            }
+            if let Some(save) = &saved {
+                save.verify(frame.list)?;
+            }
+            eprintln!("load: resumed at frame {}", frame.ctx.frame);
+            resume = None;
+            due = Instant::now();
+        }
+        if let Some(at) = debug_save_load {
+            if debug_save_load_step(at, frame, shared, &start, &journal, saved.is_some())? {
+                return Ok(false);
+            }
+        }
         let speed = loop {
+            // `GameState::saveGame`, from the frame the game is paused on.
+            let request = lock(&shared.save_request).take();
+            if let Some((file, description)) = request {
+                let context = crate::save_play::SaveContext {
+                    start: &start,
+                    map_name: frame.map_name,
+                    map_bytes: frame.map_file,
+                    campaign: None,
+                };
+                let written = crate::save_play::make_save(frame, &context, &journal, &description)
+                    .and_then(|save| save.write())
+                    .and_then(|bytes| {
+                        if let Some(dir) = file.parent() {
+                            std::fs::create_dir_all(dir)?;
+                        }
+                        std::fs::write(&file, bytes)
+                    });
+                match written {
+                    Ok(()) => eprintln!("save: {} at frame {}", file.display(), frame.ctx.frame),
+                    Err(error) => eprintln!("save: {}: {error}", file.display()),
+                }
+            }
             let control = lock(&shared.control);
             if control.quit || control.restart {
                 return Ok(false);
@@ -1597,6 +1869,10 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
                 frame.commands.append(m);
             }
         }
+        journal
+            .journal
+            .borrow_mut()
+            .record(frame.ctx.frame, frame.commands);
         let actions = frame
             .list
             .scripts
@@ -3218,6 +3494,17 @@ impl App {
                 lock(&self.shared.control).quit = true;
                 quit = true;
             }
+            Event::Save { file, description } => {
+                *lock(&self.shared.save_request) = Some((file, description));
+            }
+            Event::Load(file) => match crate::save_play::load(&file) {
+                Ok((start, save)) => {
+                    eprintln!("load: {}", file.display());
+                    *lock(&self.shared.load_request) = Some((start, Box::new(save)));
+                    self.restart_game();
+                }
+                Err(error) => eprintln!("load: {}: {error}", file.display()),
+            },
             Event::Applied(settings) => {
                 eprintln!(
                     "options: scroll {:.2}, music {:.2}, sound {:.2}/{:.2}, voice {:.2}",
@@ -4943,6 +5230,10 @@ impl App {
         }
         let dt = self.last_redraw.elapsed().as_secs_f32().min(0.1);
         self.last_redraw = Instant::now();
+        // Save and load while the game can be saved and takes input.
+        self.menus.save_description = lock(&self.shared.save_description)
+            .clone()
+            .filter(|_| self.in_game() && self.script_ui.input_enabled);
         let menus_up = self.menus.is_open();
         let edge = match (
             &self.renderer,
@@ -5501,10 +5792,23 @@ impl ApplicationHandler for App {
                 if self.menus.is_open() => {}
             WindowEvent::KeyboardInput { event, .. } if self.menus.is_open() => {
                 let escape = matches!(event.logical_key, Key::Named(NamedKey::Escape));
+                let enter = matches!(event.logical_key, Key::Named(NamedKey::Enter));
                 if escape && event.state == ElementState::Pressed && !event.repeat {
                     let in_game = self.in_game();
                     let event = self.menus.escape(in_game);
                     self.menu_event(event, event_loop);
+                } else if enter && event.state == ElementState::Pressed {
+                    let event = self.menus.enter();
+                    self.menu_event(event, event_loop);
+                } else if event.state == ElementState::Pressed {
+                    if matches!(event.logical_key, Key::Named(NamedKey::Backspace)) {
+                        self.menus.type_text("\u{8}");
+                    } else if let Some(text) = &event.text {
+                        self.menus.type_text(text);
+                    }
+                }
+                if let Some(window) = &self.window {
+                    window.request_redraw();
                 }
             }
             WindowEvent::MouseInput {
@@ -5717,6 +6021,10 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         next_campaign: Mutex::new(None),
         view_pose: Mutex::new(None),
         shell_sounds: Mutex::new(Vec::new()),
+        save_description: Mutex::new(None),
+        save_request: Mutex::new(None),
+        load_request: Mutex::new(None),
+        debug_crcs: Mutex::new(Vec::new()),
     });
     let autotest = args.autotest.map(|frames| Autotest {
         frames,

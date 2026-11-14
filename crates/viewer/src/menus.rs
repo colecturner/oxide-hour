@@ -15,9 +15,9 @@
 //! Accept writes them as retail does to `Options.ini`, here under the user's
 //! configuration directory (`$XDG_CONFIG_HOME/iron-dunes`, else
 //! `~/.config/iron-dunes`; `IRON_DUNES_CONFIG_DIR` overrides it), never the
-//! game's install. The skirmish quit menu has no save and load in this
-//! port, so that button is greyed; surrender is the network games' and
-//! does not arise.
+//! game's install. The quit menu's save and load opens
+//! `PopupSaveLoad.wnd` ([`crate::save_menu`]) when the game can be saved;
+//! surrender is the network games' and does not arise.
 
 use crate::audio::Volumes;
 use crate::controlbar::ImageLoader;
@@ -291,7 +291,7 @@ struct Popup {
 }
 
 /// What the window does after a click or key.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Event {
     /// The quit menu came up: `setGamePaused(TRUE)`.
     Pause,
@@ -305,6 +305,10 @@ pub enum Event {
     QuitProgram,
     /// The options were accepted.
     Applied(Settings),
+    /// `GameState::saveGame` into the file with the description.
+    Save { file: PathBuf, description: String },
+    /// `GameState::loadGame` of the file.
+    Load(PathBuf),
 }
 
 pub struct Menus {
@@ -314,6 +318,12 @@ pub struct Menus {
     options: Option<Layout>,
     message_box: Option<Layout>,
     quit_message_box: Option<Layout>,
+    /// `PopupSaveLoad.wnd`, and the menu made of it while up.
+    save_load: Option<Layout>,
+    save_menu: Option<crate::save_menu::SaveLoadMenu>,
+    /// While a game that can be saved runs: `setEditDescription`'s
+    /// default description.
+    pub save_description: Option<String>,
     quit_open: bool,
     options_open: bool,
     popup: Option<Popup>,
@@ -345,6 +355,7 @@ impl Menus {
                     load(b"Window\\Menus\\OptionsMenu.wnd"),
                     load(b"Window\\Menus\\MessageBox.wnd"),
                     load(b"Window\\Menus\\QuitMessageBox.wnd"),
+                    load(b"Window\\Menus\\PopupSaveLoad.wnd"),
                 ];
                 let defaults = Defaults::load(fs);
                 (Some(images), Some(text), layouts, defaults)
@@ -352,11 +363,11 @@ impl Menus {
             None => (
                 None,
                 None,
-                [None, None, None, None],
+                [None, None, None, None, None],
                 Defaults::of(&GameData::default()),
             ),
         };
-        let [quit_menu, options, message_box, quit_message_box] = layouts;
+        let [quit_menu, options, message_box, quit_message_box, save_load] = layouts;
         let settings = Settings::from_prefs(&prefs, &defaults);
         let mut menus = Self {
             images,
@@ -365,6 +376,9 @@ impl Menus {
             options,
             message_box,
             quit_message_box,
+            save_load,
+            save_menu: None,
+            save_description: None,
             quit_open: false,
             options_open: false,
             popup: None,
@@ -404,7 +418,7 @@ impl Menus {
 
     /// Something is up and takes the input.
     pub fn is_open(&self) -> bool {
-        self.quit_open || self.options_open || self.popup.is_some()
+        self.quit_open || self.options_open || self.popup.is_some() || self.save_menu.is_some()
     }
 
     /// Everything goes (a game's end, the shell's return).
@@ -412,17 +426,75 @@ impl Menus {
         self.quit_open = false;
         self.options_open = false;
         self.popup = None;
+        self.save_menu = None;
         self.dragging = None;
     }
 
-    /// `QuitMenu.wnd` as `ToggleQuitMenu` shows it in a skirmish: the
-    /// restart keeps its text, the options are on, and save and load is
-    /// not in this port.
+    /// `QuitMenu.wnd` as `ToggleQuitMenu` shows it in a skirmish or a
+    /// single player game: the restart keeps its text, the options are on,
+    /// and save and load is on while the game can be saved.
     fn init_quit_menu(&mut self) {
+        let saveable = self.save_description.is_some() && self.save_load.is_some();
         let Some(q) = &mut self.quit_menu else { return };
         if let Some(s) = q.state_of("ButtonSaveLoad") {
-            s.disabled = true;
+            s.disabled = !saveable;
         }
+    }
+
+    /// The quit menu's `ButtonSaveLoad`: `SaveLoadMenuInit`.
+    fn open_save_load(&mut self) {
+        let (Some(layout), Some(description)) = (&self.save_load, &self.save_description) else {
+            return;
+        };
+        let Some(dir) = crate::save_menu::save_directory() else {
+            return;
+        };
+        let text = self.text.clone();
+        let label = move |l: &[u8]| match &text {
+            Some(t) => t.fetch_shown(l),
+            None => String::from_utf8_lossy(l).into_owned(),
+        };
+        self.save_menu = Some(crate::save_menu::SaveLoadMenu::open(
+            layout.clone(),
+            dir,
+            description.clone(),
+            self.fetch("GUI:NewSaveGame"),
+            label,
+        ));
+    }
+
+    /// The save menu's request: a save or a load closes it
+    /// (`closeSaveMenu`), back to the quit menu.
+    fn save_request(&mut self, request: Option<crate::save_menu::Request>) -> Option<Event> {
+        use crate::save_menu::Request;
+        match request? {
+            Request::Close => {
+                self.save_menu = None;
+                None
+            }
+            Request::Save { file, description } => {
+                self.save_menu = None;
+                Some(Event::Save { file, description })
+            }
+            Request::Load(file) => {
+                self.save_menu = None;
+                self.close();
+                Some(Event::Load(file))
+            }
+        }
+    }
+
+    /// Typed text, for the save menu's description.
+    pub fn type_text(&mut self, text: &str) {
+        if let Some(m) = &mut self.save_menu {
+            m.type_text(text);
+        }
+    }
+
+    /// Enter: the save menu's description confirmed.
+    pub fn enter(&mut self) -> Option<Event> {
+        let request = self.save_menu.as_mut()?.key_enter();
+        self.save_request(request)
     }
 
     /// `ToggleQuitMenu`: with the options up their back button is pressed;
@@ -440,6 +512,7 @@ impl Menus {
         self.quit_menu.as_ref()?;
         self.popup = None;
         self.quit_open = true;
+        self.init_quit_menu();
         Some(Event::Pause)
     }
 
@@ -611,6 +684,8 @@ impl Menus {
     pub fn clicks(&self, p: [f32; 2], w: f32, h: f32) -> bool {
         let top = if let Some(popup) = &self.popup {
             Some(&popup.layout)
+        } else if let Some(m) = &self.save_menu {
+            Some(&m.layout)
         } else if self.options_open {
             self.options.as_ref()
         } else if self.quit_open {
@@ -625,6 +700,14 @@ impl Menus {
     /// A left click: the topmost layout's `GBM_SELECTED` (or a slider's
     /// track).
     pub fn click(&mut self, p: [f32; 2], w: f32, h: f32) -> Option<Event> {
+        if self.popup.is_none() {
+            if let Some(m) = &mut self.save_menu {
+                let (i, row) = m.layout.hit(p, w, h)?;
+                let name = m.layout.windows[i].name.clone();
+                let request = m.click(&name, row);
+                return self.save_request(request);
+            }
+        }
         let top = if let Some(popup) = &self.popup {
             &popup.layout
         } else if self.options_open {
@@ -680,6 +763,10 @@ impl Menus {
                 "ButtonReturn" => self.toggle_quit_menu(),
                 "ButtonOptions" => {
                     self.open_options();
+                    None
+                }
+                "ButtonSaveLoad" => {
+                    self.open_save_load();
                     None
                 }
                 "ButtonRestart" => {
@@ -754,6 +841,10 @@ impl Menus {
     /// Escape. In a game it is `ToggleQuitMenu`; in the shell it backs out
     /// of the options (`OptionsMenuInput`'s `KEY_ESC`) or a message box.
     pub fn escape(&mut self, in_game: bool) -> Option<Event> {
+        if let (Some(m), None) = (&mut self.save_menu, &self.popup) {
+            let request = m.escape();
+            return self.save_request(request);
+        }
         if in_game {
             return self.toggle_quit_menu();
         }
@@ -771,6 +862,8 @@ impl Menus {
         let none = [-1.0, -1.0];
         let top = if self.popup.is_some() {
             2
+        } else if self.save_menu.is_some() {
+            3
         } else if self.options_open {
             1
         } else {
@@ -785,6 +878,10 @@ impl Menus {
             if let Some(o) = &self.options {
                 o.draw(frame, w, h, if top == 1 { cursor } else { none });
             }
+        }
+        if let Some(m) = &self.save_menu {
+            m.layout
+                .draw(frame, w, h, if top == 3 { cursor } else { none });
         }
         if let Some(popup) = &self.popup {
             popup.layout.draw(frame, w, h, cursor);

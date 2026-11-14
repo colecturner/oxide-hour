@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 ab_glyph = "0.2.32"
+iron-dunes-core = { path = "../engine-core" }
 iron-dunes-data = { path = "../game-data" }
 iron-dunes-formats = { path = "../formats" }
 iron-dunes-logic = { path = "../logic" }
