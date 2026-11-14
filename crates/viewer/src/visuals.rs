@@ -20,7 +20,9 @@ use iron_dunes_data::module::{
     ModelConditionInfo, ModuleData, W3DModelDrawModuleData, W3DProjectileStreamDrawModuleData,
 };
 use iron_dunes_logic::module::ModuleState;
-use iron_dunes_logic::object::{NewObjectContext, Object, ObjectList, OBJECT_STATUS_DESTROYED};
+use iron_dunes_logic::object::{
+    NewObjectContext, Object, ObjectList, LAYER_GROUND, OBJECT_STATUS_DESTROYED,
+};
 use std::collections::HashMap;
 
 /// `ShadowType` bits (`TheShadowNames`).
@@ -178,76 +180,159 @@ fn stream_data<'a>(
         })
 }
 
-fn ground(ctx: &NewObjectContext<'_>, x: f32, y: f32) -> f32 {
-    ctx.terrain.map_or(0.0, |t| t.ground_height(x, y))
+/// A `W3DProjectedShadow` decal as `queueDecal` lays it: where it is,
+/// which way its texture runs, and its stretch factors.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ProjectedDecal {
+    /// The caster's position; only x and y count (`objPos.Z = 0`).
+    pub position: [f32; 2],
+    /// The x and y of the caster's transform's x axis (`Get_X_Vector`),
+    /// with its y axis' for when that is zero; none uses the default
+    /// orientation (`Rotate_Z(m_localAngle)`, the angle always 0 here).
+    pub axes: Option<([f32; 2], [f32; 2])>,
+    /// `m_decalSizeX/Y` and their reciprocals `m_oowDecalSizeX/Y`.
+    pub size: [f32; 2],
+    pub oow_size: [f32; 2],
+    /// `m_decalOffsetU/V`.
+    pub offset: [f32; 2],
+    /// A bridge layer's height under the caster plus
+    /// `BRIDGE_OFFSET_FACTOR`, 0 on the ground.
+    pub layer_height: f32,
 }
 
-/// A decal shadow (`queueDecal`): the texture stretched over
-/// `ShadowSizeX` by `ShadowSizeY` about the object, `u` along its x axis
-/// flattened, `v` that turned a quarter clockwise, shifted by the offsets;
-/// laid on the ground as a grid that follows it. Without a size, twice
-/// the model's object-space box's extent (`Get_Obj_Space_Bounding_Box`).
-fn decal_shadow(
-    ctx: &NewObjectContext<'_>,
-    o: &Object,
-    rows: &Rows,
+/// `BRIDGE_OFFSET_FACTOR`.
+const BRIDGE_OFFSET_FACTOR: f32 = 1.5;
+/// `queueDecal`'s limit on a decal's vertices along each axis.
+const MAX_DECAL_SPAN: i32 = 104;
+
+/// `W3DProjectedShadowManager::queueDecal`: the height map's vertices
+/// under the decal's box, each given the texture coordinates of its
+/// distance from the caster along the decal's axes, and the cells between
+/// them split as the terrain splits them (`getFlipState`). The draw
+/// window (`drawStartX`..`drawEdgeX`) is the whole map here.
+pub fn queue_decal(
+    map: &iron_dunes_map::height_map::WorldHeightMap,
+    shadow: &ProjectedDecal,
     texture: Option<u32>,
-    extent: [f32; 3],
+    blend: DecalBlend,
 ) -> Option<Decal> {
-    let t = &ctx.things.templates[o.template];
-    let blend = if t.shadow_type & SHADOW_ALPHA_DECAL != 0 {
-        DecalBlend::Alpha
-    } else if t.shadow_type & SHADOW_ADDITIVE_DECAL != 0 {
-        DecalBlend::Additive
-    } else {
-        DecalBlend::Multiply
+    use iron_dunes_map::height_map::MAP_HEIGHT_SCALE;
+    use iron_dunes_viewer::MAP_XY_FACTOR;
+    let map_scale_inv = 1.0 / MAP_XY_FACTOR;
+    let border = map.border_size;
+    let [px, py] = shadow.position;
+    let (u, v) = match shadow.axes {
+        None => ([1.0f32, 0.0], [0.0f32, -1.0]),
+        Some((x, y)) => {
+            let length = (x[0] * x[0] + x[1] * x[1]).sqrt();
+            if length != 0.0 {
+                let u = [x[0] * (1.0 / length), x[1] * (1.0 / length)];
+                // `Rotate_Z(-1, 0)`: a quarter turn clockwise.
+                (u, [u[1], -u[0]])
+            } else {
+                let length = (y[0] * y[0] + y[1] * y[1]).sqrt();
+                let v = if length != 0.0 {
+                    [y[0] * (1.0 / length), y[1] * (1.0 / length)]
+                } else {
+                    [0.0, -1.0]
+                };
+                // `Rotate_Z(1, 0)`: a quarter turn anticlockwise.
+                ([-v[1], v[0]], v)
+            }
+        }
     };
-    let dx = if t.shadow_size_x != 0.0 {
-        t.shadow_size_x
-    } else {
-        extent[0] * 2.0
-    };
-    let dy = if t.shadow_size_y != 0.0 {
-        t.shadow_size_y
-    } else {
-        extent[1] * 2.0
-    };
-    if dx <= 0.0 || dy <= 0.0 {
+    let [dx, dy] = shadow.size;
+    let [off_u, off_v] = shadow.offset;
+    let scale = |a: [f32; 2], k: f32| [a[0] * k, a[1] * k];
+    let left_x = scale(u, -dx * (0.5 + off_u));
+    let right_x = scale(u, dx * (0.5 - off_u));
+    let top_y = scale(v, -dy * (0.5 + off_v));
+    let bottom_y = scale(v, dy * (0.5 - off_v));
+    let add = |a: [f32; 2], b: [f32; 2]| [a[0] + b[0], a[1] + b[1]];
+    let corners = [
+        add(left_x, top_y),
+        add(right_x, top_y),
+        add(right_x, bottom_y),
+        add(left_x, bottom_y),
+    ];
+    let (mut min_x, mut max_x) = (corners[0][0], corners[0][0]);
+    let (mut min_y, mut max_y) = (corners[0][1], corners[0][1]);
+    for c in &corners[1..] {
+        max_x = max_x.max(c[0]);
+        min_x = min_x.min(c[0]);
+        max_y = max_y.max(c[1]);
+        min_y = min_y.min(c[1]);
+    }
+    let u = scale(u, shadow.oow_size[0]);
+    let v = scale(v, shadow.oow_size[1]);
+    let (u_offset, v_offset) = (off_u + 0.5, off_v + 0.5);
+
+    let (draw_edge_x, draw_edge_y) = (map.width - 1, map.height - 1);
+    let clamp = |n: i32, edge: i32| n.max(0).min(edge);
+    let mut start_x = clamp(
+        ((px + min_x) * map_scale_inv).floor() as i32 + border,
+        draw_edge_x,
+    );
+    let mut end_x = clamp(
+        ((px + max_x) * map_scale_inv).ceil() as i32 + border,
+        draw_edge_x,
+    );
+    let mut start_y = clamp(
+        ((py + min_y) * map_scale_inv).floor() as i32 + border,
+        draw_edge_y,
+    );
+    let mut end_y = clamp(
+        ((py + max_y) * map_scale_inv).ceil() as i32 + border,
+        draw_edge_y,
+    );
+    let extra_x = (end_x - start_x + 1) - MAX_DECAL_SPAN;
+    if extra_x > 0 {
+        let at_start = (extra_x as f32 / 2.0).floor() as i32;
+        start_x += at_start;
+        end_x -= extra_x - at_start;
+    }
+    let extra_y = (end_y - start_y + 1) - MAX_DECAL_SPAN;
+    if extra_y > 0 {
+        let at_start = (extra_y as f32 / 2.0).floor() as i32;
+        start_y += at_start;
+        end_y -= extra_y - at_start;
+    }
+    if end_x - start_x < 1 || end_y - start_y < 1 {
         return None;
     }
-    let (ou, ov) = (t.shadow_offset_x / dx, t.shadow_offset_y / dy);
-    let mut u = [rows[0][0], rows[1][0]];
-    let l = u[0].hypot(u[1]);
-    if l == 0.0 {
-        u = [1.0, 0.0];
-    } else {
-        u = [u[0] / l, u[1] / l];
-    }
-    // `Rotate_Z(-1, 0)`: a quarter turn clockwise.
-    let v = [u[1], -u[0]];
-    let p = o.position;
-    const N: usize = 4;
-    let corner = |i: usize, j: usize| {
-        let s = -(0.5 + ou) + i as f32 / N as f32;
-        let r = -(0.5 + ov) + j as f32 / N as f32;
-        let x = p[0] + u[0] * s * dx + v[0] * r * dy;
-        let y = p[1] + u[1] * s * dx + v[1] * r * dy;
+    let vertex = |i: i32, j: i32| {
+        let x = (i - border) as f32 * MAP_XY_FACTOR;
+        let y = (j - border) as f32 * MAP_XY_FACTOR;
+        let height = map.get_height(i, j) as f32 * MAP_HEIGHT_SCALE;
+        let z = if shadow.layer_height != 0.0 {
+            height.max(shadow.layer_height)
+        } else {
+            height + 0.01 * MAP_XY_FACTOR
+        };
+        let (rx, ry) = (x - px, y - py);
         DecalVertex {
-            pos: [x, y, ground(ctx, x, y) + 0.5],
-            uv: [s + ou + 0.5, r + ov + 0.5],
+            pos: [x, y, z],
+            uv: [
+                u[0] * rx + u[1] * ry + u_offset,
+                v[0] * rx + v[1] * ry + v_offset,
+            ],
             colour: [1.0; 4],
         }
     };
-    let mut vertices = Vec::with_capacity(N * N * 6);
-    for i in 0..N {
-        for j in 0..N {
+    let mut vertices = Vec::with_capacity(((end_x - start_x) * (end_y - start_y) * 6) as usize);
+    for j in start_y..end_y {
+        for k in start_x..end_x {
             let (a, b, c, d) = (
-                corner(i, j),
-                corner(i + 1, j),
-                corner(i + 1, j + 1),
-                corner(i, j + 1),
+                vertex(k, j),
+                vertex(k + 1, j),
+                vertex(k, j + 1),
+                vertex(k + 1, j + 1),
             );
-            vertices.extend_from_slice(&[a, b, c, a, c, d]);
+            if crate::terrain3d::cell_flip(map, k, j) {
+                vertices.extend_from_slice(&[b, c, a, b, d, c]);
+            } else {
+                vertices.extend_from_slice(&[a, d, c, a, b, d]);
+            }
         }
     }
     Some(Decal {
@@ -257,10 +342,78 @@ fn decal_shadow(
     })
 }
 
+/// An object's decal shadow (`W3DProjectedShadowManager::addShadow`'s
+/// `SHADOW_DECAL`): `ShadowSizeX` by `ShadowSizeY`, or twice the model's
+/// object-space box's extent (`Get_Obj_Space_Bounding_Box`), the v axis
+/// reversed, shifted by the offsets; turned with the object, and raised
+/// onto a bridge it stands on.
+fn decal_shadow(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    o: &Object,
+    rows: &Rows,
+    texture: Option<u32>,
+    extent: [f32; 3],
+) -> Option<Decal> {
+    let map = ctx.terrain?.height_map;
+    let t = &ctx.things.templates[o.template];
+    let blend = if t.shadow_type & SHADOW_ALPHA_DECAL != 0 {
+        DecalBlend::Alpha
+    } else if t.shadow_type & SHADOW_ADDITIVE_DECAL != 0 {
+        DecalBlend::Additive
+    } else {
+        DecalBlend::Multiply
+    };
+    let oow_x = if t.shadow_size_x != 0.0 {
+        1.0 / t.shadow_size_x
+    } else {
+        1.0 / (extent[0] * 2.0)
+    };
+    let oow_y = if t.shadow_size_y != 0.0 {
+        -1.0 / t.shadow_size_y
+    } else {
+        -1.0 / (extent[1] * 2.0)
+    };
+    if !oow_x.is_finite() || !oow_y.is_finite() {
+        return None;
+    }
+    let off_u = if t.shadow_offset_x != 0.0 {
+        -t.shadow_offset_x * oow_x
+    } else {
+        0.0
+    };
+    let off_v = if t.shadow_offset_y != 0.0 {
+        -t.shadow_offset_y * oow_y
+    } else {
+        0.0
+    };
+    // `robj->Get_Position()`.
+    let p = [rows[0][3], rows[1][3], rows[2][3]];
+    let layer_height = if o.layer != LAYER_GROUND {
+        BRIDGE_OFFSET_FACTOR
+            + iron_dunes_logic::ai::layer_height(list, ctx, p[0], p[1], o.layer).unwrap_or(0.0)
+    } else {
+        0.0
+    };
+    queue_decal(
+        map,
+        &ProjectedDecal {
+            position: [p[0], p[1]],
+            axes: Some(([rows[0][0], rows[1][0]], [rows[0][1], rows[1][1]])),
+            size: [1.0 / oow_x, 1.0 / oow_y],
+            oow_size: [oow_x, oow_y],
+            offset: [off_u, off_v],
+            layer_height,
+        },
+        texture,
+        blend,
+    )
+}
+
 /// Each drawn model's shadow (`W3DShadowManager::addShadow`): a decal per
 /// object with a decal type, and a volume caster per model of one whose
-/// type is exactly `SHADOW_VOLUME`. Any other type draws none here: the
-/// projected texture shadows of `SHADOW_PROJECTION` are not ported.
+/// type is exactly `SHADOW_VOLUME`. Any other type draws none here: no
+/// template asks for `SHADOW_PROJECTION`'s rendered texture shadows.
 pub fn shadows<'a>(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -286,7 +439,7 @@ pub fn shadows<'a>(
                 let texture = textures.decals.get(&o.template).copied().flatten();
                 if texture.is_some() {
                     let (_, extent) = library.bounds(m.model);
-                    decals.extend(decal_shadow(ctx, o, &rows, texture, extent));
+                    decals.extend(decal_shadow(list, ctx, o, &rows, texture, extent));
                 }
             }
         } else if t.shadow_type == SHADOW_VOLUME {
