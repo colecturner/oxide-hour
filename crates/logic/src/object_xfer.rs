@@ -201,7 +201,7 @@ fn status_of(value: u32) -> io::Result<WeaponStatus> {
 /// `Weapon::xfer` version 3. `m_suspendFXFrame` is the client's and
 /// `m_pitchLimited` the template's; they are written as the template gives
 /// them, and a load keeps neither.
-fn xfer_weapon(
+pub(crate) fn xfer_weapon(
     xfer: &mut dyn Xfer,
     weapon: &mut Weapon,
     slot: usize,

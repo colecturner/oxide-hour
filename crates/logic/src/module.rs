@@ -2613,6 +2613,18 @@ impl Module {
             _ if nugget.name == b"SpecialPowerCreate" => ModuleState::Create {
                 need_to_run_on_build_complete: true,
             },
+            // PreorderCreate.cpp, SupplyWarehouseCreate.cpp and
+            // VeterancyGainCreate.cpp: `CreateModule`'s flag alone, cleared
+            // by `onBuildComplete` with the others'.
+            _ if matches!(
+                nugget.name.as_slice(),
+                b"PreorderCreate" | b"SupplyWarehouseCreate" | b"VeterancyGainCreate"
+            ) =>
+            {
+                ModuleState::Create {
+                    need_to_run_on_build_complete: true,
+                }
+            }
             ModuleData::SupplyWarehouseDockUpdate(d) => ModuleState::Dock(Box::new(
                 crate::dock::Dock::new(&d.dock, true, d.starting_boxes),
             )),
