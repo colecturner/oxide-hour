@@ -24,6 +24,12 @@
 //!       [--bot easy|normal|hard] [--seed <n>] [--frames <n>]
 //!       [--start-frame <n>] [--human-pos <n>] [--ai-pos <n>]
 //!       [--human-color <n>] [--ai-color <n>] [--name <text>]
+//!       [--map <maps/name>]
+//!
+//! `--map` replaces the template's map with an installed one: `M=` gets
+//! contents mask 03 (map and preview; the mask only drives file transfer),
+//! `MC=` the file's `CRC::computeCRC` and `MS=` its size, as
+//! `GameInfoToAsciiString` writes them (`GameInfo.cpp:914`).
 //!
 //! Faction names are `PlayerTemplate` names (`FactionAmerica`,
 //! `FactionGLAToxinGeneral`, ...). `--frames` is the last frame; the run
@@ -58,6 +64,8 @@ struct Args {
     /// More computer players: difficulty, faction, start position, team.
     extra: Vec<(char, String, i32, i32)>,
     name: String,
+    /// A portable map path (`maps/seaside mutiny`) replacing the template's.
+    map: Option<String>,
 }
 
 fn difficulty(value: &str) -> Result<i32, String> {
@@ -89,6 +97,7 @@ fn parse() -> Result<Args, String> {
         ai_team: -1,
         extra: Vec::new(),
         name: "Bot".into(),
+        map: None,
     };
     let int = |flag: &str, v: &str| v.parse::<i32>().map_err(|e| format!("{flag}: {e}"));
     let mut i = 0;
@@ -111,6 +120,7 @@ fn parse() -> Result<Args, String> {
             "--human-color" => a.human_color = int("--human-color", &v)?,
             "--ai-color" => a.ai_color = int("--ai-color", &v)?,
             "--name" => a.name = v,
+            "--map" => a.map = Some(v),
             "--human-team" => a.human_team = int("--human-team", &v)?,
             "--ai-team" => a.ai_team = int("--ai-team", &v)?,
             "--extra" => {
@@ -159,13 +169,46 @@ fn template_indices(paths: &InstallPaths, names: &[&str]) -> Result<Vec<i32>, St
         .collect()
 }
 
+/// `MapUtil.cpp` `calcCRC`: `CRC::computeCRC` over the whole map file.
+fn map_crc(bytes: &[u8]) -> u32 {
+    let mut crc = 0u32;
+    for &b in bytes {
+        let hi = crc >> 31;
+        crc = (crc << 1).wrapping_add(u32::from(b)).wrapping_add(hi);
+    }
+    crc
+}
+
+/// The `M=` value, CRC and size of an installed map.
+fn map_fields(paths: &InstallPaths, portable: &str) -> Result<(String, u32, usize), String> {
+    let mut fs = FileSystem::open(&paths.game, paths.base.as_deref()).map_err(|e| e.to_string())?;
+    let value = format!("03{}", portable.to_ascii_lowercase());
+    let mut bytes = Vec::new();
+    fs.copy_replay_map(value.as_bytes(), &mut bytes)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("no map {portable}"))?;
+    Ok((value, map_crc(&bytes), bytes.len()))
+}
+
 /// The template's `GameInfo` string with `SD=` and `S=` replaced, every
 /// other key kept in order (`GameInfoToAsciiString`'s layout).
-fn game_options(template: &[u8], seed: u32, slots: &str) -> Vec<u8> {
+fn game_options(
+    template: &[u8],
+    seed: u32,
+    slots: &str,
+    map: Option<&(String, u32, usize)>,
+) -> Vec<u8> {
     let text = String::from_utf8_lossy(template);
     let mut out = String::new();
     for field in text.split(';').filter(|f| !f.is_empty()) {
-        if field.starts_with("SD=") {
+        let key = field.split('=').next().unwrap_or_default();
+        if let (Some((m, crc, size)), "M" | "MC" | "MS") = (map, key) {
+            match key {
+                "M" => out.push_str(&format!("M={m};")),
+                "MC" => out.push_str(&format!("MC={crc:X};")),
+                _ => out.push_str(&format!("MS={size};")),
+            }
+        } else if field.starts_with("SD=") {
             out.push_str(&format!("SD={seed};"));
         } else if field.starts_with("S=") {
             out.push_str(&format!("S={slots};"));
@@ -208,7 +251,11 @@ fn craft(args: &Args) -> Result<String, String> {
         slots.push_str("X:");
     }
     let mut header = template.header.clone();
-    header.game_options = game_options(&header.game_options, args.seed, &slots);
+    let map = match &args.map {
+        Some(m) => Some(map_fields(&paths, m)?),
+        None => None,
+    };
+    header.game_options = game_options(&header.game_options, args.seed, &slots, map.as_ref());
     header.game_info =
         iron_dunes_formats::game_info::parse_ascii_string_to_game_info(&header.game_options);
     if header.game_info.is_none() {
