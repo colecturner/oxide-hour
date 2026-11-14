@@ -873,8 +873,9 @@ fn fit(label: &str, chars: usize) -> String {
 /// `GadgetButtonDrawInverseClock` in `BuildUpClockColor` over what is left
 /// to charge, as the command bar draws it; retail writes no percentage.
 fn clock(frame: &mut HudFrame, r: [f32; 4], done: f32) {
-    let left = (1.0 - done).clamp(0.0, 1.0);
-    frame.rect(r[0], r[1], r[2], r[3] * left, [0.0, 0.0, 0.0, 160.0 / 255.0]);
+    // `Int percent = getPercentReady() * 100`.
+    let percent = (done * 100.0) as i32;
+    frame.remaining_rect_clock(r, percent, [0.0, 0.0, 0.0, 160.0 / 255.0]);
 }
 
 fn button_face(

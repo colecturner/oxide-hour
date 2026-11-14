@@ -274,6 +274,71 @@ impl HudFrame {
         self.quad(texture, clip, uv, c);
     }
 
+    /// A solid triangle with pixel corners.
+    pub fn tri(&mut self, a: [f32; 2], b: [f32; 2], c: [f32; 2], colour: [f32; 4]) {
+        let clip = [a, b, c, c].map(|p| self.to_clip(p[0], p[1]));
+        self.quad(0, clip, [WHITE_UV; 4], colour);
+    }
+
+    /// `W3DDisplay::drawRemainingRectClock`: what is left of a charge as a
+    /// sweep clockwise from twelve o'clock, uncovered as `percent` (0 to
+    /// 99; nothing outside that) grows, over the whole window at 0.
+    pub fn remaining_rect_clock(&mut self, r: [f32; 4], percent: i32, colour: [f32; 4]) {
+        if !(0..=99).contains(&percent) {
+            return;
+        }
+        let [x, y, w, h] = r.map(|v| v as i32);
+        let (sx, sy, ex, ey) = (x as f32, y as f32, (x + w) as f32, (y + h) as f32);
+        let (mx, my) = ((x + w / 2) as f32, (y + h / 2) as f32);
+        let (hw, hh) = ((w / 2) as f32, (h / 2) as f32);
+        let mid = [mx, my];
+        let p = percent;
+        let rect = |frame: &mut Self, x0: f32, y0: f32, x1: f32, y1: f32| {
+            frame.rect(x0, y0, x1 - x0, y1 - y0, colour);
+        };
+        if p == 0 {
+            rect(self, sx, sy, ex, ey);
+        } else if p < 25 {
+            rect(self, sx, sy, mx, ey);
+            rect(self, mx, my, ex, ey);
+            if p < 13 {
+                self.tri(mid, [ex, my], [ex, sy], colour);
+                let d = (13 - p) as f32 / 13.0;
+                self.tri(mid, [ex, sy], [ex - hw * d, sy], colour);
+            } else {
+                let d = (p - 13) as f32 / 12.0;
+                self.tri(mid, [ex, my], [ex, sy + hh * d], colour);
+            }
+        } else if p < 50 {
+            rect(self, sx, sy, mx, ey);
+            if p < 38 {
+                self.tri(mid, [mx, ey], [ex, ey], colour);
+                let d = (p - 25) as f32 / 13.0;
+                self.tri(mid, [ex, ey], [ex, my + hh * d], colour);
+            } else {
+                let d = (p - 38) as f32 / 12.0;
+                self.tri(mid, [mx, ey], [ex - hw * d, ey], colour);
+            }
+        } else if p < 75 {
+            rect(self, sx, sy, mx, my);
+            if p < 63 {
+                self.tri(mid, [sx, my], [sx, ey], colour);
+                let d = (p - 50) as f32 / 13.0;
+                self.tri(mid, [sx, ey], [mx - hw * d, ey], colour);
+            } else {
+                let d = (p - 62) as f32 / 12.0;
+                self.tri(mid, [sx, my], [sx, ey - hh * d], colour);
+            }
+        } else if p < 87 {
+            self.tri(mid, [mx, sy], [sx, sy], colour);
+            let d = (p - 75) as f32 / 13.0;
+            self.tri(mid, [sx, sy], [sx, my - hh * d], colour);
+        } else {
+            let d = (p - 88) as f32 / 12.0;
+            self.tri(mid, [mx, sy], [sx + hw * d, sy], colour);
+        }
+    }
+
     /// A solid rectangle at pixel `(x, y)`, `w` by `h`.
     pub fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, colour: [f32; 4]) {
         self.screen_quad(0, [x, y, w, h], WHITE_UV, WHITE_UV, colour);
@@ -640,6 +705,22 @@ impl Overlay for HudOverlay {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_remaining_clock_shrinks_in_retail_steps() {
+        let quads = |percent| {
+            let mut f = HudFrame::new(100.0, 100.0, false);
+            f.remaining_rect_clock([0.0, 0.0, 40.0, 40.0], percent, [0.0, 0.0, 0.0, 0.6]);
+            f.vertices.len() / FLOATS_PER_VERTEX / 6
+        };
+        // Whole at 0, two rectangles and two wedges early, one wedge late,
+        // nothing once done.
+        assert_eq!(quads(0), 1);
+        assert_eq!(quads(5), 4);
+        assert_eq!(quads(90), 1);
+        assert_eq!(quads(100), 0);
+        assert_eq!(quads(-1), 0);
+    }
 
     #[test]
     fn every_glyph_has_rows_and_a_cell_inside_the_texture() {

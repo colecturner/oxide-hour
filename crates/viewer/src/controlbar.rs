@@ -1034,8 +1034,8 @@ pub fn draw_in(frame: &mut HudFrame, bar: &Bar, layout: &Layout, chrome: &Chrome
         }
         if let Availability::NotReady(done) = button.availability {
             // `drawRemainingRectClock` in `BuildUpClockColor`.
-            let left = (1.0 - done).clamp(0.0, 1.0);
-            frame.rect(bx, by, bw, bh * left, [0.0, 0.0, 0.0, 160.0 / 255.0]);
+            let percent = (done * 100.0) as i32;
+            frame.remaining_rect_clock(*r, percent, [0.0, 0.0, 0.0, 160.0 / 255.0]);
         }
         if let Some(c) = chrome.button_border(button.border) {
             frame.frame(bx - 1.0, by - 1.0, bw + 2.0, bh + 2.0, 1.0, c);
