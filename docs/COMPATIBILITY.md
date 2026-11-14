@@ -9470,6 +9470,20 @@ validation are not ported.
      Tests:
      `art::tests::x87_multiply_keeps_denormal_products_until_the_store`,
      `x87_multiply_turns_a_denormal_z_axis_as_retail`.
+313. Double-double x87 arithmetic keeps IEEE zero signs. `X87Dd::mul` and
+     `add` (`crates/engine-core/src/fast_math.rs`) lost a negative zero: the
+     error terms (`two_prod`'s, `two_sum`'s) are `+0` and `-0 + +0 = +0`.
+     The x87 follows IEEE: a zero factor gives the product's signed zero,
+     and an exact zero sum is `-0` only for `-0 + -0`. Crafted e5's quad
+     cannon 644 (no terrain slope) at frame 16913: `setOrientation` gives a
+     Z column of `(+0, +0, 1)`, physics `Rotate_X` of a denormal roll makes
+     row 0's Z `-0`, and `Rotate_Y(+0)`
+     (`reference/community-matrix3d.h:834-850`, `Row[0][2] = s*tmp1 + c*tmp2
+     = -0 + -0`) keeps it `-0` in retail (oracle transform 80000000 at
+     16914); the port's `x87_rotate_element` made it `+0`. `mul` with a zero
+     factor now returns the IEEE product and `add` an exact zero with IEEE's
+     sign; nonzero results are unchanged. Test:
+     `fast_math::tests::double_double_arithmetic_keeps_zero_signs`.
 
 ## Evidence and limitations
 

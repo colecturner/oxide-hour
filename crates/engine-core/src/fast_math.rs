@@ -110,6 +110,23 @@ mod tests {
             assert!(((inv_sqrt(a) as f64 - exact) / exact).abs() < 1e-6, "{a}");
         }
     }
+
+    /// The x87 keeps IEEE zero signs: `Matrix3D::Rotate_Y(0)` of a row
+    /// whose Z is `-0` gives `sin(0) * x + cos(0) * -0 = -0 + -0 = -0`
+    /// (crafted e5-toxin-ffa4's quad cannon 644 at frame 16914).
+    #[test]
+    fn double_double_arithmetic_keeps_zero_signs() {
+        let d = X87Dd::from_f64;
+        let neg = |v: X87Dd| v.hi.is_sign_negative();
+        assert!(neg(d(0.0).mul(d(-0.999))));
+        assert!(neg(d(-0.0).mul(d(1.0))));
+        assert!(!neg(d(-0.0).mul(d(-1.0))));
+        assert!(neg(d(-0.0).add(d(-0.0))));
+        assert!(!neg(d(-0.0).add(d(0.0))));
+        assert!(!neg(d(0.25).sub(d(0.25))));
+        assert!(neg(d(-0.0).sub(d(0.0))));
+        assert_eq!(d(-0.0).add(d(-0.0)).lo, 0.0);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -151,12 +168,28 @@ impl X87Dd {
         }
     }
 
+    /// Whether this is a negative zero, `-0.0` with no low part.
+    fn is_negative_zero(self) -> bool {
+        self.hi == 0.0 && self.hi.is_sign_negative() && self.lo == 0.0
+    }
+
     pub fn add(self, other: Self) -> Self {
         let (s1, mut s2) = two_sum(self.hi, other.hi);
         let (t1, t2) = two_sum(self.lo, other.lo);
         s2 += t1;
         let (s1, s2) = quick_two_sum(s1, s2);
         let (hi, lo) = quick_two_sum(s1, s2 + t2);
+        if hi == 0.0 {
+            // An exact zero sum is negative only for two negative zeros, as
+            // an x87 (or any IEEE) add rounding to nearest gives; the error
+            // terms above would add a positive zero to it.
+            let hi = if self.is_negative_zero() && other.is_negative_zero() {
+                -0.0
+            } else {
+                0.0
+            };
+            return Self { hi, lo: 0.0 };
+        }
         Self { hi, lo }
     }
 
@@ -165,6 +198,11 @@ impl X87Dd {
     }
 
     pub fn mul(self, other: Self) -> Self {
+        if self.hi == 0.0 || other.hi == 0.0 {
+            // A zero factor: the signed zero of the IEEE product, which the
+            // error term's positive zero would otherwise clear.
+            return Self::from_f64(self.hi * other.hi);
+        }
         let (p, e) = two_prod(self.hi, other.hi);
         let e = e + self.hi * other.lo + self.lo * other.hi;
         let (hi, lo) = quick_two_sum(p, e);
