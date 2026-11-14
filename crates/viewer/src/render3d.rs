@@ -33,7 +33,7 @@ pub struct Shroud {
 }
 
 /// One particle as a camera-facing (or ground-aligned) square.
-const SPRITE_BYTES: u64 = 10 * 4;
+const SPRITE_BYTES: u64 = 14 * 4;
 
 const INSTANCE_BYTES: u64 = 10 * 4;
 const GLOBALS_BYTES: u64 = 112;
@@ -497,6 +497,7 @@ fn sprite_vs(
     @location(2) colour: vec4<f32>,
     @location(3) angle: f32,
     @location(4) ground: f32,
+    @location(5) cell: vec4<f32>,
 ) -> SpriteOut {
     var corners = array<vec2<f32>, 6>(
         vec2<f32>(-0.5, -0.5), vec2<f32>(0.5, -0.5), vec2<f32>(0.5, 0.5),
@@ -511,7 +512,7 @@ fn sprite_vs(
     let world = position + right * r.x + up * r.y;
     var out: SpriteOut;
     out.clip = g.view_proj * vec4<f32>(world, 1.0);
-    out.uv = vec2<f32>(c.x + 0.5, 0.5 - c.y);
+    out.uv = cell.xy + vec2<f32>(c.x + 0.5, 0.5 - c.y) * cell.zw;
     out.colour = colour;
     out.world = world;
     return out;
@@ -1396,7 +1397,8 @@ impl Renderer {
             push_constant_ranges: &[],
         });
         let sprite_attributes = wgpu::vertex_attr_array![
-            0 => Float32x3, 1 => Float32, 2 => Float32x4, 3 => Float32, 4 => Float32
+            0 => Float32x3, 1 => Float32, 2 => Float32x4, 3 => Float32, 4 => Float32,
+            5 => Float32x4
         ];
         let multiply_blend = wgpu::BlendState {
             color: wgpu::BlendComponent {
@@ -1921,6 +1923,7 @@ impl Renderer {
                 .chain(std::iter::once(&s.size))
                 .chain(&s.colour)
                 .chain([&s.angle, &ground])
+                .chain(&s.uv)
             {
                 bytes.extend_from_slice(&v.to_le_bytes());
             }

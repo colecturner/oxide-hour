@@ -645,6 +645,7 @@ fn drawables(
                     ground_aligned: false,
                     texture: flare,
                     shader: ParticleShader::Additive,
+                    uv: crate::particles::WHOLE_TEXTURE,
                 });
             }
             continue;

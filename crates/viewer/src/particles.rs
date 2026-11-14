@@ -642,7 +642,13 @@ pub struct Sprite {
     pub ground_aligned: bool,
     pub texture: Option<u32>,
     pub shader: Shader,
+    /// The part of the texture drawn: left, top, width and height
+    /// (`PointGroupClass`'s frame grid cell).
+    pub uv: [f32; 4],
 }
+
+/// The whole texture.
+pub const WHOLE_TEXTURE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
 
 /// `ParticleSystemManager`.
 pub struct ParticleSystems {
@@ -1269,6 +1275,7 @@ impl ParticleSystems {
                     ground_aligned: t.ground_aligned,
                     texture: self.textures[s.template].flatten(),
                     shader: t.shader,
+                    uv: WHOLE_TEXTURE,
                 });
             }
         }

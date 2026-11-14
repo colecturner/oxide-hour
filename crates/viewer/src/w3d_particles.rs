@@ -20,9 +20,12 @@
 //!   its random value.
 //! - When the drawable stops showing the emitter, its particles live on.
 //!
+//! - The frame mode splits the texture into a grid of frames, each
+//!   particle showing the cell its frame keys pick.
+//!
 //! The random tables are drawn per particle, the emitter's transform is
 //! not interpolated over the frame (no velocity inheritance), and the line
-//! render modes and the texture frame grid are not drawn.
+//! render modes are not drawn.
 
 use crate::models::{ModelLibrary, Rows, Shown};
 use crate::particles::{Rng, Shader, Sprite};
@@ -43,6 +46,7 @@ struct Particle {
     size: f32,
     spin: f32,
     orientation: f32,
+    frame: f32,
 }
 
 /// `ParticleBufferClass`'s particles of one emitter.
@@ -191,6 +195,33 @@ fn orientation(keys: &Keys<f32>, max_age: u32, age: u32) -> f32 {
         total += (v + d * 0.5 * dt) * dt;
     }
     total
+}
+
+/// `PointGroupClass`'s texture frame grid: `1 << FrameRowColumnCountLog2`
+/// cells a side (the emitter's frame mode, at most 16).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct FrameGrid {
+    log2: u32,
+}
+
+impl FrameGrid {
+    fn new(frame_mode: u32) -> Self {
+        Self {
+            log2: frame_mode.min(4),
+        }
+    }
+
+    /// The cell of a particle's frame value: truncated to a byte
+    /// (`(int)tmp_frame & 0xFF`), then masked to the grid's cells, read
+    /// along each row from the top left.
+    fn cell(self, frame: f32) -> [f32; 4] {
+        let rows = 1u32 << self.log2;
+        let mask = !(u32::MAX << (2 * self.log2));
+        let f = ((frame as i32) & 0xff) as u32 & mask;
+        let scale = 1.0 / rows as f32;
+        let (u, v) = (f & (rows - 1), f >> self.log2);
+        [u as f32 * scale, v as f32 * scale, scale, scale]
+    }
 }
 
 /// The particle shader the emitter's W3D shader stands for.
@@ -368,6 +399,8 @@ impl W3dEmitters {
             );
             let opacities = scalar_table(&def.opacities, max_age);
             let sizes = scalar_table(&def.sizes, max_age);
+            let frames = scalar_table(&def.frames, max_age);
+            let grid = FrameGrid::new(def.frame_mode);
             let shader = shader_of(def);
             let accel = def.acceleration.map(|a| a / 1_000_000.0);
             for p in &b.particles {
@@ -395,6 +428,7 @@ impl W3dEmitters {
                     ground_aligned: false,
                     texture: b.texture,
                     shader,
+                    uv: grid.cell(scalar(&frames, age) + p.frame),
                 });
             }
         }
@@ -454,6 +488,7 @@ fn emit(e: &mut Emitter, def: &EmitterDef, rows: &Rows, frame_ms: u32, sync: u32
                 size: signed(def.sizes.random),
                 spin: signed(def.rotations.random) / 1000.0,
                 orientation: signed(def.orientation_random),
+                frame: signed(def.frames.random),
             };
             if e.buffer.particles.len() == e.buffer.max_num {
                 e.buffer.particles.pop_front();
@@ -488,6 +523,17 @@ mod tests {
         let t = scalar_table(&keys, 1500);
         assert_eq!(scalar(&t, 250), 0.5);
         assert_eq!(scalar(&t, 1000), 1.0);
+    }
+
+    #[test]
+    fn a_frame_picks_its_grid_cell_along_the_rows() {
+        let grid = FrameGrid::new(2);
+        assert_eq!(grid.cell(0.0), [0.0, 0.0, 0.25, 0.25]);
+        assert_eq!(grid.cell(5.9), [0.25, 0.25, 0.25, 0.25]);
+        // 17 is past the 16 cells: the mask wraps it to 1.
+        assert_eq!(grid.cell(17.0), [0.25, 0.0, 0.25, 0.25]);
+        assert_eq!(FrameGrid::new(0).cell(3.0), [0.0, 0.0, 1.0, 1.0]);
+        assert_eq!(FrameGrid::new(7).log2, 4);
     }
 
     #[test]
