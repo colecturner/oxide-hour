@@ -330,6 +330,15 @@ impl Fog {
         );
     }
 
+    /// The objects whose ghosts [`Fog::drawn_ghosts`] draws.
+    #[cfg(test)]
+    pub fn drawn_ghost_ids(&self) -> impl Iterator<Item = ObjectId> + '_ {
+        self.ghosts
+            .iter()
+            .filter(|(id, g)| g.orphaned || self.hidden.contains(id))
+            .map(|(&id, _)| id)
+    }
+
     /// Every ghost to draw: those whose object is hidden or gone.
     pub fn drawn_ghosts(&self) -> impl Iterator<Item = &Ghost> {
         self.ghosts

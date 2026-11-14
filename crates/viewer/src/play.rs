@@ -108,6 +108,9 @@ use winit::window::{Window, WindowId};
 
 #[path = "play_game.rs"]
 mod game;
+#[cfg(test)]
+#[path = "play_render_check.rs"]
+mod render_check;
 
 const HFOV_DEGREES: f32 = 50.0;
 

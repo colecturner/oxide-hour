@@ -164,6 +164,14 @@ pub struct ObjectAnim {
     pub modules: Vec<ModuleAnim>,
 }
 
+impl ObjectAnim {
+    /// The condition its states were last picked for.
+    #[cfg(test)]
+    pub fn condition(&self) -> Option<u128> {
+        self.condition
+    }
+}
+
 /// Every drawable's animation state.
 #[derive(Debug, Default)]
 pub struct Animator {

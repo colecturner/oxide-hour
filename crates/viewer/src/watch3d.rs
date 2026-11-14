@@ -1480,6 +1480,10 @@ pub(crate) struct PlayDrawn {
     pub(crate) decals: Vec<Decal>,
     pub(crate) casters: Vec<ShadowCaster>,
     pub(crate) streaks: Vec<Streak>,
+    /// The object drawn by each of the first `owners.len()` models (the
+    /// ghosts' models follow).
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) owners: Vec<usize>,
 }
 
 /// The client side of a live game as watch3d's worker runs it: each logic
@@ -1655,6 +1659,19 @@ impl PlayScene {
             decals,
             casters,
             streaks,
+            owners: drawn.owners,
         }
+    }
+
+    /// The local player's view of the objects.
+    #[cfg(test)]
+    pub(crate) fn fog(&self) -> &crate::fog::Fog {
+        &self.fog
+    }
+
+    /// The drawables' animation states.
+    #[cfg(test)]
+    pub(crate) fn animator(&self) -> &Animator {
+        &self.animator
     }
 }
