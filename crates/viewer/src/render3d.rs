@@ -758,6 +758,10 @@ struct MapBuffers {
     atlas_size: [f32; 2],
     cloud: wgpu::TextureView,
     light_map: wgpu::TextureView,
+    /// `renderExtraBlendTiles`' triangles and the atlas bound as their
+    /// texture.
+    extra_blend: Option<(wgpu::Buffer, u32)>,
+    extra_blend_group: wgpu::BindGroup,
 }
 
 pub struct Renderer {
@@ -1992,6 +1996,37 @@ impl Renderer {
         let cloud = self.noise_texture("cloud", atlas.cloud.as_ref());
         let light_map = self.noise_texture("light map", atlas.light_map.as_ref());
         let bind_group = self.map_group(&view, &cloud, &light_map);
+        let mut extra_bytes =
+            Vec::with_capacity(mesh.extra_blend.len() * DECAL_VERTEX_BYTES as usize);
+        for v in &mesh.extra_blend {
+            for f in v.position.iter().chain(&v.uv).chain(&v.colour) {
+                extra_bytes.extend_from_slice(&f.to_le_bytes());
+            }
+        }
+        let extra_blend = (!extra_bytes.is_empty()).then(|| {
+            (
+                self.buffer(
+                    "extra blend tiles",
+                    &extra_bytes,
+                    wgpu::BufferUsages::VERTEX,
+                ),
+                mesh.extra_blend.len() as u32,
+            )
+        });
+        let extra_blend_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("extra blend tiles"),
+            layout: &self.sprite_texture_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+            ],
+        });
         self.map = Some(MapBuffers {
             terrain_vertices: self.buffer("terrain", &vertex_bytes, wgpu::BufferUsages::VERTEX),
             terrain_indices: self.buffer(
@@ -2007,6 +2042,8 @@ impl Renderer {
             atlas_size: [width as f32, height as f32],
             cloud,
             light_map,
+            extra_blend,
+            extra_blend_group,
         });
         let _ = NO_TILE;
     }
@@ -3007,6 +3044,14 @@ impl Renderer {
                 pass.set_vertex_buffer(0, map.terrain_vertices.slice(..));
                 pass.set_index_buffer(map.terrain_indices.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..map.terrain_index_count, 0, 0..1);
+                // `renderExtraBlendTiles`: the third texture where three
+                // meet, through the road shader, before the roads.
+                if let Some((buffer, count)) = &map.extra_blend {
+                    pass.set_pipeline(&self.road_pipeline);
+                    pass.set_bind_group(1, &map.extra_blend_group, &[]);
+                    pass.set_vertex_buffer(0, buffer.slice(..));
+                    pass.draw(0..*count, 0..1);
+                }
                 self.draw_roads(&mut pass, &map.bind_group);
                 if self.instance_count > 0 {
                     pass.set_pipeline(&self.box_pipeline);

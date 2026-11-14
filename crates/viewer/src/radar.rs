@@ -331,6 +331,7 @@ mod tests {
         let mesh = Mesh {
             vertices: vec![vertex(5.0, 5.0), vertex(15.0, 5.0)],
             indices: Vec::new(),
+            extra_blend: Vec::new(),
         };
         let tiles = Tiles {
             tiles: vec![Some([200u8, 100, 0, 255].repeat(4))],

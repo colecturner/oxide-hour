@@ -438,6 +438,18 @@ impl Vertex {
 pub struct Mesh {
     pub vertices: Vec<Vertex>,
     pub indices: Vec<u32>,
+    /// `renderExtraBlendTiles`' pass over the cells where three textures
+    /// meet: each triangle's corners as position, atlas `(u, v)` and the
+    /// static diffuse with the blend's alpha.
+    pub extra_blend: Vec<ExtraBlendVertex>,
+}
+
+/// A corner of an extra blend tile's triangle.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ExtraBlendVertex {
+    pub position: [f32; 3],
+    pub uv: [f32; 2],
+    pub colour: [f32; 4],
 }
 
 /// A tile's index for the shader: [`NO_TILE`] when it has no texture.
@@ -846,7 +858,62 @@ pub fn build_mesh(map: &WorldHeightMap, tiles: &Tiles) -> Mesh {
             indices.extend(order.iter().map(|i| first + i));
         }
     }
-    Mesh { vertices, indices }
+    let extra_blend = extra_blend_tiles(map, tiles, &lights);
+    Mesh {
+        vertices,
+        indices,
+        extra_blend,
+    }
+}
+
+/// `renderExtraBlendTiles` over the whole map: each cell with an extra
+/// blend (`getExtraAlphaUVData`) as two triangles of its third texture,
+/// the corners' alphas from the blend, the diagonal flipped as the blend
+/// asks or, on a cliff-stretched tile, when the 0-2 drop is the larger.
+fn extra_blend_tiles(
+    map: &WorldHeightMap,
+    tiles: &Tiles,
+    lights: &[[f32; 3]],
+) -> Vec<ExtraBlendVertex> {
+    let w = map.width;
+    let mut out = Vec::new();
+    for y in 0..map.height - 1 {
+        for x in 0..w - 1 {
+            let ndx = (y * w + x) as usize;
+            let Some(blend) = map
+                .extra_blend_tile_ndxes
+                .get(ndx)
+                .copied()
+                .filter(|b| *b != 0)
+                .and_then(|b| map.blended_tiles.get(b as usize))
+            else {
+                continue;
+            };
+            let (u, v, cliff) = uv_for_tile_index(map, tiles, ndx, blend.blend_ndx as i16);
+            let (alpha, mut flip) = blend_alphas(blend);
+            let corners = [(x, y), (x + 1, y), (x + 1, y + 1), (x, y + 1)];
+            let z =
+                |c: usize| f32::from(map.get_height(corners[c].0, corners[c].1)) * MAP_HEIGHT_SCALE;
+            if cliff && (z(0) - z(2)).abs() > (z(1) - z(3)).abs() {
+                flip = true;
+            }
+            let order: [usize; 6] = if flip {
+                [1, 3, 0, 1, 2, 3]
+            } else {
+                [0, 2, 3, 0, 1, 2]
+            };
+            for c in order {
+                let (cx, cy) = corners[c];
+                let l = lights[(cy * w + cx) as usize];
+                out.push(ExtraBlendVertex {
+                    position: sample_position(map, cx, cy),
+                    uv: [u[c], v[c]],
+                    colour: [l[0], l[1], l[2], f32::from(alpha[c]) / 255.0],
+                });
+            }
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -892,6 +959,46 @@ mod tests {
         assert_eq!(c[2], byte(0.3 + 0.5 * 0.2 + 0.1));
         // Facing away adds nothing but the first ambient.
         assert_eq!(light(&map, [0.0, 0.0, -1.0])[2], byte(0.3));
+    }
+
+    #[test]
+    fn an_extra_blend_tile_draws_its_third_texture_by_the_blends_alphas() {
+        let class = Class {
+            first_tile: 0,
+            num_tiles: 1,
+            width: 1,
+            position: [0, 0],
+        };
+        let tiles = Tiles::placed(vec![Some(Vec::new())], vec![class]);
+        let blend = BlendTileInfo {
+            blend_ndx: 1,
+            right_diagonal: 1,
+            custom_blend_edge_class: -1,
+            ..BlendTileInfo::default()
+        };
+        let map = WorldHeightMap {
+            width: 3,
+            height: 3,
+            data: vec![0; 9],
+            tile_ndxes: vec![0; 9],
+            blend_tile_ndxes: vec![0; 9],
+            extra_blend_tile_ndxes: vec![0, 0, 0, 0, 1, 0, 0, 0, 0],
+            cliff_info_ndxes: vec![0; 9],
+            blended_tiles: vec![BlendTileInfo::default(), blend],
+            ..WorldHeightMap::default()
+        };
+        let lights = vec![[0.5; 3]; 9];
+        let v = extra_blend_tiles(&map, &tiles, &lights);
+        // Only the cell at (1, 1); an uninverted right diagonal flips and
+        // keeps corner 2.
+        assert_eq!(v.len(), 6);
+        let corner = |p: [f32; 3]| v.iter().find(|c| c.position == p).unwrap();
+        assert_eq!(v[0].position, [2.0 * MAP_XY_FACTOR, MAP_XY_FACTOR, 0.0]);
+        assert_eq!(
+            corner([2.0 * MAP_XY_FACTOR, 2.0 * MAP_XY_FACTOR, 0.0]).colour,
+            [0.5, 0.5, 0.5, 1.0]
+        );
+        assert_eq!(corner([MAP_XY_FACTOR, MAP_XY_FACTOR, 0.0]).colour[3], 0.0);
     }
 
     #[test]
