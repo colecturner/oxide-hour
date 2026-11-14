@@ -9594,6 +9594,17 @@ validation are not ported.
      the oracle. **Test:**
      `script_actions_water_defeat_repair::a_scripted_sound_draws_its_logical_random_values`.
      **Result:** f5's first divergence moved from 456 to 36487.
+321. e4 15425: signed zeros in the inlined Rotate_X/Y/Z (physics.rs).
+     Scorpion 3095 at frame 15424 runs `Rotate_Y(+0)` on a y row of
+     (BF7F1C83, 3DAA7E68, -0). Its element is `+0*t1 + 1*(-0)`, which is -0
+     + -0 = -0 on the x87. Retail's XF at 15425 has m[1][2] = 80000000. The
+     port gave +0 twice over: The double-double product's error term made
+     the -0 product +0. `X87Dd::add` (quick_two_sum) turned -0 + -0 into +0.
+     Fix: New `x87_rotate_product`: a zero factor gives the plain product,
+     which carries FMUL's sign. `x87_rotate_element`: with a zero term, the
+     sum is the exact `first + second`. Test: physics.rs
+     `a_rotation_by_zero_keeps_a_negative_zero`. Result: e4 now diverges at
+     22081 (was 15425).
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from

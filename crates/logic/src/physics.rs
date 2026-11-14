@@ -1522,13 +1522,29 @@ pub(crate) fn x87_round_to_reg24(hi: f64, lo: f64) -> f64 {
 /// register and only the store (`FSTP` to a `Real`) rounds to `f32`,
 /// which matters only when a product falls below `f32::MIN_POSITIVE`.
 fn x87_rotate_element(c: X87Dd, a: f32, s: X87Dd, b: f32, minus: bool) -> f32 {
-    let first = c.mul(X87Dd::from_f64(f64::from(a)));
-    let first = x87_round_to_reg24(first.hi, first.lo);
-    let second = s.mul(X87Dd::from_f64(f64::from(b)));
-    let second = x87_round_to_reg24(second.hi, second.lo);
+    let first = x87_rotate_product(c, a);
+    let second = x87_rotate_product(s, b);
     let second = if minus { -second } else { second };
+    // With a zero term the sum is exact, and `FADD`'s signed zeros must
+    // come through: -0 + -0 is -0 (e4-tank-2v2 frame 15424: a scorpion's
+    // `Rotate_Y(+0)` keeps the -0 that `Rotate_X` left in its y row, where
+    // the double-double arithmetic made it +0).
+    if first == 0.0 || second == 0.0 {
+        return (first + second) as f32;
+    }
     let sum = X87Dd::from_f64(first).add(X87Dd::from_f64(second));
     x87_round_to_reg24(sum.hi, sum.lo) as f32
+}
+
+/// One product of [`x87_rotate_element`] in a 24-bit register. A zero
+/// factor gives an exact zero with `FMUL`'s sign (the XOR of the signs),
+/// which the double-double product's error term would turn into +0.
+fn x87_rotate_product(value: X87Dd, factor: f32) -> f64 {
+    if value.hi == 0.0 || factor == 0.0 {
+        return value.hi * f64::from(factor);
+    }
+    let product = value.mul(X87Dd::from_f64(f64::from(factor)));
+    x87_round_to_reg24(product.hi, product.lo)
 }
 
 fn rotate_sin_cos(theta: f32) -> (X87Dd, X87Dd) {
@@ -2152,6 +2168,25 @@ mod tests {
     /// `f32::MIN_POSITIVE`. Retail's inlined `Rotate_Y` keeps that product
     /// in a register, so m[0][2] is 01DAF2A7; rounding the product to an
     /// `f32` first gave 01DAF2A6.
+    /// Replay e4-tank-2v2's scorpion 3095 at frame 15424: `Rotate_Y(+0)`
+    /// on a row of (BF7F1C83, 3DAA7E68, -0) sums `+0 * t1 = -0` and
+    /// `1 * -0 = -0`, and the x87 keeps the -0 (80000000 in retail's
+    /// transform at 15425).
+    #[test]
+    fn a_rotation_by_zero_keeps_a_negative_zero() {
+        let f = f32::from_bits;
+        let mut m = [
+            [f(0x3DAA_7E68), f(0x3F7F_1C83), 0.0],
+            [f(0xBF7F_1C83), f(0x3DAA_7E68), -0.0],
+            [0.0, 0.0, 1.0],
+        ];
+        rotate_y(&mut m, 0.0);
+        assert_eq!(m[1][2].to_bits(), 0x8000_0000);
+        assert_eq!(m[1][0].to_bits(), 0xBF7F_1C83);
+        // +0 + +0 stays +0.
+        assert_eq!(m[0][2].to_bits(), 0);
+    }
+
     #[test]
     fn a_rotation_keeps_a_product_below_the_float_range_in_the_register() {
         let f = f32::from_bits;
