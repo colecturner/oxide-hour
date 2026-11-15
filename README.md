@@ -80,6 +80,28 @@ Regenerating the reference fixtures (`tools/generate_*.py`) needs Python 3
 and a C++ compiler; C++ is used only at development time and is not linked
 into the port.
 
+### Building for Windows
+
+The viewer and tools cross-build from Linux to `x86_64-pc-windows-gnu`
+without a mingw, clang or MSVC install: rust-lld links them against the
+mingw libraries from Rust's own `rust-mingw` component, and a small Python
+script stands in for `dlltool`. On Windows the viewer plays audio through
+WASAPI (`cpal`) instead of `pw-cat`/`pacat`.
+
+```sh
+tools/windows/setup_toolchain.sh   # once: rustup target, rust-mingw libs, dlltool shim
+tools/windows/build.sh             # target/windows/x86_64-pc-windows-gnu/release/*.exe
+```
+
+To try the executables under Proton's wine (default `Proton 11.0`, override
+with `PROTON`), in a prefix of their own under `target/windows`:
+
+```sh
+tools/windows/wine_prefix.sh       # once: Proton's vkd3d DLLs for d3dcompiler_47
+. tools/windows/wine_env.sh        # maps IRON_DUNES_INSTALL to wine's Z: drive
+wine "$WIN_RELEASE/iron-dunes-viewer.exe" play
+```
+
 ## Watching a replay
 
 `iron-dunes-viewer` plays a retail replay headless and draws it from above:
