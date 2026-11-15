@@ -127,10 +127,13 @@ fn named_reveal(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, name: &[u
 }
 
 /// `doSetMoney` and `doGiveMoney`'s `Money::deposit`, without the sound.
+/// `Money::deposit` (Money.cpp:77-100) records only academy income, never
+/// `ScoreKeeper::addMoneyEarned`, so script money isn't supplies collected
+/// (the callers that are: SupplyCenterDockUpdate.cpp:113,
+/// AutoDepositUpdate.cpp:127/172, the crates, the hacks, the bounty).
 fn deposit(ctx: &mut NewObjectContext<'_>, player: usize, amount: u32) {
     let p = &mut ctx.players.players[player];
     p.money = p.money.wrapping_add(amount);
-    p.money_earned = p.money_earned.wrapping_add(amount as i32);
 }
 
 /// `damageTeamMembers` and `doNamedDamage`'s damage.
