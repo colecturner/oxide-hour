@@ -922,16 +922,20 @@ mod tests {
             eprintln!("skipped: set IRON_DUNES_INSTALL");
             return;
         };
-        let mut fs = paths.open_file_system_with(None).expect("the game");
+        let stock = paths
+            .clone()
+            .with_profile(iron_dunes_formats::vfs::GameProfile::Stock);
+        let mut fs = stock.open_file_system().expect("the game");
         let data = load_game_data(&mut fs).expect("the game data");
         assert_eq!(game_info_limits(&data), GameInfoLimits::default());
         let Some(shockwave) = std::env::var_os("IRON_DUNES_SHOCKWAVE").filter(|v| !v.is_empty())
         else {
             return;
         };
-        let mut fs = paths
-            .open_file_system_with(Some(std::path::Path::new(&shockwave)))
-            .expect("ShockWave");
+        let shockwave = paths.with_profile(iron_dunes_formats::vfs::GameProfile::detect(
+            std::path::PathBuf::from(shockwave),
+        ));
+        let mut fs = shockwave.open_file_system().expect("ShockWave");
         let data = load_game_data(&mut fs).expect("ShockWave's data");
         let limits = game_info_limits(&data);
         assert_eq!(limits.player_template_count, 17);
