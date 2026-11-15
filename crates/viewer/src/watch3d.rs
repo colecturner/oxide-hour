@@ -847,7 +847,13 @@ fn run_logic(
     let mut floating = FloatingTexts::new(fetch(b"GUI:AddCash"));
     let construct_format =
         fetch(b"CONTROLBAR:UnderConstructionDesc").unwrap_or_else(|| "Building: %.0f%%".into());
+    // `IRON_DUNES_FRAME_STATS`: each shown frame's logic and client times.
+    let frame_stats = std::env::var_os("IRON_DUNES_FRAME_STATS").is_some();
+    let mut per_frame: Vec<[f32; 2]> = Vec::new();
+    let mut callback_end: Option<Instant> = None;
     let summary = run_replay_observed(&paths, &args.replay, &options, &mut |list, ctx, map| {
+        let entered = Instant::now();
+        let logic_ms = callback_end.map_or(0.0, |end| (entered - end).as_secs_f32() * 1000.0);
         if !have_map {
             have_map = true;
             let started = Instant::now();
@@ -1036,6 +1042,7 @@ fn run_logic(
                     Duration::from_millis(16)
                 }
             });
+        let client_started = Instant::now();
         let started = Instant::now();
         animate_frame(list, ctx, &mut fs, &mut library, &mut animator);
         looks.update(list, ctx, None);
@@ -1103,6 +1110,10 @@ fn run_logic(
                 }
             }
         }
+        if frame_stats {
+            per_frame.push([logic_ms, client_started.elapsed().as_secs_f32() * 1000.0]);
+            callback_end = Some(Instant::now());
+        }
         if args.until.is_some_and(|u| frame >= u) {
             if !recording {
                 // Let the window show the last frame.
@@ -1116,6 +1127,28 @@ fn run_logic(
     })?;
     if let Some(audio) = audio {
         crate::audio::finish_for_watch(audio);
+    }
+    if per_frame.len() > 1 {
+        // The first shown frame loads what the view first sees.
+        let column = |i: usize| {
+            let mut v: Vec<f32> = per_frame[1..].iter().map(|f| f[i]).collect();
+            v.sort_by(f32::total_cmp);
+            let n = v.len();
+            let mean = v.iter().sum::<f32>() / n as f32;
+            format!(
+                "mean {mean:.2} p50 {:.2} p95 {:.2} p99 {:.2} max {:.2}",
+                v[n / 2],
+                v[(n * 95 / 100).min(n - 1)],
+                v[(n * 99 / 100).min(n - 1)],
+                v[n - 1]
+            )
+        };
+        eprintln!(
+            "worker frame stats over {} frames: logic ms {}; client ms {}",
+            per_frame.len() - 1,
+            column(0),
+            column(1)
+        );
     }
     if times.frames > 0 {
         eprintln!(
@@ -1581,7 +1614,8 @@ impl ApplicationHandler for App {
                 self.update_title();
                 // Only a moving camera, or a capture the surface did not
                 // give a frame for, redraws without a new frame.
-                if self.moving() || self.capture_pending() {
+                let stats = self.renderer.as_ref().is_some_and(Renderer::stats_on);
+                if self.moving() || self.capture_pending() || stats {
                     self.request_redraw();
                 }
             }

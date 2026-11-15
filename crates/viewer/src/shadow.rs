@@ -314,18 +314,31 @@ pub fn volumes(
         } else if c.immobile {
             let (centre, extent) = library.bounds(c.instance.model);
             let (centre, extent) = world_box(root, centre, extent);
-            optimal_padding(pos, centre, extent, light, &mut scale, &ground)
+            remembered_padding(map, pos, centre, extent, light, &mut scale, &ground)
         } else {
             SHADOW_EXTRUSION_BUFFER
         };
         let floor = pos[2] - zoffset;
         let light = clamp_light(light, scale);
-        for mesh in meshes {
+        for (m, mesh) in meshes.iter().enumerate() {
             let Some(rows) = palette.get(base + mesh.bone) else {
                 continue;
             };
             let centre: [f32; 3] = std::array::from_fn(|i| (mesh.min[i] + mesh.max[i]) * 0.5);
             let extent: [f32; 3] = std::array::from_fn(|i| (mesh.max[i] - mesh.min[i]) * 0.5);
+            let key = mesh_key(c.instance.model, m, rows, light, floor);
+            let cached = MESH_VOLUMES.with(|v| {
+                let mut v = v.borrow_mut();
+                let pass = v.pass;
+                v.volumes.get_mut(&key).map(|(used, tris)| {
+                    *used = pass;
+                    out.extend_from_slice(tris);
+                })
+            });
+            if cached.is_some() {
+                continue;
+            }
+            let first = out.len();
             let (centre, extent) = world_box(rows, centre, extent);
             // The longest extrusion any top corner needs to reach the floor.
             let mut scale_max = 0.0f32;
@@ -358,9 +371,101 @@ pub fn volumes(
                     out.push(apply(rows, v));
                 }
             }
+            let tris = out[first..].to_vec();
+            MESH_VOLUMES.with(|v| {
+                let mut v = v.borrow_mut();
+                let pass = v.pass;
+                v.volumes.insert(key, (pass, tris));
+            });
         }
     }
+    MESH_VOLUMES.with(|v| {
+        let mut v = v.borrow_mut();
+        let pass = v.pass;
+        // A mesh not drawn for a few frames has moved or gone.
+        v.volumes.retain(|_, (used, _)| pass - *used < 4);
+        v.pass += 1;
+    });
     out
+}
+
+/// A mesh's volume, by its model and place in it, its world transform, the light and the
+/// floor, which are all it is made of: a structure's stays the same from
+/// frame to frame, as retail's cached volume does.
+type MeshKey = ((u32, usize), [u32; 16]);
+
+struct MeshVolumes {
+    pass: u64,
+    volumes: std::collections::HashMap<MeshKey, (u64, Vec<[f32; 3]>)>,
+}
+
+thread_local! {
+    static MESH_VOLUMES: std::cell::RefCell<MeshVolumes> = std::cell::RefCell::new(MeshVolumes {
+        pass: 0,
+        volumes: std::collections::HashMap::new(),
+    });
+}
+
+fn mesh_key(model: u32, mesh: usize, rows: &Rows, light: [f32; 3], floor: f32) -> MeshKey {
+    let mut bits = [0u32; 16];
+    for (i, v) in rows
+        .iter()
+        .flatten()
+        .chain(&light)
+        .chain(std::iter::once(&floor))
+        .enumerate()
+    {
+        bits[i] = v.to_bits();
+    }
+    ((model, mesh), bits)
+}
+
+/// The [`optimal_padding`] answers of the map's immobile casters, which
+/// retail works out once for each (`updateOptimalExtrusionPadding` runs
+/// while the object has not moved). The answer depends only on its inputs
+/// and the terrain, so it is kept by their bits and the map's.
+type PaddingKey = (usize, [u32; 13]);
+
+thread_local! {
+    static PADDINGS: std::cell::RefCell<std::collections::HashMap<PaddingKey, (f32, f32)>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// [`optimal_padding`], remembered.
+fn remembered_padding(
+    map: Option<&WorldHeightMap>,
+    pos: [f32; 3],
+    centre: [f32; 3],
+    extent: [f32; 3],
+    light: [f32; 3],
+    scale: &mut f32,
+    ground: &dyn Fn(f32, f32) -> f32,
+) -> f32 {
+    let mut bits = [0u32; 13];
+    for (i, v) in pos
+        .iter()
+        .chain(&centre)
+        .chain(&extent)
+        .chain(&light)
+        .chain(std::iter::once(&*scale))
+        .enumerate()
+    {
+        bits[i] = v.to_bits();
+    }
+    let key = (map.map_or(0, |m| std::ptr::from_ref(m) as usize), bits);
+    if let Some((padding, new_scale)) = PADDINGS.with(|p| p.borrow().get(&key).copied()) {
+        *scale = new_scale;
+        return padding;
+    }
+    let padding = optimal_padding(pos, centre, extent, light, scale, ground);
+    PADDINGS.with(|p| {
+        let mut p = p.borrow_mut();
+        if p.len() >= 16_384 {
+            p.clear();
+        }
+        p.insert(key, (padding, *scale));
+    });
+    padding
 }
 
 /// `m_shadowLengthScale`'s limit: the light raised to at least that

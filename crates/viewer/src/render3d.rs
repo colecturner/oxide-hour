@@ -10,6 +10,7 @@ use crate::particles::{Shader as ParticleShader, Sprite};
 use crate::terrain3d::{Atlas, Mesh, NoiseTexture, NO_TILE, VERTEX_BYTES};
 use std::io;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use winit::window::Window;
 
 /// One object's box: centre, half extents, angle about z, colour.
@@ -902,6 +903,82 @@ pub struct Renderer {
     overlay: Option<Box<dyn Overlay>>,
     /// The view's screen filter, between the scene and the HUD.
     filter: crate::screen_filter::FilterPass,
+    /// `IRON_DUNES_FRAME_STATS`: the frame times, reported now and then.
+    stats: Option<FrameStats>,
+}
+
+/// `IRON_DUNES_FRAME_STATS=1` draws without waiting for the display's
+/// refresh and prints, every few seconds, the frames drawn a second and
+/// where a frame's time went on the drawing thread: the frame's uploads
+/// (`set_models`, `set_sprites` and the other per-frame setters), encoding
+/// the passes, and submitting and presenting them. `=gpu` also waits for
+/// the GPU after each frame, so the submit time includes its work (and the
+/// frame rate loses the overlap of the two).
+struct FrameStats {
+    wait_gpu: bool,
+    since: Instant,
+    last_frame: Option<Instant>,
+    intervals: Vec<f32>,
+    uploads: Duration,
+    encode: Duration,
+    submit: Duration,
+    /// The uploads since the last frame.
+    pending_uploads: Duration,
+}
+
+impl FrameStats {
+    fn from_env() -> Option<Self> {
+        let value = std::env::var("IRON_DUNES_FRAME_STATS").ok()?;
+        Some(Self {
+            wait_gpu: value == "gpu",
+            since: Instant::now(),
+            last_frame: None,
+            intervals: Vec::new(),
+            uploads: Duration::ZERO,
+            encode: Duration::ZERO,
+            submit: Duration::ZERO,
+            pending_uploads: Duration::ZERO,
+        })
+    }
+
+    fn frame(&mut self, uploads: Duration, encode: Duration, submit: Duration, counts: [usize; 3]) {
+        let now = Instant::now();
+        if let Some(last) = self.last_frame {
+            self.intervals.push((now - last).as_secs_f32() * 1000.0);
+        }
+        self.last_frame = Some(now);
+        self.uploads += uploads;
+        self.encode += encode;
+        self.submit += submit;
+        let elapsed = now - self.since;
+        if elapsed < Duration::from_secs(3) || self.intervals.is_empty() {
+            return;
+        }
+        let n = self.intervals.len();
+        let ms = |d: Duration| d.as_secs_f32() * 1000.0 / n as f32;
+        let mut sorted = self.intervals.clone();
+        sorted.sort_by(f32::total_cmp);
+        let mean = sorted.iter().sum::<f32>() / n as f32;
+        eprintln!(
+            "frame stats: {:.1} fps, frame ms mean {mean:.2} p95 {:.2} max {:.2}; \
+             uploads {:.2} encode {:.2} submit{} {:.2}; {} model draws {} sprites {} shadow triangles",
+            n as f32 / elapsed.as_secs_f32(),
+            sorted[(n * 95 / 100).min(n - 1)],
+            sorted[n - 1],
+            ms(self.uploads),
+            ms(self.encode),
+            if self.wait_gpu { "+gpu" } else { "" },
+            ms(self.submit),
+            counts[0],
+            counts[1],
+            counts[2],
+        );
+        self.since = now;
+        self.intervals.clear();
+        self.uploads = Duration::ZERO;
+        self.encode = Duration::ZERO;
+        self.submit = Duration::ZERO;
+    }
 }
 
 /// A hook for `play`'s HUD (crates/viewer/src/hud.rs): encoded after the
@@ -1069,7 +1146,15 @@ impl Renderer {
             format,
             width: size.width.max(1),
             height: size.height.max(1),
-            present_mode: wgpu::PresentMode::AutoVsync,
+            present_mode: if std::env::var_os("IRON_DUNES_FRAME_STATS").is_some() {
+                if caps.present_modes.contains(&wgpu::PresentMode::Immediate) {
+                    wgpu::PresentMode::Immediate
+                } else {
+                    wgpu::PresentMode::AutoNoVsync
+                }
+            } else {
+                wgpu::PresentMode::AutoVsync
+            },
             desired_maximum_frame_latency: 2,
             alpha_mode: caps.alpha_modes[0],
             view_formats: vec![],
@@ -1912,6 +1997,7 @@ impl Renderer {
             object_lights: ObjectLights::default(),
             overlay: None,
             filter: crate::screen_filter::FilterPass::new(&device, format),
+            stats: FrameStats::from_env(),
             surface,
             device,
             queue,
@@ -1933,6 +2019,15 @@ impl Renderer {
             instance_count: 0,
             map: None,
         })
+    }
+
+    /// Whether `IRON_DUNES_FRAME_STATS` is on, which draws continuously.
+    pub fn stats_on(&self) -> bool {
+        self.stats.is_some()
+    }
+
+    fn sprite_count(&self) -> usize {
+        self.sprite_draws.iter().map(|(_, _, r)| r.len()).sum()
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
@@ -2190,6 +2285,14 @@ impl Renderer {
 
     /// The shroud the next draws darken by, or none.
     pub fn set_shroud(&mut self, shroud: Option<&Shroud>) {
+        let started = Instant::now();
+        self.set_shroud_inner(shroud);
+        if let Some(stats) = &mut self.stats {
+            stats.pending_uploads += started.elapsed();
+        }
+    }
+
+    fn set_shroud_inner(&mut self, shroud: Option<&Shroud>) {
         let Some(shroud) = shroud else {
             self.shroud_params[2] = 0.0;
             return;
@@ -2265,6 +2368,14 @@ impl Renderer {
 
     /// The particles for the next draws, grouped by blend and texture.
     pub fn set_sprites(&mut self, sprites: &[Sprite]) {
+        let started = Instant::now();
+        self.set_sprites_inner(sprites);
+        if let Some(stats) = &mut self.stats {
+            stats.pending_uploads += started.elapsed();
+        }
+    }
+
+    fn set_sprites_inner(&mut self, sprites: &[Sprite]) {
         let pipeline = |s: &Sprite| match s.shader {
             ParticleShader::AlphaTest => 0,
             ParticleShader::Alpha => 1,
@@ -2363,6 +2474,14 @@ impl Renderer {
 
     /// The objects' boxes for the next draws.
     pub fn set_boxes(&mut self, boxes: &[BoxInstance]) {
+        let started = Instant::now();
+        self.set_boxes_inner(boxes);
+        if let Some(stats) = &mut self.stats {
+            stats.pending_uploads += started.elapsed();
+        }
+    }
+
+    fn set_boxes_inner(&mut self, boxes: &[BoxInstance]) {
         let needed = boxes.len() as u64;
         if needed > self.instance_capacity {
             self.instance_capacity = needed.next_power_of_two();
@@ -2483,6 +2602,14 @@ impl Renderer {
 
     /// The decals on the ground and the streaks for the next draws.
     pub fn set_decals(&mut self, ground: &[Decal], streaks: &[Streak]) {
+        let started = Instant::now();
+        self.set_decals_inner(ground, streaks);
+        if let Some(stats) = &mut self.stats {
+            stats.pending_uploads += started.elapsed();
+        }
+    }
+
+    fn set_decals_inner(&mut self, ground: &[Decal], streaks: &[Streak]) {
         self.ground_decals = ground.to_vec();
         self.streaks = streaks.to_vec();
     }
@@ -2494,6 +2621,14 @@ impl Renderer {
     }
 
     pub fn set_shadows(&mut self, triangles: &[[f32; 3]]) {
+        let started = Instant::now();
+        self.set_shadows_inner(triangles);
+        if let Some(stats) = &mut self.stats {
+            stats.pending_uploads += started.elapsed();
+        }
+    }
+
+    fn set_shadows_inner(&mut self, triangles: &[[f32; 3]]) {
         let needed = triangles.len() as u64;
         if needed > self.volume_capacity {
             self.volume_capacity = needed.next_power_of_two();
@@ -2819,6 +2954,14 @@ impl Renderer {
     /// The objects drawn with models for the next draws, and the bone
     /// palette their bone bases index.
     pub fn set_models(&mut self, instances: &[ModelInstance], palette: &[Rows]) {
+        let started = Instant::now();
+        self.set_models_inner(instances, palette);
+        if let Some(stats) = &mut self.stats {
+            stats.pending_uploads += started.elapsed();
+        }
+    }
+
+    fn set_models_inner(&mut self, instances: &[ModelInstance], palette: &[Rows]) {
         let bones = palette.len().max(1) as u64;
         if bones > self.bone_capacity {
             self.bone_capacity = bones.next_power_of_two();
@@ -3204,6 +3347,7 @@ impl Renderer {
         let view = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
+        let started = Instant::now();
         self.upload_decals();
         self.filter.prepare(
             &self.device,
@@ -3212,6 +3356,7 @@ impl Renderer {
             self.srgb,
         );
         let commands = self.encode(&view, view_proj);
+        let encoded = Instant::now();
         let readback = capture.then(|| {
             let (w, h) = (self.config.width, self.config.height);
             // The surface may not allow copies: draw again to a texture.
@@ -3267,6 +3412,16 @@ impl Renderer {
             None => {
                 self.queue.submit([commands]);
                 frame.present();
+                if let Some(stats) = &mut self.stats {
+                    if stats.wait_gpu {
+                        self.device.poll(wgpu::PollType::Wait).map_err(other)?;
+                    }
+                    let uploads = std::mem::take(&mut stats.pending_uploads);
+                    let shadow = (self.volume_count / 3) as usize;
+                    let counts = [self.model_draws.len(), self.sprite_count(), shadow];
+                    let stats = self.stats.as_mut().expect("stats");
+                    stats.frame(uploads, encoded - started, encoded.elapsed(), counts);
+                }
                 Ok(None)
             }
             Some((buffer, row, w, h, offscreen_commands, copy)) => {
