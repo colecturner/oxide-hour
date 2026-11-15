@@ -143,7 +143,12 @@ installation with the same results: `iron-dunes-tools pack <game dir>
 other setting the program then runs from `<program>.idpk` beside it, else
 from the pack inside it. The format is described in
 `crates/formats/src/vfs/pack.rs`. A pack holds the game's assets: keep it
-out of version control like the installation.
+out of version control like the installation; its archives are named
+below their roots, so it holds no path of the machine that made it.
+`tools/package.sh` does all of this in one go: the release viewer for
+Linux and Windows, the pack of the installation plus `assets/shockwave`,
+and `target/dist/iron-dunes-linux` and `target/dist/iron-dunes.exe`, each
+the viewer with the pack appended.
 
 `iron_dunes_tools::replay::run_replay_observed` (used by the viewer) runs a
 replay and shows a callback the object list, context and height map after
