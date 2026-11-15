@@ -10114,6 +10114,20 @@ validation are not ported.
      grenadier rider; the draws put the port off from 10870. The
      transport part of `remove_from_contain_via_iterator` (contain.rs) now
      runs only when retail's would.
+347. `PhysicsBehavior::resetDynamicPhysics` ends with
+     `setWakeFrame(getObject(), calcSleepTime())` under SLEEPY_PHYSICS
+     (reference/community-PhysicsUpdate.cpp:420-436). The port only zeroed
+     the motion, so a unit whose physics had gone to sleep at rest on the
+     ground stayed asleep after the reset. `AIRappelState::onEnter` resets
+     the rappeller's physics. In Golden Replay #1, Ranger 57943 leaves
+     Chinook 31978 on its rope at 132267, and retail's gravity moves it from
+     132269. The port's Ranger hung at the top of the rope, so the CRC at
+     132300 differed. `physics::reset_dynamic_physics` (physics.rs) now
+     wakes or sleeps the module from `calc_sleep_time`, which the update's
+     tail shares. Every caller gets the wake: rappel, delivery, disguise and
+     special-ability facing. Golden's first mismatch moves from computed
+     132300 (recorded 132327) to computed 136500 (recorded 136524). Test:
+     `a_rappeller_asleep_at_rest_wakes_to_fall` (combat_drop_fallback.rs).
 
 ## Evidence and limitations
 
