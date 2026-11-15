@@ -778,7 +778,9 @@ impl Effects {
                     self.collapse_offsets.remove(&o.id);
                 }
             }
-            // `W3DModelDraw::reactToTransformChange`'s track.
+            // `W3DModelDraw::reactToTransformChange`'s track: a drawable
+            // fully obscured by the shroud, or stealthed, only caps it.
+            let obscured = self.particles.obscured.contains(&o.id);
             if let Some(anim) = animator.object(o.id) {
                 for (module, m) in anim.modules.iter().enumerate() {
                     let Shown::Model(model) = m.shown else {
@@ -808,7 +810,7 @@ impl Effects {
                     if hidden && !entry.hidden {
                         track.add_cap_edge(ground, now);
                     } else if moved && !hidden {
-                        if o.status & OBJECT_STATUS_STEALTHED != 0 {
+                        if obscured || o.status & OBJECT_STATUS_STEALTHED != 0 {
                             track.add_cap_edge(ground, now);
                         } else {
                             if significantly_above_terrain(list, ctx, index) {
