@@ -8,9 +8,14 @@
 //!   aisoak --map <portable map path> --factions <F,F,...>
 //!          [--teams <t,t,...>] [--difficulty easy|normal|hard]
 //!          [--frames <n>] [--seed <n>] [--templates]
+//!          [--every <n>] [--frame-times <file>]
 //!
 //! Factions are PlayerTemplate names (FactionAmericaArmorGeneral...);
 //! `--teams` gives each its team number (default: every player alone).
+//! Every `--every` frames (default 10000) it reports the time per frame
+//! since the last report and what each player has fielded so far;
+//! `--frame-times` writes each frame's logic milliseconds, one
+//! `frame ms` line per frame.
 
 use iron_dunes_formats::game_info::{GameInfo, GameSlot, SlotState};
 use iron_dunes_formats::ini::XferCrc;
@@ -27,6 +32,8 @@ struct Args {
     frames: u32,
     seed: i32,
     templates: bool,
+    every: u32,
+    frame_times: Option<String>,
 }
 
 fn parse() -> Result<Args, String> {
@@ -39,6 +46,8 @@ fn parse() -> Result<Args, String> {
         frames: 40_000,
         seed: 1,
         templates: false,
+        every: 10_000,
+        frame_times: None,
     };
     let mut i = 0;
     while i < argv.len() {
@@ -67,6 +76,13 @@ fn parse() -> Result<Args, String> {
             }
             "--frames" => a.frames = v.parse().map_err(|e| format!("--frames: {e}"))?,
             "--seed" => a.seed = v.parse().map_err(|e| format!("--seed: {e}"))?,
+            "--frame-times" => a.frame_times = Some(v),
+            "--every" => {
+                a.every = v.parse().map_err(|e| format!("--every: {e}"))?;
+                if a.every == 0 {
+                    return Err("--every must be positive".into());
+                }
+            }
             other => return Err(format!("unknown flag {other}")),
         }
         i += 2;
@@ -132,13 +148,16 @@ fn run(args: &Args) -> Result<String, String> {
     let mut digest = XferCrc::new();
     let mut logic = Vec::new();
     let mut last: Option<Instant> = None;
+    let mut logic_frames = Vec::new();
+    let mut reported = 0;
     let started = Instant::now();
     let summary = run_skirmish_game(&paths, &game, |frame| {
+        // From the end of the last callback: the frame's logic alone.
         let now = Instant::now();
         if let Some(t) = last {
             logic.push(now - t);
+            logic_frames.push(frame.ctx.frame);
         }
-        last = Some(now);
         frames = frame.ctx.frame;
         let players = &frame.ctx.players;
         if slot_players.is_empty() {
@@ -176,11 +195,18 @@ fn run(args: &Args) -> Result<String, String> {
             outcome = "decided";
             return Ok(false);
         }
-        if frame.ctx.frame % 10_000 == 0 {
+        if frame.ctx.frame % args.every == 0 {
+            // Each frame's time since the last report: `GameLogic::update`
+            // and this callback, one entry per frame.
+            let recent = &logic[reported.min(logic.len())..];
+            let recent_ms: Vec<f64> = recent.iter().map(|d| d.as_secs_f64() * 1000.0).collect();
+            reported = logic.len();
             eprintln!(
-                "aisoak: frame {} ({:.0} s)",
+                "aisoak: frame {} ({:.0} s) ms/frame mean {:.2} max {:.1} since the last report",
                 frame.ctx.frame,
-                started.elapsed().as_secs_f32()
+                started.elapsed().as_secs_f32(),
+                recent_ms.iter().sum::<f64>() / recent_ms.len().max(1) as f64,
+                recent_ms.iter().copied().fold(0.0, f64::max)
             );
             // What has been fielded so far, for runs cut short by a timeout.
             let mut line = format!("aisoak-partial\tframe {}", frame.ctx.frame);
@@ -204,9 +230,18 @@ fn run(args: &Args) -> Result<String, String> {
             }
             eprintln!("{line}");
         }
-        Ok(frame.ctx.frame < args.frames)
+        let more = frame.ctx.frame < args.frames;
+        last = Some(Instant::now());
+        Ok(more)
     })
     .map_err(|e| e.to_string())?;
+    if let Some(path) = &args.frame_times {
+        let mut text = String::new();
+        for (frame, time) in logic_frames.iter().zip(&logic) {
+            text.push_str(&format!("{frame} {:.3}\n", time.as_secs_f64() * 1000.0));
+        }
+        std::fs::write(path, text).map_err(|e| format!("{path}: {e}"))?;
+    }
     let mut times = logic;
     times.sort();
     let ms = |d: Duration| d.as_secs_f64() * 1000.0;
