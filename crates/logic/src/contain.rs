@@ -3932,15 +3932,16 @@ fn load_station_garrison_points(
     module: usize,
     d: &GarrisonContainModuleData,
 ) -> io::Result<()> {
-    let flags = list.objects[container].module_conditions;
     let damage = condition_bit("REALLYDAMAGED")
         | condition_bit("RUBBLE")
         | condition_bit("SPECIAL_DAMAGED")
         | condition_bit("DAMAGED");
-    list.objects[container].module_conditions = (flags & !damage) | condition_bit("GARRISONED");
+    let condition = (crate::art::model_condition(list, ctx, container)? & !damage)
+        | condition_bit("GARRISONED");
     let max = d.open.contain_max.max(0) as usize;
-    let bones = pristine_bone_transforms(list, ctx, container, b"STATION", 1, max);
-    list.objects[container].module_conditions = flags;
+    let bones = crate::art::pristine_bone_transforms_for_condition(
+        list, ctx, container, condition, b"STATION", 1, max,
+    );
     let transform = object_transform(list, container);
     let state = garrison(list, container, module);
     state.stations = bones?
@@ -4724,7 +4725,10 @@ pub struct GarrisonPoints {
 
 /// `GarrisonContain::loadGarrisonPoints`: every point at the building's
 /// position, then its `FIREPOINT` bones as the garrisoned building has them
-/// pristine, damaged and really damaged.
+/// pristine, damaged and really damaged. The drawable's flags are switched in
+/// turn and only restored at the end, so each switch keeps what the last one
+/// set: the damaged and really damaged lookups are garrisoned too. The
+/// switches stand in for the body's own damage condition, whatever it is.
 fn load_garrison_points(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -4732,25 +4736,37 @@ fn load_garrison_points(
     module: usize,
 ) -> io::Result<()> {
     let center = list.objects[container].position;
-    let flags = list.objects[container].module_conditions;
     let transform = object_transform(list, container);
-    let damage = ["REALLYDAMAGED", "RUBBLE", "SPECIAL_DAMAGED", "DAMAGED"];
+    let bits = |names: &[&str]| names.iter().fold(0u128, |c, n| c | condition_bit(n));
+    let steps = [
+        (
+            bits(&["REALLYDAMAGED", "RUBBLE", "SPECIAL_DAMAGED", "DAMAGED"]),
+            bits(&["GARRISONED"]),
+        ),
+        (
+            bits(&["REALLYDAMAGED", "RUBBLE", "SPECIAL_DAMAGED"]),
+            bits(&["DAMAGED"]),
+        ),
+        (
+            bits(&["RUBBLE", "SPECIAL_DAMAGED", "DAMAGED"]),
+            bits(&["REALLYDAMAGED"]),
+        ),
+    ];
+    let mut condition = crate::art::model_condition(list, ctx, container)?;
     let mut positions: [Vec<[f32; 3]>; 3] = Default::default();
-    for (index, set) in [None, Some("DAMAGED"), Some("REALLYDAMAGED")]
-        .into_iter()
-        .enumerate()
-    {
-        let mut c = flags;
-        for name in damage {
-            c &= !condition_bit(name);
-        }
-        c |= set.map_or(condition_bit("GARRISONED"), condition_bit);
-        list.objects[container].module_conditions = c;
-        let bones =
-            pristine_bone_transforms(list, ctx, container, b"FIREPOINT", 1, MAX_GARRISON_POINTS);
-        list.objects[container].module_conditions = flags;
+    for (index, (clear, set)) in steps.into_iter().enumerate() {
+        condition = (condition & !clear) | set;
+        let bones = crate::art::pristine_bone_transforms_for_condition(
+            list,
+            ctx,
+            container,
+            condition,
+            b"FIREPOINT",
+            1,
+            MAX_GARRISON_POINTS,
+        )?;
         let mut points = vec![center; MAX_GARRISON_POINTS];
-        for (point, bone) in points.iter_mut().zip(bones?.iter()) {
+        for (point, bone) in points.iter_mut().zip(bones.iter()) {
             *point = transform.transform_vector(bone.translation());
         }
         positions[index] = points;

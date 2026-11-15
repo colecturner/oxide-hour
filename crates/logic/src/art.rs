@@ -1677,12 +1677,28 @@ pub(crate) fn pristine_bone_transforms(
     start: usize,
     max: usize,
 ) -> io::Result<Vec<Matrix3D>> {
+    let condition = model_condition(list, ctx, object)?;
+    pristine_bone_transforms_for_condition(list, ctx, object, condition, prefix, start, max)
+}
+
+/// [`pristine_bone_transforms`] with the drawable's condition flags set to
+/// `condition`, as a caller that switches them around the lookup
+/// (`clearAndSetModelConditionFlags`, then `replaceModelConditionFlags`)
+/// sees them.
+pub(crate) fn pristine_bone_transforms_for_condition(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    condition: u128,
+    prefix: &[u8],
+    start: usize,
+    max: usize,
+) -> io::Result<Vec<Matrix3D>> {
     let thing = &ctx.things.templates[drawable_template(list, object)];
     let mut out = Vec::new();
     let Some(art) = ctx.art else {
         return Ok(out);
     };
-    let condition = model_condition(list, ctx, object)?;
     let mut art = art.borrow_mut();
     for nugget in &thing.draw_modules {
         if out.len() >= max {

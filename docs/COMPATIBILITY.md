@@ -9890,6 +9890,56 @@ validation are not ported.
      `exit_state_to_clear` clears it, and `slow_death.rs` keeps the exploded
      conditions. Test: slow_death_begin.rs. g6's first divergence moves to
      42327.
+337. A garrison caches each damage condition's fire points from that
+     condition's art. `GarrisonContain::loadGarrisonPoints` caches the
+     `FIREPOINT` bones for all three damage conditions at once
+     (`reference/community-GarrisonContain.cpp:1307-1400`). It does this
+     with three cumulative `clearAndSetModelConditionFlags` calls on the
+     drawable, and restores the flags only at the end: **Pristine:** clear
+     `REALLY_DAMAGED`, `RUBBLE`, `SPECIAL_DAMAGED` and `DAMAGED`; set
+     `GARRISONED`. **Damaged:** clear `REALLY_DAMAGED`, `RUBBLE` and
+     `SPECIAL_DAMAGED`; set `DAMAGED`. `GARRISONED` stays set from the
+     previous switch. **Really damaged:** clear `RUBBLE`, `SPECIAL_DAMAGED`
+     and `DAMAGED`; set `REALLY_DAMAGED`. `loadStationGarrisonPoints`
+     (`:1983`) makes the pristine switch alone. The port wrote its switches
+     into `module_conditions`. `art::model_condition` then ORs in the body's
+     own damage condition, so the switches could never clear it. A building
+     whose points loaded while it was damaged got its damaged art's points
+     for every condition, pristine included. In Golden: Tunnel defender
+     49611 sits in an enclosing garrison, TallTower02 69, and force-attacks
+     ground at (3283.76, 2637.37, 40). The tower is being repaired. Its
+     health reaches 350.004/500 at 103013, which is above
+     `UnitDamagedThreshold` 0.7, so its damage state goes from damaged to
+     pristine. **Retail:** a hook on `removeObjectFromGarrisonPoint`
+     (0x661970) shows the next aim entry at 103013 releasing point 12 and
+     taking pristine point 0. The tower's center is (3180, 2550, 24.375).
+     From the center, a hook on `outOfWeaponRangePosition` shows the terrain
+     line of sight fails: `isClearGoalFiringLineOfSightTerrain` returns 0
+     and the view is blocked. The attack therefore ends and the defender
+     goes idle, which is an extra AIStates:1333 draw.
+     `removeInvalidObjectsFromGarrisonPoints` then releases point 0.
+     **Port:** all three point sets were the damaged art's. The defender
+     stayed on point 12, with the view clear, and kept attacking.
+     Change: `art::pristine_bone_transforms_for_condition` looks up bones under an
+     explicit condition. `pristine_bone_transforms` is now that function
+     called with `model_condition`. `load_garrison_points` applies retail's
+     three cumulative switches to the drawable's current condition.
+     `load_station_garrison_points` applies the pristine switch.
+     Test: `crates/logic/tests/garrison_damage_fire_points.rs`: An enclosing
+     bunker starts damaged (90/200 health). Its `GARRISONED` and `DAMAGED
+     GARRISONED` arts have different fire points, and its ungarrisoned arts
+     have others again. After a GI enters, the cached pristine points must
+     be the `GARRISONED` art's and the damaged points the `DAMAGED
+     GARRISONED` art's. Without the fix, pristine point 0 is (100, 130, 5),
+     the damaged art's point, instead of (130, 100, 0).
+     Results: **Golden:** first mismatch moves from 103100 (recorded 103165) to
+     127800 (recorded 127817). The 103000-103105 window now matches retail
+     in draws and per-object CRCs. **Other replays:** 366648 matches through
+     all 134 CRC checks and 00-03-45 through all 208. **Checks:** fmt, logic
+     Clippy (`-D warnings`) and the release logic suite pass. The patch is
+     `git diff HEAD~1 HEAD` on top of 7dc114a + AS8. Measurements were taken
+     on that base. It merges cleanly onto origin/main e340906c, where AS8
+     landed as 8f95ed11.
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from
