@@ -17,10 +17,13 @@ use crate::headless::{load_game_data, InstallPaths};
 use iron_dunes_core::random::Random;
 use iron_dunes_data::map_cache::scan_user_maps;
 use iron_dunes_formats::compression::read_chunk_file;
-use iron_dunes_formats::game_info::{GameInfo, MAX_SLOTS, PLAYERTEMPLATE_OBSERVER};
+use iron_dunes_formats::game_info::{
+    parse_ascii_string_to_game_info_with, GameInfo, GameInfoLimits, GameInfoPaths, MAX_SLOTS,
+    PLAYERTEMPLATE_OBSERVER,
+};
 use iron_dunes_formats::ini::LoadType;
 use iron_dunes_formats::ini::XferCrc;
-use iron_dunes_formats::replay::{parse_replay_strict, ReplayArgument, ReplayCommand, ReplayFile};
+use iron_dunes_formats::replay::{parse_replay, ReplayArgument, ReplayCommand, ReplayFile};
 use iron_dunes_formats::vfs::{portable_map_path_to_real_map_path, USER_MAP_DIR};
 use iron_dunes_logic::ai_crc::crc_ai_groups_with_debug;
 use iron_dunes_logic::ai_player;
@@ -349,7 +352,9 @@ pub fn run_replay_observed(
     on_frame: &mut FrameObserver<'_>,
 ) -> io::Result<ReplaySummary> {
     let bytes = std::fs::read(replay_path)?;
-    let replay = parse_replay_strict(&bytes)?;
+    // `run_replay_file` applies `readReplayHeader`'s check once the data
+    // gives the stores' sizes.
+    let replay = parse_replay(&bytes)?;
     run_replay_file(paths, &replay, options, on_frame, None)
 }
 
@@ -365,6 +370,16 @@ pub struct LiveSeat<'h> {
     pub computer_slot: usize,
     pub hook: &'h mut dyn FnMut(&mut LiveFrame<'_, '_>) -> io::Result<bool>,
     pub recorded: Vec<ScheduledCommand>,
+}
+
+/// `TheMultiplayerSettings->getNumColors()` and
+/// `ThePlayerTemplateStore->getPlayerTemplateCount()` of the loaded data,
+/// the sizes `ParseAsciiStringToGameInfo` checks a slot against.
+pub fn game_info_limits(data: &iron_dunes_data::GameData) -> GameInfoLimits {
+    GameInfoLimits {
+        num_colors: data.multiplayer.colors.len() as i32,
+        player_template_count: data.player_templates.templates.len() as i32,
+    }
 }
 
 /// [`run_replay_observed`] over an already parsed replay, with an optional
@@ -386,17 +401,21 @@ pub fn run_replay_file(
     } else {
         None
     };
-    let mut game_info: GameInfo = replay
-        .header
-        .game_info
-        .clone()
-        .ok_or_else(|| invalid("the replay header has no parsed GameInfo"))?;
-
     let mut fs = paths.open_file_system()?;
     if let Some(root) = &options.user_data_root {
         fs.set_user_data_root(root.clone());
     }
     let mut data = load_game_data(&mut fs)?;
+    // `ParseAsciiStringToGameInfo` checks the slots against the loaded
+    // stores, so a mod's extra player templates parse (the header's own
+    // parse has the stock sizes).
+    let mut game_info: GameInfo = parse_ascii_string_to_game_info_with(
+        &replay.header.game_options,
+        game_info_limits(&data),
+        &GameInfoPaths::default(),
+    )
+    .or_else(|| replay.header.game_info.clone())
+    .ok_or_else(|| invalid("the replay header has no parsed GameInfo"))?;
     if let Some(path) = std::env::var_os("IRON_DUNES_NAME_KEY_LOG") {
         data.name_keys
             .write_key_sequence(&mut std::fs::File::create(path)?)?;
@@ -893,6 +912,37 @@ pub fn layout_for_meta(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Stock data gives the sizes the header's own parse assumes, so a
+    /// stock replay parses the same either way; ShockWave's seventeen
+    /// player templates let its Salvage general's slot (16) parse.
+    #[test]
+    fn game_info_limits_are_the_loaded_store_sizes() {
+        let Ok(paths) = InstallPaths::from_env() else {
+            eprintln!("skipped: set IRON_DUNES_INSTALL");
+            return;
+        };
+        let mut fs = paths.open_file_system_with(None).expect("the game");
+        let data = load_game_data(&mut fs).expect("the game data");
+        assert_eq!(game_info_limits(&data), GameInfoLimits::default());
+        let Some(shockwave) = std::env::var_os("IRON_DUNES_SHOCKWAVE").filter(|v| !v.is_empty())
+        else {
+            return;
+        };
+        let mut fs = paths
+            .open_file_system_with(Some(std::path::Path::new(&shockwave)))
+            .expect("ShockWave");
+        let data = load_game_data(&mut fs).expect("ShockWave's data");
+        let limits = game_info_limits(&data);
+        assert_eq!(limits.player_template_count, 17);
+        let options = b"US=1;M=03maps\\death valley [shw];MC=E2D82AC;MS=638486;SD=1;C=100;SR=0;\
+SC=10000;O=N;S=HBot,1A000001,8088,TT,0,8,0,-1,1:CH,1,16,1,-1:X:X:X:X:X:X:;";
+        assert!(iron_dunes_formats::game_info::parse_ascii_string_to_game_info(options).is_none());
+        assert!(
+            parse_ascii_string_to_game_info_with(options, limits, &GameInfoPaths::default())
+                .is_some()
+        );
+    }
 
     #[test]
     fn the_every_frame_diagnostic_uses_a_one_frame_crc_interval() {

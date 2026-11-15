@@ -35,9 +35,15 @@
 //! `FactionGLAToxinGeneral`, ...). `--frames` is the last frame; the run
 //! stops a second after the game is decided.
 
-use iron_dunes_formats::replay::{parse_replay_strict, write_replay, ReplayCommand, ReplayFile};
+use iron_dunes_formats::game_info::{
+    parse_ascii_string_to_game_info_with, GameInfoLimits, GameInfoPaths,
+};
+use iron_dunes_formats::replay::{
+    parse_replay_strict, parse_replay_strict_with, write_replay, ReplayCommand, ReplayFile,
+};
 use iron_dunes_tools::bot::{Bot, BotConfig};
 use iron_dunes_tools::headless::{load_game_data, InstallPaths};
+use iron_dunes_tools::replay::game_info_limits;
 use iron_dunes_tools::replay::{replay_command, run_replay_file, LiveSeat, ReplayOptions};
 use std::path::PathBuf;
 
@@ -144,8 +150,12 @@ fn parse() -> Result<Args, String> {
     Ok(a)
 }
 
-/// The `PlayerTemplate` index of each name, in the store's order.
-fn template_indices(paths: &InstallPaths, names: &[&str]) -> Result<Vec<i32>, String> {
+/// The `PlayerTemplate` index of each name, in the store's order, and the
+/// store sizes the crafted `GameInfo` is checked against.
+fn template_indices(
+    paths: &InstallPaths,
+    names: &[&str],
+) -> Result<(Vec<i32>, GameInfoLimits), String> {
     let mut fs = paths.open_file_system().map_err(|e| e.to_string())?;
     let data = load_game_data(&mut fs).map_err(|e| e.to_string())?;
     let all: Vec<String> = data
@@ -157,7 +167,7 @@ fn template_indices(paths: &InstallPaths, names: &[&str]) -> Result<Vec<i32>, St
                 .into_owned()
         })
         .collect();
-    names
+    let indices = names
         .iter()
         .map(|name| {
             all.iter()
@@ -165,7 +175,8 @@ fn template_indices(paths: &InstallPaths, names: &[&str]) -> Result<Vec<i32>, St
                 .map(|i| i as i32)
                 .ok_or_else(|| format!("no PlayerTemplate {name}; the store has {all:?}"))
         })
-        .collect()
+        .collect::<Result<_, _>>()?;
+    Ok((indices, game_info_limits(&data)))
 }
 
 /// `MapUtil.cpp` `calcCRC`: `CRC::computeCRC` over the whole map file.
@@ -225,7 +236,7 @@ fn craft(args: &Args) -> Result<String, String> {
     let template = parse_replay_strict(&bytes).map_err(|e| e.to_string())?;
     let mut names: Vec<&str> = vec![&args.faction, &args.ai_faction];
     names.extend(args.extra.iter().map(|e| e.1.as_str()));
-    let indices = template_indices(&paths, &names)?;
+    let (indices, limits) = template_indices(&paths, &names)?;
     // Human: name, IP, port, accepted and has-map, color, template, start
     // position, team, NAT behaviour; computer: difficulty, color, template,
     // start position, team (`GameInfo.cpp:940-985`).
@@ -255,8 +266,11 @@ fn craft(args: &Args) -> Result<String, String> {
         None => None,
     };
     header.game_options = game_options(&header.game_options, args.seed, &slots, map.as_ref());
-    header.game_info =
-        iron_dunes_formats::game_info::parse_ascii_string_to_game_info(&header.game_options);
+    header.game_info = parse_ascii_string_to_game_info_with(
+        &header.game_options,
+        limits,
+        &GameInfoPaths::default(),
+    );
     if header.game_info.is_none() {
         return Err(format!(
             "the crafted GameInfo does not parse: {}",
@@ -341,7 +355,7 @@ fn craft(args: &Args) -> Result<String, String> {
     let file = ReplayFile { header, commands };
     let written = write_replay(&file);
     // The file must read back as playback reads it.
-    let reread = parse_replay_strict(&written).map_err(|e| e.to_string())?;
+    let reread = parse_replay_strict_with(&written, limits).map_err(|e| e.to_string())?;
     if reread != file {
         return Err("the written replay does not read back unchanged".into());
     }

@@ -668,7 +668,23 @@ pub fn write_replay(file: &ReplayFile) -> Vec<u8> {
 /// Use this for playback. [`parse_replay`] stays permissive so a header with
 /// an unrecognised setup string can still be inspected.
 pub fn parse_replay_strict(data: &[u8]) -> io::Result<ReplayFile> {
-    let file = parse_replay(data)?;
+    parse_replay_strict_with(data, crate::game_info::GameInfoLimits::default())
+}
+
+/// [`parse_replay_strict`] against the loaded stores' sizes (a mod's
+/// player templates and colors), as retail's check reads them.
+pub fn parse_replay_strict_with(
+    data: &[u8],
+    limits: crate::game_info::GameInfoLimits,
+) -> io::Result<ReplayFile> {
+    let mut file = parse_replay(data)?;
+    if limits != crate::game_info::GameInfoLimits::default() {
+        file.header.game_info = crate::game_info::parse_ascii_string_to_game_info_with(
+            &file.header.game_options,
+            limits,
+            &crate::game_info::GameInfoPaths::default(),
+        );
+    }
     if file.header.game_info.is_none() {
         return Err(invalid(
             "game-options string is not a valid ParseAsciiStringToGameInfo setup",
