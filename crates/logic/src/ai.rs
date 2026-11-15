@@ -1710,15 +1710,9 @@ fn do_locomotor(
     }
     let requires_constant_calling =
         dead || maintain_current_position(list, ctx, object, module, current)?;
-    let [x, y, z] = list.objects[object].position;
-    let height = z - clipped_layer_height(
-        &list.bridges,
-        &list.pathfinder,
-        ctx,
-        x,
-        y,
-        list.objects[object].layer,
-    )?;
+    // `getHeightAboveTerrain()`, which caches (reference/ea-AIUpdate.cpp:
+    // 2299-2303; see `moving::finish_locomotor`).
+    let height = height_above_terrain(list, ctx, object)?;
     let o = &mut list.objects[object];
     if height > loco.airborne_targeting_height as f32 {
         o.status |= OBJECT_STATUS_AIRBORNE_TARGET;

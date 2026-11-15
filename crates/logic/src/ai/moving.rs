@@ -3766,15 +3766,12 @@ fn finish_locomotor(
     let locomotor = &state.locomotor_set.locomotors[current];
     let airborne_targeting_height =
         ctx.locomotors.templates[&locomotor.template].airborne_targeting_height;
-    let [x, y, z] = list.objects[object].position;
-    let height = z - crate::ai::clipped_layer_height(
-        &list.bridges,
-        &list.pathfinder,
-        ctx,
-        x,
-        y,
-        list.objects[object].layer,
-    )?;
+    // `getHeightAboveTerrain()` caches the height until the object moves
+    // again; a missile's `setLayer` after its update keeps it, so its
+    // physics still measures from the old layer (reference/ea-AIUpdate.cpp:
+    // 2299-2303, ea-MissileAIUpdate.cpp:742-746; g6-airforce-6ffa: missile
+    // 2643 crossing onto a bridge at 8500).
+    let height = crate::ai::height_above_terrain(list, ctx, object)?;
     let o = &mut list.objects[object];
     if height > airborne_targeting_height as f32 {
         o.status |= OBJECT_STATUS_AIRBORNE_TARGET;

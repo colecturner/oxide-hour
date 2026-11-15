@@ -9835,6 +9835,18 @@ validation are not ported.
      `is_exit_busy` now call `crate::ai::height_above_terrain`. Test:
      garrison_exit.rs `a_transport_on_a_bridge_is_not_in_the_air`. g6's
      first divergence moves from 6211 to 27590 with the next fix.
+334. An airborne locomotor target takes its height from the cached
+     `getHeightAboveTerrain()` (reference/ea-AIUpdate.cpp:2299-2303).
+     `finish_locomotor` (ai/moving.rs) and the goal-None branch of
+     `do_locomotor` (ai.rs) now use the cache. `MissileAIUpdate::update`
+     calls `setLayer` after it (ea-MissileAIUpdate.cpp:742-746), and
+     `setLayer` keeps the cache, so physics on the next frame still measures
+     from the old layer. In g6, missile 2643 changed layer at 8500; at 8501
+     the port's height of 0.44 above the bridge layer applied 2D friction
+     where retail used the cached height and did not, so retail's vel_y at
+     8502 was BFC33E80 against the port's BFC33E7F. There is no unit test: a
+     synthetic missile flight crossing a deck at the right height was hard
+     to build, and the replay is the evidence.
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from
