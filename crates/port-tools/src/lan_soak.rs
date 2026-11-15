@@ -140,6 +140,22 @@ impl NetMeasure {
         }
     }
 
+    /// The largest run-ahead in effect on any frame from `from` on: the
+    /// one in effect at `from`, then every later change.
+    pub fn max_run_ahead_from(&self, from: u32) -> u32 {
+        let at_from = self
+            .run_ahead_changes
+            .iter()
+            .take_while(|(f, _, _)| *f <= from)
+            .last()
+            .map_or(0, |&(_, r, _)| r);
+        self.run_ahead_changes
+            .iter()
+            .filter(|(f, _, _)| *f > from)
+            .map(|&(_, r, _)| r)
+            .fold(at_from, u32::max)
+    }
+
     pub fn mean_frame_rate(&self) -> f64 {
         self.frame_rate.0 as f64 / f64::from(self.samples.max(1))
     }
@@ -190,6 +206,10 @@ pub struct SoakOptions {
     /// `(peer, frame, wall time)`: that peer's client freezes this long
     /// before that frame (a window drag, a texture load, a slow disk).
     pub hiccup: Option<(usize, u32, Duration)>,
+    /// The display frame rate each peer reports to the network
+    /// (`TheDisplay->getAverageFPS()`); `None` estimates it from the time
+    /// each frame's work took, as play does. The self test reports 60.
+    pub display_fps: Option<f32>,
     /// The third byte of the peers' loopback addresses (127.0.N.x), so
     /// soaks can run side by side.
     pub ip_base: u8,
@@ -213,6 +233,7 @@ impl Default for SoakOptions {
             kill: None,
             rejoin_after: Duration::from_secs(3),
             hiccup: None,
+            display_fps: Some(60.0),
             ip_base: 60,
             clock_scale: 1,
         }
@@ -243,6 +264,7 @@ impl SoakOptions {
         let scale = self.clock_scale.max(1);
         test.options.clock_scale = scale;
         test.options.timing = crate::lan_game::selftest_timing(scale);
+        test.options.display_fps = self.display_fps;
         test.options.link = Some(self.link.1);
         if let Some((slot, spec)) = self.slow_peer {
             test.options.slow_peer = Some((u32::from(ip(slot)), spec));
@@ -508,7 +530,7 @@ pub fn report(soak: &SoakOptions, result: &SoakResult) -> String {
     let _ = writeln!(
         text,
         "lan-soak  peers {}  computers {}  link {} {:?}  slow peer {:?}  profile {:?}  seed {}  \
-         frames {}  kill {:?}  hiccup {:?}  clock x{}",
+         frames {}  kill {:?}  hiccup {:?}  display fps {:?}  clock x{}",
         soak.peers,
         soak.computers,
         soak.link.0,
@@ -519,6 +541,7 @@ pub fn report(soak: &SoakOptions, result: &SoakResult) -> String {
         soak.frames,
         soak.kill,
         soak.hiccup,
+        soak.display_fps,
         soak.clock_scale
     );
     let _ = writeln!(
@@ -529,6 +552,10 @@ pub fn report(soak: &SoakOptions, result: &SoakResult) -> String {
     let mut worst_fps = f64::MAX;
     let mut worst_p95 = 0;
     let mut worst_start = 0;
+    let mut worst_p50 = 0;
+    let mut max_run_ahead = 0;
+    let mut worst_mean_run_ahead = 0.0f64;
+    let mut worst_wait = Duration::ZERO;
     let mut desyncs = 0;
     let mut recovered = 0;
     let mut stall_ms_total = 0.0;
@@ -543,6 +570,10 @@ pub fn report(soak: &SoakOptions, result: &SoakResult) -> String {
         let (max, _) = m.latency_percentile(100, STEADY_FROM_FRAME);
         let (start_max, _) = m.latency_percentile(100, 0);
         worst_start = worst_start.max(start_max);
+        worst_p50 = worst_p50.max(p50);
+        max_run_ahead = max_run_ahead.max(m.max_run_ahead_from(STEADY_FROM_FRAME));
+        worst_mean_run_ahead = worst_mean_run_ahead.max(m.mean_run_ahead());
+        worst_wait = worst_wait.max(m.wait_commands_total());
         let peer_desyncs = s.desyncs.len();
         let peer_recovered = s
             .recovery_events
@@ -684,7 +715,8 @@ pub fn report(soak: &SoakOptions, result: &SoakResult) -> String {
     let _ = writeln!(
         text,
         "SOAK peers={} computers={} link={} profile={:?} seed={} frames={} kill={} ok={} \
-         min_fps={:.2} stalls_ms={:.0} p95_cmd_ms={} start_max_cmd_ms={} desyncs={} \
+         min_fps={:.2} stalls_ms={:.0} p50_cmd_ms={} p95_cmd_ms={} start_max_cmd_ms={} \
+         max_run_ahead={} mean_run_ahead={:.1} worst_cmd_wait_s={:.1} desyncs={} \
          recovered={} rejoin={} resends={} bytes_out={} wall_s={:.1}",
         soak.peers,
         soak.computers,
@@ -701,8 +733,12 @@ pub fn report(soak: &SoakOptions, result: &SoakResult) -> String {
             worst_fps
         },
         stall_ms_total,
+        worst_p50,
         worst_p95,
         worst_start,
+        max_run_ahead,
+        worst_mean_run_ahead,
+        worst_wait.as_secs_f64(),
         desyncs,
         recovered,
         rejoin,

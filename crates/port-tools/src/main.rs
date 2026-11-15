@@ -22,7 +22,7 @@ Usage:
   iron-dunes-tools lan-soak [--peers 2-8] [--computers <n>] [--frames <n>]
                            [--profile lan|vpn|bad|lossy|home-wifi] [--net retail|enhanced]
                            [--slow-peer <p>[:lan|vpn|bad]] [--kill <p>@<frame>] [--rejoin-after <s>]
-                           [--hiccup <p>@<frame>:<ms>]
+                           [--hiccup <p>@<frame>:<ms>] [--display-fps <fps>|auto]
                            [--mod-dir <dir>] [--seed <n>] [--ip-base <n>] [--clock-scale <n>]
                            [--report <file>]
   iron-dunes-tools lan-doctor [--lan-ip A.B.C.D] [--listen <seconds>]
@@ -57,7 +57,10 @@ command latency from order to execution, resends, traffic, desyncs and
 recoveries; then one SOAK key=value line. --slow-peer puts one peer behind
 another link both ways. --kill has that peer's process die before that
 frame and rejoin after --rejoin-after seconds (default 3). --hiccup freezes
-that peer's client for that many milliseconds before that frame. --mod-dir plays
+that peer's client for that many milliseconds before that frame.
+--display-fps sets the display frame rate each peer reports to the network
+(default 60, as the self test; auto estimates it from each frame's work, as
+play does). --mod-dir plays
 the mod (ShockWave). --seed varies the game seed and the links' random
 streams, so a run can be repeated; --ip-base N uses 127.0.N.x, so soaks can
 run side by side. --clock-scale N runs the network clock N times faster
@@ -453,6 +456,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     "--mod-dir" => {
                         std::env::set_var("IRON_DUNES_MOD_DIR", rest.next().ok_or(USAGE)?)
+                    }
+                    "--display-fps" => {
+                        soak.display_fps = match rest.next().ok_or(USAGE)? {
+                            "auto" => None,
+                            fps => Some(fps.parse()?),
+                        }
                     }
                     "--seed" => soak.seed = rest.next().ok_or(USAGE)?.parse()?,
                     "--ip-base" => soak.ip_base = rest.next().ok_or(USAGE)?.parse()?,

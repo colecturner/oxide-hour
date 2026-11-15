@@ -30,6 +30,14 @@ done
 # The packet router dies, and one slow peer among fast ones.
 runs+=("p4-vpn-killrouter|--peers 4 --profile vpn --kill 0@$KILL")
 runs+=("p4-lan-slowpeer|--peers 4 --profile lan --slow-peer 2:bad")
+# One client freezes for a second (a window drag, a texture load): the packet
+# router, or another peer. Neither is network latency, so neither should
+# raise the run-ahead.
+HICCUP=$((FRAMES / 6))
+runs+=("p2-lan-hiccup-router|--peers 2 --profile lan --hiccup 0@$HICCUP:1000")
+runs+=("p4-lan-hiccup-router|--peers 4 --profile lan --hiccup 0@$HICCUP:1000")
+runs+=("p4-lan-hiccup-peer|--peers 4 --profile lan --hiccup 2@$HICCUP:1000")
+runs+=("p4-vpn-hiccup-router|--peers 4 --profile vpn --hiccup 0@$HICCUP:1000")
 if [ -n "${IRON_DUNES_SW_DIR:-}" ]; then
   runs+=("sw-p2-vpn|--peers 2 --profile vpn --mod-dir $IRON_DUNES_SW_DIR")
   runs+=("sw-p4-bad-kill|--peers 4 --profile bad --kill 1@$KILL --mod-dir $IRON_DUNES_SW_DIR")
