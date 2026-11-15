@@ -61,6 +61,33 @@ fn barrel_bone(library: &ModelLibrary, model: u32, name: &[u8], barrel: usize) -
     skeleton.bone(&numbered).or_else(|| skeleton.bone(name))
 }
 
+/// The muzzle flashes a state names that the draw cannot show or hide:
+/// `(slot, name, why)`, for the build sweep. A name with no first-barrel
+/// bone (`validateWeaponBarrelInfo` finds neither `<name>01` nor `<name>`)
+/// never shows; a bone the model builds no collapsible flash on cannot
+/// hide, so whatever hangs there stays drawn.
+pub fn flash_misses(
+    library: &ModelLibrary,
+    model: u32,
+    info: &ModelConditionInfo,
+) -> Vec<(usize, Vec<u8>, &'static str)> {
+    let mut out = Vec::new();
+    for (slot, name) in info.weapon_muzzle_flash.iter().enumerate() {
+        if name.is_empty() {
+            continue;
+        }
+        match barrel_bone(library, model, name, 1) {
+            None => out.push((slot, name.clone(), "no bone")),
+            Some(bone) => {
+                if !library.muzzles(model).iter().any(|(b, _)| *b == bone) {
+                    out.push((slot, name.clone(), "no flash mesh on its bone"));
+                }
+            }
+        }
+    }
+    out
+}
+
 /// The barrel (from 0) the weapon last fired: `privateFireWeapon` moves
 /// to the next barrel once a barrel's `ShotsPerBarrel` are spent, so a
 /// full count means the shot came from the one before.
@@ -646,5 +673,59 @@ mod tests {
         // 2, then 2.8, then 3.12 >= MaxRecoilDistance 3: settling on the third.
         info.weapon_recoil_bone[0] = b"barrel".to_vec();
         assert_eq!(flash_frames(&info, &data, 0), 3);
+    }
+
+    /// ShockWave's Ravage (Spec_ChinaTankBattleMaster, NVT80): its plain
+    /// state names `PRIMARY TurretFX`, its Ramjet Shells state
+    /// `USING_WEAPON_C` only a `TERTIARY MuzzleFX` the model lacks. In
+    /// both, TURRETFX01 must be a collapsible flash, or the cannon's flash
+    /// is drawn for as long as the tank stays in USING_WEAPON_C (the user
+    /// saw it stuck at the barrel after the ramjet shot).
+    #[test]
+    #[cfg_attr(debug_assertions, ignore = "loads the installation")]
+    fn the_ravage_hides_its_cannon_flash_in_its_ramjet_state() {
+        let mod_set = std::env::var_os("IRON_DUNES_MOD_DIR").is_some_and(|v| !v.is_empty());
+        let Ok(paths) = iron_dunes_tools::headless::InstallPaths::from_env() else {
+            eprintln!("skipped: set IRON_DUNES_INSTALL");
+            return;
+        };
+        if !mod_set {
+            eprintln!("skipped: set IRON_DUNES_MOD_DIR to ShockWave");
+            return;
+        }
+        let mut fs = paths.open_file_system().expect("the game");
+        let data = iron_dunes_tools::headless::load_game_data(&mut fs).expect("game data");
+        let Some(t) = data.things.find_index(b"Spec_ChinaTankBattleMaster") else {
+            eprintln!("skipped: not ShockWave (no Spec_ChinaTankBattleMaster)");
+            return;
+        };
+        let mut library = ModelLibrary::new();
+        let mut checked = 0;
+        for module in 0..library.module_count(&data.things, t) {
+            let Some(d) = library.module_data(t, module).cloned() else {
+                continue;
+            };
+            for (i, s) in d.condition_states.iter().enumerate() {
+                if !s.model_name.eq_ignore_ascii_case(b"NVT80") {
+                    continue;
+                }
+                let state = crate::models::StateRef::State(i);
+                let crate::models::Shown::Model(model) =
+                    library.state_model(&mut fs, &data.things, t, module, state)
+                else {
+                    continue;
+                };
+                let flash = library
+                    .skeleton(model)
+                    .bone(b"TURRETFX01")
+                    .expect("the bone");
+                assert!(
+                    library.muzzles(model).iter().any(|(b, _)| *b == flash),
+                    "state {i} draws TURRETFX01 as a solid mesh"
+                );
+                checked += 1;
+            }
+        }
+        assert!(checked >= 4, "only {checked} NVT80 states");
     }
 }

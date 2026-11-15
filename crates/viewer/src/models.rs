@@ -378,8 +378,41 @@ struct DrawChoice {
     model_name: Vec<u8>,
     /// Lowercase sub-object names to hide or show.
     hide_show: Vec<(Vec<u8>, bool)>,
+    /// Lowercase muzzle flash names of every state that shows this model
+    /// (see [`model_muzzle_flashes`]).
     muzzle_flashes: Vec<Vec<u8>>,
     texture_override: Option<Vec<u8>>,
+}
+
+/// The lowercase muzzle flash names a render object of `model` hides and
+/// shows: those of every condition and transition state of the module
+/// that shows the same model. `W3DModelDraw::setModelState` keeps one
+/// render object across states with the same model (and turret names), and
+/// `hideAllMuzzleFlashes` and `handleClientRecoil` only ever touch the
+/// current state's flashes. A flash that one state shows and hides
+/// therefore stays as the last of them left it, which is hidden once its
+/// recoil is over, in a state that does not name it. ShockWave's Ravage
+/// tank (Spec_ChinaTankBattleMaster, NVT80) names `PRIMARY TurretFX` in
+/// its plain states, but not in `USING_WEAPON_C` (its Ramjet Shells, which
+/// name a `MuzzleFX` the model lacks) or `USER_2`. Keying the flash on the
+/// current state alone drew TURRETFX01 as solid there: a cannon flash stuck
+/// at the barrel after the ramjet shot.
+///
+/// A render object created directly in a state that does not name its flash
+/// shows it in retail, since nothing has hidden it yet; that case is not
+/// modelled.
+fn model_muzzle_flashes(draw: &W3DModelDrawModuleData, model: &[u8]) -> Vec<Vec<u8>> {
+    let mut names = BTreeSet::new();
+    let states = draw
+        .condition_states
+        .iter()
+        .chain(draw.transition_map.values());
+    for s in states.filter(|s| s.model_name.eq_ignore_ascii_case(model)) {
+        for n in s.weapon_muzzle_flash.iter().filter(|n| !n.is_empty()) {
+            names.insert(n.to_ascii_lowercase());
+        }
+    }
+    names.into_iter().collect()
 }
 
 /// A template's drawing modules, resolved once.
@@ -622,6 +655,10 @@ pub struct Unresolved {
     /// a shader without a blend, or a shader or vertex material id past
     /// the mesh's.
     pub materials: BTreeSet<(Vec<u8>, String)>,
+    /// Muzzle flash meshes on a bone that also carries other meshes: model,
+    /// mesh. Retail hides and shows the bone's first sub-object; the port
+    /// keeps such a flash hidden.
+    pub shared_flashes: BTreeSet<(Vec<u8>, Vec<u8>)>,
 }
 
 /// Which of a draw module's states a drawable is in.
@@ -1017,12 +1054,7 @@ impl ModelLibrary {
                         .iter()
                         .map(|h| (h.name.to_ascii_lowercase(), h.hide))
                         .collect(),
-                    muzzle_flashes: s
-                        .weapon_muzzle_flash
-                        .iter()
-                        .filter(|n| !n.is_empty())
-                        .map(|n| n.to_ascii_lowercase())
-                        .collect(),
+                    muzzle_flashes: model_muzzle_flashes(d, &s.model_name),
                     texture_override: None,
                 })
             }
@@ -1308,7 +1340,14 @@ impl ModelLibrary {
             let own = mesh.mesh_name.to_ascii_lowercase();
             let full = mesh.name.to_ascii_lowercase();
             let named = |n: &Vec<u8>| *n == own || *n == full;
-            let muzzle = choice.muzzle_flashes.iter().any(|m| own.starts_with(m))
+            // `setMuzzleFlashHidden` hides the sub-object on the flash's bone
+            // (`Get_Sub_Object_On_Bone(0, m_muzzleFlashBone)`), whatever the
+            // mesh is called; the bone is the flash name, numbered or plain.
+            let bone_name = skeleton.names.get(bone).map_or(&[][..], Vec::as_slice);
+            let muzzle = choice
+                .muzzle_flashes
+                .iter()
+                .any(|m| own.starts_with(m) || bone_name.starts_with(m))
                 || own.windows(6).any(|w| w == b"muzzle");
             // A flash's own hidden flag does not keep a fire from showing it.
             let mut hidden = !muzzle && mesh.is_hidden();
@@ -1331,6 +1370,9 @@ impl ModelLibrary {
                 // A bone that also carries other meshes cannot collapse:
                 // that flash stays hidden.
                 if solid_bones.contains(&bone) {
+                    self.unresolved
+                        .shared_flashes
+                        .insert((upper(&choice.model_name), own.clone()));
                     continue;
                 }
                 muzzles.push((bone, own));
@@ -1782,5 +1824,38 @@ mod tests {
         assert_eq!(find_best_info(&draw, 3).unwrap().model_name, b"both");
         // Extra bits nobody asks for change nothing.
         assert_eq!(find_best_info(&draw, 1 | 8).unwrap().model_name, b"damaged");
+    }
+
+    #[test]
+    fn a_flash_named_by_one_state_of_a_model_is_a_flash_in_all_of_them() {
+        // ShockWave's Ravage: the plain state names PRIMARY TurretFX, its
+        // USING_WEAPON_C state only TERTIARY MuzzleFX, on the same NVT80
+        // render object; the damaged model's states name TurretFX.
+        let state = |model: &[u8], slot: usize, flash: &[u8]| {
+            let mut info = ModelConditionInfo {
+                model_name: model.to_vec(),
+                ..ModelConditionInfo::default()
+            };
+            info.weapon_muzzle_flash[slot] = flash.to_vec();
+            info
+        };
+        let draw = W3DModelDrawModuleData {
+            condition_states: vec![
+                state(b"NVT80", 0, b"TurretFX"),
+                state(b"NVT80", 2, b"MuzzleFX"),
+                state(b"NVT80_D", 0, b"TurretFX"),
+                state(b"NVT80", 1, b""),
+            ],
+            ..W3DModelDrawModuleData::default()
+        };
+        assert_eq!(
+            model_muzzle_flashes(&draw, b"nvt80"),
+            vec![b"muzzlefx".to_vec(), b"turretfx".to_vec()]
+        );
+        assert_eq!(
+            model_muzzle_flashes(&draw, b"NVT80_D"),
+            vec![b"turretfx".to_vec()]
+        );
+        assert!(model_muzzle_flashes(&draw, b"other").is_empty());
     }
 }

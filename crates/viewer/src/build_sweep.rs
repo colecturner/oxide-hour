@@ -210,6 +210,7 @@ pub fn sweep(fs: &mut FileSystem, data: &mut GameData) -> String {
             }
         }
         // The models, each miss noted against the first template naming it.
+        let mut flash_misses: Vec<String> = Vec::new();
         for &t in &found.templates {
             if !modelled.insert(t) {
                 continue;
@@ -223,7 +224,21 @@ pub fn sweep(fs: &mut FileSystem, data: &mut GameData) -> String {
                     None => vec![StateRef::Fixed],
                 };
                 for state in states {
-                    let _ = library.state_model(fs, &data.things, t, module, state);
+                    let shown = library.state_model(fs, &data.things, t, module, state);
+                    // A flash this state names that it cannot show or hide.
+                    if let (crate::models::Shown::Model(model), Some(info)) =
+                        (shown, library.state_info(t, module, state))
+                    {
+                        for (slot, flash, why) in
+                            crate::visuals::flash_misses(&library, model, info)
+                        {
+                            flash_misses.push(format!(
+                                "{} {} slot {slot}: {why}",
+                                name(&info.model_name),
+                                name(&flash)
+                            ));
+                        }
+                    }
                 }
             }
             library.new_models.clear();
@@ -231,6 +246,13 @@ pub fn sweep(fs: &mut FileSystem, data: &mut GameData) -> String {
             let tname = name(&data.things.templates[t].name);
             let u = &library.unresolved;
             let mut now: Vec<(&'static str, String)> = Vec::new();
+            now.extend(flash_misses.drain(..).map(|m| ("muzzle flash", m)));
+            now.extend(u.shared_flashes.iter().map(|(m, f)| {
+                (
+                    "muzzle flash on a shared bone",
+                    format!("{} {}", name(m), name(f)),
+                )
+            }));
             now.extend(u.models.iter().map(|m| ("model", name(m))));
             now.extend(
                 u.sub_objects
