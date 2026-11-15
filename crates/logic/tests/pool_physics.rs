@@ -2,13 +2,14 @@
 // below `STUN_RELIEF_EPSILON` or which is not significantly above the
 // terrain clears the flag on its next update, and a stunned object that
 // bounces while upside down or off the map is killed
-// (`testStunnedUnitForDestruction`). No shockwave damage is ported, so the
-// tests set the flag through `PhysicsBehavior::setStunned`.
+// (`testStunnedUnitForDestruction`). The tests set the flag through
+// `PhysicsBehavior::setStunned`, and the model condition a shockwave would.
 use iron_dunes_core::dict::{Dict, DictValue};
 use iron_dunes_core::random::Random;
 use iron_dunes_data::GameData;
 use iron_dunes_formats::ini::LoadType;
 use iron_dunes_logic::ai_player::new_map;
+use iron_dunes_logic::art::condition_bit;
 use iron_dunes_logic::body::BodyGlobals;
 use iron_dunes_logic::frame::update_objects;
 use iron_dunes_logic::minefield::MinefieldGlobals;
@@ -187,6 +188,8 @@ fn an_upright_stunned_object_survives_the_same_bounce() {
     with_game(|list, ctx| {
         let object = spawn(list, ctx, [100.0, 100.0, 20.0]);
         physics::set_stunned(list, ctx, object, true);
+        // As a shockwave leaves it (`ea-Object.cpp:1858`).
+        list.objects[object].module_conditions |= condition_bit("STUNNED_FLAILING");
         fall(list, object, -30.0);
 
         update_objects(list, ctx).unwrap();
@@ -195,6 +198,11 @@ fn an_upright_stunned_object_survives_the_same_bounce() {
         assert!(!list.objects[object].off_map);
         // Fast and still significantly above the terrain, it stays stunned.
         assert_ne!(physics_state(list, object).flags & IS_STUNNED, 0);
+        // Hitting the ground, it goes from flailing to just stunned
+        // (`ea-PhysicsUpdate.cpp:789-794`).
+        let conditions = list.objects[object].module_conditions;
+        assert_eq!(conditions & condition_bit("STUNNED_FLAILING"), 0);
+        assert_ne!(conditions & condition_bit("STUNNED"), 0);
     });
 }
 
@@ -320,11 +328,18 @@ fn a_slow_or_grounded_stunned_object_clears_the_flag() {
     with_game(|list, ctx| {
         let object = spawn(list, ctx, [100.0, 100.0, 10.0]);
         physics::set_stunned(list, ctx, object, true);
+        list.objects[object].module_conditions |= condition_bit("STUNNED");
         assert_ne!(physics_state(list, object).flags & IS_STUNNED, 0);
 
         update_objects(list, ctx).unwrap();
 
         assert_eq!(physics_state(list, object).flags & IS_STUNNED, 0);
+        // The relief clears the stunned model condition
+        // (`ea-PhysicsUpdate.cpp:704-705`).
+        assert_eq!(
+            list.objects[object].module_conditions & condition_bit("STUNNED"),
+            0
+        );
         assert!(!list.objects[object].effectively_dead);
         assert_eq!(list.objects[object].position[2], 10.0);
     });

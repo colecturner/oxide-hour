@@ -325,6 +325,10 @@ fn a_projectile_detonation_pushes_upward_from_the_impact_point() {
             "the full upward push from the impact point, got {}",
             physics.accel[2]
         );
+        // It flails (`ea-Object.cpp:1858`), which a contain's
+        // `monitorConditionChanges` sees.
+        let flailing = iron_dunes_logic::art::condition_bit("STUNNED_FLAILING");
+        assert_ne!(list.objects[target].module_conditions & flailing, 0);
 
         // Only the shockwave direction comes from the projectile: the
         // damage still belongs to the launcher for the AI's benefit.

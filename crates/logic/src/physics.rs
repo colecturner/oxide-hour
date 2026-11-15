@@ -150,9 +150,8 @@ impl Physics {
     }
 }
 
-/// `PhysicsBehavior::setStunned`: the flag only. The model conditions its
-/// caller and `update` change are the drawable's. No shockwave damage is
-/// ported yet, so nothing calls this from gameplay.
+/// `PhysicsBehavior::setStunned`: the flag only. Its callers and `update`
+/// change the `STUNNED_FLAILING` and `STUNNED` model conditions.
 pub fn set_stunned(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -265,6 +264,9 @@ pub(crate) fn apply_shockwave(
     );
     apply_random_rotation(list, ctx, victim, module);
     set_stunned(list, ctx, victim, true);
+    // `setModelConditionState(MODELCONDITION_STUNNED_FLAILING)`
+    // (`ea-Object.cpp:1858`): a contain's `monitorConditionChanges` sees it.
+    list.objects[victim].module_conditions |= crate::art::condition_bit("STUNNED_FLAILING");
 }
 
 /// `PhysicsBehavior::applyRandomRotation`: unless it sticks to the ground,
@@ -1717,6 +1719,9 @@ pub(crate) fn update(
     let mass = get_mass(list, ctx, object);
     let dir = unit_direction_2d(&list.objects[object]);
     let mut entered_freefall = false;
+    // The stun's model conditions, changed once the module is let go.
+    let mut stun_relieved = false;
+    let mut stunned_landing = false;
     let mut bounced = false;
     // The matrix `handleBounce` sets internally; the update's final
     // writeback overwrites it with the local spun matrix unless a bounce
@@ -1794,6 +1799,9 @@ pub(crate) fn update(
                 && (p.vel.iter().all(|v| v.abs() < STUN_RELIEF_EPSILON) || !significantly_above)
             {
                 p.flags &= !IS_STUNNED;
+                // `clearModelConditionState(MODELCONDITION_STUNNED)`
+                // (`ea-PhysicsUpdate.cpp:704-705`).
+                stun_relieved = true;
             }
             if p.flags & HAS_PITCHROLLYAW != 0 {
                 let factor = data.pitch_roll_yaw_factor;
@@ -1902,6 +1910,9 @@ pub(crate) fn update(
                 p.vel_mag = INVALID_VEL_MAG;
                 new_pos[2] = ground_z;
                 p.flags &= !ALLOW_TO_FALL;
+                // A stunned object hitting the ground goes from flailing to
+                // just stunned (`ea-PhysicsUpdate.cpp:789-794`).
+                stunned_landing = p.flags & IS_STUNNED != 0;
             } else if p.flags & IS_IN_FREEFALL != 0 {
                 entered_freefall = true;
             } else if p.flags & STICK_TO_GROUND != 0 && p.flags & ALLOW_TO_FALL == 0 {
@@ -1952,6 +1963,15 @@ pub(crate) fn update(
         splat = data.kill_when_resting_on_ground && !airborne_at_end && small;
         p.flags |= UPDATE_EVER_RUN;
         set_flag(p, WAS_AIRBORNE_LAST_FRAME, airborne_at_end);
+    }
+    let o = &mut list.objects[object];
+    if stun_relieved {
+        o.module_conditions &= !crate::art::condition_bit("STUNNED");
+    }
+    if stunned_landing {
+        o.module_conditions = (o.module_conditions
+            & !crate::art::condition_bit("STUNNED_FLAILING"))
+            | crate::art::condition_bit("STUNNED");
     }
     if bounced {
         // Right the object after the bounce since the pitch and roll may have
