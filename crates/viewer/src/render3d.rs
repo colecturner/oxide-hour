@@ -3106,6 +3106,8 @@ impl Renderer {
                 }
                 self.draw_roads(&mut pass, &map.bind_group);
                 if self.instance_count > 0 {
+                    // The roads leave the sprite globals bound.
+                    pass.set_bind_group(0, &map.bind_group, &[]);
                     pass.set_pipeline(&self.box_pipeline);
                     pass.set_vertex_buffer(0, self.cube.slice(..));
                     pass.set_vertex_buffer(1, self.instances.slice(..));
