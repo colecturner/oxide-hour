@@ -624,6 +624,9 @@ pub(super) fn loaders(fs: &mut FileSystem) -> Loaders {
         radar_overlay: None,
         slots: Vec::new(),
         building: Default::default(),
+        local_player: None,
+        observer: crate::observer::Builder::new(),
+        chrome_observer: false,
     }
 }
 

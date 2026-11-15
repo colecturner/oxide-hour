@@ -53,6 +53,7 @@ use crate::icons;
 use crate::input::{self, DoubleClick};
 use crate::models::{Model, ModelInstance, ModelLibrary, TextureData};
 use crate::mouse_tip;
+use crate::observer;
 use crate::picking::{box_select, ray_box, ray_sphere, HeightGrid, Ray, Vec3, View};
 use crate::placement::{self, Answer, Placement, Query};
 use crate::play_audio::{PlayAudio, ShellAudio, VoiceQueue};
@@ -111,6 +112,9 @@ use winit::window::{Window, WindowId};
 pub(crate) mod draw_checks;
 #[path = "play_game.rs"]
 mod game;
+#[cfg(test)]
+#[path = "observer_check.rs"]
+mod observer_check;
 #[cfg(test)]
 #[path = "play_render_check.rs"]
 mod render_check;
@@ -212,6 +216,14 @@ pub struct PlayArgs {
     /// game; playback alone changes only the logic's groups
     /// (`GameLogic::selectObject`'s `affectClient` is FALSE).
     pub replay_selects: bool,
+    /// `--replay-observer`: the replay is seen as retail plays one back,
+    /// by `ReplayObserver` (`GameLogic::startNewGame`'s `GAME_REPLAY`): the
+    /// map revealed, the radar on and the observer's control bar.
+    pub replay_observer: bool,
+    /// `--observe-player`: the community build's player observer
+    /// (`m_enablePlayerObserver`, off in retail): an observer's look-at
+    /// player is also the player whose view the game shows.
+    pub observe_player: bool,
     /// `--screenshot-after <frame>`: save --screenshot once the frame is
     /// drawn (the logic waits for it), then quit.
     pub shot_after: Option<u32>,
@@ -367,6 +379,12 @@ struct Snapshot {
     placement: Option<Answer>,
     /// `Player::hasRadar` for the human.
     has_radar: bool,
+    /// `TheRadar->forceOn`: on for an observer, a replay's observer and a
+    /// defeated local player (`VictoryConditions`, `startNewGame`).
+    radar_forced: bool,
+    /// The observer's control bar (`m_isObserverCommandBar`): on while
+    /// the local player is not active.
+    observer: Option<observer::View>,
     /// The human's shroud on the radar.
     radar_shroud: RadarShroud,
     /// The radar's objects (`W3DRadar`'s overlay texture).
@@ -463,6 +481,9 @@ struct Shared {
     orders: Mutex<Vec<GameMessage>>,
     /// The human's player index, once the game is set up.
     human: Mutex<Option<usize>>,
+    /// The player observer's player: the one whose view the snapshot
+    /// shows in place of the local player's.
+    observed: Mutex<Option<usize>>,
     /// The placement site to test.
     placement: Mutex<Option<Query>>,
     /// Unit responses for the logic thread's audio.
@@ -838,6 +859,13 @@ struct Loaders {
     slots: Vec<iron_dunes_formats::game_info::GameSlot>,
     /// The structures under construction last frame.
     building: HashSet<ObjectId>,
+    /// The local player when the snapshot shows another's view (the
+    /// player observer), else none.
+    local_player: Option<usize>,
+    /// The observer bar's lists, and whether the loaded chrome is the
+    /// observer's scheme.
+    observer: crate::observer::Builder,
+    chrome_observer: bool,
 }
 
 /// `OBJECT_STATUS_STEALTHED`, `_DETECTED`, `_IS_CARBOMB` and `_DISGUISED`.
@@ -1336,12 +1364,29 @@ fn snapshot(
             power::PowerBar::load(fs, &mut loaders.images, &side).map(Arc::new)
         })
         .clone();
+    // `setControlBarSchemeByPlayer`: a local player not active (an
+    // observer, or one `killPlayer` has defeated) gets the observer's bar,
+    // under `FactionObserver`'s scheme.
+    let local = loaders.local_player.unwrap_or(frame.human);
+    let observer_bar = ctx
+        .players
+        .players
+        .get(local)
+        .is_some_and(|p| p.observer || p.is_player_dead);
+    if observer_bar != loaders.chrome_observer {
+        loaders.chrome_observer = observer_bar;
+        loaders.chrome = None;
+    }
     let chrome = loaders
         .chrome
         .get_or_insert_with(|| {
-            let side = human.map_or(String::new(), |p| {
-                String::from_utf8_lossy(&p.side).into_owned()
-            });
+            let side = if observer_bar {
+                "Observer".to_owned()
+            } else {
+                human.map_or(String::new(), |p| {
+                    String::from_utf8_lossy(&p.side).into_owned()
+                })
+            };
             let shortcuts = human
                 .and_then(|p| p.template)
                 .map(|t| {
@@ -1356,6 +1401,17 @@ fn snapshot(
         .clone();
     let placement = query.map(|q| placement::answer(q, list, ctx, fs, &mut loaders.library));
     let has_radar = human.is_some_and(|p| p.has_radar());
+    let observer = observer_bar.then(|| {
+        loaders.observer.update(
+            list,
+            ctx,
+            &loaders.slots,
+            names,
+            &loaders.text,
+            &mut loaders.images,
+            fs,
+        )
+    });
     let outcome = if loaders.campaign {
         endgame::script_outcome(list.scripts.as_deref())
     } else {
@@ -1383,7 +1439,11 @@ fn snapshot(
         .filter_map(|&id| list.find(id))
         .filter(|&i| owner(ctx, &list.objects[i]) == frame.human)
         .collect();
-    let bar = if own.len() > 1 {
+    // The observer's bar has no command contexts (`ControlBar::update`
+    // returns after the portrait).
+    let bar = if observer_bar {
+        None
+    } else if own.len() > 1 {
         controlbar::build_multi_bar(frame.list, frame.ctx, &own, &mut loaders.images, fs)
     } else {
         first.map(|i| controlbar::build_bar(frame.list, frame.ctx, i, &mut loaders.images, fs))
@@ -1522,6 +1582,8 @@ fn snapshot(
         events: Vec::new(),
         hint: Hint::Nothing,
         has_radar,
+        radar_forced: observer_bar,
+        observer,
         radar_shroud: loaders
             .radar_shroud
             .update(list, frame.human, play_extent(frame.height_map)),
@@ -2272,6 +2334,9 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
         radar_overlay: None,
         slots: Vec::new(),
         building: HashSet::new(),
+        local_player: None,
+        observer: crate::observer::Builder::new(),
+        chrome_observer: false,
     };
     *lock(&shared.campaign) = args.campaign.clone();
     if args.campaign.is_some() {
@@ -2342,6 +2407,12 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
     }
     drop(replay);
     let mut on_frame = |frame: &mut LiveFrame<'_, '_>| {
+        // `--replay-observer`: playback's local player is `ReplayObserver`.
+        if args.replay_observer {
+            if let Some(observer) = replay_observer(frame.ctx) {
+                frame.human = observer;
+            }
+        }
         // A LAN desync recovery replaced the logic: rebuild the client's
         // state derived from the old one, as retail's load rebuilds the
         // client from the logic (the drawables come from the logic anew
@@ -2649,7 +2720,17 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
         }
         let query = *lock(&shared.placement);
         let aim = *lock(&shared.radius_aim);
+        // The player observer shows the looked-at player's view: the
+        // snapshot is taken as that player, the bar still the observer's.
+        let local = frame.human;
+        let observed = *lock(&shared.observed);
+        loaders.local_player = observed.map(|_| local);
+        if let Some(p) = observed {
+            frame.human = p;
+        }
         let mut shot = snapshot(frame, &mut fs, &mut loaders, query, aim, false);
+        frame.human = local;
+        loaders.local_player = None;
         let shakes = std::mem::take(&mut shot.script);
         shot.script = script
             .into_iter()
@@ -2758,6 +2839,16 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
                 "; stopped at {frame}: {e}"
             ))
     ))
+}
+
+/// `findPlayerWithNameKey("ReplayObserver")`, the key read back rather
+/// than made.
+fn replay_observer(ctx: &NewObjectContext<'_>) -> Option<usize> {
+    ctx.players
+        .players
+        .iter()
+        .take(ctx.players.player_count)
+        .position(|p| ctx.name_keys.key_to_name(p.name_key) == Some(&b"ReplayObserver"[..]))
 }
 
 /// `--replay`: the recording played as a replay is (`run_replay_file`),
@@ -3412,6 +3503,8 @@ struct App {
     generals: generals::Ui,
     /// The player list (`diplomacy.rs`).
     diplomacy: diplomacy::Ui,
+    /// The observer's control bar (`observer.rs`).
+    observer: observer::Ui,
     /// The radar's events this client draws (`Radar::m_event`).
     radar_events: Vec<radar::Event>,
     /// `--generals-shot`: the frame, and whether the click went and the
@@ -3887,7 +3980,10 @@ impl App {
 
     /// `Player::hasRadar` for the human.
     fn has_radar(&self) -> bool {
-        self.latest.as_ref().is_some_and(|l| l.has_radar)
+        // `isRadarForced` or the human's radar.
+        self.latest
+            .as_ref()
+            .is_some_and(|l| l.has_radar || l.radar_forced)
     }
 
     /// A script drives the mouse, not the person.
@@ -4212,7 +4308,7 @@ impl App {
     fn radius_aim(&self) -> Option<(Pending, [f32; 2])> {
         let (pending, _) = self.gui_command.as_ref()?;
         let latest = self.latest.as_ref()?;
-        let radar_on = self.script_ui.radar_shown(latest.has_radar);
+        let radar_on = self.script_ui.radar_shown(latest.has_radar) || latest.radar_forced;
         let p = radar_on
             .then(|| self.radar_point(self.cursor))
             .flatten()
@@ -5122,6 +5218,15 @@ impl App {
             }
             self.press_generals(hit);
             return;
+        }
+        if let Some(view) = self.latest.as_ref().and_then(|l| l.observer.as_ref()) {
+            if let Some(hit) = self.observer.hit(px) {
+                // `ControlBarObserverSystem`'s `GBM_SELECTED`.
+                self.observer.press(hit, view);
+                *lock(&self.shared.observed) = self.observer.observed();
+                self.ui_sound("GUIClick");
+                return;
+            }
         }
         if let Some(hit) = self.diplomacy.hit(px) {
             // `DiplomacySystem`'s `ButtonHide`: `HideDiplomacy`.
@@ -6130,6 +6235,16 @@ impl App {
                     ..Layout::default()
                 },
             };
+            // `CB_CONTEXT_OBSERVER_LIST` and the info window.
+            if let Some(view) = &latest.observer {
+                self.observer
+                    .draw(&mut frame, chrome.layout(), view, sw, sh, self.cursor);
+                // `winSetTooltip`: a player button names its player.
+                if let Some(name) = self.observer.tooltip(self.cursor, view) {
+                    let [cx, cy] = self.cursor;
+                    controlbar::draw_text_tip(&mut frame, [cx, cy + 20.0], name, "", sw);
+                }
+            }
         } else {
             if bar_shown {
                 controlbar::draw_resources(&mut frame, screen_wh[0], latest.money);
@@ -6153,7 +6268,7 @@ impl App {
         let corners = self
             .camera
             .map(|c| radar::view_corners(view, c.ground, c.far().min(4000.0)));
-        let radar_on = self.script_ui.radar_shown(latest.has_radar);
+        let radar_on = self.script_ui.radar_shown(latest.has_radar) || latest.radar_forced;
         if let (Some([x, y, w, h]), true) = (radar_area, radar_on) {
             // `W3DRadar::draw`'s black bars beside the map.
             frame.rect(x, y, w, h, [0.0, 0.0, 0.0, 1.0]);
@@ -6189,7 +6304,13 @@ impl App {
                 }
                 controlbar::draw_queue_in(&mut frame, bar, &self.layout);
             }
-            chrome.draw_side_buttons(&mut frame, sw, sh, !latest.idle_workers.is_empty());
+            chrome.draw_side_buttons(
+                &mut frame,
+                sw,
+                sh,
+                !latest.idle_workers.is_empty(),
+                latest.observer.is_some(),
+            );
             chrome.draw_foreground(&mut frame, sw, sh);
             let general_lit = latest
                 .generals
@@ -6212,7 +6333,14 @@ impl App {
                 let format = self
                     .csf(b"GUI:ControlBarMoneyDisplay")
                     .unwrap_or_else(|| "$ %d".into());
-                let text = format.replacen("%d", &latest.money.to_string(), 1);
+                // `InGameUI::update`'s `moneyPlayer`: the observer's
+                // look-at player; with none the display is not set.
+                let money = match &latest.observer {
+                    Some(view) => self.observer.money(view),
+                    None => Some(latest.money),
+                };
+                let text =
+                    money.map_or_else(String::new, |m| format.replacen("%d", &m.to_string(), 1));
                 // The window's `HEADERTEMPLATE = "LabelSmall"`: Arial 8,
                 // through `adjustFontSize`.
                 let scale = crate::font::adjusted_point_scale(8, sw);
@@ -7484,6 +7612,7 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         status: Mutex::new(Status::default()),
         orders: Mutex::new(Vec::new()),
         human: Mutex::new(None),
+        observed: Mutex::new(None),
         placement: Mutex::new(None),
         voices: VoiceQueue::default(),
         clicks: Mutex::new(Vec::new()),
@@ -7593,6 +7722,7 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
     let (shot_after, size) = (args.shot_after, args.size);
     let args_autotest = args.autotest.is_some();
     let args_audio = args.audio || args.audio_wav.is_some();
+    let args_observe_player = args.observe_player;
     let worker = {
         let shared = shared.clone();
         std::thread::Builder::new()
@@ -7768,6 +7898,7 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         context_log: Vec::new(),
         generals: generals::Ui::default(),
         diplomacy: diplomacy::Ui::default(),
+        observer: observer::Ui::new(args_observe_player),
         radar_events: Vec::new(),
         generals_shot: generals_shot.map(|at| (at, false, false)),
         frame_shot: shot_after.map(|at| (at, false)),

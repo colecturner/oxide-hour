@@ -28,6 +28,7 @@ mod mod_choice;
 mod model_sweep;
 mod models;
 mod mouse_tip;
+mod observer;
 mod particles;
 mod picking;
 mod placement;
@@ -136,7 +137,8 @@ and prints each second's peak and RMS level. --live also plays it.
       [--no-audio] [--no-music] [--audio-wav <file.wav>]
       [--record <file.mp4> [--record-frames <a-b,c-d...>]]
       [--lan-name <name>] [--lan-ip <A.B.C.D>] [--lan-loopback] [--lan-retail]
-      [--replay <file.rep> [--replay-selects]] [--screenshot-after <frame>]
+      [--replay <file.rep> [--replay-selects] [--replay-observer]]
+      [--observe-player] [--screenshot-after <frame>]
       [--size <W>x<H>] [--shell-script <file> --screenshot <file.png>]
       [--game-script <file> --screenshot <file.png>]
   iron-dunes-viewer play --campaign <USA|GLA|China|CHALLENGE_n>[:<mission>]
@@ -198,6 +200,12 @@ pixels. tools/compare_retail.sh --play compares such screenshots with
 retail's (tools/retail_screenshots.sh with PLAYER_VIEW=1). --replay-selects
 puts the local player's recorded selections on screen too, as the clicks
 that made them did (retail_screenshots.sh's SELECT_CLIENT=1).
+--replay-observer sees the replay as retail plays one back, as its
+ReplayObserver: the map revealed, the radar on and the observer's control
+bar, whose player buttons show a player's counts and money. A game whose
+local player is an observer (or has been defeated) gets that bar too.
+--observe-player (the community build's player observer, off in retail)
+also shows the game as the looked-at player sees it.
 --shell-script opens the shell and walks it as a script says, one line
 a shell redraw: `PASS move X Y`, `PASS click X Y`, `PASS shot NAME`
 (saving --screenshot with -NAME added) and `PASS quit`, the script
@@ -330,6 +338,8 @@ fn parse_play(args: &[String]) -> Result<play::PlayArgs, String> {
         resume: None,
         replay: None,
         replay_selects: false,
+        replay_observer: false,
+        observe_player: false,
         shot_after: None,
         size: None,
     };
@@ -360,6 +370,16 @@ fn parse_play(args: &[String]) -> Result<play::PlayArgs, String> {
         }
         if args[i] == "--replay-selects" {
             parsed.replay_selects = true;
+            i += 1;
+            continue;
+        }
+        if args[i] == "--replay-observer" {
+            parsed.replay_observer = true;
+            i += 1;
+            continue;
+        }
+        if args[i] == "--observe-player" {
+            parsed.observe_player = true;
             i += 1;
             continue;
         }

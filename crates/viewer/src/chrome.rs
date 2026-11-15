@@ -286,6 +286,12 @@ impl Chrome {
         })
     }
 
+    /// `ControlBar.wnd` itself, for a context drawn from its windows (the
+    /// observer's).
+    pub fn layout(&self) -> &wnd::Layout {
+        &self.layout
+    }
+
     /// `m_multiplyer`: the display over the scheme's creation resolution.
     fn multiplier(&self, w: f32, h: f32) -> [f32; 2] {
         [
@@ -377,14 +383,25 @@ impl Chrome {
     /// right HUD and before the foreground parts. `setControlBarScheme
     /// ByPlayer` hides the beacon's outside a LAN or online game.
     /// The idle worker button is enabled while a worker idles
-    /// (`showIdleWorkerLayout`).
-    pub fn draw_side_buttons(&self, frame: &mut HudFrame, w: f32, h: f32, idle_workers: bool) {
+    /// (`showIdleWorkerLayout`); the observer's bar hides it.
+    pub fn draw_side_buttons(
+        &self,
+        frame: &mut HudFrame,
+        w: f32,
+        h: f32,
+        idle_workers: bool,
+        observer: bool,
+    ) {
         let worker = if idle_workers {
             "ButtonIdleWorkerOn"
         } else {
             "ButtonIdleWorker"
         };
-        for name in [worker, "PopupCommunicator", "ButtonOptions"] {
+        let worker = (!observer).then_some(worker);
+        for name in worker
+            .into_iter()
+            .chain(["PopupCommunicator", "ButtonOptions"])
+        {
             self.draw_placed(frame, name, w, h);
         }
     }

@@ -463,6 +463,32 @@ impl Layout {
         self.state.get_mut(i)
     }
 
+    /// A copy holding only the named windows and their children, the named
+    /// ones made top level: a context parent of a large layout (the
+    /// control bar's) drawn and hit on its own. `None` without them all.
+    pub fn subtrees(&self, roots: &[&str]) -> Option<Layout> {
+        let roots: Vec<usize> = roots.iter().map(|n| self.find(n)).collect::<Option<_>>()?;
+        let mut copy = self.clone();
+        for &r in &roots {
+            copy.windows[r].parent = None;
+        }
+        for i in 0..copy.windows.len() {
+            let mut at = Some(i);
+            let mut kept = false;
+            while let Some(j) = at {
+                if roots.contains(&j) {
+                    kept = true;
+                    break;
+                }
+                at = copy.windows[j].parent;
+            }
+            if !kept {
+                copy.state[i].hidden = Some(true);
+            }
+        }
+        Some(copy)
+    }
+
     pub fn hide(&mut self, name: &str, hidden: bool) {
         if let Some(s) = self.state_of(name) {
             s.hidden = Some(hidden);
