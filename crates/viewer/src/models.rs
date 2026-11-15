@@ -109,6 +109,11 @@ pub fn mapping_of(attributes: u32) -> Mapping {
 /// `W3D_MESH_FLAG_TWO_SIDED`.
 const W3D_MESH_FLAG_TWO_SIDED: u32 = 0x0000_2000;
 
+/// `GameFileClass::Set_Name`'s `Data/%s/Art/W3D/` and
+/// `Data/%s/Art/Textures/` for the registry language (English).
+const LOCALIZED_W3D_DIR: &[u8] = b"Data\\English\\Art\\W3D\\";
+const LOCALIZED_TEXTURE_DIR: &[u8] = b"Data\\English\\Art\\Textures\\";
+
 /// Floats per model vertex: position, normal, uv, RGBA diffuse colour,
 /// the index of the bone it moves with, the detail stage's uv, the RGB
 /// ambient colour and the vertex's [`LIGHT_SOURCES`] bits.
@@ -677,17 +682,23 @@ impl ModelLibrary {
         }
     }
 
-    /// `Load_3D_Assets` of `Art\W3D\<stem>.w3d`, once.
+    /// `Load_3D_Assets` of `<stem>.w3d`, once, where `GameFileClass::
+    /// Set_Name` finds it: the language's `Data\<Language>\Art\W3D\`
+    /// first (localized models, such as the combat bike's terrorist
+    /// rider), then `Art\W3D\`.
     fn load_file(&mut self, fs: &mut FileSystem, stem: &[u8]) {
         let key = upper(stem);
         if self.files_tried.contains_key(&key) {
             return;
         }
-        let mut path = b"Art\\W3D\\".to_vec();
-        path.extend_from_slice(stem);
-        path.extend_from_slice(b".w3d");
         let mut bytes = Vec::new();
-        let found = matches!(fs.copy(&path, &mut bytes), Ok(Some(_)));
+        let found = [LOCALIZED_W3D_DIR, &b"Art\\W3D\\"[..]].iter().any(|dir| {
+            let mut path = dir.to_vec();
+            path.extend_from_slice(stem);
+            path.extend_from_slice(b".w3d");
+            bytes.clear();
+            matches!(fs.copy(&path, &mut bytes), Ok(Some(_)))
+        });
         self.files_tried.insert(key, found);
         if !found {
             return;
@@ -755,12 +766,17 @@ impl ModelLibrary {
             Some(dot) => &file[..dot],
             None => file,
         };
+        // Each name `GameFileClass::Set_Name` tries the language's
+        // `Data\<Language>\Art\Textures\` for first, then
+        // `Art\Textures\`.
         let mut candidates = Vec::new();
         for ext in [&b".dds"[..], b".tga"] {
-            let mut p = b"Art\\Textures\\".to_vec();
-            p.extend_from_slice(stem);
-            p.extend_from_slice(ext);
-            candidates.push(p);
+            for dir in [LOCALIZED_TEXTURE_DIR, &b"Art\\Textures\\"[..]] {
+                let mut p = dir.to_vec();
+                p.extend_from_slice(stem);
+                p.extend_from_slice(ext);
+                candidates.push(p);
+            }
         }
         if self.check_only {
             // The sweep only asks whether a file is there.
