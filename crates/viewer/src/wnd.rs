@@ -308,6 +308,9 @@ pub struct State {
     pub scroll: usize,
     /// An image drawn over the window (a map preview).
     pub picture: Option<ImageRef>,
+    /// `winSetEnabledImage(0, ...)`: the image an image window draws in
+    /// place of its script's.
+    pub enabled_image: Option<ImageRef>,
     /// `winSetPosition`: the top left in the creation resolution, over the
     /// script's.
     pub position: Option<[i32; 2]>,
@@ -940,9 +943,10 @@ impl Layout {
                 "HORZSLIDER" if w.image_status => {
                     self.slider(frame, i, which == HILITE, r, width);
                 }
-                _ => {
-                    self.plain(frame, list.first(), w.image_status, r);
-                }
+                _ => match (&s.enabled_image, w.image_status) {
+                    (Some(image), true) => frame.image(image, r[0], r[1], r[2], r[3], [1.0; 4]),
+                    _ => self.plain(frame, list.first(), w.image_status, r),
+                },
             }
             if let Some(picture) = &s.picture {
                 frame.image(picture, r[0], r[1], r[2], r[3], [1.0; 4]);

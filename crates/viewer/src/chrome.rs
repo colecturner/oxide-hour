@@ -172,6 +172,12 @@ pub struct Chrome {
     /// `Cameo_push`: `W3DGadgetPushButtonImageDraw`'s overlay on a
     /// pushed (a `CHECK_LIKE` button that is on) cameo.
     pub cameo_push: Option<ImageRef>,
+    /// `GeneralsExpPoints.wnd`, the general's powers window
+    /// (`ControlBar::showPurchaseScience`).
+    pub exp_points: Option<wnd::Layout>,
+    /// `PowerPurchaseImage` and its size: `ControlBarScheme::init` sets it
+    /// as `GenExpParent`'s image, the window sized to it.
+    pub power_purchase: Option<(ImageRef, [f32; 2])>,
 }
 
 /// Screen pixels of a window rectangle, as `x, y, width, height`.
@@ -199,6 +205,7 @@ impl Chrome {
         let schemes = parse(&ini);
         let scheme = pick(&schemes, side)?;
         let layout = wnd::Layout::load(fs, images, text, b"Window\\ControlBar.wnd")?;
+        let exp_points = wnd::Layout::load(fs, images, text, b"Window\\GeneralsExpPoints.wnd");
         let shortcuts = (!shortcut_window.is_empty())
             .then(|| {
                 let mut name = b"Window\\".to_vec();
@@ -249,6 +256,8 @@ impl Chrome {
                 );
             }
         }
+        let power_purchase = images.find_sized(fs, value("PowerPurchaseImage").as_bytes());
+        let mut image = |name: &str| images.find(fs, name.as_bytes());
         let right_hud = image(value("RightHUDImage"));
         let exp_bar = image(value("ExpBarForegroundImage"));
         let cameo_push = image("Cameo_push");
@@ -268,6 +277,8 @@ impl Chrome {
             exp_bar,
             shortcuts,
             cameo_push,
+            exp_points,
+            power_purchase,
         })
     }
 

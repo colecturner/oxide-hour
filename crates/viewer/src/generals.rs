@@ -92,6 +92,9 @@ pub struct ScienceButton {
     /// `WIN_STATUS_ALWAYS_COLOR`: the science is had.
     pub owned: bool,
     pub cost: i32,
+    /// The command button's `ButtonBorderType`, the border
+    /// `W3DGadgetPushButtonImageDraw` draws around it.
+    pub border: i32,
     /// The science `processCommandUI` would buy, or `None` when the button
     /// has none (and only closes the window).
     pub purchase: Option<ScienceType>,
@@ -475,6 +478,7 @@ fn purchase(
                 enabled,
                 owned,
                 cost: st.map_or(0, |s| purchase_cost(ctx, s)),
+                border: b.border,
                 purchase,
             }));
         }
@@ -1155,6 +1159,75 @@ impl Ui {
         }
     }
 
+    /// `GeneralsExpPoints.wnd` as `populatePurchaseScience` fills it: the
+    /// title (`SCIENCE:Rank%d`), the points, the experience bar, and each
+    /// rank's buttons in their windows, hidden where the command set has
+    /// none. A button is drawn as `W3DGadgetPushButtonImageDraw` draws a
+    /// command button: its image, in grey while disabled unless the
+    /// science is had (`WIN_STATUS_ALWAYS_COLOR`), its border a pixel
+    /// outside it.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_window(
+        &mut self,
+        frame: &mut HudFrame,
+        g: &Generals,
+        purchase: &Purchase,
+        window: &crate::wnd::Layout,
+        chrome: &crate::chrome::Chrome,
+        width: f32,
+        height: f32,
+        cursor: [f32; 2],
+    ) {
+        let mut w = window.clone();
+        if let (Some((image, size)), Some(s)) = (chrome.power_purchase, w.state_of("GenExpParent"))
+        {
+            s.enabled_image = Some(image);
+            s.size = Some([size[0] as i32, size[1] as i32]);
+        }
+        if let Some(s) = w.state_of("StaticTextTitle") {
+            s.text = Some(g.title.clone());
+        }
+        if let Some(s) = w.state_of("StaticTextRankPointsAvailable") {
+            s.text = Some(g.points.to_string());
+        }
+        if let Some(s) = w.state_of("ProgressBarExperience") {
+            s.value = g.progress.clamp(0, 100);
+        }
+        let mut buttons = Vec::new();
+        for (rank, row) in purchase.ranks.iter().enumerate() {
+            let number = [1, 3, 8][rank];
+            self.layout.sciences[rank] = vec![[0.0; 4]; row.len()];
+            for (slot, button) in row.iter().enumerate() {
+                let name = format!("ButtonRank{number}Number{slot}");
+                let Some(i) = w.find(&name) else { continue };
+                // The buttons are drawn below, over the window.
+                w.state[i].hidden = Some(true);
+                if let Some(b) = button {
+                    let r = w.rect(i, width, height);
+                    self.layout.sciences[rank][slot] = r;
+                    buttons.push((r, b));
+                }
+            }
+        }
+        let parent = w.find("GenExpParent").map(|i| w.rect(i, width, height));
+        self.layout.window = parent;
+        self.layout.exit = w.find("ButtonExit").map(|i| w.rect(i, width, height));
+        w.draw(frame, width, height, cursor);
+        for (r, b) in buttons {
+            let [bx, by, bw, bh] = r;
+            match &b.image {
+                Some(image) if !b.enabled && !b.owned => {
+                    frame.image_grayscale(image, bx, by, bw, bh)
+                }
+                Some(image) => frame.image(image, bx, by, bw, bh, [1.0; 4]),
+                None => frame.text(bx + 2.0, by + 2.0, 1.0, &fit(&b.label, 9), [0.9; 4]),
+            }
+            if let Some(c) = chrome.button_border(b.border) {
+                frame.frame(bx - 1.0, by - 1.0, bw + 2.0, bh + 2.0, 1.0, c);
+            }
+        }
+    }
+
     /// Lays the UI out for this frame and draws it.
     pub fn draw(
         &mut self,
@@ -1217,6 +1290,12 @@ impl Ui {
                 clock(frame, r, done);
             }
         }
+        if let (true, Some(purchase), Some(window)) =
+            (self.open, &g.purchase, chrome.exp_points.as_ref())
+        {
+            self.draw_window(frame, g, purchase, window, chrome, width, height, cursor);
+            return;
+        }
         let hover = hit(&self.layout, cursor);
         let purchase_only = Layout {
             toggle: None,
@@ -1243,6 +1322,7 @@ mod tests {
             enabled: true,
             owned: false,
             cost: 1,
+            border: 0,
             purchase: Some(7),
         };
         let shortcut = Shortcut {
