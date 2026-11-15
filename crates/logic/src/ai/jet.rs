@@ -854,6 +854,9 @@ pub(super) fn do_command(
         AiCommand::MoveTo(pos) => {
             ai_move_to_position_even_if_sleeping(list, ctx, object, module, pos, source)
         }
+        AiCommand::FollowPathAppend(pos) => {
+            super::moving::ai_follow_path_append(list, ctx, object, module, pos, source)
+        }
         AiCommand::MoveToObject(goal) => match list.find(goal) {
             Some(goal) => ai_move_to_object(list, ctx, object, module, goal, source),
             None => Ok(()),

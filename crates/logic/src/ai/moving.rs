@@ -623,6 +623,31 @@ pub fn ai_follow_path(
     if intercept_command(list, ctx, object, module, command, source)? {
         return Ok(());
     }
+    private_follow_path(
+        list,
+        ctx,
+        object,
+        module,
+        path,
+        ignore,
+        source,
+        exit_production,
+    )
+}
+
+/// `aiDoCommand`'s `AICMD_FOLLOW_PATH` past the overrides, then
+/// `privateFollowPath`; see [`ai_follow_path`].
+#[allow(clippy::too_many_arguments)]
+fn private_follow_path(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    path: Vec<[f32; 3]>,
+    ignore: ObjectId,
+    source: CommandSource,
+    exit_production: bool,
+) -> io::Result<()> {
     if exit_production && ai(list, object, module).jet.is_some() {
         return super::jet::follow_exit_production_path(list, ctx, object, module, ignore, source);
     }
@@ -711,8 +736,11 @@ pub fn ai_follow_path(
 /// when it is already the last one, as `AIStateMachine::addToGoalPath`
 /// does); a unit already moving keeps its goal as the path's first point and
 /// then follows on to the new one; an idle unit follows to the point alone.
-/// No ported `aiDoCommand` override handles `AICMD_FOLLOW_PATH_APPEND`, so the
-/// base dispatch is the whole of it.
+/// The command goes through the `aiDoCommand` overrides as itself, so a jet
+/// that keeps it pending joins the point to its movement only when it is done
+/// (`JetAIUpdate`'s `m_mostRecentCommand` holds `AICMD_FOLLOW_PATH_APPEND`).
+/// `privateFollowPathAppend` calls `privateFollowPath` directly, past the
+/// overrides.
 pub fn ai_follow_path_append(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -729,6 +757,16 @@ pub fn ai_follow_path_append(
         return Ok(());
     }
     if railed_transport_ignores_player_command(list, ctx, object, module, source) {
+        return Ok(());
+    }
+    if intercept_command(
+        list,
+        ctx,
+        object,
+        module,
+        AiCommand::FollowPathAppend(pos),
+        source,
+    )? {
         return Ok(());
     }
     let effectively_moving =
@@ -753,7 +791,7 @@ pub fn ai_follow_path_append(
     } else {
         vec![pos]
     };
-    ai_follow_path(list, ctx, object, module, path, INVALID_ID, source, false)
+    private_follow_path(list, ctx, object, module, path, INVALID_ID, source, false)
 }
 
 /// `StateMachine::internalSetState` with `AIFollowPathState::onEnter`:

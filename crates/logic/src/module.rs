@@ -843,6 +843,9 @@ pub enum AiCommand {
         ignore: crate::object::ObjectId,
         exit_production: bool,
     },
+    /// `AICMD_FOLLOW_PATH_APPEND`: the waypoint, joined to the unit's
+    /// movement only when the command runs (`privateFollowPathAppend`).
+    FollowPathAppend([f32; 3]),
     FollowWaypointPath(usize),
     AttackMove([f32; 3]),
     Hunt,
