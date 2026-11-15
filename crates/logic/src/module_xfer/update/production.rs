@@ -23,7 +23,9 @@ pub(super) fn lookup(class: &[u8]) -> Option<ModuleXfer> {
             ModuleXfer::retail(rally_point_exit)
         }
         b"QueueProductionExitUpdate" => ModuleXfer::retail(queue_exit),
-        b"SpawnPointProductionExitUpdate" => ModuleXfer::retail(spawn_point_exit),
+        b"SpawnPointProductionExitUpdate" => {
+            ModuleXfer::with_extras(spawn_point_exit, spawn_point_exit_extras)
+        }
         b"SupplyCenterDockUpdate" => ModuleXfer::with_extras(supply_center_dock, dock_extras),
         b"SupplyWarehouseDockUpdate" => ModuleXfer::with_extras(supply_warehouse_dock, dock_extras),
         b"RepairDockUpdate" => ModuleXfer::with_extras(repair_dock, dock_extras),
@@ -232,6 +234,20 @@ fn spawn_point_exit(xfer: &mut dyn Xfer, args: &mut ModuleXferArgs<'_, '_>) -> i
         xfer.xfer_object_id(id)?;
     }
     Ok(())
+}
+
+/// The spawn points as found: retail finds them again after a load, from
+/// the same bones at the same place.
+fn spawn_point_exit_extras(
+    xfer: &mut dyn Xfer,
+    args: &mut ModuleXferArgs<'_, '_>,
+) -> io::Result<()> {
+    use crate::sx::Sx;
+    version(xfer, 1)?;
+    let s = state!(args, ModuleState::SpawnPointExit(s) => s, "SpawnPointProductionExitUpdate");
+    s.bones_initialized.sx(xfer)?;
+    s.points.sx(xfer)?;
+    s.angles.sx(xfer)
 }
 
 /// `DockUpdate::xfer` version 1 (`DockUpdate/DockUpdate.cpp:556`). A dock

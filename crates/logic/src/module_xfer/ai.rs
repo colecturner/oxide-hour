@@ -1471,6 +1471,11 @@ fn interface(x: &mut dyn Xfer, args: &mut ModuleXferArgs<'_, '_>) -> io::Result<
     uint(x, 0xfacade)?;
     // The machine, into a scratch copy on a load.
     let mut machine = s.machine.clone();
+    if machine.is_none() && x.mode() == XferMode::Load {
+        // A fresh load's object, which its onObjectCreated has not given
+        // a machine: the extras give it the saved one.
+        machine = Some(Blank::blank());
+    }
     match &mut machine {
         Some(m) => ai_machine(x, &cx, m, s.chinook_to_land)?,
         None => {
@@ -2409,7 +2414,13 @@ fn flight_deck(x: &mut dyn Xfer, args: &mut ModuleXferArgs<'_, '_>) -> io::Resul
     version(x, 1)?;
     interface(x, args)?;
     let (s, cx) = parts(args)?;
-    let Some(mut deck) = s.flight_deck.clone() else {
+    let deck = match s.flight_deck.clone() {
+        Some(deck) => Some(deck),
+        // A fresh load's object: the extras give it the saved deck.
+        None if x.mode() == XferMode::Load => Some(Blank::blank()),
+        None => None,
+    };
+    let Some(mut deck) = deck else {
         return Err(invalid("a FlightDeckBehavior without its deck"));
     };
     let too_many = |_| invalid("a flight deck list longer than 255");

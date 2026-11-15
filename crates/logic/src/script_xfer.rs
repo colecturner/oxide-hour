@@ -816,7 +816,7 @@ pub fn xfer_sides_list(xfer: &mut dyn Xfer, list: &mut ObjectList) -> io::Result
 /// condition then its parameters, then the actions' and the false
 /// actions' parameters. The caches keyed by an address go by its place
 /// here.
-fn script_addresses(engine: &ScriptEngine) -> Vec<usize> {
+pub fn script_addresses(engine: &ScriptEngine) -> Vec<usize> {
     let mut addresses = Vec::new();
     for side in &engine.sides {
         let groups = side.groups.iter().flat_map(|g| &g.scripts);

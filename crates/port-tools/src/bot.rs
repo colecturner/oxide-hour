@@ -179,7 +179,7 @@ impl BotConfig {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Bot {
     pub config: BotConfig,
     /// Construction orders under way.

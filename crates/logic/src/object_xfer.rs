@@ -678,6 +678,10 @@ pub struct ObjectsSnapshot<'t> {
     pub triggers: &'t [PolygonTrigger],
     /// The module classes saved or loaded without a layout of their own.
     pub missing: BTreeSet<Vec<u8>>,
+    /// For a load, where the saved objects are made
+    /// ([`crate::world_xfer`]); without it they load in place, into the
+    /// game's own objects.
+    pub slab: Option<crate::world_xfer::Slab>,
     pending: Vec<ObjectPending>,
 }
 
@@ -686,6 +690,7 @@ impl<'t> ObjectsSnapshot<'t> {
         Self {
             triggers,
             missing: BTreeSet::new(),
+            slab: None,
             pending: Vec::new(),
         }
     }
@@ -707,7 +712,7 @@ impl<'t> ObjectsSnapshot<'t> {
 }
 
 /// The objects as `GameLogic`'s list walks them, newest first.
-fn listed(list: &ObjectList) -> Vec<usize> {
+pub(crate) fn listed(list: &ObjectList) -> Vec<usize> {
     list.registered
         .iter()
         .rev()
@@ -752,6 +757,61 @@ fn xfer_object_toc(
     Ok(toc)
 }
 
+impl ObjectsSnapshot<'_> {
+    /// The load of `GameLogic::xfer` after `prepareLogicForObjectLoad`:
+    /// each saved object made in its slot from its table of contents
+    /// entry's template (`newObject`), then its `Object::xfer`. The list
+    /// then lists them in the saved order.
+    #[allow(clippy::too_many_arguments)]
+    fn load_fresh(
+        &mut self,
+        xfer: &mut dyn Xfer,
+        list: &mut ObjectList,
+        ctx: &mut NewObjectContext<'_>,
+        toc: &[(Vec<u8>, u16)],
+        count: u32,
+        slots: Vec<(usize, ObjectId)>,
+        neutral: usize,
+    ) -> io::Result<()> {
+        if count as usize != slots.len() {
+            return Err(invalid(format!(
+                "{count} saved objects, {} in the slab",
+                slots.len()
+            )));
+        }
+        for &(slot, id) in &slots {
+            let mut toc_id = 0;
+            xfer.xfer_unsigned_short(&mut toc_id)?;
+            let name = &toc
+                .iter()
+                .find(|(_, id)| *id == toc_id)
+                .ok_or_else(|| {
+                    invalid(format!(
+                        "GameLogic::xfer - No TOC entry match for id '{toc_id}'"
+                    ))
+                })?
+                .0;
+            let template = ctx.things.find_index(name).ok_or_else(|| {
+                invalid(format!(
+                    "GameLogic::xfer - Unrecognized thing template name '{}'",
+                    String::from_utf8_lossy(name)
+                ))
+            })?;
+            crate::world_xfer::make_loaded_object(list, ctx, slot, id, template, neutral)?;
+            xfer.begin_block()?;
+            let contained_by =
+                xfer_object(xfer, list, slot, ctx, self.triggers, &mut self.missing)?;
+            xfer.end_block()?;
+            self.pending.push(ObjectPending {
+                object: slot,
+                contained_by,
+            });
+        }
+        list.registered = slots.iter().rev().map(|&(slot, _)| slot).collect();
+        Ok(())
+    }
+}
+
 impl ObjectsXfer for ObjectsSnapshot<'_> {
     fn xfer_objects(
         &mut self,
@@ -773,6 +833,10 @@ impl ObjectsXfer for ObjectsSnapshot<'_> {
                 xfer.end_block()?;
             }
             return Ok(());
+        }
+        if let Some(slab) = &self.slab {
+            let (slots, neutral) = (slab.slots.clone(), slab.neutral);
+            return self.load_fresh(xfer, list, ctx, &toc, count, slots, neutral);
         }
         if count as usize != objects.len() {
             return Err(invalid(format!(

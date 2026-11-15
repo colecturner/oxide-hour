@@ -6,9 +6,10 @@
 //! back, runs on with the same logic CRC every frame as the game left alone,
 //! for a bot skirmish against a GLA computer and for a corpus replay.
 //!
-//! The objects load in place: the game that loads is the same game at the
-//! same frame, each object's own values scrambled first. Module classes
-//! without an xfer yet are listed.
+//! The game that loads is the same game at the same frame, each value
+//! scrambled first, or another game of the same seats some frames later or
+//! earlier, its objects not the saved game's. Module classes without an
+//! xfer yet are listed.
 
 use iron_dunes_logic::object::{NewObjectContext, ObjectList};
 use iron_dunes_logic::snapshot::{self, GameState};
@@ -20,6 +21,7 @@ use iron_dunes_tools::headless::{
 use iron_dunes_tools::replay::{run_replay_file, LiveSeat, ReplayOptions};
 use iron_dunes_tools::save_game::CampaignBlock;
 use std::collections::BTreeSet;
+use std::fmt::Debug;
 use std::io;
 use std::path::PathBuf;
 
@@ -258,24 +260,200 @@ fn scramble_scripts(list: &mut ObjectList) {
     e.transport_statuses.clear();
 }
 
-/// Where two debug renderings first differ, with some of each around it.
-fn first_debug_difference(a: &str, b: &str) -> (String, String) {
+/// `s[from..to]`, each end moved back to a character's start.
+fn cut(s: &str, from: usize, to: usize) -> &str {
+    let back = |mut i: usize| {
+        i = i.min(s.len());
+        while !s.is_char_boundary(i) {
+            i -= 1;
+        }
+        i
+    };
+    &s[back(from)..back(to)]
+}
+
+/// Where the two differ, with the field and the text around it.
+fn difference<T: Debug + PartialEq>(what: &str, was: &T, now: &T) -> Option<String> {
+    if was == now {
+        return None;
+    }
+    let (a, b) = (format!("{was:?}"), format!("{now:?}"));
     let at = a
         .bytes()
         .zip(b.bytes())
         .position(|(x, y)| x != y)
-        .unwrap_or(0);
-    let around = |s: &str| {
-        let (mut lo, mut hi) = (at.saturating_sub(300).min(s.len()), (at + 100).min(s.len()));
-        while !s.is_char_boundary(lo) {
-            lo -= 1;
+        .unwrap_or(a.len().min(b.len()));
+    let field = cut(&a, 0, at)
+        .rfind(": ")
+        .map_or(0, |i| a[..i].rfind([',', '{', '(']).map_or(0, |j| j + 1));
+    Some(format!(
+        "{what} differ after the load near {}:\nwas  ...{}\nnow  ...{}",
+        cut(&a, field, field + 60),
+        cut(&a, at.saturating_sub(200), at + 100),
+        cut(&b, at.saturating_sub(200), at + 100)
+    ))
+}
+
+/// A hash map's entries in key order: its own order is no part of the game.
+fn sorted<K: Ord, V>(m: &std::collections::HashMap<K, V>) -> Vec<(&K, &V)> {
+    let mut v: Vec<_> = m.iter().collect();
+    v.sort_by(|a, b| a.0.cmp(b.0));
+    v
+}
+
+/// An address-keyed cache's entries by each address's place in `at`.
+fn place<'a, V>(
+    m: &'a std::collections::HashMap<usize, V>,
+    at: &[usize],
+) -> Vec<(Option<usize>, &'a V)> {
+    let mut v: Vec<_> = m
+        .iter()
+        .map(|(k, v)| (at.iter().position(|a| a == k), v))
+        .collect();
+    v.sort_by_key(|e| e.0);
+    v
+}
+
+/// The script engines' differences, field by field, its hash maps in key
+/// order; the client's hooks are left out.
+fn script_differences(
+    was: &iron_dunes_logic::script_engine::ScriptEngine,
+    now: &iron_dunes_logic::script_engine::ScriptEngine,
+) -> Vec<String> {
+    let mut d = Vec::new();
+    macro_rules! plain {
+        ($($f:ident),*) => {$(
+            d.extend(difference(concat!("the scripts' ", stringify!($f)), &was.$f, &now.$f));
+        )*};
+    }
+    macro_rules! map {
+        ($($f:ident),*) => {$(
+            d.extend(difference(
+                concat!("the scripts' ", stringify!($f)),
+                &sorted(&was.$f),
+                &sorted(&now.$f),
+            ));
+        )*};
+    }
+    plain!(
+        sides,
+        counters,
+        flags,
+        end_game_timer,
+        first_update,
+        current_player,
+        side_players,
+        challenge,
+        condition_team,
+        calling_team,
+        calling_object,
+        sequential_scripts,
+        condition_object,
+        freeze_by_script,
+        victorious,
+        attack_infos,
+        choose_victim_always_uses_normal,
+        triggered_special_powers,
+        midway_special_powers,
+        finished_special_powers,
+        acquired_sciences,
+        completed_upgrades,
+        named_reveals,
+        objects_should_receive_difficulty_bonus,
+        global_difficulty
+    );
+    map!(
+        counter_at,
+        flag_at,
+        named,
+        object_counts,
+        topple_directions,
+        object_type_lists,
+        transport_statuses
+    );
+    // The caches keyed by a condition's or parameter's address, by its
+    // place in the scripts: each game's scripts are its own.
+    let (at_was, at_now) = (
+        iron_dunes_logic::script_xfer::script_addresses(was),
+        iron_dunes_logic::script_xfer::script_addresses(now),
+    );
+    macro_rules! by_place {
+        ($($f:ident),*) => {$(
+            d.extend(difference(
+                concat!("the scripts' ", stringify!($f)),
+                &place(&was.$f, &at_was),
+                &place(&now.$f, &at_now),
+            ));
+        )*};
+    }
+    by_place!(power_ready_frames, player_params, condition_caches);
+    d
+}
+
+/// The game after the load is the game that saved: each object in its
+/// slot (a removed object's slot is none) with each of its modules, the
+/// list's other values, the teams and the players. Every difference is
+/// reported, once for each kind of module.
+fn check_loaded(
+    before: &ObjectList,
+    teams: &iron_dunes_logic::team::TeamFactory,
+    players: &iron_dunes_logic::player::PlayerList,
+    frame: &LiveFrame<'_, '_>,
+) {
+    let list = &*frame.list;
+    let ctx = &*frame.ctx;
+    assert_eq!(before.objects.len(), list.objects.len(), "the list's slots");
+    let mut found = Vec::new();
+    let mut seen = BTreeSet::new();
+    for (i, (was, now)) in before.objects.iter().zip(&list.objects).enumerate() {
+        assert_eq!(was.id, now.id, "slot {i}'s object");
+        if was.id == 0 {
+            continue;
         }
-        while !s.is_char_boundary(hi) {
-            hi += 1;
+        if was.modules.len() != now.modules.len() {
+            found.push(format!("object {} has other modules", was.id));
+            continue;
         }
-        s[lo..hi].to_owned()
+        for (m, (a, b)) in was.modules.iter().zip(&now.modules).enumerate() {
+            let class =
+                String::from_utf8_lossy(iron_dunes_logic::object_xfer::module_class(was, m, ctx))
+                    .into_owned();
+            if let Some(d) = difference(&format!("object {}'s {class}", was.id), a, b) {
+                if seen.insert(class) {
+                    found.push(d);
+                }
+            }
+        }
+        let bare = |o: &iron_dunes_logic::object::Object| {
+            let mut o = o.clone();
+            o.modules.clear();
+            o
+        };
+        if let Some(d) = difference(&format!("object {}", was.id), &bare(was), &bare(now)) {
+            if seen.insert(format!("object {}", d.split(" near ").nth(1).unwrap_or(""))) {
+                found.push(d);
+            }
+        }
+    }
+    let without_objects = |l: &ObjectList| {
+        let mut l = l.clone();
+        l.objects.clear();
+        l.scripts = None;
+        l
     };
-    (around(a), around(b))
+    if let (Some(a), Some(b)) = (&before.scripts, &list.scripts) {
+        found.extend(script_differences(a, b));
+    } else if before.scripts.is_some() != list.scripts.is_some() {
+        found.push("the script engine came or went".to_owned());
+    }
+    found.extend(difference(
+        "the list",
+        &without_objects(before),
+        &without_objects(list),
+    ));
+    found.extend(difference("the teams", teams, &*frame.ctx.teams));
+    found.extend(difference("the players", players, &*frame.ctx.players));
+    assert!(found.is_empty(), "{}", found.join("\n\n"));
 }
 
 /// Saves the block, scrambles every value it holds, loads it back and
@@ -330,91 +508,7 @@ fn reload_block(frame: &mut LiveFrame<'_, '_>) -> io::Result<(usize, BTreeSet<Ve
     assert!(report.skipped.is_empty());
     assert_eq!(state.rank_points_to_add, 0);
 
-    if before.scripts != frame.list.scripts {
-        let (a, b) = first_debug_difference(
-            &format!("{:?}", before.scripts),
-            &format!("{:?}", frame.list.scripts),
-        );
-        panic!("the scripts differ after the load:\nwas  ...{a}\nnow  ...{b}");
-    }
-    assert_eq!(
-        before.team_generic_scripts, frame.list.team_generic_scripts,
-        "the teams' generic scripts differ after the load"
-    );
-    assert_eq!(
-        before.frame_object_count_changed, frame.list.frame_object_count_changed,
-        "the object count frame differs after the load"
-    );
-    if let Some(i) = (0..before.objects.len()).find(|&i| before.objects[i] != frame.list.objects[i])
-    {
-        let (a, b) = (
-            format!("{:?}", before.objects[i]),
-            format!("{:?}", frame.list.objects[i]),
-        );
-        let at = a
-            .bytes()
-            .zip(b.bytes())
-            .position(|(x, y)| x != y)
-            .unwrap_or(0);
-        let from = at.saturating_sub(200);
-        panic!(
-            "object {i} differs after the load:\nwas  ...{}\nnow  ...{}",
-            &a[from..(at + 200).min(a.len())],
-            &b[from..(at + 200).min(b.len())]
-        );
-    }
-    if before != *frame.list {
-        let (a, b) = (format!("{before:?}"), format!("{:?}", frame.list));
-        let at = a
-            .bytes()
-            .zip(b.bytes())
-            .position(|(x, y)| x != y)
-            .unwrap_or(0);
-        let from = at.saturating_sub(300);
-        let field = a[..at]
-            .rfind(": ")
-            .map_or(0, |i| a[..i].rfind(", ").unwrap_or(0));
-        panic!(
-            "the list differs after the load near {}:\nwas  ...{}\nnow  ...{}",
-            &a[field..(field + 60).min(a.len())],
-            &a[from..(at + 100).min(a.len())],
-            &b[from..(at + 100).min(b.len())]
-        );
-    }
-    if teams_before != *frame.ctx.teams {
-        let (a, b) = (
-            format!("{teams_before:?}"),
-            format!("{:?}", frame.ctx.teams),
-        );
-        let at = a
-            .bytes()
-            .zip(b.bytes())
-            .position(|(x, y)| x != y)
-            .unwrap_or(0);
-        let from = at.saturating_sub(300);
-        panic!(
-            "the teams differ after the load:\nwas  ...{}\nnow  ...{}",
-            &a[from..(at + 100).min(a.len())],
-            &b[from..(at + 100).min(b.len())]
-        );
-    }
-    if players_before != *frame.ctx.players {
-        let (a, b) = (
-            format!("{players_before:?}"),
-            format!("{:?}", frame.ctx.players),
-        );
-        let at = a
-            .bytes()
-            .zip(b.bytes())
-            .position(|(x, y)| x != y)
-            .unwrap_or(0);
-        let from = at.saturating_sub(300);
-        panic!(
-            "the players differ after the load:\nwas  ...{}\nnow  ...{}",
-            &a[from..(at + 100).min(a.len())],
-            &b[from..(at + 100).min(b.len())]
-        );
-    }
+    check_loaded(&before, &teams_before, &players_before, frame);
     assert_eq!(
         save_block(frame)?.0,
         saved,
@@ -599,5 +693,146 @@ fn a_campaign_mission_reloads_its_game_logic_block() -> io::Result<()> {
     let reloaded = run(true)?;
     assert_eq!(straight.len() as u32, FRAMES);
     assert_eq!(first_difference(&straight, &reloaded), None);
+    Ok(())
+}
+
+/// What the game that saved had at the save, for another game to load.
+struct Saved {
+    bytes: Vec<u8>,
+    missing: BTreeSet<Vec<u8>>,
+    list: ObjectList,
+    teams: iron_dunes_logic::team::TeamFactory,
+    players: iron_dunes_logic::player::PlayerList,
+    random: iron_dunes_core::random::Random,
+    names: Vec<(u32, Vec<u8>, u32)>,
+    bot: Bot,
+}
+
+/// Loads the save into another game and checks that it is the game that
+/// saved, down to the random stream and the name keys.
+fn load_saved(frame: &mut LiveFrame<'_, '_>, saved: &Saved) -> io::Result<()> {
+    let mut state = GameState {
+        list: frame.list,
+        ctx: frame.ctx,
+        triggers: frame.triggers,
+        waypoints: frame.waypoints,
+        campaign: &mut CampaignBlock::default(),
+        rank_points_to_add: -1,
+    };
+    let report = snapshot::load(&mut state, &saved.bytes)?;
+    assert_eq!(report.missing, saved.missing);
+    assert!(report.skipped.is_empty());
+    assert_eq!(state.rank_points_to_add, 0);
+    assert_eq!(frame.ctx.frame, SAVE);
+    check_loaded(&saved.list, &saved.teams, &saved.players, frame);
+    assert_eq!(*frame.ctx.random, saved.random, "the random stream");
+    assert!(
+        frame.ctx.name_keys.entries() == saved.names,
+        "the name keys differ after the load"
+    );
+    assert_eq!(
+        save_block(frame)?.0,
+        saved.bytes,
+        "the loaded game saves the same"
+    );
+    Ok(())
+}
+
+/// A skirmish's snapshot loads into another game of the same seats, run
+/// to `SAVE + 700` (its objects then not the saved game's: some made
+/// since, some gone) and to `SAVE - 500` (some not made yet), and each
+/// goes on with the saved game's logic CRC every frame. The bot driving
+/// the human seat goes on from its state at the save too.
+#[test]
+fn a_skirmish_loads_into_another_game() -> io::Result<()> {
+    let Some(paths) = opt_in_install() else {
+        return Ok(());
+    };
+    let (human, computer, seed) = skirmish_seats();
+    let options = |frames| SkirmishOptions {
+        scenario: ScenarioOptions {
+            map: Some("Tournament Desert".to_owned()),
+            seed,
+            start_frame: 0,
+            frames,
+        },
+        human: Seat {
+            faction: human.clone(),
+            difficulty: None,
+        },
+        computer: Seat {
+            faction: computer.clone(),
+            difficulty: Some(2),
+        },
+    };
+    let mut straight = Vec::new();
+    let mut saved = None;
+    {
+        let mut bot = Bot::new(BotConfig::for_difficulty(1));
+        run_skirmish(&paths, &options(FRAMES), |frame| {
+            let at = frame.ctx.frame;
+            if at == SAVE {
+                let (bytes, missing) = save_block(frame)?;
+                saved = Some(Saved {
+                    bytes,
+                    missing,
+                    list: frame.list.clone(),
+                    teams: frame.ctx.teams.clone(),
+                    players: frame.ctx.players.clone(),
+                    random: frame.ctx.random.clone(),
+                    names: frame.ctx.name_keys.entries(),
+                    bot: bot.clone(),
+                });
+            }
+            if at >= FRAMES {
+                return Ok(false);
+            }
+            if at >= SAVE {
+                straight.push((at, crc(frame.list, frame.ctx)));
+            }
+            bot.think(frame)?;
+            Ok(true)
+        })?;
+    }
+    let saved = saved.expect("the game reached the save");
+    eprintln!(
+        "saved {} objects in {} slots, {} bytes",
+        saved.list.iter_list().count(),
+        saved.list.objects.len(),
+        saved.bytes.len()
+    );
+    for load_at in [SAVE + 700, SAVE - 500] {
+        let mut bot = Bot::new(BotConfig::for_difficulty(1));
+        let mut loaded = Vec::new();
+        let mut done = false;
+        run_skirmish(&paths, &options(FRAMES + 700), |frame| {
+            if !done && frame.ctx.frame == load_at {
+                eprintln!(
+                    "loading into frame {load_at}: {} objects in {} slots",
+                    frame.list.iter_list().count(),
+                    frame.list.objects.len()
+                );
+                load_saved(frame, &saved)?;
+                bot = saved.bot.clone();
+                done = true;
+            }
+            let at = frame.ctx.frame;
+            if at >= FRAMES {
+                return Ok(false);
+            }
+            if done {
+                loaded.push((at, crc(frame.list, frame.ctx)));
+            }
+            bot.think(frame)?;
+            Ok(true)
+        })?;
+        assert!(done, "the game reached frame {load_at}");
+        assert_eq!(loaded.len(), straight.len());
+        assert_eq!(
+            first_difference(&straight, &loaded),
+            None,
+            "loaded into frame {load_at}"
+        );
+    }
     Ok(())
 }

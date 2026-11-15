@@ -16,6 +16,7 @@ const SOCKET_COUNT: usize = 45007;
 /// `NameKeyGenerator`. Names hash into buckets; a new name goes to the front
 /// of its bucket. Case-sensitive and case-insensitive lookups share buckets
 /// but hash differently, so mixing them follows the original exactly.
+#[derive(Clone)]
 pub struct NameKeyGenerator {
     /// Each bucket's names, oldest first; the original searches newest first.
     sockets: Vec<Vec<(Vec<u8>, NameKey)>>,
@@ -52,6 +53,35 @@ impl NameKeyGenerator {
             sockets: vec![Vec::new(); SOCKET_COUNT],
             next_id: 1,
         }
+    }
+
+    /// Every name as its bucket holds it, bucket by bucket, oldest first
+    /// within each: with [`Self::next_id`], what [`Self::from_entries`]
+    /// restores the generator from exactly, for a game's snapshot.
+    pub fn entries(&self) -> Vec<(u32, Vec<u8>, NameKey)> {
+        self.sockets
+            .iter()
+            .enumerate()
+            .flat_map(|(socket, names)| {
+                names
+                    .iter()
+                    .map(move |(name, key)| (socket as u32, name.clone(), *key))
+            })
+            .collect()
+    }
+
+    /// The generator [`Self::entries`] and [`Self::next_id`] describe;
+    /// `None` for a bucket out of range.
+    pub fn from_entries(entries: Vec<(u32, Vec<u8>, NameKey)>, next_id: u32) -> Option<Self> {
+        let mut generator = Self::new();
+        for (socket, name, key) in entries {
+            generator
+                .sockets
+                .get_mut(socket as usize)?
+                .push((name, key));
+        }
+        generator.next_id = next_id;
+        Some(generator)
     }
 
     /// The key the next new name will receive (`m_nextID`).

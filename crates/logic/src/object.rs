@@ -376,6 +376,11 @@ impl Default for ObjectList {
 }
 
 impl ObjectList {
+    /// The id-to-slot index, for the snapshot's fresh-load path.
+    pub(crate) fn lookup_mut(&mut self) -> &mut BTreeMap<ObjectId, usize> {
+        &mut self.lookup
+    }
+
     /// `allocateObjectID`: wraps as an unsigned int.
     pub fn allocate_object_id(&mut self) -> ObjectId {
         let id = self.next_id;
@@ -597,73 +602,43 @@ pub fn finish_structure_construction(
     Ok(())
 }
 
-/// `ThingFactory::newObject` with the `Object` constructor and
-/// `initObject`: returns the new object's index in `objects`.
-///
-/// A template with build variations is replaced by one picked with the
-/// logic random stream (kept when the pick names no template). Without
-/// a team, or with one whose player is an observer or dead, the object
-/// joins the neutral player's default team, at the front of its members.
-/// The helpers and the ported behavior modules are made as the original
-/// makes them, drawing from the logic random stream in order, and
-/// `registerObject` schedules every update module. The name keys the
-/// original allocates on the way are allocated in the same order, and
-/// the AI module's `onObjectCreated` enters its idle state. The object
-/// joins the partition manager after the create modules, and `initObject`
-/// finally loads the weapon set its flags select, after the upgrade
-/// modules. Not ported yet: the other modules' constructors,
-/// `onObjectCreated` and `onCreate`, template overrides, power, the
-/// drawable (and the ghost object an immobile one gets), battle plans and
-/// single player difficulty bonuses.
-pub fn new_object(
-    list: &mut ObjectList,
+/// What [`build_object`] made.
+pub(crate) struct BuiltObject {
+    pub object: Object,
+    /// How many helpers come before the behavior modules.
+    pub helpers: usize,
+    /// A module constructor's `createAWallFromMyFootprint`.
+    pub pathfind_wall: bool,
+    /// The surfaces valid at the origin, where the object still is.
+    pub origin_surfaces: Option<u32>,
+}
+
+/// The `Object` constructor's own part of [`new_object`]: the helpers and
+/// the behavior modules made in order, drawing from the logic random
+/// stream and allocating the name keys the original allocates, and the
+/// object's own values as the constructor leaves them. The object is not
+/// listed anywhere yet. A snapshot's load makes each saved object this
+/// way, with `scratch_player` so that the module constructors leave the
+/// loaded player alone, then loads the saved state over it.
+pub(crate) fn build_object(
+    list: &ObjectList,
     ctx: &mut NewObjectContext<'_>,
     template: usize,
-    team: Option<usize>,
+    id: ObjectId,
+    team: usize,
     status: u128,
-) -> io::Result<usize> {
+    scratch_player: bool,
+) -> io::Result<BuiltObject> {
     let things = ctx.things;
-    let mut template = template;
-    let variations = &things.templates[template].build_variations;
-    if !variations.is_empty() {
-        let which = ctx.random.inclusive_i32(0, variations.len() as i32 - 1);
-        if let Some(variation) = things.find_index(&variations[which as usize]) {
-            template = variation;
-        }
-    }
     let thing = &things.templates[template];
-
     let vision_range = thing.vision_range;
     let mut shroud_clearing_range = thing.shroud_clearing_range;
     if shroud_clearing_range == -1.0 {
         shroud_clearing_range = vision_range;
     }
-    let id = list.allocate_object_id();
-    let index = list.objects.len();
-
-    // setTeam: a team of an inactive player gives way to the neutral
-    // default team, as does no team at all.
-    let neutral = ctx.players.players[0].default_team;
-    let mut team = team.or(neutral);
-    if let Some(t) = team {
-        let owner = ctx.teams.prototypes[ctx.teams.teams[t].prototype].owner;
-        let player = &ctx.players.players[owner];
-        if player.observer || player.is_player_dead {
-            team = neutral;
-        }
-    }
-    let team =
-        team.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "no team for a new object"))?;
-    ctx.teams.teams[team].members.insert(0, index);
     let prototype = &ctx.teams.prototypes[ctx.teams.teams[team].prototype];
     let owner = prototype.owner;
     let original_team_name = prototype.name.clone();
-    // becomingTeamMember: joining a team of a player other than the
-    // neutral one looks for an AutoDepositUpdate, which finds none, as
-    // the modules are not made yet.
-    if owner != 0 {
-        ctx.name_keys.name_to_key(b"AutoDepositUpdate");
-    }
 
     let modules = &thing.behavior_modules;
     let mut helpers = vec![Helper::SpecialModelCondition];
@@ -700,6 +675,13 @@ pub fn new_object(
         ..ObjectChanges::default()
     };
     {
+        let mut scratch;
+        let player = if scratch_player {
+            scratch = ctx.players.players[owner].clone();
+            &mut scratch
+        } else {
+            &mut ctx.players.players[owner]
+        };
         let mut refs = BehaviorRefs {
             locomotors: ctx.locomotors,
             geometry: &thing.geometry,
@@ -713,7 +695,7 @@ pub fn new_object(
             weapons: ctx.weapons,
             // The constructor has the object's controlling player; once
             // its modules are made, `onObjectCreated` may change them.
-            player: Some(&mut ctx.players.players[owner]),
+            player: Some(player),
         };
         for (i, nugget) in modules.iter().enumerate() {
             let data = &things.module_data[nugget.data].data;
@@ -740,13 +722,7 @@ pub fn new_object(
         set_max_height_above_position(&mut geometry, z);
     }
 
-    // Notify script conditions to update conditions that consider unit
-    // counts; projectiles and inert things are of no general interest.
-    if !is_kind_of(thing, "PROJECTILE") && !is_kind_of(thing, "INERT") {
-        list.frame_object_count_changed = ctx.frame;
-        list.frame_objects_changed_trigger_areas = ctx.frame;
-    }
-    list.objects.push(Object {
+    let object = Object {
         id,
         template,
         team,
@@ -815,10 +791,90 @@ pub fn new_object(
         sightings: Sightings::default(),
         vision_spied_by: [0; MAX_PLAYER_COUNT],
         vision_spied_mask: 0,
-    });
+    };
+    Ok(BuiltObject {
+        object,
+        helpers: helpers.len(),
+        pathfind_wall: changes.pathfind_wall,
+        origin_surfaces,
+    })
+}
+
+/// `ThingFactory::newObject` with the `Object` constructor and
+/// `initObject`: returns the new object's index in `objects`.
+///
+/// A template with build variations is replaced by one picked with the
+/// logic random stream (kept when the pick names no template). Without
+/// a team, or with one whose player is an observer or dead, the object
+/// joins the neutral player's default team, at the front of its members.
+/// The helpers and the ported behavior modules are made as the original
+/// makes them, drawing from the logic random stream in order, and
+/// `registerObject` schedules every update module. The name keys the
+/// original allocates on the way are allocated in the same order, and
+/// the AI module's `onObjectCreated` enters its idle state. The object
+/// joins the partition manager after the create modules, and `initObject`
+/// finally loads the weapon set its flags select, after the upgrade
+/// modules. Not ported yet: the other modules' constructors,
+/// `onObjectCreated` and `onCreate`, template overrides, power, the
+/// drawable (and the ghost object an immobile one gets), battle plans and
+/// single player difficulty bonuses.
+pub fn new_object(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    template: usize,
+    team: Option<usize>,
+    status: u128,
+) -> io::Result<usize> {
+    let things = ctx.things;
+    let mut template = template;
+    let variations = &things.templates[template].build_variations;
+    if !variations.is_empty() {
+        let which = ctx.random.inclusive_i32(0, variations.len() as i32 - 1);
+        if let Some(variation) = things.find_index(&variations[which as usize]) {
+            template = variation;
+        }
+    }
+    let thing = &things.templates[template];
+    let id = list.allocate_object_id();
+    let index = list.objects.len();
+
+    // setTeam: a team of an inactive player gives way to the neutral
+    // default team, as does no team at all.
+    let neutral = ctx.players.players[0].default_team;
+    let mut team = team.or(neutral);
+    if let Some(t) = team {
+        let owner = ctx.teams.prototypes[ctx.teams.teams[t].prototype].owner;
+        let player = &ctx.players.players[owner];
+        if player.observer || player.is_player_dead {
+            team = neutral;
+        }
+    }
+    let team =
+        team.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "no team for a new object"))?;
+    ctx.teams.teams[team].members.insert(0, index);
+    let owner = ctx.teams.prototypes[ctx.teams.teams[team].prototype].owner;
+    // becomingTeamMember: joining a team of a player other than the
+    // neutral one looks for an AutoDepositUpdate, which finds none, as
+    // the modules are not made yet.
+    if owner != 0 {
+        ctx.name_keys.name_to_key(b"AutoDepositUpdate");
+    }
+
+    let modules = &thing.behavior_modules;
+    let built = build_object(list, ctx, template, id, team, status, false)?;
+    let helpers_made = built.helpers;
+    let origin_surfaces = built.origin_surfaces;
+
+    // Notify script conditions to update conditions that consider unit
+    // counts; projectiles and inert things are of no general interest.
+    if !is_kind_of(thing, "PROJECTILE") && !is_kind_of(thing, "INERT") {
+        list.frame_object_count_changed = ctx.frame;
+        list.frame_objects_changed_trigger_areas = ctx.frame;
+    }
+    list.objects.push(built.object);
     // A module constructor's `createAWallFromMyFootprint`, before the map
     // position is assigned: the object is still at the origin.
-    if changes.pathfind_wall {
+    if built.pathfind_wall {
         crate::pathfind::wall_from_footprint(list, ctx, index, true);
     }
     // The constructor gives the AI module its team's initial attitude and
@@ -847,6 +903,84 @@ pub fn new_object(
     let level = levels.get(&key).copied().unwrap_or(0);
     set_veterancy_level(list, index, level, ctx)?;
 
+    on_object_created(
+        list,
+        ctx,
+        index,
+        helpers_made,
+        origin_surfaces,
+        status,
+        false,
+    )?;
+    register_object(list, index, modules, ctx.frame);
+
+    // ThingFactory::newObject: each create module's onCreate, then
+    // initObject, which runs the upgrade modules.
+    for nugget in modules {
+        // SupplyWarehouseCreate::onCreate: warehouses are never built.
+        if nugget.name == b"SupplyWarehouseCreate" {
+            let id = list.objects[index].id;
+            for player in &mut ctx.players.players {
+                player.supply_warehouses.push(id);
+            }
+        }
+        match &things.module_data[nugget.data].data {
+            ModuleData::GrantUpgradeCreate(d) => {
+                let building = list.objects[index].status & OBJECT_STATUS_UNDER_CONSTRUCTION;
+                if d.exempt_status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0 && building == 0 {
+                    grant_upgrade(list, index, &d.upgrade_name, ctx)?;
+                }
+            }
+            // A trainable object of a player with the science (if any)
+            // starts at least at the level.
+            ModuleData::VeterancyGainCreate(d) => {
+                let player = &ctx.players.players[owner];
+                let science = d.science_required;
+                if (science == SCIENCE_INVALID || player.has_science(science)) && thing.is_trainable
+                {
+                    set_min_veterancy_level(list, index, d.starting_level, ctx)?;
+                }
+            }
+            _ => {}
+        }
+    }
+    // becomingTeamMember: note we ignore things under construction.
+    if list.objects[index].status & OBJECT_STATUS_UNDER_CONSTRUCTION == 0 {
+        crate::energy::adjust_power_for_player(list, ctx, index, owner, true);
+    }
+    partition::register_object(list, index);
+    update_upgrade_modules(list, index, ctx)?;
+    // `Object::initObject`: a controller with active battle plans applies
+    // them to the new object (`reference/ea-Object.cpp:540-553`).
+    let controller = controlling_player(list, ctx, index);
+    if ctx.players.players[controller].num_battle_plans_active() > 0 {
+        crate::player::apply_battle_plan_bonuses_for_object(list, ctx, controller, index)?;
+    }
+    // `Object::initObject`: everything (like weapon set flags) is inited,
+    // so load the weapon set the flags now select
+    // (`reference/ea-Object.cpp:589-593`).
+    crate::ai::attack::update_weapon_set(list, ctx, index);
+    Ok(index)
+}
+
+/// Each module's `onObjectCreated`, in module order, once every module is
+/// made. A snapshot's load (`loading`) runs those that only set up the
+/// object's own modules; the objects an overlord, a helix or a garrison
+/// makes and the player's tunnels and bounty are the snapshot's own.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn on_object_created(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    index: usize,
+    helpers_made: usize,
+    origin_surfaces: Option<u32>,
+    status: u128,
+    loading: bool,
+) -> io::Result<()> {
+    let things = ctx.things;
+    let thing = &things.templates[list.objects[index].template];
+    let modules = &thing.behavior_modules;
+    let now = ctx.frame;
     // onObjectCreated may change the players, so it borrows none.
     let refs = BehaviorRefs {
         locomotors: ctx.locomotors,
@@ -870,7 +1004,19 @@ pub fn new_object(
         .rposition(|m| matches!(m.state, ModuleState::Ai(_)));
     for (i, nugget) in modules.iter().enumerate() {
         let data = &things.module_data[nugget.data].data;
-        let at = helpers.len() + i;
+        let at = helpers_made + i;
+        if loading
+            && matches!(
+                data,
+                ModuleData::OverlordContain(_)
+                    | ModuleData::HelixContain(_)
+                    | ModuleData::CashBountyPower(_)
+                    | ModuleData::TunnelContain(_)
+                    | ModuleData::GarrisonContain(_)
+            )
+        {
+            continue;
+        }
         if let ModuleData::OverlordContain(d) = data {
             create_payload(list, index, at, d, ctx)?;
             continue;
@@ -935,55 +1081,7 @@ pub fn new_object(
             }
         }
     }
-    register_object(list, index, modules, ctx.frame);
-
-    // ThingFactory::newObject: each create module's onCreate, then
-    // initObject, which runs the upgrade modules.
-    for nugget in modules {
-        // SupplyWarehouseCreate::onCreate: warehouses are never built.
-        if nugget.name == b"SupplyWarehouseCreate" {
-            let id = list.objects[index].id;
-            for player in &mut ctx.players.players {
-                player.supply_warehouses.push(id);
-            }
-        }
-        match &things.module_data[nugget.data].data {
-            ModuleData::GrantUpgradeCreate(d) => {
-                let building = list.objects[index].status & OBJECT_STATUS_UNDER_CONSTRUCTION;
-                if d.exempt_status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0 && building == 0 {
-                    grant_upgrade(list, index, &d.upgrade_name, ctx)?;
-                }
-            }
-            // A trainable object of a player with the science (if any)
-            // starts at least at the level.
-            ModuleData::VeterancyGainCreate(d) => {
-                let player = &ctx.players.players[owner];
-                let science = d.science_required;
-                if (science == SCIENCE_INVALID || player.has_science(science)) && thing.is_trainable
-                {
-                    set_min_veterancy_level(list, index, d.starting_level, ctx)?;
-                }
-            }
-            _ => {}
-        }
-    }
-    // becomingTeamMember: note we ignore things under construction.
-    if list.objects[index].status & OBJECT_STATUS_UNDER_CONSTRUCTION == 0 {
-        crate::energy::adjust_power_for_player(list, ctx, index, owner, true);
-    }
-    partition::register_object(list, index);
-    update_upgrade_modules(list, index, ctx)?;
-    // `Object::initObject`: a controller with active battle plans applies
-    // them to the new object (`reference/ea-Object.cpp:540-553`).
-    let controller = controlling_player(list, ctx, index);
-    if ctx.players.players[controller].num_battle_plans_active() > 0 {
-        crate::player::apply_battle_plan_bonuses_for_object(list, ctx, controller, index)?;
-    }
-    // `Object::initObject`: everything (like weapon set flags) is inited,
-    // so load the weapon set the flags now select
-    // (`reference/ea-Object.cpp:589-593`).
-    crate::ai::attack::update_weapon_set(list, ctx, index);
-    Ok(index)
+    Ok(())
 }
 
 /// `Object::setWeaponSetFlag` (`reference/ea-Object.cpp:3054-3063`): the

@@ -2195,3 +2195,19 @@ pub fn group_override_special_power_destination(
         }
     }
 }
+
+// The snapshot's layout of the registry, field by field.
+crate::sx::sx_struct!(AiGroup {
+    id,
+    members,
+    member_list_size,
+    speed,
+    dirty,
+});
+
+crate::sx::sx_struct!(AiGroups {
+    groups,
+    next_group_id,
+    next_formation_id,
+    membership,
+});

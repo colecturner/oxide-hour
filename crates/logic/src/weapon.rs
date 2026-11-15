@@ -1501,6 +1501,15 @@ pub struct DelayedDamage {
     bonus: WeaponBonus,
 }
 
+crate::sx::sx_struct!(DelayedDamage {
+    weapon,
+    pos,
+    frame,
+    source,
+    victim,
+    bonus,
+});
+
 /// `WeaponStore::update`: the damage now due, in the order it was fired.
 pub(crate) fn update_delayed_damage(
     list: &mut ObjectList,

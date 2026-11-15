@@ -8,24 +8,29 @@
 //! blocks hold, and what a LAN game sends a desynced peer to resync.
 //!
 //! [`save`] writes retail's block framing (each block's name, then its
-//! data in a sized block, then `SG_EOF`): `CHUNK_TeamFactory`,
+//! data in a sized block, then `SG_EOF`). The port's
+//! `CHUNK_IronDunesSlab` comes first, then `CHUNK_TeamFactory`,
 //! `CHUNK_Players`, `CHUNK_GameLogic`, `CHUNK_ScriptEngine`,
 //! `CHUNK_SidesList` and `CHUNK_Partition` in retail's layouts and order,
 //! then the port's own `CHUNK_IronDunesObjects`, `CHUNK_IronDunesLogic`,
-//! `CHUNK_IronDunesPlayers` and `CHUNK_IronDunesScripts` with what
-//! retail's layouts do not carry. The port's blocks come last,
-//! so a load restores them over what retail's loads reset. [`load`] reads the blocks it knows and skips
-//! the others, as `GameState::xferSaveData` does.
+//! `CHUNK_IronDunesPlayers`, `CHUNK_IronDunesScripts` and
+//! `CHUNK_IronDunesWorld` with what retail's layouts do not carry. The
+//! port's blocks come last, so a load restores them over what retail's
+//! loads reset. [`load`] reads the blocks it knows and skips the others,
+//! as `GameState::xferSaveData` does.
 //!
-//! The snapshot grows subsystem by subsystem (players, AI, partition,
-//! pathfinder, scripts, teams, radar). Until it covers them all, a load
-//! is in place: the game it loads into must hold the same objects, as the
-//! game that saved does. [`LoadReport::missing`] lists the module classes
-//! whose state did not travel.
+//! A load need not be into the game that saved: any game of the same map,
+//! players and teams takes it, its own objects going as retail's
+//! `prepareLogicForObjectLoad` clears them, and the saved objects made
+//! again in their places ([`crate::world_xfer`]). A LAN peer that
+//! desynced loads its peers' snapshot this way. [`LoadReport::missing`]
+//! lists the module classes whose state did not travel; such a module
+//! keeps what its constructor made.
 use crate::game_logic_xfer::{game_logic_load_post_process, xfer_game_logic, GameLogicExtras};
 use crate::object::{NewObjectContext, ObjectList};
 use crate::object_xfer::{invalid, xfer_object_extras, ObjectsSnapshot};
 use crate::player_xfer::{players_load_post_process, xfer_player_extras, xfer_players};
+use crate::world_xfer::{xfer_slab, xfer_world, SLAB_BLOCK, WORLD_BLOCK};
 use iron_dunes_core::xfer::{Snapshot, Xfer, XferLoad, XferMode, XferSave};
 use iron_dunes_map::polygon_trigger::PolygonTrigger;
 use iron_dunes_map::terrain_logic::Waypoint;
@@ -157,6 +162,9 @@ pub fn save_reporting(state: &mut GameState<'_, '_>) -> io::Result<(Vec<u8>, BTr
     let mut extras = GameLogicExtras {
         rank_points_to_add: state.rank_points_to_add,
     };
+    block(&mut xfer, SLAB_BLOCK, |x| {
+        xfer_slab(x, state.list, state.ctx).map(drop)
+    })?;
     block(&mut xfer, TEAM_FACTORY_BLOCK, |x| {
         state
             .ctx
@@ -198,6 +206,9 @@ pub fn save_reporting(state: &mut GameState<'_, '_>) -> io::Result<(Vec<u8>, BTr
     block(&mut xfer, SCRIPTS_BLOCK, |x| {
         crate::script_xfer::xfer_script_extras(x, state.list, state.ctx)
     })?;
+    block(&mut xfer, WORLD_BLOCK, |x| {
+        xfer_world(x, state.list, state.ctx)
+    })?;
     xfer.xfer_ascii_string(&mut EOF_BLOCK.to_vec())?;
     Ok((xfer.into_inner().into_inner(), objects.missing))
 }
@@ -225,6 +236,18 @@ pub fn load(state: &mut GameState<'_, '_>, bytes: &[u8]) -> io::Result<LoadRepor
         }
         let size = xfer.begin_block()?;
         match name.as_slice() {
+            SLAB_BLOCK => {
+                if pending.is_some() {
+                    return Err(invalid("the slab after CHUNK_GameLogic"));
+                }
+                objects.slab = Some(xfer_slab(&mut xfer, state.list, state.ctx)?);
+            }
+            WORLD_BLOCK => {
+                if !extras_loaded {
+                    return Err(invalid("the world before the objects' extras"));
+                }
+                xfer_world(&mut xfer, state.list, state.ctx)?;
+            }
             TEAM_FACTORY_BLOCK => {
                 team_members = state
                     .ctx
@@ -293,6 +316,11 @@ pub fn load(state: &mut GameState<'_, '_>, bytes: &[u8]) -> io::Result<LoadRepor
     game_logic_load_post_process(pending, state.list)?;
     if scripts_loaded {
         crate::script_xfer::script_engine_load_post_process(state.list);
+    }
+    // Making the objects drew name keys the game that saved had not; its
+    // table goes back as it was.
+    if let Some(slab) = &objects.slab {
+        slab.restore_names(state.ctx)?;
     }
     state.rank_points_to_add = extras.rank_points_to_add;
     report.missing = std::mem::take(&mut objects.missing);
