@@ -15,6 +15,7 @@ use std::path::PathBuf;
 use iron_dunes_net::profile::NetProfile;
 use iron_dunes_tools::headless::InstallPaths;
 use iron_dunes_tools::lan_game::{run_soak, soak_options, soak_options_with, HOME_WIFI_LINK};
+use iron_dunes_tools::lan_soak::{self, SoakOptions};
 
 fn opt_in_install() -> Option<InstallPaths> {
     let Some(game) = std::env::var_os("IRON_DUNES_INSTALL") else {
@@ -81,5 +82,33 @@ fn soak_home_wifi() {
             .and_then(|v| v.parse().ok())
             .expect("a longest stall");
         assert!(longest < 2000.0, "{line}");
+    }
+}
+
+/// The gate's LAN check: two bot-driven peers over the `vpn` link (40 ms
+/// one way with 30 ms of jitter, 1 % loss, duplicates, reordering) for 1500
+/// frames under the enhanced profile, on an eight-times clock. They must
+/// stay in sync with no logic error, and every peer must have measured its
+/// commands crossing the network.
+#[test]
+fn lan_soak_short() {
+    let Some(paths) = opt_in_install() else {
+        return;
+    };
+    let soak = SoakOptions {
+        frames: 1500,
+        clock_scale: 8,
+        ip_base: 62,
+        ..SoakOptions::default()
+    };
+    let result = lan_soak::run_soak(&paths, &soak).expect("the soak runs");
+    let text = lan_soak::report(&soak, &result);
+    eprint!("{text}");
+    assert!(result.ok, "{text}");
+    for peer in &result.peers {
+        let net = &peer.summary.net;
+        assert!(!net.command_latency.is_empty(), "{text}");
+        assert!(net.samples >= 1400, "{text}");
+        assert!(net.traffic.outgoing_bytes > 0, "{text}");
     }
 }

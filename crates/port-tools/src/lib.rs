@@ -10,6 +10,7 @@ pub mod lan_doctor;
 pub mod lan_game;
 pub mod lan_recovery;
 pub mod lan_replay;
+pub mod lan_soak;
 pub mod logic_snapshot;
 pub mod replay;
 pub mod save_game;

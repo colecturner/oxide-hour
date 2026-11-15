@@ -165,6 +165,18 @@ pub struct Transport {
     statistics_slot: usize,
     last_second: u32,
     epoch: Instant,
+    /// Not in retail: every counter since construction ([`Transport::totals`]).
+    totals: TransportTotals,
+}
+
+/// Not in retail: a transport's packets and bytes since it was made, for
+/// soak measurements. Bytes are whole datagrams as sent or received.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TransportTotals {
+    pub incoming_packets: u64,
+    pub incoming_bytes: u64,
+    pub outgoing_packets: u64,
+    pub outgoing_bytes: u64,
 }
 
 impl Default for Transport {
@@ -190,6 +202,7 @@ impl Transport {
             statistics_slot: 0,
             last_second: 0,
             epoch: Instant::now(),
+            totals: TransportTotals::default(),
         }
     }
 
@@ -313,6 +326,8 @@ impl Transport {
                 self.outgoing_packets[slot] = self.outgoing_packets[slot].wrapping_add(1);
                 self.outgoing_bytes[slot] =
                     self.outgoing_bytes[slot].wrapping_add(message.wire.len() as u32);
+                self.totals.outgoing_packets += 1;
+                self.totals.outgoing_bytes += message.wire.len() as u64;
                 *entry = None;
             } else {
                 retval = false;
@@ -355,6 +370,8 @@ impl Transport {
             };
             self.incoming_packets[slot] = self.incoming_packets[slot].wrapping_add(1);
             self.incoming_bytes[slot] = self.incoming_bytes[slot].wrapping_add(len as u32);
+            self.totals.incoming_packets += 1;
+            self.totals.incoming_bytes += len as u64;
 
             let (addr, port) = match from {
                 SocketAddr::V4(v4) => (u32::from(*v4.ip()), v4.port()),
@@ -449,6 +466,11 @@ impl Transport {
     /// `Transport::getUnknownPacketsPerSecond`.
     pub fn unknown_packets_per_second(&self) -> f32 {
         self.per_second(&self.unknown_packets)
+    }
+
+    /// Not in retail: every packet and byte since construction.
+    pub fn totals(&self) -> TransportTotals {
+        self.totals
     }
 
     /// The current statistics second's raw counters, `(incoming packets,

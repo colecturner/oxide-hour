@@ -55,6 +55,7 @@ fn both_profiles_stay_in_sync_over_a_lossy_link() {
         loss_permille: 30,
         outage: Some((20_000, 500)),
         bursts: None,
+        ..LinkSpec::clean(0)
     };
     let mut seconds = Vec::new();
     for (profile, ips) in [

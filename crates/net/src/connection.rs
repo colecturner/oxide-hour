@@ -60,6 +60,9 @@ pub struct Connection {
     frame_grouping: i32,
     last_time_sent: i32,
     num_retries: i32,
+    /// Not in retail: every resend since the connection was made (never
+    /// reset), for soak measurements.
+    total_retries: u64,
     retry_metrics_time: i32,
     /// Port addition: [`crate::profile::NetProfile::Enhanced`]'s grouping
     /// cap, adaptive resend and redundant resend are on.
@@ -92,6 +95,7 @@ impl Connection {
             frame_grouping: 1,
             last_time_sent: 0,
             num_retries: 0,
+            total_retries: 0,
             retry_metrics_time: 0,
             enhanced: false,
             srtt: -1.0,
@@ -190,6 +194,11 @@ impl Connection {
     /// restarted (every ten seconds, at a send; `doRetryMetrics`).
     pub fn num_retries(&self) -> i32 {
         self.num_retries
+    }
+
+    /// Not in retail: every resend since the connection was made.
+    pub fn total_retries(&self) -> u64 {
+        self.total_retries
     }
 
     /// `m_averageLatency`: the ack round trip average, in milliseconds.
@@ -331,6 +340,7 @@ impl Connection {
                         if command_requires_ack(node.command()) {
                             if time_last_sent != -1 {
                                 self.num_retries += 1;
+                                self.total_retries += 1;
                             }
                             self.do_retry_metrics(cur_time);
                             if let Some(node) = self.net_command_list.get_mut(index) {

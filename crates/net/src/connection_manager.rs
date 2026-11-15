@@ -176,6 +176,10 @@ pub struct ConnectionCore {
     keep_alive_start_time: i32,
     events: Vec<NetEvent>,
     incoming_filter: Option<IncomingFilter>,
+    /// Not in retail, a diagnostic: the slot whose frame data the last
+    /// `allCommandsReady` stopped at, and whether it asked for a resend
+    /// (more commands than announced).
+    waiting_for: Option<(u32, bool)>,
     /// Port addition: the sending and pacing profile.
     profile: NetProfile,
     /// Port addition: slots whose rejoin is in progress
@@ -270,6 +274,7 @@ impl ConnectionCore {
             keep_alive_start_time: 0,
             events: Vec::new(),
             incoming_filter: None,
+            waiting_for: None,
             profile: NetProfile::Retail,
             rejoining: 0,
             side_incoming: Vec::new(),
@@ -1134,16 +1139,21 @@ impl ConnectionCore {
         let mut retval = true;
         let mut frame_ret_val = None;
         let mut slot = 0;
+        self.waiting_for = None;
         while slot < MAX_SLOTS && retval {
             if let Some(data) = self.frame_data[slot].as_mut() {
                 if !data.is_quitting() {
                     let result = data.all_commands_ready(frame, !just_testing);
                     frame_ret_val = Some(result);
                     match result {
-                        FrameDataReturnType::NotReady => retval = false,
+                        FrameDataReturnType::NotReady => {
+                            retval = false;
+                            self.waiting_for = Some((slot as u32, false));
+                        }
                         FrameDataReturnType::Resend => {
                             self.request_frame_data_resend(slot as u32, frame);
                             retval = false;
+                            self.waiting_for = Some((slot as u32, true));
                         }
                         FrameDataReturnType::Ready => {}
                     }
@@ -1565,6 +1575,27 @@ impl ConnectionCore {
     }
 
     /// `FrameMetrics`, for inspection.
+    /// Not in retail: the slot the last `allCommandsReady` was missing
+    /// frame data from, and whether it was a resend.
+    pub fn waiting_for(&self) -> Option<(u32, bool)> {
+        self.waiting_for
+    }
+
+    /// Not in retail: every resend to every connection since the game
+    /// started, and the transport's totals.
+    pub fn totals(&self) -> (u64, crate::transport::TransportTotals) {
+        let resends = (0..MAX_SLOTS as u32)
+            .filter_map(|slot| self.connection_to(slot))
+            .map(|c| c.total_retries())
+            .sum();
+        let transport = self
+            .transport
+            .as_ref()
+            .map(|t| t.totals())
+            .unwrap_or_default();
+        (resends, transport)
+    }
+
     pub fn frame_metrics(&self) -> &FrameMetrics {
         &self.frame_metrics
     }

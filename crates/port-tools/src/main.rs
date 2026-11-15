@@ -19,8 +19,12 @@ Usage:
   iron-dunes-tools replay <replay.rep> [--crc-dump <dir>] [--rng-log <file>] [--until <frame>]
   iron-dunes-tools lan-selftest [frames] [--perturb <peer 0|1> <frame>] [--surrender <peer 0|1> <frame>] [--replays <dir>]
   iron-dunes-tools desync-diff <reportA> <reportB>
-  iron-dunes-tools lan-soak [frames] [--humans 2-4] [--computers 0-2] [--profile retail|enhanced]
-                           [--link lossy|home-wifi] [--seed <n>] [--report <file>]
+  iron-dunes-tools lan-soak [--peers 2-8] [--computers <n>] [--frames <n>]
+                           [--profile lan|vpn|bad|lossy|home-wifi] [--net retail|enhanced]
+                           [--slow-peer <p>[:lan|vpn|bad]] [--kill <p>@<frame>] [--rejoin-after <s>]
+                           [--hiccup <p>@<frame>:<ms>]
+                           [--mod-dir <dir>] [--seed <n>] [--ip-base <n>] [--clock-scale <n>]
+                           [--report <file>]
   iron-dunes-tools lan-doctor [--lan-ip A.B.C.D] [--listen <seconds>]
   iron-dunes-tools pack <game dir> <out.idpk> [base game dir]
   iron-dunes-tools pack-check <game dir> <pack.idpk> [base game dir]
@@ -42,13 +46,24 @@ Every LAN game records LastReplay.rep and a LAN_<date>_<time>_<map>.rep
 copy in the replay directory, and on a desync writes a report beside them.
 desync-diff compares two peers' desync reports: the first object (ID and
 template) and field whose CRC dump differs, and how many differ.
-lan-soak runs bot-driven human peers and brutal computers (four players
-unless --computers says fewer) over a simulated link, for each network
-profile (default 30000 frames, both profiles), and reports sync, stalls and
-frame rate. --link lossy (the default) is 20+-20 ms with 3% loss and a
-500 ms outage every 20 s; home-wifi is 2-5 ms with 0.5% loss and a 300 ms
-dropout every 30-90 s. --seed varies the game seed and the link's random
-stream (bursts included), so a run can be repeated.
+lan-soak runs bot-driven human peers (default 2; above four on Twilight
+Flame) and brutal computers (default none) over a simulated link (default
+vpn: 40+-30 ms one way, 1% loss, duplicates, reordering, 1 Mbit/s; lan is
+1 ms, bad is 75+-60 ms, 4% loss, 256 kbit/s and 600 ms dropouts; lossy and
+home-wifi are the older soak links) under the enhanced profile (--net), for
+9000 frames, and reports per peer: frame rate, stalls, where the waiting
+went (each slot's commands, pacing, the disconnect screen), run-ahead,
+command latency from order to execution, resends, traffic, desyncs and
+recoveries; then one SOAK key=value line. --slow-peer puts one peer behind
+another link both ways. --kill has that peer's process die before that
+frame and rejoin after --rejoin-after seconds (default 3). --hiccup freezes
+that peer's client for that many milliseconds before that frame. --mod-dir plays
+the mod (ShockWave). --seed varies the game seed and the links' random
+streams, so a run can be repeated; --ip-base N uses 127.0.N.x, so soaks can
+run side by side. --clock-scale N runs the network clock N times faster
+than real time (default 1; above it the logic's CPU time counts N times
+against the frame clock, which the cpu column shows). It fails on a logic error, an unrecovered desync, peers
+disagreeing, or a failed rejoin.
 lan-doctor checks what a LAN game needs from this machine: the IPv4
 interfaces, the address the lobby advertises, UDP 8086 and 8088, a broadcast
 probe and a short lobby that lists every other lobby it hears (default 3 s),
@@ -383,51 +398,80 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             write!(stdout, "{}", diff_text(&a, &b))?;
         }
         Some("lan-soak") => {
+            use iron_dunes_net::link_sim::LinkSpec;
             use iron_dunes_net::profile::NetProfile;
-            use iron_dunes_tools::lan_game::{run_soak, soak_link, soak_options_with};
-            let mut frames = 30_000;
-            let mut humans = 2;
-            let mut computers = None;
-            let mut link = iron_dunes_tools::lan_game::SOAK_LINK;
-            let mut seed = 0u64;
-            let mut profiles = vec![NetProfile::Retail, NetProfile::Enhanced];
+            use iron_dunes_tools::lan_soak::{report, run_soak, SoakOptions};
+            let link_named = |name: &str| -> Option<LinkSpec> {
+                LinkSpec::preset(name).or_else(|| iron_dunes_tools::lan_game::soak_link(name))
+            };
+            let mut soak = SoakOptions::default();
             let mut report_path = None;
             let mut rest = args[1..].iter().map(|a| a.to_str().unwrap_or(""));
             while let Some(arg) = rest.next() {
                 match arg {
-                    "--humans" => humans = rest.next().ok_or(USAGE)?.parse()?,
-                    "--computers" => computers = Some(rest.next().ok_or(USAGE)?.parse::<usize>()?),
-                    "--link" => link = soak_link(rest.next().ok_or(USAGE)?).ok_or(USAGE)?,
-                    "--seed" => seed = rest.next().ok_or(USAGE)?.parse()?,
-                    "--profile" => {
-                        profiles = match rest.next().ok_or(USAGE)? {
-                            "retail" => vec![NetProfile::Retail],
-                            "enhanced" => vec![NetProfile::Enhanced],
+                    "--peers" | "--humans" => soak.peers = rest.next().ok_or(USAGE)?.parse()?,
+                    "--computers" => soak.computers = rest.next().ok_or(USAGE)?.parse()?,
+                    "--frames" => soak.frames = rest.next().ok_or(USAGE)?.parse()?,
+                    "--profile" | "--link" => {
+                        let name = rest.next().ok_or(USAGE)?;
+                        match name {
+                            "retail" => soak.net_profile = NetProfile::Retail,
+                            "enhanced" => soak.net_profile = NetProfile::Enhanced,
+                            _ => soak.link = (name.to_owned(), link_named(name).ok_or(USAGE)?),
+                        }
+                    }
+                    "--net" => {
+                        soak.net_profile = match rest.next().ok_or(USAGE)? {
+                            "retail" => NetProfile::Retail,
+                            "enhanced" => NetProfile::Enhanced,
                             _ => return Err(USAGE.into()),
                         }
                     }
+                    "--slow-peer" => {
+                        let value = rest.next().ok_or(USAGE)?;
+                        let (peer, name) = value.split_once(':').unwrap_or((value, "bad"));
+                        soak.slow_peer = Some((peer.parse()?, link_named(name).ok_or(USAGE)?));
+                    }
+                    "--kill" => {
+                        let value = rest.next().ok_or(USAGE)?;
+                        let (peer, frame) = value.split_once('@').ok_or(USAGE)?;
+                        soak.kill = Some((peer.parse()?, frame.parse()?));
+                    }
+                    "--hiccup" => {
+                        let value = rest.next().ok_or(USAGE)?;
+                        let (peer, rest_of) = value.split_once('@').ok_or(USAGE)?;
+                        let (frame, ms) = rest_of.split_once(':').ok_or(USAGE)?;
+                        soak.hiccup = Some((
+                            peer.parse()?,
+                            frame.parse()?,
+                            std::time::Duration::from_millis(ms.parse()?),
+                        ));
+                    }
+                    "--rejoin-after" => {
+                        soak.rejoin_after =
+                            std::time::Duration::from_secs_f64(rest.next().ok_or(USAGE)?.parse()?)
+                    }
+                    "--mod-dir" => {
+                        std::env::set_var("IRON_DUNES_MOD_DIR", rest.next().ok_or(USAGE)?)
+                    }
+                    "--seed" => soak.seed = rest.next().ok_or(USAGE)?.parse()?,
+                    "--ip-base" => soak.ip_base = rest.next().ok_or(USAGE)?.parse()?,
+                    "--clock-scale" => soak.clock_scale = rest.next().ok_or(USAGE)?.parse()?,
                     "--report" => report_path = Some(rest.next().ok_or(USAGE)?.to_owned()),
-                    _ => frames = arg.parse()?,
+                    _ => soak.frames = arg.parse()?,
                 }
             }
+            if !(2..=8).contains(&soak.peers) {
+                return Err("lan-soak: --peers is 2 to 8".into());
+            }
             let paths = iron_dunes_tools::headless::InstallPaths::from_env()?;
-            let mut report = String::new();
-            let mut ok = true;
-            for profile in profiles {
-                let humans = humans.clamp(2, 4);
-                let computers = computers.unwrap_or(4 - humans);
-                let test = soak_options_with(profile, humans, computers, frames, link, seed);
-                let result = run_soak(&paths, &test)?;
-                write!(stdout, "{}", result.text)?;
-                stdout.flush()?;
-                report.push_str(&result.text);
-                report.push_str(if result.ok { "ok\n\n" } else { "FAILED\n\n" });
-                ok &= result.ok;
-            }
+            let result = run_soak(&paths, &soak)?;
+            let text = report(&soak, &result);
+            write!(stdout, "{text}")?;
             if let Some(path) = report_path {
-                std::fs::write(path, &report)?;
+                std::fs::write(path, &text)?;
             }
-            if !ok {
+            if !result.ok {
                 return Err("lan-soak failed".into());
             }
         }

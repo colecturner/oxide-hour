@@ -1,0 +1,714 @@
+// Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
+// Modified Rust implementation, 2026. GPL v3 or later with additional terms.
+// See LICENSE.md.
+//! Not in retail: the LAN soak harness. Bot-driven peers play a real game
+//! over loopback behind simulated links ([`iron_dunes_net::link_sim`]), and
+//! each peer measures where its time goes ([`NetMeasure`]): waiting for each
+//! player's commands, waiting on the frame clock, run-ahead, how long a
+//! command takes from the order to its frame, resends and traffic. A peer
+//! can be killed at a frame and rejoin a little later.
+//!
+//! `iron-dunes-tools lan-soak` drives it; `--peers N` humans (2 to 8, on
+//! Twilight Flame above four), `--profile lan|vpn|bad` for the link.
+
+use std::io;
+use std::net::Ipv4Addr;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use iron_dunes_formats::game_info::{SlotState, MAX_SLOTS};
+use iron_dunes_net::lan::api::LanGameStart;
+use iron_dunes_net::link_sim::LinkSpec;
+use iron_dunes_net::network::WaitCause;
+use iron_dunes_net::profile::{Capabilities, NetProfile};
+use iron_dunes_net::transport::TransportTotals;
+
+use crate::headless::InstallPaths;
+use crate::lan_game::{rejoin_lan_game_with, run_lan_game_with, LanGameSummary, SelfTestOptions};
+
+/// One command's trip from its order to its frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CommandLatency {
+    /// The frame it was ordered on.
+    pub ordered: u32,
+    /// Frames from the order to the frame it ran on (the run-ahead then).
+    pub frames: u32,
+    /// Network-clock milliseconds between the two.
+    pub ms: u32,
+}
+
+/// Commands ordered before this frame (10 s) count as the game's start:
+/// the run-ahead is retail's initial one until the first `RUNAHEAD`
+/// command, which the packet router sends once its metrics are in.
+pub const STEADY_FROM_FRAME: u32 = 300;
+
+/// One run-ahead change: (frame, new run-ahead, the `(slot, ms)`
+/// latencies the packet router held then).
+pub type RunAheadChange = (u32, u32, Vec<(u32, u32)>);
+
+/// Where one peer's network-clock time went, and what its commands cost.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct NetMeasure {
+    /// Waiting with every command in, held to the frame rate.
+    pub wait_pacing: Duration,
+    /// Waiting for each slot's command count or commands.
+    pub wait_commands: [Duration; MAX_SLOTS],
+    /// Part of [`NetMeasure::wait_commands`]: waits that asked for a resend.
+    pub wait_resend: Duration,
+    /// Waiting with every command in, held by the disconnect manager.
+    pub wait_disconnect: Duration,
+    /// Run-ahead in frames on each frame run: (sum, min, max).
+    pub run_ahead: (u64, u32, u32),
+    /// The frame rate the packet router set, on each frame run: (sum, min).
+    pub frame_rate: (u64, u32),
+    /// Frames sampled for the two above.
+    pub samples: u32,
+    /// Each of our commands, from the order to the frame it ran on.
+    pub command_latency: Vec<CommandLatency>,
+    /// Resends at the end of the game.
+    pub resends: u64,
+    /// The transport's totals at the end of the game.
+    pub traffic: TransportTotals,
+    /// The frame clock's pacing at the end of the game.
+    pub pacing: iron_dunes_net::network::PacingStats,
+    /// Every gap of at least 200 ms (network clock) between two frames
+    /// run, whatever held it: (the later frame, the gap).
+    pub gaps: Vec<(u32, Duration)>,
+    /// Network-clock time from the first frame run through the network to
+    /// the last ([`NetMeasure::samples`] frames, so `samples - 1` gaps).
+    pub run_span: Duration,
+    /// Every run-ahead change: (frame, new run-ahead, the round trip plus
+    /// jitter allowance each slot last reported to the packet router, in
+    /// ms; known on the router only).
+    pub run_ahead_changes: Vec<RunAheadChange>,
+}
+
+impl NetMeasure {
+    pub(crate) fn new() -> Self {
+        Self {
+            run_ahead: (0, u32::MAX, 0),
+            frame_rate: (0, u32::MAX),
+            ..Self::default()
+        }
+    }
+
+    /// Adds `delta` of waiting to `cause`'s bucket.
+    pub(crate) fn wait(&mut self, cause: WaitCause, delta: Duration) {
+        match cause {
+            WaitCause::Ready => {}
+            WaitCause::Pacing => self.wait_pacing += delta,
+            WaitCause::Commands { slot, resend } => {
+                if let Some(bucket) = self.wait_commands.get_mut(slot as usize) {
+                    *bucket += delta;
+                }
+                if resend {
+                    self.wait_resend += delta;
+                }
+            }
+            WaitCause::Disconnect => self.wait_disconnect += delta,
+        }
+    }
+
+    /// Samples the run-ahead and frame rate on a frame run.
+    pub(crate) fn sample(&mut self, run_ahead: u32, frame_rate: u32) {
+        self.run_ahead.0 += u64::from(run_ahead);
+        self.run_ahead.1 = self.run_ahead.1.min(run_ahead);
+        self.run_ahead.2 = self.run_ahead.2.max(run_ahead);
+        self.frame_rate.0 += u64::from(frame_rate);
+        self.frame_rate.1 = self.frame_rate.1.min(frame_rate);
+        self.samples += 1;
+    }
+
+    /// Every command wait, all slots together.
+    pub fn wait_commands_total(&self) -> Duration {
+        self.wait_commands.iter().sum()
+    }
+
+    pub fn mean_run_ahead(&self) -> f64 {
+        self.run_ahead.0 as f64 / f64::from(self.samples.max(1))
+    }
+
+    /// Frames per second of network-clock time while frames ran (the
+    /// loading screen and the end-of-game drain left out).
+    pub fn fps(&self) -> f64 {
+        let secs = self.run_span.as_secs_f64();
+        if secs > 0.0 {
+            f64::from(self.samples.saturating_sub(1)) / secs
+        } else {
+            0.0
+        }
+    }
+
+    pub fn mean_frame_rate(&self) -> f64 {
+        self.frame_rate.0 as f64 / f64::from(self.samples.max(1))
+    }
+
+    /// The `p`th percentile (0 to 100) of the command latency in
+    /// milliseconds, and of the same in frames, over the commands ordered
+    /// from frame `from` on.
+    pub fn latency_percentile(&self, p: u32, from: u32) -> (u32, u32) {
+        let picked: Vec<&CommandLatency> = self
+            .command_latency
+            .iter()
+            .filter(|c| c.ordered >= from)
+            .collect();
+        if picked.is_empty() {
+            return (0, 0);
+        }
+        let pick = |mut v: Vec<u32>| {
+            v.sort_unstable();
+            let index = ((v.len() - 1) * p.min(100) as usize).div_ceil(100);
+            v[index]
+        };
+        (
+            pick(picked.iter().map(|c| c.ms).collect()),
+            pick(picked.iter().map(|c| c.frames).collect()),
+        )
+    }
+}
+
+/// The soak's knobs.
+#[derive(Debug, Clone)]
+pub struct SoakOptions {
+    /// Human peers, 2 to 8.
+    pub peers: usize,
+    /// Brutal computers after the humans (every peer's logic runs them).
+    pub computers: usize,
+    pub frames: u32,
+    /// The link every packet crosses, and its name for the report.
+    pub link: (String, LinkSpec),
+    /// One peer whose packets, both ways, cross this link instead.
+    pub slow_peer: Option<(usize, LinkSpec)>,
+    pub net_profile: NetProfile,
+    /// Varies the game seed and every link's random stream.
+    pub seed: u64,
+    /// This peer's process dies before this frame, and a new one rejoins
+    /// after [`SoakOptions::rejoin_after`] of wall time.
+    pub kill: Option<(usize, u32)>,
+    pub rejoin_after: Duration,
+    /// `(peer, frame, wall time)`: that peer's client freezes this long
+    /// before that frame (a window drag, a texture load, a slow disk).
+    pub hiccup: Option<(usize, u32, Duration)>,
+    /// The third byte of the peers' loopback addresses (127.0.N.x), so
+    /// soaks can run side by side.
+    pub ip_base: u8,
+    /// The network clock runs this many times faster than real time (the
+    /// self test's speed-up; timeouts stay in real time). Above 1 the
+    /// logic's CPU time counts that many times over against the 30 fps
+    /// frame clock, so measure lag at 1.
+    pub clock_scale: u32,
+}
+
+impl Default for SoakOptions {
+    fn default() -> Self {
+        Self {
+            peers: 2,
+            computers: 0,
+            frames: 9000,
+            link: ("vpn".to_owned(), LinkSpec::VPN),
+            slow_peer: None,
+            net_profile: NetProfile::Enhanced,
+            seed: 0,
+            kill: None,
+            rejoin_after: Duration::from_secs(3),
+            hiccup: None,
+            ip_base: 60,
+            clock_scale: 1,
+        }
+    }
+}
+
+impl SoakOptions {
+    /// The self test's setup for these options.
+    pub fn selftest(&self) -> SelfTestOptions {
+        let peers = self.peers.clamp(2, MAX_SLOTS);
+        let computers = self.computers.min(MAX_SLOTS - peers);
+        let ip = |n: usize| Ipv4Addr::new(127, 0, self.ip_base, 1 + n as u8);
+        let map: &[u8] = if peers + computers > 4 {
+            b"maps\\twilight flame\\twilight flame.map"
+        } else {
+            b"maps\\tournament island\\tournament island.map"
+        };
+        let mut test = SelfTestOptions {
+            map: map.to_vec(),
+            frames: self.frames,
+            ips: [ip(0), ip(1)],
+            more_ips: (2..peers).map(ip).collect(),
+            computers: vec![SlotState::BrutalAi; computers],
+            profile: self.net_profile,
+            capabilities: Capabilities::LOCAL,
+            ..SelfTestOptions::default()
+        };
+        let scale = self.clock_scale.max(1);
+        test.options.clock_scale = scale;
+        test.options.timing = crate::lan_game::selftest_timing(scale);
+        test.options.link = Some(self.link.1);
+        if let Some((slot, spec)) = self.slow_peer {
+            test.options.slow_peer = Some((u32::from(ip(slot)), spec));
+        }
+        if self.seed != 0 {
+            test.seed = self.seed as i32;
+            test.options.link_seed = self.seed;
+        }
+        test
+    }
+}
+
+/// One peer's part of a soak.
+#[derive(Debug)]
+pub struct SoakPeer {
+    pub slot: usize,
+    /// The game the peer played to the end: the rejoined one for a killed
+    /// peer.
+    pub summary: LanGameSummary,
+    /// For the killed peer: the frame it died on, and whether its new
+    /// process rejoined (a `RejoinedGame` event and no logic error).
+    pub killed: Option<(u32, bool)>,
+}
+
+/// What a soak found.
+#[derive(Debug)]
+pub struct SoakResult {
+    pub peers: Vec<SoakPeer>,
+    pub wall: Duration,
+    /// Every peer ran to the end with no logic error, no desync left
+    /// unrecovered, the same CRCs and commands, and any killed peer
+    /// rejoined.
+    pub ok: bool,
+    /// Why not, when not.
+    pub problems: Vec<String>,
+}
+
+/// Runs the soak: every human peer in its own thread, bot-driven; the
+/// killed peer's thread dies and a new one rejoins.
+pub fn run_soak(paths: &InstallPaths, soak: &SoakOptions) -> io::Result<SoakResult> {
+    let test = soak.selftest();
+    let game = test.game()?;
+    let ips = test.peer_ips();
+    let started = Instant::now();
+    let finished = Arc::new(AtomicUsize::new(0));
+    let handles: Vec<_> = (0..ips.len())
+        .map(|slot| {
+            let paths = paths.clone();
+            let test = test.clone();
+            let options = test.options.clone();
+            let finished = Arc::clone(&finished);
+            let kill_at = soak.kill.filter(|&(s, _)| s == slot).map(|(_, f)| f);
+            let hiccup = soak
+                .hiccup
+                .filter(|&(s, _, _)| s == slot)
+                .map(|(_, f, d)| (f, d));
+            let rejoin_after = soak.rejoin_after;
+            let start = LanGameStart {
+                game: game.clone(),
+                options: Vec::new(),
+                local_slot: slot as i32,
+                local_ip: u32::from(ips[slot]),
+                local_port: test.port,
+                seed: test.seed,
+                capabilities: test.capabilities,
+                net_profile: test.profile,
+            };
+            std::thread::Builder::new()
+                .name(format!("soak-peer-{slot}"))
+                .stack_size(64 << 20)
+                .spawn(move || -> io::Result<SoakPeer> {
+                    let first = play(
+                        &paths,
+                        &start,
+                        &options,
+                        test.frames,
+                        kill_at,
+                        hiccup,
+                        false,
+                    );
+                    let peer = match (kill_at, first) {
+                        (Some(at), Err(error)) if error.to_string() == KILLED => {
+                            std::thread::sleep(rejoin_after);
+                            // A new process: a new thread, as the logic
+                            // keeps thread-local state.
+                            let paths = paths.clone();
+                            let start = start.clone();
+                            let options = options.clone();
+                            let frames = test.frames;
+                            let rejoined = std::thread::Builder::new()
+                                .name(format!("soak-peer-{slot}-rejoin"))
+                                .stack_size(64 << 20)
+                                .spawn(move || {
+                                    play(&paths, &start, &options, frames, None, None, true)
+                                })?
+                                .join()
+                                .map_err(|_| io::Error::other("a rejoining peer panicked"))??;
+                            let back = rejoined.stop.is_none() && rejoined.frames_run >= at;
+                            SoakPeer {
+                                slot,
+                                killed: Some((at, back && rejoined_event(&rejoined))),
+                                summary: rejoined,
+                            }
+                        }
+                        (_, result) => SoakPeer {
+                            slot,
+                            summary: result?,
+                            killed: None,
+                        },
+                    };
+                    finished.fetch_add(1, Ordering::SeqCst);
+                    Ok(peer)
+                })
+        })
+        .collect::<io::Result<_>>()?;
+    let mut peers = Vec::new();
+    for handle in handles {
+        peers.push(
+            handle
+                .join()
+                .map_err(|_| io::Error::other("a soak peer panicked"))??,
+        );
+    }
+    let wall = started.elapsed();
+    let problems = verdict(soak, &peers);
+    Ok(SoakResult {
+        ok: problems.is_empty(),
+        peers,
+        wall,
+        problems,
+    })
+}
+
+/// The error a killed peer's game ends with.
+const KILLED: &str = "soak: killed";
+
+/// The events [`play`] saw that matter for a rejoin, kept on the summary.
+fn rejoined_event(summary: &LanGameSummary) -> bool {
+    summary.rejoined_at.is_some()
+}
+
+/// One peer's game, bot-driven, to `frames` (Enhanced: quitting there lets
+/// the others finish our frames). `kill_at` ends it with [`KILLED`] before
+/// that frame; `hiccup` freezes the client for a while before its frame;
+/// `rejoin` joins a running game instead.
+fn play(
+    paths: &InstallPaths,
+    start: &LanGameStart,
+    options: &crate::lan_game::LanGameOptions,
+    frames: u32,
+    kill_at: Option<u32>,
+    hiccup: Option<(u32, Duration)>,
+    rejoin: bool,
+) -> io::Result<LanGameSummary> {
+    let mut bot = crate::bot::Bot::new(crate::bot::BotConfig::default());
+    let on_frame = |frame: &mut crate::lan_game::LanFrame| {
+        if frame.idle {
+            return Ok(true);
+        }
+        let now = frame.live.ctx.frame;
+        if kill_at == Some(now) {
+            return Err(io::Error::other(KILLED));
+        }
+        if let Some((at, length)) = hiccup.filter(|&(at, _)| at == now) {
+            let _ = at;
+            std::thread::sleep(length);
+        }
+        if now >= frames {
+            return Ok(false);
+        }
+        bot.think(frame.live)?;
+        Ok(true)
+    };
+    if rejoin {
+        rejoin_lan_game_with(paths, start, options, on_frame)
+    } else {
+        run_lan_game_with(paths, start, options, on_frame)
+    }
+}
+
+/// Every reason the soak failed.
+fn verdict(soak: &SoakOptions, peers: &[SoakPeer]) -> Vec<String> {
+    let mut problems = Vec::new();
+    for peer in peers {
+        let s = &peer.summary;
+        if let Some((frame, error)) = &s.stop {
+            problems.push(format!(
+                "peer {}: logic stopped at {frame}: {error}",
+                peer.slot
+            ));
+        }
+        if let Some(desync) = &s.desync {
+            problems.push(format!(
+                "peer {}: unrecovered desync at frame {}",
+                peer.slot, desync.frame
+            ));
+        }
+        if let Some((at, false)) = peer.killed {
+            problems.push(format!(
+                "peer {}: killed at {at}, did not rejoin",
+                peer.slot
+            ));
+        }
+        if s.frames_run < soak.frames {
+            problems.push(format!(
+                "peer {}: ran {} of {} frames",
+                peer.slot, s.frames_run, soak.frames
+            ));
+        }
+    }
+    // Every peer must agree on the CRCs and commands of every frame they
+    // all ran. A recovered desync is followed by the host's state, so
+    // compare only from the last recovery on.
+    let common = peers
+        .iter()
+        .map(|p| p.summary.frames_run)
+        .min()
+        .unwrap_or(0);
+    let since = peers
+        .iter()
+        .flat_map(|p| p.summary.desyncs.iter().map(|d| d.frame))
+        .max()
+        .map_or(0, |f| f + 1);
+    let crcs = |s: &LanGameSummary| -> Vec<(u32, u32)> {
+        s.crc_history
+            .iter()
+            .copied()
+            .filter(|&(f, _)| f >= since && f < common)
+            .collect()
+    };
+    let commands = |s: &LanGameSummary| -> Vec<_> {
+        s.executed
+            .iter()
+            .filter(|(f, _)| *f >= since && *f < common)
+            .cloned()
+            .collect()
+    };
+    if let Some(first) = peers.first() {
+        for peer in &peers[1..] {
+            if crcs(&peer.summary) != crcs(&first.summary) {
+                problems.push(format!(
+                    "peer {}: CRCs differ from peer {}",
+                    peer.slot, first.slot
+                ));
+            }
+            if commands(&peer.summary) != commands(&first.summary) {
+                problems.push(format!(
+                    "peer {}: executed commands differ from peer {}",
+                    peer.slot, first.slot
+                ));
+            }
+        }
+    }
+    problems
+}
+
+/// The soak's one-screen report, then one `SOAK key=value ...` line per
+/// run for scripts.
+pub fn report(soak: &SoakOptions, result: &SoakResult) -> String {
+    use std::fmt::Write;
+    let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+    let mut text = String::new();
+    let _ = writeln!(
+        text,
+        "lan-soak  peers {}  computers {}  link {} {:?}  slow peer {:?}  profile {:?}  seed {}  \
+         frames {}  kill {:?}  hiccup {:?}  clock x{}",
+        soak.peers,
+        soak.computers,
+        soak.link.0,
+        soak.link.1,
+        soak.slow_peer.map(|(s, _)| s),
+        soak.net_profile,
+        soak.seed,
+        soak.frames,
+        soak.kill,
+        soak.hiccup,
+        soak.clock_scale
+    );
+    let _ = writeln!(
+        text,
+        "peer  frames  fps    stalls(max ms)  wait: cmds  pacing  disc   cpu     run-ahead      \
+         cmd ms after 10 s p50/p95/max (frames)   resends  kB out  desyncs(recovered)"
+    );
+    let mut worst_fps = f64::MAX;
+    let mut worst_p95 = 0;
+    let mut worst_start = 0;
+    let mut desyncs = 0;
+    let mut recovered = 0;
+    let mut stall_ms_total = 0.0;
+    let mut resends = 0;
+    let mut bytes = 0;
+    for peer in &result.peers {
+        let s = &peer.summary;
+        let m = &s.net;
+        let longest = s.stalls.iter().map(|&(_, d)| d).max().unwrap_or_default();
+        let (p50, f50) = m.latency_percentile(50, STEADY_FROM_FRAME);
+        let (p95, _) = m.latency_percentile(95, STEADY_FROM_FRAME);
+        let (max, _) = m.latency_percentile(100, STEADY_FROM_FRAME);
+        let (start_max, _) = m.latency_percentile(100, 0);
+        worst_start = worst_start.max(start_max);
+        let peer_desyncs = s.desyncs.len();
+        let peer_recovered = s
+            .recovery_events
+            .iter()
+            .filter(|e| matches!(e, iron_dunes_net::recovery::RecoveryEvent::Done { .. }))
+            .count();
+        desyncs += peer_desyncs;
+        recovered += peer_recovered;
+        worst_fps = worst_fps.min(m.fps());
+        worst_p95 = worst_p95.max(p95);
+        stall_ms_total += s.stalls.iter().map(|&(_, d)| ms(d)).sum::<f64>();
+        resends += m.resends;
+        bytes += m.traffic.outgoing_bytes;
+        let _ = writeln!(
+            text,
+            "{:>4}  {:>6}  {:>5.2}  {:>3} ({:>5.0})     {:>6.1}s  {:>6.1}s {:>5.1}s {:>6.1}s  \
+             {:>4.1} [{}-{}]   {:>4}/{:>4}/{:>5} ({:>2})                    {:>6}  {:>6.0}  {}({}){}",
+            peer.slot,
+            s.frames_run,
+            m.fps(),
+            s.stalls.len(),
+            ms(longest),
+            m.wait_commands_total().as_secs_f64(),
+            m.wait_pacing.as_secs_f64(),
+            m.wait_disconnect.as_secs_f64(),
+            m.run_span
+                .saturating_sub(m.wait_pacing + m.wait_commands_total() + m.wait_disconnect)
+                .as_secs_f64(),
+            m.mean_run_ahead(),
+            if m.samples == 0 { 0 } else { m.run_ahead.1 },
+            m.run_ahead.2,
+            p50,
+            p95,
+            max,
+            f50,
+            m.resends,
+            m.traffic.outgoing_bytes as f64 / 1000.0,
+            peer_desyncs,
+            peer_recovered,
+            match peer.killed {
+                Some((at, true)) => format!("  killed at {at}, rejoined"),
+                Some((at, false)) => format!("  killed at {at}, REJOIN FAILED"),
+                None => String::new(),
+            }
+        );
+        let waits: Vec<String> = m
+            .wait_commands
+            .iter()
+            .enumerate()
+            .filter(|(_, d)| d.as_millis() >= 50)
+            .map(|(slot, d)| format!("slot {slot} {:.1}s", d.as_secs_f64()))
+            .collect();
+        if !waits.is_empty() {
+            let _ = writeln!(
+                text,
+                "      waited for: {}  (resend {:.1}s)",
+                waits.join(", "),
+                m.wait_resend.as_secs_f64(),
+            );
+        }
+        if !m.gaps.is_empty() {
+            let mut gaps = m.gaps.clone();
+            gaps.sort_by_key(|&(_, d)| std::cmp::Reverse(d));
+            let shown: Vec<String> = gaps
+                .iter()
+                .take(5)
+                .map(|&(f, d)| format!("{:.0} ms at {f}", ms(d)))
+                .collect();
+            let _ = writeln!(
+                text,
+                "      gaps >= 200 ms: {} ({:.1}s), longest {}",
+                gaps.len(),
+                gaps.iter().map(|&(_, d)| d).sum::<Duration>().as_secs_f64(),
+                shown.join(", ")
+            );
+        }
+        // The initial run-ahead (frame 0) is retail's 30; look past it.
+        let biggest = m
+            .run_ahead_changes
+            .iter()
+            .skip(1)
+            .max_by_key(|(_, run_ahead, _)| *run_ahead);
+        if peer.slot == 0 && m.run_ahead_changes.len() > 1 {
+            let timeline: Vec<String> = m
+                .run_ahead_changes
+                .iter()
+                .take(16)
+                .map(|(f, r, _)| format!("{r}@{f}"))
+                .collect();
+            let _ = writeln!(text, "      run-ahead timeline: {}", timeline.join(" "));
+        }
+        if let Some((frame, run_ahead, latencies)) = biggest.filter(|(_, r, _)| *r > 20) {
+            let shown: Vec<String> = latencies
+                .iter()
+                .map(|(slot, ms)| format!("slot {slot} {ms} ms"))
+                .collect();
+            let _ =
+                writeln!(
+                text,
+                "      run-ahead peaked at {run_ahead} on frame {frame} ({} changes); router's \
+                 latencies then: {}",
+                m.run_ahead_changes.len(),
+                if shown.is_empty() { "-".to_owned() } else { shown.join(", ") }
+            );
+        }
+        let _ = writeln!(
+            text,
+            "      frame clock: router rate mean {:.1} min {}; {} of {} frames slowed (+{:.1}s); \
+             {} restarts",
+            m.mean_frame_rate(),
+            if m.samples == 0 { 0 } else { m.frame_rate.1 },
+            m.pacing.slowed_frames,
+            m.pacing.frames,
+            m.pacing.slowed_ns as f64 / 1e9,
+            m.pacing.resets
+        );
+    }
+    for problem in &result.problems {
+        let _ = writeln!(text, "PROBLEM: {problem}");
+    }
+    let wall = result.wall.as_secs_f64();
+    let frames = result
+        .peers
+        .iter()
+        .map(|p| p.summary.frames_run)
+        .min()
+        .unwrap_or(0);
+    let _ = writeln!(
+        text,
+        "wall {wall:.1} s ({:.1} frames/s of wall time)  {}",
+        f64::from(frames) / wall.max(1e-9),
+        if result.ok { "ok" } else { "FAILED" }
+    );
+    let rejoin = match result.peers.iter().find_map(|p| p.killed) {
+        Some((_, true)) => "ok",
+        Some((_, false)) => "failed",
+        None => "none",
+    };
+    let _ = writeln!(
+        text,
+        "SOAK peers={} computers={} link={} profile={:?} seed={} frames={} kill={} ok={} \
+         min_fps={:.2} stalls_ms={:.0} p95_cmd_ms={} start_max_cmd_ms={} desyncs={} \
+         recovered={} rejoin={} resends={} bytes_out={} wall_s={:.1}",
+        soak.peers,
+        soak.computers,
+        soak.link.0,
+        soak.net_profile,
+        soak.seed,
+        soak.frames,
+        soak.kill
+            .map_or("none".to_owned(), |(p, f)| format!("{p}@{f}")),
+        result.ok,
+        if worst_fps == f64::MAX {
+            0.0
+        } else {
+            worst_fps
+        },
+        stall_ms_total,
+        worst_p95,
+        worst_start,
+        desyncs,
+        recovered,
+        rejoin,
+        resends,
+        bytes,
+        wall
+    );
+    text
+}

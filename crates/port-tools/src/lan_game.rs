@@ -103,7 +103,7 @@ use iron_dunes_net::command::{GameMessage as NetMessage, NetLocalStatus};
 use iron_dunes_net::connection_manager::NetEvent;
 use iron_dunes_net::frame_metrics::NetworkTiming;
 use iron_dunes_net::lan::api::LanGameStart;
-use iron_dunes_net::link_sim::{link_filter, LinkSpec};
+use iron_dunes_net::link_sim::{link_filter_by_source, LinkSpec};
 use iron_dunes_net::network::{
     is_transfer_command, Network, MSG_CLEAR_GAME_DATA, MSG_FRAME_TICK, MSG_LOGIC_CRC,
 };
@@ -159,6 +159,10 @@ pub struct LanGameOptions {
     /// A test knob: varies the link's random loss, jitter and bursts (each
     /// peer's stream is also seeded by its slot); 0 is the original stream.
     pub link_seed: u64,
+    /// A test knob: the peer at this address (host order) sits behind this
+    /// link instead of [`LanGameOptions::link`], both ways: it receives
+    /// everything over it, and the others receive its packets over it.
+    pub slow_peer: Option<(u32, LinkSpec)>,
     /// This build's `(exe_crc, ini_crc)` ([`lan_checksums`]): a rejoin
     /// request must carry the same.
     pub build_checksums: (u32, u32),
@@ -182,6 +186,7 @@ impl Default for LanGameOptions {
             clock_scale: 1,
             link: None,
             link_seed: 0,
+            slow_peer: None,
             build_checksums: (0, 0),
             replay_dir: crate::lan_replay::default_replay_dir(),
             fail_restore: false,
@@ -319,6 +324,11 @@ pub struct LanGameSummary {
     /// Each recovery session's barrier frame and how long, in wall time,
     /// the game was frozen for it (to the session's end, success or not).
     pub resync_holds: Vec<(u32, Duration)>,
+    /// Not in retail: where the network-clock time went and what commands
+    /// cost ([`crate::lan_soak`]).
+    pub net: crate::lan_soak::NetMeasure,
+    /// A rejoiner: the frame it came back into lockstep on.
+    pub rejoined_at: Option<u32>,
 }
 
 impl LanGameSummary {
@@ -608,8 +618,16 @@ where
         let link_clock = std::sync::Arc::new(move || {
             (clock.elapsed() * scale + Duration::from_secs(1)).as_millis() as u64
         });
-        network.set_incoming_filter(Some(link_filter(
+        // The slow peer receives everything over its link; the others
+        // receive its packets over it.
+        let (spec, overrides) = match options.slow_peer {
+            Some((addr, slow)) if addr == start.local_ip => (slow, Vec::new()),
+            Some((addr, slow)) => (spec, vec![((addr, start.local_port), slow)]),
+            None => (spec, Vec::new()),
+        };
+        network.set_incoming_filter(Some(link_filter_by_source(
             spec,
+            overrides,
             link_clock,
             0x11d0_0000 + local_slot as u64 + (options.link_seed << 8),
         )));
@@ -621,7 +639,9 @@ where
     } else {
         None
     };
-    network.set_record_sent(rejoin_server.is_some());
+    // Every sent command is logged: the rejoin service's CRC sends, and the
+    // command latency measurement.
+    network.set_record_sent(true);
     // NET-M recovery hook 1 (crate::lan_recovery): desync recovery, if negotiated.
     let mut resync_since: Option<Instant> = None;
     let mut recovery = crate::lan_recovery::LanRecovery::with_config(
@@ -664,6 +684,8 @@ where
             desyncs: Vec::new(),
             recovery_events: Vec::new(),
             resync_holds: Vec::new(),
+            net: crate::lan_soak::NetMeasure::new(),
+            rejoined_at: None,
         };
         // `"player{slot}"` for every slot, and the opponent: the first
         // other occupied, non-observer slot.
@@ -731,6 +753,12 @@ where
         let mut defeated = [false; MAX_SLOTS];
         let mut player_defeated = started.ctx.players.is_defeated;
         let mut wait_start: Option<Duration> = None;
+        // The wait being measured: the last poll's time and cause.
+        let mut last_poll: Option<(Duration, iron_dunes_net::network::WaitCause)> = None;
+        // Our sent commands not run yet: (execution frame, sent at, frame
+        // ordered on).
+        let mut in_flight: Vec<(u32, Duration, u32)> = Vec::new();
+        let mut last_run: Option<Duration> = None;
         let mut first_frame_at: Option<Duration> = None;
         let mut need_client_frame = true;
         let mut quit = false;
@@ -749,6 +777,7 @@ where
                     network.send_at_frame(&message, frame);
                 }
                 c.client.ready()?;
+                summary.rejoined_at = Some(c.accept.point.frame);
                 events.push(LanGameEvent::Net(NetEvent::RejoinedGame {
                     frame: c.accept.point.frame,
                 }));
@@ -945,6 +974,8 @@ where
                         if let Some(crc_frame) = stream_crc_frame.take() {
                             crc_sends.push((crc_frame, frame));
                         }
+                    } else {
+                        in_flight.push((frame, now(), logic_frame));
                     }
                 }
                 let new = network.take_events();
@@ -1001,16 +1032,72 @@ where
                     if wait_start.is_none() {
                         wait_start = Some(now());
                     }
+                    let at = now();
+                    if let Some((since, cause)) = last_poll {
+                        summary.net.wait(cause, at.saturating_sub(since));
+                    }
+                    last_poll = Some((at, network.wait_cause()));
                     std::thread::sleep(options.idle_sleep);
                     continue;
                 }
+                let at = now();
+                if let Some((since, cause)) = last_poll.take() {
+                    summary.net.wait(cause, at.saturating_sub(since));
+                }
                 if let Some(since) = wait_start.take() {
-                    let waited = now().saturating_sub(since);
+                    let waited = at.saturating_sub(since);
                     summary.waited += waited;
                     if waited >= STALL_THRESHOLD {
                         summary.stalls.push((logic_frame, waited));
                     }
                 }
+                summary
+                    .net
+                    .sample(network.run_ahead(), network.frame_rate());
+                let run_ahead = network.run_ahead();
+                if summary
+                    .net
+                    .run_ahead_changes
+                    .last()
+                    .is_none_or(|&(_, last, _)| last != run_ahead)
+                {
+                    let latencies = if network.is_packet_router() {
+                        network
+                            .stats()
+                            .peers
+                            .iter()
+                            .map(|p| (p.slot, (p.reported_latency_s * 1000.0) as u32))
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
+                    summary
+                        .net
+                        .run_ahead_changes
+                        .push((logic_frame, run_ahead, latencies));
+                }
+                if let Some(last) = last_run.replace(at) {
+                    let gap = at.saturating_sub(last);
+                    summary.net.run_span += gap;
+                    if gap >= Duration::from_millis(200) {
+                        summary.net.gaps.push((logic_frame, gap));
+                    }
+                }
+                in_flight.retain(|&(frame, sent, ordered)| {
+                    if frame > logic_frame {
+                        return true;
+                    }
+                    let ms = at.saturating_sub(sent).as_millis() as u32;
+                    summary
+                        .net
+                        .command_latency
+                        .push(crate::lan_soak::CommandLatency {
+                            ordered,
+                            frames: frame.saturating_sub(ordered),
+                            ms,
+                        });
+                    false
+                });
                 network.take_frame_commands()
             };
 
@@ -1262,6 +1349,10 @@ where
             }
         }
         summary.local_status = network.local_status();
+        let (resends, traffic) = network.totals();
+        summary.net.resends = resends;
+        summary.net.traffic = traffic;
+        summary.net.pacing = network.pacing();
         if let Some(first) = first_frame_at {
             summary.game_time = now().saturating_sub(first);
         }
@@ -1640,6 +1731,7 @@ impl Default for SelfTestOptions {
                 clock_scale: SELFTEST_CLOCK_SCALE,
                 link: None,
                 link_seed: 0,
+                slow_peer: None,
                 build_checksums: (0, 0),
                 replay_dir: None,
                 fail_restore: false,
@@ -1978,6 +2070,7 @@ pub const SOAK_LINK: LinkSpec = LinkSpec {
     loss_permille: 30,
     outage: Some((20_000, 500)),
     bursts: None,
+    ..LinkSpec::clean(0)
 };
 
 /// A home WiFi link (network-clock milliseconds): 2 ms, plus 0 to 3 ms of
@@ -1993,6 +2086,7 @@ pub const HOME_WIFI_LINK: LinkSpec = LinkSpec {
         max_gap_ms: 90_000,
         length_ms: 300,
     }),
+    ..LinkSpec::clean(0)
 };
 
 /// The soak's links by `lan-soak --link` name.

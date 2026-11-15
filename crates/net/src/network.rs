@@ -83,6 +83,37 @@ pub fn is_transfer_command(message_type: i32) -> bool {
     message_type > MSG_BEGIN_NETWORK_MESSAGES && message_type < MSG_END_NETWORK_MESSAGES
 }
 
+/// Not in retail: why [`Network::update`] made no frame ready.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WaitCause {
+    /// The frame was made ready.
+    #[default]
+    Ready,
+    /// Every player's commands are in; `timeForNewFrame` holds the frame
+    /// to the frame rate (self-slugging included).
+    Pacing,
+    /// This slot's command count or commands for the frame are missing;
+    /// `resend` when it sent more than it announced and was asked again.
+    Commands { slot: u32, resend: bool },
+    /// The commands are in, but the disconnect manager does not let the
+    /// game continue.
+    Disconnect,
+}
+
+/// Not in retail: what `timeForNewFrame` did, for soak measurements.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PacingStats {
+    /// Frames released.
+    pub frames: u64,
+    /// Of those, frames released on a slowed clock (self-slugging).
+    pub slowed_frames: u64,
+    /// The delay added to them beyond the frame rate's, nanoseconds.
+    pub slowed_ns: u64,
+    /// Times the clock was more than two frames late and restarted from
+    /// now, giving up the lost time.
+    pub resets: u64,
+}
+
 /// `Network`.
 pub struct Network {
     timing: NetworkTiming,
@@ -94,6 +125,11 @@ pub struct Network {
     did_self_slug: bool,
     next_frame_time: i64,
     frame_data_ready: bool,
+    /// Not in retail, a diagnostic: why the last `update` did not make a
+    /// frame ready ([`Network::wait_cause`]).
+    wait_cause: WaitCause,
+    /// Not in retail, a diagnostic ([`Network::pacing`]).
+    pacing: PacingStats,
     saw_crc_mismatch: bool,
     players_to_disconnect: Vec<i32>,
     logic_frame: u32,
@@ -158,6 +194,8 @@ impl Network {
             did_self_slug: false,
             next_frame_time: 0,
             frame_data_ready: false,
+            wait_cause: WaitCause::Ready,
+            pacing: PacingStats::default(),
             saw_crc_mismatch: false,
             players_to_disconnect: Vec::new(),
             logic_frame: 0,
@@ -292,8 +330,29 @@ impl Network {
             if self.time_for_new_frame() {
                 self.relay_commands_to_command_list(logic_frame);
                 self.frame_data_ready = true;
+                self.wait_cause = WaitCause::Ready;
+            } else {
+                self.wait_cause = WaitCause::Pacing;
             }
+        } else {
+            self.wait_cause = match self.conn_mgr.core().waiting_for() {
+                Some((slot, resend)) => WaitCause::Commands { slot, resend },
+                // Every frame data is in; the disconnect manager holds us.
+                None => WaitCause::Disconnect,
+            };
         }
+    }
+
+    /// Not in retail: why the last [`Network::update`] made no frame
+    /// ready, for soak measurements.
+    pub fn wait_cause(&self) -> WaitCause {
+        self.wait_cause
+    }
+
+    /// Not in retail: every resend since the game started, and the
+    /// transport's packet and byte totals.
+    pub fn totals(&self) -> (u64, crate::transport::TransportTotals) {
+        self.conn_mgr.core().totals()
     }
 
     /// `Network::liteupdate`: services the connections only (retail calls
@@ -474,6 +533,7 @@ impl Network {
     fn time_for_new_frame(&mut self) -> bool {
         let cur_time = self.now_counts;
         let mut frame_delay = PERF_COUNT_FREQ / i64::from(self.frame_rate.max(1));
+        let nominal = frame_delay;
 
         if self.profile.is_enhanced() {
             let cushion = self.conn_mgr.core().get_minimum_cushion();
@@ -494,12 +554,23 @@ impl Network {
         if cur_time >= self.next_frame_time {
             if self.next_frame_time + 2 * frame_delay < cur_time {
                 self.next_frame_time = cur_time;
+                self.pacing.resets += 1;
             } else {
                 self.next_frame_time += frame_delay;
+            }
+            self.pacing.frames += 1;
+            if frame_delay > nominal {
+                self.pacing.slowed_frames += 1;
+                self.pacing.slowed_ns += (frame_delay - nominal) as u64;
             }
             return true;
         }
         false
+    }
+
+    /// Not in retail: how the frame clock released frames so far.
+    pub fn pacing(&self) -> PacingStats {
+        self.pacing
     }
 
     /// `isFrameDataReady`: the logic may run `logic_frame`.
