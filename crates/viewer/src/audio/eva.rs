@@ -246,14 +246,31 @@ struct RadarEvents {
     next: usize,
     /// `m_lastRadarEvent`: the slot of the newest event.
     last: Option<usize>,
+    /// The events created since [`Watch::take_radar_events`] last took
+    /// them, for the radar to draw.
+    fresh: Vec<(RadarEvent, [f32; 2])>,
 }
 
+/// The `RadarEventType`s the logic's state raises.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RadarEvent {
+pub enum RadarEvent {
     Construction,
     Upgrade,
     UnderAttack,
     Fake,
+}
+
+impl RadarEvent {
+    /// `radarColorLookupTable`'s two colours; `RADAR_EVENT_FAKE` is not
+    /// drawn (`W3DRadar::drawEvents`).
+    pub fn colours(self) -> Option<[[u8; 4]; 2]> {
+        match self {
+            RadarEvent::Construction => Some([[128, 128, 255, 255], [128, 255, 255, 255]]),
+            RadarEvent::Upgrade => Some([[128, 0, 64, 255], [255, 185, 220, 255]]),
+            RadarEvent::UnderAttack => Some([[255, 0, 0, 255], [255, 128, 128, 255]]),
+            RadarEvent::Fake => None,
+        }
+    }
 }
 
 const MAX_RADAR_EVENTS: usize = 64;
@@ -266,6 +283,7 @@ impl Default for RadarEvents {
             events: Vec::with_capacity(MAX_RADAR_EVENTS),
             next: 0,
             last: None,
+            fresh: Vec::new(),
         }
     }
 }
@@ -274,6 +292,7 @@ impl RadarEvents {
     /// `Radar::createEvent`: the next slot of the ring.
     fn create(&mut self, event: RadarEvent, at: [f32; 3], frame: u32) {
         let entry = (event, [at[0], at[1]], frame);
+        self.fresh.push((event, [at[0], at[1]]));
         // `RADAR_EVENT_BEACON_PULSE` would leave it; none comes here.
         self.last = Some(self.next);
         if self.events.len() < MAX_RADAR_EVENTS {
@@ -391,6 +410,11 @@ fn damage_type(name: &str) -> usize {
 }
 
 impl Watch {
+    /// The radar events created since the last call, oldest first.
+    pub fn take_radar_events(&mut self) -> Vec<(RadarEvent, [f32; 2])> {
+        std::mem::take(&mut self.radar.fresh)
+    }
+
     /// `Radar::getLastEventLoc`: where the newest radar event is.
     pub fn last_radar_event(&self) -> Option<[f32; 2]> {
         self.radar

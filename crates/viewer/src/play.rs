@@ -397,8 +397,11 @@ struct Snapshot {
     team_views: [Option<Vec3>; 10],
     /// Every object's drawable, newest first (`TheGameClient`'s list).
     drawables: Vec<input::DrawableRef>,
-    /// `Radar::getLastEventLoc`, from the audio engine's radar events.
+    /// `Radar::getLastEventLoc`.
     last_radar_event: Option<[f32; 2]>,
+    /// The radar events the logic raised since the last snapshot
+    /// (`Radar::createEvent` / `tryEvent`), with or without audio.
+    radar: Vec<(crate::audio::eva::RadarEvent, [f32; 2])>,
     /// The client's script actions since the last snapshot the window
     /// took, by the client update that gave them.
     script: Vec<(u64, script_ui::ScriptEvent)>,
@@ -1362,6 +1365,7 @@ fn snapshot(
         team_views,
         drawables,
         last_radar_event: None,
+        radar: Vec::new(),
         // The frame's `ViewShake`s; the caller stamps them with its tick.
         script: loaders
             .scene
@@ -1779,6 +1783,8 @@ fn publish(shared: &Shared, loaders: &mut Loaders, mut shot: Snapshot) {
         shot.camera = shot.camera.or(old.camera);
         old.built.append(&mut shot.built);
         shot.built = old.built;
+        old.radar.append(&mut shot.radar);
+        shot.radar = old.radar;
     }
     status
         .new_textures
@@ -2135,6 +2141,11 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
         shared.voices.clone(),
     );
     let mut have_map = false;
+    let mut radar_watch = (
+        crate::audio::eva::Watch::default(),
+        crate::audio::eva::Eva::new(Default::default()),
+        iron_dunes_data::audio::MiscAudio::default(),
+    );
     // A loaded save's logic, loaded at the first frame; or an older save's
     // journal, run to its frame with the client's answers given again.
     let start = game_start(args);
@@ -2501,7 +2512,18 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
             .map_or(Default::default(), |v| v.borrow().filter_draw);
         shot.script_ticks = vec![(tick, frame.ctx.frame, filter)];
         shot.camera = pose;
-        shot.last_radar_event = audio.as_ref().and_then(|a| a.last_radar_event());
+        // The radar's events come from the logic's state whether or not
+        // audio plays (`Object::attemptDamage`, `ProductionUpdate`,
+        // `DozerAIUpdate`, `Object::onDie`).
+        radar_watch.0.observe(
+            frame.list,
+            frame.ctx,
+            frame.human,
+            &mut radar_watch.1,
+            &radar_watch.2,
+        );
+        shot.radar = radar_watch.0.take_radar_events();
+        shot.last_radar_event = radar_watch.0.last_radar_event();
         shot.events = events;
         shot.hint = hint;
         shot.tip = lock(&shared.mouseover).and_then(|id| {
@@ -6721,16 +6743,20 @@ impl ApplicationHandler for App {
         if let Some(mut latest) = latest {
             let events = std::mem::take(&mut latest.events);
             let built = std::mem::take(&mut latest.built);
+            let radar = std::mem::take(&mut latest.radar);
             let script = std::mem::take(&mut latest.script);
             let ticks = std::mem::take(&mut latest.script_ticks);
             let pose = latest.camera.take();
             self.latest = Some(latest);
             let now = self.latest.as_ref().map_or(0, |l| l.frame);
-            for (name, at) in built {
+            for (name, _) in built {
                 self.say("DOZER:ConstructionComplete", &[&name]);
-                let colours = radar::CONSTRUCTION_COLOURS;
-                let event = radar::Event::new(at, self.extent, now, 4.0, colours);
-                self.radar_events.push(event);
+            }
+            for (kind, at) in radar {
+                if let Some(colours) = kind.colours() {
+                    let event = radar::Event::new(at, self.extent, now, 4.0, colours);
+                    self.radar_events.push(event);
+                }
             }
             // `MAX_RADAR_EVENTS`; `Radar::update` retires the dead ones.
             self.radar_events.retain(|e| e.active(now));

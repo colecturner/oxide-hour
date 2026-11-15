@@ -647,6 +647,8 @@ impl AudioEngine {
             let notices = self
                 .eva_watch
                 .observe(list, ctx, local, &mut self.eva, misc);
+            // `play` draws the radar's events from its own watch.
+            self.eva_watch.take_radar_events();
             if audible {
                 sounds.notices = notices;
                 // `Eva::update`, after the logic's frame.
@@ -864,11 +866,6 @@ impl AudioEngine {
         if let Some(m) = &mut self.music {
             m.handle = handle;
         }
-    }
-
-    /// `Radar::getLastEventLoc` for the local player's radar events.
-    pub fn last_radar_event(&self) -> Option<[f32; 2]> {
-        self.eva_watch.last_radar_event()
     }
 
     /// `processFadingList`: each fading track a frame quieter, down to

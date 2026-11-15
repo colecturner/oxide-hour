@@ -169,11 +169,6 @@ impl PlayAudio {
         self.engine.update_volumes();
     }
 
-    /// `Radar::getLastEventLoc` for the local player.
-    pub fn last_radar_event(&self) -> Option<[f32; 2]> {
-        self.engine.last_radar_event()
-    }
-
     /// Stops the output and writes the WAV.
     pub fn finish(self) {
         if self.silent {

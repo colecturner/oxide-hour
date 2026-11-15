@@ -469,9 +469,6 @@ pub fn stealth_alpha(frame: u32) -> u8 {
     a.trunc() as i32 as u8
 }
 
-/// `radarColorLookupTable`'s `RADAR_EVENT_CONSTRUCTION` colours.
-pub const CONSTRUCTION_COLOURS: [[u8; 4]; 2] = [[128, 128, 255, 255], [128, 255, 255, 255]];
-
 /// `LOGICFRAMES_PER_SECOND`.
 const FRAMES_PER_SECOND: f32 = 30.0;
 
