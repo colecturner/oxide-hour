@@ -1469,7 +1469,8 @@ pub(crate) fn get_mass(list: &ObjectList, ctx: &NewObjectContext<'_>, object: us
         unreachable!("a physics module");
     };
     let mut mass = p.mass;
-    for rider in 0..list.objects.len() {
+    // The whole list in index order, skipping objects never held here.
+    for &rider in list.rider_candidates.candidates(object) {
         if list.objects[rider].contained_by == Some(object) {
             mass += get_mass(list, ctx, rider);
         }

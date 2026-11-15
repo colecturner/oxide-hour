@@ -903,7 +903,7 @@ pub(crate) fn add_to_contain(
         // container, and nothing else. The structure joins no list and
         // `onContaining` never runs, so it is not held or garrisoned.
         set_helix_portable_id(list, container, module, Some(list.objects[rider].id));
-        list.objects[rider].contained_by = Some(container);
+        list.set_contained_by(rider, Some(container));
         return Ok(());
     }
     if crate::sticky_bomb::stopped_by_booby_trap(list, ctx, container, rider)? {
@@ -990,6 +990,7 @@ fn on_contained_by(
     enclosing: bool,
 ) {
     let frame = ctx.frame;
+    list.set_contained_by(rider, Some(container));
     let object = &mut list.objects[rider];
     object.status |= OBJECT_STATUS_UNSELECTABLE;
     if enclosing {
@@ -997,7 +998,6 @@ fn on_contained_by(
     } else {
         object.status &= !OBJECT_STATUS_MASKED;
     }
-    object.contained_by = Some(container);
     object.contained_by_frame = frame;
     handle_partition_cell_maintenance(list, ctx, rider);
 }

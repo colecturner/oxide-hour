@@ -276,9 +276,9 @@ pub fn add_to_contain(
     state(list, object, module).need_to_update_rider_bones = true;
     position_rider(list, ctx, object, module, rider)?;
     let frame = ctx.frame;
+    list.set_contained_by(rider, Some(object));
     let o = &mut list.objects[rider];
     o.status |= crate::death::status_bit("UNSELECTABLE");
-    o.contained_by = Some(object);
     o.contained_by_frame = frame;
     crate::partition::handle_partition_cell_maintenance(list, ctx, rider);
     Ok(())

@@ -116,6 +116,8 @@ pub struct Object {
     /// `m_scriptStatus`, `ObjectScriptStatusBit`s.
     pub script_status: u32,
     /// `m_containedBy`, an index in the list, and `m_containedByFrame`.
+    /// Set it with [`ObjectList::set_contained_by`], which keeps
+    /// [`ObjectList::rider_candidates`] in step.
     pub contained_by: Option<usize>,
     pub contained_by_frame: u32,
     /// The experience tracker's `m_experienceSink`: the object given the
@@ -287,6 +289,9 @@ pub struct ObjectList {
     pub bridge_damage_states_changed: bool,
     /// The sleepy update heap of the listed objects' update modules.
     pub sleepy_updates: SleepyUpdates,
+    /// Every object each container ever held, for finding its riders
+    /// without walking the whole list.
+    pub rider_candidates: RiderIndex,
     /// `AutoDepositUpdate::getUpgradedSupplyBoost`'s function `static`
     /// once looked up (the mask of the upgrade it found, if any). The
     /// original's lasts for the process, not a game.
@@ -360,6 +365,7 @@ impl Default for ObjectList {
             bridges: Vec::new(),
             bridge_damage_states_changed: false,
             sleepy_updates: SleepyUpdates::default(),
+            rider_candidates: RiderIndex::default(),
             auto_deposit_boost_upgrade: None,
             morale_upgrades: None,
             money_crate_boost_upgrade: None,
@@ -375,10 +381,50 @@ impl Default for ObjectList {
     }
 }
 
+/// For each container index, the ascending indices of every object whose
+/// [`Object::contained_by`] has been set to it: a superset of its riders
+/// now, so a walk over these that checks `contained_by` visits exactly the
+/// riders a walk over the whole list would, in the same order. Derived
+/// data, so two lists compare equal whatever it holds.
+#[derive(Debug, Clone, Default)]
+pub struct RiderIndex(Vec<Vec<usize>>);
+
+impl PartialEq for RiderIndex {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl RiderIndex {
+    fn note(&mut self, container: usize, rider: usize) {
+        if self.0.len() <= container {
+            self.0.resize_with(container + 1, Vec::new);
+        }
+        let riders = &mut self.0[container];
+        if let Err(at) = riders.binary_search(&rider) {
+            riders.insert(at, rider);
+        }
+    }
+
+    /// Every object ever held by `container`, ascending.
+    pub fn candidates(&self, container: usize) -> &[usize] {
+        self.0.get(container).map_or(&[], Vec::as_slice)
+    }
+}
+
 impl ObjectList {
     /// The id-to-slot index, for the snapshot's fresh-load path.
     pub(crate) fn lookup_mut(&mut self) -> &mut BTreeMap<ObjectId, usize> {
         &mut self.lookup
+    }
+
+    /// Sets `rider`'s [`Object::contained_by`], noting it for
+    /// [`RiderIndex::candidates`].
+    pub fn set_contained_by(&mut self, rider: usize, container: Option<usize>) {
+        if let Some(container) = container {
+            self.rider_candidates.note(container, rider);
+        }
+        self.objects[rider].contained_by = container;
     }
 
     /// `allocateObjectID`: wraps as an unsigned int.
