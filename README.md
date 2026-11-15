@@ -254,7 +254,11 @@ the viewer's Multiplayer, then Network, then LAN lobby menus drive it. Two
 players on one network each run the viewer; the lobby listens on UDP 8086, so
 allow it through the firewall. The host refuses a joiner whose build or
 INI checksum differs. A logic CRC mismatch shows "DESYNC DETECTED AT FRAME N"
-on both peers; the game keeps running, as in retail. When every player runs
+on both peers. Under retail's profile the game keeps running, as in retail;
+under the Enhanced profile the peers resynchronise: the game pauses behind a
+"Resyncing..." banner while the host's logic snapshot is sent to the others
+and loaded, then carries on, and recovery gives up only after three failures
+in a row. When every player runs
 Iron Dunes the game plays the Enhanced network profile, which tolerates lag
 and lets a player whose viewer died rejoin; otherwise it plays retail's.
 [Playing with a friend](#playing-with-a-friend) walks through a game on a
