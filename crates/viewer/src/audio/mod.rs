@@ -618,6 +618,11 @@ impl AudioEngine {
         self.play_event_on(&event, Some(object.position), Some(object.id)) != 0
     }
 
+    /// `Eva::setShouldPlay` of a message by its name.
+    pub fn eva_should_play(&mut self, name: &str) {
+        self.eva.set_should_play(eva::message(name));
+    }
+
     /// Plays the frame's sounds. Call once per logic frame; with `audible`
     /// false it only keeps up with the state. The number started.
     pub fn observe(

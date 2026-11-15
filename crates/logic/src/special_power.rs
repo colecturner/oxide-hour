@@ -223,6 +223,35 @@ impl SpecialPowerTimer {
     }
 }
 
+impl SpecialPowerTimer {
+    /// `isReady` and `getReadyFrame` as `InGameUI`'s superweapon timers
+    /// read them. A shared timer not yet started reads as ready now, the
+    /// frame `getOrStartSpecialPowerReadyFrame` would start it at; the
+    /// interface does not start it.
+    pub fn public_timer(
+        &self,
+        power: &SpecialPowerTemplate,
+        player: Option<&Player>,
+        disabled: bool,
+        now: u32,
+    ) -> (bool, u32) {
+        if power.shared_synced_timer {
+            if let Some(player) = player {
+                let frame = player.special_power_ready_frame(&power.name).unwrap_or(now);
+                return (now >= frame, frame);
+            }
+        }
+        let ready = self.paused_count == 0 && now >= self.available_on_frame;
+        let frame = if self.paused_count > 0 || disabled {
+            self.available_on_frame
+                .wrapping_add(now.wrapping_sub(self.paused_on_frame))
+        } else {
+            self.available_on_frame
+        };
+        (ready, frame)
+    }
+}
+
 /// `SpecialPowerModule::onSpecialPowerCreation` and `setReadyFrame`, as
 /// `Player::addScience` wakes a power that needs the science: it is ready
 /// now.

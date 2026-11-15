@@ -350,6 +350,11 @@ struct Snapshot {
     /// order it went idle, with what a click on the idle worker button
     /// selects for it (the dozer, or its container) and where that is.
     idle_workers: Vec<IdleWorker>,
+    /// `InGameUI::postDraw`'s superweapon countdown lines.
+    superweapons: Vec<crate::superweapons::Row>,
+    /// `InGameUI`'s floating text (the cash a deposit, a hack or a
+    /// bounty pays), by world position.
+    floating: Vec<crate::world_text::WorldLabel>,
     anims: Arc<anim2d::Library>,
     /// `ScoreScreen.wnd` and its rows, once the game is over or quit.
     score_screen: Option<Arc<score::ScoreScreen>>,
@@ -799,6 +804,15 @@ struct Loaders {
     /// `InGameUI::m_idleWorkers` for the human, oldest first: `addIdleWorker`
     /// appends a dozer as it goes idle, `removeIdleWorker` drops it.
     idle_workers: Vec<ObjectId>,
+    /// `InGameUI::m_superweapons`.
+    superweapons: crate::superweapons::Superweapons,
+    /// `InGameUI::m_floatingTextList`, and the logic frame whose cash it
+    /// last took (a frame's snapshot can be taken twice).
+    floating: Option<crate::world_text::FloatingTexts>,
+    floating_frame: Option<u32>,
+    /// The superweapon-ready EVA lines the last snapshot raised, for the
+    /// next frame's `Eva::update`.
+    superweapon_eva: Vec<&'static str>,
     /// `GameData`'s selection flash and each drawable's flash.
     selection_flash: (f32, bool),
     flashes: HashMap<ObjectId, TintEnvelope>,
@@ -1203,6 +1217,47 @@ fn snapshot(
             })
         })
         .collect();
+    let superweapons = {
+        let local = ctx.players.players.get(frame.human);
+        let text = &loaders.text;
+        let shown = loaders.superweapons.update(
+            list,
+            ctx,
+            &|label| text.fetch_shown(label),
+            &|player, team| {
+                use crate::superweapons::ReadyOwner;
+                if player == frame.human {
+                    ReadyOwner::Own
+                } else if local
+                    .is_some_and(|p| p.get_relationship(ctx.teams, team) == Relationship::Enemies)
+                {
+                    ReadyOwner::Enemy
+                } else {
+                    ReadyOwner::Ally
+                }
+            },
+        );
+        for (kind, whose) in shown.ready {
+            if let Some(name) = crate::superweapons::ready_message(kind, whose) {
+                loaders.superweapon_eva.push(name);
+            }
+        }
+        shown.rows
+    };
+    // `addFloatingText` for the frame's cash, then `updateFloatingText`.
+    let floating = {
+        let text = &loaders.text;
+        let texts = loaders.floating.get_or_insert_with(|| {
+            crate::world_text::FloatingTexts::new(text.fetch(b"GUI:AddCash"))
+        });
+        if loaders.floating_frame != Some(ctx.frame) {
+            loaders.floating_frame = Some(ctx.frame);
+            texts.step(list, Some(frame.human), ctx.frame);
+        }
+        let mut labels = Vec::new();
+        texts.labels(&mut labels);
+        labels
+    };
     let mut selected: Vec<ObjectId> = list
         .selections
         .current(frame.human)
@@ -1471,6 +1526,8 @@ fn snapshot(
         power_bar,
         chrome,
         idle_workers,
+        superweapons,
+        floating,
         anims: loaders.anims.clone(),
         score_screen,
         exited,
@@ -2159,6 +2216,10 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
             .filter(|_| !args.replay_selects)
             .map(|_| None),
         idle_workers: Vec::new(),
+        superweapons: crate::superweapons::Superweapons::new(),
+        superweapon_eva: Vec::new(),
+        floating: None,
+        floating_frame: None,
         selection_flash: crate::watch3d::play_selection_flash(&mut fs),
         flashes: HashMap::new(),
         was_selected: HashSet::new(),
@@ -2534,6 +2595,9 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
         });
         if let Some(audio) = &mut audio {
             audio.script_sounds(&sounds, frame.human);
+            for name in loaders.superweapon_eva.drain(..) {
+                audio.eva_should_play(name);
+            }
             audio.frame(frame.list, frame.ctx, frame.human);
             if let Some(v) = &view {
                 v.borrow_mut().music = audio.music_status();
@@ -6130,6 +6194,12 @@ impl App {
             latest.frame,
             &latest.counters,
         );
+        // `drawFloatingText`.
+        crate::world_text::draw_labels(&mut frame, &latest.floating, view_proj, screen_wh);
+        // `postDraw`'s superweapon timers, unless a script hid them.
+        if self.script_ui.show_superweapons() {
+            crate::superweapons::draw(&mut frame, &latest.superweapons, screen_wh[0], screen_wh[1]);
+        }
         self.script_ui
             .draw_popup(&mut frame, screen_wh[0], screen_wh[1]);
         self.script_ui

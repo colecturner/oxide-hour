@@ -261,6 +261,8 @@ pub enum ScriptEvent {
     HideTimer(Vec<u8>),
     /// `showNamedTimerDisplay`.
     TimerDisplay(bool),
+    /// `setSuperweaponDisplayEnabledByScript`.
+    SuperweaponDisplay(bool),
     Fade {
         kind: FadeKind,
         min: f32,
@@ -521,6 +523,8 @@ pub fn resolve(
             }
             action::ENABLE_COUNTDOWN_TIMER_DISPLAY => Some(ScriptEvent::TimerDisplay(true)),
             action::DISABLE_COUNTDOWN_TIMER_DISPLAY => Some(ScriptEvent::TimerDisplay(false)),
+            action::ENABLE_SPECIAL_POWER_DISPLAY => Some(ScriptEvent::SuperweaponDisplay(true)),
+            action::DISABLE_SPECIAL_POWER_DISPLAY => Some(ScriptEvent::SuperweaponDisplay(false)),
             action::CAMERA_FADE_ADD
             | action::CAMERA_FADE_SUBTRACT
             | action::CAMERA_FADE_SATURATE
@@ -1722,6 +1726,8 @@ pub struct ScriptUi {
     caption: Option<Caption>,
     timers: BTreeMap<Vec<u8>, NamedTimer>,
     show_timers: bool,
+    /// `!m_superweaponHiddenByScript`.
+    show_superweapons: bool,
     fade: Option<Fade>,
     pub popup: Option<Popup>,
 }
@@ -1738,6 +1744,7 @@ impl Default for ScriptUi {
             caption: None,
             timers: BTreeMap::new(),
             show_timers: true,
+            show_superweapons: true,
             // `newMap`: a fade in from black.
             fade: Some(Fade {
                 kind: FadeKind::Multiply,
@@ -1853,6 +1860,7 @@ impl ScriptUi {
                 self.timers.remove(counter);
             }
             ScriptEvent::TimerDisplay(show) => self.show_timers = *show,
+            ScriptEvent::SuperweaponDisplay(show) => self.show_superweapons = *show,
             ScriptEvent::Fade {
                 kind,
                 min,
@@ -2030,6 +2038,12 @@ impl ScriptUi {
             frame.text(x - tw, y, TEXT_SCALE, &line, colour);
             y -= LINE_HEIGHT;
         }
+    }
+
+    /// The superweapon countdowns are shown
+    /// (`setSuperweaponDisplayEnabledByScript`).
+    pub fn show_superweapons(&self) -> bool {
+        self.show_superweapons
     }
 
     /// The popup message: a dark box with the text, until a click.

@@ -47,6 +47,7 @@ mod script_ui;
 mod setup;
 mod shadow;
 mod stealth_look;
+mod superweapons;
 mod terrain3d;
 mod trees;
 mod view_fx;

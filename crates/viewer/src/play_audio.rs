@@ -90,6 +90,12 @@ impl PlayAudio {
         self.engine.set_local_player(player);
     }
 
+    /// `Eva::setShouldPlay` from the interface (`InGameUI::postDraw`'s
+    /// superweapon timers).
+    pub fn eva_should_play(&mut self, name: &str) {
+        self.engine.eva_should_play(name);
+    }
+
     /// Once per logic frame, after it ran.
     pub fn frame(&mut self, list: &ObjectList, ctx: &NewObjectContext<'_>, _human: usize) {
         if self.silent {

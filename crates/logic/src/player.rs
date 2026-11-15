@@ -648,6 +648,15 @@ impl Player {
         }
     }
 
+    /// The shared ready frame of a power, if its timer started: what
+    /// `getOrStartSpecialPowerReadyFrame` reads, for the interface.
+    pub fn special_power_ready_frame(&self, name: &[u8]) -> Option<u32> {
+        self.special_power_ready_timers
+            .iter()
+            .find(|(timer, _)| timer == name)
+            .map(|t| t.1)
+    }
+
     /// `getOrStartSpecialPowerReadyFrame`: a timer not yet started is
     /// started, ready now.
     pub(crate) fn get_or_start_special_power_ready_frame(&mut self, name: &[u8], now: u32) -> u32 {
