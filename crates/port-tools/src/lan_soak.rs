@@ -420,7 +420,35 @@ fn play(
     rejoin: bool,
 ) -> io::Result<LanGameSummary> {
     let mut bot = crate::bot::Bot::new(crate::bot::BotConfig::default());
+    // A diagnostic: `IRON_DUNES_SOAK_EVENTS=1` prints this peer's network
+    // events (all but the disconnect screen's per-update countdown) with
+    // their wall time and frame.
+    let trace_events = std::env::var_os("IRON_DUNES_SOAK_EVENTS").is_some();
+    let started = Instant::now();
+    let slot = start.local_slot;
     let on_frame = |frame: &mut crate::lan_game::LanFrame| {
+        if trace_events {
+            for event in &frame.events {
+                use crate::lan_game::LanGameEvent;
+                use iron_dunes_net::connection_manager::NetEvent;
+                if matches!(
+                    event,
+                    LanGameEvent::Net(
+                        NetEvent::DisconnectPlayerTimeout { .. }
+                            | NetEvent::DisconnectPlayerName { .. }
+                            | NetEvent::DisconnectVotes { .. }
+                    )
+                ) {
+                    continue;
+                }
+                eprintln!(
+                    "event peer {slot}{} t {:.3} frame {} {event:?}",
+                    if rejoin { " (rejoined)" } else { "" },
+                    started.elapsed().as_secs_f64(),
+                    frame.live.ctx.frame
+                );
+            }
+        }
         if frame.idle {
             return Ok(true);
         }
