@@ -1567,17 +1567,15 @@ pub fn group_set_weapon_lock(
 
 /// `AIGroup::isIdle`: every member with an AI is idle or effectively dead;
 /// a null or AI-less member is skipped. The original returns the last
-/// member's `isIdle || dead`, which is the same answer.
+/// member's `isIdle || dead`, which is the same answer. The virtual
+/// `isIdle` answers as of the call ([`crate::ai::is_idle_now`]).
 pub fn group_is_idle(list: &ObjectList, group: &[usize]) -> bool {
     for &member in group {
         let o = &list.objects[member];
         let Some(module) = ai_at(list, member) else {
             continue;
         };
-        let ModuleState::Ai(state) = &o.modules[module].state else {
-            unreachable!("an AI module");
-        };
-        if !(state.is_idle() || o.effectively_dead) {
+        if !(crate::ai::is_idle_now(list, member, module) || o.effectively_dead) {
             return false;
         }
     }

@@ -929,32 +929,30 @@ pub(crate) fn set_sequential_timer(
     }
 }
 
-/// `AIGroup::isIdle` of a team: each member with an AI idle or dead.
-fn team_is_idle(list: &ObjectList, ctx: &NewObjectContext<'_>, team: usize) -> bool {
-    ctx.teams.teams[team].members.iter().all(|&member| {
-        let o = &list.objects[member];
-        o.effectively_dead
-            || o.modules
-                .iter()
-                .rev()
-                .find_map(|m| match &m.state {
-                    crate::module::ModuleState::Ai(ai) => Some(ai),
-                    _ => None,
-                })
-                .is_none_or(|ai| ai.is_idle())
-    })
-}
-
-/// `getAIUpdateInterface`, and whether it is idle.
-fn object_ai_is_idle(list: &ObjectList, object: usize) -> Option<bool> {
+/// The last AI module of an object (`getAIUpdateInterface`).
+fn last_ai_module(list: &ObjectList, object: usize) -> Option<usize> {
     list.objects[object]
         .modules
         .iter()
-        .rev()
-        .find_map(|m| match &m.state {
-            crate::module::ModuleState::Ai(ai) => Some(ai.is_idle()),
-            _ => None,
-        })
+        .rposition(|m| matches!(m.state, crate::module::ModuleState::Ai(_)))
+}
+
+/// `AIGroup::isIdle` of a team: each member with an AI idle or dead. The
+/// virtual `isIdle` answers as of the call: a landed Chinook whose riders
+/// were told to stop entering since its own update is idle at once
+/// (`ChinookAIUpdate::isIdle` asks `hasObjectsWantingToEnterOrExit`).
+fn team_is_idle(list: &ObjectList, ctx: &NewObjectContext<'_>, team: usize) -> bool {
+    ctx.teams.teams[team].members.iter().all(|&member| {
+        list.objects[member].effectively_dead
+            || last_ai_module(list, member)
+                .is_none_or(|module| crate::ai::is_idle_now(list, member, module))
+    })
+}
+
+/// `getAIUpdateInterface`, and whether it is idle (as of now, as
+/// [`team_is_idle`]).
+fn object_ai_is_idle(list: &ObjectList, object: usize) -> Option<bool> {
+    last_ai_module(list, object).map(|module| crate::ai::is_idle_now(list, object, module))
 }
 
 /// `AIGroup::isGroupAiDead` of a team. A group holds only members with an AI,
