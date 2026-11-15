@@ -1219,6 +1219,13 @@ impl Ui {
                 Some(image) if !b.enabled && !b.owned => {
                     frame.image_grayscale(image, bx, by, bw, bh)
                 }
+                // `W3DGadgetPushButtonImageDraw`: a disabled button
+                // `WIN_STATUS_ALWAYS_COLOR` keeps its colour at 0x90 of
+                // each channel (`colorMultiplier = 0xff909090`).
+                Some(image) if !b.enabled => {
+                    let c = 144.0 / 255.0;
+                    frame.image(image, bx, by, bw, bh, [c, c, c, 1.0])
+                }
                 Some(image) => frame.image(image, bx, by, bw, bh, [1.0; 4]),
                 None => frame.text(bx + 2.0, by + 2.0, 1.0, &fit(&b.label, 9), [0.9; 4]),
             }

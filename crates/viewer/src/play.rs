@@ -5949,7 +5949,17 @@ impl App {
                 .generals
                 .as_ref()
                 .is_some_and(|g| self.generals.star.update(g.rank, g.points, latest.frame));
-            chrome.draw_top_buttons(&mut frame, sw, sh, general_lit);
+            // `GadgetButtonSetHiliteImage`: the button shows
+            // `GeneralButtonHightlited` while the mouse is over it too.
+            let [cx, cy] = self.cursor;
+            let general_hover = latest
+                .generals
+                .as_ref()
+                .is_some_and(|g| g.purchase.is_some())
+                && chrome
+                    .rect("ButtonGeneral", sw, sh)
+                    .is_some_and(|[x, y, w, h]| cx >= x && cx < x + w && cy >= y && cy < y + h);
+            chrome.draw_top_buttons(&mut frame, sw, sh, general_lit || general_hover);
             // `MoneyDisplay`: `GUI:ControlBarMoneyDisplay` centred in the
             // window, white with a black drop.
             if let Some([x, y, w, h]) = chrome.rect("MoneyDisplay", sw, sh) {
