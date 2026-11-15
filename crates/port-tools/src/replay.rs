@@ -898,6 +898,20 @@ pub fn run_replay_file(
 
 /// The `MapCache` key a replay map resolves to, for callers that want to
 /// check metadata before running. Kept public so the CLI can report it.
+/// `ParseAsciiStringToGameInfo` of a replay's options with the loaded
+/// `MultiplayerColor` and `PlayerTemplate` store sizes, as retail parses it.
+pub fn replay_game_info(options: &[u8], data: &iron_dunes_data::GameData) -> Option<GameInfo> {
+    let limits = iron_dunes_formats::game_info::GameInfoLimits {
+        num_colors: data.multiplayer.colors.len() as i32,
+        player_template_count: data.player_templates.templates.len() as i32,
+    };
+    iron_dunes_formats::game_info::parse_ascii_string_to_game_info_with(
+        options,
+        limits,
+        &iron_dunes_formats::game_info::GameInfoPaths::default(),
+    )
+}
+
 pub fn replay_map_key(game_info: &GameInfo) -> Option<Vec<u8>> {
     portable_map_path_to_real_map_path(&game_info.map, USER_MAP_DIR)
 }

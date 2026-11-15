@@ -32,7 +32,9 @@
 //! `GameInfoToAsciiString` writes them (`GameInfo.cpp:914`).
 //!
 //! Faction names are `PlayerTemplate` names (`FactionAmerica`,
-//! `FactionGLAToxinGeneral`, ...). `--frames` is the last frame; the run
+//! `FactionGLAToxinGeneral`, ...). `--faction observer` seats the human as
+//! an observer (`PLAYERTEMPLATE_OBSERVER`) who sends nothing, for a game of
+//! computers alone. `--frames` is the last frame; the run
 //! stops a second after the game is decided.
 
 use iron_dunes_formats::game_info::{
@@ -234,9 +236,18 @@ fn craft(args: &Args) -> Result<String, String> {
     let paths = InstallPaths::from_env().map_err(|e| e.to_string())?;
     let bytes = std::fs::read(&args.template).map_err(|e| e.to_string())?;
     let template = parse_replay_strict(&bytes).map_err(|e| e.to_string())?;
-    let mut names: Vec<&str> = vec![&args.faction, &args.ai_faction];
+    let observer = args.faction.eq_ignore_ascii_case("observer");
+    let mut names: Vec<&str> = vec![if observer {
+        "FactionAmerica"
+    } else {
+        &args.faction
+    }];
+    names.push(&args.ai_faction);
     names.extend(args.extra.iter().map(|e| e.1.as_str()));
-    let (indices, limits) = template_indices(&paths, &names)?;
+    let (mut indices, limits) = template_indices(&paths, &names)?;
+    if observer {
+        indices[0] = iron_dunes_formats::game_info::PLAYERTEMPLATE_OBSERVER;
+    }
     // Human: name, IP, port, accepted and has-map, color, template, start
     // position, team, NAT behaviour; computer: difficulty, color, template,
     // start position, team (`GameInfo.cpp:940-985`).
@@ -296,7 +307,7 @@ fn craft(args: &Args) -> Result<String, String> {
         // A defeated bot stops playing, but the computers play on (to the
         // frame limit) until one alliance is left.
         let players = &frame.ctx.players;
-        if outcome == "undecided" && players.is_defeated[frame.human] {
+        if !observer && outcome == "undecided" && players.is_defeated[frame.human] {
             outcome = "defeat";
         }
         if end == args.frames && players.single_alliance_remaining {
@@ -308,7 +319,7 @@ fn craft(args: &Args) -> Result<String, String> {
         if now >= end {
             return Ok(false);
         }
-        if now >= args.start_frame && outcome == "undecided" {
+        if !observer && now >= args.start_frame && outcome == "undecided" {
             bot.think(frame)?;
         }
         if now.is_multiple_of(5000) {
