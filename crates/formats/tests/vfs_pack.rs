@@ -27,7 +27,8 @@ fn archive(files: &[(&[u8], &[u8])]) -> Vec<u8> {
 }
 
 fn scratch(name: &str) -> PathBuf {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("pack-{name}"));
+    let dir =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("pack-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir
@@ -95,6 +96,16 @@ fn install(root: &Path) -> (PathBuf, PathBuf, ModDir) {
     (game, base, mod_dir)
 }
 
+/// The mod of [`install`] again, as a second file system needs its own.
+fn mod_dir_again(root: &Path) -> ModDir {
+    let mut mod_dir = ModDir::new(root.join("Mod"));
+    mod_dir.add_file_map(
+        b"!Mod_ini.gib > !Mod_ini.big\r\n\
+          Data\\Scripts\\SkirmishScripts.scb > Data\\Scripts\\SkirmishScripts.bcs\r\n",
+    );
+    mod_dir
+}
+
 const NAMES: &[&[u8]] = &[
     b"Data\\INI\\a.ini",
     b"data/ini/B.INI",
@@ -138,7 +149,32 @@ fn a_pack_reads_and_lists_as_the_installation_does() {
         stats.stored, 7,
         "WindowZH's a.ini and INIZH's b.ini (under the mod's) are not stored"
     );
-    fs::write(&pack_path, out.into_inner()).unwrap();
+    let bytes = out.into_inner();
+    // No host path goes into a pack: the archives are named below their
+    // roots, and nothing names the directories they were read from.
+    let host = root.to_string_lossy().into_owned();
+    assert!(!bytes.windows(host.len()).any(|w| w == host.as_bytes()));
+    for tagged in [
+        &b"mod0:!Mod_ini.gib"[..],
+        b"game:INIZH.big",
+        b"game:WindowZH.big",
+        b"base:INI.big",
+    ] {
+        assert!(
+            bytes.windows(tagged.len()).any(|w| w == tagged),
+            "{}",
+            String::from_utf8_lossy(tagged)
+        );
+    }
+    fs::write(&pack_path, bytes).unwrap();
+    // A pack beside the installation is never taken in as one of its files.
+    fs::copy(&pack_path, game.join("Data").join("old.idpk")).unwrap();
+    let mut beside = Cursor::new(Vec::new());
+    FileSystem::open_with_mods(&game, &[mod_dir_again(&root)], Some(&base))
+        .unwrap()
+        .write_pack(&mut beside, &[])
+        .unwrap();
+    assert_eq!(beside.into_inner(), fs::read(&pack_path).unwrap());
 
     let mut pack = FileSystem::open_pack(&pack_path).unwrap();
     assert!(pack.is_pack());
@@ -170,7 +206,12 @@ fn a_pack_reads_and_lists_as_the_installation_does() {
     }
     // A shadowed record keeps its directory entry but has no payload:
     // WindowZH.big mounts third, after !Mod_ini.big and INIZH.big.
-    assert!(pack.archives().nth(2).unwrap().ends_with("WindowZH.big"));
+    assert!(pack
+        .archives()
+        .nth(2)
+        .unwrap()
+        .to_string_lossy()
+        .ends_with("!game:WindowZH.big"));
     let mut sink = Vec::new();
     assert!(pack.copy_archive_entry(2, 0, &mut sink).is_err());
     assert_eq!(pack.copy_archive_entry(2, 1, &mut sink).unwrap(), 4);

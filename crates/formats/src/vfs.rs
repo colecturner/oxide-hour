@@ -733,6 +733,8 @@ impl Mounted {
 /// Nothing here writes to an installation.
 pub struct FileSystem {
     game_dir: PathBuf,
+    /// The base Generals directory whose archives follow the game's.
+    base_dir: Option<PathBuf>,
     /// Mod roots searched for loose files before `game_dir`, in mod order.
     mod_dirs: Vec<PathBuf>,
     renames: Renames,
@@ -773,6 +775,7 @@ impl FileSystem {
     ) -> io::Result<Self> {
         let mut system = Self {
             game_dir: game_dir.to_path_buf(),
+            base_dir: base_game_dir.map(Path::to_path_buf),
             mod_dirs: mods.iter().map(|m| m.root.clone()).collect(),
             renames: Renames::default(),
             user_data_root: None,

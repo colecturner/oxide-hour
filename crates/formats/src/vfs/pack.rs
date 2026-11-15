@@ -54,7 +54,7 @@ const UNSTORED: u64 = u64::MAX;
 const MAX_INDEX_BYTES: u64 = 256 * 1024 * 1024;
 /// Loose files a pack never takes: archives (mounted as archives already)
 /// and programs.
-const SKIPPED_LOOSE_EXTENSIONS: [&[u8]; 4] = [b".big", b".gib", b".exe", b".dll"];
+const SKIPPED_LOOSE_EXTENSIONS: [&[u8]; 5] = [b".big", b".gib", b".exe", b".dll", b".idpk"];
 
 fn invalid(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.into())
@@ -300,6 +300,7 @@ impl FileSystem {
         };
         let mut system = Self {
             game_dir: PathBuf::new(),
+            base_dir: None,
             mod_dirs: Vec::new(),
             renames: Renames::default(),
             user_data_root: None,
@@ -358,6 +359,39 @@ impl FileSystem {
             by_key,
         });
         Ok(system)
+    }
+
+    /// An archive's path as a pack records it: `<root>:<path below it>`,
+    /// with `/` between parts, the root `mod<n>` (the n-th mod), `base` or
+    /// `game`, the deepest that holds it; `other:<file name>` outside them
+    /// all. A pack never holds a host path, which would name the user.
+    fn tagged_archive_path(&self, path: &Path) -> Vec<u8> {
+        let mut roots: Vec<(String, &Path)> = self
+            .mod_dirs
+            .iter()
+            .enumerate()
+            .map(|(i, dir)| (format!("mod{i}"), dir.as_path()))
+            .collect();
+        if let Some(base) = &self.base_dir {
+            roots.push(("base".into(), base));
+        }
+        roots.push(("game".into(), &self.game_dir));
+        let best = roots
+            .iter()
+            .filter(|(_, root)| !root.as_os_str().is_empty())
+            .filter_map(|(tag, root)| Some((tag, root, path.strip_prefix(root).ok()?)))
+            .max_by_key(|(_, root, _)| root.components().count());
+        let (tag, below) = match best {
+            Some((tag, _, below)) => (tag.as_str(), below.to_path_buf()),
+            None => ("other", PathBuf::from(path.file_name().unwrap_or_default())),
+        };
+        let parts: Vec<&[u8]> = below
+            .components()
+            .map(|part| name_bytes(part.as_os_str()))
+            .collect();
+        let mut tagged = format!("{tag}:").into_bytes();
+        tagged.extend_from_slice(&parts.join(&b'/'));
+        tagged
     }
 
     /// The loose files this file system's lookups can reach, as
@@ -454,7 +488,7 @@ impl FileSystem {
             // A repacked pack keeps the paths its source recorded.
             let original = match &mounted.backing {
                 Backing::Pack { original, .. } => original.clone(),
-                Backing::Big(_) => name_bytes(mounted.path.as_os_str()).to_vec(),
+                Backing::Big(_) => self.tagged_archive_path(&mounted.path),
             };
             put_bytes(&mut index, &original)?;
             index.push(u8::from(mounted.overwrite));
