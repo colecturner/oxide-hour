@@ -18,6 +18,7 @@ use iron_dunes_tools::headless::{
     run_campaign_game, run_skirmish, CampaignGame, InstallPaths, LiveFrame, ScenarioOptions, Seat,
     SkirmishOptions,
 };
+use iron_dunes_tools::logic_snapshot::LogicSnapshot;
 use iron_dunes_tools::replay::{run_replay_file, LiveSeat, ReplayOptions};
 use iron_dunes_tools::save_game::CampaignBlock;
 use std::collections::BTreeSet;
@@ -812,7 +813,38 @@ fn a_skirmish_loads_into_another_game() -> io::Result<()> {
                     frame.list.iter_list().count(),
                     frame.list.objects.len()
                 );
-                load_saved(frame, &saved)?;
+                if load_at > SAVE {
+                    load_saved(frame, &saved)?;
+                } else {
+                    // Through the LAN recovery's adapter: a bad snapshot
+                    // leaves the game as it was, and the real one gives
+                    // the saved game's CRC before the frame runs.
+                    let mut live = LogicSnapshot {
+                        list: frame.list,
+                        ctx: frame.ctx,
+                        triggers: frame.triggers,
+                        waypoints: frame.waypoints,
+                        ai_overrides: &[],
+                    };
+                    let crc_before = live.crc();
+                    let mut bad = saved.bytes.clone();
+                    bad.truncate(bad.len() / 2);
+                    assert!(live.restore(SAVE, &bad).is_err());
+                    assert_eq!(live.crc(), crc_before, "a failed restore changed the game");
+                    assert!(live.restore(SAVE + 1, &saved.bytes).is_err());
+                    assert_eq!(
+                        live.crc(),
+                        crc_before,
+                        "a wrong-frame restore changed the game"
+                    );
+                    live.restore(SAVE, &saved.bytes)?;
+                    assert_eq!(live.crc(), straight[0].1, "the restored game's CRC");
+                    assert_eq!(
+                        live.capture(SAVE),
+                        saved.bytes,
+                        "the restored game captures the same"
+                    );
+                }
                 bot = saved.bot.clone();
                 done = true;
             }
