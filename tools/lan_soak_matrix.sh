@@ -11,7 +11,10 @@
 # OUT_DIR/<name>.txt; OUT_DIR/summary.txt collects the SOAK lines and ends
 # with MATRIX DONE. Needs IRON_DUNES_INSTALL (and IRON_DUNES_BASE_INSTALL)
 # and IRON_DUNES_TOOLS (default target/release/iron-dunes-tools). A run's
-# exit status is in its file's last line.
+# exit status is in its file's last line. Runs use loopback addresses
+# 127.0.N.x from N = IRON_DUNES_SOAK_IP_BASE (default 70) up, one N per run,
+# so two matrices side by side need bases at least 40 apart. Each run's seed
+# depends on its place in the list only, so matrices compare run for run.
 set -u
 OUT=${1:?usage: tools/lan_soak_matrix.sh OUT_DIR [FRAMES] [PARALLEL]}
 FRAMES=${2:-9000}
@@ -43,18 +46,20 @@ if [ -n "${IRON_DUNES_SW_DIR:-}" ]; then
   runs+=("sw-p4-bad-kill|--peers 4 --profile bad --kill 1@$KILL --mod-dir $IRON_DUNES_SW_DIR")
 fi
 
-base=70
+base=${IRON_DUNES_SOAK_IP_BASE:-70}
+seed=70
 for run in "${runs[@]}"; do
   name=${run%%|*}
   args=${run#*|}
   while [ "$(jobs -rp | wc -l)" -ge "$PARALLEL" ]; do sleep 2; done
   (
     # shellcheck disable=SC2086
-    "$TOOLS" lan-soak --frames "$FRAMES" --ip-base "$base" --seed $((base * 7919)) $args \
+    "$TOOLS" lan-soak --frames "$FRAMES" --ip-base "$base" --seed $((seed * 7919)) $args \
       > "$OUT/$name.txt" 2>&1
     echo "exit $?" >> "$OUT/$name.txt"
   ) &
   base=$((base + 1))
+  seed=$((seed + 1))
 done
 wait
 {
