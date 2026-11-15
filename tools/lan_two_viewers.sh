@@ -61,6 +61,10 @@
 #   LAN_DIRECT=1: both viewers send no broadcasts (--lan-no-broadcast) and
 #   meet through Direct Connect (--lan-auto-direct): the host hosts there
 #   and the joiner joins 127.0.0.1 by address.
+#   LAN_NET_OVERLAY=1: both viewers show the in-game network panel (F11,
+#   IRON_DUNES_NET_OVERLAY); LAN_NET_OVERLAY_SHOT=frame also saves each
+#   side's window with the panel to $OUT/<tag>-net-overlay.png at that frame
+#   (IRON_DUNES_NET_OVERLAY_SHOT).
 #
 #   LAN_OBSERVER=1 LAN_CASH=50000 LAN_SUPERWEAPONS=1 \
 #     tools/lan_two_viewers.sh target/lan-obs 6000 "Tournament Island"
@@ -84,6 +88,7 @@ AI=${LAN_AI:-none}; CHAT=${LAN_CHAT:-gl hf}
 KILL_AT=${LAN_KILL_JOIN_AT:-}; RETAIL=${LAN_RETAIL:-0}
 CASH=${LAN_CASH:-}; SUPERWEAPONS=${LAN_SUPERWEAPONS:-0}; OBSERVER=${LAN_OBSERVER:-0}
 SURRENDER_AT=${LAN_SURRENDER_AT:-}; DIRECT=${LAN_DIRECT:-0}
+NET_OVERLAY=${LAN_NET_OVERLAY:-0}; NET_OVERLAY_SHOT=${LAN_NET_OVERLAY_SHOT:-}
 ROLES=(host join); [ "$OBSERVER" != 0 ] && ROLES+=(obs)
 if [ -n "$KILL_AT" ] && [ "$RETAIL" != 0 ]; then
   echo "LAN_KILL_JOIN_AT needs the enhanced profile (rejoin); unset LAN_RETAIL"; exit 1
@@ -121,7 +126,10 @@ run() { # tag (host or join) auto-role ip name bot-level [more flags]
     extra+=(--lan-no-broadcast --lan-auto-direct)
     [ "$tag" != host ] && extra+=(127.0.0.1)
   fi
-  IRON_DUNES_CONFIG_DIR="$OUT/config-$tag" \
+  local overlay=()
+  [ "$NET_OVERLAY" != 0 ] && overlay+=(IRON_DUNES_NET_OVERLAY=1)
+  [ -n "$NET_OVERLAY_SHOT" ] && overlay+=("IRON_DUNES_NET_OVERLAY_SHOT=$NET_OVERLAY_SHOT:$OUT/$tag-net-overlay.png")
+  env "${overlay[@]}" IRON_DUNES_CONFIG_DIR="$OUT/config-$tag" \
   timeout -k 10 "$TIMEOUT" "${WRAP[@]}" "$BIN" play --no-audio --no-music \
     --lan-loopback --lan-ip "$ip" --lan-name "$name" --lan-window 640x400 \
     --lan-auto "$role" "${bot[@]}" "${extra[@]}" --lan-auto-map "$MAP" \

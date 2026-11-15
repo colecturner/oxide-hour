@@ -186,6 +186,12 @@ impl Connection {
         self.frame_grouping
     }
 
+    /// `m_numRetries`: commands resent since the retry window last
+    /// restarted (every ten seconds, at a send; `doRetryMetrics`).
+    pub fn num_retries(&self) -> i32 {
+        self.num_retries
+    }
+
     /// `m_averageLatency`: the ack round trip average, in milliseconds.
     pub fn average_latency(&self) -> f32 {
         self.average_latency

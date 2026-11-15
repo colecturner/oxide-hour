@@ -15,7 +15,8 @@ Usage:
   iron-dunes-tools ini-crc <game dir> [base game dir]
   iron-dunes-tools object-coverage <game dir> [base game dir]
   iron-dunes-tools replay <replay.rep> [--crc-dump <dir>] [--rng-log <file>] [--until <frame>]
-  iron-dunes-tools lan-selftest [frames] [--perturb <peer 0|1> <frame>] [--surrender <peer 0|1> <frame>]
+  iron-dunes-tools lan-selftest [frames] [--perturb <peer 0|1> <frame>] [--surrender <peer 0|1> <frame>] [--replays <dir>]
+  iron-dunes-tools desync-diff <reportA> <reportB>
   iron-dunes-tools lan-soak [frames] [--humans 2-4] [--profile retail|enhanced] [--report <file>]
   iron-dunes-tools lan-doctor [--lan-ip A.B.C.D] [--listen <seconds>]
   (IRON_DUNES_INSTALL names the game; --until is inclusive)
@@ -29,7 +30,12 @@ community build's frame:index text format. replay --rng-log writes every
 game-logic random draw in the community build's DEBUG_RANDOM_LOGIC format.
 lan-selftest runs two bot-driven LAN peers over 127.0.0.1/127.0.0.2:8088 in
 lockstep and compares their CRCs and commands (default 10000 frames);
---surrender has that peer surrender on that frame, which ends the game.
+--surrender has that peer surrender on that frame, which ends the game;
+--replays records each peer's replay (and desync report) in <dir>/peer<N>.
+Every LAN game records LastReplay.rep and a LAN_<date>_<time>_<map>.rep
+copy in the replay directory, and on a desync writes a report beside them.
+desync-diff compares two peers' desync reports: the first object (ID and
+template) and field whose CRC dump differs, and how many differ.
 lan-soak runs bot-driven human peers and brutal computers (four players)
 over a lossy simulated link, for each network profile (default 30000
 frames, both profiles), and reports sync, stalls and frame rate.
@@ -275,6 +281,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     let peer = rest.next().ok_or(USAGE)?.parse::<usize>()?;
                     let frame = rest.next().ok_or(USAGE)?.parse::<u32>()?;
                     test.perturb = Some((peer.min(1), frame));
+                } else if arg == "--replays" {
+                    test.options.replay_dir = Some(rest.next().ok_or(USAGE)?.into());
                 } else if arg == "--surrender" {
                     let peer = rest.next().ok_or(USAGE)?.parse::<usize>()?;
                     let frame = rest.next().ok_or(USAGE)?.parse::<u32>()?;
@@ -315,6 +323,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             if !ok {
                 return Err("lan-selftest failed".into());
             }
+        }
+        Some("desync-diff") if args.len() == 3 => {
+            use iron_dunes_tools::desync_report::{diff_text, DesyncReport};
+            let a = DesyncReport::parse(&std::fs::read_to_string(&args[1])?)?;
+            let b = DesyncReport::parse(&std::fs::read_to_string(&args[2])?)?;
+            write!(stdout, "{}", diff_text(&a, &b))?;
         }
         Some("lan-soak") => {
             use iron_dunes_net::profile::NetProfile;

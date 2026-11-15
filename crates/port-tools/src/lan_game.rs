@@ -52,6 +52,20 @@
 //!   game address and records the execution frame of every CRC it sends;
 //!   [`rejoin_lan_game_with`] is the returning side.
 //! - [`LanGameOptions::link`] simulates a bad link, for tests.
+//! - A desync writes a [`crate::desync_report`] into
+//!   [`LanGameOptions::replay_dir`]: the failed validation and the CRC dump
+//!   of the CRC frame our compared CRC came from. The loop builds that dump
+//!   on every CRC frame and keeps the last three.
+//!
+//! ## The replay
+//!
+//! As retail's `RecorderClass` does, the game is recorded as it runs into
+//! [`LanGameOptions::replay_dir`] ([`crate::lan_replay`]): every
+//! network-range command the logic executes (the logic CRCs included) on
+//! the frame it executes, then `MSG_CLEAR_GAME_DATA` when the game ends
+//! (quit, exit or game over; not after a logic error), with the header's
+//! desync and disconnect flags set as they happen. The recording is
+//! finished on every exit path, an error included.
 //!
 //! ## The end of a game
 //!
@@ -77,6 +91,7 @@ use iron_dunes_logic::command_list::{
 };
 use iron_dunes_logic::dispatch::misc::{NetworkCrc, NetworkCrcCheck};
 use iron_dunes_logic::frame::{update_network_frame, FrameHooks, LogicCrc};
+use iron_dunes_logic::logic_crc::{set_crc_debug, take_crc_debug, CrcDebug};
 use iron_dunes_logic::player::GameMode;
 use iron_dunes_net::command::{GameMessage as NetMessage, NetLocalStatus};
 use iron_dunes_net::connection_manager::NetEvent;
@@ -115,7 +130,7 @@ pub const STALL_THRESHOLD: Duration = Duration::from_millis(100);
 const MSG_SELF_DESTRUCT: i32 = iron_dunes_net::network::MSG_SELF_DESTRUCT;
 
 /// Knobs for [`run_lan_game_with`].
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct LanGameOptions {
     /// `TheGlobalData`'s network timing values.
     pub timing: NetworkTiming,
@@ -134,9 +149,18 @@ pub struct LanGameOptions {
     /// A test knob: received game packets pass through this simulated
     /// link (on the network's clock).
     pub link: Option<LinkSpec>,
+    /// A test knob: varies the link's random loss, jitter and bursts (each
+    /// peer's stream is also seeded by its slot); 0 is the original stream.
+    pub link_seed: u64,
     /// This build's `(exe_crc, ini_crc)` ([`lan_checksums`]): a rejoin
     /// request must carry the same.
     pub build_checksums: (u32, u32),
+    /// Retail's `getReplayDir`: the game is recorded here as
+    /// [`crate::lan_replay::LAST_REPLAY_FILE`] (and a timestamped copy), and
+    /// a desync writes its [`crate::desync_report`] here. `None` records
+    /// nothing. The default is [`crate::lan_replay::default_replay_dir`],
+    /// `<user data>/Replays`.
+    pub replay_dir: Option<std::path::PathBuf>,
 }
 
 impl Default for LanGameOptions {
@@ -147,7 +171,9 @@ impl Default for LanGameOptions {
             idle_sleep: Duration::from_millis(1),
             clock_scale: 1,
             link: None,
+            link_seed: 0,
             build_checksums: (0, 0),
+            replay_dir: crate::lan_replay::default_replay_dir(),
         }
     }
 }
@@ -259,6 +285,14 @@ pub struct LanGameSummary {
     pub waited: Duration,
     /// Network-clock time from the first logic frame to the end.
     pub game_time: Duration,
+    /// The game's replay: the timestamped copy of
+    /// [`crate::lan_replay::LAST_REPLAY_FILE`] in
+    /// [`LanGameOptions::replay_dir`], once finished.
+    pub replay: Option<std::path::PathBuf>,
+    /// The desync report ([`crate::desync_report`]) this peer wrote.
+    pub desync_report: Option<std::path::PathBuf>,
+    /// A replay or report that could not be written.
+    pub record_error: Option<String>,
 }
 
 impl LanGameSummary {
@@ -551,7 +585,7 @@ where
         network.set_incoming_filter(Some(link_filter(
             spec,
             link_clock,
-            0x11d0_0000 + local_slot as u64,
+            0x11d0_0000 + local_slot as u64 + (options.link_seed << 8),
         )));
     }
     network.parse_user_list(game, local_slot);
@@ -589,6 +623,9 @@ where
             stalls: Vec::new(),
             waited: Duration::ZERO,
             game_time: Duration::ZERO,
+            replay: None,
+            desync_report: None,
+            record_error: None,
         };
         // `"player{slot}"` for every slot, and the opponent: the first
         // other occupied, non-observer slot.
@@ -618,6 +655,28 @@ where
         if summary.stop.is_some() {
             return Ok(summary);
         }
+        // `RecorderClass::startRecording` on `MSG_NEW_GAME` (a rejoin
+        // records too, its catch-up included).
+        let mut recorder = match &options.replay_dir {
+            Some(dir) => {
+                let setup = crate::lan_replay::RecordingSetup {
+                    game: game_info.clone(),
+                    local_slot: local_slot as i32,
+                    checksums: options.build_checksums,
+                    replay_name: crate::lan_replay::last_replay_name(paths),
+                };
+                match crate::lan_replay::LanRecorder::start(dir, &setup) {
+                    Ok(recorder) => Some(recorder),
+                    Err(error) => {
+                        summary.record_error = Some(format!("{}: {error}", dir.display()));
+                        None
+                    }
+                }
+            }
+            None => None,
+        };
+        // The CRC dumps of the last few CRC frames, for a desync report.
+        let mut dumps: std::collections::VecDeque<CrcDebug> = std::collections::VecDeque::new();
 
         let mut events = Vec::new();
         if catch_up.is_none() {
@@ -695,7 +754,9 @@ where
                     // ask again.
                     commands.reset();
                     network.liteupdate(started.ctx.frame, now());
-                    events.extend(network.take_events().into_iter().map(LanGameEvent::Net));
+                    let new = network.take_events();
+                    note_disconnects(&mut recorder, &mut summary.record_error, &new);
+                    events.extend(new.into_iter().map(LanGameEvent::Net));
                     std::thread::sleep(options.idle_sleep);
                     need_client_frame = true;
                     continue;
@@ -775,7 +836,9 @@ where
                         }
                     }
                 }
-                events.extend(network.take_events().into_iter().map(LanGameEvent::Net));
+                let new = network.take_events();
+                note_disconnects(&mut recorder, &mut summary.record_error, &new);
+                events.extend(new.into_iter().map(LanGameEvent::Net));
                 if network
                     .take_stream_messages()
                     .iter()
@@ -800,6 +863,7 @@ where
                                 map_name: started.map_name.as_bytes(),
                                 map_file: started.map_file,
                                 triggers: started.triggers,
+                                waypoints: started.waypoints,
                                 commands: &mut commands,
                                 human,
                                 computer,
@@ -843,6 +907,15 @@ where
                 commands.append(logic_message(message));
                 summary.executed.push((logic_frame, message.clone()));
             }
+            // `RecorderClass::updateRecord`: what the logic runs this frame.
+            if !relayed.is_empty() {
+                with_recorder(&mut recorder, &mut summary.record_error, |r| {
+                    for message in &relayed {
+                        r.record(logic_frame, message)?;
+                    }
+                    r.flush()
+                });
+            }
             for slot in 0..MAX_SLOTS {
                 net_crc.slot_names[slot] = network.player_name(slot as u32);
                 net_crc.slot_connected[slot] = network.is_player_connected(slot as u32);
@@ -866,7 +939,25 @@ where
                 crc: Some(&mut crc),
                 ai_overrides: started.ai_overrides,
             };
+            // A CRC frame's dump, kept for a desync report.
+            let dump = options.replay_dir.is_some()
+                && logic_frame != 0
+                && logic_frame.is_multiple_of(interval);
+            if dump {
+                let mut debug = CrcDebug::new(logic_frame);
+                debug.object_headers = crate::replay::crc_object_headers(started.list, started.ctx);
+                debug.partition_cells = true;
+                set_crc_debug(Some(debug));
+            }
             let result = update_network_frame(started.list, started.ctx, &mut hooks, &mut net_crc);
+            if dump {
+                if let Some(debug) = take_crc_debug() {
+                    dumps.push_back(debug);
+                    while dumps.len() > KEPT_CRC_DUMPS {
+                        dumps.pop_front();
+                    }
+                }
+            }
             commands.reset();
             summary.frames_run += 1;
             if let Err(error) = result {
@@ -985,6 +1076,27 @@ where
                         local_player: human as i32,
                     };
                     events.push(LanGameEvent::CrcMismatch(info.clone()));
+                    // `Network::setSawCRCMismatch`'s `logCRCMismatch`, and
+                    // (not in retail) the desync report.
+                    with_recorder(&mut recorder, &mut summary.record_error, |r| {
+                        r.log_crc_mismatch()
+                    });
+                    if let Some(dir) = &options.replay_dir {
+                        let stem = recorder.as_ref().map_or_else(
+                            || format!("Desync_frame{}", info.frame),
+                            |r| r.timestamped_stem(),
+                        );
+                        let path = dir.join(format!("{stem}_desync_slot{local_slot}.txt"));
+                        let report = desync_report(&info, local_crc, &dumps);
+                        match std::fs::create_dir_all(dir)
+                            .and_then(|()| std::fs::write(&path, report.to_text()))
+                        {
+                            Ok(()) => summary.desync_report = Some(path),
+                            Err(error) => {
+                                summary.record_error = Some(format!("{}: {error}", path.display()))
+                            }
+                        }
+                    }
                     // NET-M recovery hook 3: try to recover (no snapshot yet).
                     let _ = recovery.on_desync(&network, started.ctx.frame, now(), None);
                     summary.desync = Some(info);
@@ -1005,12 +1117,98 @@ where
             }
             network.liteupdate(started.ctx.frame, now());
         }
+        // `MSG_CLEAR_GAME_DATA` reaches the command list and stops the
+        // recording (`updateRecord`), unless the logic failed.
+        if let Some(r) = recorder.as_mut() {
+            let frame = started.ctx.frame;
+            if summary.stop.is_none() {
+                let mut clear = NetMessage::new(MSG_CLEAR_GAME_DATA);
+                clear.player_index = human as i32;
+                if let Err(error) = r.record(frame, &clear) {
+                    summary.record_error = Some(error.to_string());
+                }
+            }
+            match r.finish(frame) {
+                Ok(path) => summary.replay = Some(path),
+                Err(error) => summary.record_error = Some(error.to_string()),
+            }
+        }
         summary.local_status = network.local_status();
         if let Some(first) = first_frame_at {
             summary.game_time = now().saturating_sub(first);
         }
         Ok(summary)
     })
+}
+
+/// How many CRC frames' dumps the loop keeps: the mismatch shows when the
+/// CRC messages execute, up to the run-ahead (at most `MAX_FRAMES_AHEAD`,
+/// above one CRC interval) after their CRC frame.
+const KEPT_CRC_DUMPS: usize = 3;
+
+/// Runs `f` on the recorder; an error is kept in `error` and ends the
+/// recording.
+fn with_recorder(
+    recorder: &mut Option<crate::lan_replay::LanRecorder>,
+    error: &mut Option<String>,
+    f: impl FnOnce(&mut crate::lan_replay::LanRecorder) -> io::Result<()>,
+) {
+    if let Some(r) = recorder.as_mut() {
+        if let Err(e) = f(r) {
+            *error = Some(format!("{}: {e}", r.path().display()));
+            *recorder = None;
+        }
+    }
+}
+
+/// `DisconnectManager`'s `TheRecorder->logPlayerDisconnect` for each slot
+/// the network marked disconnected.
+fn note_disconnects(
+    recorder: &mut Option<crate::lan_replay::LanRecorder>,
+    error: &mut Option<String>,
+    events: &[NetEvent],
+) {
+    for event in events {
+        if let NetEvent::SlotDisconnected { slot } = event {
+            with_recorder(recorder, error, |r| r.log_player_disconnect(*slot as usize));
+        }
+    }
+}
+
+/// The desync report for `info`: our compared CRC, and the dump of the CRC
+/// frame it was computed on (else the latest dump kept).
+fn desync_report(
+    info: &DesyncInfo,
+    local_crc: Option<u32>,
+    dumps: &std::collections::VecDeque<CrcDebug>,
+) -> crate::desync_report::DesyncReport {
+    let dump = dumps
+        .iter()
+        .find(|d| Some(d.frame) == info.crc_frame)
+        .or_else(|| dumps.back());
+    crate::desync_report::DesyncReport {
+        frame: info.frame,
+        crc_frame: info.crc_frame,
+        local_player: info.local_player,
+        num_players: info.num_players,
+        local_crc,
+        crcs: info
+            .crcs
+            .iter()
+            .map(|c| crate::desync_report::ReportCrc {
+                player: c.player,
+                slot: c.slot,
+                crc: c.crc,
+            })
+            .collect(),
+        dump_frame: dump.map(|d| d.frame),
+        dump: dump.map_or_else(Vec::new, |d| {
+            d.lines
+                .iter()
+                .map(|line| line.replace(['\r', '\n'], " "))
+                .collect()
+        }),
+    }
 }
 
 /// What a survivor needs to answer a rejoin request.
@@ -1248,13 +1446,22 @@ pub struct SelfTestOptions {
     pub ai: Option<SlotState>,
     /// Further computers, in the slots after it.
     pub computers: Vec<SlotState>,
+    /// `(slot, team)`: `GameSlot::team_number` for these slots (the rest
+    /// stay without a team, -1).
+    pub teams: Vec<(usize, i32)>,
     /// This peer surrenders (the quit menu's Surrender, [`surrender`]) on
     /// this frame and stops ordering.
     pub surrender: Option<(usize, u32)>,
     /// This peer leaves the game on this frame while the others play on.
     pub leave: Option<(usize, u32, LeaveMode)>,
+    /// Add one to the experience of the live object with the lowest ID on
+    /// this peer before this frame: a deliberate desync in one object's
+    /// CRC (`m_experienceTracker`).
+    pub perturb_object: Option<(usize, u32)>,
     /// The network profile every peer plays (as if negotiated).
     pub profile: NetProfile,
+    /// The peers' options; a `replay_dir` is shared, each peer recording
+    /// into its own `peer<slot>` directory below it.
     pub options: LanGameOptions,
 }
 
@@ -1280,8 +1487,10 @@ impl Default for SelfTestOptions {
             perturb: None,
             ai: None,
             computers: Vec::new(),
+            teams: Vec::new(),
             surrender: None,
             leave: None,
+            perturb_object: None,
             profile: NetProfile::Retail,
             options: LanGameOptions {
                 // Retail's 30 frames a second on a clock eight times
@@ -1291,7 +1500,9 @@ impl Default for SelfTestOptions {
                 idle_sleep: Duration::from_micros(250),
                 clock_scale: SELFTEST_CLOCK_SCALE,
                 link: None,
+                link_seed: 0,
                 build_checksums: (0, 0),
+                replay_dir: None,
             },
         }
     }
@@ -1340,6 +1551,11 @@ impl SelfTestOptions {
                 name: "Computer".encode_utf16().collect(),
                 ..GameSlot::default()
             };
+        }
+        for &(slot, team) in &self.teams {
+            if let Some(entry) = game.slots.get_mut(slot) {
+                entry.team_number = team;
+            }
         }
         Ok(game)
     }
@@ -1395,6 +1611,10 @@ pub fn run_selftest(
         .map(|slot| {
             let paths = paths.clone();
             let test = test.clone();
+            let mut options = test.options.clone();
+            options.replay_dir = options
+                .replay_dir
+                .map(|dir| dir.join(format!("peer{slot}")));
             let arrived = Arc::clone(&arrived);
             let start = LanGameStart {
                 game: game.clone(),
@@ -1413,7 +1633,7 @@ pub fn run_selftest(
                     let mut bot = crate::bot::Bot::new(crate::bot::BotConfig::default());
                     let mut quiet = false;
                     let mut held_since: Option<Instant> = None;
-                    let result = run_lan_game_with(&paths, &start, &test.options, |frame| {
+                    let result = run_lan_game_with(&paths, &start, &options, |frame| {
                         if frame.idle {
                             return Ok(true);
                         }
@@ -1447,6 +1667,13 @@ pub fn run_selftest(
                         }
                         if test.perturb == Some((slot, now)) {
                             frame.live.ctx.random.next_u32();
+                        }
+                        if test.perturb_object == Some((slot, now)) {
+                            let list = &mut *frame.live.list;
+                            let lowest = list.iter_list().map(|o| o.id).min();
+                            if let Some(index) = lowest.and_then(|id| list.find(id)) {
+                                list.objects[index].experience += 1;
+                            }
                         }
                         if test.surrender == Some((slot, now)) && surrender(frame.live) {
                             quiet = true;
@@ -1585,7 +1812,16 @@ pub fn selftest_report(
             }
         }
     }
-    let _ = writeln!(text, "wall {:.1} s", wall.as_secs_f64());
+    let wall_secs = wall.as_secs_f64();
+    let _ = writeln!(
+        text,
+        "wall {wall_secs:.1} s  wall fps {:.1}",
+        if wall_secs > 0.0 {
+            f64::from(common) / wall_secs
+        } else {
+            0.0
+        }
+    );
     SelfTestReport {
         ok: same_crcs && same_commands && checks_match && clean,
         text,
@@ -1599,7 +1835,54 @@ pub const SOAK_LINK: LinkSpec = LinkSpec {
     jitter_ms: 20,
     loss_permille: 30,
     outage: Some((20_000, 500)),
+    bursts: None,
 };
+
+/// A home WiFi link (network-clock milliseconds): 2 ms, plus 0 to 3 ms of
+/// jitter, 0.5 % loss, and a 300 ms dropout every 30 to 90 s at seeded
+/// random times (a microwave, a neighbour's network, a roaming scan).
+pub const HOME_WIFI_LINK: LinkSpec = LinkSpec {
+    delay_ms: 2,
+    jitter_ms: 3,
+    loss_permille: 5,
+    outage: None,
+    bursts: Some(iron_dunes_net::link_sim::Bursts {
+        min_gap_ms: 30_000,
+        max_gap_ms: 90_000,
+        length_ms: 300,
+    }),
+};
+
+/// The soak's links by `lan-soak --link` name.
+pub fn soak_link(name: &str) -> Option<LinkSpec> {
+    match name {
+        "lossy" => Some(SOAK_LINK),
+        "home-wifi" => Some(HOME_WIFI_LINK),
+        _ => None,
+    }
+}
+
+/// [`soak_options`] with every knob: `computers` brutal computers after the
+/// humans (the map seats four players in all), over `link`, and `seed`
+/// for both the game and the link's random stream (0 keeps the defaults).
+pub fn soak_options_with(
+    profile: NetProfile,
+    humans: usize,
+    computers: usize,
+    frames: u32,
+    link: LinkSpec,
+    seed: u64,
+) -> SelfTestOptions {
+    let humans = humans.clamp(2, 4);
+    let mut test = soak_options(profile, humans, frames);
+    test.computers = vec![SlotState::BrutalAi; computers.min(4 - humans)];
+    test.options.link = Some(link);
+    if seed != 0 {
+        test.seed = seed as i32;
+        test.options.link_seed = seed;
+    }
+    test
+}
 
 /// The LAN soak's setup for `profile`: two human peers and two brutal
 /// computers on a four-player map over [`SOAK_LINK`]; `humans` above two

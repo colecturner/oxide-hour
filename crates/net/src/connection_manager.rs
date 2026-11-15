@@ -1564,6 +1564,31 @@ impl ConnectionCore {
         self.local_slot == self.packet_router_slot
     }
 
+    /// `FrameMetrics`, for inspection.
+    pub fn frame_metrics(&self) -> &FrameMetrics {
+        &self.frame_metrics
+    }
+
+    /// The clock of the last update, in [`NetMillis`].
+    pub fn now(&self) -> NetMillis {
+        self.now
+    }
+
+    /// The logic frame of the last update.
+    pub fn logic_frame(&self) -> u32 {
+        self.logic_frame
+    }
+
+    /// `m_latencyAverages[slot]`: the latency (seconds) the slot last
+    /// reported in its `RunAheadMetrics` (the router's own is its own
+    /// figure); 0 for a bad slot. Only the packet router collects them.
+    pub fn slot_average_latency(&self, slot: u32) -> f32 {
+        self.latency_averages
+            .get(slot as usize)
+            .copied()
+            .unwrap_or(0.0)
+    }
+
     /// `getAverageFPS`.
     pub fn get_average_fps(&self) -> i32 {
         self.frame_metrics.average_fps()
@@ -1705,6 +1730,12 @@ impl DisconnectManager {
     /// The disconnect screen's state.
     pub fn state(&self) -> DisconnectState {
         self.disconnect_state
+    }
+
+    /// `m_lastFrameTime`: when the logic frame last changed (-1 before the
+    /// first update), in [`NetMillis`].
+    pub fn last_frame_time(&self) -> i32 {
+        self.last_frame_time
     }
 
     /// `getPingFrame`.

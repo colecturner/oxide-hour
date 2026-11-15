@@ -6012,6 +6012,9 @@ impl App {
                 let (w, h) = renderer.size();
                 crate::setup::lan_shell::draw_overlay(&mut frame, w as f32, h as f32);
             }
+            if let Some(path) = crate::setup::lan_shell::lan_overlay::take_shot() {
+                self.capture = Some(path);
+            }
             *lock(&hud.frame) = frame;
         }
         let capture = self.capture.clone();
@@ -6110,6 +6113,12 @@ impl App {
             self.ctrl && !self.shift && !self.alt,
             !(self.ctrl || self.shift || self.alt),
         );
+        // Not in retail: a LAN game's network panel (F11, which
+        // `CommandMap.ini` leaves unbound).
+        if code == Some(crate::setup::lan_shell::lan_overlay::TOGGLE_KEY) && plain {
+            crate::setup::lan_shell::lan_overlay::toggle();
+            return;
+        }
         if self.ended.is_none() {
             // `CommandMap.ini`'s keys (`MetaEventTranslator`), on the way
             // down.

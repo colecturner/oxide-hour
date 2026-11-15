@@ -44,7 +44,8 @@
 //! Not in retail: typing `/doctor` in the lobby's chat runs the LAN doctor
 //! ([`iron_dunes_tools::lan_doctor`]) into the chat, and a lobby that has
 //! heard no game and no player for [`NO_HOST_HINT_AFTER`] suggests the
-//! doctor and direct connect.
+//! doctor and direct connect. In a game, F11 shows the network panel
+//! ([`lan_overlay`]: players, pings, run-ahead, stalls).
 //!
 //! Not ported: GameSpy (`ButtonOnline`) and the user-map radio button.
 
@@ -52,6 +53,8 @@
 pub(crate) mod lan_auto;
 #[path = "lan_direct.rs"]
 pub(crate) mod lan_direct;
+#[path = "lan_overlay.rs"]
+pub mod lan_overlay;
 #[path = "lan_rejoin.rs"]
 pub(crate) mod lan_rejoin;
 
@@ -353,6 +356,30 @@ static REJOIN_PENDING: AtomicBool = AtomicBool::new(false);
 /// Why the last rejoin failed before its game began; the shell shows it
 /// and comes back to the lobby.
 static REJOIN_FAILED: Mutex<Option<String>> = Mutex::new(None);
+
+/// Not in retail: where the last LAN game's replay and desync report went
+/// (with the line's colour), shown in the lobby's chat when it next opens.
+static LAST_GAME_FILES: Mutex<Vec<(String, [u8; 4])>> = Mutex::new(Vec::new());
+
+/// The lobby lines that name the replay, desync report or recording error
+/// a finished LAN game left behind.
+fn last_game_lines(
+    replay: Option<&std::path::Path>,
+    record_error: Option<&str>,
+    desync_report: Option<&std::path::Path>,
+) -> Vec<(String, [u8; 4])> {
+    let mut lines = Vec::new();
+    if let Some(path) = replay {
+        lines.push((format!("Replay saved: {}", path.display()), SYSTEM_COLOUR));
+    }
+    if let Some(error) = record_error {
+        lines.push((format!("Replay not saved: {error}"), ERROR_COLOUR));
+    }
+    if let Some(path) = desync_report {
+        lines.push((format!("Desync report: {}", path.display()), ERROR_COLOUR));
+    }
+    lines
+}
 
 const WHITE: [u8; 4] = [255, 255, 255, 255];
 const SYSTEM_COLOUR: [u8; 4] = [255, 255, 100, 255];
@@ -848,6 +875,13 @@ impl Setup {
                      else Retail."
                 };
                 self.lan_chat(profile.to_owned(), SYSTEM_COLOUR);
+                let files = LAST_GAME_FILES
+                    .lock()
+                    .map(|mut f| std::mem::take(&mut *f))
+                    .unwrap_or_default();
+                for (line, colour) in files {
+                    self.lan_chat(line, colour);
+                }
                 self.lan_offer_rejoin();
                 self.lan.selected_game = None;
                 for layout in [&mut self.lan.lobby, &mut self.lan.options]
@@ -1940,11 +1974,13 @@ pub fn draw_desync(frame: &mut crate::hud::HudFrame, w: f32, h: f32) {
 }
 
 /// The LAN game's drawing over the world: the desync banner, the
-/// disconnect banner and the in-game chat.
+/// disconnect banner, the in-game chat and the network panel
+/// ([`lan_overlay`]).
 pub fn draw_overlay(frame: &mut crate::hud::HudFrame, w: f32, h: f32) {
     draw_desync(frame, w, h);
     draw_net_status(frame, w, h);
     draw_game_chat(frame, w, h);
+    lan_overlay::draw(frame, w, h);
 }
 
 /// `InGameChatType`: who an in-game line goes to. (`INGAME_CHAT_PLAYERS`,
@@ -2342,6 +2378,7 @@ where
         *s = NetStatus::for_game(start);
         s.catching_up = rejoin;
     });
+    lan_overlay::begin_game();
     let mut driver = lan_auto::GameDriver::new(start, rejoin);
     let mut options = driver
         .as_ref()
@@ -2381,6 +2418,7 @@ where
             game_chat(|chat| chat.add_line(line, NET_LINE_COLOUR, Instant::now()));
         }
         game_chat(|chat| chat.active = true);
+        lan_overlay::observe(frame.network);
         if can_rejoin && last_saved.elapsed() >= lan_rejoin::ALIVE_EVERY {
             last_saved = Instant::now();
             record.alive = lan_rejoin::unix_now();
@@ -2463,6 +2501,7 @@ where
     };
     game_chat(|chat| *chat = GameChat::new());
     net_status(|s| *s = NetStatus::new());
+    lan_overlay::end_game();
     let summary = match summary {
         // A rejoin refused or unreachable: back to the lobby, which says
         // why; the record stays while it is recent, for another try.
@@ -2489,6 +2528,17 @@ where
     if let Some(desync) = &summary.desync {
         eprintln!("lan: the game desynced at frame {}", desync.frame);
     }
+    let files = last_game_lines(
+        summary.replay.as_deref(),
+        summary.record_error.as_deref(),
+        summary.desync_report.as_deref(),
+    );
+    for (line, _) in &files {
+        eprintln!("lan: {line}");
+    }
+    if let Ok(mut last) = LAST_GAME_FILES.lock() {
+        *last = files;
+    }
     if let Some(driver) = &driver {
         driver.finish(&summary, start.local_slot)?;
     }
@@ -2505,6 +2555,24 @@ where
 mod tests {
     use super::*;
     use iron_dunes_formats::game_info::{GameSlot, SlotState};
+
+    #[test]
+    fn a_finished_game_names_its_replay_and_desync_report() {
+        assert!(last_game_lines(None, None, None).is_empty());
+        let lines = last_game_lines(
+            Some(std::path::Path::new("/r/LastReplay.rep")),
+            None,
+            Some(std::path::Path::new("/r/desync.txt")),
+        );
+        assert_eq!(
+            lines[0],
+            ("Replay saved: /r/LastReplay.rep".to_owned(), SYSTEM_COLOUR)
+        );
+        assert_eq!(
+            lines[1],
+            ("Desync report: /r/desync.txt".to_owned(), ERROR_COLOUR)
+        );
+    }
 
     #[test]
     fn lobby_names_are_cleaned_as_gem_update_text_does() {

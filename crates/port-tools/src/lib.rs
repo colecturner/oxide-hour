@@ -4,10 +4,12 @@
 //! Shared tooling for inspecting and running the port.
 pub mod bot;
 pub mod client_map;
+pub mod desync_report;
 pub mod headless;
 pub mod lan_doctor;
 pub mod lan_game;
 pub mod lan_recovery;
+pub mod lan_replay;
 pub mod logic_snapshot;
 pub mod replay;
 pub mod save_game;

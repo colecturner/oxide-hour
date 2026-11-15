@@ -278,7 +278,7 @@ fn section_crcs(
 /// The header fields `Object::crc` logs, read from the stores the object
 /// list itself does not carry. Objects made during the frame (after this
 /// snapshot) fall back to empty placeholders in the dump.
-fn crc_object_headers(
+pub fn crc_object_headers(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
 ) -> BTreeMap<u32, ObjectCrcHeader> {
@@ -301,8 +301,14 @@ fn crc_object_headers(
 
 /// Write one `DebugFrame_%06d.txt` in the community build's
 /// `frame:index text` format (`reference/checkouts/community/Core/GameEngine/Source/Common/CRCDebug.cpp:147-203`).
-fn write_crc_debug_frame(dir: &Path, debug: &CrcDebug) -> io::Result<()> {
+pub fn write_crc_debug_frame(dir: &Path, debug: &CrcDebug) -> io::Result<()> {
     let path = dir.join(format!("DebugFrame_{:06}.txt", debug.frame));
+    std::fs::write(path, crc_debug_frame_text(debug))
+}
+
+/// The text of one `DebugFrame_%06d.txt` ([`write_crc_debug_frame`]): each
+/// line as `frame:index text`, line breaks inside a line made spaces.
+pub fn crc_debug_frame_text(debug: &CrcDebug) -> String {
     let mut text = String::new();
     for (index, line) in debug.lines.iter().enumerate() {
         let line: String = line
@@ -311,7 +317,7 @@ fn write_crc_debug_frame(dir: &Path, debug: &CrcDebug) -> io::Result<()> {
             .collect();
         text.push_str(&format!("{}:{:05} {}\n", debug.frame, index, line));
     }
-    std::fs::write(path, text)
+    text
 }
 
 /// The frame interval [`LogicCrc`] computes on: the replay's own interval,
