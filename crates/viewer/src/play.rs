@@ -4341,6 +4341,43 @@ impl App {
         found.then(|| String::from_utf16_lossy(&text))
     }
 
+    /// `OCLTimerWindow`: `OCLTimerProgressBar`, then over it
+    /// `OCLTimerStaticText` (`HEADERTEMPLATE = "MinorTitle"`, Arial 14
+    /// through `adjustFontSize`), left at its 7-pixel margin and centred
+    /// down, white with a black drop.
+    fn draw_ocl_timer(
+        &self,
+        frame: &mut HudFrame,
+        chrome: &crate::chrome::Chrome,
+        timer: &controlbar::OclTimer,
+        sw: f32,
+        sh: f32,
+    ) {
+        if let Some(rect) = chrome.rect("OCLTimerProgressBar", sw, sh) {
+            controlbar::draw_progress_bar(frame, rect, timer.progress());
+        }
+        let Some([x, y, _, h]) = chrome.rect("OCLTimerStaticText", sw, sh) else {
+            return;
+        };
+        let format = self
+            .csf(b"CONTROLBAR:OCLTimerDesc")
+            .unwrap_or_else(|| "%d:%d".into());
+        let padded = self
+            .csf(b"CONTROLBAR:OCLTimerDescWithPadding")
+            .unwrap_or_else(|| "%d:0%d".into());
+        let text = timer.text(&format, &padded);
+        let scale = crate::font::adjusted_point_scale(14, sw);
+        let (tx, ty) = (x + 7.0, y + (h - 7.0 * scale) / 2.0);
+        frame.text(tx + 1.0, ty + 1.0, scale, &text, [0.0, 0.0, 0.0, 1.0]);
+        frame.text(
+            tx,
+            ty,
+            scale,
+            &text,
+            [254.0 / 255.0, 254.0 / 255.0, 254.0 / 255.0, 1.0],
+        );
+    }
+
     /// `HotKeyManager::executeHotKey`: the first bar button whose name
     /// marks the key, when it is enabled.
     fn hotkey(&mut self, key: &str) {
@@ -6065,6 +6102,9 @@ impl App {
                 Some(bar) => {
                     let layout = controlbar::layout_in(bar, chrome, sw, sh);
                     controlbar::draw_in(&mut frame, bar, &layout, chrome);
+                    if let Some(timer) = &bar.ocl_timer {
+                        self.draw_ocl_timer(&mut frame, chrome, timer, sw, sh);
+                    }
                     layout
                 }
                 None => Layout {

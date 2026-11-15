@@ -26,6 +26,99 @@ pub const MAX_BUILD_QUEUE: usize = 9;
 /// The slot of `UnderConstructionWindow`'s `ButtonCancelConstruction`.
 pub const CANCEL_SLOT: usize = usize::MAX;
 
+/// The slot of `OCLTimerWindow`'s `OCLTimerSellButton`.
+pub const OCL_SLOT: usize = usize::MAX - 1;
+
+/// `LOGICFRAMES_PER_SECOND`.
+const LOGIC_FRAMES_PER_SECOND: u32 = 30;
+
+/// `CB_CONTEXT_OCL_TIMER`'s countdown (`updateContextOCLTimer`): the
+/// whole seconds until the next creation and the share of the wait done.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OclTimer {
+    pub seconds: u32,
+    pub percent: f32,
+}
+
+impl OclTimer {
+    /// `updateOCLTimerTextDisplay`: minutes and seconds in
+    /// `CONTROLBAR:OCLTimerDesc`, or `OCLTimerDescWithPadding` under ten
+    /// seconds.
+    pub fn text(&self, format: &str, padded_format: &str) -> String {
+        let minutes = self.seconds / 60;
+        let seconds = self.seconds - minutes * 60;
+        let format = if seconds < 10 { padded_format } else { format };
+        format
+            .replacen("%d", &minutes.to_string(), 1)
+            .replacen("%d", &seconds.to_string(), 1)
+    }
+
+    /// `GadgetProgressBarSetProgress(percent * 100)`: an `Int`.
+    pub fn progress(&self) -> i32 {
+        let p = self.percent * 100.0;
+        if p.is_finite() {
+            p as i32
+        } else {
+            0
+        }
+    }
+}
+
+/// The object's `OCLUpdate` (`findUpdateModule(key_OCLUpdate)`):
+/// `getRemainingFrames` in whole seconds and `getCountdownPercent`.
+pub fn ocl_timer(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> Option<OclTimer> {
+    let state = list.objects[object]
+        .modules
+        .iter()
+        .find_map(|m| match &m.state {
+            iron_dunes_logic::module::ModuleState::Ocl(s) => Some(s),
+            _ => None,
+        })?;
+    let now = ctx.frame;
+    let remaining = state.next_creation_frame.wrapping_sub(now);
+    let span = state
+        .next_creation_frame
+        .wrapping_sub(state.timer_started_frame);
+    Some(OclTimer {
+        seconds: remaining / LOGIC_FRAMES_PER_SECOND,
+        percent: 1.0 - remaining as f32 / span as f32,
+    })
+}
+
+/// `W3DGadgetProgressBarDraw` with `OCLTimerProgressBar`'s colours: the
+/// back's border and fill, then, past nothing, the bar's border and fill
+/// `progress` percent across, lit along its top and left edges.
+pub fn draw_progress_bar(frame: &mut HudFrame, rect: [f32; 4], progress: i32) {
+    let rgb = |r: u8, g: u8, b: u8| [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, 1.0];
+    let [x, y, w, h] = rect.map(|v| v.trunc());
+    frame.frame(x, y, w, h, 1.0, rgb(63, 61, 59));
+    frame.rect(x + 1.0, y + 1.0, w - 2.0, h - 2.0, rgb(2, 2, 2));
+    if progress == 0 {
+        return;
+    }
+    // `(size.x * progress) / 100` in integers.
+    let across = ((w as i32 * progress) / 100) as f32;
+    if across > 1.0 {
+        frame.frame(x, y, across, h, 1.0, rgb(61, 59, 57));
+    }
+    let fill = across - 2.0;
+    if fill > 1.0 {
+        frame.rect(x + 1.0, y + 1.0, fill, h - 2.0, rgb(138, 140, 140));
+        frame.line(
+            [x + 1.0, y + 1.0],
+            [x + 1.0 + fill, y + 1.0],
+            1.0,
+            rgb(255, 255, 255),
+        );
+        frame.line(
+            [x + 1.0, y + 1.0],
+            [x + 1.0, y + h - 1.0],
+            1.0,
+            rgb(200, 200, 200),
+        );
+    }
+}
+
 /// `OBJECT_STATUS_SOLD`.
 const OBJECT_STATUS_SOLD: u128 = 1 << 19;
 
@@ -244,6 +337,9 @@ pub struct Bar {
     /// `setPortraitByObject`'s `UnitUpgrade1` to `5`: each upgrade cameo's
     /// `ButtonImage`, and whether the object or its player has it.
     pub upgrade_cameos: [Option<(ImageRef, bool)>; 5],
+    /// `CB_CONTEXT_OCL_TIMER`: the object's countdown, shown in place of
+    /// its command set.
+    pub ocl_timer: Option<OclTimer>,
 }
 
 /// `setPortraitByObject`'s upgrade cameos for `object`: the template's
@@ -507,8 +603,16 @@ pub fn build_bar(
     let player = client::controlling_player(list, ctx, object);
     let production = iron_dunes_logic::production::production(list, ctx, object).cloned();
     let mut buttons = Vec::new();
+    // `evaluateContextUI`: under construction wins, then an `OCLUpdate`'s
+    // timer, then the command set.
+    let ocl = (o.status & OBJECT_STATUS_UNDER_CONSTRUCTION == 0)
+        .then(|| ocl_timer(list, ctx, object))
+        .flatten();
     let slots: Vec<(usize, usize)> = if o.status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0 {
         // `ControlBar`'s under-construction context: only the cancel.
+        Vec::new()
+    } else if ocl.is_some() {
+        // `populateOCLTimer`'s one button, below.
         Vec::new()
     } else {
         command_slots(list, ctx, object)
@@ -541,6 +645,33 @@ pub fn build_bar(
     // `doTransportInventoryUI`: the exit buttons take the riders in turn;
     // those left over are hidden.
     let mut riders = client_action::contained(list, object).into_iter();
+    if ocl.is_some() {
+        // `populateOCLTimer`: the sell button, a tech building's rally
+        // point button if it rallies by itself, else none; set without an
+        // availability check.
+        let name: Option<&[u8]> = if !is_kind(ctx, template, "TECH_BUILDING") {
+            Some(b"Command_Sell")
+        } else if is_kind(ctx, template, "AUTO_RALLYPOINT") {
+            Some(b"Command_SetRallyPoint")
+        } else {
+            None
+        };
+        if let Some(b) = name.and_then(|n| ctx.commands.find_button(n)) {
+            if let Some(mut button) = make_button(
+                list,
+                ctx,
+                player,
+                b,
+                Availability::Available,
+                &mut riders,
+                images,
+                fs,
+            ) {
+                button.slot = OCL_SLOT;
+                buttons.push(button);
+            }
+        }
+    }
     let script_only = client_action::option_bit("SCRIPT_ONLY");
     for &(slot, b) in &slots {
         if ctx.commands.buttons[b].options & script_only != 0 {
@@ -603,6 +734,7 @@ pub fn build_bar(
     Bar {
         portrait,
         upgrade_cameos,
+        ocl_timer: ocl,
         object: o.id,
         name: short_name(&ctx.things.templates[template].name),
         buttons,
@@ -971,6 +1103,7 @@ pub fn build_multi_bar(
     Some(Bar {
         portrait,
         upgrade_cameos,
+        ocl_timer: None,
         object: list.objects[first].id,
         name: format!("{} SELECTED", objects.len()),
         buttons,
@@ -1101,6 +1234,8 @@ pub fn layout_in(bar: &Bar, chrome: &Chrome, width: f32, height: f32) -> Layout 
         .map(|b| {
             let rect = if b.slot == CANCEL_SLOT {
                 chrome.rect("ButtonCancelConstruction", width, height)
+            } else if b.slot == OCL_SLOT {
+                chrome.rect("OCLTimerSellButton", width, height)
             } else {
                 chrome.command_rect(b.slot, width, height)
             };
@@ -1525,7 +1660,27 @@ mod tests {
             group: Vec::new(),
             portrait: None,
             upgrade_cameos: Default::default(),
+            ocl_timer: None,
         }
+    }
+
+    #[test]
+    fn the_ocl_timer_reads_minutes_and_padded_seconds() {
+        let format = "Time Until Next Drop: %d:%d";
+        let padded = "Time Until Next Drop: %d:0%d";
+        let t = |seconds, percent| OclTimer { seconds, percent };
+        assert_eq!(
+            t(125, 0.5).text(format, padded),
+            "Time Until Next Drop: 2:05"
+        );
+        assert_eq!(
+            t(70, 0.5).text(format, padded),
+            "Time Until Next Drop: 1:10"
+        );
+        assert_eq!(t(9, 0.5).text(format, padded), "Time Until Next Drop: 0:09");
+        // `(Int)(percent * 100)` truncates.
+        assert_eq!(t(0, 0.999).progress(), 99);
+        assert_eq!(t(0, f32::NAN).progress(), 0);
     }
 
     #[test]
