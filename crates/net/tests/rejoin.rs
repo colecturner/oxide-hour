@@ -307,7 +307,15 @@ fn the_disconnect_screen_comes_up_on_time() {
             let screen_at = screen_at.unwrap_or_else(|| panic!("{profile:?} x{scale}: no screen"));
             let after = screen_at - last_frame_at;
             eprintln!("{profile:?} x{scale}: screen {after} ms after the last frame");
-            let expected = 5000 * scale;
+            // Retail's `NetworkDisconnectTime`; the enhanced profile shows
+            // the screen sooner.
+            let expected = match profile {
+                NetProfile::Retail => 5000 * scale,
+                NetProfile::Enhanced => {
+                    5000 * scale * iron_dunes_net::profile::ENHANCED_DISCONNECT_TIME_PERCENT as u64
+                        / 100
+                }
+            };
             assert!(
                 (expected..expected + 100).contains(&after),
                 "{profile:?} x{scale}: {after} ms"
