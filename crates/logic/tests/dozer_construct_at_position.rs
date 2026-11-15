@@ -432,3 +432,65 @@ fn a_missing_thing_template_is_a_no_op() {
         );
     });
 }
+
+#[test]
+fn a_dozer_at_its_site_shows_the_scaffold_before_any_construction() {
+    use iron_dunes_logic::art::{condition_bit, model_condition};
+    with_game(|list, ctx, team| {
+        let dozer = spawn(list, ctx, b"Dozer", team, [500.0, 500.0, 0.0]);
+        partition::update(list, ctx).unwrap();
+        new_map(list, ctx).unwrap();
+        let owner = controlling_player(list, ctx, dozer);
+        ctx.players.players[owner].money = 1_000;
+        ctx.players.players[owner].energy_production = 1;
+        ctx.frame = 1;
+        make_at(
+            list,
+            ctx,
+            dozer,
+            button(ctx, b"Command_ConstructSmall"),
+            [200.0, 200.0, 0.0],
+            CommandSource::Script,
+        );
+        let made = made_structure(list, ctx, dozer).expect("the button's structure");
+        let made_id = list.objects[made].id;
+        let awaiting = condition_bit("AWAITING_CONSTRUCTION");
+        let scaffold =
+            condition_bit("PARTIALLY_CONSTRUCTED") | condition_bit("ACTIVELY_BEING_CONSTRUCTED");
+        assert_eq!(model_condition(list, ctx, made).unwrap(), awaiting);
+
+        // `DozerActionMoveToActionPosState::update`: once the dozer is close
+        // enough to its action position, the site is no longer awaiting
+        // construction (`clearAndSetModelConditionFlags`), before the dozer,
+        // still heading for its dock point, adds any percent. A supply
+        // center's dock bones come from that scaffold model, not the
+        // awaiting state's empty one.
+        let mut scaffold_at_zero = false;
+        for _ in 0..5000 {
+            update_objects(list, ctx).unwrap();
+            let made = list.find(made_id).expect("the structure");
+            if list.objects[made].status & OBJECT_STATUS_UNDER_CONSTRUCTION == 0 {
+                break;
+            }
+            if list.objects[made].construction_percent == 0.0
+                && model_condition(list, ctx, made).unwrap() == scaffold
+            {
+                scaffold_at_zero = true;
+            }
+        }
+        assert!(
+            scaffold_at_zero,
+            "the dozer's arrival switches the site to the scaffold at zero percent"
+        );
+        // Completion clears all three construction conditions.
+        let made = list.find(made_id).expect("the completed structure");
+        assert_eq!(
+            list.objects[made].construction_percent,
+            CONSTRUCTION_COMPLETE
+        );
+        assert_eq!(
+            model_condition(list, ctx, made).unwrap() & (awaiting | scaffold),
+            0
+        );
+    });
+}

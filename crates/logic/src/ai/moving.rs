@@ -4217,6 +4217,14 @@ fn compute_quick_path(
             APPEARANCE_NAMES[ctx.locomotors.templates[&locomotor.template].appearance] == "WINGS"
         });
         let path = crate::pathfind::search::aircraft_path(list, ctx, object, wings, destination)?;
+        crate::trace_obj!(
+            ctx.frame,
+            list.objects[object].id,
+            "aircraft path to {destination:?} nodes {:?}",
+            std::iter::successors(path.head, |&i| path.nodes[i].next)
+                .map(|i| path.nodes[i].position)
+                .collect::<Vec<_>>()
+        );
         let state = ai_mut(list, object, module);
         state.path = Some(path);
         state.path_timestamp = ctx.frame;

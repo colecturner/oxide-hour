@@ -2068,7 +2068,9 @@ pub(crate) fn apply_object_time_and_weather(
 /// port keeps no drawable flags:
 /// `DozerAIUpdate` and `WorkerAIUpdate` set `AWAITING_CONSTRUCTION` when
 /// they make the site and switch it to `PARTIALLY_CONSTRUCTED` and
-/// `ACTIVELY_BEING_CONSTRUCTED` when they start building, and
+/// `ACTIVELY_BEING_CONSTRUCTED` when they start building (a positive
+/// percent, or a dozer that reached its action position and set those two
+/// in `module_conditions` while the percent is still zero), and
 /// `BuildAssistant` shows the same scaffold while a sale's percent is
 /// positive and switches it to `SOLD` once the percent crosses zero.
 /// `CONSTRUCTION_COMPLETE` is not derived: only a producing factory's
@@ -2097,7 +2099,9 @@ pub fn model_condition(
         if o.construction_percent > 0.0 {
             c |= condition_bit("PARTIALLY_CONSTRUCTED")
                 | condition_bit("ACTIVELY_BEING_CONSTRUCTED");
-        } else if o.construction_percent == 0.0 {
+        } else if o.construction_percent == 0.0
+            && o.module_conditions & condition_bit("PARTIALLY_CONSTRUCTED") == 0
+        {
             c |= condition_bit("AWAITING_CONSTRUCTION");
         }
     }

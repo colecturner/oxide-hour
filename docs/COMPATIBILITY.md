@@ -9940,6 +9940,34 @@ validation are not ported.
      `git diff HEAD~1 HEAD` on top of 7dc114a + AS8. Measurements were taken
      on that base. It merges cleanly onto origin/main e340906c, where AS8
      landed as 8f95ed11.
+338. A dozer that reaches its build site switches the site from
+     `AWAITING_CONSTRUCTION` to `PARTIALLY_CONSTRUCTED` and
+     `ACTIVELY_BEING_CONSTRUCTED` before it adds any percent
+     (ea-DozerAIUpdate.cpp:349-362,
+     `DozerActionMoveToActionPosState::update`; the three are cleared at
+     completion, :571-572). The port derived the construction conditions
+     from the percent alone, so a site whose dozer had arrived but was still
+     heading for its dock point stayed `AWAITING_CONSTRUCTION`. That state's
+     model is `NONE` on the AirF supply center, so a Chinook that reserved
+     an approach position there loaded no `DockWaiting` bones and fell back
+     to the boneless bias. Retail loaded the scaffold model's nine bones.
+     The dozer's arrival now sets the two conditions in `module_conditions`
+     (dozer.rs `move_to_action_position`), `model_condition` adds
+     `AWAITING_CONSTRUCTION` at zero percent only when they are absent
+     (art.rs), and `finish_structure_construction` clears all three
+     (object.rs). A dozer deleted mid-build leaves both conditions in retail
+     too (retail leaves a dozer deleted mid-build both conditions set, and
+     the port already matched it). Evidence: crafted5 g5
+     (g5-infantry-hackers-2v2) first diverged at 15793 on Chinook 6349's
+     transform. The retail transform logger (mkxf) showed the Chinook stop
+     turning at 15792 toward about (330.6, 1730.6). The port headed for
+     (320.5, 1800.5), the boneless approach of supply center 6300 (percent
+     0, being built). With the fix, approach bone 0 gives (330.5, 1730.5).
+     g5: old first mismatch 15793, new: matches all 24320 frames. Test:
+     dozer_construct_at_position.rs
+     `a_dozer_at_its_site_shows_the_scaffold_before_any_construction`. It
+     fails without the fix. The aircraft path is now also traced (`T frame
+     id aircraft path to ... nodes [...]`, moving.rs `compute_quick_path`).
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from

@@ -864,6 +864,16 @@ fn move_to_action_position(
     let allowable =
         MIN_ACTION_TOLERANCE.max(bounding_sphere_radius(&list.objects[object].geometry) + SLOP);
     if dist_sqr <= allowable * allowable {
+        if kind == TaskKind::Build {
+            // No longer awaiting construction: being constructed, even
+            // while the percent is still zero (the dozer has yet to reach
+            // its dock point), so the drawable shows the built model and
+            // its bones (ea-DozerAIUpdate.cpp:349-362).
+            let o = &mut list.objects[goal];
+            o.module_conditions = (o.module_conditions & !condition_bit("AWAITING_CONSTRUCTION"))
+                | condition_bit("PARTIALLY_CONSTRUCTED")
+                | condition_bit("ACTIVELY_BEING_CONSTRUCTED");
+        }
         let action = match kind {
             TaskKind::Build => DozerAction::SelectBuildDock,
             TaskKind::Repair => DozerAction::RepairAtDock,

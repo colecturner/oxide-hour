@@ -665,6 +665,12 @@ pub fn finish_structure_construction(
 ) -> io::Result<()> {
     crate::properties::clear_object_status(list, ctx, object, OBJECT_STATUS_UNDER_CONSTRUCTION)?;
     crate::properties::clear_object_status(list, ctx, object, OBJECT_STATUS_RECONSTRUCTING)?;
+    // `clearModelConditionFlags(AWAITING_CONSTRUCTION,
+    // PARTIALLY_CONSTRUCTED, ACTIVELY_BEING_CONSTRUCTED)` (ea-DozerAIUpdate.cpp:571-572).
+    use crate::art::condition_bit;
+    list.objects[object].module_conditions &= !(condition_bit("AWAITING_CONSTRUCTION")
+        | condition_bit("PARTIALLY_CONSTRUCTED")
+        | condition_bit("ACTIVELY_BEING_CONSTRUCTED"));
     list.objects[object].construction_percent = CONSTRUCTION_COMPLETE;
     Ok(())
 }
