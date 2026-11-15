@@ -99,6 +99,13 @@ pub const ENHANCED_MIN_RETRY_MS: i32 = 40;
 pub const ENHANCED_REDUNDANT_AFTER_MS: i32 = 30;
 /// Enhanced: the smallest run-ahead (retail's `MIN_RUNAHEAD` is 10).
 pub const ENHANCED_MIN_RUN_AHEAD: i32 = 6;
+/// Enhanced: the percentage of `NetworkDisconnectTime` (5 s) a frame may
+/// stall before the disconnect screen comes up: 2.5 s.
+pub const ENHANCED_DISCONNECT_TIME_PERCENT: i32 = 50;
+/// Enhanced: the percentage of `NetworkDisconnectScreenNotifyTime` (15 s)
+/// the disconnect screen is up before the players exchange their frames,
+/// which repairs any frame a player is missing: 3 s.
+pub const ENHANCED_DISCONNECT_NOTIFY_PERCENT: i32 = 20;
 /// Enhanced: frames added to the computed run-ahead as a safety margin.
 pub const ENHANCED_RUN_AHEAD_MARGIN: i32 = 2;
 

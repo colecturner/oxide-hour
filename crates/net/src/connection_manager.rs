@@ -52,7 +52,10 @@ use crate::frame_data::{
 };
 use crate::frame_metrics::{FrameMetrics, NetMillis, NetworkTiming};
 use crate::packet::NetPacket;
-use crate::profile::{enhanced_run_ahead, NetProfile, ENHANCED_MIN_RUN_AHEAD};
+use crate::profile::{
+    enhanced_run_ahead, NetProfile, ENHANCED_DISCONNECT_NOTIFY_PERCENT,
+    ENHANCED_DISCONNECT_TIME_PERCENT, ENHANCED_MIN_RUN_AHEAD,
+};
 use crate::transport::{Transport, TransportMessage};
 
 /// A slot value retail stores as `UnsignedInt` -1 ("no slot").
@@ -350,6 +353,17 @@ impl ConnectionCore {
         if slot as usize >= MAX_SLOTS {
             return;
         }
+        // The rejoiner is the packet router: what we sent through the dead
+        // process for the other players died with it, and `begin_rejoin`
+        // dropped our queue to it. Every command no recipient has
+        // confirmed is still pending; send it through the new process, as
+        // `disconnectPlayer` does when the router leaves. Without this the
+        // other players wait for our commands until the disconnect screen
+        // copies frame data between players. First, so that these copies (for
+        // everyone) and not the rejoiner's own below go in its queue.
+        if slot == self.packet_router_slot && slot != self.local_slot {
+            self.resend_pending_commands();
+        }
         let relay = bit(slot);
         for frame in from..=upto {
             for other in 0..MAX_SLOTS as u32 {
@@ -384,6 +398,29 @@ impl ConnectionCore {
             }
         }
         self.rejoining &= !relay;
+    }
+
+    /// `NetworkDisconnectTime`: how long a frame may stall before the
+    /// disconnect screen comes up and keep-alives go out. The enhanced
+    /// profile shows it sooner ([`ENHANCED_DISCONNECT_TIME_PERCENT`]).
+    pub fn disconnect_time(&self) -> i32 {
+        if self.profile.is_enhanced() {
+            self.timing.disconnect_time * ENHANCED_DISCONNECT_TIME_PERCENT / 100
+        } else {
+            self.timing.disconnect_time
+        }
+    }
+
+    /// `NetworkDisconnectScreenNotifyTime`: how long the disconnect screen
+    /// is up before the players exchange their frames (whoever is ahead
+    /// sends the frames in between to whoever is behind). The enhanced
+    /// profile exchanges sooner ([`ENHANCED_DISCONNECT_NOTIFY_PERCENT`]).
+    pub fn disconnect_screen_notify_time(&self) -> i32 {
+        if self.profile.is_enhanced() {
+            self.timing.disconnect_screen_notify_time * ENHANCED_DISCONNECT_NOTIFY_PERCENT / 100
+        } else {
+            self.timing.disconnect_screen_notify_time
+        }
     }
 
     /// Rejoin, rejoiner side: every slot's frame data back to its initial
@@ -1806,7 +1843,7 @@ impl DisconnectManager {
             }
         }
         if cm.logic_frame == self.last_frame {
-            if now.wrapping_sub(self.last_frame_time) > cm.timing.disconnect_time {
+            if now.wrapping_sub(self.last_frame_time) > cm.disconnect_time() {
                 if self.disconnect_state == DisconnectState::ScreenOff {
                     self.turn_on_screen(cm);
                 }
@@ -1852,7 +1889,7 @@ impl DisconnectManager {
                 }
                 if self.time_of_disconnect_screen_on != 0
                     && cur_time.wrapping_sub(self.time_of_disconnect_screen_on)
-                        > cm.timing.disconnect_screen_notify_time
+                        > cm.disconnect_screen_notify_time()
                 {
                     let frame = cm.logic_frame;
                     self.notify_others_of_current_frame(cm, frame);
@@ -2768,5 +2805,46 @@ mod tests {
             }
         );
         assert_eq!(to_slow.command.id, node.command.id);
+    }
+
+    #[test]
+    fn a_rejoining_router_relays_what_the_dead_one_never_did() {
+        let mut cm = ConnectionManager::new(NetworkTiming::RETAIL);
+        cm.core.parse_user_list(&game_info(&[0, 1, 2]), 1);
+        cm.core.set_profile(NetProfile::Enhanced);
+        assert_eq!(cm.core.packet_router_slot(), 0);
+        // Our count for frame 40 goes through the router, for slot 2.
+        let mut msg = cm
+            .core
+            .local_msg(NetCommandBody::FrameInfo { command_count: 0 });
+        msg.execution_frame = 40;
+        let id = msg.id;
+        cm.core.send_local_command(&msg.shared(), 0xff);
+        let to_router = |cm: &ConnectionManager| {
+            cm.core.connections[0]
+                .as_ref()
+                .unwrap()
+                .queue()
+                .iter()
+                .find(|n| n.command.id == id && n.command.player_id == 1)
+                .map(|n| n.relay)
+        };
+        assert_eq!(to_router(&cm), Some(0xff & !bit(1)));
+        // The router dies before relaying it; its new process rejoins.
+        cm.core.begin_rejoin(0, 38);
+        assert_eq!(to_router(&cm), None);
+        cm.core.finish_rejoin(0, 38, 40, 40);
+        // The count goes to the new router again, still for slot 2.
+        assert_eq!(to_router(&cm).map(|r| r & bit(2)), Some(bit(2)));
+    }
+
+    #[test]
+    fn the_enhanced_disconnect_screen_comes_sooner() {
+        let mut cm = ConnectionManager::new(NetworkTiming::RETAIL);
+        assert_eq!(cm.core.disconnect_time(), 5000);
+        assert_eq!(cm.core.disconnect_screen_notify_time(), 15000);
+        cm.core.set_profile(NetProfile::Enhanced);
+        assert_eq!(cm.core.disconnect_time(), 2500);
+        assert_eq!(cm.core.disconnect_screen_notify_time(), 3000);
     }
 }
