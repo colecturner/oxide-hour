@@ -1,7 +1,9 @@
 //! Where the mix goes: the desktop's sound server through `pw-cat`
 //! (PipeWire) or `pacat` (PulseAudio) as raw s16le stereo at 44100 Hz, and
 //! a WAV file. Piping to the server's own client keeps native audio
-//! libraries (and their development headers) out of the build.
+//! libraries (and their development headers) out of the build. Windows
+//! plays through `output_windows` instead and uses only the WAV half.
+#![cfg_attr(windows, allow(dead_code))]
 
 use super::mixer::{Mixer, OUTPUT_RATE};
 use std::io::{self, Write};

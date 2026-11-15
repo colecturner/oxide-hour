@@ -19,6 +19,8 @@ pub mod events;
 pub mod filter;
 pub mod mixer;
 pub mod output;
+#[cfg(windows)]
+pub mod output_windows;
 pub mod render;
 
 use bank::Bank;
@@ -28,7 +30,10 @@ use iron_dunes_formats::audio::Pcm;
 use iron_dunes_formats::vfs::FileSystem;
 use iron_dunes_logic::object::{NewObjectContext, Object, ObjectId, ObjectList};
 use mixer::{Listener, Mixer, Voice, FRAMES_PER_LOGIC_FRAME};
+#[cfg(not(windows))]
 use output::Device;
+#[cfg(windows)]
+use output_windows::Device;
 use std::collections::HashMap;
 use std::io;
 use std::path::PathBuf;

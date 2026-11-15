@@ -19,5 +19,9 @@ softbuffer = "0.4.8"
 wgpu = "25.0.2"
 winit = "0.30.13"
 
+# Live audio on Windows goes through WASAPI; Linux pipes to pw-cat or pacat.
+[target.'cfg(windows)'.dependencies]
+cpal = "0.18.2"
+
 [lints]
 workspace = true
