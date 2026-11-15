@@ -494,3 +494,54 @@ fn a_dozer_at_its_site_shows_the_scaffold_before_any_construction() {
         );
     });
 }
+
+#[test]
+fn a_dozer_deleted_mid_build_leaves_the_scaffold_actively_being_constructed() {
+    use iron_dunes_logic::art::{condition_bit, model_condition};
+    use iron_dunes_logic::destroy::{destroy_object, process_destroy_list};
+    with_game(|list, ctx, team| {
+        let dozer = spawn(list, ctx, b"Dozer", team, [500.0, 500.0, 0.0]);
+        partition::update(list, ctx).unwrap();
+        new_map(list, ctx).unwrap();
+        let owner = controlling_player(list, ctx, dozer);
+        ctx.players.players[owner].money = 1_000;
+        ctx.players.players[owner].energy_production = 1;
+        ctx.frame = 1;
+        make_at(
+            list,
+            ctx,
+            dozer,
+            button(ctx, b"Command_ConstructSmall"),
+            [200.0, 200.0, 0.0],
+            CommandSource::Script,
+        );
+        let made_id = list.objects[made_structure(list, ctx, dozer).unwrap()].id;
+        let scaffold =
+            condition_bit("PARTIALLY_CONSTRUCTED") | condition_bit("ACTIVELY_BEING_CONSTRUCTED");
+        let mut percent = 0.0;
+        for _ in 0..5000 {
+            update_objects(list, ctx).unwrap();
+            percent = list.objects[list.find(made_id).unwrap()].construction_percent;
+            if percent > 0.0 {
+                break;
+            }
+        }
+        assert!(percent > 0.0 && percent < 100.0, "part way built");
+
+        // `DozerAIUpdate::onDelete` (ea-DozerAIUpdate.cpp:2242-2262) cancels
+        // every pending task first, and `internalCancelTask` sets each
+        // task's target to INVALID_ID; its second loop then finds no goal
+        // object (`findObjectByID(INVALID_ID)` is null), so its clear of
+        // `ACTIVELY_BEING_CONSTRUCTED` never runs. The clear in
+        // `internalTaskCompleteOrCancelled` is commented out. The abandoned
+        // site keeps both scaffold conditions.
+        destroy_object(list, ctx, dozer).unwrap();
+        process_destroy_list(list, ctx).unwrap();
+        for _ in 0..30 {
+            update_objects(list, ctx).unwrap();
+        }
+        let made = list.find(made_id).expect("the abandoned site");
+        assert_eq!(list.objects[made].construction_percent, percent);
+        assert_eq!(model_condition(list, ctx, made).unwrap(), scaffold);
+    });
+}
