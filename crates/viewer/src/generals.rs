@@ -21,7 +21,7 @@
 use crate::controlbar::{short_name, ImageLoader};
 use crate::hud::{HudFrame, ImageRef};
 use iron_dunes_data::command::GUI_COMMAND_NAMES;
-use iron_dunes_data::game_text::{csf_file_name, GameText};
+use iron_dunes_data::game_text::{csf_file_name, GameText, STR_FILE};
 use iron_dunes_data::module::ModuleData;
 use iron_dunes_data::science::{ScienceType, SCIENCE_INVALID};
 use iron_dunes_data::special_power::SpecialPowerTemplate;
@@ -43,15 +43,25 @@ pub const MAX_SHORTCUTS: usize = 11;
 /// `OBJECT_STATUS_SOLD`.
 const OBJECT_STATUS_SOLD: u128 = 1 << 19;
 
+/// `GameTextManager::init`: `data\Generals.str` when it exists (a mod's),
+/// else the English `Generals.csf`; `None` with neither.
+pub fn game_text(fs: &mut FileSystem) -> Option<GameText> {
+    let mut str_file = Vec::new();
+    if matches!(fs.copy(STR_FILE, &mut str_file), Ok(Some(_))) {
+        return Some(GameText::load_str(&str_file));
+    }
+    let mut csf = Vec::new();
+    matches!(fs.copy(&csf_file_name("English"), &mut csf), Ok(Some(_)))
+        .then(|| GameText::load_csf(Some(&csf)))
+}
+
 /// The game's strings (`TheGameText`), for button labels and the title.
 #[derive(Clone)]
 pub struct Text(GameText);
 
 impl Text {
     pub fn load(fs: &mut FileSystem) -> Self {
-        let mut bytes = Vec::new();
-        let found = matches!(fs.copy(&csf_file_name("english"), &mut bytes), Ok(Some(_)));
-        Text(GameText::load_csf(found.then_some(&bytes[..])))
+        Text(game_text(fs).unwrap_or_else(|| GameText::load_csf(None)))
     }
 
     /// The label's text without its hotkey marks, or `None` when the label

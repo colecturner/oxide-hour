@@ -16,7 +16,6 @@ use crate::render3d::{
 use crate::terrain3d::{build_mesh, Atlas, Mesh, Tiles};
 use crate::visuals::VisualTextures;
 use crate::world_text::{construct_labels, draw_labels, FloatingTexts, WorldLabel};
-use iron_dunes_data::game_text::{csf_file_name, GameText};
 use iron_dunes_data::thing::{GEOMETRY_NAMES, KIND_OF_NAMES};
 use iron_dunes_formats::ini::LoadType;
 use iron_dunes_formats::vfs::FileSystem;
@@ -834,11 +833,7 @@ fn run_logic(
     let mut last_draw: Option<Instant> = None;
     // The strings the world's text takes (`GUI:AddCash`,
     // `CONTROLBAR:UnderConstructionDesc`).
-    let text = {
-        let mut csf = Vec::new();
-        matches!(fs.copy(&csf_file_name("English"), &mut csf), Ok(Some(_)))
-            .then(|| GameText::load_csf(Some(&csf)))
-    };
+    let text = crate::generals::game_text(&mut fs);
     let fetch = |label: &[u8]| {
         text.as_ref().and_then(|t| {
             let (s, found) = t.fetch(label);

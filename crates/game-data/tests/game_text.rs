@@ -163,3 +163,56 @@ fn loads_the_stock_game_text() {
         ]
     );
 }
+
+/// `GameTextManager::init` reads the text string file when there is one:
+/// blocks of a label, a quoted string and `END`, `//` comments skipped,
+/// the first string of a label kept.
+#[test]
+fn loads_a_text_string_file() {
+    let file = b"// a comment\r\nOBJECT:Tank\r\n\"Battle Tank\"\r\nEND\r\n\r\nGUI:Two\r\n\"First\"\r\n\"Second\"\r\nEND\r\n";
+    let text = GameText::load_str(file);
+    assert_eq!(text.fetch(b"object:tank"), (wide("Battle Tank"), true));
+    assert_eq!(text.fetch(b"GUI:Two"), (wide("First"), true));
+    assert!(!text.fetch(b"GUI:Missing").1);
+    // `getStringCount`'s END lines and 500 spare entries.
+    assert_eq!(text.strings.len(), 502);
+    // The string file wins over the compiled one.
+    assert_eq!(
+        GameText::load(Some(file), None).fetch(b"OBJECT:Tank"),
+        (wide("Battle Tank"), true)
+    );
+    // A block cut off before its END loads nothing (`deinit`).
+    let cut = GameText::load_str(b"A\n\"x\"\nEND\nB\n\"y\"\n");
+    assert_eq!(cut.fetch(b"A").0, wide(FAILED));
+}
+
+/// Opt-in: IRON_DUNES_INSTALL and IRON_DUNES_MOD_DIR=<ShockWave dir>.
+/// The mod's `data\Generals.str` names its own units.
+#[test]
+fn loads_a_mods_text_string_file() {
+    let (Some(game), Some(mod_dir)) = (
+        std::env::var_os("IRON_DUNES_INSTALL"),
+        std::env::var_os("IRON_DUNES_MOD_DIR"),
+    ) else {
+        eprintln!("skipped: set IRON_DUNES_INSTALL and IRON_DUNES_MOD_DIR");
+        return;
+    };
+    let base = std::env::var_os("IRON_DUNES_BASE_INSTALL");
+    let mods = [iron_dunes_formats::vfs::ModDir::new(Path::new(&mod_dir))];
+    let mut fs =
+        FileSystem::open_with_mods(Path::new(&game), &mods, base.as_deref().map(Path::new))
+            .unwrap();
+    let mut file = Vec::new();
+    if fs
+        .copy(iron_dunes_data::game_text::STR_FILE, &mut file)
+        .unwrap()
+        .is_none()
+    {
+        eprintln!("skipped: the mod has no data\\Generals.str");
+        return;
+    }
+    let text = GameText::load_str(&file);
+    assert!(text.strings.len() > 500);
+    assert!(text.fetch(b"OBJECT:Ranger").1);
+    assert!(text.fetch(b"GUI:AddCash").1);
+}

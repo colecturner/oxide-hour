@@ -186,11 +186,18 @@ pub fn timestamped_name(secs: u64, map: &[u8]) -> String {
 
 /// `TheGameText->fetch("GUI:LastReplay")` from the English string file.
 pub fn last_replay_name(paths: &InstallPaths) -> Vec<u16> {
-    use iron_dunes_data::game_text::{csf_file_name, GameText};
+    use iron_dunes_data::game_text::{csf_file_name, GameText, STR_FILE};
     let fetched = paths.open_file_system().ok().and_then(|mut fs| {
-        let mut csf = Vec::new();
-        fs.copy(&csf_file_name("English"), &mut csf).ok()??;
-        let (text, found) = GameText::load_csf(Some(&csf)).fetch(b"GUI:LastReplay");
+        // `data\Generals.str` first, as `GameTextManager::init`.
+        let mut str_file = Vec::new();
+        let text = if matches!(fs.copy(STR_FILE, &mut str_file), Ok(Some(_))) {
+            GameText::load_str(&str_file)
+        } else {
+            let mut csf = Vec::new();
+            fs.copy(&csf_file_name("English"), &mut csf).ok()??;
+            GameText::load_csf(Some(&csf))
+        };
+        let (text, found) = text.fetch(b"GUI:LastReplay");
         found.then_some(text)
     });
     fetched.unwrap_or_else(|| "Last Replay".encode_utf16().collect())

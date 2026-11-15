@@ -2,16 +2,19 @@
 // Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
-//! `GameTextManager` over a compiled string file (`Generals.csf`) and the
-//! per-map string file (`map.str`) `GameLogic::loadMapINI` hands it. The
-//! legacy text string file the retail build tries first
-//! (`data\Generals.str`) is not ported.
+//! `GameTextManager` over the text string file (`data\Generals.str`, which
+//! a release build reads first when it exists, as mods such as ShockWave
+//! ship), else the compiled string file (`Generals.csf`), and the per-map
+//! string file (`map.str`) `GameLogic::loadMapINI` hands it.
 //!
 //! `reference/ea-GameText.cpp:1129-1260` parses a map string file and keeps
 //! its table beside the CSF one; [`GameText::fetch`] falls back to it after
 //! the CSF table (`:1267-1324`). `GameLogic::loadMapINI` calls
 //! `initMapStringFile` only when the file exists (`reference/ea-GameLogic.cpp:2443-2449`).
 use std::collections::HashMap;
+
+/// `g_strFile`.
+pub const STR_FILE: &[u8] = b"data\\Generals.str";
 
 /// `g_csfFile`, formatted with the registry language.
 pub fn csf_file_name(language: &str) -> Vec<u8> {
@@ -444,6 +447,42 @@ impl GameText {
     pub fn set_map_strings(&mut self, table: MapStringTable) {
         self.max_label_len = self.max_label_len.max(table.max_label_len);
         self.map_strings = table;
+    }
+
+    /// `GameTextManager::init` of a release build (`m_useStringFile`
+    /// TRUE): the text string file when it exists, else the compiled one.
+    pub fn load(str_file: Option<&[u8]>, csf: Option<&[u8]>) -> Self {
+        match str_file {
+            Some(file) => Self::load_str(file),
+            None => Self::load_csf(csf),
+        }
+    }
+
+    /// `GameTextManager::init` with a text string file that exists:
+    /// `getStringCount` sizes the array (its `END` lines and 500 more),
+    /// `parseStringFile` fills it, and a file it cannot finish (a block
+    /// without `END`) loads nothing (`deinit`). `parseStringFile` is
+    /// `parseMapStringFile` but for the table it fills and the language
+    /// filter, which it does not run.
+    pub fn load_str(file: &[u8]) -> Self {
+        let mut text = GameText::default();
+        let data = text_mode(file);
+        let capacity = count_map_strings(&data);
+        let (mut strings, max_label_len, complete) = parse_map_string_blocks(&data);
+        if !complete {
+            return text;
+        }
+        if strings.len() < capacity {
+            strings.resize(capacity, StringInfo::default());
+        }
+        text.max_label_len = max_label_len;
+        for (index, info) in strings.iter().enumerate() {
+            text.lookup
+                .entry(info.label.to_ascii_lowercase())
+                .or_insert(index);
+        }
+        text.strings = strings;
+        text
     }
 
     /// `GameTextManager::init` with a compiled string file's bytes, or

@@ -66,7 +66,7 @@ use crate::terrain3d::{build_mesh, Atlas, Mesh, Tiles};
 use crate::watch3d::{
     play_camera_defaults, play_lights, play_standing_water, play_water, PlayDrawn, PlayScene,
 };
-use iron_dunes_data::game_text::{csf_file_name, GameText};
+use iron_dunes_data::game_text::GameText;
 use iron_dunes_data::thing::{GEOMETRY_BOX, GEOMETRY_NAMES, KIND_OF_NAMES, WEAPON_SET_NAMES};
 use iron_dunes_data::weapon::WEAPON_BONUS_NAMES;
 use iron_dunes_formats::vfs::FileSystem;
@@ -3296,7 +3296,7 @@ struct App {
     stopped: Option<String>,
     /// `InGameUI`'s message lines, newest first.
     messages: Vec<UiMessage>,
-    /// The game's strings (`Generals.csf`).
+    /// The game's strings (`data\Generals.str`, else `Generals.csf`).
     text: Option<GameText>,
     /// Players whose defeat was told.
     defeat_told: HashSet<usize>,
@@ -7401,9 +7401,7 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
     let (text, cursor_art, tip_style) =
         match InstallPaths::from_env().and_then(|p| p.open_file_system()) {
             Ok(mut fs) => {
-                let mut csf = Vec::new();
-                let text = matches!(fs.copy(&csf_file_name("English"), &mut csf), Ok(Some(_)))
-                    .then(|| GameText::load_csf(Some(&csf)));
+                let text = crate::generals::game_text(&mut fs);
                 let style = mouse_tip::Style::load(&mut fs);
                 (text, cursor::load(&mut fs), style)
             }
