@@ -190,6 +190,18 @@ fn frame_extras(
     (decals, casters, streaks, streak_owners)
 }
 
+/// Drops the streaks whose drawing object is not `shown` (tracers, which
+/// have no object, stay).
+fn hide_streaks(
+    streaks: &mut Vec<crate::render3d::Streak>,
+    owners: &mut Vec<Option<ObjectId>>,
+    shown: impl Fn(ObjectId) -> bool,
+) {
+    let mut keep = owners.iter().map(|o| o.is_none_or(&shown));
+    streaks.retain(|_| keep.next().unwrap_or(true));
+    owners.retain(|o| o.is_none_or(&shown));
+}
+
 #[derive(Default)]
 struct Status {
     map: Option<MapData>,
@@ -1989,7 +2001,7 @@ impl PlayScene {
         player_shroud(list, player, self.client.shroud_levels, &mut drawn.shroud);
         self.trees
             .draw(library, &mut drawn.models, &mut drawn.palette);
-        let (mut decals, casters, streaks, streak_owners) = frame_extras(
+        let (mut decals, casters, mut streaks, mut streak_owners) = frame_extras(
             list,
             ctx,
             library,
@@ -1999,6 +2011,10 @@ impl PlayScene {
             &drawn.owners,
             &drawn.palette,
         );
+        // Projectile streams and laser beams are their objects' draw
+        // modules, and `Drawable::draw` returns before any of them runs
+        // while the drawable is hidden or fully obscured by the shroud.
+        hide_streaks(&mut streaks, &mut streak_owners, |id| self.fog.shown(id));
         if let Some(terrain) = ctx.terrain {
             self.trees.shadows(terrain.height_map, &mut decals);
         }
@@ -2042,5 +2058,33 @@ impl PlayScene {
         &self,
     ) -> &std::collections::HashMap<(ObjectId, usize), crate::decals::Track> {
         &self.effects.tracks
+    }
+}
+
+#[cfg(test)]
+mod streak_tests {
+    use super::*;
+    use crate::render3d::Streak;
+
+    #[test]
+    fn a_hidden_object_draws_no_stream_or_laser_streaks() {
+        let streak = |x: f32| Streak {
+            a: [x, 0.0, 0.0],
+            b: [x, 1.0, 0.0],
+            width: 1.0,
+            colour: [1.0; 4],
+            texture: None,
+            blend: crate::render3d::DecalBlend::Additive,
+            v: [0.0, 1.0],
+        };
+        let (seen, fogged): (ObjectId, ObjectId) = (7, 9);
+        let mut streaks = vec![streak(0.0), streak(1.0), streak(2.0), streak(3.0)];
+        let mut owners = vec![None, Some(seen), Some(fogged), Some(seen)];
+        hide_streaks(&mut streaks, &mut owners, |id| id != fogged);
+        assert_eq!(owners, vec![None, Some(seen), Some(seen)]);
+        assert_eq!(
+            streaks.iter().map(|s| s.a[0]).collect::<Vec<_>>(),
+            vec![0.0, 1.0, 3.0]
+        );
     }
 }
