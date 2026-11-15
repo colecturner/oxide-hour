@@ -357,6 +357,9 @@ pub struct LanSlotExtra {
     /// exe and ini CRCs (always true for the host's own slot). The host's
     /// start check refuses a game with any human slot where this is false.
     pub crcs_match: bool,
+    /// Not in retail: the capability flags (`crate::profile`) this slot's
+    /// player advertised in its join request; 0 for a retail peer.
+    pub capabilities: u32,
 }
 
 impl LanSlotExtra {

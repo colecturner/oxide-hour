@@ -42,7 +42,11 @@
 //!   where the commented block sits) and denies with `RET_CRC_MISMATCH`; and
 //!   `start_pressed` refuses to start while any human slot did not join with
 //!   matching checksums ([`SystemMessage::ChecksumMismatch`]). Retail has no
-//!   start check at all. Clear the flag for retail behaviour.
+//!   start check at all. Clear the flag for retail behaviour. A port host's
+//!   `RET_CRC_MISMATCH` deny also carries its own checksums in the union's
+//!   unused tail ([`CHECKSUM_OFFSET`]), from which the joiner reports
+//!   whether the build or the content differs
+//!   ([`SystemMessage::JoinChecksumMismatch`]); retail ignores those bytes.
 //! - Bind address ([`LanConfig::bind_ip`]): retail binds the lobby socket to
 //!   the chosen local IP. Windows delivers broadcasts to a socket bound to a
 //!   unicast address; Linux does not (checked: a 127.0.0.1-bound socket
@@ -82,8 +86,10 @@ use super::message::{
     c_str, strncpy, wcsncpy, Accept, Chat, ChatType, GameInfoBody, GameJoined, GameNotJoined,
     GameOptions, GameToJoin, GameToLeave, LanMessage, LanMessageType, MapStatus, PlayerInfo,
     ReturnType, StartTimer, LAN_GAME_NAME_LENGTH, LAN_HOST_NAME_LENGTH, LAN_LOGIN_NAME_LENGTH,
-    LAN_MAX_CHAT_LENGTH, LAN_MAX_OPTIONS_LENGTH, LAN_PLAYER_NAME_LENGTH, MAX_SERIAL_LENGTH,
+    LAN_MAX_CHAT_LENGTH, LAN_MAX_OPTIONS_LENGTH, LAN_MESSAGE_BODY_SIZE, LAN_PLAYER_NAME_LENGTH,
+    MAX_SERIAL_LENGTH,
 };
+use crate::profile::{Capabilities, NetProfile, CAPABILITY_BLOCK_LEN, CAP_ENHANCED_NET};
 use crate::transport::Transport;
 
 /// `lobbyPort` (`LANAPI.cpp:47`).
@@ -159,10 +165,11 @@ pub struct LanConfig {
     /// either way). Same-machine loopback tests use `None`.
     pub bind_ip: Option<u32>,
     /// `TheGlobalData->m_exeCRC`: the build checksum, computed by the caller
-    /// (the port uses a build-version hash, identical across platforms).
+    /// (the port hashes the simulation's source, identical across
+    /// platforms; `iron_dunes_tools::lan_game::lan_checksums`).
     pub exe_crc: u32,
     /// `TheGlobalData->m_iniCRC`: the game-content checksum, computed by the
-    /// caller.
+    /// caller (the port folds its non-INI content checks into it).
     pub ini_crc: u32,
     /// Deviation knob (default on): deny joins whose checksums differ from
     /// ours and refuse to start with unmatched slots. Retail 1.04 has the
@@ -230,6 +237,12 @@ pub enum SystemMessage {
     /// Not in retail: the start check found a player whose build or content
     /// checksum was not confirmed to match ours.
     ChecksumMismatch { name: Vec<u16> },
+    /// Not in retail: the host refused our join with `RET_CRC_MISMATCH` and
+    /// sent its checksums ([`read_host_checksums`]): which of ours differ.
+    /// `build` is `exe_crc` (the simulation's source), `content` is
+    /// `ini_crc` (the game data). Follows the join's
+    /// [`LanEvent::GameJoin`].
+    JoinChecksumMismatch { build: bool, content: bool },
 }
 
 /// Which LAN menu the shell shows.
@@ -254,6 +267,55 @@ pub struct LanGameStart {
     pub local_port: u16,
     /// `InitGameLogicRandom(seed)`.
     pub seed: i32,
+    /// Not in retail: the capabilities every human in the game shares, as
+    /// the host announced them with `MSG_GAME_START` (none from a retail
+    /// host).
+    pub capabilities: Capabilities,
+    /// Not in retail: the network profile those capabilities select.
+    pub net_profile: NetProfile,
+}
+
+/// Where the capability block sits in a lobby message's union: its last
+/// [`CAPABILITY_BLOCK_LEN`] bytes, past every member retail reads for
+/// `MSG_REQUEST_JOIN` (`GameToJoin`, 35 bytes) and `MSG_GAME_START` (none).
+/// Retail sends those bytes as uninitialised stack and never reads them.
+pub const CAPABILITY_OFFSET: usize = LAN_MESSAGE_BODY_SIZE - CAPABILITY_BLOCK_LEN;
+
+fn write_capabilities(msg: &mut LanMessage, caps: Capabilities) {
+    msg.body[CAPABILITY_OFFSET..].copy_from_slice(&caps.encode());
+}
+
+/// The capability block of `msg`, if a port peer wrote one.
+pub fn read_capabilities(msg: &LanMessage) -> Option<Capabilities> {
+    Capabilities::decode(&msg.body[CAPABILITY_OFFSET..])
+}
+
+/// Not in retail: the tag of the host's checksums in a `RET_CRC_MISMATCH`
+/// deny, so the joiner can say whether the build or the content differs.
+pub const CHECKSUM_MAGIC: [u8; 8] = *b"IrnDnsCk";
+/// The tag, then the host's `exe_crc` and `ini_crc`, little-endian.
+pub const CHECKSUM_BLOCK_LEN: usize = CHECKSUM_MAGIC.len() + 8;
+/// Where the checksum block sits in a `MSG_JOIN_DENY`'s union: just before
+/// the capability block, far past `GameNotJoined` (46 bytes), the only
+/// member retail reads. Retail leaves those bytes zero.
+pub const CHECKSUM_OFFSET: usize = CAPABILITY_OFFSET - CHECKSUM_BLOCK_LEN;
+
+fn write_host_checksums(msg: &mut LanMessage, exe_crc: u32, ini_crc: u32) {
+    let block = &mut msg.body[CHECKSUM_OFFSET..CAPABILITY_OFFSET];
+    block[..8].copy_from_slice(&CHECKSUM_MAGIC);
+    block[8..12].copy_from_slice(&exe_crc.to_le_bytes());
+    block[12..16].copy_from_slice(&ini_crc.to_le_bytes());
+}
+
+/// The host's `(exe_crc, ini_crc)` in a deny, if a port host wrote them.
+pub fn read_host_checksums(msg: &LanMessage) -> Option<(u32, u32)> {
+    let block = &msg.body[CHECKSUM_OFFSET..CAPABILITY_OFFSET];
+    if block[..8] != CHECKSUM_MAGIC {
+        return None;
+    }
+    let word =
+        |at: usize| u32::from_le_bytes([block[at], block[at + 1], block[at + 2], block[at + 3]]);
+    Some((word(8), word(12)))
 }
 
 /// The `On*` callbacks' GUI work and a few menu-level outcomes.
@@ -419,6 +481,12 @@ pub struct LanApi {
     button_pushed: bool,
     menu: LanMenu,
     pending_menu_init: Option<LanMenu>,
+    /// Not in retail: what this peer advertises in its join requests and
+    /// (as host) puts into the start negotiation.
+    capabilities: Capabilities,
+    /// Not in retail: the capabilities the host announced for the game
+    /// being started.
+    game_capabilities: Capabilities,
 }
 
 impl LanApi {
@@ -454,7 +522,20 @@ impl LanApi {
             button_pushed: false,
             menu: LanMenu::Lobby,
             pending_menu_init: None,
+            capabilities: Capabilities::LOCAL,
+            game_capabilities: Capabilities::default(),
         }
+    }
+
+    /// What this peer advertises (default: everything this build has).
+    /// Advertising none makes every game it is in play exactly retail.
+    pub fn set_capabilities(&mut self, capabilities: Capabilities) {
+        self.capabilities = capabilities;
+    }
+
+    /// What this peer advertises.
+    pub fn capabilities(&self) -> Capabilities {
+        self.capabilities
     }
 
     fn cache(&self) -> Option<&dyn MapCache> {
@@ -1127,7 +1208,7 @@ impl LanApi {
             Some(SetAccept) => self.handle_set_accept(msg, sender, now),
             Some(MapAvailability) => self.handle_has_map(msg, sender),
             Some(Chat) => self.handle_chat(msg, sender, now),
-            Some(GameStart) => self.handle_game_start(sender, now),
+            Some(GameStart) => self.handle_game_start(msg, sender, now),
             Some(GameStartTimer) => self.handle_game_start_timer(msg, sender),
             Some(GameOptions) => self.handle_game_options(msg, sender, now),
             Some(Inactive) => self.handle_in_active(msg, sender, now),
@@ -1169,6 +1250,7 @@ impl LanApi {
             ini_crc: self.config.ini_crc,
             serial,
         });
+        write_capabilities(&mut msg, self.capabilities);
         self.send_message(&msg, ip);
         self.pending_action = PendingAction::Join;
         self.expiration = now.wrapping_add(self.action_timeout);
@@ -1338,6 +1420,16 @@ impl LanApi {
         }
         let mut msg = LanMessage::new(LanMessageType::GameStart);
         self.fill_in_lan_message(&mut msg);
+        // Not in retail: the capabilities every human shares.
+        let game = self.cur();
+        let mut shared = self.capabilities.0;
+        for slot in 1..MAX_SLOTS {
+            if game.slot(slot).is_human() {
+                shared &= game.lan_slots[slot].capabilities;
+            }
+        }
+        self.game_capabilities = Capabilities(shared);
+        write_capabilities(&mut msg, self.game_capabilities);
         self.send_message(&msg, 0);
         self.pump_transport();
         self.on_game_start(now);
@@ -1582,6 +1674,9 @@ impl LanApi {
             player_ip: sender,
             reason: reason as u32,
         });
+        if reason == ReturnType::CrcMismatch {
+            write_host_checksums(reply, self.config.exe_crc, self.config.ini_crc);
+        }
     }
 
     fn handle_request_join(&mut self, msg: &LanMessage, sender: u32, now: u32) {
@@ -1686,6 +1781,7 @@ impl LanApi {
                             last_heard: now,
                             serial: joiner_serial.to_vec(),
                             crcs_match,
+                            capabilities: read_capabilities(msg).map_or(0, |c| c.0),
                             ..LanSlotExtra::default()
                         };
                         self.cur_mut().set_slot(player, slot, extra);
@@ -1755,6 +1851,15 @@ impl LanApi {
             self.on_game_join(reason, now);
             self.pending_action = PendingAction::None;
             self.expiration = 0;
+            // Not in retail: say which checksum the host refused.
+            if reason == ReturnType::CrcMismatch {
+                if let Some((exe_crc, ini_crc)) = read_host_checksums(msg) {
+                    self.emit(LanEvent::System(SystemMessage::JoinChecksumMismatch {
+                        build: exe_crc != self.config.exe_crc,
+                        content: ini_crc != self.config.ini_crc,
+                    }));
+                }
+            }
         }
     }
 
@@ -1887,8 +1992,12 @@ impl LanApi {
                 .is_some_and(|g| g.ip(0) == sender && !g.is_game_in_progress())
     }
 
-    fn handle_game_start(&mut self, sender: u32, now: u32) {
+    fn handle_game_start(&mut self, msg: &LanMessage, sender: u32, now: u32) {
         if self.host_may_start(sender) {
+            // Not in retail: what the host found every human shares, never
+            // more than we advertised ourselves.
+            let announced = read_capabilities(msg).unwrap_or_default();
+            self.game_capabilities = Capabilities(announced.0 & self.capabilities.0);
             self.on_game_start(now);
         }
     }
@@ -2046,6 +2155,12 @@ impl LanApi {
             local_ip: self.local_ip,
             local_port: NETWORK_BASE_PORT_NUMBER,
             seed: game.info.seed,
+            capabilities: self.game_capabilities,
+            net_profile: if self.game_capabilities.has(CAP_ENHANCED_NET) {
+                NetProfile::Enhanced
+            } else {
+                NetProfile::Retail
+            },
         };
         self.emit(LanEvent::GameStart(Box::new(start)));
     }
@@ -2375,6 +2490,112 @@ impl LanApi {
             self.emit(LanEvent::SlotListChanged);
         } else {
             self.request_game_options(format!("Team={team}").as_bytes(), true, 0, now);
+        }
+    }
+
+    /// `LanMapSelectMenuSystem`'s `ButtonOK` (`LanMapSelectMenu.cpp:358-405`)
+    /// and the `PostToLanGameOptions(SEND_GAME_OPTS)` it ends with
+    /// (`LanGameOptionsMenu.cpp:1385-1406`): the host's game takes `map`,
+    /// and when the map cache knows it, the host's has-map flag, its CRC and
+    /// size, cleared start spots and slots opened or closed to its player
+    /// count. Then every acceptance is withdrawn, every start spot cleared
+    /// and the options broadcast. Only the host has the map select.
+    pub fn select_map(&mut self, map: &[u8], now: u32) {
+        if !self.am_i_host() {
+            return;
+        }
+        let cache = self.cache.take();
+        {
+            let game = self.cur_mut();
+            game.set_map(map, cache.as_deref());
+            let lower = map.to_ascii_lowercase();
+            if let Some(md) = cache.as_deref().and_then(|c| c.find_map(&lower)) {
+                slot_set_map_availability(game.slot_mut(0), true);
+                game.set_map_crc(md.crc, cache.as_deref());
+                game.set_map_size(md.file_size, cache.as_deref());
+                game.reset_start_spots();
+                game.adjust_slots_for_map(cache.as_deref());
+            }
+        }
+        self.cache = cache;
+        self.reset_accepted_current();
+        self.emit(LanEvent::GameOptionsChanged);
+        self.emit(LanEvent::SlotListChanged);
+        self.cur_mut().reset_start_spots();
+        let options = self.generate_game_options_string();
+        self.request_game_options(&options, true, 0, now);
+    }
+
+    /// `LanGameOptionsMenuSystem`'s `GCM_SELECTED` on `ComboBoxPlayer{index}`
+    /// (`LanGameOptionsMenu.cpp:1165-1196`): the host opens, closes or puts
+    /// a computer in another slot. A human there is removed
+    /// (`OnPlayerLeave`, which re-sends the options); otherwise a change to
+    /// or from a computer withdraws every acceptance, and the options go
+    /// out. `SLOT_PLAYER` is not a choice.
+    pub fn select_slot_state(&mut self, index: usize, state: SlotState, now: u32) {
+        let labels = self.config.game.labels.clone();
+        let Some(game) = self.my_game_mut() else {
+            return;
+        };
+        if !game.am_i_host()
+            || index >= MAX_SLOTS
+            || index as i32 == game.local_slot_num()
+            || state == SlotState::Player
+        {
+            return;
+        }
+        let current = game.slot(index).state;
+        if current == SlotState::Player {
+            let name = game.slot(index).name.clone();
+            slot_set_state(game.slot_mut(index), state, &[], 0, &labels);
+            self.reset_accepted_current();
+            self.on_player_leave(&name, now);
+        } else if current != state {
+            let was_ai = game.slot(index).is_ai();
+            slot_set_state(game.slot_mut(index), state, &[], 0, &labels);
+            let is_ai = game.slot(index).is_ai();
+            if was_ai || is_ai {
+                self.reset_accepted_current();
+            }
+            let options = self.generate_game_options_string();
+            self.request_game_options(&options, true, 0, now);
+            self.emit(LanEvent::SlotListChanged);
+        }
+    }
+
+    /// `handleStartingCashSelection` (`LanGameOptionsMenu.cpp:614-638`):
+    /// `ComboBoxStartingCash`'s row, whose item data is the amount, becomes
+    /// the game's starting cash and every acceptance is withdrawn; the host
+    /// then broadcasts the options. Only the host's combo box is enabled
+    /// (`LanGameOptionsMenuInit` disables the others'), and, as in retail,
+    /// a joiner's local change is not sent.
+    pub fn select_starting_cash(&mut self, starting_cash: u32, now: u32) {
+        if self.my_game().is_none() {
+            return;
+        }
+        self.cur_mut().info.starting_cash = starting_cash;
+        self.reset_accepted_current();
+        if self.cur().am_i_host() {
+            let options = self.generate_game_options_string();
+            self.request_game_options(&options, true, 0, now);
+            self.emit(LanEvent::SlotListChanged);
+        }
+    }
+
+    /// `handleLimitSuperweaponsClick` (`LanGameOptionsMenu.cpp:640-668`):
+    /// `CheckboxLimitSuperweapons` checked is restriction 1, unchecked 0
+    /// (the GUI offers only those, though the option holds any number);
+    /// every acceptance is withdrawn and the host broadcasts the options.
+    pub fn select_superweapon_restriction(&mut self, limited: bool, now: u32) {
+        if self.my_game().is_none() {
+            return;
+        }
+        self.cur_mut().info.superweapon_restriction = u16::from(limited);
+        self.reset_accepted_current();
+        if self.cur().am_i_host() {
+            let options = self.generate_game_options_string();
+            self.request_game_options(&options, true, 0, now);
+            self.emit(LanEvent::SlotListChanged);
         }
     }
 
