@@ -231,9 +231,11 @@ the viewer's Multiplayer, then Network, then LAN lobby menus drive it. Two
 players on one network each run the viewer; the lobby listens on UDP 8086, so
 allow it through the firewall. The host refuses a joiner whose build or
 INI checksum differs. A logic CRC mismatch shows "DESYNC DETECTED AT FRAME N"
-on both peers; the game keeps running, as in retail. Recovery from a desync,
-lag tolerance and reconnecting are not done, and the lobby has no chat or
-name entry yet.
+on both peers; the game keeps running, as in retail. When every player runs
+Iron Dunes the game plays the Enhanced network profile, which tolerates lag
+and lets a player whose viewer died rejoin; otherwise it plays retail's.
+[Playing with a friend](#playing-with-a-friend) walks through a game on a
+home network.
 
 ```sh
 iron-dunes-viewer play --lan-name Alice            # one machine
@@ -246,6 +248,107 @@ example `--lan-loopback --lan-ip 127.0.0.1 --lan-name A` and
 `--lan-loopback --lan-ip 127.0.0.2 --lan-name B`. Without a display,
 `iron-dunes-tools lan-selftest` runs two bot peers over loopback and checks
 that their CRC histories match; it is also the `lan_two_peer` test.
+
+## Playing with a friend
+
+Two players on one home network, each on Linux or Windows, in any mix.
+
+1. **Get the same build.** Both players need the same Iron Dunes build: the
+   host refuses a joiner whose simulation source differs. Build it once and
+   copy the executables to the other machine, or build the same commit on
+   both.
+   - Linux: `cargo build --release -p iron-dunes-viewer -p iron-dunes-tools`
+     gives `target/release/iron-dunes-viewer` and `iron-dunes-tools`.
+   - Windows: cross-build from Linux as in
+     [Building for Windows](#building-for-windows) and copy
+     `iron-dunes-viewer.exe` and `iron-dunes-tools.exe` from
+     `target/windows/x86_64-pc-windows-gnu/release/`.
+2. **Use the same game data.** Each player needs their own Zero Hour 1.04
+   installation, with the same mod (or none) on both. The viewer reads it
+   in place and never writes to it. Point `IRON_DUNES_INSTALL` at it and
+   `IRON_DUNES_BASE_INSTALL` at the base Generals directory (`ZH_Generals`
+   inside a combined install), as in [Watching a replay](#watching-a-replay):
+
+   ```sh
+   export IRON_DUNES_INSTALL=".../Command & Conquer Generals - Zero Hour"   # Linux
+   export IRON_DUNES_BASE_INSTALL="$IRON_DUNES_INSTALL/ZH_Generals"
+   ```
+
+   ```bat
+   rem Windows (cmd)
+   set IRON_DUNES_INSTALL=C:\Games\Command and Conquer Generals Zero Hour
+   set IRON_DUNES_BASE_INSTALL=%IRON_DUNES_INSTALL%\ZH_Generals
+   ```
+
+   A joiner the host refuses sees the reason in the lobby, for example
+   "Build mismatch: the host runs a different Iron Dunes build (its
+   simulation source differs). Play with the same build." or "Content
+   mismatch: the host's game data differs from yours (INI files,
+   multiplayer scripts or mod archives). Use the same install and mod."
+3. **Open the firewall** on both machines for incoming UDP 8086 (the lobby)
+   and UDP 8088 (the game).
+   - Windows: the first time the viewer opens the lobby, Windows Defender
+     Firewall may ask whether to allow it. Allow it on Private networks,
+     and make sure the home network is set to Private. If it never asked,
+     run this in an administrator prompt:
+     `netsh advfirewall firewall add rule name="Iron Dunes LAN" dir=in action=allow protocol=UDP localport=8086,8088`
+   - Linux with firewalld:
+     `sudo firewall-cmd --add-port=8086/udp --add-port=8088/udp` (add
+     `--permanent` to keep it). With ufw:
+     `sudo ufw allow 8086/udp && sudo ufw allow 8088/udp`.
+4. **Start the viewer** on both machines with `iron-dunes-viewer play`
+   (`iron-dunes-viewer.exe play` on Windows), then choose Multiplayer and
+   Network to open the LAN lobby. Type your name in the lobby's name box,
+   or pass `--lan-name NAME`. If the lobby shows the wrong address (it
+   prints "Your LAN address" when it opens), pass `--lan-ip A.B.C.D`.
+5. **Host and join.** One player presses Host and picks the map, the
+   starting cash, the superweapon limit and the other slots (open, closed or
+   a computer, with faction, colour and team). The other selects the game in
+   the list and joins. The joiner accepts, and the host presses Start.
+6. **If you cannot see each other's games**, broadcasts are probably
+   blocked: Wi-Fi client isolation, a guest network or the firewall. After
+   10 s with nobody seen, the lobby lists the ports to open and how. Use
+   Direct Connect (the lobby's Direct Connect button) instead: the host
+   presses Host there, and the joiner types the host's address (shown as
+   "Your LAN address" in the host's lobby, or under Local IP on the Direct
+   Connect screen) and presses Join.
+7. **Check the network** with `/doctor` typed into the lobby chat. Or, with
+   the viewer closed, run `iron-dunes-tools lan-doctor` (`--listen 10`
+   listens longer for the other player's lobby). It lists the machine's
+   addresses, checks that UDP 8086 and 8088 are free and that broadcasts
+   leave the machine, and prints the firewall command for this system.
+
+The viewer remembers the name, the last Direct Connect addresses, your
+faction and colour, and the host's map, cash, superweapon limit and computer
+players in `Network.ini`, beside `Options.ini`. That is `~/.config/iron-dunes`
+on Linux and `%APPDATA%\iron-dunes` on Windows; `IRON_DUNES_CONFIG_DIR`
+overrides the location. Command-line flags win over saved values.
+
+In the lobby, `/profile retail` makes this viewer offer only retail's
+network profile (no rejoin), and `/profile enhanced` switches back. Both
+are saved; `--lan-retail` forces retail for one run.
+
+In a game, F11 shows a network panel near the top right: each player's ping,
+the run-ahead and frame rate, stalls, resends and traffic. If your viewer
+crashes, start it again within two minutes and press "Rejoin last game" in
+the lobby (Enhanced profile only).
+
+**Replays and desyncs.** Every LAN game is recorded in the `Replays`
+directory under the same configuration directory: `LastReplay.rep`, plus a
+`LAN_<date>_<time>_<map>.rep` copy that the next game does not overwrite.
+The lobby names the file after each game. If the game desyncs ("DESYNC
+DETECTED AT FRAME N"), each viewer also writes
+`<same name>_desync_slot<N>.txt` beside the replay, and the lobby names that
+file too. To report a desync, send both players' desync reports and both
+replays (the `LAN_*.rep` copies, or `LastReplay.rep` before you play again),
+and the output of:
+
+```sh
+iron-dunes-tools desync-diff host_desync_slot0.txt joiner_desync_slot1.txt
+```
+
+It names the first object and field whose state differs between the two
+machines.
 
 ## Layout
 

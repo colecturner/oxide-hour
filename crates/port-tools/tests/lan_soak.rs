@@ -14,7 +14,7 @@ use std::path::PathBuf;
 
 use iron_dunes_net::profile::NetProfile;
 use iron_dunes_tools::headless::InstallPaths;
-use iron_dunes_tools::lan_game::{run_soak, soak_options};
+use iron_dunes_tools::lan_game::{run_soak, soak_options, soak_options_with, HOME_WIFI_LINK};
 
 fn opt_in_install() -> Option<InstallPaths> {
     let Some(game) = std::env::var_os("IRON_DUNES_INSTALL") else {
@@ -50,4 +50,36 @@ fn soak_both_profiles() {
     std::fs::write(&path, &report).expect("write the report");
     eprintln!("report: {}", path.display());
     assert!(ok, "{report}");
+}
+
+/// Two humans on home WiFi (`HOME_WIFI_LINK`) under the enhanced profile:
+/// in sync, and no stall reaches two seconds. `IRON_DUNES_SOAK_FRAMES`
+/// (default 60 000) and `IRON_DUNES_SOAK_SEED` (default 0) vary the run.
+#[test]
+#[ignore = "a 60 000-frame soak; minutes of wall time"]
+fn soak_home_wifi() {
+    let Some(paths) = opt_in_install() else {
+        return;
+    };
+    let frames = std::env::var("IRON_DUNES_SOAK_FRAMES")
+        .ok()
+        .and_then(|f| f.parse().ok())
+        .unwrap_or(60_000);
+    let seed = std::env::var("IRON_DUNES_SOAK_SEED")
+        .ok()
+        .and_then(|f| f.parse().ok())
+        .unwrap_or(0);
+    let test = soak_options_with(NetProfile::Enhanced, 2, 0, frames, HOME_WIFI_LINK, seed);
+    let result = run_soak(&paths, &test).expect("the soak runs");
+    eprint!("{}", result.text);
+    assert!(result.ok, "{}", result.text);
+    for line in result.text.lines().filter(|l| l.starts_with("peer ")) {
+        let longest: f64 = line
+            .split("longest ")
+            .nth(1)
+            .and_then(|r| r.split(' ').next())
+            .and_then(|v| v.parse().ok())
+            .expect("a longest stall");
+        assert!(longest < 2000.0, "{line}");
+    }
 }

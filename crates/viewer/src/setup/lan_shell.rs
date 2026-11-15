@@ -43,8 +43,11 @@
 //!
 //! Not in retail: typing `/doctor` in the lobby's chat runs the LAN doctor
 //! ([`iron_dunes_tools::lan_doctor`]) into the chat, and a lobby that has
-//! heard no game and no player for [`NO_HOST_HINT_AFTER`] suggests the
-//! doctor and direct connect. In a game, F11 shows the network panel
+//! heard no game and no player for [`NO_HOST_HINT_AFTER`] names the
+//! firewall ports to open (once per lobby), Wi-Fi isolation, direct
+//! connect and the doctor. `/profile retail` or `/profile enhanced` picks
+//! the network profile, kept in `Network.ini` with the host's last game
+//! settings ([`lan_prefs`]). In a game, F11 shows the network panel
 //! ([`lan_overlay`]: players, pings, run-ahead, stalls).
 //!
 //! Not ported: GameSpy (`ButtonOnline`) and the user-map radio button.
@@ -55,6 +58,8 @@ pub(crate) mod lan_auto;
 pub(crate) mod lan_direct;
 #[path = "lan_overlay.rs"]
 pub mod lan_overlay;
+#[path = "lan_prefs.rs"]
+pub(crate) mod lan_prefs;
 #[path = "lan_rejoin.rs"]
 pub(crate) mod lan_rejoin;
 
@@ -344,7 +349,26 @@ const REJOIN_BUTTON: &str = "ButtonDirectConnect";
 
 /// Not in retail: how long the lobby may list no game, with no other
 /// player heard either, before it suggests the doctor and direct connect.
-pub const NO_HOST_HINT_AFTER: std::time::Duration = std::time::Duration::from_secs(20);
+pub const NO_HOST_HINT_AFTER: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// The no-host message: the firewall's ports and this OS's way to open
+/// them ([`iron_dunes_tools::lan_doctor::firewall_hint`], which the doctor
+/// prints too), Wi-Fi isolation and direct connect, and the doctor.
+fn no_host_lines() -> Vec<String> {
+    let ports = iron_dunes_tools::lan_doctor::DoctorOptions::default();
+    let mut lines = vec![format!(
+        "No game or player seen for {} s. If a friend is hosting, something between you \
+         blocks the lobby:",
+        NO_HOST_HINT_AFTER.as_secs()
+    )];
+    lines.extend(
+        iron_dunes_tools::lan_doctor::firewall_hint(ports.lobby_port, ports.game_port)
+            .into_iter()
+            .map(|line| format!("- {line}")),
+    );
+    lines.push("- Type /doctor here for a network check.".to_owned());
+    lines
+}
 
 /// `lan_checksums` as the lobby computed them, for the game's rejoin
 /// service (`LanGameOptions::build_checksums`).
@@ -800,21 +824,143 @@ impl Setup {
                 .into_bytes(),
             exe_crc,
             ini_crc,
-            prefs: LanPreferences {
-                user_name: name.encode_utf16().collect(),
-                player_template: self.slots[0].player_template,
-                color: self.slots[0].color,
-                map: self
-                    .maps
-                    .get(self.map)
-                    .map_or(defaults.prefs.map.clone(), |m| {
-                        m.file.to_ascii_lowercase().into_bytes()
-                    }),
-                starting_cash: self.cash.get(self.cash_choice).copied().unwrap_or(10000),
-                superweapon_restricted: self.superweapons_limited,
-            },
+            prefs: self.lan_preferences(name, &defaults.prefs),
             game,
             ..defaults
+        }
+    }
+
+    /// `LANPreferences`' faction, colour, map, cash and superweapon limit
+    /// (`getPreferredFaction` and the rest, each checked as retail checks
+    /// it), else the skirmish screen's choices.
+    fn lan_preferences(&self, name: String, defaults: &LanPreferences) -> LanPreferences {
+        let saved = lan_prefs::LanSettings::read(&lan_direct::read_prefs());
+        let template = saved
+            .player_template
+            .filter(|&t| t == -1 || self.sides.iter().any(|(i, _)| *i == t))
+            .unwrap_or(self.slots[0].player_template);
+        let color = saved
+            .color
+            .filter(|&c| c == -1 || (0..self.colour_names.len() as i32).contains(&c))
+            .unwrap_or(self.slots[0].color);
+        let map = saved
+            .map
+            .map(|m| m.to_ascii_lowercase())
+            .filter(|m| self.maps.iter().any(|e| e.file.eq_ignore_ascii_case(m)))
+            .map(String::into_bytes)
+            .or_else(|| {
+                self.maps
+                    .get(self.map)
+                    .map(|m| m.file.to_ascii_lowercase().into_bytes())
+            })
+            .unwrap_or_else(|| defaults.map.clone());
+        let cash = saved
+            .starting_cash
+            .filter(|c| self.cash.contains(c))
+            .unwrap_or_else(|| self.cash.get(self.cash_choice).copied().unwrap_or(10000));
+        LanPreferences {
+            user_name: name.encode_utf16().collect(),
+            player_template: template,
+            color,
+            map,
+            starting_cash: cash,
+            superweapon_restricted: saved
+                .superweapon_restricted
+                .unwrap_or(self.superweapons_limited),
+        }
+    }
+
+    /// Not in retail: `--lan-retail`, else the saved `/profile` choice.
+    fn lan_retail_profile() -> (bool, &'static str) {
+        if lan_args().retail {
+            return (true, "--lan-retail");
+        }
+        let saved = lan_prefs::LanSettings::read(&lan_direct::read_prefs()).retail_profile;
+        (saved == Some(true), "saved; /profile enhanced changes it")
+    }
+
+    /// Not in retail: `/profile retail|enhanced` in the lobby picks the
+    /// network profile this viewer offers and saves it.
+    fn lan_profile_command(&mut self, choice: &str) {
+        let retail = match choice.trim().to_ascii_lowercase().as_str() {
+            "retail" => true,
+            "enhanced" => false,
+            _ => {
+                let (retail, _) = Self::lan_retail_profile();
+                let now = if retail { "Retail" } else { "Enhanced" };
+                self.lan_chat(
+                    format!("Network profile: {now}. Type /profile retail or /profile enhanced."),
+                    SYSTEM_COLOUR,
+                );
+                return;
+            }
+        };
+        let in_lobby = self.screen == Screen::Lan(LanScreen::Lobby);
+        let Some(api) = self.lan.api.as_mut().filter(|_| in_lobby) else {
+            self.lan_chat(
+                "Change the profile in the lobby, before joining or hosting.".to_owned(),
+                ERROR_COLOUR,
+            );
+            return;
+        };
+        api.set_capabilities(if retail {
+            Capabilities::default()
+        } else {
+            Capabilities::LOCAL
+        });
+        let mut prefs = lan_direct::read_prefs();
+        lan_prefs::LanSettings::save_profile(&mut prefs, retail);
+        lan_direct::write_prefs(&prefs);
+        let line = if retail {
+            "Network profile: Retail from now on (no rejoin), saved."
+        } else {
+            "Network profile: Enhanced with rejoin from now on, when every player runs Iron \
+             Dunes; saved."
+        };
+        self.lan_chat(line.to_owned(), SYSTEM_COLOUR);
+    }
+
+    /// `OnGameStart` (`starting`) and `OnPlayerLeave`: the game's settings
+    /// go to `Network.ini` ([`lan_prefs`]).
+    fn lan_save_game_settings(&self, starting: bool) {
+        let Some(game) = self.lan.api.as_ref().and_then(LanApi::my_game) else {
+            return;
+        };
+        let Ok(local) = usize::try_from(game.local_slot_num()) else {
+            return;
+        };
+        let info = &game.info;
+        let host = game.am_i_host().then_some((
+            info.map.as_slice(),
+            info.starting_cash,
+            info.superweapon_restriction > 0,
+        ));
+        let mut prefs = lan_direct::read_prefs();
+        lan_prefs::LanSettings::save_game(&mut prefs, &info.slots, local, host, starting);
+        lan_direct::write_prefs(&prefs);
+    }
+
+    /// Not in retail: a game we host gets the saved computer and closed
+    /// slots back, on the slots the map left open.
+    fn lan_restore_slots(&mut self) {
+        let saved = lan_prefs::LanSettings::read(&lan_direct::read_prefs()).slots;
+        let now = now_ms();
+        let Some(api) = self.lan.api.as_mut().filter(|a| a.am_i_host()) else {
+            return;
+        };
+        for (i, slot) in saved {
+            let open = api
+                .my_game()
+                .is_some_and(|g| g.slot(i).state == SlotState::Open);
+            if !open || slot.state == SlotState::Open {
+                continue;
+            }
+            api.select_slot_state(i, slot.state, now);
+            if slot.state != SlotState::Closed {
+                api.select_player_template(i, slot.player_template, now);
+                api.select_color(i, slot.color, now);
+                api.select_team(i, slot.team, now);
+            }
         }
     }
 
@@ -844,7 +990,7 @@ impl Setup {
             .clone()
             .map(|c| Box::new(c) as Box<dyn MapCache>);
         let mut api = LanApi::new(config, cache);
-        let retail = lan_args().retail;
+        let (retail, why) = Self::lan_retail_profile();
         if retail {
             api.set_capabilities(Capabilities::default());
         }
@@ -869,12 +1015,13 @@ impl Setup {
                 eprintln!("lan: {}", address_line.0);
                 self.lan_chat(address_line.0, address_line.1);
                 let profile = if retail {
-                    "Network profile: Retail (--lan-retail; no rejoin)."
+                    format!("Network profile: Retail ({why}; no rejoin).")
                 } else {
                     "Network profile: Enhanced with rejoin when every player runs Iron Dunes, \
-                     else Retail."
+                     else Retail (/profile retail changes it)."
+                        .to_owned()
                 };
-                self.lan_chat(profile.to_owned(), SYSTEM_COLOUR);
+                self.lan_chat(profile, SYSTEM_COLOUR);
                 let files = LAST_GAME_FILES
                     .lock()
                     .map(|mut f| std::mem::take(&mut *f))
@@ -1051,14 +1198,10 @@ impl Setup {
             return;
         }
         self.lan.no_host_told = true;
-        let line = format!(
-            "No game or player seen for {} s. If a friend is hosting, broadcast between you may \
-             be blocked: type /doctor here for a network check, or both use Direct Connect \
-             (the host presses Host, you type the host's address and press Join).",
-            NO_HOST_HINT_AFTER.as_secs()
-        );
-        eprintln!("lan: {line}");
-        self.lan_chat(line, ERROR_COLOUR);
+        for line in no_host_lines() {
+            eprintln!("lan: {line}");
+            self.lan_chat(line, ERROR_COLOUR);
+        }
     }
 
     fn lan_chat(&mut self, line: String, colour: [u8; 4]) {
@@ -1121,12 +1264,17 @@ impl Setup {
     /// The `On*` callbacks' GUI work.
     fn lan_events(&mut self, events: Vec<LanEvent>) -> Option<Action> {
         let mut action = None;
+        let mut restore_slots = false;
         for event in events {
             match event {
                 LanEvent::MenuChange { menu } => {
                     if self.screen == Screen::Lan(LanScreen::Lobby) && menu != LanMenu::Lobby {
                         self.lan_lobby_shutdown();
                     }
+                    // `LanGameOptionsMenuInit` has applied the saved
+                    // settings to a game we host; the saved slots follow.
+                    restore_slots |= menu == LanMenu::GameOptions
+                        && self.lan.api.as_ref().is_some_and(LanApi::am_i_host);
                     self.screen = Screen::Lan(match menu {
                         LanMenu::Lobby => LanScreen::Lobby,
                         LanMenu::GameOptions => LanScreen::GameOptions,
@@ -1199,6 +1347,12 @@ impl Setup {
                 }
                 LanEvent::GameStart(start) => action = Some(self.lan_start(start)),
                 _ => {}
+            }
+        }
+        if restore_slots && action.is_none() {
+            self.lan_restore_slots();
+            if let Some(events) = self.lan.api.as_mut().map(LanApi::take_events) {
+                action = self.lan_events(events);
             }
         }
         action
@@ -1320,6 +1474,7 @@ impl Setup {
     /// `OnGameStart`: the shell's start, with the game network's
     /// parameters. The lobby closes; the network takes over.
     fn lan_start(&mut self, start: Box<LanGameStart>) -> Action {
+        self.lan_save_game_settings(true);
         self.lan.api = None;
         self.starting = true;
         let choice = Choice {
@@ -1401,6 +1556,7 @@ impl Setup {
                 self.lan.api.as_mut()?.request_game_create(&[], false, now);
             }
             (LanScreen::GameOptions, "ButtonBack") => {
+                self.lan_save_game_settings(false);
                 self.lan.api.as_mut()?.request_game_leave(now);
             }
             (LanScreen::GameOptions, "ButtonStart") => {
@@ -1590,9 +1746,16 @@ impl Setup {
         let Some(line) = self.lan.entry.take_line() else {
             return;
         };
-        // Not in retail: `/doctor` runs the LAN doctor instead of chatting.
-        if String::from_utf16_lossy(&line).eq_ignore_ascii_case("/doctor") {
+        // Not in retail: `/doctor` runs the LAN doctor and `/profile` picks
+        // the network profile, instead of chatting.
+        let text = String::from_utf16_lossy(&line);
+        if text.eq_ignore_ascii_case("/doctor") {
             self.lan_doctor();
+            return;
+        }
+        let lower = text.to_ascii_lowercase();
+        if lower == "/profile" || lower.starts_with("/profile ") {
+            self.lan_profile_command(&text["/profile".len()..]);
             return;
         }
         let Some(api) = self.lan.api.as_mut() else {

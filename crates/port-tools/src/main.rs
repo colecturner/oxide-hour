@@ -17,7 +17,8 @@ Usage:
   iron-dunes-tools replay <replay.rep> [--crc-dump <dir>] [--rng-log <file>] [--until <frame>]
   iron-dunes-tools lan-selftest [frames] [--perturb <peer 0|1> <frame>] [--surrender <peer 0|1> <frame>] [--replays <dir>]
   iron-dunes-tools desync-diff <reportA> <reportB>
-  iron-dunes-tools lan-soak [frames] [--humans 2-4] [--profile retail|enhanced] [--report <file>]
+  iron-dunes-tools lan-soak [frames] [--humans 2-4] [--computers 0-2] [--profile retail|enhanced]
+                           [--link lossy|home-wifi] [--seed <n>] [--report <file>]
   iron-dunes-tools lan-doctor [--lan-ip A.B.C.D] [--listen <seconds>]
   (IRON_DUNES_INSTALL names the game; --until is inclusive)
 
@@ -36,9 +37,13 @@ Every LAN game records LastReplay.rep and a LAN_<date>_<time>_<map>.rep
 copy in the replay directory, and on a desync writes a report beside them.
 desync-diff compares two peers' desync reports: the first object (ID and
 template) and field whose CRC dump differs, and how many differ.
-lan-soak runs bot-driven human peers and brutal computers (four players)
-over a lossy simulated link, for each network profile (default 30000
-frames, both profiles), and reports sync, stalls and frame rate.
+lan-soak runs bot-driven human peers and brutal computers (four players
+unless --computers says fewer) over a simulated link, for each network
+profile (default 30000 frames, both profiles), and reports sync, stalls and
+frame rate. --link lossy (the default) is 20+-20 ms with 3% loss and a
+500 ms outage every 20 s; home-wifi is 2-5 ms with 0.5% loss and a 300 ms
+dropout every 30-90 s. --seed varies the game seed and the link's random
+stream (bursts included), so a run can be repeated.
 lan-doctor checks what a LAN game needs from this machine: the IPv4
 interfaces, the address the lobby advertises, UDP 8086 and 8088, a broadcast
 probe and a short lobby that lists every other lobby it hears (default 3 s),
@@ -332,15 +337,21 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         Some("lan-soak") => {
             use iron_dunes_net::profile::NetProfile;
-            use iron_dunes_tools::lan_game::{run_soak, soak_options};
+            use iron_dunes_tools::lan_game::{run_soak, soak_link, soak_options_with};
             let mut frames = 30_000;
             let mut humans = 2;
+            let mut computers = None;
+            let mut link = iron_dunes_tools::lan_game::SOAK_LINK;
+            let mut seed = 0u64;
             let mut profiles = vec![NetProfile::Retail, NetProfile::Enhanced];
             let mut report_path = None;
             let mut rest = args[1..].iter().map(|a| a.to_str().unwrap_or(""));
             while let Some(arg) = rest.next() {
                 match arg {
                     "--humans" => humans = rest.next().ok_or(USAGE)?.parse()?,
+                    "--computers" => computers = Some(rest.next().ok_or(USAGE)?.parse::<usize>()?),
+                    "--link" => link = soak_link(rest.next().ok_or(USAGE)?).ok_or(USAGE)?,
+                    "--seed" => seed = rest.next().ok_or(USAGE)?.parse()?,
                     "--profile" => {
                         profiles = match rest.next().ok_or(USAGE)? {
                             "retail" => vec![NetProfile::Retail],
@@ -356,7 +367,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let mut report = String::new();
             let mut ok = true;
             for profile in profiles {
-                let result = run_soak(&paths, &soak_options(profile, humans, frames))?;
+                let humans = humans.clamp(2, 4);
+                let computers = computers.unwrap_or(4 - humans);
+                let test = soak_options_with(profile, humans, computers, frames, link, seed);
+                let result = run_soak(&paths, &test)?;
                 write!(stdout, "{}", result.text)?;
                 stdout.flush()?;
                 report.push_str(&result.text);

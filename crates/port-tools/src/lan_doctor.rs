@@ -411,13 +411,18 @@ fn on_path(program: &str) -> bool {
         .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(program).is_file()))
 }
 
-/// What to open in this OS's firewall.
+/// What to open in this OS's firewall (the viewer's lobby repeats it when
+/// it hears nobody).
 pub fn firewall_hint(lobby_port: u16, game_port: u16) -> Vec<String> {
-    let mut out = Vec::new();
+    let mut out = vec![format!(
+        "Both machines must accept incoming UDP {lobby_port} (the lobby) and UDP \
+         {game_port} (the game)"
+    )];
     if cfg!(windows) {
         out.push(format!(
-            "Windows Defender Firewall: when Windows asks, allow iron-dunes-viewer on Private \
-             networks (and set the LAN to Private). Or, in an administrator prompt: netsh \
+            "Windows Defender Firewall may ask the first time whether to allow \
+             iron-dunes-viewer: allow it on Private networks (and set this network to \
+             Private). If it never asked or you said no, in an administrator prompt: netsh \
              advfirewall firewall add rule name=\"Iron Dunes LAN\" dir=in action=allow \
              protocol=UDP localport={lobby_port},{game_port}"
         ));
@@ -437,15 +442,12 @@ pub fn firewall_hint(lobby_port: u16, game_port: u16) -> Vec<String> {
             ));
         }
         if !any {
-            out.push(format!(
-                "Open UDP {lobby_port} and {game_port} for incoming traffic in this \
-                 machine's firewall (no firewalld or ufw found)"
-            ));
+            out.push(
+                "No firewalld or ufw found: open those ports in this machine's firewall, if \
+                 it has one"
+                    .to_owned(),
+            );
         }
-    } else {
-        out.push(format!(
-            "Open UDP {lobby_port} and {game_port} for incoming traffic in the firewall"
-        ));
     }
     out.push(
         "Wi-Fi \"client isolation\" or a guest network also blocks LAN games; if broadcast \
@@ -622,6 +624,12 @@ mod tests {
     #[test]
     fn the_hint_names_both_ports() {
         let hint = firewall_hint(8086, 8088).join("\n");
-        assert!(hint.contains("8086") && hint.contains("8088"), "{hint}");
+        assert!(
+            hint.contains("UDP 8086 (the lobby) and UDP 8088 (the game)"),
+            "{hint}"
+        );
+        if cfg!(windows) {
+            assert!(hint.contains("Private networks"), "{hint}");
+        }
     }
 }

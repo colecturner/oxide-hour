@@ -54,6 +54,7 @@ fn both_profiles_stay_in_sync_over_a_lossy_link() {
         jitter_ms: 20,
         loss_permille: 30,
         outage: Some((20_000, 500)),
+        bursts: None,
     };
     let mut seconds = Vec::new();
     for (profile, ips) in [

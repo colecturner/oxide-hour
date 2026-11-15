@@ -75,14 +75,14 @@ pub fn remember_remote_ip(prefs: &mut crate::menus::Prefs, ip: Ipv4Addr) {
         .insert("NumRemoteIPs".to_owned(), list.len().to_string());
 }
 
-fn read_prefs() -> crate::menus::Prefs {
+pub(super) fn read_prefs() -> crate::menus::Prefs {
     super::network_prefs_path()
         .and_then(|path| std::fs::read_to_string(path).ok())
         .map(|text| crate::menus::Prefs::parse(&text))
         .unwrap_or_default()
 }
 
-fn write_prefs(prefs: &crate::menus::Prefs) {
+pub(super) fn write_prefs(prefs: &crate::menus::Prefs) {
     let Some(path) = super::network_prefs_path() else {
         return;
     };

@@ -247,6 +247,7 @@ fn scenarios() -> Vec<(&'static str, LinkSpec)> {
                 jitter_ms: 15,
                 loss_permille: 50,
                 outage: None,
+                bursts: None,
             },
         ),
         (
@@ -263,6 +264,7 @@ fn scenarios() -> Vec<(&'static str, LinkSpec)> {
                 jitter_ms: 40,
                 loss_permille: 30,
                 outage: Some((15_000, 600)),
+                bursts: None,
             },
         ),
     ]

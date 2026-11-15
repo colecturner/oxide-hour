@@ -65,6 +65,11 @@
 #   IRON_DUNES_NET_OVERLAY); LAN_NET_OVERLAY_SHOT=frame also saves each
 #   side's window with the panel to $OUT/<tag>-net-overlay.png at that frame
 #   (IRON_DUNES_NET_OVERLAY_SHOT).
+#   LAN_SAVED=1: keep each side's config dir from the previous run into the
+#   same outdir and pass no --lan-auto-ai, --lan-auto-cash or
+#   --lan-auto-superweapons: the host's Network.ini (last game's computer
+#   slots, cash and superweapon limit) must bring them back. LAN_AI,
+#   LAN_CASH and LAN_SUPERWEAPONS then only name what the reports must show.
 #
 #   LAN_OBSERVER=1 LAN_CASH=50000 LAN_SUPERWEAPONS=1 \
 #     tools/lan_two_viewers.sh target/lan-obs 6000 "Tournament Island"
@@ -99,7 +104,8 @@ if [ -z "$BIN" ]; then
   BIN=$CARGO_TARGET_DIR/release/iron-dunes-viewer
 fi
 rm -f "$OUT/host.report" "$OUT/join.report" "$OUT/obs.report" "$OUT/join-killed.log"
-rm -rf "$OUT/config-host" "$OUT/config-join" "$OUT/config-obs"
+SAVED=${LAN_SAVED:-0}
+[ "$SAVED" = 0 ] && rm -rf "$OUT/config-host" "$OUT/config-join" "$OUT/config-obs"
 mkdir -p "$OUT/config-host" "$OUT/config-join" "$OUT/config-obs"
 
 # Leftovers of an earlier run hold the lobby's and the game's ports.
@@ -115,9 +121,11 @@ run() { # tag (host or join) auto-role ip name bot-level [more flags]
   local bot=(--lan-auto-bot "$level"); [ "$level" = none ] && bot=()
   local extra=("$@")
   [ "$CHAT" != none ] && extra+=(--lan-auto-chat "$CHAT")
-  [ "$tag" = host ] && [ "$AI" != none ] && extra+=(--lan-auto-ai "$AI")
-  [ "$tag" = host ] && [ -n "$CASH" ] && extra+=(--lan-auto-cash "$CASH")
-  [ "$tag" = host ] && [ "$SUPERWEAPONS" != 0 ] && extra+=(--lan-auto-superweapons)
+  if [ "$SAVED" = 0 ]; then
+    [ "$tag" = host ] && [ "$AI" != none ] && extra+=(--lan-auto-ai "$AI")
+    [ "$tag" = host ] && [ -n "$CASH" ] && extra+=(--lan-auto-cash "$CASH")
+    [ "$tag" = host ] && [ "$SUPERWEAPONS" != 0 ] && extra+=(--lan-auto-superweapons)
+  fi
   [ "$tag" = host ] && [ "$OBSERVER" != 0 ] && extra+=(--lan-auto-humans 3)
   [ "$tag" = obs ] && extra+=(--lan-auto-observer)
   [ "$RETAIL" != 0 ] && extra+=(--lan-retail)

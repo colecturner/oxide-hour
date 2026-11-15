@@ -482,6 +482,7 @@ fn a_four_megabyte_state_crosses_a_lossy_link() {
                 jitter_ms: 15,
                 loss_permille: 50,
                 outage: Some((1500, 120)),
+                bursts: None,
             }),
             record_every: CRC_INTERVAL,
             ..Setup::default()
