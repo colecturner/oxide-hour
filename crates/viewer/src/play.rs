@@ -381,6 +381,9 @@ struct Snapshot {
     laser: Option<[f32; 2]>,
     /// The human's rank, purchase window and shortcuts.
     generals: Option<generals::Generals>,
+    /// The display names of the structures the human's dozers finished
+    /// this frame, for `DOZER:ConstructionComplete`.
+    built: Vec<String>,
     /// `PopulateInGameDiplomacyPopup`'s rows; empty in a mission, which
     /// shows the briefing list instead.
     diplomacy: Vec<diplomacy::Row>,
@@ -803,6 +806,8 @@ struct Loaders {
     radar_overlay: Option<(u32, crate::hud::HudTexture)>,
     /// `TheGameInfo`'s slots, for the player list; empty in a mission.
     slots: Vec<iron_dunes_formats::game_info::GameSlot>,
+    /// The structures under construction last frame.
+    building: HashSet<ObjectId>,
 }
 
 /// `OBJECT_STATUS_STEALTHED`, `_DETECTED`, `_IS_CARBOMB` and `_DISGUISED`.
@@ -1292,6 +1297,34 @@ fn snapshot(
             .rfind(|&i| iron_dunes_logic::dispatch::selection::is_selectable(list, ctx, i))
             .map(|i| list.objects[i].position)
     });
+    // `DozerActionDoActionState::update`: a structure finished by a
+    // locally controlled dozer is told (`TheInGameUI->message`).
+    let mut built = Vec::new();
+    let mut building = HashSet::new();
+    for &i in &list.registered {
+        let o = &list.objects[i];
+        if o.status & OBJECT_STATUS_DESTROYED != 0 {
+            continue;
+        }
+        if o.status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0 {
+            building.insert(o.id);
+        } else if loaders.building.contains(&o.id)
+            && list
+                .find(o.builder)
+                .is_some_and(|d| owner(ctx, &list.objects[d]) == frame.human)
+        {
+            let thing = &ctx.things.templates[o.template];
+            let name = loaders
+                .text
+                .fetch_raw(&thing.display_name)
+                .unwrap_or_else(|| {
+                    let format = loaders.text.fetch_shown(b"INI:MissingDisplayName");
+                    format.replacen("%s", &String::from_utf8_lossy(&thing.name), 1)
+                });
+            built.push(name);
+        }
+    }
+    loaders.building = building;
     let defeated = ctx
         .players
         .players
@@ -1352,6 +1385,7 @@ fn snapshot(
         defeated,
         laser: loaders.scene.laser_spot(),
         generals,
+        built,
         diplomacy: diplomacy_rows(ctx, names, &loaders.slots, &loaders.text),
         events: Vec::new(),
         hint: Hint::Nothing,
@@ -1742,6 +1776,8 @@ fn publish(shared: &Shared, loaders: &mut Loaders, mut shot: Snapshot) {
         old.script_ticks.append(&mut shot.script_ticks);
         shot.script_ticks = old.script_ticks;
         shot.camera = shot.camera.or(old.camera);
+        old.built.append(&mut shot.built);
+        shot.built = old.built;
     }
     status
         .new_textures
@@ -2083,6 +2119,7 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
         radar_shroud: radar::RadarShroudState::default(),
         radar_overlay: None,
         slots: Vec::new(),
+        building: HashSet::new(),
     };
     *lock(&shared.campaign) = args.campaign.clone();
     if args.campaign.is_some() {
@@ -6676,10 +6713,14 @@ impl ApplicationHandler for App {
         }
         if let Some(mut latest) = latest {
             let events = std::mem::take(&mut latest.events);
+            let built = std::mem::take(&mut latest.built);
             let script = std::mem::take(&mut latest.script);
             let ticks = std::mem::take(&mut latest.script_ticks);
             let pose = latest.camera.take();
             self.latest = Some(latest);
+            for name in built {
+                self.say("DOZER:ConstructionComplete", &[&name]);
+            }
             self.context_events(events);
             self.script_frames(script, ticks, pose);
             // The ghost's models join the frame's while placing.
