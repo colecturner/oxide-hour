@@ -30,6 +30,10 @@ def main():
     print(f"oracle frames {len(oracle)} (last {max(oracle, default=0)})")
     print(f"port frames {len(port)} (last {max(port, default=0)})")
     print(f"compared {len(common)}")
+    if first is None and max(port, default=0) < max(oracle, default=0):
+        # An empty or cut-short port run is not a match.
+        print(f"first divergence: port stopped at frame {max(port, default=0)}")
+        raise SystemExit(1)
     if first is None:
         print("first divergence: none (match)")
     else:
