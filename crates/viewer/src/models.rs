@@ -742,7 +742,6 @@ impl ModelLibrary {
     }
 
     /// The texture names looked up that no file has.
-    #[cfg(test)]
     pub fn missing_textures(&self) -> BTreeSet<Vec<u8>> {
         self.textures
             .iter()

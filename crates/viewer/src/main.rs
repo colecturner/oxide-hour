@@ -5,6 +5,7 @@
 mod anim2d;
 mod animate;
 mod audio;
+mod build_sweep;
 mod campaign;
 mod chrome;
 mod context;
@@ -221,6 +222,13 @@ evacuate, force attack, repair, get repaired, resume construction,
 waypoints, guard, attack move, rally point, capture, garrison) and the
 bar's disabled states; prints a line per step and exits 1 on a failure.
 
+  iron-dunes-viewer build-sweep
+
+Headless: lists, for every playable faction of the profile, what its build
+menus would show that does not resolve: object, button and upgrade names
+and descriptions with no string, cameos and button images with no image,
+and the built objects' models and textures.
+
   iron-dunes-viewer draw-check <replay.rep> [--player <slot>] [--until <frame>]
 
 Headless: plays the replay as the player of --player's slot (default the
@@ -252,6 +260,7 @@ enum Mode {
     AudioRender(audio::render::AudioRenderArgs),
     ContextTest(context_test::ContextTestArgs),
     DrawCheck(PathBuf, Option<usize>, Option<u32>),
+    BuildSweep,
 }
 
 fn parse_context_test(args: &[String]) -> Result<context_test::ContextTestArgs, String> {
@@ -284,6 +293,7 @@ fn parse_args() -> Result<Mode, String> {
         Some("play") => parse_play(&args).map(|a| Mode::Play(Box::new(a))),
         Some("audio-render") if args.len() >= 2 => parse_audio_render(&args).map(Mode::AudioRender),
         Some("context-test") => parse_context_test(&args).map(Mode::ContextTest),
+        Some("build-sweep") if args.len() == 1 => Ok(Mode::BuildSweep),
         Some("draw-check") if args.len() >= 2 => parse_draw_check(&args)
             .map(|(replay, player, until)| Mode::DrawCheck(replay, player, until)),
         _ => Err(USAGE.into()),
@@ -848,6 +858,7 @@ fn main() -> std::process::ExitCode {
         Ok(Mode::AudioRender(args)) => audio::render::audio_render(args),
         Ok(Mode::ContextTest(args)) => context_test::context_test(args),
         Ok(Mode::DrawCheck(replay, player, until)) => draw_check(&replay, player, until),
+        Ok(Mode::BuildSweep) => build_sweep::run().map(|report| print!("{report}")),
         Err(message) => {
             eprintln!("{message}");
             return std::process::ExitCode::from(2);
