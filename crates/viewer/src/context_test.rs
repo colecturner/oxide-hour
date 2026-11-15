@@ -410,6 +410,26 @@ impl Tester {
                         outcome.hint.label()
                     )));
                 }
+                // Aiming it lays `InGameUI.ini`'s radius cursor there.
+                let templates = crate::radius_cursor::load(&mut self.fs);
+                let pending = click_at.command.expect("set above");
+                let aim = [click_at.pos[0], click_at.pos[1]];
+                let cursor = crate::radius_cursor::for_pending(
+                    f.list,
+                    f.ctx,
+                    f.human,
+                    f.height_map,
+                    &templates,
+                    pending,
+                    aim,
+                    |_, _| Some(0),
+                );
+                if cursor.is_none_or(|d| d.vertices.is_empty()) {
+                    return Ok(Tick::Fail(format!(
+                        "{}: no radius cursor (type {})",
+                        shortcut.label, f.ctx.commands.buttons[*button].radius_cursor
+                    )));
+                }
                 outcome.messages
             }
             _ => generals::shortcut_message(&shortcut, f.human)
@@ -1020,9 +1040,36 @@ impl Tester {
                     button,
                     source: bar.object,
                 });
+                // A button with a radius cursor lays it under the mouse.
+                let cursor_type = f.ctx.commands.buttons[button].radius_cursor;
+                let mut cursor_note = String::new();
+                if cursor_type != 0 {
+                    let templates = crate::radius_cursor::load(&mut self.fs);
+                    let decal = crate::radius_cursor::for_pending(
+                        f.list,
+                        f.ctx,
+                        f.human,
+                        f.height_map,
+                        &templates,
+                        c.command.expect("set above"),
+                        [c.pos[0], c.pos[1]],
+                        |_, _| Some(0),
+                    );
+                    match decal {
+                        Some(d) if !d.vertices.is_empty() => {
+                            cursor_note =
+                                format!(", radius cursor of {} corners", d.vertices.len());
+                        }
+                        _ => {
+                            return Ok(Tick::Fail(format!(
+                                "{button_name}: no radius cursor (type {cursor_type})"
+                            )))
+                        }
+                    }
+                }
                 match expect(click(f, c), kind) {
                     Ok(e) if e.command_done => Tick::Pass(format!(
-                        "{button_name} mode, then a ground click: {}",
+                        "{button_name} mode, then a ground click: {}{cursor_note}",
                         e.hint.label()
                     )),
                     Ok(_) => Tick::Fail("the mode did not end".into()),

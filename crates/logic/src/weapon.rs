@@ -34,7 +34,7 @@ use std::io;
 
 /// `WeaponBonus::Field`.
 pub(crate) const BONUS_DAMAGE: usize = 0;
-const BONUS_RADIUS: usize = 1;
+pub(crate) const BONUS_RADIUS: usize = 1;
 pub(crate) const BONUS_RANGE: usize = 2;
 pub(crate) const BONUS_RATE_OF_FIRE: usize = 3;
 pub(crate) const BONUS_PRE_ATTACK: usize = 4;

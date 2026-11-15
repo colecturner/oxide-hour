@@ -1264,6 +1264,47 @@ pub fn object_id(list: &ObjectList, object: usize) -> ObjectId {
     list.objects[object].id
 }
 
+/// The radius of the cursor decal `cursor` (into
+/// [`iron_dunes_data::command::RADIUS_CURSOR_NAMES`]) about `object`, as
+/// `InGameUI::setRadiusCursor` sizes it: the weapon in `slot`'s primary
+/// damage radius (with the object's bonuses), its scatter radius plus
+/// scatter target scalar, or its continue-attack range; the object's
+/// standard guard range; or a special power's `RadiusCursorRadius`. Zero
+/// draws nothing.
+pub fn radius_cursor_radius(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    cursor: usize,
+    slot: i32,
+    power: Option<&SpecialPowerTemplate>,
+) -> f32 {
+    use iron_dunes_data::command::RADIUS_CURSOR_NAMES;
+    let name = RADIUS_CURSOR_NAMES.get(cursor).copied().unwrap_or("NONE");
+    let weapon = || {
+        let w = usize::try_from(slot)
+            .ok()
+            .and_then(|s| list.objects[object].weapon_set.weapons.get(s))?
+            .as_ref()?;
+        ctx.weapons.get(w.template)
+    };
+    match name {
+        "NONE" => 0.0,
+        "ATTACK_DAMAGE_AREA" => weapon().map_or(0.0, |t| {
+            // `Weapon::getPrimaryDamageRadius`: `computeBonus(source, 0)`.
+            crate::weapon::compute_bonus(list, ctx, object, t).map_or(0.0, |b| {
+                t.primary_damage_radius * b[crate::weapon::BONUS_RADIUS]
+            })
+        }),
+        "ATTACK_SCATTER_AREA" => {
+            weapon().map_or(0.0, |t| t.scatter_radius + t.scatter_target_scalar)
+        }
+        "ATTACK_CONTINUE_AREA" | "CLEARMINES" => weapon().map_or(0.0, |t| t.continue_attack_range),
+        "GUARD_AREA" => crate::ai::guard::std_guard_range_of(list, ctx, object),
+        _ => power.map_or(0.0, |p| p.radius_cursor_radius),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

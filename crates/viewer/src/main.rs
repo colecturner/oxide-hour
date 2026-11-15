@@ -35,6 +35,7 @@ mod play_audio;
 mod power;
 mod profile_args;
 mod radar;
+mod radius_cursor;
 mod render3d;
 mod responses;
 mod roads;

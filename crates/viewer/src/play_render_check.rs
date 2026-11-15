@@ -425,6 +425,8 @@ fn loaders(fs: &mut FileSystem) -> Loaders {
         idle_workers: Vec::new(),
         superweapons: crate::superweapons::Superweapons::new(),
         superweapon_eva: Vec::new(),
+        radius_cursors: crate::radius_cursor::load(fs),
+        radius_textures: HashMap::new(),
         floating: None,
         floating_frame: None,
         selection_flash: (0.5, false),
@@ -505,7 +507,7 @@ fn play_draws_picks_and_maps_only_what_the_logic_lets_the_player_see() {
     let mut phase = Phase::Out;
     run_skirmish(&paths, &options, |frame| {
         let now = frame.ctx.frame;
-        let snap = snapshot(frame, &mut fs, &mut loaders, None, false);
+        let snap = snapshot(frame, &mut fs, &mut loaders, None, None, false);
         check.frame(frame, &snap, &loaders);
         // The script.
         let (list, ctx) = (&*frame.list, &*frame.ctx);
@@ -614,7 +616,7 @@ fn two_computer_players_are_drawn_only_as_the_first_one_sees_them() {
         let mut last = 0;
         let summary = run_skirmish_game(&paths, &game, |frame| {
             last = frame.ctx.frame;
-            let snap = snapshot(frame, &mut fs, &mut loaders, None, false);
+            let snap = snapshot(frame, &mut fs, &mut loaders, None, None, false);
             check.frame(frame, &snap, &loaders);
             Ok(frame.ctx.frame < AI_FRAMES && check.failures.is_empty())
         })

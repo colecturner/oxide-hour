@@ -471,6 +471,9 @@ struct Shared {
     hover: Mutex<Option<Click>>,
     /// `InGameUI::m_mousedOverDrawableID`, for its tooltip.
     mouseover: Mutex<Option<ObjectId>>,
+    /// The command waiting for a target and the world point its radius
+    /// cursor follows (`InGameUI::handleRadiusCursor`).
+    radius_aim: Mutex<Option<(Pending, [f32; 2])>>,
     /// The setup screen's choice, which the logic thread waits for.
     setup: Mutex<Option<crate::setup::Choice>>,
     /// The game playing as `TheSkirmishGameInfo` is once it started: its
@@ -813,6 +816,9 @@ struct Loaders {
     /// The superweapon-ready EVA lines the last snapshot raised, for the
     /// next frame's `Eva::update`.
     superweapon_eva: Vec<&'static str>,
+    /// `InGameUI::m_radiusCursors`, and each one's decal texture as loaded.
+    radius_cursors: crate::radius_cursor::Templates,
+    radius_textures: HashMap<usize, Option<u32>>,
     /// `GameData`'s selection flash and each drawable's flash.
     selection_flash: (f32, bool),
     flashes: HashMap<ObjectId, TintEnvelope>,
@@ -955,11 +961,40 @@ fn selection_flash(
     }
 }
 
+/// The pending command's radius cursor at `position`
+/// (`InGameUI::setRadiusCursor` and `handleRadiusCursor`), sized afresh
+/// each frame from its source object: the bar's object, or a shortcut's
+/// most ready one.
+fn radius_cursor_decal(
+    frame: &LiveFrame<'_, '_>,
+    fs: &mut FileSystem,
+    loaders: &mut Loaders,
+    pending: Pending,
+    position: [f32; 2],
+) -> Option<crate::render3d::Decal> {
+    let (library, textures) = (&mut loaders.library, &mut loaders.radius_textures);
+    crate::radius_cursor::for_pending(
+        frame.list,
+        frame.ctx,
+        frame.human,
+        frame.height_map,
+        &loaders.radius_cursors,
+        pending,
+        position,
+        |cursor, name| {
+            *textures
+                .entry(cursor)
+                .or_insert_with(|| library.texture(fs, name))
+        },
+    )
+}
+
 fn snapshot(
     frame: &mut LiveFrame<'_, '_>,
     fs: &mut FileSystem,
     loaders: &mut Loaders,
     query: Option<Query>,
+    aim: Option<(Pending, [f32; 2])>,
     exited: bool,
 ) -> Snapshot {
     let (list, ctx) = (&*frame.list, &*frame.ctx);
@@ -967,6 +1002,11 @@ fn snapshot(
         .scene
         .step(list, ctx, fs, &mut loaders.library, frame.human);
     let mut drawn = loaders.scene.draw(list, ctx, &loaders.library, frame.human);
+    if let Some((pending, position)) = aim {
+        drawn
+            .decals
+            .extend(radius_cursor_decal(frame, fs, loaders, pending, position));
+    }
     let selectable = kind_bit("SELECTABLE");
     let structure = kind_bit("STRUCTURE");
     let dozer = kind_bit("DOZER");
@@ -2218,6 +2258,8 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
         idle_workers: Vec::new(),
         superweapons: crate::superweapons::Superweapons::new(),
         superweapon_eva: Vec::new(),
+        radius_cursors: crate::radius_cursor::load(&mut fs),
+        radius_textures: HashMap::new(),
         floating: None,
         floating_frame: None,
         selection_flash: crate::watch3d::play_selection_flash(&mut fs),
@@ -2499,7 +2541,7 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
             // `exitQuitMenu`'s `MSG_CLEAR_GAME_DATA` (or a replay's end):
             // `clearGameData` shows the score screen, and the game waits
             // to be left.
-            let shot = snapshot(frame, &mut fs, &mut loaders, None, true);
+            let shot = snapshot(frame, &mut fs, &mut loaders, None, None, true);
             publish(shared, &mut loaders, shot);
             lock(&shared.status).grace_done = true;
             let _ = proxy.send_event(());
@@ -2604,7 +2646,8 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
             }
         }
         let query = *lock(&shared.placement);
-        let mut shot = snapshot(frame, &mut fs, &mut loaders, query, false);
+        let aim = *lock(&shared.radius_aim);
+        let mut shot = snapshot(frame, &mut fs, &mut loaders, query, aim, false);
         let shakes = std::mem::take(&mut shot.script);
         shot.script = script
             .into_iter()
@@ -4145,6 +4188,20 @@ impl App {
     }
 
     /// The world point under a radar pixel, on the ground.
+    /// `InGameUI::handleRadiusCursor`'s position for the pending command:
+    /// the radar's world point when the radar is on and the mouse over it,
+    /// else the terrain under the mouse.
+    fn radius_aim(&self) -> Option<(Pending, [f32; 2])> {
+        let (pending, _) = self.gui_command.as_ref()?;
+        let latest = self.latest.as_ref()?;
+        let radar_on = self.script_ui.radar_shown(latest.has_radar);
+        let p = radar_on
+            .then(|| self.radar_point(self.cursor))
+            .flatten()
+            .or_else(|| self.ground(self.cursor))?;
+        Some((*pending, [p[0], p[1]]))
+    }
+
     fn radar_point(&self, px: [f32; 2]) -> Option<Vec3> {
         let panel = self.radar_panel?;
         radar::inside(&panel, px).then(|| {
@@ -6505,6 +6562,7 @@ impl App {
         }
         let dt = self.last_redraw.elapsed().as_secs_f32().min(0.1);
         self.last_redraw = Instant::now();
+        *lock(&self.shared.radius_aim) = self.radius_aim();
         // Save and load while the game can be saved and takes input.
         self.menus.save_description = lock(&self.shared.save_description)
             .clone()
@@ -7373,6 +7431,7 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         clicks: Mutex::new(Vec::new()),
         hover: Mutex::new(None),
         mouseover: Mutex::new(None),
+        radius_aim: Mutex::new(None),
         setup: Mutex::new(None),
         restart_game: Mutex::new(None),
         campaign: Mutex::new(None),

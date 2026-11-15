@@ -291,6 +291,14 @@ fn std_guard_range(
     adjusted_vision_range(list, ctx, object, module, true)
 }
 
+/// `AIGuardMachine::getStdGuardRange` for a client asking about any
+/// object (`InGameUI::setRadiusCursor`'s guard area): 0 without an AI.
+pub fn std_guard_range_of(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> f32 {
+    crate::pathfind::ai_module(list, object)
+        .and_then(|module| std_guard_range(list, ctx, object, module).ok())
+        .unwrap_or(0.0)
+}
+
 /// What the unit guards from: where its object is, else its position.
 fn guarded_position(list: &mut ObjectList, object: usize, module: usize) -> [f32; 3] {
     let state = guard(list, object, module);
