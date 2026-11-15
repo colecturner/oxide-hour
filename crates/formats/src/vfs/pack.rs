@@ -332,7 +332,11 @@ impl FileSystem {
             system.mount_backing(
                 PathBuf::from(shown),
                 overwrite,
-                Backing::Pack { entries, offsets },
+                Backing::Pack {
+                    original,
+                    entries,
+                    offsets,
+                },
             );
         }
         let count = reader.u32()?;
@@ -447,7 +451,11 @@ impl FileSystem {
                     }
                 }
             }
-            let original = name_bytes(mounted.path.as_os_str()).to_vec();
+            // A repacked pack keeps the paths its source recorded.
+            let original = match &mounted.backing {
+                Backing::Pack { original, .. } => original.clone(),
+                Backing::Big(_) => name_bytes(mounted.path.as_os_str()).to_vec(),
+            };
             put_bytes(&mut index, &original)?;
             index.push(u8::from(mounted.overwrite));
             let entries: Vec<Entry> = mounted.entries().to_vec();

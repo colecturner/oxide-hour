@@ -702,8 +702,10 @@ enum Backing {
     Big(Archive<File>),
     /// An archive copied into a content pack: its directory records as
     /// read, and each payload's absolute offset in the pack file, or
-    /// `None` for a record no lookup can reach (not stored).
+    /// `None` for a record no lookup can reach (not stored), and the
+    /// archive's path as the pack recorded it.
     Pack {
+        original: Vec<u8>,
         entries: Vec<Entry>,
         offsets: Vec<Option<u64>>,
     },
@@ -1030,7 +1032,9 @@ impl FileSystem {
         })?;
         match &mut mounted.backing {
             Backing::Big(archive) => archive.copy_stored(entry, output),
-            Backing::Pack { entries, offsets } => {
+            Backing::Pack {
+                entries, offsets, ..
+            } => {
                 let size = entries
                     .get(entry)
                     .ok_or_else(|| {
