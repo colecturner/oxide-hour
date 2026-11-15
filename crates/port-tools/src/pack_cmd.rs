@@ -11,10 +11,15 @@ use std::path::{Path, PathBuf};
 /// `pack <out>`: `system` (already opened under its profile) as a content
 /// pack. Loose files under `base` are left out when the base game sits
 /// inside the game directory, as it does in the Steam layout.
-pub fn pack(system: &mut FileSystem, out: &Path, base: Option<&Path>) -> io::Result<String> {
+pub fn pack(
+    system: &mut FileSystem,
+    stock: Option<&mut FileSystem>,
+    out: &Path,
+    base: Option<&Path>,
+) -> io::Result<String> {
     let exclude: Vec<PathBuf> = base.map(Path::to_path_buf).into_iter().collect();
     let mut file = BufWriter::new(File::create(out)?);
-    let stats = system.write_pack(&mut file, &exclude)?;
+    let stats = system.write_pack_with_stock(stock, &mut file, &exclude)?;
     file.flush()?;
     Ok(format!(
         "pack\t{}\tarchives {}\trecords {} (stored {})\tloose {}\tbytes {}",

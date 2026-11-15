@@ -16,7 +16,10 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 mod pack;
-pub use pack::{find_pack_start, pack_tail, PackStats, PACK_MAGIC, PACK_TAIL_MAGIC, PACK_VERSION};
+pub use pack::{
+    find_pack_start, pack_has_stock_view, pack_tail, PackStats, PACK_MAGIC, PACK_TAIL_MAGIC,
+    PACK_VERSION,
+};
 
 fn is_separator(byte: u8) -> bool {
     byte == b'\\' || byte == b'/'
@@ -484,12 +487,18 @@ pub enum GameProfile {
     /// A content pack ([`FileSystem::write_pack`]) standing in for the whole
     /// installation, or an executable with one appended.
     Pack(PathBuf),
+    /// The stock game inside a content pack that also holds a mod
+    /// ([`FileSystem::write_pack_with_stock`]).
+    PackStock(PathBuf),
 }
 
 impl GameProfile {
     /// Parse a profile name: `stock`, `mod`, `shockwave`,
     /// `shockwave+classic` or `pack:<file>`. Mod profiles need `mod_dir`.
     pub fn from_name(name: &str, mod_dir: Option<PathBuf>) -> Result<Self, String> {
+        if let Some(file) = name.strip_prefix("packstock:") {
+            return Ok(Self::PackStock(PathBuf::from(file)));
+        }
         if let Some(file) = name.strip_prefix("pack:") {
             return Ok(Self::Pack(PathBuf::from(file)));
         }
@@ -533,12 +542,13 @@ impl GameProfile {
             } => "shockwave",
             Self::ShockWave { .. } => "shockwave+classic",
             Self::Pack(_) => "pack",
+            Self::PackStock(_) => "stock",
         }
     }
 
     pub fn mods(&self) -> io::Result<Vec<ModDir>> {
         Ok(match self {
-            Self::Stock | Self::Pack(_) => Vec::new(),
+            Self::Stock | Self::Pack(_) | Self::PackStock(_) => Vec::new(),
             Self::Mod(root) => vec![ModDir::new(root)],
             Self::ShockWave {
                 root,
@@ -568,6 +578,9 @@ impl GameProfile {
     pub fn open(&self, game_dir: &Path, base_game_dir: Option<&Path>) -> io::Result<FileSystem> {
         if let Self::Pack(file) = self {
             return FileSystem::open_pack(file);
+        }
+        if let Self::PackStock(file) = self {
+            return FileSystem::open_pack_view(file, true);
         }
         FileSystem::open_with_mods(game_dir, &self.mods()?, base_game_dir)
     }

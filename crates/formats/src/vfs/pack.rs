@@ -15,8 +15,8 @@
 //!   4  u32 version (1)
 //!   8  u64 index offset
 //!   16 u64 index size
-//!   24 u64 reserved (0)
-//! payloads: stored file bytes, uncompressed, anywhere before the index
+//!   24 u64 stock view offset, 0 when the pack has none
+//! payloads: stored file bytes, uncompressed, anywhere before the first index
 //! index
 //!   u32 archive count, then per archive in mount order:
 //!     u16 length + bytes  the archive's original path (informational)
@@ -31,6 +31,11 @@
 //!     u64                 size
 //!     u64                 payload offset
 //! ```
+//!
+//! The stock view, written when the pack's profile is a mod, is a u64 size
+//! and a second index of the same form listing the stock game's archives and
+//! loose files; its payload offsets point into the same payload area, which
+//! holds each shared record once.
 //!
 //! A pack may follow other bytes, an executable for one. It then ends with a
 //! 16-byte tail: the u64 absolute offset of the pack start and `IDPKTAIL`.
@@ -69,6 +74,14 @@ pub struct PackStats {
     pub stored: usize,
     pub loose: usize,
     pub bytes: u64,
+}
+
+/// Payloads already written, so a second view of the pack reuses them:
+/// archive records by (archive path, record), loose files by path.
+#[derive(Default)]
+struct SharedPayloads {
+    records: BTreeMap<(PathBuf, usize), u64>,
+    loose: BTreeMap<PathBuf, (u64, u64)>,
 }
 
 struct PackLoose {
@@ -261,6 +274,19 @@ pub fn find_pack_start(file: &mut File) -> io::Result<Option<u64>> {
     Ok(None)
 }
 
+/// Whether the pack at `path` (a pack file or a program with one appended)
+/// also holds the stock game beside its mod profile.
+pub fn pack_has_stock_view(path: &Path) -> io::Result<bool> {
+    let mut file = File::open(path)?;
+    let Some(start) = find_pack_start(&mut file)? else {
+        return Ok(false);
+    };
+    let mut header = [0; HEADER_SIZE as usize];
+    file.seek(SeekFrom::Start(start))?;
+    file.read_exact(&mut header)?;
+    Ok(&header[..4] == PACK_MAGIC && u64::from_le_bytes(header[24..32].try_into().unwrap()) != 0)
+}
+
 /// The tail that marks a pack appended at `start` to another file.
 pub fn pack_tail(start: u64) -> [u8; TAIL_SIZE as usize] {
     let mut tail = [0; TAIL_SIZE as usize];
@@ -273,6 +299,13 @@ impl FileSystem {
     /// Mount a content pack written by [`FileSystem::write_pack`]: a pack
     /// file, or any file (an executable) with a pack appended and its tail.
     pub fn open_pack(path: &Path) -> io::Result<Self> {
+        Self::open_pack_view(path, false)
+    }
+
+    /// [`FileSystem::open_pack`], the stock-game view when `stock` is set:
+    /// the archives and loose files of the game without the mod the pack's
+    /// main view lays over it. An error when the pack has no such view.
+    pub fn open_pack_view(path: &Path, stock: bool) -> io::Result<Self> {
         let mut file = File::open(path)?;
         let start = find_pack_start(&mut file)?
             .ok_or_else(|| invalid(format!("{} holds no content pack", path.display())))?;
@@ -286,8 +319,19 @@ impl FileSystem {
         if version != PACK_VERSION {
             return Err(invalid(format!("content pack version {version} is not 1")));
         }
-        let index_offset = u64::from_le_bytes(header[8..16].try_into().unwrap());
-        let index_size = u64::from_le_bytes(header[16..24].try_into().unwrap());
+        let mut index_offset = u64::from_le_bytes(header[8..16].try_into().unwrap());
+        let mut index_size = u64::from_le_bytes(header[16..24].try_into().unwrap());
+        if stock {
+            let stock_offset = u64::from_le_bytes(header[24..32].try_into().unwrap());
+            if stock_offset == 0 {
+                return Err(invalid("the content pack has no stock view"));
+            }
+            let mut size = [0; 8];
+            file.seek(SeekFrom::Start(start + stock_offset))?;
+            file.read_exact(&mut size)?;
+            index_offset = stock_offset + 8;
+            index_size = u64::from_le_bytes(size);
+        }
         if index_size > MAX_INDEX_BYTES {
             return Err(invalid("content pack index is too large"));
         }
@@ -467,10 +511,65 @@ impl FileSystem {
         out: &mut (impl Write + Seek),
         exclude: &[PathBuf],
     ) -> io::Result<PackStats> {
+        self.write_pack_with_stock(None, out, exclude)
+    }
+
+    /// [`FileSystem::write_pack`], plus a second view of the same pack: the
+    /// stock game (`stock`, opened without mods) beside this file system's
+    /// mod profile. Both views index one set of payloads, each stored once,
+    /// so the second view costs only the archives the mod replaces.
+    pub fn write_pack_with_stock(
+        &mut self,
+        stock: Option<&mut FileSystem>,
+        out: &mut (impl Write + Seek),
+        exclude: &[PathBuf],
+    ) -> io::Result<PackStats> {
         let base = out.stream_position()?;
         out.write_all(&[0; HEADER_SIZE as usize])?;
         let mut stats = PackStats::default();
         let mut at = HEADER_SIZE;
+        let mut shared = SharedPayloads::default();
+        let index = self.write_view(out, exclude, &mut at, &mut shared, &mut stats)?;
+        let stock_index = match stock {
+            Some(stock) => {
+                let mut ignored = PackStats::default();
+                Some(stock.write_view(out, exclude, &mut at, &mut shared, &mut ignored)?)
+            }
+            None => None,
+        };
+        let index_offset = at;
+        out.write_all(&index)?;
+        at += index.len() as u64;
+        let mut stock_offset = 0u64;
+        if let Some(stock_index) = stock_index {
+            stock_offset = at;
+            out.write_all(&(stock_index.len() as u64).to_le_bytes())?;
+            out.write_all(&stock_index)?;
+            at += 8 + stock_index.len() as u64;
+        }
+        let end = out.stream_position()?;
+        out.seek(SeekFrom::Start(base))?;
+        let mut header = Vec::with_capacity(HEADER_SIZE as usize);
+        header.extend_from_slice(PACK_MAGIC);
+        header.extend_from_slice(&PACK_VERSION.to_le_bytes());
+        header.extend_from_slice(&index_offset.to_le_bytes());
+        header.extend_from_slice(&(index.len() as u64).to_le_bytes());
+        header.extend_from_slice(&stock_offset.to_le_bytes());
+        out.write_all(&header)?;
+        out.seek(SeekFrom::Start(end))?;
+        stats.bytes = at;
+        Ok(stats)
+    }
+
+    /// Write this file system's payloads at `*at` and return its index.
+    fn write_view(
+        &mut self,
+        out: &mut (impl Write + Seek),
+        exclude: &[PathBuf],
+        at: &mut u64,
+        shared: &mut SharedPayloads,
+        stats: &mut PackStats,
+    ) -> io::Result<Vec<u8>> {
         let mut index = Vec::new();
         index.extend_from_slice(&(self.mounted.len() as u32).to_le_bytes());
         for archive in 0..self.mounted.len() {
@@ -490,17 +589,27 @@ impl FileSystem {
                 Backing::Pack { original, .. } => original.clone(),
                 Backing::Big(_) => self.tagged_archive_path(&mounted.path),
             };
+            let archive_path = mounted.path.clone();
             put_bytes(&mut index, &original)?;
-            index.push(u8::from(mounted.overwrite));
-            let entries: Vec<Entry> = mounted.entries().to_vec();
+            index.push(u8::from(self.mounted[archive].overwrite));
+            let entries: Vec<Entry> = self.mounted[archive].entries().to_vec();
             index.extend_from_slice(&(entries.len() as u32).to_le_bytes());
             for (i, entry) in entries.iter().enumerate() {
                 put_bytes(&mut index, &entry.name)?;
                 index.extend_from_slice(&entry.size.to_le_bytes());
                 if reachable[i] {
-                    let copied = self.copy_archive_entry(archive, i, out)?;
-                    index.extend_from_slice(&at.to_le_bytes());
-                    at += copied;
+                    let key = (archive_path.clone(), i);
+                    let offset = match shared.records.get(&key) {
+                        Some(&offset) => offset,
+                        None => {
+                            let copied = self.copy_archive_entry(archive, i, out)?;
+                            let offset = *at;
+                            *at += copied;
+                            shared.records.insert(key, offset);
+                            offset
+                        }
+                    };
+                    index.extend_from_slice(&offset.to_le_bytes());
                     stats.stored += 1;
                 } else {
                     index.extend_from_slice(&UNSTORED.to_le_bytes());
@@ -523,38 +632,35 @@ impl FileSystem {
         };
         index.extend_from_slice(&(loose.len() as u32).to_le_bytes());
         for (name, source) in loose {
-            let copied = match source {
-                Source::Loose(path) => io::copy(&mut File::open(path)?, out)?,
+            let (copied, offset) = match source {
+                Source::Loose(path) => match shared.loose.get(&path) {
+                    Some(&found) => found,
+                    None => {
+                        let copied = io::copy(&mut File::open(&path)?, out)?;
+                        let offset = *at;
+                        *at += copied;
+                        shared.loose.insert(path, (copied, offset));
+                        (copied, offset)
+                    }
+                },
                 Source::PackedLoose(i) => {
                     let pack = self
                         .pack
                         .as_mut()
                         .expect("packed loose files come from a pack");
-                    pack.copy_loose(i, out)?
+                    let copied = pack.copy_loose(i, out)?;
+                    let offset = *at;
+                    *at += copied;
+                    (copied, offset)
                 }
                 Source::Archive { .. } => unreachable!("loose sources only"),
             };
             put_bytes(&mut index, &name)?;
             index.extend_from_slice(&copied.to_le_bytes());
-            index.extend_from_slice(&at.to_le_bytes());
-            at += copied;
+            index.extend_from_slice(&offset.to_le_bytes());
             stats.loose += 1;
         }
-        let index_offset = at;
-        out.write_all(&index)?;
-        at += index.len() as u64;
-        let end = out.stream_position()?;
-        out.seek(SeekFrom::Start(base))?;
-        let mut header = Vec::with_capacity(HEADER_SIZE as usize);
-        header.extend_from_slice(PACK_MAGIC);
-        header.extend_from_slice(&PACK_VERSION.to_le_bytes());
-        header.extend_from_slice(&index_offset.to_le_bytes());
-        header.extend_from_slice(&(index.len() as u64).to_le_bytes());
-        header.extend_from_slice(&0u64.to_le_bytes());
-        out.write_all(&header)?;
-        out.seek(SeekFrom::Start(end))?;
-        stats.bytes = at;
-        Ok(stats)
+        Ok(index)
     }
 
     /// Whether this file system is a mounted content pack.

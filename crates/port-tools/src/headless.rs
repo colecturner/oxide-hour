@@ -80,7 +80,7 @@ impl InstallPaths {
         let profile = profile_from_env()?;
         let game = match (env_path("IRON_DUNES_INSTALL"), &profile) {
             (Some(game), _) => game,
-            (None, GameProfile::Pack(_)) => PathBuf::new(),
+            (None, GameProfile::Pack(_) | GameProfile::PackStock(_)) => PathBuf::new(),
             (None, _) => {
                 return Err(io::Error::new(
                     io::ErrorKind::NotFound,
@@ -177,7 +177,12 @@ impl ArchiveIndex {
 }
 
 fn archive_paths(paths: &InstallPaths) -> io::Result<Vec<PathBuf>> {
-    if paths.profile != GameProfile::Stock && !matches!(paths.profile, GameProfile::Pack(_)) {
+    if paths.profile != GameProfile::Stock
+        && !matches!(
+            paths.profile,
+            GameProfile::Pack(_) | GameProfile::PackStock(_)
+        )
+    {
         // The mounted order already merges the mod into the game directory.
         let fs = paths.open_file_system()?;
         return Ok(fs.archives().map(Path::to_path_buf).collect());
@@ -200,7 +205,7 @@ fn archive_paths(paths: &InstallPaths) -> io::Result<Vec<PathBuf>> {
 /// The archive names the engine would load: the game directory's archives
 /// in `_stricmp` order, then the base game's, with duplicate paths kept once.
 pub fn archive_index(paths: &InstallPaths) -> io::Result<Vec<ArchiveIndex>> {
-    if let GameProfile::Pack(_) = paths.profile {
+    if let GameProfile::Pack(_) | GameProfile::PackStock(_) = paths.profile {
         let fs = paths.open_file_system()?;
         return Ok(fs
             .archives()
@@ -281,7 +286,7 @@ pub fn find_stock_map(
     paths: &InstallPaths,
     requested: Option<&str>,
 ) -> io::Result<(String, Vec<u8>)> {
-    if let GameProfile::Pack(_) = paths.profile {
+    if let GameProfile::Pack(_) | GameProfile::PackStock(_) = paths.profile {
         return find_pack_map(paths, requested);
     }
     // The gate opens one archive at a time and returns on the first usable

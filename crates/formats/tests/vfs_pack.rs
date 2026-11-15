@@ -261,3 +261,76 @@ fn a_pack_appended_to_a_program_mounts_through_its_tail() {
     );
     assert!(FileSystem::open_pack(&game.join("INIZH.big")).is_err());
 }
+
+/// A pack written with the stock view mounts as the mod's profile by
+/// default and as the plain installation through the stock view, each
+/// reading every name as its source did; the shared payloads are stored once.
+#[test]
+fn a_pack_holds_the_mod_and_the_stock_game() {
+    let root = scratch("stockview");
+    let (game, base, mod_dir) = install(&root);
+    let mut modded = FileSystem::open_with_mods(&game, &[mod_dir], Some(&base)).unwrap();
+    let mut stock = FileSystem::open_with_mods(&game, &[], Some(&base)).unwrap();
+    let mut out = Cursor::new(Vec::new());
+    modded
+        .write_pack_with_stock(Some(&mut stock), &mut out, &[])
+        .unwrap();
+    let mut single = Cursor::new(Vec::new());
+    modded.write_pack(&mut single, &[]).unwrap();
+    let pack_path = root.join("both.idpk");
+    let bytes = out.into_inner();
+    assert!(
+        bytes.len() < single.into_inner().len() + 1000,
+        "the stock view reuses the shared payloads"
+    );
+    fs::write(&pack_path, bytes).unwrap();
+    assert!(iron_dunes_formats::vfs::pack_has_stock_view(&pack_path).unwrap());
+    let mut main = FileSystem::open_pack(&pack_path).unwrap();
+    let mut view = FileSystem::open_pack_view(&pack_path, true).unwrap();
+    let mut modded =
+        FileSystem::open_with_mods(&game, &[mod_dir_again(&root)], Some(&base)).unwrap();
+    let mut stock = FileSystem::open_with_mods(&game, &[], Some(&base)).unwrap();
+    // Programs and archives are not packed as loose files.
+    for name in NAMES
+        .iter()
+        .filter(|n| **n != b"generals.exe" && **n != b"INIZH.big")
+    {
+        assert_eq!(
+            read(&mut main, name),
+            read(&mut modded, name),
+            "mod {}",
+            String::from_utf8_lossy(name)
+        );
+        assert_eq!(
+            read(&mut view, name),
+            read(&mut stock, name),
+            "stock {}",
+            String::from_utf8_lossy(name)
+        );
+    }
+    // The mod's files are not in the stock view.
+    assert_eq!(read(&mut view, b"Data\\Movies\\intro.bik"), None);
+    assert_eq!(read(&mut view, b"Data\\INI\\b.ini"), Some(b"zh b".to_vec()));
+    assert_eq!(
+        read(&mut main, b"Data\\INI\\b.ini"),
+        Some(b"mod b".to_vec())
+    );
+    for (directory, pattern) in LISTINGS {
+        assert_eq!(
+            view.list_files(directory, pattern).unwrap(),
+            stock.list_files(directory, pattern).unwrap()
+        );
+    }
+    assert!(matches!(
+        GameProfile::from_name(&format!("packstock:{}", pack_path.display()), None),
+        Ok(GameProfile::PackStock(_))
+    ));
+    // A pack without the stock view has none to open.
+    let mut plain = Cursor::new(Vec::new());
+    main.write_pack(&mut plain, &[]).unwrap();
+    let plain_path = root.join("plain.idpk");
+    fs::write(&plain_path, plain.into_inner()).unwrap();
+    assert!(!iron_dunes_formats::vfs::pack_has_stock_view(&plain_path).unwrap());
+    assert!(FileSystem::open_pack_view(&plain_path, true).is_err());
+    let _ = fs::remove_dir_all(&root);
+}

@@ -137,7 +137,22 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         Some("pack") if (3..=4).contains(&args.len()) => {
             let mut system = open_vfs(&args, 3)?;
             let base = args.get(3).map(std::path::Path::new);
-            let line = pack_cmd::pack(&mut system, std::path::Path::new(&args[2]), base)?;
+            // A mod profile also gets the stock game as a second view, so a
+            // program with this pack can run either.
+            let mut stock = if system.is_pack() || system.mod_dirs().is_empty() {
+                None
+            } else {
+                Some(
+                    iron_dunes_formats::vfs::GameProfile::Stock
+                        .open(std::path::Path::new(&args[1]), base)?,
+                )
+            };
+            let line = pack_cmd::pack(
+                &mut system,
+                stock.as_mut(),
+                std::path::Path::new(&args[2]),
+                base,
+            )?;
             writeln!(stdout, "{line}")?;
         }
         Some("pack-check") if (3..=4).contains(&args.len()) => {
