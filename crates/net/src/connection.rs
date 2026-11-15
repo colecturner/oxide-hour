@@ -14,6 +14,9 @@ use crate::command::{command_requires_ack, CommandIdGenerator, SharedCommand};
 use crate::command_list::{NetCommandList, NetCommandRef};
 use crate::frame_metrics::NetMillis;
 use crate::packet::NetPacket;
+use crate::profile::{
+    ENHANCED_MAX_FRAME_GROUPING_MS, ENHANCED_MIN_RETRY_MS, ENHANCED_REDUNDANT_AFTER_MS,
+};
 use crate::transport::Transport;
 
 /// `MaxQuitFlushTime`: how long a quitting connection keeps retrying.
@@ -58,6 +61,14 @@ pub struct Connection {
     last_time_sent: i32,
     num_retries: i32,
     retry_metrics_time: i32,
+    /// Port addition: [`crate::profile::NetProfile::Enhanced`]'s grouping
+    /// cap, adaptive resend and redundant resend are on.
+    enhanced: bool,
+    /// Enhanced: smoothed ack round trip, milliseconds (negative until the
+    /// first sample).
+    srtt: f32,
+    /// Enhanced: smoothed round-trip deviation, milliseconds.
+    rttvar: f32,
 }
 
 impl Default for Connection {
@@ -82,6 +93,9 @@ impl Connection {
             last_time_sent: 0,
             num_retries: 0,
             retry_metrics_time: 0,
+            enhanced: false,
+            srtt: -1.0,
+            rttvar: 0.0,
         };
         connection.init();
         connection
@@ -116,9 +130,55 @@ impl Connection {
         self.user.as_ref()
     }
 
-    /// `setFrameGrouping`: the minimum milliseconds between packet sends.
+    /// `setFrameGrouping`: the minimum milliseconds between packet sends
+    /// (capped under the enhanced profile).
     pub fn set_frame_grouping(&mut self, frame_grouping: i32) {
-        self.frame_grouping = frame_grouping;
+        self.frame_grouping = if self.enhanced {
+            frame_grouping.min(ENHANCED_MAX_FRAME_GROUPING_MS)
+        } else {
+            frame_grouping
+        };
+    }
+
+    /// Switches the enhanced profile's sending on or off (see
+    /// [`crate::profile`]); retail never calls this.
+    pub fn set_enhanced(&mut self, enhanced: bool) {
+        self.enhanced = enhanced;
+        if enhanced {
+            self.frame_grouping = self.frame_grouping.min(ENHANCED_MAX_FRAME_GROUPING_MS);
+        }
+    }
+
+    /// Whether the enhanced profile is on.
+    pub fn is_enhanced(&self) -> bool {
+        self.enhanced
+    }
+
+    /// Enhanced: the resend timeout, `srtt + 4 * rttvar` plus the peer's
+    /// ack grouping, within [`ENHANCED_MIN_RETRY_MS`] and retail's retry
+    /// time. Retail: the fixed retry time.
+    pub fn resend_timeout(&self) -> i32 {
+        if !self.enhanced {
+            return self.retry_time;
+        }
+        let rto = if self.srtt < 0.0 {
+            250.0
+        } else {
+            self.srtt + 4.0 * self.rttvar + ENHANCED_MAX_FRAME_GROUPING_MS as f32
+        };
+        (rto as i32).clamp(ENHANCED_MIN_RETRY_MS, self.retry_time)
+    }
+
+    /// Enhanced: the smoothed ack round trip in milliseconds and its
+    /// deviation, once measured.
+    pub fn round_trip(&self) -> Option<(f32, f32)> {
+        (self.srtt >= 0.0).then_some((self.srtt, self.rttvar))
+    }
+
+    /// Drops every queued command (a rejoining peer gets a fresh resend of
+    /// what it needs instead of the dead process's backlog).
+    pub fn clear_queue(&mut self) {
+        self.net_command_list.reset();
     }
 
     /// The current frame grouping.
@@ -229,6 +289,23 @@ impl Connection {
             .map(|user| (user.ip_addr, user.port))
             .unwrap_or((0, 0));
 
+        // Enhanced: resend on the adaptive timeout, and once anything is due
+        // (so a packet goes out anyway) let every command unacked for
+        // `ENHANCED_REDUNDANT_AFTER_MS` ride along.
+        let retry_time = if self.enhanced {
+            let rto = self.resend_timeout();
+            let any_due = self.net_command_list.iter().any(|node| {
+                node.time_last_sent == -1 || cur_time.wrapping_sub(node.time_last_sent) > rto
+            });
+            if any_due {
+                rto.min(ENHANCED_REDUNDANT_AFTER_MS)
+            } else {
+                rto
+            }
+        } else {
+            self.retry_time
+        };
+
         let mut index = 0;
         while index < self.net_command_list.len() && could_queue {
             let mut packet = NetPacket::new();
@@ -239,7 +316,7 @@ impl Connection {
                 let mut removed = false;
                 let node = self.net_command_list.get(index).expect("index in range");
                 let time_last_sent = node.time_last_sent;
-                if cur_time.wrapping_sub(time_last_sent) > self.retry_time || time_last_sent == -1 {
+                if cur_time.wrapping_sub(time_last_sent) > retry_time || time_last_sent == -1 {
                     not_done = packet.add_command(node);
                     if not_done {
                         if command_requires_ack(node.command()) {
@@ -249,6 +326,9 @@ impl Connection {
                             self.do_retry_metrics(cur_time);
                             if let Some(node) = self.net_command_list.get_mut(index) {
                                 node.time_last_sent = cur_time;
+                                if node.time_first_sent == -1 {
+                                    node.time_first_sent = cur_time;
+                                }
                             }
                         } else {
                             self.net_command_list.remove(index);
@@ -292,6 +372,18 @@ impl Connection {
         let lat = (now as i32).wrapping_sub(node.time_last_sent) as f32;
         self.average_latency += lat / CONNECTION_LATENCY_HISTORY_LENGTH as f32;
         self.latencies[slot] = lat;
+        if self.enhanced && node.time_first_sent != -1 {
+            // RFC 6298's estimator, timed from the first send so that a
+            // redundant copy never makes the round trip look shorter.
+            let sample = (now as i32).wrapping_sub(node.time_first_sent).max(0) as f32;
+            if self.srtt < 0.0 {
+                self.srtt = sample;
+                self.rttvar = sample / 2.0;
+            } else {
+                self.rttvar = 0.75 * self.rttvar + 0.25 * (self.srtt - sample).abs();
+                self.srtt = 0.875 * self.srtt + 0.125 * sample;
+            }
+        }
         Some(self.net_command_list.remove(index))
     }
 

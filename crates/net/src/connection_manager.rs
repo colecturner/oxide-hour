@@ -52,6 +52,7 @@ use crate::frame_data::{
 };
 use crate::frame_metrics::{FrameMetrics, NetMillis, NetworkTiming};
 use crate::packet::NetPacket;
+use crate::profile::{enhanced_run_ahead, NetProfile, ENHANCED_MIN_RUN_AHEAD};
 use crate::transport::{Transport, TransportMessage};
 
 /// A slot value retail stores as `UnsignedInt` -1 ("no slot").
@@ -115,6 +116,18 @@ pub enum NetEvent {
         slot: u32,
         name: Vec<u16>,
     },
+    /// Not in retail ([`crate::rejoin`]): `slot`'s new process asked to
+    /// rejoin and is re-simulating up to `frame`; the game stays frozen on
+    /// `frame` (the disconnect screen can say "reconnecting").
+    RejoinStarted { slot: u32, frame: u32 },
+    /// Not in retail: `slot` caught up and is back in lockstep.
+    PlayerRejoined { slot: u32 },
+    /// Not in retail: `slot`'s rejoin broke off; it times out as retail's
+    /// would unless it tries again.
+    RejoinFailed { slot: u32 },
+    /// Not in retail: we rejoined a running game and are in lockstep from
+    /// `frame` on.
+    RejoinedGame { frame: u32 },
 }
 
 /// A hook on the packets [`Transport::take_incoming`] returns, before
@@ -163,6 +176,23 @@ pub struct ConnectionCore {
     keep_alive_start_time: i32,
     events: Vec<NetEvent>,
     incoming_filter: Option<IncomingFilter>,
+    /// Port addition: the sending and pacing profile.
+    profile: NetProfile,
+    /// Port addition: slots whose rejoin is in progress
+    /// ([`crate::rejoin`]); the disconnect manager keeps them from timing
+    /// out while they catch up.
+    rejoining: u8,
+    /// Port addition: received desync-recovery packets ([`crate::recovery`]),
+    /// with the slot that sent them, held for [`ConnectionCore::take_side_packets`].
+    side_incoming: Vec<(u32, Vec<u8>)>,
+    /// Port addition ([`NetProfile::Enhanced`]): players who quit abruptly
+    /// (`quitGame`), with the last frame they sent command counts for. Their
+    /// frame data stays required up to that frame and is dropped after it
+    /// ([`ConnectionCore::defer_leave`]).
+    deferred_leave: [Option<u32>; MAX_SLOTS],
+    /// Port addition: the latest frame [`ConnectionCore::process_frame_tick`]
+    /// sent our command count for.
+    last_frame_ticked: u32,
 }
 
 /// `DisconnectStateType`.
@@ -240,7 +270,142 @@ impl ConnectionCore {
             keep_alive_start_time: 0,
             events: Vec::new(),
             incoming_filter: None,
+            profile: NetProfile::Retail,
+            rejoining: 0,
+            side_incoming: Vec::new(),
+            deferred_leave: [None; MAX_SLOTS],
+            last_frame_ticked: 0,
         }
+    }
+
+    /// Port addition: queues a desync-recovery packet ([`crate::recovery`])
+    /// to `slot` on the game socket, outside retail's command stream.
+    /// False when `slot` has no live connection or the transport's out
+    /// table is full; the caller resends later.
+    pub fn queue_side_packet(&mut self, slot: u32, data: &[u8]) -> bool {
+        let Some((addr, port)) = self
+            .connection(slot)
+            .filter(|c| !c.is_quitting())
+            .and_then(Connection::user)
+            .map(|user| (user.ip_addr, user.port))
+        else {
+            return false;
+        };
+        match self.transport.as_mut() {
+            Some(transport) => transport.queue_send(addr, port, data),
+            None => false,
+        }
+    }
+
+    /// Port addition: the desync-recovery packets received since the last
+    /// call, oldest first, each with its sender's slot.
+    pub fn take_side_packets(&mut self) -> Vec<(u32, Vec<u8>)> {
+        std::mem::take(&mut self.side_incoming)
+    }
+
+    /// `Network::m_lastExecutionFrame`, without advancing it (as
+    /// [`ConnectionCore::get_execution_frame`] would).
+    pub fn last_execution_frame(&self) -> i32 {
+        self.last_execution_frame
+    }
+
+    /// The slot whose connection has this address, if any.
+    fn slot_of_address(&self, addr: u32, port: u16) -> Option<u32> {
+        (0..MAX_SLOTS as u32).find(|&slot| {
+            self.connection(slot)
+                .and_then(Connection::user)
+                .is_some_and(|user| user.ip_addr == addr && user.port == port)
+        })
+    }
+
+    /// Rejoin, survivor side: forgets everything `slot` sent for frames
+    /// `from` onwards (the dead process's commands for frames nobody has
+    /// executed; the rejoining process supplies them afresh), drops our
+    /// queue to it, and holds its disconnect timeout while it catches up.
+    pub fn begin_rejoin(&mut self, slot: u32, from: u32) {
+        if slot as usize >= MAX_SLOTS || slot == self.local_slot {
+            return;
+        }
+        if let Some(data) = self.frame_data_mut(slot) {
+            for frame in from..from + MAX_FRAMES_AHEAD {
+                data.reset_frame(frame, false);
+            }
+        }
+        if let Some(connection) = self.connection_mut(slot) {
+            connection.clear_queue();
+        }
+        self.rejoining |= bit(slot);
+    }
+
+    /// Rejoin, survivor side: sends `slot` every other player's commands
+    /// for frames `from..=upto` (what it missed while gone, since our
+    /// queue to it was dropped), and the command counts that are final:
+    /// ours up to `local_counted`, a remote player's once announced.
+    pub fn finish_rejoin(&mut self, slot: u32, from: u32, local_counted: u32, upto: u32) {
+        if slot as usize >= MAX_SLOTS {
+            return;
+        }
+        let relay = bit(slot);
+        for frame in from..=upto {
+            for other in 0..MAX_SLOTS as u32 {
+                if other == slot {
+                    continue;
+                }
+                let Some(data) = self.frame_data[other as usize].as_ref() else {
+                    continue;
+                };
+                let commands: Vec<SharedCommand> = data
+                    .frame_command_list(frame)
+                    .map(|list| list.iter().map(|node| node.command.clone()).collect())
+                    .unwrap_or_default();
+                let count = data.frame_command_count(frame);
+                let counted = if other == self.local_slot {
+                    frame <= local_counted
+                } else {
+                    count != u32::MAX
+                };
+                for command in &commands {
+                    self.send_local_command_direct(command, relay);
+                }
+                if counted {
+                    let mut msg = NetCommandMsg::new(NetCommandBody::FrameInfo {
+                        command_count: count as u16,
+                    });
+                    msg.execution_frame = frame;
+                    msg.id = self.next_id();
+                    msg.player_id = other;
+                    self.send_local_command_direct(&msg.shared(), relay);
+                }
+            }
+        }
+        self.rejoining &= !relay;
+    }
+
+    /// Rejoin, rejoiner side: every slot's frame data back to its initial
+    /// state (announced counts unknown), so nothing from the start-up
+    /// `zeroFrames` lands on a live frame.
+    pub fn reinit_frame_data(&mut self) {
+        for data in self.frame_data.iter_mut().flatten() {
+            data.init();
+        }
+    }
+
+    /// The sending and pacing profile.
+    pub fn profile(&self) -> NetProfile {
+        self.profile
+    }
+
+    /// Sets the profile on the manager and every connection.
+    pub fn set_profile(&mut self, profile: NetProfile) {
+        self.profile = profile;
+        for connection in self.connections.iter_mut().flatten() {
+            connection.set_enhanced(profile.is_enhanced());
+        }
+    }
+
+    /// The connection to `slot`, for inspection.
+    pub fn connection_to(&self, slot: u32) -> Option<&Connection> {
+        self.connection(slot)
     }
 
     fn connection(&self, slot: u32) -> Option<&Connection> {
@@ -731,7 +896,7 @@ impl ConnectionCore {
         if self.local_slot == self.packet_router_slot {
             let local = self.local_slot as usize;
             if local < MAX_SLOTS {
-                self.latency_averages[local] = self.frame_metrics.average_latency();
+                self.latency_averages[local] = self.metrics_latency();
                 self.fps_averages[local] = self.frame_metrics.average_fps();
             }
             let (mut min_fps, min_fps_player) = self.get_minimum_fps();
@@ -754,6 +919,16 @@ impl ConnectionCore {
             }
             if new_run_ahead > (MAX_FRAMES_AHEAD / 2) as i32 {
                 new_run_ahead = (MAX_FRAMES_AHEAD / 2) as i32;
+            }
+            if self.profile.is_enhanced() {
+                // The latencies are each player's round trip plus its
+                // jitter allowance (`FrameMetrics::enhanced_latency`).
+                new_run_ahead = enhanced_run_ahead(
+                    self.get_maximum_latency(),
+                    min_fps,
+                    ENHANCED_MIN_RUN_AHEAD,
+                    (MAX_FRAMES_AHEAD / 2) as i32,
+                );
             }
 
             // At least the old run-ahead past now, so frames whose counts
@@ -793,7 +968,7 @@ impl ConnectionCore {
             self.send_local_command(&msg2.shared(), min_bit);
         } else {
             let msg = self.local_msg(NetCommandBody::RunAheadMetrics {
-                average_latency: self.frame_metrics.average_latency(),
+                average_latency: self.metrics_latency(),
                 average_fps: self.frame_metrics.average_fps(),
             });
             let router = self.packet_router_slot;
@@ -806,6 +981,17 @@ impl ConnectionCore {
             }
         }
         self.run_ahead_last_time_sent = cur_time;
+    }
+
+    /// The latency this peer reports for the run-ahead: retail's average,
+    /// or under the enhanced profile the round trip plus its jitter
+    /// allowance (same field, same units).
+    fn metrics_latency(&self) -> f32 {
+        if self.profile.is_enhanced() {
+            self.frame_metrics.enhanced_latency()
+        } else {
+            self.frame_metrics.average_latency()
+        }
     }
 
     /// `getMaximumLatency`: the sum of the two largest latencies.
@@ -867,6 +1053,12 @@ impl ConnectionCore {
         let (now, fps) = (self.now, self.display_fps);
         self.frame_metrics.do_per_frame_metrics(frame, now, fps);
         self.send_local_command(&msg.shared(), !bit(local));
+        self.last_frame_ticked = self.last_frame_ticked.max(frame);
+    }
+
+    /// Port addition: the latest frame we sent our command count for.
+    pub fn last_frame_ticked(&self) -> u32 {
+        self.last_frame_ticked
     }
 
     /// `sendLocalGameMessage`.
@@ -1059,7 +1251,23 @@ impl ConnectionCore {
         {
             self.connections[index] = None;
         }
+        // Port addition: the player is gone however it went.
+        self.deferred_leave[index] = None;
 
+        if self.leave_packet_router_plan(slot) {
+            retval = PlayerLeaveCode::PacketRouter;
+        }
+        if self.local_slot == slot {
+            retval = PlayerLeaveCode::Local;
+        }
+        retval
+    }
+
+    /// The packet-router half of `disconnectPlayer`: if `slot` routes,
+    /// the next in the fallback plan takes over; then `slot` leaves the
+    /// plan. Returns whether `slot` was the router.
+    fn leave_packet_router_plan(&mut self, slot: u32) -> bool {
+        let mut was_router = false;
         if slot == self.packet_router_slot {
             let mut fallback = 0;
             while fallback < MAX_SLOTS - 1 && self.packet_router_fallback[fallback] != slot {
@@ -1072,10 +1280,7 @@ impl ConnectionCore {
                 .get(fallback)
                 .copied()
                 .unwrap_or(NO_SLOT);
-            retval = PlayerLeaveCode::PacketRouter;
-        }
-        if self.local_slot == slot {
-            retval = PlayerLeaveCode::Local;
+            was_router = true;
         }
 
         let mut fallback = 0;
@@ -1086,7 +1291,65 @@ impl ConnectionCore {
             self.packet_router_fallback[i] = self.packet_router_fallback[i + 1];
         }
         self.packet_router_fallback[MAX_SLOTS - 1] = NO_SLOT;
-        retval
+        was_router
+    }
+
+    /// Port addition ([`NetProfile::Enhanced`]): `slot` quit abruptly
+    /// (`quitGame`'s `DisconnectPlayer` about itself), having sent its
+    /// command counts up to `last_frame`.
+    ///
+    /// Retail drops the player's frame data on the spot
+    /// (`DisconnectManager::processDisconnectPlayer`), so a survivor that
+    /// is behind loses the commands the player sent for frames the
+    /// survivors ahead have already executed with them: a desync. Here
+    /// every survivor keeps requiring the player's commands up to
+    /// `last_frame` (they are in flight or being resent by its quitting
+    /// connections) and drops the player on the first frame after it
+    /// ([`ConnectionManager::update`]), so all of them execute the same
+    /// commands. The packet router hands over at once, as retail's does,
+    /// so the survivors' commands keep moving.
+    pub fn defer_leave(&mut self, slot: u32, last_frame: u32) {
+        let index = slot as usize;
+        if index >= MAX_SLOTS
+            || slot == self.local_slot
+            || !self.live_connection(slot)
+            || self.deferred_leave[index].is_some()
+        {
+            return;
+        }
+        self.deferred_leave[index] = Some(last_frame);
+        if self.leave_packet_router_plan(slot) {
+            self.resend_pending_commands();
+        }
+    }
+
+    /// Port addition: the deferred leaves due on this logic frame (the
+    /// frame after the player's last).
+    fn due_deferred_leaves(&self) -> Vec<u32> {
+        (0..MAX_SLOTS as u32)
+            .filter(|&slot| {
+                self.deferred_leave[slot as usize].is_some_and(|last| self.logic_frame > last)
+            })
+            .collect()
+    }
+
+    /// Port addition: a deferred leave falls due. As
+    /// `processPlayerLeave` treats a remote leaver: the frame data is kept
+    /// `FRAMES_TO_KEEP` more frames, for resends to survivors who are
+    /// behind, but no longer waited for; the connection stops taking
+    /// commands. Our queue to the player goes: it quit and will never ack.
+    fn finish_deferred_leave(&mut self, slot: u32) {
+        let now = self.now;
+        let quit_frame = self.logic_frame + FRAMES_TO_KEEP + 1;
+        if let Some(connection) = self.connection_mut(slot) {
+            connection.clear_queue();
+            connection.set_quitting(now);
+        }
+        if let Some(data) = self.frame_data_mut(slot) {
+            if !data.is_quitting() {
+                data.set_quit_frame(quit_frame);
+            }
+        }
     }
 
     /// `disconnectLocalPlayer`.
@@ -1151,6 +1414,7 @@ impl ConnectionCore {
             }
             let mut data = if self.local_slot != i as u32 {
                 let mut connection = Connection::new();
+                connection.set_enhanced(self.profile.is_enhanced());
                 connection.set_user(User::new(slot.name.clone(), slot.ip, slot.port));
                 self.connections[i] = Some(connection);
                 FrameDataManager::new(false)
@@ -1467,6 +1731,18 @@ impl DisconnectManager {
         if self.last_frame_time == -1 {
             self.last_frame_time = now;
         }
+        // Port addition: a rejoining player cannot time out.
+        for slot in 0..MAX_SLOTS as i32 {
+            if cm.rejoining & bit(slot as u32) != 0 {
+                let position = translated_slot_position(slot, cm.local_slot as i32);
+                if position != -1 {
+                    self.reset_player_timeout(position, cm);
+                }
+                let index = slot as usize;
+                self.disconnect_frames[index] = 0;
+                self.disconnect_frames_received[index] = false;
+            }
+        }
         if cm.logic_frame == self.last_frame {
             if now.wrapping_sub(self.last_frame_time) > cm.timing.disconnect_time {
                 if self.disconnect_state == DisconnectState::ScreenOff {
@@ -1547,9 +1823,17 @@ impl DisconnectManager {
                 }
             }
             NetCommandBody::DisconnectPlayer {
-                disconnect_slot, ..
+                disconnect_slot,
+                disconnect_frame,
             } => {
-                self.disconnect_player(i32::from(*disconnect_slot), cm);
+                // Port addition: an enhanced `quitGame` names its last
+                // frame; retail sends 0 there and drops the player now.
+                let slot = u32::from(*disconnect_slot);
+                if cm.profile.is_enhanced() && msg.player_id == slot && *disconnect_frame != 0 {
+                    cm.defer_leave(slot, *disconnect_frame);
+                } else {
+                    self.disconnect_player(i32::from(*disconnect_slot), cm);
+                }
             }
             NetCommandBody::PacketRouterQuery => {
                 if cm.packet_router_slot == cm.local_slot {
@@ -2091,6 +2375,12 @@ impl ConnectionManager {
             self.disconnect.update(&mut self.core);
         }
         self.do_relay();
+        // Port addition: abrupt leaves whose last frame has run.
+        for slot in self.core.due_deferred_leaves() {
+            self.core.finish_deferred_leave(slot);
+            self.disconnect
+                .disconnect_player(slot as i32, &mut self.core);
+        }
         self.core.do_keep_alive();
 
         let core = &mut self.core;
@@ -2127,6 +2417,17 @@ impl ConnectionManager {
         if let Some(filter) = self.core.incoming_filter.as_mut() {
             incoming = filter(incoming);
         }
+        // Port addition: desync-recovery packets go aside, unparsed; only
+        // peers that negotiated `CAP_RECOVERY` send them.
+        incoming.retain(|message| {
+            if !crate::recovery::is_recovery_packet(&message.data) {
+                return true;
+            }
+            if let Some(slot) = self.core.slot_of_address(message.addr, message.port) {
+                self.core.side_incoming.push((slot, message.data.clone()));
+            }
+            false
+        });
         for message in &incoming {
             let mut list = NetPacket::from_transport(message).get_command_list();
             for mut node in list.take_all() {
@@ -2289,6 +2590,35 @@ impl ConnectionManager {
             .shared();
         core.send_local_command_direct(&msg, 0xff ^ bit(local));
         core.flush_connections();
+        core.disconnect_local_player();
+    }
+
+    /// Port addition ([`NetProfile::Enhanced`]): `quitGame` that lets the
+    /// others finish our frames. The `DisconnectPlayer` names `last_frame`,
+    /// the last frame we sent command counts for (retail leaves the field
+    /// 0), so they keep waiting for our commands up to it
+    /// ([`ConnectionCore::defer_leave`]); and our connections quit as
+    /// `processPlayerLeave` makes a local leaver's quit, keeping our own
+    /// unacked commands and resending them until acked (or
+    /// `MaxQuitFlushTime`), instead of being dropped with whatever the
+    /// network lost. The caller keeps servicing the network (`liteupdate`)
+    /// until `areAllQueuesEmpty`, as after a graceful leave.
+    pub fn quit_game_after(&mut self, last_frame: u32) {
+        let core = &mut self.core;
+        let local = core.local_slot;
+        let msg = core
+            .local_msg(NetCommandBody::DisconnectPlayer {
+                disconnect_slot: local as u8,
+                disconnect_frame: last_frame,
+            })
+            .shared();
+        core.send_local_command_direct(&msg, 0xff ^ bit(local));
+        core.flush_connections();
+        let now = core.now;
+        for connection in core.connections.iter_mut().flatten() {
+            connection.clear_commands_except_from(local);
+            connection.set_quitting(now);
+        }
         core.disconnect_local_player();
     }
 }

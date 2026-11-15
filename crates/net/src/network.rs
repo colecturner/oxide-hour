@@ -58,6 +58,7 @@ use crate::command_list::NetCommandRef;
 use crate::connection_manager::{ConnectionManager, IncomingFilter, NetEvent};
 use crate::frame_data::{MAX_FRAMES_AHEAD, MIN_RUNAHEAD};
 use crate::frame_metrics::{NetMillis, NetworkTiming};
+use crate::profile::{enhanced_frame_delay, NetProfile};
 use crate::transport::Transport;
 
 /// `GameMessage::MSG_CLEAR_GAME_DATA`.
@@ -105,6 +106,25 @@ pub struct Network {
     stream_messages: Vec<GameMessage>,
     /// `ThePlayerList` index of `"player%d"` for each slot.
     slot_player_index: [Option<i32>; MAX_SLOTS],
+    /// Port addition: the sending and pacing profile, kept across `init`.
+    profile: NetProfile,
+    /// Port addition: record the local network commands sent, with their
+    /// execution frames ([`Network::take_sent_log`]).
+    record_sent: bool,
+    sent_log: Vec<(u32, GameMessage)>,
+    /// Port addition: a rejoin being served: (slot, first frame).
+    rejoin: Option<(u32, u32)>,
+}
+
+/// Where a rejoining player re-enters lockstep ([`Network::begin_rejoin`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RejoinPoint {
+    /// The first logic frame the rejoiner runs live; it re-simulates every
+    /// frame before it from the survivor's command log.
+    pub frame: u32,
+    /// The run-ahead and frame rate in force at `frame`.
+    pub run_ahead: u32,
+    pub frame_rate: u32,
 }
 
 impl Default for Network {
@@ -122,6 +142,12 @@ impl Network {
 
     /// A network with other `TheGlobalData` timing values.
     pub fn with_timing(timing: NetworkTiming) -> Self {
+        Self::with_profile(timing, NetProfile::Retail)
+    }
+
+    /// A network with `timing` and a [`NetProfile`]; `Retail` is
+    /// [`Network::with_timing`].
+    pub fn with_profile(timing: NetworkTiming, profile: NetProfile) -> Self {
         let mut network = Self {
             timing,
             conn_mgr: ConnectionManager::new(timing),
@@ -140,6 +166,10 @@ impl Network {
             frame_commands: Vec::new(),
             stream_messages: Vec::new(),
             slot_player_index: [None; MAX_SLOTS],
+            profile,
+            record_sent: false,
+            sent_log: Vec::new(),
+            rejoin: None,
         };
         network.init();
         network
@@ -148,6 +178,7 @@ impl Network {
     /// `Network::init`: a fresh connection manager and a run-ahead of 30.
     pub fn init(&mut self) {
         self.conn_mgr = ConnectionManager::new(self.timing);
+        self.conn_mgr.core_mut().set_profile(self.profile);
         self.last_frame = 0;
         let run_ahead = 30i32
             .max(MIN_RUNAHEAD as i32)
@@ -287,6 +318,9 @@ impl Network {
                     self.conn_mgr
                         .core_mut()
                         .send_local_game_message(&message, frame);
+                    if self.record_sent {
+                        self.sent_log.push((frame, message));
+                    }
                 }
             } else if !self.process_command(message.message_type) {
                 local.push(message);
@@ -441,12 +475,20 @@ impl Network {
         let cur_time = self.now_counts;
         let mut frame_delay = PERF_COUNT_FREQ / i64::from(self.frame_rate.max(1));
 
-        let cushion = self.conn_mgr.core().get_minimum_cushion() as f32;
-        let run_ahead_percentage =
-            self.conn_mgr.run_ahead() as f32 * (self.timing.run_ahead_slack as f32 / 100.0);
-        if cushion < run_ahead_percentage {
-            frame_delay += frame_delay / 10;
-            self.did_self_slug = true;
+        if self.profile.is_enhanced() {
+            let cushion = self.conn_mgr.core().get_minimum_cushion();
+            let run_ahead = self.conn_mgr.run_ahead().max(0) as u32;
+            let (delay, slugged) = enhanced_frame_delay(frame_delay, cushion, run_ahead);
+            frame_delay = delay;
+            self.did_self_slug |= slugged;
+        } else {
+            let cushion = self.conn_mgr.core().get_minimum_cushion() as f32;
+            let run_ahead_percentage =
+                self.conn_mgr.run_ahead() as f32 * (self.timing.run_ahead_slack as f32 / 100.0);
+            if cushion < run_ahead_percentage {
+                frame_delay += frame_delay / 10;
+                self.did_self_slug = true;
+            }
         }
 
         if cur_time >= self.next_frame_time {
@@ -482,6 +524,129 @@ impl Network {
     /// UI, sound and game-logic notifications ([`NetEvent`]).
     pub fn take_events(&mut self) -> Vec<NetEvent> {
         self.conn_mgr.take_events()
+    }
+
+    /// The sending and pacing profile.
+    pub fn profile(&self) -> NetProfile {
+        self.profile
+    }
+
+    /// Starts or stops recording the local network commands sent.
+    pub fn set_record_sent(&mut self, record: bool) {
+        self.record_sent = record;
+        if !record {
+            self.sent_log.clear();
+        }
+    }
+
+    /// The local network commands sent since the last call, each with the
+    /// execution frame it went out for.
+    pub fn take_sent_log(&mut self) -> Vec<(u32, GameMessage)> {
+        std::mem::take(&mut self.sent_log)
+    }
+
+    /// Rejoin, survivor side ([`crate::rejoin`]): `slot`'s process died and
+    /// a new one wants back in. `next_frame` is the logic frame we run
+    /// next, which must not have been made ready yet. Everything the dead
+    /// process sent for `next_frame` onwards is forgotten, so we cannot
+    /// pass that frame until the rejoiner supplies it; the rejoiner
+    /// re-simulates every frame before it. `None` unless we are in game
+    /// and `slot` is a connected remote player.
+    pub fn begin_rejoin(&mut self, slot: u32, next_frame: u32) -> Option<RejoinPoint> {
+        if self.local_status != NetLocalStatus::Ingame
+            || slot == self.local_player_id()
+            || !self.conn_mgr.core().is_player_connected(slot)
+            || self.rejoin.is_some()
+        {
+            return None;
+        }
+        self.conn_mgr.core_mut().begin_rejoin(slot, next_frame);
+        self.rejoin = Some((slot, next_frame));
+        Some(RejoinPoint {
+            frame: next_frame,
+            run_ahead: self.run_ahead(),
+            frame_rate: self.frame_rate(),
+        })
+    }
+
+    /// Rejoin, survivor side: the rejoiner has caught up and listens; send
+    /// it what it missed from the rejoin frame on.
+    pub fn finish_rejoin(&mut self) {
+        let Some((slot, from)) = self.rejoin.take() else {
+            return;
+        };
+        let local_counted = self.last_frame_completed.max(0) as u32;
+        let upto = self.get_execution_frame() as u32;
+        self.conn_mgr
+            .core_mut()
+            .finish_rejoin(slot, from, local_counted, upto.max(local_counted));
+    }
+
+    /// Rejoin, survivor side: gives up a rejoin that never completed.
+    pub fn cancel_rejoin(&mut self) {
+        if let Some((slot, from)) = self.rejoin.take() {
+            let local_counted = self.last_frame_completed.max(0) as u32;
+            self.conn_mgr
+                .core_mut()
+                .finish_rejoin(slot, from, local_counted, local_counted);
+        }
+    }
+
+    /// Rejoin, rejoiner side: after `parse_user_list` and re-simulating
+    /// every frame before `point.frame`, enter lockstep at that frame with
+    /// the survivor's run-ahead and frame rate. Our command counts for the
+    /// frames up to the execution frame go out on the next update, as they
+    /// would have from the live game; [`Network::send_at_frame`] adds the
+    /// commands the dead process had sent for those frames first.
+    pub fn resume_at(&mut self, point: RejoinPoint) {
+        self.conn_mgr.core_mut().reinit_frame_data();
+        self.process_run_ahead_command(point.run_ahead as i32, point.frame_rate as i32);
+        self.conn_mgr
+            .set_last_execution_frame(point.frame as i32 + point.run_ahead as i32 - 1);
+        self.last_frame_completed = point.frame as i32 - 1;
+        self.last_frame = u32::MAX;
+        self.logic_frame = point.frame;
+        self.conn_mgr.set_clock(point.frame, self.now_ms);
+        self.local_status = NetLocalStatus::Ingame;
+        self.next_frame_time = 0;
+    }
+
+    /// Rejoin, rejoiner side: sends a local network command for a given
+    /// execution frame (the logic CRC the dead process had sent for a frame
+    /// nobody has executed yet).
+    pub fn send_at_frame(&mut self, message: &GameMessage, frame: u32) {
+        self.conn_mgr
+            .core_mut()
+            .send_local_game_message(message, frame);
+    }
+
+    /// Desync recovery ([`crate::recovery`]): queues a recovery packet to
+    /// `slot` on the game socket; it goes out with the next update.
+    pub fn send_side_packet(&mut self, slot: u32, data: &[u8]) -> bool {
+        self.conn_mgr.core_mut().queue_side_packet(slot, data)
+    }
+
+    /// Desync recovery: the recovery packets received, with their senders'
+    /// slots.
+    pub fn take_side_packets(&mut self) -> Vec<(u32, Vec<u8>)> {
+        self.conn_mgr.core_mut().take_side_packets()
+    }
+
+    /// The latest execution frame handed out to a local command
+    /// (`m_lastExecutionFrame`), without advancing it.
+    pub fn last_execution_frame(&self) -> u32 {
+        self.conn_mgr.core().last_execution_frame().max(0) as u32
+    }
+
+    /// `getPacketRouterSlot`.
+    pub fn packet_router_slot(&self) -> u32 {
+        self.conn_mgr.core().packet_router_slot()
+    }
+
+    /// Not in retail: forgets a CRC mismatch once desync recovery has made
+    /// the peers agree again, so CRCs are compared once more.
+    pub fn clear_saw_crc_mismatch(&mut self) {
+        self.saw_crc_mismatch = false;
     }
 
     /// `getRunAhead`.
@@ -561,8 +726,38 @@ impl Network {
     }
 
     /// `quitGame`: leave right now (from the disconnect screen).
+    ///
+    /// Port deviation under [`NetProfile::Enhanced`]: retail's survivors
+    /// drop us as soon as our `DisconnectPlayer` arrives, so one that is
+    /// behind skips commands of ours that the others ahead have already
+    /// executed, and they desync. Enhanced first sends our command counts
+    /// for every frame we have commands for (up to the execution frame,
+    /// as `MSG_CLEAR_GAME_DATA`'s leave does) and names the last of them in
+    /// the `DisconnectPlayer`; every survivor then executes our commands
+    /// up to that frame and drops us after it
+    /// (`ConnectionManager::quit_game_after`). Packets are unchanged in
+    /// format; a retail survivor ignores the frame.
     pub fn quit_game(&mut self) {
-        self.conn_mgr.quit_game();
+        let in_game = matches!(
+            self.local_status,
+            NetLocalStatus::Ingame | NetLocalStatus::Leaving
+        );
+        if self.profile.is_enhanced() && in_game {
+            if self.local_status == NetLocalStatus::Ingame {
+                let execution_frame = self.get_execution_frame();
+                let core = self.conn_mgr.core_mut();
+                let mut frame = self.last_frame_completed + 1;
+                while frame <= execution_frame {
+                    core.process_frame_tick(frame as u32);
+                    frame += 1;
+                }
+                self.last_frame_completed = execution_frame;
+            }
+            let last_frame = self.conn_mgr.core().last_frame_ticked();
+            self.conn_mgr.quit_game_after(last_frame);
+        } else {
+            self.conn_mgr.quit_game();
+        }
         let mut destruct = GameMessage::new(MSG_SELF_DESTRUCT);
         destruct.arguments.push(ReplayArgument::Boolean(true));
         self.stream_messages.push(destruct);

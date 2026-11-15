@@ -95,6 +95,11 @@ pub struct FrameMetrics {
     average_latency: f32,
     cushion_index: u32,
     minimum_cushion: i32,
+    /// Port addition for the enhanced profile: a smoothed frame-info round
+    /// trip in seconds (negative until the first sample) and its
+    /// deviation, from the same samples as the retail average.
+    srtt: f32,
+    rttvar: f32,
 }
 
 impl FrameMetrics {
@@ -112,6 +117,8 @@ impl FrameMetrics {
             average_latency: 0.0,
             cushion_index: 0,
             minimum_cushion: 0,
+            srtt: -1.0,
+            rttvar: 0.0,
         };
         metrics.init();
         metrics
@@ -164,6 +171,26 @@ impl FrameMetrics {
         self.average_latency -= self.latency_list[index] / len as f32;
         self.latency_list[index] = time_diff as f32 / 1000.0;
         self.average_latency += self.latency_list[index] / len as f32;
+
+        let sample = time_diff.max(0) as f32 / 1000.0;
+        if self.srtt < 0.0 {
+            self.srtt = sample;
+            self.rttvar = sample / 2.0;
+        } else {
+            self.rttvar = 0.75 * self.rttvar + 0.25 * (self.srtt - sample).abs();
+            self.srtt = 0.875 * self.srtt + 0.125 * sample;
+        }
+    }
+
+    /// The enhanced profile's latency figure, in seconds: the smoothed
+    /// frame-info round trip plus four deviations (retail's average until
+    /// the first sample).
+    pub fn enhanced_latency(&self) -> f32 {
+        if self.srtt < 0.0 {
+            self.average_latency
+        } else {
+            self.srtt + 4.0 * self.rttvar
+        }
     }
 
     /// `FrameMetrics::addCushion`.

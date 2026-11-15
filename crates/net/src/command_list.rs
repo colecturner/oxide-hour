@@ -21,6 +21,9 @@ pub struct NetCommandRef {
     /// `m_timeLastSent`, a 32-bit `time_t` holding `timeGetTime`
     /// milliseconds; -1 until first sent.
     pub time_last_sent: i32,
+    /// Port addition: when this copy first went out (-1 until then), for
+    /// the enhanced profile's round-trip estimate. Not on the wire.
+    pub time_first_sent: i32,
 }
 
 impl NetCommandRef {
@@ -31,6 +34,7 @@ impl NetCommandRef {
             command,
             relay: 0,
             time_last_sent: -1,
+            time_first_sent: -1,
         }
     }
 

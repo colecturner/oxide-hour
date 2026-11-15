@@ -15,7 +15,8 @@ Usage:
   iron-dunes-tools ini-crc <game dir> [base game dir]
   iron-dunes-tools object-coverage <game dir> [base game dir]
   iron-dunes-tools replay <replay.rep> [--crc-dump <dir>] [--rng-log <file>] [--until <frame>]
-  iron-dunes-tools lan-selftest [frames] [--perturb <peer 0|1> <frame>]
+  iron-dunes-tools lan-selftest [frames] [--perturb <peer 0|1> <frame>] [--surrender <peer 0|1> <frame>]
+  iron-dunes-tools lan-soak [frames] [--humans 2-4] [--profile retail|enhanced] [--report <file>]
   (IRON_DUNES_INSTALL names the game; --until is inclusive)
 
 big-read and vfs-read write raw stored bytes to stdout; redirect them to a file.
@@ -26,7 +27,11 @@ replay --crc-dump writes DebugFrame_%06d.txt for each CRC frame in the
 community build's frame:index text format. replay --rng-log writes every
 game-logic random draw in the community build's DEBUG_RANDOM_LOGIC format.
 lan-selftest runs two bot-driven LAN peers over 127.0.0.1/127.0.0.2:8088 in
-lockstep and compares their CRCs and commands (default 10000 frames).";
+lockstep and compares their CRCs and commands (default 10000 frames);
+--surrender has that peer surrender on that frame, which ends the game.
+lan-soak runs bot-driven human peers and brutal computers (four players)
+over a lossy simulated link, for each network profile (default 30000
+frames, both profiles), and reports sync, stalls and frame rate.";
 
 fn open_vfs(args: &[std::ffi::OsString], base: usize) -> std::io::Result<FileSystem> {
     let base = args.get(base).map(std::path::Path::new);
@@ -242,6 +247,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     let peer = rest.next().ok_or(USAGE)?.parse::<usize>()?;
                     let frame = rest.next().ok_or(USAGE)?.parse::<u32>()?;
                     test.perturb = Some((peer.min(1), frame));
+                } else if arg == "--surrender" {
+                    let peer = rest.next().ok_or(USAGE)?.parse::<usize>()?;
+                    let frame = rest.next().ok_or(USAGE)?.parse::<u32>()?;
+                    test.surrender = Some((peer.min(1), frame));
                 } else {
                     test.frames = arg.parse()?;
                 }
@@ -277,6 +286,46 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             };
             if !ok {
                 return Err("lan-selftest failed".into());
+            }
+        }
+        Some("lan-soak") => {
+            use iron_dunes_net::profile::NetProfile;
+            use iron_dunes_tools::lan_game::{run_soak, soak_options};
+            let mut frames = 30_000;
+            let mut humans = 2;
+            let mut profiles = vec![NetProfile::Retail, NetProfile::Enhanced];
+            let mut report_path = None;
+            let mut rest = args[1..].iter().map(|a| a.to_str().unwrap_or(""));
+            while let Some(arg) = rest.next() {
+                match arg {
+                    "--humans" => humans = rest.next().ok_or(USAGE)?.parse()?,
+                    "--profile" => {
+                        profiles = match rest.next().ok_or(USAGE)? {
+                            "retail" => vec![NetProfile::Retail],
+                            "enhanced" => vec![NetProfile::Enhanced],
+                            _ => return Err(USAGE.into()),
+                        }
+                    }
+                    "--report" => report_path = Some(rest.next().ok_or(USAGE)?.to_owned()),
+                    _ => frames = arg.parse()?,
+                }
+            }
+            let paths = iron_dunes_tools::headless::InstallPaths::from_env()?;
+            let mut report = String::new();
+            let mut ok = true;
+            for profile in profiles {
+                let result = run_soak(&paths, &soak_options(profile, humans, frames))?;
+                write!(stdout, "{}", result.text)?;
+                stdout.flush()?;
+                report.push_str(&result.text);
+                report.push_str(if result.ok { "ok\n\n" } else { "FAILED\n\n" });
+                ok &= result.ok;
+            }
+            if let Some(path) = report_path {
+                std::fs::write(path, &report)?;
+            }
+            if !ok {
+                return Err("lan-soak failed".into());
             }
         }
         _ => return Err(USAGE.into()),

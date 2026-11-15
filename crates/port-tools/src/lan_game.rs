@@ -38,7 +38,32 @@
 //!   after the frame that defeated it, from the logic's `is_defeated`.
 //! - `on_frame` returning `false` is the disconnect screen's quit
 //!   (`Network::quitGame`); the loop then services the network for up to
-//!   two seconds so the peers get our last packets, and ends.
+//!   two seconds so the peers get our last packets, and ends. Under
+//!   `NetProfile::Enhanced` that quit lets the others finish our frames
+//!   first (`Network::quit_game`), so it cannot desync them; the quit
+//!   menu's exit ([`exit_game`]) is the retail-exact, frame-synchronised
+//!   leave.
+//!
+//! ## Not in retail
+//!
+//! - `LanGameStart::net_profile` (negotiated in the lobby) picks the
+//!   network's `NetProfile`; `Retail` is retail's exact behaviour.
+//! - With `CAP_REJOIN` negotiated, the game serves rejoins on TCP at the
+//!   game address and records the execution frame of every CRC it sends;
+//!   [`rejoin_lan_game_with`] is the returning side.
+//! - [`LanGameOptions::link`] simulates a bad link, for tests.
+//!
+//! ## The end of a game
+//!
+//! Retail ends a LAN game from the logic: the multiplayer scripts'
+//! `VICTORY` or `DEFEAT` (`ScriptActions::doVictory`, `doDefeat`) start
+//! the end-game timer, and when it runs out `ScriptEngine::update` appends
+//! `MSG_CLEAR_GAME_DATA` to `TheMessageStream` (`ScriptEngine.cpp:5538`).
+//! The loop hands it to the network ahead of the frame's CRC, as the
+//! logic's other stream messages, so `Network::processCommand` starts the
+//! local player's leave and the game ends when the queues drain. The quit
+//! menu's Surrender is [`surrender`]: the `MSG_SELF_DESTRUCT(TRUE)` it
+//! sends through the network like any order.
 
 use std::io;
 use std::net::Ipv4Addr;
@@ -57,8 +82,13 @@ use iron_dunes_net::command::{GameMessage as NetMessage, NetLocalStatus};
 use iron_dunes_net::connection_manager::NetEvent;
 use iron_dunes_net::frame_metrics::NetworkTiming;
 use iron_dunes_net::lan::api::LanGameStart;
+use iron_dunes_net::link_sim::{link_filter, LinkSpec};
 use iron_dunes_net::network::{
     is_transfer_command, Network, MSG_CLEAR_GAME_DATA, MSG_FRAME_TICK, MSG_LOGIC_CRC,
+};
+use iron_dunes_net::profile::{Capabilities, NetProfile, CAP_REJOIN};
+use iron_dunes_net::rejoin::{
+    RejoinAccept, RejoinClient, RejoinDeny, RejoinRequest, RejoinServer, RejoinServerEvent,
 };
 
 use crate::headless::{start_game, InstallPaths, LiveFrame};
@@ -68,9 +98,21 @@ use crate::headless::{start_game, InstallPaths, LiveFrame};
 /// with the previous one.
 pub const SIM_PROTOCOL_VERSION: u32 = 1;
 
+/// The longest gap between two callbacks while the game waits.
+pub const IDLE_CALLBACK_INTERVAL: Duration = Duration::from_millis(100);
+/// The gap between idle callbacks while events are pending.
+pub const IDLE_EVENT_INTERVAL: Duration = Duration::from_millis(16);
+
 /// `PROGRESS_COMPLETE_TIMEOUT` (`GameLogic.h:363`): how long a peer may
 /// stay silent while loading before the game starts without it.
 const PROGRESS_COMPLETE_TIMEOUT: Duration = Duration::from_millis(60_000);
+
+/// A wait for a frame's commands at least this long (network clock) is a
+/// stall in [`LanGameSummary::stalls`]: three of retail's 30 Hz frames.
+pub const STALL_THRESHOLD: Duration = Duration::from_millis(100);
+
+/// `GameMessage::MSG_SELF_DESTRUCT`.
+const MSG_SELF_DESTRUCT: i32 = iron_dunes_net::network::MSG_SELF_DESTRUCT;
 
 /// Knobs for [`run_lan_game_with`].
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -89,6 +131,12 @@ pub struct LanGameOptions {
     /// clock up instead; scale the `timing` timeouts by the same factor to
     /// keep them in real time.
     pub clock_scale: u32,
+    /// A test knob: received game packets pass through this simulated
+    /// link (on the network's clock).
+    pub link: Option<LinkSpec>,
+    /// This build's `(exe_crc, ini_crc)` ([`lan_checksums`]): a rejoin
+    /// request must carry the same.
+    pub build_checksums: (u32, u32),
 }
 
 impl Default for LanGameOptions {
@@ -98,6 +146,8 @@ impl Default for LanGameOptions {
             display_fps: None,
             idle_sleep: Duration::from_millis(1),
             clock_scale: 1,
+            link: None,
+            build_checksums: (0, 0),
         }
     }
 }
@@ -139,10 +189,27 @@ pub enum LanGameEvent {
     CrcMismatch(DesyncInfo),
 }
 
-/// What [`run_lan_game_with`]'s callback sees before each logic frame.
+/// What [`run_lan_game_with`]'s callback sees before each logic frame, and
+/// while the game waits for a frame's commands (`idle`).
 pub struct LanFrame<'a, 'f, 'c> {
+    /// The game is waiting for other players' commands (or frame pacing)
+    /// and no logic frame follows this call. Idle calls come at most every
+    /// [`IDLE_CALLBACK_INTERVAL`], sooner ([`IDLE_EVENT_INTERVAL`]) while
+    /// events are pending, so the viewer can draw the disconnect screen and
+    /// react to its events while the game is frozen. Commands an idle call
+    /// appends to `live.commands` are dropped: only a frame's own callback
+    /// can order. Chat through `network` works in both.
+    pub idle: bool,
+    /// Not in retail: a frame's callback sets this to keep the logic frame
+    /// from running yet. The loop then only services the network
+    /// (`liteupdate`), drops what the callback appended to `live.commands`,
+    /// and calls back again after [`LanGameOptions::idle_sleep`]. Ignored
+    /// on idle calls.
+    pub hold: bool,
     /// The live game. `commands` are this client's commands; only the
     /// network-range ones are sent, and they execute `run_ahead` frames on.
+    /// `MSG_CLEAR_GAME_DATA` is sent too: it is the quit menu's exit (see
+    /// [`exit_game`]).
     pub live: &'a mut LiveFrame<'f, 'c>,
     /// The events since the previous callback, oldest first.
     pub events: Vec<LanGameEvent>,
@@ -173,35 +240,168 @@ pub struct LanGameSummary {
     pub stop: Option<(u32, io::Error)>,
     /// The network's state at the end.
     pub local_status: NetLocalStatus,
+    /// Every player `VictoryConditions` defeated: (frame, player index),
+    /// in order.
+    pub defeats: Vec<(u32, i32)>,
+    /// The frame `VictoryConditions` found a single alliance left
+    /// (`m_singleAllianceRemaining`).
+    pub alliance_end: Option<u32>,
+    /// The frame the scripts' `VICTORY` or `DEFEAT` started the end-game
+    /// timer, and whether it was a victory for us.
+    pub outcome: Option<(u32, bool)>,
+    /// The frame the end-game timer ran out and the logic appended
+    /// `MSG_CLEAR_GAME_DATA`.
+    pub game_over: Option<u32>,
+    /// Every wait for a frame's commands of at least [`STALL_THRESHOLD`]
+    /// on the network clock: (the frame waited for, how long).
+    pub stalls: Vec<(u32, Duration)>,
+    /// Network-clock time spent waiting for frames' commands overall.
+    pub waited: Duration,
+    /// Network-clock time from the first logic frame to the end.
+    pub game_time: Duration,
 }
 
-/// `(exe_crc, ini_crc)` for the lobby's `LanConfig`.
+impl LanGameSummary {
+    /// Logic frames per second of network-clock time (retail caps 30).
+    pub fn effective_fps(&self) -> f64 {
+        let secs = self.game_time.as_secs_f64();
+        if secs > 0.0 {
+            f64::from(self.frames_run) / secs
+        } else {
+            0.0
+        }
+    }
+}
+
+/// `surrenderQuitMenu` (`QuitMenu.cpp:186-197`): unless our alliance has
+/// already won, order `MSG_SELF_DESTRUCT(TRUE)` for the local player, which
+/// the network relays like any order; every peer then hands our assets to
+/// a living ally or kills us. Returns whether it ordered. Retail then
+/// silences the client (`setClientQuiet`); the caller stops ordering.
+pub fn surrender(live: &mut LiveFrame<'_, '_>) -> bool {
+    if iron_dunes_logic::frame::is_local_allied_victory(live.list, live.ctx) {
+        return false;
+    }
+    let mut message = LogicMessage::new(MSG_SELF_DESTRUCT, live.human as i32);
+    message.append_boolean_argument(true);
+    live.commands.append(message);
+    true
+}
+
+/// `exitQuitMenu` (`QuitMenu.cpp:140-161`) in a network game: order
+/// `MSG_SELF_DESTRUCT(TRUE)` (our units blow up or go to an ally), then
+/// `MSG_CLEAR_GAME_DATA`, which the network turns into a frame-synchronised
+/// `PlayerLeave` that every peer processes on the same frame. The game runs
+/// on until the leave executes and our queues drain, then ends. Retail then
+/// silences the client; the caller stops ordering.
+pub fn exit_game(live: &mut LiveFrame<'_, '_>) {
+    let mut message = LogicMessage::new(MSG_SELF_DESTRUCT, live.human as i32);
+    message.append_boolean_argument(true);
+    live.commands.append(message);
+    live.commands
+        .append(LogicMessage::new(MSG_CLEAR_GAME_DATA, live.human as i32));
+}
+
+/// `(exe_crc, ini_crc)` for the lobby's `LanConfig`: the build and the
+/// content checksums. The lobby refuses a join whose pair differs
+/// (`CrcMismatch`) and tells the joiner which of the two did, so
+/// mismatched builds or game data never meet in a game.
 ///
-/// - `exe_crc` names the build, not its bytes, so Linux and Windows builds
-///   of the same source agree: the CRC of `"iron-dunes <version>
-///   <commit> sim<SIM_PROTOCOL_VERSION>"`, where `<commit>` is
-///   `IRON_DUNES_BUILD_COMMIT` at build time (or `unknown`).
-/// - `ini_crc` is retail's `GlobalData::m_iniCRC`: the CRC of every INI
-///   file `GameEngine::init` loads, in its order, which is the startup data
-///   [`crate::headless::load_game_data`] loads. The command button, command
-///   set, challenge and audio files it loads afterwards, `MapCache.ini` and
-///   a map's `map.ini` are outside it, as they are outside retail's.
+/// - `exe_crc` names the simulation's source, not the executable's bytes:
+///   the CRC of [`sim_identity`]. Retail's `GlobalData` constructor CRCs the
+///   running executable file (`GetModuleFileName`), which a Linux build and
+///   a Windows build of one tree could never share; the source hash
+///   `build.rs` computes is the same for both, and for a packaged build
+///   without git.
+/// - `ini_crc` is the content: retail's `GlobalData::m_iniCRC` (the CRC of
+///   every INI file `GameEngine::init` loads, in its order, which is the
+///   startup data [`crate::headless::load_game_data`] loads), continued
+///   with [`content_crc`]'s game data outside the INI files. The lobby
+///   message has no room beside the capability block for a third
+///   checksum, so the content folds in here. With the folded-in part the
+///   value is no longer retail's `m_iniCRC`; no retail peer matches our
+///   `exe_crc` anyway.
 pub fn lan_checksums(paths: &InstallPaths) -> io::Result<(u32, u32)> {
-    let identity = build_identity();
-    let exe_crc = iron_dunes_net::crc::crc_of(identity.as_bytes());
+    let exe_crc = iron_dunes_net::crc::crc_of(sim_identity().as_bytes());
     let mut fs = paths.open_file_system()?;
     let ini_crc = engine_ini_crc(&mut fs)?.total;
-    Ok((exe_crc, ini_crc))
+    Ok((exe_crc, content_crc(&mut fs, ini_crc)?))
 }
 
-/// The string [`lan_checksums`]' `exe_crc` covers.
+/// The string [`lan_checksums`]' `exe_crc` covers: `"iron-dunes <version>
+/// sim<SIM_PROTOCOL_VERSION> simsrc-<hash>"`, where the hash is
+/// `build.rs`'s `IRON_DUNES_SIM_SOURCE`, a hash of the source files of
+/// every crate the simulation is built from. A build of the same source
+/// on any machine or platform has the same identity; any change to the
+/// simulation's source changes it, committed or not.
+pub fn sim_identity() -> String {
+    format!(
+        "iron-dunes {} sim{} {}",
+        env!("CARGO_PKG_VERSION"),
+        SIM_PROTOCOL_VERSION,
+        env!("IRON_DUNES_SIM_SOURCE")
+    )
+}
+
+/// The build as people read it: `"iron-dunes <version> <commit>
+/// sim<SIM_PROTOCOL_VERSION> simsrc-<hash>"`, where `<commit>` is what
+/// `build.rs` sets: the `HEAD` commit, with `-dirty-<crc>` of the
+/// uncommitted source changes, or `IRON_DUNES_BUILD_COMMIT` from the
+/// build environment (`unknown` without git). The commit is shown only;
+/// [`sim_identity`], without it, is what the lobby compares.
 pub fn build_identity() -> String {
     format!(
-        "iron-dunes {} {} sim{}",
+        "iron-dunes {} {} sim{} {}",
         env!("CARGO_PKG_VERSION"),
         option_env!("IRON_DUNES_BUILD_COMMIT").unwrap_or("unknown"),
-        SIM_PROTOCOL_VERSION
+        SIM_PROTOCOL_VERSION,
+        env!("IRON_DUNES_SIM_SOURCE")
     )
+}
+
+/// `ini_crc` continued (retail's `CRC::computeCRC`, from `ini_crc`'s
+/// little-endian bytes) over the game data the simulation reads beyond the
+/// INI files:
+///
+/// - `Data\Scripts\SkirmishScripts.scb` and `MultiplayerScripts.scb`, which
+///   retail folds into `m_exeCRC` ("the game will go out of sync if they
+///   change"), read whole: they are small;
+/// - for a mod profile, each archive mounted from a mod directory, as its
+///   lower-case `\`-separated name below the mod root and its size. The
+///   archives are not read: a mod's INI changes are already in `ini_crc`,
+///   and hashing whole archives would make the lobby slow to open.
+///
+/// Archives in the game directory itself (a mod copied in as retail's
+/// mods are) are not listed, since stock installs of different languages
+/// differ there; their INI and script changes count as above.
+pub fn content_crc(fs: &mut iron_dunes_formats::vfs::FileSystem, ini_crc: u32) -> io::Result<u32> {
+    let mut crc = iron_dunes_net::crc::Crc::new();
+    crc.compute(&ini_crc.to_le_bytes());
+    for script in [
+        &b"Data\\Scripts\\SkirmishScripts.scb"[..],
+        b"Data\\Scripts\\MultiplayerScripts.scb",
+    ] {
+        let mut data = Vec::new();
+        if fs.copy(script, &mut data)?.is_some() {
+            crc.compute(&data);
+        }
+    }
+    let roots: Vec<std::path::PathBuf> = fs.mod_dirs().to_vec();
+    for archive in fs.archives() {
+        let Some(rel) = roots
+            .iter()
+            .find_map(|root| archive.strip_prefix(root).ok())
+        else {
+            continue;
+        };
+        let name: Vec<String> = rel
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy().to_ascii_lowercase())
+            .collect();
+        crc.compute(name.join("\\").as_bytes());
+        crc.compute(&std::fs::metadata(archive)?.len().to_le_bytes());
+    }
+    Ok(crc.get())
 }
 
 /// [`run_lan_game_with`] with the default options and a callback that sees
@@ -212,7 +412,11 @@ pub fn run_lan_game<F: FnMut(&mut LiveFrame) -> io::Result<bool>>(
     mut on_frame: F,
 ) -> io::Result<LanGameSummary> {
     run_lan_game_with(paths, start, &LanGameOptions::default(), |frame| {
-        on_frame(frame.live)
+        if frame.idle {
+            Ok(true)
+        } else {
+            on_frame(frame.live)
+        }
     })
 }
 
@@ -222,10 +426,98 @@ pub fn run_lan_game<F: FnMut(&mut LiveFrame) -> io::Result<bool>>(
 /// lockstep frames until `on_frame` returns `false` or the network ends the
 /// game. `on_frame` runs once before each logic frame; it also receives the
 /// network events and the desync as they happen ([`LanFrame`]).
+///
+/// When every human advertised [`CAP_REJOIN`] (`start.capabilities`), the
+/// game also serves rejoins ([`iron_dunes_net::rejoin`]) on TCP at the game
+/// address: a player whose process died can come back with
+/// [`rejoin_lan_game_with`] while we hold the game frozen.
 pub fn run_lan_game_with<F>(
     paths: &InstallPaths,
     start: &LanGameStart,
     options: &LanGameOptions,
+    on_frame: F,
+) -> io::Result<LanGameSummary>
+where
+    F: FnMut(&mut LanFrame<'_, '_, '_>) -> io::Result<bool>,
+{
+    run_lan_game_inner(paths, start, options, None, on_frame)
+}
+
+/// Rejoins the running game `start` describes (the same `LanGameStart` the
+/// dead process had: game, slot, seed): asks each other human's game
+/// address for the command log, re-simulates every frame up to the frozen
+/// one without calling `on_frame`, then plays on as
+/// [`run_lan_game_with`] does. The first callback's events include
+/// `NetEvent::RejoinedGame`.
+pub fn rejoin_lan_game_with<F>(
+    paths: &InstallPaths,
+    start: &LanGameStart,
+    options: &LanGameOptions,
+    on_frame: F,
+) -> io::Result<LanGameSummary>
+where
+    F: FnMut(&mut LanFrame<'_, '_, '_>) -> io::Result<bool>,
+{
+    let request = RejoinRequest {
+        game_id: start.seed,
+        slot: start.local_slot as u8,
+        exe_crc: options.build_checksums.0,
+        ini_crc: options.build_checksums.1,
+    };
+    let mut last_error = io::Error::new(io::ErrorKind::NotFound, "no other player to rejoin");
+    for (slot, entry) in start.game.slots.iter().enumerate() {
+        if slot as i32 == start.local_slot || !entry.is_human() {
+            continue;
+        }
+        let attempt = RejoinClient::connect(entry.ip, entry.port, Duration::from_secs(3)).and_then(
+            |mut client| {
+                let answer = client.request(request, Duration::from_secs(60))?;
+                Ok((client, answer))
+            },
+        );
+        match attempt {
+            Ok((client, Ok(accept))) => {
+                let catch_up = CatchUp {
+                    accept,
+                    client,
+                    cursor: 0,
+                    pending_crcs: Vec::new(),
+                };
+                return run_lan_game_inner(paths, start, options, Some(catch_up), on_frame);
+            }
+            Ok((_, Err(reason))) => {
+                last_error = io::Error::new(
+                    io::ErrorKind::ConnectionRefused,
+                    format!("slot {slot} refused the rejoin: {reason:?}"),
+                );
+            }
+            Err(error) => last_error = error,
+        }
+    }
+    Err(last_error)
+}
+
+/// A rejoin in progress on the rejoiner's side.
+struct CatchUp {
+    accept: RejoinAccept,
+    client: RejoinClient,
+    /// The next log entry to execute.
+    cursor: usize,
+    /// Logic CRCs to send for their listed execution frames on resuming.
+    pending_crcs: Vec<(u32, NetMessage)>,
+}
+
+/// A rejoin being served on the survivor's side.
+struct Serving {
+    session: u32,
+    slot: u32,
+}
+
+fn run_lan_game_inner<F>(
+    paths: &InstallPaths,
+    start: &LanGameStart,
+    options: &LanGameOptions,
+    mut catch_up: Option<CatchUp>,
     mut on_frame: F,
 ) -> io::Result<LanGameSummary>
 where
@@ -249,10 +541,33 @@ where
 
     // `OnGameStart`: the network exists, bound, with its user list, before
     // the map loads, so a peer that loads faster finds our socket.
-    let mut network = Network::with_timing(options.timing);
+    let mut network = Network::with_profile(options.timing, start.net_profile);
     network.set_local_address(start.local_ip, start.local_port);
     network.init_transport()?;
+    if let Some(spec) = options.link {
+        let link_clock = std::sync::Arc::new(move || {
+            (clock.elapsed() * scale + Duration::from_secs(1)).as_millis() as u64
+        });
+        network.set_incoming_filter(Some(link_filter(
+            spec,
+            link_clock,
+            0x11d0_0000 + local_slot as u64,
+        )));
+    }
     network.parse_user_list(game, local_slot);
+    // Not in retail: the rejoin service, when every human can rejoin.
+    let mut rejoin_server = if start.capabilities.has(CAP_REJOIN) {
+        RejoinServer::bind(start.local_ip, start.local_port).ok()
+    } else {
+        None
+    };
+    network.set_record_sent(rejoin_server.is_some());
+    // NET-M recovery hook 1 (crate::lan_recovery): desync recovery, if negotiated.
+    let mut recovery = crate::lan_recovery::LanRecovery::new(start.capabilities);
+    let mut serving: Option<Serving> = None;
+    // (crc frame, execution frame) of every logic CRC we sent.
+    let mut crc_sends: Vec<(u32, u32)> = Vec::new();
+    let mut stream_crc_frame: Option<u32> = None;
 
     // Start the game the logic way; the seed is the lobby's.
     let mut game_info = game.clone();
@@ -267,6 +582,13 @@ where
             executed: Vec::new(),
             stop: started.stop.take(),
             local_status: network.local_status(),
+            defeats: Vec::new(),
+            alliance_end: None,
+            outcome: None,
+            game_over: None,
+            stalls: Vec::new(),
+            waited: Duration::ZERO,
+            game_time: Duration::ZERO,
         };
         // `"player{slot}"` for every slot, and the opponent: the first
         // other occupied, non-observer slot.
@@ -298,7 +620,9 @@ where
         }
 
         let mut events = Vec::new();
-        wait_for_load_complete(&mut network, &game_info, &mut events, &now, options);
+        if catch_up.is_none() {
+            wait_for_load_complete(&mut network, &game_info, &mut events, &now, options);
+        }
 
         let mut net_crc = NetworkCrc::default();
         let mut commands = CommandList::default();
@@ -308,14 +632,39 @@ where
         let mut orders: Vec<NetMessage> = Vec::new();
         let mut local: Vec<NetMessage> = Vec::new();
         let mut defeated = [false; MAX_SLOTS];
+        let mut player_defeated = started.ctx.players.is_defeated;
+        let mut wait_start: Option<Duration> = None;
+        let mut first_frame_at: Option<Duration> = None;
         let mut need_client_frame = true;
         let mut quit = false;
         // The smoothed busy time of a client frame plus logic frame.
         let mut busy_secs = 1.0f64 / 30.0;
+        let mut last_callback = Instant::now();
         loop {
+            // Rejoiner: caught up with the frozen frame, so enter lockstep.
+            if catch_up
+                .as_ref()
+                .is_some_and(|c| started.ctx.frame >= c.accept.point.frame)
+            {
+                let mut c = catch_up.take().expect("checked");
+                network.resume_at(c.accept.point);
+                for (frame, message) in c.pending_crcs.drain(..) {
+                    network.send_at_frame(&message, frame);
+                }
+                c.client.ready()?;
+                events.push(LanGameEvent::Net(NetEvent::RejoinedGame {
+                    frame: c.accept.point.frame,
+                }));
+                need_client_frame = true;
+            }
+            let replaying = catch_up.is_some();
+            if replaying {
+                need_client_frame = false;
+            }
             if need_client_frame {
                 need_client_frame = false;
                 let started_at = Instant::now();
+                last_callback = started_at;
                 let go = {
                     let mut live = LiveFrame {
                         list: started.list,
@@ -329,15 +678,32 @@ where
                         triggers: started.triggers,
                     };
                     let mut frame = LanFrame {
+                        idle: false,
+                        hold: false,
                         live: &mut live,
                         events: std::mem::take(&mut events),
                         desync: summary.desync.as_ref(),
                         network: &mut network,
                     };
-                    on_frame(&mut frame)?
+                    let go = on_frame(&mut frame)?;
+                    (go, frame.hold)
                 };
+                let (go, hold) = go;
+                if go && hold {
+                    // Not this frame yet: keep the network serviced and
+                    // ask again.
+                    commands.reset();
+                    network.liteupdate(started.ctx.frame, now());
+                    events.extend(network.take_events().into_iter().map(LanGameEvent::Net));
+                    std::thread::sleep(options.idle_sleep);
+                    need_client_frame = true;
+                    continue;
+                }
                 for message in commands.iter() {
-                    if is_transfer_command(message.kind) {
+                    // The quit menu's exit (`exitQuitMenu`) is
+                    // `MSG_CLEAR_GAME_DATA` on `TheMessageStream`, which the
+                    // network turns into the local player's leave.
+                    if is_transfer_command(message.kind) || message.kind == MSG_CLEAR_GAME_DATA {
                         orders.push(net_message(message));
                     }
                 }
@@ -349,38 +715,129 @@ where
                 }
             }
 
-            let fps = options
-                .display_fps
-                .unwrap_or_else(|| (1.0 / busy_secs.max(1e-4)).min(1000.0) as f32);
-            network.set_display_fps(fps);
             let logic_frame = started.ctx.frame;
-            // `TheCommandList` as `GameEngine::update` hands it over: the
-            // logic's messages from the last `GameLogic::update` (the CRC),
-            // then `GameClient::update`'s `MSG_FRAME_TICK`, then the input
-            // the client translated this frame (`GameEngine.cpp`'s client
-            // update, `propagateMessages`, then the network).
-            local.append(&mut stream);
-            local.push(NetMessage::new(MSG_FRAME_TICK));
-            local.append(&mut orders);
-            network.update(logic_frame, &mut local, now());
-            // What stays is outside the network range; see the module docs.
-            local.clear();
-            events.extend(network.take_events().into_iter().map(LanGameEvent::Net));
-            if network
-                .take_stream_messages()
-                .iter()
-                .any(|m| m.message_type == MSG_CLEAR_GAME_DATA)
-                || network.local_status() == NetLocalStatus::Postgame
-            {
-                break;
-            }
-            if !network.is_frame_data_ready() {
+            // NET-M recovery hook 2: a desync recovery holds the game here.
+            if recovery.hold(&mut network, logic_frame, now(), None) {
                 std::thread::sleep(options.idle_sleep);
                 continue;
             }
+            if let Some(server) = rejoin_server.as_mut() {
+                let seed = start.seed;
+                serve_rejoin(
+                    server,
+                    &mut network,
+                    &mut serving,
+                    RejoinState {
+                        next_frame: logic_frame,
+                        seed,
+                        game: &game_info,
+                        options,
+                        executed: &summary.executed,
+                        crc_sends: &crc_sends,
+                    },
+                    &mut events,
+                );
+            }
+            let relayed = if let Some(c) = catch_up.as_mut() {
+                // Re-simulating from the survivor's log, without the network.
+                let mut relayed = Vec::new();
+                while let Some((frame, message)) = c.accept.log.get(c.cursor) {
+                    if *frame != logic_frame {
+                        break;
+                    }
+                    relayed.push(message.clone());
+                    c.cursor += 1;
+                }
+                relayed
+            } else {
+                let fps = options
+                    .display_fps
+                    .unwrap_or_else(|| (1.0 / busy_secs.max(1e-4)).min(1000.0) as f32);
+                network.set_display_fps(fps);
+                // `TheCommandList` as `GameEngine::update` hands it over:
+                // the logic's messages from the last `GameLogic::update`
+                // (the CRC), then `GameClient::update`'s `MSG_FRAME_TICK`,
+                // then the input the client translated this frame
+                // (`GameEngine.cpp`'s client update, `propagateMessages`,
+                // then the network).
+                local.append(&mut stream);
+                local.push(NetMessage::new(MSG_FRAME_TICK));
+                local.append(&mut orders);
+                network.update(logic_frame, &mut local, now());
+                // What stays is outside the network range; see the module
+                // docs.
+                local.clear();
+                for (frame, message) in network.take_sent_log() {
+                    if message.message_type == MSG_LOGIC_CRC {
+                        if let Some(crc_frame) = stream_crc_frame.take() {
+                            crc_sends.push((crc_frame, frame));
+                        }
+                    }
+                }
+                events.extend(network.take_events().into_iter().map(LanGameEvent::Net));
+                if network
+                    .take_stream_messages()
+                    .iter()
+                    .any(|m| m.message_type == MSG_CLEAR_GAME_DATA)
+                    || network.local_status() == NetLocalStatus::Postgame
+                {
+                    break;
+                }
+                if !network.is_frame_data_ready() {
+                    let interval = if events.is_empty() {
+                        IDLE_CALLBACK_INTERVAL
+                    } else {
+                        IDLE_EVENT_INTERVAL
+                    };
+                    if last_callback.elapsed() >= interval {
+                        last_callback = Instant::now();
+                        let go = {
+                            let mut live = LiveFrame {
+                                list: started.list,
+                                ctx: started.ctx,
+                                height_map: started.height_map,
+                                map_name: started.map_name.as_bytes(),
+                                map_file: started.map_file,
+                                triggers: started.triggers,
+                                commands: &mut commands,
+                                human,
+                                computer,
+                            };
+                            let mut frame = LanFrame {
+                                idle: true,
+                                hold: false,
+                                live: &mut live,
+                                events: std::mem::take(&mut events),
+                                desync: summary.desync.as_ref(),
+                                network: &mut network,
+                            };
+                            on_frame(&mut frame)?
+                        };
+                        // An idle call cannot order: nothing it appended
+                        // reaches the network.
+                        commands.reset();
+                        if !go {
+                            quit = true;
+                            break;
+                        }
+                    }
+                    if wait_start.is_none() {
+                        wait_start = Some(now());
+                    }
+                    std::thread::sleep(options.idle_sleep);
+                    continue;
+                }
+                if let Some(since) = wait_start.take() {
+                    let waited = now().saturating_sub(since);
+                    summary.waited += waited;
+                    if waited >= STALL_THRESHOLD {
+                        summary.stalls.push((logic_frame, waited));
+                    }
+                }
+                network.take_frame_commands()
+            };
 
             let started_at = Instant::now();
-            let relayed = network.take_frame_commands();
             for message in &relayed {
                 commands.append(logic_message(message));
                 summary.executed.push((logic_frame, message.clone()));
@@ -389,8 +846,18 @@ where
                 net_crc.slot_names[slot] = network.player_name(slot as u32);
                 net_crc.slot_connected[slot] = network.is_player_connected(slot as u32);
             }
+            if catch_up.is_some() {
+                // Re-simulating: the network is not in game yet, but we
+                // were, as the survivor saw us.
+                net_crc.slot_names[local_slot] = game_info.slots[local_slot].name.clone();
+                net_crc.slot_connected[local_slot] = true;
+            }
             net_crc.saw_crc_mismatch = network.saw_crc_mismatch();
             let had_check = net_crc.last_check.clone();
+            if catch_up.is_none() && first_frame_at.is_none() {
+                first_frame_at = Some(now());
+            }
+            let end_timer_before = started.list.scripts.as_ref().map(|s| s.end_game_timer);
             let mut crc = LogicCrc::new(interval);
             let mut hooks = FrameHooks {
                 commands: Some(&mut commands),
@@ -405,6 +872,32 @@ where
                 summary.stop = Some((logic_frame, error));
                 break;
             }
+            // The end of the game (see the module docs): the timer starts
+            // with `doVictory`/`doDefeat`, and `ScriptEngine::update`
+            // appends `MSG_CLEAR_GAME_DATA` when it runs out, earlier in
+            // the frame than the CRC.
+            if let (Some(before), Some(scripts)) = (end_timer_before, started.list.scripts.as_ref())
+            {
+                let after = scripts.end_game_timer;
+                if before < 0 && after > 0 && summary.outcome.is_none() {
+                    summary.outcome = Some((logic_frame, scripts.victorious == Some(true)));
+                }
+                if before > 0 && after == 0 && summary.game_over.is_none() {
+                    summary.game_over = Some(logic_frame);
+                    if catch_up.is_none() {
+                        stream.push(NetMessage::new(MSG_CLEAR_GAME_DATA));
+                    }
+                }
+            }
+            for (player, &now_defeated) in started.ctx.players.is_defeated.iter().enumerate() {
+                if now_defeated && !player_defeated[player] {
+                    summary.defeats.push((logic_frame, player as i32));
+                }
+            }
+            player_defeated = started.ctx.players.is_defeated;
+            if started.ctx.players.single_alliance_remaining && summary.alliance_end.is_none() {
+                summary.alliance_end = Some(logic_frame);
+            }
             if let Some(value) = net_crc.outgoing.take() {
                 summary.crc_history.push((logic_frame, value));
                 // `TheMessageStream` hands it to the next client frame
@@ -415,7 +908,31 @@ where
                     .arguments
                     .push(ReplayArgument::Integer(value as i32));
                 message.arguments.push(ReplayArgument::Boolean(false));
-                stream.push(message);
+                match catch_up.as_mut() {
+                    // Re-simulating: the dead process sent this CRC. Send it
+                    // again where the survivor says it executes, or (the
+                    // frame just before the rejoin point, not yet sent by
+                    // anyone) as the live game would; else it already ran.
+                    Some(c) => {
+                        let listed = c
+                            .accept
+                            .crc_sends
+                            .iter()
+                            .find(|&&(crc_frame, _)| crc_frame == logic_frame)
+                            .map(|&(_, exec)| exec);
+                        if let Some(exec) = listed {
+                            c.pending_crcs.push((exec, message));
+                            crc_sends.push((logic_frame, exec));
+                        } else if logic_frame + 1 == c.accept.point.frame {
+                            stream.push(message);
+                            stream_crc_frame = Some(logic_frame);
+                        }
+                    }
+                    None => {
+                        stream.push(message);
+                        stream_crc_frame = Some(logic_frame);
+                    }
+                }
             }
             // `VictoryConditions::update` marks a defeated AI slot's last
             // frame (`VictoryConditions.cpp:204-216`).
@@ -467,10 +984,14 @@ where
                         local_player: human as i32,
                     };
                     events.push(LanGameEvent::CrcMismatch(info.clone()));
+                    // NET-M recovery hook 3: try to recover (no snapshot yet).
+                    let _ = recovery.on_desync(&network, started.ctx.frame, now(), None);
                     summary.desync = Some(info);
                 }
             }
-            busy_secs = busy_secs * 0.9 + started_at.elapsed().as_secs_f64() * 0.1;
+            if catch_up.is_none() {
+                busy_secs = busy_secs * 0.9 + started_at.elapsed().as_secs_f64() * 0.1;
+            }
             need_client_frame = true;
         }
 
@@ -484,8 +1005,100 @@ where
             network.liteupdate(started.ctx.frame, now());
         }
         summary.local_status = network.local_status();
+        if let Some(first) = first_frame_at {
+            summary.game_time = now().saturating_sub(first);
+        }
         Ok(summary)
     })
+}
+
+/// What a survivor needs to answer a rejoin request.
+struct RejoinState<'a> {
+    /// The logic frame we run next (not yet made ready).
+    next_frame: u32,
+    seed: i32,
+    game: &'a GameInfo,
+    options: &'a LanGameOptions,
+    executed: &'a [(u32, NetMessage)],
+    crc_sends: &'a [(u32, u32)],
+}
+
+/// Polls the rejoin service: answers a request with the command log and
+/// holds the game at the next frame (`Network::begin_rejoin`), and lets
+/// the rejoiner back in when it is ready (`Network::finish_rejoin`).
+fn serve_rejoin(
+    server: &mut RejoinServer,
+    network: &mut Network,
+    serving: &mut Option<Serving>,
+    state: RejoinState<'_>,
+    events: &mut Vec<LanGameEvent>,
+) {
+    for event in server.poll() {
+        match event {
+            RejoinServerEvent::Request { session, request } => {
+                let slot = usize::from(request.slot);
+                let deny = if request.game_id != state.seed {
+                    Some(RejoinDeny::WrongGame)
+                } else if (request.exe_crc, request.ini_crc) != state.options.build_checksums {
+                    Some(RejoinDeny::CrcMismatch)
+                } else if serving.is_some()
+                    || slot >= MAX_SLOTS
+                    || !state.game.slots[slot].is_human()
+                {
+                    Some(RejoinDeny::BadSlot)
+                } else {
+                    None
+                };
+                if let Some(reason) = deny {
+                    let _ = server.deny(session, reason);
+                    continue;
+                }
+                let Some(point) = network.begin_rejoin(slot as u32, state.next_frame) else {
+                    let _ = server.deny(session, RejoinDeny::BadSlot);
+                    continue;
+                };
+                let accept = RejoinAccept {
+                    point,
+                    log: state
+                        .executed
+                        .iter()
+                        .filter(|(frame, _)| *frame < point.frame)
+                        .cloned()
+                        .collect(),
+                    crc_sends: state
+                        .crc_sends
+                        .iter()
+                        .copied()
+                        .filter(|&(_, exec)| exec >= point.frame)
+                        .collect(),
+                };
+                if server.accept(session, accept).is_ok() {
+                    *serving = Some(Serving {
+                        session,
+                        slot: slot as u32,
+                    });
+                    events.push(LanGameEvent::Net(NetEvent::RejoinStarted {
+                        slot: slot as u32,
+                        frame: point.frame,
+                    }));
+                } else {
+                    network.cancel_rejoin();
+                }
+            }
+            RejoinServerEvent::Ready { session } => {
+                if let Some(s) = serving.take_if(|s| s.session == session) {
+                    network.finish_rejoin();
+                    events.push(LanGameEvent::Net(NetEvent::PlayerRejoined { slot: s.slot }));
+                }
+            }
+            RejoinServerEvent::Closed { session } => {
+                if let Some(s) = serving.take_if(|s| s.session == session) {
+                    network.cancel_rejoin();
+                    events.push(LanGameEvent::Net(NetEvent::RejoinFailed { slot: s.slot }));
+                }
+            }
+        }
+    }
 }
 
 /// `GameLogic::startNewGame`'s end (`GameLogic.cpp:2166-2178`): tell the
@@ -599,22 +1212,59 @@ pub fn two_player_lan_game(map: &[u8], seed: i32, ips: [u32; 2], port: u16) -> G
 }
 
 /// [`SelfTestOptions`]' network clock speed-up.
-const SELFTEST_CLOCK_SCALE: i32 = 8;
+const SELFTEST_CLOCK_SCALE: u32 = 8;
 
-/// The two-peer self test's setup.
+/// The self test's network timing: retail's, with the timeouts scaled by
+/// the clock speed-up so they stay in real time.
+pub fn selftest_timing(clock_scale: u32) -> NetworkTiming {
+    let scale = clock_scale.max(1) as i32;
+    NetworkTiming {
+        disconnect_time: NetworkTiming::RETAIL.disconnect_time * scale,
+        player_timeout_time: NetworkTiming::RETAIL.player_timeout_time * scale,
+        disconnect_screen_notify_time: NetworkTiming::RETAIL.disconnect_screen_notify_time * scale,
+        ..NetworkTiming::RETAIL
+    }
+}
+
+/// The bot-driven self test's setup: human peers in threads over loopback,
+/// plus computers every peer's logic runs.
 #[derive(Debug, Clone)]
 pub struct SelfTestOptions {
     pub map: Vec<u8>,
     pub seed: i32,
-    /// Logic frames each peer runs.
+    /// Logic frames each peer runs at most (the game may end sooner).
     pub frames: u32,
-    /// The two peers' addresses (both on `port`).
+    /// The first two peers' addresses (all peers use `port`).
     pub ips: [Ipv4Addr; 2],
+    /// Further human peers, in slots 2 on.
+    pub more_ips: Vec<Ipv4Addr>,
     pub port: u16,
-    /// Draw one extra logic random number on this peer (0 or 1) before
-    /// this frame: a deliberate desync.
+    /// Draw one extra logic random number on this peer before this frame:
+    /// a deliberate desync.
     pub perturb: Option<(usize, u32)>,
+    /// A computer (`SLOT_EASY_AI` to `SLOT_BRUTAL_AI`) in the first slot
+    /// after the humans (slot 2 with two peers); the map must seat it.
+    pub ai: Option<SlotState>,
+    /// Further computers, in the slots after it.
+    pub computers: Vec<SlotState>,
+    /// This peer surrenders (the quit menu's Surrender, [`surrender`]) on
+    /// this frame and stops ordering.
+    pub surrender: Option<(usize, u32)>,
+    /// This peer leaves the game on this frame while the others play on.
+    pub leave: Option<(usize, u32, LeaveMode)>,
+    /// The network profile every peer plays (as if negotiated).
+    pub profile: NetProfile,
     pub options: LanGameOptions,
+}
+
+/// How [`SelfTestOptions::leave`]'s peer leaves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LeaveMode {
+    /// The disconnect screen's quit: `on_frame` returns `false`
+    /// (`Network::quit_game`).
+    Quit,
+    /// The quit menu's exit ([`exit_game`]), then no more orders.
+    Exit,
 }
 
 impl Default for SelfTestOptions {
@@ -624,25 +1274,73 @@ impl Default for SelfTestOptions {
             seed: 0x1d0e_5eed,
             frames: 10_000,
             ips: [Ipv4Addr::new(127, 0, 0, 1), Ipv4Addr::new(127, 0, 0, 2)],
+            more_ips: Vec::new(),
             port: 8088,
             perturb: None,
+            ai: None,
+            computers: Vec::new(),
+            surrender: None,
+            leave: None,
+            profile: NetProfile::Retail,
             options: LanGameOptions {
                 // Retail's 30 frames a second on a clock eight times
                 // faster, with the timeouts kept in real time.
-                timing: NetworkTiming {
-                    disconnect_time: NetworkTiming::RETAIL.disconnect_time * SELFTEST_CLOCK_SCALE,
-                    player_timeout_time: NetworkTiming::RETAIL.player_timeout_time
-                        * SELFTEST_CLOCK_SCALE,
-                    disconnect_screen_notify_time: NetworkTiming::RETAIL
-                        .disconnect_screen_notify_time
-                        * SELFTEST_CLOCK_SCALE,
-                    ..NetworkTiming::RETAIL
-                },
+                timing: selftest_timing(SELFTEST_CLOCK_SCALE),
                 display_fps: Some(60.0),
                 idle_sleep: Duration::from_micros(250),
-                clock_scale: SELFTEST_CLOCK_SCALE as u32,
+                clock_scale: SELFTEST_CLOCK_SCALE,
+                link: None,
+                build_checksums: (0, 0),
             },
         }
+    }
+}
+
+impl SelfTestOptions {
+    /// Every human peer's address, by slot.
+    pub fn peer_ips(&self) -> Vec<Ipv4Addr> {
+        self.ips.iter().chain(&self.more_ips).copied().collect()
+    }
+
+    /// Every computer, in slot order after the humans.
+    pub fn all_computers(&self) -> Vec<SlotState> {
+        self.ai.iter().chain(&self.computers).copied().collect()
+    }
+
+    /// The `GameInfo` every peer starts from.
+    pub fn game(&self) -> io::Result<GameInfo> {
+        let ips = self.peer_ips();
+        let computers = self.all_computers();
+        if ips.len() + computers.len() > MAX_SLOTS {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "more players than slots",
+            ));
+        }
+        let mut game = two_player_lan_game(
+            &self.map,
+            self.seed,
+            [u32::from(ips[0]), u32::from(ips[1])],
+            self.port,
+        );
+        for (slot, &ip) in ips.iter().enumerate().skip(2) {
+            game.slots[slot] = GameSlot {
+                ip: u32::from(ip),
+                name: format!("Peer{}", slot + 1).encode_utf16().collect(),
+                ..game.slots[0].clone()
+            };
+        }
+        for (index, &state) in computers.iter().enumerate() {
+            // `GameSlot::setState` for a computer: accepted, with the map.
+            game.slots[ips.len() + index] = GameSlot {
+                state,
+                is_accepted: true,
+                has_map: true,
+                name: "Computer".encode_utf16().collect(),
+                ..GameSlot::default()
+            };
+        }
+        Ok(game)
     }
 }
 
@@ -653,36 +1351,115 @@ pub fn run_two_peer_selftest(
     paths: &InstallPaths,
     test: &SelfTestOptions,
 ) -> io::Result<[LanGameSummary; 2]> {
-    let ips = test.ips.map(u32::from);
-    let game = two_player_lan_game(&test.map, test.seed, ips, test.port);
-    let handles: Vec<_> = (0..2)
+    let test = SelfTestOptions {
+        more_ips: Vec::new(),
+        ..test.clone()
+    };
+    let mut results = run_selftest(paths, &test)?;
+    let b = results.pop().expect("two peers");
+    let a = results.pop().expect("two peers");
+    Ok([a, b])
+}
+
+/// Every human peer of `test` in its own thread (the logic keeps
+/// thread-local state) over loopback, each driving its player with the
+/// [`crate::bot::Bot`], until `frames` or the end of the game. Returns the
+/// summaries in slot order.
+///
+/// Each peer stops after running frames `0..frames` by quitting
+/// (`Network::quit_game`). Under `NetProfile::Enhanced` that quit lets the
+/// others finish its frames, so peers stopping at slightly different
+/// moments still all run the same frames on the same commands. Under
+/// `Retail` it is retail's abrupt quit, whose survivors drop the quitter's
+/// commands for the frames they have not run yet (the hole the Enhanced
+/// quit closes; see `crates/net/tests/leave.rs`): a peer one frame behind
+/// would run its last frames without them. So with `Retail` each peer,
+/// having run exactly `frames` frames, holds (servicing the network, so
+/// the others still get its resends) until every peer has got there or
+/// finished, and only then quits: nobody runs another frame, so the stop
+/// cannot change what anyone executed, and a real desync before it still
+/// shows.
+pub fn run_selftest(
+    paths: &InstallPaths,
+    test: &SelfTestOptions,
+) -> io::Result<Vec<LanGameSummary>> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    let game = test.game()?;
+    let ips = test.peer_ips();
+    let peers = ips.len();
+    // Peers at the stop frame or finished, for the Retail stop.
+    let arrived = Arc::new(AtomicUsize::new(0));
+    let handles: Vec<_> = (0..ips.len())
         .map(|slot| {
             let paths = paths.clone();
             let test = test.clone();
+            let arrived = Arc::clone(&arrived);
             let start = LanGameStart {
                 game: game.clone(),
                 options: Vec::new(),
                 local_slot: slot as i32,
-                local_ip: ips[slot],
+                local_ip: u32::from(ips[slot]),
                 local_port: test.port,
                 seed: test.seed,
+                capabilities: Capabilities::default(),
+                net_profile: test.profile,
             };
             std::thread::Builder::new()
                 .name(format!("lan-peer-{slot}"))
                 .stack_size(64 << 20)
                 .spawn(move || {
                     let mut bot = crate::bot::Bot::new(crate::bot::BotConfig::default());
-                    run_lan_game_with(&paths, &start, &test.options, |frame| {
+                    let mut quiet = false;
+                    let mut held_since: Option<Instant> = None;
+                    let result = run_lan_game_with(&paths, &start, &test.options, |frame| {
+                        if frame.idle {
+                            return Ok(true);
+                        }
                         let now = frame.live.ctx.frame;
                         if now >= test.frames {
-                            return Ok(false);
+                            if test.profile.is_enhanced() {
+                                return Ok(false);
+                            }
+                            let since = *held_since.get_or_insert_with(|| {
+                                arrived.fetch_add(1, Ordering::SeqCst);
+                                Instant::now()
+                            });
+                            // A peer that never gets here (stopped by an
+                            // error) must not hold the others for ever.
+                            let all = arrived.load(Ordering::SeqCst) >= peers;
+                            frame.hold = !all && since.elapsed() < Duration::from_secs(60);
+                            return Ok(frame.hold);
+                        }
+                        if let Some((leaver, at, mode)) = test.leave {
+                            if leaver == slot && now >= at {
+                                match mode {
+                                    LeaveMode::Quit => return Ok(false),
+                                    LeaveMode::Exit if !quiet => {
+                                        exit_game(frame.live);
+                                        quiet = true;
+                                        return Ok(true);
+                                    }
+                                    LeaveMode::Exit => {}
+                                }
+                            }
                         }
                         if test.perturb == Some((slot, now)) {
                             frame.live.ctx.random.next_u32();
                         }
-                        bot.think(frame.live)?;
+                        if test.surrender == Some((slot, now)) && surrender(frame.live) {
+                            quiet = true;
+                            return Ok(true);
+                        }
+                        if !quiet {
+                            bot.think(frame.live)?;
+                        }
                         Ok(true)
-                    })
+                    });
+                    if held_since.is_none() {
+                        arrived.fetch_add(1, Ordering::SeqCst);
+                    }
+                    result
                 })
         })
         .collect::<io::Result<_>>()?;
@@ -694,7 +1471,161 @@ pub fn run_two_peer_selftest(
                 .map_err(|_| io::Error::other("a LAN peer panicked"))??,
         );
     }
-    let b = results.pop().expect("two peers");
-    let a = results.pop().expect("two peers");
-    Ok([a, b])
+    Ok(results)
+}
+
+/// [`selftest_report`]'s verdict and text.
+#[derive(Debug, Clone)]
+pub struct SelfTestReport {
+    /// Every peer ran without a logic error or desync, every CRC check
+    /// matched and the peers agree on every CRC and executed command.
+    pub ok: bool,
+    pub text: String,
+}
+
+/// A report of a [`run_selftest`] run that took `wall`: sync (CRC
+/// agreement over every interval, executed commands), stalls (count,
+/// total, longest, network clock), effective frame rate and the game's
+/// end, per peer.
+pub fn selftest_report(
+    test: &SelfTestOptions,
+    peers: &[LanGameSummary],
+    wall: Duration,
+) -> SelfTestReport {
+    use std::fmt::Write;
+    let mut text = String::new();
+    let _ = writeln!(
+        text,
+        "profile {:?}  humans {}  computers {:?}  map {}  seed {:#x}  frames {}  clock x{}",
+        test.profile,
+        peers.len(),
+        test.all_computers(),
+        String::from_utf8_lossy(&test.map),
+        test.seed,
+        test.frames,
+        test.options.clock_scale
+    );
+    let _ = writeln!(text, "link {:?}", test.options.link);
+    let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+    for (slot, peer) in peers.iter().enumerate() {
+        let (longest_at, longest) = peer
+            .stalls
+            .iter()
+            .copied()
+            .max_by_key(|&(_, d)| d)
+            .unwrap_or_default();
+        let stalled: Duration = peer.stalls.iter().map(|&(_, d)| d).sum();
+        let _ = writeln!(
+            text,
+            "peer {slot}: frames {}  crc frames {}  checks {}  commands {}  stalls {} \
+             (total {:.0} ms, longest {:.0} ms at frame {longest_at})  waited {:.1} s  \
+             game time {:.1} s  \
+             fps {:.2}  outcome {:?}  alliance end {:?}  game over {:?}  defeats {:?}  \
+             status {:?}  desync {:?}  stop {:?}",
+            peer.frames_run,
+            peer.crc_history.len(),
+            peer.crc_checks.len(),
+            peer.executed.len(),
+            peer.stalls.len(),
+            ms(stalled),
+            ms(longest),
+            peer.waited.as_secs_f64(),
+            peer.game_time.as_secs_f64(),
+            peer.effective_fps(),
+            peer.outcome,
+            peer.alliance_end,
+            peer.game_over,
+            peer.defeats,
+            peer.local_status,
+            peer.desync,
+            peer.stop.as_ref().map(|(f, e)| format!("{f}: {e}"))
+        );
+    }
+    let Some(first) = peers.first() else {
+        return SelfTestReport { ok: false, text };
+    };
+    let common = peers.iter().map(|p| p.frames_run).min().unwrap_or(0);
+    let upto = |s: &LanGameSummary| -> Vec<(u32, NetMessage)> {
+        s.executed
+            .iter()
+            .filter(|(f, _)| *f < common)
+            .cloned()
+            .collect()
+    };
+    let same_crcs = peers.iter().all(|p| p.crc_history == first.crc_history);
+    let same_commands = peers.iter().all(|p| upto(p) == upto(first));
+    let checks_match = peers
+        .iter()
+        .all(|p| p.crc_checks.iter().all(|c| !c.mismatch));
+    let clean = peers.iter().all(|p| p.stop.is_none() && p.desync.is_none());
+    let _ = writeln!(
+        text,
+        "sync: crcs agree {same_crcs} over {} crc frames; every check matched {checks_match}; \
+         commands agree {same_commands} over {common} frames",
+        first.crc_history.len()
+    );
+    if !same_commands {
+        let reference = upto(first);
+        for (slot, peer) in peers.iter().enumerate() {
+            let mine = upto(peer);
+            let at = reference
+                .iter()
+                .zip(&mine)
+                .position(|(a, b)| a != b)
+                .unwrap_or(reference.len().min(mine.len()));
+            if at < reference.len().max(mine.len()) {
+                let _ = writeln!(
+                    text,
+                    "peer {slot} commands differ from peer 0 at index {at}: \
+                     peer 0 {:?} / peer {slot} {:?}",
+                    reference.get(at),
+                    mine.get(at)
+                );
+            }
+        }
+    }
+    let _ = writeln!(text, "wall {:.1} s", wall.as_secs_f64());
+    SelfTestReport {
+        ok: same_crcs && same_commands && checks_match && clean,
+        text,
+    }
+}
+
+/// The soak's simulated link (network-clock milliseconds): `lag.rs`'s
+/// lossy, jittery link with a half-second outage every 20 s.
+pub const SOAK_LINK: LinkSpec = LinkSpec {
+    delay_ms: 20,
+    jitter_ms: 20,
+    loss_permille: 30,
+    outage: Some((20_000, 500)),
+};
+
+/// The LAN soak's setup for `profile`: two human peers and two brutal
+/// computers on a four-player map over [`SOAK_LINK`]; `humans` above two
+/// (at most four) seats more peers in place of computers.
+pub fn soak_options(profile: NetProfile, humans: usize, frames: u32) -> SelfTestOptions {
+    let humans = humans.clamp(2, 4);
+    let base = match profile {
+        NetProfile::Retail => 40,
+        _ => 50,
+    };
+    let ip = |n: u8| Ipv4Addr::new(127, 0, 0, base + n);
+    let mut test = SelfTestOptions {
+        map: b"maps\\tournament island\\tournament island.map".to_vec(),
+        frames,
+        ips: [ip(0), ip(1)],
+        more_ips: (2..humans as u8).map(ip).collect(),
+        computers: vec![SlotState::BrutalAi; 4 - humans],
+        profile,
+        ..SelfTestOptions::default()
+    };
+    test.options.link = Some(SOAK_LINK);
+    test
+}
+
+/// Runs `test` and reports it ([`selftest_report`]).
+pub fn run_soak(paths: &InstallPaths, test: &SelfTestOptions) -> io::Result<SelfTestReport> {
+    let started = Instant::now();
+    let peers = run_selftest(paths, test)?;
+    Ok(selftest_report(test, &peers, started.elapsed()))
 }
