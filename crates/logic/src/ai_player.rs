@@ -1038,7 +1038,10 @@ pub(crate) fn potential_collisions(
     }
 }
 
-/// `BuildAssistant::isRemovableForConstruction`.
+/// `BuildAssistant::isRemovableForConstruction`. An INERT object is never
+/// removable, even when effectively dead: the `DEBUG_CRASH` before that
+/// `return FALSE` is compiled out of the release build
+/// (ea-BuildAssistant.cpp:1362-1366).
 pub(crate) fn is_removable_for_construction(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -1046,6 +1049,9 @@ pub(crate) fn is_removable_for_construction(
 ) -> bool {
     let o = &list.objects[object];
     let thing = &ctx.things.templates[o.template];
+    if is_kind_of(thing, "INERT") {
+        return false;
+    }
     is_kind_of(thing, "SHRUBBERY") || is_kind_of(thing, "CLEARED_BY_BUILD") || o.effectively_dead
 }
 
@@ -2850,6 +2856,23 @@ Object IdleRanger
   GeometryMajorRadius = 4
   GeometryHeight = 8
 End
+Object InertEffect
+  KindOf = IMMOBILE INERT NO_COLLIDE UNATTACKABLE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+  End
+  Geometry = Sphere
+  GeometryIsSmall = Yes
+  GeometryMajorRadius = 40
+End
+Object Wreck
+  KindOf = IMMOBILE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+  End
+  Geometry = Sphere
+  GeometryMajorRadius = 10
+End
 ";
 
     fn build_entry(name: &[u8], object_id: ObjectId) -> BuildListInfo {
@@ -2975,6 +2998,28 @@ End
 
     fn player_team(ctx: &NewObjectContext<'_>, player: usize) -> Option<usize> {
         ctx.players.players[player].default_team
+    }
+
+    /// `BuildAssistant::isRemovableForConstruction` returns FALSE for an
+    /// INERT object before it asks whether the object is effectively dead
+    /// (ea-BuildAssistant.cpp:1362-1378). ShockWave's
+    /// `BunkerBusterExplosionEffectObject` is INERT and outlives its
+    /// lifetime death as a dead object; in sw7craft s6-tank-ffa3 retail
+    /// kept five of them when a Stinger site was placed over them at 10252.
+    #[test]
+    fn an_inert_object_is_never_removable_for_construction() {
+        with_game(|list, ctx, _| {
+            let effect = ctx.things.find_index(b"InertEffect").unwrap();
+            let wreck = ctx.things.find_index(b"Wreck").unwrap();
+            let effect = new_object(list, ctx, effect, None, 0).unwrap();
+            let wreck = new_object(list, ctx, wreck, None, 0).unwrap();
+            assert!(!is_removable_for_construction(list, ctx, effect));
+            assert!(!is_removable_for_construction(list, ctx, wreck));
+            list.objects[effect].effectively_dead = true;
+            list.objects[wreck].effectively_dead = true;
+            assert!(!is_removable_for_construction(list, ctx, effect));
+            assert!(is_removable_for_construction(list, ctx, wreck));
+        });
     }
 
     /// `AIPlayer::findFactory` (ea-AIPlayer.cpp:1419-1423) clears the
