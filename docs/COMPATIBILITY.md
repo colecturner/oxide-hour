@@ -10063,6 +10063,58 @@ validation are not ported.
      jet_pending_waypoint.rs (a grounded jet given an append order keeps
      `FollowPathAppend(pos)` pending). Golden's first mismatch moves from
      127800 to 132300.
+343. A turning turret sets and clears its object's `TURRET_ROTATE` model
+     condition. `TurretAI::friend_turnTowardsAngle` clears it when the
+     turret snaps to its angle and sets it while the turret turns
+     (reference/ea-TurretAI.cpp:392-417). The port did not keep that
+     condition. A container's `OpenContain::update` redeploys its riders
+     when its drawable's condition changes (`monitorConditionChanges`).
+     That update runs after the container's AI and locomotor, so the riders
+     land on the container's transform after it has turned that frame.
+     The turret's own `reactToTurretChange` redeploy happens before the
+     turn, and a turn under `isAngleDifferent`'s 0.01 does not redeploy.
+     Riders seen in ShockWave: the Paladin's separate laser turret object
+     in an `OverlordContain` with `PassengersInTurret`. In the ShockWave
+     oracle replay s1-homeland-ffa4, at frame 5948 the port placed rider
+     971 0.40 degrees off, the turn Paladin 970 made that frame.
+     `turn_towards_angle` (ai.rs) now keeps the condition in
+     `module_conditions`.
+344. `PartitionSolver::solve` orders its lists with the retail build's VC6
+     `std::sort` (`_Sort` partitions above `_SORT_MAX` 16 around a
+     median of three, then `_Insertion_sort`), which is not stable. It
+     reverses a run of more than 16 equal sizes. `doLoadAllTransports`
+     for a team of 13 infantry and 5 drones, all one slot, into 13 places
+     sends the 5 drones and the last 8 infantry, last first. The port's
+     stable sort sent the first 13 infantry. This is from the ShockWave
+     oracle replay s3-armor-vs-stealth at frame 11871: the queued path
+     requests' CRC equals retail's with the VC6 order.
+     `partition_solver.rs` now ports `_Sort`, `_Median`,
+     `_Unguarded_partition` and `_Insertion_sort`. Test:
+     `more_than_sixteen_equal_sizes_are_reordered_as_retail_does`.
+345. The script engine's `Team::isIdle`, the object idle check and
+     `AIGroup::isIdle` call the virtual `isIdle` as of the call.
+     `ChinookAIUpdate::isIdle` asks its container's
+     `hasObjectsWantingToEnterOrExit` then
+     (reference/ea-ChinookAIUpdate.cpp:979-996). The port's
+     `team_is_idle`, `object_ai_is_idle` (script_engine.rs) and
+     `group_is_idle` (ai/group.rs) read the flag cached at the Chinook's
+     last update, so riders an AI player idled after that update kept a
+     landed transport busy for one more frame. In ShockWave oracle replay
+     s1-homeland-ffa4 at 7205, team 33's LittleBird blocked its sequential
+     script for a frame, which then ran its next order a frame late. All
+     three now use `crate::ai::is_idle_now`.
+346. `RiderChangeContain::onRemoving` destroys the rider and returns when
+     the bike is effectively dead, before it would extend
+     `TransportContain::onRemoving`, and extends it only once the bike's
+     payload has been created (reference/ea-RiderChangeContain.cpp:269-283).
+     The port ran the transport part first, so a dead bike's rider was
+     scattered to a nearby position, drawing random numbers, before it was
+     destroyed. In ShockWave oracle replay s2-salvage-vs-special a GLA
+     terrorist bike (`RiderChangeContain`) died at 10869 with its
+     grenadier rider; the draws put the port off from 10870. The
+     transport part of `remove_from_contain_via_iterator` (contain.rs) now
+     runs only when retail's would.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from
