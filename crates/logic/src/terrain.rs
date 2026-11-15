@@ -171,6 +171,94 @@ impl GridWater {
     }
 }
 
+fn xfer_len(xfer: &mut dyn iron_dunes_core::xfer::Xfer, len: usize) -> io::Result<usize> {
+    let mut n = u32::try_from(len)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "too many terrain changes"))?;
+    xfer.xfer_unsigned_int(&mut n)?;
+    Ok(n as usize)
+}
+
+impl Terrain<'_> {
+    /// What the game changed of the map's terrain, for the logic's
+    /// snapshot: the raw heights `setRawMapHeight` lowered (which retail's
+    /// `W3DTerrainVisual::xfer` saves with the height map), the water
+    /// heights scripts set and the grid water's motion.
+    pub(crate) fn xfer_changes(
+        &self,
+        xfer: &mut dyn iron_dunes_core::xfer::Xfer,
+    ) -> io::Result<()> {
+        use iron_dunes_core::xfer::XferMode;
+        let loading = xfer.mode() == XferMode::Load;
+        let mut lowered: Vec<((i32, i32), u8)> = self
+            .lowered
+            .borrow()
+            .iter()
+            .map(|(&k, &v)| (k, v))
+            .collect();
+        let n = xfer_len(xfer, lowered.len())?;
+        lowered.resize(n, ((0, 0), 0));
+        for ((x, y), h) in &mut lowered {
+            xfer.xfer_int(x)?;
+            xfer.xfer_int(y)?;
+            xfer.xfer_unsigned_byte(h)?;
+        }
+        let mut levels: Vec<(u32, f32)> = self
+            .water_levels
+            .borrow()
+            .iter()
+            .map(|(&k, &v)| (k as u32, v))
+            .collect();
+        let n = xfer_len(xfer, levels.len())?;
+        levels.resize(n, (0, 0.0));
+        for (index, height) in &mut levels {
+            xfer.xfer_unsigned_int(index)?;
+            xfer.xfer_real(height)?;
+        }
+        let mut grid_height = self.water_grid_height.get();
+        let mut has = grid_height.is_some();
+        xfer.xfer_bool(&mut has)?;
+        if has {
+            xfer.xfer_real(grid_height.get_or_insert(0.0))?;
+        } else {
+            grid_height = None;
+        }
+        let mut grid = self.grid_water.borrow().clone();
+        let mut has = grid.is_some();
+        xfer.xfer_bool(&mut has)?;
+        if has {
+            let g = grid.get_or_insert_with(|| GridWater::new([0, 0]));
+            for c in &mut g.cells {
+                let mut v = *c as u32;
+                xfer.xfer_unsigned_int(&mut v)?;
+                *c = v as usize;
+            }
+            for values in [&mut g.height, &mut g.velocity, &mut g.preferred] {
+                let n = xfer_len(xfer, values.len())?;
+                values.resize(n, 0.0);
+                for v in values.iter_mut() {
+                    xfer.xfer_real(v)?;
+                }
+            }
+            let n = xfer_len(xfer, g.motion.len())?;
+            g.motion.resize(n, false);
+            for v in &mut g.motion {
+                xfer.xfer_bool(v)?;
+            }
+            xfer.xfer_bool(&mut g.in_motion)?;
+        } else {
+            grid = None;
+        }
+        if loading {
+            *self.lowered.borrow_mut() = lowered.into_iter().collect();
+            *self.water_levels.borrow_mut() =
+                levels.into_iter().map(|(k, v)| (k as usize, v)).collect();
+            self.water_grid_height.set(grid_height);
+            *self.grid_water.borrow_mut() = grid;
+        }
+        Ok(())
+    }
+}
+
 /// `BridgeInfo`: where a bridge lies, its ends and its corners.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct BridgeInfo {

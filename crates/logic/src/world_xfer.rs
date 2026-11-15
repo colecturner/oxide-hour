@@ -26,7 +26,8 @@
 //! partition manager's objects (each cell's in its order), the pathfinder,
 //! the AI groups, the weapons' delayed damage and history, the objects
 //! waiting to be destroyed, every update module's wake frame, the upgrades
-//! looked up once, and the supply sources of the players not in use.
+//! looked up once, the supply sources of the players not in use, and
+//! (version 2) what the game changed of the terrain.
 //!
 //! The removed slots are not the saved game's: a removed object keeps
 //! none of its state, and nothing reads a removed slot's.
@@ -420,7 +421,7 @@ pub(crate) fn xfer_world(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
 ) -> io::Result<()> {
-    version(xfer, 1)?;
+    let world_version = version(xfer, 2)?;
     let loading = xfer.mode() == XferMode::Load;
     let mut random = ctx.random.state();
     random.sx(xfer)?;
@@ -530,6 +531,19 @@ pub(crate) fn xfer_world(
         b.object.sx(xfer)?;
         b.cur_damage_state.sx(xfer)?;
         b.damage_state_changed.sx(xfer)?;
+    }
+
+    // Version 2: what the game changed of the terrain (lowered heights,
+    // water heights, the grid water's motion), which a game loaded into
+    // before those changes lacks.
+    if world_version >= 2 {
+        let mut has = ctx.terrain.is_some();
+        xfer.xfer_bool(&mut has)?;
+        match (has, ctx.terrain) {
+            (true, Some(terrain)) => terrain.xfer_changes(xfer)?,
+            (false, None) => {}
+            _ => return Err(invalid("the terrain is not the saved game's")),
+        }
     }
     Ok(())
 }
