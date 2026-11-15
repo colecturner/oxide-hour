@@ -10128,6 +10128,68 @@ validation are not ported.
      special-ability facing. Golden's first mismatch moves from computed
      132300 (recorded 132327) to computed 136500 (recorded 136524). Test:
      `a_rappeller_asleep_at_rest_wakes_to_fall` (combat_drop_fallback.rs).
+348. A module's weapon fired from a source whose weapon set shares its
+     reload time sets the set's weapons. `Weapon::privateFireWeapon` gives
+     every weapon in the source's slots the shot's next frame and
+     `BETWEEN_FIRING_SHOTS` whenever `sourceObj->isReloadTimeShared()`,
+     whatever weapon fired (reference/ea-Weapon.cpp:2680-2690), and its
+     `reloadAmmo` -> `reloadWithBonus` shares a reload as `RELOADING_CLIP`
+     (ea-Weapon.cpp:1901-1935). A FireWeaponUpdate's,
+     FireWeaponWhenDamaged's or other module's weapon is in no slot, but
+     `forceFireWeapon` runs the same `privateFireWeapon`. ShockWave's
+     SupW_AmericaPatriotBattery pairs `ShareWeaponReloadTime = Yes` with a
+     FireWeaponUpdate (SupW_DefenseEmitterWeapon, 750 ms between shots):
+     in s4 the battery's three missile weapons went from 884 to 2098 at
+     frame 2076 without firing (22 frames, the emitter's delay). The
+     port's `force_fire_weapon` and `disarm_module` now share the delay or
+     reload with the set (weapon.rs). The thrown away weapons' shared
+     delay (note 311's `after_temp_shot`) now sets `BETWEEN_FIRING_SHOTS`,
+     as the same retail lines do, not `RELOADING_CLIP`;
+     bunker_buster_die's shared-battery assertion is corrected to that
+     status (crafted e2-air-2v2 still matches on every frame). Test:
+     fire_weapon_update_shared_reload.rs. s4: 2076 -> 15964.
+349. `OBJECT_STATUS_REPULSOR` set on an object wakes its
+     `ObjectRepulsorHelper` two seconds later, and the helper clears the
+     status and sleeps forever. `Object::setStatus` calls
+     `m_repulsorHelper->sleepUntil(now + 2*LOGICFRAMES_PER_SECOND)` when
+     the status goes on (reference/ea-Object.cpp:978-994;
+     `ObjectHelper::sleepUntil` does nothing for a destroyed object), and
+     `ObjectRepulsorHelper::update` clears it
+     (ObjectRepulsorHelper.cpp:45-52). The port set the status in
+     `ActiveBody::attemptDamage` (and the NAMED/TEAM_SET_REPULSOR script
+     actions) but never woke the helper, which had no update. A damaged
+     repulsable object kept repulsing forever, and the missing helper
+     update changed the sleepy heap's shape: in s4 ShockWave's
+     ViralGasCloudSlave 27206 (KindOf CAN_BE_REPULSED), damaged at 15870,
+     ran the helper at 15930 in retail (found with the update-order hook
+     target/tmp/upd/mkupd.sh on the ShockWave tree), which put Patriot
+     battery 681's FireWeaponUpdate ahead of a mob member at 15941 and
+     moved the RNG draws (first CRC difference 15964).
+     `body::set_repulsor_status` now sets or clears the status and wakes
+     the helper, and frame.rs runs the helper's update. Test:
+     repulsor_helper.rs. s4: 15964 -> matches all 20000 frames.
+350. A hunt or attack-area order keeps a transport's reinforcement run.
+     `AIMoveAndEvacuateState::onEnter` and `AIMoveAndDeleteState::onEnter`
+     lock the AI state machine, and `StateMachine::clear` and `setState`
+     refuse while it is locked (reference/ea-StateMachine.cpp:351-361,
+     542-552). `privateHunt` and `privateAttackArea` clear the machine,
+     set the command source and set `AI_HUNT` or `AI_ATTACK_AREA`
+     (reference/ea-AIUpdate.cpp:3635-3677), so a locked unit only takes
+     the new command source; `privateAttackArea` also keeps the new
+     trigger area. The port's move commands honoured the lock but its hunt
+     entry did not. In ShockWave oracle replay sw7craft/s5-air-vs-nuke a
+     script team evacuate at 3213 sent airborne Gattling drone 1201 on a
+     move-and-evacuate run to the ground below (`AIGroup::groupEvacuate`),
+     and the team hunt that followed in the same frame took it out of the
+     run in the port. A hooked retail rng build showed `aiHunt` and
+     `privateHunt` reaching drone 1201 with its machine locked in
+     `AI_MOVE_AND_EVACUATE` (state 25, `m_locked` at machine+0x34) and no
+     `AIHuntState::onEnter` for it. `hunt::enter` now returns after
+     setting the source while `locked_into_reinforcement_run` holds. Test:
+     moving_remaining_stops.rs
+     (a_hunt_order_to_a_transport_in_its_reinforcement_run_keeps_the_run).
+     First divergence: s5-air-vs-nuke 3213 -> 11561, s6-tank-ffa3 3221 ->
+     10253.
 
 ## Evidence and limitations
 
