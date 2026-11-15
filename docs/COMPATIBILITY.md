@@ -9847,6 +9847,33 @@ validation are not ported.
      8502 was BFC33E80 against the port's BFC33E7F. There is no unit test: a
      synthetic missile flight crossing a deck at the right height was hard
      to build, and the replay is the evidence.
+335. The logic's game state saves and loads through
+     `iron_dunes_logic::snapshot::{save, save_reporting, load}` over
+     `GameState { list, ctx, triggers, waypoints, campaign,
+     rank_points_to_add }`, with
+     `iron_dunes_tools::logic_snapshot::LogicSnapshot` (`capture`,
+     `restore`, `crc`) as the adapter for LAN desync recovery. The blocks
+     use retail's layouts where retail has one: TeamFactory, Players (v8),
+     GameLogic (v10, with `Object::xfer` v9 and every module class's xfer),
+     ScriptEngine (v5), SidesList and the partition manager. State the port
+     keeps that retail does not save travels in port-only blocks
+     (IronDunesSlab, IronDunesObjects, IronDunesLogic, IronDunesPlayers,
+     IronDunesScripts, IronDunesWorld: random state, update schedules, the
+     sleepy heap, partition cells, the pathfinder, AI groups, delayed
+     damage). A fresh load clears the list as `prepareLogicForObjectLoad`
+     does and rebuilds each object at its saved slot, so a game whose
+     objects diverged loads too. Fields retail has but the port does not
+     model are written as retail's constructor leaves them, and hash-map
+     contents are written sorted. Verified by CRC-identical frames for 3000+
+     frames after a load in game_logic_xfer.rs (an in-place skirmish, the
+     12-11-35 corpus replay at frame 20000, a GLA campaign mission, and a
+     load into another game). The placement survey's expected counts moved
+     by 3051 from unported to ported: PreorderCreate, SupplyWarehouseCreate
+     and VeterancyGainCreate derive from CreateModule with no members of
+     their own (`reference/checkouts/ea/GeneralsMD/.../PreorderCreate.h`,
+     `SupplyWarehouseCreate.h`, `ea-VeterancyGainCreate.h`), so
+     CreateModule's `m_needToRunOnBuildComplete` is their whole state, which
+     the port now keeps. The survey's total of 637,964 is unchanged.
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from

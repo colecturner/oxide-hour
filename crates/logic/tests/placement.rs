@@ -1364,10 +1364,13 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     // ported one. SpecialPowerCreate's m_needToRunOnBuildComplete moves
     // its 52 modules from the unported count to the ported one.
     // RadiusDecalUpdate's m_killWhenNoLongerAttacking moves its 14
-    // modules from the scheduled count to the ported one.
+    // modules from the scheduled count to the ported one. PreorderCreate,
+    // SupplyWarehouseCreate and VeterancyGainCreate keeping CreateModule's
+    // flag moves their 3051 modules from the unported count to the ported
+    // one.
     assert_eq!(
         (heap, ported, scheduled, unported),
-        (637_964, 455_492, 16_984, 166_062)
+        (637_964, 458_543, 16_984, 163_011)
     );
     assert_eq!((locomotors, turrets, idle), (11_420, 3_810, 11_762));
     assert_eq!(upgraded, 2_170);
