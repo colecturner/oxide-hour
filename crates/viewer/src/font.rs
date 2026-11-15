@@ -6,6 +6,7 @@
 
 use ab_glyph::{Font, FontVec, PxScale, ScaleFont};
 use std::collections::HashMap;
+#[cfg(not(windows))]
 use std::process::Command;
 use std::sync::OnceLock;
 
@@ -139,7 +140,20 @@ fn charset() -> impl Iterator<Item = char> {
     (32u32..127).chain(160..256).filter_map(char::from_u32)
 }
 
+/// Windows has no `fc-match`; Arial ships in `%WINDIR%\Fonts`.
+#[cfg(windows)]
+fn system_font(family: &str) -> Option<String> {
+    let file = match family {
+        "Arial" => "arial.ttf",
+        _ => "segoeui.ttf",
+    };
+    let windir = std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into());
+    let path = std::path::Path::new(&windir).join("Fonts").join(file);
+    path.is_file().then(|| path.to_string_lossy().into_owned())
+}
+
 /// `fc-match`'s file for the family.
+#[cfg(not(windows))]
 fn system_font(family: &str) -> Option<String> {
     let out = Command::new("fc-match")
         .args(["-f", "%{file}", family])

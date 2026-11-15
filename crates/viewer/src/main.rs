@@ -130,7 +130,7 @@ and prints each second's peak and RMS level. --live also plays it.
       [--debug-kill-enemy <frame>] [--generals-shot <frame>]
       [--no-audio] [--no-music] [--audio-wav <file.wav>]
       [--record <file.mp4> [--record-frames <a-b,c-d...>]]
-      [--lan-name <name>] [--lan-ip <A.B.C.D>] [--lan-loopback]
+      [--lan-name <name>] [--lan-ip <A.B.C.D>] [--lan-loopback] [--lan-retail]
       [--replay <file.rep> [--replay-selects]] [--screenshot-after <frame>]
       [--size <W>x<H>] [--shell-script <file> --screenshot <file.png>]
   iron-dunes-viewer play --campaign <USA|GLA|China|CHALLENGE_n>[:<mission>]

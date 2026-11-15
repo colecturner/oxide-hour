@@ -6010,7 +6010,7 @@ impl App {
             let mut frame = self.hud_frame(&view, &view_proj, hud.srgb());
             if let Some(renderer) = &self.renderer {
                 let (w, h) = renderer.size();
-                crate::setup::lan_shell::draw_desync(&mut frame, w as f32, h as f32);
+                crate::setup::lan_shell::draw_overlay(&mut frame, w as f32, h as f32);
             }
             *lock(&hud.frame) = frame;
         }
@@ -6199,7 +6199,12 @@ impl ApplicationHandler for App {
         }
         let attributes = Window::default_attributes()
             .with_title("Iron Dunes - skirmish")
-            .with_inner_size(LogicalSize::new(1280.0, 800.0));
+            .with_inner_size(
+                crate::setup::lan_shell::lan_auto::window_size()
+                    .map_or(LogicalSize::new(1280.0, 800.0), |(w, h)| {
+                        LogicalSize::new(f64::from(w), f64::from(h))
+                    }),
+            );
         let attributes = match self.size {
             Some([w, h]) => attributes
                 .with_inner_size(winit::dpi::PhysicalSize::new(w, h))
@@ -6393,6 +6398,16 @@ impl ApplicationHandler for App {
                 self.frame_shot = Some((at, true));
             }
         }
+        // `--lan-auto`: out once the game waits on its score screen.
+        let ended = (self.ended.is_some() || self.exited) && lock(&self.shared.status).grace_done;
+        if crate::setup::lan_shell::lan_auto::should_leave(ended) {
+            lock(&self.shared.control).leave = true;
+        }
+        if crate::setup::lan_shell::lan_auto::should_quit() {
+            lock(&self.shared.control).quit = true;
+            event_loop.exit();
+            return;
+        }
         // `--debug-kill-enemy` saves the picture once the logic has run
         // its grace frames.
         if self.end_check
@@ -6462,6 +6477,10 @@ impl ApplicationHandler for App {
                 if let Err(error) = self.redraw() {
                     self.fail(error, event_loop);
                     return;
+                }
+                if crate::setup::lan_shell::lan_auto::should_quit() {
+                    // `--lan-auto`: the game's report is written.
+                    lock(&self.shared.control).quit = true;
                 }
                 if lock(&self.shared.control).quit {
                     event_loop.exit();
@@ -6611,6 +6630,10 @@ impl ApplicationHandler for App {
                 }
                 let h = self.renderer.as_ref().map_or(800, |r| r.size().1) as f32;
                 let Some(setup) = &mut self.setup else { return };
+                // A LAN lobby's chat entry takes the typing.
+                if setup.lan_key(&event.logical_key, event.text.as_deref()) {
+                    return;
+                }
                 let action = match &event.logical_key {
                     Key::Named(NamedKey::ArrowUp) => {
                         setup.step(-1, h);
@@ -6656,6 +6679,15 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::KeyboardInput { event, .. } => {
+                // A LAN game's chat line takes its keys first.
+                let pressed = event.state == ElementState::Pressed;
+                if crate::setup::lan_shell::game_chat_key(
+                    &event.logical_key,
+                    event.text.as_deref(),
+                    pressed,
+                ) {
+                    return;
+                }
                 let escape = matches!(event.logical_key, Key::Named(NamedKey::Escape));
                 if !self.script_ui.input_enabled && self.in_game() && !escape {
                     return;

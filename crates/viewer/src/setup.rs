@@ -1478,7 +1478,8 @@ impl Setup {
 
     /// A right click: `GBM_SELECTED_RIGHT` takes a start spot back.
     pub fn right_click(&mut self, p: [f32; 2], w: f32, h: f32) {
-        if self.starting || self.screen != Screen::Options {
+        let lan = self.screen == Screen::Lan(lan_shell::LanScreen::GameOptions);
+        if self.starting || !(self.screen == Screen::Options || lan) {
             return;
         }
         self.sync();
@@ -1494,7 +1495,11 @@ impl Setup {
             .strip_prefix("ButtonMapStartPosition")
             .and_then(|n| n.parse::<i32>().ok())
         {
-            self.start_spot_clicked(position, true);
+            if lan {
+                self.lan_start_spot(position, true);
+            } else {
+                self.start_spot_clicked(position, true);
+            }
         }
         self.sync();
     }
@@ -1645,7 +1650,7 @@ impl Setup {
                 None
             }
             Screen::Challenge => self.play_challenge(),
-            Screen::Lan(_) => None,
+            Screen::Lan(s) => self.lan_enter(s),
         }
     }
 
@@ -1683,9 +1688,17 @@ impl Setup {
         None
     }
 
+    /// The skirmish's or the LAN game's map list is up.
+    fn in_map_select(&self) -> bool {
+        matches!(
+            self.screen,
+            Screen::MapSelect | Screen::Lan(lan_shell::LanScreen::MapSelect)
+        )
+    }
+
     /// The arrow keys move the map list's selection.
     pub fn step(&mut self, d: i32, h: f32) {
-        if self.screen == Screen::MapSelect && !self.maps.is_empty() {
+        if self.in_map_select() && !self.maps.is_empty() {
             self.map = (self.map as i32 + d).clamp(0, self.maps.len() as i32 - 1) as usize;
             self.scroll_to_map(h);
         }
@@ -1711,15 +1724,13 @@ impl Setup {
     /// The wheel scrolls an open combo box's list or the map list.
     pub fn wheel(&mut self, notches: f32, h: f32) {
         let step = if notches > 0.0 { -1 } else { 1 };
-        let screen = self.screen;
+        let map_select = self.in_map_select();
         let Some(layout) = self.layout_mut() else {
             return;
         };
-        let target = layout.open.or_else(|| {
-            (screen == Screen::MapSelect)
-                .then(|| layout.find("ListboxMap"))
-                .flatten()
-        });
+        let target = layout
+            .open
+            .or_else(|| map_select.then(|| layout.find("ListboxMap")).flatten());
         let Some(i) = target else { return };
         let len = layout.state[i].items.len();
         let shown = if layout.open == Some(i) {
@@ -1772,25 +1783,30 @@ impl Setup {
         }
         // The map list comes up over the options screen, which hides what
         // it would cover (`showSkirmishGameOptionsUnderlyingGUIElements`).
-        if self.screen == Screen::MapSelect {
-            if let Some(options) = &self.options {
-                let mut under = options.clone();
-                under.open = None;
-                for name in UNDER_MAP_SELECT {
-                    under.hide(name, true);
-                }
-                for slot in 0..MAX_SLOTS {
-                    for kind in ["Team", "Color", "PlayerTemplate"] {
-                        under.hide(&format!("ComboBox{kind}{slot}"), true);
-                    }
-                }
-                for name in ["ButtonReset", "ButtonBack"] {
-                    if let Some(s) = under.state_of(name) {
-                        s.disabled = true;
-                    }
-                }
-                under.draw(frame, w, h, [-1.0, -1.0]);
+        let under = match self.screen {
+            Screen::MapSelect => self.options.as_ref(),
+            Screen::Lan(lan_shell::LanScreen::MapSelect) => {
+                self.lan_layout(lan_shell::LanScreen::GameOptions)
             }
+            _ => None,
+        };
+        if let Some(options) = under {
+            let mut under = options.clone();
+            under.open = None;
+            for name in UNDER_MAP_SELECT {
+                under.hide(name, true);
+            }
+            for slot in 0..MAX_SLOTS {
+                for kind in ["Team", "Color", "PlayerTemplate"] {
+                    under.hide(&format!("ComboBox{kind}{slot}"), true);
+                }
+            }
+            for name in ["ButtonReset", "ButtonBack"] {
+                if let Some(s) = under.state_of(name) {
+                    s.disabled = true;
+                }
+            }
+            under.draw(frame, w, h, [-1.0, -1.0]);
         }
         let busy = self.starting || self.message.is_some();
         let cursor = if busy { [-1.0, -1.0] } else { cursor };
@@ -1807,7 +1823,10 @@ impl Setup {
             }
         }
         let banner = if self.starting {
-            Some(self.fetch_or("GUI:LoadingMapPleaseWait", "Loading..."))
+            Some(
+                lan_shell::catch_up_text()
+                    .unwrap_or_else(|| self.fetch_or("GUI:LoadingMapPleaseWait", "Loading...")),
+            )
         } else {
             self.message.clone()
         };
