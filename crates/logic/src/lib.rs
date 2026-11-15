@@ -38,6 +38,7 @@ pub mod frame;
 mod frame_updates;
 pub mod fx_events;
 pub mod game_logic;
+pub mod game_logic_xfer;
 pub mod heal;
 pub mod horde;
 mod leaflet;

@@ -9804,6 +9804,26 @@ validation are not ported.
      through all 208. **Checks:** fmt, workspace Clippy (`-D warnings`) and
      the release logic suite pass. The patch is `git diff HEAD~1 HEAD` on
      top of origin/main 7dc114a.
+332. `GameLogic::xfer` version 10 is ported as `game_logic_xfer.rs`, for the
+     save and load block of the logic. In order it writes the frame, the
+     objects through an ObjectsXfer hook (the journal stays the fallback
+     until Object::xfer lands), the campaign snapshot, CaveSystem v1,
+     scoring (v2), polygon triggers (v3: count check, id, PolygonTrigger
+     v1), the rank level limit (v5), the sell list (v6), buildable overrides
+     (v7, name-sorted and ended by an empty name), the three client bools,
+     the hulk override and control bar overrides (v8, key '0'+slot then the
+     set name), rank points (v9) and the superweapon restriction (v10).
+     `game_logic_load_post_process` resolves the cave trackers' contained
+     IDs. Deviations: the client flags are written as their reset value
+     TRUE; the trigger bounds are written computed with needsUpdate false;
+     the pathfinder's newMap is not called on load because the port's
+     triggers never move; an empty cave slot is saved as an empty tracker
+     where retail crashes; a loaded tracker's nemesis resets, as in retail.
+     Tests: unit tests on the cave system and the sell list, and
+     `crates/port-tools/tests/game_logic_xfer.rs`, which saves the block of
+     a bot skirmish at frame 3000 and of the 12-11-35 replay at frame 20000,
+     scrambles it, loads it back, checks that a re-save gives the same
+     bytes, and runs 3100 more frames with CRCs equal to the untouched run.
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from
