@@ -469,6 +469,144 @@ pub fn stealth_alpha(frame: u32) -> u8 {
     a.trunc() as i32 as u8
 }
 
+/// `radarColorLookupTable`'s `RADAR_EVENT_CONSTRUCTION` colours.
+pub const CONSTRUCTION_COLOURS: [[u8; 4]; 2] = [[128, 128, 255, 255], [128, 255, 255, 255]];
+
+/// `LOGICFRAMES_PER_SECOND`.
+const FRAMES_PER_SECOND: f32 = 30.0;
+
+/// One of `Radar`'s events (`RadarEvent`), as `internalCreateEvent` makes
+/// it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Event {
+    /// `radarLoc`: `worldToRadar`'s cell, kept on the radar.
+    pub cell: [i32; 2],
+    pub create: u32,
+    pub fade: u32,
+    pub die: u32,
+    pub colours: [[u8; 4]; 2],
+}
+
+impl Event {
+    /// `Radar::createEvent` at `world` on a map of `extent`, living
+    /// `seconds` (the default 4) and fading the last half second.
+    pub fn new(
+        world: [f32; 2],
+        extent: [f32; 2],
+        frame: u32,
+        seconds: f32,
+        colours: [[u8; 4]; 2],
+    ) -> Self {
+        let cells = CELLS as f32;
+        let cell = |v: f32, size: f32| ((v / (size / cells)) as i32).clamp(0, CELLS as i32 - 1);
+        // `UnsignedInt + Real`, truncated back to a frame.
+        let die = (frame as f32 + FRAMES_PER_SECOND * seconds) as u32;
+        let fade = (die as f32 - FRAMES_PER_SECOND * 0.5) as u32;
+        Self {
+            cell: [cell(world[0], extent[0]), cell(world[1], extent[1])],
+            create: frame,
+            fade,
+            die,
+            colours,
+        }
+    }
+
+    /// `Radar::update`: an event past its die frame is no longer active.
+    pub fn active(&self, now: u32) -> bool {
+        now <= self.die
+    }
+}
+
+/// `W3DRadar::radarToPixel`, in whole pixels.
+fn radar_to_pixel(cell: [i32; 2], panel: [i32; 4]) -> [i32; 2] {
+    let cells = CELLS as i32;
+    [
+        cell[0] * panel[2] / cells + panel[0],
+        (cells - 1 - cell[1]) * panel[3] / cells + panel[1],
+    ]
+}
+
+/// `ClipLine2D`: the part of the line inside `[lo, hi]`, if any
+/// (Liang-Barsky).
+fn clip_line(a: [f32; 2], b: [f32; 2], lo: [f32; 2], hi: [f32; 2]) -> Option<([f32; 2], [f32; 2])> {
+    let d = [b[0] - a[0], b[1] - a[1]];
+    let (mut t0, mut t1) = (0.0f32, 1.0f32);
+    for (p, q) in [
+        (-d[0], a[0] - lo[0]),
+        (d[0], hi[0] - a[0]),
+        (-d[1], a[1] - lo[1]),
+        (d[1], hi[1] - a[1]),
+    ] {
+        if p == 0.0 {
+            if q < 0.0 {
+                return None;
+            }
+        } else {
+            let r = q / p;
+            if p < 0.0 {
+                t0 = t0.max(r);
+            } else {
+                t1 = t1.min(r);
+            }
+        }
+    }
+    (t0 <= t1).then(|| {
+        (
+            [a[0] + d[0] * t0, a[1] + d[1] * t0],
+            [a[0] + d[0] * t1, a[1] + d[1] * t1],
+        )
+    })
+}
+
+/// `W3DRadar::drawSingleGenericEvent`: a triangle around the event that
+/// spins once and shrinks from half the radar's width to 6 cells over a
+/// second and a half, its lines shading from the first colour to the
+/// second, fading out after the fade frame.
+pub fn draw_event(frame: &mut HudFrame, panel: &[f32; 4], event: &Event, now: u32) {
+    let rect = panel.map(|v| v as i32);
+    let width = rect[2];
+    let max_size = width as f32 / 2.0;
+    const MIN_SIZE: i32 = 6;
+    const FULL_TO_SMALL: f32 = FRAMES_PER_SECOND * 1.5;
+    let diff = now.wrapping_sub(event.create) as f32;
+    let size = ((max_size * (1.0 - diff / FULL_TO_SMALL)) as i32).max(MIN_SIZE) as f32;
+    let add = 2.0 * std::f32::consts::PI * (diff / FULL_TO_SMALL);
+    let corner = |angle: f32| {
+        let c = [
+            (angle.cos() * size + event.cell[0] as f32) as i32,
+            (angle.sin() * size + event.cell[1] as f32) as i32,
+        ];
+        radar_to_pixel(c, rect).map(|v| v as f32)
+    };
+    let third = 2.0 * std::f32::consts::PI / 3.0;
+    let tri = [corner(-add), corner(third - add), corner(-third - add)];
+    let colour = |c: [u8; 4]| {
+        let mut a = c[3];
+        if now > event.fade {
+            let t = (now - event.fade) as f32 / (event.die - event.fade) as f32;
+            a = (f32::from(a) * (1.0 - t)) as u8;
+        }
+        [c[0], c[1], c[2], a].map(|v| f32::from(v) / 255.0)
+    };
+    let (start, end) = (colour(event.colours[0]), colour(event.colours[1]));
+    let lo = [rect[0] as f32, rect[1] as f32];
+    let hi = [(rect[0] + rect[2]) as f32, (rect[1] + rect[3]) as f32];
+    for (a, b) in [(tri[0], tri[1]), (tri[1], tri[2]), (tri[2], tri[0])] {
+        let Some((a, b)) = clip_line(a, b, lo, hi) else {
+            continue;
+        };
+        // `drawLine`'s two colours, shaded along the line.
+        const STEPS: usize = 8;
+        for s in 0..STEPS {
+            let (t0, t1) = (s as f32 / STEPS as f32, (s + 1) as f32 / STEPS as f32);
+            let at = |t: f32| [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+            let m = (t0 + t1) / 2.0;
+            let c = [0, 1, 2, 3].map(|k| start[k] + (end[k] - start[k]) * m);
+            frame.line(at(t0), at(t1), 1.0, c);
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn draw(
     frame: &mut HudFrame,
@@ -478,6 +616,8 @@ pub fn draw(
     has_radar: bool,
     shroud: Option<&RadarShroud>,
     framed: bool,
+    events: &[Event],
+    now: u32,
 ) {
     let [x, y, w, h] = *panel;
     // Without the control bar's art, a dark frame stands in for it.
@@ -509,6 +649,10 @@ pub fn draw(
                 hi: [1.0, 1.0],
             };
             frame.image(&image, x, y, w, h, [1.0; 4]);
+        }
+        // `drawEvents`, then the view box.
+        for e in events.iter().filter(|e| e.active(now)) {
+            draw_event(frame, panel, e, now);
         }
         if let Some(corners) = view {
             let c = corners.map(|world| {

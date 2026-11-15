@@ -381,9 +381,10 @@ struct Snapshot {
     laser: Option<[f32; 2]>,
     /// The human's rank, purchase window and shortcuts.
     generals: Option<generals::Generals>,
-    /// The display names of the structures the human's dozers finished
-    /// this frame, for `DOZER:ConstructionComplete`.
-    built: Vec<String>,
+    /// The display names and places of the structures the human's dozers
+    /// finished this frame, for `DOZER:ConstructionComplete` and the
+    /// radar's `RADAR_EVENT_CONSTRUCTION`.
+    built: Vec<(String, [f32; 2])>,
     /// `PopulateInGameDiplomacyPopup`'s rows; empty in a mission, which
     /// shows the briefing list instead.
     diplomacy: Vec<diplomacy::Row>,
@@ -1321,7 +1322,7 @@ fn snapshot(
                     let format = loaders.text.fetch_shown(b"INI:MissingDisplayName");
                     format.replacen("%s", &String::from_utf8_lossy(&thing.name), 1)
                 });
-            built.push(name);
+            built.push((name, [o.position[0], o.position[1]]));
         }
     }
     loaders.building = building;
@@ -3224,6 +3225,8 @@ struct App {
     generals: generals::Ui,
     /// The player list (`diplomacy.rs`).
     diplomacy: diplomacy::Ui,
+    /// The radar's events this client draws (`Radar::m_event`).
+    radar_events: Vec<radar::Event>,
     /// `--generals-shot`: the frame, and whether the click went and the
     /// picture was asked for.
     generals_shot: Option<(u32, bool, bool)>,
@@ -5896,6 +5899,8 @@ impl App {
                 radar_on,
                 self.radar_shroud.as_ref(),
                 chrome.is_none(),
+                &self.radar_events,
+                latest.frame,
             );
             self.radar_panel = Some(panel);
         } else {
@@ -6272,6 +6277,8 @@ impl App {
         self.title = None;
         self.stopped = None;
         self.messages.clear();
+        self.radar_events.clear();
+        self.diplomacy.hide();
         self.defeat_told.clear();
         self.tip_timer = mouse_tip::Timer::default();
         self.icons = anim2d::Icons::default();
@@ -6718,9 +6725,17 @@ impl ApplicationHandler for App {
             let ticks = std::mem::take(&mut latest.script_ticks);
             let pose = latest.camera.take();
             self.latest = Some(latest);
-            for name in built {
+            let now = self.latest.as_ref().map_or(0, |l| l.frame);
+            for (name, at) in built {
                 self.say("DOZER:ConstructionComplete", &[&name]);
+                let colours = radar::CONSTRUCTION_COLOURS;
+                let event = radar::Event::new(at, self.extent, now, 4.0, colours);
+                self.radar_events.push(event);
             }
+            // `MAX_RADAR_EVENTS`; `Radar::update` retires the dead ones.
+            self.radar_events.retain(|e| e.active(now));
+            let over = self.radar_events.len().saturating_sub(64);
+            self.radar_events.drain(..over);
             self.context_events(events);
             self.script_frames(script, ticks, pose);
             // The ghost's models join the frame's while placing.
@@ -7465,6 +7480,7 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         context_log: Vec::new(),
         generals: generals::Ui::default(),
         diplomacy: diplomacy::Ui::default(),
+        radar_events: Vec::new(),
         generals_shot: generals_shot.map(|at| (at, false, false)),
         frame_shot: shot_after.map(|at| (at, false)),
         size,
