@@ -229,16 +229,17 @@ pub fn offered() -> Option<Choice> {
     STARTUP.get().filter(|d| d.offered).map(|d| d.current)
 }
 
-/// Save the other mod and start the program again with it. Returns only on
+/// Save `choice` and start the program again with it. Returns only on
 /// failure.
-pub fn switch() -> std::io::Error {
-    let Some(current) = offered() else {
+pub fn switch_to(choice: Choice) -> std::io::Error {
+    if offered().is_none() {
         return std::io::Error::other("no mod choice is offered");
-    };
+    }
     let Some(path) = config_path() else {
         return std::io::Error::other("no configuration directory");
     };
-    if let Err(error) = write_remembered(&path, current.other()) {
+    eprintln!("mod: switching to {}", choice.name());
+    if let Err(error) = write_remembered(&path, choice) {
         return error;
     }
     let exe = match std::env::current_exe() {

@@ -153,10 +153,11 @@ as a second view (sharing every payload, so it costs only the archives the mod
 replaces; `IRON_DUNES_PROFILE=packstock:<file>` mounts it).
 
 Where ShockWave is at hand (`IRON_DUNES_MOD_DIR` on a ShockWave directory next
-to `IRON_DUNES_INSTALL`, or a pack with both views) the main menu's mod button
-(the credits slot) shows `Mod: Stock` or `Mod: ShockWave`; clicking it saves the
-other choice as `Mod = ...` in `IronDunes.ini` beside `Options.ini` and restarts
-the viewer with it. `play` applies the saved choice at startup unless
+to `IRON_DUNES_INSTALL`, or a pack with both views) the main menu's Options
+screen shows a `Mod: Stock` or `Mod: ShockWave` button (the keyboard options
+slot); clicking it flips the pick, and accepting the options saves it as
+`Mod = ...` in `IronDunes.ini` beside `Options.ini` and restarts the viewer
+with it (Back drops the pick). `play` applies the saved choice at startup unless
 `--profile`, `--mod-dir`, `IRON_DUNES_PROFILE` or `IRON_DUNES_PACK` name a
 profile. Packs written before the stock view existed are rebuilt to offer it.
 

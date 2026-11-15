@@ -4142,6 +4142,11 @@ impl App {
                 }
                 Err(error) => eprintln!("load: {}: {error}", file.display()),
             },
+            Event::SwitchMod(choice) => {
+                // Only returns when the restart failed.
+                let error = crate::mod_choice::switch_to(choice);
+                eprintln!("mod: could not switch: {error}");
+            }
             Event::Applied(settings) => {
                 eprintln!(
                     "options: scroll {:.2}, music {:.2}, sound {:.2}/{:.2}, voice {:.2}",
@@ -5967,11 +5972,6 @@ impl App {
                 }
             }
             Some(crate::setup::Action::Options) => self.menus.open_options(),
-            Some(crate::setup::Action::SwitchMod) => {
-                // Only returns when the restart failed.
-                let error = crate::mod_choice::switch();
-                eprintln!("mod: could not switch: {error}");
-            }
             None => {}
         }
     }

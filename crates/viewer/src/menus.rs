@@ -56,6 +56,13 @@ const OPTIONS_UNAVAILABLE: [&str; 19] = [
     "CheckBoxMoveAnchor",
 ];
 
+/// The options entry that picks between Stock and ShockWave.
+const MOD_BUTTON: &str = "ButtonKeyboardOptions";
+
+fn mod_label(choice: crate::mod_choice::Choice) -> String {
+    format!("Mod: {}", choice.name())
+}
+
 /// `UserPreferences`: a file of `key = value` lines, kept in key order.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Prefs {
@@ -308,6 +315,9 @@ pub enum Event {
     QuitProgram,
     /// The options were accepted.
     Applied(Settings),
+    /// The options were accepted with another mod picked: save it and
+    /// restart with it.
+    SwitchMod(crate::mod_choice::Choice),
     /// `GameState::saveGame` into the file with the description.
     Save { file: PathBuf, description: String },
     /// `GameState::loadGame` of the file.
@@ -332,6 +342,9 @@ pub struct Menus {
     popup: Option<Popup>,
     /// The slider the mouse holds.
     dragging: Option<usize>,
+    /// The mod picked on the options screen, applied when it is accepted;
+    /// `None` where no choice is offered (in a game, or without ShockWave).
+    pending_mod: Option<(crate::mod_choice::Choice, crate::mod_choice::Choice)>,
     prefs: Prefs,
     path: Option<PathBuf>,
     defaults: Defaults,
@@ -389,6 +402,7 @@ impl Menus {
             options_open: false,
             popup: None,
             dragging: None,
+            pending_mod: None,
             prefs,
             path,
             defaults,
@@ -575,6 +589,13 @@ impl Menus {
     /// the check boxes from the preferences, the controls this port lacks
     /// greyed.
     pub fn open_options(&mut self) {
+        self.open_options_for(crate::mod_choice::offered());
+    }
+
+    /// [`Self::open_options`] with the mod choice on offer (the shell's
+    /// options, where ShockWave is at hand) or without it.
+    fn open_options_for(&mut self, mod_now: Option<crate::mod_choice::Choice>) {
+        self.pending_mod = mod_now.map(|now| (now, now));
         let (p, d) = (&self.prefs, &self.defaults);
         let scroll = (self.settings.scroll_factor * 100.0) as i32;
         let music = music_pref(p, d) as i32;
@@ -647,6 +668,14 @@ impl Menus {
         for name in ["TextEntryHTTPProxy", "TextEntryFirewallPortOverride"] {
             if let Some(s) = o.state_of(name) {
                 s.text = Some(String::new());
+            }
+        }
+        // Where ShockWave is at hand the keyboard options button (which
+        // this port greys) is the mod button, showing the mod picked.
+        if let Some(mod_now) = mod_now {
+            if let Some(s) = o.state_of(MOD_BUTTON) {
+                s.disabled = false;
+                s.text = Some(mod_label(mod_now));
             }
         }
         if let Some(s) = o.state_of("LabelVersion") {
@@ -797,7 +826,8 @@ impl Menus {
                 }
                 "ButtonReturn" => self.toggle_quit_menu(),
                 "ButtonOptions" => {
-                    self.open_options();
+                    // A game runs: no restart for a mod.
+                    self.open_options_for(None);
                     None
                 }
                 "ButtonSaveLoad" => {
@@ -844,7 +874,19 @@ impl Menus {
             "ButtonAccept" => {
                 let settings = self.accept();
                 self.close_options();
-                Some(Event::Applied(settings))
+                match self.pending_mod {
+                    Some((now, picked)) if picked != now => Some(Event::SwitchMod(picked)),
+                    _ => Some(Event::Applied(settings)),
+                }
+            }
+            MOD_BUTTON if self.pending_mod.is_some() => {
+                let (now, was) = self.pending_mod?;
+                let picked = was.other();
+                self.pending_mod = Some((now, picked));
+                if let Some(s) = self.options.as_mut().and_then(|o| o.state_of(MOD_BUTTON)) {
+                    s.text = Some(mod_label(picked));
+                }
+                None
             }
             "ButtonDefaults" => {
                 self.set_defaults();
@@ -1010,6 +1052,43 @@ mod tests {
         assert!(!m.is_open());
         assert_eq!(m.escape(true), Some(Event::Pause));
         assert_eq!(m.escape(true), Some(Event::Resume));
+    }
+
+    #[test]
+    fn the_mod_button_applies_a_pick_when_accepted() {
+        use crate::mod_choice::Choice;
+        let mut m = Menus::new(None);
+        m.path = None;
+        // Offered: each press flips the pick; back and accept differ.
+        m.open_options_for(Some(Choice::Stock));
+        assert_eq!(m.pending_mod, Some((Choice::Stock, Choice::Stock)));
+        assert_eq!(m.options_press(MOD_BUTTON), None);
+        assert_eq!(m.pending_mod, Some((Choice::Stock, Choice::ShockWave)));
+        assert_eq!(
+            m.options_press("ButtonAccept"),
+            Some(Event::SwitchMod(Choice::ShockWave))
+        );
+        // Picked and picked back: nothing to restart.
+        m.open_options_for(Some(Choice::ShockWave));
+        m.options_press(MOD_BUTTON);
+        m.options_press(MOD_BUTTON);
+        assert!(matches!(
+            m.options_press("ButtonAccept"),
+            Some(Event::Applied(_))
+        ));
+        // A pick the player backs out of is dropped with the screen.
+        m.open_options_for(Some(Choice::Stock));
+        m.options_press(MOD_BUTTON);
+        assert_eq!(m.options_press("ButtonBack"), None);
+        m.open_options_for(Some(Choice::Stock));
+        assert_eq!(m.pending_mod, Some((Choice::Stock, Choice::Stock)));
+        // Not offered (in a game, or without ShockWave): the button is inert.
+        m.open_options_for(None);
+        assert_eq!(m.options_press(MOD_BUTTON), None);
+        assert!(matches!(
+            m.options_press("ButtonAccept"),
+            Some(Event::Applied(_))
+        ));
     }
 
     #[test]

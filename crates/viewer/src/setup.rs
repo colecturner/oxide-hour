@@ -103,8 +103,6 @@ pub enum Action {
     Quit,
     /// The main menu's options (`TheShell->getOptionsLayout`).
     Options,
-    /// The main menu's mod button: save the other mod and restart.
-    SwitchMod,
 }
 
 /// What the map list hides of the options screen beneath it, the slot
@@ -295,9 +293,6 @@ const MAIN_HIDDEN: [&str; 32] = [
     "ShellMenuScheme",
     "StaticTextSelectDifficulty",
 ];
-
-/// The main menu entry that switches between Stock and ShockWave.
-const MOD_BUTTON: &str = "ButtonCredits";
 
 /// The main menu's entries this port does not have.
 const MAIN_UNAVAILABLE: [&str; 3] = ["ButtonLoadReplay", "ButtonCredits", "ButtonCustomMission"];
@@ -590,14 +585,6 @@ impl Setup {
         for name in MAIN_UNAVAILABLE {
             if let Some(s) = main.state_of(name) {
                 s.disabled = true;
-            }
-        }
-        // Where ShockWave is at hand the credits slot (which this port
-        // greys) becomes the mod button, showing the mod now running.
-        if let Some(mod_now) = crate::mod_choice::offered() {
-            if let Some(s) = main.state_of(MOD_BUTTON) {
-                s.disabled = false;
-                s.text = Some(format!("Mod: {}", mod_now.name()));
             }
         }
     }
@@ -1447,9 +1434,6 @@ impl Setup {
             }
             (Screen::Main { .. }, "ButtonExit") => Some(Action::Quit),
             (Screen::Main { .. }, "ButtonOptions") => Some(Action::Options),
-            (Screen::Main { .. }, MOD_BUTTON) if crate::mod_choice::offered().is_some() => {
-                Some(Action::SwitchMod)
-            }
             (Screen::Options, "ButtonBack") => {
                 self.screen = Screen::Main { single: false };
                 None
