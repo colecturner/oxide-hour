@@ -673,9 +673,19 @@ impl Menus {
         // Where ShockWave is at hand the keyboard options button (which
         // this port greys) is the mod button, showing the mod picked.
         if let Some(mod_now) = mod_now {
+            // The layout parks the button off screen: it comes to the free
+            // spot beside the "retaliation" box.
+            let spot = o.find("Retaliation").map(|i| o.windows[i].rect);
+            let wide = o.find("CheckDoubleClickAttackMove");
+            let wide = wide.map(|i| o.windows[i].rect);
             if let Some(s) = o.state_of(MOD_BUTTON) {
                 s.disabled = false;
+                s.hidden = Some(false);
                 s.text = Some(mod_label(mod_now));
+                if let (Some(row), Some(col)) = (spot, wide) {
+                    s.position = Some([col[0], row[1]]);
+                    s.size = Some([col[2] - col[0], row[3] - row[1]]);
+                }
             }
         }
         if let Some(s) = o.state_of("LabelVersion") {
