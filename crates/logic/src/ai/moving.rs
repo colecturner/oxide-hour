@@ -333,7 +333,11 @@ fn reset_assault_transport_for_command(
 /// `setState` are refused, so the machine keeps its state and goals. The
 /// base commands still do their own bookkeeping (the blocked flags, and
 /// the command source where the original sets it).
-fn locked_into_reinforcement_run(list: &ObjectList, object: usize, module: usize) -> bool {
+pub(super) fn locked_into_reinforcement_run(
+    list: &ObjectList,
+    object: usize,
+    module: usize,
+) -> bool {
     // A Chinook's own `MOVE_TO_AND_EVAC` and `HEAD_OFF_MAP` legs use these
     // states in the port but are the original's ordinary, unlocked ones.
     if ai(list, object, module).chinook.is_some() {

@@ -400,6 +400,37 @@ fn an_order_to_a_transport_in_its_reinforcement_run_is_ignored() {
     });
 }
 
+/// `privateHunt` clears the machine, sets the command source and enters
+/// `AI_HUNT`; the locked machine refuses the clear and the state, so a
+/// team hunt after a team evacuate leaves an airborne transport on its run
+/// (reference/ea-AIUpdate.cpp:3635-3652). Without this a ShockWave
+/// Gattling drone a script evacuated and then told to hunt left its run in
+/// sw7craft s5-air-vs-nuke at 3213.
+#[test]
+fn a_hunt_order_to_a_transport_in_its_reinforcement_run_keeps_the_run() {
+    with_game(Vec::new(), |list, ctx, team| {
+        let hauler = spawn(list, ctx, b"Hauler", team, [100.0, 100.0, 0.0]);
+        let module = ai_module(list, hauler);
+        ai_move_to_and_evacuate(list, ctx, hauler, module, [400.0, 100.0, 0.0], false)
+            .expect("the reinforcement run starts");
+        let draws = ctx.random.state();
+        iron_dunes_logic::ai::hunt::ai_hunt(list, ctx, hauler, module, CommandSource::Script)
+            .expect("the locked transport ignores the hunt");
+        assert!(
+            matches!(state_of(list, hauler), AiStateId::MoveAndEvacuate(_)),
+            "{:?}",
+            state_of(list, hauler)
+        );
+        assert_eq!(machine(list, hauler).goal_position, [400.0, 100.0, 0.0]);
+        assert_eq!(
+            ai_state(list, hauler).last_command_source,
+            CommandSource::Script
+        );
+        // `AIHuntState::onEnter` never runs, so neither does its scan draw.
+        assert_eq!(ctx.random.state(), draws);
+    });
+}
+
 /// `AIFollowPathState::onEnter` fails on an empty path; `AI_IDLE` is the
 /// failure state. The clear still leaves the source and no goal path.
 #[test]

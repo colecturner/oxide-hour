@@ -15,7 +15,9 @@ use super::attack::{
     Step,
 };
 use super::jet::intercept_command;
-use super::moving::{enter_idle, exit_state_to_clear, machine, wake_up_now};
+use super::moving::{
+    enter_idle, exit_state_to_clear, locked_into_reinforcement_run, machine, wake_up_now,
+};
 use super::{ai, ai_mut};
 use crate::death::status_bit;
 use crate::game_logic::is_kind_of;
@@ -238,7 +240,12 @@ fn is_projectile(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -
 
 /// The machine cleared and the state's `onEnter`: the first scan comes at a
 /// random time within the rate, and the sub-machine's default state is its
-/// attack, which has no goal and so ends at once.
+/// attack, which has no goal and so ends at once. While
+/// `AIMoveAndEvacuateState` or `AIMoveAndDeleteState` has the machine locked,
+/// `privateHunt`'s and `privateAttackArea`'s `clear` and `setState` are
+/// refused (`StateMachine.cpp:354-361, 545-552`) and only the command source
+/// is set: an airborne transport a team evacuates keeps its run through a
+/// later team hunt.
 fn enter(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -247,6 +254,10 @@ fn enter(
     source: CommandSource,
     is_area: bool,
 ) -> io::Result<()> {
+    if locked_into_reinforcement_run(list, object, module) {
+        ai_mut(list, object, module).last_command_source = source;
+        return Ok(());
+    }
     exit_state_to_clear(list, ctx, object, module)?;
     let m = machine(list, object, module);
     m.goal_position = [0.0; 3];
