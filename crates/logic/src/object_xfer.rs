@@ -947,6 +947,49 @@ impl ObjectsXfer for ObjectsSnapshot<'_> {
     }
 }
 
+/// The model, shadow, anims and final FX a CreateDebris nugget picked for
+/// a debris object, which retail's `W3DDebrisDraw` keeps on the client.
+fn xfer_debris(
+    xfer: &mut dyn Xfer,
+    debris: &mut Option<Box<crate::object::DebrisArt>>,
+) -> io::Result<()> {
+    let mut has = debris.is_some();
+    xfer.xfer_bool(&mut has)?;
+    if !has {
+        *debris = None;
+        return Ok(());
+    }
+    let d = debris.get_or_insert_with(|| {
+        Box::new(crate::object::DebrisArt {
+            model: Vec::new(),
+            house_colored: false,
+            shadow_type: 0,
+            anims: None,
+            fx_final: None,
+        })
+    });
+    xfer.xfer_ascii_string(&mut d.model)?;
+    xfer.xfer_bool(&mut d.house_colored)?;
+    xfer.xfer_unsigned_int(&mut d.shadow_type)?;
+    let mut has_anims = d.anims.is_some();
+    xfer.xfer_bool(&mut has_anims)?;
+    if has_anims {
+        for anim in d.anims.get_or_insert_with(Default::default) {
+            xfer.xfer_ascii_string(anim)?;
+        }
+    } else {
+        d.anims = None;
+    }
+    let mut fx = d.fx_final.unwrap_or(0);
+    let mut has_fx = d.fx_final.is_some();
+    xfer.xfer_bool(&mut has_fx)?;
+    if has_fx {
+        xfer.xfer_unsigned_int(&mut fx)?;
+    }
+    d.fx_final = has_fx.then_some(fx);
+    Ok(())
+}
+
 /// What the port keeps of an object that `Object::xfer` does not carry
 /// exactly, as one block of the port's own per object in list order.
 pub fn xfer_object_extras(
@@ -954,7 +997,8 @@ pub fn xfer_object_extras(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
 ) -> io::Result<()> {
-    version(xfer, 1)?;
+    // Version 2 adds the debris art a CreateDebris nugget gave the object.
+    let extras_version = version(xfer, 2)?;
     let objects = listed(list);
     let mut count = objects.len() as u32;
     xfer.xfer_unsigned_int(&mut count)?;
@@ -1018,6 +1062,11 @@ pub fn xfer_object_extras(
             let mut trigger = info.trigger;
             xfer_enum(xfer, &mut trigger)?;
             info.trigger = trigger;
+        }
+        if extras_version >= 2 {
+            xfer_debris(xfer, &mut object.debris)?;
+        } else {
+            object.debris = None;
         }
         // Each module's extras, in a block.
         let mut modules = object.modules.len() as u16;
