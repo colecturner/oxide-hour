@@ -10019,6 +10019,50 @@ validation are not ported.
      parameter is gone, along with `follow_attacking`,
      `attack_move_attacking` and `early_jet_end`. The doc comment cites the
      retail source.
+341. A shockwaved object keeps STUNNED_FLAILING and STUNNED in its model
+     conditions. Retail's `Object::attemptDamage` sets STUNNED_FLAILING on a
+     shockwaved object (reference/ea-Object.cpp:1858),
+     `PhysicsUpdate::update` clears STUNNED on stun relief
+     (ea-PhysicsUpdate.cpp:704-705), and swaps STUNNED_FLAILING for STUNNED
+     when a stunned object hits the ground (:789-794). The port never kept
+     these. In g6-airforce-6ffa, parachute 19931 carrying ranger 19930 was
+     shockwaved at 42326; the changed model condition makes
+     `OpenContain::update`'s `monitorConditionChanges` call
+     `redeployOccupants`, which first puts the rider at the chute's
+     position, so `positionRider` measures its offset from there and the
+     rounding of `(theirs - them)` changes: the rider's z was 1 ulp low
+     (42DAE18D against retail's 42DAE18E). `apply_shockwave` now sets
+     STUNNED_FLAILING and `update` applies the other two (the flags are
+     applied after the module borrow ends; retail clears STUNNED before the
+     landing check, and the check needs IS_STUNNED, which relief has already
+     cleared, so the order is the same). Tests: shockwave_source (the
+     shockwaved target flails) and pool_physics (landing turns the flail
+     into STUNNED, relief clears it). g6's first divergence moves from 42327
+     to a full match.
+342. A jet keeps a pending waypoint as the append command.
+     `AIUpdateInterface::aiFollowPathAppend` builds an
+     `AICMD_FOLLOW_PATH_APPEND` command that holds only the position and
+     sends it through `aiDoCommand`, so `JetAIUpdate::aiDoCommand` stores it
+     in `m_mostRecentCommand` while the jet may not fly (`!m_allowAirLoco`,
+     a takeoff or a landing). When the jet is airborne and idle it
+     reconstitutes the command and runs it, and only then does
+     `privateFollowPathAppend` decide the path: a moving unit keeps its
+     current goal as the first point, an idle unit gets `[pos]` alone. The
+     port joined the waypoint to the jet's movement when the order arrived
+     and sent the finished `FollowPath` through the jet intercept, so the
+     pending command was the taxi goal followed by the waypoint.
+     `ai_follow_path_append` now goes through `intercept_command` as the new
+     `AiCommand::FollowPathAppend(pos)`, which `jet::do_command` dispatches
+     back, and calls `private_follow_path` (the post-intercept body of
+     `ai_follow_path`) after it. In Golden, MSG_ADD_WAYPOINT orders to
+     stealth fighter 57277 at 127662 and 127675 left retail's pending
+     command at `FOLLOW_PATH_APPEND (3376.23,1688.93)`, run at 127776 on an
+     idle jet with path `[pos]` (onPathDist 34.4 against slowDownDist 87.96,
+     so the jet braked); the port's distance was 287.7 and it accelerated,
+     diverging 57277's position and the draw sequence at 127796. Test:
+     jet_pending_waypoint.rs (a grounded jet given an append order keeps
+     `FollowPathAppend(pos)` pending). Golden's first mismatch moves from
+     127800 to 132300.
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from
