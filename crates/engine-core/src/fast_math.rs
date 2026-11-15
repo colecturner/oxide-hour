@@ -627,8 +627,8 @@ mod memo_tests {
             -0.0,
             1e-30,
             -1e-30,
-            3.141_592_7,
-            -3.141_592_7,
+            std::f32::consts::PI,
+            -std::f32::consts::PI,
             100.0,
             f32::NAN,
         ]);
