@@ -213,6 +213,11 @@ fn choose_local_ip(
         .map_or((std::net::Ipv4Addr::LOCALHOST, true), |ip| (ip, false))
 }
 
+/// The local address `IPEnumeration` would pick first.
+pub fn local_ip() -> std::net::Ipv4Addr {
+    choose_local_ip(probe_local_ip).0
+}
+
 /// The login name: `$USER`, else `%USERNAME%`.
 fn login_name() -> String {
     std::env::var("USER")

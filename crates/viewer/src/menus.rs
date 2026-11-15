@@ -33,15 +33,31 @@ use std::path::PathBuf;
 /// The menus' first image texture id, clear of the shell's and a game's.
 const MENU_TEXTURES: u32 = 0x5000_0000;
 
-/// The options menu's controls this port does not have.
-const OPTIONS_UNAVAILABLE: [&str; 19] = [
+/// The options' check boxes and the `UserPreferences` key each saves
+/// (`saveOptions`: `yes` or `no`).
+const OPTIONS_CHECKS: [(&str, &str); 3] = [
+    ("CheckAlternateMouse", "UseAlternateMouse"),
+    ("Retaliation", "Retaliation"),
+    ("CheckDoubleClickAttackMove", "UseDoubleClickAttackMove"),
+];
+
+/// The windows retail 1.04 never shows in its options menu, though
+/// `OptionsMenu.wnd` has them: the HTTP proxy entry and its label, and
+/// the send delay check box.
+const OPTIONS_NOT_SHOWN: [&str; 3] = [
+    "TextEntryHTTPProxy",
+    "StaticTextHTTPProxy",
+    "CheckSendDelay",
+];
+
+/// The options menu's controls this port does not have (the in-game
+/// options also disable the IP boxes, send delay, firewall refresh,
+/// detail and resolution: `OptionsMenuInit`).
+const OPTIONS_UNAVAILABLE: [&str; 16] = [
     "SliderGamma",
     "ComboBoxDetail",
     "ComboBoxResolution",
     "ComboBoxAntiAliasing",
-    "CheckAlternateMouse",
-    "CheckDoubleClickAttackMove",
-    "Retaliation",
     "CheckLanguageFilter",
     "CheckSendDelay",
     "ButtonFirewallRefresh",
@@ -667,6 +683,20 @@ impl Menus {
                 s.disabled = true;
             }
         }
+        for name in OPTIONS_NOT_SHOWN {
+            if let Some(s) = o.state_of(name) {
+                s.hidden = Some(true);
+            }
+        }
+        // `OptionsMenuInit`: each IP box lists the machine's addresses
+        // (`IPEnumeration`), the preferred one selected, else the first.
+        let ip = crate::setup::lan_shell::local_ip().to_string();
+        for name in ["ComboBoxIP", "ComboBoxOnlineIP"] {
+            if let Some(s) = o.state_of(name) {
+                s.items = vec![(ip.clone(), white)];
+                s.selected = Some(0);
+            }
+        }
         for (name, checked) in checks {
             if let Some(s) = o.state_of(name) {
                 s.checked = checked;
@@ -752,6 +782,15 @@ impl Menus {
             "SliderVoiceVolume",
         ]
         .map(|n| self.slider(n));
+        for (name, key) in OPTIONS_CHECKS {
+            let checked = self
+                .options
+                .as_ref()
+                .and_then(|o| o.find(name).map(|i| o.state[i].checked));
+            if let Some(checked) = checked {
+                self.prefs.set(key, if checked { "yes" } else { "no" });
+            }
+        }
         save_sliders(
             &mut self.prefs,
             &mut self.settings,
@@ -919,6 +958,13 @@ impl Menus {
             }
             "ButtonDefaults" => {
                 self.set_defaults();
+                None
+            }
+            // `GadgetCheckBox`'s click toggles it.
+            _ if OPTIONS_CHECKS.iter().any(|(n, _)| *n == name) => {
+                if let Some(s) = self.options.as_mut().and_then(|o| o.state_of(name)) {
+                    s.checked = !s.checked;
+                }
                 None
             }
             _ => None,
