@@ -3250,12 +3250,34 @@ fn digit_key(code: KeyCode) -> Option<usize> {
 pub enum ShellStep {
     Move(f32, f32),
     Click(f32, f32),
+    /// The left button goes down at a point and stays down.
+    Down(f32, f32),
+    /// The left button comes up at a point.
+    Up(f32, f32),
     Shot(String),
     Quit,
 }
 
-/// `--shell-script`'s file: `PASS move X Y`, `PASS click X Y`,
-/// `PASS shot NAME`, `PASS quit` (`#` starts a comment), sorted by pass.
+/// A script line's step after its time: `move X Y`, `click X Y`, `down X
+/// Y`, `up X Y`, `shot NAME` or `quit`.
+fn script_step(words: &[&str], bad: &dyn Fn() -> String) -> Result<ShellStep, String> {
+    let xy = |i: usize| -> Result<f32, String> {
+        words.get(i).and_then(|v| v.parse().ok()).ok_or_else(bad)
+    };
+    Ok(match words.get(1).copied() {
+        Some("move") => ShellStep::Move(xy(2)?, xy(3)?),
+        Some("click") => ShellStep::Click(xy(2)?, xy(3)?),
+        Some("down") => ShellStep::Down(xy(2)?, xy(3)?),
+        Some("up") => ShellStep::Up(xy(2)?, xy(3)?),
+        Some("shot") => ShellStep::Shot(words.get(2).ok_or_else(bad)?.to_string()),
+        Some("quit") => ShellStep::Quit,
+        _ => return Err(bad()),
+    })
+}
+
+/// `--shell-script`'s file: `PASS move X Y`, `PASS click X Y`, `PASS
+/// down X Y`, `PASS up X Y`, `PASS shot NAME`, `PASS quit` (`#` starts a
+/// comment), sorted by pass.
 pub fn parse_shell_script(text: &str) -> Result<Vec<(u32, ShellStep)>, String> {
     let mut steps = Vec::new();
     for line in text.lines() {
@@ -3266,17 +3288,7 @@ pub fn parse_shell_script(text: &str) -> Result<Vec<(u32, ShellStep)>, String> {
         }
         let bad = || format!("bad shell script line: {line}");
         let pass: u32 = words[0].parse().map_err(|_| bad())?;
-        let xy = |i: usize| -> Result<f32, String> {
-            words.get(i).and_then(|v| v.parse().ok()).ok_or_else(bad)
-        };
-        let step = match words.get(1).copied() {
-            Some("move") => ShellStep::Move(xy(2)?, xy(3)?),
-            Some("click") => ShellStep::Click(xy(2)?, xy(3)?),
-            Some("shot") => ShellStep::Shot(words.get(2).ok_or_else(bad)?.to_string()),
-            Some("quit") => ShellStep::Quit,
-            _ => return Err(bad()),
-        };
-        steps.push((pass, step));
+        steps.push((pass, script_step(&words, &bad)?));
     }
     steps.sort_by_key(|(p, _)| *p);
     Ok(steps)
@@ -3306,16 +3318,7 @@ pub fn parse_game_script(text: &str) -> Result<Vec<GameStep>, String> {
             Some((f, r)) => (f.parse().map_err(|_| bad())?, r.parse().map_err(|_| bad())?),
             None => (words[0].parse().map_err(|_| bad())?, 0),
         };
-        let xy = |i: usize| -> Result<f32, String> {
-            words.get(i).and_then(|v| v.parse().ok()).ok_or_else(bad)
-        };
-        let step = match words.get(1).copied() {
-            Some("move") => ShellStep::Move(xy(2)?, xy(3)?),
-            Some("click") => ShellStep::Click(xy(2)?, xy(3)?),
-            Some("shot") => ShellStep::Shot(words.get(2).ok_or_else(bad)?.to_string()),
-            Some("quit") => ShellStep::Quit,
-            _ => return Err(bad()),
-        };
+        let step = script_step(&words, &bad)?;
         steps.push(GameStep {
             frame,
             redraws,
@@ -4018,6 +4021,51 @@ impl App {
             || !self.game_script.is_empty()
     }
 
+    /// The left button goes down (`pressed`) or up over the open menus.
+    fn menus_button(&mut self, pressed: bool, event_loop: &ActiveEventLoop) {
+        let Some((w, h)) = self.renderer.as_ref().map(|r| r.size()) else {
+            return;
+        };
+        let (w, h) = (w as f32, h as f32);
+        let event = if pressed {
+            if self.menus.clicks(self.cursor, w, h) {
+                self.ui_sound("GUIClick");
+            }
+            self.menus.mouse_down(self.cursor, w, h)
+        } else {
+            self.menus.mouse_up(self.cursor, w, h)
+        };
+        self.menu_event(event, event_loop);
+    }
+
+    /// The left button goes down (`pressed`) or up over the shell.
+    fn setup_button(&mut self, pressed: bool, event_loop: &ActiveEventLoop) {
+        let size = self.renderer.as_ref().map(|r| r.size());
+        if let (Some(setup), Some((w, h))) = (&mut self.setup, size) {
+            let (w, h) = (w as f32, h as f32);
+            let action = if pressed {
+                setup.mouse_down(self.cursor, w, h)
+            } else {
+                setup.mouse_up(self.cursor, w, h)
+            };
+            self.setup_action(action, event_loop);
+        }
+    }
+
+    /// The mouse moved over the menus or the shell: a held push button it
+    /// left comes up.
+    fn track_buttons(&mut self) {
+        let Some((w, h)) = self.renderer.as_ref().map(|r| r.size()) else {
+            return;
+        };
+        let (w, h) = (w as f32, h as f32);
+        if self.menus.is_open() {
+            self.menus.drag(self.cursor, w, h);
+        } else if let Some(setup) = self.setup.as_mut().filter(|_| self.camera.is_none()) {
+            setup.mouse_moved(self.cursor, w, h);
+        }
+    }
+
     /// `--shell-script`'s steps due at this shell redraw: the cursor
     /// moved, a left click (as the window's own goes to the menus or the
     /// shell), a picture saved by the redraw, the end.
@@ -4044,7 +4092,20 @@ impl App {
             let (_, step) = self.shell_script.remove(0);
             let size = self.renderer.as_ref().map(|r| r.size());
             match step {
-                ShellStep::Move(x, y) => self.cursor = [x, y],
+                ShellStep::Move(x, y) => {
+                    self.cursor = [x, y];
+                    self.track_buttons();
+                }
+                ShellStep::Down(x, y) | ShellStep::Up(x, y) => {
+                    self.cursor = [x, y];
+                    self.track_buttons();
+                    let pressed = matches!(step, ShellStep::Down(..));
+                    if self.menus.is_open() {
+                        self.menus_button(pressed, event_loop);
+                    } else {
+                        self.setup_button(pressed, event_loop);
+                    }
+                }
                 ShellStep::Click(x, y) => {
                     self.cursor = [x, y];
                     let Some((w, h)) = size else { continue };
@@ -4100,7 +4161,26 @@ impl App {
             match step.step {
                 ShellStep::Move(x, y) => {
                     self.cursor = [x, y];
-                    self.mouse_moved();
+                    if self.menus.is_open() {
+                        self.track_buttons();
+                    } else {
+                        self.mouse_moved();
+                    }
+                }
+                ShellStep::Down(x, y) | ShellStep::Up(x, y) => {
+                    let pressed = matches!(step.step, ShellStep::Down(..));
+                    self.cursor = [x, y];
+                    if self.menus.is_open() {
+                        self.track_buttons();
+                        self.menus_button(pressed, event_loop);
+                    } else {
+                        self.mouse_moved();
+                        if pressed {
+                            self.left_down();
+                        } else {
+                            self.left_up();
+                        }
+                    }
                 }
                 ShellStep::Click(x, y) => {
                     self.cursor = [x, y];
@@ -7381,6 +7461,12 @@ impl ApplicationHandler for App {
                     }
                     return;
                 }
+                if self.camera.is_none() {
+                    let size = self.renderer.as_ref().map(|r| r.size());
+                    if let (Some(setup), Some((w, h))) = (&mut self.setup, size) {
+                        setup.mouse_moved(self.cursor, w as f32, h as f32);
+                    }
+                }
                 self.mouse_moved();
             }
             // The menus are modal: they take the mouse and the keys.
@@ -7389,17 +7475,7 @@ impl ApplicationHandler for App {
                 button: MouseButton::Left,
                 ..
             } if self.menus.is_open() && !self.scripted() => {
-                let size = self.renderer.as_ref().map(|r| r.size());
-                match (state, size) {
-                    (ElementState::Pressed, Some((w, h))) => {
-                        if self.menus.clicks(self.cursor, w as f32, h as f32) {
-                            self.ui_sound("GUIClick");
-                        }
-                        let event = self.menus.click(self.cursor, w as f32, h as f32);
-                        self.menu_event(event, event_loop);
-                    }
-                    _ => self.menus.release(),
-                }
+                self.menus_button(state == ElementState::Pressed, event_loop);
             }
             WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. }
                 if self.menus.is_open() => {}
@@ -7425,15 +7501,11 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::MouseInput {
-                state: ElementState::Pressed,
+                state,
                 button: MouseButton::Left,
                 ..
             } if self.setup.is_some() && self.camera.is_none() && !self.scripted() => {
-                let size = self.renderer.as_ref().map(|r| r.size());
-                if let (Some(setup), Some((w, h))) = (&mut self.setup, size) {
-                    let action = setup.click(self.cursor, w as f32, h as f32);
-                    self.setup_action(action, event_loop);
-                }
+                self.setup_button(state == ElementState::Pressed, event_loop);
             }
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,

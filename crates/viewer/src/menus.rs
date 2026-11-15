@@ -825,7 +825,14 @@ impl Menus {
     /// topmost layout, which clicks (`GadgetPushButton`'s `GWM_LEFT_DOWN`
     /// plays `GUIClick`).
     pub fn clicks(&self, p: [f32; 2], w: f32, h: f32) -> bool {
-        let top = if let Some(popup) = &self.popup {
+        let top = self.top();
+        top.and_then(|l| l.hit(p, w, h))
+            .is_some_and(|(i, _)| top.is_some_and(|l| l.windows[i].kind == "PUSHBUTTON"))
+    }
+
+    /// The topmost layout, the one that takes the mouse.
+    fn top(&self) -> Option<&Layout> {
+        if let Some(popup) = &self.popup {
             Some(&popup.layout)
         } else if let Some(m) = &self.save_menu {
             Some(&m.layout)
@@ -835,9 +842,47 @@ impl Menus {
             self.quit_menu.as_ref()
         } else {
             None
-        };
-        top.and_then(|l| l.hit(p, w, h))
-            .is_some_and(|(i, _)| top.is_some_and(|l| l.windows[i].kind == "PUSHBUTTON"))
+        }
+    }
+
+    fn top_mut(&mut self) -> Option<&mut Layout> {
+        if let Some(popup) = &mut self.popup {
+            Some(&mut popup.layout)
+        } else if let Some(m) = &mut self.save_menu {
+            Some(&mut m.layout)
+        } else if self.options_open {
+            self.options.as_mut()
+        } else if self.quit_open {
+            self.quit_menu.as_mut()
+        } else {
+            None
+        }
+    }
+
+    /// The left button goes down at `p`: a push button that clicks as it
+    /// comes up (`GadgetPushButtonInput`) only goes down; anything else
+    /// takes the click now.
+    pub fn mouse_down(&mut self, p: [f32; 2], w: f32, h: f32) -> Option<Event> {
+        let held = self.top().is_some_and(|l| {
+            l.hit(p, w, h)
+                .is_some_and(|(i, row)| row.is_none() && l.clicks_on_release(i))
+        });
+        if !held {
+            return self.click(p, w, h);
+        }
+        if let Some(options) = self.options.as_mut().filter(|_| self.options_open) {
+            options.open = None;
+        }
+        self.top_mut()?.push_down(p, w, h);
+        None
+    }
+
+    /// The left button comes up at `p`: a slider is let go, and the held
+    /// push button clicks when the mouse is still on it.
+    pub fn mouse_up(&mut self, p: [f32; 2], w: f32, h: f32) -> Option<Event> {
+        self.dragging = None;
+        self.top_mut()?.push_up(p, w, h)?;
+        self.click(p, w, h)
     }
 
     /// A left click: the topmost layout's `GBM_SELECTED` (or a slider's
@@ -991,6 +1036,10 @@ impl Menus {
 
     /// The mouse moves with a slider held: `GSM_SLIDER_TRACK`.
     pub fn drag(&mut self, p: [f32; 2], w: f32, h: f32) {
+        // A held push button the mouse left comes up without clicking.
+        if let Some(top) = self.top_mut() {
+            top.track(p, w, h);
+        }
         let (Some(i), Some(o)) = (self.dragging, &mut self.options) else {
             return;
         };

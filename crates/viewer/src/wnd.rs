@@ -48,6 +48,11 @@ pub struct Window {
     /// `SEE_THRU`: the window draws nothing of its own (`winDrawWindow`
     /// skips its draw function), its children still draw.
     pub see_thru: bool,
+    /// `ON_MOUSE_DOWN`: a push button sends `GBM_SELECTED` as it goes down
+    /// (`buttonTriggersOnMouseDown`), not as it comes up.
+    pub on_mouse_down: bool,
+    /// `CHECK_LIKE`: a push button with two states, flipped as it goes down.
+    pub check_like: bool,
     /// `TEXT`: a string label (or the text itself).
     pub text: String,
     /// `TEXTCOLOR`'s `ENABLED`, `DISABLED` and `HILITE` colours.
@@ -219,6 +224,8 @@ pub fn parse(text: &str) -> Vec<Window> {
             w.image_status = flags.contains(&"IMAGE");
             w.hidden = flags.contains(&"HIDDEN");
             w.see_thru = flags.contains(&"SEE_THRU");
+            w.on_mouse_down = flags.contains(&"ON_MOUSE_DOWN");
+            w.check_like = flags.contains(&"CHECK_LIKE");
         } else if let Some(v) = s.strip_prefix("NAME =") {
             let name = quoted(v);
             w.name = name
@@ -333,6 +340,8 @@ pub struct Layout {
     pub state: Vec<State>,
     /// The combo box whose list is down.
     pub open: Option<usize>,
+    /// The push button held down (`WIN_STATE_SELECTED`), drawn pushed.
+    pub pressed: Option<usize>,
 }
 
 /// The text a `TEXT` label shows: a `CATEGORY:Label` is fetched, anything
@@ -444,7 +453,47 @@ impl Layout {
             labels,
             state,
             open: None,
+            pressed: None,
         })
+    }
+
+    /// Whether window `i` is a push button that clicks as it comes up: one
+    /// that `GWM_LEFT_DOWN` only selects (not `ON_MOUSE_DOWN`, not
+    /// `CHECK_LIKE`).
+    pub fn clicks_on_release(&self, i: usize) -> bool {
+        let w = &self.windows[i];
+        w.kind == "PUSHBUTTON" && !w.on_mouse_down && !w.check_like
+    }
+
+    /// `GadgetPushButtonInput`'s `GWM_LEFT_DOWN` at `p`: a push button
+    /// under it goes down (`WIN_STATE_SELECTED`). Returns it.
+    pub fn push_down(&mut self, p: [f32; 2], width: f32, height: f32) -> Option<usize> {
+        self.pressed = None;
+        let (i, _) = self.hit(p, width, height)?;
+        let w = &self.windows[i];
+        (w.kind == "PUSHBUTTON" && !w.check_like).then(|| {
+            self.pressed = Some(i);
+            i
+        })
+    }
+
+    /// The mouse moved to `p`: `GWM_MOUSE_LEAVING` clears a held push
+    /// button's selection once the mouse is off it, and coming back does
+    /// not select it again.
+    pub fn track(&mut self, p: [f32; 2], width: f32, height: f32) {
+        if let Some(i) = self.pressed {
+            if self.hit(p, width, height).map(|(j, _)| j) != Some(i) {
+                self.pressed = None;
+            }
+        }
+    }
+
+    /// `GWM_LEFT_UP` at `p`: the held push button comes up, and is
+    /// returned when the mouse is still on it (its `GBM_SELECTED`, unless
+    /// it sent that going down).
+    pub fn push_up(&mut self, p: [f32; 2], width: f32, height: f32) -> Option<usize> {
+        let i = self.pressed.take()?;
+        (self.hit(p, width, height).map(|(j, _)| j) == Some(i)).then_some(i)
     }
 
     /// The first image of the window's `ENABLEDDRAWDATA`.
@@ -680,6 +729,52 @@ impl Layout {
         true
     }
 
+    /// `W3DGadgetPushButtonImageDraw` (and `W3DGadgetPushButtonDraw`
+    /// without `IMAGE`) for push button `i` in state `which` (disabled,
+    /// hilited or enabled), `selected` when held or on.
+    ///
+    /// With `IMAGE` and a middle enabled image (entry 5), the three pieces
+    /// of the state's list: left 0, right 6, middle 5, or 1, 4 and 3 when
+    /// selected. Otherwise the one image or colour: the state's entry 0,
+    /// or entry 1 when selected, where an enabled button that is selected
+    /// but not hilited takes the hilite list's entry 1
+    /// (`W3DGadgetPushButtonImageDrawOne`; the colour draw uses the
+    /// enabled list's).
+    fn push_button(
+        &self,
+        frame: &mut HudFrame,
+        i: usize,
+        which: usize,
+        selected: bool,
+        r: [f32; 4],
+    ) {
+        let w = &self.windows[i];
+        let pick = |k: usize| {
+            if w.draw[k].is_empty() {
+                &w.draw[ENABLED]
+            } else {
+                &w.draw[k]
+            }
+        };
+        let list = pick(which);
+        let three = w.image_status && self.image(w.draw[ENABLED].get(5)).is_some();
+        if three {
+            let pieces = if selected { [1, 4, 3] } else { [0, 6, 5] };
+            // A state without its selected pieces draws its plain ones.
+            if self.three(frame, list, pieces, r) || self.three(frame, list, [0, 6, 5], r) {
+                return;
+            }
+        }
+        let entry = match (selected, which) {
+            (false, _) => list.first(),
+            (true, ENABLED) if w.image_status => pick(HILITE).get(1),
+            (true, _) => list.get(1),
+        };
+        // A selected state with no entry of its own draws its plain one.
+        let entry = entry.or(list.first());
+        self.plain(frame, entry, w.image_status, r);
+    }
+
     /// A slider's value from a click at `x` across its rectangle.
     pub fn slider_value_at(&self, i: usize, x: f32, width: f32, height: f32) -> i32 {
         let [lo, hi] = self.windows[i].slider;
@@ -823,7 +918,22 @@ impl Layout {
                 continue;
             }
             match w.kind.as_str() {
-                "PUSHBUTTON" | "RADIOBUTTON" => {
+                "PUSHBUTTON" => {
+                    // `WIN_STATE_SELECTED`: held down, or a `CHECK_LIKE`
+                    // button that is on.
+                    let selected = self.pressed == Some(i) || (w.check_like && s.checked);
+                    self.push_button(frame, i, which, selected, r);
+                    self.text(
+                        frame,
+                        i,
+                        r,
+                        &label.replace('&', ""),
+                        text_colour,
+                        true,
+                        width,
+                    );
+                }
+                "RADIOBUTTON" => {
                     // Image 5 is the middle: three pieces (0, 6, 5), else
                     // the one image.
                     if !(w.image_status && self.three(frame, list, [0, 6, 5], r)) {
@@ -1037,6 +1147,95 @@ mod tests {
   ENDALLCHILDREN
 END
 ";
+
+    /// `SCRIPT`'s layout with its button shown, at 800 by 600: the button
+    /// covers 100..300 by 50..80.
+    fn button_layout() -> Layout {
+        let mut windows = parse(SCRIPT);
+        windows[1].hidden = false;
+        let n = windows.len();
+        Layout {
+            windows,
+            labels: vec![String::new(); n],
+            state: vec![State::default(); n],
+            ..Layout::default()
+        }
+    }
+
+    const ON: [f32; 2] = [150.0, 60.0];
+    const OFF: [f32; 2] = [50.0, 300.0];
+
+    #[test]
+    fn a_push_button_is_selected_while_held_and_clicks_as_it_comes_up_on_it() {
+        let mut l = button_layout();
+        assert!(l.clicks_on_release(1));
+        // Down on it: selected, nothing sent yet.
+        assert_eq!(l.push_down(ON, 800.0, 600.0), Some(1));
+        assert_eq!(l.pressed, Some(1));
+        // Moving about on it keeps it down.
+        l.track([290.0, 75.0], 800.0, 600.0);
+        assert_eq!(l.pressed, Some(1));
+        // Up on it: `GBM_SELECTED`, and it is up again.
+        assert_eq!(l.push_up([290.0, 75.0], 800.0, 600.0), Some(1));
+        assert_eq!(l.pressed, None);
+    }
+
+    #[test]
+    fn a_held_push_button_the_mouse_leaves_comes_up_and_does_not_click() {
+        let mut l = button_layout();
+        l.push_down(ON, 800.0, 600.0);
+        // `GWM_MOUSE_LEAVING` clears the selection.
+        l.track(OFF, 800.0, 600.0);
+        assert_eq!(l.pressed, None);
+        // Coming back hilites it but does not select it again.
+        l.track(ON, 800.0, 600.0);
+        assert_eq!(l.pressed, None);
+        // So the up on it is not meant for it.
+        assert_eq!(l.push_up(ON, 800.0, 600.0), None);
+    }
+
+    #[test]
+    fn an_up_off_the_held_button_does_not_click() {
+        let mut l = button_layout();
+        l.push_down(ON, 800.0, 600.0);
+        assert_eq!(l.push_up(OFF, 800.0, 600.0), None);
+        assert_eq!(l.pressed, None);
+        // A down off every button holds nothing.
+        assert_eq!(l.push_down(OFF, 800.0, 600.0), None);
+        assert_eq!(l.pressed, None);
+    }
+
+    #[test]
+    fn mouse_down_and_check_like_buttons_do_not_wait_for_the_up() {
+        let mut l = button_layout();
+        l.windows[1].on_mouse_down = true;
+        assert!(!l.clicks_on_release(1));
+        // It still shows pushed while held.
+        assert_eq!(l.push_down(ON, 800.0, 600.0), Some(1));
+        l.windows[1].on_mouse_down = false;
+        l.windows[1].check_like = true;
+        assert!(!l.clicks_on_release(1));
+        // A check-like button's down flips its check instead.
+        assert_eq!(l.push_down(ON, 800.0, 600.0), None);
+    }
+
+    #[test]
+    fn a_disabled_button_is_not_held() {
+        let mut l = button_layout();
+        l.state[1].disabled = true;
+        assert_eq!(l.push_down(ON, 800.0, 600.0), None);
+    }
+
+    #[test]
+    fn the_status_names_on_mouse_down_and_check_like() {
+        let script = SCRIPT.replace(
+            "STATUS = ENABLED+HIDDEN+IMAGE;",
+            "STATUS = ENABLED+IMAGE+ON_MOUSE_DOWN+CHECK_LIKE;",
+        );
+        let w = parse(&script);
+        assert!(w[1].on_mouse_down && w[1].check_like);
+        assert!(!parse(SCRIPT)[1].on_mouse_down);
+    }
 
     #[test]
     fn the_script_gives_names_parents_states_and_draw_data() {

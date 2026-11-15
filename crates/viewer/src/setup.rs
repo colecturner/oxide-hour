@@ -1314,9 +1314,47 @@ impl Setup {
         self.seed = self.fixed_seed.unwrap_or_else(tick_count);
     }
 
-    /// A left click at `p` on a `w` by `h` window: the gadget's
-    /// `GBM_SELECTED`, `GCM_SELECTED` or `GSM_SLIDER_TRACK` as the menus'
-    /// system callbacks take them.
+    /// The left button goes down at `p`. A push button that clicks as it
+    /// comes up (all of the shell's) only goes down, with `GWM_LEFT_DOWN`'s
+    /// `GUIClick`; any other gadget takes the click now.
+    pub fn mouse_down(&mut self, p: [f32; 2], w: f32, h: f32) -> Option<Action> {
+        if self.starting || self.message.is_some() {
+            return self.click(p, w, h);
+        }
+        self.sync();
+        let held = self.layout().is_some_and(|l| {
+            l.hit(p, w, h)
+                .is_some_and(|(i, row)| row.is_none() && l.clicks_on_release(i))
+        });
+        if !held {
+            return self.click(p, w, h);
+        }
+        self.sounds.push(ShellSound::Play(b"GUIClick".to_vec()));
+        let layout = self.layout_mut()?;
+        // Clicking off an open combo box's list closes it.
+        layout.open = None;
+        layout.push_down(p, w, h);
+        None
+    }
+
+    /// The left button comes up at `p`: the held push button's
+    /// `GBM_SELECTED` when the mouse is still on it.
+    pub fn mouse_up(&mut self, p: [f32; 2], w: f32, h: f32) -> Option<Action> {
+        self.layout_mut()?.push_up(p, w, h)?;
+        self.select(p, w, h, false)
+    }
+
+    /// The mouse moved to `p`: a held push button the mouse left comes up
+    /// without clicking.
+    pub fn mouse_moved(&mut self, p: [f32; 2], w: f32, h: f32) {
+        if let Some(layout) = self.layout_mut() {
+            layout.track(p, w, h);
+        }
+    }
+
+    /// A left click at `p` on a `w` by `h` window, down and up at once: the
+    /// gadget's `GBM_SELECTED`, `GCM_SELECTED` or `GSM_SLIDER_TRACK` as the
+    /// menus' system callbacks take them.
     pub fn click(&mut self, p: [f32; 2], w: f32, h: f32) -> Option<Action> {
         if self.starting {
             return None;
@@ -1325,6 +1363,15 @@ impl Setup {
             return None;
         }
         self.sync();
+        self.select(p, w, h, true)
+    }
+
+    /// The gadget under `p` is selected; `sound` plays the click a push
+    /// button or a combo box makes going down.
+    fn select(&mut self, p: [f32; 2], w: f32, h: f32, sound: bool) -> Option<Action> {
+        if self.starting || self.message.is_some() {
+            return None;
+        }
         // A push button clicks as it goes down, a combo box as it opens or
         // closes; a row of its list is silent (no `audioFeedback`).
         let click = self.layout().and_then(|l| {
@@ -1332,7 +1379,7 @@ impl Setup {
             let kind = l.windows[i].kind.as_str();
             (kind == "PUSHBUTTON" || (kind == "COMBOBOX" && row.is_none())).then_some(())
         });
-        if click.is_some() {
+        if sound && click.is_some() {
             self.sounds.push(ShellSound::Play(b"GUIClick".to_vec()));
         }
         let layout = self.layout_mut()?;
