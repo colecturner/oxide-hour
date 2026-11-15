@@ -169,6 +169,12 @@ pub struct PlayArgs {
     /// (tools/retail_shell_screenshots.sh's script, whose passes are
     /// retail's main loop passes).
     pub shell_script: Vec<(u32, ShellStep)>,
+    /// `--game-script <file>`: a game (a `--replay`'s) driven as a person
+    /// would: each step a logic frame and a count of redraws after it,
+    /// so menus that pause the game still get their clicks and pictures
+    /// (tools/retail_shell_screenshots.sh's script with PLAYER_VIEW=1
+    /// drives retail the same way).
+    pub game_script: Vec<GameStep>,
     /// `--record <file.mp4>`: the window's frames piped to ffmpeg, one a
     /// logic frame (the logic waits for each), as `--audio-wav` records
     /// one logic frame of sound per frame.
@@ -464,6 +470,9 @@ struct Shared {
     shell_sounds: Mutex<Vec<crate::setup::ShellSound>>,
     /// While the game can be saved, the save menu's default description.
     save_description: Mutex<Option<String>>,
+    /// The game is a replay or a LAN game (`isInReplayGame()`,
+    /// `isInMultiplayerGame()`): its quit menu is `QuitNoSave.wnd`.
+    no_save_quit: Mutex<bool>,
     /// The save menu's save, for the logic thread to make: the file and
     /// the description.
     save_request: Mutex<Option<(PathBuf, String)>>,
@@ -2114,6 +2123,7 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
                     None => ViewHook(logic_view),
                 });
             }
+            *lock(&shared.no_save_quit) = args.replay.is_some() || args.lan.is_some();
             *lock(&shared.save_description) = Some(save_description(
                 args,
                 &mut fs,
@@ -2851,6 +2861,49 @@ pub fn parse_shell_script(text: &str) -> Result<Vec<(u32, ShellStep)>, String> {
     Ok(steps)
 }
 
+/// A step of `--game-script`: at logic frame `frame`, `redraws` redraws
+/// on.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GameStep {
+    pub frame: u32,
+    pub redraws: u32,
+    pub step: ShellStep,
+}
+
+/// `--game-script`'s file: `FRAME[+REDRAWS] move X Y`, `... click X Y`,
+/// `... shot NAME`, `... quit` (`#` starts a comment), in order.
+pub fn parse_game_script(text: &str) -> Result<Vec<GameStep>, String> {
+    let mut steps = Vec::new();
+    for line in text.lines() {
+        let line = line.split('#').next().unwrap_or("");
+        let words: Vec<&str> = line.split_whitespace().collect();
+        if words.is_empty() {
+            continue;
+        }
+        let bad = || format!("bad game script line: {line}");
+        let (frame, redraws) = match words[0].split_once('+') {
+            Some((f, r)) => (f.parse().map_err(|_| bad())?, r.parse().map_err(|_| bad())?),
+            None => (words[0].parse().map_err(|_| bad())?, 0),
+        };
+        let xy = |i: usize| -> Result<f32, String> {
+            words.get(i).and_then(|v| v.parse().ok()).ok_or_else(bad)
+        };
+        let step = match words.get(1).copied() {
+            Some("move") => ShellStep::Move(xy(2)?, xy(3)?),
+            Some("click") => ShellStep::Click(xy(2)?, xy(3)?),
+            Some("shot") => ShellStep::Shot(words.get(2).ok_or_else(bad)?.to_string()),
+            Some("quit") => ShellStep::Quit,
+            _ => return Err(bad()),
+        };
+        steps.push(GameStep {
+            frame,
+            redraws,
+            step,
+        });
+    }
+    Ok(steps)
+}
+
 /// `name.png` -> `name-<suffix>.png`.
 fn suffixed(path: &Path, suffix: &str) -> PathBuf {
     let stem = path
@@ -2964,6 +3017,10 @@ struct App {
     /// and the picture the next shell redraw saves.
     shell_script: Vec<(u32, ShellStep)>,
     shell_pass: u32,
+    /// `--game-script`'s steps still to come, and the redraws since the
+    /// next one's frame was reached.
+    game_script: Vec<GameStep>,
+    game_redraws: u32,
     shell_capture: Option<PathBuf>,
     /// `--debug-kill-enemy` under the shell has come back for a second
     /// game, as a player leaving the score screen does.
@@ -3525,7 +3582,10 @@ impl App {
 
     /// A script drives the mouse, not the person.
     fn scripted(&self) -> bool {
-        self.autotest.is_some() || self.game.is_some() || !self.shell_script.is_empty()
+        self.autotest.is_some()
+            || self.game.is_some()
+            || !self.shell_script.is_empty()
+            || !self.game_script.is_empty()
     }
 
     /// `--shell-script`'s steps due at this shell redraw: the cursor
@@ -3585,6 +3645,63 @@ impl App {
         }
     }
 
+    /// `--game-script`'s steps due at this redraw of a game: once the
+    /// logic has drawn a step's frame, its redraws are counted (they go
+    /// on while a menu pauses the game), and at the step's count it runs:
+    /// the cursor moved, a left click as the window's own goes (to the
+    /// menus while they are up, else to the HUD and the world), a picture
+    /// saved by this redraw, the end.
+    fn game_script_step(&mut self, event_loop: &ActiveEventLoop) {
+        if self.camera.is_none() {
+            return;
+        }
+        let frame = self.latest.as_ref().map_or(0, |l| l.frame);
+        while let Some(step) = self.game_script.first() {
+            if frame < step.frame {
+                self.game_redraws = 0;
+                return;
+            }
+            if self.game_redraws < step.redraws {
+                self.game_redraws += 1;
+                return;
+            }
+            let step = self.game_script.remove(0);
+            self.game_redraws = 0;
+            match step.step {
+                ShellStep::Move(x, y) => {
+                    self.cursor = [x, y];
+                    self.mouse_moved();
+                }
+                ShellStep::Click(x, y) => {
+                    self.cursor = [x, y];
+                    let size = self.renderer.as_ref().map(|r| r.size());
+                    if self.menus.is_open() {
+                        let Some((w, h)) = size else { continue };
+                        if self.menus.clicks(self.cursor, w as f32, h as f32) {
+                            self.ui_sound("GUIClick");
+                        }
+                        let event = self.menus.click(self.cursor, w as f32, h as f32);
+                        self.menu_event(event, event_loop);
+                        self.menus.release();
+                    } else {
+                        self.click_at([x, y]);
+                    }
+                }
+                ShellStep::Shot(name) => {
+                    let path = self.screenshot.clone().unwrap_or_default();
+                    self.capture = Some(suffixed(&path, &name));
+                    // One picture a redraw.
+                    return;
+                }
+                ShellStep::Quit => {
+                    lock(&self.shared.control).quit = true;
+                    event_loop.exit();
+                    return;
+                }
+            }
+        }
+    }
+
     fn send(&self, message: GameMessage) {
         lock(&self.shared.orders).push(message);
     }
@@ -3616,6 +3733,30 @@ impl App {
     }
 
     /// What the bar has under `px`.
+    /// The control bar's small button under `px` (`ControlBar.wnd`'s
+    /// `ButtonOptions`, `PopupCommunicator`, `ButtonPlaceBeacon` and
+    /// `ButtonIdleWorker`), while the bar shows.
+    fn chrome_button(&self, px: [f32; 2]) -> Option<&'static str> {
+        let latest = self.latest.as_ref()?;
+        if self.script_ui.control_bar_hidden() {
+            return None;
+        }
+        let chrome = latest.chrome.as_ref()?;
+        let (w, h) = self.renderer.as_ref()?.size();
+        [
+            "ButtonOptions",
+            "PopupCommunicator",
+            "ButtonPlaceBeacon",
+            "ButtonIdleWorker",
+        ]
+        .into_iter()
+        .find(|name| {
+            chrome.rect(name, w as f32, h as f32).is_some_and(|r| {
+                px[0] >= r[0] && px[0] < r[0] + r[2] && px[1] >= r[1] && px[1] < r[1] + r[3]
+            })
+        })
+    }
+
     fn hud_hit(&self, px: [f32; 2]) -> Option<Hit> {
         self.bar()?;
         controlbar::hit(&self.layout, px)
@@ -4597,6 +4738,16 @@ impl App {
                 _ => self.ui_sound("GUIClick"),
             }
             self.press_generals(hit);
+            return;
+        }
+        if let Some(name) = self.chrome_button(px) {
+            // `ControlBarSystem`'s `GBM_SELECTED` for the bar's small
+            // buttons: the options one `ToggleQuitMenu`s.
+            self.ui_sound("GUIClick");
+            if name == "ButtonOptions" && self.in_game() {
+                let event = self.menus.toggle_quit_menu();
+                self.handle_menu_event(event);
+            }
             return;
         }
         if self.placement.is_none() {
@@ -6038,6 +6189,7 @@ impl App {
         self.menus.save_description = lock(&self.shared.save_description)
             .clone()
             .filter(|_| self.in_game() && self.script_ui.input_enabled);
+        self.menus.set_no_save(*lock(&self.shared.no_save_quit));
         let menus_up = self.menus.is_open();
         let edge = match (
             &self.renderer,
@@ -6581,6 +6733,7 @@ impl ApplicationHandler for App {
             }
             WindowEvent::RedrawRequested => {
                 self.shell_script_step(event_loop);
+                self.game_script_step(event_loop);
                 if let Err(error) = self.redraw() {
                     self.fail(error, event_loop);
                     return;
@@ -6891,6 +7044,7 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         view_pose: Mutex::new(None),
         shell_sounds: Mutex::new(Vec::new()),
         save_description: Mutex::new(None),
+        no_save_quit: Mutex::new(false),
         save_request: Mutex::new(None),
         load_request: Mutex::new(None),
         debug_crcs: Mutex::new(Vec::new()),
@@ -6984,6 +7138,7 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         });
     let generals_shot = args.generals_shot;
     let shell_script = args.shell_script.clone();
+    let game_script = args.game_script.clone();
     let (shot_after, size) = (args.shot_after, args.size);
     let args_autotest = args.autotest.is_some();
     let args_audio = args.audio || args.audio_wav.is_some();
@@ -7169,6 +7324,8 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         setup_shot: 0,
         shell_script,
         shell_pass: 0,
+        game_script,
+        game_redraws: 0,
         shell_capture: None,
         replayed: false,
         views: [None; 8],

@@ -327,7 +327,12 @@ pub enum Event {
 pub struct Menus {
     images: Option<ImageLoader>,
     text: Option<Text>,
+    /// The quit menu `ToggleQuitMenu` shows: `QuitMenu.wnd`, or in a
+    /// multiplayer game or a replay `QuitNoSave.wnd`; the other waits in
+    /// `other_quit_menu`.
     quit_menu: Option<Layout>,
+    other_quit_menu: Option<Layout>,
+    no_save: bool,
     options: Option<Layout>,
     message_box: Option<Layout>,
     quit_message_box: Option<Layout>,
@@ -375,6 +380,7 @@ impl Menus {
                     load(b"Window\\Menus\\MessageBox.wnd"),
                     load(b"Window\\Menus\\QuitMessageBox.wnd"),
                     load(b"Window\\Menus\\PopupSaveLoad.wnd"),
+                    load(b"Window\\Menus\\QuitNoSave.wnd"),
                 ];
                 let defaults = Defaults::load(fs);
                 (Some(images), Some(text), layouts, defaults)
@@ -382,16 +388,18 @@ impl Menus {
             None => (
                 None,
                 None,
-                [None, None, None, None, None],
+                [None, None, None, None, None, None],
                 Defaults::of(&GameData::default()),
             ),
         };
-        let [quit_menu, options, message_box, quit_message_box, save_load] = layouts;
+        let [quit_menu, options, message_box, quit_message_box, save_load, no_save_quit] = layouts;
         let settings = Settings::from_prefs(&prefs, &defaults);
         let mut menus = Self {
             images,
             text,
             quit_menu,
+            other_quit_menu: no_save_quit,
+            no_save: false,
             options,
             message_box,
             quit_message_box,
@@ -516,6 +524,17 @@ impl Menus {
     pub fn enter(&mut self) -> Option<Event> {
         let request = self.save_menu.as_mut()?.key_enter();
         self.save_request(request)
+    }
+
+    /// `ToggleQuitMenu`'s layout: `QuitNoSave.wnd` in a multiplayer game
+    /// or a replay (`isInMultiplayerGame() || isInReplayGame()`), else
+    /// `QuitMenu.wnd`. It changes only while the menu is down.
+    pub fn set_no_save(&mut self, no_save: bool) {
+        if no_save != self.no_save && !self.quit_open {
+            self.no_save = no_save;
+            std::mem::swap(&mut self.quit_menu, &mut self.other_quit_menu);
+            self.init_quit_menu();
+        }
     }
 
     /// `ToggleQuitMenu`: with the options up their back button is pressed;

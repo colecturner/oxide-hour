@@ -134,6 +134,7 @@ and prints each second's peak and RMS level. --live also plays it.
       [--lan-name <name>] [--lan-ip <A.B.C.D>] [--lan-loopback] [--lan-retail]
       [--replay <file.rep> [--replay-selects]] [--screenshot-after <frame>]
       [--size <W>x<H>] [--shell-script <file> --screenshot <file.png>]
+      [--game-script <file> --screenshot <file.png>]
   iron-dunes-viewer play --campaign <USA|GLA|China|CHALLENGE_n>[:<mission>]
       [--general <n>] [--difficulty easy|normal|hard] [options as above]
   iron-dunes-viewer play --list-maps
@@ -198,6 +199,11 @@ a shell redraw: `PASS move X Y`, `PASS click X Y`, `PASS shot NAME`
 (saving --screenshot with -NAME added) and `PASS quit`, the script
 tools/retail_shell_screenshots.sh runs in retail;
 tools/compare_retail.sh --shell compares the two.
+--game-script drives a --replay's game as a person would, a line a step:
+`FRAME[+N] move X Y`, `FRAME[+N] click X Y`, `FRAME[+N] shot NAME` and
+`FRAME[+N] quit`, each run N redraws after logic FRAME is drawn (the
+redraws go on while a menu pauses the game), for the in-game screens
+tools/retail_shell_screenshots.sh shoots with REPLAY and PLAYER_VIEW=1.
 --campaign plays a single player mission of Campaign.ini (the first,
 or the 0-based <mission>) with its map's scripts; a Generals' Challenge
 campaign (CHALLENGE_0..) plays as --general <n> (0-based in
@@ -287,6 +293,7 @@ fn parse_play(args: &[String]) -> Result<play::PlayArgs, String> {
         generals_shot: None,
         setup: args.len() == 1,
         shell_script: Vec::new(),
+        game_script: Vec::new(),
         record: None,
         record_frames: Vec::new(),
         game_setup: iron_dunes_tools::headless::GameSetup::default(),
@@ -377,6 +384,11 @@ fn parse_play(args: &[String]) -> Result<play::PlayArgs, String> {
                 let text = std::fs::read_to_string(value)
                     .map_err(|e| format!("--shell-script {value}: {e}"))?;
                 parsed.shell_script = play::parse_shell_script(&text)?;
+            }
+            "--game-script" => {
+                let text = std::fs::read_to_string(value)
+                    .map_err(|e| format!("--game-script {value}: {e}"))?;
+                parsed.game_script = play::parse_game_script(&text)?;
             }
             _ => return Err(USAGE.into()),
         }

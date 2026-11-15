@@ -25,8 +25,16 @@
 #   SHELL_ARGS   extra command line for the game (e.g. -noshellmap, which
 #                puts BlankWindow.wnd behind the menus in place of the
 #                shell map's 3D scene)
+#   IRON_DUNES_ORACLE_TIMEOUT, IRON_DUNES_ORACLE_STALL  as there (default
+#                900 s, and 180 s without the exe's CPU time moving)
 #   REPLAY       a replay to start with -replay (its end shows the score
 #                screen)
+#   PLAYER_VIEW  1: with REPLAY, watch as the recording's local player
+#                sees a live game (its shroud, scheme and HUD), as
+#                tools/retail_screenshots.sh's PLAYER_VIEW does; the passes
+#                then go on through the game, so a script can open the
+#                in-game screens (the General's powers, diplomacy, the
+#                quit and options menus) and shoot them, paused or not
 #
 # Output: <out dir>/retail-NAME.png. Nothing is written to the
 # installation.
@@ -130,12 +138,32 @@ as --32 "$WORK/cave.s" -o "$WORK/cave.o"
 ld -m elf_i386 -Ttext=0x944120 -o "$WORK/cave.elf" "$WORK/cave.o"
 objcopy -O binary -j .text "$WORK/cave.elf" "$WORK/cave.bin"
 PEXE=generalszh-shell.exe
-python3 -I - "$GAME/$EXE" "$GAME/$PEXE" "$WORK/cave.bin" <<'PY'
+python3 -I - "$GAME/$EXE" "$GAME/$PEXE" "$WORK/cave.bin" "${PLAYER_VIEW:-0}" <<'PY'
 import struct, sys
 src, dst, cave = sys.argv[1], sys.argv[2], open(sys.argv[3], "rb").read()
 exe = bytearray(open(src, "rb").read())
 def at_va(va):
     return va - 0x401000 + 0x1000
+if sys.argv[4] == "1":
+    # startNewGame's `if (m_gameMode == GAME_REPLAY)` branch (the
+    # ReplayObserver as the local player) skipped, as in
+    # tools/retail_screenshots.sh.
+    at = at_va(0x4B9111)
+    if exe[at - 7:at + 2] != bytes.fromhex("83bd9c000000037548"):
+        raise SystemExit("unexpected bytes at the GAME_REPLAY branch (not the rng build?)")
+    exe[at] = 0xEB
+# The minimized-window sleep and draw skip (Win32GameEngine::update's
+# `while (IsIconic(ApplicationHWnd)) Sleep(5)` and W3DDisplay::draw's
+# test), skipped as in tools/retail_screenshots.sh, so a window the
+# desktop minimizes keeps running and drawing.
+at = at_va(0x402FC1)
+if exe[at - 5:at + 6] != bytes.fromhex("50ffd385c00f849b000000"):
+    raise SystemExit("unexpected bytes at Win32GameEngine::update's IsIconic loop")
+exe[at:at + 6] = b"\xe9" + struct.pack("<i", 0x403062 - (0x402FC1 + 5)) + b"\x90"
+at = at_va(0x421990)
+if exe[at - 8:at + 6] != bytes.fromhex("ff158453940085c00f8536060000"):
+    raise SystemExit("unexpected bytes at W3DDisplay::draw's IsIconic test")
+exe[at:at + 6] = b"\x90" * 6
 assert exe[0x208:0x20D] == b".text"
 struct.pack_into("<I", exe, 0x208 + 8, 0x544000)
 # .text writable, for the pass counter in its slack.
@@ -185,11 +213,43 @@ fi
 NSHOTS=$(wc -l < "$WORK/shots.txt")
 cd "$GAME"
 LIMIT=${IRON_DUNES_ORACLE_TIMEOUT:-900}
+STALL=${IRON_DUNES_ORACLE_STALL:-180}
+# The exe's CPU time (utime + stime, in clock ticks) from /proc, found by
+# its process name (comm is the first 15 characters of the exe's name).
+exe_cpu() {
+  local stat comm
+  for stat in /proc/[0-9]*/stat; do
+    comm=$(cut -d' ' -f2 "$stat" 2>/dev/null) || continue
+    if [ "$comm" = "(${PEXE:0:15})" ]; then
+      awk '{ print $14 + $15 }' "$stat" 2>/dev/null && return
+    fi
+  done
+  echo -1
+}
 (
   t=0
-  until [ "$(ls "$U/Screenshots/" 2>/dev/null | grep -c '^sshot_.*\.png$')" -ge "$NSHOTS" ] || [ $t -ge "$LIMIT" ]; do
+  last_cpu=-1
+  still=0
+  until [ "$(ls "$U/Screenshots/" 2>/dev/null | grep -c '^sshot_.*\.png$')" -ge "$NSHOTS" ]; do
+    if [ $t -ge "$LIMIT" ]; then
+      echo "timeout after ${t}s" >&2
+      break
+    fi
     sleep 2
     t=$((t + 2))
+    # A stopped oracle uses no CPU: kill it once its CPU time has not
+    # moved for STALL seconds.
+    cpu=$(exe_cpu)
+    if [ "$cpu" -ge 0 ] && [ "$cpu" = "$last_cpu" ]; then
+      still=$((still + 2))
+      if [ $still -ge "$STALL" ]; then
+        echo "stalled: no CPU time for ${still}s at ${t}s" >&2
+        break
+      fi
+    else
+      still=0
+    fi
+    last_cpu=$cpu
   done
   sleep 5
   wineserver -k
