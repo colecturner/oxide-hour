@@ -3245,6 +3245,29 @@ fn digit_key(code: KeyCode) -> Option<usize> {
     digits.iter().position(|d| *d == code)
 }
 
+/// A push button of the HUD that can be held down.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HudPush {
+    /// `ButtonCommandNN`, which acts as it goes down (`ON_MOUSE_DOWN`).
+    Command(usize),
+    /// A small button of `ControlBar.wnd`'s by name.
+    Chrome(&'static str),
+    /// `ButtonGeneral`, which acts as it comes up.
+    General,
+}
+
+impl HudPush {
+    /// Whether it acts as it comes up: `ControlBar.wnd` gives the command
+    /// buttons, the idle worker's and the beacon's `ON_MOUSE_DOWN`.
+    fn clicks_on_release(self) -> bool {
+        match self {
+            HudPush::Command(_) => false,
+            HudPush::Chrome(name) => !matches!(name, "ButtonIdleWorker" | "ButtonPlaceBeacon"),
+            HudPush::General => true,
+        }
+    }
+}
+
 /// A step of `--shell-script`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ShellStep {
@@ -3489,6 +3512,8 @@ struct App {
     icons: anim2d::Icons,
     /// The mouse moved since the last HUD frame (`m_stillTime`).
     mouse_moved_since_draw: bool,
+    /// The HUD push button held down (`WIN_STATE_SELECTED`).
+    hud_pushed: Option<HudPush>,
     cursors: HashMap<String, Vec<Vec<CustomCursor>>>,
     cursor_shown: Option<(String, usize, usize)>,
     /// The pending target mode's cursors (`CursorName`, `InvalidCursorName`).
@@ -5179,6 +5204,10 @@ impl App {
     /// The placement follows the mouse; anchored, the mouse turns it.
     fn mouse_moved(&mut self) {
         let cursor = self.cursor;
+        // `GWM_MOUSE_LEAVING`: a held button the mouse left comes up.
+        if self.hud_pushed.is_some() && self.hud_push_at(cursor) != self.hud_pushed {
+            self.hud_pushed = None;
+        }
         // The cursor's hint, evaluated by the logic thread.
         let hover = (self.placement.is_none()
             && self.hud_hit(cursor).is_none()
@@ -5320,6 +5349,11 @@ impl App {
                 generals::Hit::Window => {}
                 _ => self.ui_sound("GUIClick"),
             }
+            // `ButtonGeneral` goes down and acts as it comes up.
+            if hit == generals::Hit::Toggle {
+                self.hud_pushed = Some(HudPush::General);
+                return;
+            }
             self.press_generals(hit);
             return;
         }
@@ -5341,21 +5375,13 @@ impl App {
             return;
         }
         if let Some(name) = self.chrome_button(px) {
-            // `ControlBarSystem`'s `GBM_SELECTED` for the bar's small
-            // buttons: the options one `ToggleQuitMenu`s.
+            // `GWM_LEFT_DOWN`: the button goes down with its click; the
+            // `ON_MOUSE_DOWN` ones act now, the others as they come up.
             self.ui_sound("GUIClick");
-            if name == "ButtonOptions" && self.in_game() {
-                let event = self.menus.toggle_quit_menu();
-                self.handle_menu_event(event);
-            }
-            // `ToggleDiplomacy`; `ShowDiplomacy` waits out the quit menu.
-            if name == "PopupCommunicator" && self.in_game() && !self.menus.is_open() {
-                self.diplomacy.toggle();
-            }
-            if name == "ButtonIdleWorker" && self.in_game() {
-                let event = self.menus.hide_quit_menu();
-                self.handle_menu_event(event);
-                self.select_next_idle_worker();
+            let push = HudPush::Chrome(name);
+            self.hud_pushed = Some(push);
+            if !push.clicks_on_release() {
+                self.chrome_action(name);
             }
             return;
         }
@@ -5379,6 +5405,11 @@ impl App {
                     Some(false) => self.ui_sound("GUIClickDisabled"),
                     None => {}
                 }
+                // Held down (shown pushed) until the mouse comes up or
+                // leaves it; a disabled window takes no input.
+                if enabled == Some(true) {
+                    self.hud_pushed = Some(HudPush::Command(i));
+                }
                 self.press_button(i);
             }
             return;
@@ -5390,7 +5421,51 @@ impl App {
         self.drag = Some(px);
     }
 
+    /// `ControlBarSystem`'s `GBM_SELECTED` for the bar's small buttons:
+    /// the options one `ToggleQuitMenu`s.
+    fn chrome_action(&mut self, name: &str) {
+        if name == "ButtonOptions" && self.in_game() {
+            let event = self.menus.toggle_quit_menu();
+            self.handle_menu_event(event);
+        }
+        // `ToggleDiplomacy`; `ShowDiplomacy` waits out the quit menu.
+        if name == "PopupCommunicator" && self.in_game() && !self.menus.is_open() {
+            self.diplomacy.toggle();
+        }
+        if name == "ButtonIdleWorker" && self.in_game() {
+            let event = self.menus.hide_quit_menu();
+            self.handle_menu_event(event);
+            self.select_next_idle_worker();
+        }
+    }
+
+    /// The HUD push button under `px`.
+    fn hud_push_at(&self, px: [f32; 2]) -> Option<HudPush> {
+        if self.generals.hit(px) == Some(generals::Hit::Toggle) {
+            return Some(HudPush::General);
+        }
+        if let Some(name) = self.chrome_button(px) {
+            return Some(HudPush::Chrome(name));
+        }
+        match self.hud_hit(px) {
+            Some(Hit::Button(i)) => Some(HudPush::Command(i)),
+            _ => None,
+        }
+    }
+
     fn left_up(&mut self) {
+        // `GWM_LEFT_UP`: the held button comes up, and one that acts as it
+        // comes up does when the mouse is still on it.
+        if let Some(push) = self.hud_pushed.take() {
+            if push.clicks_on_release() && self.hud_push_at(self.cursor) == Some(push) {
+                match push {
+                    HudPush::Chrome(name) => self.chrome_action(name),
+                    HudPush::General => self.press_generals(generals::Hit::Toggle),
+                    HudPush::Command(_) => {}
+                }
+            }
+            return;
+        }
         if self.placement.as_ref().is_some_and(|p| p.anchor.is_some()) {
             self.place();
             return;
@@ -6318,6 +6393,16 @@ impl App {
         let bar_shown = !self.script_ui.control_bar_hidden();
         let chrome = latest.chrome.clone().filter(|_| bar_shown);
         let [sw, sh] = screen_wh;
+        // `WIN_STATE_HILITED`: the HUD button the mouse is on, while no
+        // menu holds the mouse.
+        let hovering = (self.cursor_inside || self.scripted()) && !self.menus.is_open();
+        let hud_hover = hovering.then(|| self.hud_push_at(self.cursor)).flatten();
+        let bar_hover = hovering.then(|| self.hud_hit(self.cursor)).flatten();
+        let pushed = self.hud_pushed;
+        let command_pushed = match pushed {
+            Some(HudPush::Command(i)) => Some(i),
+            _ => None,
+        };
         if let Some(chrome) = &chrome {
             // `ControlBar.wnd` in its windows' order: the scheme's
             // background parts, the command buttons, the radar, the
@@ -6328,7 +6413,14 @@ impl App {
             self.layout = match &latest.bar {
                 Some(bar) => {
                     let layout = controlbar::layout_in(bar, chrome, sw, sh);
-                    controlbar::draw_in(&mut frame, bar, &layout, chrome);
+                    controlbar::draw_in(
+                        &mut frame,
+                        bar,
+                        &layout,
+                        chrome,
+                        bar_hover,
+                        command_pushed,
+                    );
                     if let Some(timer) = &bar.ocl_timer {
                         self.draw_ocl_timer(&mut frame, chrome, timer, sw, sh);
                     }
@@ -6406,14 +6498,20 @@ impl App {
                 if selected && !queued {
                     controlbar::draw_upgrade_cameos(&mut frame, bar, chrome, sw, sh);
                 }
-                controlbar::draw_queue_in(&mut frame, bar, &self.layout);
+                controlbar::draw_queue_in(&mut frame, bar, &self.layout, Some(chrome), bar_hover);
             }
+            // The small buttons' hilite and selection.
+            let is =
+                |p: Option<HudPush>, name: &str| matches!(p, Some(HudPush::Chrome(n)) if n == name);
+            let look =
+                |name: &str| crate::chrome::Look::enabled(is(hud_hover, name), is(pushed, name));
             chrome.draw_side_buttons(
                 &mut frame,
                 sw,
                 sh,
                 !latest.idle_workers.is_empty(),
                 latest.observer.is_some(),
+                &look,
             );
             chrome.draw_foreground(&mut frame, sw, sh);
             let general_lit = latest
@@ -6421,16 +6519,27 @@ impl App {
                 .as_ref()
                 .is_some_and(|g| self.generals.star.update(g.rank, g.points, latest.frame));
             // `GadgetButtonSetHiliteImage`: the button shows
-            // `GeneralButtonHightlited` while the mouse is over it too.
+            // `GeneralButtonHightlited` while the mouse is over it, and
+            // `GeneralButtonPushed` while it is held.
             let [cx, cy] = self.cursor;
+            let on = |name: &str| {
+                hovering
+                    && chrome
+                        .rect(name, sw, sh)
+                        .is_some_and(|[x, y, w, h]| cx >= x && cx < x + w && cy >= y && cy < y + h)
+            };
             let general_hover = latest
                 .generals
                 .as_ref()
                 .is_some_and(|g| g.purchase.is_some())
-                && chrome
-                    .rect("ButtonGeneral", sw, sh)
-                    .is_some_and(|[x, y, w, h]| cx >= x && cx < x + w && cy >= y && cy < y + h);
-            chrome.draw_top_buttons(&mut frame, sw, sh, general_lit || general_hover);
+                && on("ButtonGeneral");
+            let top_look = |name: &str| match name {
+                "ButtonGeneral" => {
+                    crate::chrome::Look::enabled(general_hover, pushed == Some(HudPush::General))
+                }
+                _ => crate::chrome::Look::enabled(on(name), false),
+            };
+            chrome.draw_top_buttons(&mut frame, sw, sh, general_lit, &top_look);
             // `MoneyDisplay`: `GUI:ControlBarMoneyDisplay` centred in the
             // window, white with a black drop.
             if let Some([x, y, w, h]) = chrome.rect("MoneyDisplay", sw, sh) {
@@ -7962,6 +8071,7 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         tip_timer: mouse_tip::Timer::default(),
         icons: anim2d::Icons::default(),
         mouse_moved_since_draw: false,
+        hud_pushed: None,
         cursors: HashMap::new(),
         cursor_shown: None,
         gui_cursors: None,
@@ -8061,6 +8171,31 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         }
         Some(Some(Err(report))) => Err(io::Error::other(format!("autotest failed: {report}"))),
         Some(None) => Err(io::Error::other("autotest failed: quit before it finished")),
+    }
+}
+
+#[cfg(test)]
+mod hud_push_tests {
+    use super::{parse_game_script, parse_shell_script, HudPush, ShellStep};
+
+    #[test]
+    fn only_the_on_mouse_down_hud_buttons_act_as_they_go_down() {
+        assert!(!HudPush::Command(0).clicks_on_release());
+        assert!(!HudPush::Chrome("ButtonIdleWorker").clicks_on_release());
+        assert!(!HudPush::Chrome("ButtonPlaceBeacon").clicks_on_release());
+        assert!(HudPush::Chrome("ButtonOptions").clicks_on_release());
+        assert!(HudPush::Chrome("PopupCommunicator").clicks_on_release());
+        assert!(HudPush::General.clicks_on_release());
+    }
+
+    #[test]
+    fn scripts_hold_and_let_go_of_the_button() {
+        let steps = parse_shell_script("5 down 10 20\n6 up 11 21").unwrap();
+        assert_eq!(steps[0], (5, ShellStep::Down(10.0, 20.0)));
+        assert_eq!(steps[1], (6, ShellStep::Up(11.0, 21.0)));
+        let steps = parse_game_script("90+2 down 1 2").unwrap();
+        assert_eq!(steps[0].step, ShellStep::Down(1.0, 2.0));
+        assert_eq!(steps[0].redraws, 2);
     }
 }
 

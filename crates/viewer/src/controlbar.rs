@@ -6,7 +6,7 @@
 //! `iron_dunes_logic::client` queries; the window lays it out, draws it and
 //! turns clicks into the `GameMessage`s a replay records.
 
-use crate::chrome::Chrome;
+use crate::chrome::{Chrome, Look};
 use crate::hud::{HudFrame, HudTexture, ImageRef};
 use iron_dunes_data::command::{GUI_COMMAND_NAMES, MAX_COMMANDS_PER_SET};
 use iron_dunes_formats::ini::{ini_directory_files, LoadType};
@@ -1257,9 +1257,18 @@ pub fn layout_in(bar: &Bar, chrome: &Chrome, width: f32, height: f32) -> Layout 
 /// The bar's buttons and queue as the windows draw them
 /// (`W3DGadgetPushButtonImageDraw`): the image over the window, greyed
 /// while disabled, the build-up clock over what is left to charge, and
-/// the border of the button's `ButtonBorderType` a pixel outside it.
-pub fn draw_in(frame: &mut HudFrame, bar: &Bar, layout: &Layout, chrome: &Chrome) {
-    for (button, r) in bar.buttons.iter().zip(&layout.buttons) {
+/// the border of the button's `ButtonBorderType` a pixel outside it, then
+/// the overlay states (`WIN_STATUS_USE_OVERLAY_STATES`) of the button
+/// `hover` is on and the one held down (`pressed`).
+pub fn draw_in(
+    frame: &mut HudFrame,
+    bar: &Bar,
+    layout: &Layout,
+    chrome: &Chrome,
+    hover: Option<Hit>,
+    pressed: Option<usize>,
+) {
+    for (i, (button, r)) in bar.buttons.iter().zip(&layout.buttons).enumerate() {
         let [bx, by, bw, bh] = *r;
         if bw <= 0.0 {
             continue;
@@ -1291,18 +1300,51 @@ pub fn draw_in(frame: &mut HudFrame, bar: &Bar, layout: &Layout, chrome: &Chrome
         if let Some(c) = chrome.button_border(button.border) {
             frame.frame(bx - 1.0, by - 1.0, bw + 2.0, bh + 2.0, 1.0, c);
         }
-        // The overlay states: an enabled `CHECK_LIKE` button that is on
-        // (`COMMAND_ACTIVE` sets its visual check) shows `Cameo_push`.
-        if button.enabled && button.availability == Availability::Active {
-            if let Some(push) = &chrome.cameo_push {
-                frame.image(push, bx, by, bw, bh, [1.0; 4]);
-            }
-        }
+        // The overlay states of an enabled button: hilited and selected
+        // (held down), `Cameo_push`; hilited, `Cameo_hilited`; selected
+        // only, `Cameo_push` (a `CHECK_LIKE` button that is on:
+        // `COMMAND_ACTIVE` sets its visual check).
+        let hilited = hover == Some(Hit::Button(i));
+        let selected = pressed == Some(i) || button.availability == Availability::Active;
+        overlay_states(frame, chrome, *r, button.enabled, hilited, selected);
     }
 }
 
+/// `W3DGadgetPushButtonImageDrawOne`'s overlay states over a cameo at
+/// `r`: nothing while disabled or without both images.
+fn overlay_states(
+    frame: &mut HudFrame,
+    chrome: &Chrome,
+    r: [f32; 4],
+    enabled: bool,
+    hilited: bool,
+    selected: bool,
+) {
+    let (Some(push), Some(hilite)) = (&chrome.cameo_push, &chrome.cameo_hilited) else {
+        return;
+    };
+    let look = Look {
+        enabled,
+        hilited,
+        selected,
+    };
+    let overlay = match look.overlay() {
+        None => return,
+        Some(true) => push,
+        Some(false) => hilite,
+    };
+    let [x, y, w, h] = r;
+    frame.image(overlay, x, y, w, h, [1.0; 4]);
+}
+
 /// The production queue in `ButtonQueueNN`, over the right HUD.
-pub fn draw_queue_in(frame: &mut HudFrame, bar: &Bar, layout: &Layout) {
+pub fn draw_queue_in(
+    frame: &mut HudFrame,
+    bar: &Bar,
+    layout: &Layout,
+    chrome: Option<&Chrome>,
+    hover: Option<Hit>,
+) {
     for (i, (item, r)) in bar.queue.iter().zip(&layout.queue).enumerate() {
         let [qx, qy, qw, qh] = *r;
         if qw <= 0.0 {
@@ -1319,6 +1361,11 @@ pub fn draw_queue_in(frame: &mut HudFrame, bar: &Bar, layout: &Layout) {
             // `BuildUpClockColor`.
             let percent = item.percent as i32;
             frame.remaining_rect_clock(*r, percent, [0.0, 0.0, 0.0, 160.0 / 255.0]);
+        }
+        // A queue button with an item uses the overlay states
+        // (`populateBuildQueue`).
+        if let Some(chrome) = chrome {
+            overlay_states(frame, chrome, *r, true, hover == Some(Hit::Queue(i)), false);
         }
     }
 }

@@ -37,12 +37,72 @@ struct Part {
 }
 
 /// A window `ControlBarScheme::init` moves: its corners in the scheme's
-/// creation resolution and the image it gives the window.
+/// creation resolution and the images it gives the window: enabled,
+/// hilite (`GadgetButtonSetHiliteImage`), hilite selected (the pushed
+/// one) and disabled.
 #[derive(Debug, Clone)]
 struct Placed {
     ul: [i32; 2],
     lr: [i32; 2],
     image: Option<ImageRef>,
+    hilite: Option<ImageRef>,
+    pushed: Option<ImageRef>,
+    disabled: Option<ImageRef>,
+}
+
+/// A push button's state as its draw reads it: `WIN_STATUS_ENABLED`,
+/// `WIN_STATE_HILITED` (the mouse is on it) and `WIN_STATE_SELECTED`
+/// (held down).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Look {
+    pub enabled: bool,
+    pub hilited: bool,
+    pub selected: bool,
+}
+
+impl Look {
+    /// An enabled button, hilited and selected as given.
+    pub fn enabled(hilited: bool, selected: bool) -> Look {
+        Look {
+            enabled: true,
+            hilited,
+            selected,
+        }
+    }
+
+    /// `W3DGadgetPushButtonImageDrawOne`'s pick from the enabled, hilite,
+    /// pushed (hilite selected) and disabled images: disabled, the
+    /// disabled one; selected, the pushed one; hilited, the hilite one;
+    /// else the enabled one, which `lit` swaps for the hilite one
+    /// (`getStarImage`). A state without an image draws the enabled one.
+    pub fn image<T: Copy>(
+        self,
+        [enabled, hilite, pushed, disabled]: [Option<T>; 4],
+        lit: bool,
+    ) -> Option<T> {
+        let enabled = if lit { hilite.or(enabled) } else { enabled };
+        let image = if !self.enabled {
+            disabled
+        } else if self.selected {
+            pushed
+        } else if self.hilited {
+            hilite
+        } else {
+            enabled
+        };
+        image.or(enabled)
+    }
+
+    /// The cameo overlay (`WIN_STATUS_USE_OVERLAY_STATES`): `Some(true)`
+    /// for `Cameo_push` (selected, hilited or not), `Some(false)` for
+    /// `Cameo_hilited`, none for a disabled or idle button.
+    pub fn overlay(self) -> Option<bool> {
+        match (self.enabled, self.hilited, self.selected) {
+            (false, _, _) | (true, false, false) => None,
+            (true, _, true) => Some(true),
+            (true, true, false) => Some(false),
+        }
+    }
 }
 
 /// The scheme's fields, as `ControlBarSchemeManager`'s parse table keeps
@@ -170,8 +230,10 @@ pub struct Chrome {
     /// The player template's `SpecialPowerShortcutWinName` layout.
     shortcuts: Option<wnd::Layout>,
     /// `Cameo_push`: `W3DGadgetPushButtonImageDraw`'s overlay on a
-    /// pushed (a `CHECK_LIKE` button that is on) cameo.
+    /// pushed cameo (held down, or a `CHECK_LIKE` button that is on).
     pub cameo_push: Option<ImageRef>,
+    /// `Cameo_hilited`: its overlay on a cameo the mouse is on.
+    pub cameo_hilited: Option<ImageRef>,
     /// `GeneralsExpPoints.wnd`, the general's powers window
     /// (`ControlBar::showPurchaseScience`).
     pub exp_points: Option<wnd::Layout>,
@@ -229,22 +291,73 @@ impl Chrome {
             })
             .collect();
         let mut placed = HashMap::new();
-        // `ControlBarScheme::init`'s windows: the corners and the image
-        // the window shows in its normal state (the idle worker button
-        // starts disabled).
-        for (window, corners, picture) in [
-            ("PopupCommunicator", "Chat", "BuddyButtonEnable"),
-            ("ButtonIdleWorker", "Worker", "IdleWorkerButtonDisabled"),
-            ("ButtonIdleWorkerOn", "Worker", "IdleWorkerButtonEnable"),
-            ("ButtonOptions", "Options", "OptionsButtonEnable"),
-            ("ButtonPlaceBeacon", "Beacon", "BeaconButtonEnable"),
-            ("MoneyDisplay", "Money", ""),
-            ("PowerWindow", "PowerBar", ""),
-            ("ButtonGeneral", "General", "GeneralButtonEnable"),
-            ("ButtonGeneralLit", "General", "GeneralButtonHightlited"),
+        // `ControlBarScheme::init`'s windows: the corners and the images
+        // it sets: enabled, hilite, hilite selected and disabled.
+        for (window, corners, [enable, hilite, pushed, disabled]) in [
+            (
+                "PopupCommunicator",
+                "Chat",
+                [
+                    "BuddyButtonEnable",
+                    "BuddyButtonHightlited",
+                    "BuddyButtonPushed",
+                    "BuddyButtonDisabled",
+                ],
+            ),
+            (
+                "ButtonIdleWorker",
+                "Worker",
+                [
+                    "IdleWorkerButtonEnable",
+                    "IdleWorkerButtonHightlited",
+                    "IdleWorkerButtonPushed",
+                    "IdleWorkerButtonDisabled",
+                ],
+            ),
+            (
+                "ButtonOptions",
+                "Options",
+                [
+                    "OptionsButtonEnable",
+                    "OptionsButtonHightlited",
+                    "OptionsButtonPushed",
+                    "OptionsButtonDisabled",
+                ],
+            ),
+            (
+                "ButtonPlaceBeacon",
+                "Beacon",
+                [
+                    "BeaconButtonEnable",
+                    "BeaconButtonHightlited",
+                    "BeaconButtonPushed",
+                    "BeaconButtonDisabled",
+                ],
+            ),
+            ("MoneyDisplay", "Money", ["", "", "", ""]),
+            ("PowerWindow", "PowerBar", ["", "", "", ""]),
+            (
+                "ButtonGeneral",
+                "General",
+                [
+                    "GeneralButtonEnable",
+                    "GeneralButtonHightlited",
+                    "GeneralButtonPushed",
+                    "GeneralButtonDisabled",
+                ],
+            ),
             // `setUpDownImages`: the bar is up, its button points down.
-            ("ButtonLarge", "MinMax", "ToggleButtonDownOn"),
-            ("WinUAttack", "UAttack", "UAttackButtonEnable"),
+            (
+                "ButtonLarge",
+                "MinMax",
+                [
+                    "ToggleButtonDownOn",
+                    "ToggleButtonDownIn",
+                    "ToggleButtonDownPushed",
+                    "",
+                ],
+            ),
+            ("WinUAttack", "UAttack", ["UAttackButtonEnable", "", "", ""]),
         ] {
             let ul = scheme.values.get(&format!("{corners}UL"));
             let lr = scheme.values.get(&format!("{corners}LR"));
@@ -254,7 +367,10 @@ impl Chrome {
                     Placed {
                         ul: xy(ul),
                         lr: xy(lr),
-                        image: image(value(picture)),
+                        image: image(value(enable)),
+                        hilite: image(value(hilite)),
+                        pushed: image(value(pushed)),
+                        disabled: image(value(disabled)),
                     },
                 );
             }
@@ -264,6 +380,7 @@ impl Chrome {
         let right_hud = image(value("RightHUDImage"));
         let exp_bar = image(value("ExpBarForegroundImage"));
         let cameo_push = image("Cameo_push");
+        let cameo_hilited = image("Cameo_hilited");
         Some(Chrome {
             layout,
             resolution: scheme.resolution,
@@ -280,6 +397,7 @@ impl Chrome {
             exp_bar,
             shortcuts,
             cameo_push,
+            cameo_hilited,
             exp_points,
             power_purchase,
             diplomacy,
@@ -370,12 +488,18 @@ impl Chrome {
         self.draw_parts(frame, w, h, 0..FOREGROUND_LAYERS);
     }
 
-    fn draw_placed(&self, frame: &mut HudFrame, name: &str, w: f32, h: f32) {
+    /// `W3DGadgetPushButtonImageDrawOne` without overlay states for a
+    /// placed window: disabled, its disabled image; hilited, its hilite
+    /// image, or its pushed (hilite selected) one while selected; else its
+    /// enabled image, or the pushed one while selected. `lit` puts the
+    /// hilite image in the enabled one's place (`getStarImage`). A state
+    /// the scheme gave no image draws the enabled one.
+    fn draw_placed(&self, frame: &mut HudFrame, name: &str, w: f32, h: f32, look: Look, lit: bool) {
         let (Some(p), Some([x, y, rw, rh])) = (self.placed.get(name), self.rect(name, w, h)) else {
             return;
         };
-        if let Some(image) = &p.image {
-            frame.image(image, x, y, rw, rh, [1.0; 4]);
+        if let Some(image) = look.image([p.image, p.hilite, p.pushed, p.disabled], lit) {
+            frame.image(&image, x, y, rw, rh, [1.0; 4]);
         }
     }
 
@@ -383,7 +507,8 @@ impl Chrome {
     /// right HUD and before the foreground parts. `setControlBarScheme
     /// ByPlayer` hides the beacon's outside a LAN or online game.
     /// The idle worker button is enabled while a worker idles
-    /// (`showIdleWorkerLayout`); the observer's bar hides it.
+    /// (`showIdleWorkerLayout`); the observer's bar hides it. `look` gives
+    /// each button's hilite and selection.
     pub fn draw_side_buttons(
         &self,
         frame: &mut HudFrame,
@@ -391,18 +516,15 @@ impl Chrome {
         h: f32,
         idle_workers: bool,
         observer: bool,
+        look: &dyn Fn(&str) -> Look,
     ) {
-        let worker = if idle_workers {
-            "ButtonIdleWorkerOn"
-        } else {
-            "ButtonIdleWorker"
-        };
-        let worker = (!observer).then_some(worker);
-        for name in worker
-            .into_iter()
-            .chain(["PopupCommunicator", "ButtonOptions"])
-        {
-            self.draw_placed(frame, name, w, h);
+        if !observer {
+            let mut worker = look("ButtonIdleWorker");
+            worker.enabled = idle_workers;
+            self.draw_placed(frame, "ButtonIdleWorker", w, h, worker, false);
+        }
+        for name in ["PopupCommunicator", "ButtonOptions"] {
+            self.draw_placed(frame, name, w, h, look(name), false);
         }
     }
 
@@ -410,15 +532,31 @@ impl Chrome {
     /// bar's toggle and the radar's attack glow (the money and the power
     /// window are drawn by their owners in between). The general's
     /// button shows its highlight while it flashes (`getStarImage`).
-    pub fn draw_top_buttons(&self, frame: &mut HudFrame, w: f32, h: f32, general_lit: bool) {
-        let general = if general_lit {
-            "ButtonGeneralLit"
-        } else {
-            "ButtonGeneral"
-        };
-        for name in [general, "ButtonLarge", "WinUAttack"] {
-            self.draw_placed(frame, name, w, h);
-        }
+    pub fn draw_top_buttons(
+        &self,
+        frame: &mut HudFrame,
+        w: f32,
+        h: f32,
+        general_lit: bool,
+        look: &dyn Fn(&str) -> Look,
+    ) {
+        self.draw_placed(
+            frame,
+            "ButtonGeneral",
+            w,
+            h,
+            look("ButtonGeneral"),
+            general_lit,
+        );
+        self.draw_placed(frame, "ButtonLarge", w, h, look("ButtonLarge"), false);
+        self.draw_placed(
+            frame,
+            "WinUAttack",
+            w,
+            h,
+            Look::enabled(false, false),
+            false,
+        );
     }
 
     /// `ExpBarForeground`'s default draw: its image over the window.
@@ -541,6 +679,41 @@ pub fn radar_fit(area: Rect, extent: [f32; 2]) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const IMAGES: [Option<char>; 4] = [Some('e'), Some('h'), Some('p'), Some('d')];
+
+    fn look(enabled: bool, hilited: bool, selected: bool) -> Look {
+        Look {
+            enabled,
+            hilited,
+            selected,
+        }
+    }
+
+    #[test]
+    fn a_placed_button_draws_the_image_of_its_state() {
+        assert_eq!(look(true, false, false).image(IMAGES, false), Some('e'));
+        assert_eq!(look(true, true, false).image(IMAGES, false), Some('h'));
+        assert_eq!(look(true, true, true).image(IMAGES, false), Some('p'));
+        assert_eq!(look(true, false, true).image(IMAGES, false), Some('p'));
+        assert_eq!(look(false, true, true).image(IMAGES, false), Some('d'));
+        // The general's flash lights the enabled image only.
+        assert_eq!(look(true, false, false).image(IMAGES, true), Some('h'));
+        assert_eq!(look(true, true, true).image(IMAGES, true), Some('p'));
+        // A state the scheme gave no image falls back to the enabled one.
+        let bare = [Some('e'), None, None, None];
+        assert_eq!(look(true, true, true).image(bare, false), Some('e'));
+        assert_eq!(look(false, false, false).image(bare, false), Some('e'));
+    }
+
+    #[test]
+    fn a_cameo_shows_hilited_on_hover_and_pushed_while_held() {
+        assert_eq!(look(true, false, false).overlay(), None);
+        assert_eq!(look(true, true, false).overlay(), Some(false));
+        assert_eq!(look(true, true, true).overlay(), Some(true));
+        assert_eq!(look(true, false, true).overlay(), Some(true));
+        assert_eq!(look(false, true, true).overlay(), None);
+    }
 
     #[test]
     fn the_widest_scheme_of_the_side_wins_and_parts_keep_their_layers() {

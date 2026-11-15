@@ -207,13 +207,16 @@ local player is an observer (or has been defeated) gets that bar too.
 --observe-player (the community build's player observer, off in retail)
 also shows the game as the looked-at player sees it.
 --shell-script opens the shell and walks it as a script says, one line
-a shell redraw: `PASS move X Y`, `PASS click X Y`, `PASS shot NAME`
-(saving --screenshot with -NAME added) and `PASS quit`, the script
+a shell redraw: `PASS move X Y`, `PASS click X Y`, `PASS down X Y` and
+`PASS up X Y` (the left button held down and let go, a push button
+showing pushed between), `PASS shot NAME` (saving --screenshot with
+-NAME added) and `PASS quit`, the script
 tools/retail_shell_screenshots.sh runs in retail;
 tools/compare_retail.sh --shell compares the two.
 --game-script drives a --replay's game as a person would, a line a step:
-`FRAME[+N] move X Y`, `FRAME[+N] click X Y`, `FRAME[+N] shot NAME` and
-`FRAME[+N] quit`, each run N redraws after logic FRAME is drawn (the
+`FRAME[+N] move X Y`, `FRAME[+N] click X Y`, `FRAME[+N] down X Y`,
+`FRAME[+N] up X Y`, `FRAME[+N] shot NAME` and `FRAME[+N] quit`, each
+run N redraws after logic FRAME is drawn (the
 redraws go on while a menu pauses the game), for the in-game screens
 tools/retail_shell_screenshots.sh shoots with REPLAY and PLAYER_VIEW=1.
 --campaign plays a single player mission of Campaign.ini (the first,
