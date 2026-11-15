@@ -55,6 +55,11 @@
 #                          game (playback changes only the logic's groups);
 #                          for selection boxes and health bars, with the
 #                          port's play --replay-selects
+#   IRON_DUNES_ORACLE_TIMEOUT  seconds before the oracle is killed (default
+#                          600 + the last frame / 8, or / 2 when every
+#                          frame is a CRC frame)
+#   IRON_DUNES_ORACLE_STALL    seconds without the exe's CPU time moving
+#                          before it is killed as stalled (default 180)
 #
 # Output: <out dir>/retail-<frame>.png. Nothing is written to the
 # installation.
@@ -216,6 +221,19 @@ if sys.argv[4] == "1":
     if exe[at - 7:at + 2] != bytes.fromhex("83bd9c000000037548"):
         raise SystemExit("unexpected bytes at the GAME_REPLAY branch (not the rng build?)")
     exe[at] = 0xEB
+# A minimized (iconic) window stops the oracle: Win32GameEngine::update
+# then sleeps in `while (IsIconic(ApplicationHWnd)) Sleep(5)` until it is
+# restored, and W3DDisplay::draw draws nothing while it is iconic. Both
+# tests are skipped, so a window the desktop minimizes or hides keeps
+# playing and drawing.
+at = 0x402FC1 - 0x401000 + 0x1000
+if exe[at - 5:at + 6] != bytes.fromhex("50ffd385c00f849b000000"):
+    raise SystemExit("unexpected bytes at Win32GameEngine::update's IsIconic loop")
+exe[at:at + 6] = b"\xe9" + struct.pack("<i", 0x403062 - (0x402FC1 + 5)) + b"\x90"
+at = 0x421990 - 0x401000 + 0x1000
+if exe[at - 8:at + 6] != bytes.fromhex("ff158453940085c00f8536060000"):
+    raise SystemExit("unexpected bytes at W3DDisplay::draw's IsIconic test")
+exe[at:at + 6] = b"\x90" * 6
 # The CRC-mismatch pause, skipped.
 sig = b"\x8b\x11\xff\x92\x00\x01\x00\x00\x85\xc0\x75\x13"
 at = exe.find(sig)
@@ -271,13 +289,52 @@ cp "$WORK/replay.rep" "$U/Replays/perframe/perframe.rep"
 cd "$GAME"
 rm -f DebugLogFile_Instance0*.txt
 LAST=$(printf '%s\n' "${FRAMES[@]}" | sort -n | tail -1)
-LIMIT=${IRON_DUNES_ORACLE_TIMEOUT:-1800}
+# The time allowed grows with the frames to play: a CRC every frame
+# (EVERY=1) costs far more than one every 100.
+if [ $EVERY = 1 ]; then
+  LIMIT=${IRON_DUNES_ORACLE_TIMEOUT:-$((600 + LAST / 2))}
+else
+  LIMIT=${IRON_DUNES_ORACLE_TIMEOUT:-$((600 + LAST / 8))}
+fi
+STALL=${IRON_DUNES_ORACLE_STALL:-180}
+rm -f "$WORK/stalled"
+# The exe's CPU time (utime + stime, in clock ticks) from /proc, found by
+# its process name (comm is the first 15 characters of the exe's name).
+exe_cpu() {
+  local stat comm
+  for stat in /proc/[0-9]*/stat; do
+    comm=$(cut -d' ' -f2 "$stat" 2>/dev/null) || continue
+    if [ "$comm" = "(${PEXE:0:15})" ]; then
+      awk '{ print $14 + $15 }' "$stat" 2>/dev/null && return
+    fi
+  done
+  echo -1
+}
 (
   t=0
+  last_cpu=-1
+  still=0
   until tr -d '\r' 2>/dev/null < DebugLogFile_Instance02.txt |
-    grep "Appended Playback CRC on frame $((LAST + EVERY)):" > /dev/null || [ $t -ge "$LIMIT" ]; do
+    grep "Appended Playback CRC on frame $((LAST + EVERY)):" > /dev/null; do
+    if [ $t -ge "$LIMIT" ]; then
+      echo "timeout after ${t}s" > "$WORK/stalled"
+      break
+    fi
     sleep 2
     t=$((t + 2))
+    # A paused or stopped oracle uses no CPU: kill it once its CPU time
+    # has not moved for STALL seconds.
+    cpu=$(exe_cpu)
+    if [ "$cpu" -ge 0 ] && [ "$cpu" = "$last_cpu" ]; then
+      still=$((still + 2))
+      if [ $still -ge "$STALL" ]; then
+        echo "stalled: no CPU time for ${still}s at ${t}s" > "$WORK/stalled"
+        break
+      fi
+    else
+      still=0
+    fi
+    last_cpu=$cpu
   done
   sleep 5
   wineserver -k
@@ -286,7 +343,11 @@ WATCH=$!
 wine "$PEXE" -win -xres "$XRES" -yres "$YRES" -noaudio -nomusic -novideo \
   -replay 'perframe/*.rep' > "$WORK/oracle-stdout.txt" 2>&1 || true
 kill "$WATCH" 2>/dev/null || true
+wineserver -k 2>/dev/null || true
 cp DebugLogFile_Instance02.txt "$WORK/" 2>/dev/null || true
+if [ -f "$WORK/stalled" ]; then
+  echo "error: oracle $(cat "$WORK/stalled"); its log is $WORK/DebugLogFile_Instance02.txt" >&2
+fi
 # The shots in frame order: their names are their capture times.
 mapfile -t SHOTS < <(ls "$U/Screenshots/" | grep '^sshot_.*\.png$' | sort)
 mapfile -t SORTED < <(printf '%s\n' "${FRAMES[@]}" | sort -n -u)
