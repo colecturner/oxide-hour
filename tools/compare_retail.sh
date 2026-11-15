@@ -19,6 +19,9 @@
 # Environment: IRON_DUNES_INSTALL (and the corpus variables) as for the
 # viewer; VIEWER names the viewer binary (default
 # $CARGO_TARGET_DIR/release/iron-dunes-viewer, else target/release's).
+# AT="X,Y" has the watch3d camera look at that point, as a radar click
+# on the retail side (retail_screenshots.sh's LOOK) had retail's look;
+# tools/radar_click.py gives both.
 # Each frame plays the replay from its start; effects warm up for two
 # seconds before the frame.
 set -euo pipefail
@@ -28,7 +31,7 @@ if [ "${1:-}" = --play ]; then
   shift
 fi
 if [ $# -lt 3 ]; then
-  sed -n '2,23p' "$0" >&2
+  sed -n '2,26p' "$0" >&2
   exit 2
 fi
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -53,6 +56,7 @@ for f in "$@"; do
   else
     run=("$VIEWER" watch3d "$REP" --from "$from" --retail-view --size "$size"
       --screenshot-after "$f" --screenshot "$OUT/port-$f.png")
+    [ -n "${AT:-}" ] && run+=(--at "$AT")
   fi
   "${run[@]}" > "$OUT/port-$f.log" 2>&1 || {
     echo "frame $f: the port's render failed (see $OUT/port-$f.log)" | tee -a "$OUT/summary.txt"

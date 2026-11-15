@@ -39,6 +39,17 @@
 #                          ReplayObserver's (startNewGame's GAME_REPLAY
 #                          branch at 0x4b9111 is skipped, so the local
 #                          player stays the replay's local slot)
+#   LOOK                   "FRAME:X,Y ...": on logic FRAME, a left click
+#                          at client pixel X,Y (WM_MOUSEMOVE and
+#                          WM_LBUTTONDOWN handed to the WndProc at
+#                          0x401050 for ApplicationHWnd, WM_LBUTTONUP on
+#                          the next hooked frame); on the radar
+#                          (LeftHUDInput) it has the tactical view look
+#                          at that radar cell. tools/radar_click.py gives
+#                          the pixel of a world point and the point the
+#                          port's watch3d --at then takes. FRAME is a
+#                          multiple of 100 unless the shots make every
+#                          frame hooked.
 #   SELECT_CLIENT          1: the recorded selections select on screen too,
 #                          as the click that made them did in the live
 #                          game (playback changes only the logic's groups);
@@ -49,7 +60,7 @@
 # installation.
 set -euo pipefail
 if [ $# -lt 3 ]; then
-  sed -n '2,48p' "$0" >&2
+  sed -n '2,60p' "$0" >&2
   exit 2
 fi
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -69,6 +80,14 @@ mkdir -p "$WORK"
 EVERY=100
 for f in "${FRAMES[@]}"; do
   [ $((f % 100)) -eq 0 ] || EVERY=1
+done
+read -r -a LOOKS <<< "${LOOK:-}"
+for l in "${LOOKS[@]}"; do
+  lf=${l%%:*}
+  if [ $EVERY = 100 ] && [ $((lf % 100)) -ne 0 ]; then
+    echo "LOOK frame $lf is not hooked (not a multiple of 100)" >&2
+    exit 2
+  fi
 done
 python3 -I - "$REP" "$WORK/replay.rep" "$EVERY" <<'PY'
 import sys
@@ -90,6 +109,36 @@ PY
   echo "_start:"
   echo "    pushad"
   echo "    mov eax, [edi+0x3c]"
+  i=0
+  for l in "${LOOKS[@]}"; do
+    lf=${l%%:*}
+    xy=${l#*:}
+    lp=$(( (${xy#*,} << 16) | ${xy%,*} ))
+    echo "    cmp eax, $lf"
+    echo "    jne l$i"
+    for m in "0x200 0" "0x201 1"; do
+      set -- $m
+      echo "    push $lp"
+      echo "    push $2"
+      echo "    push $1"
+      echo "    push dword ptr ds:0xa3f028"
+      echo "    mov eax, 0x401050"
+      echo "    call eax"
+    done
+    echo "    jmp done"
+    echo "l$i:"
+    echo "    cmp eax, $((lf + EVERY))"
+    echo "    jne m$i"
+    echo "    push $lp"
+    echo "    push 0"
+    echo "    push 0x202"
+    echo "    push dword ptr ds:0xa3f028"
+    echo "    mov eax, 0x401050"
+    echo "    call eax"
+    echo "    mov eax, [edi+0x3c]"
+    echo "m$i:"
+    i=$((i + 1))
+  done
   for f in "${FRAMES[@]}"; do
     echo "    cmp eax, $f"
     echo "    je shoot"
@@ -191,6 +240,8 @@ def at_va(va):
     return va - 0x401000 + 0x1000
 if exe[at_va(0x4909C0):at_va(0x4909C0) + 6] != bytes.fromhex("64a100000000"):
     raise SystemExit("W3D_TakeCompressedScreenshot is not at 0x4909c0")
+if exe[at_va(0x401050):at_va(0x401050) + 3] != bytes.fromhex("558bec"):
+    raise SystemExit("WndProc is not at 0x401050")
 open(dst, "wb").write(exe)
 PY
 

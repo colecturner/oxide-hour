@@ -48,7 +48,9 @@ pub struct Watch3dArgs {
     pub height: Option<f32>,
     pub screenshot_after: Option<u32>,
     pub screenshot: Option<PathBuf>,
-    /// Where the camera looks first, in world units.
+    /// Where the camera looks first, in world units; with --retail-view,
+    /// the point a radar click had the view look at (`W3DView::lookAt`),
+    /// with the zoom settled there.
     pub at: Option<[f32; 2]>,
     /// A video of every frame from `from` to `until`, through ffmpeg.
     pub record: Option<PathBuf>,
@@ -352,6 +354,7 @@ fn retail_start_view(
     ctx: &NewObjectContext<'_>,
     local_slot: i32,
     camera: CameraDefaults,
+    look_at: Option<[f32; 2]>,
 ) -> Option<RetailView> {
     let terrain = ctx.terrain?;
     // The recorder's player, and the start waypoint its buildings were
@@ -383,7 +386,12 @@ fn retail_start_view(
         .filter(|w| w.name.starts_with(b"Player_") && w.name.ends_with(b"_Start"))
         .min_by(|a, b| distance(a).total_cmp(&distance(b)))?;
     let [x, y, _] = waypoint.location;
+    // `initHeightForMap` keeps the start's ground level.
     let ground_level = terrain.ground_height(x, y).min(120.0);
+    // A later `lookAt` (a radar click) moves the target; once at rest,
+    // `W3DView::update` settles the zoom so that the eye stands
+    // `getHeightAroundPos` plus the height above ground there.
+    let [x, y] = look_at.unwrap_or([x, y]);
     const TERRAIN_SAMPLE_SIZE: f32 = 40.0;
     let mut highest = terrain.ground_height(x, y);
     for (dx, dy) in [(1.0, -1.0), (-1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
@@ -898,6 +906,7 @@ fn run_logic(
                 cells_x as f32 * MAP_XY_FACTOR,
                 cells_y as f32 * MAP_XY_FACTOR,
             ];
+            eprintln!("map extent: {:.1} x {:.1}", extent[0], extent[1]);
             let mut start_xy = args
                 .at
                 .unwrap_or_else(|| start.unwrap_or([extent[0] / 2.0, extent[1] / 2.0]));
@@ -907,7 +916,7 @@ fn run_logic(
                 .unwrap_or(0.0);
             let mut height = None;
             if args.retail_view {
-                let view = retail_start_view(list, ctx, local_slot, camera)
+                let view = retail_start_view(list, ctx, local_slot, camera, args.at)
                     .ok_or_else(|| other("--retail-view: no start position for the recorder"))?;
                 eprintln!(
                     "retail view: looking at {:.1},{:.1}, ground level {:.2}, {:.2} above it",
