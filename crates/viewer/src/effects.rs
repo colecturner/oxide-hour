@@ -697,6 +697,19 @@ impl Effects {
             }) {
                 if m.is_armed && !entry.exhaust.1 {
                     entry.exhaust.1 = true;
+                    // `FXList::doFXObj(d->m_ignitionFX, getObject())`,
+                    // just before the exhaust is attached.
+                    let ignition = ctx.things.templates[template]
+                        .behavior_modules
+                        .iter()
+                        .find_map(|n| match &ctx.things.module_data[n.data].data {
+                            ModuleData::MissileAiUpdate(d) => Some(d.ignition_fx),
+                            _ => None,
+                        })
+                        .flatten();
+                    if ignition.is_some() {
+                        queued.push((ignition, o.position, Some(rows), Some(index), None));
+                    }
                     let veterancy = list
                         .find(m.launcher)
                         .map_or(0, |l| list.objects[l].veterancy_level);
