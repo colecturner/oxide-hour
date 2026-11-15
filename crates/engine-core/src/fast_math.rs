@@ -346,8 +346,49 @@ pub fn x87_atan2_diff(y: f32, x: f32, angle: f32) -> f32 {
     x87_round_to_f32(diff.hi, diff.lo)
 }
 
-/// The extended atan2 value, `X87Dd`.
+/// A direct-mapped memo of a pure function of a 64-bit key. A hit returns
+/// the value the function gave for that key before, which is what it would
+/// give again, so callers see no difference but the time.
+struct Memo<V> {
+    slots: Vec<Option<(u64, V)>>,
+}
+
+const MEMO_BITS: u32 = 13;
+
+impl<V: Copy> Memo<V> {
+    fn new() -> Self {
+        Self {
+            slots: vec![None; 1 << MEMO_BITS],
+        }
+    }
+
+    fn get_or(&mut self, key: u64, compute: impl FnOnce() -> V) -> V {
+        let slot = (key.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> (64 - MEMO_BITS)) as usize;
+        if let Some((held, value)) = self.slots[slot] {
+            if held == key {
+                return value;
+            }
+        }
+        let value = compute();
+        self.slots[slot] = Some((key, value));
+        value
+    }
+}
+
+thread_local! {
+    static SIN_COS_MEMO: std::cell::RefCell<Memo<(X87Dd, X87Dd)>> =
+        std::cell::RefCell::new(Memo::new());
+    static ATAN2_MEMO: std::cell::RefCell<Memo<X87Dd>> = std::cell::RefCell::new(Memo::new());
+}
+
+/// The extended atan2 value, `X87Dd`: a pure function of the two operands'
+/// bits, remembered for the angles a game asks for again and again.
 pub fn x87_atan2_dd(y: f32, x: f32) -> X87Dd {
+    let key = (u64::from(y.to_bits()) << 32) | u64::from(x.to_bits());
+    ATAN2_MEMO.with(|memo| memo.borrow_mut().get_or(key, || atan2_dd(y, x)))
+}
+
+fn atan2_dd(y: f32, x: f32) -> X87Dd {
     let y = f64::from(y);
     let x = f64::from(x);
     if y.is_nan() || x.is_nan() {
@@ -471,8 +512,14 @@ pub fn x87_sin_cos_ext_of(angle: X87Dd) -> (X87Dd, X87Dd) {
     (sin.round_to_x87(), cos.round_to_x87())
 }
 
+/// [`sin_cos_of`] an `f32` angle: a pure function of its bits, remembered
+/// for the orientations a game asks for again and again.
 fn sin_cos_dd(angle: f32) -> (X87Dd, X87Dd) {
-    sin_cos_of(X87Dd::from_f64(f64::from(angle)))
+    SIN_COS_MEMO.with(|memo| {
+        memo.borrow_mut().get_or(u64::from(angle.to_bits()), || {
+            sin_cos_of(X87Dd::from_f64(f64::from(angle)))
+        })
+    })
 }
 
 fn sin_cos_of(angle: X87Dd) -> (X87Dd, X87Dd) {
@@ -560,3 +607,44 @@ const X87_PI_4: X87Dd = X87Dd {
     hi: std::f64::consts::FRAC_PI_4,
     lo: 3.061_616_997_868_383e-17,
 };
+
+#[cfg(test)]
+mod memo_tests {
+    use super::*;
+
+    fn same(a: X87Dd, b: X87Dd) -> bool {
+        a.hi.to_bits() == b.hi.to_bits() && a.lo.to_bits() == b.lo.to_bits()
+    }
+
+    /// Remembered sines, cosines and arctangents are bit for bit those
+    /// computed afresh, on first sight, on a hit and after a slot was
+    /// taken by another key.
+    #[test]
+    fn remembered_trig_matches_computing_it_again() {
+        let mut angles: Vec<f32> = (-4000..4000).map(|i| i as f32 * 0.001_7).collect();
+        angles.extend([
+            0.0,
+            -0.0,
+            1e-30,
+            -1e-30,
+            3.141_592_7,
+            -3.141_592_7,
+            100.0,
+            f32::NAN,
+        ]);
+        for pass in 0..3 {
+            for &a in &angles {
+                let fresh = sin_cos_of(X87Dd::from_f64(f64::from(a)));
+                let kept = sin_cos_dd(a);
+                assert!(
+                    same(fresh.0, kept.0) && same(fresh.1, kept.1),
+                    "sin/cos {a} pass {pass}"
+                );
+            }
+            for (i, &y) in angles.iter().enumerate().step_by(7) {
+                let x = angles[(i * 13 + 5) % angles.len()];
+                assert!(same(atan2_dd(y, x), x87_atan2_dd(y, x)), "atan2 {y} {x}");
+            }
+        }
+    }
+}
