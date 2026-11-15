@@ -21,7 +21,7 @@ use iron_dunes_data::module::{
 };
 use iron_dunes_logic::module::ModuleState;
 use iron_dunes_logic::object::{
-    NewObjectContext, Object, ObjectList, LAYER_GROUND, OBJECT_STATUS_DESTROYED,
+    NewObjectContext, Object, ObjectId, ObjectList, LAYER_GROUND, OBJECT_STATUS_DESTROYED,
 };
 use std::collections::HashMap;
 
@@ -493,6 +493,7 @@ pub fn laser_streaks<'a>(
     ctx: &NewObjectContext<'_>,
     frame: u32,
     out: &mut Vec<Streak>,
+    owners: &mut Vec<Option<ObjectId>>,
 ) {
     let components = |c: u32| {
         let at = |shift: u32| ((c >> shift) & 0xFF) as f32 / 255.0;
@@ -560,6 +561,7 @@ pub fn laser_streaks<'a>(
                     blend: DecalBlend::Additive,
                     v: [scroll, scroll + tile],
                 });
+                owners.push(Some(laser.object));
             }
         }
     }
@@ -576,6 +578,7 @@ pub fn stream_streaks(
     textures: &VisualTextures,
     frame: u32,
     out: &mut Vec<Streak>,
+    owners: &mut Vec<Option<ObjectId>>,
 ) {
     for &i in &list.registered {
         let o = &list.objects[i];
@@ -626,6 +629,7 @@ pub fn stream_streaks(
                 blend: DecalBlend::Additive,
                 v: [scroll, scroll + tile],
             });
+            owners.push(Some(o.id));
         }
     }
 }

@@ -480,12 +480,19 @@ impl Checker {
                     continue;
                 }
                 self.cover.dying += 1;
+                // A DYING state, or one that matches the condition as well
+                // (`findBestInfo` keeps the first of equal matches, so a
+                // `RUBBLE` state can beat a `DYING` one on `RUBBLE DYING`).
                 let ok = match m.state {
                     Some(StateRef::Transition(_)) => true,
-                    Some(StateRef::State(i)) => d.condition_states[i]
-                        .conditions_yes
-                        .iter()
-                        .any(|&c| c & dying != 0),
+                    Some(StateRef::State(i)) => {
+                        d.condition_states[i]
+                            .conditions_yes
+                            .iter()
+                            .any(|&c| c & dying != 0)
+                            || crate::models::find_best_info(d, condition)
+                                .is_some_and(|b| std::ptr::eq(b, &d.condition_states[i]))
+                    }
                     _ => false,
                 };
                 if !ok {
@@ -521,6 +528,25 @@ impl Checker {
                         );
                     }
                 }
+            }
+        }
+        // Projectile streams and laser beams are their objects' draw
+        // modules (`W3DProjectileStreamDraw`, `W3DLaserDraw`): drawn only
+        // while the player sees the object (`Drawable::draw`).
+        let mut streaming: Vec<ObjectId> =
+            snap.drawn.streak_owners.iter().flatten().copied().collect();
+        streaming.sort_unstable();
+        streaming.dedup();
+        for id in streaming {
+            if list.find(id).is_some() && !self.sight.visible.contains(&id) {
+                let template = template_of(list, ctx, id).unwrap_or_default();
+                self.fail(
+                    now,
+                    id,
+                    template,
+                    "stream or laser drawn in the fog",
+                    String::new(),
+                );
             }
         }
         // Terrain tracks: a drawable fully obscured by the shroud lays only
@@ -593,7 +619,7 @@ pub(crate) fn run(
     let mut loaders = loaders(&mut fs);
     // A replay's players keep the recorded slots' names.
     loaders.replay_selection = Some(None);
-    if let Some(info) = iron_dunes_formats::replay::parse_replay_strict(&std::fs::read(replay)?)?
+    if let Some(info) = iron_dunes_formats::replay::parse_replay(&std::fs::read(replay)?)?
         .header
         .game_info
     {

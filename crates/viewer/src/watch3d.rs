@@ -127,6 +127,15 @@ struct DrawnFrame {
     labels: Vec<WorldLabel>,
 }
 
+/// What [`frame_extras`] adds to a frame: decals, shadow volumes, streaks
+/// and the object that draws each streak (none for a tracer).
+type FrameExtras = (
+    Vec<Decal>,
+    Vec<[f32; 3]>,
+    Vec<Streak>,
+    Vec<Option<ObjectId>>,
+);
+
 /// What a frame draws besides its objects, as `PlayScene::draw` and the
 /// replay's worker both lay it: the scorches and tracks, each drawn
 /// model's shadow (`models` and their `owners`, posed in `palette`), and
@@ -141,7 +150,7 @@ fn frame_extras(
     models: &[ModelInstance],
     owners: &[usize],
     palette: &[Rows],
-) -> (Vec<Decal>, Vec<[f32; 3]>, Vec<Streak>) {
+) -> FrameExtras {
     let (shadows, casters) = crate::visuals::shadows(list, ctx, models, owners, textures, library);
     let casters = crate::shadow::volumes(ctx, &casters, library, palette);
     // The terrain's scorches and tracks, then the decal shadows.
@@ -159,11 +168,26 @@ fn frame_extras(
         }
     }
     decals.extend(shadows);
+    // The streaks, and the object that draws each (tracers have none).
     let mut streaks = Vec::new();
     crate::visuals::tracer_streaks(&effects.tracers, &mut streaks);
-    crate::visuals::stream_streaks(list, ctx, textures, ctx.frame, &mut streaks);
-    crate::visuals::laser_streaks(effects.all_lasers(), ctx, ctx.frame, &mut streaks);
-    (decals, casters, streaks)
+    let mut streak_owners = vec![None; streaks.len()];
+    crate::visuals::stream_streaks(
+        list,
+        ctx,
+        textures,
+        ctx.frame,
+        &mut streaks,
+        &mut streak_owners,
+    );
+    crate::visuals::laser_streaks(
+        effects.all_lasers(),
+        ctx,
+        ctx.frame,
+        &mut streaks,
+        &mut streak_owners,
+    );
+    (decals, casters, streaks, streak_owners)
 }
 
 #[derive(Default)]
@@ -1059,7 +1083,7 @@ fn run_logic(
             drawables(
                 list, ctx, &library, &animator, &effects, flare, None, &looks, &mut drawn,
             );
-            (drawn.decals, drawn.casters, drawn.streaks) = frame_extras(
+            (drawn.decals, drawn.casters, drawn.streaks, _) = frame_extras(
                 list,
                 ctx,
                 &library,
@@ -1833,6 +1857,8 @@ pub(crate) struct PlayDrawn {
     pub(crate) decals: Vec<Decal>,
     pub(crate) casters: Vec<[f32; 3]>,
     pub(crate) streaks: Vec<Streak>,
+    /// The object that draws each streak (none for a tracer).
+    pub(crate) streak_owners: Vec<Option<ObjectId>>,
     /// The object drawn by each of the first `owners.len()` models (the
     /// ghosts' models follow).
     pub(crate) owners: Vec<usize>,
@@ -1963,7 +1989,7 @@ impl PlayScene {
         player_shroud(list, player, self.client.shroud_levels, &mut drawn.shroud);
         self.trees
             .draw(library, &mut drawn.models, &mut drawn.palette);
-        let (mut decals, casters, streaks) = frame_extras(
+        let (mut decals, casters, streaks, streak_owners) = frame_extras(
             list,
             ctx,
             library,
@@ -1996,6 +2022,7 @@ impl PlayScene {
             decals,
             casters,
             streaks,
+            streak_owners,
             owners: drawn.owners,
         }
     }
