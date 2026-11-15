@@ -580,6 +580,7 @@ sx_enum!(AiCommand {
     27 => GetHealed { 0: a },
     28 => Evacuate {},
     29 => Dock { 0: a },
+    30 => FollowPathAppend { 0: a },
 });
 
 sx_struct!(Jet {

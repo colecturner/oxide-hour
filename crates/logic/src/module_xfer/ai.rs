@@ -1977,6 +1977,10 @@ fn parms(cx: &Cx<'_>, command: Option<&AiCommand>) -> Parms {
                 obj = *o;
                 48
             }
+            AiCommand::FollowPathAppend(p) => {
+                pos = *p;
+                49
+            }
             AiCommand::GuardTunnelNetwork(mode) => {
                 int_value = guard_mode_value(*mode);
                 51
