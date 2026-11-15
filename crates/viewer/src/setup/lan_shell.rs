@@ -2144,6 +2144,17 @@ pub fn draw_overlay(frame: &mut crate::hud::HudFrame, w: f32, h: f32) {
     draw_net_status(frame, w, h);
     draw_game_chat(frame, w, h);
     lan_overlay::draw(frame, w, h);
+    lan_overlay::draw_resync(frame, w, h);
+}
+
+/// Set when desync recovery replaced the logic: the game's client state
+/// derived from the old logic (animations, effects, fog ghosts) is
+/// rebuilt ([`take_resynced`]).
+static RESYNCED: AtomicBool = AtomicBool::new(false);
+
+/// Whether desync recovery replaced the logic since the last call.
+pub fn take_resynced() -> bool {
+    RESYNCED.swap(false, Ordering::SeqCst)
 }
 
 /// `InGameChatType`: who an in-game line goes to. (`INGAME_CHAT_PLAYERS`,
@@ -2567,6 +2578,20 @@ where
     }
     let mut last_saved = Instant::now();
     let mut called = false;
+    // A test knob, `IRON_DUNES_LAN_PERTURB=<slot>:<frame>`: that slot's
+    // logic draws one extra random number before that frame, a deliberate
+    // desync (for desync recovery's banner in `tools/lan_two_viewers.sh`).
+    let perturb = std::env::var("IRON_DUNES_LAN_PERTURB")
+        .ok()
+        .and_then(|v| {
+            let (slot, frame) = v.split_once(':')?;
+            Some((
+                slot.trim().parse::<i32>().ok()?,
+                frame.trim().parse::<u32>().ok()?,
+            ))
+        })
+        .filter(|&(slot, _)| slot == start.local_slot)
+        .map(|(_, frame)| frame);
     eprintln!(
         "lan: {} with the {:?} profile, capabilities {:#x}",
         if rejoin { "rejoining" } else { "starting" },
@@ -2582,6 +2607,7 @@ where
         }
         game_chat(|chat| chat.active = true);
         lan_overlay::observe(frame.network);
+        lan_overlay::observe_recovery(frame.recovery);
         if can_rejoin && last_saved.elapsed() >= lan_rejoin::ALIVE_EVERY {
             last_saved = Instant::now();
             record.alive = lan_rejoin::unix_now();
@@ -2595,6 +2621,25 @@ where
                         desync.frame, desync.crc_frame, desync.crcs
                     );
                     set_desync(Some(desync.frame));
+                }
+                LanGameEvent::Recovery(event) => {
+                    use iron_dunes_net::recovery::RecoveryEvent;
+                    eprintln!("lan: resync: {event:?}");
+                    let line = match event {
+                        RecoveryEvent::Done { frame, .. } => {
+                            set_desync(None);
+                            RESYNCED.store(true, Ordering::SeqCst);
+                            Some(format!("Resynced from the host at frame {frame}"))
+                        }
+                        RecoveryEvent::Failed { failure, .. } => Some(format!(
+                            "Resync failed: {}",
+                            iron_dunes_tools::lan_recovery::failure_text(*failure)
+                        )),
+                        _ => None,
+                    };
+                    if let Some(line) = line {
+                        game_chat(|chat| chat.add_line(line, NET_LINE_COLOUR, Instant::now()));
+                    }
                 }
                 LanGameEvent::Net(NetEvent::Chat {
                     from_slot,
@@ -2650,6 +2695,14 @@ where
             if !driver.before(frame.live) {
                 return Ok(false);
             }
+        }
+        if perturb == Some(frame.live.ctx.frame) {
+            // The desync test knob: one extra logic random draw here.
+            eprintln!(
+                "lan: perturbing the logic at frame {}",
+                frame.live.ctx.frame
+            );
+            frame.live.ctx.random.next_u32();
         }
         let go = on_frame(frame.live)?;
         if let (true, Some(driver)) = (go, &mut driver) {

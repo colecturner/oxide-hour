@@ -52,6 +52,12 @@
 //!   game address and records the execution frame of every CRC it sends;
 //!   [`rejoin_lan_game_with`] is the returning side.
 //! - [`LanGameOptions::link`] simulates a bad link, for tests.
+//! - Desync recovery ([`crate::lan_recovery`]): under `NetProfile::Enhanced`
+//!   with `CAP_RECOVERY` negotiated, a CRC mismatch holds every peer at the
+//!   next frame while the host's logic snapshot replaces the others', then
+//!   the game goes on in step. The replay simply continues: it records
+//!   commands, which every peer executes identically, so the host's state
+//!   is what playing it back reproduces; its header keeps the desync flag.
 //! - A desync writes a [`crate::desync_report`] into
 //!   [`LanGameOptions::replay_dir`]: the failed validation and the CRC dump
 //!   of the CRC frame our compared CRC came from. The loop builds that dump
@@ -102,6 +108,7 @@ use iron_dunes_net::network::{
     is_transfer_command, Network, MSG_CLEAR_GAME_DATA, MSG_FRAME_TICK, MSG_LOGIC_CRC,
 };
 use iron_dunes_net::profile::{Capabilities, NetProfile, CAP_REJOIN};
+use iron_dunes_net::recovery::{RecoveryConfig, RecoveryEvent};
 use iron_dunes_net::rejoin::{
     RejoinAccept, RejoinClient, RejoinDeny, RejoinRequest, RejoinServer, RejoinServerEvent,
 };
@@ -161,6 +168,9 @@ pub struct LanGameOptions {
     /// nothing. The default is [`crate::lan_replay::default_replay_dir`],
     /// `<user data>/Replays`.
     pub replay_dir: Option<std::path::PathBuf>,
+    /// A test knob: this peer's desync-recovery restores fail
+    /// ([`crate::lan_recovery::LanSnapshot::fail_restore`]).
+    pub fail_restore: bool,
 }
 
 impl Default for LanGameOptions {
@@ -174,6 +184,7 @@ impl Default for LanGameOptions {
             link_seed: 0,
             build_checksums: (0, 0),
             replay_dir: crate::lan_replay::default_replay_dir(),
+            fail_restore: false,
         }
     }
 }
@@ -213,6 +224,10 @@ pub enum LanGameEvent {
     Net(NetEvent),
     /// The per-frame CRC exchange found a desync.
     CrcMismatch(DesyncInfo),
+    /// Not in retail: desync recovery ([`crate::lan_recovery`]). After
+    /// [`RecoveryEvent::Done`] the logic is the host's: a client rebuilds
+    /// what it derived from the old state (drawables, sounds).
+    Recovery(RecoveryEvent),
 }
 
 /// What [`run_lan_game_with`]'s callback sees before each logic frame, and
@@ -242,6 +257,9 @@ pub struct LanFrame<'a, 'f, 'c> {
     /// The desync, from the frame it was detected on; the game keeps
     /// running as retail's does.
     pub desync: Option<&'a DesyncInfo>,
+    /// Not in retail: the latest desync recovery, kept after it ends. While
+    /// its phase is `Running` the game is held and only idle calls come.
+    pub recovery: Option<crate::lan_recovery::RecoveryStatus>,
     /// The network, for chat and statistics. Driving it (`update`) is the
     /// loop's job.
     pub network: &'a mut Network,
@@ -293,6 +311,11 @@ pub struct LanGameSummary {
     pub desync_report: Option<std::path::PathBuf>,
     /// A replay or report that could not be written.
     pub record_error: Option<String>,
+    /// Every desync detected, in order (a recovered one is no longer in
+    /// [`LanGameSummary::desync`]).
+    pub desyncs: Vec<DesyncInfo>,
+    /// Every desync-recovery event, in order.
+    pub recovery_events: Vec<RecoveryEvent>,
 }
 
 impl LanGameSummary {
@@ -597,7 +620,15 @@ where
     };
     network.set_record_sent(rejoin_server.is_some());
     // NET-M recovery hook 1 (crate::lan_recovery): desync recovery, if negotiated.
-    let mut recovery = crate::lan_recovery::LanRecovery::new(start.capabilities);
+    let mut recovery = crate::lan_recovery::LanRecovery::with_config(
+        start.capabilities,
+        start.net_profile,
+        RecoveryConfig {
+            // In real time on a scaled test clock.
+            stall_timeout_ms: RecoveryConfig::default().stall_timeout_ms * u64::from(scale),
+            ..RecoveryConfig::default()
+        },
+    );
     let mut serving: Option<Serving> = None;
     // (crc frame, execution frame) of every logic CRC we sent.
     let mut crc_sends: Vec<(u32, u32)> = Vec::new();
@@ -626,6 +657,8 @@ where
             replay: None,
             desync_report: None,
             record_error: None,
+            desyncs: Vec::new(),
+            recovery_events: Vec::new(),
         };
         // `"player{slot}"` for every slot, and the opponent: the first
         // other occupied, non-observer slot.
@@ -743,6 +776,7 @@ where
                         live: &mut live,
                         events: std::mem::take(&mut events),
                         desync: summary.desync.as_ref(),
+                        recovery: recovery.status(),
                         network: &mut network,
                     };
                     let go = on_frame(&mut frame)?;
@@ -779,7 +813,70 @@ where
 
             let logic_frame = started.ctx.frame;
             // NET-M recovery hook 2: a desync recovery holds the game here.
-            if recovery.hold(&mut network, logic_frame, now(), None) {
+            let held = recovery.hold(
+                &mut network,
+                logic_frame,
+                now(),
+                &mut crate::lan_recovery::snapshot_of(started, options.fail_restore),
+            );
+            for event in recovery.take_events() {
+                if let RecoveryEvent::Done { .. } = event {
+                    // The logic is the host's at the barrier, on every peer:
+                    // the desync is over and CRCs are compared again. A CRC
+                    // computed before the restore and not sent yet goes
+                    // (every peer drops its own, so none is missing).
+                    summary.desync = None;
+                    network.clear_saw_crc_mismatch();
+                    net_crc.saw_crc_mismatch = false;
+                    if stream.iter().any(|m| m.message_type == MSG_LOGIC_CRC) {
+                        stream.retain(|m| m.message_type != MSG_LOGIC_CRC);
+                        stream_crc_frame = None;
+                    }
+                }
+                summary.recovery_events.push(event);
+                events.push(LanGameEvent::Recovery(event));
+            }
+            if held {
+                let new = network.take_events();
+                note_disconnects(&mut recorder, &mut summary.record_error, &new);
+                events.extend(new.into_iter().map(LanGameEvent::Net));
+                let interval = if events.is_empty() {
+                    IDLE_CALLBACK_INTERVAL
+                } else {
+                    IDLE_EVENT_INTERVAL
+                };
+                if last_callback.elapsed() >= interval {
+                    last_callback = Instant::now();
+                    let go = {
+                        let mut live = LiveFrame {
+                            list: started.list,
+                            ctx: started.ctx,
+                            height_map: started.height_map,
+                            map_name: started.map_name.as_bytes(),
+                            map_file: started.map_file,
+                            triggers: started.triggers,
+                            waypoints: started.waypoints,
+                            commands: &mut commands,
+                            human,
+                            computer,
+                        };
+                        let mut frame = LanFrame {
+                            idle: true,
+                            hold: false,
+                            live: &mut live,
+                            events: std::mem::take(&mut events),
+                            desync: summary.desync.as_ref(),
+                            recovery: recovery.status(),
+                            network: &mut network,
+                        };
+                        on_frame(&mut frame)?
+                    };
+                    commands.reset();
+                    if !go {
+                        quit = true;
+                        break;
+                    }
+                }
                 std::thread::sleep(options.idle_sleep);
                 continue;
             }
@@ -874,6 +971,7 @@ where
                                 live: &mut live,
                                 events: std::mem::take(&mut events),
                                 desync: summary.desync.as_ref(),
+                                recovery: recovery.status(),
                                 network: &mut network,
                             };
                             on_frame(&mut frame)?
@@ -926,7 +1024,10 @@ where
                 net_crc.slot_names[local_slot] = game_info.slots[local_slot].name.clone();
                 net_crc.slot_connected[local_slot] = true;
             }
-            net_crc.saw_crc_mismatch = network.saw_crc_mismatch();
+            // NET-M: no CRC comparison inside a resync's quiet window (the
+            // CRCs executing there describe the states before it).
+            let quiet = !recovery.crc_check_armed(logic_frame);
+            net_crc.saw_crc_mismatch = network.saw_crc_mismatch() || quiet;
             let had_check = net_crc.last_check.clone();
             if catch_up.is_none() && first_frame_at.is_none() {
                 first_frame_at = Some(now());
@@ -950,6 +1051,9 @@ where
                 set_crc_debug(Some(debug));
             }
             let result = update_network_frame(started.list, started.ctx, &mut hooks, &mut net_crc);
+            if quiet {
+                net_crc.saw_crc_mismatch = network.saw_crc_mismatch();
+            }
             if dump {
                 if let Some(debug) = take_crc_debug() {
                     dumps.push_back(debug);
@@ -1097,8 +1201,18 @@ where
                             }
                         }
                     }
-                    // NET-M recovery hook 3: try to recover (no snapshot yet).
-                    let _ = recovery.on_desync(&network, started.ctx.frame, now(), None);
+                    // NET-M recovery hook 3: hold every peer at the next
+                    // frame and copy the host's logic over.
+                    let _ = recovery.on_desync(
+                        &network,
+                        started.ctx.frame,
+                        now(),
+                        Some(&mut crate::lan_recovery::snapshot_of(
+                            started,
+                            options.fail_restore,
+                        )),
+                    );
+                    summary.desyncs.push(info.clone());
                     summary.desync = Some(info);
                 }
             }
@@ -1458,6 +1572,12 @@ pub struct SelfTestOptions {
     /// this peer before this frame: a deliberate desync in one object's
     /// CRC (`m_experienceTracker`).
     pub perturb_object: Option<(usize, u32)>,
+    /// The capabilities every peer's lobby negotiated
+    /// (`CAP_RECOVERY` turns desync recovery on under `Enhanced`).
+    pub capabilities: Capabilities,
+    /// This peer's desync-recovery restores fail
+    /// ([`LanGameOptions::fail_restore`]).
+    pub fail_restore: Option<usize>,
     /// The network profile every peer plays (as if negotiated).
     pub profile: NetProfile,
     /// The peers' options; a `replay_dir` is shared, each peer recording
@@ -1491,6 +1611,8 @@ impl Default for SelfTestOptions {
             surrender: None,
             leave: None,
             perturb_object: None,
+            capabilities: Capabilities::default(),
+            fail_restore: None,
             profile: NetProfile::Retail,
             options: LanGameOptions {
                 // Retail's 30 frames a second on a clock eight times
@@ -1503,6 +1625,7 @@ impl Default for SelfTestOptions {
                 link_seed: 0,
                 build_checksums: (0, 0),
                 replay_dir: None,
+                fail_restore: false,
             },
         }
     }
@@ -1615,6 +1738,7 @@ pub fn run_selftest(
             options.replay_dir = options
                 .replay_dir
                 .map(|dir| dir.join(format!("peer{slot}")));
+            options.fail_restore = test.fail_restore == Some(slot);
             let arrived = Arc::clone(&arrived);
             let start = LanGameStart {
                 game: game.clone(),
@@ -1623,7 +1747,7 @@ pub fn run_selftest(
                 local_ip: u32::from(ips[slot]),
                 local_port: test.port,
                 seed: test.seed,
-                capabilities: Capabilities::default(),
+                capabilities: test.capabilities,
                 net_profile: test.profile,
             };
             std::thread::Builder::new()

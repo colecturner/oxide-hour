@@ -2045,6 +2045,15 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
         replay.commands.iter().map(|c| c.frame).max()
     });
     let mut on_frame = |frame: &mut LiveFrame<'_, '_>| {
+        // A LAN desync recovery replaced the logic: rebuild the client's
+        // state derived from the old one, as retail's load rebuilds the
+        // client from the logic (the drawables come from the logic anew
+        // every frame).
+        if crate::setup::lan_shell::take_resynced() {
+            loaders.scene = PlayScene::new(&mut fs, &mut loaders.library);
+            loaders.flashes.clear();
+            loaders.was_selected.clear();
+        }
         if !have_map {
             have_map = true;
             if let Some(game) = &args.skirmish {

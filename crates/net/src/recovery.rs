@@ -524,6 +524,20 @@ impl Recovery {
         self.quiet_until.is_none_or(|q| frame > q)
     }
 
+    /// The running session's transfer so far, in chunks: `(done, total)`
+    /// (the host counts what every client acked; `None` before the host
+    /// has captured or the client has the offer).
+    pub fn progress(&self) -> Option<(u32, u32)> {
+        match self.session.as_ref()? {
+            Session::Host(h) => {
+                let image = h.image.as_ref()?;
+                let done = h.clients.iter().map(|c| c.acked_count).min().unwrap_or(0);
+                Some((done, image.chunks))
+            }
+            Session::Client(c) => c.offer.map(|o| (c.count, o.chunks)),
+        }
+    }
+
     /// The events since the last call.
     pub fn take_events(&mut self) -> Vec<RecoveryEvent> {
         std::mem::take(&mut self.events)

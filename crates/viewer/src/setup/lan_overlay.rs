@@ -16,9 +16,17 @@
 //! of each game; `IRON_DUNES_NET_OVERLAY_SHOT=<frame>:<path>` also saves a
 //! screenshot once the logic reaches that frame (for
 //! `tools/lan_two_viewers.sh`).
+//!
+//! Desync recovery's banner ([`draw_resync`]) is drawn whether or not the
+//! panel is shown: "Resyncing..." with the transfer's progress while the
+//! game is held, then "Resynced" or "Resync failed: <reason>" for a few
+//! seconds.
 
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use iron_dunes_tools::lan_recovery::{RecoveryPhase, RecoveryStatus};
 
 use iron_dunes_net::network::Network;
 use iron_dunes_net::stats::{NetStats, StallMeter};
@@ -39,6 +47,8 @@ struct Overlay {
     shot: Option<(u32, PathBuf)>,
     /// The screenshot to take at the next redraw.
     shot_due: Option<PathBuf>,
+    /// The latest desync recovery, and when it ended.
+    resync: Option<(RecoveryStatus, Option<Instant>)>,
 }
 
 static OVERLAY: Mutex<Overlay> = Mutex::new(Overlay {
@@ -47,6 +57,7 @@ static OVERLAY: Mutex<Overlay> = Mutex::new(Overlay {
     stalls: StallMeter::new(),
     shot: None,
     shot_due: None,
+    resync: None,
 });
 
 fn overlay<R>(f: impl FnOnce(&mut Overlay) -> R) -> Option<R> {
@@ -78,6 +89,7 @@ pub(super) fn begin_game() {
         o.stalls = StallMeter::new();
         o.shot = shot;
         o.shot_due = None;
+        o.resync = None;
     });
 }
 
@@ -86,7 +98,69 @@ pub(super) fn end_game() {
     overlay(|o| {
         o.stats = None;
         o.shot = None;
+        o.resync = None;
     });
+}
+
+/// A frame callback's desync-recovery state (`LanFrame::recovery`).
+pub(super) fn observe_recovery(status: Option<RecoveryStatus>) {
+    overlay(|o| {
+        o.resync = match (status, o.resync.take()) {
+            (None, _) => None,
+            // The same session: keep when it ended.
+            (Some(new), Some((old, ended))) if old.frame == new.frame && old.phase == new.phase => {
+                Some((new, ended))
+            }
+            (Some(new), _) => {
+                let ended = (new.phase != RecoveryPhase::Running).then(Instant::now);
+                Some((new, ended))
+            }
+        };
+    });
+}
+
+/// How long the outcome stays up.
+const RESYNCED_SHOWN: Duration = Duration::from_secs(4);
+const RESYNC_FAILED_SHOWN: Duration = Duration::from_secs(10);
+
+/// The banner's text, `since` the session ended (`None` while it runs).
+pub fn resync_line(status: &RecoveryStatus, since: Option<Duration>) -> Option<String> {
+    let shown = match status.phase {
+        RecoveryPhase::Running => true,
+        RecoveryPhase::Done => since.is_none_or(|s| s < RESYNCED_SHOWN),
+        RecoveryPhase::Failed(_) => since.is_none_or(|s| s < RESYNC_FAILED_SHOWN),
+    };
+    shown.then(|| status.text())
+}
+
+/// The desync-recovery banner, centred below the desync banner.
+pub fn draw_resync(frame: &mut crate::hud::HudFrame, w: f32, h: f32) {
+    let Some((line, phase)) = overlay(|o| {
+        let (status, ended) = o.resync.as_ref()?;
+        let line = resync_line(status, ended.map(|at| at.elapsed()))?;
+        Some((line, status.phase))
+    })
+    .flatten() else {
+        return;
+    };
+    let scale = 1.6 * h / 800.0;
+    let tw = crate::hud::HudFrame::text_width(&line, scale);
+    let tall = 26.0 * scale;
+    let y = h * 0.18;
+    let background = match phase {
+        RecoveryPhase::Running => [0.0, 0.0, 0.0, 0.75],
+        RecoveryPhase::Done => [0.0, 0.3, 0.0, 0.8],
+        RecoveryPhase::Failed(_) => [0.4, 0.0, 0.0, 0.85],
+    };
+    let pad = 12.0 * scale;
+    frame.rect((w - tw) / 2.0 - pad, y, tw + 2.0 * pad, tall, background);
+    frame.text(
+        (w - tw) / 2.0,
+        y + 17.0 * scale,
+        scale,
+        &line,
+        [1.0, 1.0, 1.0, 1.0],
+    );
 }
 
 /// A frame callback (idle or not): the network's state now.
@@ -312,6 +386,35 @@ mod tests {
         assert_eq!(text[2], "latency 50 ms  cushion 4");
         assert_eq!(text[3], "stalls 0");
         assert_eq!(text[5], "0 Alice (router)  ping 18 ms  resends 2  queued 3");
+    }
+
+    #[test]
+    fn the_resync_banner_shows_progress_then_the_outcome_for_a_while() {
+        use iron_dunes_net::recovery::{RecoveryFailure, RecoveryRole};
+        let mut status = RecoveryStatus {
+            frame: 509,
+            role: RecoveryRole::Client,
+            phase: RecoveryPhase::Running,
+            chunks: 3850,
+            total_chunks: 7700,
+        };
+        assert_eq!(
+            resync_line(&status, None).as_deref(),
+            Some("Resyncing... 50% (1.7 of 3.4 MB)")
+        );
+        status.phase = RecoveryPhase::Done;
+        let s = Duration::from_secs;
+        assert_eq!(
+            resync_line(&status, Some(s(1))).as_deref(),
+            Some("Resynced")
+        );
+        assert_eq!(resync_line(&status, Some(s(5))), None);
+        status.phase = RecoveryPhase::Failed(RecoveryFailure::RestoreError);
+        assert_eq!(
+            resync_line(&status, Some(s(5))).as_deref(),
+            Some("Resync failed: the state could not be loaded")
+        );
+        assert_eq!(resync_line(&status, Some(s(11))), None);
     }
 
     #[test]
