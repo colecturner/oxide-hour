@@ -245,7 +245,17 @@ and puts on the radar against the logic: no enemy shown in the fog or
 shroud (ghosts of seen structures aside) or while stealthed, nothing
 deleted drawn, the dying in their death states. Prints each object's
 first violation of each rule (frame, object, template, rule) and a
-summary, and exits 1 on any violation.";
+summary, and exits 1 on any violation.
+
+  iron-dunes-viewer ui-dump <replay.rep> --out <file> [--player <slot>] [--every <n>]
+
+Headless: plays the replay as the player of --player's slot (default the
+recording's local one) as a live client sees it, and writes the interface
+state every n frames (default 30): selection, command bar, money, radar,
+shroud, superweapon timers, player lists and the draw checks' violations.
+`play` writes the same with IRON_DUNES_UI_DUMP=<file>
+(IRON_DUNES_UI_DUMP_EVERY=<n>); tools/lan_ui_compare.sh compares a LAN
+game's clients with each other and with this.";
 
 struct Args {
     replay: PathBuf,
@@ -268,6 +278,7 @@ enum Mode {
     AudioRender(audio::render::AudioRenderArgs),
     ContextTest(context_test::ContextTestArgs),
     DrawCheck(PathBuf, Option<usize>, Option<u32>),
+    UiDump(PathBuf, Option<usize>, PathBuf, u32),
     BuildSweep,
 }
 
@@ -304,6 +315,8 @@ fn parse_args() -> Result<Mode, String> {
         Some("build-sweep") if args.len() == 1 => Ok(Mode::BuildSweep),
         Some("draw-check") if args.len() >= 2 => parse_draw_check(&args)
             .map(|(replay, player, until)| Mode::DrawCheck(replay, player, until)),
+        Some("ui-dump") if args.len() >= 2 => parse_ui_dump(&args)
+            .map(|(replay, player, out, every)| Mode::UiDump(replay, player, out, every)),
         _ => Err(USAGE.into()),
     }
 }
@@ -702,6 +715,23 @@ fn parse_draw_check(args: &[String]) -> Result<(PathBuf, Option<usize>, Option<u
     Ok((PathBuf::from(&args[1]), player, until))
 }
 
+/// `ui-dump <replay> --out <file> [--player <slot>] [--every <n>]`.
+fn parse_ui_dump(args: &[String]) -> Result<(PathBuf, Option<usize>, PathBuf, u32), String> {
+    let (mut player, mut out, mut every) = (None, None, 30);
+    let mut i = 2;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--player" => player = Some(number(args, i)? as usize),
+            "--every" => every = (number(args, i)? as u32).max(1),
+            "--out" => out = Some(PathBuf::from(args.get(i + 1).ok_or(USAGE)?)),
+            _ => return Err(USAGE.into()),
+        }
+        i += 2;
+    }
+    let out = out.ok_or("ui-dump needs --out")?;
+    Ok((PathBuf::from(&args[1]), player, out, every))
+}
+
 /// Runs the draw checks; any violation is an error.
 fn draw_check(replay: &Path, player: Option<usize>, until: Option<u32>) -> io::Result<()> {
     let (violations, summary) = play::draw_checks::run(replay, player, until)?;
@@ -878,6 +908,9 @@ fn main() -> std::process::ExitCode {
         Ok(Mode::AudioRender(args)) => audio::render::audio_render(args),
         Ok(Mode::ContextTest(args)) => context_test::context_test(args),
         Ok(Mode::DrawCheck(replay, player, until)) => draw_check(&replay, player, until),
+        Ok(Mode::UiDump(replay, player, out, every)) => {
+            play::ui_dump_run(&replay, player, &out, every).map(|line| println!("{line}"))
+        }
         Ok(Mode::BuildSweep) => build_sweep::run().map(|report| print!("{report}")),
         Err(message) => {
             eprintln!("{message}");

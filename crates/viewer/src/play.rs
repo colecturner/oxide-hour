@@ -112,6 +112,18 @@ use winit::window::{Window, WindowId};
 pub(crate) mod draw_checks;
 #[path = "play_game.rs"]
 mod game;
+#[path = "ui_dump.rs"]
+mod ui_dump;
+
+/// `ui-dump` ([`ui_dump::run`]).
+pub(crate) fn ui_dump_run(
+    replay: &Path,
+    slot: Option<usize>,
+    out: &Path,
+    every: u32,
+) -> io::Result<String> {
+    ui_dump::run(replay, slot, out, every)
+}
 #[cfg(test)]
 #[path = "observer_check.rs"]
 mod observer_check;
@@ -2351,6 +2363,8 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
         shared.voices.clone(),
     );
     let mut have_map = false;
+    // `IRON_DUNES_UI_DUMP`: the interface state, for comparing clients.
+    let mut ui_dump = ui_dump::UiDump::from_env()?;
     let mut radar_watch = (
         crate::audio::eva::Watch::default(),
         crate::audio::eva::Eva::new(Default::default()),
@@ -2754,6 +2768,9 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
         );
         shot.radar = radar_watch.0.take_radar_events();
         shot.last_radar_event = radar_watch.0.last_radar_event();
+        if let Some(dump) = &mut ui_dump {
+            dump.frame(frame, &shot, &loaders)?;
+        }
         shot.events = events;
         shot.hint = hint;
         shot.tip = lock(&shared.mouseover).and_then(|id| {

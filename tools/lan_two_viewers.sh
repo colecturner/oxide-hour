@@ -74,6 +74,15 @@
 #   LAN_OBSERVER=1 LAN_CASH=50000 LAN_SUPERWEAPONS=1 \
 #     tools/lan_two_viewers.sh target/lan-obs 6000 "Tournament Island"
 #
+#   LAN_JOINERS=n (default 1): n joiners, join and join2 to join<n>, on
+#   127.0.0.2 to 127.0.0.<n+1> (the observer after them), each played by
+#   LAN_BOT_JOIN's bot; the host waits for all of them, and every joiner's
+#   CRCs must match the host's. The map needs a seat for each.
+#
+#   LAN_UI_DUMP=1: each side writes its interface state to $OUT/<tag>.ui
+#   (IRON_DUNES_UI_DUMP; LAN_UI_DUMP_EVERY frames apart, default 30), for
+#   tools/lan_ui_compare.sh.
+#
 #   IRON_DUNES_LAN_PERTURB=slot:frame (passed through): that slot's logic
 #   draws an extra random number at that frame, a deliberate desync. The
 #   enhanced profile recovers it from the host's state, and each report
@@ -105,7 +114,11 @@ KILL_AT=${LAN_KILL_JOIN_AT:-}; RETAIL=${LAN_RETAIL:-0}
 CASH=${LAN_CASH:-}; SUPERWEAPONS=${LAN_SUPERWEAPONS:-0}; OBSERVER=${LAN_OBSERVER:-0}
 SURRENDER_AT=${LAN_SURRENDER_AT:-}; DIRECT=${LAN_DIRECT:-0}
 NET_OVERLAY=${LAN_NET_OVERLAY:-0}; NET_OVERLAY_SHOT=${LAN_NET_OVERLAY_SHOT:-}
-ROLES=(host join); [ "$OBSERVER" != 0 ] && ROLES+=(obs)
+JOINERS=${LAN_JOINERS:-1}
+EXTRA_JOINERS=()
+for ((k = 2; k <= JOINERS; k++)); do EXTRA_JOINERS+=("join$k"); done
+ROLES=(host join "${EXTRA_JOINERS[@]}"); [ "$OBSERVER" != 0 ] && ROLES+=(obs)
+HUMANS=$((1 + JOINERS)); [ "$OBSERVER" != 0 ] && HUMANS=$((HUMANS + 1))
 if [ -n "$KILL_AT" ] && [ "$RETAIL" != 0 ]; then
   echo "LAN_KILL_JOIN_AT needs the enhanced profile (rejoin); unset LAN_RETAIL"; exit 1
 fi
@@ -118,6 +131,11 @@ rm -f "$OUT/host.report" "$OUT/join.report" "$OUT/obs.report" "$OUT/join-killed.
 SAVED=${LAN_SAVED:-0}
 [ "$SAVED" = 0 ] && rm -rf "$OUT/config-host" "$OUT/config-join" "$OUT/config-obs"
 mkdir -p "$OUT/config-host" "$OUT/config-join" "$OUT/config-obs"
+for r in "${EXTRA_JOINERS[@]}"; do
+  rm -f "$OUT/$r.report"
+  [ "$SAVED" = 0 ] && rm -rf "$OUT/config-$r"
+  mkdir -p "$OUT/config-$r"
+done
 
 # Leftovers of an earlier run hold the lobby's and the game's ports.
 pkill -f -- '--lan-auto (host|join|rejoin)' 2>/dev/null; sleep 0.5
@@ -137,7 +155,7 @@ run() { # tag (host or join) auto-role ip name bot-level [more flags]
     [ "$tag" = host ] && [ -n "$CASH" ] && extra+=(--lan-auto-cash "$CASH")
     [ "$tag" = host ] && [ "$SUPERWEAPONS" != 0 ] && extra+=(--lan-auto-superweapons)
   fi
-  [ "$tag" = host ] && [ "$OBSERVER" != 0 ] && extra+=(--lan-auto-humans 3)
+  [ "$tag" = host ] && [ "$HUMANS" -gt 2 ] && extra+=(--lan-auto-humans "$HUMANS")
   [ "$tag" = obs ] && extra+=(--lan-auto-observer)
   [ "$RETAIL" != 0 ] && extra+=(--lan-retail)
   [ "$tag" = join ] && [ -n "$SURRENDER_AT" ] && extra+=(--lan-surrender-at "$SURRENDER_AT")
@@ -148,6 +166,7 @@ run() { # tag (host or join) auto-role ip name bot-level [more flags]
   local overlay=()
   [ "$NET_OVERLAY" != 0 ] && overlay+=(IRON_DUNES_NET_OVERLAY=1)
   [ -n "$NET_OVERLAY_SHOT" ] && overlay+=("IRON_DUNES_NET_OVERLAY_SHOT=$NET_OVERLAY_SHOT:$OUT/$tag-net-overlay.png")
+  [ "${LAN_UI_DUMP:-0}" != 0 ] && overlay+=("IRON_DUNES_UI_DUMP=$OUT/$tag.ui" "IRON_DUNES_UI_DUMP_EVERY=${LAN_UI_DUMP_EVERY:-30}")
   env "${overlay[@]}" IRON_DUNES_CONFIG_DIR="$OUT/config-$tag" \
   timeout -k 10 "$TIMEOUT" "${WRAP[@]}" "$BIN" play --no-audio --no-music \
     --lan-loopback --lan-ip "$ip" --lan-name "$name" --lan-window 640x400 \
@@ -158,8 +177,8 @@ run() { # tag (host or join) auto-role ip name bot-level [more flags]
 start=$(date +%s)
 run host host 127.0.0.1 Host "${LAN_BOT_HOST:-0}" & HOST=$!
 sleep 2
-OBS=
-trap 'kill $HOST $JOIN $OBS 2>/dev/null; pkill -f -- "--lan-auto (host|join|rejoin)" 2>/dev/null' EXIT
+OBS=; EXTRA_PIDS=()
+trap 'kill $HOST $JOIN $OBS "${EXTRA_PIDS[@]}" 2>/dev/null; pkill -f -- "--lan-auto (host|join|rejoin)" 2>/dev/null' EXIT
 if [ -n "$KILL_AT" ]; then
   run join join 127.0.0.2 Joiner "${LAN_BOT_JOIN:-none}" --lan-auto-hang-at "$KILL_AT" & JOIN=$!
   # The joiner says when it froze; it dies there, as a crash.
@@ -177,12 +196,18 @@ if [ -n "$KILL_AT" ]; then
 else
   run join join 127.0.0.2 Joiner "${LAN_BOT_JOIN:-none}" & JOIN=$!
 fi
-if [ "$OBSERVER" != 0 ]; then
-  # The observer joins after the joiner, so the joiner keeps slot 1.
+for ((k = 2; k <= JOINERS; k++)); do
+  # Each joiner after the one before, so they take the slots in order.
   sleep 2
-  run obs join 127.0.0.3 Watcher none & OBS=$!
+  run "join$k" join "127.0.0.$((k + 1))" "Joiner$k" "${LAN_BOT_JOIN:-none}" & EXTRA_PIDS+=($!)
+done
+if [ "$OBSERVER" != 0 ]; then
+  # The observer joins after the joiners, so they keep their slots.
+  sleep 2
+  run obs join "127.0.0.$((JOINERS + 2))" Watcher none & OBS=$!
 fi
 wait $HOST; HS=$?; wait $JOIN; JS=$?
+for pid in "${EXTRA_PIDS[@]}"; do wait "$pid"; JS="$JS,$?"; done
 OS=; [ -n "$OBS" ] && { wait $OBS; OS=", observer exit $?"; }
 echo "host exit $HS, join exit $JS$OS, $(( $(date +%s) - start ))s wall"
 
@@ -227,6 +252,12 @@ comm -12 <(awk '{print $2}' "$OUT/host.crcs" | sort) <(awk '{print $2}' "$OUT/jo
 common=$(wc -l < "$OUT/common.frames"); last=$(tail -1 "$OUT/common.frames")
 join -1 2 -2 2 <(sort -k2,2 "$OUT/host.crcs") <(sort -k2,2 "$OUT/join.crcs") | awk '$3 != $5 {print "CRC MISMATCH at frame " $1 ": " $3 " vs " $5; bad=1} END {exit bad}' || fail=1
 [ "$common" -gt 0 ] || { echo "NO COMMON CRC FRAMES"; fail=1; }
+for r in "${EXTRA_JOINERS[@]}"; do
+  crcs "$OUT/$r.report" > "$OUT/$r.crcs"
+  join -1 2 -2 2 <(sort -k2,2 "$OUT/host.crcs") <(sort -k2,2 "$OUT/$r.crcs") > "$OUT/$r.common"
+  awk -v r="$r" '$3 != $5 {print r " CRC MISMATCH at frame " $1 ": " $3 " vs " $5; bad=1} END {exit bad}' "$OUT/$r.common" || fail=1
+  [ -s "$OUT/$r.common" ] || { echo "$r: NO CRC FRAMES IN COMMON WITH THE HOST"; fail=1; }
+done
 ho=$(sed -n 's/^outcome //p' "$OUT/host.report"); jo=$(sed -n 's/^outcome //p' "$OUT/join.report")
 hd=$(sed -n 's/^decided_frame //p' "$OUT/host.report"); jd=$(sed -n 's/^decided_frame //p' "$OUT/join.report")
 case "$ho/$jo" in
