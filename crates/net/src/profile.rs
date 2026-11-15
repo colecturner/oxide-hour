@@ -41,6 +41,16 @@
 //!   that frame and drops it on the next
 //!   (`ConnectionCore::defer_leave`). The packet router still hands over
 //!   at once.
+//! - **Repeats keep their player**: retail packs an empty frame info (or
+//!   an ack) as a one-byte `Z` repeat of the previous one without
+//!   comparing the player, and the receiver gives it the previous player.
+//!   A packet router relaying two players' empty frame infos for
+//!   consecutive frames with consecutive IDs (the peers' ID generators
+//!   advance in step) so books the second player's count under the first,
+//!   whose real commands then trigger a resend nobody answers: a stall
+//!   until the disconnect screen's frame exchange, about 160 s. The
+//!   enhanced sender writes such a command in full
+//!   (`NetPacket::set_strict_repeats`).
 //!
 //! None of this changes a byte of any packet's format, so a retail peer
 //! could even play against an enhanced one. The profile is still

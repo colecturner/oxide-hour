@@ -670,6 +670,9 @@ pub struct NetPacket {
     last_player_id: u8,
     last_command_type: u8,
     last_relay: u8,
+    /// Enhanced only: a `Z` repeat also needs the same player, see
+    /// [`Self::set_strict_repeats`].
+    strict_repeats: bool,
 }
 
 impl Default for NetPacket {
@@ -692,7 +695,25 @@ impl NetPacket {
             last_player_id: 0,
             last_command_type: 0,
             last_relay: 0,
+            strict_repeats: false,
         }
+    }
+
+    /// Enhanced profile: only fold a frame info or ack into a `Z` repeat
+    /// when its player is the one the receiver will inherit.
+    ///
+    /// Retail's `isFrameRepeat` and `isAckRepeat` (NetPacket.cpp) never
+    /// compare the player, yet `getCommandList` gives a `Z` command the
+    /// previous command's player. A packet router relaying player A's
+    /// empty frame info for frame N and player B's for frame N+1, whose
+    /// IDs happen to be consecutive (every peer's generator advances about
+    /// one ID a frame), sends B's as `Z` and the receiver books it as A's
+    /// count for N+1. A's real commands for N+1 then exceed that count,
+    /// `FrameData::allCommandsReady` asks for a resend nobody can answer,
+    /// and the game waits out the disconnect screen. The decoder is
+    /// unchanged, so such packets still read correctly on retail.
+    pub fn set_strict_repeats(&mut self, strict: bool) {
+        self.strict_repeats = strict;
     }
 
     /// `NetPacket::NetPacket(TransportMessage *)`.
@@ -718,7 +739,9 @@ impl NetPacket {
 
     /// `reset`.
     pub fn reset(&mut self) {
+        let strict = self.strict_repeats;
         *self = Self::new();
+        self.strict_repeats = strict;
     }
 
     /// `setAddress`.
@@ -877,11 +900,14 @@ impl NetPacket {
 
     /// `NetPacket::isFrameRepeat`: an empty frame info for the frame after
     /// the previous frame info, with the next ID and the same relay. The
-    /// player is not compared.
+    /// player is not compared, except with [`Self::set_strict_repeats`].
     fn is_frame_repeat(&self, command: &NetCommandRef) -> bool {
         let Some(last) = &self.last_command else {
             return false;
         };
+        if self.strict_repeats && u32::from(self.last_player_id) != command.command.player_id {
+            return false;
+        }
         let NetCommandBody::FrameInfo { .. } = last.command.body else {
             return false;
         };
@@ -896,11 +922,15 @@ impl NetPacket {
 
     /// `NetPacket::isAckRepeat`: same ack type as the previous command,
     /// acking the next command ID of the same original player, with the
-    /// same relay. The acking player is not compared.
+    /// same relay. The acking player is not compared, except with
+    /// [`Self::set_strict_repeats`].
     fn is_ack_repeat(&self, command: &NetCommandRef) -> bool {
         let Some(last) = &self.last_command else {
             return false;
         };
+        if self.strict_repeats && u32::from(self.last_player_id) != command.command.player_id {
+            return false;
+        }
         if last.command.command_type() != command.command.command_type() {
             return false;
         }

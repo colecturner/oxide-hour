@@ -310,6 +310,9 @@ impl Connection {
         while index < self.net_command_list.len() && could_queue {
             let mut packet = NetPacket::new();
             packet.set_address(addr, port);
+            // Enhanced: a `Z` repeat never changes the player (see
+            // `NetPacket::set_strict_repeats`).
+            packet.set_strict_repeats(self.enhanced);
             let mut not_done = true;
 
             while index < self.net_command_list.len() && not_done {
