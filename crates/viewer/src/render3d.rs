@@ -2286,7 +2286,8 @@ impl Renderer {
             up[2] * right[0] - up[0] * right[2],
             up[0] * right[1] - up[1] * right[0],
         ];
-        let depth = |s: &Sprite| s.pos[0] * forward[0] + s.pos[1] * forward[1] + s.pos[2] * forward[2];
+        let depth =
+            |s: &Sprite| s.pos[0] * forward[0] + s.pos[1] * forward[1] + s.pos[2] * forward[2];
         order.sort_by(|a, b| {
             let (pa, pb) = (pipeline(a) == 0, pipeline(b) == 0);
             pb.cmp(&pa).then_with(|| {
