@@ -949,6 +949,75 @@ pub fn can_selection_do_special_power(
     Ok(rule == Rule::All && !selection.is_empty() && qualify == selection.len())
 }
 
+/// `getCommandAvailability`'s `GUI_COMMAND_FIRE_WEAPON`: without an AI
+/// restricted; a weapon with no clip reload always available; one not
+/// ready to fire (or whose next shot could be this frame or the last) not
+/// ready, under the clock only while it reloads its clip; no weapon in the
+/// slot restricted, unless the button switches to the mine clearing set.
+/// `None` when the button is available.
+fn fire_weapon_availability(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    b: &CommandButton,
+) -> Option<Availability> {
+    use crate::weapon::WeaponStatus;
+    if ai_state(list, object).is_none() {
+        return Some(Availability::Restricted);
+    }
+    let o = &list.objects[object];
+    let weapon = usize::try_from(b.weapon_slot)
+        .ok()
+        .and_then(|slot| o.weapon_set.weapons.get(slot))
+        .and_then(Option::as_ref);
+    let now = ctx.frame;
+    let Some(w) = weapon else {
+        let mine_clearing = crate::module::WEAPONSET_MINE_CLEARING_DETAIL;
+        if b.options & option_bit("USES_MINE_CLEARING_WEAPONSET") != 0
+            && o.weapon_set_flags & mine_clearing == 0
+        {
+            return None;
+        }
+        return Some(Availability::Restricted);
+    };
+    let template = ctx.weapons.get(w.template)?;
+    // `getClipReloadTime(obj)`: the larger the rate of fire bonus, the
+    // shorter.
+    let bonus = crate::weapon::compute_bonus(list, ctx, object, template).ok()?;
+    let clip_reload =
+        (template.clip_reload_time as f32 / bonus[crate::weapon::BONUS_RATE_OF_FIRE]).floor();
+    if clip_reload as i32 == 0 {
+        return None;
+    }
+    // `getStatus` without keeping what it works out.
+    let status = w.clone().get_status(now);
+    let next = w.when_we_can_fire_again;
+    if status == WeaponStatus::ReadyToFire && next != now && next != now.wrapping_sub(1) {
+        return None;
+    }
+    if status != WeaponStatus::ReloadingClip {
+        // Not ready, without a clock (a percent the clock draws nothing at).
+        return Some(Availability::NotReady(1.0));
+    }
+    // `getPercentReadyToFire` while reloading; `Int percent` truncates.
+    let done = if now >= next {
+        1.0
+    } else {
+        let total = next.wrapping_sub(w.when_last_reload_started);
+        if total == 0 {
+            1.0
+        } else {
+            let so_far = total - next.wrapping_sub(now).min(total);
+            if so_far >= total {
+                1.0
+            } else {
+                so_far as f32 / total as f32
+            }
+        }
+    };
+    Some(Availability::NotReady(done))
+}
+
 /// `CommandAvailability`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Availability {
@@ -965,9 +1034,8 @@ pub enum Availability {
 }
 
 /// `ControlBar::getCommandAvailability` for command button `button` of
-/// `object`'s set, as far as the ported states go (a weapon's clip
-/// reload, `MUST_BE_STOPPED`'s movement and an ability already in use are
-/// not asked).
+/// `object`'s set, as far as the ported states go (`MUST_BE_STOPPED`'s
+/// movement and an ability already in use are not asked).
 pub fn command_availability(
     list: &ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1101,6 +1169,11 @@ pub fn command_availability(
             }
             if money < i64::from(template.cost) || !has_science(p) {
                 return Availability::Restricted;
+            }
+        }
+        "FIRE_WEAPON" => {
+            if let Some(a) = fire_weapon_availability(list, ctx, object, &b) {
+                return a;
             }
         }
         "EXIT_CONTAINER" => {
