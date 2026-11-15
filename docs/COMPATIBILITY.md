@@ -9764,6 +9764,46 @@ validation are not ported.
      upgrade.rs and the two test files. It does not depend on AS6 and
      applies cleanly to origin/main b87ce59. The Golden numbers above were
      measured with AS6 included.
+331. A turretless position shot sets the firing condition before it fires.
+     `AIAttackFireWeaponState::update` calls
+     `setFiringConditionForCurrentWeapon` before it fires
+     (`reference/community-AIStates.cpp:5276-5277`). It does this whether
+     the shot is at an object or at a position, "for FX to work correctly".
+     The condition matters to the logic as well.
+     `W3DModelDraw::getProjectileLaunchOffset` picks its state from the
+     drawable's current condition (`findBestInfo(condition)`,
+     `community-W3DModelDraw.cpp:3264`). From that state it takes the
+     pristine bones of the state's first animation (`:648-665`), so the
+     condition decides the launch transform. The port's
+     `fire_position_weapon`, the turretless position shot, left this call
+     out. The turret path and the victim path already make it. In: Golden
+     Toxin tunnel defender 32161 (`Chem_GLAInfantryTunnelDefender`) attacks
+     a position (goal 0). At 96607 the port fired its rocket while in
+     `ATTACKING | BETWEEN_FIRING_SHOTS_A | USING_WEAPON_A`. That state's
+     first animation is `UITunF_STA` (384 frames). Retail fired in
+     `FIRING_A`, whose first animation is `UITunF_ATA` (51 frames). The two
+     muzzle bones differ in the last bits: m[2][0] is 0x3C2A810E in the port
+     and 0x3C2A8132 in retail. So `Chem_StingerMissile` 44369 started a few
+     ulps off in its orientation. Its transform CRC first differs at 96608.
+     A patched oracle logged retail's XF/PH for 96604-96612: same position,
+     different rotation words. Change: `fire_position_weapon` calls
+     `set_firing_condition_for_current_weapon` before
+     `fire_current_weapon_at_position`, as the turret and victim paths
+     already do. Test: `crates/logic/tests/position_shot_launch_bone.rs`
+     uses a synthetic art library. The default state's model has its muzzle
+     at (2, 0, 4); the `FIRING_A` model has it at (9, 0, 12). A turretless
+     position attack must launch its rocket from the `FIRING_A` muzzle.
+     Without the fix it leaves from (102, 100, 4). An end-of-frame condition
+     check would not catch the bug, because
+     `adjust_model_condition_for_weapon_status` sets `FIRING_A` later in the
+     same frame. Only the launch reads the condition mid-frame. Results:
+     **Golden:** first mismatch moves from 96700 (recorded 96732) to 103100
+     (recorded 103165), measured on origin/main 7dc114a plus this patch. The
+     96600-96704 window matches retail in draws and per-object CRCs. **Other
+     replays:** 366648 matches through all 134 CRC checks and 00-03-45
+     through all 208. **Checks:** fmt, workspace Clippy (`-D warnings`) and
+     the release logic suite pass. The patch is `git diff HEAD~1 HEAD` on
+     top of origin/main 7dc114a.
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from

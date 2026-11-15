@@ -1784,6 +1784,9 @@ fn fire_position_weapon(
         WeaponStatus::ReadyToFire => {}
         _ => return Ok(Step::Failure),
     }
+    // As for a victim, the firing condition comes before the shot
+    // (`AIStates.cpp:5276-5277`): a launch bone is the firing state's.
+    set_firing_condition_for_current_weapon(list, object);
     // `Object::fireCurrentWeapon` releases a temporary lock itself when the
     // shot reloaded the clip.
     fire_current_weapon_at_position(list, ctx, object, position)?;
