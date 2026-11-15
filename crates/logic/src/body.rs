@@ -630,6 +630,44 @@ const EMPTY_ON_DAMAGE_MODULES: [&[u8]; 16] = [
     b"TunnelContain",
 ];
 
+/// `Object::setStatus` of `OBJECT_STATUS_REPULSOR`: setting it where it was
+/// clear has the object's `ObjectRepulsorHelper` sleep until two seconds
+/// from now, when it clears the status again
+/// (`reference/ea-Object.cpp:978-994`, `ObjectHelper::sleepUntil`, which
+/// does nothing for a destroyed object).
+pub(crate) fn set_repulsor_status(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    set: bool,
+) {
+    let old = list.objects[object].status;
+    let repulsor = crate::physics::OBJECT_STATUS_REPULSOR;
+    if !set {
+        list.objects[object].status &= !repulsor;
+        return;
+    }
+    list.objects[object].status |= repulsor;
+    if old & repulsor != 0 || old & crate::object::OBJECT_STATUS_DESTROYED != 0 {
+        return;
+    }
+    let helper = list.objects[object]
+        .modules
+        .iter()
+        .position(|m| m.kind == crate::module::ModuleKind::Helper(crate::module::Helper::Repulsor));
+    if let Some(helper) = helper {
+        // `2*LOGICFRAMES_PER_SECOND`.
+        wake_module(list, ctx, object, helper, 2 * 30);
+    }
+}
+
+/// `ObjectRepulsorHelper::update`: woken, it clears the object's
+/// `OBJECT_STATUS_REPULSOR` and sleeps until it is woken again.
+pub(crate) fn update_repulsor_helper(list: &mut ObjectList, object: usize) -> u32 {
+    list.objects[object].status &= !crate::physics::OBJECT_STATUS_REPULSOR;
+    crate::update::UPDATE_SLEEP_FOREVER
+}
+
 /// `setWakeFrame`, with the module's own phase.
 pub(crate) fn wake_module(
     list: &mut ObjectList,
@@ -1423,7 +1461,7 @@ fn attempt_damage_out(
             "CAN_BE_REPULSED",
         )
     {
-        list.objects[object].status |= crate::physics::OBJECT_STATUS_REPULSOR;
+        set_repulsor_status(list, ctx, object, true);
     }
     retaliate_against_aggressor(list, ctx, object, info)?;
     Ok(out)

@@ -1419,12 +1419,7 @@ pub(crate) fn execute_action(
         }
         action::NAMED_SET_REPULSOR => {
             if let Some(unit) = unit_named(list, &p[0].string) {
-                let o = &mut list.objects[unit];
-                if p[1].int != 0 {
-                    o.status |= crate::ai::OBJECT_STATUS_REPULSOR;
-                } else {
-                    o.status &= !crate::ai::OBJECT_STATUS_REPULSOR;
-                }
+                crate::body::set_repulsor_status(list, ctx, unit, p[1].int != 0);
             }
             Ok(())
         }
@@ -2617,12 +2612,7 @@ pub(crate) fn execute_action(
         action::TEAM_SET_REPULSOR => {
             if let Some(team) = team_named(list, ctx, &p[0].string) {
                 for member in ctx.teams.teams[team].members.clone() {
-                    let o = &mut list.objects[member];
-                    if p[1].int != 0 {
-                        o.status |= crate::ai::OBJECT_STATUS_REPULSOR;
-                    } else {
-                        o.status &= !crate::ai::OBJECT_STATUS_REPULSOR;
-                    }
+                    crate::body::set_repulsor_status(list, ctx, member, p[1].int != 0);
                 }
             }
             Ok(())

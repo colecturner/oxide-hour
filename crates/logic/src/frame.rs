@@ -197,6 +197,9 @@ fn update_module(
         "StatusDamage helper" => {
             return crate::body::update_status_damage_helper(list, ctx, at.object, at.module)
         }
+        // ObjectRepulsorHelper.cpp: woken two seconds after the status was
+        // set, it clears it.
+        "Repulsor helper" => return Ok(crate::body::update_repulsor_helper(list, at.object)),
         _ => {}
     }
     match data {
