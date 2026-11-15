@@ -448,3 +448,53 @@ fn a_ground_rappel_still_ends_idle() {
         );
     });
 }
+
+#[test]
+fn a_rappeller_asleep_at_rest_wakes_to_fall() {
+    // A ranger that stood still before it boarded has its physics asleep
+    // (`calcSleepTime` at rest on the ground). Roped out of a Chinook, the
+    // rappel's `resetDynamicPhysics` sets the wake frame from
+    // `calcSleepTime` again, above the ground now, so gravity pulls it down
+    // the rope (retail Golden #1: Ranger 57943 falls from frame 132268).
+    with_game(|list, ctx| {
+        let team = ctx.players.players[1].default_team;
+        let rappeller = spawn(list, ctx, b"Rappeller", team, [100.0, 100.0, 0.0]);
+        let physics = list.objects[rappeller]
+            .modules
+            .iter()
+            .position(|m| matches!(m.state, ModuleState::Physics(_)))
+            .expect("a physics module");
+        for frame in 1..=3 {
+            ctx.frame = frame;
+            update_objects(list, ctx).unwrap();
+        }
+        let wake_frame = |list: &ObjectList| {
+            list.objects[rappeller].modules[physics]
+                .update
+                .unwrap()
+                .next_call_frame()
+        };
+        let sleeping_till = wake_frame(list);
+        assert!(sleeping_till > 1_000_000, "{sleeping_till}");
+
+        set_position(list, ctx, rappeller, [100.0, 100.0, 60.0]).unwrap();
+        let module = ai_module(list, rappeller);
+        ai_rappel_into(
+            list,
+            ctx,
+            rappeller,
+            module,
+            None,
+            [100.0, 100.0, 0.0],
+            CommandSource::Ai,
+        )
+        .unwrap();
+        assert!(wake_frame(list) <= ctx.frame + 1, "{}", wake_frame(list));
+        for frame in 4..=6 {
+            ctx.frame = frame;
+            update_objects(list, ctx).unwrap();
+        }
+        let z = list.objects[rappeller].position[2];
+        assert!(z < 60.0, "{z}");
+    });
+}

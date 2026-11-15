@@ -217,27 +217,6 @@ fn extent_hi(list: &ObjectList, ctx: &NewObjectContext<'_>) -> [f32; 2] {
     crate::partition::active_extent_hi(list.partition.active_boundary, ctx.terrain)
 }
 
-/// `PhysicsBehavior::resetDynamicPhysics`.
-pub(crate) fn reset_dynamic_physics(
-    list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
-    object: usize,
-) {
-    if let Some(p) = physics_module(list, ctx, object) {
-        if let ModuleState::Physics(physics) = &mut list.objects[object].modules[p].state {
-            physics.accel = [0.0; 3];
-            physics.prev_accel = [0.0; 3];
-            physics.vel = [0.0; 3];
-            physics.vel_mag = 0.0;
-            physics.turning = 0;
-            physics.yaw_rate = 0.0;
-            physics.roll_rate = 0.0;
-            physics.pitch_rate = 0.0;
-            physics.flags &= !crate::physics::HAS_PITCHROLLYAW;
-        }
-    }
-}
-
 /// `deliverPayload`: from an object creation list. Its machine starts at
 /// once, in its first state. The visible sub-objects the original shows
 /// here are the drawable's.
@@ -578,7 +557,7 @@ fn on_enter(
             let (_, time) = calc_min_turn_radius(list, ctx, object, module);
             deliver(list, object, module).re_entry_frame =
                 ctx.frame + crate::partition::real_to_int_ceil(time) as u32;
-            reset_dynamic_physics(list, ctx, object);
+            crate::physics::reset_dynamic_physics(list, ctx, object)?;
             unregister_object(list, object);
         }
         DeliverState::HeadOffMap => {
@@ -666,7 +645,7 @@ fn state_update(
             let angle =
                 iron_dunes_core::fast_math::x87_atan2(move_to[1] - enter[1], move_to[0] - enter[0]);
             set_orientation(list, ctx, object, angle)?;
-            reset_dynamic_physics(list, ctx, object);
+            crate::physics::reset_dynamic_physics(list, ctx, object)?;
             Ok(Status::Success)
         }
         DeliverState::HeadOffMap => {

@@ -706,7 +706,7 @@ fn update_disguise_transition(
     }
     let (left, gaining) = (*disguise_transition_frames, *transitioning_to_disguise);
     if change {
-        change_visual_disguise(list, ctx, object, module);
+        change_visual_disguise(list, ctx, object, module)?;
     }
     if left == 0 && !gaining {
         if let ModuleState::Stealth { enabled, .. } =
@@ -731,7 +731,7 @@ fn change_visual_disguise(
     ctx: &NewObjectContext<'_>,
     object: usize,
     module: usize,
-) {
+) -> io::Result<()> {
     let ModuleState::Stealth {
         disguise_as_template,
         disguise_as_player_index,
@@ -747,7 +747,7 @@ fn change_visual_disguise(
         *drawable_template = *disguise_as_template;
         set_stealth_status(list, ctx, object, status_bit("DISGUISED"), true);
         list.objects[object].module_conditions |= crate::art::condition_bit("DISGUISED");
-        crate::ai::deliver::reset_dynamic_physics(list, ctx, object);
+        crate::physics::reset_dynamic_physics(list, ctx, object)?;
     } else if *disguise_as_player_index != -1 {
         *disguise_as_player_index = -1;
         *disguised = false;
@@ -757,8 +757,9 @@ fn change_visual_disguise(
         // The reveal binds a drawable too (the original tests the stale
         // pointer to the one it just destroyed, which is not NULL), and
         // stops the physics the same way.
-        crate::ai::deliver::reset_dynamic_physics(list, ctx, object);
+        crate::physics::reset_dynamic_physics(list, ctx, object)?;
     }
+    Ok(())
 }
 
 /// `StealthUpdate::disguiseAsObject`: as a target (as whatever it is itself

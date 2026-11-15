@@ -670,7 +670,7 @@ pub fn ai_rappel_into(
         return Ok(());
     }
     list.objects[object].module_conditions |= crate::art::condition_bit("RAPPELLING");
-    crate::ai::deliver::reset_dynamic_physics(list, ctx, object);
+    crate::physics::reset_dynamic_physics(list, ctx, object)?;
     let bldg = target.filter(|&b| {
         !list.objects[b].effectively_dead
             && is_kind_of(&ctx.things.templates[list.objects[b].template], "STRUCTURE")

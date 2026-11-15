@@ -2067,6 +2067,18 @@ pub(crate) fn update(
     // may have let a parachute's rider go, which `positionRider` lifted
     // off the ground, so he stays awake to fall (retail crafted f4: Ranger
     // 3732 lands at frame 20883 and its physics runs the next frame).
+    calc_sleep_time(list, ctx, object, module)
+}
+
+/// `PhysicsBehavior::calcSleepTime` (SLEEPY_PHYSICS): forever once still,
+/// unforced and unturning, on the ground layer and not above it, touching
+/// nothing, after its first update; otherwise every frame.
+pub(crate) fn calc_sleep_time(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<u32> {
     let height = crate::ai::height_above_terrain(list, ctx, object)?;
     let o = &list.objects[object];
     let ModuleState::Physics(p) = &o.modules[module].state else {
@@ -2075,7 +2087,7 @@ pub(crate) fn update(
     let asleep = p.vel == [0.0; 3]
         && p.accel == [0.0; 3]
         && p.flags & HAS_PITCHROLLYAW == 0
-        && p.motive_force_expires <= now
+        && p.motive_force_expires <= ctx.frame
         && o.layer == LAYER_GROUND
         && height <= 0.0
         && p.current_overlap == INVALID_ID
@@ -2086,6 +2098,45 @@ pub(crate) fn update(
     } else {
         UPDATE_SLEEP_NONE
     })
+}
+
+/// `PhysicsBehavior::resetDynamicPhysics`: still and unturning, then
+/// `setWakeFrame(calcSleepTime())`. A unit roped out of a Chinook was asleep
+/// at rest before it boarded; the reset is what wakes it to fall (retail
+/// Golden #1, Ranger 57943 from frame 132268), and it puts a unit that is
+/// now at rest on the ground to sleep.
+pub(crate) fn reset_dynamic_physics(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> io::Result<()> {
+    let Some(module) = physics_module(list, ctx, object) else {
+        return Ok(());
+    };
+    let ModuleState::Physics(physics) = &mut list.objects[object].modules[module].state else {
+        return Ok(());
+    };
+    physics.accel = [0.0; 3];
+    physics.prev_accel = [0.0; 3];
+    physics.vel = [0.0; 3];
+    physics.vel_mag = 0.0;
+    physics.turning = 0;
+    physics.yaw_rate = 0.0;
+    physics.roll_rate = 0.0;
+    physics.pitch_rate = 0.0;
+    physics.flags &= !HAS_PITCHROLLYAW;
+    let sleep = calc_sleep_time(list, ctx, object, module)?;
+    let made = &list.objects[object];
+    let phase =
+        made.modules[module].update_phase(&ctx.things.templates[made.template].behavior_modules);
+    list.sleepy_updates.set_wake_frame(
+        &mut list.objects,
+        UpdateRef { object, module },
+        ctx.frame,
+        sleep,
+        phase,
+    );
+    Ok(())
 }
 
 /// `PhysicsBehavior::setAngles(yaw, 0, 0)` (`ea-PhysicsUpdate.cpp:1082-1093`):

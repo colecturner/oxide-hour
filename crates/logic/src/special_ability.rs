@@ -654,7 +654,7 @@ fn start_facing(
     ai: usize,
 ) -> io::Result<()> {
     crate::ai_player::ai_idle_from(list, ctx, object, CommandSource::Ai)?;
-    crate::ai::deliver::reset_dynamic_physics(list, ctx, object);
+    crate::physics::reset_dynamic_physics(list, ctx, object)?;
     let s = state(list, object, module);
     s.facing_initiated = true;
     let (id, pos) = (s.target, s.target_pos);
