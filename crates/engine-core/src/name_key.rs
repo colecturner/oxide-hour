@@ -21,6 +21,10 @@ pub struct NameKeyGenerator {
     /// Each bucket's names, oldest first; the original searches newest first.
     sockets: Vec<Vec<(Vec<u8>, NameKey)>>,
     next_id: u32,
+    /// Where each key's entry sits, `(socket, index)`, by key minus one:
+    /// keys are handed out from 1 in steps of one, so this finds the entry
+    /// [`Self::key_to_name`] would otherwise search every socket for.
+    by_key: Vec<(u32, u32)>,
 }
 
 impl Default for NameKeyGenerator {
@@ -52,6 +56,7 @@ impl NameKeyGenerator {
         Self {
             sockets: vec![Vec::new(); SOCKET_COUNT],
             next_id: 1,
+            by_key: Vec::new(),
         }
     }
 
@@ -91,7 +96,8 @@ impl NameKeyGenerator {
 
     fn lookup_or_insert(&mut self, name: &[u8], lowercase: bool) -> NameKey {
         let name = c_str(name);
-        let socket = &mut self.sockets[hash(name, lowercase)];
+        let bucket = hash(name, lowercase);
+        let socket = &mut self.sockets[bucket];
         let found = socket.iter().rev().find(|(existing, _)| {
             if lowercase {
                 existing.eq_ignore_ascii_case(name)
@@ -104,6 +110,9 @@ impl NameKeyGenerator {
         }
         let key = self.next_id;
         self.next_id = self.next_id.wrapping_add(1);
+        if key as usize == self.by_key.len() + 1 {
+            self.by_key.push((bucket as u32, socket.len() as u32));
+        }
         socket.push((name.to_vec(), key));
         key
     }
@@ -122,6 +131,15 @@ impl NameKeyGenerator {
 
     /// `keyToName`: the name first registered for `key`, if any.
     pub fn key_to_name(&self, key: NameKey) -> Option<&[u8]> {
+        if let Some(&(socket, index)) = (key as usize)
+            .checked_sub(1)
+            .and_then(|i| self.by_key.get(i))
+        {
+            let (name, held) = &self.sockets[socket as usize][index as usize];
+            if *held == key {
+                return Some(name.as_slice());
+            }
+        }
         self.sockets
             .iter()
             .flatten()
@@ -164,5 +182,34 @@ mod tests {
         assert_eq!(keys.next_id(), 6);
         assert_eq!(keys.key_to_name(3), Some(b"Weapon".as_slice()));
         assert_eq!(keys.key_to_name(99), None);
+    }
+}
+
+#[cfg(test)]
+mod key_index_tests {
+    use super::*;
+
+    /// `keyToName` through the key index answers as a search of every
+    /// socket does, for mixed-case lookups, repeats and unknown keys.
+    #[test]
+    fn indexed_key_to_name_matches_searching_every_socket() {
+        let mut keys = NameKeyGenerator::new();
+        for i in 0..5000u32 {
+            let name = format!("Name{}_{}", i % 1700, i % 3);
+            if i % 2 == 0 {
+                keys.name_to_key(name.as_bytes());
+            } else {
+                keys.name_to_lowercase_key(name.to_uppercase().as_bytes());
+            }
+        }
+        for key in 0..keys.next_id() + 5 {
+            let searched = keys
+                .sockets
+                .iter()
+                .flatten()
+                .find(|(_, existing)| *existing == key)
+                .map(|(name, _)| name.as_slice());
+            assert_eq!(keys.key_to_name(key), searched, "key {key}");
+        }
     }
 }
