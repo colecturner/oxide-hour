@@ -360,6 +360,8 @@ pub struct AutoState {
     ai_done: bool,
     /// Our chat line has gone out.
     chat_sent: bool,
+    /// The host's answers so far, one to each joiner's line.
+    chat_answers: usize,
     /// The rejoin's lobby has said there is nothing to rejoin.
     no_record_told: bool,
     /// The host has set the cash and the superweapon limit.
@@ -565,15 +567,19 @@ impl Setup {
             return None;
         }
         if let Some(chat) = &args.chat {
-            if !self.lan.auto.chat_sent {
-                if !lobby_chat()
-                    .iter()
-                    .any(|l| l.contains(&chat_text(chat, Role::Join)))
-                {
-                    return None;
-                }
+            // Each joiner waits for an answer after its own line, so a
+            // later joiner, which missed the first, gets one of its own.
+            let joins = lobby_chat()
+                .iter()
+                .filter(|l| l.contains(&chat_text(chat, Role::Join)))
+                .count();
+            if joins == 0 && self.lan.auto.chat_answers == 0 {
+                return None;
+            }
+            if joins > self.lan.auto.chat_answers {
                 self.lan.auto.last_press = ticks;
                 self.lan.auto.chat_sent = true;
+                self.lan.auto.chat_answers += 1;
                 self.lan_auto_type_chat(&chat_text(chat, Role::Host));
                 return None;
             }
