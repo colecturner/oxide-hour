@@ -61,8 +61,43 @@ const DELTA: [[i32; 2]; 8] = [
     [1, -1],
 ];
 
+/// The `checkForMovement` answers of one search, by ground cell: within a
+/// search they cannot change, since it moves no unit and marks no cell's
+/// units, and the examined cells and the lines to the goal ask of the same
+/// cells many times over. A new generation starts with each search's open
+/// list. Derived data, so two pathfinders compare equal whatever it holds.
+#[derive(Clone, Default)]
+pub(crate) struct MovementMemo {
+    generation: u32,
+    stamps: Vec<u32>,
+    answers: Vec<(bool, Movement)>,
+}
+
+impl PartialEq for MovementMemo {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl std::fmt::Debug for MovementMemo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("MovementMemo")
+    }
+}
+
+impl MovementMemo {
+    /// Forget the last search's answers.
+    fn next_search(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        if self.generation == 0 {
+            self.stamps.fill(0);
+            self.generation = 1;
+        }
+    }
+}
+
 /// `TCheckMovementInfo`'s output.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 struct Movement {
     ally_fixed_count: i32,
     enemy_fixed: bool,
@@ -302,6 +337,7 @@ impl Pathfinder {
 
     /// A search's open list of just `at`.
     fn open_with(&mut self, at: usize) {
+        self.movement_memo.next_search();
         self.open_runs.clear();
         self.open_list = Some(at);
         let cost = self.info(at).total_cost;
@@ -566,6 +602,49 @@ fn check_for_movement(
         }
     }
     true
+}
+
+/// [`check_for_movement`] of a search's examined cell, not counting
+/// moving units, remembered for the rest of the search on the ground.
+fn search_check_for_movement(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    s: &Searcher,
+    layer: u8,
+    cell: [i32; 2],
+    out: &mut Movement,
+) -> bool {
+    let at = match (layer, list.pathfinder.index(cell[0], cell[1])) {
+        (LAYER_GROUND, Some(at)) if list.pathfinder.movement_memo.generation != 0 => at,
+        _ => return check_for_movement(list, ctx, s, layer, cell, false, out),
+    };
+    let memo = &list.pathfinder.movement_memo;
+    if memo.stamps.get(at) == Some(&memo.generation) {
+        let (passes, movement) = memo.answers[at];
+        #[cfg(debug_assertions)]
+        {
+            let mut fresh = Movement::default();
+            let again = check_for_movement(list, ctx, s, layer, cell, false, &mut fresh);
+            assert_eq!(
+                (again, fresh),
+                (passes, movement),
+                "a search's movement check"
+            );
+        }
+        *out = movement;
+        return passes;
+    }
+    let passes = check_for_movement(list, ctx, s, layer, cell, false, out);
+    if list.pathfinder.movement_memo.stamps.len() <= at {
+        let cells = list.pathfinder.cells.len().max(at + 1);
+        let memo = &mut list.pathfinder.movement_memo;
+        memo.stamps.resize(cells, 0);
+        memo.answers.resize(cells, (false, Movement::default()));
+    }
+    let memo = &mut list.pathfinder.movement_memo;
+    memo.stamps[at] = memo.generation;
+    memo.answers[at] = (passes, *out);
+    passes
 }
 
 /// `ClipLine2D` (Line2D.cpp): the line from `p1` to `p2` clipped to the
@@ -2934,7 +3013,7 @@ fn examine_neighboring_cells(
         let mut info = Movement::default();
         let dx = (coord[0] - start[0]).abs();
         let dy = (coord[1] - start[1]).abs();
-        if !check_for_movement(list, ctx, s, parent_layer, coord, false, &mut info)
+        if !search_check_for_movement(list, ctx, s, parent_layer, coord, &mut info)
             || info.enemy_fixed
         {
             if !list.pathfinder.is_tunneling {
@@ -3062,7 +3141,7 @@ fn examine_cell_on_line(
     }
     let mut info = Movement::default();
     let from_layer = pf.layer_of(from);
-    if !check_for_movement(list, ctx, s, from_layer, to, false, &mut info) || info.enemy_fixed {
+    if !search_check_for_movement(list, ctx, s, from_layer, to, &mut info) || info.enemy_fixed {
         return 1;
     }
     let pf = &mut list.pathfinder;
