@@ -60,15 +60,35 @@ them.
 Map editor and other authoring tools should be tracked as additional deliverables
 if full toolchain replacement becomes part of the intended scope.
 
-## Current milestone: retail replay CRC parity
+## Current milestone: retail parity across the replay corpora
 
-Reproduce every recorded `MSG_LOGIC_CRC` in the ten 1.04 corpus replays
-(`reference/checkouts/GeneralsReplays-src/GeneralsZH/1.04`). This is the first
+The ten 1.04 corpus replays
+(`reference/checkouts/GeneralsReplays-src/GeneralsZH/1.04`) were the first
 evidence of agreement with the retail executable rather than with the source.
-`tools/replay_progress.sh` prints each replay's first mismatching CRC frame; a
-change must not move any replay's first mismatch earlier. The live per-replay
-table, the next lead for each replay and the interrupted workers' saved patches
-are in the supervisor handoff (`.handoff/HANDOFF.md`, ignored).
+Nine now reproduce every recorded `MSG_LOGIC_CRC` to their end, and the
+Golden replay matches through frame 132,300 of 178,496. The milestone now
+covers three corpora:
+
+1. **The 1.04 corpus.** `tools/replay_progress.sh` prints each replay's first
+   mismatching CRC frame. A change must not move any replay's first mismatch
+   earlier. The remaining work is Golden.
+2. **Crafted replays.** The port's bot writes replays with `craft-replay`, aimed
+   at areas the corpus does not reach: every general, air, superweapons,
+   long 3v3 and 6-player games. `tools/craft_oracle.sh` plays each one in the
+   retail oracle and keeps its full logic CRC for every frame, and
+   `tools/craft_compare.py` reports the port's first divergence.
+3. **ShockWave replays.** These are played in an isolated ShockWave oracle tree
+   (`tools/shockwave_oracle_tree.sh`), so the mod's rules are checked too.
+
+The live per-replay table, the next lead for each replay and the running
+agents' deliverables are in the supervisor handoff (`.handoff/HANDOFF.md`,
+ignored).
+
+Alongside parity, the client track brings the playable skirmish
+(`iron-dunes-viewer play`) to retail's interface. Simulation CRCs cannot see
+drawing bugs, so the client gets checks of its own: headless scripted games
+(`iron-dunes-viewer context-test`), per-frame checks that compare what the
+viewer draws against the logic's state, and screenshot comparisons with retail.
 
 Method for one divergence:
 
