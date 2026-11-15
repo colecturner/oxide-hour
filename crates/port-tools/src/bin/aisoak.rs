@@ -15,7 +15,9 @@
 //! Every `--every` frames (default 10000) it reports the time per frame
 //! since the last report and what each player has fielded so far;
 //! `--frame-times` writes each frame's logic milliseconds, one
-//! `frame ms` line per frame.
+//! `frame ms` line per frame. `--frame-marker` keeps the number of the
+//! frame about to run in a file (eight ASCII digits), so a stack sampler
+//! can tell which frame each sample caught.
 
 use iron_dunes_formats::game_info::{GameInfo, GameSlot, SlotState};
 use iron_dunes_formats::ini::XferCrc;
@@ -34,6 +36,7 @@ struct Args {
     templates: bool,
     every: u32,
     frame_times: Option<String>,
+    frame_marker: Option<String>,
 }
 
 fn parse() -> Result<Args, String> {
@@ -48,6 +51,7 @@ fn parse() -> Result<Args, String> {
         templates: false,
         every: 10_000,
         frame_times: None,
+        frame_marker: None,
     };
     let mut i = 0;
     while i < argv.len() {
@@ -77,6 +81,7 @@ fn parse() -> Result<Args, String> {
             "--frames" => a.frames = v.parse().map_err(|e| format!("--frames: {e}"))?,
             "--seed" => a.seed = v.parse().map_err(|e| format!("--seed: {e}"))?,
             "--frame-times" => a.frame_times = Some(v),
+            "--frame-marker" => a.frame_marker = Some(v),
             "--every" => {
                 a.every = v.parse().map_err(|e| format!("--every: {e}"))?;
                 if a.every == 0 {
@@ -149,6 +154,10 @@ fn run(args: &Args) -> Result<String, String> {
     let mut logic = Vec::new();
     let mut last: Option<Instant> = None;
     let mut logic_frames = Vec::new();
+    let mut marker = match &args.frame_marker {
+        Some(path) => Some(std::fs::File::create(path).map_err(|e| format!("{path}: {e}"))?),
+        None => None,
+    };
     let mut reported = 0;
     let started = Instant::now();
     let summary = run_skirmish_game(&paths, &game, |frame| {
@@ -231,6 +240,11 @@ fn run(args: &Args) -> Result<String, String> {
             eprintln!("{line}");
         }
         let more = frame.ctx.frame < args.frames;
+        if let Some(file) = marker.as_mut() {
+            use std::io::{Seek, Write};
+            file.seek(std::io::SeekFrom::Start(0))?;
+            write!(file, "{:08}", frame.ctx.frame + 1)?;
+        }
         last = Some(Instant::now());
         Ok(more)
     })
