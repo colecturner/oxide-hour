@@ -212,3 +212,46 @@ impl SleepyUpdates {
         i
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `friend_setNextCallFrame` stores anything past `UPDATE_SLEEP_FOREVER`
+    /// as forever (`reference/ea-UpdateModule.h:205-212`), so a module whose
+    /// update returns forever at frame `now` (`GameLogic::update`'s
+    /// `friend_setNextCallFrame(now + sleepLen)`, `reference/ea-GameLogic.cpp:3759`)
+    /// wakes at 0x3fffffff, not `now + 0x3fffffff`.
+    #[test]
+    fn a_forever_sleep_is_stored_as_forever_at_any_frame() {
+        for now in [0, 1, 31_130, 127_800] {
+            let mut schedule = UpdateSchedule::default();
+            schedule.set_next_call_frame(now + UPDATE_SLEEP_FOREVER, Phase::Normal);
+            assert_eq!(schedule.next_call_frame(), UPDATE_SLEEP_FOREVER);
+            assert_eq!(schedule.phase(), Phase::Normal as u32);
+            let mut unlisted = UpdateSchedule::default();
+            unlisted.set_wake_frame_unlisted(now, UPDATE_SLEEP_FOREVER, Phase::Final);
+            assert_eq!(unlisted.next_call_frame(), UPDATE_SLEEP_FOREVER);
+        }
+    }
+
+    /// Forever sleepers share one frame, so they order by phase alone
+    /// (`isLowerPriority` compares `m_nextCallFrameAndPhase`), and all come
+    /// after the latest finite wake of any phase.
+    #[test]
+    fn forever_sleepers_order_by_phase_after_every_finite_wake() {
+        let at = |frame: u32, phase: Phase| {
+            let mut schedule = UpdateSchedule::default();
+            schedule.set_next_call_frame(frame, phase);
+            schedule.next_call_frame_and_phase
+        };
+        let latest = at(UPDATE_SLEEP_FOREVER - 1, Phase::Final);
+        let initial = at(5 + UPDATE_SLEEP_FOREVER, Phase::Initial);
+        let normal = at(9 + UPDATE_SLEEP_FOREVER, Phase::Normal);
+        let final_ = at(UPDATE_SLEEP_FOREVER, Phase::Final);
+        assert!(latest < initial && initial < normal && normal < final_);
+        assert_eq!(final_, u32::MAX);
+        // Two forever sleepers of a phase tie whatever frame they slept on.
+        assert_eq!(normal, at(1 + UPDATE_SLEEP_FOREVER, Phase::Normal));
+    }
+}
