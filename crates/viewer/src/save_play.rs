@@ -4,9 +4,9 @@
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
 //! A game's save and load: what the window's game started from (written
-//! as the journal's start, [`GameStart`]), the save made from the logic
+//! as the save's start block, [`GameStart`]), the save made from the logic
 //! frame the game is paused on, and the load's start of the same game,
-//! resumed to the saved frame.
+//! its logic then loaded from the save.
 use iron_dunes_core::xfer::{Snapshot, Xfer, XferLoad, XferMode, XferVersion};
 use iron_dunes_formats::game_info::{GameInfo, GameSlot, SlotState};
 use iron_dunes_formats::save_game::{
@@ -14,7 +14,9 @@ use iron_dunes_formats::save_game::{
     GAME_SINGLE_PLAYER, GAME_SKIRMISH, SAVE_FILE_TYPE_NORMAL,
 };
 use iron_dunes_tools::headless::{CampaignGame, GameSetup, LiveFrame, SkirmishGame};
-use iron_dunes_tools::save_game::{save_bytes, CampaignBlock, JournalState, SaveGame};
+use iron_dunes_tools::save_game::{
+    logic_blocks, save_bytes, CampaignBlock, SaveGame, TacticalView,
+};
 use std::io::{self, Cursor};
 
 fn invalid(message: impl Into<String>) -> io::Error {
@@ -277,14 +279,13 @@ pub struct SaveContext<'a> {
 }
 
 /// `GameState::saveGame`: the blocks from the frame the game is paused
-/// before.
+/// before, the camera standing as `view` says.
 pub fn make_save(
-    frame: &LiveFrame<'_, '_>,
+    frame: &mut LiveFrame<'_, '_>,
     context: &SaveContext<'_>,
-    journal: &JournalState,
+    view: Option<TacticalView>,
     description: &str,
 ) -> io::Result<SaveGame> {
-    let mut partition = frame.list.partition.clone();
     let leaf = context
         .map_name
         .rsplit(|&b| b == b'\\')
@@ -307,8 +308,8 @@ pub fn make_save(
             high_object_id: frame.list.next_id,
             ..GameStateMap::default()
         },
-        partition: save_bytes(&mut partition)?,
-        journal: journal.snapshot(),
+        view,
+        start: context.start.to_bytes()?,
         ..SaveGame::default()
     };
     match context.start {
@@ -332,15 +333,17 @@ pub fn make_save(
         }
         GameStart::Command(_) => save.map.game_mode = GAME_SKIRMISH,
     }
+    save.logic = logic_blocks(frame, &save.campaign)?;
     Ok(save)
 }
 
-/// `GameState::loadGame`'s start: the game the save's journal began, to
-/// run to the saved frame.
+/// `GameState::loadGame`'s start: the game the save began, for its logic
+/// blocks to load into (or, for an older save, for its journal to run to
+/// the saved frame).
 pub fn load(path: &std::path::Path) -> io::Result<(GameStart, SaveGame)> {
     let bytes = std::fs::read(path)?;
     let save = SaveGame::read(&bytes, MapDirectories::default())?;
-    let start = GameStart::from_bytes(&save.journal.start)?;
+    let start = GameStart::from_bytes(&save.start)?;
     Ok((start, save))
 }
 

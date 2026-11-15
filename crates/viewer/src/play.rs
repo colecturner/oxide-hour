@@ -188,8 +188,9 @@ pub struct PlayArgs {
     pub fps: u32,
     /// A LAN game (the shell's lobby start), played over the game network.
     pub lan: Option<Box<iron_dunes_net::lan::api::LanGameStart>>,
-    /// A loaded save: the game runs its journal to the saved frame, then
-    /// goes on.
+    /// A loaded save: its logic blocks load into the game at its first
+    /// frame (an older save's journal runs to the saved frame instead),
+    /// then the game goes on.
     pub resume: Option<Box<iron_dunes_tools::save_game::SaveGame>>,
     /// `--replay <file.rep>`: the game is the recording's (its `GameInfo`,
     /// started as playback starts it, its commands queued on their
@@ -1761,7 +1762,7 @@ fn debug_save_load_step(
     frame: &mut LiveFrame<'_, '_>,
     shared: &Shared,
     start: &crate::save_play::GameStart,
-    journal: &iron_dunes_tools::save_game::JournalState,
+    view: Option<iron_dunes_tools::save_game::TacticalView>,
     resumed: bool,
 ) -> io::Result<bool> {
     let f = frame.ctx.frame;
@@ -1778,7 +1779,7 @@ fn debug_save_load_step(
                 map_bytes: frame.map_file,
                 campaign: None,
             };
-            let save = crate::save_play::make_save(frame, &context, journal, "debug")?;
+            let save = crate::save_play::make_save(frame, &context, view, "debug")?;
             std::fs::write(&file, save.write()?)?;
             eprintln!("saveload: saved {} before frame {f}", file.display());
         }
@@ -1811,7 +1812,17 @@ fn debug_save_load_step(
     Ok(true)
 }
 
-/// What `args` starts, for a save's journal.
+/// `View::xfer`'s camera: its angle and the point it looks at, on the
+/// ground.
+fn tactical_view(view: &script_ui::LogicView) -> iron_dunes_tools::save_game::TacticalView {
+    let c = &view.camera;
+    iron_dunes_tools::save_game::TacticalView {
+        angle: c.angle,
+        position: [c.pos[0], c.pos[1], c.ground],
+    }
+}
+
+/// What `args` starts, for a save's start block.
 fn game_start(args: &PlayArgs) -> crate::save_play::GameStart {
     use crate::save_play::{CommandGame, GameStart};
     match (&args.campaign, &args.skirmish) {
@@ -2005,16 +2016,18 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
         shared.voices.clone(),
     );
     let mut have_map = false;
-    // The journal a save holds, and a loaded save's run to its frame.
+    // A loaded save's logic, loaded at the first frame; or an older save's
+    // journal, run to its frame with the client's answers given again.
     let start = game_start(args);
     let saved = args.resume.clone();
     let mut resume = saved
         .as_ref()
-        .map(|s| iron_dunes_tools::save_game::Resume::new(s.journal.clone()));
-    let journal = match &resume {
-        Some(r) => iron_dunes_tools::save_game::JournalState::resumed(r),
-        None => iron_dunes_tools::save_game::JournalState::new(start.to_bytes()?),
-    };
+        .and_then(|s| s.journal.clone())
+        .map(iron_dunes_tools::save_game::Resume::new);
+    let journal = resume
+        .as_ref()
+        .map(iron_dunes_tools::save_game::JournalState::resumed);
+    let mut pending_load = saved.as_ref().filter(|s| s.journal.is_none());
     if let Some(r) = &resume {
         eprintln!("load: running the save's journal to frame {}", r.frame());
     }
@@ -2086,14 +2099,20 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
             );
             *lock(&shared.human) = Some(frame.human);
             // The window takes the scripts' client actions, and the view
-            // their camera; its answers are journaled.
+            // their camera; while an older save's journal runs, its
+            // answers are the journal's.
             if let Some(scripts) = frame.list.scripts.as_mut() {
                 scripts.client_actions = Some(Vec::new());
-                let journaled = iron_dunes_tools::save_game::JournalView {
-                    inner: ViewHook(logic_view),
-                    state: journal.clone(),
-                };
-                scripts.view = Some(ViewHook(Rc::new(RefCell::new(journaled))));
+                scripts.view = Some(match &journal {
+                    Some(journal) => {
+                        let journaled = iron_dunes_tools::save_game::JournalView {
+                            inner: ViewHook(logic_view),
+                            state: journal.clone(),
+                        };
+                        ViewHook(Rc::new(RefCell::new(journaled)))
+                    }
+                    None => ViewHook(logic_view),
+                });
             }
             *lock(&shared.save_description) = Some(save_description(
                 args,
@@ -2120,9 +2139,30 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
             let _ = proxy.send_event(());
             due = Instant::now();
         }
-        journal.frame.set(frame.ctx.frame);
-        // A loaded save runs its journal unpaced and undrawn to its frame.
-        if let Some(r) = &mut resume {
+        // `GameState::loadGame`: the save's logic loaded into the game just
+        // started, which then runs the saved frame next; the window draws
+        // the loaded objects from the next frame, and the camera stands
+        // where the save's `CHUNK_TacticalView` has it.
+        if let Some(save) = pending_load.take() {
+            let started_at = frame.ctx.frame;
+            iron_dunes_tools::save_game::load_logic(frame, save)?;
+            if let (Some(v), Some(tactical)) = (&view, save.view) {
+                let [x, y, _] = tactical.position;
+                v.borrow_mut().place([x, y], tactical.angle);
+            }
+            eprintln!(
+                "load: loaded at frame {} into the game started at frame {started_at}",
+                frame.ctx.frame
+            );
+            lock(&shared.orders).clear();
+            lock(&shared.clicks).clear();
+            due = Instant::now();
+        }
+        if let Some(journal) = &journal {
+            journal.frame.set(frame.ctx.frame);
+        }
+        // An older save runs its journal unpaced and undrawn to its frame.
+        if let (Some(r), Some(journal)) = (&mut resume, &journal) {
             if r.replaying(frame.ctx.frame) {
                 lock(&shared.orders).clear();
                 lock(&shared.clicks).clear();
@@ -2166,7 +2206,8 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
             due = Instant::now();
         }
         if let Some(at) = debug_save_load {
-            if debug_save_load_step(at, frame, shared, &start, &journal, saved.is_some())? {
+            let tactical = view.as_ref().map(|v| tactical_view(&v.borrow()));
+            if debug_save_load_step(at, frame, shared, &start, tactical, saved.is_some())? {
                 return Ok(false);
             }
         }
@@ -2180,7 +2221,8 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
                     map_bytes: frame.map_file,
                     campaign: None,
                 };
-                let written = crate::save_play::make_save(frame, &context, &journal, &description)
+                let tactical = view.as_ref().map(|v| tactical_view(&v.borrow()));
+                let written = crate::save_play::make_save(frame, &context, tactical, &description)
                     .and_then(|save| save.write())
                     .and_then(|bytes| {
                         if let Some(dir) = file.parent() {
@@ -2282,10 +2324,12 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
                 frame.commands.append(m);
             }
         }
-        journal
-            .journal
-            .borrow_mut()
-            .record(frame.ctx.frame, frame.commands);
+        if let Some(journal) = &journal {
+            journal
+                .journal
+                .borrow_mut()
+                .record(frame.ctx.frame, frame.commands);
+        }
         let actions = frame
             .list
             .scripts

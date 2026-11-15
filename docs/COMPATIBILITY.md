@@ -9968,6 +9968,22 @@ validation are not ported.
      `a_dozer_at_its_site_shows_the_scaffold_before_any_construction`. It
      fails without the fix. The aircraft path is now also traced (`T frame
      id aircraft path to ... nodes [...]`, moving.rs `compute_quick_path`).
+339. New saves are retail's .sav block layout with the logic snapshot's
+     blocks as top-level blocks, in this order: GameState, Campaign,
+     GameStateMap, IronDunesSlab, TeamFactory, Players, GameLogic,
+     ScriptEngine, SidesList, TacticalView (retail v1), Partition,
+     IronDunesObjects, IronDunesLogic, IronDunesPlayers, IronDunesScripts,
+     IronDunesWorld and IronDunesStart (the serialized game start). A load
+     starts the saved game and then loads the blocks through the fresh-load
+     path; the camera comes from TacticalView and drawables are rebuilt from
+     the loaded objects. Old journal saves (CHUNK_IronDunesJournal) still
+     load by replay; new saves carry no journal. Lowered terrain heights,
+     script water heights and grid water motion travel in the world block
+     (v2), and a debris object's art travels in the object extras (v2);
+     without them a load into a game short of the save diverged about 700
+     frames later. The port reports how a retail save and a port save load
+     in each other, and campaign and skirmish saves give per-frame identical
+     CRCs for 3100 frames after a load (save_load.rs).
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from

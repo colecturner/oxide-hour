@@ -1590,6 +1590,14 @@ impl LogicView {
         ))
     }
 
+    /// `View::xfer`'s load: the camera looks at `pos` at `angle`, and the
+    /// window takes the pose at the next update.
+    pub fn place(&mut self, pos: [f32; 2], angle: f32) {
+        self.camera.pos = pos;
+        self.camera.angle = angle;
+        self.touched = true;
+    }
+
     /// `getTimeMultiplier`: the logic runs this many frames a drawn one.
     pub fn time_multiplier(&self) -> i32 {
         self.camera.time_multiplier.max(1)

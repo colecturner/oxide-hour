@@ -7,23 +7,29 @@
 //! Save games in retail's file layout (`GameState::xferSaveData`): named
 //! blocks, each a size and its payload, then `SG_EOF`.
 //!
-//! The blocks written are the ones whose `xfer` the port has:
+//! The blocks follow retail's registration order (`GameState.cpp:313-329`):
 //! `CHUNK_GameState` (the description, map label, date and campaign),
 //! `CHUNK_Campaign` (`CampaignManager::xfer` version 5),
 //! `CHUNK_GameStateMap` (the embedded map, the ID counter and, for a
-//! skirmish, its `SkirmishGameInfo`) and `CHUNK_Partition`
-//! (`PartitionManager::xfer`). The rest of retail's registry
-//! (`GameState.cpp:313-329`: the terrain logic, teams, players, the game
-//! logic's objects and their modules, the script engine and the client's
-//! blocks) is not ported yet. Until it is, a load cannot rebuild the logic
-//! from the blocks, so the save also holds [`JOURNAL_BLOCK`]: the game's
-//! start, each frame's commands and the client's answers to the logic's
-//! questions. A load starts the same game and runs it to the saved frame
-//! from the journal, which retail's deterministic logic makes the saved
-//! state; then each ported block is checked against the state reached,
-//! byte for byte, before the game goes on. Retail skips a block it does not
-//! know by its size (`GameState.cpp:1437-1447`), so the extra block keeps
-//! the layout retail's.
+//! skirmish, its `SkirmishGameInfo`), then the logic's blocks as
+//! [`iron_dunes_logic::snapshot::save_blocks`] gives them:
+//! `CHUNK_TeamFactory`, `CHUNK_Players`, `CHUNK_GameLogic`,
+//! `CHUNK_ScriptEngine`, `CHUNK_SidesList` and `CHUNK_Partition` in
+//! retail's layouts, with the port's own blocks for what those layouts do
+//! not carry. The port's `CHUNK_IronDunesSlab` goes before
+//! `CHUNK_TeamFactory`, as the logic's load needs it first; the others
+//! follow `CHUNK_Partition`. `CHUNK_TacticalView` (`View::xfer` version 1:
+//! the camera's angle and position) is written after `CHUNK_SidesList`,
+//! where retail registers it. Last is [`START_BLOCK`], the client's own
+//! description of how the game started, for it to start the same map and
+//! seats before the logic's blocks load into that game. Retail skips a
+//! block it does not know by its size (`GameState.cpp:1437-1447`).
+//!
+//! Older port saves held [`JOURNAL_BLOCK`] instead of the logic's blocks:
+//! the game's start, each frame's commands and the client's answers, for a
+//! load to run the same game to the saved frame. Such a save still loads
+//! that way ([`Resume`]).
+use crate::headless::LiveFrame;
 use iron_dunes_core::xfer::{Snapshot, Xfer, XferLoad, XferMode, XferSave, XferVersion};
 use iron_dunes_formats::save_game::{
     GameState, GameStateMap, MapDirectories, SaveGameInfo, SkirmishGameInfo, CAMPAIGN_BLOCK_STRING,
@@ -32,6 +38,7 @@ use iron_dunes_formats::save_game::{
 use iron_dunes_logic::command_list::{CommandList, GameMessage, MessageArgument};
 use iron_dunes_logic::object::{NewObjectContext, ObjectList};
 use iron_dunes_logic::script_engine::{ScriptView, ViewHook};
+use iron_dunes_logic::snapshot::{self, GameState as LogicState, LoadReport};
 use iron_dunes_map::script::ScriptAction;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -40,8 +47,14 @@ use std::rc::Rc;
 
 /// The registry name of `ThePartitionManager` (`GameState.cpp:326`).
 pub const PARTITION_BLOCK_STRING: &[u8] = b"CHUNK_Partition";
-/// The port's journal block, after retail's.
+/// The registry name of `TheTacticalView` (`GameState.cpp:323`).
+pub const TACTICAL_VIEW_BLOCK_STRING: &[u8] = b"CHUNK_TacticalView";
+/// `CHUNK_SidesList`, the logic's block `CHUNK_TacticalView` follows.
+const SIDES_LIST_BLOCK_STRING: &[u8] = b"CHUNK_SidesList";
+/// An older port save's journal block, after retail's.
 pub const JOURNAL_BLOCK: &[u8] = b"CHUNK_IronDunesJournal";
+/// The port's block with the client's description of the game's start.
+pub const START_BLOCK: &[u8] = b"CHUNK_IronDunesStart";
 
 fn invalid(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.into())
@@ -390,20 +403,43 @@ fn load_from(bytes: &[u8], snapshot: &mut dyn Snapshot) -> io::Result<()> {
     Ok(())
 }
 
+/// `View::xfer` version 1 (`View.cpp`): the camera's angle and the point
+/// it looks at.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct TacticalView {
+    pub angle: f32,
+    pub position: [f32; 3],
+}
+
+impl Snapshot for TacticalView {
+    fn xfer(&mut self, xfer: &mut dyn Xfer) -> io::Result<()> {
+        let current: XferVersion = 1;
+        let mut version = current;
+        xfer.xfer_version(&mut version, current)?;
+        xfer.xfer_real(&mut self.angle)?;
+        self.position.iter_mut().try_for_each(|c| xfer.xfer_real(c))
+    }
+}
+
 /// A save's contents.
 #[derive(Debug, Clone, Default)]
 pub struct SaveGame {
     pub info: SaveGameInfo,
     pub campaign: CampaignBlock,
     pub map: GameStateMap,
-    /// `CHUNK_Partition`'s payload.
-    pub partition: Vec<u8>,
-    pub journal: Journal,
+    /// The logic's blocks, in the order they load.
+    pub logic: Vec<(Vec<u8>, Vec<u8>)>,
+    pub view: Option<TacticalView>,
+    /// The client's description of the game's start.
+    pub start: Vec<u8>,
+    /// An older save's journal, which a load runs instead of loading the
+    /// logic's blocks.
+    pub journal: Option<Journal>,
 }
 
 impl SaveGame {
     /// The file: `GameState::xferSaveData`'s blocks in retail's
-    /// registration order, the journal last.
+    /// registration order, the start last.
     pub fn write(&self) -> io::Result<Vec<u8>> {
         let mut state = GameState::with_game_state_block(self.map.map_directories.clone());
         state.save_game_info = self.info.clone();
@@ -417,24 +453,33 @@ impl SaveGame {
             GAME_STATE_MAP_BLOCK_STRING,
             Box::new(Payload(save_bytes(&mut map)?)),
         );
-        state.add_snapshot_block(
-            PARTITION_BLOCK_STRING,
-            Box::new(Payload(self.partition.clone())),
-        );
-        let mut journal = self.journal.clone();
-        state.add_snapshot_block(JOURNAL_BLOCK, Box::new(Payload(save_bytes(&mut journal)?)));
+        let mut view = self.view;
+        for (name, payload) in &self.logic {
+            state.add_snapshot_block(name, Box::new(Payload(payload.clone())));
+            if name == SIDES_LIST_BLOCK_STRING {
+                if let Some(mut v) = view.take() {
+                    state.add_snapshot_block(
+                        TACTICAL_VIEW_BLOCK_STRING,
+                        Box::new(Payload(save_bytes(&mut v)?)),
+                    );
+                }
+            }
+        }
+        if let Some(mut journal) = self.journal.clone() {
+            state.add_snapshot_block(JOURNAL_BLOCK, Box::new(Payload(save_bytes(&mut journal)?)));
+        }
+        state.add_snapshot_block(START_BLOCK, Box::new(Payload(self.start.clone())));
         state.write_save_data()
     }
 
-    /// A file's blocks, each by its own `xfer`. Unknown blocks are skipped
-    /// as retail skips them; a save without the journal cannot be resumed
-    /// yet and is refused.
+    /// A file's blocks, each by its own `xfer`; every other block is the
+    /// logic's, kept in order for its load to read or skip.
     pub fn read(bytes: &[u8], directories: MapDirectories) -> io::Result<Self> {
         let mut save = Self {
             map: GameStateMap::new(directories.clone(), 0),
             ..Self::default()
         };
-        let mut journal = None;
+        let mut start = None;
         for (name, payload) in blocks(bytes)? {
             if name == GAME_STATE_BLOCK_STRING {
                 let mut state = GameState::new(directories.clone());
@@ -444,16 +489,23 @@ impl SaveGame {
                 load_from(&payload, &mut save.campaign)?;
             } else if name == GAME_STATE_MAP_BLOCK_STRING {
                 load_from(&payload, &mut save.map)?;
-            } else if name == PARTITION_BLOCK_STRING {
-                save.partition = payload;
+            } else if name == TACTICAL_VIEW_BLOCK_STRING {
+                let mut view = TacticalView::default();
+                load_from(&payload, &mut view)?;
+                save.view = Some(view);
             } else if name == JOURNAL_BLOCK {
                 let mut j = Journal::default();
                 load_from(&payload, &mut j)?;
-                journal = Some(j);
+                start.get_or_insert_with(|| j.start.clone());
+                save.journal = Some(j);
+            } else if name == START_BLOCK {
+                start = Some(payload);
+            } else {
+                save.logic.push((name, payload));
             }
         }
-        save.journal = journal.ok_or_else(|| {
-            invalid("the save has no journal: loading retail's own blocks is not ported yet")
+        save.start = start.ok_or_else(|| {
+            invalid("the save has no game start: starting a retail save's game is not ported yet")
         })?;
         Ok(save)
     }
@@ -466,17 +518,73 @@ impl SaveGame {
         Ok(state.save_game_info)
     }
 
-    /// The check after a load has run to the saved frame: each ported
-    /// block, saved again from the state reached, is the file's.
+    /// An older save's check after its journal has run to the saved frame:
+    /// its partition manager, saved again from the state reached, is the
+    /// file's.
     pub fn verify(&self, list: &ObjectList) -> io::Result<()> {
+        let Some((_, saved)) = self
+            .logic
+            .iter()
+            .find(|(name, _)| name == PARTITION_BLOCK_STRING)
+        else {
+            return Ok(());
+        };
         let mut partition = list.partition.clone();
-        if save_bytes(&mut partition)? != self.partition {
+        if save_bytes(&mut partition)? != *saved {
             return Err(invalid(
                 "the resumed game's partition manager is not the saved one",
             ));
         }
         Ok(())
     }
+}
+
+/// The logic's blocks of a game between frames, `campaign` written inside
+/// `CHUNK_GameLogic` as retail's `GameLogic::xfer` does.
+pub fn logic_blocks(
+    frame: &mut LiveFrame<'_, '_>,
+    campaign: &CampaignBlock,
+) -> io::Result<Vec<(Vec<u8>, Vec<u8>)>> {
+    let (blocks, missing) = snapshot::save_blocks(&mut LogicState {
+        list: frame.list,
+        ctx: frame.ctx,
+        triggers: frame.triggers,
+        waypoints: frame.waypoints,
+        campaign: &mut campaign.clone(),
+        rank_points_to_add: 0,
+    })?;
+    if !missing.is_empty() {
+        eprintln!(
+            "save: {} module classes saved without their state",
+            missing.len()
+        );
+    }
+    Ok(blocks)
+}
+
+/// `GameState::loadGame`'s logic: the save's logic blocks loaded into a
+/// game of its map and seats, whatever frame that game is at; it then runs
+/// the saved frame next.
+pub fn load_logic(frame: &mut LiveFrame<'_, '_>, save: &SaveGame) -> io::Result<LoadReport> {
+    let mut campaign = CampaignBlock::default();
+    let report = snapshot::load_blocks(
+        &mut LogicState {
+            list: frame.list,
+            ctx: frame.ctx,
+            triggers: frame.triggers,
+            waypoints: frame.waypoints,
+            campaign: &mut campaign,
+            rank_points_to_add: 0,
+        },
+        &save.logic,
+    )?;
+    if !report.missing.is_empty() {
+        eprintln!(
+            "load: {} module classes loaded without their state",
+            report.missing.len()
+        );
+    }
+    Ok(report)
 }
 
 /// The file's blocks by name, in order, up to `SG_EOF`.
@@ -504,14 +612,6 @@ mod tests {
     use iron_dunes_formats::save_game::SaveDate;
 
     fn sample() -> SaveGame {
-        let mut message = GameMessage::new(1068, 2);
-        message.arguments = vec![
-            MessageArgument::Location([1.0, 2.5, -3.0]),
-            MessageArgument::ObjectId(7),
-            MessageArgument::Boolean(true),
-            MessageArgument::PixelRegion([1, 2, 3, 4]),
-            MessageArgument::WideChar(65),
-        ];
         SaveGame {
             info: SaveGameInfo {
                 map_label: b"MD_USA01".to_vec(),
@@ -539,13 +639,36 @@ mod tests {
                 high_object_id: 412,
                 ..GameStateMap::default()
             },
-            partition: vec![9, 8, 7],
-            journal: Journal {
-                start: b"campaign USA:0".to_vec(),
-                frame: 300,
-                commands: vec![(12, message), (13, GameMessage::new(1074, 2))],
-                answers: vec![(0, false), (0, true), (299, true)],
-            },
+            logic: vec![
+                (b"CHUNK_IronDunesSlab".to_vec(), vec![1]),
+                (b"CHUNK_TeamFactory".to_vec(), vec![2, 3]),
+                (SIDES_LIST_BLOCK_STRING.to_vec(), vec![4]),
+                (PARTITION_BLOCK_STRING.to_vec(), vec![9, 8, 7]),
+                (b"CHUNK_IronDunesWorld".to_vec(), vec![]),
+            ],
+            view: Some(TacticalView {
+                angle: 0.5,
+                position: [10.0, 20.0, 3.0],
+            }),
+            start: b"campaign USA:0".to_vec(),
+            journal: None,
+        }
+    }
+
+    fn journal() -> Journal {
+        let mut message = GameMessage::new(1068, 2);
+        message.arguments = vec![
+            MessageArgument::Location([1.0, 2.5, -3.0]),
+            MessageArgument::ObjectId(7),
+            MessageArgument::Boolean(true),
+            MessageArgument::PixelRegion([1, 2, 3, 4]),
+            MessageArgument::WideChar(65),
+        ];
+        Journal {
+            start: b"campaign USA:0".to_vec(),
+            frame: 300,
+            commands: vec![(12, message), (13, GameMessage::new(1074, 2))],
+            answers: vec![(0, false), (0, true), (299, true)],
         }
     }
 
@@ -565,8 +688,13 @@ mod tests {
                 GAME_STATE_BLOCK_STRING,
                 CAMPAIGN_BLOCK_STRING,
                 GAME_STATE_MAP_BLOCK_STRING,
+                b"CHUNK_IronDunesSlab",
+                b"CHUNK_TeamFactory",
+                SIDES_LIST_BLOCK_STRING,
+                TACTICAL_VIEW_BLOCK_STRING,
                 PARTITION_BLOCK_STRING,
-                JOURNAL_BLOCK
+                b"CHUNK_IronDunesWorld",
+                START_BLOCK,
             ]
         );
         let back = SaveGame::read(&bytes, MapDirectories::default()).unwrap();
@@ -574,13 +702,45 @@ mod tests {
         assert_eq!(back.campaign, save.campaign);
         assert_eq!(back.map.embedded_map, save.map.embedded_map);
         assert_eq!(back.map.high_object_id, 412);
-        assert_eq!(back.partition, save.partition);
-        assert_eq!(back.journal, save.journal);
+        assert_eq!(back.logic, save.logic);
+        assert_eq!(back.view, save.view);
+        assert_eq!(back.start, save.start);
+        assert_eq!(back.journal, None);
         assert_eq!(SaveGame::read_info(&bytes).unwrap(), save.info);
     }
 
+    /// An older port save: retail's blocks, the partition manager's and the
+    /// journal, which holds the start.
     #[test]
-    fn a_save_without_the_journal_is_refused() {
+    fn an_older_journal_save_still_reads() {
+        let save = sample();
+        let mut state = GameState::with_game_state_block(MapDirectories::default());
+        state.save_game_info = save.info.clone();
+        state.add_snapshot_block(
+            CAMPAIGN_BLOCK_STRING,
+            Box::new(Payload(save_bytes(&mut save.campaign.clone()).unwrap())),
+        );
+        state.add_snapshot_block(
+            GAME_STATE_MAP_BLOCK_STRING,
+            Box::new(Payload(save_bytes(&mut save.map.clone()).unwrap())),
+        );
+        state.add_snapshot_block(PARTITION_BLOCK_STRING, Box::new(Payload(vec![9, 8, 7])));
+        state.add_snapshot_block(
+            JOURNAL_BLOCK,
+            Box::new(Payload(save_bytes(&mut journal()).unwrap())),
+        );
+        let bytes = state.write_save_data().unwrap();
+        let back = SaveGame::read(&bytes, MapDirectories::default()).unwrap();
+        assert_eq!(back.journal, Some(journal()));
+        assert_eq!(back.start, journal().start);
+        assert_eq!(
+            back.logic,
+            [(PARTITION_BLOCK_STRING.to_vec(), vec![9, 8, 7])]
+        );
+    }
+
+    #[test]
+    fn a_save_without_a_start_is_refused() {
         let mut state = GameState::with_game_state_block(MapDirectories::default());
         let bytes = state.write_save_data().unwrap();
         assert!(SaveGame::read(&bytes, MapDirectories::default()).is_err());
@@ -589,8 +749,7 @@ mod tests {
 
     #[test]
     fn the_resume_appends_each_frames_commands() {
-        let save = sample();
-        let mut resume = Resume::new(save.journal);
+        let mut resume = Resume::new(journal());
         let mut commands = CommandList::default();
         resume.append(11, &mut commands).unwrap();
         assert!(commands.is_empty());
@@ -602,7 +761,7 @@ mod tests {
 
     #[test]
     fn replayed_answers_are_given_and_kept() {
-        let resume = Resume::new(sample().journal);
+        let resume = Resume::new(journal());
         let state = JournalState::resumed(&resume);
         state.frame.set(0);
         assert!(!state.answer(|| true));

@@ -213,6 +213,46 @@ pub fn save_reporting(state: &mut GameState<'_, '_>) -> io::Result<(Vec<u8>, BTr
     Ok((xfer.into_inner().into_inner(), objects.missing))
 }
 
+/// A snapshot's blocks, each its name and payload, in order.
+pub type Blocks = Vec<(Vec<u8>, Vec<u8>)>;
+
+/// [`save_reporting`] as its blocks, for a save file to write among its
+/// own (`GameState::xferSaveData` frames each block the same way).
+pub fn save_blocks(state: &mut GameState<'_, '_>) -> io::Result<(Blocks, BTreeSet<Vec<u8>>)> {
+    let (bytes, missing) = save_reporting(state)?;
+    let mut xfer = XferLoad::new(Cursor::new(&bytes[..]));
+    let mut blocks = Vec::new();
+    loop {
+        let mut name = Vec::new();
+        xfer.xfer_ascii_string(&mut name)?;
+        if name == EOF_BLOCK {
+            return Ok((blocks, missing));
+        }
+        let size = xfer.begin_block()?;
+        let mut payload = vec![0; usize::try_from(size).map_err(|_| invalid("a block's size"))?];
+        xfer.xfer_user(&mut payload)?;
+        xfer.end_block()?;
+        blocks.push((name, payload));
+    }
+}
+
+/// [`load`] from blocks as [`save_blocks`] gave them, in their order. A
+/// block this build does not know is skipped and reported.
+pub fn load_blocks(
+    state: &mut GameState<'_, '_>,
+    blocks: &[(Vec<u8>, Vec<u8>)],
+) -> io::Result<LoadReport> {
+    let mut xfer = XferSave::new(Cursor::new(Vec::new()));
+    for (name, payload) in blocks {
+        xfer.xfer_ascii_string(&mut name.clone())?;
+        xfer.begin_block()?;
+        xfer.xfer_user(&mut payload.clone())?;
+        xfer.end_block()?;
+    }
+    xfer.xfer_ascii_string(&mut EOF_BLOCK.to_vec())?;
+    load(state, &xfer.into_inner().into_inner())
+}
+
 /// Loads a snapshot [`save`] made into the game, then runs the load's
 /// post processes.
 pub fn load(state: &mut GameState<'_, '_>, bytes: &[u8]) -> io::Result<LoadReport> {
