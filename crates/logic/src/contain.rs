@@ -4404,84 +4404,98 @@ fn remove_from_contain_via_iterator(
     set_position(list, ctx, rider, position)?;
     set_layer(list, ctx, rider, layer)?;
 
-    // TransportContain::onRemoving. HelixContain::onRemoving gives back the
-    // regular weapon too.
-    clear_disabled(list, rider, DISABLED_HELD, ctx);
-    if matches!(
-        module_data(list, ctx, container, module),
-        Some(ModuleData::HelixContain(_))
-    ) {
-        crate::weapon::set_weapon_bonus_condition(
-            list,
-            ctx,
-            rider,
-            WEAPONBONUSCONDITION_GARRISONED,
-            false,
-        )?;
-    }
-    if !d.exit_bone.is_empty() {
-        let bones = pristine_bone_transforms(list, ctx, container, &d.exit_bone, 0, 1)?;
-        if let Some(bone) = bones.first() {
-            let transform = object_transform(list, container);
-            let world = transform.transform_vector(bone.translation());
-            set_position(list, ctx, rider, world)?;
+    // `RiderChangeContain::onRemoving` (reference/ea-RiderChangeContain.cpp:
+    // 269-283) checks for a dead bike before it extends the transport: the
+    // rider is destroyed and nothing of `TransportContain::onRemoving` runs,
+    // so a dead bike's rider is not scattered. The transport part also waits
+    // for the bike's payload to have been created.
+    let transport_part = match module_data(list, ctx, container, module) {
+        Some(ModuleData::RiderChangeContain(_)) => {
+            !list.objects[container].effectively_dead
+                && overlord(list, container, module).payload_created
         }
-    }
-    if d.orient_like_container_on_exit {
-        let angle = list.objects[container].orientation;
-        set_orientation(list, ctx, rider, angle)?;
-    }
-    if d.keep_container_velocity_on_exit {
-        take_velocity_of(list, ctx, container, rider, d.exit_pitch_rate);
-    }
-    let slots = get_transport_slot_count(list, ctx, rider);
-    overlord(list, container, module).extra_slots_in_use -= slots - 1;
-    // `getObject()->isAboveTerrain()`: `Object::calculateHeightAboveTerrain`
-    // measures from the container's layer (reference/ea-Object.cpp:2775-2781),
-    // so a transport parked on a bridge is not above it and its riders do
-    // not fall (g6-airforce-6ffa: troop crawler 559 on a bridge at 6208).
-    if crate::ai::height_above_terrain(list, ctx, container)? > 0.0 {
-        if let Some(p) = physics_module(list, ctx, rider) {
-            if let ModuleState::Physics(physics) = &mut list.objects[rider].modules[p].state {
-                physics.flags |= ALLOW_TO_FALL;
+        _ => true,
+    };
+    if transport_part {
+        // TransportContain::onRemoving. HelixContain::onRemoving gives back the
+        // regular weapon too.
+        clear_disabled(list, rider, DISABLED_HELD, ctx);
+        if matches!(
+            module_data(list, ctx, container, module),
+            Some(ModuleData::HelixContain(_))
+        ) {
+            crate::weapon::set_weapon_bonus_condition(
+                list,
+                ctx,
+                rider,
+                WEAPONBONUSCONDITION_GARRISONED,
+                false,
+            )?;
+        }
+        if !d.exit_bone.is_empty() {
+            let bones = pristine_bone_transforms(list, ctx, container, &d.exit_bone, 0, 1)?;
+            if let Some(bone) = bones.first() {
+                let transform = object_transform(list, container);
+                let world = transform.transform_vector(bone.translation());
+                set_position(list, ctx, rider, world)?;
             }
         }
-    }
-    let ai = ai_module(list, rider);
-    if d.go_aggressive_on_exit {
-        if let Some(ai) = ai {
-            if let ModuleState::Ai(state) = &mut list.objects[rider].modules[ai].state {
-                state.attitude = ATTITUDE_AGGRESSIVE;
-            }
+        if d.orient_like_container_on_exit {
+            let angle = list.objects[container].orientation;
+            set_orientation(list, ctx, rider, angle)?;
         }
-    }
-    if list.objects[container].effectively_dead {
-        scatter_to_nearby_position(list, ctx, container, rider)?;
-    }
-    if d.reset_mood_check_time_on_exit {
-        // AIUpdateInterface::wakeUpAndAttemptToTarget.
-        if let Some(ai) = ai {
-            let now = ctx.frame;
-            if let ModuleState::Ai(state) = &mut list.objects[rider].modules[ai].state {
-                if state.is_idle() {
-                    state.next_mood_check_time = now;
-                    state.randomly_offset_mood_check = true;
+        if d.keep_container_velocity_on_exit {
+            take_velocity_of(list, ctx, container, rider, d.exit_pitch_rate);
+        }
+        let slots = get_transport_slot_count(list, ctx, rider);
+        overlord(list, container, module).extra_slots_in_use -= slots - 1;
+        // `getObject()->isAboveTerrain()`: `Object::calculateHeightAboveTerrain`
+        // measures from the container's layer (reference/ea-Object.cpp:2775-2781),
+        // so a transport parked on a bridge is not above it and its riders do
+        // not fall (g6-airforce-6ffa: troop crawler 559 on a bridge at 6208).
+        if crate::ai::height_above_terrain(list, ctx, container)? > 0.0 {
+            if let Some(p) = physics_module(list, ctx, rider) {
+                if let ModuleState::Physics(physics) = &mut list.objects[rider].modules[p].state {
+                    physics.flags |= ALLOW_TO_FALL;
                 }
             }
         }
+        let ai = ai_module(list, rider);
+        if d.go_aggressive_on_exit {
+            if let Some(ai) = ai {
+                if let ModuleState::Ai(state) = &mut list.objects[rider].modules[ai].state {
+                    state.attitude = ATTITUDE_AGGRESSIVE;
+                }
+            }
+        }
+        if list.objects[container].effectively_dead {
+            scatter_to_nearby_position(list, ctx, container, rider)?;
+        }
+        if d.reset_mood_check_time_on_exit {
+            // AIUpdateInterface::wakeUpAndAttemptToTarget.
+            if let Some(ai) = ai {
+                let now = ctx.frame;
+                if let ModuleState::Ai(state) = &mut list.objects[rider].modules[ai].state {
+                    if state.is_idle() {
+                        state.next_mood_check_time = now;
+                        state.randomly_offset_mood_check = true;
+                    }
+                }
+            }
+        }
+        let exit_not_busy = ctx.frame.wrapping_add(d.exit_delay);
+        // `TransportContain::onRemoving` writes `m_frameExitNotBusy` for every
+        // exit, but a bike's copy holds `m_scuttledOnFrame` instead and
+        // `RiderChangeContain::isExitBusy` never reads it; keep the scuttle
+        // frame intact while a replacement rider is being taken on.
+        if !overlord(list, container, module).containing {
+            overlord(list, container, module).frame_exit_not_busy = exit_not_busy;
+        }
+        if d.armed_riders_upgrade_weapon_set {
+            let_riders_upgrade_weapon_set(list, ctx, container, module);
+        }
+        transfer_combat_bike_weapon_timer(list, ctx, container, rider, false);
     }
-    let exit_not_busy = ctx.frame.wrapping_add(d.exit_delay);
-    // `TransportContain::onRemoving` writes `m_frameExitNotBusy` for every
-    // exit, but a bike's copy holds `m_scuttledOnFrame` instead and
-    // `RiderChangeContain::isExitBusy` never reads it; keep the scuttle
-    // frame intact while a replacement rider is being taken on.
-    if !overlord(list, container, module).containing {
-        overlord(list, container, module).frame_exit_not_busy = exit_not_busy;
-    }
-    if d.armed_riders_upgrade_weapon_set {
-        let_riders_upgrade_weapon_set(list, ctx, container, module);
-    }
-    transfer_combat_bike_weapon_timer(list, ctx, container, rider, false);
     if let Some(ModuleData::RiderChangeContain(rider_change)) =
         module_data(list, ctx, container, module)
     {

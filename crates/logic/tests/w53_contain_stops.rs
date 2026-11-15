@@ -408,6 +408,11 @@ fn a_hero_salvager_and_a_combat_bike_swap_their_secondary_weapon_timer_both_ways
         set_secondary(list, hero, 500, 400, WeaponStatus::ReloadingClip);
 
         enter(list, ctx, bike, hero);
+        // The bike's first `TransportContain::update` creates its (empty)
+        // payload; `RiderChangeContain::onRemoving` extends
+        // `TransportContain::onRemoving` only after that
+        // (`reference/ea-RiderChangeContain.cpp:279-283`).
+        update(list, ctx);
 
         assert_eq!(contained(list, bike), vec![hero]);
         // `TransportContain::onContaining`: the rider's timer goes to the
