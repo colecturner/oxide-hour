@@ -388,16 +388,19 @@ fn retail_start_view(
     let [x, y, _] = waypoint.location;
     // `initHeightForMap` keeps the start's ground level.
     let ground_level = terrain.ground_height(x, y).min(120.0);
-    // A later `lookAt` (a radar click) moves the target; once at rest,
-    // `W3DView::update` settles the zoom so that the eye stands
-    // `getHeightAroundPos` plus the height above ground there.
-    let [x, y] = look_at.unwrap_or([x, y]);
+    // `setZoomToDefault` sets the zoom over the start: the eye stands
+    // `getHeightAroundPos` plus the maximum height above ground.
     const TERRAIN_SAMPLE_SIZE: f32 = 40.0;
     let mut highest = terrain.ground_height(x, y);
     for (dx, dy) in [(1.0, -1.0), (-1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
         highest = highest
             .max(terrain.ground_height(x + dx * TERRAIN_SAMPLE_SIZE, y + dy * TERRAIN_SAMPLE_SIZE));
     }
+    // A later `lookAt` (a radar click) moves only the target. In a replay
+    // with UseCameraInReplays (on unless Options.ini says no),
+    // `W3DView::update` takes the current height above ground as the
+    // desired one each frame, so the zoom never resettles there.
+    let [x, y] = look_at.unwrap_or([x, y]);
     Some(RetailView {
         target: [x, y],
         ground: ground_level,
