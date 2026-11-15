@@ -1233,6 +1233,19 @@ pub fn start_game<R>(
         None => (8, terrain_start_spots(&logic.waypoints)),
     };
     let layout = start_spot_layout(num_players, &spots);
+    // The lobby never offers more seats than the map has start positions
+    // (`GameInfo`'s slot limit), so `populateRandomStartPosition` finds a
+    // free one for every player; refuse a game set up past that.
+    let seated = game_info
+        .slots
+        .iter()
+        .filter(|slot| slot.is_occupied() && slot.player_template != PLAYERTEMPLATE_OBSERVER)
+        .count();
+    if seated > usize::try_from(num_players).unwrap_or(0) {
+        return Err(invalid(format!(
+            "{map_name} has {num_players} start positions, too few for {seated} players"
+        )));
+    }
 
     let mut players = PlayerList::new(&mut data.name_keys);
     let mut teams = TeamFactory::default();
