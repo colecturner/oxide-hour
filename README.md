@@ -148,7 +148,17 @@ below their roots, so it holds no path of the machine that made it.
 `tools/package.sh` does all of this in one go: the release viewer for
 Linux and Windows, the pack of the installation plus `assets/shockwave`,
 and `target/dist/iron-dunes-linux` and `target/dist/iron-dunes.exe`, each
-the viewer with the pack appended.
+the viewer with the pack appended. A pack of a mod also holds the stock game
+as a second view (sharing every payload, so it costs only the archives the mod
+replaces; `IRON_DUNES_PROFILE=packstock:<file>` mounts it).
+
+Where ShockWave is at hand (`IRON_DUNES_MOD_DIR` on a ShockWave directory next
+to `IRON_DUNES_INSTALL`, or a pack with both views) the main menu's mod button
+(the credits slot) shows `Mod: Stock` or `Mod: ShockWave`; clicking it saves the
+other choice as `Mod = ...` in `IronDunes.ini` beside `Options.ini` and restarts
+the viewer with it. `play` applies the saved choice at startup unless
+`--profile`, `--mod-dir`, `IRON_DUNES_PROFILE` or `IRON_DUNES_PACK` name a
+profile. Packs written before the stock view existed are rebuilt to offer it.
 
 `iron_dunes_tools::replay::run_replay_observed` (used by the viewer) runs a
 replay and shows a callback the object list, context and height map after

@@ -5967,6 +5967,11 @@ impl App {
                 }
             }
             Some(crate::setup::Action::Options) => self.menus.open_options(),
+            Some(crate::setup::Action::SwitchMod) => {
+                // Only returns when the restart failed.
+                let error = crate::mod_choice::switch();
+                eprintln!("mod: could not switch: {error}");
+            }
             None => {}
         }
     }

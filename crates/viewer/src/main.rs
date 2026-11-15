@@ -21,6 +21,7 @@ mod hud;
 mod icons;
 mod input;
 mod menus;
+mod mod_choice;
 #[cfg(test)]
 mod model_sweep;
 mod models;
@@ -249,7 +250,12 @@ fn parse_context_test(args: &[String]) -> Result<context_test::ContextTestArgs, 
 }
 
 fn parse_args() -> Result<Mode, String> {
-    let args = profile_args::strip(std::env::args().skip(1).collect())?;
+    let (args, flagged) = profile_args::strip(std::env::args().skip(1).collect())?;
+    // The remembered mod choice is for the interactive game, never for
+    // replay checks.
+    if args.first().is_some_and(|a| a == "play") {
+        mod_choice::apply_at_startup(flagged);
+    }
     match args.first().map(String::as_str) {
         Some("replay") if args.len() >= 2 => parse_replay(&args).map(Mode::Replay),
         Some("watch") if args.len() >= 2 => parse_watch(&args).map(Mode::Watch),

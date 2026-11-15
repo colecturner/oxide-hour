@@ -9,9 +9,10 @@ const FLAGS: [(&str, &str); 2] = [
     ("--mod-dir", "IRON_DUNES_MOD_DIR"),
 ];
 
-/// Remove the profile flags from `args`, exporting their values. Call it
-/// before any thread starts.
-pub fn strip(args: Vec<String>) -> Result<Vec<String>, String> {
+/// Remove the profile flags from `args`, exporting their values; also
+/// whether any was given. Call it before any thread starts.
+pub fn strip(args: Vec<String>) -> Result<(Vec<String>, bool), String> {
+    let mut flagged = false;
     let mut kept = Vec::with_capacity(args.len());
     let mut iter = args.into_iter();
     while let Some(arg) = iter.next() {
@@ -19,11 +20,12 @@ pub fn strip(args: Vec<String>) -> Result<Vec<String>, String> {
             Some((flag, var)) => {
                 let value = iter.next().ok_or(format!("{flag} needs a value"))?;
                 std::env::set_var(var, value);
+                flagged = true;
             }
             None => kept.push(arg),
         }
     }
     // Fail early on a bad profile rather than in the first file system.
     iron_dunes_tools::headless::profile_from_env().map_err(|e| e.to_string())?;
-    Ok(kept)
+    Ok((kept, flagged))
 }
