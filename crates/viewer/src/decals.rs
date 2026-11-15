@@ -237,6 +237,12 @@ impl Track {
         self.count == 0
     }
 
+    /// How many edges were ever laid, and the newest one's opacity.
+    pub fn newest(&self) -> (u32, f32) {
+        let last = self.top.checked_sub(1).unwrap_or(MAX_TANK_TRACK_EDGES - 1);
+        (self.total, self.edges[last].alpha)
+    }
+
     /// The edge `addEdgeToTrack` and `addCapEdgeToTrack` both lay: across
     /// the direction from the last anchor, raised a fifth of a cell.
     fn push_edge(&mut self, ground: Ground, now: f32, alpha: f32) {

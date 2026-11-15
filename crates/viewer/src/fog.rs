@@ -331,7 +331,6 @@ impl Fog {
     }
 
     /// The objects whose ghosts [`Fog::drawn_ghosts`] draws.
-    #[cfg(test)]
     pub fn drawn_ghost_ids(&self) -> impl Iterator<Item = ObjectId> + '_ {
         self.ghosts
             .iter()

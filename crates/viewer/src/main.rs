@@ -219,7 +219,17 @@ Headless: plays USA against an easy computer through scripted clicks and
 command bar buttons, checking each context command (dock, enter, exit,
 evacuate, force attack, repair, get repaired, resume construction,
 waypoints, guard, attack move, rally point, capture, garrison) and the
-bar's disabled states; prints a line per step and exits 1 on a failure.";
+bar's disabled states; prints a line per step and exits 1 on a failure.
+
+  iron-dunes-viewer draw-check <replay.rep> [--player <slot>] [--until <frame>]
+
+Headless: plays the replay as the player of --player's slot (default the
+recording's local one) and checks each frame what the client draws, picks
+and puts on the radar against the logic: no enemy shown in the fog or
+shroud (ghosts of seen structures aside) or while stealthed, nothing
+deleted drawn, the dying in their death states. Prints each object's
+first violation of each rule (frame, object, template, rule) and a
+summary, and exits 1 on any violation.";
 
 struct Args {
     replay: PathBuf,
@@ -241,6 +251,7 @@ enum Mode {
     ListMaps,
     AudioRender(audio::render::AudioRenderArgs),
     ContextTest(context_test::ContextTestArgs),
+    DrawCheck(PathBuf, Option<usize>, Option<u32>),
 }
 
 fn parse_context_test(args: &[String]) -> Result<context_test::ContextTestArgs, String> {
@@ -273,6 +284,8 @@ fn parse_args() -> Result<Mode, String> {
         Some("play") => parse_play(&args).map(|a| Mode::Play(Box::new(a))),
         Some("audio-render") if args.len() >= 2 => parse_audio_render(&args).map(Mode::AudioRender),
         Some("context-test") => parse_context_test(&args).map(Mode::ContextTest),
+        Some("draw-check") if args.len() >= 2 => parse_draw_check(&args)
+            .map(|(replay, player, until)| Mode::DrawCheck(replay, player, until)),
         _ => Err(USAGE.into()),
     }
 }
@@ -644,6 +657,33 @@ fn parse_audio_render(args: &[String]) -> Result<audio::render::AudioRenderArgs,
     Ok(parsed)
 }
 
+/// `draw-check <replay> [--player <slot>] [--until <frame>]`.
+fn parse_draw_check(args: &[String]) -> Result<(PathBuf, Option<usize>, Option<u32>), String> {
+    let (mut player, mut until) = (None, None);
+    let mut i = 2;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--player" => player = Some(number(args, i)? as usize),
+            "--until" => until = Some(number(args, i)? as u32),
+            _ => return Err(USAGE.into()),
+        }
+        i += 2;
+    }
+    Ok((PathBuf::from(&args[1]), player, until))
+}
+
+/// Runs the draw checks; any violation is an error.
+fn draw_check(replay: &Path, player: Option<usize>, until: Option<u32>) -> io::Result<()> {
+    let (violations, summary) = play::draw_checks::run(replay, player, until)?;
+    println!("{summary}");
+    if violations > 0 {
+        return Err(io::Error::other(format!(
+            "{violations} draw-check violations"
+        )));
+    }
+    Ok(())
+}
+
 fn parse_replay(args: &[String]) -> Result<Args, String> {
     let mut parsed = Args {
         replay: PathBuf::from(&args[1]),
@@ -807,6 +847,7 @@ fn main() -> std::process::ExitCode {
         Ok(Mode::ListMaps) => list_maps(),
         Ok(Mode::AudioRender(args)) => audio::render::audio_render(args),
         Ok(Mode::ContextTest(args)) => context_test::context_test(args),
+        Ok(Mode::DrawCheck(replay, player, until)) => draw_check(&replay, player, until),
         Err(message) => {
             eprintln!("{message}");
             return std::process::ExitCode::from(2);

@@ -2001,14 +2001,17 @@ impl PlayScene {
     }
 
     /// The local player's view of the objects.
-    #[cfg(test)]
     pub(crate) fn fog(&self) -> &crate::fog::Fog {
         &self.fog
     }
 
     /// The drawables' animation states.
-    #[cfg(test)]
     pub(crate) fn animator(&self) -> &Animator {
         &self.animator
+    }
+
+    /// Each drawable's terrain tracks, by object and draw module.
+    pub(crate) fn tracks(&self) -> &std::collections::HashMap<(ObjectId, usize), crate::decals::Track> {
+        &self.effects.tracks
     }
 }

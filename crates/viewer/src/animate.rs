@@ -184,7 +184,6 @@ pub struct ObjectAnim {
 
 impl ObjectAnim {
     /// The condition its states were last picked for.
-    #[cfg(test)]
     pub fn condition(&self) -> Option<u128> {
         self.condition
     }

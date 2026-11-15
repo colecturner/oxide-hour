@@ -107,6 +107,8 @@ use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 use winit::window::CustomCursor;
 use winit::window::{Window, WindowId};
 
+#[path = "draw_checks.rs"]
+pub(crate) mod draw_checks;
 #[path = "play_game.rs"]
 mod game;
 #[cfg(test)]
@@ -2766,10 +2768,23 @@ fn run_replay_seat(
     path: &Path,
     on_frame: &mut dyn FnMut(&mut LiveFrame<'_, '_>) -> io::Result<bool>,
 ) -> io::Result<iron_dunes_tools::headless::ScenarioSummary> {
+    run_replay_seat_as(paths, path, None, on_frame)
+}
+
+/// [`run_replay_seat`] seen from `slot`'s player when given.
+fn run_replay_seat_as(
+    paths: &InstallPaths,
+    path: &Path,
+    slot: Option<usize>,
+    on_frame: &mut dyn FnMut(&mut LiveFrame<'_, '_>) -> io::Result<bool>,
+) -> io::Result<iron_dunes_tools::headless::ScenarioSummary> {
     use iron_dunes_tools::replay::{run_replay_file, LiveSeat, ReplayOptions};
     let replay = iron_dunes_formats::replay::parse_replay_strict(&std::fs::read(path)?)?;
-    let human_slot = usize::try_from(replay.header.local_player_index)
-        .map_err(|_| io::Error::other("the replay has no local player"))?;
+    let human_slot = match slot {
+        Some(slot) => slot,
+        None => usize::try_from(replay.header.local_player_index)
+            .map_err(|_| io::Error::other("the replay has no local player"))?,
+    };
     let computer_slot = replay
         .header
         .game_info
