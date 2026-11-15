@@ -128,7 +128,10 @@ impl Sight {
             let data = pm.data.get(index).and_then(Option::as_ref);
             let (visible, all_clear) = match data {
                 _ if kind & always != 0 => (true, false),
-                None => (true, false),
+                // `Object::getShroudedStatus` is CLEAR for an object out
+                // of the partition, which starts the drawable's 2-second
+                // grace (`setShroudClearFrame`) as a clear one does.
+                None => (true, true),
                 _ if !pm.updated_since_last_reset => (true, false),
                 Some(d) => {
                     let clear = d
@@ -332,7 +335,19 @@ impl Checker {
                 } else {
                     "fogged enemy pickable"
                 };
-                self.fail(now, p.id, name(p.template), rule, String::new());
+                // The object's cells as the player sees them.
+                let cells = list.find(p.id).and_then(|i| {
+                    let pm = &list.partition;
+                    pm.data.get(i).and_then(Option::as_ref).map(|d| {
+                        d.cells
+                            .iter()
+                            .map(|&c| format!("{:?}", pm.cells[c].shroud_status(frame.human)))
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    })
+                });
+                let detail = format!("cells {}", cells.as_deref().unwrap_or("none"));
+                self.fail(now, p.id, name(p.template), rule, detail);
             }
         }
         // Each ghost's snapshot: what its drawable drew on the frame it
@@ -482,7 +497,14 @@ impl Checker {
                 self.cover.dying += 1;
                 // A DYING state, or one that matches the condition as well
                 // (`findBestInfo` keeps the first of equal matches, so a
-                // `RUBBLE` state can beat a `DYING` one on `RUBBLE DYING`).
+                // `RUBBLE` state can beat a `DYING` one on `RUBBLE DYING`),
+                // or the best state waiting for the current one to finish
+                // (`WaitForStateToFinishIfPossible`, which a ConditionState
+                // copies from the default state: an angry mob member that
+                // dies mid-throw finishes the throw first).
+                let best = crate::models::find_best_info(d, condition);
+                let is_best =
+                    |i: usize| best.is_some_and(|b| std::ptr::eq(b, &d.condition_states[i]));
                 let ok = match m.state {
                     Some(StateRef::Transition(_)) => true,
                     Some(StateRef::State(i)) => {
@@ -490,8 +512,8 @@ impl Checker {
                             .conditions_yes
                             .iter()
                             .any(|&c| c & dying != 0)
-                            || crate::models::find_best_info(d, condition)
-                                .is_some_and(|b| std::ptr::eq(b, &d.condition_states[i]))
+                            || is_best(i)
+                            || matches!(m.next, Some(StateRef::State(n)) if is_best(n))
                     }
                     _ => false,
                 };

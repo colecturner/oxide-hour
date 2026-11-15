@@ -164,7 +164,8 @@ impl Play {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ModuleAnim {
     pub state: Option<StateRef>,
-    next: Option<StateRef>,
+    /// `m_nextState`: the state after the current one finishes.
+    pub next: Option<StateRef>,
     pub shown: Shown,
     /// `m_whichAnimInCurState`.
     which: Option<usize>,
