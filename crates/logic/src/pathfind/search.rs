@@ -474,7 +474,9 @@ fn check_for_movement(
     out: &mut Movement,
 ) -> bool {
     *out = Movement::default();
-    let mut allies = Vec::with_capacity(5);
+    // The original's `ObjectID allies[5]`, `numAllies` of them used.
+    let mut allies = [INVALID_ID; 5];
+    let mut ally_count = 0;
     let id = list.objects[s.object].id;
     let infantry = is_kind_of(
         &ctx.things.templates[list.objects[s.object].template],
@@ -530,10 +532,11 @@ fn check_for_movement(
                     return false;
                 }
                 let unit_id = list.objects[unit].id;
-                if !allies.contains(&unit_id) {
+                if !allies[..ally_count].contains(&unit_id) {
                     out.ally_fixed_count += 1;
-                    if allies.len() < 5 {
-                        allies.push(unit_id);
+                    if ally_count < 5 {
+                        allies[ally_count] = unit_id;
+                        ally_count += 1;
                     }
                 }
             } else if !can_crush_or_squish(list, ctx, s.object, unit) {

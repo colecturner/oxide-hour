@@ -582,8 +582,22 @@ pub struct PlacementOptions {
 }
 
 pub(crate) fn is_kind_of(template: &ThingTemplate, name: &str) -> bool {
-    let bit = KIND_OF_NAMES.iter().position(|&n| n == name);
+    let bit = kind_of_bits().get(name).copied();
     bit.is_some_and(|bit| template.kind_of & (1 << bit) != 0)
+}
+
+/// Each `KindOf` name's bit: its first place in [`KIND_OF_NAMES`], as a
+/// search of the list finds it.
+fn kind_of_bits() -> &'static std::collections::HashMap<&'static str, usize> {
+    static BITS: std::sync::OnceLock<std::collections::HashMap<&'static str, usize>> =
+        std::sync::OnceLock::new();
+    BITS.get_or_init(|| {
+        let mut bits = std::collections::HashMap::new();
+        for (bit, &name) in KIND_OF_NAMES.iter().enumerate() {
+            bits.entry(name).or_insert(bit);
+        }
+        bits
+    })
 }
 
 fn is_bridge_like(template: &ThingTemplate) -> bool {

@@ -1840,6 +1840,26 @@ fn closest_objects(
     closest_objects_from(list, Some(object), pos, max_dist, dc, all, allow)
 }
 
+/// The objects a search has met, by index: `insert` is true for one not met
+/// before, as a set's is.
+struct Seen(Vec<u64>);
+
+impl Seen {
+    fn new(objects: usize) -> Self {
+        Self(vec![0; objects.div_ceil(64)])
+    }
+
+    fn insert(&mut self, object: usize) -> bool {
+        let (word, bit) = (object / 64, 1u64 << (object % 64));
+        if word >= self.0.len() {
+            self.0.resize(word + 1, 0);
+        }
+        let new = self.0[word] & bit == 0;
+        self.0[word] |= bit;
+        new
+    }
+}
+
 /// [`closest_objects`] from an object or (with none) a position.
 fn closest_objects_from(
     list: &ObjectList,
@@ -1863,7 +1883,7 @@ fn closest_objects_from(
         max_radius = max_radius.min(pm.world_to_cell_dist(max_dist));
     }
     let mut limit = max_radius;
-    let mut done = BTreeSet::new();
+    let mut done = Seen::new(list.objects.len());
     let mut radius = 0;
     while radius <= limit {
         for &[x, y] in &pm.radius_vec[radius as usize] {
