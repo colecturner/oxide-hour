@@ -213,7 +213,14 @@ impl Fog {
                 {
                     status = Status::Shrouded;
                 }
-                if status == Status::Fogged && previous < Status::Fogged {
+                // `W3DGhostObject::snapShot` returns at once for a
+                // drawable `isDrawableEffectivelyHidden` (an undetected
+                // enemy's stealth hides it): nobody sees it, so it leaves
+                // no ghost.
+                if status == Status::Fogged
+                    && previous < Status::Fogged
+                    && !invisible_by_stealth(list, ctx, object, player)
+                {
                     snap.push(object);
                 }
             }
