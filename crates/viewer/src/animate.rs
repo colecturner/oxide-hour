@@ -274,6 +274,31 @@ pub fn death_conditions(list: &ObjectList, object: usize) -> u128 {
     c
 }
 
+/// The conditions `AIDeadState::onEnter` clears as it sets `DYING`
+/// ("dying objects are NEVER firing, surrendered, etc"): the weapon
+/// slots' using, firing, between-shots, reloading and pre-attack states
+/// and `MOVING`. Nothing sets them again on a dead object, so a drawable
+/// whose object is in the dead state keeps none of them.
+pub fn dead_cleared_conditions(list: &ObjectList, object: usize) -> u128 {
+    use iron_dunes_logic::art::condition_bit;
+    if death_conditions(list, object) & condition_bit("DYING") == 0 {
+        return 0;
+    }
+    let mut c = condition_bit("MOVING");
+    for slot in ["A", "B", "C"] {
+        for state in [
+            "USING_WEAPON_",
+            "FIRING_",
+            "BETWEEN_FIRING_SHOTS_",
+            "RELOADING_",
+            "PREATTACK_",
+        ] {
+            c |= condition_bit(&format!("{state}{slot}"));
+        }
+    }
+    c
+}
+
 /// `getTurretRotAndPitch` for each turret, 0 without one.
 pub fn turret_angles(list: &ObjectList, object: usize) -> [(f32, f32); 2] {
     let mut out = [(0.0, 0.0); 2];

@@ -528,7 +528,8 @@ fn animate_frame(
         if object.status & OBJECT_STATUS_DESTROYED != 0 || object.contained_by.is_some() {
             continue;
         }
-        let mut condition = model_condition(list, ctx, index).unwrap_or(object.module_conditions)
+        let mut condition = (model_condition(list, ctx, index).unwrap_or(object.module_conditions)
+            & !crate::animate::dead_cleared_conditions(list, index))
             | crate::animate::death_conditions(list, index);
         // A collapse that has ended swaps the drawable's `RUBBLE` for
         // `POST_COLLAPSE`.
