@@ -322,6 +322,11 @@ pub struct WeaponTemplateSet {
     pub preferred_against: [u128; 3],
     pub share_weapon_reload_time: bool,
     pub weapon_lock_shared_across_sets: bool,
+    /// The name of the template whose `WeaponSet` block made the set
+    /// (`WeaponTemplateSet::m_thingTemplate`): a template that copies its
+    /// sets from `DefaultThingTemplate` or a reskin source keeps that
+    /// template's name, which `WeaponSet::xfer` writes.
+    pub owner: Vec<u8>,
 }
 
 impl Default for WeaponTemplateSet {
@@ -333,6 +338,7 @@ impl Default for WeaponTemplateSet {
             preferred_against: [0; 3],
             share_weapon_reload_time: false,
             weapon_lock_shared_across_sets: false,
+            owner: Vec::new(),
         }
     }
 }
@@ -893,7 +899,8 @@ fn weapon_set(ini: &mut Ini<'_>, parse: &mut Parse<'_, '_>) -> IniResult<()> {
         (b"WeaponLockSharedAcrossSets", lock),
     ];
     ini.init_from_ini(&mut set, &fields)?;
-    let set = set.set;
+    let mut set = set.set;
+    set.owner = parse.template.name.clone();
     parse.template.weapon_sets.push(set);
     Ok(())
 }

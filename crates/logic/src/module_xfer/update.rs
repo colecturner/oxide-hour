@@ -539,7 +539,17 @@ fn enemy_near(xfer: &mut dyn Xfer, args: &mut ModuleXferArgs<'_, '_>) -> io::Res
 fn fire_ocl(xfer: &mut dyn Xfer, args: &mut ModuleXferArgs<'_, '_>) -> io::Result<()> {
     version(xfer, 1)?;
     update_module(xfer, args)?;
-    upgrade_mux(xfer, args)?;
+    // The class is an UpgradeMux without MODULEINTERFACE_UPGRADE in its
+    // interface mask (FireOCLAfterWeaponCooldownUpdate.h has no
+    // getInterfaceMask), so no upgrade ever reaches it and the port keeps
+    // no mux: `m_upgradeExecuted` stays false.
+    if args.module().upgrade.is_some() {
+        upgrade_mux(xfer, args)?;
+    } else {
+        version(xfer, 1)?;
+        let mut executed = false;
+        xfer.xfer_bool(&mut executed)?;
+    }
     let s = state!(args, ModuleState::FireOclAfterWeaponCooldown(s) => s,
         "FireOCLAfterWeaponCooldownUpdate");
     xfer.xfer_bool(&mut s.valid)?;

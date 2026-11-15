@@ -28,9 +28,10 @@
 //! (`prepareLogicForObjectLoad`, `newObject`) comes with the last module
 //! classes.
 use crate::game_logic_xfer::ObjectsXfer;
-use crate::module::ModuleKind;
+use crate::module::{Helper, ModuleKind};
 use crate::object::{NewObjectContext, Object, ObjectId, ObjectList, INVALID_ID};
 use crate::partition::SightingInfo;
+use crate::update::UPDATE_SLEEP_FOREVER;
 use crate::weapon::{Weapon, WeaponLock, WeaponStatus};
 use iron_dunes_core::xfer::{Coord2D, Coord3D, ICoord3D, Matrix3D, Xfer, XferMode, XferVersion};
 use iron_dunes_data::armor::DAMAGE_TYPE_NAMES;
@@ -293,7 +294,17 @@ fn xfer_weapon_set(
     let set = &mut object.weapon_set;
     if xfer.mode() == XferMode::Save {
         let (mut name, mut conditions) = match set.set.filter(|_| set.made) {
-            Some(i) => (template.name.clone(), template.weapon_sets[i].conditions),
+            // The template whose block made the set, as
+            // `WeaponTemplateSet::m_thingTemplate` names it.
+            Some(i) => {
+                let set = &template.weapon_sets[i];
+                let owner = if set.owner.is_empty() {
+                    template.name.clone()
+                } else {
+                    set.owner.clone()
+                };
+                (owner, set.conditions)
+            }
             None => (Vec::new(), 0),
         };
         xfer.xfer_ascii_string(&mut name)?;
@@ -307,18 +318,26 @@ fn xfer_weapon_set(
             set.made = false;
             set.set = None;
         } else {
-            if name != template.name {
-                return Err(invalid(format!(
-                    "a weapon set of {}, not the object's {}",
-                    String::from_utf8_lossy(&name),
-                    String::from_utf8_lossy(&template.name)
-                )));
-            }
+            // `findTemplate(name)->findWeaponTemplateSet(flags)`: the
+            // object's own copy of that template's set.
+            let owned = |s: &iron_dunes_data::thing::WeaponTemplateSet| {
+                if s.owner.is_empty() {
+                    name == template.name
+                } else {
+                    s.owner == name
+                }
+            };
             let index = template
                 .weapon_sets
                 .iter()
-                .position(|s| s.conditions == conditions)
-                .ok_or_else(|| invalid("no weapon set with the saved conditions"))?;
+                .position(|s| s.conditions == conditions && owned(s))
+                .ok_or_else(|| {
+                    invalid(format!(
+                        "no weapon set of {} with the saved conditions on {}",
+                        String::from_utf8_lossy(&name),
+                        String::from_utf8_lossy(&template.name)
+                    ))
+                })?;
             set.made = true;
             set.set = Some(index);
         }
@@ -502,8 +521,20 @@ pub fn xfer_object(
         xfer.xfer_unsigned_int(till)?;
     }
     // `m_smcUntil`: `ObjectSMCHelper`'s timer, which the port runs from
-    // the helper's own schedule.
-    let mut smc_until = 0x3fff_ffff;
+    // the helper's own schedule: `setSpecialModelConditionState` sleeps it
+    // until `m_smcUntil`, and `clearSpecialModelConditionStates` sets
+    // NEVER (0), as the constructor does.
+    let wake = object
+        .modules
+        .iter()
+        .find(|m| matches!(m.kind, ModuleKind::Helper(Helper::SpecialModelCondition)))
+        .and_then(|m| m.update.as_ref())
+        .map_or(UPDATE_SLEEP_FOREVER, |u| u.next_call_frame_and_phase >> 2);
+    let mut smc_until = if wake >= UPDATE_SLEEP_FOREVER {
+        0
+    } else {
+        wake
+    };
     xfer.xfer_unsigned_int(&mut smc_until)?;
     // ExperienceTracker::xfer version 1.
     version(xfer, 1)?;
@@ -571,9 +602,25 @@ pub fn xfer_object(
     let mut layer = usize::from(object.layer);
     xfer_enum(xfer, &mut layer)?;
     object.layer = u8::try_from(layer).map_err(|_| invalid("a layer out of range"))?;
-    // `m_destinationLayer`: the port's paths carry their own.
-    let mut destination_layer = layer;
+    // `m_destinationLayer`: the port keeps it in the AI's state, unset (the
+    // constructor leaves it zero, LAYER_INVALID) until a goal sets it.
+    let ai = object.modules.iter_mut().find_map(|m| match &mut m.state {
+        crate::module::ModuleState::Ai(ai) => Some(ai),
+        _ => None,
+    });
+    let mut destination_layer = ai
+        .as_ref()
+        .and_then(|ai| ai.destination_layer)
+        .map_or(0, usize::from);
     xfer_enum(xfer, &mut destination_layer)?;
+    if !saving {
+        if let Some(ai) = ai {
+            ai.destination_layer = (destination_layer != 0)
+                .then(|| u8::try_from(destination_layer))
+                .transpose()
+                .map_err(|_| invalid("a destination layer out of range"))?;
+        }
+    }
     xfer.xfer_bool(&mut object.is_selectable)?;
     xfer.xfer_unsigned_int(&mut object.safe_occlusion_frame)?;
     xfer.xfer_unsigned_int(&mut object.formation_id)?;
@@ -593,9 +640,24 @@ pub fn xfer_object(
     xfer.xfer_unsigned_int(&mut object.weapon_bonus_condition)?;
     xfer.xfer_user(&mut object.last_weapon_condition)?;
     xfer_weapon_set(xfer, object, ctx)?;
-    // `m_specialPowerBits`: the port asks the special power modules.
+    // `m_specialPowerBits`: the port asks the special power modules, which
+    // `onObjectCreated` sets the bits from (Object.cpp:555-568).
     let mut special_power_bits = 0u128;
-    xfer_bit_names(xfer, &mut special_power_bits, &[])?;
+    for m in 0..list.objects[index].modules.len() {
+        let power = crate::upgrade::module_data(list, ctx, index, m)
+            .and_then(|d| d.special_power_module())
+            .and_then(|d| d.special_power.as_deref())
+            .and_then(|name| ctx.special_powers.find(name));
+        if let Some(power) = power {
+            special_power_bits |= 1 << power.power_type;
+        }
+    }
+    xfer_bit_names(
+        xfer,
+        &mut special_power_bits,
+        &iron_dunes_data::special_power::SPECIAL_POWER_NAMES,
+    )?;
+    let object = &mut list.objects[index];
     xfer.xfer_ascii_string(&mut object.command_set_override)?;
     let mut modules_ready = true;
     xfer.xfer_bool(&mut modules_ready)?;
@@ -656,7 +718,19 @@ fn xfer_modules(
                             object: index,
                             module: m,
                         };
-                        f(xfer, &mut args)?;
+                        f(xfer, &mut args).map_err(|e| {
+                            let template = ctx.things.templates[list.objects[index].template]
+                                .name
+                                .clone();
+                            io::Error::new(
+                                e.kind(),
+                                format!(
+                                    "{} of {}: {e}",
+                                    String::from_utf8_lossy(&class),
+                                    String::from_utf8_lossy(&template)
+                                ),
+                            )
+                        })?;
                     }
                     Some(_) => {}
                     None => {

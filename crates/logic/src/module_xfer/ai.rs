@@ -1490,8 +1490,18 @@ fn interface(x: &mut dyn Xfer, args: &mut ModuleXferArgs<'_, '_>) -> io::Result<
     x.xfer_real(&mut s.desired_speed)?;
     s.last_command_source = source_of(user(x, source_value(s.last_command_source))?)?;
     let (guard_type, mut guard_location, mut guard_object) = guard_target(s);
+    // Version 4 writes `m_guardTargetType[0]` with the whole array's size,
+    // then `m_guardTargetType[1]` with it again, so it reads [0], [1], [1]
+    // and the first four bytes past the array, `m_locationToGuard.x`
+    // (the community's AIUpdate.cpp:5140-5149 keeps that layout).
     user(x, GUARDTARGET_NONE as i32)?;
     user(x, guard_type as i32)?;
+    user(x, guard_type as i32)?;
+    let mut x_bits = guard_location[0].to_bits() as i32;
+    x_bits = user(x, x_bits)?;
+    if x.mode() == XferMode::Load {
+        guard_location[0] = f32::from_bits(x_bits as u32);
+    }
     coord(x, &mut guard_location)?;
     x.xfer_object_id(&mut guard_object)?;
     let name = ascii(x, cx.trigger_name(s.area_to_guard))?;
