@@ -282,6 +282,11 @@ fn begin_slow_death(
                 object,
                 iron_dunes_core::fast_math::x87_atan2(force[1], force[0]),
             )?;
+            // `getDrawable()->setModelConditionState(EXPLODED_FLAILING)`
+            // (`ea-SlowDeathBehavior.cpp:310`): the logic's pristine bones
+            // come from the state it picks.
+            list.objects[object].module_conditions |=
+                crate::art::condition_bit("EXPLODED_FLAILING");
             flags |= FLUNG_INTO_AIR;
         }
         wake_module(list, ctx, object, module, UPDATE_SLEEP_NONE);
@@ -372,6 +377,10 @@ pub(crate) fn update(
         state.midpoint_frame += 1;
         state.destruction_frame += 1;
         if !above_terrain(list, ctx)? {
+            let o = &mut list.objects[object];
+            o.module_conditions = (o.module_conditions
+                & !crate::art::condition_bit("EXPLODED_FLAILING"))
+                | crate::art::condition_bit("EXPLODED_BOUNCING");
             state_mut(list, object, module).flags |= BOUNCED;
         }
         let tree = physics_module(list, ctx, object)
@@ -382,6 +391,13 @@ pub(crate) fn update(
             .filter(|&t| is_kind_of(&ctx.things.templates[list.objects[t].template], "SHRUBBERY"));
         if tree.is_some() {
             set_disabled(list, object, DISABLED_HELD, ctx);
+            // Snagged in a tree, he looks like he is parachuting
+            // (`ea-SlowDeathBehavior.cpp:438-441`).
+            let o = &mut list.objects[object];
+            o.module_conditions = (o.module_conditions
+                & !(crate::art::condition_bit("EXPLODED_FLAILING")
+                    | crate::art::condition_bit("EXPLODED_BOUNCING")))
+                | crate::art::condition_bit("PARACHUTING");
             let mut pos = list.objects[object].position;
             pos[2] -= d.sink_rate * 50.0;
             set_position(list, ctx, object, pos)?;

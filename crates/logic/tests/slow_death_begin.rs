@@ -479,6 +479,10 @@ fn a_flung_slow_death_lifts_off_and_takes_its_force_at_once() {
         assert_ne!(p.flags & iron_dunes_logic::physics::ALLOW_TO_FALL, 0);
         assert_ne!(p.flags & iron_dunes_logic::physics::ALLOW_BOUNCE, 0);
         assert!((list.objects[object].orientation - force[1].atan2(force[0])).abs() < f32::EPSILON);
+        // The drawable flails (`ea-SlowDeathBehavior.cpp:310`), which picks
+        // the state the logic's pristine bones come from.
+        let flailing = iron_dunes_logic::art::condition_bit("EXPLODED_FLAILING");
+        assert_ne!(list.objects[object].module_conditions & flailing, 0);
     });
 }
 
@@ -521,6 +525,10 @@ fn a_helicopter_begins_its_spiral_at_its_least_spin_and_less_lift() {
             slow_state(list, object).helicopter.blade_fly_off_frame,
             d.max_blade_fly_off_delay as u32 - 1
         );
+        // Its AI has entered `AIDeadState`, whose `onEnter` sets `DYING`
+        // (`ea-AIStates.cpp:1507`).
+        let dying = iron_dunes_logic::art::condition_bit("DYING");
+        assert_ne!(list.objects[object].module_conditions & dying, 0);
     });
 }
 

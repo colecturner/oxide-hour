@@ -2598,9 +2598,12 @@ pub(crate) fn exit_state_to_clear(
                 .state = AiStateId::Idle;
             Ok(())
         }
-        // `AIDeadState::onExit` only clears `MODELCONDITION_DYING`, which
-        // belongs to the drawable and is not kept here.
-        AiStateId::Dead => Ok(()),
+        // `AIDeadState::onExit` only clears `MODELCONDITION_DYING`
+        // (`reference/ea-AIStates.cpp:1542-1546`).
+        AiStateId::Dead => {
+            list.objects[object].module_conditions &= !crate::art::condition_bit("DYING");
+            Ok(())
+        }
     }
 }
 

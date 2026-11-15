@@ -9874,6 +9874,22 @@ validation are not ported.
      `SupplyWarehouseCreate.h`, `ea-VeterancyGainCreate.h`), so
      CreateModule's `m_needToRunOnBuildComplete` is their whole state, which
      the port now keeps. The survey's total of 637,964 is unchanged.
+336. A dying object keeps DYING and, when flung, EXPLODED_FLAILING and
+     EXPLODED_BOUNCING in its model conditions. `AIDeadState::onEnter` sets
+     DYING and `onExit` clears it (reference/ea-AIStates.cpp:1507, 1545),
+     and `SlowDeathBehavior` sets EXPLODED_FLAILING on the fling, swaps it
+     for EXPLODED_BOUNCING on landing, and clears both and sets PARACHUTING
+     when snagged in a tree (ea-SlowDeathBehavior.cpp:310, 423-424,
+     438-441). The port never kept these, so a ranger killed under his
+     parachute (g6-airforce-6ffa, ranger 13842 died at 27587, the chute
+     opened at 27590) read his PARA_MAN bone from the wrong state: opening
+     re-reads the bone through `getPristineBonePositions`, `findBestInfo`
+     takes `DYING EXPLODED_FLAILING` (bone AIRngr_ADTF2 at frame 0, offset
+     (-5.107, 1.992, 9.310)) where the port took RUBBLE PARACHUTING
+     (AIRngr_PHG's last frame, about 7 units away). `ai.rs` sets DYING,
+     `exit_state_to_clear` clears it, and `slow_death.rs` keeps the exploded
+     conditions. Test: slow_death_begin.rs. g6's first divergence moves to
+     42327.
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from

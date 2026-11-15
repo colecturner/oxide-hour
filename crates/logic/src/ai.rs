@@ -268,7 +268,9 @@ fn update_untraced(
         machine.sleep_till = 0;
         machine.state = AiStateId::Dead;
         // `AIDeadState::onEnter`: dying objects are never firing or moving
-        // (`ea-AIStates.cpp:1484-1507`). `MODELCONDITION_DYING` is not kept.
+        // (`ea-AIStates.cpp:1484-1507`), but `DYING`: the pristine bones the
+        // logic asks of a dead rider come from his dying state
+        // (g6-airforce-6ffa: a ranger killed under his opening chute).
         let mut clear = crate::art::condition_bit("MOVING");
         for name in [
             "USING_WEAPON_",
@@ -281,7 +283,8 @@ fn update_untraced(
                 clear |= crate::art::condition_bit(&format!("{name}{slot}"));
             }
         }
-        list.objects[object].module_conditions &= !clear;
+        let o = &mut list.objects[object];
+        o.module_conditions = (o.module_conditions & !clear) | crate::art::condition_bit("DYING");
         // It then calls `notifyOfObjectCreationOrDestruction`
         // (`ea-AIStates.cpp:1508`), so unit-count conditions count again
         // this frame rather than keep the answer they cached.
