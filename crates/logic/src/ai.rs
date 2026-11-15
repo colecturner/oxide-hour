@@ -1227,24 +1227,26 @@ pub(crate) fn ai_attack_move_to_position(
 
 /// A main state leaving an attack state whose move already entered the
 /// main idle state: the original ran the sub-machine's idle `onEnter`
-/// first and the main idle's second, so exchange the two offsets. An
-/// attack that ended earlier in this same update already drew the
-/// sub-machine's offset first, in the original's order, so its values
-/// need no exchange.
+/// first and the main idle's second, so exchange the two offsets. The
+/// attack states' `onExit` sets the sub-machine to `AI_IDLE` even when an
+/// attack that ended earlier in the same update already put it there, and
+/// `StateMachine::internalSetState` exits and re-enters the idle state, so
+/// that draw also comes before the main idle's
+/// (`reference/ea-AIStates.cpp:3589-3593`, `:4499-4503`,
+/// `reference/ea-StateMachine.cpp:563`).
 fn leave_attack_idle(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
     which: AttackIdleMachine,
-    sub_drew_before_main: bool,
 ) {
     enter_attack_idle(list, ctx, object, module, which);
     let main_idle = matches!(
         ai(list, object, module).machine.as_ref().map(|m| &m.state),
         Some(AiStateId::Idle)
     );
-    if main_idle && !sub_drew_before_main {
+    if main_idle {
         ai_mut(list, object, module).swap_attack_idle_offset_with_main(which);
     }
 }
@@ -1284,19 +1286,6 @@ fn update_state_machine(
         }
     }
     let attack_idle_before = attack_idle_machine(list, object, module);
-    let attack_move_attacking = matches!(
-        ai(list, object, module).machine.as_ref().map(|m| &m.state),
-        Some(AiStateId::AttackMoveTo(state)) if state.attack.is_some()
-    );
-    let follow_attacking = matches!(
-        ai(list, object, module).machine.as_ref().map(|m| &m.state),
-        Some(AiStateId::FollowWaypointPath(state)) if state.attack.is_some()
-    );
-    // A jet out of special reload ammunition ends the state before its
-    // attack sub-machine updates, so that attack's onExit runs only with
-    // this state's onExit.
-    let early_jet_end = ai(list, object, module).jet.is_some()
-        && jet::is_out_of_special_reload_ammo(list, ctx, object);
     let machine = ai_mut(list, object, module)
         .machine
         .as_mut()
@@ -1333,7 +1322,6 @@ fn update_state_machine(
         }
         AiStateId::FollowWaypointPath(_) => {
             let before = attack_idle_before;
-            let attacking = follow_attacking;
             let entered_idle = moving::update_follow_waypoint_path(list, ctx, object, module)?;
             let after = attack_idle_machine(list, object, module);
             match (before, after) {
@@ -1350,7 +1338,7 @@ fn update_state_machine(
                 // sub-machine's `onExit` enters its idle; when the main
                 // idle was entered too, the sub-machine's draw came first.
                 (Some(which), None) => {
-                    leave_attack_idle(list, ctx, object, module, which, attacking);
+                    leave_attack_idle(list, ctx, object, module, which);
                 }
                 _ => {}
             }
@@ -1358,7 +1346,6 @@ fn update_state_machine(
         }
         AiStateId::AttackMoveTo(_) => {
             let before = attack_idle_before;
-            let attacking = attack_move_attacking;
             moving::update_attack_move_to(list, ctx, object, module)?;
             moving::remember_attack_move(list, object, module);
             if before == Some(AttackIdleMachine::AttackMove)
@@ -1367,14 +1354,7 @@ fn update_state_machine(
                 // `AIAttackMoveToState::onExit`: its sub-machine goes to
                 // its idle, resetting the mood check and drawing, before
                 // the main state's next `onEnter`.
-                leave_attack_idle(
-                    list,
-                    ctx,
-                    object,
-                    module,
-                    AttackIdleMachine::AttackMove,
-                    attacking && !early_jet_end,
-                );
+                leave_attack_idle(list, ctx, object, module, AttackIdleMachine::AttackMove);
             }
             return Ok(None);
         }

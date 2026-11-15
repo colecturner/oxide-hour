@@ -9984,6 +9984,41 @@ validation are not ported.
      frames later. The port reports how a retail save and a port save load
      in each other, and campaign and skirmish saves give per-frame identical
      CRCs for 3100 frames after a load (save_load.rs).
+340. A waypoint attack-follow path that ends in the same update as its
+     attack draws idle offsets three times. Object 13435 is a
+     Tank_ChinaInfantryTankHunter on an attack-follow waypoint path. At
+     frame 31127 its sub-machine attack ended, and the path ended in the
+     same update. Retail draws three idle offsets, in this order: (1) The
+     attack's end puts `m_attackFollowMachine` into `AI_IDLE`. This is the
+     first draw. (2) The main machine goes to `AI_IDLE`, which runs
+     `AIAttackFollowWaypointPathState::onExit`. That calls
+     `m_attackFollowMachine->setState(AI_IDLE)`
+     (`reference/ea-AIStates.cpp:4499-4503`).
+     `StateMachine::internalSetState` exits and re-enters the idle state
+     even though it is already idle (`reference/ea-StateMachine.cpp:563`),
+     so this draws a second time. (3) The main `AIIdleState::onEnter` draws
+     the third offset. The port draws the main idle before
+     `leave_attack_idle`'s sub-machine draw, and then exchanges the two
+     offsets. It skipped that exchange when an attack had been running at
+     the start of the update (`follow_attacking`, and
+     `attack_move_attacking` / `early_jet_end` for attack-move). The reason
+     given was that the attack's end had "already drawn the sub-machine's
+     offset first". That ignores the second draw from `onExit`. As a result,
+     the main idle took offset 51 where retail's was 12. The unit slept
+     until 31214 instead of 31202 (60 + 12 in retail). That changed the
+     order of the sleepy updates from 31202 onward. Then at 31229 the turret
+     idle-scan draws of 12917 and 3627 swapped places in the random stream,
+     and the CRC diverged at 31238 (object 15411's transform).
+     `AIAttackMoveToState::onExit` has the same unconditional
+     `setState(AI_IDLE)` (`:3589-3593`), so the exception is gone for
+     attack-move as well. That includes the jet that runs out of
+     special-reload ammunition, whose early exit draws no attack-end offset;
+     the swap is right there too. Change: In `crates/logic/src/ai.rs`,
+     `leave_attack_idle` now always exchanges the sub-machine and main idle
+     offsets when the main idle was entered. The `sub_drew_before_main`
+     parameter is gone, along with `follow_attacking`,
+     `attack_move_attacking` and `early_jet_end`. The doc comment cites the
+     retail source.
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from

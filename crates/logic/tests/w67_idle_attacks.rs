@@ -13,14 +13,17 @@ use iron_dunes_core::dict::{Dict, DictValue};
 use iron_dunes_core::random::Random;
 use iron_dunes_data::GameData;
 use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::moving::ai_move_to_position;
+use iron_dunes_logic::ai::moving::{ai_follow_waypoint_path, ai_move_to_position};
 use iron_dunes_logic::body::BodyGlobals;
 use iron_dunes_logic::frame::update_objects;
 use iron_dunes_logic::minefield::MinefieldGlobals;
 use iron_dunes_logic::module::{
-    AiState, AiStateId, CommandSource, ModuleState, IDLE_COUNTDOWN_DELAY,
+    AiState, AiStateId, AttackStage, AttackState, CommandSource, ModuleState, MoveToState,
+    IDLE_COUNTDOWN_DELAY,
 };
-use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+use iron_dunes_logic::object::{
+    new_object, set_position, NewObjectContext, ObjectList, INVALID_ID,
+};
 use iron_dunes_logic::pathfind;
 use iron_dunes_logic::player::{NewGameContext, PlayerList, PlayerType};
 use iron_dunes_logic::team::TeamFactory;
@@ -40,6 +43,33 @@ Locomotor Legs
   TurnRate = 360
   Acceleration = 100
   Braking = 100
+End
+Locomotor Rotor
+  Surfaces = AIR
+  Appearance = HOVER
+  ZAxisBehavior = SURFACE_RELATIVE_HEIGHT
+  PreferredHeight = 10
+  PreferredHeightDamping = 0.5
+  Speed = 60
+  TurnRate = 360
+  Acceleration = 600
+  Lift = 1800
+  Braking = 600
+  SpeedLimitZ = 60
+End
+Object Copter
+  KindOf = VEHICLE AIRCRAFT
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Locomotor = SET_NORMAL Rotor
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5
+  GeometryMinorRadius = 5
+  GeometryHeight = 5
 End
 Object Trooper
   KindOf = INFANTRY
@@ -324,5 +354,84 @@ fn an_attack_move_ending_draws_its_idle_before_the_main_idle() {
         assert_eq!(machine.idle_initial_sleep_offset, main_offset);
         assert_eq!(state.next_mood_check_time, expected_mood_reset(ctx, frame));
         assert_eq!(ctx.random.state(), expected.state());
+    });
+}
+
+/// An attack-move sub-machine attack that fails: a position attack whose
+/// locked weapon is not the current one (`AIAttackState::update`).
+fn failing_position_attack(goal: [f32; 3], move_to: MoveToState) -> Box<AttackState> {
+    Box::new(AttackState {
+        stage: AttackStage::Aim,
+        goal: INVALID_ID,
+        victim_team: None,
+        original_victim_pos: goal,
+        can_turn_in_place: false,
+        set_locomotor: false,
+        pursue_move: move_to.clone(),
+        approach_move: move_to,
+        initial_pursue: true,
+        initial_approach: true,
+        prev_victim_pos: [0.0; 3],
+        approach_timestamp: 0,
+        stop_if_in_range: false,
+        locked_weapon_on_enter: Some(2),
+        follow: false,
+        owner_goal: None,
+    })
+}
+
+#[test]
+fn an_attack_ending_with_its_attack_follow_path_draws_the_sub_machine_idle_twice_first() {
+    with_game(|list, ctx, computer| {
+        let team = ctx.players.players[computer]
+            .default_team
+            .expect("a default team");
+        // An aircraft computes its paths at once, so the path its attack's
+        // end asks for does not wait for the pathfinder.
+        let unit = spawn(list, ctx, b"Copter", team, [280.0, 100.0, 10.0]);
+        update_objects(list, ctx).unwrap();
+        set_aggressive(list, unit);
+        let module = ai_module(list, unit);
+        ai_follow_waypoint_path(list, ctx, unit, module, 0, CommandSource::Ai).unwrap();
+        // The aggressive unit's path becomes an attack-follow one.
+        update_objects(list, ctx).unwrap();
+        // At its last waypoint, with an attack that fails, so the update
+        // that ends the attack also ends the path.
+        let ModuleState::Ai(state) = &mut list.objects[unit].modules[module].state else {
+            unreachable!("an AI module")
+        };
+        let machine = state.machine.as_mut().expect("a machine");
+        let AiStateId::FollowWaypointPath(follow) = &mut machine.state else {
+            unreachable!("a waypoint path: {:?}", machine.state)
+        };
+        assert!(follow.attack_follow);
+        let goal = [300.0, 100.0, 0.0];
+        follow.attack = Some(failing_position_attack(goal, follow.move_to.clone()));
+        set_position(list, ctx, unit, [300.0, 100.0, 10.0]).unwrap();
+
+        // The attack ends: its sub-machine enters `AI_IDLE` (the first
+        // draw). The path then ends in the same update, and
+        // `AIAttackFollowWaypointPathState::onExit` sets the sub-machine to
+        // `AI_IDLE` again, which exits and re-enters it (the second draw)
+        // before the main `AI_IDLE` onEnter (the third).
+        let mut expected = Random::from_state(ctx.random.state());
+        expected.inclusive_i32(0, IDLE_COUNTDOWN_DELAY);
+        let sub_offset = expected.inclusive_i32(0, IDLE_COUNTDOWN_DELAY) as u16;
+        let main_offset = expected.inclusive_i32(0, IDLE_COUNTDOWN_DELAY) as u16;
+        update_objects(list, ctx).unwrap();
+
+        let state = ai_state(list, unit);
+        let machine = state.machine.as_ref().expect("a machine");
+        assert!(
+            matches!(machine.state, AiStateId::Idle),
+            "{:?}",
+            machine.state
+        );
+        assert_eq!(ctx.random.state(), expected.state());
+        assert_eq!(
+            machine.attack_follow_individuals_idle_sleep_offset,
+            sub_offset
+        );
+        assert_eq!(machine.idle_initial_sleep_offset, main_offset);
     });
 }
