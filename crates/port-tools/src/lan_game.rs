@@ -326,6 +326,7 @@ where
                         computer,
                         map_name: started.map_name.as_bytes(),
                         map_file: started.map_file,
+                        triggers: started.triggers,
                     };
                     let mut frame = LanFrame {
                         live: &mut live,

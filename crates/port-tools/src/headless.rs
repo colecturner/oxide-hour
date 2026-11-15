@@ -36,6 +36,7 @@ use iron_dunes_logic::team::TeamFactory;
 use iron_dunes_logic::terrain::Terrain;
 use iron_dunes_map::height_map::WorldHeightMap;
 use iron_dunes_map::logical::LogicalMap;
+use iron_dunes_map::polygon_trigger::PolygonTrigger;
 use iron_dunes_map::script::ScriptTemplateKeys;
 use iron_dunes_map::terrain_logic::TerrainLogic;
 use std::collections::HashSet;
@@ -624,6 +625,8 @@ pub struct LiveFrame<'f, 'c> {
     /// The map's path and its file's bytes, as a save embeds them.
     pub map_name: &'f [u8],
     pub map_file: &'f [u8],
+    /// The map's polygon triggers, which a save's `GameLogic` block lists.
+    pub triggers: &'f [PolygonTrigger],
 }
 
 /// [`run_scenario`]'s setup with each seat's faction and difficulty, then
@@ -944,6 +947,7 @@ where
                 computer,
                 map_name: map_name.as_bytes(),
                 map_file: &bytes,
+                triggers: &map.polygon_triggers.triggers,
             })?;
             if !go {
                 break;
@@ -1023,6 +1027,7 @@ where
                         computer: started.computer,
                         map_name: started.map_name.as_bytes(),
                         map_file: started.map_file,
+                        triggers: started.triggers,
                     })?;
                     if !go {
                         break;
@@ -1065,6 +1070,8 @@ pub struct StartedGame<'f, 'c> {
     pub map_name: &'f str,
     /// The map file's bytes, as a save embeds them.
     pub map_file: &'f [u8],
+    /// The map's polygon triggers.
+    pub triggers: &'f [PolygonTrigger],
     pub stop: Option<(u32, io::Error)>,
 }
 
@@ -1310,6 +1317,7 @@ pub fn start_game<R>(
         computer,
         map_name: &map_name,
         map_file: &bytes,
+        triggers: &map.polygon_triggers.triggers,
         stop,
     })
 }
@@ -1659,6 +1667,7 @@ where
                 computer,
                 map_name: map_name.as_bytes(),
                 map_file: &bytes,
+                triggers: &map.polygon_triggers.triggers,
             })?;
             if !go {
                 break;

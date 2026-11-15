@@ -735,6 +735,7 @@ pub fn run_replay_file(
                     computer,
                     map_name: map_name.as_bytes(),
                     map_file: &map_bytes,
+                    triggers: &map.polygon_triggers.triggers,
                 };
                 (seat.hook)(&mut frame)?
             };
