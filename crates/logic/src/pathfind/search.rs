@@ -67,7 +67,7 @@ const DELTA: [[i32; 2]; 8] = [
 /// cells many times over. A new generation starts with each search's open
 /// list. Derived data, so two pathfinders compare equal whatever it holds.
 #[derive(Clone, Default)]
-pub(crate) struct MovementMemo {
+pub struct MovementMemo {
     generation: u32,
     stamps: Vec<u32>,
     answers: Vec<(bool, Movement)>,

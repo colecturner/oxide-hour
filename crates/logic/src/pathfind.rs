@@ -275,7 +275,7 @@ pub struct Pathfinder {
     /// its sorted place without walking the list.
     pub open_runs: OpenRuns,
     /// The search's `checkForMovement` answers, by ground cell.
-    pub(crate) movement_memo: search::MovementMemo,
+    pub movement_memo: search::MovementMemo,
     pub is_tunneling: bool,
     /// `m_moveAlliesDepth`: how deep `moveAllies` has called itself.
     pub move_allies_depth: i32,
