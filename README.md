@@ -4,12 +4,15 @@ An unofficial Rust port of the engine for Command & Conquer: Generals — Zero
 Hour 1.04, aiming to reproduce the original game's behaviour exactly: the same
 rules, timing and determinism.
 
-**Status: work in progress.** Replays can be watched from above or in 3D
-over the map's textured terrain, with objects drawn as animated W3D models,
-particle effects, shroud and the game's audio. A 1v1 skirmish against the
-computer player is playable with `iron-dunes-viewer play`. There are still
-no menus, networking, save/load or campaign. Iron Dunes is a provisional
-name; the project is not endorsed or supported by EA.
+**Status: work in progress.** Parity with retail is still being completed.
+What plays now: a skirmish against the computer player, LAN games, the
+single-player campaign and General's Challenge missions, and the ShockWave
+data mod. The viewer has the game's shell (main menu, skirmish setup, options
+and a mod button) and saves and loads games in retail's save-game layout.
+Replays can be watched from above or in 3D over the map's textured terrain,
+with objects drawn as animated W3D models, particle effects, shroud and the
+game's audio. Iron Dunes is a provisional name; the project is not endorsed or
+supported by EA.
 
 No game assets are included. Iron Dunes reads data, read-only, from a Zero
 Hour installation you own.
@@ -33,6 +36,11 @@ Hour installation you own.
   and Homeland Alliance.
   Many object modules are still unported and stop with an explicit
   "not ported" error rather than guessing.
+- **Client:** `iron-dunes-viewer` watches replays in 2D and 3D (W3D models,
+  particles, shroud and audio), plays skirmishes and campaign missions, and
+  draws the shell menus.
+- **Networking:** the `iron-dunes-net` crate ports retail's LAN stack, with
+  lockstep and CRC checks.
 
 ## How correctness is checked
 
@@ -42,8 +50,11 @@ changes are adopted only after individual review. Tests compare the port
 with C++ functions compiled from both pinned upstream sources. Optional
 tests run against a real installation. Agreement with the retail
 executable is measured against the logic CRCs recorded in a corpus of ten
-1.04 replays: nine match retail to their end, and the other one matches for
-its first 127,800 frames (`tools/replay_progress.sh`).
+1.04 replays: nine match retail to their end, and the Golden replay matches
+for its first 132,300 frames (`tools/replay_progress.sh`). Crafted replays
+written by the port's bot are checked frame by frame against the retail
+executable (`tools/craft_oracle.sh`, `tools/craft_compare.py`), and so are
+ShockWave replays (`tools/shockwave_oracle_tree.sh`).
 
 ## Build and test
 
@@ -62,6 +73,13 @@ tests) runs locally; GitHub Actions only runs it when started by hand:
 ```sh
 tools/ci_local.sh
 ```
+
+`tools/gates.sh TAG` runs the full pre-push gate: `tools/ci_local.sh`,
+`tools/replay_progress.sh` and `tools/skirmish_matrix.sh` at once, with the
+results in `target/gates/`. The replay and matrix runs need
+`IRON_DUNES_INSTALL`, `IRON_DUNES_BASE_INSTALL` and `IRON_DUNES_REPLAY_CORPUS`,
+set in the environment or in a local env file (`IRON_DUNES_ENV`, default
+`target/tmp/env.sh`).
 
 To also run the tests that read your own installation (read-only):
 
@@ -127,40 +145,6 @@ mismatches, so a replay can be watched to its end even where the port has
 diverged from retail. World `+x` is right and `+y` up, matching the map
 preview. Write videos under `target/`, never into the game installation.
 
-Data mods are read in place, never copied into the installation:
-`IRON_DUNES_MOD_DIR=.../ShockWave` (or the viewer's `--mod-dir`) lays the
-mod's `.big`/`.gib` archives over the game in retail load order, and
-`IRON_DUNES_PROFILE` (`--profile`) picks `stock`, `mod`, `shockwave` or
-`shockwave+classic`; a directory holding `Shockwave_Lnchr.dat` is ShockWave
-by default. Every tool and viewer mode honours it.
-
-A whole profile also packs into one file, read in place of the
-installation with the same results: `iron-dunes-tools pack <game dir>
-<out.idpk> [base game dir]` (honouring the mod settings above) writes it,
-`pack-check` compares it with the directories byte for byte, and
-`IRON_DUNES_PACK=<file>` (or `IRON_DUNES_PROFILE=pack:<file>`) mounts it.
-`embed-pack <program> <pack> <out>` appends a pack to a program; with no
-other setting the program then runs from `<program>.idpk` beside it, else
-from the pack inside it. The format is described in
-`crates/formats/src/vfs/pack.rs`. A pack holds the game's assets: keep it
-out of version control like the installation; its archives are named
-below their roots, so it holds no path of the machine that made it.
-`tools/package.sh` does all of this in one go: the release viewer for
-Linux and Windows, the pack of the installation plus `assets/shockwave`,
-and `target/dist/iron-dunes-linux` and `target/dist/iron-dunes.exe`, each
-the viewer with the pack appended. A pack of a mod also holds the stock game
-as a second view (sharing every payload, so it costs only the archives the mod
-replaces; `IRON_DUNES_PROFILE=packstock:<file>` mounts it).
-
-Where ShockWave is at hand (`IRON_DUNES_MOD_DIR` on a ShockWave directory next
-to `IRON_DUNES_INSTALL`, or a pack with both views) the main menu's Options
-screen shows a `Mod: Stock` or `Mod: ShockWave` button (the keyboard options
-slot); clicking it flips the pick, and accepting the options saves it as
-`Mod = ...` in `IronDunes.ini` beside `Options.ini` and restarts the viewer
-with it (Back drops the pick). `play` applies the saved choice at startup unless
-`--profile`, `--mod-dir`, `IRON_DUNES_PROFILE` or `IRON_DUNES_PACK` name a
-profile. Packs written before the stock view existed are rebuilt to offer it.
-
 `iron_dunes_tools::replay::run_replay_observed` (used by the viewer) runs a
 replay and shows a callback the object list, context and height map after
 every frame; `ReplayOptions::continue_on_mismatch` keeps it going past the
@@ -199,6 +183,13 @@ Desert), `--faction` and `--ai-faction` (`FactionAmerica`, the default,
 `--record FILE.mp4` pipes the window's frames to `ffmpeg`, one per logic
 frame; `--record-frames a-b,c-d` keeps only those ranges of logic
 frames. The game stops at VICTORY or DEFEAT.
+
+`play --campaign <USA|GLA|China|CHALLENGE_n>[:<mission>]` plays a
+single-player mission of `Campaign.ini` (the first, or the 0-based
+`<mission>`) with its map's scripts. A General's Challenge campaign
+(`CHALLENGE_0`...) plays as `--general <n>` (0-based in `ChallengeMode.ini`,
+default the campaign's own general). The score screen's continue starts the
+next mission, or retries a lost one.
 
 Controls follow retail's `CommandMap.ini`. A left click selects a unit or
 building (Shift adds, a double click selects every unit of that type on
@@ -256,6 +247,20 @@ A directory holding `Shockwave_Lnchr.dat` is recognised as ShockWave, and
 `--profile shockwave+classic` adds the Classic Cameos archives. Every viewer
 mode and tool takes the same options (or `IRON_DUNES_MOD_DIR` and
 `IRON_DUNES_PROFILE`); without them the stock game loads exactly as before.
+
+`IRON_DUNES_MOD_DIR=.../ShockWave` (or `--mod-dir`) lays the mod's
+`.big`/`.gib` archives over the game in retail load order.
+`IRON_DUNES_PROFILE` (`--profile`) picks `stock`, `mod`, `shockwave` or
+`shockwave+classic`.
+
+Where ShockWave is at hand (`IRON_DUNES_MOD_DIR` on a ShockWave directory next
+to `IRON_DUNES_INSTALL`, or a pack with both views) the main menu's Options
+screen shows a `Mod: Stock` or `Mod: ShockWave` button (the keyboard options
+slot); clicking it flips the pick, and accepting the options saves it as
+`Mod = ...` in `IronDunes.ini` beside `Options.ini` and restarts the viewer
+with it (Back drops the pick). `play` applies the saved choice at startup unless
+`--profile`, `--mod-dir`, `IRON_DUNES_PROFILE` or `IRON_DUNES_PACK` name a
+profile.
 
 ## LAN play
 
@@ -388,6 +393,27 @@ iron-dunes-tools desync-diff host_desync_slot0.txt joiner_desync_slot1.txt
 It names the first object and field whose state differs between the two
 machines.
 
+## Packaging
+
+A whole profile also packs into one file, read in place of the
+installation with the same results: `iron-dunes-tools pack <game dir>
+<out.idpk> [base game dir]` (honouring the mod settings above) writes it,
+`pack-check` compares it with the directories byte for byte, and
+`IRON_DUNES_PACK=<file>` (or `IRON_DUNES_PROFILE=pack:<file>`) mounts it.
+`embed-pack <program> <pack> <out>` appends a pack to a program; with no
+other setting the program then runs from `<program>.idpk` beside it, else
+from the pack inside it. The format is described in
+`crates/formats/src/vfs/pack.rs`. A pack holds the game's assets: keep it
+out of version control like the installation; its archives are named
+below their roots, so it holds no path of the machine that made it.
+`tools/package.sh` does all of this in one go: the release viewer for
+Linux and Windows, the pack of the installation plus `assets/shockwave`,
+and `target/dist/iron-dunes-linux` and `target/dist/iron-dunes.exe`, each
+the viewer with the pack appended. A pack of a mod also holds the stock game
+as a second view (sharing every payload, so it costs only the archives the mod
+replaces; `IRON_DUNES_PROFILE=packstock:<file>` mounts it). Packs
+written before the stock view existed are rebuilt to offer it.
+
 ## Layout
 
 | Crate | Contents |
@@ -396,8 +422,10 @@ machines.
 | `formats` | archives, file system, compression, INI reader |
 | `game-data` | parsed INI game data |
 | `map` | map files and their contents |
+| `net` | retail's LAN networking: packets, lobby, lockstep, CRC exchange |
 | `logic` | the game simulation |
 | `port-tools` | command-line diagnostics and the headless scenario runner |
+| `viewer` | the client: replay viewing, the playable game, shell menus, audio |
 
 ## More
 
