@@ -316,6 +316,9 @@ pub struct LanGameSummary {
     pub desyncs: Vec<DesyncInfo>,
     /// Every desync-recovery event, in order.
     pub recovery_events: Vec<RecoveryEvent>,
+    /// Each recovery session's barrier frame and how long, in wall time,
+    /// the game was frozen for it (to the session's end, success or not).
+    pub resync_holds: Vec<(u32, Duration)>,
 }
 
 impl LanGameSummary {
@@ -620,6 +623,7 @@ where
     };
     network.set_record_sent(rejoin_server.is_some());
     // NET-M recovery hook 1 (crate::lan_recovery): desync recovery, if negotiated.
+    let mut resync_since: Option<Instant> = None;
     let mut recovery = crate::lan_recovery::LanRecovery::with_config(
         start.capabilities,
         start.net_profile,
@@ -659,6 +663,7 @@ where
             record_error: None,
             desyncs: Vec::new(),
             recovery_events: Vec::new(),
+            resync_holds: Vec::new(),
         };
         // `"player{slot}"` for every slot, and the opponent: the first
         // other occupied, non-observer slot.
@@ -820,6 +825,15 @@ where
                 &mut crate::lan_recovery::snapshot_of(started, options.fail_restore),
             );
             for event in recovery.take_events() {
+                match event {
+                    RecoveryEvent::Started { .. } => resync_since = Some(Instant::now()),
+                    RecoveryEvent::Done { frame, .. } | RecoveryEvent::Failed { frame, .. } => {
+                        if let Some(since) = resync_since.take() {
+                            summary.resync_holds.push((frame, since.elapsed()));
+                        }
+                    }
+                    _ => {}
+                }
                 if let RecoveryEvent::Done { .. } = event {
                     // The logic is the host's at the barrier, on every peer:
                     // the desync is over and CRCs are compared again. A CRC
@@ -1555,6 +1569,8 @@ pub struct SelfTestOptions {
     /// Draw one extra logic random number on this peer before this frame:
     /// a deliberate desync.
     pub perturb: Option<(usize, u32)>,
+    /// Further `(peer, frame)` draws like [`SelfTestOptions::perturb`].
+    pub perturbs: Vec<(usize, u32)>,
     /// A computer (`SLOT_EASY_AI` to `SLOT_BRUTAL_AI`) in the first slot
     /// after the humans (slot 2 with two peers); the map must seat it.
     pub ai: Option<SlotState>,
@@ -1605,6 +1621,7 @@ impl Default for SelfTestOptions {
             more_ips: Vec::new(),
             port: 8088,
             perturb: None,
+            perturbs: Vec::new(),
             ai: None,
             computers: Vec::new(),
             teams: Vec::new(),
@@ -1789,7 +1806,8 @@ pub fn run_selftest(
                                 }
                             }
                         }
-                        if test.perturb == Some((slot, now)) {
+                        if test.perturb == Some((slot, now)) || test.perturbs.contains(&(slot, now))
+                        {
                             frame.live.ctx.random.next_u32();
                         }
                         if test.perturb_object == Some((slot, now)) {

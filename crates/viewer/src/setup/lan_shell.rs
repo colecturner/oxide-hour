@@ -2592,6 +2592,15 @@ where
         })
         .filter(|&(slot, _)| slot == start.local_slot)
         .map(|(_, frame)| frame);
+    // Its pair, `IRON_DUNES_LAN_FAIL_RESTORE=<slot>`: that slot's restore of
+    // the host's state fails, so the desync is never recovered.
+    if std::env::var("IRON_DUNES_LAN_FAIL_RESTORE")
+        .ok()
+        .and_then(|v| v.trim().parse::<i32>().ok())
+        == Some(start.local_slot)
+    {
+        options.fail_restore = true;
+    }
     eprintln!(
         "lan: {} with the {:?} profile, capabilities {:#x}",
         if rejoin { "rejoining" } else { "starting" },

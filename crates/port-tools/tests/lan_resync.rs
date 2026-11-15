@@ -8,7 +8,8 @@
 //! logic snapshot replaces the client's, and the game plays on with the
 //! same CRC on both peers for 1500+ frames. Whichever peer diverged, the
 //! host's state wins. A restore that fails leaves the game diverged, with
-//! a failure event on both peers.
+//! a failure event on both peers. A four-peer game desyncs three times,
+//! on different peers (the host among them), and recovers every time.
 
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
@@ -18,7 +19,7 @@ use iron_dunes_net::profile::{Capabilities, NetProfile};
 use iron_dunes_net::recovery::{RecoveryEvent, RecoveryFailure, RecoveryRole};
 use iron_dunes_tools::headless::InstallPaths;
 use iron_dunes_tools::lan_game::{
-    run_two_peer_selftest, LanGameSummary, SelfTestOptions, SOAK_LINK,
+    run_selftest, run_two_peer_selftest, soak_options, LanGameSummary, SelfTestOptions, SOAK_LINK,
 };
 
 fn opt_in_install() -> Option<InstallPaths> {
@@ -65,6 +66,19 @@ fn failures(peer: &LanGameSummary) -> Vec<RecoveryFailure> {
         .collect()
 }
 
+/// The state's size in chunks per peer it went to or came from.
+fn chunks(peer: &LanGameSummary) -> Vec<(u32, u32)> {
+    let mut seen = Vec::new();
+    for e in &peer.recovery_events {
+        if let RecoveryEvent::Progress { slot, total, .. } = e {
+            if !seen.contains(&(*slot, *total)) {
+                seen.push((*slot, *total));
+            }
+        }
+    }
+    seen
+}
+
 fn recovers(perturbed: usize, ips: [Ipv4Addr; 2]) {
     let Some(paths) = opt_in_install() else {
         return;
@@ -75,9 +89,11 @@ fn recovers(perturbed: usize, ips: [Ipv4Addr; 2]) {
         assert!(peer.stop.is_none(), "a frame stopped: {:?}", peer.stop);
         assert!(peer.frames_run >= test.frames, "{}", peer.frames_run);
         eprintln!(
-            "frames {}, desyncs {:?}, recovery {:?}",
+            "frames {}, desyncs {:?}, holds {:?}, chunks {:?}, recovery {:?}",
             peer.frames_run,
             peer.desyncs.iter().map(|d| d.frame).collect::<Vec<_>>(),
+            peer.resync_holds,
+            chunks(peer),
             peer.recovery_events
         );
     }
@@ -181,4 +197,128 @@ fn a_failed_restore_leaves_the_game_diverged_with_an_event() {
     // Retail's behaviour from there: still diverged, no more comparisons.
     let last = |s: &LanGameSummary| s.crc_history.last().copied();
     assert_ne!(last(&a), last(&b));
+}
+
+/// Four human peers on the Enhanced profile over the lossy link: peer 1
+/// diverges at frame 450, the host at 1450 and peer 3 at 2450. Each desync
+/// is caught by the next CRC exchange, every peer holds at the same barrier
+/// and runs on from the host's state, and after the last one all four
+/// agree on every CRC. The host sends the whole state to each of the three
+/// clients, so a session moves three times the bytes of a two-peer one
+/// (about 3.5 MB each here; on loopback the freeze stays near 0.4-0.5 s,
+/// as against 0.4 s for two peers, since capture and restore dominate).
+#[test]
+fn four_peers_recover_from_three_desyncs_on_different_peers() {
+    let Some(paths) = opt_in_install() else {
+        return;
+    };
+    const PERTURBS: [(usize, u32); 3] = [(1, 450), (0, 1450), (3, 2450)];
+    let mut test = soak_options(NetProfile::Enhanced, 4, 3600);
+    test.ips = [Ipv4Addr::new(127, 0, 0, 31), Ipv4Addr::new(127, 0, 0, 32)];
+    test.more_ips = vec![Ipv4Addr::new(127, 0, 0, 33), Ipv4Addr::new(127, 0, 0, 34)];
+    test.capabilities = Capabilities::LOCAL;
+    test.perturbs = PERTURBS.to_vec();
+    let started_at = std::time::Instant::now();
+    let peers = run_selftest(&paths, &test).expect("every peer runs");
+    eprintln!("wall {:.1} s", started_at.elapsed().as_secs_f64());
+    assert_eq!(peers.len(), 4);
+    for (slot, peer) in peers.iter().enumerate() {
+        eprintln!(
+            "peer {slot}: frames {}, desyncs {:?}, holds {:?}, chunks {:?}, recovery {:?}",
+            peer.frames_run,
+            peer.desyncs.iter().map(|d| d.frame).collect::<Vec<_>>(),
+            peer.resync_holds,
+            chunks(peer),
+            peer.recovery_events
+                .iter()
+                .filter(|e| !matches!(e, RecoveryEvent::Progress { .. }))
+                .collect::<Vec<_>>()
+        );
+        assert!(peer.stop.is_none(), "a frame stopped: {:?}", peer.stop);
+        assert!(peer.frames_run >= test.frames, "{}", peer.frames_run);
+    }
+    // Three desyncs, each detected on the same frame by every peer, from
+    // the first CRC exchange after the draw.
+    let detected: Vec<u32> = peers[0].desyncs.iter().map(|d| d.frame).collect();
+    assert_eq!(detected.len(), 3, "{:?}", peers[0].desyncs);
+    let crc_frames: Vec<_> = peers[0].desyncs.iter().map(|d| d.crc_frame).collect();
+    assert_eq!(crc_frames, vec![Some(500), Some(1500), Some(2500)]);
+    let barriers: Vec<u32> = detected.iter().map(|f| f + 1).collect();
+    for (slot, peer) in peers.iter().enumerate() {
+        let mine: Vec<u32> = peer.desyncs.iter().map(|d| d.frame).collect();
+        assert_eq!(mine, detected, "peer {slot}");
+        let role = if slot == 0 {
+            RecoveryRole::Host
+        } else {
+            RecoveryRole::Client
+        };
+        let starts: Vec<_> = peer
+            .recovery_events
+            .iter()
+            .filter_map(|e| match e {
+                RecoveryEvent::Started { frame, role } => Some((*frame, *role)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            starts,
+            barriers.iter().map(|&b| (b, role)).collect::<Vec<_>>()
+        );
+        let dones: Vec<u32> = peer
+            .recovery_events
+            .iter()
+            .filter_map(|e| match e {
+                RecoveryEvent::Done { frame, .. } => Some(*frame),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(dones, barriers, "peer {slot} recovered every time");
+        assert!(failures(peer).is_empty(), "peer {slot}");
+        assert!(
+            !peer
+                .recovery_events
+                .iter()
+                .any(|e| matches!(e, RecoveryEvent::GaveUp)),
+            "peer {slot}"
+        );
+        assert!(peer.desync.is_none(), "peer {slot}: the desync is over");
+    }
+    // Each divergence was real, and after each barrier (up to the next
+    // perturbation) all four agree; after the last, to the end.
+    let at = |s: &LanGameSummary, f: u32| s.crc_history.iter().find(|(x, _)| *x == f).copied();
+    for (slot, crc) in [(1, 500), (0, 1500), (3, 2500)] {
+        let other = if slot == 1 { 2 } else { 1 };
+        assert_ne!(at(&peers[slot], crc), at(&peers[other], crc), "frame {crc}");
+    }
+    let ends = [PERTURBS[1].1, PERTURBS[2].1, test.frames];
+    for (barrier, end) in barriers.iter().zip(ends) {
+        let span = |s: &LanGameSummary| -> Vec<(u32, u32)> {
+            s.crc_history
+                .iter()
+                .copied()
+                .filter(|&(f, _)| f > *barrier && f < end)
+                .collect()
+        };
+        let first = span(&peers[0]);
+        assert!(!first.is_empty(), "CRCs after {barrier}");
+        for (slot, peer) in peers.iter().enumerate().skip(1) {
+            assert_eq!(
+                span(peer),
+                first,
+                "peer {slot} after the resync at {barrier}"
+            );
+        }
+    }
+    // The exchange compared them again after the last one, and they matched.
+    let last = *barriers.last().unwrap();
+    let compared: Vec<_> = peers
+        .iter()
+        .flat_map(|p| &p.crc_checks)
+        .filter(|c| c.frame > last)
+        .collect();
+    assert!(compared.len() >= 4 * 5, "{}", compared.len());
+    for check in compared {
+        assert!(!check.mismatch, "{check:?}");
+        assert_eq!(check.crcs.len(), 4, "{check:?}");
+    }
 }

@@ -1027,6 +1027,20 @@ impl GameDriver {
                 let _ = writeln!(out, "desync none");
             }
         }
+        // Each desync recovery: the barrier every peer resumed at from the
+        // host's state (CRCs before it may differ), or the failure.
+        for event in &summary.recovery_events {
+            use iron_dunes_net::recovery::RecoveryEvent;
+            match event {
+                RecoveryEvent::Done { frame, .. } => {
+                    let _ = writeln!(out, "resynced_at {frame}");
+                }
+                RecoveryEvent::Failed { frame, failure } => {
+                    let _ = writeln!(out, "resync_failed {frame} {failure:?}");
+                }
+                _ => {}
+            }
+        }
         let mismatches = summary.crc_checks.iter().filter(|c| c.mismatch).count();
         let _ = writeln!(
             out,

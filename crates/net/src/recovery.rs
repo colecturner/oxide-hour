@@ -82,9 +82,13 @@
 //!
 //! A failed session unfreezes too and the game carries on diverged, as
 //! retail's would; the caller shows retail's mismatch dialog. Each desync
-//! is one attempt; after [`RecoveryConfig::max_attempts`] recovery gives up
-//! for the game ([`RecoveryEvent::GaveUp`]) and the caller falls back to
-//! retail's behaviour (stop comparing).
+//! is one attempt, and a successful recovery resets the count: after
+//! [`RecoveryConfig::max_attempts`] failed sessions in a row recovery gives
+//! up for the game ([`RecoveryEvent::GaveUp`]) and the caller falls back to
+//! retail's behaviour (stop comparing). Only consecutive failures count
+//! because a recovered game is as good as a fresh one: a long game may
+//! desync and recover any number of times, while a save/load that keeps
+//! failing (or a peer that cannot take the state) stops wasting freezes.
 //!
 //! ## Why UDP and not the rejoin TCP channel
 //!
@@ -329,7 +333,8 @@ pub struct RecoveryConfig {
     /// Most chunks sent per poll, all clients together (the transport's
     /// out table has 128 slots, shared with lockstep).
     pub burst: u32,
-    /// Desyncs recovered from before giving up for the game.
+    /// Failed sessions in a row before giving up for the game (a
+    /// successful one resets the count).
     pub max_attempts: u32,
 }
 
@@ -400,7 +405,7 @@ pub enum RecoveryEvent {
         frame: u32,
         failure: RecoveryFailure,
     },
-    /// No more recoveries this game (`max_attempts` used).
+    /// No more recoveries this game (`max_attempts` failures in a row).
     GaveUp,
 }
 
@@ -488,6 +493,7 @@ pub struct Recovery {
     config: RecoveryConfig,
     session: Option<Session>,
     finished: Option<Finished>,
+    /// Sessions since the last successful one.
     attempts: u32,
     gave_up: bool,
     quiet_until: Option<u32>,
@@ -662,6 +668,9 @@ impl Recovery {
             host: matches!(session, Session::Host(_)),
             ok_slots: outcome.ok_slots,
         });
+        if outcome.result.is_ok() {
+            self.attempts = 0;
+        }
         self.events.push(match outcome.result {
             Ok(()) => RecoveryEvent::Done {
                 frame,

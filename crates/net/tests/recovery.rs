@@ -125,6 +125,8 @@ struct Peer {
     issued: u32,
     last_issue_frame: u32,
     diverge: bool,
+    /// Further frames at which this peer's state is hit.
+    diverge_again: Vec<u32>,
     /// Record the state CRC every this many frames.
     record_every: u32,
     /// (frame counter, CRC of the state) as recorded.
@@ -155,6 +157,7 @@ impl Peer {
             issued: 0,
             last_issue_frame: u32::MAX,
             diverge: false,
+            diverge_again: Vec::new(),
             record_every: 1,
             history: Vec::new(),
             mismatches: Vec::new(),
@@ -238,7 +241,9 @@ impl Peer {
             }
         }
         self.logic.run_frame(&commands);
-        if self.diverge && self.logic.frame == DIVERGE_AT {
+        if (self.diverge && self.logic.frame == DIVERGE_AT)
+            || self.diverge_again.contains(&self.logic.frame)
+        {
             let at = self.logic.state.len() / 3;
             self.logic.state[at] ^= 0x5a;
         }
@@ -612,4 +617,33 @@ fn a_transfer_that_never_starts_times_out_on_both_sides() {
         && g.peer(1).frame() > frame + 300));
     // max_attempts is 1: the next desync gives up instead of freezing.
     assert!(game.peer(0).recovery.gave_up() || game.peer(0).mismatches.len() == 1);
+}
+
+/// More desyncs than `max_attempts`, on either peer: each one recovers,
+/// because only failures in a row count towards giving up.
+#[test]
+fn every_one_of_many_desyncs_recovers() {
+    let setup = Setup::default();
+    let mut game = Game::new(&setup);
+    game.peers[1].as_mut().unwrap().diverge_again = vec![1100, 2700];
+    game.peers[0].as_mut().unwrap().diverge_again = vec![1900];
+    let dones = |p: &Peer| {
+        p.events
+            .iter()
+            .filter(|e| matches!(e, RecoveryEvent::Done { .. }))
+            .count()
+    };
+    let all = game.run_until(400_000, |g| dones(g.peer(0)) == 4 && dones(g.peer(1)) == 4);
+    let (a, b) = (game.peer(0), game.peer(1));
+    assert!(all, "{:?} / {:?}", a.events, b.events);
+    assert!(a.failures().is_empty() && b.failures().is_empty());
+    assert!(!a.recovery.gave_up() && !b.recovery.gave_up());
+    assert_eq!(a.mismatches, b.mismatches);
+    assert_eq!(a.mismatches.len(), 4);
+    let last = *a.mismatches.last().unwrap() + 1;
+    assert!(game.run_until(60_000, |g| g.peer(0).frame() > last + 600
+        && g.peer(1).frame() > last + 600));
+    let (a, b) = (game.peer(0), game.peer(1));
+    assert_eq!(a.mismatches.len(), 4, "no desync after the last recovery");
+    assert!(assert_histories_agree(a, b, last + 1) >= 600);
 }

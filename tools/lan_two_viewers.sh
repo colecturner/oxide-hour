@@ -74,6 +74,17 @@
 #   LAN_OBSERVER=1 LAN_CASH=50000 LAN_SUPERWEAPONS=1 \
 #     tools/lan_two_viewers.sh target/lan-obs 6000 "Tournament Island"
 #
+#   IRON_DUNES_LAN_PERTURB=slot:frame (passed through): that slot's logic
+#   draws an extra random number at that frame, a deliberate desync. The
+#   enhanced profile recovers it from the host's state, and each report
+#   then holds "resynced_at <frame>": CRC frames are compared only after the
+#   last such frame of any report (a mismatch after it still fails). A
+#   desync never recovered leaves "desync <frame>" (and "resync_failed")
+#   and fails; IRON_DUNES_LAN_FAIL_RESTORE=slot makes that slot's restore
+#   fail, to prove it:
+#
+#   IRON_DUNES_LAN_PERTURB=1:900 tools/lan_two_viewers.sh target/lan-resync 2500
+#
 # Each side keeps its Options.ini and rejoin record in its own config dir,
 # $OUT/config-host and $OUT/config-join (IRON_DUNES_CONFIG_DIR).
 set -u
@@ -181,6 +192,7 @@ for r in "${ROLES[@]}"; do
   echo "$r: $(grep -E '^(slots|outcome|decided_frame|frames_run|wall_secs|desync|crc_checks|stop)' "$OUT/$r.report" | tr '\n' ' ')"
   grep -q '^desync none' "$OUT/$r.report" || { echo "$r: DESYNC"; fail=1; }
   grep -q '^stop ' "$OUT/$r.report" && { echo "$r: THE LOGIC STOPPED"; fail=1; }
+  grep -q '^resync_failed ' "$OUT/$r.report" && { echo "$r: A RESYNC FAILED: $(grep '^resync_failed' "$OUT/$r.report" | tr '\n' ' ')"; fail=1; }
   grep -qE '^outcome (victory|defeat|draw|frame-cap|observed)' "$OUT/$r.report" || { echo "$r: THE GAME DID NOT END"; fail=1; }
   # A normal end deletes the rejoin record.
   [ -e "$OUT/config-$r/LanRejoin.txt" ] && { echo "$r: THE REJOIN RECORD WAS LEFT BEHIND"; fail=1; }
@@ -203,9 +215,14 @@ if [ -n "$KILL_AT" ]; then
 fi
 [ $fail = 0 ] || { echo "LAN TWO VIEWERS FAILED"; exit 1; }
 
-# The CRC frames both ran must carry the same CRCs.
-grep '^crc ' "$OUT/host.report" | sort > "$OUT/host.crcs"
-grep '^crc ' "$OUT/join.report" | sort > "$OUT/join.crcs"
+# The CRC frames both ran must carry the same CRCs, after the last desync
+# recovery if there was one: before it the logic had diverged (the CRC at the
+# barrier frame itself is the pre-restore one).
+resynced=$(for r in "${ROLES[@]}"; do sed -n 's/^resynced_at //p' "$OUT/$r.report"; done | sort -n | tail -1)
+after=${resynced:--1}
+crcs() { grep '^crc ' "$1" | awk -v a="$after" '$2 > a' | sort; }
+crcs "$OUT/host.report" > "$OUT/host.crcs"
+crcs "$OUT/join.report" > "$OUT/join.crcs"
 comm -12 <(awk '{print $2}' "$OUT/host.crcs" | sort) <(awk '{print $2}' "$OUT/join.crcs" | sort) | sort -n > "$OUT/common.frames"
 common=$(wc -l < "$OUT/common.frames"); last=$(tail -1 "$OUT/common.frames")
 join -1 2 -2 2 <(sort -k2,2 "$OUT/host.crcs") <(sort -k2,2 "$OUT/join.crcs") | awk '$3 != $5 {print "CRC MISMATCH at frame " $1 ": " $3 " vs " $5; bad=1} END {exit bad}' || fail=1
@@ -224,7 +241,7 @@ hs=$(sed -n 's/^slots //p' "$OUT/host.report")
 # report shows a command executed for its slot.
 obs_note=; oslot=x
 if [ "$OBSERVER" != 0 ]; then
-  grep '^crc ' "$OUT/obs.report" | sort > "$OUT/obs.crcs"
+  crcs "$OUT/obs.report" > "$OUT/obs.crcs"
   join -1 2 -2 2 <(sort -k2,2 "$OUT/host.crcs") <(sort -k2,2 "$OUT/obs.crcs") | awk '$3 != $5 {print "OBSERVER CRC MISMATCH at frame " $1 ": " $3 " vs " $5; bad=1} END {exit bad}' || fail=1
   ocommon=$(join -1 2 -2 2 <(sort -k2,2 "$OUT/host.crcs") <(sort -k2,2 "$OUT/obs.crcs") | wc -l)
   [ "$ocommon" -gt 0 ] || { echo "NO CRC FRAMES COMMON TO HOST AND OBSERVER"; fail=1; }
@@ -288,4 +305,5 @@ if [ "$CHAT" != none ]; then
 fi
 [ $fail = 0 ] || { echo "LAN TWO VIEWERS FAILED"; exit 1; }
 rejoined=; [ -n "$KILL_AT" ] && rejoined="; joiner killed at $KILL_AT and rejoined"
-echo "LAN TWO VIEWERS OK: host $ho, join $jo at frame $hd; $common common CRC frames match (last $last); slots $hs; profile $want_profile$rejoined$settings_note$obs_note"
+resync_note=; [ -n "$resynced" ] && resync_note="; resynced (last at frame $resynced, CRCs compared after it)"
+echo "LAN TWO VIEWERS OK: host $ho, join $jo at frame $hd; $common common CRC frames match (last $last); slots $hs; profile $want_profile$rejoined$settings_note$obs_note$resync_note"
