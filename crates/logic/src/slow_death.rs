@@ -72,6 +72,24 @@ pub fn exploded_condition(state: &SlowDeathState) -> Option<&'static str> {
     }
 }
 
+/// Whether a slow death has turned the drawable's shadows off: an
+/// infantry body that sinks (`beginSlowDeath`: `if (d->m_sinkRate &&
+/// obj->isKindOf(KINDOF_INFANTRY))` then `setShadowsEnabled(false)`, so
+/// that no shadow floats on the ground over the sinking body). A
+/// read-only view for the client.
+pub fn shadows_off(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> bool {
+    let o = &list.objects[object];
+    if !is_kind_of(&ctx.things.templates[o.template], "INFANTRY") {
+        return false;
+    }
+    (0..o.modules.len()).any(|m| {
+        matches!(&o.modules[m].state, ModuleState::SlowDeath(s) if s.flags & SLOW_DEATH_ACTIVATED != 0)
+            && module_data(list, ctx, object, m)
+                .and_then(slow_death)
+                .is_some_and(|d| d.sink_rate != 0.0)
+    })
+}
+
 /// `SlowDeathBehavior`'s state.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct SlowDeathState {

@@ -433,6 +433,11 @@ pub fn shadows<'a>(
     for (m, &index) in models.iter().zip(owners) {
         let o = &list.objects[index];
         let t = &ctx.things.templates[o.template];
+        // `Drawable::setShadowsEnabled(false)` from the logic.
+        if iron_dunes_logic::slow_death::shadows_off(list, ctx, index) {
+            last = Some(index);
+            continue;
+        }
         if t.shadow_type & (SHADOW_DECAL | SHADOW_ALPHA_DECAL | SHADOW_ADDITIVE_DECAL) != 0 {
             if last != Some(index) {
                 let rows = crate::effects::object_rows(list, index);
