@@ -1066,9 +1066,16 @@ fn snapshot(
     let huge_vehicle = kind_bit("HUGE_VEHICLE");
     let no_heal_icon = kind_bit("NO_HEAL_ICON");
     let place = loaders.ammo_place;
-    if loaders.names.is_none() && (loaders.campaign || loaders.replay_selection.is_some()) {
-        // A mission's players keep the map's display names, a replay's
-        // the recorded slots' names.
+    let slotted = !loaders.slots.is_empty();
+    if loaders.names.is_none()
+        && (loaders.campaign || loaders.replay_selection.is_some() || slotted)
+    {
+        // A mission's players keep the map's display names. A game of
+        // slots (a LAN game, the shell's skirmish, a replay) names every
+        // player by its slot: `startNewGame` sets each `playerDisplayName`
+        // to `GameSlot::getName` (GameLogic.cpp:1340), the LAN name of a
+        // human and "Easy Army" and so on of a computer, which every
+        // client shows alike.
         let names = ctx.players.players.iter();
         let names = names.map(|p| String::from_utf16_lossy(&p.display_name));
         loaders.names = Some(names.collect());

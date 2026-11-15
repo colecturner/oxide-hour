@@ -323,3 +323,69 @@ pub(crate) fn run(
             .map_or(String::new(), |(f, e)| format!("; stopped at {f}: {e}"))
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::draw_checks::loaders;
+    use super::super::{run_replay_seat_as, snapshot};
+    use iron_dunes_tools::headless::{InstallPaths, LiveFrame};
+
+    /// The 2v2 corpus replay on Flooded Plains: two humans and two computers.
+    const REPLAY: &str = "Replays/00-31-22_2v2_Derky_DESKTOPJ_HardAI_HardAI.rep";
+
+    /// A game of slots seen live (the LAN client's path: the logic's
+    /// selection, no playback): every player is named by its slot, the
+    /// local human by its own name rather than the machine's, and each
+    /// computer by its slot's difficulty, as every other client names them
+    /// (`startNewGame`'s `playerDisplayName`).
+    #[test]
+    #[cfg_attr(debug_assertions, ignore = "the release suite plays the replay")]
+    fn a_slotted_game_names_every_player_by_its_slot() {
+        let (Ok(paths), Some(corpus)) = (
+            InstallPaths::from_env(),
+            std::env::var_os("IRON_DUNES_REPLAY_CORPUS"),
+        ) else {
+            eprintln!(
+                "skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory and \
+                 IRON_DUNES_REPLAY_CORPUS to the 1.04 replay corpus"
+            );
+            return;
+        };
+        let replay = std::path::Path::new(&corpus).join(REPLAY);
+        let info =
+            iron_dunes_formats::replay::parse_replay(&std::fs::read(&replay).expect("replay"))
+                .expect("a replay")
+                .header
+                .game_info
+                .expect("a multiplayer replay");
+        // Each seat: the local human's, the other human's and a computer's.
+        for slot in [0, 1, 2] {
+            let mut fs = paths.open_file_system().expect("the game");
+            let mut loaders = loaders(&mut fs);
+            loaders.slots = info.slots.to_vec();
+            let mut checked = false;
+            let mut on_frame = |frame: &mut LiveFrame<'_, '_>| {
+                snapshot(frame, &mut fs, &mut loaders, None, None, false);
+                let names = loaders.names.as_deref().expect("the names");
+                for (i, p) in frame
+                    .ctx
+                    .players
+                    .players
+                    .iter()
+                    .enumerate()
+                    .take(frame.ctx.players.player_count)
+                {
+                    assert_eq!(
+                        names[i],
+                        String::from_utf16_lossy(&p.display_name),
+                        "seen from slot {slot}, player {i} is named by its slot"
+                    );
+                }
+                checked = true;
+                Ok(false)
+            };
+            run_replay_seat_as(&paths, &replay, Some(slot), &mut on_frame).expect("the replay");
+            assert!(checked, "a frame was seen from slot {slot}");
+        }
+    }
+}
