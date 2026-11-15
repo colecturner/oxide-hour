@@ -1083,10 +1083,13 @@ pub(crate) fn max_height_above_position(o: &crate::object::Object) -> f32 {
 }
 
 /// `TurretAI::friend_turnTowardsAngle`: within a turn of it the turret
-/// snaps there, otherwise it turns toward it. Its rotating condition is
-/// the drawable's. A
-/// turned turret makes its object's container redeploy its occupants
-/// (`reactToTurretChange`).
+/// snaps there and clears its object's `TURRET_ROTATE`, otherwise it
+/// turns toward it and sets `TURRET_ROTATE` (`reference/ea-TurretAI.cpp`
+/// 392-417). The condition is kept because a container's
+/// `OpenContain::update` redeploys its riders when it changes
+/// (`monitorConditionChanges`), after the container has moved this frame.
+/// A turned turret makes its object's container redeploy its occupants
+/// at once as well (`reactToTurretChange`).
 #[allow(clippy::too_many_arguments)]
 fn turn_towards_angle(
     list: &mut ObjectList,
@@ -1105,15 +1108,23 @@ fn turn_towards_angle(
     let rate = data.turn_rate * rate_modifier;
     let diff = normalize_angle(desired - original)?;
     let mut actual = original;
-    if diff.abs() < rate {
+    let rotating = crate::art::condition_bit("TURRET_ROTATE");
+    let snapped = diff.abs() < rate;
+    if snapped {
         actual = desired;
     } else if diff > 0.0 {
         actual += rate;
     } else {
         actual -= rate;
     }
-    t.angle = normalize_angle(actual)?;
-    let angle = t.angle;
+    let angle = normalize_angle(actual)?;
+    let conditions = &mut list.objects[object].module_conditions;
+    if snapped {
+        *conditions &= !rotating;
+    } else {
+        *conditions |= rotating;
+    }
+    turret(list, object, module, slot).angle = angle;
     if angle != original {
         crate::contain::redeploy_occupants(list, ctx, object)?;
     }
