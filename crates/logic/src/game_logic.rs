@@ -586,13 +586,38 @@ pub(crate) fn is_kind_of(template: &ThingTemplate, name: &str) -> bool {
     bit.is_some_and(|bit| template.kind_of & (1 << bit) != 0)
 }
 
+/// The `KindOf` names by bit, hashed FNV-1a: the names are short and
+/// known, so the keyed default hash only costs time.
+type KindOfBits =
+    std::collections::HashMap<&'static str, usize, std::hash::BuildHasherDefault<Fnv1a>>;
+
+/// FNV-1a, 64 bits.
+struct Fnv1a(u64);
+
+impl Default for Fnv1a {
+    fn default() -> Self {
+        Self(0xcbf2_9ce4_8422_2325)
+    }
+}
+
+impl std::hash::Hasher for Fnv1a {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = (self.0 ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+}
+
 /// Each `KindOf` name's bit: its first place in [`KIND_OF_NAMES`], as a
 /// search of the list finds it.
-fn kind_of_bits() -> &'static std::collections::HashMap<&'static str, usize> {
-    static BITS: std::sync::OnceLock<std::collections::HashMap<&'static str, usize>> =
-        std::sync::OnceLock::new();
+fn kind_of_bits() -> &'static KindOfBits {
+    static BITS: std::sync::OnceLock<KindOfBits> = std::sync::OnceLock::new();
     BITS.get_or_init(|| {
-        let mut bits = std::collections::HashMap::new();
+        let mut bits = KindOfBits::default();
         for (bit, &name) in KIND_OF_NAMES.iter().enumerate() {
             bits.entry(name).or_insert(bit);
         }

@@ -80,6 +80,17 @@ struct Searcher {
     is_human: bool,
     radius: i32,
     center: bool,
+    /// Whether the unit is `KINDOF_INFANTRY`, which `checkForMovement`
+    /// asks of it for each cell.
+    infantry: bool,
+}
+
+/// Whether an object's template is `KINDOF_INFANTRY`.
+fn is_infantry(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> bool {
+    is_kind_of(
+        &ctx.things.templates[list.objects[object].template],
+        "INFANTRY",
+    )
 }
 
 impl Pathfinder {
@@ -243,48 +254,58 @@ impl Pathfinder {
     }
 
     /// `putOnSortedOpenList`: before the first cell that costs more.
+    /// The open list's place for the cell, as the walk finds it.
     fn put_on_sorted_open_list(&mut self, at: usize) {
-        match self.open_list {
+        let cost = self.info(at).total_cost;
+        let after = match self.open_list {
             None => {
-                let info = self.info_mut(at);
-                info.prev_open = None;
-                info.next_open = None;
-                self.open_list = Some(at);
+                self.open_runs.clear();
+                None
             }
-            Some(head) => {
-                let cost = self.info(at).total_cost;
-                let (mut c, mut last) = (Some(head), None);
-                while let Some(ci) = c {
-                    if self.info(ci).total_cost > cost {
-                        break;
-                    }
-                    last = Some(ci);
-                    c = self.info(ci).next_open;
-                }
-                match c {
-                    Some(ci) => {
-                        let prev = self.info(ci).prev_open;
-                        match prev {
-                            Some(p) => self.info_mut(p).next_open = Some(at),
-                            None => self.open_list = Some(at),
-                        }
-                        self.info_mut(at).prev_open = prev;
-                        self.info_mut(ci).prev_open = Some(at);
-                        self.info_mut(at).next_open = Some(ci);
-                    }
-                    None => {
-                        let last = last.expect("a last cell");
-                        self.info_mut(last).next_open = Some(at);
-                        let info = self.info_mut(at);
-                        info.prev_open = Some(last);
-                        info.next_open = None;
-                    }
-                }
-            }
+            Some(_) => self.open_runs.after(cost),
+        };
+        #[cfg(debug_assertions)]
+        assert_eq!(after, self.walk_open_list(cost), "the open list's runs");
+        let next = match after {
+            Some(last) => self.info(last).next_open,
+            None => self.open_list,
+        };
+        match after {
+            Some(last) => self.info_mut(last).next_open = Some(at),
+            None => self.open_list = Some(at),
         }
+        if let Some(next) = next {
+            self.info_mut(next).prev_open = Some(at);
+        }
+        self.open_runs.insert(at, cost);
         let info = self.info_mut(at);
+        info.prev_open = after;
+        info.next_open = next;
         info.open = true;
         info.closed = false;
+    }
+
+    /// The cell before the first on the open list that costs more than
+    /// `cost` (the original's walk), none for the head.
+    #[cfg(debug_assertions)]
+    fn walk_open_list(&self, cost: u16) -> Option<usize> {
+        let (mut c, mut last) = (self.open_list, None);
+        while let Some(ci) = c {
+            if self.info(ci).total_cost > cost {
+                break;
+            }
+            last = Some(ci);
+            c = self.info(ci).next_open;
+        }
+        last
+    }
+
+    /// A search's open list of just `at`.
+    fn open_with(&mut self, at: usize) {
+        self.open_runs.clear();
+        self.open_list = Some(at);
+        let cost = self.info(at).total_cost;
+        self.open_runs.insert(at, cost);
     }
 
     /// Unlinks a cell from the open or closed list, returning the list.
@@ -308,6 +329,8 @@ impl Pathfinder {
 
     /// `removeFromOpenList`.
     fn remove_from_open_list(&mut self, at: usize) {
+        let prev = self.info(at).prev_open;
+        self.open_runs.remove(at, prev);
         self.open_list = self.unlink(at, self.open_list);
         self.info_mut(at).open = false;
     }
@@ -356,6 +379,7 @@ impl Pathfinder {
     fn clean_open_and_closed_lists(&mut self) {
         let mut count = 0;
         if let Some(open) = self.open_list.take() {
+            self.open_runs.clear();
             count += self.release_list(Some(open));
         }
         if let Some(closed) = self.closed_list.take() {
@@ -478,10 +502,7 @@ fn check_for_movement(
     let mut allies = [INVALID_ID; 5];
     let mut ally_count = 0;
     let id = list.objects[s.object].id;
-    let infantry = is_kind_of(
-        &ctx.things.templates[list.objects[s.object].template],
-        "INFANTRY",
-    );
+    let infantry = s.infantry;
     let above = s.radius + i32::from(s.center);
     for i in cell[0] - s.radius..cell[0] + above {
         for j in cell[1] - s.radius..cell[1] + above {
@@ -1056,55 +1077,122 @@ fn iterate_cells_along_line_on<F>(
 where
     F: FnMut(Option<[i32; 2]>, [i32; 2]) -> io::Result<i32>,
 {
-    let delta_x = (end[0] - start[0]).abs();
-    let delta_y = (end[1] - start[1]).abs();
-    let [mut x, mut y] = start;
-    let (mut xinc1, mut xinc2) = if end[0] >= start[0] { (1, 1) } else { (-1, -1) };
-    let (mut yinc1, mut yinc2) = if end[1] >= start[1] { (1, 1) } else { (-1, -1) };
-    let (den, mut num, numadd, numpixels);
-    if delta_x >= delta_y {
-        xinc1 = 0;
-        yinc2 = 0;
-        den = delta_x;
-        num = delta_x / 2;
-        numadd = delta_y;
-        numpixels = delta_x;
-    } else {
-        xinc2 = 0;
-        yinc1 = 0;
-        den = delta_y;
-        num = delta_y / 2;
-        numadd = delta_x;
-        numpixels = delta_y;
-    }
-    let mut from = None;
-    for _ in 0..=numpixels {
-        if pathfinder.on(layer, x, y).is_none() {
-            return Ok(0);
-        }
-        let ret = proc(from, [x, y])?;
+    let mut line = LineWalk::new(start, end);
+    while let Some((from, at)) = line.next(pathfinder, layer) {
+        let ret = proc(from, at)?;
         if ret != 0 {
             return Ok(ret);
         }
-        num += numadd;
-        if num >= den {
-            num -= den;
-            from = Some([x, y]);
-            x += xinc1;
-            y += yinc1;
-            if pathfinder.on(layer, x, y).is_none() {
-                return Ok(0);
-            }
-            let ret = proc(from, [x, y])?;
-            if ret != 0 {
-                return Ok(ret);
-            }
-        }
-        from = Some([x, y]);
-        x += xinc2;
-        y += yinc2;
     }
     Ok(0)
+}
+
+/// Where a [`LineWalk`] is in `iterateCellsAlongLine`'s loop.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LineStep {
+    /// At the top of a pass, before its first place.
+    Top,
+    /// After the pass's first place, before its extra one.
+    First,
+    /// After the pass's places, before the step to the next pass.
+    Last,
+    Done,
+}
+
+/// `iterateCellsAlongLine`'s Bresenham walk, one place at a time: each
+/// place with the one before it (none for the first), until the line
+/// ends or leaves the map. The map's extent is all a place depends on, so
+/// the caller may change the search between places.
+struct LineWalk {
+    at: [i32; 2],
+    inc1: [i32; 2],
+    inc2: [i32; 2],
+    den: i32,
+    num: i32,
+    numadd: i32,
+    /// The passes left, the current one included.
+    passes: i32,
+    from: Option<[i32; 2]>,
+    step: LineStep,
+}
+
+impl LineWalk {
+    fn new(start: [i32; 2], end: [i32; 2]) -> Self {
+        let delta_x = (end[0] - start[0]).abs();
+        let delta_y = (end[1] - start[1]).abs();
+        let (mut xinc1, mut xinc2) = if end[0] >= start[0] { (1, 1) } else { (-1, -1) };
+        let (mut yinc1, mut yinc2) = if end[1] >= start[1] { (1, 1) } else { (-1, -1) };
+        let (den, num, numadd, numpixels);
+        if delta_x >= delta_y {
+            xinc1 = 0;
+            yinc2 = 0;
+            den = delta_x;
+            num = delta_x / 2;
+            numadd = delta_y;
+            numpixels = delta_x;
+        } else {
+            xinc2 = 0;
+            yinc1 = 0;
+            den = delta_y;
+            num = delta_y / 2;
+            numadd = delta_x;
+            numpixels = delta_y;
+        }
+        Self {
+            at: start,
+            inc1: [xinc1, yinc1],
+            inc2: [xinc2, yinc2],
+            den,
+            num,
+            numadd,
+            passes: numpixels + 1,
+            from: None,
+            step: LineStep::Top,
+        }
+    }
+
+    /// The next place on `layer`, and the one before it.
+    fn next(&mut self, pathfinder: &Pathfinder, layer: u8) -> Option<(Option<[i32; 2]>, [i32; 2])> {
+        loop {
+            match self.step {
+                LineStep::Top => {
+                    if self.passes <= 0 {
+                        self.step = LineStep::Done;
+                        continue;
+                    }
+                    let [x, y] = self.at;
+                    if pathfinder.on(layer, x, y).is_none() {
+                        self.step = LineStep::Done;
+                        continue;
+                    }
+                    self.step = LineStep::First;
+                    return Some((self.from, self.at));
+                }
+                LineStep::First => {
+                    self.step = LineStep::Last;
+                    self.num += self.numadd;
+                    if self.num >= self.den {
+                        self.num -= self.den;
+                        self.from = Some(self.at);
+                        self.at = [self.at[0] + self.inc1[0], self.at[1] + self.inc1[1]];
+                        let [x, y] = self.at;
+                        if pathfinder.on(layer, x, y).is_none() {
+                            self.step = LineStep::Done;
+                            continue;
+                        }
+                        return Some((self.from, self.at));
+                    }
+                }
+                LineStep::Last => {
+                    self.from = Some(self.at);
+                    self.at = [self.at[0] + self.inc2[0], self.at[1] + self.inc2[1]];
+                    self.passes -= 1;
+                    self.step = LineStep::Top;
+                }
+                LineStep::Done => return None,
+            }
+        }
+    }
 }
 
 /// `Pathfinder::isLinePassable`: no cell along the line on the layer
@@ -1133,6 +1221,7 @@ pub(crate) fn is_line_passable(
         is_human: false,
         radius,
         center,
+        infantry: is_infantry(list, ctx, object),
     };
     let (start, _) = world_to_cell(list, start);
     let (end, _) = world_to_cell(list, end);
@@ -1235,6 +1324,7 @@ pub(crate) fn find_closest_path(
         is_human,
         radius,
         center,
+        infantry: is_infantry(list, ctx, object),
     };
     let mut to = *raw_to;
     if !center {
@@ -1323,7 +1413,7 @@ pub(crate) fn find_closest_path(
     let mut closest = None;
     let mut closest_distance_sqr = f32::MAX;
     let mut closest_dist_screen_sqr = f32::MAX;
-    pf.open_list = Some(parent);
+    pf.open_with(parent);
     pf.closed_list = None;
     let mut count = 0;
     let mut found_goal = false;
@@ -1454,6 +1544,7 @@ pub(crate) fn patch_path(
         is_human,
         radius,
         center,
+        infantry: is_infantry(list, ctx, object),
     };
     list.pathfinder.set_all_passable(true);
 
@@ -1483,7 +1574,7 @@ pub(crate) fn patch_path(
     }
     pf.start_alias = (!parent_had_info && start_cell != cell).then_some((parent, start_cell));
     pf.start_pathfind(parent, None);
-    pf.open_list = Some(parent);
+    pf.open_with(parent);
     pf.closed_list = None;
 
     // Scan the old path backwards for its last passable cells.
@@ -1776,7 +1867,7 @@ fn find_attack_path_inner(
     if goal != start_cell && !list.pathfinder.allocate(goal) {
         return Ok(None);
     }
-    list.pathfinder.open_list = Some(start_cell);
+    list.pathfinder.open_with(start_cell);
     list.pathfinder.closed_list = None;
     let s = Searcher {
         object,
@@ -1786,6 +1877,7 @@ fn find_attack_path_inner(
         is_human,
         radius,
         center,
+        infantry: is_infantry(list, ctx, object),
     };
     // `!victim` is always a view check; a victim high above the terrain needs
     // no view.
@@ -1901,6 +1993,7 @@ fn strip_blocked_end(
             is_human: s.is_human,
             radius: if use_large_radius { s.radius } else { 0 },
             center: if use_large_radius { s.center } else { true },
+            infantry: is_infantry(list, ctx, s.object),
         };
         let unit_idle = pf.c(at).info.is_some_and(|info| {
             list.find(info.pos_unit).is_some_and(|unit| {
@@ -2006,7 +2099,7 @@ fn find_hierarchical_path(
     };
     let mut closest = None;
     let mut closest_dist_sqr = 1_000_000.0f32 * 1_000_000.0;
-    pf.open_list = Some(parent);
+    pf.open_with(parent);
     let start_layer = pf.layer_of(parent);
     if start_layer != LAYER_GROUND {
         // Starting on a bridge: on to the land at its ends.
@@ -2426,6 +2519,7 @@ fn internal_find_path(
         is_human: ctx.players.players[player].player_type != PlayerType::Computer,
         radius,
         center,
+        infantry: is_infantry(list, ctx, object),
     };
     if raw_to[0] == 0.0 && raw_to[1] == 0.0 {
         return Ok(None);
@@ -2495,7 +2589,7 @@ fn internal_find_path(
     }
     let pf = &mut list.pathfinder;
     pf.start_pathfind(parent, Some(goal));
-    pf.open_list = Some(parent);
+    pf.open_with(parent);
     pf.closed_list = None;
     while let Some(parent) = list.pathfinder.open_list {
         list.pathfinder.remove_from_open_list(parent);
@@ -2584,6 +2678,7 @@ pub(crate) fn get_move_away_from_path(
         is_human,
         radius,
         center,
+        infantry: is_infantry(list, ctx, object),
     };
     let pf = &mut list.pathfinder;
     pf.set_all_passable(true);
@@ -2604,7 +2699,7 @@ pub(crate) fn get_move_away_from_path(
     }
     pf.start_alias = (!first_had_info && start != cell).then_some((first, start));
     pf.start_pathfind(first, None);
-    pf.open_list = Some(first);
+    pf.open_with(first);
     pf.closed_list = None;
     let mut box_half_width = radius as f32 * PATHFIND_CELL_SIZE_F - PATHFIND_CELL_SIZE_F / 4.0;
     if center {
@@ -2691,6 +2786,7 @@ pub(crate) fn find_safe_path(
         is_human,
         radius,
         center,
+        infantry: is_infantry(list, ctx, object),
     };
     let repulsor_dist_sqr = repulsor_radius * repulsor_radius;
     let pf = &mut list.pathfinder;
@@ -2700,7 +2796,7 @@ pub(crate) fn find_safe_path(
         return Ok(None);
     }
     pf.start_pathfind(first, None);
-    pf.open_list = Some(first);
+    pf.open_with(first);
     pf.closed_list = None;
     let mut cell_count = 0;
     let mut farthest_distance_sqr = 0.0;
@@ -2769,14 +2865,10 @@ fn examine_neighboring_cells(
         goal.filter(|_| attack_distance == 0 && !list.pathfinder.is_tunneling && !downhill_only)
     {
         let (from, to) = (list.pathfinder.xy(parent), list.pathfinder.xy(goal));
-        let mut cells = Vec::new();
         // The line's cells are visited in order; each is examined as the
         // callback would, the search's lists changing as it goes.
-        iterate_cells_along_line(&list.pathfinder, from, to, |prev, cell| {
-            cells.push((prev, cell));
-            Ok(0)
-        })?;
-        for (prev, cell) in cells {
+        let mut line = LineWalk::new(from, to);
+        while let Some((prev, cell)) = line.next(&list.pathfinder, LAYER_GROUND) {
             if examine_cell_on_line(list, ctx, s, parent_layer, prev, cell, goal) != 0 {
                 break;
             }
@@ -3386,7 +3478,7 @@ pub fn find_ground_path(
         return Ok(None);
     }
     pf.start_pathfind(parent, Some(goal));
-    pf.open_list = Some(parent);
+    pf.open_with(parent);
     pf.closed_list = None;
     // The original declares this outside its loop and does not set it for
     // the goal cell, which takes the last cost worked out.
@@ -3666,7 +3758,7 @@ pub(crate) fn check_path_cost(
         return Ok(MAX_COST);
     }
     pf.start_pathfind(parent, Some(goal));
-    pf.open_list = Some(parent);
+    pf.open_with(parent);
     pf.closed_list = None;
     let mut cell_count = 0;
     while let Some(head) = pf.open_list {
@@ -4024,6 +4116,7 @@ End
                 is_human: false,
                 radius: 0,
                 center: true,
+                infantry: is_infantry(list, ctx, object),
             };
             let ret = examine_cell_on_line(list, ctx, &s, LAYER_GROUND, Some([2, 5]), [3, 5], goal);
             assert_eq!(ret, 0);

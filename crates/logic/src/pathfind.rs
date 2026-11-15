@@ -128,6 +128,117 @@ impl PathfindCell {
     }
 }
 
+/// The last cell of each cost on the sorted open list, and the cost each
+/// cell went on it at. `putOnSortedOpenList` walks the list to the first
+/// cell that costs more and puts the new cell before it, so the list stays
+/// in order of cost and, within a cost, of arrival: the new cell follows
+/// the last cell of the greatest cost not above its own, which this finds
+/// without the walk. Derived data, so two pathfinders compare equal
+/// whatever it holds.
+#[derive(Clone, Default)]
+pub struct OpenRuns {
+    /// Each cost's last cell (`NO_CELL` for none), by cost.
+    last: Vec<u32>,
+    /// One bit for each cost that has cells on the list.
+    present: Vec<u64>,
+    /// The cost each cell went on the list at, by cell.
+    key: Vec<u16>,
+    /// How many costs have cells on the list.
+    costs: usize,
+}
+
+const NO_CELL: u32 = u32::MAX;
+
+impl PartialEq for OpenRuns {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl std::fmt::Debug for OpenRuns {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("OpenRuns")
+    }
+}
+
+impl OpenRuns {
+    /// No cells on the list.
+    pub(crate) fn clear(&mut self) {
+        if self.costs == 0 {
+            return;
+        }
+        self.costs = 0;
+        for (word, bits) in self.present.iter_mut().enumerate() {
+            let mut b = *bits;
+            while b != 0 {
+                let bit = b.trailing_zeros() as usize;
+                self.last[word * 64 + bit] = NO_CELL;
+                b &= b - 1;
+            }
+            *bits = 0;
+        }
+    }
+
+    /// The cell a new one costing `cost` follows: the last cell of the
+    /// greatest cost not above it, none for the head of the list.
+    pub(crate) fn after(&self, cost: u16) -> Option<usize> {
+        if self.present.is_empty() {
+            return None;
+        }
+        let mut word = usize::from(cost) / 64;
+        let mut bits = self.present[word] & (u64::MAX >> (63 - usize::from(cost) % 64));
+        loop {
+            if bits != 0 {
+                let k = word * 64 + 63 - bits.leading_zeros() as usize;
+                return Some(self.last[k] as usize);
+            }
+            if word == 0 {
+                return None;
+            }
+            word -= 1;
+            bits = self.present[word];
+        }
+    }
+
+    /// `at` is now the last cell costing `cost`.
+    pub(crate) fn insert(&mut self, at: usize, cost: u16) {
+        if self.last.is_empty() {
+            self.last = vec![NO_CELL; 1 << 16];
+            self.present = vec![0; (1 << 16) / 64];
+        }
+        if self.key.len() <= at {
+            self.key.resize(at + 1, 0);
+        }
+        self.key[at] = cost;
+        let k = usize::from(cost);
+        self.last[k] = at as u32;
+        let bit = 1 << (k % 64);
+        if self.present[k / 64] & bit == 0 {
+            self.present[k / 64] |= bit;
+            self.costs += 1;
+        }
+    }
+
+    /// `at` leaves the list, `prev` the cell before it there.
+    pub(crate) fn remove(&mut self, at: usize, prev: Option<usize>) {
+        let Some(&cost) = self.key.get(at) else {
+            return;
+        };
+        let k = usize::from(cost);
+        if self.last.get(k) != Some(&(at as u32)) {
+            return;
+        }
+        match prev.filter(|&p| self.key.get(p) == Some(&cost)) {
+            Some(p) => self.last[k] = p as u32,
+            None => {
+                self.last[k] = NO_CELL;
+                self.present[k / 64] &= !(1 << (k % 64));
+                self.costs -= 1;
+            }
+        }
+    }
+}
+
 /// The pathfinder's ground layer.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Pathfinder {
@@ -160,6 +271,9 @@ pub struct Pathfinder {
     /// is tunneling out of cells the unit cannot stand on.
     pub open_list: Option<usize>,
     pub closed_list: Option<usize>,
+    /// Where each cost's cells end on the open list, so a cell is put in
+    /// its sorted place without walking the list.
+    pub open_runs: OpenRuns,
     pub is_tunneling: bool,
     /// `m_moveAlliesDepth`: how deep `moveAllies` has called itself.
     pub move_allies_depth: i32,
