@@ -791,13 +791,25 @@ impl ModelLibrary {
             return id;
         }
         let mut decoded: Option<Rgba> = None;
-        for path in candidates {
+        let mut undecoded = Vec::new();
+        for path in &candidates {
             let mut bytes = Vec::new();
-            if matches!(fs.copy(&path, &mut bytes), Ok(Some(_))) {
-                if let Ok(image) = texture::decode(&bytes) {
-                    decoded = Some(image.into_top_down());
-                    break;
+            if matches!(fs.copy(path, &mut bytes), Ok(Some(_))) {
+                match texture::decode(&bytes) {
+                    Ok(image) => {
+                        decoded = Some(image.into_top_down());
+                        break;
+                    }
+                    Err(e) => undecoded.push(format!("{} ({e})", String::from_utf8_lossy(path))),
                 }
+            }
+        }
+        if decoded.is_none() {
+            // Drawn untextured, as retail draws a missing texture.
+            if undecoded.is_empty() {
+                eprintln!("texture: {} has no file", String::from_utf8_lossy(file));
+            } else {
+                eprintln!("texture: {} did not decode", undecoded.join(", "));
             }
         }
         let id = decoded.map(|image| {

@@ -144,9 +144,11 @@ impl Tiles {
             path.extend_from_slice(&terrain.texture);
             let mut bytes = Vec::new();
             if !matches!(fs.copy(&path, &mut bytes), Ok(Some(_))) {
+                eprintln!("terrain: {} has no file", String::from_utf8_lossy(&path));
                 continue;
             }
             let Ok(image) = decode_tga(&bytes) else {
+                eprintln!("terrain: {} did not decode", String::from_utf8_lossy(&path));
                 continue;
             };
             let available = count_tiles(image.width, image.height);
