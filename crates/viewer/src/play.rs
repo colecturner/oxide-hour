@@ -2329,7 +2329,7 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
     // played, `MSG_CLEAR_GAME_DATA` ends the game on its score screen.
     let replay = args.replay.as_ref().and_then(|path| {
         let bytes = std::fs::read(path).ok()?;
-        iron_dunes_formats::replay::parse_replay_strict(&bytes).ok()
+        iron_dunes_formats::replay::parse_replay(&bytes).ok()
     });
     let replay_end = replay
         .as_ref()
@@ -2779,7 +2779,10 @@ fn run_replay_seat_as(
     on_frame: &mut dyn FnMut(&mut LiveFrame<'_, '_>) -> io::Result<bool>,
 ) -> io::Result<iron_dunes_tools::headless::ScenarioSummary> {
     use iron_dunes_tools::replay::{run_replay_file, LiveSeat, ReplayOptions};
-    let replay = iron_dunes_formats::replay::parse_replay_strict(&std::fs::read(path)?)?;
+    // `run_replay_file` checks the game options against the loaded
+    // stores (`readReplayHeader`), so a mod's extra player templates
+    // pass; the header's own parse has the stock sizes.
+    let replay = iron_dunes_formats::replay::parse_replay(&std::fs::read(path)?)?;
     let human_slot = match slot {
         Some(slot) => slot,
         None => usize::try_from(replay.header.local_player_index)
