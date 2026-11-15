@@ -599,6 +599,9 @@ pub struct ModelLibrary {
     pub unresolved: Unresolved,
     /// Textures are only looked for, not decoded (the model sweep).
     pub check_only: bool,
+    /// Each `W3DScienceModelDraw` module's `RequiredScience`, by
+    /// (template, module).
+    sciences: HashMap<(usize, usize), iron_dunes_data::science::ScienceType>,
 }
 
 /// What building the models could not resolve, for the model sweep.
@@ -670,6 +673,7 @@ impl ModelLibrary {
             state_models: HashMap::new(),
             unresolved: Unresolved::default(),
             check_only: false,
+            sciences: HashMap::new(),
         }
     }
 
@@ -813,20 +817,20 @@ impl ModelLibrary {
         template: usize,
     ) -> &[DrawModule] {
         let sweep = self.check_only;
+        let sciences = &mut self.sciences;
         self.templates.entry(template).or_insert_with(|| {
             let t = &ctx_things.templates[template];
             let mut out = Vec::new();
             for nugget in &t.draw_modules {
-                // Dependency draws follow their container, science draws
-                // need a science: neither is shown here, but the sweep
-                // resolves their models too.
-                if !sweep
-                    && (nugget.name == b"W3DDependencyModelDraw"
-                        || nugget.name == b"W3DScienceModelDraw")
-                {
+                // Dependency draws follow their container: not shown here,
+                // but the sweep resolves their models too.
+                if !sweep && nugget.name == b"W3DDependencyModelDraw" {
                     continue;
                 }
                 let data = &ctx_things.module_data[nugget.data].data;
+                if let ModuleData::W3DScienceModelDraw(d) = data {
+                    sciences.insert((template, out.len()), d.required_science);
+                }
                 match data {
                     ModuleData::W3DTreeDraw(d) => out.push(DrawModule::Fixed {
                         model: d.model_name.clone(),
@@ -855,6 +859,16 @@ impl ModelLibrary {
             }
             out
         })
+    }
+
+    /// The science a `W3DScienceModelDraw` module needs the local player
+    /// to have; `None` for any other module.
+    pub fn required_science(
+        &self,
+        template: usize,
+        module: usize,
+    ) -> Option<iron_dunes_data::science::ScienceType> {
+        self.sciences.get(&(template, module)).copied()
     }
 
     /// How many draw modules a template shows.

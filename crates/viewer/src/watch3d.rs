@@ -561,6 +561,18 @@ fn object_models(
     };
     let angles = turret_angles(list, index);
     for (module, m) in anim.modules.iter().enumerate() {
+        // `W3DScienceModelDraw::doDrawModule`: hidden from an active local
+        // player without the science (an observer sees it).
+        if let (Some(science), Some(p)) = (
+            library.required_science(object.template, module),
+            effects
+                .local_player
+                .and_then(|p| ctx.players.players.get(p)),
+        ) {
+            if !p.has_science(science) && !p.observer && !p.is_player_dead {
+                continue;
+            }
+        }
         // A model that does not load leaves its draw module without a
         // render object, which draws nothing (`W3DModelDraw::setModelState`
         // after `Create_Render_Obj` returns null).
