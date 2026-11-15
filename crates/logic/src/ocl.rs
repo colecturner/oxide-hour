@@ -878,6 +878,15 @@ fn really_create(
         let made = new_object(list, ctx, template, team, 0)?;
         first = first.or(Some(made));
         list.objects[made].producer = source_id;
+        if !nugget.names_are_objects {
+            list.objects[made].debris = Some(Box::new(crate::object::DebrisArt {
+                model: nugget.names[pick].clone(),
+                house_colored: nugget.ok_to_change_model_color,
+                shadow_type: nugget.shadow_type,
+                anims: None,
+                fx_final: nugget.fx_final,
+            }));
+        }
         if nugget.preserve_layer && container.is_none() && source_layer != LAYER_GROUND {
             list.objects[made].layer = source_layer;
         }
@@ -946,8 +955,13 @@ fn do_stuff_to_obj(
             .filter(|d| d.name == b"W3DDebrisDraw")
             .count();
         for _ in 0..draws {
-            ctx.random
-                .inclusive_i32(0, nugget.anim_sets.len() as i32 - 1);
+            let which =
+                ctx.random
+                    .inclusive_i32(0, nugget.anim_sets.len() as i32 - 1) as usize;
+            if let Some(debris) = list.objects[object].debris.as_mut() {
+                let set = &nugget.anim_sets[which];
+                debris.anims = Some([set.initial.clone(), set.flying.clone(), set.final_.clone()]);
+            }
         }
     }
     let mut offset = [nugget.offset.x, nugget.offset.y, nugget.offset.z];

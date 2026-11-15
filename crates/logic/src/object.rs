@@ -76,6 +76,23 @@ pub const LAYER_WALL: u8 = 15;
 pub const DISABLED_COUNT: usize = 13;
 
 /// `Object`, as far as its constructor and `initObject` are ported.
+/// A debris drawable's model and animations, as `doStuffToObj` hands them
+/// to `DebrisDrawInterface`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct DebrisArt {
+    /// The model name picked from the nugget's names.
+    pub model: Vec<u8>,
+    /// `OkToChangeModelColor`: the model takes the object's indicator
+    /// colour as its house colour.
+    pub house_colored: bool,
+    /// `m_shadowType`.
+    pub shadow_type: u32,
+    /// The anim set picked: initial, flying and final.
+    pub anims: Option<[Vec<u8>; 3]>,
+    /// The nugget's `FXFinal`.
+    pub fx_final: Option<iron_dunes_core::name_key::NameKey>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Object {
     pub id: ObjectId,
@@ -125,6 +142,10 @@ pub struct Object {
     pub experience_sink: ObjectId,
     /// `m_producerID`.
     pub producer: ObjectId,
+    /// What a `CreateDebris` nugget gave the object's `W3DDebrisDraw`
+    /// (`setModelName`, `setAnimNames`): drawing only, never read by the
+    /// logic.
+    pub debris: Option<Box<DebrisArt>>,
     /// `m_builderID`.
     pub builder: ObjectId,
     /// `m_disabledTillFrame` and `m_disabledMask`, indexed by
@@ -791,6 +812,7 @@ pub(crate) fn build_object(
         contained_by_frame: 0,
         experience_sink: INVALID_ID,
         producer: INVALID_ID,
+        debris: None,
         builder: INVALID_ID,
         disabled_till_frame: [0; DISABLED_COUNT],
         disabled_mask: 0,
