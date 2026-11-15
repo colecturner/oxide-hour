@@ -9824,6 +9824,17 @@ validation are not ported.
      a bot skirmish at frame 3000 and of the 12-11-35 replay at frame 20000,
      scrambles it, loads it back, checks that a re-save gives the same
      bytes, and runs 3100 more frames with CRCs equal to the untouched run.
+333. A transport's exit on a bridge measures its height from the object's
+     layer. `TransportContain::onRemoving` and `DelayExitInAir` decide
+     whether the transport is in the air with `isAboveTerrain`, which uses
+     `Object::calculateHeightAboveTerrain`, measured from the object's layer
+     (reference/ea-Object.cpp:2775-2781). The port used the raw height above
+     the ground, so Red Guard riders leaving troop crawler 559 on a bridge
+     (g6-airforce-6ffa) got ALLOW_TO_FALL where retail's physics flags
+     stayed 0x29. `contain.rs` `remove_from_contain_via_iterator` and
+     `is_exit_busy` now call `crate::ai::height_above_terrain`. Test:
+     garrison_exit.rs `a_transport_on_a_bridge_is_not_in_the_air`. g6's
+     first divergence moves from 6211 to 27590 with the next fix.
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from

@@ -105,6 +105,36 @@ Object Transport
   GeometryMajorRadius = 10
   GeometryHeight = 5
 End
+Object FallingGI
+  KindOf = INFANTRY
+  TransportSlotCount = 1
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+  End
+  Locomotor = SET_NORMAL Legs
+  Geometry = CYLINDER
+  GeometryMajorRadius = 4
+  GeometryHeight = 8
+End
+Object PhysicsTransport
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 200
+    InitialHealth = 200
+  End
+  Behavior = TransportContain ModuleTag_Contain
+    Slots = 1
+    InitialPayload = FallingGI 1
+    DelayExitInAir = Yes
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 10
+  GeometryHeight = 5
+End
 Object Deck
   KindOf = STRUCTURE IMMOBILE BRIDGE
   Body = ActiveBody ModuleTag_Body
@@ -533,6 +563,55 @@ fn transport_rider_on_a_bridge_uses_the_container_layer() {
 
         assert_eq!(list.objects[rider].contained_by, Some(grounded));
     });
+}
+
+/// `TransportContain`'s "in the air" tests (`isExitBusy` with
+/// `DelayExitInAir`, and `onRemoving`'s allow-to-fall) ask
+/// `getObject()->isAboveTerrain()`, which `Object::calculateHeightAboveTerrain`
+/// measures from the container's own layer (`reference/ea-Object.cpp:2775-2781`,
+/// `reference/ea-TransportContain.cpp:396-404, 637`). A transport parked on a
+/// bridge deck is not in the air, though the deck is far above the ground, so
+/// its rider leaves; one hovering above the ground keeps it inside.
+/// g6-airforce-6ffa: a Red Guard left troop crawler 559 on a bridge at frame
+/// 6208 and walked its exit path, where the port let it fall instead.
+#[test]
+fn a_transport_on_a_bridge_is_not_in_the_air() {
+    with_game(true, |list, ctx, _human, _computer| {
+        let player = ctx.players.players[0].default_team.unwrap();
+        let deck = list.bridges[0].layer;
+        for (pos, on_deck) in [([105.0, 105.0, 20.0], true), ([305.0, 305.0, 20.0], false)] {
+            let transport = spawn(list, ctx, b"PhysicsTransport", player, pos);
+            if on_deck {
+                set_layer(list, ctx, transport, deck).unwrap();
+            }
+            for _ in 0..3 {
+                update_objects(list, ctx).unwrap();
+            }
+            let riders = contained_riders(list, transport);
+            assert_eq!(riders.len(), 1);
+            let rider = riders[0];
+            assert_eq!(list.objects[transport].position, pos);
+
+            let module = ai_module(list, rider);
+            ai_exit(list, ctx, rider, module).unwrap();
+            for _ in 0..30 {
+                update_objects(list, ctx).unwrap();
+            }
+            let expected = if on_deck { None } else { Some(transport) };
+            assert_eq!(list.objects[rider].contained_by, expected, "{pos:?}");
+            if on_deck {
+                // Standing on the deck it has not been allowed to fall.
+                assert!(!allowed_to_fall(list, rider));
+            }
+        }
+    });
+}
+
+fn allowed_to_fall(list: &ObjectList, object: usize) -> bool {
+    list.objects[object].modules.iter().any(|m| {
+        matches!(&m.state, ModuleState::Physics(p)
+            if p.flags & iron_dunes_logic::physics::ALLOW_TO_FALL != 0)
+    })
 }
 
 fn rider_has_ground_locomotor(list: &ObjectList, rider: usize) -> bool {

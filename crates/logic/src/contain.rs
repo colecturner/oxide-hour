@@ -2792,8 +2792,9 @@ pub(crate) fn is_exit_busy(
         // ported.
         return Ok(false);
     };
-    let [x, y, z] = list.objects[container].position;
-    if d.is_delay_exit_in_air && z - ground_height(ctx.terrain, x, y) > 0.0 {
+    // `isAboveTerrain()` measures from the container's layer, as in
+    // `onRemoving`.
+    if d.is_delay_exit_in_air && crate::ai::height_above_terrain(list, ctx, container)? > 0.0 {
         return Ok(true);
     }
     let (ModuleState::Transport(contain) | ModuleState::Overlord(contain)) =
@@ -4434,8 +4435,11 @@ fn remove_from_contain_via_iterator(
     }
     let slots = get_transport_slot_count(list, ctx, rider);
     overlord(list, container, module).extra_slots_in_use -= slots - 1;
-    let [x, y, z] = list.objects[container].position;
-    if z - ground_height(ctx.terrain, x, y) > 0.0 {
+    // `getObject()->isAboveTerrain()`: `Object::calculateHeightAboveTerrain`
+    // measures from the container's layer (reference/ea-Object.cpp:2775-2781),
+    // so a transport parked on a bridge is not above it and its riders do
+    // not fall (g6-airforce-6ffa: troop crawler 559 on a bridge at 6208).
+    if crate::ai::height_above_terrain(list, ctx, container)? > 0.0 {
         if let Some(p) = physics_module(list, ctx, rider) {
             if let ModuleState::Physics(physics) = &mut list.objects[rider].modules[p].state {
                 physics.flags |= ALLOW_TO_FALL;
