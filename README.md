@@ -223,6 +223,13 @@ whichever is installed; without either, nothing is heard. The sounds of a
 replay can be mixed and played the same way with `watch3d --audio` and
 `audio-render`.
 
+Save and load: the quit menu's Save and Load use retail's save-game block
+layout (the `GameLogic`, `Players`, `TeamFactory`, `ScriptEngine`,
+`SidesList` and partition blocks, with the port's own state in extra
+blocks). A loaded game continues with the same frame CRCs as the game it was
+saved from; the same snapshot is what a desynced LAN peer is resynchronised
+from.
+
 ## Playing ShockWave
 
 Iron Dunes can run the ShockWave 1.2 data mod for Zero Hour 1.04, read in
