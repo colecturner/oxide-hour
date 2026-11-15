@@ -2011,7 +2011,9 @@ impl PlayScene {
     }
 
     /// Each drawable's terrain tracks, by object and draw module.
-    pub(crate) fn tracks(&self) -> &std::collections::HashMap<(ObjectId, usize), crate::decals::Track> {
+    pub(crate) fn tracks(
+        &self,
+    ) -> &std::collections::HashMap<(ObjectId, usize), crate::decals::Track> {
         &self.effects.tracks
     }
 }

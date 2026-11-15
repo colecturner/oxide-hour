@@ -497,6 +497,30 @@ impl Checker {
                         format!("module {module} in {:?}, condition {condition:#x}", m.state),
                     );
                 }
+                // A death state with animations plays one
+                // (`W3DModelDraw::setModelState`), or the body stands in
+                // its bind pose.
+                if let Some(StateRef::State(i)) = m.state {
+                    let state = &d.condition_states[i];
+                    if ok && !state.animations.is_empty() && m.play.is_none() {
+                        self.fail(
+                            now,
+                            o.id,
+                            name(o.template),
+                            "dying object's death animation not playing",
+                            format!(
+                                "module {module} state {i} showing {:?}: {}",
+                                m.shown,
+                                state
+                                    .animations
+                                    .iter()
+                                    .map(|a| String::from_utf8_lossy(&a.name).into_owned())
+                                    .collect::<Vec<_>>()
+                                    .join(" ")
+                            ),
+                        );
+                    }
+                }
             }
         }
         // Terrain tracks: a drawable fully obscured by the shroud lays only
@@ -565,7 +589,7 @@ pub(crate) fn run(
     until: Option<u32>,
 ) -> io::Result<(u64, String)> {
     let paths = InstallPaths::from_env()?;
-    let mut fs = FileSystem::open(&paths.game, paths.base.as_deref())?;
+    let mut fs = paths.open_file_system()?;
     let mut loaders = loaders(&mut fs);
     // A replay's players keep the recorded slots' names.
     loaders.replay_selection = Some(None);
