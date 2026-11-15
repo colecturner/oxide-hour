@@ -68,7 +68,7 @@ evidence of agreement with the retail executable rather than with the source.
 `tools/replay_progress.sh` prints each replay's first mismatching CRC frame; a
 change must not move any replay's first mismatch earlier. The live per-replay
 table, the next lead for each replay and the interrupted workers' saved patches
-are in the supervisor handoff (`.deepseek/HANDOFF.md`, ignored).
+are in the supervisor handoff (`.handoff/HANDOFF.md`, ignored).
 
 Method for one divergence:
 

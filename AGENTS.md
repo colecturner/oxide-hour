@@ -1,7 +1,7 @@
 # Iron Dunes agent handoff
 
 Work only in this repository. Read README.md, docs/PORTING_PLAN.md (start with
-its Current milestone), the supervisor handoff `.deepseek/HANDOFF.md` and the
+its Current milestone), the supervisor handoff `.handoff/HANDOFF.md` and the
 relevant sections of docs/COMPATIBILITY.md before choosing an implementation.
 This is a faithful Rust port: inspect the pinned upstream symbols and community
 changes, preserve observable ordering and arithmetic, and compare reference
@@ -10,7 +10,7 @@ assets outside version control and never write into the game installation.
 
 Claude Opus, in the main session, owns milestone selection, compatibility
 decisions, task boundaries and review of final submissions. It keeps the live
-state in the supervisor handoff (`.deepseek/HANDOFF.md`, ignored) and rewrites
+state in the supervisor handoff (`.handoff/HANDOFF.md`, ignored) and rewrites
 that file at the end of each session. Work is delegated as follows:
 
 - Replay-divergence hunts and client porting that need the session's context go
@@ -25,8 +25,6 @@ that file at the end of each session. Work is delegated as follows:
 - Run at most about five build-heavy agents while a gate runs (six otherwise).
   Give writers disjoint files. Agents run focused checks only; the supervisor
   runs the full gate.
-- The DeepSeek worker tooling (`tools/deepseek_agent.py`, docs/DEEPSEEK_AGENTS.md)
-  remains available but is not the default.
 
 Agents get the objective, exact reference files, owned files, toolchain commands
 and acceptance checks. They report missing tooling instead of installing
