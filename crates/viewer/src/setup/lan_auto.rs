@@ -51,6 +51,14 @@
 //! restriction, each slot's money on the first frame and the commands each
 //! slot's player executed (the CRC messages aside).
 //!
+//! `--lan-surrender-at FRAME` surrenders (the quit menu's Surrender,
+//! `lan_game::surrender`) on the first frame at or after FRAME, so a game
+//! against an idle player ends on its own: the surrender defeats us, the
+//! end-game timer runs out and the game ends. `--lan-auto-direct` goes
+//! through the lobby's Direct Connect instead of the game list: the host
+//! presses Host there, the joiner (`--lan-auto-direct A.B.C.D`) types the
+//! host's address and presses Join.
+//!
 //! Rejoin (not in retail): `--lan-auto-hang-at FRAME` freezes the logic
 //! thread before that frame and says so on stderr (`hanging at frame`),
 //! for a script to kill the process there as a crash would.
@@ -121,6 +129,11 @@ pub struct AutoArgs {
     pub observer: bool,
     /// `--lan-auto-humans`: the humans the host waits for before Start.
     pub humans: Option<u32>,
+    /// `--lan-surrender-at`: surrender on the first frame at or after it.
+    pub surrender_at: Option<u32>,
+    /// `--lan-auto-direct [A.B.C.D]`: go through direct connect; the
+    /// joiner's value is the host's address.
+    pub direct: Option<Option<std::net::Ipv4Addr>>,
 }
 
 /// No automation.
@@ -139,6 +152,8 @@ const NO_AUTO: AutoArgs = AutoArgs {
     superweapons: false,
     observer: false,
     humans: None,
+    surrender_at: None,
+    direct: None,
 };
 
 static AUTO: Mutex<AutoArgs> = Mutex::new(NO_AUTO);
@@ -286,6 +301,23 @@ pub fn parse_arg(args: &[String], i: usize) -> Result<Option<usize>, String> {
             auto.humans = Some(number("a player count")?);
             Ok(Some(2))
         }
+        "--lan-surrender-at" => {
+            auto.surrender_at = Some(number("a frame")?);
+            Ok(Some(2))
+        }
+        "--lan-auto-direct" => {
+            // An optional address: the host to join.
+            match args.get(i + 1).and_then(|v| v.parse().ok()) {
+                Some(ip) => {
+                    auto.direct = Some(Some(ip));
+                    Ok(Some(2))
+                }
+                None => {
+                    auto.direct = Some(None);
+                    Ok(Some(1))
+                }
+            }
+        }
         "--lan-auto-map" => {
             auto.map = Some(value("part of a map name")?);
             Ok(Some(2))
@@ -394,6 +426,43 @@ impl Setup {
                 };
                 self.lan.auto.opened = self.in_lan_lobby();
                 action
+            }
+            // `--lan-auto-direct`: the lobby's Direct Connect, then the
+            // direct connect screen's Host, or the address and Join.
+            Screen::Lan(LanScreen::Lobby)
+                if !self.lan.auto.asked && args.direct.is_some() && role != Role::Rejoin =>
+            {
+                self.lan.auto.last_press = ticks;
+                eprintln!("lan-auto: lobby -> direct connect");
+                let action = self.press(super::REJOIN_BUTTON);
+                if self.screen != Screen::Lan(LanScreen::DirectConnect) {
+                    self.lan_click(LanScreen::Lobby, super::REJOIN_BUTTON, None);
+                }
+                action
+            }
+            Screen::Lan(LanScreen::DirectConnect) => {
+                if self.lan.auto.asked && ticks <= self.lan.auto.last_press + START_RETRY {
+                    return None;
+                }
+                self.lan.auto.last_press = ticks;
+                self.lan.auto.asked = true;
+                // A failed join's message box would take the press.
+                self.message = None;
+                match (role, args.direct.flatten()) {
+                    (Role::Host, _) => {
+                        eprintln!("lan-auto: hosting a direct connect game");
+                        self.press("ButtonHost")
+                    }
+                    (_, Some(ip)) => {
+                        eprintln!("lan-auto: joining {ip} directly");
+                        self.lan.ip_entry.set_text(&ip.to_string());
+                        self.press("ButtonJoin")
+                    }
+                    (_, None) => {
+                        eprintln!("lan-auto: --lan-auto-direct needs the host's address to join");
+                        None
+                    }
+                }
             }
             Screen::Lan(LanScreen::Lobby) if !self.lan.auto.asked => match role {
                 Role::Host => {
@@ -700,6 +769,8 @@ pub struct GameDriver {
     /// slot's player and money.
     logic_restriction: Option<u16>,
     slot_money: Option<Vec<(usize, usize, u32)>>,
+    /// The frame `--lan-surrender-at` surrendered on.
+    surrendered: Option<u32>,
 }
 
 impl GameDriver {
@@ -751,6 +822,7 @@ impl GameDriver {
             superweapon_restriction: start.game.superweapon_restriction,
             logic_restriction: None,
             slot_money: None,
+            surrendered: None,
         })
     }
 
@@ -817,6 +889,14 @@ impl GameDriver {
                 "lan-auto: frame {frame} after {:.0}s",
                 self.started.elapsed().as_secs_f64()
             );
+        }
+        if let (Some(at), None) = (self.args.surrender_at, self.surrendered) {
+            if frame >= at {
+                // The quit menu's Surrender, once.
+                let ordered = iron_dunes_tools::lan_game::surrender(live);
+                eprintln!("lan-auto: surrender at frame {frame} (ordered {ordered})");
+                self.surrendered = Some(frame);
+            }
         }
         if let (Some(chat), false) = (&self.args.chat, self.chat_sent) {
             if frame >= GAME_CHAT_FRAME {
@@ -925,6 +1005,9 @@ impl GameDriver {
         let _ = writeln!(out, "wall_secs {:.1}", self.started.elapsed().as_secs_f64());
         let _ = writeln!(out, "outcome {outcome}");
         let _ = writeln!(out, "net_profile {:?}", self.profile);
+        if let Some(frame) = self.surrendered {
+            let _ = writeln!(out, "surrendered {frame}");
+        }
         for line in &self.net_events {
             let _ = writeln!(out, "net_event {line}");
         }
@@ -1080,6 +1163,27 @@ mod tests {
         assert!(parse_arg(&bad, 0).is_err());
         let bad = ["--lan-auto-ai".to_owned(), "brutal".to_owned()];
         assert!(parse_arg(&bad, 0).is_err());
+        let more: Vec<String> = [
+            "--lan-surrender-at",
+            "4000",
+            "--lan-auto-direct",
+            "10.0.0.2",
+            "--lan-auto-direct",
+            "--lan-max-frames",
+        ]
+        .map(String::from)
+        .to_vec();
+        assert_eq!(parse_arg(&more, 0), Ok(Some(2)));
+        assert_eq!(parse_arg(&more, 2), Ok(Some(2)));
+        assert_eq!(
+            auto_args().direct,
+            Some(Some(std::net::Ipv4Addr::new(10, 0, 0, 2)))
+        );
+        // Without an address (the host's) the flag stands alone.
+        assert_eq!(parse_arg(&more, 4), Ok(Some(1)));
+        let a = auto_args();
+        assert_eq!(a.direct, Some(None));
+        assert_eq!(a.surrender_at, Some(4000));
         // The flags are process-wide; other tests run without them.
         *AUTO.lock().unwrap() = NO_AUTO;
     }

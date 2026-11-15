@@ -55,6 +55,12 @@
 #   join before it gives its seat up, e.g. "Tournament Island". The
 #   observer's report must match the host's CRCs, slots and decided frame,
 #   and no report may show a command executed for the observer's slot.
+#   LAN_SURRENDER_AT=frame: the joiner surrenders at that frame
+#   (--lan-surrender-at), so the game ends in its defeat and the host's
+#   victory.
+#   LAN_DIRECT=1: both viewers send no broadcasts (--lan-no-broadcast) and
+#   meet through Direct Connect (--lan-auto-direct): the host hosts there
+#   and the joiner joins 127.0.0.1 by address.
 #
 #   LAN_OBSERVER=1 LAN_CASH=50000 LAN_SUPERWEAPONS=1 \
 #     tools/lan_two_viewers.sh target/lan-obs 6000 "Tournament Island"
@@ -77,6 +83,7 @@ SPEED=${LAN_SPEED:-4}; TIMEOUT=${LAN_TIMEOUT:-1800}
 AI=${LAN_AI:-none}; CHAT=${LAN_CHAT:-gl hf}
 KILL_AT=${LAN_KILL_JOIN_AT:-}; RETAIL=${LAN_RETAIL:-0}
 CASH=${LAN_CASH:-}; SUPERWEAPONS=${LAN_SUPERWEAPONS:-0}; OBSERVER=${LAN_OBSERVER:-0}
+SURRENDER_AT=${LAN_SURRENDER_AT:-}; DIRECT=${LAN_DIRECT:-0}
 ROLES=(host join); [ "$OBSERVER" != 0 ] && ROLES+=(obs)
 if [ -n "$KILL_AT" ] && [ "$RETAIL" != 0 ]; then
   echo "LAN_KILL_JOIN_AT needs the enhanced profile (rejoin); unset LAN_RETAIL"; exit 1
@@ -109,6 +116,11 @@ run() { # tag (host or join) auto-role ip name bot-level [more flags]
   [ "$tag" = host ] && [ "$OBSERVER" != 0 ] && extra+=(--lan-auto-humans 3)
   [ "$tag" = obs ] && extra+=(--lan-auto-observer)
   [ "$RETAIL" != 0 ] && extra+=(--lan-retail)
+  [ "$tag" = join ] && [ -n "$SURRENDER_AT" ] && extra+=(--lan-surrender-at "$SURRENDER_AT")
+  if [ "$DIRECT" != 0 ]; then
+    extra+=(--lan-no-broadcast --lan-auto-direct)
+    [ "$tag" != host ] && extra+=(127.0.0.1)
+  fi
   IRON_DUNES_CONFIG_DIR="$OUT/config-$tag" \
   timeout -k 10 "$TIMEOUT" "${WRAP[@]}" "$BIN" play --no-audio --no-music \
     --lan-loopback --lan-ip "$ip" --lan-name "$name" --lan-window 640x400 \

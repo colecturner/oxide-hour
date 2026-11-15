@@ -5,6 +5,7 @@
 pub mod bot;
 pub mod client_map;
 pub mod headless;
+pub mod lan_doctor;
 pub mod lan_game;
 pub mod lan_recovery;
 pub mod logic_snapshot;

@@ -38,11 +38,20 @@
 //! `LANPreferences`, beside `Options.ini`), else the machine name, and an
 //! edited name is written back there when the lobby closes.
 //!
-//! Not ported: direct connect, GameSpy (`ButtonOnline`) and the user-map
-//! radio button.
+//! `ButtonDirectConnect` opens direct connect ([`lan_direct`]), or reads
+//! "Rejoin last game" while a game this viewer died in is still on record.
+//!
+//! Not in retail: typing `/doctor` in the lobby's chat runs the LAN doctor
+//! ([`iron_dunes_tools::lan_doctor`]) into the chat, and a lobby that has
+//! heard no game and no player for [`NO_HOST_HINT_AFTER`] suggests the
+//! doctor and direct connect.
+//!
+//! Not ported: GameSpy (`ButtonOnline`) and the user-map radio button.
 
 #[path = "lan_auto.rs"]
 pub(crate) mod lan_auto;
+#[path = "lan_direct.rs"]
+pub(crate) mod lan_direct;
 #[path = "lan_rejoin.rs"]
 pub(crate) mod lan_rejoin;
 
@@ -85,6 +94,8 @@ pub enum LanScreen {
     /// `LanMapSelectMenu.wnd` over the game options: the skirmish map
     /// select's layout and list (the two `.wnd`s have the same gadgets).
     MapSelect,
+    /// `NetworkDirectConnect.wnd` ([`lan_direct`]).
+    DirectConnect,
 }
 
 /// The command line's LAN settings.
@@ -100,6 +111,9 @@ pub struct LanArgs {
     /// `--lan-retail`: advertise no capabilities, so every game plays
     /// retail's exact network profile without rejoin.
     pub retail: bool,
+    /// `--lan-no-broadcast` (a test knob): the lobby sends no broadcasts,
+    /// as on a network that drops them; only direct connect then works.
+    pub no_broadcast: bool,
 }
 
 const NO_LAN_ARGS: LanArgs = LanArgs {
@@ -107,6 +121,7 @@ const NO_LAN_ARGS: LanArgs = LanArgs {
     ip: 0,
     loopback: false,
     retail: false,
+    no_broadcast: false,
 };
 
 static LAN_ARGS: Mutex<LanArgs> = Mutex::new(NO_LAN_ARGS);
@@ -126,6 +141,10 @@ pub fn parse_arg(args: &[String], i: usize) -> Result<Option<usize>, String> {
         }
         "--lan-retail" => {
             lan.retail = true;
+            Ok(Some(1))
+        }
+        "--lan-no-broadcast" => {
+            lan.no_broadcast = true;
             Ok(Some(1))
         }
         "--lan-name" => {
@@ -295,6 +314,16 @@ pub struct LanShell {
     /// `LanLobbyMenu.cpp`'s `defaultName`: the name the lobby opened
     /// with, which an emptied box falls back on.
     default_name: Vec<u16>,
+    /// `NetworkDirectConnect.wnd`.
+    direct: Option<Layout>,
+    /// `ComboboxRemoteIP`'s typed address.
+    ip_entry: ChatEntry,
+    /// `Network.ini`'s remembered direct connect addresses.
+    remote_ips: Vec<String>,
+    /// When the lobby opened, for the no-host hint ([`NO_HOST_HINT_AFTER`]).
+    lobby_since: Option<Instant>,
+    /// The no-host hint has been given in this lobby.
+    no_host_told: bool,
     /// `--lan-auto`'s progress through the screens.
     auto: lan_auto::AutoState,
     /// A recent record of a game this viewer died in, which the lobby
@@ -304,9 +333,15 @@ pub struct LanShell {
     profile_line: Option<String>,
 }
 
-/// The lobby's `ButtonDirectConnect`, which direct connect (not ported)
-/// leaves spare: it rejoins the last game when one is on record.
+/// The lobby's `ButtonDirectConnect`: direct connect ([`lan_direct`]),
+/// except while a recent record of a game this viewer died in is offered
+/// (at most [`lan_rejoin::RECENT`] after it), when it reads "Rejoin last
+/// game" and rejoins that game.
 const REJOIN_BUTTON: &str = "ButtonDirectConnect";
+
+/// Not in retail: how long the lobby may list no game, with no other
+/// player heard either, before it suggests the doctor and direct connect.
+pub const NO_HOST_HINT_AFTER: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// `lan_checksums` as the lobby computed them, for the game's rejoin
 /// service (`LanGameOptions::build_checksums`).
@@ -627,6 +662,7 @@ impl Setup {
             LanScreen::Lobby => self.lan.lobby.as_ref(),
             LanScreen::GameOptions => self.lan.options.as_ref(),
             LanScreen::MapSelect => self.map_select.as_ref(),
+            LanScreen::DirectConnect => self.lan.direct.as_ref(),
         }
     }
 
@@ -636,6 +672,7 @@ impl Setup {
             LanScreen::Lobby => self.lan.lobby.as_mut(),
             LanScreen::GameOptions => self.lan.options.as_mut(),
             LanScreen::MapSelect => self.map_select.as_mut(),
+            LanScreen::DirectConnect => self.lan.direct.as_mut(),
         }
     }
 
@@ -666,12 +703,9 @@ impl Setup {
         };
         self.lan.lobby = Layout::load(fs, images, text, b"Window\\Menus\\LanLobbyMenu.wnd");
         self.lan.options = Layout::load(fs, images, text, b"Window\\Menus\\LanGameOptionsMenu.wnd");
+        self.lan.direct =
+            Layout::load(fs, images, text, b"Window\\Menus\\NetworkDirectConnect.wnd");
         self.lan.cache = Some(LanMapCache::load(fs));
-        if let Some(lobby) = &mut self.lan.lobby {
-            if let Some(s) = lobby.state_of("ButtonDirectConnect") {
-                s.disabled = true;
-            }
-        }
         if let (Some(src), Some(dst)) = (&self.options, &mut self.lan.options) {
             let mut names = vec!["ComboBoxStartingCash".to_owned()];
             for slot in 0..MAX_SLOTS {
@@ -726,7 +760,9 @@ impl Setup {
             } else {
                 defaults.bind_ip
             },
-            broadcast_addrs: if args.loopback {
+            broadcast_addrs: if args.no_broadcast {
+                Vec::new()
+            } else if args.loopback {
                 (1..=8).map(|n| 0x7F00_0000 | n).collect()
             } else {
                 defaults.broadcast_addrs.clone()
@@ -798,6 +834,8 @@ impl Setup {
                 self.lan.default_name = default_name;
                 self.lan.name_focus = false;
                 self.lan.name_edited = false;
+                self.lan.lobby_since = Some(Instant::now());
+                self.lan.no_host_told = false;
                 self.lan.api = Some(api);
                 self.lan.chat.clear();
                 self.lan.profile_line = None;
@@ -919,6 +957,76 @@ impl Setup {
         self.lan_events(events);
     }
 
+    /// Not in retail: the LAN doctor's checks
+    /// ([`iron_dunes_tools::lan_doctor`]) as lines in the lobby's chat,
+    /// with what this lobby has heard. The lobby holds UDP 8086, so the
+    /// broadcast probes are left to `iron-dunes-tools lan-doctor`.
+    fn lan_doctor(&mut self) {
+        use iron_dunes_tools::lan_doctor::{run, DoctorOptions, Level};
+        let Some(api) = &self.lan.api else { return };
+        let local = api.local_ip();
+        let options = DoctorOptions {
+            lobby_port: api.config().lobby_port,
+            lobby_open: true,
+            advertised: Some(std::net::Ipv4Addr::from(local)),
+            ..DoctorOptions::default()
+        };
+        let others = api.lobby_players().iter().filter(|p| p.ip != local).count();
+        let games = api.games().count();
+        let broadcasts = api.config().broadcast_addrs.len();
+        let report = run(&options);
+        self.lan_chat("LAN doctor:".to_owned(), SYSTEM_COLOUR);
+        for finding in &report.findings {
+            let colour = match finding.level {
+                Level::Warn | Level::Fail => ERROR_COLOUR,
+                Level::Ok | Level::Info => SYSTEM_COLOUR,
+            };
+            eprintln!("lan doctor: [{}] {}", finding.level, finding.text);
+            self.lan_chat(finding.text.clone(), colour);
+        }
+        let heard = if broadcasts == 0 {
+            "This lobby sends no broadcasts (--lan-no-broadcast): use Direct Connect.".to_owned()
+        } else if others == 0 && games == 0 {
+            "This lobby has heard no other player: broadcast from them does not arrive. \
+             For the full probe, close the lobby and run iron-dunes-tools lan-doctor."
+                .to_owned()
+        } else {
+            format!("This lobby has heard {others} other players and {games} games.")
+        };
+        eprintln!("lan doctor: {heard}");
+        self.lan_chat(heard, SYSTEM_COLOUR);
+    }
+
+    /// Not in retail: [`NO_HOST_HINT_AFTER`] in the lobby with no game
+    /// and no other player heard suggests the doctor and direct connect,
+    /// once per lobby.
+    fn lan_no_host_hint(&mut self) {
+        if self.lan.no_host_told || self.screen != Screen::Lan(LanScreen::Lobby) {
+            return;
+        }
+        let Some(api) = &self.lan.api else { return };
+        if !self
+            .lan
+            .lobby_since
+            .is_some_and(|t| t.elapsed() >= NO_HOST_HINT_AFTER)
+        {
+            return;
+        }
+        let local = api.local_ip();
+        if api.games().count() > 0 || api.lobby_players().iter().any(|p| p.ip != local) {
+            return;
+        }
+        self.lan.no_host_told = true;
+        let line = format!(
+            "No game or player seen for {} s. If a friend is hosting, broadcast between you may \
+             be blocked: type /doctor here for a network check, or both use Direct Connect \
+             (the host presses Host, you type the host's address and press Join).",
+            NO_HOST_HINT_AFTER.as_secs()
+        );
+        eprintln!("lan: {line}");
+        self.lan_chat(line, ERROR_COLOUR);
+    }
+
     fn lan_chat(&mut self, line: String, colour: [u8; 4]) {
         self.lan.chat.push((line, colour));
         let excess = self.lan.chat.len().saturating_sub(CHAT_LINES);
@@ -941,6 +1049,7 @@ impl Setup {
         }
         let events = self.lan.api.as_mut()?.update(now_ms());
         let action = self.lan_events(events);
+        self.lan_no_host_hint();
         self.lan_profile_line();
         self.sync();
         action
@@ -1231,7 +1340,15 @@ impl Setup {
                     }
                 }
             }
-            (LanScreen::Lobby, REJOIN_BUTTON) => return self.lan_rejoin(),
+            (LanScreen::Lobby, REJOIN_BUTTON) => {
+                if self.lan.rejoin.is_some() {
+                    return self.lan_rejoin();
+                }
+                self.lan_lobby_shutdown();
+                self.open_direct_connect();
+                return None;
+            }
+            (LanScreen::DirectConnect, name) => return self.direct_click(name),
             (LanScreen::Lobby, "TextEntryPlayerName") => {
                 self.lan.name_focus = true;
                 return None;
@@ -1310,6 +1427,12 @@ impl Setup {
     /// `GCM_SELECTED` on the game options: `handleColorSelection`,
     /// `handlePlayerTemplateSelection` and `handleTeamSelection`.
     pub(super) fn lan_combo_selected(&mut self, name: &str, item: usize, value: Option<i32>) {
+        if self.screen == Screen::Lan(LanScreen::DirectConnect) {
+            if name == "ComboboxRemoteIP" {
+                self.direct_combo_selected(item);
+            }
+            return;
+        }
         let value = value.unwrap_or(item as i32);
         let slot_of = |prefix: &str| {
             name.strip_prefix(prefix)
@@ -1433,6 +1556,11 @@ impl Setup {
         let Some(line) = self.lan.entry.take_line() else {
             return;
         };
+        // Not in retail: `/doctor` runs the LAN doctor instead of chatting.
+        if String::from_utf16_lossy(&line).eq_ignore_ascii_case("/doctor") {
+            self.lan_doctor();
+            return;
+        }
         let Some(api) = self.lan.api.as_mut() else {
             return;
         };
@@ -1450,10 +1578,15 @@ impl Setup {
         }
         if !matches!(
             self.screen,
-            Screen::Lan(LanScreen::Lobby | LanScreen::GameOptions)
+            Screen::Lan(LanScreen::Lobby | LanScreen::GameOptions | LanScreen::DirectConnect)
         ) || self.lan.api.is_none()
         {
             return false;
+        }
+        if self.screen == Screen::Lan(LanScreen::DirectConnect) {
+            let took = self.direct_key(key, text);
+            self.sync();
+            return took;
         }
         if self.lan.name_focus && self.screen == Screen::Lan(LanScreen::Lobby) {
             return match entry_key(&mut self.lan.name_entry, key, text) {
@@ -1501,6 +1634,7 @@ impl Setup {
         match screen {
             LanScreen::Multi => self.screen = Screen::Main { single: false },
             LanScreen::Lobby => self.leave_lan(),
+            LanScreen::DirectConnect => self.direct_back(),
             LanScreen::GameOptions => {
                 if let Some(api) = self.lan.api.as_mut() {
                     api.request_game_leave(now_ms());
@@ -1529,6 +1663,7 @@ impl Setup {
         match self.screen {
             Screen::Lan(LanScreen::Lobby) => self.sync_lan_lobby(),
             Screen::Lan(LanScreen::GameOptions) => self.sync_lan_options(),
+            Screen::Lan(LanScreen::DirectConnect) => self.sync_direct(),
             _ => {}
         }
     }
@@ -1558,7 +1693,9 @@ impl Setup {
             s.text = Some(entry);
         }
         if let Some(s) = l.state_of(REJOIN_BUTTON) {
-            s.disabled = !rejoin;
+            // The layout's own label ("Direct Connect") unless a rejoin
+            // is offered.
+            s.disabled = false;
             s.text = rejoin.then(|| "Rejoin last game".to_owned());
         }
         if let Some(s) = l.state_of("ListboxGames") {

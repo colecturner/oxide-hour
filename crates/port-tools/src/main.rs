@@ -17,6 +17,7 @@ Usage:
   iron-dunes-tools replay <replay.rep> [--crc-dump <dir>] [--rng-log <file>] [--until <frame>]
   iron-dunes-tools lan-selftest [frames] [--perturb <peer 0|1> <frame>] [--surrender <peer 0|1> <frame>]
   iron-dunes-tools lan-soak [frames] [--humans 2-4] [--profile retail|enhanced] [--report <file>]
+  iron-dunes-tools lan-doctor [--lan-ip A.B.C.D] [--listen <seconds>]
   (IRON_DUNES_INSTALL names the game; --until is inclusive)
 
 big-read and vfs-read write raw stored bytes to stdout; redirect them to a file.
@@ -31,7 +32,12 @@ lockstep and compares their CRCs and commands (default 10000 frames);
 --surrender has that peer surrender on that frame, which ends the game.
 lan-soak runs bot-driven human peers and brutal computers (four players)
 over a lossy simulated link, for each network profile (default 30000
-frames, both profiles), and reports sync, stalls and frame rate.";
+frames, both profiles), and reports sync, stalls and frame rate.
+lan-doctor checks what a LAN game needs from this machine: the IPv4
+interfaces, the address the lobby advertises, UDP 8086 and 8088, a broadcast
+probe and a short lobby that lists every other lobby it hears (default 3 s),
+and prints a firewall hint; it fails when a port is taken or no address
+is found. Run it with no lobby or game open.";
 
 fn open_vfs(args: &[std::ffi::OsString], base: usize) -> std::io::Result<FileSystem> {
     let base = args.get(base).map(std::path::Path::new);
@@ -236,6 +242,28 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             uses.sort_by_key(|&(module, count)| (std::cmp::Reverse(*count), module));
             for ((module, data), count) in uses {
                 writeln!(stdout, "unported\t{count}\t{module}\t{data}")?;
+            }
+        }
+        Some("lan-doctor") => {
+            use iron_dunes_tools::lan_doctor::{run, DoctorOptions, Level};
+            let mut options = DoctorOptions::default();
+            let mut rest = args[1..].iter().map(|a| a.to_str().unwrap_or(""));
+            while let Some(arg) = rest.next() {
+                match arg {
+                    "--lan-ip" => options.advertised = Some(rest.next().ok_or(USAGE)?.parse()?),
+                    "--listen" => {
+                        let secs: f64 = rest.next().ok_or(USAGE)?.parse()?;
+                        options.listen = std::time::Duration::from_secs_f64(secs.clamp(0.2, 60.0));
+                    }
+                    _ => return Err(USAGE.into()),
+                }
+            }
+            let report = run(&options);
+            for line in report.lines() {
+                writeln!(stdout, "{line}")?;
+            }
+            if report.findings.iter().any(|f| f.level == Level::Fail) {
+                return Err("lan-doctor found a problem".into());
             }
         }
         Some("lan-selftest") => {

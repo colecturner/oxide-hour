@@ -21,8 +21,10 @@
 #   LAN_HEADLESS=0 shows the windows on the desktop; by default each viewer
 #   runs inside its own headless cage compositor (wine through cage's
 #   Xwayland) when cage is installed.
-#   LAN_SPEED, LAN_TIMEOUT, LAN_BOT_HOST, LAN_BOT_JOIN as in
-#   tools/lan_two_viewers.sh.
+#   LAN_SPEED, LAN_TIMEOUT, LAN_BOT_HOST, LAN_BOT_JOIN, LAN_SURRENDER_AT
+#   (the joiner surrenders at that frame, so the game ends on its own) and
+#   LAN_DIRECT=1 (no broadcasts; the two meet through Direct Connect) as
+#   in tools/lan_two_viewers.sh.
 # Both builds must come from the same simulation source, or the lobby
 # refuses the join on the exe CRC.
 set -u
@@ -68,7 +70,8 @@ HEAD=$(git rev-parse HEAD 2>/dev/null)
 if [ -n "$HEAD" ]; then
   lc=$(grep -a -o -m1 "$HEAD\(-dirty-[0-9a-f]\{8\}\)\?" "$BIN" | head -1)
   wc=$(grep -a -o -m1 "$HEAD\(-dirty-[0-9a-f]\{8\}\)\?" "$EXE" | head -1)
-  echo "build commit: linux $lc, windows $wc"
+  # A binary that never prints build_identity may drop the string.
+  echo "build commit: linux ${lc:-(not embedded)}, windows ${wc:-(not embedded)}"
 fi
 echo "sim source: linux $lid, windows $wid"
 [ -n "$lid" ] && [ "$lid" = "$wid" ] || { echo "BUILDS DIFFER: rebuild both from the same tree"; exit 1; }
@@ -93,11 +96,22 @@ WRAP=()
 if [ "${LAN_HEADLESS:-1}" != 0 ] && command -v cage > /dev/null; then
   WRAP=(env WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER_ALLOW_SOFTWARE=1 cage --)
 fi
+SURRENDER_AT=${LAN_SURRENDER_AT:-}; DIRECT=${LAN_DIRECT:-0}
+extra_flags() { # role: the flags LAN_SURRENDER_AT and LAN_DIRECT add
+  EXTRA=()
+  [ "$1" = join ] && [ -n "$SURRENDER_AT" ] && EXTRA+=(--lan-surrender-at "$SURRENDER_AT")
+  if [ "$DIRECT" != 0 ]; then
+    EXTRA+=(--lan-no-broadcast --lan-auto-direct)
+    [ "$1" = join ] && EXTRA+=(127.0.0.1)
+  fi
+  return 0
+}
 run_linux() { # role ip name bot-level
   local bot=(--lan-auto-bot "$4"); [ "$4" = none ] && bot=()
+  extra_flags "$1"
   timeout -k 10 "$TIMEOUT" "${WRAP[@]}" "$BIN" play --no-audio --no-music \
     --lan-loopback --lan-ip "$2" --lan-name "$3" --lan-window 640x400 \
-    --lan-auto "$1" "${bot[@]}" --lan-auto-map "$MAP" \
+    --lan-auto "$1" "${bot[@]}" "${EXTRA[@]}" --lan-auto-map "$MAP" \
     --lan-max-frames "$FRAMES" --lan-speed "$SPEED" --lan-report "$OUT/$1.report" \
     > "$OUT/$1.log" 2>&1
 }
@@ -106,13 +120,14 @@ run_wine() { # role ip name bot-level
     CARGO_TARGET_DIR=$WIN_TARGET
     . tools/windows/wine_env.sh
     local bot=(--lan-auto-bot "$4"); [ "$4" = none ] && bot=()
+    extra_flags "$1"
     cd "$OUT"
     # Run wineserver in the foreground of the cage session so the cage
     # exits when the viewer does, not when wine's helpers do.
     timeout -k 10 "$TIMEOUT" "${WRAP[@]}" sh -c 'wine "$@"; s=$?; wineserver -k; exit $s' wine \
       "$EXE" play --no-audio --no-music \
       --lan-loopback --lan-ip "$2" --lan-name "$3" --lan-window 640x400 \
-      --lan-auto "$1" "${bot[@]}" --lan-auto-map "$MAP" \
+      --lan-auto "$1" "${bot[@]}" "${EXTRA[@]}" --lan-auto-map "$MAP" \
       --lan-max-frames "$FRAMES" --lan-speed "$SPEED" \
       --lan-report "$(winpath "$OUT/$1.report")" \
       > "$OUT/$1.log" 2>&1
