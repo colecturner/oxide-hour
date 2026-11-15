@@ -2373,7 +2373,13 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
                 );
                 frame.ctx.frame
             });
-            if frame.ctx.frame < at + END_GRACE {
+            // A replay plays on to its recording's end: a multiplayer
+            // victory starts no end-game timer (only the scripts' and a CRC
+            // mismatch's `startEndGameTimer` do), and `stopPlayback`'s
+            // `MSG_CLEAR_GAME_DATA` ends it (`replay_over` above). Retail's
+            // score screen after 11-25-57 counts a unit Hulk loses at frame
+            // 7873, 147 frames after the game is decided.
+            if replay_end.is_some() || frame.ctx.frame < at + END_GRACE {
                 return Ok(true);
             }
             lock(&shared.status).grace_done = true;
@@ -2436,8 +2442,12 @@ fn run_replay_seat(
         hook: on_frame,
         recorded: Vec::new(),
     };
+    // Through the last record's frame and one more, so `on_frame` sees the
+    // frame after it: `readNextFrame` fails once that record is appended,
+    // and `stopPlayback`'s `MSG_CLEAR_GAME_DATA` ends the game there.
+    let last = replay.commands.iter().map(|c| c.frame).max().unwrap_or(0);
     let options = ReplayOptions {
-        frames: None,
+        frames: Some(last.saturating_add(2)),
         user_data_root: std::env::var_os("IRON_DUNES_REPLAY_CORPUS")
             .map(PathBuf::from)
             .filter(|root| root.join("Maps").is_dir()),
