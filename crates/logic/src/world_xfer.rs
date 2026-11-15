@@ -39,7 +39,7 @@ use crate::pathfind::layer::PathfindLayer;
 use crate::pathfind::zone::{ZoneBlock, ZoneManager};
 use crate::pathfind::{CellFlags, CellInfo, CellType, PathfindCell, Pathfinder};
 use crate::player::Relationship;
-use crate::sx::{sx_enum, sx_struct, Sx};
+use crate::sx::{sx_enum, sx_struct, Blank, Sx};
 use crate::team::Team;
 use crate::update::{SleepyUpdates, UpdateRef};
 use iron_dunes_core::name_key::NameKeyGenerator;
@@ -386,7 +386,33 @@ sx_struct!(Pathfinder {
     wall_pieces,
     wall_height,
     layers,
+    open_runs,
+    movement_memo,
 });
+
+/// The open list's cost runs and the search's movement memo are derived
+/// data of one search, and no search is running when a game is saved or
+/// loaded: they travel as nothing and start empty.
+impl Sx for crate::pathfind::OpenRuns {
+    fn sx(&mut self, _: &mut dyn Xfer) -> io::Result<()> {
+        Ok(())
+    }
+}
+impl Blank for crate::pathfind::OpenRuns {
+    fn blank() -> Self {
+        Self::default()
+    }
+}
+impl Sx for crate::pathfind::search::MovementMemo {
+    fn sx(&mut self, _: &mut dyn Xfer) -> io::Result<()> {
+        Ok(())
+    }
+}
+impl Blank for crate::pathfind::search::MovementMemo {
+    fn blank() -> Self {
+        Self::default()
+    }
+}
 
 /// `CHUNK_IronDunesWorld` version 1; see the module's documentation.
 pub(crate) fn xfer_world(
