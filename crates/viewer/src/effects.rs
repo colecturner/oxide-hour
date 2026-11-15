@@ -178,6 +178,9 @@ struct Tracked {
     /// Whether the drawable was fully obscured by the shroud last frame
     /// (`setFullyObscuredByShroud`'s comparison).
     tires_obscured: bool,
+    /// A missile's exhaust (`MissileAIUpdate::m_exhaustID`), and whether
+    /// it was made, since it is made once at ignition.
+    exhaust: (Option<u32>, bool),
 }
 
 /// Plays the effects of what the logic did.
@@ -674,6 +677,7 @@ impl Effects {
                 treads: None,
                 tires: Vec::new(),
                 tires_obscured: false,
+                exhaust: (None, false),
             });
             entry.seen = tick;
             let moved = entry.rows != rows;
@@ -683,6 +687,37 @@ impl Effects {
                 entry.weapon_set = (o.weapon_set.set, ctx.frame);
             }
             let hidden = o.contained_by.is_some();
+            // `MissileAIUpdate::doIgnitionState` attaches the firing
+            // weapon's `ProjectileExhaust` for the launcher's veterancy
+            // as it arms the missile; `doAttackState` tosses it once the
+            // fuel runs out.
+            if let Some(m) = o.modules.iter().find_map(|m| match &m.state {
+                ModuleState::Ai(ai) => ai.missile.as_deref(),
+                _ => None,
+            }) {
+                if m.is_armed && !entry.exhaust.1 {
+                    entry.exhaust.1 = true;
+                    let veterancy = list
+                        .find(m.launcher)
+                        .map_or(0, |l| list.objects[l].veterancy_level);
+                    entry.exhaust.0 = m
+                        .detonation_weapon
+                        .and_then(|w| ctx.weapons.get(w))
+                        .and_then(|w| w.projectile_exhausts.get(veterancy))
+                        .filter(|name| !name.is_empty())
+                        .and_then(|name| self.particles.find(name))
+                        .map(|template| {
+                            let sys = self.particles.create(template);
+                            self.particles.attach(sys, Attach::Object(o.id));
+                            sys
+                        });
+                }
+                if m.is_armed && ctx.frame >= m.fuel_expiration_date {
+                    if let Some(sys) = entry.exhaust.0.take() {
+                        self.particles.destroy(sys);
+                    }
+                }
+            }
             // Draw states whose particle systems change.
             if let Some(anim) = animator.object(o.id) {
                 if entry.states.len() != anim.modules.len() {
@@ -932,6 +967,10 @@ impl Effects {
         for id in gone {
             let t = self.tracked.remove(&id).expect("tracked");
             self.collapse_offsets.remove(&id);
+            // The exhaust goes with its missile (`~MissileAIUpdate`).
+            if let Some(sys) = t.exhaust.0 {
+                self.particles.destroy(sys);
+            }
             // `tossEmitters`.
             for &s in t.treads.iter().flatten().flatten().flatten() {
                 self.particles.destroy(s);
