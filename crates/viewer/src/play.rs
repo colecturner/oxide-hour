@@ -45,6 +45,7 @@ use crate::anim2d;
 use crate::context::{self, Click, Hint, Pending, MSG_DO_ATTACKMOVETO};
 use crate::controlbar::{self, Action, Bar, Hit, ImageLoader, Layout};
 use crate::cursor;
+use crate::diplomacy;
 use crate::endgame::{self, Outcome};
 use crate::generals;
 use crate::hud::{Hud, HudFrame, HudOverlay, HudTexture};
@@ -380,6 +381,9 @@ struct Snapshot {
     laser: Option<[f32; 2]>,
     /// The human's rank, purchase window and shortcuts.
     generals: Option<generals::Generals>,
+    /// `PopulateInGameDiplomacyPopup`'s rows; empty in a mission, which
+    /// shows the briefing list instead.
+    diplomacy: Vec<diplomacy::Row>,
     /// Where `VIEW_COMMAND_CENTER` looks (`viewCommandCenter`).
     home: Option<[f32; 2]>,
     /// The human's hero for `SELECT_HERO` (`iNeedAHero`), or its
@@ -797,6 +801,8 @@ struct Loaders {
     radar_shroud: radar::RadarShroudState,
     /// The radar's objects as last drawn, and the refresh that drew them.
     radar_overlay: Option<(u32, crate::hud::HudTexture)>,
+    /// `TheGameInfo`'s slots, for the player list; empty in a mission.
+    slots: Vec<iron_dunes_formats::game_info::GameSlot>,
 }
 
 /// `OBJECT_STATUS_STEALTHED`, `_DETECTED`, `_IS_CARBOMB` and `_DISGUISED`.
@@ -1346,6 +1352,7 @@ fn snapshot(
         defeated,
         laser: loaders.scene.laser_spot(),
         generals,
+        diplomacy: diplomacy_rows(ctx, names, &loaders.slots, &loaders.text),
         events: Vec::new(),
         hint: Hint::Nothing,
         has_radar,
@@ -1449,6 +1456,70 @@ pub(crate) fn machine_name() -> Option<String> {
 
 fn player_name(names: &[String], player: usize) -> String {
     names.get(player).cloned().unwrap_or_default()
+}
+
+/// `PopulateInGameDiplomacyPopup`: a row per occupied slot, its player
+/// found by its `player<n>` name key. Every slot of a replay or a skirmish
+/// is in the game (`isInGame`: a computer, or the skirmish's human).
+fn diplomacy_rows(
+    ctx: &NewObjectContext<'_>,
+    names: &[String],
+    slots: &[iron_dunes_formats::game_info::GameSlot],
+    text: &generals::Text,
+) -> Vec<diplomacy::Row> {
+    let mut rows = Vec::new();
+    for (slot_num, slot) in slots.iter().enumerate().take(diplomacy::MAX_SLOTS) {
+        if !slot.is_occupied() {
+            continue;
+        }
+        let wanted = format!("player{slot_num}");
+        let Some((index, p)) = ctx
+            .players
+            .players
+            .iter()
+            .enumerate()
+            .take(ctx.players.player_count)
+            .find(|(_, p)| ctx.name_keys.key_to_name(p.name_key) == Some(wanted.as_bytes()))
+        else {
+            continue;
+        };
+        let alive = !ctx.players.is_defeated.get(index).copied().unwrap_or(false);
+        let side = if slot.orig_player_template
+            == iron_dunes_formats::game_info::PLAYERTEMPLATE_OBSERVER
+        {
+            text.fetch_shown(b"GUI:Observer")
+        } else if slot.player_template < 0 && p.template.is_none() {
+            text.fetch_shown(b"GUI:Random")
+        } else {
+            p.template
+                .and_then(|t| ctx.player_templates.templates.get(t))
+                .and_then(|t| t.display_name.as_deref())
+                .map(|l| text.fetch_shown(l))
+                .unwrap_or_default()
+        };
+        let team = if slot.is_ai() && slot.team_number == -1 {
+            text.fetch_shown(b"Team:AI")
+        } else {
+            text.fetch_shown(format!("Team:{}", slot.team_number + 1).as_bytes())
+        };
+        let (status, status_colour) = if alive {
+            ("GUI:PlayerAlive", diplomacy::ALIVE)
+        } else if p.observer {
+            ("GUI:PlayerObserver", diplomacy::OBSERVER)
+        } else {
+            ("GUI:PlayerDead", diplomacy::DEAD)
+        };
+        let c = p.color;
+        rows.push(diplomacy::Row {
+            name: player_name(names, index),
+            side,
+            team,
+            colour: [(c >> 16) as u8, (c >> 8) as u8, c as u8, 255],
+            status: text.fetch_shown(status.as_bytes()),
+            status_colour,
+        });
+    }
+    rows
 }
 
 /// `grabMultiPlayerInfo`'s players: each `player<n>` slot's score, name,
@@ -2011,6 +2082,7 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
         campaign: args.campaign.is_some(),
         radar_shroud: radar::RadarShroudState::default(),
         radar_overlay: None,
+        slots: Vec::new(),
     };
     *lock(&shared.campaign) = args.campaign.clone();
     if args.campaign.is_some() {
@@ -2061,11 +2133,20 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
     };
     // `RecorderClass::stopPlayback`: once the recording's last command is
     // played, `MSG_CLEAR_GAME_DATA` ends the game on its score screen.
-    let replay_end = args.replay.as_ref().and_then(|path| {
+    let replay = args.replay.as_ref().and_then(|path| {
         let bytes = std::fs::read(path).ok()?;
-        let replay = iron_dunes_formats::replay::parse_replay_strict(&bytes).ok()?;
-        replay.commands.iter().map(|c| c.frame).max()
+        iron_dunes_formats::replay::parse_replay_strict(&bytes).ok()
     });
+    let replay_end = replay
+        .as_ref()
+        .and_then(|r| r.commands.iter().map(|c| c.frame).max());
+    // `TheGameInfo`: the recording's, or the shell's skirmish.
+    if let Some(info) = replay.as_ref().and_then(|r| r.header.game_info.as_ref()) {
+        loaders.slots = info.slots.to_vec();
+    } else if let Some(game) = &args.skirmish {
+        loaders.slots = game.game_info.slots.to_vec();
+    }
+    drop(replay);
     let mut on_frame = |frame: &mut LiveFrame<'_, '_>| {
         // A LAN desync recovery replaced the logic: rebuild the client's
         // state derived from the old one, as retail's load rebuilds the
@@ -3104,6 +3185,8 @@ struct App {
     context_log: Vec<context::Event>,
     /// The general's window and shortcut bar (`generals.rs`).
     generals: generals::Ui,
+    /// The player list (`diplomacy.rs`).
+    diplomacy: diplomacy::Ui,
     /// `--generals-shot`: the frame, and whether the click went and the
     /// picture was asked for.
     generals_shot: Option<(u32, bool, bool)>,
@@ -4740,6 +4823,14 @@ impl App {
             self.press_generals(hit);
             return;
         }
+        if let Some(hit) = self.diplomacy.hit(px) {
+            // `DiplomacySystem`'s `ButtonHide`: `HideDiplomacy`.
+            if hit == diplomacy::Hit::Hide {
+                self.ui_sound("GUIClick");
+                self.diplomacy.hide();
+            }
+            return;
+        }
         if let Some(name) = self.chrome_button(px) {
             // `ControlBarSystem`'s `GBM_SELECTED` for the bar's small
             // buttons: the options one `ToggleQuitMenu`s.
@@ -4747,6 +4838,10 @@ impl App {
             if name == "ButtonOptions" && self.in_game() {
                 let event = self.menus.toggle_quit_menu();
                 self.handle_menu_event(event);
+            }
+            // `ToggleDiplomacy`; `ShowDiplomacy` waits out the quit menu.
+            if name == "PopupCommunicator" && self.in_game() && !self.menus.is_open() {
+                self.diplomacy.toggle();
             }
             return;
         }
@@ -5846,6 +5941,18 @@ impl App {
                     controlbar::draw_tooltip(&mut frame, &self.layout, i, &tip, screen_wh[0]);
                 }
             }
+        }
+        if let Some(window) = chrome.as_deref().and_then(|c| c.diplomacy.as_ref()) {
+            let multiplayer = !latest.diplomacy.is_empty();
+            self.diplomacy.draw(
+                &mut frame,
+                window,
+                &latest.diplomacy,
+                multiplayer,
+                screen_wh[0],
+                screen_wh[1],
+                self.cursor,
+            );
         }
         if bar_shown {
             self.generals.draw(
@@ -7316,6 +7423,7 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         alt: false,
         context_log: Vec::new(),
         generals: generals::Ui::default(),
+        diplomacy: diplomacy::Ui::default(),
         generals_shot: generals_shot.map(|at| (at, false, false)),
         frame_shot: shot_after.map(|at| (at, false)),
         size,

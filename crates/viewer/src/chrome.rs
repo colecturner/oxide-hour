@@ -178,6 +178,8 @@ pub struct Chrome {
     /// `PowerPurchaseImage` and its size: `ControlBarScheme::init` sets it
     /// as `GenExpParent`'s image, the window sized to it.
     pub power_purchase: Option<(ImageRef, [f32; 2])>,
+    /// `Diplomacy.wnd`, the player list `ToggleDiplomacy` shows.
+    pub diplomacy: Option<wnd::Layout>,
 }
 
 /// Screen pixels of a window rectangle, as `x, y, width, height`.
@@ -206,6 +208,7 @@ impl Chrome {
         let scheme = pick(&schemes, side)?;
         let layout = wnd::Layout::load(fs, images, text, b"Window\\ControlBar.wnd")?;
         let exp_points = wnd::Layout::load(fs, images, text, b"Window\\GeneralsExpPoints.wnd");
+        let diplomacy = wnd::Layout::load(fs, images, text, b"Window\\Diplomacy.wnd");
         let shortcuts = (!shortcut_window.is_empty())
             .then(|| {
                 let mut name = b"Window\\".to_vec();
@@ -279,6 +282,7 @@ impl Chrome {
             cameo_push,
             exp_points,
             power_purchase,
+            diplomacy,
         })
     }
 

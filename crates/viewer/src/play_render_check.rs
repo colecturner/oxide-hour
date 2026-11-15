@@ -428,6 +428,7 @@ fn loaders(fs: &mut FileSystem) -> Loaders {
         campaign: false,
         radar_shroud: Default::default(),
         radar_overlay: None,
+        slots: Vec::new(),
     }
 }
 

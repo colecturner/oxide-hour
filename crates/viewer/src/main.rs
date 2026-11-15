@@ -12,6 +12,7 @@ mod context_test;
 mod controlbar;
 mod cursor;
 mod decals;
+mod diplomacy;
 mod effects;
 mod endgame;
 mod fog;
