@@ -1034,13 +1034,36 @@ pub enum Availability {
 }
 
 /// `ControlBar::getCommandAvailability` for command button `button` of
-/// `object`'s set, as far as the ported states go (`MUST_BE_STOPPED`'s
-/// movement and an ability already in use are not asked).
+/// `object`'s set, as far as the ported states go (a single-use command
+/// already used, `hasSingleUseCommandBeenUsed`, is not tracked).
+/// `SWITCH_WEAPON`'s slot and selection checks are the client's, which
+/// knows its selection.
 pub fn command_availability(
     list: &ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
     button: usize,
+) -> Availability {
+    availability(list, ctx, object, button, false)
+}
+
+/// `getRappellerCount`: the contained objects that are `CAN_RAPPEL`.
+fn rappeller_count(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> usize {
+    if !has_contain(list, ctx, object) {
+        return 0;
+    }
+    riders(list, object)
+        .filter(|&r| kind(list, ctx, r, "CAN_RAPPEL"))
+        .count()
+}
+
+/// `getCommandAvailability` with its `forceDisabledEvaluation`.
+fn availability(
+    list: &ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    button: usize,
+    force_disabled_evaluation: bool,
 ) -> Availability {
     let b = ctx.commands.buttons[button].clone();
     let o = &list.objects[object];
@@ -1049,6 +1072,12 @@ pub fn command_availability(
         || o.disabled_mask & DISABLED_UNMANNED != 0
     {
         return Availability::Hidden;
+    }
+    // This button can only be used while the unit isn't moving.
+    if b.options & option_bit("MUST_BE_STOPPED") != 0
+        && ai_state(list, object).is_some_and(|a| a.is_moving())
+    {
+        return Availability::Restricted;
     }
     let kind_name = GUI_COMMAND_NAMES[b.command];
     let mut disabled = o.disabled_mask != 0;
@@ -1059,6 +1088,7 @@ pub fn command_availability(
         disabled = false;
     }
     if disabled
+        && !force_disabled_evaluation
         && !matches!(
             kind_name,
             "SELL"
@@ -1070,6 +1100,10 @@ pub fn command_availability(
                 | "SWITCH_WEAPON"
         )
     {
+        // Greyed out, unless it would be hidden anyway.
+        if availability(list, ctx, object, button, true) == Availability::Hidden {
+            return Availability::Hidden;
+        }
         return Availability::Restricted;
     }
     let upgrade = b.upgrade_template.and_then(|key| {
@@ -1176,6 +1210,11 @@ pub fn command_availability(
                 return a;
             }
         }
+        "COMBATDROP" => {
+            if rappeller_count(list, ctx, object) == 0 {
+                return Availability::Restricted;
+            }
+        }
         "EXIT_CONTAINER" => {
             if o.disabled_mask & DISABLED_SUBDUED != 0 {
                 return Availability::Restricted;
@@ -1207,6 +1246,26 @@ pub fn command_availability(
             if on {
                 return Availability::Active;
             }
+        }
+        "STOP" => {
+            if b.options & option_bit("OPTION_ONE") == 0 {
+                return Availability::Available;
+            }
+            // A strategy center's stop: only to stop its bombardment
+            // (`getActiveBattlePlan`, the army's plan while active).
+            let plan = o.modules.iter().find_map(|m| match &m.state {
+                ModuleState::BattlePlan(p) => Some(p),
+                _ => None,
+            });
+            if let Some(p) = plan {
+                let active = (p.status == crate::battle_plan::TransitionStatus::Active)
+                    .then_some(p.plan_affecting_army)
+                    .flatten();
+                if active != Some(crate::battle_plan::Plan::Bombardment) {
+                    return Availability::Restricted;
+                }
+            }
+            return Availability::Available;
         }
         "HACK_INTERNET"
             if !has_module(list, ctx, object, |d| {

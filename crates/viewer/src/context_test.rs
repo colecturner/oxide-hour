@@ -769,10 +769,32 @@ impl Tester {
                 let Some((_, dock)) = best else {
                     return Ok(Tick::Skip("no dock the Chinook can use".into()));
                 };
+                // With no rappellers aboard its combat drop is greyed out.
+                let drop = client::command_buttons(f.list, f.ctx, chinook)
+                    .into_iter()
+                    .find(|&b| {
+                        iron_dunes_data::command::GUI_COMMAND_NAMES
+                            [f.ctx.commands.buttons[b].command]
+                            == "COMBATDROP"
+                    })
+                    .map(|b| client_action::command_availability(f.list, f.ctx, chinook, b));
+                if drop.is_some_and(|a| a != Availability::Restricted) {
+                    return Ok(Tick::Fail(format!(
+                        "the empty Chinook's combat drop is {drop:?}"
+                    )));
+                }
                 let target = self.id(f, dock);
                 let pos = f.list.objects[dock].position;
                 match expect(click(f, at(Some(target), pos)), MSG_DOCK) {
-                    Ok(_) => Tick::Pass(format!("Chinook docks at {}", name(f.ctx, f.list, dock))),
+                    Ok(_) => Tick::Pass(format!(
+                        "Chinook docks at {}; empty combat drop {}",
+                        name(f.ctx, f.list, dock),
+                        if drop.is_some() {
+                            "restricted"
+                        } else {
+                            "absent"
+                        }
+                    )),
                     Err(e) => Tick::Fail(e),
                 }
             }
@@ -1318,6 +1340,14 @@ impl Tester {
                         let Some(gun) = gun.filter(|b| b.enabled) else {
                             return Ok(Tick::Fail("no machine gun button enabled".into()));
                         };
+                        // The selected ranger's gun is its current weapon:
+                        // its button shows on.
+                        if gun.availability != Availability::Active {
+                            return Ok(Tick::Fail(format!(
+                                "the machine gun in use is {:?}",
+                                gun.availability
+                            )));
+                        }
                         if flashbang != Some(Availability::Restricted) {
                             return Ok(Tick::Fail(format!(
                                 "the flash-bang button without its upgrade is {flashbang:?}"
