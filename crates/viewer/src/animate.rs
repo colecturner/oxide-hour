@@ -604,6 +604,7 @@ impl Animator {
         entry.selling = selling;
         entry.condition = Some(condition);
         let speed = physics_speed(list, object);
+        let debris = o.debris.as_ref().map(|d| lib.debris_state(&d.model));
         for (module, m) in entry.modules.iter_mut().enumerate() {
             let mut env = Env {
                 fs,
@@ -614,7 +615,11 @@ impl Animator {
                 rng: &mut self.rng,
             };
             if changed {
-                if let Some(best) = env.lib.best_state(o.template, module, condition) {
+                let best = match env.lib.best_state(o.template, module, condition) {
+                    Some(StateRef::Fixed) if debris.is_some() => debris,
+                    best => best,
+                };
+                if let Some(best) = best {
                     m.set_model_state(&mut env, best);
                 }
             }

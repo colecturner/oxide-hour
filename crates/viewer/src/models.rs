@@ -563,6 +563,8 @@ pub fn mip_levels(width: u32, height: u32, top: Vec<u8>) -> Vec<Vec<u8>> {
 
 /// The models and textures loaded so far, and those the GPU has not had.
 pub struct ModelLibrary {
+    /// The debris models drawables have been given, lowercased.
+    debris_names: Vec<Vec<u8>>,
     /// Upper-case file stems tried.
     files_tried: HashMap<Vec<u8>, bool>,
     hlods: HashMap<Vec<u8>, HLod>,
@@ -631,6 +633,9 @@ pub enum StateRef {
     State(usize),
     /// A transition state, by its signature.
     Transition(u64),
+    /// A debris draw's model, an index into the library's debris names
+    /// (`W3DDebrisDraw::setModelName`, per drawable).
+    Debris(u32),
 }
 
 /// What a draw module's state shows.
@@ -679,6 +684,7 @@ impl ModelLibrary {
             unresolved: Unresolved::default(),
             check_only: false,
             sciences: HashMap::new(),
+            debris_names: Vec::new(),
         }
     }
 
@@ -868,6 +874,12 @@ impl ModelLibrary {
                         model: d.model_name.clone(),
                         texture: None,
                     }),
+                    // Its model is the drawable's, from the object
+                    // creation list (`StateRef::Debris`).
+                    _ if nugget.name == b"W3DDebrisDraw" => out.push(DrawModule::Fixed {
+                        model: Vec::new(),
+                        texture: None,
+                    }),
                     other => {
                         if let Some(d) = iron_dunes_logic::art::model_draw_data(other) {
                             let tread = match other {
@@ -932,6 +944,19 @@ impl ModelLibrary {
         }
     }
 
+    /// The state that shows debris model `name` (lowercased, interned).
+    pub fn debris_state(&mut self, name: &[u8]) -> StateRef {
+        let name = name.to_ascii_lowercase();
+        let i = match self.debris_names.iter().position(|n| *n == name) {
+            Some(i) => i,
+            None => {
+                self.debris_names.push(name);
+                self.debris_names.len() - 1
+            }
+        };
+        StateRef::Debris(i as u32)
+    }
+
     /// The state `findBestInfo` picks for the module under `condition`.
     pub fn best_state(&self, template: usize, module: usize, condition: u128) -> Option<StateRef> {
         match self.templates.get(&template)?.get(module)? {
@@ -956,7 +981,7 @@ impl ModelLibrary {
     ) -> Option<&ModelConditionInfo> {
         let d = self.module_data(template, module)?;
         match state {
-            StateRef::Fixed => None,
+            StateRef::Fixed | StateRef::Debris(_) => None,
             StateRef::State(i) => d.condition_states.get(i),
             StateRef::Transition(sig) => d.transition_map.get(&sig),
         }
@@ -981,7 +1006,7 @@ impl ModelLibrary {
                 let info = match state {
                     StateRef::State(i) => d.condition_states.get(i),
                     StateRef::Transition(sig) => d.transition_map.get(&sig),
-                    StateRef::Fixed => None,
+                    StateRef::Fixed | StateRef::Debris(_) => None,
                 };
                 info.filter(|s| {
                     !s.model_name.is_empty() && !s.model_name.eq_ignore_ascii_case(b"none")
@@ -999,6 +1024,17 @@ impl ModelLibrary {
                         .filter(|n| !n.is_empty())
                         .map(|n| n.to_ascii_lowercase())
                         .collect(),
+                    texture_override: None,
+                })
+            }
+            Some(DrawModule::Fixed { .. }) if matches!(state, StateRef::Debris(_)) => {
+                let StateRef::Debris(i) = state else {
+                    unreachable!()
+                };
+                self.debris_names.get(i as usize).map(|name| DrawChoice {
+                    model_name: name.clone(),
+                    hide_show: Vec::new(),
+                    muzzle_flashes: Vec::new(),
                     texture_override: None,
                 })
             }
