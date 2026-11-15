@@ -1026,11 +1026,13 @@ fn a_shockwave_from_a_shared_reload_victim_resets_its_weapons_to_the_shot_delay(
         attempt_damage(list, ctx, own_buster, &lethal("NORMAL")).unwrap();
 
         // 300 ms between shots is 9 frames: the shared set's weapons follow
-        // the thrown away weapon, the other set's keep their own wait.
+        // the thrown away weapon, between firing shots as the shot leaves
+        // them (`reference/ea-Weapon.cpp:2680-2690`), and the other set's
+        // keep their own wait.
         let delayed = ctx.frame + 9;
         assert_eq!(
             battery_timers(list, shared),
-            vec![(delayed, WeaponStatus::ReloadingClip); 2]
+            vec![(delayed, WeaponStatus::BetweenFiringShots); 2]
         );
         assert_eq!(
             battery_timers(list, own),

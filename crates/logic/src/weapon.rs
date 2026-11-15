@@ -707,6 +707,16 @@ fn force_fire_weapon(
             weapon.when_last_reload_started = now;
             weapon.when_we_can_fire_again = now.wrapping_add(reload);
             weapon.rebuild_scatter_targets(template);
+            // `reloadWithBonus`: a source sharing its reload time gives its
+            // own weapons the module weapon's reload.
+            if reload_time_shared(list, ctx, object) {
+                share_next_shot_frame(
+                    list,
+                    object,
+                    now.wrapping_add(reload),
+                    WeaponStatus::ReloadingClip,
+                );
+            }
         } else {
             weapon.status = WeaponStatus::OutOfAmmo;
             weapon.when_we_can_fire_again = 0x7fff_ffff;
@@ -718,6 +728,18 @@ fn force_fire_weapon(
     let weapon = weapon_slot(list, object, module, slot).expect("a weapon to fire");
     weapon.when_last_reload_started = now;
     weapon.when_we_can_fire_again = now.wrapping_add_signed(delay);
+    // `privateFireWeapon`: a source sharing its reload time gives every
+    // weapon in its slots this shot's next frame
+    // (reference/community-Weapon.cpp:2766-2782), though a module's weapon
+    // is in none of them.
+    if reload_time_shared(list, ctx, object) {
+        share_next_shot_frame(
+            list,
+            object,
+            now.wrapping_add_signed(delay),
+            WeaponStatus::BetweenFiringShots,
+        );
+    }
     Ok(())
 }
 
@@ -1123,6 +1145,11 @@ fn disarm_module(
         && iron_dunes_data::weapon::WEAPON_RELOAD_NAMES[template.reload_type] == "YES"
     {
         reload_disarmed_weapon(weapon, template, &bonus, now);
+        // `reloadWithBonus` shares a module weapon's reload too.
+        let frame = weapon.when_we_can_fire_again;
+        if reload_time_shared(list, ctx, object) {
+            share_next_shot_frame(list, object, frame, WeaponStatus::ReloadingClip);
+        }
         return Ok(true);
     }
     Ok(false)
@@ -1310,11 +1337,12 @@ fn reload_time_shared(list: &ObjectList, ctx: &NewObjectContext<'_>, source: usi
 
 /// A shared reload's loop (`reloadWithBonus` and `privateFireWeapon`): every
 /// weapon in the source's slots takes the firing weapon's next shot frame
-/// (`setPossibleNextShotFrame`) and `RELOADING_CLIP`. A thrown away weapon
-/// is in no slot, but its source's weapons still follow it.
-fn share_next_shot_frame(list: &mut ObjectList, source: usize, frame: u32) {
+/// (`setPossibleNextShotFrame`) and its status: `RELOADING_CLIP` after a
+/// reload, `BETWEEN_FIRING_SHOTS` after a shot's delay. A thrown away or a
+/// module's weapon is in no slot, but its source's weapons still follow it.
+fn share_next_shot_frame(list: &mut ObjectList, source: usize, frame: u32, status: WeaponStatus) {
     for weapon in list.objects[source].weapon_set.weapons.iter_mut().flatten() {
-        weapon.status = WeaponStatus::ReloadingClip;
+        weapon.status = status;
         weapon.when_we_can_fire_again = frame;
     }
 }
@@ -1324,7 +1352,7 @@ fn share_next_shot_frame(list: &mut ObjectList, source: usize, frame: u32) {
 /// source sharing its reload time has every slot's weapon ready now.
 fn load_temp_weapon(list: &mut ObjectList, ctx: &NewObjectContext<'_>, source: usize) {
     if reload_time_shared(list, ctx, source) {
-        share_next_shot_frame(list, source, ctx.frame);
+        share_next_shot_frame(list, source, ctx.frame, WeaponStatus::ReloadingClip);
     }
 }
 
@@ -1340,7 +1368,12 @@ fn reload_temp_weapon(
     if reload_time_shared(list, ctx, source) {
         let bonus = compute_bonus(list, ctx, source, template)?;
         let reload = (template.clip_reload_time as f32 / bonus[BONUS_RATE_OF_FIRE]).floor() as u32;
-        share_next_shot_frame(list, source, ctx.frame.wrapping_add(reload));
+        share_next_shot_frame(
+            list,
+            source,
+            ctx.frame.wrapping_add(reload),
+            WeaponStatus::ReloadingClip,
+        );
     }
     Ok(())
 }
@@ -1359,7 +1392,12 @@ fn after_temp_shot(
     if template.clip_size != 1 {
         let delay = delay_between_shots(ctx, template, bonus);
         if reload_time_shared(list, ctx, source) {
-            share_next_shot_frame(list, source, ctx.frame.wrapping_add_signed(delay));
+            share_next_shot_frame(
+                list,
+                source,
+                ctx.frame.wrapping_add_signed(delay),
+                WeaponStatus::BetweenFiringShots,
+            );
         }
     } else if iron_dunes_data::weapon::WEAPON_RELOAD_NAMES[template.reload_type] == "YES" {
         reload_temp_weapon(list, ctx, source, template)?;
