@@ -572,6 +572,17 @@ impl Menus {
         Some(Event::Pause)
     }
 
+    /// `HideQuitMenu`: the quit menu and its confirmation go if it is up
+    /// (the options, which `ToggleQuitMenu` backs out of, stay).
+    pub fn hide_quit_menu(&mut self) -> Option<Event> {
+        if !self.quit_open {
+            return None;
+        }
+        self.quit_open = false;
+        self.popup = None;
+        Some(Event::Resume)
+    }
+
     /// `gogoMessageBox` with yes and no: the yes button where the layout
     /// has the OK one and the no where it has the cancel one, the title and
     /// the message filled.

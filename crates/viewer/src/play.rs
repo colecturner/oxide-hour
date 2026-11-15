@@ -346,9 +346,10 @@ struct Snapshot {
     power_bar: Option<Arc<power::PowerBar>>,
     /// The control bar's frame for the human's side.
     chrome: Option<Arc<crate::chrome::Chrome>>,
-    /// `InGameUI::getIdleWorkerCount` is above zero: one of the human's
-    /// dozers sits idle (`DozerPrimaryIdleState::update`).
-    idle_workers: bool,
+    /// `InGameUI::m_idleWorkers` for the human: each idle dozer, in the
+    /// order it went idle, with what a click on the idle worker button
+    /// selects for it (the dozer, or its container) and where that is.
+    idle_workers: Vec<IdleWorker>,
     anims: Arc<anim2d::Library>,
     /// `ScoreScreen.wnd` and its rows, once the game is over or quit.
     score_screen: Option<Arc<score::ScoreScreen>>,
@@ -795,6 +796,9 @@ struct Loaders {
     chrome: Option<Option<Arc<crate::chrome::Chrome>>>,
     /// `--replay`: the client's selection, set by the start alone.
     replay_selection: Option<Option<Vec<ObjectId>>>,
+    /// `InGameUI::m_idleWorkers` for the human, oldest first: `addIdleWorker`
+    /// appends a dozer as it goes idle, `removeIdleWorker` drops it.
+    idle_workers: Vec<ObjectId>,
     /// `GameData`'s selection flash and each drawable's flash.
     selection_flash: (f32, bool),
     flashes: HashMap<ObjectId, TintEnvelope>,
@@ -1164,15 +1168,41 @@ fn snapshot(
     }
     // `InGameUI::getIdleWorkerCount`: the dozers `DozerPrimaryIdleState`
     // lists while their AI is idle.
-    let idle_workers = list.objects.iter().any(|o| {
-        !o.effectively_dead
-            && ctx.things.templates[o.template].kind_of & dozer != 0
-            && owner(ctx, o) == frame.human
-            && o.modules.iter().rev().find_map(|m| match &m.state {
-                ModuleState::Ai(ai) => Some(ai.dozer.as_ref().is_some_and(|d| d.is_marked_as_idle)),
-                _ => None,
-            }) == Some(true)
-    });
+    let idle_now: Vec<ObjectId> = list
+        .objects
+        .iter()
+        .filter(|o| {
+            !o.effectively_dead
+                && ctx.things.templates[o.template].kind_of & dozer != 0
+                && owner(ctx, o) == frame.human
+                && o.modules.iter().rev().find_map(|m| match &m.state {
+                    ModuleState::Ai(ai) => {
+                        Some(ai.dozer.as_ref().is_some_and(|d| d.is_marked_as_idle))
+                    }
+                    _ => None,
+                }) == Some(true)
+        })
+        .map(|o| o.id)
+        .collect();
+    loaders.idle_workers.retain(|id| idle_now.contains(id));
+    for id in idle_now {
+        if !loaders.idle_workers.contains(&id) {
+            loaders.idle_workers.push(id);
+        }
+    }
+    let idle_workers: Vec<IdleWorker> = loaders
+        .idle_workers
+        .iter()
+        .filter_map(|&id| {
+            let index = list.find(id)?;
+            let shown = &list.objects[list.objects[index].contained_by.unwrap_or(index)];
+            Some(IdleWorker {
+                id,
+                select: shown.id,
+                position: shown.position,
+            })
+        })
+        .collect();
     let mut selected: Vec<ObjectId> = list
         .selections
         .current(frame.human)
@@ -1750,6 +1780,15 @@ fn drawable_list(
     out
 }
 
+/// One entry of `InGameUI::m_idleWorkers`.
+#[derive(Clone, Copy)]
+struct IdleWorker {
+    id: ObjectId,
+    /// The dozer, or what contains it (`selectNextIdleWorker`).
+    select: ObjectId,
+    position: Vec3,
+}
+
 /// `iNeedAHero`: the human's first `KINDOF_HERO`, or what contains it.
 fn hero_of(
     list: &ObjectList,
@@ -2119,6 +2158,7 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
             .as_ref()
             .filter(|_| !args.replay_selects)
             .map(|_| None),
+        idle_workers: Vec::new(),
         selection_flash: crate::watch3d::play_selection_flash(&mut fs),
         flashes: HashMap::new(),
         was_selected: HashSet::new(),
@@ -4569,6 +4609,28 @@ impl App {
         self.radar_look_at(position);
     }
 
+    /// `InGameUI::selectNextIdleWorker` (the idle worker button): with one
+    /// object selected, the idle dozer after it in the list (wrapping),
+    /// else the first; its container if it is inside one, and the camera
+    /// looks at it.
+    fn select_next_idle_worker(&mut self) {
+        let Some(latest) = self.latest.as_ref() else {
+            return;
+        };
+        let workers = &latest.idle_workers;
+        let Some(first) = workers.first() else {
+            return;
+        };
+        let mut next = *first;
+        if let [only] = latest.selected[..] {
+            if let Some(i) = workers.iter().position(|w| w.id == only) {
+                next = workers[(i + 1) % workers.len()];
+            }
+        }
+        self.select(&[next.select], true);
+        self.radar_look_at(next.position);
+    }
+
     /// `MSG_META_VIEW_COMMAND_CENTER` (H).
     fn view_command_center(&mut self) {
         if let Some([x, y]) = self.latest.as_ref().and_then(|l| l.home) {
@@ -4904,6 +4966,11 @@ impl App {
             // `ToggleDiplomacy`; `ShowDiplomacy` waits out the quit menu.
             if name == "PopupCommunicator" && self.in_game() && !self.menus.is_open() {
                 self.diplomacy.toggle();
+            }
+            if name == "ButtonIdleWorker" && self.in_game() {
+                let event = self.menus.hide_quit_menu();
+                self.handle_menu_event(event);
+                self.select_next_idle_worker();
             }
             return;
         }
@@ -5943,7 +6010,7 @@ impl App {
                 }
                 controlbar::draw_queue_in(&mut frame, bar, &self.layout);
             }
-            chrome.draw_side_buttons(&mut frame, sw, sh, latest.idle_workers);
+            chrome.draw_side_buttons(&mut frame, sw, sh, !latest.idle_workers.is_empty());
             chrome.draw_foreground(&mut frame, sw, sh);
             let general_lit = latest
                 .generals

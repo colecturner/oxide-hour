@@ -422,6 +422,7 @@ fn loaders(fs: &mut FileSystem) -> Loaders {
         power_bar: None,
         chrome: None,
         replay_selection: None,
+        idle_workers: Vec::new(),
         selection_flash: (0.5, false),
         flashes: HashMap::new(),
         was_selected: HashSet::new(),
