@@ -2275,7 +2275,28 @@ impl Renderer {
             .iter()
             .filter(|s| s.shader != ParticleShader::Invalid)
             .collect();
-        order.sort_by_key(|s| (pipeline(s), s.texture));
+        // Alpha-tested particles draw at once; every other blend goes
+        // through `SortingRendererClass`, which draws the translucent
+        // polygons of all systems together, farthest first, whatever their
+        // shader (`Flush_Sorting_Pool` sorts by view-space depth). So
+        // smoke drawn nearer than an explosion dims it.
+        let (right, up) = self.axes;
+        let forward = [
+            up[1] * right[2] - up[2] * right[1],
+            up[2] * right[0] - up[0] * right[2],
+            up[0] * right[1] - up[1] * right[0],
+        ];
+        let depth = |s: &Sprite| s.pos[0] * forward[0] + s.pos[1] * forward[1] + s.pos[2] * forward[2];
+        order.sort_by(|a, b| {
+            let (pa, pb) = (pipeline(a) == 0, pipeline(b) == 0);
+            pb.cmp(&pa).then_with(|| {
+                if pa {
+                    a.texture.cmp(&b.texture)
+                } else {
+                    depth(b).total_cmp(&depth(a))
+                }
+            })
+        });
         let needed = order.len() as u64;
         if needed > self.sprite_capacity {
             self.sprite_capacity = needed.next_power_of_two();
