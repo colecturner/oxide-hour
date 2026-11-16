@@ -49,7 +49,7 @@ use iron_dunes_formats::game_info::{
     GameInfo, GameSlot, SlotState, MAX_SLOTS, PLAYERTEMPLATE_MIN, PLAYERTEMPLATE_RANDOM,
 };
 use iron_dunes_formats::ini::LoadType;
-use iron_dunes_formats::vfs::FileSystem;
+use iron_dunes_formats::vfs::{FileSystem, Source};
 use iron_dunes_tools::headless::{CampaignGame, SkirmishGame};
 
 /// The HUD texture id of the selected map's preview.
@@ -156,15 +156,61 @@ fn load_transitions(
     };
     let mut data = GameData::default();
     let mut bytes = Vec::new();
-    if matches!(
-        fs.copy(b"Data\\INI\\WindowTransitions.ini", &mut bytes),
-        Ok(Some(_))
-    ) {
+    let name: &[u8] = b"Data\\INI\\WindowTransitions.ini";
+    if steam_patch_copy(fs, name, &mut bytes) || matches!(fs.copy(name, &mut bytes), Ok(Some(_))) {
         let _ = data.load_ini(&bytes, LoadType::Overwrite, None);
     }
     let mut handler = crate::transitions::Handler::new(&data.window_transitions);
     handler.gradient = images.find(fs, b"Gradient");
     handler
+}
+
+/// The Steam release's own copy of a client file, from one of its
+/// `Patch*.big` archives. 1.04 loads every archive without overwrite in
+/// `_stricmp` order, so `PatchWindow.big`'s `MainMenu.wnd` wins over
+/// `WindowZH.big`'s, but `INIZH.big`'s `WindowTransitions.ini` wins over
+/// `PatchINI.big`'s. The patch's transitions name the patch's new menu
+/// buttons (`ButtonCustomMission`), so the two must come as a pair, as
+/// the release's own executable reads them. The patch copy replaces only
+/// a stock archive's from the same directory: a mod's file still wins, and
+/// without a patch archive holding `name` nothing changes. Only the menus
+/// read through this, never anything the simulation loads.
+fn steam_patch_copy(fs: &mut FileSystem, name: &[u8], out: &mut Vec<u8>) -> bool {
+    let Ok(Some(Source::Archive {
+        archive: winner, ..
+    })) = fs.resolve(name)
+    else {
+        return false;
+    };
+    let paths: Vec<std::path::PathBuf> = fs.archives().map(|p| p.to_path_buf()).collect();
+    let is_patch = |path: &std::path::Path| {
+        path.file_name()
+            .and_then(|f| f.to_str())
+            .is_some_and(|f| f.to_ascii_lowercase().starts_with("patch"))
+    };
+    let Some(winner_path) = paths.get(winner) else {
+        return false;
+    };
+    if is_patch(winner_path) {
+        return false;
+    }
+    let archives: Vec<usize> = (0..paths.len())
+        .filter(|&i| is_patch(&paths[i]) && paths[i].parent() == winner_path.parent())
+        .collect();
+    for archive in archives {
+        let entry = fs
+            .archive_entries(archive)
+            .iter()
+            .position(|e| e.name.eq_ignore_ascii_case(name));
+        if let Some(entry) = entry {
+            out.clear();
+            if fs.copy_archive_entry(archive, entry, out).is_ok() {
+                return true;
+            }
+        }
+    }
+    out.clear();
+    false
 }
 
 /// `NUM_GENERALS`.

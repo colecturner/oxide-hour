@@ -55,13 +55,40 @@ pub fn game_text(fs: &mut FileSystem) -> Option<GameText> {
         .then(|| GameText::load_csf(Some(&csf)))
 }
 
-/// The game's strings (`TheGameText`), for button labels and the title.
+/// The Steam release's `PatchData.big` string file. 1.04's
+/// `GameTextManager` never reads it, but the same release's
+/// `PatchWindow.big` labels new windows with its strings (`MainMenu.wnd`'s
+/// `ButtonCustomMission` is `GUI:CustomMission`), which 1.04 would show as
+/// "MISSING: ...".
+pub const PATCH_STR_FILE: &[u8] = b"Data\\Patch.str";
+
+/// The game's strings (`TheGameText`), for button labels and the title,
+/// with [`PATCH_STR_FILE`]'s strings for the labels the game's own table
+/// lacks (they never replace one it has).
 #[derive(Clone)]
-pub struct Text(GameText);
+pub struct Text(GameText, Option<GameText>);
 
 impl Text {
     pub fn load(fs: &mut FileSystem) -> Self {
-        Text(game_text(fs).unwrap_or_else(|| GameText::load_csf(None)))
+        let mut patch = Vec::new();
+        let patch = matches!(fs.copy(PATCH_STR_FILE, &mut patch), Ok(Some(_)))
+            .then(|| GameText::load_str(&patch));
+        Text(
+            game_text(fs).unwrap_or_else(|| GameText::load_csf(None)),
+            patch,
+        )
+    }
+
+    /// The label's text, from the game's table or else the patch's, and
+    /// whether either had it (`GameText::fetch`'s pair).
+    fn lookup(&self, label: &[u8]) -> (Vec<u16>, bool) {
+        let (text, found) = self.0.fetch(label);
+        if !found {
+            if let Some((patched, true)) = self.1.as_ref().map(|p| p.fetch(label)) {
+                return (patched, true);
+            }
+        }
+        (text, found)
     }
 
     /// The label's text without its hotkey marks, or `None` when the label
@@ -70,14 +97,14 @@ impl Text {
         if label.is_empty() {
             return None;
         }
-        let (text, found) = self.0.fetch(label);
+        let (text, found) = self.lookup(label);
         found.then(|| String::from_utf16_lossy(&text).replace('&', ""))
     }
 
     /// `GameText::fetch` as a window shows it: the text, or the missing
     /// label's stand-in.
     pub fn fetch_shown(&self, label: &[u8]) -> String {
-        String::from_utf16_lossy(&self.0.fetch(label).0)
+        String::from_utf16_lossy(&self.lookup(label).0)
     }
 
     /// The label's text as it is, or `None` when the label is missing.
@@ -85,7 +112,7 @@ impl Text {
         if label.is_empty() {
             return None;
         }
-        let (text, found) = self.0.fetch(label);
+        let (text, found) = self.lookup(label);
         found.then(|| String::from_utf16_lossy(&text))
     }
 }
@@ -1354,6 +1381,30 @@ impl Ui {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_patch_strings_fill_only_labels_the_game_lacks() {
+        let game = GameText::load_str(b"GUI:Back\n\"BACK\"\nEND\n");
+        let patch = GameText::load_str(
+            b"GUI:CustomMission\n\"CUSTOM MISSION\"\nEND\n\nGUI:Back\n\"PATCHED\"\nEND\n",
+        );
+        let text = Text(game.clone(), Some(patch));
+        assert_eq!(
+            text.fetch(b"GUI:CustomMission").as_deref(),
+            Some("CUSTOM MISSION")
+        );
+        assert_eq!(text.fetch_shown(b"GUI:CustomMission"), "CUSTOM MISSION");
+        // The game's own string wins over the patch's.
+        assert_eq!(text.fetch(b"GUI:Back").as_deref(), Some("BACK"));
+        // Without the patch 1.04's stand-in shows.
+        let plain = Text(game, None);
+        assert_eq!(plain.fetch(b"GUI:CustomMission"), None);
+        assert!(plain
+            .fetch_shown(b"GUI:CustomMission")
+            .starts_with("MISSING"));
+        // Neither has it: the stand-in.
+        assert!(text.fetch_shown(b"GUI:Nowhere").starts_with("MISSING"));
+    }
 
     fn generals(shortcuts: usize, purchase: bool) -> Generals {
         let science = ScienceButton {
