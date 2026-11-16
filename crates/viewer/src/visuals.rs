@@ -52,20 +52,10 @@ fn flash_frames(info: &ModelConditionInfo, data: &W3DModelDrawModuleData, slot: 
     30
 }
 
-/// `validateWeaponBarrelInfo`'s bone for a barrel (from 1): the numbered
-/// name, else the plain one.
-fn barrel_bone(library: &ModelLibrary, model: u32, name: &[u8], barrel: usize) -> Option<usize> {
-    let skeleton = library.skeleton(model);
-    let mut numbered = name.to_vec();
-    numbered.extend_from_slice(format!("{barrel:02}").as_bytes());
-    skeleton.bone(&numbered).or_else(|| skeleton.bone(name))
-}
-
 /// The muzzle flashes a state names that the draw cannot show or hide:
 /// `(slot, name, why)`, for the build sweep. A name with no first-barrel
-/// bone (`validateWeaponBarrelInfo` finds neither `<name>01` nor `<name>`)
-/// never shows; a bone the model builds no collapsible flash on cannot
-/// hide, so whatever hangs there stays drawn.
+/// bone or sub-object ([`ModelLibrary::weapon_bone`]) never shows; a bone
+/// the model builds no collapsible flash on cannot be shown either.
 pub fn flash_misses(
     library: &ModelLibrary,
     model: u32,
@@ -76,7 +66,7 @@ pub fn flash_misses(
         if name.is_empty() {
             continue;
         }
-        match barrel_bone(library, model, name, 1) {
+        match library.weapon_bone(model, name, 1) {
             None => out.push((slot, name.clone(), "no bone")),
             Some(bone) => {
                 if !library.muzzles(model).iter().any(|(b, _)| *b == bone) {
@@ -137,7 +127,7 @@ pub fn collapse_muzzles(
             if frame - w.last_fire_frame > flash_frames(info, data, slot) {
                 continue;
             }
-            if let Some(bone) = barrel_bone(library, model, name, fired_barrel(w, ctx) + 1) {
+            if let Some(bone) = library.weapon_bone(model, name, fired_barrel(w, ctx) + 1) {
                 shown.push(bone);
             }
         }
@@ -727,5 +717,55 @@ mod tests {
             }
         }
         assert!(checked >= 4, "only {checked} NVT80 states");
+    }
+
+    /// Two stock flashes the port never showed: the Ranger's (its skin's
+    /// MUZZLEFX01 sub-object, on the skeleton's MUZZLE01; no bone is called
+    /// MuzzleFX) and the Marauder's (BarrelFX01, which its states also
+    /// HideSubObject). Every state naming either must resolve the flash
+    /// to a bone the draw can show.
+    #[test]
+    #[cfg_attr(debug_assertions, ignore = "loads the installation")]
+    fn stock_ranger_and_marauder_flashes_resolve_to_a_shown_flash() {
+        let Ok(paths) = iron_dunes_tools::headless::InstallPaths::from_env() else {
+            eprintln!("skipped: set IRON_DUNES_INSTALL");
+            return;
+        };
+        if std::env::var_os("IRON_DUNES_MOD_DIR").is_some_and(|v| !v.is_empty()) {
+            eprintln!("skipped: stock only");
+            return;
+        }
+        let mut fs = paths.open_file_system().expect("the game");
+        let data = iron_dunes_tools::headless::load_game_data(&mut fs).expect("game data");
+        let mut library = ModelLibrary::new();
+        for template in [&b"AmericaInfantryRanger"[..], b"GLATankMarauder"] {
+            let t = data.things.find_index(template).expect("a stock template");
+            let mut checked = 0;
+            for module in 0..library.module_count(&data.things, t) {
+                let Some(d) = library.module_data(t, module).cloned() else {
+                    continue;
+                };
+                for (i, s) in d.condition_states.iter().enumerate() {
+                    if s.weapon_muzzle_flash.iter().all(Vec::is_empty) {
+                        continue;
+                    }
+                    let state = crate::models::StateRef::State(i);
+                    let crate::models::Shown::Model(model) =
+                        library.state_model(&mut fs, &data.things, t, module, state)
+                    else {
+                        continue;
+                    };
+                    let info = library.state_info(t, module, state).expect("the state");
+                    let misses = flash_misses(&library, model, info);
+                    assert!(
+                        misses.is_empty(),
+                        "{} state {i}: {misses:?}",
+                        String::from_utf8_lossy(template)
+                    );
+                    checked += 1;
+                }
+            }
+            assert!(checked > 0, "{}", String::from_utf8_lossy(template));
+        }
     }
 }

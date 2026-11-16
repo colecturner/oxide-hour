@@ -415,6 +415,9 @@ fn model_muzzle_flashes(draw: &W3DModelDrawModuleData, model: &[u8]) -> Vec<Vec<
     names.into_iter().collect()
 }
 
+/// A model's sub-objects: lowercase full name, mesh name and bone.
+type SubObjects = Vec<(Vec<u8>, Vec<u8>, usize)>;
+
 /// A template's drawing modules, resolved once.
 #[derive(Debug, Clone)]
 enum DrawModule {
@@ -623,6 +626,10 @@ pub struct ModelLibrary {
     /// bones only muzzle flashes hang on, which the draw collapses while a
     /// flash is hidden.
     muzzles: Vec<Vec<(usize, Vec<u8>)>>,
+    /// Each model's sub-objects in order: lowercase full name
+    /// (`MODEL.MESH`), lowercase mesh name and bone, for
+    /// `RenderObjClass::Get_Sub_Object_By_Name`.
+    sub_objects: Vec<SubObjects>,
     textures: HashMap<Vec<u8>, Option<u32>>,
     texture_count: u32,
     /// Each texture's width and height.
@@ -710,6 +717,7 @@ impl ModelLibrary {
             models: HashMap::new(),
             skeletons: Vec::new(),
             muzzles: Vec::new(),
+            sub_objects: Vec::new(),
             textures: HashMap::new(),
             texture_count: 0,
             texture_sizes: HashMap::new(),
@@ -1193,6 +1201,54 @@ impl ModelLibrary {
         self.muzzles.get(model as usize).map_or(&[], Vec::as_slice)
     }
 
+    /// `RenderObjClass::Get_Sub_Object_By_Name`'s bone: the first
+    /// sub-object whose full name, else whose name after the period,
+    /// matches `name` in any case.
+    fn sub_object_bone(&self, model: u32, name: &[u8]) -> Option<usize> {
+        let subs = self.sub_objects.get(model as usize)?;
+        subs.iter()
+            .find(|(full, _, _)| full.eq_ignore_ascii_case(name))
+            .or_else(|| {
+                subs.iter()
+                    .find(|(_, own, _)| own.eq_ignore_ascii_case(name))
+            })
+            .map(|&(_, _, bone)| bone)
+    }
+
+    /// The bone a weapon bone name (`WeaponFireFXBone`, `WeaponMuzzleFlash`
+    /// and the like) gives `barrel` (from 1), as `validateWeaponBarrelInfo`
+    /// looks it up among the state's pristine bones: `<name>NN`, else the
+    /// plain name. `doSingleBoneName` caches the name's plain and numbered
+    /// (`01` on, up to the first missing) hierarchy bones, or, when the
+    /// model has none of those, its plain and numbered sub-objects by name
+    /// (at the sub-object's bone). Bone 0 counts as none (`findSingleBone`,
+    /// `m_muzzleFlashBone != 0`).
+    pub fn weapon_bone(&self, model: u32, name: &[u8], barrel: usize) -> Option<usize> {
+        let skeleton = self.skeleton(model);
+        let numbered = |i: usize| {
+            let mut n = name.to_vec();
+            n.extend_from_slice(format!("{i:02}").as_bytes());
+            n
+        };
+        let as_bone = |n: &[u8]| skeleton.bone(n).filter(|&b| b != 0);
+        let as_sub = |n: &[u8]| self.sub_object_bone(model, n).filter(|&b| b != 0);
+        let find: &dyn Fn(&[u8]) -> Option<usize> =
+            if as_bone(name).is_some() || as_bone(&numbered(1)).is_some() {
+                &as_bone
+            } else {
+                &as_sub
+            };
+        // The numbered names are cached from 01 up to the first missing.
+        let mut cached = None;
+        for i in 1..=barrel.min(99) {
+            cached = find(&numbered(i));
+            if cached.is_none() {
+                break;
+            }
+        }
+        cached.or_else(|| find(name))
+    }
+
     /// `W3DAssetManager::Get_HAnim`: the animation `HIERARCHY.ANIMATION`,
     /// loaded from `Art\W3D\<ANIMATION>.w3d` if not yet known.
     pub fn animation(&mut self, fs: &mut FileSystem, name: &[u8]) -> Option<u32> {
@@ -1234,7 +1290,7 @@ impl ModelLibrary {
             return *id;
         }
         let built = self.build(fs, choice);
-        let id = built.map(|(mut model, skeleton, muzzles)| {
+        let id = built.map(|(mut model, skeleton, muzzles, subs)| {
             let id = self.skeletons.len() as u32;
             let bounds = self.object_box(&choice.model_name, &skeleton);
             self.bounds.push(bounds);
@@ -1243,6 +1299,8 @@ impl ModelLibrary {
             self.skeletons.push(skeleton);
             self.muzzles.resize_with(id as usize, Vec::new);
             self.muzzles.push(muzzles);
+            self.sub_objects.resize_with(id as usize, Vec::new);
+            self.sub_objects.push(subs);
             self.new_models.push((id, model));
             id
         });
@@ -1327,8 +1385,9 @@ impl ModelLibrary {
         &mut self,
         fs: &mut FileSystem,
         choice: &DrawChoice,
-    ) -> Option<(Model, Skeleton, Vec<(usize, Vec<u8>)>)> {
+    ) -> Option<(Model, Skeleton, Vec<(usize, Vec<u8>)>, SubObjects)> {
         let (skeleton, meshes) = self.model_meshes(fs, &choice.model_name)?;
+        let mut subs = Vec::with_capacity(meshes.len());
         let mut model = Model::default();
         // `hideAllMuzzleFlashes` hides them; a fire shows its barrel's
         // (`handleClientRecoil`). They are baked on their bones, and the
@@ -1339,6 +1398,7 @@ impl ModelLibrary {
             let mesh = self.meshes.get(&mesh_key)?.clone();
             let own = mesh.mesh_name.to_ascii_lowercase();
             let full = mesh.name.to_ascii_lowercase();
+            subs.push((full.clone(), own.clone(), bone));
             let named = |n: &Vec<u8>| *n == own || *n == full;
             // `setMuzzleFlashHidden` hides the sub-object on the flash's bone
             // (`Get_Sub_Object_On_Bone(0, m_muzzleFlashBone)`), whatever the
@@ -1349,14 +1409,19 @@ impl ModelLibrary {
                 .iter()
                 .any(|m| own.starts_with(m) || bone_name.starts_with(m))
                 || own.windows(6).any(|w| w == b"muzzle");
-            // A flash's own hidden flag does not keep a fire from showing it.
+            // Neither a flash's own hidden flag nor a state's HideSubObject
+            // keeps a fire from showing it: `setModelState` runs
+            // `doHideShowSubObjs` once, and a fire's `setMuzzleFlashHidden`
+            // shows the flash after it (GLATankMarauder's states hide their
+            // own BarrelFX01, the flash they name). A flash is collapsed
+            // whenever it is not firing, so a hide changes nothing for it.
             let mut hidden = !muzzle && mesh.is_hidden();
             for (name, hide) in &choice.hide_show {
                 if named(name) {
                     hidden = *hide;
                 }
             }
-            if hidden {
+            if hidden && !muzzle {
                 continue;
             }
             if !muzzle {
@@ -1392,7 +1457,7 @@ impl ModelLibrary {
         // A render object whose meshes are all hidden, or an HLod with
         // none (ShockWave's AVConstDoz_B, which only carries bones and an
         // animation), exists and draws nothing.
-        Some((model, skeleton, muzzles))
+        Some((model, skeleton, muzzles, subs))
     }
 
     /// Each of the mesh's material passes, in order, split by texture and
@@ -1857,5 +1922,46 @@ mod tests {
             vec![b"turretfx".to_vec()]
         );
         assert!(model_muzzle_flashes(&draw, b"other").is_empty());
+    }
+
+    #[test]
+    fn a_weapon_bone_is_a_bone_else_a_sub_object_by_name() {
+        let skeleton = |names: &[&str]| Skeleton {
+            parents: vec![None; names.len()],
+            base: vec![IDENTITY; names.len()],
+            names: names
+                .iter()
+                .map(|n| n.to_ascii_lowercase().into_bytes())
+                .collect(),
+        };
+        let mut library = ModelLibrary::new();
+        // AIRNGR_SKN: the flash is the sub-object MUZZLEFX01 on the
+        // skeleton's MUZZLE01; no bone is called MuzzleFX.
+        library
+            .skeletons
+            .push(skeleton(&["ROOTTRANSFORM", "BIP01", "MUZZLE01"]));
+        library.sub_objects.push(vec![
+            (b"airngr_skn.airngr-skn".to_vec(), b"airngr-skn".to_vec(), 0),
+            (b"airngr_skn.muzzlefx01".to_vec(), b"muzzlefx01".to_vec(), 2),
+        ]);
+        assert_eq!(library.weapon_bone(0, b"MuzzleFX", 1), Some(2));
+        // A sub-object on the root bone counts as none.
+        assert_eq!(library.weapon_bone(0, b"airngr-skn", 1), None);
+        // A model with the name's bones uses them, never its sub-objects;
+        // numbered bones count from 01 up to the first missing.
+        library.skeletons.push(skeleton(&[
+            "ROOT",
+            "TURRETFX01",
+            "TURRETFX02",
+            "MUZZLE",
+            "FX04",
+        ]));
+        library
+            .sub_objects
+            .push(vec![(b"m.muzzle".to_vec(), b"muzzle".to_vec(), 1)]);
+        assert_eq!(library.weapon_bone(1, b"TurretFX", 1), Some(1));
+        assert_eq!(library.weapon_bone(1, b"turretfx", 2), Some(2));
+        assert_eq!(library.weapon_bone(1, b"muzzle", 1), Some(3));
+        assert_eq!(library.weapon_bone(1, b"fx", 4), None);
     }
 }

@@ -136,14 +136,6 @@ fn pose_module(
     Some(model)
 }
 
-/// A bone `name` with barrel number `barrel` (from 1), else the plain name,
-/// as `validateWeaponBarrelInfo` finds them.
-fn barrel_bone(skeleton: &crate::models::Skeleton, name: &[u8], barrel: usize) -> Option<usize> {
-    let mut numbered = name.to_vec();
-    numbered.extend_from_slice(format!("{barrel:02}").as_bytes());
-    skeleton.bone(&numbered).or_else(|| skeleton.bone(name))
-}
-
 /// Divides a transform's rotation by `scale`.
 fn unscaled(mut rows: Rows, scale: f32) -> Rows {
     for row in &mut rows {
@@ -496,7 +488,7 @@ impl Effects {
             if name.is_empty() {
                 continue;
             }
-            let Some(bone) = barrel_bone(library.skeleton(model), name, barrel + 1) else {
+            let Some(bone) = library.weapon_bone(model, name, barrel + 1) else {
                 continue;
             };
             let root = model_root(list, ctx, library, index, module, state);
