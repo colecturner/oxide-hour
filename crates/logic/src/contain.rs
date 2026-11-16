@@ -1248,6 +1248,16 @@ pub(crate) fn redeploy_occupants(
     if let Some((module, d)) = garrison_module(list, ctx, container) {
         return redeploy_garrison(list, ctx, container, module, d);
     }
+    // A HealContain keeps OpenContain's: its riders, the last in first,
+    // each at the next fire point (without any, the pad's position).
+    if let Some((module, d)) = heal_module(list, ctx, container) {
+        let riders = heal_riders(list, container);
+        if riders.is_empty() {
+            return Ok(());
+        }
+        let in_turret = d.open.passengers_in_turret;
+        return put_at_fire_points(list, ctx, container, module, &riders, in_turret);
+    }
     let Some((module, data)) = (0..list.objects[container].modules.len()).find_map(|m| {
         match module_data(list, ctx, container, m) {
             Some(ModuleData::OverlordContain(d)) => Some((m, &d.transport.open)),
@@ -1544,6 +1554,7 @@ fn door_close_countdown(list: &mut ObjectList, object: usize, module: usize) -> 
     match &mut list.objects[object].modules[module].state {
         ModuleState::OpenContain {
             door_close_countdown,
+            ..
         } => door_close_countdown,
         ModuleState::Garrison(state) => &mut state.door_close_countdown,
         ModuleState::Cave(cave) => &mut cave.door_close_countdown,
@@ -3562,9 +3573,10 @@ fn add_to_tunnel(
 }
 
 /// `OpenContain::addToContain` of a `HealContain`: no transport state, so
-/// the riders are only marked contained by the pad, out of the world and
-/// at its center. The base `onContaining` and `onContainedBy` follow; the
-/// load sound is the client's.
+/// the riders are only marked contained by the pad, out of the world, and
+/// `redeployOccupants` puts every rider, the new one last in the list, at
+/// the fire points (at its center without any). The base `onContaining`
+/// and `onContainedBy` follow; the load sound is the client's.
 fn add_to_heal(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -3578,11 +3590,12 @@ fn add_to_heal(
         return Ok(());
     }
     remove_obj_from_world(list, ctx, rider)?;
-    let (position, layer) = (
-        list.objects[container].position,
-        list.objects[container].layer,
-    );
-    set_position(list, ctx, rider, position)?;
+    let mut riders = heal_riders(list, container);
+    riders.push(rider);
+    let (module, d) = heal_module(list, ctx, container).expect("a HealContain");
+    let in_turret = d.open.passengers_in_turret;
+    put_at_fire_points(list, ctx, container, module, &riders, in_turret)?;
+    let layer = list.objects[container].layer;
     set_layer(list, ctx, rider, layer)?;
     on_contained_by(list, ctx, container, rider, true);
     Ok(())
@@ -3608,9 +3621,11 @@ pub(crate) fn contained_by_riders(list: &ObjectList, container: usize) -> Vec<us
     riders
 }
 
-/// `HealContain::update`: `OpenContain::update`'s door, then each rider
-/// heals; one that has been inside `TimeForFullHeal` frames is put out
-/// through a door.
+/// `HealContain::update`: `OpenContain::update` redeploys the riders when
+/// the pad's model condition has changed since it last looked
+/// (`monitorConditionChanges`, reference/ea-OpenContain.cpp:200-218) and
+/// counts its door down; then each rider heals, and one that has been
+/// inside `TimeForFullHeal` frames is put out through a door.
 pub(crate) fn update_heal(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -3618,6 +3633,24 @@ pub(crate) fn update_heal(
     module: usize,
     d: &HealContainModuleData,
 ) -> io::Result<()> {
+    let condition = model_condition(list, ctx, container)?;
+    let ModuleState::OpenContain {
+        condition_state, ..
+    } = &mut list.objects[container].modules[module].state
+    else {
+        unreachable!("a HealContain's state");
+    };
+    if condition != *condition_state {
+        // Redeployed before the new condition is recorded, as retail does.
+        redeploy_occupants(list, ctx, container)?;
+        let ModuleState::OpenContain {
+            condition_state, ..
+        } = &mut list.objects[container].modules[module].state
+        else {
+            unreachable!("a HealContain's state");
+        };
+        *condition_state = condition;
+    }
     update_door(list, container, module);
     for rider in heal_riders(list, container) {
         let done = do_heal(list, ctx, container, rider, d.frames_for_full_heal)?;

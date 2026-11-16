@@ -250,20 +250,35 @@ fn open_contain_door<'a>(args: &'a mut ModuleXferArgs<'_, '_>) -> io::Result<&'a
     match args.state() {
         ModuleState::OpenContain {
             door_close_countdown,
+            ..
         } => Ok(door_close_countdown),
         _ => Err(invalid("a heal or tunnel contain module without its state")),
     }
 }
 
+/// The `m_conditionState` a `HealContain`'s update keeps.
+fn open_contain_condition<'a>(args: &'a mut ModuleXferArgs<'_, '_>) -> io::Result<&'a mut u128> {
+    match args.state() {
+        ModuleState::OpenContain {
+            condition_state, ..
+        } => Ok(condition_state),
+        _ => Err(invalid("a heal contain module without its state")),
+    }
+}
+
 /// `HealContain::xfer` version 1 (`Contain/HealContain.cpp:200-211`): the
-/// open contain, whose riders are the objects naming the pad as theirs.
+/// open contain, whose riders are the objects naming the pad as theirs,
+/// and the condition its update last saw.
 fn heal(xfer: &mut dyn Xfer, args: &mut ModuleXferArgs<'_, '_>) -> io::Result<()> {
     version(xfer, 1)?;
     let door = *open_contain_door(args)?;
+    let condition = *open_contain_condition(args)?;
     let riders = crate::contain::contained_by_riders(args.list, args.object);
     let mut part = derived_part(args, &riders, door)?;
+    part.condition_state = condition;
     open_contain(xfer, args, &mut part)?;
     *open_contain_door(args)? = part.door_close_countdown;
+    *open_contain_condition(args)? = part.condition_state;
     Ok(())
 }
 

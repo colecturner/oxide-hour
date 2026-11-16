@@ -276,6 +276,44 @@ fn fully_healed_rider_is_ejected_at_frames_for_full_heal() {
     });
 }
 
+// `OpenContain::update` runs `monitorConditionChanges` for a HealContain
+// too (reference/ea-OpenContain.cpp:200-218): when the pad's model
+// condition changes, `redeployOccupants` puts every rider back at the next
+// fire point, the pad's position when its art has none
+// (`putObjAtNextFirePoint`). ShockWave's barracks heal their infantry; in
+// sw7craft s5-air-vs-nuke a Ranger that walked on inside barracks 1162 was
+// put back at its position at 18693, when the barracks' condition changed.
+#[test]
+fn a_heal_pads_changed_condition_puts_its_riders_back_at_its_position() {
+    use iron_dunes_logic::art::condition_bit;
+    with_game(|list, ctx| {
+        let pad = spawn(list, ctx, b"HealPad", [100.0, 100.0, 0.0]);
+        let unit = spawn(list, ctx, b"HurtInfantry", [100.0, 105.0, 0.0]);
+        partition::update(list, ctx).unwrap();
+        enter_hurt_unit(list, ctx, unit, pad);
+        let pad_position = list.objects[pad].position;
+        assert_eq!(list.objects[unit].position, pad_position);
+
+        // A rider moved inside stays where it is while nothing changes.
+        let away = [110.0, 112.0, 0.0];
+        set_position(list, ctx, unit, away).unwrap();
+        step(list, ctx);
+        assert_eq!(list.objects[unit].contained_by, Some(pad));
+        assert_eq!(list.objects[unit].position, away);
+
+        // A new model condition on the pad redeploys it the next update.
+        list.objects[pad].module_conditions |= condition_bit("ACTIVELY_CONSTRUCTING");
+        step(list, ctx);
+        assert_eq!(list.objects[unit].contained_by, Some(pad));
+        assert_eq!(list.objects[unit].position, pad_position);
+
+        // Seen once, the same condition does not redeploy again.
+        set_position(list, ctx, unit, away).unwrap();
+        step(list, ctx);
+        assert_eq!(list.objects[unit].position, away);
+    });
+}
+
 // A contain with no production exit is its object's exit interface
 // (`Object::getObjectExitInterface`, reference/ea-Object.cpp:2559-2582), so
 // `setRallyPoint` lands on `OpenContain::m_rallyPoint`, and a rider leaving

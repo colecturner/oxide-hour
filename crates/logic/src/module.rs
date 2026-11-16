@@ -288,9 +288,12 @@ pub enum ModuleState {
     SpawnPointExit(Box<crate::spawn::SpawnPointExit>),
     /// `OpenContain`'s `m_doorCloseCountdown`, for the containers whose
     /// other state is not kept yet: garrisons, heal containers and
-    /// tunnels.
+    /// tunnels. `condition_state` is `m_conditionState`, the model
+    /// condition `monitorConditionChanges` last saw; only a heal
+    /// container's update keeps it.
     OpenContain {
         door_close_countdown: u32,
+        condition_state: u128,
     },
     /// `SlavedUpdate`: its slaver, its guard point's offset from it, its
     /// wait, and its repair state (`REPAIRSTATE_NONE`, 0, until it
@@ -2196,6 +2199,7 @@ impl Module {
             }
             ModuleData::HealContain(_) | ModuleData::TunnelContain(_) => ModuleState::OpenContain {
                 door_close_countdown: 0,
+                condition_state: 0,
             },
             ModuleData::UndeadBody(d) => body(&d.body, changes, refs),
             _ if data.special_power_module().is_some() => {
