@@ -3252,8 +3252,11 @@ enum HudPush {
     Command(usize),
     /// A small button of `ControlBar.wnd`'s by name.
     Chrome(&'static str),
-    /// `ButtonGeneral`, which acts as it comes up.
-    General,
+    /// `ButtonGeneral`, a shortcut, or a button of the general's
+    /// purchase window.
+    Generals(generals::Hit),
+    /// An observer's player button or its cancel (`ON_MOUSE_DOWN`).
+    Observer(observer::Hit),
 }
 
 impl HudPush {
@@ -3263,7 +3266,10 @@ impl HudPush {
         match self {
             HudPush::Command(_) => false,
             HudPush::Chrome(name) => !matches!(name, "ButtonIdleWorker" | "ButtonPlaceBeacon"),
-            HudPush::General => true,
+            // The shortcuts are `ON_MOUSE_DOWN`; the general's button and
+            // the purchase window's are not.
+            HudPush::Generals(hit) => !matches!(hit, generals::Hit::Shortcut(_)),
+            HudPush::Observer(_) => false,
         }
     }
 }
@@ -5349,17 +5355,23 @@ impl App {
                 generals::Hit::Window => {}
                 _ => self.ui_sound("GUIClick"),
             }
-            // `ButtonGeneral` goes down and acts as it comes up.
-            if hit == generals::Hit::Toggle {
-                self.hud_pushed = Some(HudPush::General);
-                return;
+            // A button goes down; `ButtonGeneral` and the purchase
+            // window's act as they come up.
+            if hit != generals::Hit::Window {
+                let push = HudPush::Generals(hit);
+                self.hud_pushed = Some(push);
+                if push.clicks_on_release() {
+                    return;
+                }
             }
             self.press_generals(hit);
             return;
         }
         if let Some(view) = self.latest.as_ref().and_then(|l| l.observer.as_ref()) {
             if let Some(hit) = self.observer.hit(px) {
-                // `ControlBarObserverSystem`'s `GBM_SELECTED`.
+                // `ControlBarObserverSystem`'s `GBM_SELECTED`, as the
+                // button goes down.
+                self.hud_pushed = Some(HudPush::Observer(hit));
                 self.observer.press(hit, view);
                 *lock(&self.shared.observed) = self.observer.observed();
                 self.ui_sound("GUIClick");
@@ -5441,8 +5453,13 @@ impl App {
 
     /// The HUD push button under `px`.
     fn hud_push_at(&self, px: [f32; 2]) -> Option<HudPush> {
-        if self.generals.hit(px) == Some(generals::Hit::Toggle) {
-            return Some(HudPush::General);
+        if let Some(hit) = self.generals.hit(px) {
+            return (hit != generals::Hit::Window).then_some(HudPush::Generals(hit));
+        }
+        if self.latest.as_ref().is_some_and(|l| l.observer.is_some()) {
+            if let Some(hit) = self.observer.hit(px) {
+                return Some(HudPush::Observer(hit));
+            }
         }
         if let Some(name) = self.chrome_button(px) {
             return Some(HudPush::Chrome(name));
@@ -5460,8 +5477,8 @@ impl App {
             if push.clicks_on_release() && self.hud_push_at(self.cursor) == Some(push) {
                 match push {
                     HudPush::Chrome(name) => self.chrome_action(name),
-                    HudPush::General => self.press_generals(generals::Hit::Toggle),
-                    HudPush::Command(_) => {}
+                    HudPush::Generals(hit) => self.press_generals(hit),
+                    HudPush::Command(_) | HudPush::Observer(_) => {}
                 }
             }
             return;
@@ -6433,8 +6450,12 @@ impl App {
             };
             // `CB_CONTEXT_OBSERVER_LIST` and the info window.
             if let Some(view) = &latest.observer {
+                self.observer.pressed = match pushed {
+                    Some(HudPush::Observer(hit)) => Some(hit),
+                    _ => None,
+                };
                 self.observer
-                    .draw(&mut frame, chrome.layout(), view, sw, sh, self.cursor);
+                    .draw(&mut frame, chrome, view, sw, sh, self.cursor);
                 // `winSetTooltip`: a player button names its player.
                 if let Some(name) = self.observer.tooltip(self.cursor, view) {
                     let [cx, cy] = self.cursor;
@@ -6534,9 +6555,10 @@ impl App {
                 .is_some_and(|g| g.purchase.is_some())
                 && on("ButtonGeneral");
             let top_look = |name: &str| match name {
-                "ButtonGeneral" => {
-                    crate::chrome::Look::enabled(general_hover, pushed == Some(HudPush::General))
-                }
+                "ButtonGeneral" => crate::chrome::Look::enabled(
+                    general_hover,
+                    pushed == Some(HudPush::Generals(generals::Hit::Toggle)),
+                ),
                 _ => crate::chrome::Look::enabled(on(name), false),
             };
             chrome.draw_top_buttons(&mut frame, sw, sh, general_lit, &top_look);
@@ -6616,6 +6638,10 @@ impl App {
             );
         }
         if bar_shown {
+            self.generals.pressed = match pushed {
+                Some(HudPush::Generals(hit)) => Some(hit),
+                _ => None,
+            };
             self.generals.draw(
                 &mut frame,
                 latest.generals.as_ref(),
@@ -7877,6 +7903,7 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
             args.seed,
         )
         .with_opponents(args.opponents)
+        .with_transitions_per_draw(!args.shell_script.is_empty())
     });
     // The menus and the saved options, whose volumes the game's audio
     // starts at.
@@ -8177,6 +8204,7 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
 #[cfg(test)]
 mod hud_push_tests {
     use super::{parse_game_script, parse_shell_script, HudPush, ShellStep};
+    use crate::{generals, observer};
 
     #[test]
     fn only_the_on_mouse_down_hud_buttons_act_as_they_go_down() {
@@ -8185,7 +8213,11 @@ mod hud_push_tests {
         assert!(!HudPush::Chrome("ButtonPlaceBeacon").clicks_on_release());
         assert!(HudPush::Chrome("ButtonOptions").clicks_on_release());
         assert!(HudPush::Chrome("PopupCommunicator").clicks_on_release());
-        assert!(HudPush::General.clicks_on_release());
+        assert!(HudPush::Generals(generals::Hit::Toggle).clicks_on_release());
+        assert!(HudPush::Generals(generals::Hit::Science(0, 1)).clicks_on_release());
+        assert!(HudPush::Generals(generals::Hit::Exit).clicks_on_release());
+        assert!(!HudPush::Generals(generals::Hit::Shortcut(2)).clicks_on_release());
+        assert!(!HudPush::Observer(observer::Hit::Player(0)).clicks_on_release());
     }
 
     #[test]

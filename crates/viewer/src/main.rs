@@ -52,6 +52,7 @@ mod shadow;
 mod stealth_look;
 mod superweapons;
 mod terrain3d;
+mod transitions;
 mod trees;
 mod view_fx;
 mod visuals;

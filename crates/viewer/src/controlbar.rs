@@ -1312,7 +1312,7 @@ pub fn draw_in(
 
 /// `W3DGadgetPushButtonImageDrawOne`'s overlay states over a cameo at
 /// `r`: nothing while disabled or without both images.
-fn overlay_states(
+pub fn overlay_states(
     frame: &mut HudFrame,
     chrome: &Chrome,
     r: [f32; 4],

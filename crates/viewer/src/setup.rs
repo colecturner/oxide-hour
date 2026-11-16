@@ -136,6 +136,37 @@ pub enum Screen {
     Lan(lan_shell::LanScreen),
 }
 
+/// The main menu's drop-downs, as its transitions know them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DropDown {
+    Main,
+    Single,
+    Multi,
+    Difficulty,
+}
+
+/// `TheTransitionHandler->load`: `WindowTransitions.ini`'s groups, and the
+/// button flash's `Gradient`.
+fn load_transitions(
+    fs: &mut Option<FileSystem>,
+    images: &mut Option<ImageLoader>,
+) -> crate::transitions::Handler {
+    let (Some(fs), Some(images)) = (fs.as_mut(), images.as_mut()) else {
+        return crate::transitions::Handler::default();
+    };
+    let mut data = GameData::default();
+    let mut bytes = Vec::new();
+    if matches!(
+        fs.copy(b"Data\\INI\\WindowTransitions.ini", &mut bytes),
+        Ok(Some(_))
+    ) {
+        let _ = data.load_ini(&bytes, LoadType::Overwrite, None);
+    }
+    let mut handler = crate::transitions::Handler::new(&data.window_transitions);
+    handler.gradient = images.find(fs, b"Gradient");
+    handler
+}
+
 /// `NUM_GENERALS`.
 const NUM_GENERALS: usize = iron_dunes_data::challenge::NUM_GENERALS;
 
@@ -221,6 +252,15 @@ pub struct Setup {
     images: Option<ImageLoader>,
     text: Option<Text>,
     main: Option<Layout>,
+    /// `TheTransitionHandler`, for the main menu's drop-downs.
+    transitions: crate::transitions::Handler,
+    /// The drop-down the transitions last showed.
+    drop_down: Option<DropDown>,
+    /// When the transitions last stepped and the part of a step owed.
+    transition_clock: Option<(std::time::Instant, f32)>,
+    /// Step the transitions once a draw (a scripted run's redraws), not
+    /// by the clock.
+    pub transitions_per_draw: bool,
     options: Option<Layout>,
     map_select: Option<Layout>,
     user_name: String,
@@ -341,6 +381,12 @@ fn tick_count() -> u32 {
 }
 
 impl Setup {
+    /// A scripted run: the transitions step once a draw.
+    pub fn with_transitions_per_draw(mut self, per_draw: bool) -> Self {
+        self.transitions_per_draw = per_draw;
+        self
+    }
+
     /// The defaults with slot 1's computer copied into the next
     /// `count - 1` slots, for a scripted game of more players.
     pub fn with_opponents(mut self, count: usize) -> Self {
@@ -482,7 +528,7 @@ impl Setup {
         for slot in &mut slots[2..] {
             slot.name = fetch(b"GUI:Closed", "Closed").encode_utf16().collect();
         }
-        let (images, gui_text, main, options, map_select, challenge, campaigns, generals) =
+        let (mut images, gui_text, main, options, map_select, challenge, campaigns, generals) =
             match &mut fs {
                 Some(fs) => {
                     let mut images = ImageLoader::new(fs).numbered_from(SHELL_TEXTURES);
@@ -517,6 +563,7 @@ impl Setup {
                     Vec::new(),
                 ),
             };
+        let transitions = load_transitions(&mut fs, &mut images);
         let fixed_seed = (seed != 0).then_some(seed);
         let mut setup = Self {
             maps,
@@ -539,6 +586,10 @@ impl Setup {
             images,
             text: gui_text,
             main,
+            transitions,
+            drop_down: None,
+            transition_clock: None,
+            transitions_per_draw: false,
             options,
             map_select,
             user_name,
@@ -877,6 +928,97 @@ impl Setup {
         }
         self.sync_challenge();
         self.sync_lan();
+        self.sync_transitions();
+    }
+
+    /// The main menu's drop-down up now.
+    fn drop_down(&self) -> Option<DropDown> {
+        match self.screen {
+            Screen::Main { single: false } => Some(DropDown::Main),
+            Screen::Main { single: true } => Some(DropDown::Single),
+            Screen::Difficulty => Some(DropDown::Difficulty),
+            Screen::Lan(lan_shell::LanScreen::Multi) => Some(DropDown::Multi),
+            _ => None,
+        }
+    }
+
+    /// `MainMenuSystem`'s transitions as its drop-downs change: the one
+    /// going flashes out (a `reverse` of its back group) and the one
+    /// coming flashes in (`setGroup`).
+    fn sync_transitions(&mut self) {
+        let now = self.drop_down();
+        let was = std::mem::replace(&mut self.drop_down, now);
+        if was == now {
+            return;
+        }
+        // The difficulty drop-down's side (`showSide`).
+        let (side, side_long) = match self.faction_window {
+            "WinFactionUSMedium" => ("US", "USA"),
+            "WinFactionGLAMedium" => ("GLA", "GLA"),
+            "WinFactionChinaMedium" => ("China", "China"),
+            _ => ("Training", "Training"),
+        };
+        let t = &mut self.transitions;
+        match (was, now) {
+            (Some(DropDown::Main), Some(DropDown::Single)) => {
+                t.remove("MainMenuDefaultMenu", false);
+                t.reverse("MainMenuDefaultMenuBack");
+                t.set_group("MainMenuSinglePlayerMenu", false);
+            }
+            (Some(DropDown::Main), Some(DropDown::Multi)) => {
+                t.remove("MainMenuDefaultMenu", false);
+                t.reverse("MainMenuDefaultMenuBack");
+                t.set_group("MainMenuMultiPlayerMenu", false);
+            }
+            (Some(DropDown::Single), Some(DropDown::Main)) => {
+                t.remove("MainMenuSinglePlayerMenu", false);
+                t.reverse("MainMenuSinglePlayerMenuBack");
+                t.set_group("MainMenuDefaultMenu", false);
+            }
+            (Some(DropDown::Multi), Some(DropDown::Main)) => {
+                t.remove("MainMenuMultiPlayerMenu", false);
+                t.reverse("MainMenuMultiPlayerMenuReverse");
+                t.set_group("MainMenuDefaultMenu", false);
+            }
+            (Some(DropDown::Single), Some(DropDown::Difficulty)) => {
+                t.reverse(&format!("MainMenuSinglePlayerMenuBack{side}"));
+                t.set_group(&format!("MainMenuDifficultyMenu{side}"), false);
+            }
+            (Some(DropDown::Difficulty), Some(DropDown::Single)) => {
+                // `diffReverseSide`.
+                t.reverse(&format!("MainMenuDifficultyMenu{side}Back"));
+                t.set_group(
+                    &format!("MainMenuSinglePlayer{side_long}MenuFromDiff"),
+                    false,
+                );
+            }
+            // The main menu comes up (`MainMenuFade` and `MainMenuDefault
+            // Menu` once the mouse moves; the fade is not ported).
+            (_, Some(DropDown::Main)) => t.set_group("MainMenuDefaultMenu", false),
+            _ => {}
+        }
+    }
+
+    /// `TheTransitionHandler->update` at the window manager's 30 updates a
+    /// second, or once a draw for a scripted run, and the sounds started.
+    fn step_transitions(&mut self) {
+        let steps = if self.transitions_per_draw {
+            1
+        } else {
+            let now = std::time::Instant::now();
+            let (at, owed) = self.transition_clock.unwrap_or((now, 0.0));
+            let owed = owed + (now - at).as_secs_f32() * SHELL_UPDATES_PER_SECOND;
+            let steps = owed.floor().min(4.0);
+            self.transition_clock = Some((now, (owed - steps).min(1.0)));
+            steps as usize
+        };
+        for _ in 0..steps {
+            self.transitions.update();
+        }
+        for sound in self.transitions.take_sounds() {
+            self.sounds
+                .push(ShellSound::Play(sound.as_bytes().to_vec()));
+        }
     }
 
     /// `ChallengeMenuInit`'s and the callbacks' state of the general
@@ -1857,7 +1999,17 @@ impl Setup {
         }
         let busy = self.starting || self.message.is_some();
         let cursor = if busy { [-1.0, -1.0] } else { cursor };
+        self.step_transitions();
+        let main_up = self.drop_down().is_some();
         match self.layout() {
+            Some(layout) if main_up => {
+                // The transitions own their windows' hiding while they run,
+                // and draw over the menu.
+                let mut shown = layout.clone();
+                self.transitions.apply_hides("MainMenu.wnd", &mut shown);
+                shown.draw(frame, w, h, cursor);
+                self.transitions.draw("MainMenu.wnd", &shown, frame, w, h);
+            }
             Some(layout) => layout.draw(frame, w, h, cursor),
             None => {
                 frame.text(

@@ -1068,6 +1068,8 @@ pub struct Ui {
     pub open: bool,
     pub layout: Layout,
     pub star: StarFlash,
+    /// The button held down.
+    pub pressed: Option<Hit>,
 }
 
 /// The general's button flash: `ControlBar`'s `m_genStarFlash` and
@@ -1215,15 +1217,19 @@ impl Ui {
                 if let Some(b) = button {
                     let r = w.rect(i, width, height);
                     self.layout.sciences[rank][slot] = r;
-                    buttons.push((r, b));
+                    buttons.push((r, b, Hit::Science(rank, slot)));
                 }
             }
         }
         let parent = w.find("GenExpParent").map(|i| w.rect(i, width, height));
         self.layout.window = parent;
         self.layout.exit = w.find("ButtonExit").map(|i| w.rect(i, width, height));
+        // The exit shows its pushed image while held.
+        if self.pressed == Some(Hit::Exit) {
+            w.pressed = w.find("ButtonExit");
+        }
         w.draw(frame, width, height, cursor);
-        for (r, b) in buttons {
+        for (r, b, hit) in buttons {
             let [bx, by, bw, bh] = r;
             match &b.image {
                 Some(image) if !b.enabled && !b.owned => {
@@ -1242,6 +1248,10 @@ impl Ui {
             if let Some(c) = chrome.button_border(b.border) {
                 frame.frame(bx - 1.0, by - 1.0, bw + 2.0, bh + 2.0, 1.0, c);
             }
+            // `WIN_STATUS_USE_OVERLAY_STATES` (`ControlBar::init`).
+            let on = inside(&r, cursor);
+            let held = self.pressed == Some(hit);
+            crate::controlbar::overlay_states(frame, chrome, r, b.enabled, on, held);
         }
     }
 
@@ -1305,6 +1315,20 @@ impl Ui {
             }
             if let Availability::NotReady(done) = s.availability {
                 clock(frame, r, done);
+            }
+        }
+        // The shortcuts' overlay states (`WIN_STATUS_USE_OVERLAY_STATES`).
+        for (i, (s, &r)) in g.shortcuts.iter().zip(&self.layout.shortcuts).enumerate() {
+            if r[2] > 0.0 {
+                let held = self.pressed == Some(Hit::Shortcut(i));
+                crate::controlbar::overlay_states(
+                    frame,
+                    chrome,
+                    r,
+                    s.enabled(),
+                    inside(&r, cursor),
+                    held,
+                );
             }
         }
         if let (true, Some(purchase), Some(window)) =

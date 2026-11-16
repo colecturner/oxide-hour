@@ -884,6 +884,13 @@ impl Layout {
     }
 
     /// Everything shown, `cursor` hiliting the control under it.
+    /// `PushButtonImageDrawThree`: a push button's enabled left, right and
+    /// middle images over its rectangle, without its text, hidden or not.
+    pub fn draw_three_enabled(&self, frame: &mut HudFrame, i: usize, width: f32, height: f32) {
+        let r = self.rect(i, width, height);
+        self.three(frame, &self.windows[i].draw[ENABLED], [0, 6, 5], r);
+    }
+
     pub fn draw(&self, frame: &mut HudFrame, width: f32, height: f32, cursor: [f32; 2]) {
         let hover = self.hit(cursor, width, height).map(|(i, _)| i);
         for i in 0..self.windows.len() {

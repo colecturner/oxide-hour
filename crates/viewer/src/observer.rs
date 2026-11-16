@@ -301,6 +301,8 @@ pub struct Ui {
     layout: Option<Layout>,
     /// The buttons' rectangles from the last draw.
     buttons: Vec<([f32; 4], Hit)>,
+    /// The button held down.
+    pub pressed: Option<Hit>,
     /// `InGameUI::update`'s `lastMoney`: the money display keeps the last
     /// amount it was set to while no player is looked at.
     last_money: Option<u32>,
@@ -359,12 +361,13 @@ impl Ui {
     pub fn draw(
         &mut self,
         frame: &mut HudFrame,
-        bar: &Layout,
+        chrome: &crate::chrome::Chrome,
         view: &View,
         width: f32,
         height: f32,
         cursor: [f32; 2],
     ) {
+        let bar = chrome.layout();
         if self.layout.is_none() {
             self.layout = bar.subtrees(&["ObserverPlayerListWindow", "ObserverPlayerInfoWindow"]);
         }
@@ -422,7 +425,23 @@ impl Ui {
                 self.buttons.push((w.rect(k, width, height), Hit::Cancel));
             }
         }
+        // The cancel shows its pushed image while held.
+        if self.pressed == Some(Hit::Cancel) {
+            w.pressed = w.find("ButtonCancel");
+        }
         w.draw(frame, width, height, cursor);
+        // The player buttons' overlay states (`populateObserverList`'s
+        // `WIN_STATUS_USE_OVERLAY_STATES`): hilited under the mouse, pushed
+        // while held.
+        for &(r, hit) in &self.buttons {
+            if hit == Hit::Cancel {
+                continue;
+            }
+            let [x, y, bw, bh] = r;
+            let on = cursor[0] >= x && cursor[0] < x + bw && cursor[1] >= y && cursor[1] < y + bh;
+            let held = self.pressed == Some(hit);
+            crate::controlbar::overlay_states(frame, chrome, r, true, on, held);
+        }
     }
 }
 
