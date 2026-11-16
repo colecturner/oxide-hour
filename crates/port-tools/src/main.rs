@@ -24,7 +24,7 @@ Usage:
                            [--slow-peer <p>[:lan|vpn|bad]] [--kill <p>@<frame>] [--rejoin-after <s>]
                            [--hiccup <p>@<frame>:<ms>] [--display-fps <fps>|auto]
                            [--mod-dir <dir>] [--seed <n>] [--ip-base <n>] [--clock-scale <n>]
-                           [--report <file>]
+                           [--watchdog <s>] [--report <file>]
   iron-dunes-tools lan-doctor [--lan-ip A.B.C.D] [--listen <seconds>]
   iron-dunes-tools pack <game dir> <out.idpk> [base game dir]
   iron-dunes-tools pack-check <game dir> <pack.idpk> [base game dir]
@@ -58,6 +58,8 @@ recoveries; then one SOAK key=value line. --slow-peer puts one peer behind
 another link both ways. --kill has that peer's process die before that
 frame and rejoin after --rejoin-after seconds (default 3). --hiccup freezes
 that peer's client for that many milliseconds before that frame.
+--watchdog fails the soak when no peer's frame advances for that many seconds
+(default 30; 0 never).
 --display-fps sets the display frame rate each peer reports to the network
 (default 60, as the self test; auto estimates it from each frame's work, as
 play does). --mod-dir plays
@@ -466,6 +468,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     "--seed" => soak.seed = rest.next().ok_or(USAGE)?.parse()?,
                     "--ip-base" => soak.ip_base = rest.next().ok_or(USAGE)?.parse()?,
                     "--clock-scale" => soak.clock_scale = rest.next().ok_or(USAGE)?.parse()?,
+                    "--watchdog" => {
+                        let seconds: f64 = rest.next().ok_or(USAGE)?.parse()?;
+                        soak.watchdog =
+                            (seconds > 0.0).then(|| std::time::Duration::from_secs_f64(seconds));
+                    }
                     "--report" => report_path = Some(rest.next().ok_or(USAGE)?.to_owned()),
                     _ => soak.frames = arg.parse()?,
                 }

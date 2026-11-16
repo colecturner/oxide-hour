@@ -13,7 +13,7 @@
 
 use std::io;
 use std::net::Ipv4Addr;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -218,6 +218,9 @@ pub struct SoakOptions {
     /// logic's CPU time counts that many times over against the 30 fps
     /// frame clock, so measure lag at 1.
     pub clock_scale: u32,
+    /// The soak fails when no peer's logic frame advances for this long of
+    /// wall time (a lockstep hang); `None` waits forever.
+    pub watchdog: Option<Duration>,
 }
 
 impl Default for SoakOptions {
@@ -236,6 +239,7 @@ impl Default for SoakOptions {
             display_fps: Some(60.0),
             ip_base: 60,
             clock_scale: 1,
+            watchdog: Some(Duration::from_secs(30)),
         }
     }
 }
@@ -310,12 +314,24 @@ pub fn run_soak(paths: &InstallPaths, soak: &SoakOptions) -> io::Result<SoakResu
     let ips = test.peer_ips();
     let started = Instant::now();
     let finished = Arc::new(AtomicUsize::new(0));
+    // Each peer's last logic frame, for the watchdog, and the watchdog's
+    // verdict, which every peer's frame callback checks.
+    let progress: Arc<Vec<AtomicU32>> =
+        Arc::new((0..ips.len()).map(|_| AtomicU32::new(0)).collect());
+    let hung = Arc::new(AtomicBool::new(false));
+    if let Some(limit) = soak.watchdog {
+        spawn_watchdog(limit, ips.len(), &finished, &progress, &hung)?;
+    }
     let handles: Vec<_> = (0..ips.len())
         .map(|slot| {
             let paths = paths.clone();
             let test = test.clone();
             let options = test.options.clone();
             let finished = Arc::clone(&finished);
+            let watch = Watch {
+                frame: Arc::clone(&progress),
+                hung: Arc::clone(&hung),
+            };
             let kill_at = soak.kill.filter(|&(s, _)| s == slot).map(|(_, f)| f);
             let hiccup = soak
                 .hiccup
@@ -344,6 +360,7 @@ pub fn run_soak(paths: &InstallPaths, soak: &SoakOptions) -> io::Result<SoakResu
                         kill_at,
                         hiccup,
                         false,
+                        &watch,
                     );
                     let peer = match (kill_at, first) {
                         (Some(at), Err(error)) if error.to_string() == KILLED => {
@@ -354,11 +371,12 @@ pub fn run_soak(paths: &InstallPaths, soak: &SoakOptions) -> io::Result<SoakResu
                             let start = start.clone();
                             let options = options.clone();
                             let frames = test.frames;
+                            let watch = watch.clone();
                             let rejoined = std::thread::Builder::new()
                                 .name(format!("soak-peer-{slot}-rejoin"))
                                 .stack_size(64 << 20)
                                 .spawn(move || {
-                                    play(&paths, &start, &options, frames, None, None, true)
+                                    play(&paths, &start, &options, frames, None, None, true, &watch)
                                 })?
                                 .join()
                                 .map_err(|_| io::Error::other("a rejoining peer panicked"))??;
@@ -401,6 +419,64 @@ pub fn run_soak(paths: &InstallPaths, soak: &SoakOptions) -> io::Result<SoakResu
 /// The error a killed peer's game ends with.
 const KILLED: &str = "soak: killed";
 
+/// The error every peer's game ends with once the watchdog fires.
+pub const HUNG: &str = "soak: hung (no peer advanced within the watchdog time)";
+
+/// What a peer reports to the watchdog and hears back from it.
+#[derive(Clone)]
+struct Watch {
+    frame: Arc<Vec<AtomicU32>>,
+    hung: Arc<AtomicBool>,
+}
+
+/// Fails the soak when no peer's frame moves for `limit`: it prints every
+/// peer's frame, makes every peer's next frame callback end its game with
+/// [`HUNG`], and ends the process if they are still stuck 15 s later (a
+/// peer spinning inside the network code never calls back).
+fn spawn_watchdog(
+    limit: Duration,
+    peers: usize,
+    finished: &Arc<AtomicUsize>,
+    progress: &Arc<Vec<AtomicU32>>,
+    hung: &Arc<AtomicBool>,
+) -> io::Result<()> {
+    let finished = Arc::clone(finished);
+    let progress = Arc::clone(progress);
+    let hung = Arc::clone(hung);
+    std::thread::Builder::new()
+        .name("soak-watchdog".to_owned())
+        .spawn(move || {
+            let frames =
+                || -> Vec<u32> { progress.iter().map(|f| f.load(Ordering::SeqCst)).collect() };
+            let mut last = frames();
+            let mut since = Instant::now();
+            while finished.load(Ordering::SeqCst) < peers {
+                std::thread::sleep(Duration::from_millis(250));
+                let now = frames();
+                if now != last {
+                    last = now;
+                    since = Instant::now();
+                } else if since.elapsed() >= limit {
+                    eprintln!(
+                        "SOAK HUNG: no peer advanced for {:.0} s; frames {last:?}",
+                        limit.as_secs_f64()
+                    );
+                    hung.store(true, Ordering::SeqCst);
+                    let grace = Instant::now();
+                    while finished.load(Ordering::SeqCst) < peers {
+                        if grace.elapsed() >= Duration::from_secs(15) {
+                            eprintln!("SOAK HUNG: peers did not stop; exiting");
+                            std::process::exit(124);
+                        }
+                        std::thread::sleep(Duration::from_millis(250));
+                    }
+                    return;
+                }
+            }
+        })?;
+    Ok(())
+}
+
 /// The events [`play`] saw that matter for a rejoin, kept on the summary.
 fn rejoined_event(summary: &LanGameSummary) -> bool {
     summary.rejoined_at.is_some()
@@ -418,6 +494,7 @@ fn play(
     kill_at: Option<u32>,
     hiccup: Option<(u32, Duration)>,
     rejoin: bool,
+    watch: &Watch,
 ) -> io::Result<LanGameSummary> {
     let mut bot = crate::bot::Bot::new(crate::bot::BotConfig::default());
     // A diagnostic: `IRON_DUNES_SOAK_EVENTS=1` prints this peer's network
@@ -449,10 +526,14 @@ fn play(
                 );
             }
         }
+        if watch.hung.load(Ordering::SeqCst) {
+            return Err(io::Error::other(HUNG));
+        }
         if frame.idle {
             return Ok(true);
         }
         let now = frame.live.ctx.frame;
+        watch.frame[slot as usize].store(now, Ordering::SeqCst);
         if kill_at == Some(now) {
             return Err(io::Error::other(KILLED));
         }
