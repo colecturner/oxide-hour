@@ -235,6 +235,11 @@ impl FrameMetrics {
         self.last_sample_second = Some(second);
     }
 
+    /// Port addition: whether an enhanced round trip has been sampled.
+    pub fn has_enhanced_sample(&self) -> bool {
+        self.last_sample_second.is_some()
+    }
+
     /// Port addition: a network update at `now`; a gap of
     /// [`ENHANCED_STALL_MS`] since the last one was a stall of ours.
     pub fn note_update(&mut self, now: NetMillis) {

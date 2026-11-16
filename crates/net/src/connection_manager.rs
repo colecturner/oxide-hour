@@ -1029,6 +1029,11 @@ impl ConnectionCore {
                 if let Some(last) = self.enhanced_run_ahead_sent {
                     new_run_ahead = new_run_ahead.max(last - 1);
                 }
+                // A router that has timed nothing yet (a rejoined or new
+                // router, a game's first seconds) only raises it.
+                if !self.frame_metrics.has_enhanced_sample() {
+                    new_run_ahead = new_run_ahead.max(old_run_ahead);
+                }
                 self.enhanced_run_ahead_sent = Some(new_run_ahead);
             }
 
