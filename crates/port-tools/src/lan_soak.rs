@@ -503,7 +503,35 @@ fn play(
     let trace_events = std::env::var_os("IRON_DUNES_SOAK_EVENTS").is_some();
     let started = Instant::now();
     let slot = start.local_slot;
+    let mut queues_printed = Instant::now();
     let on_frame = |frame: &mut crate::lan_game::LanFrame| {
+        if trace_events && queues_printed.elapsed() >= Duration::from_secs(10) {
+            queues_printed = Instant::now();
+            let (queues, relayed) = frame.network.connection_manager().queue_lengths();
+            let queues: Vec<String> = queues
+                .iter()
+                .enumerate()
+                .filter_map(|(s, q)| q.map(|q| format!("{s}:{q}")))
+                .collect();
+            eprintln!(
+                "queues peer {slot}{} t {:.3} frame {} [{}] relayed {relayed}",
+                if rejoin { " (rejoined)" } else { "" },
+                started.elapsed().as_secs_f64(),
+                frame.live.ctx.frame,
+                queues.join(" ")
+            );
+            for (s, summary) in frame
+                .network
+                .connection_manager()
+                .queue_summaries()
+                .iter()
+                .enumerate()
+            {
+                if !summary.is_empty() {
+                    eprintln!("queue peer {slot} to {s}: {summary}");
+                }
+            }
+        }
         if trace_events {
             for event in &frame.events {
                 use crate::lan_game::LanGameEvent;

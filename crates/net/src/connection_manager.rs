@@ -2388,6 +2388,46 @@ impl ConnectionManager {
         &self.core
     }
 
+    /// A diagnostic: each slot's queued (unacked) command count, `None`
+    /// without a connection, and the relayed-commands list's length.
+    pub fn queue_lengths(&self) -> ([Option<usize>; MAX_SLOTS], usize) {
+        let mut lengths = [None; MAX_SLOTS];
+        for (slot, connection) in self.core.connections.iter().enumerate() {
+            lengths[slot] = connection.as_ref().map(|c| c.queue().len());
+        }
+        (lengths, self.core.relayed_commands.len())
+    }
+
+    /// Diagnostics: what waits for an ack in each connection's queue, as
+    /// `type/originator x count frames lo..hi` groups (empty when none).
+    pub fn queue_summaries(&self) -> [String; MAX_SLOTS] {
+        let mut out: [String; MAX_SLOTS] = Default::default();
+        for (slot, connection) in self.core.connections.iter().enumerate() {
+            let Some(connection) = connection else {
+                continue;
+            };
+            let mut groups: Vec<(NetCommandType, u32, usize, u32, u32)> = Vec::new();
+            for node in connection.queue().iter() {
+                let c = &node.command;
+                let key = (c.command_type(), c.player_id);
+                match groups.iter_mut().find(|g| (g.0, g.1) == key) {
+                    Some(g) => {
+                        g.2 += 1;
+                        g.3 = g.3.min(c.execution_frame);
+                        g.4 = g.4.max(c.execution_frame);
+                    }
+                    None => groups.push((key.0, key.1, 1, c.execution_frame, c.execution_frame)),
+                }
+            }
+            out[slot] = groups
+                .iter()
+                .map(|g| format!("{:?}/{}x{} {}..{}", g.0, g.1, g.2, g.3, g.4))
+                .collect::<Vec<_>>()
+                .join(", ");
+        }
+        out
+    }
+
     /// Mutable access to the shared state.
     pub fn core_mut(&mut self) -> &mut ConnectionCore {
         &mut self.core
