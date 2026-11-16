@@ -533,7 +533,9 @@ pub(crate) fn has_line_of_sight(
     if !ctx.ai_data.attack_uses_line_of_sight || !is_kind_of(thing, "ATTACK_NEEDS_LINE_OF_SIGHT") {
         return Ok(true);
     }
-    if current_weapons(list, ctx, me)[0].is_some() && !is_kind_of(thing, "IMMOBILE") {
+    // `attacker->getCurrentWeapon()`: the weapon in the current slot, which
+    // for a unit with only a secondary weapon is not the primary.
+    if super::attack::current_template(list, ctx, me).is_some() && !is_kind_of(thing, "IMMOBILE") {
         let [x, y, z] = v.position;
         let center = if GEOMETRY_NAMES[v.geometry.geometry_type] == "SPHERE" {
             z
