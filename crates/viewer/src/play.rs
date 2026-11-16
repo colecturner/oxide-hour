@@ -397,6 +397,8 @@ struct Snapshot {
     /// The observer's control bar (`m_isObserverCommandBar`): on while
     /// the local player is not active.
     observer: Option<observer::View>,
+    /// The observer's portrait and upgrade cameos of its selection.
+    observer_portrait: Option<controlbar::Portrait>,
     /// The human's shroud on the radar.
     radar_shroud: RadarShroud,
     /// The radar's objects (`W3DRadar`'s overlay texture).
@@ -1354,7 +1356,10 @@ fn snapshot(
         .current(frame.human)
         .map(|s| s.ids().to_vec())
         .unwrap_or_default();
-    if let Some(kept) = loaders.replay_selection.as_mut() {
+    // `ReplayObserver` has no records, so its group is the clicks alone:
+    // `TheInGameUI`'s selection.
+    let watching = human.is_some_and(|p| p.observer);
+    if let Some(kept) = loaders.replay_selection.as_mut().filter(|_| !watching) {
         // Playback: the recorded selection messages change the logic's
         // groups, not `TheInGameUI`'s selection, which keeps what the
         // start selected (each player's command center) less the dead.
@@ -1462,6 +1467,11 @@ fn snapshot(
         .collect();
     // The observer's bar has no command contexts (`ControlBar::update`
     // returns after the portrait).
+    let observer_portrait = if observer_bar {
+        controlbar::observer_portrait(frame.list, frame.ctx, &selected, &mut loaders.images, fs)
+    } else {
+        None
+    };
     let bar = if observer_bar {
         None
     } else if own.len() > 1 {
@@ -1605,6 +1615,7 @@ fn snapshot(
         has_radar,
         radar_forced: observer_bar,
         observer,
+        observer_portrait,
         radar_shroud: loaders
             .radar_shroud
             .update(list, frame.human, play_extent(frame.height_map)),
@@ -6582,17 +6593,27 @@ impl App {
         }
         if let Some(chrome) = &chrome {
             chrome.draw_exp_bar(&mut frame, sw, sh);
-            let selected = latest.bar.is_some();
+            // The observer's bar shows only the portrait
+            // (`setPortraitByObject`).
+            let observed = latest.observer_portrait.as_ref();
+            let selected = latest.bar.is_some() || observed.is_some();
             let queued = latest.bar.as_ref().is_some_and(|b| !b.queue.is_empty());
             // A factory with a queue shows it (`ProductionQueueWindow`,
             // drawn with the buttons) over the right HUD's own image, with
             // `WinUnitSelected` hidden.
-            let portrait = latest.bar.as_ref().and_then(|b| b.portrait.as_ref());
+            let portrait = match &latest.bar {
+                Some(b) => b.portrait.as_ref(),
+                None => observed.and_then(|p| p.image.as_ref()),
+            };
             chrome.draw_right_hud(&mut frame, sw, sh, selected && !queued, portrait);
+            let cameos = match &latest.bar {
+                Some(b) => Some(&b.upgrade_cameos),
+                None => observed.map(|p| &p.upgrade_cameos),
+            };
+            if let Some(cameos) = cameos.filter(|_| selected && !queued) {
+                controlbar::draw_upgrade_cameos(&mut frame, cameos, chrome, sw, sh);
+            }
             if let Some(bar) = &latest.bar {
-                if selected && !queued {
-                    controlbar::draw_upgrade_cameos(&mut frame, bar, chrome, sw, sh);
-                }
                 controlbar::draw_queue_in(&mut frame, bar, &self.layout, Some(chrome), bar_hover);
             }
             // The small buttons' hilite and selection.
@@ -6628,11 +6649,17 @@ impl App {
                 .as_ref()
                 .is_some_and(|g| g.purchase.is_some())
                 && on("ButtonGeneral");
+            // `setControlBarSchemeByPlayer`: the observer's bar disables
+            // the general's button (`winEnable(FALSE)`).
+            let general_enabled = latest.observer.is_none();
             let top_look = |name: &str| match name {
-                "ButtonGeneral" => crate::chrome::Look::enabled(
-                    general_hover,
-                    pushed == Some(HudPush::Generals(generals::Hit::Toggle)),
-                ),
+                "ButtonGeneral" => crate::chrome::Look {
+                    enabled: general_enabled,
+                    ..crate::chrome::Look::enabled(
+                        general_hover,
+                        pushed == Some(HudPush::Generals(generals::Hit::Toggle)),
+                    )
+                },
                 _ => crate::chrome::Look::enabled(on(name), false),
             };
             chrome.draw_top_buttons(&mut frame, sw, sh, general_lit, bar_low, &top_look);

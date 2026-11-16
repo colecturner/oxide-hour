@@ -378,11 +378,56 @@ fn upgrade_cameos(
     })
 }
 
+/// The observer's right HUD: `setPortraitByObject`'s portrait and
+/// upgrade cameos.
+#[derive(Debug, Clone)]
+pub struct Portrait {
+    pub image: Option<ImageRef>,
+    pub upgrade_cameos: [Option<(ImageRef, bool)>; 5],
+}
+
+/// `ControlBar::update`'s observer branch: `setPortraitByObject` for the
+/// one selected object, none for a selection of several (the solo nexus
+/// of an angry mob aside) or none. An object with
+/// `SHOW_PORTRAIT_WHEN_CONTROLLED` shows none, as no observer controls it
+/// (`isLocallyControlled`).
+pub fn observer_portrait(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    selected: &[ObjectId],
+    images: &mut ImageLoader,
+    fs: &mut FileSystem,
+) -> Option<Portrait> {
+    let [id] = selected else {
+        return None;
+    };
+    let object = list.find(*id)?;
+    let thing = &ctx.things.templates[list.objects[object].template];
+    let show_when_controlled = 1
+        << iron_dunes_data::thing::KIND_OF_NAMES
+            .iter()
+            .position(|k| *k == "SHOW_PORTRAIT_WHEN_CONTROLLED")
+            .expect("a KindOf name");
+    if thing.kind_of & show_when_controlled != 0 {
+        return None;
+    }
+    Some(Portrait {
+        image: images.find(fs, &thing.select_portrait),
+        upgrade_cameos: upgrade_cameos(list, ctx, object, images, fs),
+    })
+}
+
 /// `UnitUpgrade1` to `5` over the right HUD (`W3DGadgetPushButtonImageDraw`
 /// with overlay states): each cameo's image, in grey while the upgrade is
 /// not had.
-pub fn draw_upgrade_cameos(frame: &mut HudFrame, bar: &Bar, chrome: &Chrome, w: f32, h: f32) {
-    for (i, cameo) in bar.upgrade_cameos.iter().enumerate() {
+pub fn draw_upgrade_cameos(
+    frame: &mut HudFrame,
+    cameos: &[Option<(ImageRef, bool)>; 5],
+    chrome: &Chrome,
+    w: f32,
+    h: f32,
+) {
+    for (i, cameo) in cameos.iter().enumerate() {
         let (Some((image, has)), Some([x, y, cw, ch])) =
             (cameo, chrome.rect(&format!("UnitUpgrade{}", i + 1), w, h))
         else {

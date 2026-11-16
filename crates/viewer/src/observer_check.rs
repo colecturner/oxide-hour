@@ -5,12 +5,16 @@
 
 use super::draw_checks::loaders;
 use super::{replay_observer, snapshot};
+use iron_dunes_logic::command_list::GameMessage;
+use iron_dunes_logic::dispatch::selection::MSG_CREATE_SELECTED_GROUP;
 use iron_dunes_tools::headless::{InstallPaths, LiveFrame};
 
 /// The 2v2 corpus replay on Flooded Plains: four players and no observer.
 const REPLAY: &str = "Replays/00-31-22_2v2_Derky_DESKTOPJ_HardAI_HardAI.rep";
 /// The frame the player observer's view is checked.
 const LOOK: u32 = 300;
+/// The frame the observer selects a unit.
+const PICK: u32 = 250;
 
 #[test]
 #[cfg_attr(debug_assertions, ignore = "the release suite plays the replay")]
@@ -56,6 +60,37 @@ fn a_replay_observer_lists_the_players_and_can_see_as_one() {
         );
         assert_eq!(view.info.len(), 4, "each player's counts");
         checked += 1;
+        if frame.ctx.frame == PICK {
+            // The observer clicks a player's unit, as the window's
+            // `select` sends it.
+            let player = view.rows[0].player;
+            let unit = frame
+                .list
+                .objects
+                .iter()
+                .find(|o| {
+                    super::owner(frame.ctx, o) == player
+                        && !frame.ctx.things.templates[o.template]
+                            .select_portrait
+                            .is_empty()
+                })
+                .expect("a unit with a portrait")
+                .id;
+            let mut m = GameMessage::new(MSG_CREATE_SELECTED_GROUP, observer as i32);
+            m.append_boolean_argument(true);
+            m.append_object_id_argument(unit);
+            frame.commands.append(m);
+        }
+        if frame.ctx.frame == LOOK {
+            // `setPortraitByObject` for the observer's selection.
+            let portrait = snap.observer_portrait.as_ref();
+            assert!(
+                portrait.is_some_and(|p| p.image.is_some()),
+                "the observer's selection shows its portrait"
+            );
+        } else if frame.ctx.frame < PICK {
+            assert!(snap.observer_portrait.is_none(), "nothing is selected");
+        }
         if frame.ctx.frame == LOOK {
             // The revealed map against the first player's own view.
             let player = view.rows[0].player;
