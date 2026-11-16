@@ -352,16 +352,13 @@ pub fn run_soak(paths: &InstallPaths, soak: &SoakOptions) -> io::Result<SoakResu
                 .name(format!("soak-peer-{slot}"))
                 .stack_size(64 << 20)
                 .spawn(move || -> io::Result<SoakPeer> {
-                    let first = play(
-                        &paths,
-                        &start,
-                        &options,
-                        test.frames,
+                    let schedule = Schedule {
+                        frames: test.frames,
                         kill_at,
                         hiccup,
-                        false,
-                        &watch,
-                    );
+                        rejoin: false,
+                    };
+                    let first = play(&paths, &start, &options, schedule, &watch);
                     let peer = match (kill_at, first) {
                         (Some(at), Err(error)) if error.to_string() == KILLED => {
                             std::thread::sleep(rejoin_after);
@@ -376,7 +373,13 @@ pub fn run_soak(paths: &InstallPaths, soak: &SoakOptions) -> io::Result<SoakResu
                                 .name(format!("soak-peer-{slot}-rejoin"))
                                 .stack_size(64 << 20)
                                 .spawn(move || {
-                                    play(&paths, &start, &options, frames, None, None, true, &watch)
+                                    let schedule = Schedule {
+                                        frames,
+                                        kill_at: None,
+                                        hiccup: None,
+                                        rejoin: true,
+                                    };
+                                    play(&paths, &start, &options, schedule, &watch)
                                 })?
                                 .join()
                                 .map_err(|_| io::Error::other("a rejoining peer panicked"))??;
@@ -421,6 +424,17 @@ const KILLED: &str = "soak: killed";
 
 /// The error every peer's game ends with once the watchdog fires.
 pub const HUNG: &str = "soak: hung (no peer advanced within the watchdog time)";
+
+/// What one peer's game does: run to `frames`, end with [`KILLED`] before
+/// `kill_at`, freeze before a frame (`hiccup`), or join a running game
+/// (`rejoin`).
+#[derive(Clone, Copy)]
+struct Schedule {
+    frames: u32,
+    kill_at: Option<u32>,
+    hiccup: Option<(u32, Duration)>,
+    rejoin: bool,
+}
 
 /// What a peer reports to the watchdog and hears back from it.
 #[derive(Clone)]
@@ -482,20 +496,21 @@ fn rejoined_event(summary: &LanGameSummary) -> bool {
     summary.rejoined_at.is_some()
 }
 
-/// One peer's game, bot-driven, to `frames` (Enhanced: quitting there lets
-/// the others finish our frames). `kill_at` ends it with [`KILLED`] before
-/// that frame; `hiccup` freezes the client for a while before its frame;
-/// `rejoin` joins a running game instead.
+/// One peer's game, bot-driven, as `schedule` says (Enhanced: quitting at
+/// its last frame lets the others finish our frames).
 fn play(
     paths: &InstallPaths,
     start: &LanGameStart,
     options: &crate::lan_game::LanGameOptions,
-    frames: u32,
-    kill_at: Option<u32>,
-    hiccup: Option<(u32, Duration)>,
-    rejoin: bool,
+    schedule: Schedule,
     watch: &Watch,
 ) -> io::Result<LanGameSummary> {
+    let Schedule {
+        frames,
+        kill_at,
+        hiccup,
+        rejoin,
+    } = schedule;
     let mut bot = crate::bot::Bot::new(crate::bot::BotConfig::default());
     // A diagnostic: `IRON_DUNES_SOAK_EVENTS=1` prints this peer's network
     // events (all but the disconnect screen's per-update countdown) with
