@@ -831,9 +831,37 @@ impl ConnectionCore {
     }
 
     /// `ackCommand`: a stage-1 ack while the command still has to reach
-    /// other players through us, else an ack of both stages.
-    fn ack_command(&mut self, node: &NetCommandRef) {
+    /// other players through us, else an ack of both stages. `hop` is the
+    /// slot the packet came from, when known.
+    ///
+    /// Retail acks to the router, or to the originator for direct-send
+    /// commands (and when we are the router). A copy of another player's
+    /// command that a third player sent us straight (a frame resent to
+    /// whoever is behind, the frames a rejoiner missed) sits in that third
+    /// player's queue, which those acks never reach, so it is resent until
+    /// the game ends. The enhanced profile acks such a copy (stage 1) to
+    /// the player who sent it instead.
+    fn ack_command(&mut self, node: &NetCommandRef, hop: Option<u32>) {
         let msg = node.command();
+        let sender = msg.player_id;
+        let router = self.packet_router_slot;
+        let retail_target = if command_requires_direct_send(msg) || self.local_slot == router {
+            sender
+        } else {
+            router
+        };
+        if let Some(hop) = hop.filter(|&hop| self.profile.is_enhanced() && hop != retail_target) {
+            let mut ack = NetCommandMsg::ack_for(NetCommandType::AckStage1, msg).expect("ack type");
+            ack.player_id = self.local_slot;
+            if let Some(connection) = self
+                .connections
+                .get_mut(hop as usize)
+                .and_then(Option::as_mut)
+            {
+                connection.send_net_command_msg(&ack.shared(), bit(hop), &mut self.ids);
+            }
+            return;
+        }
         let mut send_relay: u8 = 0;
         for slot in 0..MAX_SLOTS as u32 {
             if self.live_connection(slot) {
@@ -850,7 +878,6 @@ impl ConnectionCore {
         ack.player_id = self.local_slot;
         let ack = ack.shared();
 
-        let sender = msg.player_id;
         if command_requires_direct_send(msg) && command_requires_ack(msg) {
             if let Some(connection) = self
                 .connections
@@ -2568,20 +2595,21 @@ impl ConnectionManager {
             false
         });
         for message in &incoming {
+            let hop = self.core.slot_of_address(message.addr, message.port);
             let mut list = NetPacket::from_transport(message).get_command_list();
             for mut node in list.take_all() {
-                self.relay_one(&mut node);
+                self.relay_one(&mut node, hop);
             }
         }
         let mut ready = self.core.net_command_wrapper_list.get_ready_commands();
         for mut node in ready.take_all() {
-            self.relay_one(&mut node);
+            self.relay_one(&mut node, None);
         }
     }
 
-    fn relay_one(&mut self, node: &mut NetCommandRef) {
+    fn relay_one(&mut self, node: &mut NetCommandRef, hop: Option<u32>) {
         if command_requires_ack(node.command()) {
-            self.core.ack_command(node);
+            self.core.ack_command(node, hop);
         }
         if !self.process_net_command(node) {
             self.core.send_remote_command(node);
@@ -2876,6 +2904,73 @@ mod tests {
         cm.core.finish_rejoin(0, 38, 40, 40);
         // The count goes to the new router again, still for slot 2.
         assert_eq!(to_router(&cm).map(|r| r & bit(2)), Some(bit(2)));
+    }
+
+    #[test]
+    fn a_copy_sent_straight_is_acked_to_the_player_who_sent_it() {
+        // Slot 2 sends slot 1 its copy of the router's (slot 0's) count for
+        // frame 40, as when it resends a frame to whoever is behind.
+        let mut sender = ConnectionManager::new(NetworkTiming::RETAIL);
+        sender.core.parse_user_list(&game_info(&[0, 1, 2]), 2);
+        sender.core.set_profile(NetProfile::Enhanced);
+        let mut msg = NetCommandMsg::new(NetCommandBody::FrameInfo { command_count: 0 });
+        msg.execution_frame = 40;
+        msg.id = 777;
+        msg.player_id = 0;
+        sender.core.send_local_command_direct(&msg.shared(), bit(1));
+        let queued = |cm: &ConnectionManager, to: usize| {
+            cm.core.connections[to]
+                .as_ref()
+                .unwrap()
+                .queue()
+                .iter()
+                .filter(|n| n.command.command_type() == NetCommandType::FrameInfo)
+                .count()
+        };
+        assert_eq!(queued(&sender, 1), 1);
+        let copy = sender.core.connections[1]
+            .as_ref()
+            .unwrap()
+            .queue()
+            .iter()
+            .next()
+            .unwrap()
+            .clone();
+
+        let acks = |cm: &ConnectionManager, to: usize| -> Vec<NetCommandMsg> {
+            cm.core.connections[to]
+                .as_ref()
+                .unwrap()
+                .queue()
+                .iter()
+                .filter(|n| {
+                    matches!(
+                        n.command.command_type(),
+                        NetCommandType::AckStage1
+                            | NetCommandType::AckStage2
+                            | NetCommandType::AckBoth
+                    )
+                })
+                .map(|n| (*n.command).clone())
+                .collect()
+        };
+        for (profile, to_sender, to_router) in
+            [(NetProfile::Retail, 0, 1), (NetProfile::Enhanced, 1, 0)]
+        {
+            let mut receiver = ConnectionManager::new(NetworkTiming::RETAIL);
+            receiver.core.parse_user_list(&game_info(&[0, 1, 2]), 1);
+            receiver.core.set_profile(profile);
+            receiver.core.ack_command(&copy, Some(2));
+            assert_eq!(acks(&receiver, 2).len(), to_sender, "{profile:?}");
+            assert_eq!(acks(&receiver, 0).len(), to_router, "{profile:?}");
+            if profile == NetProfile::Enhanced {
+                // The ack takes the copy out of the sender's queue.
+                let ack = acks(&receiver, 2).remove(0);
+                assert_eq!(ack.command_type(), NetCommandType::AckStage1);
+                sender.core.process_ack(&ack);
+                assert_eq!(queued(&sender, 1), 0);
+            }
+        }
     }
 
     #[test]
