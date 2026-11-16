@@ -609,6 +609,7 @@ pub(super) fn loaders(fs: &mut FileSystem) -> Loaders {
         power_bar: None,
         chrome: None,
         replay_selection: None,
+        defeat_untold: None,
         idle_workers: Vec::new(),
         superweapons: crate::superweapons::Superweapons::new(),
         superweapon_eva: Vec::new(),

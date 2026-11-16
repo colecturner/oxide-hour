@@ -843,6 +843,9 @@ struct Loaders {
     chrome: Option<Option<Arc<crate::chrome::Chrome>>>,
     /// `--replay`: the client's selection, set by the start alone.
     replay_selection: Option<Option<Vec<ObjectId>>>,
+    /// The players whose defeat the game never tells: defeated by frame 1,
+    /// or before the client's first look. `None` until that look.
+    defeat_untold: Option<Vec<usize>>,
     /// `InGameUI::m_idleWorkers` for the human, oldest first: `addIdleWorker`
     /// appends a dozer as it goes idle, `removeIdleWorker` drops it.
     idle_workers: Vec<ObjectId>,
@@ -1547,14 +1550,16 @@ fn snapshot(
         }
     }
     loaders.building = building;
-    let defeated = ctx
-        .players
-        .players
-        .iter()
-        .enumerate()
-        .take(ctx.players.player_count)
-        .filter(|(i, _)| ctx.players.is_defeated.get(*i).copied().unwrap_or(false))
-        .map(|(i, _)| (i, player_name(names, i)))
+    // `VictoryConditions::update` tells a defeat only when it comes after
+    // frame 1 (`getFrame() > 1`); this frame's state is the update of the
+    // frame before it. A defeat already there when the client first looks
+    // (a loaded game) was told before.
+    let now_defeated: Vec<usize> = (0..ctx.players.player_count)
+        .filter(|&i| ctx.players.is_defeated.get(i).copied().unwrap_or(false))
+        .collect();
+    let defeated = told_defeats(&mut loaders.defeat_untold, &now_defeated, ctx.frame)
+        .into_iter()
+        .map(|i| (i, player_name(names, i)))
         .collect();
     let score_screen = if outcome.is_some() || exited {
         let (images, text) = (&mut loaders.images, &loaders.text);
@@ -1714,6 +1719,24 @@ pub(crate) fn machine_name() -> Option<String> {
         .or_else(|| std::env::var("COMPUTERNAME").ok())?;
     let name = name.trim().to_string();
     (!name.is_empty()).then_some(name)
+}
+
+/// The defeated players `VictoryConditions::update` has told of, seen on
+/// the snapshot of `frame` (the state the update of `frame - 1` left).
+/// `untold` keeps the defeats it never tells: one on frame 1 or before,
+/// and those already there when the client first looked.
+fn told_defeats(untold: &mut Option<Vec<usize>>, defeated: &[usize], frame: u32) -> Vec<usize> {
+    let untold = untold.get_or_insert_with(|| defeated.to_vec());
+    for &i in defeated {
+        if !untold.contains(&i) && frame.saturating_sub(1) <= 1 {
+            untold.push(i);
+        }
+    }
+    defeated
+        .iter()
+        .copied()
+        .filter(|i| !untold.contains(i))
+        .collect()
 }
 
 fn player_name(names: &[String], player: usize) -> String {
@@ -2351,6 +2374,7 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
             .as_ref()
             .filter(|_| !args.replay_selects)
             .map(|_| None),
+        defeat_untold: None,
         idle_workers: Vec::new(),
         superweapons: crate::superweapons::Superweapons::new(),
         superweapon_eva: Vec::new(),
@@ -8339,7 +8363,7 @@ mod hud_push_tests {
 
 #[cfg(test)]
 mod tactical_view_tests {
-    use super::{low_master_y, project, tactical_height, Camera};
+    use super::{low_master_y, project, tactical_height, told_defeats, Camera};
     use crate::hud::HudFrame;
 
     fn camera() -> Camera {
@@ -8361,6 +8385,23 @@ mod tactical_view_tests {
         assert_eq!(tactical_height(768.0, true), 614.0);
         assert_eq!(tactical_height(600.0, true), 480.0);
         assert_eq!(tactical_height(768.0, false), 768.0);
+    }
+
+    #[test]
+    fn a_defeat_by_frame_1_is_never_told() {
+        let mut untold = None;
+        // The first look, before any defeat.
+        assert!(told_defeats(&mut untold, &[], 0).is_empty());
+        // Defeated in frame 0's or 1's update: silent for good.
+        assert!(told_defeats(&mut untold, &[1], 1).is_empty());
+        assert!(told_defeats(&mut untold, &[1], 2).is_empty());
+        assert!(told_defeats(&mut untold, &[1], 50).is_empty());
+        // Defeated in frame 2's update and later: told.
+        assert_eq!(told_defeats(&mut untold, &[1, 3], 3), vec![3]);
+        // A defeat there at the first look (a loaded game) was told before.
+        let mut loaded = None;
+        assert!(told_defeats(&mut loaded, &[4], 900).is_empty());
+        assert_eq!(told_defeats(&mut loaded, &[4, 5], 901), vec![5]);
     }
 
     #[test]
