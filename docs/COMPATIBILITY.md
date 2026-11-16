@@ -10190,6 +10190,30 @@ validation are not ported.
      (a_hunt_order_to_a_transport_in_its_reinforcement_run_keeps_the_run).
      First divergence: s5-air-vs-nuke 3213 -> 11561, s6-tank-ffa3 3221 ->
      10253.
+351. A firing tracker's coast starts from the next shot as re-timed by the
+     faerie-fire bonus. `FiringTracker::shotFired` sets or clears
+     TARGET_FAERIE_FIRE before anything else, and
+     `Object::setWeaponBonusCondition` re-times the weapon
+     (`Weapon::onWeaponBonusChange`, a between-shots weapon's delay is
+     redrawn as `REAL_TO_INT_FLOOR(delay / rateOfFire)` from now), so
+     `m_frameToStartCooldown = weaponFired->getPossibleNextShotFrame() +
+     coast` uses the new next shot (reference/ea-FiringTracker.cpp:89-132,
+     ea-Weapon.cpp:1959-1995). The port read the next shot frame into
+     `ShotInfo` before `shot_fired` changed the bonus. In s1 the laser
+     Paladin 35250 (ShockWave's Lazr_PaladinTankGun: 133 ms between shots,
+     a 100 ms coast) fired its first shot at a burning target at 15204:
+     retail's cooldown was 15209 (the 4-frame delay halved), the port's
+     15211. Its tracker then slept to 15240 at 15210 in retail and ran at
+     15211/15212 in the port, which changed the sleepy update heap's tie
+     order (found with the update-order hook target/tmp/upd/mkupd.sh on
+     the ShockWave tree, sampled every 512 frames and then per frame), and
+     at 15225 the Avenger point-defense and speaker tower decals were
+     created in the other order (objects 91980 and 91981 swapped).
+     `ShotInfo` now names the weapon's slot and `shot_fired` reads its
+     `when_we_can_fire_again` after the bonus change (firing_tracker.rs,
+     weapon.rs). Test: w58_weapon_bonus_change.rs
+     `the_coast_starts_from_the_shot_retimed_by_target_faerie_fire` (fails
+     without the fix: 7 against 5). s1: 15225 -> matches all 20000 frames.
 
 ## Evidence and limitations
 
