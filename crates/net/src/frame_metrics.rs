@@ -256,8 +256,9 @@ impl FrameMetrics {
     /// clean frame-info round trip of each of the last
     /// [`ENHANCED_RTT_SECONDS`] seconds that had one, the
     /// [`ENHANCED_RTT_RANK`]th largest (the smallest when fewer seconds
-    /// are known), plus its distance above their median as a jitter
-    /// margin; [`ENHANCED_START_LATENCY`] until the first sample.
+    /// are known); [`ENHANCED_START_LATENCY`] until the first sample. (A
+    /// margin above it doubled the run-ahead on lossy links, where
+    /// dropouts on several links fill the window, for no fewer waits.)
     pub fn enhanced_latency(&self) -> f32 {
         let Some(latest) = self.last_sample_second else {
             return ENHANCED_START_LATENCY;
@@ -272,10 +273,9 @@ impl FrameMetrics {
             .collect();
         maxima.sort_unstable_by(|a, b| b.cmp(a));
         let pick = ENHANCED_RTT_RANK.min(maxima.len().saturating_sub(1));
-        let (Some(&high), Some(&median)) = (maxima.get(pick), maxima.get(maxima.len() / 2)) else {
-            return ENHANCED_START_LATENCY;
-        };
-        (2 * high - median.min(high)) as f32 / 1000.0
+        maxima
+            .get(pick)
+            .map_or(ENHANCED_START_LATENCY, |&ms| ms as f32 / 1000.0)
     }
 
     /// `FrameMetrics::addCushion`.
@@ -365,12 +365,11 @@ mod tests {
             sample(&mut metrics, f, 10_000 + f * 33, 900);
         }
         assert_eq!(metrics.enhanced_latency(), 0.12);
-        // Two more such seconds are no longer a spike: 900 ms, plus its
-        // 780 ms above the median second as the jitter margin.
+        // Two more such seconds are no longer a spike.
         for f in 330..390u32 {
             sample(&mut metrics, f, 10_000 + f * 33, 900);
         }
-        assert_eq!(metrics.enhanced_latency(), 1.68);
+        assert_eq!(metrics.enhanced_latency(), 0.9);
     }
 
     #[test]

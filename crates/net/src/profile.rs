@@ -25,11 +25,15 @@
 //!   and stale ones fall to the execution-frame check.
 //! - **Run-ahead** from the round trip that recurs, not retail's average
 //!   plus 10 %: each peer reports the third largest of its last ten
-//!   seconds' largest frame-info round trips, leaving out those that span
-//!   its own stall (`FrameMetrics::enhanced_latency`), so a hiccup or a
-//!   dropout does not raise everyone's input delay ([`enhanced_run_ahead`]); it is
-//!   still announced with retail's frame-synchronised `RUNAHEAD` command,
-//!   so every peer switches on the same frame.
+//!   seconds' largest end-to-end frame-info round trips (to every other
+//!   player through the router and back), leaving out those that span its
+//!   own stall, the start and outages (`FrameMetrics::enhanced_latency`),
+//!   so a hiccup or a dropout does not raise everyone's input delay. The
+//!   router takes twice the largest in place of retail's sum of the two
+//!   largest, raises the run-ahead at once and lowers it one frame per
+//!   update ([`enhanced_run_ahead`]). It is still announced with retail's
+//!   frame-synchronised `RUNAHEAD` command, so every peer switches on the
+//!   same frame.
 //! - **Pacing** slows the frame clock smoothly as the arrival cushion
 //!   shrinks ([`enhanced_frame_delay`]) instead of retail's single 10 %
 //!   step, so a late packet costs a slower second rather than a hard stall.
