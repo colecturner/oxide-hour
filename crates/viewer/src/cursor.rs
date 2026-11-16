@@ -306,6 +306,11 @@ pub struct Situation<'a> {
     pub under_window: bool,
     /// The human's own selectable object is under the cursor.
     pub over_own: bool,
+    /// What a click would select is under the cursor: a click with no
+    /// command for it shows `Mouse::SELECTING` there when
+    /// `CanSelectDrawable(draw, FALSE)` (`SelectionXlat.cpp:549-595`),
+    /// whoever owns it.
+    pub over_selectable: bool,
     pub has_selection: bool,
     /// A target mode's button cursors (`CursorName`, `InvalidCursorName`).
     pub command: Option<(&'a str, &'a str)>,
@@ -342,7 +347,7 @@ pub fn for_hint(hint: Hint, s: &Situation<'_>) -> (String, Option<[f32; 2]>) {
             None,
         );
     } else if !s.has_selection {
-        if s.over_own {
+        if s.over_selectable {
             "select"
         } else {
             "arrow"
@@ -350,7 +355,7 @@ pub fn for_hint(hint: Hint, s: &Situation<'_>) -> (String, Option<[f32; 2]>) {
     } else {
         match hint {
             Hint::Nothing => {
-                if s.over_own {
+                if s.over_selectable {
                     "select"
                 } else {
                     "arrow"
@@ -504,5 +509,24 @@ mod tests {
         };
         assert_eq!(for_hint(Hint::Invalid, &mode).0, "genericinvalid");
         assert_eq!(for_hint(Hint::Guard, &mode).0, "guard");
+    }
+
+    #[test]
+    fn an_enemy_that_a_click_would_select_shows_the_select_cursor() {
+        // Nothing selected, or a selection with no command for it (an
+        // enemy's, whose orders `evaluateContextCommand` refuses).
+        let enemy = Situation {
+            over_selectable: true,
+            ..Situation::default()
+        };
+        assert_eq!(for_hint(Hint::Nothing, &enemy).0, "select");
+        let held = Situation {
+            has_selection: true,
+            ..enemy
+        };
+        assert_eq!(for_hint(Hint::Nothing, &held).0, "select");
+        // A command over it still wins.
+        assert_eq!(for_hint(Hint::Attack, &held).0, "attackobj");
+        assert_eq!(for_hint(Hint::Nothing, &Situation::default()).0, "arrow");
     }
 }

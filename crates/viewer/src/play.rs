@@ -63,6 +63,7 @@ use crate::render3d::{look_at, mul, perspective, BoxInstance, ObjectLights, Rend
 use crate::responses::{Voice, VoiceEcho, VoicePlayer};
 use crate::score;
 use crate::script_ui;
+use crate::select_rules::{self, Relation};
 use crate::terrain3d::{build_mesh, Atlas, Mesh, Tiles};
 use crate::watch3d::{
     play_camera_defaults, play_lights, play_standing_water, play_water, PlayDrawn, PlayScene,
@@ -78,6 +79,7 @@ use iron_dunes_logic::dispatch::economy::{
 };
 use iron_dunes_logic::dispatch::selection::{
     MSG_CREATE_SELECTED_GROUP, MSG_CREATE_SELECTED_GROUP_NO_SOUND, MSG_DESTROY_SELECTED_GROUP,
+    MSG_REMOVE_FROM_SELECTED_GROUP,
 };
 use iron_dunes_logic::module::{AiStateId, ModuleState};
 use iron_dunes_logic::object::{
@@ -295,6 +297,16 @@ struct PickObject {
     own: bool,
     enemy: bool,
     selectable: bool,
+    /// How the human stands to it (`isLocallyControlled`, else the
+    /// relationship to its team).
+    relation: Relation,
+    /// `PICK_TYPE_SELECTABLE`'s kinds: `KINDOF_SELECTABLE` or
+    /// `KINDOF_ALWAYS_SELECTABLE`.
+    pick_selectable: bool,
+    /// `Object::isSelectable`.
+    is_selectable: bool,
+    /// `CanSelectDrawable(draw, FALSE)` less its GUI test.
+    can_select: bool,
     structure: bool,
     dozer: bool,
     command_center: bool,
@@ -1057,6 +1069,9 @@ fn snapshot(
             .extend(radius_cursor_decal(frame, fs, loaders, pending, position));
     }
     let selectable = kind_bit("SELECTABLE");
+    let always_selectable = kind_bit("ALWAYS_SELECTABLE");
+    let unselectable_status = iron_dunes_logic::death::status_bit("UNSELECTABLE")
+        | iron_dunes_logic::death::status_bit("MASKED");
     let structure = kind_bit("STRUCTURE");
     let dozer = kind_bit("DOZER");
     let command_center = kind_bit("COMMANDCENTER");
@@ -1125,9 +1140,30 @@ fn snapshot(
             continue;
         }
         let own = who == frame.human;
-        let enemy = !own
-            && human
-                .is_some_and(|p| p.get_relationship(ctx.teams, o.team) == Relationship::Enemies);
+        let relationship = human.map(|p| p.get_relationship(ctx.teams, o.team));
+        let enemy = !own && relationship == Some(Relationship::Enemies);
+        let relation = match relationship {
+            _ if own => Relation::Mine,
+            Some(Relationship::Allies) => Relation::Ally,
+            Some(Relationship::Enemies) => Relation::Enemy,
+            _ => Relation::Neutral,
+        };
+        let is_selectable = iron_dunes_logic::dispatch::selection::is_selectable(list, ctx, index);
+        let can_select = select_rules::can_select(
+            &select_rules::Selectability {
+                effectively_dead: o.effectively_dead,
+                always_selectable: kind & always_selectable != 0,
+                selectable_kind: kind & selectable != 0,
+                force_attackable: kind & force_attackable != 0,
+                // Shown, as the loop's `shown` test made sure.
+                hidden: false,
+                structure: kind & structure != 0,
+                unselectable_status: o.status & unselectable_status != 0,
+                is_selectable,
+                mine: own,
+            },
+            false,
+        );
         let g = &o.geometry;
         let height = if Some(g.geometry_type) == sphere_geometry {
             2.0 * g.major_radius
@@ -1209,6 +1245,10 @@ fn snapshot(
             own,
             enemy,
             selectable: kind & selectable != 0,
+            relation,
+            pick_selectable: kind & (selectable | always_selectable) != 0,
+            is_selectable,
+            can_select,
             structure: kind & structure != 0,
             dozer: kind & dozer != 0,
             command_center: kind & command_center != 0,
@@ -1470,10 +1510,18 @@ fn snapshot(
         .collect();
     // The observer's bar has no command contexts (`ControlBar::update`
     // returns after the portrait).
+    // A selection the human does not control shows only its portrait.
     let observer_portrait = if observer_bar {
         controlbar::observer_portrait(frame.list, frame.ctx, &selected, &mut loaders.images, fs)
     } else {
-        None
+        controlbar::uncontrolled_portrait(
+            frame.list,
+            frame.ctx,
+            frame.human,
+            &selected,
+            &mut loaders.images,
+            fs,
+        )
     };
     let bar = if observer_bar {
         None
@@ -4069,6 +4117,9 @@ impl App {
         let over_own = self
             .pick(self.cursor)
             .is_some_and(|o| o.own && o.selectable);
+        let over_selectable = self
+            .pick_selectable(self.cursor)
+            .is_some_and(|o| o.can_select);
         let attack = ("AttackMove".to_owned(), "GenericInvalid".to_owned());
         let command = if self.gui_command.is_some() {
             self.gui_cursors.clone()
@@ -4094,6 +4145,7 @@ impl App {
                 &cursor::Situation {
                     under_window: over_hud,
                     over_own,
+                    over_selectable,
                     has_selection,
                     command: command.as_ref().map(|(a, b)| (a.as_str(), b.as_str())),
                     placing: self.placement.is_some(),
@@ -4435,24 +4487,96 @@ impl App {
             }
             return;
         }
-        let picked = self
-            .pick(px)
-            .filter(|o| o.own && o.selectable)
-            .map(|o| (o.id, o.template));
+        // `MSG_MOUSE_LEFT_DOUBLE_CLICK`: a mass-selectable unit of the
+        // human's picks every one like it on screen.
+        let picked = self.pick_selectable(px).map(|o| {
+            let mass = o.own && o.is_selectable && !o.structure;
+            let candidate = select_rules::Candidate {
+                id: o.id,
+                relation: o.relation,
+                structure: o.structure,
+            };
+            (
+                mass.then_some((o.id, o.template)),
+                o.is_selectable.then_some(candidate),
+            )
+        });
+        let double_pick = picked.and_then(|p| p.0);
         let t = self.started.elapsed().as_secs_f64();
-        let double = self.double_click.click(t, px, picked.map(|(id, _)| id));
-        match picked {
-            Some((_, template)) if double => {
-                let ids = self.on_screen(|o| o.template == template);
-                self.select(&ids, !self.shift);
-                self.voice(&ids, Voice::Select);
+        let double = self
+            .double_click
+            .click(t, px, double_pick.map(|(id, _)| id));
+        if let (Some((_, template)), true) = (double_pick, double) {
+            let ids = self.on_screen(|o| o.template == template);
+            self.select(&ids, !self.shift);
+            self.voice(&ids, Voice::Select);
+            return;
+        }
+        // `MSG_MOUSE_LEFT_CLICK` on a point: `addDrawableToList` takes
+        // the picked drawable when it is selectable.
+        let candidates: Vec<select_rules::Candidate> =
+            picked.and_then(|p| p.1).into_iter().collect();
+        self.apply_selection(&candidates, true);
+    }
+
+    /// The selectable object under `px` (`pickDrawable` with
+    /// `getPickTypesForContext`: `PICK_TYPE_SELECTABLE`, and
+    /// `PICK_TYPE_FORCEATTACKABLE` in force attack mode).
+    fn pick_selectable(&self, px: [f32; 2]) -> Option<&PickObject> {
+        let view = self.view()?;
+        let objects = &self.latest.as_ref()?.objects;
+        let ray = view.ray(px[0], px[1]);
+        let candidates: Vec<&PickObject> = objects
+            .iter()
+            .filter(|o| o.pick_selectable || (self.ctrl && o.force_attackable))
+            .collect();
+        pick_nearest(&ray, &candidates)
+    }
+
+    /// The rest of `MSG_MOUSE_LEFT_CLICK` for the drawables under a click
+    /// or in a box: the selection messages, and the unit response of the
+    /// human's own (`CommandTranslator` weeds out the others').
+    fn apply_selection(&mut self, candidates: &[select_rules::Candidate], point: bool) {
+        let (current, all_selected) = {
+            let Some(latest) = self.latest.as_ref() else {
+                return;
+            };
+            let current: Vec<(Relation, bool)> = latest
+                .selected
+                .iter()
+                .filter_map(|id| latest.objects.iter().find(|o| o.id == *id))
+                .map(|o| (o.relation, o.structure))
+                .collect();
+            let all = candidates.iter().all(|c| latest.selected.contains(&c.id));
+            (current, all)
+        };
+        let click = select_rules::Click {
+            point,
+            prefer: self.shift,
+        };
+        match select_rules::left_click(&current, candidates, click, all_selected) {
+            select_rules::Outcome::Pass => {
+                if !self.shift {
+                    self.select(&[], true);
+                }
             }
-            Some((id, _)) => {
-                self.select(&[id], !self.shift);
-                self.voice(&[id], Voice::Select);
+            select_rules::Outcome::Deselect(ids) => {
+                if let Some(mut m) = self.message(MSG_REMOVE_FROM_SELECTED_GROUP) {
+                    for id in ids {
+                        m.append_object_id_argument(id);
+                    }
+                    self.send(m);
+                }
             }
-            None if !self.shift => self.select(&[], true),
-            None => {}
+            select_rules::Outcome::Select { ids, new_group } => {
+                self.select(&ids, new_group);
+                let own: Vec<ObjectId> = candidates
+                    .iter()
+                    .filter(|c| c.relation == Relation::Mine && ids.contains(&c.id))
+                    .map(|c| c.id)
+                    .collect();
+                self.voice(&own, Voice::Select);
+            }
         }
     }
 
@@ -4589,24 +4713,28 @@ impl App {
         });
     }
 
+    /// A drag box: `MSG_MOUSE_LEFT_CLICK` with a region, whose drawables
+    /// `iterateDrawablesInRegion` hands `addDrawableToList` (selectable
+    /// ones of the pick kinds).
     fn box_select(&mut self, a: [f32; 2], b: [f32; 2]) {
         let (Some(view), Some(latest)) = (self.view(), self.latest.as_ref()) else {
             return;
         };
-        let mine: Vec<&PickObject> = latest
+        let inside: Vec<&PickObject> = latest
             .objects
             .iter()
-            .filter(|o| o.own && o.selectable && !o.structure)
+            .filter(|o| o.pick_selectable && o.is_selectable)
             .collect();
-        let centers: Vec<Vec3> = mine.iter().map(|o| o.center).collect();
-        let ids: Vec<ObjectId> = box_select(&view, a, b, &centers)
+        let centers: Vec<Vec3> = inside.iter().map(|o| o.center).collect();
+        let candidates: Vec<select_rules::Candidate> = box_select(&view, a, b, &centers)
             .into_iter()
-            .map(|i| mine[i].id)
+            .map(|i| select_rules::Candidate {
+                id: inside[i].id,
+                relation: inside[i].relation,
+                structure: inside[i].structure,
+            })
             .collect();
-        if ids.is_empty() && self.shift {
-            return;
-        }
-        self.select(&ids, !self.shift);
+        self.apply_selection(&candidates, false);
     }
 
     /// The object under `px` a context command may take: anything

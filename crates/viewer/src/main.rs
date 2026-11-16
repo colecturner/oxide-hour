@@ -47,6 +47,7 @@ mod scene;
 mod score;
 mod screen_filter;
 mod script_ui;
+mod select_rules;
 mod setup;
 mod shadow;
 mod stealth_look;
@@ -231,7 +232,8 @@ screen's continue starts the next mission, or retries a lost one.
 Headless: plays USA against an easy computer through scripted clicks and
 command bar buttons, checking each context command (dock, enter, exit,
 evacuate, force attack, repair, get repaired, resume construction,
-waypoints, guard, attack move, rally point, capture, garrison) and the
+waypoints, guard, attack move, rally point, capture, garrison, selecting
+an enemy and a mixed drag box) and the
 bar's disabled states; prints a line per step and exits 1 on a failure.
 
   iron-dunes-viewer build-sweep

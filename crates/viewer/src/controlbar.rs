@@ -417,6 +417,26 @@ pub fn observer_portrait(
     })
 }
 
+/// The bar of a selection the local player does not control (an enemy's,
+/// an ally's, a civilian's): `evaluateContextUI` finds
+/// `areSelectedObjectsControllable` false for its front drawable and
+/// switches to `CB_CONTEXT_NONE` with it, which shows only its portrait
+/// (`ControlBar.cpp:1740-1800`, `2150-2190`). `None` for the player's own.
+pub fn uncontrolled_portrait(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    player: usize,
+    selected: &[ObjectId],
+    images: &mut ImageLoader,
+    fs: &mut FileSystem,
+) -> Option<Portrait> {
+    let front = list.find(*selected.first()?)?;
+    if client_action::is_controlled_by(list, ctx, front, player) {
+        return None;
+    }
+    observer_portrait(list, ctx, &selected[..1], images, fs)
+}
+
 /// `UnitUpgrade1` to `5` over the right HUD (`W3DGadgetPushButtonImageDraw`
 /// with overlay states): each cameo's image, in grey while the upgrade is
 /// not had.

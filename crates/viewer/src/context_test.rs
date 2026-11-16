@@ -16,6 +16,7 @@ use crate::context::{
 };
 use crate::controlbar::{self, Action, Bar, ImageLoader};
 use crate::generals;
+use crate::select_rules::{self, Candidate, Relation};
 use iron_dunes_data::command::GUI_COMMAND_NAMES;
 use iron_dunes_data::thing::KIND_OF_NAMES;
 use iron_dunes_formats::vfs::FileSystem;
@@ -31,6 +32,7 @@ use iron_dunes_logic::object::{
     NewObjectContext, ObjectId, ObjectList, OBJECT_STATUS_DESTROYED,
     OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
+use iron_dunes_logic::player::Relationship;
 use iron_dunes_tools::headless::{
     run_skirmish, InstallPaths, LiveFrame, ScenarioOptions, Seat, SkirmishOptions,
 };
@@ -107,6 +109,47 @@ fn mine_named(f: &LiveFrame<'_, '_>, part: &str) -> Vec<usize> {
         .into_iter()
         .filter(|&i| name(f.ctx, f.list, i).contains(part) && finished(f.list, i))
         .collect()
+}
+
+/// How the human stands to an object, as `play` classifies a click's
+/// drawables (`isLocallyControlled`, else the relationship to its team).
+fn relation(f: &LiveFrame<'_, '_>, i: usize) -> Relation {
+    if owner(f.ctx, f.list, i) == f.human {
+        return Relation::Mine;
+    }
+    match f.ctx.players.players[f.human].get_relationship(f.ctx.teams, f.list.objects[i].team) {
+        Relationship::Allies => Relation::Ally,
+        Relationship::Enemies => Relation::Enemy,
+        Relationship::Neutral => Relation::Neutral,
+    }
+}
+
+fn candidate(f: &LiveFrame<'_, '_>, i: usize) -> Candidate {
+    Candidate {
+        id: f.list.objects[i].id,
+        relation: relation(f, i),
+        structure: f.ctx.things.templates[f.list.objects[i].template].kind_of
+            & kind_bit("STRUCTURE")
+            != 0,
+    }
+}
+
+/// The logic's selection of the human.
+fn selection(f: &LiveFrame<'_, '_>) -> Vec<ObjectId> {
+    f.list
+        .selections
+        .current(f.human)
+        .map(|s| s.ids().to_vec())
+        .unwrap_or_default()
+}
+
+/// The computer's first live selectable object.
+fn computer_selectable(f: &LiveFrame<'_, '_>) -> Option<usize> {
+    f.list.registered.iter().copied().find(|&i| {
+        alive(f.list, i)
+            && owner(f.ctx, f.list, i) == f.computer
+            && iron_dunes_logic::dispatch::selection::is_selectable(f.list, f.ctx, i)
+    })
 }
 
 fn health(f: &LiveFrame<'_, '_>, i: usize) -> (f32, f32) {
@@ -444,7 +487,7 @@ impl Tester {
     }
 }
 
-const STEPS: [&str; 29] = [
+const STEPS: [&str; 31] = [
     "bar states",
     "general's powers",
     "power shortcut",
@@ -473,6 +516,8 @@ const STEPS: [&str; 29] = [
     "weapon buttons",
     "capture building",
     "garrison",
+    "select enemy",
+    "drag mixed",
     "done",
 ];
 
@@ -1360,6 +1405,136 @@ impl Tester {
                             "machine gun pressed; flash-bang restricted (NEED_UPGRADE)".into(),
                         )
                     }
+                }
+            }
+            "select enemy" => {
+                // A click on the computer's object selects it
+                // (`newCountEnemies == 1`), its bar shows the portrait and
+                // no command, and a right click orders nothing.
+                let Some(enemy) = computer_selectable(f) else {
+                    return Ok(Tick::Skip("the computer has nothing selectable".into()));
+                };
+                let enemy_id = self.id(f, enemy);
+                let ranger = self.rangers[0];
+                let ranger_id = self.id(f, ranger);
+                if sub == 0 {
+                    select(f, &[ranger_id]);
+                    self.sub = 1;
+                    return Ok(Tick::Wait);
+                }
+                if sub == 1 {
+                    let current: Vec<(Relation, bool)> = selection(f)
+                        .iter()
+                        .filter_map(|&id| f.list.find(id))
+                        .map(|i| (relation(f, i), candidate(f, i).structure))
+                        .collect();
+                    let point = select_rules::Click {
+                        point: true,
+                        prefer: false,
+                    };
+                    let outcome =
+                        select_rules::left_click(&current, &[candidate(f, enemy)], point, false);
+                    return Ok(match outcome {
+                        select_rules::Outcome::Select {
+                            ids,
+                            new_group: true,
+                        } if ids == [enemy_id] => {
+                            select(f, &ids);
+                            self.sub = 2;
+                            Tick::Wait
+                        }
+                        other => Tick::Fail(format!(
+                            "a click on {}: {other:?}",
+                            name(f.ctx, f.list, enemy)
+                        )),
+                    });
+                }
+                if selection(f) != [enemy_id] {
+                    return Ok(Tick::Fail(format!("the logic selected {:?}", selection(f))));
+                }
+                let portrait = controlbar::uncontrolled_portrait(
+                    f.list,
+                    f.ctx,
+                    f.human,
+                    &[enemy_id],
+                    &mut self.images,
+                    &mut self.fs,
+                );
+                if portrait.as_ref().is_none_or(|p| p.image.is_none()) {
+                    return Ok(Tick::Fail("no portrait for the enemy".into()));
+                }
+                let own = controlbar::uncontrolled_portrait(
+                    f.list,
+                    f.ctx,
+                    f.human,
+                    &[ranger_id],
+                    &mut self.images,
+                    &mut self.fs,
+                );
+                if own.is_some() {
+                    return Ok(Tick::Fail(
+                        "one's own ranger took the uncontrolled bar".into(),
+                    ));
+                }
+                let ground = f.list.objects[ranger].position;
+                let right = context::evaluate(f.list, f.ctx, f.human, &at(None, ground), false)?;
+                let on_it =
+                    context::evaluate(f.list, f.ctx, f.human, &at(Some(ranger_id), ground), false)?;
+                if !right.messages.is_empty() || !on_it.messages.is_empty() {
+                    return Ok(Tick::Fail(format!(
+                        "a right click with the enemy selected: {} / {}",
+                        right.hint.label(),
+                        on_it.hint.label()
+                    )));
+                }
+                Tick::Pass(format!(
+                    "{} selected, portrait and no buttons, right clicks order nothing",
+                    name(f.ctx, f.list, enemy)
+                ))
+            }
+            "drag mixed" => {
+                // A box over the rangers, the plant and the enemy keeps the
+                // rangers: any of one's own takes the box.
+                let mut boxed: Vec<usize> = self.rangers.clone();
+                boxed.extend(self.plant);
+                boxed.extend(computer_selectable(f));
+                boxed.retain(|&i| alive(f.list, i));
+                let rangers: Vec<ObjectId> = self
+                    .rangers
+                    .iter()
+                    .filter(|&&i| alive(f.list, i))
+                    .map(|&i| self.id(f, i))
+                    .collect();
+                if sub == 0 {
+                    let candidates: Vec<Candidate> =
+                        boxed.iter().map(|&i| candidate(f, i)).collect();
+                    let drag = select_rules::Click {
+                        point: false,
+                        prefer: false,
+                    };
+                    return Ok(
+                        match select_rules::left_click(&[], &candidates, drag, false) {
+                            select_rules::Outcome::Select {
+                                ids,
+                                new_group: true,
+                            } if ids == rangers => {
+                                select(f, &ids);
+                                self.sub = 1;
+                                Tick::Wait
+                            }
+                            other => Tick::Fail(format!("the box made {other:?}")),
+                        },
+                    );
+                }
+                let got = selection(f);
+                if got == rangers {
+                    Tick::Pass(format!(
+                        "a box over {} objects selected the {} rangers",
+                        boxed.len(),
+                        rangers.len()
+                    ))
+                } else {
+                    Tick::Fail(format!("the logic selected {got:?}, not {rangers:?}"))
                 }
             }
             "capture building" | "garrison" => {
