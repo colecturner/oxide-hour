@@ -116,6 +116,11 @@ pub const ENHANCED_RTT_SECONDS: usize = 10;
 /// while delay that recurs every second or so (jitter, resends after
 /// loss) sets it.
 pub const ENHANCED_RTT_RANK: usize = 2;
+/// Enhanced: the most milliseconds of jitter margin (the third largest
+/// second's distance above the median second) added to the latency
+/// figure. Uncapped, dropouts on several lossy links filled the window and
+/// the margin doubled the run-ahead.
+pub const ENHANCED_MAX_MARGIN_MS: u32 = 100;
 /// Enhanced: a gap between network updates longer than this many
 /// milliseconds is a stall of ours.
 pub const ENHANCED_STALL_MS: i32 = 250;
@@ -256,9 +261,9 @@ impl FrameMetrics {
     /// clean frame-info round trip of each of the last
     /// [`ENHANCED_RTT_SECONDS`] seconds that had one, the
     /// [`ENHANCED_RTT_RANK`]th largest (the smallest when fewer seconds
-    /// are known); [`ENHANCED_START_LATENCY`] until the first sample. (A
-    /// margin above it doubled the run-ahead on lossy links, where
-    /// dropouts on several links fill the window, for no fewer waits.)
+    /// are known), plus its distance above their median as a jitter margin
+    /// of up to [`ENHANCED_MAX_MARGIN_MS`]; [`ENHANCED_START_LATENCY`]
+    /// until the first sample.
     pub fn enhanced_latency(&self) -> f32 {
         let Some(latest) = self.last_sample_second else {
             return ENHANCED_START_LATENCY;
@@ -273,9 +278,11 @@ impl FrameMetrics {
             .collect();
         maxima.sort_unstable_by(|a, b| b.cmp(a));
         let pick = ENHANCED_RTT_RANK.min(maxima.len().saturating_sub(1));
-        maxima
-            .get(pick)
-            .map_or(ENHANCED_START_LATENCY, |&ms| ms as f32 / 1000.0)
+        let (Some(&high), Some(&median)) = (maxima.get(pick), maxima.get(maxima.len() / 2)) else {
+            return ENHANCED_START_LATENCY;
+        };
+        let margin = (high - median.min(high)).min(ENHANCED_MAX_MARGIN_MS);
+        (high + margin) as f32 / 1000.0
     }
 
     /// `FrameMetrics::addCushion`.
@@ -365,11 +372,12 @@ mod tests {
             sample(&mut metrics, f, 10_000 + f * 33, 900);
         }
         assert_eq!(metrics.enhanced_latency(), 0.12);
-        // Two more such seconds are no longer a spike.
+        // Two more such seconds are no longer a spike: 900 ms, plus its
+        // distance above the median second, capped.
         for f in 330..390u32 {
             sample(&mut metrics, f, 10_000 + f * 33, 900);
         }
-        assert_eq!(metrics.enhanced_latency(), 0.9);
+        assert_eq!(metrics.enhanced_latency(), 1.0);
     }
 
     #[test]
