@@ -10252,6 +10252,13 @@ validation are not ported.
      from 18693 to a full match (20000 frames). Test:
      `a_heal_pads_changed_condition_puts_its_riders_back_at_its_position`
      (heal_contain.rs).
+354. Moving a heal container also redeploys its riders:
+     `Object::reactToTransformChange` calls
+     `containReactToTransformChange` (reference/ea-Object.cpp:1778-1786),
+     which HealContain inherits from OpenContain as `redeployOccupants`
+     (ea-OpenContain.cpp:192-196). A moved pad's riders go to its new
+     position when its art has no fire points; a team change moves nobody
+     (heal_pad_capture_ejection.rs).
 
 ## Evidence and limitations
 
