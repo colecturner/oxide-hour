@@ -363,8 +363,7 @@ fn relative_cost(
         return Ok(None);
     }
     let (a, b) = (list.objects[object].position, list.objects[dest].position);
-    let (dx, dy, dz) = (a[0] - b[0], a[1] - b[1], a[2] - b[2]);
-    Ok(Some(dx * dx + dy * dy + dz * dz))
+    Ok(Some(crate::partition::center_distance_sqr_3d_between(a, b)))
 }
 
 /// `getWarehouseScanDistance`: twice as far for a computer player.

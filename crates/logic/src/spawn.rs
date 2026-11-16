@@ -1689,16 +1689,13 @@ fn set_slaved_layer(
 /// The squared distance between two object positions, `FROM_CENTER_3D`.
 fn center_distance_sqr_3d(list: &ObjectList, a: usize, b: usize) -> f32 {
     let (pa, pb) = (list.objects[a].position, list.objects[b].position);
-    let (dx, dy, dz) = (pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]);
-    dx * dx + dy * dy + dz * dz
+    crate::partition::center_distance_sqr_3d_between(pa, pb)
 }
 
 /// The squared distance from an object's position to a position,
 /// `FROM_CENTER_3D`.
 fn center_distance_sqr_3d_to_position(list: &ObjectList, object: usize, pos: [f32; 3]) -> f32 {
-    let p = list.objects[object].position;
-    let (dx, dy, dz) = (pos[0] - p[0], pos[1] - p[1], pos[2] - p[2]);
-    dx * dx + dy * dy + dz * dz
+    crate::partition::center_distance_sqr_3d_between(list.objects[object].position, pos)
 }
 
 /// `Coord3D::normalize`: zero length is left alone. Retail inlines both

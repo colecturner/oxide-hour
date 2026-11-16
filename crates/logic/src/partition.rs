@@ -1810,6 +1810,15 @@ pub(crate) fn center_distance_sqr_2d(list: &ObjectList, a: usize, b: usize) -> f
     dx * dx + dy * dy
 }
 
+/// `distCalcProc_CenterAndCenter_3D` (0x51ac80), which every
+/// `getDistanceSquared` and range query measuring `FROM_CENTER_3D` calls:
+/// the squares summed z first, `(dz² + dy²) + dx²`, not the source's
+/// `x² + y² + z²`; the grouping decides the low bit.
+pub(crate) fn center_distance_sqr_3d_between(a: [f32; 3], b: [f32; 3]) -> f32 {
+    let (dx, dy, dz) = (b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+    (dz * dz + dy * dy) + dx * dx
+}
+
 /// `DistanceCalculationType`, as far as the queries below measure.
 #[derive(Clone, Copy)]
 pub(crate) enum DistanceCalc {
@@ -1909,8 +1918,7 @@ fn closest_objects_from(
                     }
                     (DistanceCalc::Center3d, _) => {
                         let o = list.objects[other].position;
-                        let (dx, dy, dz) = (o[0] - pos[0], o[1] - pos[1], o[2] - pos[2]);
-                        let dist_sqr = dx * dx + dy * dy + dz * dz;
+                        let dist_sqr = center_distance_sqr_3d_between(pos, o);
                         (dist_sqr < closest_dist_sqr, dist_sqr)
                     }
                     (DistanceCalc::BoundingSphere3d, None) => {
@@ -2186,6 +2194,18 @@ pub(crate) fn objects_in_range_of_position_3d(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn center_distance_3d_sums_the_squares_z_first() {
+        // Retail's `(dz² + dy²) + dx²` (0x51ac80); the source's
+        // `x² + y² + z²` gives 0x4AF6D445. In the ShockWave w1 replay an A10's
+        // dive distance at frame 12992 was one ulp off this way, which moved
+        // its strafe point and the Vulcan shell's orientation.
+        let a = [2606.3718, 3154.8933, 375.43835];
+        let b = [113.38991, 3343.0603, 1731.0682];
+        assert_eq!(center_distance_sqr_3d_between(a, b).to_bits(), 0x4AF6_D444);
+        assert_eq!(center_distance_sqr_3d_between(b, a).to_bits(), 0x4AF6_D444);
+    }
 
     #[test]
     fn real_to_int_ceil_keeps_the_almost_one_rounding() {

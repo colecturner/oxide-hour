@@ -279,8 +279,10 @@ fn advance_dive(
             }
         }
         DiveState::Diving => {
-            let z = list.objects[object].position[2] - target[2];
-            let current_sqr = distance_sqr_2d(list, object, target) + z * z;
+            let current_sqr = crate::partition::center_distance_sqr_3d_between(
+                list.objects[object].position,
+                target,
+            );
             if current_sqr <= end_distance * end_distance {
                 set_flags(list, object, module, 0, PRECISE_Z_POS);
                 DiveState::Post
@@ -353,8 +355,10 @@ pub(crate) fn update(
             set_dive_state(list, object, module, next);
         }
         DiveState::Diving => {
-            let z = list.objects[object].position[2] - target[2];
-            let current_sqr = distance_sqr_2d(list, object, target) + z * z;
+            let current_sqr = crate::partition::center_distance_sqr_3d_between(
+                list.objects[object].position,
+                target,
+            );
             let next = advance_dive(
                 list,
                 object,
