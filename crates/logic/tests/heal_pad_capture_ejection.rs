@@ -328,18 +328,25 @@ fn a_plain_team_change_leaves_a_heal_pad_rider_inside() {
         );
         partition::update(list, ctx).unwrap();
         let entered = enter_unit(list, ctx, rider, pad);
-        let entered_position = list.objects[rider].position;
         assert_eq!(list.objects[rider].contained_by, Some(pad));
         assert_eq!(list.objects[rider].contained_by_frame, entered);
 
+        // Moving the pad redeploys its rider: `Object::reactToTransformChange`
+        // calls `containReactToTransformChange` (reference/ea-Object.cpp:
+        // 1778-1786), which HealContain inherits from OpenContain as
+        // `redeployOccupants` (reference/ea-OpenContain.cpp:192-196); with no
+        // fire points the rider goes to the pad's new position.
         set_position(list, ctx, pad, [150.0, 150.0, 0.0]).unwrap();
+        let moved_position = list.objects[pad].position;
+        assert_eq!(list.objects[rider].position, moved_position);
         set_team(list, ctx, pad, neutral_team).unwrap();
 
-        // `isKickOutOnCapture` belongs to `Object::defect`, not setTeam.
+        // `isKickOutOnCapture` belongs to `Object::defect`, not setTeam, and
+        // the team change moves nobody.
         assert_eq!(list.objects[pad].team, neutral_team);
         assert_eq!(list.objects[rider].contained_by, Some(pad));
         assert_eq!(list.objects[rider].contained_by_frame, entered);
-        assert_eq!(list.objects[rider].position, entered_position);
+        assert_eq!(list.objects[rider].position, moved_position);
     });
 }
 
