@@ -714,7 +714,13 @@ impl ConnectionCore {
             if node.command.command_type() == NetCommandType::FrameInfo {
                 let frame = node.command.execution_frame;
                 self.frame_metrics.process_latency_response(frame, now);
-                if self.profile.is_enhanced() && node.command.player_id == self.local_slot {
+                // Enhanced: the router's own frame info reaches each player
+                // straight, so each stage-1 ack times a whole delivery.
+                // (Everyone else's is timed at stage 2.)
+                if self.profile.is_enhanced()
+                    && node.command.player_id == self.local_slot
+                    && self.local_slot == self.packet_router_slot
+                {
                     self.frame_metrics
                         .process_enhanced_latency_response(frame, now);
                 }
@@ -733,7 +739,17 @@ impl ConnectionCore {
             .pending_commands
             .find_message_by_id(ack.command_id, ack.original_player_id)
         {
-            self.pending_commands.remove(index);
+            let node = self.pending_commands.remove(index);
+            // Enhanced: every player now has our frame info, through the
+            // router; the round trip spans the relayed path.
+            if self.profile.is_enhanced()
+                && node.command.command_type() == NetCommandType::FrameInfo
+                && node.command.player_id == self.local_slot
+            {
+                let now = self.now;
+                self.frame_metrics
+                    .process_enhanced_latency_response(node.command.execution_frame, now);
+            }
         }
         if let Some(index) = self
             .relayed_commands
@@ -998,11 +1014,11 @@ impl ConnectionCore {
                 new_run_ahead = (MAX_FRAMES_AHEAD / 2) as i32;
             }
             if self.profile.is_enhanced() {
-                // The latencies are each player's recurring round trip,
-                // its stalls and rare spikes left out
+                // Each player's latency is its recurring end-to-end round
+                // trip, its stalls and rare spikes left out
                 // (`FrameMetrics::enhanced_latency`).
                 new_run_ahead = enhanced_run_ahead(
-                    self.get_maximum_latency(),
+                    self.get_largest_latency(),
                     min_fps,
                     ENHANCED_MIN_RUN_AHEAD,
                     (MAX_FRAMES_AHEAD / 2) as i32,
@@ -1077,6 +1093,19 @@ impl ConnectionCore {
         } else {
             self.frame_metrics.average_latency()
         }
+    }
+
+    /// Enhanced: twice the largest latency, in place of retail's sum of the
+    /// two largest. Each player's figure times its frame info's whole
+    /// delivery (through the router to every other player and the ack
+    /// back), so it already spans the relayed path that retail's sum of two
+    /// links stands for. Doubled as retail's sum is, so the run-ahead is
+    /// one such round trip and the pacer's half of it covers the delivery.
+    fn get_largest_latency(&self) -> f32 {
+        2.0 * (0..MAX_SLOTS)
+            .filter(|&slot| self.is_player_connected(slot as u32))
+            .map(|slot| self.latency_averages[slot])
+            .fold(0.0, f32::max)
     }
 
     /// `getMaximumLatency`: the sum of the two largest latencies.
