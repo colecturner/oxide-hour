@@ -252,7 +252,7 @@ impl HudFrame {
             return;
         }
         let clip_dy = dy / self.height * 2.0;
-        for vertex in self.vertices[mark..].chunks_exact_mut(FLOATS_PER_VERTEX) {
+        for vertex in self.vertices[mark..].as_chunks_mut::<FLOATS_PER_VERTEX>().0 {
             vertex[1] -= clip_dy;
         }
     }
@@ -261,7 +261,9 @@ impl HudFrame {
     #[cfg(test)]
     pub fn vertex_ys(&self) -> Vec<f32> {
         self.vertices
-            .chunks_exact(FLOATS_PER_VERTEX)
+            .as_chunks::<FLOATS_PER_VERTEX>()
+            .0
+            .iter()
             .map(|v| v[1])
             .collect()
     }
