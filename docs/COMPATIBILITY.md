@@ -10214,6 +10214,44 @@ validation are not ported.
      weapon.rs). Test: w58_weapon_bonus_change.rs
      `the_coast_starts_from_the_shot_retimed_by_target_faerie_fire` (fails
      without the fix: 7 against 5). s1: 15225 -> matches all 20000 frames.
+352. `BuildAssistant::isRemovableForConstruction` returns FALSE for an
+     INERT object before it asks whether the object is effectively dead;
+     the `DEBUG_CRASH` ahead of that return is compiled out of the release
+     build (reference/ea-BuildAssistant.cpp:1355-1383). The port went
+     straight to the dead check, so clearing a construction site
+     (`clearRemovableForConstruction`) destroyed dead INERT objects.
+     ShockWave's `BunkerBusterExplosionEffectObject` is INERT and stays as
+     a dead object after its LifetimeUpdate death (its DestroyDie is for
+     EXPLODED only). In sw7craft s6-tank-ffa3 the AI placed a
+     Chem_GLAStingerSite over five of them at 10252; retail kept them, the
+     port destroyed them. `is_removable_for_construction` (ai_player.rs)
+     now returns false for INERT. The other callers already skip INERT
+     before asking, so only the site clearing changes. s6-tank-ffa3's
+     first divergence moves from 10253 to a full match (20000 frames), and
+     s5-air-vs-nuke's from 11561 to 18693. Test:
+     `an_inert_object_is_never_removable_for_construction` (ai_player.rs
+     unit tests).
+353. A `HealContain` redeploys its riders as `OpenContain` does. Its
+     update starts with `OpenContain::update`, whose
+     `monitorConditionChanges` redeploys the riders when the pad's model
+     condition has changed since it last looked
+     (reference/ea-OpenContain.cpp:200-218). `addToContain` also redeploys
+     them all as one enters. `redeployOccupants` puts each rider, the last
+     in first, at the next FIREPOINT bone, or at the pad's position when
+     the art has none (`putObjAtNextFirePoint`). The port only put an
+     entering rider at the pad's center and never moved a rider again.
+     ShockWave's barracks are HealContains: in sw7craft s5-air-vs-nuke
+     Ranger 146493 walked on after entering barracks 1162 at 18674, and
+     retail put it back at the barracks' position at 18693 when the
+     barracks' condition changed (retail transform log, XF hook).
+     `update_heal` now checks the condition before the door,
+     `redeploy_occupants` handles a HealContain through
+     `put_at_fire_points`, and `add_to_heal` redeploys every rider. The
+     heal state keeps `m_conditionState`, which its save carries instead
+     of the derived condition. s5-air-vs-nuke's first divergence moves
+     from 18693 to a full match (20000 frames). Test:
+     `a_heal_pads_changed_condition_puts_its_riders_back_at_its_position`
+     (heal_contain.rs).
 
 ## Evidence and limitations
 
