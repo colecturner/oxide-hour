@@ -368,6 +368,10 @@ impl Ui {
         cursor: [f32; 2],
     ) {
         let bar = chrome.layout();
+        // `ControlBarParent`'s move (`setLowControlBarConfig`), which
+        // these windows, its children, follow.
+        let dy = chrome.master_dy() as f32;
+        let moved = |[x, y, w, h]: [f32; 4]| [x, y + dy, w, h];
         if self.layout.is_none() {
             self.layout = bar.subtrees(&["ObserverPlayerListWindow", "ObserverPlayerInfoWindow"]);
         }
@@ -398,7 +402,7 @@ impl Ui {
             if row.is_some() && info.is_none() {
                 if let Some(k) = w.find(&format!("ButtonPlayer{i}")) {
                     self.buttons
-                        .push((w.rect(k, width, height), Hit::Player(i)));
+                        .push((moved(w.rect(k, width, height)), Hit::Player(i)));
                 }
             }
         }
@@ -422,14 +426,17 @@ impl Ui {
             }
             w.hide("WinGeneralPortrait", false);
             if let Some(k) = w.find("ButtonCancel") {
-                self.buttons.push((w.rect(k, width, height), Hit::Cancel));
+                self.buttons
+                    .push((moved(w.rect(k, width, height)), Hit::Cancel));
             }
         }
         // The cancel shows its pushed image while held.
         if self.pressed == Some(Hit::Cancel) {
             w.pressed = w.find("ButtonCancel");
         }
-        w.draw(frame, width, height, cursor);
+        let mark = frame.mark();
+        w.draw(frame, width, height, [cursor[0], cursor[1] - dy]);
+        frame.shift_since(mark, dy);
         // The player buttons' overlay states (`populateObserverList`'s
         // `WIN_STATUS_USE_OVERLAY_STATES`): hilited under the mouse, pushed
         // while held.

@@ -14,6 +14,7 @@
 //! to, their images and the command buttons' border colours.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicI32, Ordering};
 
 use iron_dunes_formats::vfs::FileSystem;
 
@@ -242,6 +243,24 @@ pub struct Chrome {
     pub power_purchase: Option<(ImageRef, [f32; 2])>,
     /// `Diplomacy.wnd`, the player list `ToggleDiplomacy` shows.
     pub diplomacy: Option<wnd::Layout>,
+    /// `ToggleButtonUpOn`, `UpIn` and `UpPushed`: `setUpDownImages`'
+    /// `ButtonLarge` images while the bar is down.
+    toggle_up: [Option<ImageRef>; 3],
+    /// How far `ControlBarParent` (`m_contextParent[CP_MASTER]`, the one
+    /// top window of `ControlBar.wnd`) is below its default position,
+    /// in pixels: `setLowControlBarConfig` moves it, and every window of
+    /// the bar and the scheme's parts move with it.
+    master_dy: MasterOffset,
+}
+
+/// [`Chrome::master_dy`], set by the client as it draws.
+#[derive(Debug, Default)]
+struct MasterOffset(AtomicI32);
+
+impl Clone for MasterOffset {
+    fn clone(&self) -> Self {
+        MasterOffset(AtomicI32::new(self.0.load(Ordering::Relaxed)))
+    }
 }
 
 /// Screen pixels of a window rectangle, as `x, y, width, height`.
@@ -375,6 +394,12 @@ impl Chrome {
                 );
             }
         }
+        let toggle_up = [
+            "ToggleButtonUpOn",
+            "ToggleButtonUpIn",
+            "ToggleButtonUpPushed",
+        ]
+        .map(|key| image(value(key)));
         let power_purchase = images.find_sized(fs, value("PowerPurchaseImage").as_bytes());
         let mut image = |name: &str| images.find(fs, name.as_bytes());
         let right_hud = image(value("RightHUDImage"));
@@ -401,6 +426,8 @@ impl Chrome {
             exp_points,
             power_purchase,
             diplomacy,
+            toggle_up,
+            master_dy: MasterOffset::default(),
         })
     }
 
@@ -425,13 +452,33 @@ impl Chrome {
             let m = self.multiplier(w, h);
             // `winSetPosition` and `winSetSize` take integers.
             let x = (p.ul[0] as f32 * m[0]) as i32;
-            let y = (p.ul[1] as f32 * m[1]) as i32;
+            let y = (p.ul[1] as f32 * m[1]) as i32 + self.master_dy();
             let sw = ((p.lr[0] - p.ul[0]) as f32 * m[0]) as i32;
             let sh = ((p.lr[1] - p.ul[1]) as f32 * m[1]) as i32;
             return Some([x as f32, y as f32, sw as f32, sh as f32]);
         }
         let i = self.layout.find(name)?;
-        Some(self.layout.rect(i, w, h))
+        let [x, y, rw, rh] = self.layout.rect(i, w, h);
+        Some([x, y + self.master_dy() as f32, rw, rh])
+    }
+
+    /// [`Chrome::master_dy`]: `ControlBarParent`'s screen offset from its
+    /// default position.
+    pub fn master_dy(&self) -> i32 {
+        self.master_dy.0.load(Ordering::Relaxed)
+    }
+
+    /// Moves `ControlBarParent` `dy` pixels below its default position
+    /// (`winSetPosition`).
+    pub fn set_master_dy(&self, dy: i32) {
+        self.master_dy.0.store(dy, Ordering::Relaxed);
+    }
+
+    /// `m_defaultControlBarPosition.y`: `ControlBarParent`'s screen top
+    /// as the scheme left it, before any move.
+    pub fn default_master_y(&self, w: f32, h: f32) -> Option<i32> {
+        let [_, y, _, _] = self.rect("ControlBarParent", w, h)?;
+        Some(y as i32 - self.master_dy())
     }
 
     /// `ButtonCommandNN` of command set slot `slot` (from 0).
@@ -462,10 +509,13 @@ impl Chrome {
                 let Some(image) = &p.image else {
                     continue;
                 };
+                // `W3DCommandBarBackgroundDraw`'s offset: the marker's
+                // move since `initControlBarSchemes`.
+                let dy = self.master_dy();
                 let x0 = (p.position[0] as f32 * m[0]) as i32;
-                let y0 = (p.position[1] as f32 * m[1]) as i32;
+                let y0 = (p.position[1] as f32 * m[1]) as i32 + dy;
                 let x1 = ((p.position[0] + p.size[0]) as f32 * m[0]) as i32;
-                let y1 = ((p.position[1] + p.size[1]) as f32 * m[1]) as i32;
+                let y1 = ((p.position[1] + p.size[1]) as f32 * m[1]) as i32 + dy;
                 frame.image(
                     image,
                     x0 as f32,
@@ -531,13 +581,15 @@ impl Chrome {
     /// The windows after the foreground parts: the general's button, the
     /// bar's toggle and the radar's attack glow (the money and the power
     /// window are drawn by their owners in between). The general's
-    /// button shows its highlight while it flashes (`getStarImage`).
+    /// button shows its highlight while it flashes (`getStarImage`). The
+    /// toggle points up while the bar is `low` (`setUpDownImages`).
     pub fn draw_top_buttons(
         &self,
         frame: &mut HudFrame,
         w: f32,
         h: f32,
         general_lit: bool,
+        low: bool,
         look: &dyn Fn(&str) -> Look,
     ) {
         self.draw_placed(
@@ -548,7 +600,20 @@ impl Chrome {
             look("ButtonGeneral"),
             general_lit,
         );
-        self.draw_placed(frame, "ButtonLarge", w, h, look("ButtonLarge"), false);
+        if low {
+            let [on, hilite, pushed] = self.toggle_up;
+            if let (Some(p), Some([x, y, rw, rh])) = (
+                self.placed.get("ButtonLarge"),
+                self.rect("ButtonLarge", w, h),
+            ) {
+                let images = [on, hilite, pushed, p.disabled];
+                if let Some(image) = look("ButtonLarge").image(images, false) {
+                    frame.image(&image, x, y, rw, rh, [1.0; 4]);
+                }
+            }
+        } else {
+            self.draw_placed(frame, "ButtonLarge", w, h, look("ButtonLarge"), false);
+        }
         self.draw_placed(
             frame,
             "WinUAttack",

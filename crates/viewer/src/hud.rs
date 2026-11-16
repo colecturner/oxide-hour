@@ -241,6 +241,31 @@ impl HudFrame {
         }
     }
 
+    /// Where the next quad goes, for [`HudFrame::shift_since`].
+    pub fn mark(&self) -> usize {
+        self.vertices.len()
+    }
+
+    /// Moves every quad drawn since `mark` `dy` pixels down.
+    pub fn shift_since(&mut self, mark: usize, dy: f32) {
+        if dy == 0.0 {
+            return;
+        }
+        let clip_dy = dy / self.height * 2.0;
+        for vertex in self.vertices[mark..].chunks_exact_mut(FLOATS_PER_VERTEX) {
+            vertex[1] -= clip_dy;
+        }
+    }
+
+    /// Each vertex's clip y, for tests.
+    #[cfg(test)]
+    pub fn vertex_ys(&self) -> Vec<f32> {
+        self.vertices
+            .chunks_exact(FLOATS_PER_VERTEX)
+            .map(|v| v[1])
+            .collect()
+    }
+
     /// The blend the quads after it take.
     pub fn set_blend(&mut self, blend: Blend) {
         self.blend = blend;

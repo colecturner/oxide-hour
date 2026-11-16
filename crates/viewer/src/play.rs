@@ -528,6 +528,8 @@ struct Shared {
     /// The game is a replay or a LAN game (`isInReplayGame()`,
     /// `isInMultiplayerGame()`): its quit menu is `QuitNoSave.wnd`.
     no_save_quit: Mutex<bool>,
+    /// The game plays a replay back (`RECORDERMODETYPE_PLAYBACK`).
+    replay_playback: Mutex<bool>,
     /// The save menu's save, for the logic thread to make: the file and
     /// the description.
     save_request: Mutex<Option<(PathBuf, String)>>,
@@ -2491,6 +2493,7 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
                 });
             }
             *lock(&shared.no_save_quit) = args.replay.is_some() || args.lan.is_some();
+            *lock(&shared.replay_playback) = args.replay.is_some();
             *lock(&shared.save_description) = Some(save_description(
                 args,
                 &mut fs,
@@ -3540,6 +3543,11 @@ struct App {
     extent: [f32; 2],
     /// The radar panel as last drawn.
     radar_panel: Option<[f32; 4]>,
+    /// `CONTROL_BAR_STAGE_LOW`: the scheme (its `Chrome`, by address)
+    /// the bar was put down in. Showing the bar again or another scheme
+    /// puts it back up (`ShowControlBar` and `ControlBarScheme::init`
+    /// `switchControlBarStage(CONTROL_BAR_STAGE_DEFAULT)`).
+    bar_low: Option<usize>,
     /// The radar shroud last sent to the HUD.
     radar_shroud: Option<RadarShroud>,
     /// The audio engine's voices, when there is one.
@@ -3698,6 +3706,26 @@ fn tactical_height(screen_height: f32, bar_shown: bool) -> f32 {
     } else {
         screen_height
     }
+}
+
+/// `ControlBarParent`'s offset below its default place: none in
+/// `CONTROL_BAR_STAGE_DEFAULT`; in `setLowControlBarConfig` its top at
+/// `TheDisplay->getHeight() - .1 * TheDisplay->getHeight()` (a double,
+/// truncated to the `Int` position).
+fn bar_master_dy(chrome: &crate::chrome::Chrome, low: bool, w: f32, h: f32) -> i32 {
+    if !low {
+        return 0;
+    }
+    let Some(default_y) = chrome.default_master_y(w, h) else {
+        return 0;
+    };
+    low_master_y(h) - default_y
+}
+
+/// `setLowControlBarConfig`'s `pos.y` on a `screen_height` screen.
+fn low_master_y(screen_height: f32) -> i32 {
+    let height = f64::from(screen_height as i32);
+    (height - 0.1 * height) as i32
 }
 
 /// `CameraClass::Set_Viewport` of a view `rows` high from the top of a
@@ -3919,8 +3947,37 @@ impl App {
     fn view(&self) -> Option<View> {
         let (renderer, camera) = (self.renderer.as_ref()?, self.camera.as_ref()?);
         let (w, h) = renderer.size();
-        let bar_shown = !self.script_ui.control_bar_hidden();
-        Some(camera.view(w as f32, tactical_height(h.max(1) as f32, bar_shown)))
+        let bar_up = !self.script_ui.control_bar_hidden() && !self.bar_is_low();
+        Some(camera.view(w as f32, tactical_height(h.max(1) as f32, bar_up)))
+    }
+
+    /// The bar is in `CONTROL_BAR_STAGE_LOW`: shown, and put down in the
+    /// scheme it shows.
+    fn bar_is_low(&self) -> bool {
+        let chrome = self.latest.as_ref().and_then(|l| l.chrome.as_ref());
+        !self.script_ui.control_bar_hidden()
+            && chrome.is_some_and(|c| self.bar_low == Some(Arc::as_ptr(c) as usize))
+    }
+
+    /// `ControlBar::toggleControlBarStage`, which `switchControlBarStage`
+    /// refuses during replay playback: the bar goes down to
+    /// `CONTROL_BAR_STAGE_LOW`, `ControlBarParent` at 90% of the screen's
+    /// height and the tactical view the whole screen, or back up.
+    fn toggle_bar_stage(&mut self) {
+        if *lock(&self.shared.replay_playback) {
+            return;
+        }
+        let chrome = self.latest.as_ref().and_then(|l| l.chrome.clone());
+        let Some(chrome) = chrome.filter(|_| !self.script_ui.control_bar_hidden()) else {
+            return;
+        };
+        self.bar_low = if self.bar_is_low() {
+            None
+        } else {
+            Some(Arc::as_ptr(&chrome) as usize)
+        };
+        let [sw, sh] = self.screen_size();
+        chrome.set_master_dy(bar_master_dy(&chrome, self.bar_is_low(), sw, sh));
     }
 
     /// The screen (the window), which the HUD covers.
@@ -4289,6 +4346,7 @@ impl App {
             "PopupCommunicator",
             "ButtonPlaceBeacon",
             "ButtonIdleWorker",
+            "ButtonLarge",
         ]
         .into_iter()
         .find(|name| {
@@ -5444,6 +5502,10 @@ impl App {
         if name == "PopupCommunicator" && self.in_game() && !self.menus.is_open() {
             self.diplomacy.toggle();
         }
+        // `ControlBarSystem`'s `buttonLargeID`.
+        if name == "ButtonLarge" {
+            self.toggle_bar_stage();
+        }
         if name == "ButtonIdleWorker" && self.in_game() {
             let event = self.menus.hide_quit_menu();
             self.handle_menu_event(event);
@@ -6408,8 +6470,20 @@ impl App {
         // `doLetterBoxMode`'s `HideControlBar`: the bar, its radar and the
         // general's button go.
         let bar_shown = !self.script_ui.control_bar_hidden();
+        if !bar_shown {
+            // `ShowControlBar` brings it back in its default stage.
+            self.bar_low = None;
+        }
+        let bar_low = self.bar_is_low();
         let chrome = latest.chrome.clone().filter(|_| bar_shown);
         let [sw, sh] = screen_wh;
+        // `ControlBarParent`'s place, which every bar window follows.
+        let bar_dy = chrome
+            .as_ref()
+            .map_or(0, |c| bar_master_dy(c, bar_low, sw, sh));
+        if let Some(c) = &chrome {
+            c.set_master_dy(bar_dy);
+        }
         // `WIN_STATE_HILITED`: the HUD button the mouse is on, while no
         // menu holds the mouse.
         let hovering = (self.cursor_inside || self.scripted()) && !self.menus.is_open();
@@ -6561,7 +6635,7 @@ impl App {
                 ),
                 _ => crate::chrome::Look::enabled(on(name), false),
             };
-            chrome.draw_top_buttons(&mut frame, sw, sh, general_lit, &top_look);
+            chrome.draw_top_buttons(&mut frame, sw, sh, general_lit, bar_low, &top_look);
             // `MoneyDisplay`: `GUI:ControlBarMoneyDisplay` centred in the
             // window, white with a black drop.
             if let Some([x, y, w, h]) = chrome.rect("MoneyDisplay", sw, sh) {
@@ -6596,7 +6670,9 @@ impl App {
         // bar's frame a dark box stands in for the art under it, left out
         // with no power at all (a GLA player's bar shows nothing).
         if let Some(bar) = latest.power_bar.as_ref().filter(|_| bar_shown) {
-            let (pos, size) = bar.window([screen_wh[0], screen_wh[1]]);
+            let (mut pos, size) = bar.window([screen_wh[0], screen_wh[1]]);
+            // `PowerWindow` is a child of `ControlBarParent`.
+            pos[1] += bar_dy;
             let [x, y, w, h] = [pos[0], pos[1], size[0], size[1]].map(|v| v as f32);
             if latest.power != (0, 0) && chrome.is_none() {
                 frame.rect(x - 2.0, y - 2.0, w + 4.0, h + 4.0, [0.05, 0.06, 0.08, 0.8]);
@@ -6936,6 +7012,7 @@ impl App {
         self.scrolling = None;
         self.capture = None;
         self.radar_panel = None;
+        self.bar_low = None;
         self.radar_shroud = None;
         self.ended = None;
         self.end_captured = false;
@@ -7858,6 +7935,7 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         shell_sounds: Mutex::new(Vec::new()),
         save_description: Mutex::new(None),
         no_save_quit: Mutex::new(false),
+        replay_playback: Mutex::new(false),
         save_request: Mutex::new(None),
         load_request: Mutex::new(None),
         debug_crcs: Mutex::new(Vec::new()),
@@ -8112,6 +8190,7 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         started: Instant::now(),
         extent: [1.0, 1.0],
         radar_panel: None,
+        bar_low: None,
         radar_shroud: None,
         // The audio engine (`audio/*`) plugs in here; the autotest logs
         // the calls.
@@ -8233,7 +8312,8 @@ mod hud_push_tests {
 
 #[cfg(test)]
 mod tactical_view_tests {
-    use super::{project, tactical_height, Camera};
+    use super::{low_master_y, project, tactical_height, Camera};
+    use crate::hud::HudFrame;
 
     fn camera() -> Camera {
         Camera {
@@ -8254,6 +8334,31 @@ mod tactical_view_tests {
         assert_eq!(tactical_height(768.0, true), 614.0);
         assert_eq!(tactical_height(600.0, true), 480.0);
         assert_eq!(tactical_height(768.0, false), 768.0);
+    }
+
+    #[test]
+    fn the_low_bar_tops_at_90_percent_truncated() {
+        // `768 - .1 * 768` is 691.2.
+        assert_eq!(low_master_y(768.0), 691);
+        assert_eq!(low_master_y(600.0), 540);
+        assert_eq!(low_master_y(1080.0), 972);
+        assert_eq!(low_master_y(1050.0), 945);
+    }
+
+    #[test]
+    fn hud_quads_shift_by_pixels() {
+        let mut frame = HudFrame::new(100.0, 200.0, false);
+        frame.rect(0.0, 0.0, 10.0, 10.0, [1.0; 4]);
+        let mark = frame.mark();
+        frame.rect(0.0, 0.0, 10.0, 10.0, [1.0; 4]);
+        let before = frame.vertex_ys();
+        frame.shift_since(mark, 50.0);
+        let after = frame.vertex_ys();
+        // The first quad stays; the second moves a quarter of the screen.
+        assert_eq!(before[..6], after[..6]);
+        for (b, a) in before[6..].iter().zip(&after[6..]) {
+            assert!((b - a - 0.5).abs() < 1e-6);
+        }
     }
 
     /// The renderer's matrix, the HUD's projection and picking agree: a
