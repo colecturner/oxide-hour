@@ -2829,7 +2829,7 @@ mod tests {
                 .find(|n| n.command.id == id && n.command.player_id == 1)
                 .map(|n| n.relay)
         };
-        assert_eq!(to_router(&cm), Some(0xff & !bit(1)));
+        assert_eq!(to_router(&cm), Some(!bit(1)));
         // The router dies before relaying it; its new process rejoins.
         cm.core.begin_rejoin(0, 38);
         assert_eq!(to_router(&cm), None);
