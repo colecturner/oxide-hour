@@ -10259,6 +10259,28 @@ validation are not ported.
      (ea-OpenContain.cpp:192-196). A moved pad's riders go to its new
      position when its art has no fire points; a team change moves nobody
      (heal_pad_capture_ejection.rs).
+355. A locked dead machine refuses a jet's return for landing.
+     `AIUpdateInterface::update` locks the state machine as it enters
+     `AI_DEAD` (ea-AIUpdate.cpp:1109-1114); a locked
+     `StateMachine::setState` refuses (ea-StateMachine.cpp:542-552).
+     `JetAIUpdate::update`'s out-of-ammo branch still runs on a dead jet
+     and sets `USE_SPECIAL_RETURN_LOCO`, `HAS_PENDING_COMMAND` and the
+     command source, but the jet stays dead with no path. The port entered
+     `RETURNING_FOR_LANDING` and the locomotor (which works when dead)
+     followed the new path for a frame. w2-homeland-2v2 (MiG 1676, dead at
+     6192): first divergence 6194 -> 8923. Test
+     `jet_slow_death::a_dead_jet_out_of_ammo_in_a_guard_stays_dead`.
+356. A mood target's firing line is checked with the current weapon.
+     `PartitionFilterLineOfSight` calls `isAttackViewBlockedByObstacle`,
+     whose terrain check from the attacker's top to the victim's centre
+     runs when `attacker->getCurrentWeapon()` is set
+     (ea-AIPathfind.cpp:9384). The port tested the PRIMARY slot, so a unit
+     armed only in SECONDARY (locked current by `LockWeaponCreate`, e.g.
+     the Infantry general's Tiger Shark) skipped it. In x1-twilight-ffa8
+     the Tiger Shark 1140 took Humvee 812 below a ridge at 4918 where
+     retail logged `getNextMoodTarget() - 1140 is attacking 629`, and
+     fired at 4925. x1 4926 -> none; w1 6687 -> 12993; w2 8923 -> 13947.
+     Test `mood_secondary_line_of_sight`.
 
 ## Evidence and limitations
 
