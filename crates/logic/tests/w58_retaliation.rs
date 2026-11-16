@@ -8,15 +8,18 @@ use iron_dunes_core::dict::{Dict, DictValue};
 use iron_dunes_core::random::Random;
 use iron_dunes_data::GameData;
 use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::guard::ai_guard_retaliate;
+use iron_dunes_logic::ai::guard::{ai_guard, ai_guard_retaliate};
 use iron_dunes_logic::ai_player::new_map;
 use iron_dunes_logic::body::{attempt_damage, BodyGlobals, DamageInfo};
 use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{AiStateId, CommandSource, GuardStage, GuardState, ModuleState};
+use iron_dunes_logic::module::{
+    AiStateId, CommandSource, GuardMode, GuardStage, GuardState, GuardTarget, ModuleState,
+};
 use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
 use iron_dunes_logic::partition;
 use iron_dunes_logic::pathfind;
 use iron_dunes_logic::player::{NewGameContext, PlayerList, PlayerType, Relationship};
+use iron_dunes_logic::properties::DISABLED_HELD;
 use iron_dunes_logic::team::TeamFactory;
 use iron_dunes_logic::terrain::Terrain;
 use iron_dunes_map::height_map::WorldHeightMap;
@@ -801,5 +804,88 @@ fn a_crusher_s_first_touch_makes_its_crushee_retaliate() {
         let guard = guard_of(list, crushee).expect("the crushee retaliates");
         assert_eq!(guard.nemesis, crusher_id);
         assert!(guard.retaliate);
+    });
+}
+
+/// `aiDoCommand`'s guard cases clear a retaliating machine before the
+/// `private` form refuses a unit that is not `isMobile`
+/// (`ea-AIUpdate.cpp:2770-2833, 4040-4041`): a held retaliator ordered to
+/// guard is left with no state, which `isInIdleState` counts as idle
+/// (`ea-StateMachine.h:267`), so the next damage nearby recruits it again.
+#[test]
+fn a_held_retaliator_told_to_guard_is_left_stateless_and_retaliates_again() {
+    with_game(|list, ctx, human, computer| {
+        set_enemies(ctx, human, computer);
+        ctx.players.players[human].set_retaliation_mode_enabled(true);
+        let human_team = team(ctx, human);
+        let computer_team = team(ctx, computer);
+        let bunker = spawn(list, ctx, b"HumanBunker", human_team, [100.0, 100.0, 0.0]);
+        let friend = spawn(list, ctx, b"Rifleman", human_team, [110.0, 100.0, 0.0]);
+        let aggressor = spawn(list, ctx, b"Raider", computer_team, [200.0, 100.0, 0.0]);
+        let aggressor_id = list.objects[aggressor].id;
+        partition::update(list, ctx).unwrap();
+        let module = pathfind::ai_module(list, friend).unwrap();
+        ai_guard_retaliate(
+            list,
+            ctx,
+            friend,
+            module,
+            aggressor_id,
+            [110.0, 100.0, 0.0],
+            CommandSource::Ai,
+        )
+        .unwrap();
+        assert!(guard_of(list, friend).is_some_and(|g| g.retaliate));
+        list.objects[friend].disabled_mask |= 1 << DISABLED_HELD;
+
+        ai_guard(
+            list,
+            ctx,
+            friend,
+            module,
+            GuardTarget::Position([150.0, 100.0, 0.0]),
+            GuardMode::Normal,
+            CommandSource::Player,
+        )
+        .unwrap();
+
+        let machine = ai(list, friend).machine.as_ref().unwrap();
+        assert!(matches!(machine.state, AiStateId::Stateless));
+        assert_eq!(machine.goal_object, iron_dunes_logic::object::INVALID_ID);
+        assert!(ai(list, friend).is_idle());
+
+        damage(list, ctx, bunker, aggressor);
+
+        let guard = guard_of(list, friend).expect("the stateless friend retaliates");
+        assert!(guard.retaliate);
+        assert_eq!(guard.nemesis, aggressor_id);
+    });
+}
+
+/// A held unit that is not retaliating keeps its state: only
+/// `AI_GUARD_RETALIATE` is cleared before the guard order is refused.
+#[test]
+fn a_held_unit_not_retaliating_ignores_a_guard_order() {
+    with_game(|list, ctx, human, _computer| {
+        let human_team = team(ctx, human);
+        let friend = spawn(list, ctx, b"Rifleman", human_team, [110.0, 100.0, 0.0]);
+        partition::update(list, ctx).unwrap();
+        let module = pathfind::ai_module(list, friend).unwrap();
+        list.objects[friend].disabled_mask |= 1 << DISABLED_HELD;
+        let before = format!("{:?}", ai(list, friend).machine.as_ref().map(|m| &m.state));
+
+        ai_guard(
+            list,
+            ctx,
+            friend,
+            module,
+            GuardTarget::Position([150.0, 100.0, 0.0]),
+            GuardMode::Normal,
+            CommandSource::Player,
+        )
+        .unwrap();
+
+        let after = format!("{:?}", ai(list, friend).machine.as_ref().map(|m| &m.state));
+        assert_eq!(before, after);
     });
 }

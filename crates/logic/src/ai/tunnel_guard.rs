@@ -58,6 +58,7 @@ pub fn ai_guard_tunnel_network(
     {
         return Ok(());
     }
+    super::guard::clear_retaliation_for_guard(list, ctx, object, module)?;
     let thing = &ctx.things.templates[list.objects[object].template];
     if is_immobile(list, ctx, object)
         || list.objects[object].disabled_mask != 0

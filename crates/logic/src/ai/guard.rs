@@ -109,6 +109,7 @@ pub fn ai_guard(
     )? {
         return Ok(());
     }
+    clear_retaliation_for_guard(list, ctx, object, module)?;
     let thing = &ctx.things.templates[list.objects[object].template];
     if !is_mobile(list, ctx, object) || is_kind_of(thing, "PROJECTILE") {
         return Ok(());
@@ -269,6 +270,39 @@ fn leave(
 }
 
 /// `AIGuardState::onExit`: the machine goes, its state exiting.
+/// `aiDoCommand`'s guard cases (`AICMD_GUARD_POSITION`, `_OBJECT`,
+/// `_TUNNEL_NETWORK` and `_AREA`, `ea-AIUpdate.cpp:2770-2833`): a unit in
+/// `AI_GUARD_RETALIATE` has its machine cleared before the `private` form
+/// runs, so retaliation's late `onExit` cannot undo the new guard. The
+/// `private` forms then ignore a unit that is not `isMobile`, which leaves
+/// such a unit with no current state: idle to `isInIdleState`
+/// (`ea-StateMachine.h:267`), so the next damage nearby can recruit it to
+/// retaliate again. `AIStateMachine::clear` (`ea-AIStates.cpp:1025-1035`):
+/// `StateMachine::clear` runs the state's `onExit` and `internalClear`,
+/// then the goal path goes and the AI is woken.
+pub(super) fn clear_retaliation_for_guard(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    let retaliating = ai(list, object, module)
+        .machine
+        .as_ref()
+        .is_some_and(|m| matches!(&m.state, AiStateId::Guard(g) if g.retaliate));
+    if !retaliating {
+        return Ok(());
+    }
+    exit_state_to_clear(list, ctx, object, module)?;
+    let m = machine(list, object, module);
+    m.state = AiStateId::Stateless;
+    m.goal_object = INVALID_ID;
+    m.goal_position = [0.0; 3];
+    m.goal_path.clear();
+    wake_up_now(list, ctx, object, module);
+    Ok(())
+}
+
 pub(super) fn on_exit(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
