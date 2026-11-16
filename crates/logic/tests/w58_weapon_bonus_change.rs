@@ -146,6 +146,29 @@ Object SharedTripleGun
   Geometry = CYLINDER
   GeometryMajorRadius = 5
 End
+; ShockWave's Lazr_PaladinTankGun timing: 133 ms between shots (4 frames)
+; and a 100 ms coast (3 frames), here with a faster fire at burning targets.
+Weapon FaerieRifle
+  PrimaryDamage = 0.0
+  AttackRange = 300.0
+  DelayBetweenShots = 133
+  ContinuousFireOne = 10
+  ContinuousFireTwo = 20
+  ContinuousFireCoast = 100
+  WeaponBonus = TARGET_FAERIE_FIRE RATE_OF_FIRE 200%
+End
+Object FaerieTracker
+  KindOf = VEHICLE CAN_ATTACK
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  WeaponSet
+    Weapon = PRIMARY FaerieRifle
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5
+End
 Object Tracker
   KindOf = VEHICLE CAN_ATTACK
   Body = ActiveBody ModuleTag_Body
@@ -834,6 +857,37 @@ fn a_burning_target_sets_and_clears_target_faerie_fire() {
         assert_eq!(
             list.objects[firer].weapon_bonus_condition & TARGET_FAERIE_FIRE,
             0
+        );
+    });
+}
+
+/// `FiringTracker::shotFired` sets TARGET_FAERIE_FIRE before it reads
+/// `weaponFired->getPossibleNextShotFrame()`, and the bonus change has
+/// already re-timed the weapon (`Weapon::onWeaponBonusChange`), so the
+/// coast starts from the faster next shot (reference/ea-FiringTracker.cpp:
+/// 89-132). In ShockWave oracle replay s1-homeland-ffa4 a laser Paladin's
+/// first shot at a burning target put its cooldown two frames earlier.
+#[test]
+fn the_coast_starts_from_the_shot_retimed_by_target_faerie_fire() {
+    with_game(|list, ctx, player| {
+        let team = ctx.players.players[player].default_team.unwrap();
+        let firer = spawn(list, ctx, b"FaerieTracker", team);
+        let target = spawn(list, ctx, b"TargetDummy", team);
+        list.objects[target].status |= status_bit("FAERIE_FIRE");
+
+        fire_weapon_at_object(list, ctx, firer, 0, target).unwrap();
+        assert_eq!(
+            list.objects[firer].weapon_bonus_condition & TARGET_FAERIE_FIRE,
+            TARGET_FAERIE_FIRE
+        );
+        // 4 frames halved by the 200% rate of fire.
+        assert_eq!(weapon(list, firer, 0).when_we_can_fire_again, 2);
+        assert_eq!(
+            list.objects[firer]
+                .weapon_set
+                .firing_tracker
+                .frame_to_start_cooldown,
+            2 + 3
         );
     });
 }

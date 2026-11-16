@@ -61,8 +61,9 @@ impl FiringTracker {
 /// mutable object borrow so the template store stays readable.
 #[derive(Debug, Clone, Copy)]
 pub struct ShotInfo {
-    /// The weapon's `m_whenWeCanFireAgain` after the shot.
-    pub next_shot_frame: u32,
+    /// The weapon set slot of the weapon that fired, whose
+    /// `getPossibleNextShotFrame` the coast starts from.
+    pub slot: usize,
     pub continuous_fire_one_shots_needed: i32,
     pub continuous_fire_two_shots_needed: i32,
     pub continuous_fire_coast_frames: u32,
@@ -71,11 +72,10 @@ pub struct ShotInfo {
 }
 
 impl ShotInfo {
-    /// The shot values of `template`, whose weapon can next fire at
-    /// `next_shot_frame`.
-    pub fn new(template: &WeaponTemplate, next_shot_frame: u32) -> Self {
+    /// The shot values of `template`, the weapon in `slot` that fired.
+    pub fn new(template: &WeaponTemplate, slot: usize) -> Self {
         Self {
-            next_shot_frame,
+            slot,
             continuous_fire_one_shots_needed: template.continuous_fire_one_shots_needed,
             continuous_fire_two_shots_needed: template.continuous_fire_two_shots_needed,
             continuous_fire_coast_frames: template.continuous_fire_coast_frames,
@@ -120,8 +120,13 @@ pub fn shot_fired(
         tracker.frame_to_force_reload = now.wrapping_add(info.auto_reload_when_idle_frames);
     }
     tracker.frame_to_start_cooldown = if info.continuous_fire_coast_frames > 0 {
-        info.next_shot_frame
-            .wrapping_add(info.continuous_fire_coast_frames)
+        // `weaponFired->getPossibleNextShotFrame()` as of now: a change to
+        // TARGET_FAERIE_FIRE above has already re-timed the weapon
+        // (`Weapon::onWeaponBonusChange`, reference/ea-Weapon.cpp:1959-1995).
+        let next = list.objects[object].weapon_set.weapons[info.slot]
+            .as_ref()
+            .map_or(0, |weapon| weapon.when_we_can_fire_again);
+        next.wrapping_add(info.continuous_fire_coast_frames)
     } else {
         0
     };

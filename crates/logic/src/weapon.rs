@@ -880,7 +880,8 @@ pub fn fire_weapon_at_object(
 }
 
 /// `Object::fireCurrentWeapon`'s `m_firingTracker->shotFired`, after the
-/// weapon's own timing is final so the coast starts at its new next shot.
+/// weapon's own timing is final so the coast starts at its next shot (as
+/// re-timed by any faerie-fire bonus change `shotFired` makes first).
 fn notify_firing_tracker(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -889,11 +890,7 @@ fn notify_firing_tracker(
     template: &WeaponTemplate,
     victim: ObjectId,
 ) -> io::Result<()> {
-    let next = list.objects[object].weapon_set.weapons[slot]
-        .as_ref()
-        .expect("a weapon to fire")
-        .when_we_can_fire_again;
-    let info = crate::firing_tracker::ShotInfo::new(template, next);
+    let info = crate::firing_tracker::ShotInfo::new(template, slot);
     crate::firing_tracker::shot_fired(list, ctx, object, victim, &info)
 }
 
