@@ -1081,6 +1081,12 @@ fn find_suitable_airfield(
 
 /// `StateMachine::setState`: the state it is in exits and the next enters,
 /// and one that ends on entering goes on to the state it ends in.
+///
+/// A locked machine refuses (ea-StateMachine.cpp:542-552), and
+/// `AIUpdateInterface::update` locks it as it enters `AI_DEAD`
+/// (ea-AIUpdate.cpp:1109-1114). So a dead jet that `JetAIUpdate::update`
+/// would send back to reload keeps its dead state, with no path and no
+/// thrust toward an airfield, though the flags set before the call stick.
 fn set_state(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1088,6 +1094,12 @@ fn set_state(
     module: usize,
     mut next: Next,
 ) -> io::Result<()> {
+    if matches!(
+        ai(list, object, module).machine.as_ref().map(|m| &m.state),
+        Some(AiStateId::Dead)
+    ) {
+        return Ok(());
+    }
     let needs_runway = jet_data(list, ctx, object, module).needs_runway;
     loop {
         exit_state_to_clear(list, ctx, object, module)?;

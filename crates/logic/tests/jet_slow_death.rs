@@ -12,13 +12,14 @@ use iron_dunes_logic::death::status_bit;
 use iron_dunes_logic::destroy::process_destroy_list;
 use iron_dunes_logic::frame::update_objects;
 use iron_dunes_logic::minefield::MinefieldGlobals;
-use iron_dunes_logic::module::{AiState, ModuleState};
+use iron_dunes_logic::module::{AiState, AiStateId, ModuleState};
 use iron_dunes_logic::object::{
     new_object, set_position, NewObjectContext, ObjectList, OBJECT_STATUS_DESTROYED,
 };
 use iron_dunes_logic::pathfind;
 use iron_dunes_logic::player::{NewGameContext, PlayerList};
 use iron_dunes_logic::team::TeamFactory;
+use iron_dunes_logic::weapon::WeaponStatus;
 use iron_dunes_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
@@ -144,6 +145,41 @@ Object Jet
     RollRate = 0.4
     RollRateDelta = 50%
     PitchRate = 0.2
+    FallHowFast = 25%
+    DestructionDelay = 9999999
+  End
+  Locomotor = SET_NORMAL Wing
+  Locomotor = SET_TAXIING JetTaxi
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
+Weapon JetMissile
+  AttackRange = 100.0
+  PrimaryDamage = 10.0
+  DelayBetweenShots = 1
+  ClipSize = 1
+  AutoReloadsClip = RETURN_TO_BASE
+  DeathType = NORMAL
+End
+Object ArmedJet
+  KindOf = AIRCRAFT
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  WeaponSet
+    Conditions = None
+    Weapon = PRIMARY JetMissile
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 5
+    AerodynamicFriction = 0.0
+  End
+  Behavior = JetAIUpdate ModuleTag_AI
+  End
+  Behavior = JetSlowDeathBehavior ModuleTag_Death
+    OCLInitialDeath = OCL_Initial
+    RollRate = 0.4
     FallHowFast = 25%
     DestructionDelay = 9999999
   End
@@ -483,5 +519,63 @@ fn a_jet_death_does_not_report_unsupported() {
         update_objects(list, ctx).unwrap();
         assert!(list.is_live(jet));
         assert_eq!(count(list, ctx, b"InitialDebris"), 1);
+    });
+}
+
+/// `AIUpdateInterface::update` locks the machine as it enters `AI_DEAD`
+/// (ea-AIUpdate.cpp:1109-1114), and a locked `StateMachine::setState`
+/// refuses (ea-StateMachine.cpp:542-552). So when `JetAIUpdate::update`
+/// finds a dead jet out of its return-to-base ammo during a guard, its
+/// flags change but the jet stays dead: no return path, no thrust toward
+/// an airfield. In ShockWave crafted w2-homeland-2v2 a MiG died having fired
+/// its last missile, and the port flew it back toward its airfield for a
+/// frame (first divergence 6194).
+#[test]
+fn a_dead_jet_out_of_ammo_in_a_guard_stays_dead() {
+    with_game(|list, ctx| {
+        let team = some_team(ctx);
+        let jet = spawn(list, ctx, b"ArmedJet", team, [100.0, 100.0, 500.0]);
+        let module = list.objects[jet]
+            .modules
+            .iter()
+            .position(|m| matches!(m.state, ModuleState::Ai(_)))
+            .expect("an AI");
+        ctx.frame = 1;
+        attempt_damage(list, ctx, jet, &lethal()).unwrap();
+        update_objects(list, ctx).unwrap();
+        assert!(matches!(
+            ai_state(list, jet).machine.as_ref().map(|m| &m.state),
+            Some(AiStateId::Dead)
+        ));
+
+        // Out of its return-to-base clip while a guard allowed the reload.
+        let now = ctx.frame;
+        let weapon = list.objects[jet].weapon_set.weapons[0]
+            .as_mut()
+            .expect("the missile");
+        weapon.ammo_in_clip = 0;
+        weapon.status = WeaponStatus::OutOfAmmo;
+        weapon.when_we_can_fire_again = now;
+        let ModuleState::Ai(state) = &mut list.objects[jet].modules[module].state else {
+            unreachable!("an AI");
+        };
+        let flags = state.jet.as_mut().expect("a jet");
+        flags.allow_air_loco = true;
+        flags.allow_interrupt_for_reload = true;
+
+        update_objects(list, ctx).unwrap();
+        let ai = ai_state(list, jet);
+        assert!(matches!(
+            ai.machine.as_ref().map(|m| &m.state),
+            Some(AiStateId::Dead)
+        ));
+        assert!(
+            ai.path.is_none(),
+            "the locked dead machine refuses the return for landing, so no path"
+        );
+        let flags = ai.jet.as_ref().expect("a jet");
+        assert!(flags.use_special_return_loco);
+        assert!(flags.has_pending_command);
+        assert!(!flags.allow_interrupt_for_reload);
     });
 }
