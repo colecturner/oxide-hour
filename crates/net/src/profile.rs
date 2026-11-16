@@ -23,8 +23,11 @@
 //!   Duplicates are harmless on the wire: every receiver (retail too)
 //!   drops a command it already holds (`NetCommandList::isEqualCommandMsg`),
 //!   and stale ones fall to the execution-frame check.
-//! - **Run-ahead** from the measured round trip plus its jitter
-//!   ([`enhanced_run_ahead`]) instead of retail's average plus 10 %; it is
+//! - **Run-ahead** from the round trip that recurs, not retail's average
+//!   plus 10 %: each peer reports the third largest of its last ten
+//!   seconds' largest frame-info round trips, leaving out those that span
+//!   its own stall (`FrameMetrics::enhanced_latency`), so a hiccup or a
+//!   dropout does not raise everyone's input delay ([`enhanced_run_ahead`]); it is
 //!   still announced with retail's frame-synchronised `RUNAHEAD` command,
 //!   so every peer switches on the same frame.
 //! - **Pacing** slows the frame clock smoothly as the arrival cushion

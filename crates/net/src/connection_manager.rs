@@ -710,6 +710,10 @@ impl ConnectionCore {
             if node.command.command_type() == NetCommandType::FrameInfo {
                 let frame = node.command.execution_frame;
                 self.frame_metrics.process_latency_response(frame, now);
+                if self.profile.is_enhanced() && node.command.player_id == self.local_slot {
+                    self.frame_metrics
+                        .process_enhanced_latency_response(frame, now);
+                }
             }
         }
     }
@@ -990,14 +994,18 @@ impl ConnectionCore {
                 new_run_ahead = (MAX_FRAMES_AHEAD / 2) as i32;
             }
             if self.profile.is_enhanced() {
-                // The latencies are each player's round trip plus its
-                // jitter allowance (`FrameMetrics::enhanced_latency`).
+                // The latencies are each player's recurring round trip,
+                // its stalls and rare spikes left out
+                // (`FrameMetrics::enhanced_latency`).
                 new_run_ahead = enhanced_run_ahead(
                     self.get_maximum_latency(),
                     min_fps,
                     ENHANCED_MIN_RUN_AHEAD,
                     (MAX_FRAMES_AHEAD / 2) as i32,
                 );
+                // Hysteresis: up at once, down one frame per update, so a
+                // quiet spell does not drop the margin a jittery link needs.
+                new_run_ahead = new_run_ahead.max(old_run_ahead - 1);
             }
 
             // At least the old run-ahead past now, so frames whose counts
@@ -2537,6 +2545,8 @@ impl ConnectionManager {
             return;
         };
         transport.do_recv();
+        let now = self.core.now;
+        self.core.frame_metrics.note_update(now);
         if is_in_game {
             self.disconnect.update(&mut self.core);
         }

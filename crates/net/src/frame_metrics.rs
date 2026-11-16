@@ -95,12 +95,30 @@ pub struct FrameMetrics {
     average_latency: f32,
     cushion_index: u32,
     minimum_cushion: i32,
-    /// Port addition for the enhanced profile: a smoothed frame-info round
-    /// trip in seconds (negative until the first sample) and its
-    /// deviation, from the same samples as the retail average.
-    srtt: f32,
-    rttvar: f32,
+    /// Port addition for the enhanced profile: each recent second's
+    /// largest clean frame-info round trip, as (second of the clock, ms),
+    /// the oldest overwritten (see [`FrameMetrics::enhanced_latency`]).
+    rtt_seconds: [(u32, u32); ENHANCED_RTT_SECONDS],
+    /// Port addition: the clock at the last [`FrameMetrics::note_update`]
+    /// and when we last came back from a stall of our own; a round trip
+    /// that spans our stall measured us, not the network.
+    last_update: Option<NetMillis>,
+    stall_end: Option<NetMillis>,
+    /// Port addition: the clock second of the latest enhanced sample.
+    last_sample_second: Option<u32>,
 }
+
+/// Enhanced: the seconds of per-second round-trip maxima kept.
+pub const ENHANCED_RTT_SECONDS: usize = 10;
+/// Enhanced: which of the kept seconds' maxima is the latency, counting
+/// from the largest (0). The two largest are ignored, so a spike lasting
+/// up to two seconds (a hiccup, a dropout) leaves the run-ahead alone,
+/// while delay that recurs every second or so (jitter, resends after
+/// loss) sets it.
+pub const ENHANCED_RTT_RANK: usize = 2;
+/// Enhanced: a gap between network updates longer than this many
+/// milliseconds is a stall of ours.
+pub const ENHANCED_STALL_MS: i32 = 250;
 
 impl FrameMetrics {
     /// `FrameMetrics::FrameMetrics`. Retail allocates the histories without
@@ -117,8 +135,10 @@ impl FrameMetrics {
             average_latency: 0.0,
             cushion_index: 0,
             minimum_cushion: 0,
-            srtt: -1.0,
-            rttvar: 0.0,
+            rtt_seconds: [(0, 0); ENHANCED_RTT_SECONDS],
+            last_update: None,
+            stall_end: None,
+            last_sample_second: None,
         };
         metrics.init();
         metrics
@@ -171,26 +191,70 @@ impl FrameMetrics {
         self.average_latency -= self.latency_list[index] / len as f32;
         self.latency_list[index] = time_diff as f32 / 1000.0;
         self.average_latency += self.latency_list[index] / len as f32;
-
-        let sample = time_diff.max(0) as f32 / 1000.0;
-        if self.srtt < 0.0 {
-            self.srtt = sample;
-            self.rttvar = sample / 2.0;
-        } else {
-            self.rttvar = 0.75 * self.rttvar + 0.25 * (self.srtt - sample).abs();
-            self.srtt = 0.875 * self.srtt + 0.125 * sample;
-        }
     }
 
-    /// The enhanced profile's latency figure, in seconds: the smoothed
-    /// frame-info round trip plus four deviations (retail's average until
-    /// the first sample).
-    pub fn enhanced_latency(&self) -> f32 {
-        if self.srtt < 0.0 {
-            self.average_latency
-        } else {
-            self.srtt + 4.0 * self.rttvar
+    /// Port addition for the enhanced profile: a player acknowledged our
+    /// own frame info for `frame`. (Retail's average also takes the acks
+    /// of other players' counts we relayed or resent, which were not sent
+    /// when this frame's time was noted.) A round trip that spans a stall
+    /// of ours is not network latency and is left out.
+    pub fn process_enhanced_latency_response(&mut self, frame: u32, now: NetMillis) {
+        let pending = self.pending_latencies[(frame % MAX_FRAMES_AHEAD) as usize];
+        if self
+            .stall_end
+            .is_some_and(|end| elapsed_ms(end, pending) > 0)
+        {
+            return;
         }
+        let ms = elapsed_ms(now, pending).max(0) as u32;
+        // Seconds of the clock; the slot for this second, restarted when it
+        // last held an older second.
+        let second = now / 1000;
+        let slot = &mut self.rtt_seconds[second as usize % ENHANCED_RTT_SECONDS];
+        if slot.0 != second || slot.1 == 0 {
+            *slot = (second, ms.max(1));
+        } else {
+            slot.1 = slot.1.max(ms);
+        }
+        self.last_sample_second = Some(second);
+    }
+
+    /// Port addition: a network update at `now`; a gap of
+    /// [`ENHANCED_STALL_MS`] since the last one was a stall of ours.
+    pub fn note_update(&mut self, now: NetMillis) {
+        if self
+            .last_update
+            .is_some_and(|last| elapsed_ms(now, last) > ENHANCED_STALL_MS)
+        {
+            self.stall_end = Some(now);
+        }
+        self.last_update = Some(now);
+    }
+
+    /// The enhanced profile's latency figure, in seconds: of the largest
+    /// clean frame-info round trip of each of the last
+    /// [`ENHANCED_RTT_SECONDS`] seconds that had one, the
+    /// [`ENHANCED_RTT_RANK`]th largest (the smallest when fewer seconds
+    /// are known), plus its distance above their median as a jitter
+    /// margin; retail's average until the first sample.
+    pub fn enhanced_latency(&self) -> f32 {
+        let Some(latest) = self.last_sample_second else {
+            return self.average_latency;
+        };
+        let mut maxima: Vec<u32> = self
+            .rtt_seconds
+            .iter()
+            .filter(|&&(second, ms)| {
+                ms != 0 && latest.wrapping_sub(second) < ENHANCED_RTT_SECONDS as u32
+            })
+            .map(|&(_, ms)| ms)
+            .collect();
+        maxima.sort_unstable_by(|a, b| b.cmp(a));
+        let pick = ENHANCED_RTT_RANK.min(maxima.len().saturating_sub(1));
+        let (Some(&high), Some(&median)) = (maxima.get(pick), maxima.get(maxima.len() / 2)) else {
+            return self.average_latency;
+        };
+        (2 * high - median.min(high)) as f32 / 1000.0
     }
 
     /// `FrameMetrics::addCushion`.
@@ -247,6 +311,63 @@ mod tests {
         // Less than a second later: no new sample.
         metrics.do_per_frame_metrics(6, 1999, 0.0);
         assert_eq!(metrics.average_fps, expected);
+    }
+
+    /// Frame `f`'s frame info goes out at `sent` and is acked `rtt` ms on,
+    /// the network updating every 100 ms meanwhile (no stall of ours).
+    fn sample(metrics: &mut FrameMetrics, f: u32, sent: NetMillis, rtt: u32) {
+        metrics.note_update(sent);
+        metrics.do_per_frame_metrics(f, sent, 30.0);
+        for t in (sent..sent + rtt).step_by(100) {
+            metrics.note_update(t);
+        }
+        metrics.note_update(sent + rtt);
+        metrics.process_enhanced_latency_response(f, sent + rtt);
+    }
+
+    #[test]
+    fn the_enhanced_latency_ignores_a_spike_of_a_second() {
+        let mut metrics = FrameMetrics::new(NetworkTiming::RETAIL);
+        // Retail's starting average until anything is measured.
+        assert_eq!(metrics.enhanced_latency(), 0.2);
+        // Ten seconds of 80 ms round trips, with one of 120 ms each second.
+        for f in 0..300u32 {
+            let rtt = if f % 30 == 7 { 120 } else { 80 };
+            sample(&mut metrics, f, 10_000 + f * 33, rtt);
+        }
+        assert_eq!(metrics.enhanced_latency(), 0.12);
+        // A second of a peer's freeze or a dropout: 900 ms round trips,
+        // acked across two seconds of the clock.
+        for f in 300..330u32 {
+            sample(&mut metrics, f, 10_000 + f * 33, 900);
+        }
+        assert_eq!(metrics.enhanced_latency(), 0.12);
+        // Two more such seconds are no longer a spike: 900 ms, plus its
+        // 780 ms above the median second as the jitter margin.
+        for f in 330..390u32 {
+            sample(&mut metrics, f, 10_000 + f * 33, 900);
+        }
+        assert_eq!(metrics.enhanced_latency(), 1.68);
+    }
+
+    #[test]
+    fn a_round_trip_across_our_own_stall_is_not_sampled() {
+        let mut metrics = FrameMetrics::new(NetworkTiming::RETAIL);
+        for f in 0..90u32 {
+            sample(&mut metrics, f, 1_000 + f * 33, 40);
+        }
+        assert_eq!(metrics.enhanced_latency(), 0.04);
+        // We freeze for a second between sending frame 90's info and its
+        // ack: 1040 ms measured our stall. Three such in a row change
+        // nothing.
+        for (i, f) in (90..93u32).enumerate() {
+            let sent = 5_000 + i as u32 * 2_000;
+            metrics.note_update(sent);
+            metrics.do_per_frame_metrics(f, sent, 30.0);
+            metrics.note_update(sent + 1_040);
+            metrics.process_enhanced_latency_response(f, sent + 1_040);
+        }
+        assert_eq!(metrics.enhanced_latency(), 0.04);
     }
 
     #[test]
