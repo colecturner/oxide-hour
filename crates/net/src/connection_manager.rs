@@ -2974,6 +2974,63 @@ mod tests {
     }
 
     #[test]
+    fn a_rejoiner_acks_what_it_missed_to_the_survivor_who_served_it() {
+        // Slot 2 serves slot 1's rejoin; slot 0 is the router. Slot 2 sends
+        // slot 1 the router's count for frame 40 and its own.
+        let mut survivor = ConnectionManager::new(NetworkTiming::RETAIL);
+        survivor.core.parse_user_list(&game_info(&[0, 1, 2]), 2);
+        survivor.core.set_profile(NetProfile::Enhanced);
+        survivor
+            .core
+            .frame_data_mut(0)
+            .unwrap()
+            .set_frame_command_count(40, 0);
+        survivor.core.begin_rejoin(1, 40);
+        survivor.core.finish_rejoin(1, 40, 40, 40);
+        let to_rejoiner = |cm: &ConnectionManager| -> Vec<NetCommandRef> {
+            cm.core.connections[1]
+                .as_ref()
+                .unwrap()
+                .queue()
+                .iter()
+                .cloned()
+                .collect()
+        };
+        let copies = to_rejoiner(&survivor);
+        assert_eq!(copies.len(), 2);
+
+        // Each copy the rejoiner acks goes back to slot 2, which stops
+        // resending it. (Retail's acks went to the router, so slot 2 resent
+        // them until the game ended, and the rejoiner queued an ack for
+        // every resend.)
+        let mut rejoiner = ConnectionManager::new(NetworkTiming::RETAIL);
+        rejoiner.core.parse_user_list(&game_info(&[0, 1, 2]), 1);
+        rejoiner.core.set_profile(NetProfile::Enhanced);
+        for copy in &copies {
+            rejoiner.core.ack_command(copy, Some(2));
+        }
+        assert!(rejoiner.core.connections[0]
+            .as_ref()
+            .unwrap()
+            .queue()
+            .iter()
+            .next()
+            .is_none());
+        let acks: Vec<NetCommandRef> = rejoiner.core.connections[2]
+            .as_ref()
+            .unwrap()
+            .queue()
+            .iter()
+            .cloned()
+            .collect();
+        assert_eq!(acks.len(), 2);
+        for ack in &acks {
+            survivor.core.process_ack(&ack.command);
+        }
+        assert!(to_rejoiner(&survivor).is_empty());
+    }
+
+    #[test]
     fn the_enhanced_disconnect_screen_comes_sooner() {
         let mut cm = ConnectionManager::new(NetworkTiming::RETAIL);
         assert_eq!(cm.core.disconnect_time(), 5000);
