@@ -173,6 +173,9 @@ pub struct ConnectionCore {
     last_execution_frame: i32,
     /// `updateRunAhead`'s `static time_t lasttimesent`.
     run_ahead_last_time_sent: i32,
+    /// Enhanced: the run-ahead this router last computed, which it lowers
+    /// from by one frame per update at most.
+    enhanced_run_ahead_sent: Option<i32>,
     /// `doKeepAlive`'s `static Int nextIndex`.
     keep_alive_next_index: usize,
     /// `doKeepAlive`'s `static time_t startTime`.
@@ -273,6 +276,7 @@ impl ConnectionCore {
             run_ahead: 0,
             last_execution_frame: 0,
             run_ahead_last_time_sent: 0,
+            enhanced_run_ahead_sent: None,
             keep_alive_next_index: 0,
             keep_alive_start_time: 0,
             events: Vec::new(),
@@ -1005,7 +1009,11 @@ impl ConnectionCore {
                 );
                 // Hysteresis: up at once, down one frame per update, so a
                 // quiet spell does not drop the margin a jittery link needs.
-                new_run_ahead = new_run_ahead.max(old_run_ahead - 1);
+                // (The game's starting run-ahead is not a measurement.)
+                if let Some(last) = self.enhanced_run_ahead_sent {
+                    new_run_ahead = new_run_ahead.max(last - 1);
+                }
+                self.enhanced_run_ahead_sent = Some(new_run_ahead);
             }
 
             // At least the old run-ahead past now, so frames whose counts

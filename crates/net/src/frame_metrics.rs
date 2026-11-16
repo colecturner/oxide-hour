@@ -119,6 +119,17 @@ pub const ENHANCED_RTT_RANK: usize = 2;
 /// Enhanced: a gap between network updates longer than this many
 /// milliseconds is a stall of ours.
 pub const ENHANCED_STALL_MS: i32 = 250;
+/// Enhanced: the latency figure until a round trip is sampled, in
+/// seconds: retail's starting average. (Retail's running average would
+/// carry the start's late acks.)
+pub const ENHANCED_START_LATENCY: f32 = 0.2;
+/// Enhanced: the frames whose round trips are not sampled at the start,
+/// while the players' first frame infos wait for the slowest to load.
+pub const ENHANCED_WARMUP_FRAMES: u32 = 90;
+/// Enhanced: a round trip longer than this many milliseconds measured an
+/// outage (a dead player, a rejoin), which the disconnect screen
+/// handles, not latency.
+pub const ENHANCED_OUTAGE_MS: i32 = 2000;
 
 impl FrameMetrics {
     /// `FrameMetrics::FrameMetrics`. Retail allocates the histories without
@@ -196,17 +207,22 @@ impl FrameMetrics {
     /// Port addition for the enhanced profile: a player acknowledged our
     /// own frame info for `frame`. (Retail's average also takes the acks
     /// of other players' counts we relayed or resent, which were not sent
-    /// when this frame's time was noted.) A round trip that spans a stall
-    /// of ours is not network latency and is left out.
+    /// when this frame's time was noted.) Left out, as not network
+    /// latency: a round trip that spans a stall of ours, the first
+    /// [`ENHANCED_WARMUP_FRAMES`] and one longer than
+    /// [`ENHANCED_OUTAGE_MS`].
     pub fn process_enhanced_latency_response(&mut self, frame: u32, now: NetMillis) {
         let pending = self.pending_latencies[(frame % MAX_FRAMES_AHEAD) as usize];
-        if self
-            .stall_end
-            .is_some_and(|end| elapsed_ms(end, pending) > 0)
+        let elapsed = elapsed_ms(now, pending);
+        if frame < ENHANCED_WARMUP_FRAMES
+            || elapsed > ENHANCED_OUTAGE_MS
+            || self
+                .stall_end
+                .is_some_and(|end| elapsed_ms(end, pending) > 0)
         {
             return;
         }
-        let ms = elapsed_ms(now, pending).max(0) as u32;
+        let ms = elapsed.max(0) as u32;
         // Seconds of the clock; the slot for this second, restarted when it
         // last held an older second.
         let second = now / 1000;
@@ -236,10 +252,10 @@ impl FrameMetrics {
     /// [`ENHANCED_RTT_SECONDS`] seconds that had one, the
     /// [`ENHANCED_RTT_RANK`]th largest (the smallest when fewer seconds
     /// are known), plus its distance above their median as a jitter
-    /// margin; retail's average until the first sample.
+    /// margin; [`ENHANCED_START_LATENCY`] until the first sample.
     pub fn enhanced_latency(&self) -> f32 {
         let Some(latest) = self.last_sample_second else {
-            return self.average_latency;
+            return ENHANCED_START_LATENCY;
         };
         let mut maxima: Vec<u32> = self
             .rtt_seconds
@@ -252,7 +268,7 @@ impl FrameMetrics {
         maxima.sort_unstable_by(|a, b| b.cmp(a));
         let pick = ENHANCED_RTT_RANK.min(maxima.len().saturating_sub(1));
         let (Some(&high), Some(&median)) = (maxima.get(pick), maxima.get(maxima.len() / 2)) else {
-            return self.average_latency;
+            return ENHANCED_START_LATENCY;
         };
         (2 * high - median.min(high)) as f32 / 1000.0
     }
@@ -315,7 +331,9 @@ mod tests {
 
     /// Frame `f`'s frame info goes out at `sent` and is acked `rtt` ms on,
     /// the network updating every 100 ms meanwhile (no stall of ours).
+    /// Frames count from 1000, past the warm-up.
     fn sample(metrics: &mut FrameMetrics, f: u32, sent: NetMillis, rtt: u32) {
+        let f = f + 1000;
         metrics.note_update(sent);
         metrics.do_per_frame_metrics(f, sent, 30.0);
         for t in (sent..sent + rtt).step_by(100) {
@@ -351,6 +369,30 @@ mod tests {
     }
 
     #[test]
+    fn the_start_and_outages_are_not_sampled() {
+        let mut metrics = FrameMetrics::new(NetworkTiming::RETAIL);
+        // The first frames wait for the slowest player to load.
+        for f in 0..ENHANCED_WARMUP_FRAMES {
+            metrics.note_update(1_000 + f * 33);
+            metrics.do_per_frame_metrics(f, 1_000 + f * 33, 30.0);
+            for t in (0..1_500).step_by(100) {
+                metrics.note_update(1_000 + f * 33 + t);
+            }
+            metrics.process_enhanced_latency_response(f, 1_000 + f * 33 + 1_500);
+        }
+        assert_eq!(metrics.enhanced_latency(), 0.2);
+        for f in 0..90u32 {
+            sample(&mut metrics, f, 10_000 + f * 33, 40);
+        }
+        assert_eq!(metrics.enhanced_latency(), 0.04);
+        // Three seconds of a dead player's acks, 3 s late after its rejoin.
+        for f in 90..180u32 {
+            sample(&mut metrics, f, 10_000 + f * 33, 3_000);
+        }
+        assert_eq!(metrics.enhanced_latency(), 0.04);
+    }
+
+    #[test]
     fn a_round_trip_across_our_own_stall_is_not_sampled() {
         let mut metrics = FrameMetrics::new(NetworkTiming::RETAIL);
         for f in 0..90u32 {
@@ -360,7 +402,7 @@ mod tests {
         // We freeze for a second between sending frame 90's info and its
         // ack: 1040 ms measured our stall. Three such in a row change
         // nothing.
-        for (i, f) in (90..93u32).enumerate() {
+        for (i, f) in (1090..1093u32).enumerate() {
             let sent = 5_000 + i as u32 * 2_000;
             metrics.note_update(sent);
             metrics.do_per_frame_metrics(f, sent, 30.0);
