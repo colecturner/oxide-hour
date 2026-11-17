@@ -239,7 +239,7 @@ fn blow(damage_type: usize, amount: f32, source: usize) -> DamageInfo {
 /// The objects naming the hive as their container, in entry order
 /// (`contained_by_frame`, ties in object order).
 fn contain_in(list: &mut ObjectList, hive: usize, rider: usize, frame: u32) {
-    list.objects[rider].contained_by = Some(hive);
+    list.set_contained_by(rider, Some(hive));
     list.objects[rider].contained_by_frame = frame;
 }
 

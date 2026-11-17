@@ -371,7 +371,7 @@ fn capturing_a_tunnel_moves_it_between_tracker_registrations() {
         // A rider that came in by the captured tunnel is retargeted to the
         // first one left in the old system.
         let rider = spawn(list, ctx, b"Rifleman", computer_team, [100.0, 100.0, 0.0]);
-        list.objects[rider].contained_by = Some(first);
+        list.set_contained_by(rider, Some(first));
         ctx.players.players[computer]
             .tunnel_system
             .as_mut()
@@ -410,7 +410,7 @@ fn a_captured_last_tunnel_caves_in_its_riders() {
         let tunnel = spawn(list, ctx, b"Tunnel", computer_team, [100.0, 100.0, 0.0]);
         let tunnel_id = list.objects[tunnel].id;
         let rider = spawn(list, ctx, b"Rifleman", computer_team, [100.0, 100.0, 0.0]);
-        list.objects[rider].contained_by = Some(tunnel);
+        list.set_contained_by(rider, Some(tunnel));
         ctx.players.players[computer]
             .tunnel_system
             .as_mut()

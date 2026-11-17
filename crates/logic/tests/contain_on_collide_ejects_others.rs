@@ -320,7 +320,7 @@ fn seat_rider(
     if stealthy {
         contain.stealth_units_contained += 1;
     }
-    list.objects[rider].contained_by = Some(container);
+    list.set_contained_by(rider, Some(container));
     list.objects[rider].contained_by_frame = ctx.frame;
     set_disabled(list, rider, DISABLED_HELD, ctx);
 }

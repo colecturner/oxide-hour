@@ -448,6 +448,18 @@ impl ObjectList {
         self.objects[rider].contained_by = container;
     }
 
+    /// The objects whose [`Object::contained_by`] is `container`, ascending:
+    /// what a walk over the whole list finds, without walking a long
+    /// game's many deleted slots.
+    pub fn riders_of(&self, container: usize) -> Vec<usize> {
+        self.rider_candidates
+            .candidates(container)
+            .iter()
+            .copied()
+            .filter(|&r| self.objects[r].contained_by == Some(container))
+            .collect()
+    }
+
     /// `allocateObjectID`: wraps as an unsigned int.
     pub fn allocate_object_id(&mut self) -> ObjectId {
         let id = self.next_id;

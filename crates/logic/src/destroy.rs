@@ -156,9 +156,7 @@ pub fn destroy_object(
             crate::contain::remove_from_contain(list, ctx, container, object)?;
         }
     }
-    let riders: Vec<usize> = (0..list.objects.len())
-        .filter(|&r| list.objects[r].contained_by == Some(object))
-        .collect();
+    let riders = list.riders_of(object);
     for rider in riders {
         destroy_object(list, ctx, rider)?;
     }

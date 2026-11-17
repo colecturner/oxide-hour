@@ -629,9 +629,11 @@ pub(crate) fn update_detector(
         }
         let stealthy = them.status & OBJECT_STATUS_STEALTHED != 0
             || (is_garrisonable(list, ctx, other)
-                && list.objects.iter().any(|r| {
-                    r.contained_by == Some(other)
-                        && is_kind_of(&ctx.things.templates[r.template], "STEALTH_GARRISON")
+                && list.riders_of(other).into_iter().any(|r| {
+                    is_kind_of(
+                        &ctx.things.templates[list.objects[r].template],
+                        "STEALTH_GARRISON",
+                    )
                 }));
         if !stealthy || relationship(list, ctx, object, other) == Relationship::Allies {
             continue;
@@ -649,9 +651,7 @@ pub(crate) fn update_detector(
         if let Some((module, stealth)) = stealth_of(list, ctx, other) {
             mark_as_detected(list, ctx, other, module, stealth, data.update_rate + 1)?;
         } else if is_garrisonable(list, ctx, other) {
-            let riders: Vec<usize> = (0..list.objects.len())
-                .filter(|&r| list.objects[r].contained_by == Some(other))
-                .collect();
+            let riders = list.riders_of(other);
             for rider in riders {
                 let Some((module, stealth)) = stealth_of(list, ctx, rider) else {
                     continue;

@@ -275,7 +275,7 @@ fn is_stealthed(list: &ObjectList, object: usize) -> bool {
 
 /// Put a rider in a `HealContain`, whose list is the objects naming it.
 fn contain_in_heal(list: &mut ObjectList, pad: usize, rider: usize, frame: u32) {
-    list.objects[rider].contained_by = Some(pad);
+    list.set_contained_by(rider, Some(pad));
     list.objects[rider].contained_by_frame = frame;
 }
 
@@ -289,7 +289,7 @@ fn contain_in_tunnel(
     rider: usize,
     frame: u32,
 ) {
-    list.objects[rider].contained_by = Some(tunnel);
+    list.set_contained_by(rider, Some(tunnel));
     list.objects[rider].contained_by_frame = frame;
     ctx.players.players[1]
         .tunnel_system

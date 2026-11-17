@@ -3614,9 +3614,7 @@ fn heal_riders(list: &ObjectList, container: usize) -> Vec<usize> {
 /// `MobNexusContain` keep no state of their own in this port, so this is
 /// their contained list too.
 pub(crate) fn contained_by_riders(list: &ObjectList, container: usize) -> Vec<usize> {
-    let mut riders: Vec<usize> = (0..list.objects.len())
-        .filter(|&rider| list.objects[rider].contained_by == Some(container))
-        .collect();
+    let mut riders = list.riders_of(container);
     riders.sort_by_key(|&rider| (list.objects[rider].contained_by_frame, rider));
     riders
 }

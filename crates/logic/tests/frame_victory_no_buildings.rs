@@ -268,7 +268,7 @@ fn put_in_garrison(list: &mut ObjectList, bunker: usize, rider: usize) {
         unreachable!("a garrison");
     };
     state.contain.contained.push(rider);
-    list.objects[rider].contained_by = Some(bunker);
+    list.set_contained_by(rider, Some(bunker));
     list.objects[rider].contained_by_frame = 0;
 }
 

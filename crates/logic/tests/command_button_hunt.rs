@@ -1239,7 +1239,7 @@ fn an_enemy_overlord_full_of_undetected_stealth_riders_is_still_hijackable() {
         };
         contain.contained.push(rider);
         contain.stealth_units_contained = 1;
-        list.objects[rider].contained_by = Some(overlord);
+        list.set_contained_by(rider, Some(overlord));
         partition::update(list, ctx).unwrap();
         // `isObjectShroudedForAction`: a human's hunt passes over fogged
         // targets, so the human sees the whole map here.
@@ -1306,7 +1306,7 @@ fn a_hidden_stealth_garrison_is_not_a_capture_target() {
         state.contain.stealth_units_contained = 1;
         // `recalcApparentControllingPlayer` joins the first rider's team.
         list.objects[garrison].team = computer_team;
-        list.objects[rider].contained_by = Some(garrison);
+        list.set_contained_by(rider, Some(garrison));
         partition::update(list, ctx).unwrap();
         // `isObjectShroudedForAction`: a human's hunt passes over fogged
         // targets, so the human sees the whole map here.

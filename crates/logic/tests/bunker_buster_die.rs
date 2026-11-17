@@ -519,7 +519,7 @@ fn contain_in_garrison(list: &mut ObjectList, building: usize, riders: &[usize])
         if let ModuleState::Garrison(state) = &mut list.objects[building].modules[module].state {
             state.contain.contained.push(rider);
         }
-        list.objects[rider].contained_by = Some(building);
+        list.set_contained_by(rider, Some(building));
     }
 }
 
@@ -533,7 +533,7 @@ fn contain_in_transport(list: &mut ObjectList, container: usize, riders: &[usize
         if let ModuleState::Transport(state) = &mut list.objects[container].modules[module].state {
             state.contained.push(rider);
         }
-        list.objects[rider].contained_by = Some(container);
+        list.set_contained_by(rider, Some(container));
     }
 }
 
@@ -544,7 +544,7 @@ fn contain_in_tunnel(
     tunnel: usize,
     rider: usize,
 ) {
-    list.objects[rider].contained_by = Some(tunnel);
+    list.set_contained_by(rider, Some(tunnel));
     ctx.players.players[player]
         .tunnel_system
         .as_mut()
@@ -563,7 +563,7 @@ fn contain_in_cave(list: &mut ObjectList, cave: usize, rider: usize) {
         })
         .expect("a cave");
     let index = usize::try_from(index).expect("a cave index");
-    list.objects[rider].contained_by = Some(cave);
+    list.set_contained_by(rider, Some(cave));
     list.cave_trackers[index]
         .as_mut()
         .expect("a cave tracker")

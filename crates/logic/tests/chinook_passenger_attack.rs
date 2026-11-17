@@ -299,7 +299,7 @@ fn contain(list: &mut ObjectList, ctx: &NewObjectContext<'_>, container: usize, 
         unreachable!("a transport")
     };
     contain.contained.push(rider);
-    list.objects[rider].contained_by = Some(container);
+    list.set_contained_by(rider, Some(container));
     list.objects[rider].contained_by_frame = ctx.frame;
 }
 

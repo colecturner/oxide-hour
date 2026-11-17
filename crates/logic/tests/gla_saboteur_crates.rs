@@ -289,7 +289,7 @@ fn put_inside(list: &mut ObjectList, container: usize, riders: &[usize]) {
     };
     state.contained.extend_from_slice(riders);
     for &rider in riders {
-        list.objects[rider].contained_by = Some(container);
+        list.set_contained_by(rider, Some(container));
     }
 }
 

@@ -502,7 +502,7 @@ fn selling_a_garrison_removes_its_riders_at_once_even_without_ai() {
             unreachable!("a garrison module");
         };
         state.contain.contained.push(rider);
-        list.objects[rider].contained_by = Some(bunker);
+        list.set_contained_by(rider, Some(bunker));
 
         sell_object(list, ctx, bunker).unwrap();
 
@@ -531,7 +531,7 @@ fn selling_tunnels_unregisters_them_and_only_the_last_ejects_its_riders() {
             [first_id, second_id]
         );
         let rider = spawn(list, ctx, b"Rifleman", own_team);
-        list.objects[rider].contained_by = Some(first);
+        list.set_contained_by(rider, Some(first));
         ctx.players.players[human]
             .tunnel_system
             .as_mut()

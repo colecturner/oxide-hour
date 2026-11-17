@@ -773,13 +773,14 @@ impl<'t> ObjectsSnapshot<'t> {
     /// by ID.
     pub fn load_post_process(&mut self, list: &mut ObjectList) -> io::Result<()> {
         for p in std::mem::take(&mut self.pending) {
-            list.objects[p.object].contained_by = if p.contained_by == INVALID_ID {
+            let container = if p.contained_by == INVALID_ID {
                 None
             } else {
                 Some(list.find(p.contained_by).ok_or_else(|| {
                     invalid(format!("contained by a missing object {}", p.contained_by))
                 })?)
             };
+            list.set_contained_by(p.object, container);
         }
         Ok(())
     }

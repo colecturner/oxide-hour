@@ -318,7 +318,7 @@ fn garrison(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, bunker: usize
     if let ModuleState::Garrison(state) = &mut list.objects[bunker].modules[module].state {
         state.contain.contained.push(rider);
     }
-    list.objects[rider].contained_by = Some(bunker);
+    list.set_contained_by(rider, Some(bunker));
     list.objects[rider].contained_by_frame = ctx.frame;
 }
 

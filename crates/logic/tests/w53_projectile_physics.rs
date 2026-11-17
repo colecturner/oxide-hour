@@ -286,7 +286,7 @@ fn a_loaded_transport_bounces_by_its_whole_mass() {
         let carrier = spawn(list, ctx, b"Carrier", [100.0, 100.0, 50.0]);
         let rider = spawn(list, ctx, b"Rider", [100.0, 100.0, 50.0]);
         let _wall = spawn(list, ctx, b"Wall", [108.0, 100.0, 50.0]);
-        list.objects[rider].contained_by = Some(carrier);
+        list.set_contained_by(rider, Some(carrier));
         let module = list.objects[carrier]
             .modules
             .iter()
@@ -321,7 +321,7 @@ fn a_garrison_bounces_by_its_whole_mass_too() {
         let carrier = spawn(list, ctx, b"GarrisonCarrier", [100.0, 100.0, 50.0]);
         let rider = spawn(list, ctx, b"Rider", [100.0, 100.0, 50.0]);
         let _wall = spawn(list, ctx, b"Wall", [108.0, 100.0, 50.0]);
-        list.objects[rider].contained_by = Some(carrier);
+        list.set_contained_by(rider, Some(carrier));
         let module = list.objects[carrier]
             .modules
             .iter()

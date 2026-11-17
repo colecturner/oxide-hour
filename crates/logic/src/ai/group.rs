@@ -1450,12 +1450,7 @@ pub(crate) fn rider_list(
     }
     // `OpenContain::m_containList`'s push order, which only the object's
     // containment frame and index still record.
-    let mut riders: Vec<(u32, usize)> = (0..list.objects.len())
-        .filter(|&rider| list.objects[rider].contained_by == Some(member))
-        .map(|rider| (list.objects[rider].contained_by_frame, rider))
-        .collect();
-    riders.sort_unstable_by_key(|&(frame, rider)| (frame, rider));
-    riders.into_iter().map(|(_, rider)| rider).collect()
+    crate::contain::contained_by_riders(list, member)
 }
 
 /// `AIGroup::groupAttackObject`, not forced: the members not held, nearest

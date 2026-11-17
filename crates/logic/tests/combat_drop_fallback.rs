@@ -380,7 +380,7 @@ fn two_enemies_in_the_building_still_kill_the_rappeller() {
         state.contain.contained.push(enemy_a);
         state.contain.contained.push(enemy_b);
         for enemy in [enemy_a, enemy_b] {
-            list.objects[enemy].contained_by = Some(garrison);
+            list.set_contained_by(enemy, Some(garrison));
             list.objects[enemy].contained_by_frame = ctx.frame;
         }
 

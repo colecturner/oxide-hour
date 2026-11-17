@@ -400,7 +400,7 @@ fn contain_in_tunnel(
     tunnel: usize,
     rider: usize,
 ) {
-    list.objects[rider].contained_by = Some(tunnel);
+    list.set_contained_by(rider, Some(tunnel));
     ctx.players.players[player]
         .tunnel_system
         .as_mut()

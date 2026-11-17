@@ -163,7 +163,7 @@ fn spawn(
 /// it carries: `friend_setContainedBy` and `m_portableStructureID`, but not
 /// a slot in the ordinary contain list (reference/ea-HelixContain.cpp:250-265).
 fn carry_portable_structure(list: &mut ObjectList, helix: usize, rider: usize) {
-    list.objects[rider].contained_by = Some(helix);
+    list.set_contained_by(rider, Some(helix));
     let id = list.objects[rider].id;
     let contain = list.objects[helix]
         .modules

@@ -417,7 +417,7 @@ fn capturing_a_garrison_empties_it_without_changing_its_team() {
         if let ModuleState::Garrison(state) = &mut list.objects[bunker].modules[module].state {
             state.contain.contained.push(rider);
         }
-        list.objects[rider].contained_by = Some(bunker);
+        list.set_contained_by(rider, Some(bunker));
         list.objects[rider].contained_by_frame = ctx.frame;
         list.objects[bunker].status |= status_bit("CAN_ATTACK");
 
@@ -454,7 +454,7 @@ fn a_dying_garrison_hurts_its_riders_then_removes_them() {
             state.original_team = Some(team);
             state.contain.contained.push(rider);
         }
-        list.objects[rider].contained_by = Some(bunker);
+        list.set_contained_by(rider, Some(bunker));
         list.objects[rider].contained_by_frame = ctx.frame;
         list.objects[bunker].status |= status_bit("CAN_ATTACK");
         let bunker_id = list.objects[bunker].id;

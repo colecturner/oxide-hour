@@ -229,7 +229,7 @@ fn contain_rider(list: &mut ObjectList, container: usize, rider: usize) {
         ModuleState::Transport(contain) => contain.contained.push(rider),
         _ => unreachable!("a transport module"),
     }
-    list.objects[rider].contained_by = Some(container);
+    list.set_contained_by(rider, Some(container));
     list.objects[rider].contained_by_frame = 0;
 }
 

@@ -632,7 +632,7 @@ fn a_neutron_blast_kills_the_riders_of_a_container() {
         if let ModuleState::Garrison(state) = &mut list.objects[bunker].modules[module].state {
             state.contain.contained.push(rider);
         }
-        list.objects[rider].contained_by = Some(bunker);
+        list.set_contained_by(rider, Some(bunker));
         iron_dunes_logic::partition::update(list, ctx).unwrap();
 
         attempt_damage(list, ctx, shell, &lethal("NORMAL")).unwrap();
@@ -675,7 +675,7 @@ fn a_neutron_blast_kills_a_transports_riders_in_place() {
         if let ModuleState::Transport(state) = &mut list.objects[transport].modules[module].state {
             state.contained.push(rider);
         }
-        list.objects[rider].contained_by = Some(transport);
+        list.set_contained_by(rider, Some(transport));
         iron_dunes_logic::partition::update(list, ctx).unwrap();
 
         attempt_damage(list, ctx, shell, &lethal("NORMAL")).unwrap();
@@ -718,7 +718,7 @@ fn a_neutron_blast_kills_an_internet_hack_containers_riders() {
         if let ModuleState::Transport(state) = &mut list.objects[van].modules[module].state {
             state.contained.push(rider);
         }
-        list.objects[rider].contained_by = Some(van);
+        list.set_contained_by(rider, Some(van));
         iron_dunes_logic::partition::update(list, ctx).unwrap();
 
         // `InternetHackContain` has no exit path of its own: reading it as
@@ -779,9 +779,9 @@ fn a_neutron_blast_leaves_an_overlord_and_kills_only_its_redirected_riders() {
         {
             state.contained.push(passenger);
         }
-        list.objects[turret].contained_by = Some(overlord);
-        list.objects[own_rider].contained_by = Some(overlord);
-        list.objects[passenger].contained_by = Some(turret);
+        list.set_contained_by(turret, Some(overlord));
+        list.set_contained_by(own_rider, Some(overlord));
+        list.set_contained_by(passenger, Some(turret));
         // An overlord that is not redirecting kills none of its own.
         let plain = spawn(
             list,
@@ -799,7 +799,7 @@ fn a_neutron_blast_leaves_an_overlord_and_kills_only_its_redirected_riders() {
         if let ModuleState::Overlord(state) = &mut list.objects[plain].modules[plain_module].state {
             state.contained.push(plain_rider);
         }
-        list.objects[plain_rider].contained_by = Some(plain);
+        list.set_contained_by(plain_rider, Some(plain));
         iron_dunes_logic::partition::update(list, ctx).unwrap();
 
         attempt_damage(list, ctx, shell, &lethal("NORMAL")).unwrap();
@@ -834,7 +834,7 @@ fn a_neutron_blast_kills_a_parachute_riders_of_a_chute() {
         {
             state.rider = Some(rider);
         }
-        list.objects[rider].contained_by = Some(chute);
+        list.set_contained_by(rider, Some(chute));
         iron_dunes_logic::partition::update(list, ctx).unwrap();
 
         attempt_damage(list, ctx, shell, &lethal("NORMAL")).unwrap();
@@ -871,7 +871,7 @@ fn a_neutron_blast_does_not_empty_a_non_redirecting_overlord() {
         if let ModuleState::Overlord(state) = &mut list.objects[overlord].modules[module].state {
             state.contained.push(rider);
         }
-        list.objects[rider].contained_by = Some(overlord);
+        list.set_contained_by(rider, Some(overlord));
         iron_dunes_logic::partition::update(list, ctx).unwrap();
 
         attempt_damage(list, ctx, shell, &lethal("NORMAL")).unwrap();

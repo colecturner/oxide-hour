@@ -536,7 +536,7 @@ fn an_internet_hack_contain_dies_as_a_transport_contain() {
         if let ModuleState::Transport(state) = &mut list.objects[van].modules[contain].state {
             state.contained.push(hacker);
         }
-        list.objects[hacker].contained_by = Some(van);
+        list.set_contained_by(hacker, Some(van));
 
         let result = attempt_damage(list, ctx, van, &lethal("NORMAL"));
         assert!(

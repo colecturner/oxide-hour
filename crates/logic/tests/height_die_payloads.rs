@@ -339,7 +339,7 @@ fn a_contained_bomb_waits_and_remembers_its_position() {
         let container = spawn(list, ctx, b"TallStructure", [100.0, 100.0, 0.0]);
         let mut state = HeightDieState::default();
         let bomb = spawn(list, ctx, b"CarpetBomb", [100.0, 100.0, 0.5]);
-        list.objects[bomb].contained_by = Some(container);
+        list.set_contained_by(bomb, Some(container));
 
         update(list, ctx, bomb, &data, &mut state);
         assert!(!list.objects[bomb].effectively_dead);

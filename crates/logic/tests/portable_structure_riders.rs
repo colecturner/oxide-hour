@@ -516,7 +516,7 @@ fn carry_portable_structure(list: &mut ObjectList, helix: usize, rider: usize) {
         panic!("a transport-shaped helix");
     };
     contain.contained.push(rider);
-    list.objects[rider].contained_by = Some(helix);
+    list.set_contained_by(rider, Some(helix));
 }
 
 #[test]

@@ -440,7 +440,7 @@ fn open_and_mob_nexus_containers_hurt_their_contained_riders() {
             // Neither container has its own list state yet; the port finds
             // its riders by their `contained_by`, as a save with one set
             // would.
-            list.objects[rider].contained_by = Some(container);
+            list.set_contained_by(rider, Some(container));
             list.objects[rider].contained_by_frame = ctx.frame;
             assert_eq!(health(&list.objects[rider]), 100.0);
 

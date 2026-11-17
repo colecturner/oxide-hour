@@ -223,7 +223,7 @@ fn airborne_pair(
         unreachable!("a parachute module")
     };
     p.rider = Some(rider);
-    list.objects[rider].contained_by = Some(chute);
+    list.set_contained_by(rider, Some(chute));
     list.objects[rider].contained_by_frame = frame;
     (chute, rider)
 }

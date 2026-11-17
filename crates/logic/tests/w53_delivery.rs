@@ -265,7 +265,7 @@ fn contain_rider(
         unreachable!("a transport container");
     };
     contain.contained.push(rider);
-    list.objects[rider].contained_by = Some(container);
+    list.set_contained_by(rider, Some(container));
     list.objects[rider].contained_by_frame = ctx.frame;
 }
 

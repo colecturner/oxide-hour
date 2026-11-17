@@ -599,7 +599,7 @@ fn a_garrisoned_target_is_emptied_and_a_riderless_one_defects() {
         if let ModuleState::Garrison(state) = &mut list.objects[garrison].modules[module].state {
             state.contain.contained.push(rider);
         }
-        list.objects[rider].contained_by = Some(garrison);
+        list.set_contained_by(rider, Some(garrison));
         list.objects[rider].contained_by_frame = ctx.frame;
         list.objects[garrison].status |= status_bit("CAN_ATTACK");
 

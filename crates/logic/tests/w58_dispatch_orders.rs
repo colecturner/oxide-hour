@@ -679,7 +679,7 @@ fn evacuate_orders_a_structures_riders_out_from_the_player() {
         let bunker = spawn(list, ctx, b"Bunker", human, [40.0, 40.0, 0.0]);
         let id = list.create_team_ai_group(ctx, human);
         let rider = spawn(list, ctx, b"Rifleman", human, [45.0, 40.0, 0.0]);
-        list.objects[rider].contained_by = Some(bunker);
+        list.set_contained_by(rider, Some(bunker));
         list.objects[rider].contained_by_frame = 1;
         let mut transient = Some(id);
         let message = GameMessage::new(1054, 1);

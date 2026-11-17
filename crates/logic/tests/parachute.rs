@@ -190,7 +190,7 @@ fn airborne_pair(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> (usiz
         unreachable!("a parachute module")
     };
     p.rider = Some(rider);
-    list.objects[rider].contained_by = Some(chute);
+    list.set_contained_by(rider, Some(chute));
     list.objects[rider].contained_by_frame = ctx.frame;
     (chute, rider)
 }

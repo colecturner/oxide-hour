@@ -61,6 +61,7 @@ fn save_block(frame: &mut LiveFrame<'_, '_>) -> io::Result<(Vec<u8>, BTreeSet<Ve
 /// Every live object's own values (not its modules') changed; a removed
 /// object's slot is not listed and stays.
 fn scramble_objects(list: &mut ObjectList) {
+    list.rider_candidates = Default::default();
     for o in list.objects.iter_mut().filter(|o| o.id != 0) {
         o.position = [1.0, 2.0, 3.0];
         o.orientation = 0.5;
@@ -404,6 +405,20 @@ fn check_loaded(
     let list = &*frame.list;
     let ctx = &*frame.ctx;
     assert_eq!(before.objects.len(), list.objects.len(), "the list's slots");
+    // The rider index is derived, so the list comparison below skips it,
+    // but a walk over a container's riders must still find each loaded one.
+    let mut riders = 0;
+    for (i, o) in list.objects.iter().enumerate() {
+        if let Some(container) = o.contained_by.filter(|_| o.id != 0) {
+            riders += 1;
+            assert!(
+                list.riders_of(container).contains(&i),
+                "object {} rides slot {container}, which does not list it",
+                o.id
+            );
+        }
+    }
+    eprintln!("{riders} loaded riders found by their containers");
     let mut found = Vec::new();
     let mut seen = BTreeSet::new();
     for (i, (was, now)) in before.objects.iter().zip(&list.objects).enumerate() {

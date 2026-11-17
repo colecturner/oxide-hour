@@ -728,8 +728,9 @@ pub(super) fn exit_flight(
 /// entering it or leaving it.
 pub(crate) fn has_objects_wanting_to_enter_or_exit(list: &ObjectList, object: usize) -> bool {
     let id = list.objects[object].id;
-    list.objects.iter().any(|o| {
-        o.modules.iter().any(|m| match &m.state {
+    // A deleted slot has no modules, so only registered objects can match.
+    list.registered.iter().any(|&o| {
+        list.objects[o].modules.iter().any(|m| match &m.state {
             ModuleState::Ai(ai) => {
                 ai.machine
                     .as_ref()

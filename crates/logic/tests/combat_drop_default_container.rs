@@ -607,7 +607,7 @@ fn a_redirected_overlord_empties_its_riders_container_not_itself() {
             unreachable!("a transport module");
         };
         contain.contained.push(rider);
-        list.objects[rider].contained_by = Some(portable);
+        list.set_contained_by(rider, Some(portable));
         assert_eq!(list.objects[portable].contained_by, Some(overlord));
         assert_eq!(list.objects[rider].contained_by, Some(portable));
 

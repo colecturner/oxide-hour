@@ -264,7 +264,7 @@ fn put_in_transport(list: &mut ObjectList, transport: usize, rider: usize) {
         unreachable!("a transport");
     };
     contain.contained.push(rider);
-    list.objects[rider].contained_by = Some(transport);
+    list.set_contained_by(rider, Some(transport));
     list.objects[rider].contained_by_frame = 0;
 }
 
@@ -274,13 +274,13 @@ fn put_in_garrison(list: &mut ObjectList, bunker: usize, rider: usize) {
         unreachable!("a garrison");
     };
     state.contain.contained.push(rider);
-    list.objects[rider].contained_by = Some(bunker);
+    list.set_contained_by(rider, Some(bunker));
     list.objects[rider].contained_by_frame = 0;
 }
 
 /// A heal pad keeps no list of its own: its riders are those naming it.
 fn put_in_heal(list: &mut ObjectList, pad: usize, rider: usize) {
-    list.objects[rider].contained_by = Some(pad);
+    list.set_contained_by(rider, Some(pad));
     list.objects[rider].contained_by_frame = 0;
 }
 
@@ -300,7 +300,7 @@ fn put_in_redirected_overlord(
     };
     contain.contained.push(portable);
     contain.redirection_activated = true;
-    list.objects[portable].contained_by = Some(overlord);
+    list.set_contained_by(portable, Some(overlord));
     put_in_transport(list, portable, passenger);
 }
 

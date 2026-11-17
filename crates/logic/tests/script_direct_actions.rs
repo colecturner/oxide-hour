@@ -571,7 +571,7 @@ fn contain_in_tunnel(
     tunnel: usize,
     rider: usize,
 ) {
-    list.objects[rider].contained_by = Some(tunnel);
+    list.set_contained_by(rider, Some(tunnel));
     ctx.players.players[player]
         .tunnel_system
         .as_mut()
@@ -582,14 +582,14 @@ fn contain_in_tunnel(
 
 /// Put a rider in a `HealContain`, whose list is the objects naming it.
 fn contain_in_heal(list: &mut ObjectList, pad: usize, rider: usize, frame: u32) {
-    list.objects[rider].contained_by = Some(pad);
+    list.set_contained_by(rider, Some(pad));
     list.objects[rider].contained_by_frame = frame;
 }
 
 /// Put a rider directly on a transport's own list, for a container that is
 /// itself carried and so cannot be walked into.
 fn contain_in_transport(list: &mut ObjectList, container: usize, rider: usize, frame: u32) {
-    list.objects[rider].contained_by = Some(container);
+    list.set_contained_by(rider, Some(container));
     list.objects[rider].contained_by_frame = frame;
     list.objects[container]
         .modules

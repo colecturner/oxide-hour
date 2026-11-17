@@ -276,7 +276,7 @@ fn a_plain_open_contain_hurts_and_puts_out_its_riders_on_death() {
     with_game(|list, ctx, _, team| {
         let container = spawn(list, ctx, b"TestOpenContain", team, [100.0, 100.0, 0.0]);
         let rider = spawn(list, ctx, b"TestRider", team, [130.0, 130.0, 0.0]);
-        list.objects[rider].contained_by = Some(container);
+        list.set_contained_by(rider, Some(container));
         list.objects[rider].contained_by_frame = 7;
         list.objects[rider].status |= status_bit("MASKED") | status_bit("UNSELECTABLE");
 
@@ -309,7 +309,7 @@ fn a_non_applicable_die_mux_leaves_the_open_contain_riders_alone() {
     with_game(|list, ctx, _, team| {
         let container = spawn(list, ctx, b"TestOpenContainMux", team, [100.0, 100.0, 0.0]);
         let rider = spawn(list, ctx, b"TestRider", team, [130.0, 130.0, 0.0]);
-        list.objects[rider].contained_by = Some(container);
+        list.set_contained_by(rider, Some(container));
         list.objects[rider].contained_by_frame = 7;
 
         attempt_damage(list, ctx, container, &lethal("NORMAL")).unwrap();
@@ -330,7 +330,7 @@ fn a_dead_mob_nexus_releases_its_rider_with_its_own_on_removing() {
         let rider = spawn(list, ctx, b"TestRider", team, [130.0, 130.0, 0.0]);
         set_orientation(list, ctx, nexus, 1.25).unwrap();
         set_orientation(list, ctx, rider, -0.5).unwrap();
-        list.objects[rider].contained_by = Some(nexus);
+        list.set_contained_by(rider, Some(nexus));
         list.objects[rider].contained_by_frame = 7;
         set_disabled(list, rider, DISABLED_HELD, ctx);
         assert_ne!(list.objects[rider].disabled_mask & (1 << DISABLED_HELD), 0);
@@ -354,7 +354,7 @@ fn a_dead_mob_nexus_scatters_its_rider_nearby() {
     with_game(|list, ctx, _, team| {
         let nexus = spawn(list, ctx, b"TestMobNexusScatter", team, [100.0, 100.0, 0.0]);
         let rider = spawn(list, ctx, b"TestRider", team, [130.0, 130.0, 0.0]);
-        list.objects[rider].contained_by = Some(nexus);
+        list.set_contained_by(rider, Some(nexus));
         list.objects[rider].contained_by_frame = 7;
 
         attempt_damage(list, ctx, nexus, &lethal("NORMAL")).unwrap();

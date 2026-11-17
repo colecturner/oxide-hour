@@ -540,7 +540,7 @@ fn team_wait_for_not_contained_holds_then_advances_in_a_sequential_script() {
                 let team = team_instance(ctx, name);
                 for _ in 0..2 {
                     let member = spawn(list, ctx, Some(team), b"WaitTower");
-                    list.objects[member].contained_by = Some(container);
+                    list.set_contained_by(member, Some(container));
                 }
             }
         },
