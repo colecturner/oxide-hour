@@ -3378,10 +3378,16 @@ pub(crate) fn execute_action(
             Ok(())
         }
         action::OBJECT_ALLOW_BONUSES => {
-            // Each object's bonuses are only applied in a single player game.
+            // `doEnableOrDisableObjectDifficultyBonuses`
+            // (`reference/ea-ScriptActions.cpp:6363-6374`): every live
+            // object, in the original's list order (newest first), turns
+            // its bonuses on or off; they only apply in a single player
+            // game.
             let enable = p[0].int != 0;
-            for object in &mut list.objects {
-                object.is_receiving_difficulty_bonus = enable;
+            for object in (0..list.objects.len()).rev() {
+                if list.is_live(object) {
+                    crate::object::set_receiving_difficulty_bonus(list, ctx, object, enable)?;
+                }
             }
             engine(list).objects_should_receive_difficulty_bonus = enable;
             Ok(())

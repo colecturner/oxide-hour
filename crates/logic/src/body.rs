@@ -58,6 +58,9 @@ pub struct BodyGlobals {
     /// `GlobalData::m_baseRegenDelay`, which `BaseRegenerateUpdate`'s
     /// damage callback wakes after.
     pub base_regen_delay: u32,
+    /// `GlobalData::m_soloPlayerHealthBonusForDifficulty`, by player type
+    /// (human, computer) then difficulty.
+    pub solo_player_health_bonus_for_difficulty: [[f32; 3]; 2],
 }
 
 impl BodyGlobals {
@@ -68,6 +71,8 @@ impl BodyGlobals {
             default_structure_rubble_height: global.default_structure_rubble_height,
             health_bonus: global.health_bonus,
             base_regen_delay: global.base_regen_delay,
+            solo_player_health_bonus_for_difficulty: global
+                .solo_player_health_bonus_for_difficulty,
         }
     }
 }

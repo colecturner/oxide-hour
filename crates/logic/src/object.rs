@@ -903,12 +903,9 @@ pub(crate) fn build_object(
         module_conditions: 0,
         last_weapon_condition: [crate::ai::attack::WSF_INVALID; 3],
         is_selectable: is_kind_of(thing, "SELECTABLE"),
-        // initObject: the script engine wants difficulty bonuses from the
-        // start of every game.
-        is_receiving_difficulty_bonus: list
-            .scripts
-            .as_ref()
-            .is_none_or(|e| e.objects_should_receive_difficulty_bonus),
+        // The constructor's FALSE; `initObject` turns it on through
+        // `setReceivingDifficultyBonus` (see `new_object`).
+        is_receiving_difficulty_bonus: false,
         safe_occlusion_frame: ctx.frame.wrapping_add(thing.occlusion_delay),
         position: [0.0; 3],
         altitude_cache: std::cell::Cell::new(None),
@@ -943,6 +940,81 @@ pub(crate) fn build_object(
         pathfind_wall: changes.pathfind_wall,
         origin_surfaces,
     })
+}
+
+/// `WEAPONBONUSCONDITION_SOLO_<HUMAN|AI>_<EASY|NORMAL|HARD>`
+/// (`reference/ea-Weapon.h:197-202`), by player type then difficulty.
+const WEAPONBONUSCONDITION_SOLO: [[u32; 3]; 2] =
+    [[1 << 16, 1 << 17, 1 << 18], [1 << 19, 1 << 20, 1 << 21]];
+
+/// `Object::setReceivingDifficultyBonus`
+/// (`reference/ea-Object.cpp:2055-2063`): on a change, the controlling
+/// player applies or removes its difficulty bonuses.
+pub(crate) fn set_receiving_difficulty_bonus(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    receive: bool,
+) -> io::Result<()> {
+    if list.objects[object].is_receiving_difficulty_bonus == receive {
+        return Ok(());
+    }
+    list.objects[object].is_receiving_difficulty_bonus = receive;
+    let player = controlling_player(list, ctx, object);
+    apply_difficulty_bonuses_for_object(list, ctx, player, object, receive)
+}
+
+/// `Player::friend_applyDifficultyBonusesForObject`
+/// (`reference/ea-Player.cpp:3370-3402`): only in a single player game,
+/// the max health is scaled by `m_soloPlayerHealthBonusForDifficulty`
+/// (preserving the health ratio; nothing when the factor is 1) and the
+/// player's `SOLO_<type>_<difficulty>` weapon bonus is set or cleared.
+/// `getPlayerDifficulty` is the AI's own difficulty, or the script
+/// engine's global difficulty for a player without an AI.
+fn apply_difficulty_bonuses_for_object(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    player: usize,
+    object: usize,
+    apply: bool,
+) -> io::Result<()> {
+    if ctx.players.game_mode != crate::player::GameMode::SinglePlayer {
+        return Ok(());
+    }
+    let p = &ctx.players.players[player];
+    let player_type = match p.player_type {
+        crate::player::PlayerType::Human => 0,
+        crate::player::PlayerType::Computer => 1,
+    };
+    let difficulty = match &p.ai {
+        Some(ai) => ai.difficulty,
+        None => list.scripts.as_ref().map_or(1, |e| e.global_difficulty),
+    };
+    let difficulty = usize::try_from(difficulty)
+        .ok()
+        .filter(|&d| d < 3)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "a difficulty out of range"))?;
+    let health_factor = ctx.body.solo_player_health_bonus_for_difficulty[player_type][difficulty];
+    if health_factor != 1.0 {
+        let max = body::max_health(&list.objects[object]);
+        let max = if apply { max * health_factor } else { max / health_factor };
+        let thing = &ctx.things.templates[list.objects[object].template];
+        let rubble = body::set_max_health(
+            &mut list.objects[object],
+            thing,
+            &ctx.body,
+            max,
+            body::MaxHealthChange::PreserveRatio,
+        );
+        body::reclassify_rubble(list, ctx, object, rubble)?;
+    }
+    crate::weapon::set_weapon_bonus_condition(
+        list,
+        ctx,
+        object,
+        WEAPONBONUSCONDITION_SOLO[player_type][difficulty],
+        apply,
+    )
 }
 
 /// `ThingFactory::newObject` with the `Object` constructor and
@@ -1096,8 +1168,16 @@ pub fn new_object(
     }
     partition::register_object(list, index);
     update_upgrade_modules(list, index, ctx)?;
-    // `Object::initObject`: a controller with active battle plans applies
-    // them to the new object (`reference/ea-Object.cpp:540-553`).
+    // `Object::initObject`: the script engine's difficulty bonuses, then a
+    // controller's active battle plans (`reference/ea-Object.cpp:540-553`).
+    if !list.objects[index].is_receiving_difficulty_bonus
+        && list
+            .scripts
+            .as_ref()
+            .is_none_or(|e| e.objects_should_receive_difficulty_bonus)
+    {
+        set_receiving_difficulty_bonus(list, ctx, index, true)?;
+    }
     let controller = controlling_player(list, ctx, index);
     if ctx.players.players[controller].num_battle_plans_active() > 0 {
         crate::player::apply_battle_plan_bonuses_for_object(list, ctx, controller, index)?;
