@@ -76,7 +76,7 @@ pub(super) fn lookup(class: &[u8]) -> Option<ModuleXfer> {
         b"RadiusDecalUpdate" => ModuleXfer::retail(radius_decal),
         b"SlavedUpdate" => ModuleXfer::retail(slaved),
         b"SmartBombTargetHomingUpdate" => ModuleXfer::with_extras(plain_update, smart_bomb_extras),
-        b"SpyVisionUpdate" => ModuleXfer::retail(spy_vision),
+        b"SpyVisionUpdate" => ModuleXfer::with_extras(spy_vision, spy_vision_extras),
         b"StealthDetectorUpdate" => ModuleXfer::retail(stealth_detector),
         b"StickyBombUpdate" => ModuleXfer::retail(sticky_bomb),
         b"CountermeasuresBehavior" => {
@@ -841,6 +841,18 @@ fn spy_vision(xfer: &mut dyn Xfer, args: &mut ModuleXferArgs<'_, '_>) -> io::Res
     if v >= 2 {
         xfer.xfer_bool(&mut s.reset_timers_next_update)?;
         xfer.xfer_unsigned_int(&mut s.disabled_until_frame)?;
+    }
+    Ok(())
+}
+
+/// `SpyVisionUpdate`'s upgrade mux, which its `xfer` leaves out. Without
+/// it a load forgets that a `NeedsUpgrade` module already fired, and the
+/// next upgrade the player completes fires it again: a second activation
+/// counts every enemy unit as spied twice, so the vision outlives the
+/// first deactivation.
+fn spy_vision_extras(xfer: &mut dyn Xfer, args: &mut ModuleXferArgs<'_, '_>) -> io::Result<()> {
+    if args.module().upgrade.is_some() {
+        upgrade_mux(xfer, args)?;
     }
     Ok(())
 }

@@ -1077,9 +1077,15 @@ pub fn xfer_object_extras(
             return Err(invalid("the extras' modules are not the object's"));
         }
         for m in 0..usize::from(modules) {
-            xfer.begin_block()?;
+            let size = xfer.begin_block()?;
             let class = module_class(&list.objects[i], m, ctx);
-            if let Some(extras) = crate::module_xfer::module_xfer(class).and_then(|x| x.extras) {
+            // An empty block on a load is a save from before the class had
+            // extras: the module keeps what its own load left.
+            let empty = xfer.mode() == XferMode::Load && size == 0;
+            if let Some(extras) = crate::module_xfer::module_xfer(class)
+                .and_then(|x| x.extras)
+                .filter(|_| !empty)
+            {
                 let mut args = crate::module_xfer::ModuleXferArgs {
                     list: &mut *list,
                     ctx: &mut *ctx,

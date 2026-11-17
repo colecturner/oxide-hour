@@ -513,6 +513,63 @@ fn the_upgrade_activates_a_needs_upgrade_self_powered_module() {
     });
 }
 
+/// Retail's `SpyVisionUpdate::xfer` leaves out its upgrade mux; the port's
+/// extras carry it, so a load remembers the module already fired and the
+/// player's next upgrade does not fire it a second time.
+#[test]
+fn a_save_keeps_that_the_upgrade_already_fired() {
+    use iron_dunes_core::xfer::{XferLoad, XferSave};
+    use std::io::Cursor;
+    with_game(|list, ctx, [_spy, foe, _other]| {
+        let center = spawn(list, ctx, foe, b"ChinaInternetCenter", [100.0, 100.0, 0.0]);
+        let lab = spawn(list, ctx, foe, b"HackLab", [140.0, 100.0, 0.0]);
+        let module = spy_module(list, ctx, center, 7200);
+        on_build_complete(list, lab, ctx).unwrap();
+        let executed = |list: &ObjectList| {
+            list.objects[center].modules[module]
+                .upgrade
+                .as_ref()
+                .expect("an upgrade mux")
+                .executed
+        };
+        assert!(executed(list));
+
+        let class = iron_dunes_logic::module_xfer::module_xfer(b"SpyVisionUpdate")
+            .expect("a SpyVisionUpdate xfer");
+        let extras = class.extras.expect("SpyVisionUpdate extras");
+        let mut save = XferSave::new(Cursor::new(Vec::new()));
+        extras(
+            &mut save,
+            &mut iron_dunes_logic::module_xfer::ModuleXferArgs {
+                list: &mut *list,
+                ctx: &mut *ctx,
+                object: center,
+                module,
+            },
+        )
+        .unwrap();
+        let bytes = save.into_inner().into_inner();
+
+        list.objects[center].modules[module]
+            .upgrade
+            .as_mut()
+            .expect("an upgrade mux")
+            .executed = false;
+        let mut load = XferLoad::new(Cursor::new(&bytes[..]));
+        extras(
+            &mut load,
+            &mut iron_dunes_logic::module_xfer::ModuleXferArgs {
+                list: &mut *list,
+                ctx: &mut *ctx,
+                object: center,
+                module,
+            },
+        )
+        .unwrap();
+        assert!(executed(list));
+    });
+}
+
 #[test]
 fn sabotage_disables_an_active_internet_center_until_the_configured_frame() {
     with_game(|list, ctx, [spy, foe, _other]| {
