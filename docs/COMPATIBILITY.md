@@ -10338,6 +10338,18 @@ validation are not ported.
      build, where 79126 enters idle before the supply truck's
      `findPositionAround`. The port kept entering. w2 13947 -> none. Test
      `ai_module_commands::an_enter_whose_move_fails_goes_idle_with_its_goal_in_the_air`.
+361. The Enhanced pacer slows only the peer that is ahead. Retail's
+     `timeForNewFrame` runs 10 % slower while the arrival cushion is under
+     `NetworkRunAheadSlack` percent of the run-ahead (unchanged for the
+     Retail profile). Enhanced slowed smoothly while the cushion was under
+     half the run-ahead, which on a link every peer shares slowed all of
+     them alike on about a quarter of the frames. It now learns the
+     lateness (`run_ahead - 1 - cushion`) the network gives, the 90th
+     percentile of the last 900 frames, and slows only by the lateness
+     beyond it less a frame (or by the lack of a cushion under 2 frames).
+     Local timing only: the soak matrix has 0 desyncs; vpn rows slow on
+     0.5-2.6 % of frames instead of 16-28 % and run at 29.4-30 fps
+     instead of 28.2-28.9.
 
 ## Evidence and limitations
 
