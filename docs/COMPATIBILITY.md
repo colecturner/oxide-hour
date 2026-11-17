@@ -10488,6 +10488,34 @@ validation are not ported.
      frames scheduled before a rise against the old run-ahead. Local timing
      and RunAhead commands only: the soak matrix has 0 desyncs; Retail is
      unchanged.
+370. An Overlord's rider is asked about enclosure after it leaves the list.
+     `OpenContain::removeFromContainViaIterator` erases the rider from
+     `m_containList` first and only then asks `isEnclosingContainerFor`
+     (`reference/ea-OpenContain.cpp:643-662`). `OverlordContain`
+     encloses every rider but the list's front
+     (`reference/ea-OverlordContain.cpp:494-504`), so a rider that has
+     just become first is still enclosed and comes back into the
+     partition and pathfind map. The port asked before the erase. When a
+     dying Overlord with an unenclosed addon first and a second rider
+     let them go (`OpenContain::onDie` -> `removeAllContained`), the
+     addon left first and the second rider, then at the front, was taken
+     for an addon and left out of the partition. In sw12craft
+     x5-oasis-2v2 a ShockWave Paladin (134154) carrying a pilot (168431)
+     dies in 18891. The pilot burns to death and its slow death makes
+     FlamingInfantry 171526 on the same spot. In retail the destroyed
+     pilot is still in the partition at the contact pass.
+     `processCollision(171526, 168431)` finds both at rest and less than
+     half a cell apart, and the idle FlamingInfantry gets
+     `aiMoveToPosition(adjustToPossibleDestination(pos), CMD_FROM_AI)`,
+     which queues its path in 18891. An oracle `queueForPath` caller
+     hook confirmed this: return chain 0x5a9bd4 is processCollision's
+     self branch, then 0x54bef0 aiMoveToPosition, then
+     AIMoveToState::onEnter, then requestPath. Without the pilot in the
+     partition, the port's FlamingInfantry stayed idle, and in 18892
+     WanderAIUpdate started it wandering and drew two randoms. The port
+     now asks after the erase, in both removal paths (the transport one
+     and RiderChangeContain's removeAllContained). Test:
+     `w56_overlord_bunker::an_overlords_second_rider_returns_to_the_partition_when_it_dies`.
 
 ## Evidence and limitations
 
