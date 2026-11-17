@@ -10292,6 +10292,26 @@ validation are not ported.
      Replay #1 (Battle Bus 58667, guard order at 137878): computed 137900
      -> none; all ten 1.04 replays now match to the end. Tests in
      `w58_retaliation`.
+358. The Enhanced LAN profile changes timing only, never the command stream.
+     Between peers that all advertise it (retail peers keep the retail
+     profile unchanged), Enhanced:
+     - shows the disconnect screen after 2.5 s instead of 5 s and exchanges
+       frame data 3 s into it instead of 15 s;
+     - relays a survivor's unconfirmed commands through a rejoined packet
+       router (`finish_rejoin`, as `disconnectPlayer` does when the router
+       leaves);
+     - acks a straight copy to its sender;
+     - takes its run-ahead from the third-largest per-second clean round
+       trip over 10 s, timed end to end over the relayed path, plus a jitter
+       margin capped at 100 ms.
+     Stall-spanning round trips, the first 90 frames and outages are left
+     out. The router raises the run-ahead at once and lowers it by one frame
+     per update. All changes go through synchronised RunAhead/frame data, so
+     lockstep order and CRCs are untouched: the 32-row soak matrix (2-8
+     peers, lan/vpn/bad links, kills, hiccups, ShockWave) has 0 desyncs.
+     Retail (`ConnectionManager::updateRunAhead`) sums the two largest link
+     latencies and counts stalls as latency, which drove run-ahead to 64 on
+     a one-second hiccup.
 
 ## Evidence and limitations
 
