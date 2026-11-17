@@ -27,7 +27,9 @@
 #                              target/zh-shots/
 #                          to which this adds DXVK's d3d8.dll and d3d9.dll;
 #                          Wine's own d3d8 crashes in DX8Wrapper's init).
-#                          The game runs in a window on the desktop.
+#                          The game runs on a private headless display
+#                          (tools/headless_display.sh, gamescope); HEADLESS=0
+#                          puts its window on the desktop instead.
 #   ZH_EXE                 oracle exe in game/ (default generalszh-rng.exe)
 #   XRES, YRES             window size (default 1024x768)
 #   LOD                    static game LOD preset written to the prefix's
@@ -340,7 +342,8 @@ exe_cpu() {
   wineserver -k
 ) &
 WATCH=$!
-wine "$PEXE" -win -xres "$XRES" -yres "$YRES" -noaudio -nomusic -novideo \
+"$ROOT/tools/headless_display.sh" "${XRES}x$YRES" \
+  wine "$PEXE" -win -xres "$XRES" -yres "$YRES" -noaudio -nomusic -novideo \
   -replay 'perframe/*.rep' > "$WORK/oracle-stdout.txt" 2>&1 || true
 kill "$WATCH" 2>/dev/null || true
 wineserver -k 2>/dev/null || true
