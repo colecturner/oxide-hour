@@ -48,7 +48,7 @@
 use std::io;
 use std::time::Duration;
 
-use iron_dunes_formats::game_info::GameInfo;
+use iron_dunes_formats::game_info::{GameInfo, NET_CRC_INTERVAL};
 use iron_dunes_formats::replay::ReplayArgument;
 
 use crate::command::{
@@ -152,6 +152,13 @@ pub struct Network {
     sent_log: Vec<(u32, GameMessage)>,
     /// Port addition: a rejoin being served: (slot, first frame).
     rejoin: Option<(u32, u32)>,
+    /// Port addition: the game's CRC interval (`GameInfo::getCRCInterval`),
+    /// the logic frames whose CRCs travel as `MSG_LOGIC_CRC`.
+    crc_interval: u32,
+    /// Port addition, Enhanced only: the logic frame whose first update
+    /// starts a local leave held back past a CRC frame
+    /// ([`Network::enhanced_leave_waits_for`]).
+    deferred_leave: Option<u32>,
 }
 
 /// Where a rejoining player re-enters lockstep ([`Network::begin_rejoin`]).
@@ -211,6 +218,8 @@ impl Network {
             record_sent: false,
             sent_log: Vec::new(),
             rejoin: None,
+            crc_interval: NET_CRC_INTERVAL as u32,
+            deferred_leave: None,
         };
         network.init();
         network
@@ -236,6 +245,7 @@ impl Network {
         self.players_to_disconnect.clear();
         self.frame_commands.clear();
         self.stream_messages.clear();
+        self.deferred_leave = None;
     }
 
     /// `Network::reset`.
@@ -262,6 +272,12 @@ impl Network {
     /// then frames 1 to `run_ahead - 1` marked as having no commands.
     pub fn parse_user_list(&mut self, game: &GameInfo, local_slot: usize) {
         self.conn_mgr.core_mut().parse_user_list(game, local_slot);
+        // As the logic reads it (a game without one uses the default).
+        self.crc_interval = if game.crc_interval > 0 {
+            game.crc_interval as u32
+        } else {
+            NET_CRC_INTERVAL as u32
+        };
         let run_ahead = self.conn_mgr.run_ahead();
         let core = self.conn_mgr.core_mut();
         core.destroy_game_messages();
@@ -375,7 +391,11 @@ impl Network {
         let messages = std::mem::take(local);
         for message in messages {
             if is_transfer_command(message.message_type) {
-                if self.local_status == NetLocalStatus::Ingame {
+                // A held-back leave sends only the CRCs it waits for, as
+                // retail sends nothing once leaving.
+                let leaving =
+                    self.deferred_leave.is_some() && message.message_type != MSG_LOGIC_CRC;
+                if self.local_status == NetLocalStatus::Ingame && !leaving {
                     let frame = self.get_execution_frame() as u32;
                     self.conn_mgr
                         .core_mut()
@@ -418,23 +438,79 @@ impl Network {
                     self.last_frame_completed = frame;
                     frame += 1;
                 }
+                // A leave held back past a CRC frame: that CRC went out
+                // ahead of this message, so leave now.
+                if self.deferred_leave.is_some_and(|at| self.logic_frame >= at) {
+                    self.deferred_leave = None;
+                    self.leave_local_player();
+                }
             }
             self.last_frame = self.logic_frame;
         }
 
         if message_type == MSG_CLEAR_GAME_DATA && self.local_status == NetLocalStatus::Ingame {
-            let execution_frame = self.get_execution_frame();
-            let core = self.conn_mgr.core_mut();
-            core.handle_local_player_leaving((execution_frame + 1) as u32);
-            // Our last commands are for the execution frame; count it and
-            // the leave frame.
-            core.process_frame_tick(execution_frame as u32);
-            core.process_frame_tick((execution_frame + 1) as u32);
-            self.last_frame_completed = execution_frame;
-            self.local_status = NetLocalStatus::Leaving;
+            if self.deferred_leave.is_none() {
+                let execution_frame = self.get_execution_frame();
+                match self.enhanced_leave_waits_for(execution_frame) {
+                    Some(crc_frame) => self.deferred_leave = Some(crc_frame + 1),
+                    None => self.leave_local_player(),
+                }
+            }
             return true;
         }
         false
+    }
+
+    /// The `MSG_CLEAR_GAME_DATA` case of `Network::processCommand`: we
+    /// leave on the frame after the execution frame, and send no more
+    /// commands.
+    fn leave_local_player(&mut self) {
+        let execution_frame = self.get_execution_frame();
+        let core = self.conn_mgr.core_mut();
+        core.handle_local_player_leaving((execution_frame + 1) as u32);
+        // Our last commands are for the execution frame; count it and the
+        // leave frame.
+        core.process_frame_tick(execution_frame as u32);
+        core.process_frame_tick((execution_frame + 1) as u32);
+        self.last_frame_completed = execution_frame;
+        self.local_status = NetLocalStatus::Leaving;
+    }
+
+    /// Not in retail: the CRC frame an Enhanced local leave must wait out,
+    /// if any.
+    ///
+    /// Retail starts the leave at once: we stay connected up to our
+    /// execution frame `E` and leave on `E + 1`, but send nothing more, so
+    /// the CRCs our logic computes on its way to `E` never go out
+    /// (`GetCommandsFromCommandList` sends only `INGAME`). Each other peer
+    /// sends its CRC of a frame `C` on the update of `C + 1`, to execute on
+    /// `max(C + 1 + runAhead, m_lastExecutionFrame)`. If the run-ahead drops
+    /// on the way, that can be `E` or earlier, where we still count as
+    /// connected and our CRC is missing: every survivor's
+    /// `processCommandList` then sees "Not enough CRCs!" and reports a CRC
+    /// mismatch nobody has. With an exit on a CRC frame's own update (the
+    /// logic has not run it yet) a drop of one frame is enough. The Retail
+    /// profile keeps that.
+    ///
+    /// Enhanced waits instead for the update after the next CRC frame `C`
+    /// when the others' CRC of `C` could execute by `E` (the run-ahead is
+    /// at least [`MIN_RUNAHEAD`]). Meanwhile it sends only its CRCs (and
+    /// its command counts), no orders, as retail sends nothing once leaving.
+    /// The CRC of `C` is then on the command list ahead of the frame tick,
+    /// so it goes out (to the same frame as theirs, the run-ahead being
+    /// frame-synchronised) before the leave starts. One wait is enough
+    /// whenever the interval exceeds the run-ahead less [`MIN_RUNAHEAD`], as
+    /// LAN's interval of 100 always does (the run-ahead is at most
+    /// `MAX_FRAMES_AHEAD / 2`): the next CRC frame is then out of reach. A
+    /// shorter interval keeps a smaller version of retail's window.
+    fn enhanced_leave_waits_for(&self, execution_frame: i32) -> Option<u32> {
+        if !self.profile.is_enhanced() {
+            return None;
+        }
+        let interval = self.crc_interval.max(1);
+        let crc_frame = self.logic_frame.div_ceil(interval) * interval;
+        let earliest = i64::from(crc_frame) + 1 + i64::from(MIN_RUNAHEAD);
+        (earliest <= i64::from(execution_frame)).then_some(crc_frame)
     }
 
     /// `Network::AllCommandsReady`.
@@ -981,6 +1057,103 @@ impl Network {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A peer of a two-player game (slot 1, a client) in game, about to
+    /// run logic frame 900 (a CRC frame) at a run-ahead of 44, recording
+    /// what it sends.
+    fn in_game_before_crc_frame(profile: NetProfile) -> Network {
+        use iron_dunes_formats::game_info::SlotState;
+        let mut info = GameInfo::default();
+        for slot in 0..2 {
+            let s = &mut info.slots[slot];
+            s.state = SlotState::Player;
+            s.name = format!("Player{slot}").encode_utf16().collect();
+            s.ip = 0x7f00_0001;
+            s.port = 9000 + slot as u16;
+        }
+        let mut net = Network::with_profile(NetworkTiming::RETAIL, profile);
+        net.parse_user_list(&info, 1);
+        net.set_record_sent(true);
+        net.local_status = NetLocalStatus::Ingame;
+        net.conn_mgr.set_run_ahead(44);
+        net.conn_mgr.set_last_execution_frame(943);
+        net.last_frame_completed = 943;
+        net.last_frame = 899;
+        net
+    }
+
+    /// The local player exits on frame 900's update, before the logic has
+    /// run it; the logic's CRC of 900 is on the next update's list, after
+    /// the run-ahead dropped to 43 on frame 901. The others' CRCs of 900
+    /// execute on `max(901 + 43, 944) = 944`.
+    fn exit_on_a_crc_frame(net: &mut Network) -> Vec<(u32, GameMessage)> {
+        net.set_clock(900, Duration::from_secs(10));
+        let mut local = vec![
+            GameMessage::new(MSG_FRAME_TICK),
+            GameMessage::new(MSG_CLEAR_GAME_DATA),
+        ];
+        net.get_commands_from_command_list(&mut local);
+        // The exit is eaten; the tick stays for the logic.
+        assert_eq!(local.len(), 1);
+        assert_eq!(local[0].message_type, MSG_FRAME_TICK);
+        net.conn_mgr.set_run_ahead(43);
+        net.set_clock(901, Duration::from_millis(10_033));
+        let mut crc = GameMessage::new(MSG_LOGIC_CRC);
+        crc.arguments.push(ReplayArgument::Integer(0x1234));
+        crc.arguments.push(ReplayArgument::Boolean(false));
+        // An order issued after the exit (a network-range message).
+        let order = GameMessage::new(1001);
+        let mut local = vec![crc, GameMessage::new(MSG_FRAME_TICK), order];
+        net.get_commands_from_command_list(&mut local);
+        net.take_sent_log()
+    }
+
+    #[test]
+    fn an_enhanced_exit_on_a_crc_frame_sends_that_crc_first() {
+        let mut net = in_game_before_crc_frame(NetProfile::Enhanced);
+        let sent = exit_on_a_crc_frame(&mut net);
+        // The CRC of 900 went out for frame 944, where the others' CRCs
+        // execute and we still count as connected; then we left on 945.
+        // Nothing else: the order after the exit stays unsent.
+        let sent: Vec<(u32, i32)> = sent
+            .iter()
+            .map(|(frame, m)| (*frame, m.message_type))
+            .collect();
+        assert_eq!(sent, [(944, MSG_LOGIC_CRC)]);
+        assert_eq!(net.local_status(), NetLocalStatus::Leaving);
+        assert_eq!(net.last_frame_completed, 944);
+        assert_eq!(net.deferred_leave, None);
+    }
+
+    #[test]
+    fn an_enhanced_exit_with_no_crc_frame_in_reach_leaves_at_once() {
+        let mut net = in_game_before_crc_frame(NetProfile::Enhanced);
+        // Frame 950: the next CRC frame, 1000, is past any execution
+        // frame of this update (994).
+        net.last_frame = 949;
+        net.conn_mgr.set_last_execution_frame(993);
+        net.last_frame_completed = 993;
+        net.set_clock(950, Duration::from_secs(10));
+        let mut local = vec![
+            GameMessage::new(MSG_FRAME_TICK),
+            GameMessage::new(MSG_CLEAR_GAME_DATA),
+        ];
+        net.get_commands_from_command_list(&mut local);
+        assert_eq!(net.local_status(), NetLocalStatus::Leaving);
+        assert_eq!(net.last_frame_completed, 994);
+    }
+
+    /// Retail starts the leave at once and never sends the CRC of 900, so
+    /// the others find it missing on 944 ("Not enough CRCs!"): retail's
+    /// own false mismatch, which the Retail profile keeps.
+    #[test]
+    fn a_retail_exit_on_a_crc_frame_never_sends_that_crc() {
+        let mut net = in_game_before_crc_frame(NetProfile::Retail);
+        let sent = exit_on_a_crc_frame(&mut net);
+        assert!(sent.is_empty());
+        assert_eq!(net.local_status(), NetLocalStatus::Leaving);
+        assert_eq!(net.last_frame_completed, 944);
+    }
 
     #[test]
     fn network_range_is_exclusive() {

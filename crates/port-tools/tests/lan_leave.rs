@@ -14,7 +14,13 @@
 //!   closes (`crates/net/tests/leave.rs` shows it), and the Retail profile
 //!   keeps retail's behaviour.
 //! - The graceful leave (the quit menu's exit, `MSG_CLEAR_GAME_DATA`'s
-//!   frame-synchronised `PlayerLeave`) runs under both profiles.
+//!   frame-synchronised `PlayerLeave`) runs under both profiles. Under
+//!   Enhanced the leaver exits on a CRC frame's own update, before its
+//!   logic runs that frame. Retail's leaver never sends that frame's CRC,
+//!   and a run-ahead drop there has the survivors find it missing ("Not
+//!   enough CRCs!", see `Network::enhanced_leave_waits_for`), so the
+//!   Retail profile, which keeps that, exits a frame later. By then its
+//!   CRC is out, and the next CRC frame is out of reach.
 
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
@@ -35,11 +41,13 @@ fn opt_in_install() -> Option<InstallPaths> {
     Some(InstallPaths::new(PathBuf::from(game), base))
 }
 
+/// A CRC frame (the interval is 100).
 const LEAVE_AT: u32 = 900;
 const FRAMES: u32 = LEAVE_AT + 1500;
 
-/// Runs the game with `leaver` leaving at [`LEAVE_AT`] and checks the
-/// survivors. `net` picks the loopback addresses (127.0.0.net0 on).
+/// Runs the game with `leaver` leaving at [`LEAVE_AT`] (Retail's graceful
+/// exit a frame later; see the module docs) and checks the survivors.
+/// `net` picks the loopback addresses (127.0.0.net0 on).
 fn leave_and_check(
     paths: &InstallPaths,
     profile: NetProfile,
@@ -51,7 +59,12 @@ fn leave_and_check(
     let ip = |n: u8| Ipv4Addr::new(127, 0, 0, net * 10 + n);
     test.ips = [ip(0), ip(1)];
     test.more_ips = vec![ip(2)];
-    test.leave = Some((leaver, LEAVE_AT, mode));
+    let at = if profile == NetProfile::Retail && mode == LeaveMode::Exit {
+        LEAVE_AT + 1
+    } else {
+        LEAVE_AT
+    };
+    test.leave = Some((leaver, at, mode));
     let started = Instant::now();
     let peers = run_selftest(paths, &test).expect("the peers run");
     let report = selftest_report(&test, &peers, started.elapsed());
