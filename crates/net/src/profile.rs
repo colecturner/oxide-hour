@@ -229,6 +229,11 @@ pub struct EnhancedPacer {
     /// The frame last sampled: one sample per frame, however often the
     /// clock is asked.
     last_frame: Option<u32>,
+    /// The run-ahead last applied, and after a rise, the frame until which
+    /// the frames in flight were still scheduled under the lower run-ahead
+    /// before it (with that run-ahead).
+    run_ahead: Option<u32>,
+    raised: Option<(u32, u32)>,
 }
 
 impl Default for EnhancedPacer {
@@ -238,11 +243,40 @@ impl Default for EnhancedPacer {
             next: 0,
             counts: [0; 256],
             last_frame: None,
+            run_ahead: None,
+            raised: None,
         }
     }
 }
 
 impl EnhancedPacer {
+    /// The game's run-ahead becomes `run_ahead` at `frame`. After a rise,
+    /// the next `run_ahead` frames' commands went out under the lower one,
+    /// so their arrival cushion is measured against it: a rise is not a
+    /// player falling behind.
+    pub fn note_run_ahead(&mut self, frame: u32, run_ahead: u32) {
+        match self.run_ahead {
+            Some(old) if run_ahead > old => {
+                let lower = match self.raised {
+                    Some((until, earlier)) if frame < until => earlier.min(old),
+                    _ => old,
+                };
+                self.raised = Some((frame.saturating_add(run_ahead), lower));
+            }
+            _ => self.raised = None,
+        }
+        self.run_ahead = Some(run_ahead);
+    }
+
+    /// The run-ahead to pace `frame` against: the current one, or the lower
+    /// one its commands were scheduled under ([`Self::note_run_ahead`]).
+    fn pacing_run_ahead(&self, frame: u32, run_ahead: u32) -> u32 {
+        match self.raised {
+            Some((until, lower)) if frame < until => lower.min(run_ahead),
+            _ => run_ahead,
+        }
+    }
+
     /// The delay to the next frame, in clock counts, given the nominal
     /// `frame_delay`, the `frame` the clock waits to release, the minimum
     /// arrival `cushion` in frames (`u32::MAX` when none was measured) and
@@ -258,6 +292,7 @@ impl EnhancedPacer {
         if cushion == u32::MAX {
             return (frame_delay, false);
         }
+        let run_ahead = self.pacing_run_ahead(frame, run_ahead);
         let lateness = run_ahead.saturating_sub(1).saturating_sub(cushion).min(255);
         if self.last_frame != Some(frame) {
             self.last_frame = Some(frame);
@@ -454,6 +489,30 @@ mod tests {
         }
         assert_eq!(pacer.ring.len(), 1);
         assert_eq!(pacer.norm(), None);
+    }
+
+    #[test]
+    fn a_run_ahead_rise_is_not_a_player_falling_behind() {
+        let mut pacer = EnhancedPacer::default();
+        for frame in 0..400 {
+            pacer.note_run_ahead(frame, 10);
+            pacer.frame_delay(1000, frame, 8, 10);
+        }
+        // Raised from 10 to 14 at 400: the frames in flight were sent under
+        // 10 and arrive with the same cushion, which is no lateness.
+        pacer.note_run_ahead(400, 14);
+        for frame in 400..414 {
+            assert_eq!(pacer.frame_delay(1000, frame, 8, 14), (1000, false));
+        }
+        // Once the frames scheduled under 14 are due, it paces against 14.
+        assert_eq!(pacer.pacing_run_ahead(414, 14), 14);
+        // A second rise within the first keeps the lowest run-ahead.
+        pacer.note_run_ahead(420, 16);
+        pacer.note_run_ahead(425, 20);
+        assert_eq!(pacer.pacing_run_ahead(430, 20), 14);
+        // A fall paces against the new, lower one at once.
+        pacer.note_run_ahead(440, 12);
+        assert_eq!(pacer.pacing_run_ahead(441, 12), 12);
     }
 
     #[test]

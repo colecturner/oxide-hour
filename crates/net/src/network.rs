@@ -240,6 +240,8 @@ impl Network {
                 .min((MAX_FRAMES_AHEAD / 2) as i32)
         };
         self.conn_mgr.set_run_ahead(run_ahead);
+        self.pacer = EnhancedPacer::default();
+        self.pacer.note_run_ahead(0, run_ahead as u32);
         self.frame_rate = 30;
         self.conn_mgr.set_last_execution_frame(run_ahead - 1);
         self.last_frame_completed = run_ahead - 1;
@@ -579,6 +581,8 @@ impl Network {
     /// packet send interval of half the run-ahead's duration (1..500 ms).
     fn process_run_ahead_command(&mut self, run_ahead: i32, frame_rate: i32) {
         self.conn_mgr.set_run_ahead(run_ahead);
+        self.pacer
+            .note_run_ahead(self.logic_frame, run_ahead.max(0) as u32);
         self.frame_rate = frame_rate;
         // Retail divides by zero on a zero frame rate.
         let mut frame_grouping = (1000 * run_ahead) / frame_rate.max(1);

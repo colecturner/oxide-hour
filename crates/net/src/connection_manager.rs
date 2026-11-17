@@ -177,6 +177,8 @@ pub struct ConnectionCore {
     enhanced_run_ahead_sent: Option<i32>,
     /// Enhanced: the hysteresis on its changes.
     enhanced_hold: RunAheadHold,
+    /// Enhanced: the logic frame of the last run-ahead round.
+    enhanced_round_frame: Option<u32>,
     /// `doKeepAlive`'s `static Int nextIndex`.
     keep_alive_next_index: usize,
     /// `doKeepAlive`'s `static time_t startTime`.
@@ -279,6 +281,7 @@ impl ConnectionCore {
             run_ahead_last_time_sent: 0,
             enhanced_run_ahead_sent: None,
             enhanced_hold: RunAheadHold::default(),
+            enhanced_round_frame: None,
             keep_alive_next_index: 0,
             keep_alive_start_time: 0,
             events: Vec::new(),
@@ -994,6 +997,16 @@ impl ConnectionCore {
         if last != 0 && cur_time.wrapping_sub(last) <= interval {
             return;
         }
+        // Enhanced: no round while the game stands still (a stall, the
+        // disconnect screen): nothing new was timed, and held rounds would
+        // let the run-ahead fall on old figures.
+        if self.profile.is_enhanced()
+            && last != 0
+            && self.enhanced_round_frame == Some(self.logic_frame)
+        {
+            return;
+        }
+        self.enhanced_round_frame = Some(self.logic_frame);
         if last == 0 && self.profile.is_enhanced() {
             // The game's first round: the links are timed from here on.
             for connection in self.connections.iter_mut().flatten() {
