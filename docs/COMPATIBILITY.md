@@ -10863,6 +10863,31 @@ validation are not ported.
      own load left. Test:
      `w53_spy_vision::a_save_keeps_that_the_upgrade_already_fired`.
 
+388. Nested partition searches share one iteration flag.
+     Retail `PartitionManager::getClosestObjects`
+     (ea-PartitionManager.cpp:3281-3312, `FASTER_GCO` build) dedupes
+     objects across cells with `static Int theIterFlag`, incremented
+     once per search, and a per-object `PartitionData::m_doneFlag`
+     (reset to 0 when the data is created, :1555). The routine is not
+     reentrant: its debug build asserts so, but release does not. A
+     search started from inside a filter increments the shared flag, so
+     the outer search skips every object the inner search marked and
+     meets again the ones it had marked itself.
+     `Weapon::isWithinAttackRange` against a structure with a contact
+     weapon runs `iteratePotentialCollisions`, which is such a search,
+     and `PartitionFilterPossibleToAttack` reaches it during
+     `AI::findClosestEnemy`, so a terrorist's hunt scan can miss the
+     unit beside it. The port kept a fresh set per search; it now keeps
+     the shared counter and one done flag per object index
+     (`PartitionManager::gco_flags`), reset by `register_object` and by
+     a load. They are scratch state, neither saved nor compared. In
+     stock crafted9 n1-burton-heroes-2v2 (rng oracle hooks, frame 11240)
+     a weapon-range search marked unit 2769, terrorist 2021's hunt scan
+     then skipped it and took supply truck 695, whose failed path made
+     the 48-cell pathfinder difference. n1 11241 -> none (all 33667
+     frames match). Test
+     `partition::tests::a_search_inside_a_filter_hides_what_it_met_from_the_outer_one`.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from

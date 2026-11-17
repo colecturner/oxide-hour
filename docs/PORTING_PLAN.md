@@ -77,7 +77,7 @@ corpora, and the crafted ones keep growing to reach code the corpus does not:
    garrisons and crates, long 3v3, 6- and 8-player games.
    `tools/craft_oracle.sh` plays each one in the retail oracle and keeps its
    full logic CRC for every frame, and `tools/craft_compare.py` reports the
-   port's first divergence. 58 of 59 stock crafted replays match to the end.
+   port's first divergence. 59 of 59 stock crafted replays match to the end.
 3. **ShockWave replays.** These are played in an isolated ShockWave oracle tree
    (`tools/shockwave_oracle_tree.sh`), so the mod's rules are checked too.
    20 of 22 match to the end; new batches are being crafted for content the
@@ -767,7 +767,7 @@ limitations are the ones listed in `COMPATIBILITY.md` and the handoff below.
 The 2026-11-16/17 wave closed the 1.04 corpus (Golden now matches to its
 end) and both earlier ShockWave leads (w1, w2), and added crafted batches 6,
 7, 8 and 9 for stock and batches 12, 13 and 14 for ShockWave. Its fixes are
-COMPATIBILITY notes 357-387: guard orders that clear a retaliating machine, the AI's two guard
+COMPATIBILITY notes 357-388: guard orders that clear a retaliating machine, the AI's two guard
 target slots, a busy ally that blocks a building site, a state change that
 cancels its update's sleep, an Overlord rider's enclosure check, retail's
 term order in `FROM_CENTER_3D` distances and turret fire points, an enter
@@ -780,7 +780,8 @@ position aim that asks its container for range, a sneak attack start that
 dies subdued, the burning, continuous-fire and other model conditions a
 model-condition audit found missing (they choose fire bones and trigger
 redeploys), an airfield's parking spaces rebuilt on load and a spy vision
-upgrade kept across saves, rider lookups through the rider
+upgrade kept across saves, nested area searches that share one
+visited flag, rider lookups through the rider
 index (which also fixed a large slowdown and a snapshot-load bug), and LAN
 stages 3-6 with two
 false-desync fixes on leaving and quitting and a quit the packet router
