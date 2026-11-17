@@ -771,6 +771,9 @@ impl Network {
         self.conn_mgr.set_clock(point.frame, self.now_ms);
         self.local_status = NetLocalStatus::Ingame;
         self.next_frame_time = 0;
+        // Enhanced: a rejoined router tells the others it routes again, so
+        // they resend what died with the old process.
+        self.conn_mgr.core_mut().announce_rejoined_router();
     }
 
     /// Rejoin, rejoiner side: sends a local network command for a given

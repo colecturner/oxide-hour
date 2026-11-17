@@ -61,6 +61,13 @@ use crate::transport::{Transport, TransportMessage};
 /// A slot value retail stores as `UnsignedInt` -1 ("no slot").
 pub const NO_SLOT: u32 = u32::MAX;
 
+/// Port addition: how long a rejoined packet router keeps announcing
+/// itself ([`ConnectionCore::announce_rejoined_router`]), in ms.
+pub const ROUTER_ANNOUNCE_MS: NetMillis = 2000;
+
+/// Port addition: the interval between those announcements, in ms.
+pub const ROUTER_ANNOUNCE_INTERVAL_MS: NetMillis = 250;
+
 /// `1 << slot` as an x86 `shl` computes it (the count is masked to five
 /// bits), truncated to the `UnsignedByte` relay mask.
 fn bit(slot: u32) -> u8 {
@@ -198,6 +205,10 @@ pub struct ConnectionCore {
     /// ([`crate::rejoin`]); the disconnect manager keeps them from timing
     /// out while they catch up.
     rejoining: u8,
+    /// Port addition ([`ConnectionCore::announce_rejoined_router`]): a
+    /// rejoined packet router's next announcement time and the time it
+    /// stops announcing.
+    router_announce: Option<(NetMillis, NetMillis)>,
     /// Port addition: received desync-recovery packets ([`crate::recovery`]),
     /// with the slot that sent them, held for [`ConnectionCore::take_side_packets`].
     side_incoming: Vec<(u32, Vec<u8>)>,
@@ -293,6 +304,7 @@ impl ConnectionCore {
             waiting_for: None,
             profile: NetProfile::Retail,
             rejoining: 0,
+            router_announce: None,
             side_incoming: Vec::new(),
             deferred_leave: [None; MAX_SLOTS],
             last_frame_ticked: 0,
@@ -433,6 +445,42 @@ impl ConnectionCore {
             self.timing.disconnect_screen_notify_time * ENHANCED_DISCONNECT_NOTIFY_PERCENT / 100
         } else {
             self.timing.disconnect_screen_notify_time
+        }
+    }
+
+    /// Rejoin, rejoiner side (Enhanced): we are the packet router's new
+    /// process. Whatever the survivors sent through the dead process and
+    /// nobody has confirmed is still in their pending lists, but only the
+    /// survivor who served the rejoin resends it
+    /// ([`ConnectionCore::finish_rejoin`]); the others' commands would wait
+    /// for the disconnect screen's frame exchange. So tell every other
+    /// player we route again with retail's `PacketRouterAck`, whose handler
+    /// resends the pending commands (`processPacketRouterAck`). It is not
+    /// acked, so it goes out every [`ROUTER_ANNOUNCE_INTERVAL_MS`] for
+    /// [`ROUTER_ANNOUNCE_MS`]; a duplicate resend is dropped by the
+    /// recipients' command lists.
+    pub fn announce_rejoined_router(&mut self) {
+        if self.profile.is_enhanced() && self.local_slot == self.packet_router_slot {
+            self.router_announce = Some((self.now, self.now.wrapping_add(ROUTER_ANNOUNCE_MS)));
+        }
+    }
+
+    /// Sends a due [`ConnectionCore::announce_rejoined_router`]
+    /// announcement.
+    fn do_router_announce(&mut self) {
+        let Some((next, until)) = self.router_announce else {
+            return;
+        };
+        let now = self.now;
+        if now.wrapping_sub(until) as i32 >= 0 {
+            self.router_announce = None;
+            return;
+        }
+        if now.wrapping_sub(next) as i32 >= 0 {
+            let msg = self.local_msg(NetCommandBody::PacketRouterAck).shared();
+            let relay = 0xff ^ bit(msg.player_id);
+            self.send_local_command_direct(&msg, relay);
+            self.router_announce = Some((now.wrapping_add(ROUTER_ANNOUNCE_INTERVAL_MS), until));
         }
     }
 
@@ -2105,7 +2153,17 @@ impl DisconnectManager {
                     }
                     cm.resend_pending_commands();
                     self.current_packet_router_index = index as u32;
-                    self.disconnect_state = DisconnectState::ScreenOn;
+                    // Retail turns the state on so that the next
+                    // `allCommandsReady` sets up the next frame. Port
+                    // addition: under Enhanced the ack also comes
+                    // unsolicited from a rejoined router
+                    // (`announce_rejoined_router`), which leaves a screen
+                    // that is off alone.
+                    if !(cm.profile.is_enhanced()
+                        && self.disconnect_state == DisconnectState::ScreenOff)
+                    {
+                        self.disconnect_state = DisconnectState::ScreenOn;
+                    }
                 }
             }
             NetCommandBody::DisconnectVote { slot, vote_frame } => {
@@ -2676,6 +2734,7 @@ impl ConnectionManager {
                 .disconnect_player(slot as i32, &mut self.core);
         }
         self.core.do_keep_alive();
+        self.core.do_router_announce();
 
         let core = &mut self.core;
         let now = core.now;
@@ -3084,6 +3143,89 @@ mod tests {
         cm.core.finish_rejoin(0, 38, 40, 40);
         // The count goes to the new router again, still for slot 2.
         assert_eq!(to_router(&cm).map(|r| r & bit(2)), Some(bit(2)));
+    }
+
+    #[test]
+    fn a_rejoined_router_has_every_survivor_resend_what_died_with_the_old_one() {
+        // Slot 2 survives a router (slot 0) kill but does not serve the
+        // rejoin. Its count for frame 40, for slot 1, went to the router,
+        // which acked it and died before relaying it.
+        for profile in [NetProfile::Retail, NetProfile::Enhanced] {
+            let mut survivor = ConnectionManager::new(NetworkTiming::RETAIL);
+            survivor.core.parse_user_list(&game_info(&[0, 1, 2]), 2);
+            survivor.core.set_profile(profile);
+            let mut msg = survivor
+                .core
+                .local_msg(NetCommandBody::FrameInfo { command_count: 0 });
+            msg.execution_frame = 40;
+            let id = msg.id;
+            survivor.core.send_local_command(&msg.shared(), 0xff);
+            let to_router = |cm: &ConnectionManager| {
+                cm.core.connections[0]
+                    .as_ref()
+                    .unwrap()
+                    .queue()
+                    .iter()
+                    .find(|n| n.command.id == id && n.command.player_id == 2)
+                    .map(|n| n.relay)
+            };
+            assert!(to_router(&survivor).is_some());
+            survivor.core.connections[0]
+                .as_mut()
+                .unwrap()
+                .process_ack(id, 2, 10_000);
+            assert_eq!(to_router(&survivor), None);
+
+            // The router's new process resumes and announces itself.
+            let mut router = ConnectionManager::new(NetworkTiming::RETAIL);
+            router.core.parse_user_list(&game_info(&[0, 1, 2]), 0);
+            router.core.set_profile(profile);
+            router.set_clock(38, 20_000);
+            router.core.announce_rejoined_router();
+            let announcements = |cm: &ConnectionManager, to: usize| -> Vec<SharedCommand> {
+                cm.core.connections[to]
+                    .as_ref()
+                    .unwrap()
+                    .queue()
+                    .iter()
+                    .filter(|n| n.command.command_type() == NetCommandType::PacketRouterAck)
+                    .map(|n| n.command.clone())
+                    .collect()
+            };
+            router.core.do_router_announce();
+            let sent = announcements(&router, 2);
+            if profile == NetProfile::Retail {
+                // Retail has no rejoin; nothing is announced.
+                assert!(sent.is_empty());
+                assert!(announcements(&router, 1).is_empty());
+                continue;
+            }
+            assert_eq!(sent.len(), 1);
+            assert_eq!(announcements(&router, 1).len(), 1);
+            // Repeated on its interval, and no longer after its window.
+            router.set_clock(38, 20_000 + ROUTER_ANNOUNCE_INTERVAL_MS - 1);
+            router.core.do_router_announce();
+            assert_eq!(announcements(&router, 2).len(), 1);
+            router.set_clock(38, 20_000 + ROUTER_ANNOUNCE_INTERVAL_MS);
+            router.core.do_router_announce();
+            assert_eq!(announcements(&router, 2).len(), 2);
+            router.set_clock(38, 20_000 + ROUTER_ANNOUNCE_MS);
+            router.core.do_router_announce();
+            router.set_clock(
+                38,
+                20_000 + ROUTER_ANNOUNCE_MS + ROUTER_ANNOUNCE_INTERVAL_MS,
+            );
+            router.core.do_router_announce();
+            assert_eq!(announcements(&router, 2).len(), 2);
+
+            // The survivor resends its count through the new router, and
+            // its disconnect screen, off, stays off.
+            assert!(survivor.disconnect.allowed_to_continue());
+            let mut node = NetCommandRef::new(sent[0].clone());
+            survivor.process_net_command(&mut node);
+            assert_eq!(to_router(&survivor).map(|r| r & bit(1)), Some(bit(1)));
+            assert!(survivor.disconnect.allowed_to_continue());
+        }
     }
 
     #[test]
