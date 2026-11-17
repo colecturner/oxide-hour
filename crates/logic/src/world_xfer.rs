@@ -202,6 +202,7 @@ fn prepare_for_object_load(
 ) -> io::Result<()> {
     let removed = removed_slot(list, ctx, neutral)?;
     list.objects = vec![removed; len];
+    list.reset_slots();
     list.lookup_mut().clear();
     list.registered.clear();
     list.sleepy_updates = SleepyUpdates::default();

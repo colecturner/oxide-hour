@@ -103,6 +103,16 @@ IRON_DUNES_INSTALL=path/to/ZeroHour IRON_DUNES_BASE_INSTALL=path/to/Generals \
   cargo test --workspace -- --nocapture
 ```
 
+A crafted replay is compared with its retail oracle by printing the port's
+logic CRCs (`IRON_DUNES_REPLAY_PRINT_CRCS=1`) and passing them to
+`tools/craft_compare.py`. `IRON_DUNES_REPLAY_CRC_EVERY_FRAME=1` computes the
+CRC on every frame and finds the exact first divergence. For sweeps,
+`IRON_DUNES_REPLAY_CRC_STRIDE=N` samples less often. It computes the CRC every
+gcd(N, interval) frames, where interval is the replay's own CRC interval, so
+the recorded checks still run. Use a divisor of 100, such as 25, for the
+crafted replays. The compare
+then names the first sample that differs and the last one that matched.
+
 A small diagnostic tool is included; run it with no arguments for usage:
 
 ```sh

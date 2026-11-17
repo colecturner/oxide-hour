@@ -197,7 +197,7 @@ pub(crate) fn update_auto_heal(
     } else {
         let [x, y, _] = list.objects[object].position;
         let registered = |other: usize| list.partition.data.get(other).is_some_and(Option::is_some);
-        (0..list.objects.len())
+        list.slots()
             .filter(|&other| {
                 let [ox, oy, _] = list.objects[other].position;
                 let (dx, dy) = (ox - x, oy - y);

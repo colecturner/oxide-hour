@@ -471,7 +471,8 @@ pub(crate) fn calc_time_to_build(
         && ctx.minefield.multiple_factory > 0.0
     {
         if let Some(facility) = existing_build_facility(list, ctx, player, unit) {
-            let factories = (0..list.objects.len())
+            let factories = list
+                .slots()
                 .filter(|&i| {
                     list.is_live(i)
                         && controlling_player(list, ctx, i) == player

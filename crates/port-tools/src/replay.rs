@@ -991,8 +991,17 @@ SC=10000;O=N;S=HBot,1A000001,8088,TT,0,8,0,-1,1:CH,1,16,1,-1:X:X:X:X:X:X:;";
 
     #[test]
     fn the_every_frame_diagnostic_uses_a_one_frame_crc_interval() {
-        assert_eq!(logic_crc_interval(100, false), 100);
-        assert_eq!(logic_crc_interval(100, true), 1);
+        assert_eq!(logic_crc_interval(100, false, None), 100);
+        assert_eq!(logic_crc_interval(100, true, None), 1);
+        assert_eq!(logic_crc_interval(100, true, Some(25)), 1);
+    }
+
+    #[test]
+    fn a_crc_stride_keeps_the_replay_interval_frames() {
+        assert_eq!(logic_crc_interval(100, false, Some(25)), 25);
+        assert_eq!(logic_crc_interval(100, false, Some(30)), 10);
+        assert_eq!(logic_crc_interval(100, false, Some(0)), 100);
+        assert_eq!(logic_crc_interval(0, false, Some(25)), 25);
     }
 
     #[test]

@@ -387,14 +387,13 @@ fn wake_enemies_in_range(list: &mut ObjectList, ctx: &NewObjectContext<'_>, vict
     let owner = controlling_player(list, ctx, victim);
     let at = list.objects[victim].position;
     let now = ctx.frame;
-    for i in 0..list.objects.len() {
+    let slots: Vec<usize> = list.slots().collect();
+    for i in slots {
         if !list.is_live(i) {
             continue;
         }
-        let player = controlling_player(list, ctx, i);
-        if ctx.players.players[player].relations.get(&owner) != Some(&Relationship::Enemies) {
-            continue;
-        }
+        // The tests are pure, so the cheap ones go first: an AI and the
+        // range, then the controlling player's relationship.
         let Some(ai) = ai_module(list, i) else {
             continue;
         };
@@ -407,6 +406,10 @@ fn wake_enemies_in_range(list: &mut ObjectList, ctx: &NewObjectContext<'_>, vict
         // `srcpos.length()` as retail inlines it (VA 0x6b4e48-0x6b4e58):
         // `z*z + y*y`, then `x*x`.
         if ((d[2] * d[2] + d[1] * d[1]) + d[0] * d[0]).sqrt() > o.vision_range {
+            continue;
+        }
+        let player = controlling_player(list, ctx, i);
+        if ctx.players.players[player].relations.get(&owner) != Some(&Relationship::Enemies) {
             continue;
         }
         let ModuleState::Ai(ai) = &mut list.objects[i].modules[ai].state else {
@@ -618,7 +621,8 @@ pub(crate) fn update_detector(
     };
     let [x, y, _] = o.position;
     let mine = controlling_player(list, ctx, object);
-    for other in 0..list.objects.len() {
+    let slots: Vec<usize> = list.slots().collect();
+    for other in slots {
         if !list.partition.data.get(other).is_some_and(Option::is_some) {
             continue;
         }

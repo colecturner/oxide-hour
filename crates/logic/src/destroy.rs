@@ -243,6 +243,7 @@ pub fn process_destroy_list(
         o.modules.clear();
         o.ai_modules = crate::object::AiModules::None;
         o.disabled_mask = 0;
+        list.note_slot_emptied(object);
     }
     list.objects_to_destroy.clear();
     Ok(())

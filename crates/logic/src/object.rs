@@ -258,6 +258,14 @@ pub struct ObjectList {
     /// The objects in the order `registerObject` lists them: the
     /// original's list is this reversed, as each joins its front.
     pub registered: Vec<usize>,
+    /// Port-only, derived: the slots below [`ObjectList::slots_known`] that
+    /// `processDestroyList` has not emptied, in index order. A scan over
+    /// every object that skips dead slots walks [`ObjectList::slots`]
+    /// instead of the whole history of `objects`. Never saved.
+    pub slots_in_use: Vec<usize>,
+    /// How many of `objects` [`ObjectList::slots_in_use`] accounts for;
+    /// the slots from here on are all taken as in use.
+    pub slots_known: usize,
     /// The partition manager. A new game updates it, which puts the
     /// objects in its cells, only after the map's objects are made.
     pub partition: PartitionManager,
@@ -369,6 +377,8 @@ impl Default for ObjectList {
             objects: Vec::new(),
             lookup: BTreeMap::new(),
             registered: Vec::new(),
+            slots_in_use: Vec::new(),
+            slots_known: 0,
             partition: PartitionManager::default(),
             pathfinder: Pathfinder::default(),
             scripts: None,
@@ -477,6 +487,43 @@ impl ObjectList {
 
     /// Whether the object has not been removed, its slot staying behind
     /// ([`crate::destroy::process_destroy_list`]).
+    /// Every slot that may hold an object, in index order: all but those
+    /// `processDestroyList` emptied. A test of [`ObjectList::is_live`] or
+    /// of partition registration fails for each slot left out, so a scan
+    /// over this instead of `0..objects.len()` visits the same objects.
+    pub fn slots(&self) -> impl Iterator<Item = usize> + '_ {
+        let len = self.objects.len();
+        let known = self.slots_known.min(len);
+        self.slots_in_use
+            .iter()
+            .copied()
+            .take_while(move |&slot| slot < known)
+            .chain(known..len)
+    }
+
+    /// Account for the slots pushed since the last call.
+    fn note_new_slots(&mut self) {
+        let len = self.objects.len();
+        if self.slots_known < len {
+            self.slots_in_use.extend(self.slots_known..len);
+            self.slots_known = len;
+        }
+    }
+
+    /// Drop an emptied slot from [`ObjectList::slots_in_use`].
+    pub(crate) fn note_slot_emptied(&mut self, object: usize) {
+        if let Ok(at) = self.slots_in_use.binary_search(&object) {
+            self.slots_in_use.remove(at);
+        }
+    }
+
+    /// Take every slot as in use again, as a load that fills them does.
+    pub(crate) fn reset_slots(&mut self) {
+        self.slots_in_use.clear();
+        self.slots_known = 0;
+        self.note_new_slots();
+    }
+
     pub fn is_live(&self, object: usize) -> bool {
         self.objects[object].id != INVALID_ID
     }
@@ -962,6 +1009,7 @@ pub fn new_object(
         list.frame_objects_changed_trigger_areas = ctx.frame;
     }
     list.objects.push(built.object);
+    list.note_new_slots();
     // A module constructor's `createAWallFromMyFootprint`, before the map
     // position is assigned: the object is still at the origin.
     if built.pathfind_wall {
