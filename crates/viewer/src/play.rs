@@ -132,6 +132,9 @@ mod observer_check;
 #[cfg(test)]
 #[path = "play_render_check.rs"]
 mod render_check;
+#[cfg(test)]
+#[path = "superweapon_fx_check.rs"]
+mod superweapon_fx_check;
 
 const HFOV_DEGREES: f32 = 50.0;
 

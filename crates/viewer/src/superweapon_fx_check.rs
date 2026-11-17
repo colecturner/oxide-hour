@@ -1,0 +1,185 @@
+//! The superweapons' own client calls, as a live game's client plays them:
+//! a script-fired particle uplink cannon's ground hits, scorch marks and
+//! launch flares, and a script-fired neutron missile's launch, ignition,
+//! exhaust and ground blast with its scorch.
+
+use super::draw_checks::loaders;
+use super::{owner, snapshot};
+use crate::fog::kind_bit;
+
+use iron_dunes_data::module::ModuleData;
+use iron_dunes_formats::vfs::FileSystem;
+use iron_dunes_logic::object::{
+    new_object, set_position, NewObjectContext, OBJECT_STATUS_DESTROYED,
+};
+use iron_dunes_logic::special_power::do_special_power_at_location;
+/// `NameKey`.
+type NameKey = u32;
+use iron_dunes_tools::headless::{
+    run_skirmish, InstallPaths, ScenarioOptions, Seat, SkirmishOptions,
+};
+
+/// The frame the superweapons are placed, and the frame they fire.
+const PLACE: u32 = 30;
+const FIRE: u32 = 60;
+/// The run stops here whatever happened.
+const LAST_FRAME: u32 = 2_400;
+
+/// The first behavior module data of the named template that `pick` takes.
+fn module<'a, T>(
+    ctx: &NewObjectContext<'a>,
+    name: &[u8],
+    pick: impl Fn(&'a ModuleData) -> Option<T>,
+) -> T {
+    let template = ctx.things.find_index(name).expect("the template");
+    ctx.things.templates[template]
+        .behavior_modules
+        .iter()
+        .find_map(|n| pick(&ctx.things.module_data[n.data].data))
+        .expect("the module")
+}
+
+#[test]
+#[cfg_attr(debug_assertions, ignore = "the release suite plays the scripted run")]
+fn script_fired_superweapons_play_their_ground_and_launch_effects() {
+    let Ok(paths) = InstallPaths::from_env() else {
+        eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
+        return;
+    };
+    let mut fs = FileSystem::open(&paths.game, paths.base.as_deref()).expect("the game");
+    let mut loaders = loaders(&mut fs);
+    let options = SkirmishOptions {
+        scenario: ScenarioOptions {
+            seed: 11,
+            ..ScenarioOptions::default()
+        },
+        human: Seat {
+            faction: "FactionAmerica".into(),
+            difficulty: None,
+        },
+        computer: Seat {
+            faction: "FactionChina".into(),
+            difficulty: Some(0),
+        },
+    };
+    // What the run expects, from the data: the cannon's lists and scorch
+    // radius, the missile's lists and its blast's scorch size.
+    let mut expected: Option<(Vec<NameKey>, f32, f32)> = None;
+    let mut placed = None;
+    let mut missile_seen = false;
+    let mut done = false;
+    run_skirmish(&paths, &options, |frame| {
+        let now = frame.ctx.frame;
+        snapshot(frame, &mut fs, &mut loaders, None, None, false);
+        if now == PLACE {
+            let ctx = &*frame.ctx;
+            let uplink = module(ctx, b"AmericaParticleCannonUplink", |d| match d {
+                ModuleData::ParticleUplinkCannonUpdate(d) => Some(d),
+                _ => None,
+            });
+            let beam = ctx
+                .things
+                .find_index(&uplink.particle_beam_laser_name)
+                .and_then(|t| crate::effects::laser_data(ctx, t))
+                .expect("the orbital beam's laser")
+                .1;
+            let launch = module(ctx, b"NeutronMissile", |d| match d {
+                ModuleData::NeutronMissileUpdate(d) => Some(d),
+                _ => None,
+            });
+            let blast = module(ctx, b"NeutronMissile", |d| match d {
+                ModuleData::NeutronMissileSlowDeath(d) => Some(d),
+                _ => None,
+            });
+            let lists = [
+                uplink.ground_hit_fx,
+                uplink.beam_launch_fx,
+                launch.launch_fx,
+                launch.ignition_fx,
+                blast.fx_list,
+            ];
+            assert!(
+                lists.iter().all(Option::is_some),
+                "the lists resolve: {lists:?}"
+            );
+            expected = Some((
+                lists.into_iter().flatten().collect(),
+                beam.outer_beam_width * 0.5 * uplink.scorch_mark_scalar,
+                blast.scorch_size,
+            ));
+            // Beside the human's command center, aimed at the computer's.
+            let (list, ctx) = (&*frame.list, &*frame.ctx);
+            let centre = |player| {
+                list.registered
+                    .iter()
+                    .map(|&i| &list.objects[i])
+                    .find(|o| {
+                        owner(ctx, o) == player
+                            && ctx.things.templates[o.template].kind_of & kind_bit("COMMANDCENTER")
+                                != 0
+                    })
+                    .expect("a command center")
+                    .position
+            };
+            let (ours, theirs) = (centre(frame.human), centre(frame.computer));
+            let team = frame.ctx.players.players[frame.human].default_team;
+            let mut spawn = |name: &[u8], dx: f32| {
+                let template = frame.ctx.things.find_index(name).expect("the structure");
+                let at = new_object(frame.list, frame.ctx, template, team, 0).expect("made");
+                let pos = [ours[0] + dx, ours[1] + 150.0, ours[2]];
+                set_position(frame.list, frame.ctx, at, pos).expect("placed");
+                at
+            };
+            // Power for both, so neither is disabled as underpowered.
+            for n in 0..4 {
+                spawn(b"AmericaPowerPlant", -300.0 + 200.0 * n as f32);
+            }
+            let cannon = spawn(b"AmericaParticleCannonUplink", -150.0);
+            let silo = spawn(b"ChinaNuclearMissileLauncher", 150.0);
+            placed = Some((cannon, silo, theirs));
+        }
+        if now == FIRE {
+            let (cannon, silo, target) = placed.expect("placed");
+            for (at, power) in [
+                (cannon, &b"SuperweaponParticleUplinkCannon"[..]),
+                (silo, b"SuperweaponNeutronMissile"),
+            ] {
+                do_special_power_at_location(frame.list, frame.ctx, at, power, target)
+                    .expect("fired");
+            }
+        }
+        missile_seen |= frame.list.registered.iter().any(|&i| {
+            let o = &frame.list.objects[i];
+            o.status & OBJECT_STATUS_DESTROYED == 0
+                && frame.ctx.things.templates[o.template].name == b"NeutronMissile"
+        });
+        if let Some((lists, uplink_radius, blast_radius)) = &expected {
+            let effects = loaders.scene.effects();
+            let scorched = |r: f32| {
+                effects
+                    .scorches
+                    .marks
+                    .iter()
+                    .any(|m| (m.radius - r).abs() < 1e-3)
+            };
+            done = lists.iter().all(|k| effects.fx_log.contains(k))
+                && scorched(*uplink_radius)
+                && scorched(*blast_radius);
+        }
+        Ok(!done && now < LAST_FRAME)
+    })
+    .expect("the skirmish");
+    assert!(missile_seen, "the silo launched its missile");
+    let (lists, uplink_radius, blast_radius) = expected.expect("placed");
+    let effects = loaders.scene.effects();
+    let missing: Vec<&NameKey> = lists
+        .iter()
+        .filter(|k| !effects.fx_log.contains(k))
+        .collect();
+    let radii: Vec<f32> = effects.scorches.marks.iter().map(|m| m.radius).collect();
+    assert!(
+        done,
+        "by frame {LAST_FRAME}: lists not played {missing:?}; scorch radii {radii:?} \
+         (the cannon's {uplink_radius}, the blast's {blast_radius})"
+    );
+}

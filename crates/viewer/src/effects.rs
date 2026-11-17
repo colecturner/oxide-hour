@@ -55,12 +55,15 @@ use iron_dunes_logic::fx_events::FxEvent;
 use iron_dunes_logic::module::{ModuleKind, ModuleState};
 use iron_dunes_logic::object::{NewObjectContext, ObjectId, ObjectList, OBJECT_STATUS_DESTROYED};
 use iron_dunes_logic::partition::CellShroudStatus;
-use iron_dunes_logic::special_power::UplinkStatus;
+use iron_dunes_logic::special_power::{DoorState, UplinkStatus};
 use iron_dunes_viewer::MAP_XY_FACTOR;
 use std::collections::HashMap;
 
 /// `ADJUST_HEIGHT_BY_CONSTRUCTION_PERCENT`.
 const CONSTRUCTION_HEIGHT: u32 = 1 << 3;
+/// At most this many uplink scorch marks or ground hits play in one
+/// draw, should the viewer have skipped logic frames.
+const MAX_PULSES_A_DRAW: u32 = 4;
 /// Nested `FXListAtBonePos` lists stop here.
 const MAX_FX_DEPTH: u32 = 4;
 
@@ -173,6 +176,48 @@ struct Tracked {
     /// A missile's exhaust (`MissileAIUpdate::m_exhaustID`), and whether
     /// it was made, since it is made once at ignition.
     exhaust: (Option<u32>, bool),
+    /// The superweapons' own client calls already made for this object.
+    superweapon: SuperweaponSeen,
+}
+
+/// What [`superweapon_effects`] has played for an object.
+#[derive(Debug, Clone, Copy, Default)]
+struct SuperweaponSeen {
+    /// `NeutronMissileUpdate::doLaunch`'s first pass (`m_isLaunched`).
+    launched: bool,
+    /// Its ignition (`m_isArmed`).
+    armed: bool,
+    /// `NeutronMissileSlowDeathBehavior`'s activation and its scorch.
+    blast: bool,
+    blast_scorch: bool,
+    /// `MissileLauncherBuildingUpdate`'s door state when last seen.
+    door: Option<DoorState>,
+    /// A jet's or helicopter's slow death begun (its initial FX, or the
+    /// helicopter's smoke).
+    crash_begun: bool,
+    /// `JetSlowDeathBehavior::m_timerDeathFrame` seen set, so its clearing
+    /// is the secondary FX.
+    jet_secondary_due: bool,
+    /// The helicopter's blade countdown seen running.
+    blade_due: bool,
+    /// On the ground (`m_timerOnGroundFrame`, `m_hitGroundFrame`): the
+    /// hit-ground FX played, and the final blow-up FX due when the slow
+    /// death destroys the object.
+    final_fx: Option<Option<NameKey>>,
+}
+
+/// `SlowDeathBehavior`'s `SLOW_DEATH_ACTIVATED` flag (slow_death.rs).
+const SLOW_DEATH_ACTIVATED: u32 = 1 << 0;
+
+/// A client call [`superweapon_effects`] leaves to [`Effects`] for want of
+/// the model: a helicopter's smoke at a pristine bone, its blade FX.
+#[derive(Debug, Clone, Copy)]
+enum BoneCall {
+    /// `beginSlowDeath`'s `AttachParticle` system, attached to the
+    /// object at `AttachParticleBone` (else `AttachParticleLoc`).
+    HelicopterSmoke(usize),
+    /// `m_fxBlade` at `BladeBoneName`.
+    HelicopterBlade(usize),
 }
 
 /// Plays the effects of what the logic did.
@@ -185,6 +230,9 @@ pub struct Effects {
     bones: Vec<Rows>,
     /// Effects played, for the closing line.
     pub played: usize,
+    /// Every list `do_fx` played, for the tests.
+    #[cfg(test)]
+    pub fx_log: Vec<NameKey>,
     /// The tracers in flight.
     pub tracers: Vec<Tracer>,
     /// The victim's position and the weapon's speed for the list being
@@ -232,6 +280,8 @@ impl Effects {
             tick: 0,
             bones: Vec::new(),
             played: 0,
+            #[cfg(test)]
+            fx_log: Vec::new(),
             tracers: Vec::new(),
             secondary: None,
             scorches: Scorches::default(),
@@ -326,6 +376,8 @@ impl Effects {
         let Some(fx_list) = fx.and_then(|k| ctx.fx_lists.lists.get(&k)) else {
             return;
         };
+        #[cfg(test)]
+        self.fx_log.extend(fx);
         let (pos, mtx) = at;
         for nugget in &fx_list.nuggets {
             match nugget {
@@ -645,6 +697,7 @@ impl Effects {
         let mut queued: Vec<Queued> = Vec::new();
         self.recorded(list, ctx, library, animator, &mut queued);
         let mut new_states: Vec<(usize, usize)> = Vec::new();
+        let mut bone_calls: Vec<BoneCall> = Vec::new();
         // `WW3D::Get_Sync_Time`: a logic frame's milliseconds a frame.
         let now = tick as f32 * 1000.0 / 30.0;
         if self.scorch_texture.is_none() {
@@ -670,6 +723,7 @@ impl Effects {
                 tires: Vec::new(),
                 tires_obscured: false,
                 exhaust: (None, false),
+                superweapon: SuperweaponSeen::default(),
             });
             entry.seen = tick;
             let moved = entry.rows != rows;
@@ -723,6 +777,15 @@ impl Effects {
                     }
                 }
             }
+            superweapon_effects(
+                list,
+                ctx,
+                (index, rows),
+                &mut entry.superweapon,
+                &mut self.particles,
+                &mut self.scorches,
+                (&mut queued, &mut bone_calls),
+            );
             // Draw states whose particle systems change.
             if let Some(anim) = animator.object(o.id) {
                 if entry.states.len() != anim.modules.len() {
@@ -1003,6 +1066,15 @@ impl Effects {
                     self.particles.destroy(s);
                 }
             }
+            // A crashed jet or helicopter goes with its final blow-up
+            // (`doFXObj` just before `destroyObject`).
+            if let Some(fx @ Some(_)) = t.superweapon.final_fx {
+                let p = [t.rows[0][3], t.rows[1][3], t.rows[2][3]];
+                queued.push((fx, p, Some(t.rows), None, None));
+            }
+        }
+        for call in bone_calls {
+            self.bone_call(list, ctx, library, animator, call, &mut queued);
         }
         for (fx, pos, mtx, object, secondary) in queued {
             self.secondary = secondary;
@@ -1549,6 +1621,171 @@ impl Tracer {
     }
 }
 
+/// The client calls the superweapons' own modules and the aircraft crashes
+/// make, timed by their logic state (the logic leaves them to the client):
+///
+/// - `NeutronMissileUpdate::doLaunch`: `LaunchFX` on the object the first
+///   pass, then `IgnitionFX` and the firing weapon's `ProjectileExhaust`
+///   (for the launcher's veterancy) attached as it arms;
+/// - `NeutronMissileSlowDeathBehavior::update`: its `FXList` at the ground
+///   under the missile as the blasts start counting, and `doBlast`'s one
+///   `SCORCH_1` of `ScorchMarkSize` at the missile once a blast hurts;
+/// - `MissileLauncherBuildingUpdate::switchToState`: each door state's FX
+///   at the building;
+/// - `JetSlowDeathBehavior`: `FXInitialDeath` as the slow death begins,
+///   `FXHitGround` as it lands, `FXSecondary` as its timer clears and
+///   `FXFinalBlowUp` as the crash destroys it (its `FXOnGroundDeath`, for
+///   a jet killed on the ground and destroyed at once, is not played);
+/// - `HelicopterSlowDeathBehavior`: the attached smoke as it begins,
+///   `FXBlade` at the blade bone as the blade flies off, `FXHitGround` and
+///   `FXFinalBlowUp` likewise.
+///
+/// An object first seen in a later state plays nothing for the states it
+/// has passed, but a door is only followed from its first sight.
+#[allow(clippy::too_many_arguments)]
+fn superweapon_effects(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    (index, rows): (usize, Rows),
+    seen: &mut SuperweaponSeen,
+    particles: &mut ParticleSystems,
+    scorches: &mut Scorches,
+    (queued, bone_calls): (&mut Vec<Queued>, &mut Vec<BoneCall>),
+) {
+    let o = &list.objects[index];
+    for m in &o.modules {
+        let ModuleKind::Behavior(b) = m.kind else {
+            continue;
+        };
+        match (&m.state, behavior_data(ctx, o.template, b)) {
+            (ModuleState::NeutronMissile(n), ModuleData::NeutronMissileUpdate(d)) => {
+                if n.is_launched && !seen.launched {
+                    seen.launched = true;
+                    if d.launch_fx.is_some() {
+                        queued.push((d.launch_fx, o.position, Some(rows), Some(index), None));
+                    }
+                }
+                if n.is_armed && !seen.armed {
+                    seen.armed = true;
+                    if d.ignition_fx.is_some() {
+                        queued.push((d.ignition_fx, o.position, Some(rows), Some(index), None));
+                    }
+                    if let Some(template) = neutron_exhaust(list, ctx, o.template, n.launcher)
+                        .and_then(|name| particles.find(name))
+                    {
+                        let sys = particles.create(template);
+                        particles.attach(sys, Attach::Object(o.id));
+                    }
+                }
+            }
+            (ModuleState::SlowDeath(s), ModuleData::NeutronMissileSlowDeath(d)) => {
+                let n = &s.neutron_missile;
+                if n.activation_frame != 0 && !seen.blast {
+                    seen.blast = true;
+                    let [x, y, _] = o.position;
+                    let ground = ctx.terrain.map_or(0.0, |t| t.ground_height(x, y));
+                    if d.fx_list.is_some() {
+                        queued.push((d.fx_list, [x, y, ground], None, None, None));
+                    }
+                }
+                if n.scorch_placed && !seen.blast_scorch {
+                    seen.blast_scorch = true;
+                    scorches.add(o.position, d.scorch_size, 0);
+                }
+            }
+            (ModuleState::MissileLauncher(s), ModuleData::MissileLauncherBuildingUpdate(d)) => {
+                let door = s.door_state;
+                if seen.door.is_some_and(|was| was != door) {
+                    let fx = match door {
+                        DoorState::Closed => d.closed_fx,
+                        DoorState::Opening => d.opening_fx,
+                        DoorState::Open => d.open_fx,
+                        DoorState::WaitingToClose => d.waiting_to_close_fx,
+                        DoorState::Closing => d.closing_fx,
+                    };
+                    if fx.is_some() {
+                        queued.push((fx, o.position, None, None, None));
+                    }
+                }
+                seen.door = Some(door);
+            }
+            (ModuleState::SlowDeath(s), ModuleData::JetSlowDeath(d)) => {
+                if s.flags & SLOW_DEATH_ACTIVATED == 0 {
+                    continue;
+                }
+                let jet = &s.jet;
+                let at = (o.position, Some(rows), Some(index), None);
+                if !seen.crash_begun {
+                    seen.crash_begun = true;
+                    // `beginSlowDeath`'s `m_fxInitialDeath`.
+                    if d.fx_initial_death.is_some() {
+                        queued.push((d.fx_initial_death, at.0, at.1, at.2, at.3));
+                    }
+                }
+                if jet.timer_on_ground_frame != 0 && seen.final_fx.is_none() {
+                    seen.final_fx = Some(d.fx_final_blow_up);
+                    if d.fx_hit_ground.is_some() {
+                        queued.push((d.fx_hit_ground, at.0, at.1, at.2, at.3));
+                    }
+                }
+                if jet.timer_death_frame != 0 {
+                    seen.jet_secondary_due = true;
+                } else if std::mem::take(&mut seen.jet_secondary_due) && d.fx_secondary.is_some() {
+                    queued.push((d.fx_secondary, at.0, at.1, at.2, at.3));
+                }
+            }
+            (ModuleState::SlowDeath(s), ModuleData::HelicopterSlowDeath(d)) => {
+                if s.flags & SLOW_DEATH_ACTIVATED == 0 {
+                    continue;
+                }
+                let copter = &s.helicopter;
+                if !seen.crash_begun {
+                    seen.crash_begun = true;
+                    bone_calls.push(BoneCall::HelicopterSmoke(index));
+                }
+                // The blade goes as its countdown reaches 0, in the air.
+                if copter.hit_ground_frame == 0 {
+                    if copter.blade_fly_off_frame > 0 {
+                        seen.blade_due = true;
+                    } else if std::mem::take(&mut seen.blade_due) {
+                        bone_calls.push(BoneCall::HelicopterBlade(index));
+                    }
+                }
+                if copter.hit_ground_frame != 0 && seen.final_fx.is_none() {
+                    seen.final_fx = Some(d.fx_final_blow_up);
+                    if d.fx_hit_ground.is_some() {
+                        queued.push((d.fx_hit_ground, o.position, Some(rows), Some(index), None));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// `Weapon::fireWeaponTemplate`'s `exhaustSysOverride` for a neutron
+/// missile: the `ProjectileExhaust` (for the launcher's veterancy) of the
+/// launcher's weapon that throws this missile's template.
+fn neutron_exhaust<'a>(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'a>,
+    missile_template: usize,
+    launcher: ObjectId,
+) -> Option<&'a [u8]> {
+    let launcher = &list.objects[list.find(launcher)?];
+    let name = &ctx.things.templates[missile_template].name;
+    launcher
+        .weapon_set
+        .weapons
+        .iter()
+        .flatten()
+        .filter_map(|w| ctx.weapons.get(w.template))
+        .find(|w| w.projectile_name.eq_ignore_ascii_case(name))
+        .and_then(|w| w.projectile_exhausts.get(launcher.veterancy_level))
+        .map(Vec::as_slice)
+        .filter(|name| !name.is_empty())
+}
+
 fn behavior_data<'a>(
     ctx: &NewObjectContext<'a>,
     template: usize,
@@ -1831,6 +2068,7 @@ impl Effects {
                 for l in &mut c.lasers {
                     l.client_update(ctx.frame);
                 }
+                self.uplink_pulse_fx(list, ctx, library, animator, (index, d), u, &mut c);
                 self.uplinks.insert(o.id, c);
                 break;
             }
@@ -1845,6 +2083,170 @@ impl Effects {
             let mut c = self.uplinks.remove(&id).expect("uplink");
             self.remove_uplink_effects(&mut c);
         }
+    }
+
+    /// `ParticleUplinkCannonUpdate::update`'s client calls, timed by the
+    /// logic's counters: each scorch mark the orbital beam makes
+    /// (`m_scorchMarksMade`) is a `SCORCH_1`..`SCORCH_4` scorch of the
+    /// beam's current radius times `ScorchMarkScalar` and a `GroundHitFX`
+    /// at the target; each refresh of the launch timer while firing
+    /// (`m_nextLaunchFXFrame`) is a `BeamLaunchFX` at the laser origin
+    /// (the fire bone, else the object). A cannon first seen mid-fire
+    /// starts counting from there.
+    #[allow(clippy::too_many_arguments)]
+    fn uplink_pulse_fx(
+        &mut self,
+        list: &ObjectList,
+        ctx: &NewObjectContext<'_>,
+        library: &ModelLibrary,
+        animator: &Animator,
+        (index, d): (usize, &ParticleUplinkCannonUpdateModuleData),
+        u: &iron_dunes_logic::particle_uplink::Uplink,
+        c: &mut UplinkClient,
+    ) {
+        let made = u.scorch_marks_made;
+        let new_marks = match c.scorch_marks_made {
+            // The count restarts at each firing.
+            Some(seen) if made < seen => made,
+            Some(seen) => made - seen,
+            None => 0,
+        };
+        c.scorch_marks_made = Some(made);
+        if new_marks > 0 {
+            let radius = ctx
+                .things
+                .find_index(&d.particle_beam_laser_name)
+                .and_then(|t| laser_data(ctx, t))
+                .map_or(0.0, |(_, draw)| draw.outer_beam_width * 0.5)
+                * u.laser_width_scalar
+                * d.scorch_mark_scalar;
+            let at = u.current_target_position;
+            for _ in 0..new_marks.min(MAX_PULSES_A_DRAW) {
+                let kind = self.particles.rng.int(0, 3);
+                self.scorches.add(at, radius, kind);
+                self.do_fx(
+                    list,
+                    ctx,
+                    library,
+                    animator,
+                    d.ground_hit_fx,
+                    (at, None),
+                    None,
+                    0,
+                );
+            }
+        }
+        let launch = u.next_launch_fx_frame;
+        let refreshed = c.launch_fx_frame.is_some_and(|f| f != launch);
+        c.launch_fx_frame = Some(launch);
+        if refreshed && u.status == UplinkStatus::Firing {
+            let origin = c.up.map_or(list.objects[index].position, |up| up.1);
+            self.do_fx(
+                list,
+                ctx,
+                library,
+                animator,
+                d.beam_launch_fx,
+                (origin, None),
+                None,
+                0,
+            );
+        }
+    }
+
+    /// A helicopter crash's client calls at its model's pristine bones
+    /// (`getPristineBonePositions` from index 0: the bone itself; a
+    /// missing bone leaves the position given unchanged).
+    fn bone_call(
+        &mut self,
+        list: &ObjectList,
+        ctx: &NewObjectContext<'_>,
+        library: &ModelLibrary,
+        animator: &Animator,
+        call: BoneCall,
+        queued: &mut Vec<Queued>,
+    ) {
+        let (BoneCall::HelicopterSmoke(index) | BoneCall::HelicopterBlade(index)) = call;
+        let o = &list.objects[index];
+        let Some(d) = o.modules.iter().find_map(|m| match m.kind {
+            ModuleKind::Behavior(b) => match behavior_data(ctx, o.template, b) {
+                ModuleData::HelicopterSlowDeath(d) => Some(d),
+                _ => None,
+            },
+            ModuleKind::Helper(_) => None,
+        }) else {
+            return;
+        };
+        let rows = object_rows(list, index);
+        match call {
+            BoneCall::HelicopterSmoke(_) => {
+                let Some(template) = self.particles.find(&d.attach_particle_system) else {
+                    return;
+                };
+                let local = if d.attach_particle_bone.is_empty() {
+                    let l = d.attach_particle_loc;
+                    [l.x, l.y, l.z]
+                } else {
+                    // Unchanged (the origin) when the bone is missing.
+                    let bone = &d.attach_particle_bone;
+                    self.pristine_bone_local(list, ctx, library, animator, index, bone)
+                        .unwrap_or([0.0; 3])
+                };
+                let sys = self.particles.create(template);
+                self.particles.set_position(sys, local);
+                self.particles.attach(sys, Attach::Object(o.id));
+            }
+            BoneCall::HelicopterBlade(_) => {
+                // A missing bone leaves the copter's world position, which
+                // is then converted as if local.
+                let p = self
+                    .pristine_bone_local(list, ctx, library, animator, index, &d.blade_bone)
+                    .unwrap_or(o.position);
+                let world = [0, 1, 2].map(|r| {
+                    rows[r][0] * p[0] + rows[r][1] * p[1] + rows[r][2] * p[2] + rows[r][3]
+                });
+                if d.fx_blade.is_some() {
+                    queued.push((d.fx_blade, world, None, None, None));
+                }
+            }
+        }
+    }
+
+    /// The object's shown model's pristine (unanimated) bone `name`, in
+    /// the object's space.
+    fn pristine_bone_local(
+        &mut self,
+        list: &ObjectList,
+        ctx: &NewObjectContext<'_>,
+        library: &ModelLibrary,
+        animator: &Animator,
+        index: usize,
+        name: &[u8],
+    ) -> Option<[f32; 3]> {
+        let o = &list.objects[index];
+        let anim = animator.object(o.id)?;
+        let (module, model, state) =
+            anim.modules
+                .iter()
+                .enumerate()
+                .find_map(|(i, m)| match (m.shown, m.state) {
+                    (Shown::Model(model), Some(state)) => Some((i, model, state)),
+                    _ => None,
+                })?;
+        let root = model_root(list, ctx, library, index, module, state);
+        let skeleton = library.skeleton(model);
+        let bone = skeleton.bone(name)?;
+        let mut bones = std::mem::take(&mut self.bones);
+        bones.clear();
+        skeleton.pose(&root, None, &[], &mut bones);
+        let world = bones.get(bone).map(|m| [m[0][3], m[1][3], m[2][3]]);
+        self.bones = bones;
+        // Back through the object's rotation and position.
+        let rows = object_rows(list, index);
+        world.map(|w| {
+            let d = [0, 1, 2].map(|i| w[i] - rows[i][3]);
+            [0, 1, 2].map(|c| rows[0][c] * d[0] + rows[1][c] * d[1] + rows[2][c] * d[2])
+        })
     }
 
     /// `removeAllEffects`: the node, connector and base flares and the
@@ -2012,7 +2414,9 @@ impl Effects {
         intensity: Intensity,
     ) {
         if c.up.is_none() {
-            let mut up = ([0.0; 3], [0.0; 3]);
+            // `m_laserOriginPosition` starts at the object
+            // (`onObjectCreated`).
+            let mut up = ([0.0; 3], list.objects[index].position);
             if !d.connector_bone_name.is_empty() {
                 let at = |e: &mut Self, name: &[u8]| {
                     e.posed_bone(list, ctx, library, animator, index, name)
@@ -2190,6 +2594,10 @@ struct UplinkClient {
     systems: Vec<u32>,
     /// The connector beams and the ground-to-orbit beam.
     lasers: Vec<Laser>,
+    /// The logic's `m_scorchMarksMade` when last seen.
+    scorch_marks_made: Option<u32>,
+    /// The logic's `m_nextLaunchFXFrame` when last seen.
+    launch_fx_frame: Option<u32>,
 }
 
 /// The template's first `TransitionDamageFX` slot `pick` finds.

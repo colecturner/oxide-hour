@@ -2053,6 +2053,12 @@ impl PlayScene {
         &self.animator
     }
 
+    /// The client's effects, for the tests.
+    #[cfg(test)]
+    pub(crate) fn effects(&self) -> &Effects {
+        &self.effects
+    }
+
     /// Each drawable's terrain tracks, by object and draw module.
     pub(crate) fn tracks(
         &self,
