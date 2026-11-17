@@ -5,6 +5,8 @@ use iron_dunes_data::GameData;
 use iron_dunes_formats::ini::LoadType;
 use iron_dunes_logic::body::{self, BodyGlobals};
 use iron_dunes_logic::destroy::process_destroy_list;
+use iron_dunes_logic::frame::update_objects;
+use iron_dunes_logic::fx_events::{FxCause, FxEvent};
 use iron_dunes_logic::minefield::MinefieldGlobals;
 use iron_dunes_logic::module::ModuleState;
 use iron_dunes_logic::object::{
@@ -20,6 +22,16 @@ use iron_dunes_map::height_map::WorldHeightMap;
 use iron_dunes_map::sides::SidesList;
 
 const OBJECTS: &str = "\
+FXList FX_Fall
+  ViewShake
+    Type = SUBTLE
+  End
+End
+FXList FX_Bounce
+  ViewShake
+    Type = SUBTLE
+  End
+End
 PlayerTemplate FactionCivilian
   Side = Civilian
 End
@@ -74,6 +86,8 @@ Object TreeStartTopples
     KillWhenStartToppling = No
     KillWhenFinishedToppling = Yes
     StumpName = Stump
+    ToppleFX = FX_Fall
+    BounceFX = FX_Bounce
   End
 End
 Object Stump
@@ -266,5 +280,53 @@ fn without_kill_when_start_toppling_the_crusher_starts_the_fall() {
         assert!((topple(list, tree).angular_acceleration - 0.1).abs() < 1e-6);
         // The tree leaves a stump where it stood.
         assert_eq!(list.objects.len(), objects + 1);
+    });
+}
+
+/// The topple FX the frame recorded for the client, by name.
+fn topple_fx(list: &ObjectList, ctx: &NewObjectContext<'_>) -> Vec<Vec<u8>> {
+    list.fx_events
+        .iter()
+        .filter_map(|e| match e {
+            FxEvent::Fx {
+                fx,
+                cause: FxCause::Topple,
+                ..
+            } => Some(ctx.name_keys.key_to_name(*fx).expect("a name").to_vec()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_fall_records_its_topple_fx_and_a_fast_bounce_its_bounce_fx() {
+    with_game(|list, ctx| {
+        let (_, tree) = crusher_and_tree(list, ctx, b"TreeStartTopples");
+
+        // `applyTopplingForce`: `doFXObj(m_toppleFX)` once, at the start.
+        partition::update(list, ctx).unwrap();
+        assert_eq!(topple_fx(list, ctx), vec![b"FX_Fall".to_vec()]);
+
+        // `update`: a bounce at the limit fast enough (at least 0.03 after
+        // it) plays `m_bounceFX`; a slower one bounces silently, and no
+        // other frame plays any.
+        let (mut loud, mut quiet) = (0, 0);
+        for _ in 0..200 {
+            let before = topple(list, tree).angular_velocity;
+            update_objects(list, ctx).unwrap();
+            let after = topple(list, tree).angular_velocity;
+            let fx = topple_fx(list, ctx);
+            if before > 0.0 && after.abs() >= 0.03 && after < 0.0 {
+                assert_eq!(fx, vec![b"FX_Bounce".to_vec()]);
+                loud += 1;
+            } else {
+                assert!(fx.is_empty(), "no FX: {fx:?} at {before} -> {after}");
+                quiet += usize::from(before > 0.0 && after < 0.0);
+            }
+            if topple(list, tree).state == ToppleState::Down {
+                break;
+            }
+        }
+        assert!(loud > 0, "loud {loud}, quiet {quiet}");
     });
 }

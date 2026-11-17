@@ -25,6 +25,9 @@ pub enum FxCause {
     /// `StructureCollapseUpdate::doPhaseStuff` for an `SCPHASE_*` index
     /// (`INITIAL`, `DELAY`, `BURST`, `FINAL`).
     StructureCollapse { phase: usize },
+    /// `ToppleUpdate`'s `ToppleFX` as it starts to fall
+    /// (`applyTopplingForce`), or its `BounceFX` on a bounce (`update`).
+    Topple,
 }
 
 /// One call the logic made toward the client.

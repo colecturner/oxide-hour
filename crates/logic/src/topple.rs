@@ -7,6 +7,7 @@
 
 use crate::art::{condition_bit, object_transform};
 use crate::body::{attempt_damage, DamageInfo};
+use crate::fx_events::FxCause;
 use crate::object::{
     new_object, set_orientation, set_position, set_transform_matrix, NewObjectContext, ObjectId,
     ObjectList,
@@ -159,6 +160,9 @@ pub(crate) fn topple_object(
     t.num_angle_delta_x = num;
     t.angle_delta_x = (desired_angle_x - cur_angle_x) / num as f32;
     list.objects[object].module_conditions |= condition_bit("TOPPLED");
+    // `FXList::doFXObj(d->m_toppleFX, getObject())`: the client's.
+    let topple_fx = d.topple_fx;
+    crate::fx_events::record_fx_obj(list, ctx, topple_fx, FxCause::Topple, object, 0);
     if !d.stump_name.is_empty() {
         let Some(template) = ctx.things.find_index(&d.stump_name) else {
             return Err(io::Error::new(
@@ -241,7 +245,10 @@ pub(crate) fn update(
     data: &ToppleUpdateModuleData,
 ) -> io::Result<u32> {
     const VELOCITY_BOUNCE_LIMIT: f32 = 0.01;
+    // Slower than this, a bounce plays no FX.
+    const VELOCITY_BOUNCE_SOUND_LIMIT: f32 = 0.03;
     const TOPPLE_OPTIONS_NO_BOUNCE: u32 = 1;
+    const TOPPLE_OPTIONS_NO_FX: u32 = 2;
     let t = topple(list, object, module).clone();
     if t.state != ToppleState::Falling {
         return Ok(UPDATE_SLEEP_FOREVER);
@@ -285,6 +292,12 @@ pub(crate) fn update(
                     death_by_toppling(list, ctx, stump)?;
                 }
             }
+        } else if t.angular_velocity.abs() >= VELOCITY_BOUNCE_SOUND_LIMIT
+            && t.options & TOPPLE_OPTIONS_NO_FX == 0
+        {
+            // A bounce fast enough for its FX: `FXList::doFXObj(
+            // d->m_bounceFX, obj)`, the client's.
+            crate::fx_events::record_fx_obj(list, ctx, data.bounce_fx, FxCause::Topple, object, 0);
         }
     } else {
         t.angular_velocity += t.angular_acceleration;

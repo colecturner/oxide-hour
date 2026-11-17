@@ -227,6 +227,19 @@ struct Tracked {
     superweapon: SuperweaponSeen,
 }
 
+/// `BoneFXUpdate`'s particle system slots, the client's half of the
+/// module: the logic keeps the FX list and OCL timers, while these
+/// (`m_nextParticleSystemFrame`) draw their delays from the client stream
+/// (`gameClientDelay`). They start with the module's first update and
+/// restart with each body damage state, which also kills the systems made
+/// (`killRunningParticleSystems`, `m_particleSystemIDs`).
+#[derive(Debug, Clone)]
+struct BoneFxClient {
+    body_state: usize,
+    next: [i32; iron_dunes_data::module::BONE_FX_MAX_BONES],
+    systems: Vec<u32>,
+}
+
 /// The state `ActiveBody`'s calls to `updateBodyParticleSystems` follow,
 /// as last seen, and the systems the last call made.
 #[derive(Debug, Clone, Default)]
@@ -383,6 +396,8 @@ pub struct Effects {
     /// The W3D particle emitters drawables show.
     pub w3d: crate::w3d_particles::W3dEmitters,
     tracked: HashMap<ObjectId, Tracked>,
+    /// Each `BoneFXUpdate`'s particle system slots, by object.
+    bone_fx: HashMap<ObjectId, BoneFxClient>,
     tick: u32,
     bones: Vec<Rows>,
     /// Effects played, for the closing line.
@@ -450,6 +465,7 @@ impl Effects {
             particles: ParticleSystems::new(templates),
             w3d: crate::w3d_particles::W3dEmitters::new(),
             tracked: HashMap::new(),
+            bone_fx: HashMap::new(),
             tick: 0,
             bones: Vec::new(),
             played: 0,
@@ -1240,7 +1256,10 @@ impl Effects {
                 const SIZE_CAP: f32 = 2.0;
                 let obscured = self.particles.obscured.contains(&o.id);
                 // `setFullyObscuredByShroud`: the emitters go while the
-                // drawable is fully shrouded and come back after.
+                // drawable is fully shrouded (`tossEmitters`), and come
+                // back as it leaves the shroud (`createEmitters`), drawn or
+                // not. A new system runs, so all three emit until a draw
+                // in the view sets them (`enableEmitters`).
                 if obscured != entry.tires_obscured {
                     entry.tires_obscured = obscured;
                     if obscured {
@@ -1249,6 +1268,33 @@ impl Effects {
                                 if let Some(id) = s.take() {
                                     self.particles.attach(id, Attach::None);
                                     self.particles.destroy(id);
+                                }
+                            }
+                        }
+                    } else if !hidden {
+                        for module in 0..anim.modules.len() {
+                            let Some(t) = library.tire_data(template, module) else {
+                                continue;
+                            };
+                            let slot = match entry.tires.iter().position(|(m, _)| *m == module) {
+                                Some(i) => i,
+                                None => {
+                                    entry.tires.push((module, [None; 3]));
+                                    entry.tires.len() - 1
+                                }
+                            };
+                            let names = [
+                                &t.dust_effect_name,
+                                &t.dirt_effect_name,
+                                &t.powerslide_effect_name,
+                            ];
+                            for (s, name) in entry.tires[slot].1.iter_mut().zip(names) {
+                                if s.is_none() {
+                                    if let Some(template) = self.particles.find(name) {
+                                        let id = self.particles.create(template);
+                                        self.particles.attach(id, Attach::Object(o.id));
+                                        *s = Some(id);
+                                    }
                                 }
                             }
                         }
@@ -1340,6 +1386,7 @@ impl Effects {
         for index in body_calls {
             self.update_body_particle_systems(list, ctx, index);
         }
+        self.bone_fx_particles(list, ctx, library, animator);
         // Objects gone since the last frame.
         let gone: Vec<ObjectId> = self
             .tracked
@@ -1368,6 +1415,15 @@ impl Effects {
                 }
             }
             self.damage_fx_throttle.remove(&id);
+            // `~BoneFXUpdate`'s `killRunningParticleSystems`.
+            for s in self
+                .bone_fx
+                .remove(&id)
+                .map(|b| b.systems)
+                .unwrap_or_default()
+            {
+                self.particles.destroy(s);
+            }
             // `ActiveBody::onDelete`'s `deleteAllParticleSystems`.
             for &s in &t.body.systems {
                 self.particles.destroy(s);
@@ -2295,6 +2351,111 @@ fn is_contact_weapon(attack_range: f32) -> bool {
 }
 
 impl Effects {
+    /// `BoneFXUpdate::update`'s particle system slots, each logic frame:
+    /// once the logic's module has made its first update (`initTimes`),
+    /// each slot that names a bone starts its timer on the client stream,
+    /// and a body damage state change kills the systems and restarts them
+    /// (`changeBodyDamageState`). A due slot (`doParticleSystemAtBone`),
+    /// if the last damage's type allows, makes its system at the bone of
+    /// the pristine model (the object's origin when the model lacks it, as
+    /// retail's position stays zero), attached to the object and stopped
+    /// while the drawable is hidden; it plays again after its delay unless
+    /// it plays only once.
+    fn bone_fx_particles(
+        &mut self,
+        list: &ObjectList,
+        ctx: &NewObjectContext<'_>,
+        library: &ModelLibrary,
+        animator: &Animator,
+    ) {
+        use iron_dunes_data::module::BONE_FX_MAX_BONES;
+        let now = ctx.frame as i32;
+        let mut slots = std::mem::take(&mut self.bone_fx);
+        for &index in &list.registered {
+            let o = &list.objects[index];
+            if o.status & OBJECT_STATUS_DESTROYED != 0 {
+                continue;
+            }
+            let Some(state) = o.modules.iter().find_map(|m| match &m.state {
+                ModuleState::BoneFx(s) => Some(s),
+                _ => None,
+            }) else {
+                continue;
+            };
+            // `initTimes` runs on the module's first update.
+            if !state.active {
+                continue;
+            }
+            let Some(data) = ctx.things.templates[o.template]
+                .behavior_modules
+                .iter()
+                .find_map(|n| match &ctx.things.module_data[n.data].data {
+                    ModuleData::BoneFXUpdate(d) => Some(d),
+                    _ => None,
+                })
+            else {
+                continue;
+            };
+            let s = state.body_state;
+            let rng = &mut self.particles.rng;
+            let init = |rng: &mut crate::particles::Rng| {
+                std::array::from_fn(|i| {
+                    let info = &data.particle_system[s][i];
+                    if info.bone_name.is_empty() {
+                        -1
+                    } else {
+                        now + rng.real(info.delay.low, info.delay.high) as i32
+                    }
+                })
+            };
+            let entry = slots.entry(o.id).or_insert_with(|| BoneFxClient {
+                body_state: s,
+                next: init(rng),
+                systems: Vec::new(),
+            });
+            if entry.body_state != s {
+                entry.body_state = s;
+                for sys in entry.systems.drain(..) {
+                    self.particles.destroy(sys);
+                }
+                entry.next = init(&mut self.particles.rng);
+            }
+            let (_, last_damage_type) = body_damage(o);
+            let gated =
+                o.body.is_some() && data.damage_particle_types & (1u64 << last_damage_type) == 0;
+            let hidden = o.contained_by.is_some();
+            for i in 0..BONE_FX_MAX_BONES {
+                let next = entry.next[i];
+                if next == -1 || next > now {
+                    continue;
+                }
+                let info = &data.particle_system[s][i];
+                entry.next[i] = if info.only_once {
+                    -1
+                } else {
+                    now + self.particles.rng.real(info.delay.low, info.delay.high) as i32
+                };
+                if gated {
+                    continue;
+                }
+                let Some(template) = self.particles.find(&info.effect) else {
+                    continue;
+                };
+                let local = self
+                    .pristine_bone_local(list, ctx, library, animator, index, &info.bone_name)
+                    .unwrap_or([0.0; 3]);
+                let sys = self.particles.create(template);
+                self.particles.set_position(sys, local);
+                self.particles.attach(sys, Attach::Object(o.id));
+                if hidden {
+                    self.particles.set_stopped(sys, true);
+                }
+                entry.systems.push(sys);
+            }
+        }
+        self.bone_fx = slots;
+    }
+
     /// `ActiveBody::updateBodyParticleSystems`: the body's automatic
     /// systems go (`deleteAllParticleSystems`) and new ones are made for
     /// the drawable's present state. Aflame, each kind moves up a size
