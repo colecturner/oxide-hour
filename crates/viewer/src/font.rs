@@ -145,6 +145,7 @@ fn charset() -> impl Iterator<Item = char> {
 fn system_font(family: &str) -> Option<String> {
     let file = match family {
         "Arial" => "arial.ttf",
+        "Times New Roman" => "times.ttf",
         _ => "segoeui.ttf",
     };
     let windir = std::env::var_os("WINDIR").unwrap_or_else(|| "C:\\Windows".into());
@@ -287,17 +288,34 @@ fn build(path: String, bytes: Vec<u8>) -> Option<Atlas> {
 pub fn atlas() -> Option<&'static Atlas> {
     static ATLAS: OnceLock<Option<Atlas>> = OnceLock::new();
     ATLAS
-        .get_or_init(|| {
-            if std::env::var_os("IRON_DUNES_BITMAP_FONT").is_some() {
-                return None;
-            }
-            let path = system_font("Arial").or_else(|| system_font("sans-serif"))?;
-            let bytes = std::fs::read(&path).ok()?;
-            let atlas = build(path, bytes);
-            if let Some(a) = &atlas {
-                eprintln!("font: {} ({}x{} atlas)", a.path, a.width, a.height);
-            }
-            atlas
-        })
+        .get_or_init(|| load(&["Arial", "sans-serif"]))
         .as_ref()
+}
+
+/// The texture id of [`serif_atlas`].
+pub const SERIF_FONT_TEXTURE: u32 = 0xFFFF_0002;
+
+/// `Language.ini`'s `DefaultDisplayStringFont` ("Times New Roman" 12),
+/// the font of a display string that sets none (`addFloatingText`'s):
+/// fontconfig's match for it (Liberation Serif, metric-compatible, where
+/// the Microsoft face is missing), made at first use.
+pub fn serif_atlas() -> Option<&'static Atlas> {
+    static ATLAS: OnceLock<Option<Atlas>> = OnceLock::new();
+    ATLAS
+        .get_or_init(|| load(&["Times New Roman", "serif"]))
+        .as_ref()
+}
+
+/// The first family's system font, as an atlas.
+fn load(families: &[&str]) -> Option<Atlas> {
+    if std::env::var_os("IRON_DUNES_BITMAP_FONT").is_some() {
+        return None;
+    }
+    let path = families.iter().find_map(|f| system_font(f))?;
+    let bytes = std::fs::read(&path).ok()?;
+    let atlas = build(path, bytes);
+    if let Some(a) = &atlas {
+        eprintln!("font: {} ({}x{} atlas)", a.path, a.width, a.height);
+    }
+    atlas
 }

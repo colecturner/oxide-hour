@@ -670,6 +670,16 @@ impl Hud {
                 },
             );
         }
+        if let Some(atlas) = crate::font::serif_atlas() {
+            hud.add_texture(
+                crate::font::SERIF_FONT_TEXTURE,
+                &HudTexture {
+                    width: atlas.width,
+                    height: atlas.height,
+                    rgba: atlas.rgba.clone(),
+                },
+            );
+        }
         hud
     }
 

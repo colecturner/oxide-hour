@@ -60,6 +60,9 @@ pub struct WorldLabel {
     /// the screen's width.
     pub points: u32,
     pub adjusted: bool,
+    /// Set in the default display string font, Times New Roman
+    /// ([`crate::font::serif_atlas`]), instead of Arial.
+    pub serif: bool,
 }
 
 impl FloatingTexts {
@@ -138,9 +141,13 @@ impl FloatingTexts {
                 colour: argb(f.color),
                 rise: f.frame_count as f32 * FLOATING_TEXT_MOVE_UP_SPEED,
                 needs_view: true,
-                // `addFloatingText`: `winFindFont("Arial", 8, FALSE)`.
-                points: 8,
+                // `addFloatingText` sets no font, so the display string
+                // keeps `newDisplayString`'s default: `Language.ini`'s
+                // `DefaultDisplayStringFont`, "Times New Roman" 12, not
+                // adjusted. (Arial 8 is `DEBUG_addFloatingText`'s.)
+                points: 12,
                 adjusted: false,
+                serif: true,
             });
         }
     }
@@ -187,6 +194,7 @@ pub fn construct_labels(
             // through `adjustFontSize`.
             points: 10,
             adjusted: true,
+            serif: false,
         });
     }
 }
@@ -231,12 +239,26 @@ pub fn draw_labels(
         };
         // `Create_GDI_Font`: `-MulDiv(points, 96, 72)` pixels per em.
         let em = ((points * 96 + 36) / 72) as f32;
-        if let Some(face) = crate::font::atlas().and_then(|f| f.face_at(em)) {
+        let (atlas, texture) = if l.serif {
+            (crate::font::serif_atlas(), crate::font::SERIF_FONT_TEXTURE)
+        } else {
+            (crate::font::atlas(), crate::font::FONT_TEXTURE)
+        };
+        if let Some((atlas, face)) = atlas.and_then(|f| Some((f, f.face_at(em)?))) {
             // `DisplayString::draw`: the string's cell from its top left,
             // the drop shadow a pixel down and right first.
             let x = px[0] - (cell_width(face, &l.text) / 2.0).trunc();
-            draw_cell(frame, face, x + 1.0, y + 1.0, &l.text, [0.0, 0.0, 0.0, a]);
-            draw_cell(frame, face, x, y, &l.text, l.colour);
+            let shadow = [0.0, 0.0, 0.0, a];
+            draw_cell(
+                frame,
+                (atlas, texture),
+                face,
+                x + 1.0,
+                y + 1.0,
+                &l.text,
+                shadow,
+            );
+            draw_cell(frame, (atlas, texture), face, x, y, &l.text, l.colour);
             continue;
         }
         let x = px[0] - (HudFrame::text_width(&l.text, TEXT_SCALE) / 2.0).trunc();
@@ -261,15 +283,13 @@ fn glyph(face: &crate::font::Face, c: char) -> Option<&crate::font::Glyph> {
 /// baseline the font's ascent below the cell's top.
 fn draw_cell(
     frame: &mut HudFrame,
+    (atlas, texture): (&crate::font::Atlas, u32),
     face: &crate::font::Face,
     x: f32,
     y: f32,
     text: &str,
     colour: [f32; 4],
 ) {
-    let Some(atlas) = crate::font::atlas() else {
-        return;
-    };
     let (aw, ah) = (atlas.width as f32, atlas.height as f32);
     let baseline = y.round() + face.ascent;
     let mut pen = x.round();
@@ -280,7 +300,7 @@ fn draw_cell(
         if g.rect[2] > 0 {
             let [gx, gy, gw, gh] = g.rect.map(|v| v as f32);
             frame.screen_quad(
-                crate::font::FONT_TEXTURE,
+                texture,
                 [
                     pen + g.offset[0].floor(),
                     baseline + g.offset[1].floor(),
@@ -324,5 +344,24 @@ mod tests {
         }
         // 255 is gone seven tens of frames past the timeout, at most.
         assert!((80..=90).contains(&frames), "{frames}");
+    }
+
+    /// `addFloatingText` sets no font: its display string keeps the
+    /// default, `DefaultDisplayStringFont` (Times New Roman 12, not
+    /// adjusted), not `DEBUG_addFloatingText`'s Arial 8.
+    #[test]
+    fn floating_text_is_in_the_default_display_string_font() {
+        let mut t = FloatingTexts::new(None);
+        t.list.push(Floating {
+            text: "$20".into(),
+            at: [0.0; 3],
+            color: 0xff43_68fe,
+            frame_count: 0,
+            frame_timeout: 10,
+        });
+        let mut labels = Vec::new();
+        t.labels(&mut labels);
+        let l = &labels[0];
+        assert_eq!((l.points, l.adjusted, l.serif), (12, false, true));
     }
 }
