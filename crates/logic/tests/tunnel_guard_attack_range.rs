@@ -121,6 +121,34 @@ Object Guard
   GeometryMajorRadius = 4
   GeometryHeight = 8
 End
+Locomotor Walk
+  Surfaces = GROUND
+  Speed = 30
+  TurnRate = 360
+  Acceleration = 100
+  Braking = 100
+  Appearance = TWO_LEGS
+End
+Object Walker
+  KindOf = INFANTRY SELECTABLE
+  WeaponSet
+    Weapon = PRIMARY Rifle
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 10
+  End
+  Locomotor = SET_NORMAL Walk
+  TransportSlotCount = 1
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 4
+  GeometryHeight = 8
+End
 ";
 
 fn with_game<F>(f: F)
@@ -389,6 +417,86 @@ fn a_tunnel_guard_told_of_a_crate_goes_through_its_crate_state() {
         let rate = ctx.ai_data.guard_enemy_scan_rate;
         assert!(next >= scan && next <= scan + rate, "{scan} {next} {rate}");
         assert_ne!(next, scan + rate, "idle was not entered anew");
+    });
+}
+
+/// `StateMachine::updateStateMachine` (`ea-StateMachine.cpp:446-455`): an
+/// update that changed the current state has its sleep ignored, so the new
+/// state runs on the next frame. An idle guard told of a crate returns
+/// `STATE_SLEEP` after `setState(..._GET_CRATE)` (`AIGuard.cpp:730-734`,
+/// `AITNGuard.cpp:700-704`); out in the open, the crate state goes back to
+/// the return, which must walk at once, not after the idle scan's sleep.
+/// Crafted h1-toxin-scud-3v3: the Demolition AI's quad cannon, idle by a
+/// tunnel after its kill made a crate, set out for the tunnel at 19552.
+#[test]
+fn an_idle_guard_sent_back_by_its_crate_does_not_sleep() {
+    use iron_dunes_logic::ai::guard::ai_guard;
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::{
+        AiStateId, CommandSource, GuardMode, GuardStage, GuardTarget, ModuleState,
+    };
+    with_game(|list, ctx, _human, computer| {
+        let theirs = ctx.players.players[computer].default_team.unwrap();
+        spawn(list, ctx, b"Tunnel", theirs, [300.0, 300.0, 0.0]);
+        let tunnel_guard = spawn(list, ctx, b"Walker", theirs, [200.0, 200.0, 0.0]);
+        let guard = spawn(list, ctx, b"Walker", theirs, [100.0, 300.0, 0.0]);
+        let module = pathfind::ai_module(list, tunnel_guard).unwrap();
+        iron_dunes_logic::ai::tunnel_guard::ai_guard_tunnel_network(
+            list,
+            ctx,
+            tunnel_guard,
+            module,
+            GuardMode::Normal,
+            CommandSource::Script,
+        )
+        .unwrap();
+        let module = pathfind::ai_module(list, guard).unwrap();
+        ai_guard(
+            list,
+            ctx,
+            guard,
+            module,
+            GuardTarget::Position([150.0, 350.0, 0.0]),
+            GuardMode::Normal,
+            CommandSource::Script,
+        )
+        .unwrap();
+        // A frame for the new units to start their updates; then both idle
+        // where they stand, their scans due, a crate made.
+        update_objects(list, ctx).unwrap();
+        let now = ctx.frame;
+        for unit in [tunnel_guard, guard] {
+            let module = pathfind::ai_module(list, unit).unwrap();
+            let ModuleState::Ai(ai) = &mut list.objects[unit].modules[module].state else {
+                unreachable!("an AI module");
+            };
+            ai.crate_created = 12345;
+            let machine = ai.machine.as_mut().unwrap();
+            machine.sleep_till = 0;
+            let AiStateId::Guard(g) = &mut machine.state else {
+                panic!("not guarding");
+            };
+            g.stage = GuardStage::Idle;
+            g.next_scan_time = now;
+        }
+        let at = |list: &ObjectList| [tunnel_guard, guard].map(|unit| list.objects[unit].position);
+        update_objects(list, ctx).unwrap();
+        for unit in [tunnel_guard, guard] {
+            let machine = ai_state(list, unit).machine.as_ref().unwrap();
+            let AiStateId::Guard(g) = &machine.state else {
+                panic!("not guarding");
+            };
+            assert_eq!(g.stage, GuardStage::Return, "{unit}");
+            assert_eq!(machine.sleep_till, 0, "{unit} slept after its crate");
+        }
+        let start = at(list);
+        for _ in 0..5 {
+            update_objects(list, ctx).unwrap();
+        }
+        let end = at(list);
+        for i in 0..2 {
+            assert_ne!(start[i], end[i], "unit {i} did not set out");
+        }
     });
 }
 

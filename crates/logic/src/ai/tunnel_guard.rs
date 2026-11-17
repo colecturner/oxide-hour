@@ -544,13 +544,16 @@ fn update_stage(
             // scan time, drawn again if it was entered anew.
             if super::ai(list, object, module).crate_created != INVALID_ID {
                 set_stage(list, ctx, object, module, GuardStage::GetCrate)?;
+                // `updateStateMachine` ignores a sleep from an update that
+                // changed the current state and continues instead, so the
+                // new state runs at once (`ea-StateMachine.cpp:446-455`).
+                // Back in this idle state, the sleep stands, to its newly
+                // drawn scan time.
                 let state = guard(list, object, module);
-                let next = if state.stage == GuardStage::Idle {
-                    state.next_scan_time
-                } else {
-                    next
-                };
-                return Ok(Status::Sleep(next.saturating_sub(now)));
+                if state.stage != GuardStage::Idle {
+                    return Ok(Status::Step(Step::Continue));
+                }
+                return Ok(Status::Sleep(state.next_scan_time.saturating_sub(now)));
             }
             if look_for_inner_target(list, ctx, object, module)? {
                 let nemesis = guard(list, object, module).nemesis;
