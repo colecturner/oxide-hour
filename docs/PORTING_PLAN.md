@@ -113,8 +113,14 @@ other, hedging a copy that stays unacked through the router), is in as an
 opt-in for three or four players and off by default: over a VPN it takes
 p95 command latency from about 530 ms to 400-430 ms, but on lossy links it
 stalls more than the star (four players on the `bad` link: 4.2 s against
-1.2 s in a 9000-frame game), because each lossy peer sends N-1 streams
-rather than one.
+1.2 s in a 9000-frame game). Its run-ahead, timed over one hop, is 6-7
+frames shorter than the star's two-hop one, and the `bad` link's 600 ms
+dropouts outlast it; it trades lower latency for those stalls. With the
+mesh off, the matrix matches main within run-to-run noise (an A/A run of
+main against itself varies stalls by 2-3x on lossy rows). Stage 8's ack
+bitmap is not pursued: Enhanced already resends every command unacked for
+30 ms in each frame's packet, so a lost packet is recovered within a frame,
+and no retransmit scheme crosses a dropout.
 
 Method for one divergence:
 

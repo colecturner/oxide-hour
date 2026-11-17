@@ -352,7 +352,7 @@ Iron Dunes the game plays the Enhanced network profile; otherwise it plays
 retail's. Enhanced keeps the game's commands and simulation identical and
 changes network timing and recovery: it sets the run-ahead from measured round trips rather than the worst latency
 (on a LAN of two a command takes about 130 ms instead of 230 ms, and about
-150-200 ms with four to eight players), can send each command straight to every other player instead of through
+165-200 ms with three or four players and 300 ms with eight), can send each command straight to every other player instead of through
 the packet router (an opt-in mesh for three or four players, `lan-soak
 --mesh`: over a VPN about 400 ms instead of 500 ms, but more stalls on a
 lossy link, so it is off by default), slows only the peer
