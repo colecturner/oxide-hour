@@ -10619,6 +10619,22 @@ validation are not ported.
      `a_subnormal_forward_speed_survives_the_square` covers it.
      y3-urban-inf-2v2: first mismatch 17559 -> 20508.
 
+377. The Enhanced run-ahead floor is 3 frames, and a short round trip's
+     allowance shrinks with it.
+     Enhanced covered the measured crossing (half the router's figure:
+     the relayed frame-info round trip) plus two 16-ms send intervals
+     and two frames, from a floor of 6, so a LAN game ran at 6 frames
+     (230 ms per command). The measured round trip already holds both
+     ends' send intervals, so the allowance is now the smaller of that
+     and three quarters of the crossing again (at least a frame), from a
+     floor of 3; from a crossing of about 132 ms nothing changes. Two
+     frames left a loopback LAN of two waiting every few seconds. The
+     pacer's urgent cushion is at most a third of the run-ahead, so at
+     3-5 frames a command one frame early no longer slows the clock.
+     Local timing and RunAhead commands only: the soak matrix has 0
+     desyncs; LAN commands take 130 ms with two players and 165-220 ms
+     with three to eight instead of 230; Retail is unchanged.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from
