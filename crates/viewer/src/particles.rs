@@ -795,6 +795,43 @@ impl ParticleSystems {
         self.particle_count
     }
 
+    /// Each priority list's length (`m_allParticlesHead[i]`), index 0
+    /// unused, for the `IRON_DUNES_PARTICLE_COUNTS=2` log.
+    pub fn priority_counts(&self) -> [usize; PRIORITY_NAMES.len()] {
+        let mut c = [0; PRIORITY_NAMES.len()];
+        for s in self.systems.values() {
+            c[self.templates[s.template].priority] += s.particles.len();
+        }
+        c
+    }
+
+    /// Every run of one system's particles along each priority list, in
+    /// creation order: (priority, template name, length), as retail's
+    /// `PDUMP` log walks them.
+    pub fn priority_runs(&self) -> Vec<(usize, &[u8], usize)> {
+        let mut all: Vec<(usize, u64, u32)> = self
+            .systems
+            .iter()
+            .flat_map(|(&id, s)| {
+                let pr = self.templates[s.template].priority;
+                s.particles.iter().map(move |p| (pr, p.seq, id))
+            })
+            .collect();
+        all.sort_unstable();
+        let mut runs: Vec<(usize, &[u8], usize)> = Vec::new();
+        let mut last: Option<(usize, u32)> = None;
+        for (pr, _, id) in all {
+            if last == Some((pr, id)) {
+                runs.last_mut().expect("run").2 += 1;
+            } else {
+                let name = self.templates[self.systems[&id].template].name.as_slice();
+                runs.push((pr, name, 1));
+                last = Some((pr, id));
+            }
+        }
+        runs
+    }
+
     /// Looks up the textures of the templates used since the last call.
     pub fn resolve_textures(&mut self, texture: &mut dyn FnMut(&[u8]) -> Option<u32>) {
         for (t, slot) in self.templates.iter().zip(&mut self.textures) {

@@ -116,6 +116,10 @@ pub enum FxEvent {
         slot: usize,
         local: Option<[f32; 3]>,
     },
+    /// `GenericObjectCreationNugget::doStuffToObj`'s `ParticleSystem`: a
+    /// system of that template is made (`createParticleSystem`) and
+    /// attached to the object the nugget created (`attachToObject`).
+    OclParticles { object: ObjectId, system: Vec<u8> },
     /// `InGameUI::addFloatingText` of `GUI:AddCash` with `amount` at
     /// `position`, in `color` (a `Color`, ARGB). `only_for`: the source is
     /// stealthed and undetected, so only a local player in control of it

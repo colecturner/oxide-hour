@@ -62,7 +62,14 @@
 #                          priority, as createParticle's gate reads them,
 #                          into <out dir>/particles.txt ("Particles F: N of
 #                          M, min priority P"), the lines the viewer
-#                          prints with IRON_DUNES_PARTICLE_COUNTS=1
+#                          prints with IRON_DUNES_PARTICLE_COUNTS=1;
+#                          2: instead, each priority list's length
+#                          ("Prio F: c1 .. c13") on every hooked frame,
+#                          and on each PDUMP frame (a space-separated
+#                          list) every run of one system's particles
+#                          along each list ("Run F: P template N"), as
+#                          IRON_DUNES_PARTICLE_COUNTS=2 prints the
+#                          viewer's
 #   IRON_DUNES_ORACLE_TIMEOUT  seconds before the oracle is killed (default
 #                          600 + the last frame / 8, or / 2 when every
 #                          frame is a CRC frame)
@@ -144,6 +151,83 @@ PY
     echo "    call eax"
     echo "    add esp, 20"
   fi
+  if [ "${PARTICLES:-0}" = 2 ]; then
+    # "Prio F: c1 .. c13": each priority list's length, walking
+    # m_allParticlesHead[i] (+0xc + 4i) by Particle::m_overallNext
+    # (+0x120), lowest priority first.
+    echo "    mov ebx, dword ptr ds:0xa49cc0"
+    echo "    mov ebp, 13"
+    echo "pl:"
+    echo "    mov esi, [ebx+ebp*4+0xc]"
+    echo "    xor ecx, ecx"
+    echo "pc:"
+    echo "    test esi, esi"
+    echo "    je pd"
+    echo "    inc ecx"
+    echo "    mov esi, [esi+0x120]"
+    echo "    jmp pc"
+    echo "pd:"
+    echo "    push ecx"
+    echo "    dec ebp"
+    echo "    jnz pl"
+    echo "    push dword ptr [edi+0x3c]"
+    echo "    push OFFSET priofmt"
+    echo "    mov eax, 0x8c8550"
+    echo "    call eax"
+    echo "    add esp, 60"
+    # On the PDUMP frames, "Run F: P name N": each run of one system's
+    # particles along each priority list (Particle::m_system +0x128,
+    # ParticleSystem::m_template +0x334, the template's m_name +0x264,
+    # whose characters follow the 4-byte AsciiStringData header).
+    read -r -a PDUMPS <<< "${PDUMP:-}"
+    echo "    mov eax, [edi+0x3c]"
+    for f in "${PDUMPS[@]}"; do
+      echo "    cmp eax, $f"
+      echo "    je rs"
+    done
+    echo "    jmp rdone"
+    echo "rs:"
+    echo "    mov ebx, dword ptr ds:0xa49cc0"
+    echo "    mov ebp, 1"
+    echo "rl:"
+    echo "    mov esi, [ebx+ebp*4+0xc]"
+    echo "r1:"
+    echo "    test esi, esi"
+    echo "    je rn"
+    echo "    mov edx, [esi+0x128]"
+    echo "    xor ecx, ecx"
+    echo "r2:"
+    echo "    inc ecx"
+    echo "    mov esi, [esi+0x120]"
+    echo "    test esi, esi"
+    echo "    je r3"
+    echo "    cmp [esi+0x128], edx"
+    echo "    je r2"
+    echo "r3:"
+    echo "    push ecx"
+    echo "    mov eax, [edx+0x334]"
+    echo "    mov eax, [eax+0x264]"
+    echo "    test eax, eax"
+    echo "    je r4"
+    echo "    add eax, 4"
+    echo "    jmp r5"
+    echo "r4:"
+    echo "    mov eax, OFFSET noname"
+    echo "r5:"
+    echo "    push eax"
+    echo "    push ebp"
+    echo "    push dword ptr [edi+0x3c]"
+    echo "    push OFFSET runfmt"
+    echo "    mov eax, 0x8c8550"
+    echo "    call eax"
+    echo "    add esp, 20"
+    echo "    jmp r1"
+    echo "rn:"
+    echo "    inc ebp"
+    echo "    cmp ebp, 14"
+    echo "    jl rl"
+    echo "rdone:"
+  fi
   echo "    mov eax, [edi+0x3c]"
   i=0
   for l in "${LOOKS[@]}"; do
@@ -202,6 +286,14 @@ PY
   echo "    .asciz \"Shot view %d: %08x %08x %08x\\n\""
   echo "partfmt:"
   echo "    .asciz \"Particles %d: %d of %d, min priority %d\\n\""
+  if [ "${PARTICLES:-0}" = 2 ]; then
+    echo "priofmt:"
+    echo "    .asciz \"Prio %d:$(printf ' %%d%.0s' {1..13})\\n\""
+    echo "runfmt:"
+    echo "    .asciz \"Run %d: %d %s %d\\n\""
+    echo "noname:"
+    echo "    .asciz \"?\""
+  fi
   echo "done:"
   echo "    popad"
   echo "    mov eax, 0x8c8550"
@@ -420,5 +512,8 @@ done
 if [ "${PARTICLES:-0}" = 1 ]; then
   tr -d '\r' < "$WORK/DebugLogFile_Instance02.txt" 2>/dev/null |
     grep '^Particles ' > "$OUT/particles.txt" || true
+elif [ "${PARTICLES:-0}" = 2 ]; then
+  tr -d '\r' < "$WORK/DebugLogFile_Instance02.txt" 2>/dev/null |
+    grep -E '^(Prio|Run) ' > "$OUT/particles.txt" || true
 fi
 ls "$OUT"/retail-*.png 2>/dev/null

@@ -970,6 +970,14 @@ fn do_stuff_to_obj(
         offset = m.rotate_vector(offset);
     }
     let mut chunk_pos = [pos[0] + offset[0], pos[1] + offset[1], pos[2] + offset[2]];
+    if !nugget.particle_sys_name.is_empty() {
+        // The client's: a recorded call, nothing the logic reads.
+        list.fx_events
+            .push(crate::fx_events::FxEvent::OclParticles {
+                object: list.objects[object].id,
+                system: nugget.particle_sys_name.clone(),
+            });
+    }
     let physics = physics_module(list, ctx, object);
     if nugget.ignore_primary_obstacle {
         if let Some(p) = physics {

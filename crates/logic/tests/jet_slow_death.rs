@@ -90,6 +90,7 @@ End
 ObjectCreationList OCL_Ground
   CreateObject
     ObjectNames = Debris
+    ParticleSystem = GroundDebrisTrail
   End
 End
 ObjectCreationList OCL_Initial
@@ -505,6 +506,45 @@ fn a_ground_or_deck_height_death_only_scatters_debris() {
             0
         );
         assert!(!ai_state(list, deck).is_ai_dead);
+    });
+}
+
+/// `doStuffToObj`'s `ParticleSystem`: the client is told to attach a
+/// system of that template to each object the nugget made, and nothing
+/// for a nugget without one.
+#[test]
+fn an_ocl_nuggets_particle_system_is_recorded_for_its_object() {
+    use iron_dunes_logic::fx_events::FxEvent;
+    with_game(|list, ctx| {
+        let team = some_team(ctx);
+        let grounded = spawn(list, ctx, b"Jet", team, [100.0, 100.0, 0.0]);
+        ctx.frame = 1;
+        attempt_damage(list, ctx, grounded, &lethal()).unwrap();
+        let debris = list
+            .objects
+            .iter()
+            .find(|o| o.template == template(ctx, b"Debris"))
+            .expect("the ground OCL's debris")
+            .id;
+        let recorded: Vec<_> = list
+            .fx_events
+            .iter()
+            .filter_map(|e| match e {
+                FxEvent::OclParticles { object, system } => Some((*object, system.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(recorded, vec![(debris, b"GroundDebrisTrail".to_vec())]);
+
+        // OCL_Initial's nugget names no system.
+        list.fx_events.clear();
+        let airborne = spawn(list, ctx, b"Jet", team, [300.0, 100.0, 500.0]);
+        ctx.frame = 2;
+        attempt_damage(list, ctx, airborne, &lethal()).unwrap();
+        assert!(!list
+            .fx_events
+            .iter()
+            .any(|e| matches!(e, FxEvent::OclParticles { .. })));
     });
 }
 

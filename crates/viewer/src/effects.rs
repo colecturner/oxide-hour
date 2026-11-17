@@ -74,6 +74,32 @@ fn particle_counts() -> bool {
     *ON.get_or_init(|| std::env::var_os("IRON_DUNES_PARTICLE_COUNTS").is_some_and(|v| v != "0"))
 }
 
+/// `IRON_DUNES_PARTICLE_COUNTS=2`: instead, on every frame, each priority
+/// list's length ("Prio F: c1 .. c13"), and on each frame listed in
+/// `IRON_DUNES_PARTICLE_DUMP` (space-separated) every run of one system's
+/// particles along each list ("Run F: P template N"), in the format of
+/// `tools/retail_screenshots.sh`'s `PARTICLES=2` log of retail's.
+fn particle_counts_level() -> u32 {
+    static ON: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        std::env::var("IRON_DUNES_PARTICLE_COUNTS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0)
+    })
+}
+
+fn particle_dump_frames() -> &'static [u32] {
+    static ON: std::sync::OnceLock<Vec<u32>> = std::sync::OnceLock::new();
+    ON.get_or_init(|| {
+        std::env::var("IRON_DUNES_PARTICLE_DUMP")
+            .unwrap_or_default()
+            .split_whitespace()
+            .filter_map(|f| f.parse().ok())
+            .collect()
+    })
+}
+
 /// `ADJUST_HEIGHT_BY_CONSTRUCTION_PERCENT`.
 const CONSTRUCTION_HEIGHT: u32 = 1 << 3;
 /// At most this many uplink scorch marks or ground hits play in one
@@ -1194,7 +1220,23 @@ impl Effects {
             },
             &|x, y| ctx.terrain.map_or(0.0, |t| t.ground_height(x, y)),
         );
-        if particle_counts() && ctx.frame.is_multiple_of(100) {
+        if particle_counts_level() == 2 {
+            let c = self.particles.priority_counts();
+            let mut line = format!("Prio {}:", ctx.frame);
+            for n in &c[1..] {
+                line += &format!(" {n}");
+            }
+            eprintln!("{line}");
+            if particle_dump_frames().contains(&ctx.frame) {
+                for (pr, name, n) in self.particles.priority_runs() {
+                    eprintln!(
+                        "Run {}: {pr} {} {n}",
+                        ctx.frame,
+                        String::from_utf8_lossy(name)
+                    );
+                }
+            }
+        } else if particle_counts() && ctx.frame.is_multiple_of(100) {
             eprintln!(
                 "Particles {}: {} of {}, min priority {}",
                 ctx.frame,
@@ -2102,6 +2144,18 @@ impl Effects {
                     if let Some(entry) = self.tracked.get_mut(object) {
                         entry.damage_systems[state].push(sys);
                     }
+                }
+                FxEvent::OclParticles { object, system } => {
+                    // `doStuffToObj`: made at once, attached to the
+                    // created object, whether or not it is in view.
+                    if list.find(*object).is_none() {
+                        continue;
+                    }
+                    let Some(system) = self.particles.find(system) else {
+                        continue;
+                    };
+                    let sys = self.particles.create(system);
+                    self.particles.attach(sys, Attach::Object(*object));
                 }
                 _ => {}
             }
