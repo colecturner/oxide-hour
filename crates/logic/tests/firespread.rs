@@ -5,6 +5,7 @@ use iron_dunes_core::random::Random;
 use iron_dunes_data::armor::{DAMAGE_TYPE_NAMES, DEATH_NAMES};
 use iron_dunes_data::GameData;
 use iron_dunes_formats::ini::LoadType;
+use iron_dunes_logic::art::condition_bit;
 use iron_dunes_logic::body::{attempt_damage, BodyGlobals, DamageInfo};
 use iron_dunes_logic::death::status_bit;
 use iron_dunes_logic::flammable::FlammabilityStatus;
@@ -148,6 +149,21 @@ Object TargetDuplicate
     AflameDuration = 6000
     AflameDamageDelay = 0
     BurnedDelay = 0
+  End
+End
+Object ShortBurn
+  VisionRange = 0
+  Geometry = SPHERE
+  GeometryMajorRadius = 1.0
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 1000.0
+    InitialHealth = 1000.0
+  End
+  Behavior = FlammableUpdate ModuleTag_Flammable
+    FlameDamageLimit = 1.0
+    AflameDuration = 300
+    AflameDamageDelay = 0
+    BurnedDelay = 100
   End
 End
 Object TargetNoFlammable
@@ -334,6 +350,43 @@ fn set_flammable_status(
 fn ember_count(list: &ObjectList, ctx: &NewObjectContext<'_>) -> usize {
     let ember = ctx.things.find_index(b"Ember").unwrap();
     list.objects.iter().filter(|o| o.template == ember).count()
+}
+
+/// `FlammableUpdate::tryToIgnite` sets `MODELCONDITION_AFLAME`, `update`
+/// sets `SMOLDERING` once burned and clears `AFLAME` when the fire is out
+/// (`reference/ea-FlammableUpdate.cpp:146-166, 199-201`). A container
+/// redeploys its riders on such a change: ShockWave crafted x2's Overlord
+/// 33874 caught fire on 17406, and retail moved its propaganda tower.
+#[test]
+fn burning_sets_and_clears_the_aflame_and_smoldering_conditions() {
+    with_game(|list, ctx| {
+        let aflame = condition_bit("AFLAME");
+        let smoldering = condition_bit("SMOLDERING");
+        let object = make(list, ctx, b"ShortBurn", [100.0, 100.0, 0.0]);
+        assert_eq!(
+            list.objects[object].module_conditions & (aflame | smoldering),
+            0
+        );
+        ignite(list, ctx, object);
+        assert_ne!(list.objects[object].module_conditions & aflame, 0);
+        let mut saw_smoldering_while_aflame = false;
+        for _ in 0..30 {
+            step(list, ctx);
+            let c = list.objects[object].module_conditions;
+            if c & smoldering != 0 && c & aflame != 0 {
+                saw_smoldering_while_aflame = true;
+            }
+        }
+        assert!(saw_smoldering_while_aflame);
+        let c = list.objects[object].module_conditions;
+        assert_eq!(c & aflame, 0);
+        assert_ne!(c & smoldering, 0);
+        assert_eq!(list.objects[object].status & status_bit("AFLAME"), 0);
+        assert_eq!(
+            flammable_statuses(list, object),
+            vec![FlammabilityStatus::Burned]
+        );
+    });
 }
 
 #[test]

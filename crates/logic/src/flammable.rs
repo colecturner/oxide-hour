@@ -6,6 +6,7 @@
 //! `FlammableUpdate`: enough flame damage sets an object alight, which
 //! burns it and hurts it for a while. The sounds, model conditions and the
 //! body's particles are the client's.
+use crate::art::condition_bit;
 use crate::body::{attempt_damage, wake_module, DamageInfo};
 use crate::death::status_bit;
 use crate::module::ModuleState;
@@ -111,6 +112,9 @@ pub(crate) fn try_to_ignite(
         return;
     }
     list.objects[object].status |= status_bit("AFLAME");
+    // `setModelConditionState(MODELCONDITION_AFLAME)`: a container sees the
+    // change in its next update (`monitorConditionChanges`) and redeploys.
+    list.objects[object].module_conditions |= condition_bit("AFLAME");
     let spreading = (0..list.objects[object].modules.len()).find_map(|m| {
         match module_data(list, ctx, object, m) {
             Some(ModuleData::FireSpreadUpdate(d)) => Some((m, d)),
@@ -174,6 +178,7 @@ pub(crate) fn update(
     let burned_end_frame = state_mut(list, object, module).burned_end_frame;
     if burned_end_frame != 0 && now >= burned_end_frame {
         list.objects[object].status |= status_bit("BURNED");
+        list.objects[object].module_conditions |= condition_bit("SMOLDERING");
     }
     let aflame_end_frame = state_mut(list, object, module).aflame_end_frame;
     if aflame_end_frame != 0 && now >= aflame_end_frame {
@@ -184,6 +189,7 @@ pub(crate) fn update(
             FlammabilityStatus::Normal
         };
         list.objects[object].status &= !status_bit("AFLAME");
+        list.objects[object].module_conditions &= !condition_bit("AFLAME");
     }
     Ok(calc_sleep_time(state_mut(list, object, module), now))
 }
