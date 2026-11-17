@@ -373,8 +373,13 @@ pub const CAP_REJOIN: u32 = 1 << 1;
 /// ([`crate::recovery`]). Recovery packets go only to peers in a game
 /// where every human advertised it, so a retail peer never sees one.
 pub const CAP_RECOVERY: u32 = 1 << 2;
+/// Capability bit: the peer sends its synchronised commands straight to
+/// every other peer as well as through the packet router when needed
+/// (the Enhanced mesh, see `ConnectionCore::send_local_command`). Played
+/// only when every human advertised it; otherwise the star, unchanged.
+pub const CAP_MESH: u32 = 1 << 3;
 /// Every capability this build has.
-pub const LOCAL_CAPABILITIES: u32 = CAP_ENHANCED_NET | CAP_REJOIN | CAP_RECOVERY;
+pub const LOCAL_CAPABILITIES: u32 = CAP_ENHANCED_NET | CAP_REJOIN | CAP_RECOVERY | CAP_MESH;
 
 /// The marker in front of the capability word in a lobby message's spare
 /// bytes. Retail leaves those bytes as stack garbage (the port zeroes

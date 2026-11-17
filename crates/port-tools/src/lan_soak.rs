@@ -221,6 +221,15 @@ pub struct SoakOptions {
     /// The soak fails when no peer's logic frame advances for this long of
     /// wall time (a lockstep hang); `None` waits forever.
     pub watchdog: Option<Duration>,
+    /// Plays the Enhanced mesh (`CAP_MESH`); false negotiates without it,
+    /// as a lobby with one peer lacking it does, and plays the star.
+    pub mesh: bool,
+    /// `(from, to, after)` peers: from `after` of wall time past the
+    /// network's start, `to` never receives a game packet from `from`.
+    pub block: Option<(usize, usize, Duration)>,
+    /// `(peer, frame, mode)`: that peer leaves the game on that frame and
+    /// the others play on.
+    pub leave: Option<(usize, u32, crate::lan_game::LeaveMode)>,
 }
 
 impl Default for SoakOptions {
@@ -240,6 +249,9 @@ impl Default for SoakOptions {
             ip_base: 60,
             clock_scale: 1,
             watchdog: Some(Duration::from_secs(30)),
+            mesh: true,
+            block: None,
+            leave: None,
         }
     }
 }
@@ -262,9 +274,17 @@ impl SoakOptions {
             more_ips: (2..peers).map(ip).collect(),
             computers: vec![SlotState::BrutalAi; computers],
             profile: self.net_profile,
-            capabilities: Capabilities::LOCAL,
+            capabilities: if self.mesh {
+                Capabilities::LOCAL
+            } else {
+                Capabilities(Capabilities::LOCAL.0 & !iron_dunes_net::profile::CAP_MESH)
+            },
             ..SelfTestOptions::default()
         };
+        test.leave = self.leave;
+        if let Some((from, to, after)) = self.block {
+            test.options.block = Some((u32::from(ip(from)), u32::from(ip(to)), after));
+        }
         let scale = self.clock_scale.max(1);
         test.options.clock_scale = scale;
         test.options.timing = crate::lan_game::selftest_timing(scale);

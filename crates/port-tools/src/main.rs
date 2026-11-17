@@ -25,7 +25,9 @@ Usage:
                            [--slow-peer <p>[:lan|vpn|bad]] [--kill <p>@<frame>] [--rejoin-after <s>]
                            [--hiccup <p>@<frame>:<ms>] [--display-fps <fps>|auto]
                            [--mod-dir <dir>] [--seed <n>] [--ip-base <n>] [--clock-scale <n>]
-                           [--watchdog <s>] [--report <file>]
+                           [--watchdog <s>] [--no-mesh] [--block <from>><to>[@<s>]]
+                           [--leave <p>@<frame>[:quit|exit]]
+                           [--report <file>]
   iron-dunes-tools lan-doctor [--lan-ip A.B.C.D] [--listen <seconds>]
   iron-dunes-tools pack <game dir> <out.idpk> [base game dir]
   iron-dunes-tools pack-check <game dir> <pack.idpk> [base game dir]
@@ -485,6 +487,28 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             "auto" => None,
                             fps => Some(fps.parse()?),
                         }
+                    }
+                    "--no-mesh" => soak.mesh = false,
+                    "--leave" => {
+                        let value = rest.next().ok_or(USAGE)?;
+                        let (peer, rest_of) = value.split_once('@').ok_or(USAGE)?;
+                        let (frame, mode) = rest_of.split_once(':').unwrap_or((rest_of, "quit"));
+                        let mode = match mode {
+                            "quit" => iron_dunes_tools::lan_game::LeaveMode::Quit,
+                            "exit" => iron_dunes_tools::lan_game::LeaveMode::Exit,
+                            _ => return Err(USAGE.into()),
+                        };
+                        soak.leave = Some((peer.parse()?, frame.parse()?, mode));
+                    }
+                    "--block" => {
+                        let value = rest.next().ok_or(USAGE)?;
+                        let (pair, after) = value.split_once('@').unwrap_or((value, "20"));
+                        let (from, to) = pair.split_once('>').ok_or(USAGE)?;
+                        soak.block = Some((
+                            from.parse()?,
+                            to.parse()?,
+                            std::time::Duration::from_secs_f64(after.parse()?),
+                        ));
                     }
                     "--seed" => soak.seed = rest.next().ok_or(USAGE)?.parse()?,
                     "--ip-base" => soak.ip_base = rest.next().ok_or(USAGE)?.parse()?,

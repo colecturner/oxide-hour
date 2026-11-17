@@ -109,10 +109,11 @@ use iron_dunes_net::connection_manager::NetEvent;
 use iron_dunes_net::frame_metrics::NetworkTiming;
 use iron_dunes_net::lan::api::LanGameStart;
 use iron_dunes_net::link_sim::{link_filter_by_source, LinkSpec};
+use iron_dunes_net::transport::TransportMessage;
 use iron_dunes_net::network::{
     is_transfer_command, Network, MSG_CLEAR_GAME_DATA, MSG_FRAME_TICK, MSG_LOGIC_CRC,
 };
-use iron_dunes_net::profile::{Capabilities, NetProfile, CAP_REJOIN};
+use iron_dunes_net::profile::{Capabilities, NetProfile, CAP_MESH, CAP_REJOIN};
 use iron_dunes_net::recovery::{RecoveryConfig, RecoveryEvent};
 use iron_dunes_net::rejoin::{
     RejoinAccept, RejoinClient, RejoinDeny, RejoinRequest, RejoinServer, RejoinServerEvent,
@@ -180,6 +181,13 @@ pub struct LanGameOptions {
     /// A test knob: this peer's desync-recovery restores fail
     /// ([`crate::lan_recovery::LanSnapshot::fail_restore`]).
     pub fail_restore: bool,
+    /// Plays the Enhanced mesh when every human can (true for play); false
+    /// keeps the star, to compare the two in one build.
+    pub mesh: bool,
+    /// A test knob: `(from, to, after)` addresses (host order): from
+    /// `after` past the network's start, the peer at `to` never receives a
+    /// game packet from the one at `from`. One way only.
+    pub block: Option<(u32, u32, Duration)>,
 }
 
 impl Default for LanGameOptions {
@@ -195,6 +203,8 @@ impl Default for LanGameOptions {
             build_checksums: (0, 0),
             replay_dir: crate::lan_replay::default_replay_dir(),
             fail_restore: false,
+            mesh: true,
+            block: None,
         }
     }
 }
@@ -617,6 +627,8 @@ where
     // `OnGameStart`: the network exists, bound, with its user list, before
     // the map loads, so a peer that loads faster finds our socket.
     let mut network = Network::with_profile(options.timing, start.net_profile);
+    // Not in retail: the Enhanced mesh, when every human can play it.
+    network.set_mesh(start.capabilities.has(CAP_MESH) && options.mesh);
     network.set_local_address(start.local_ip, start.local_port);
     network.init_transport()?;
     if let Some(spec) = options.link {
@@ -636,6 +648,21 @@ where
             link_clock,
             0x11d0_0000 + local_slot as u64 + (options.link_seed << 8),
         )));
+    }
+    if let Some((from, _, after)) = options.block.filter(|&(_, to, _)| to == start.local_ip) {
+        let mut inner = network.take_incoming_filter();
+        let from_time = Instant::now() + after;
+        network.set_incoming_filter(Some(Box::new(move |messages: Vec<TransportMessage>| {
+            let blocking = Instant::now() >= from_time;
+            let kept: Vec<TransportMessage> = messages
+                .into_iter()
+                .filter(|m| !blocking || m.addr != from)
+                .collect();
+            match inner.as_mut() {
+                Some(inner) => inner(kept),
+                None => kept,
+            }
+        })));
     }
     network.parse_user_list(game, local_slot);
     // Not in retail: the rejoin service, when every human can rejoin.
@@ -1742,6 +1769,8 @@ impl Default for SelfTestOptions {
                 build_checksums: (0, 0),
                 replay_dir: None,
                 fail_restore: false,
+                mesh: true,
+                block: None,
             },
         }
     }

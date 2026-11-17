@@ -19,6 +19,9 @@ use crate::profile::{
 };
 use crate::transport::Transport;
 
+/// Port addition (the Enhanced mesh): the shortest wait before an
+/// unacked direct copy is also sent through the packet router.
+pub const MESH_HEDGE_MIN_MS: i32 = 60;
 /// `MaxQuitFlushTime`: how long a quitting connection keeps retrying.
 pub const MAX_QUIT_FLUSH_TIME: u32 = 30000;
 /// `CONNECTION_LATENCY_HISTORY_LENGTH`.
@@ -279,6 +282,60 @@ impl Connection {
         }
         self.net_command_list
             .add_message_with_relay(msg.clone(), relay);
+    }
+
+    /// Port addition (the Enhanced mesh): how long a command may sit
+    /// unacked before its copy also goes through the packet router, in
+    /// milliseconds: twice the smoothed round trip and its deviation, or
+    /// twice the resend timeout before any round trip is timed, and never
+    /// under [`MESH_HEDGE_MIN_MS`].
+    pub fn hedge_after(&self) -> i32 {
+        let ms = match self.round_trip() {
+            Some((srtt, rttvar)) => (2.0 * (srtt + rttvar)) as i32,
+            None => 2 * self.resend_timeout(),
+        };
+        ms.max(MESH_HEDGE_MIN_MS)
+    }
+
+    /// Port addition (the Enhanced mesh): drops the queued copy of
+    /// `(command_id, player)` without timing it, once the packet router
+    /// confirmed every player it went to has it.
+    pub fn forget(&mut self, command_id: u16, player: u32) -> bool {
+        let index = self
+            .net_command_list
+            .iter()
+            .position(|node| node.command.id == command_id && node.command.player_id == player);
+        match index {
+            Some(index) => {
+                self.net_command_list.remove(index);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Port addition (the Enhanced mesh): widens the relay of the queued
+    /// copy of `(command_id, player)` by `relay` and sends it again at the
+    /// next [`Connection::do_send`]. False when no copy is queued.
+    pub fn widen_relay(&mut self, command_id: u16, player: u32, relay: u8) -> bool {
+        let index = self
+            .net_command_list
+            .iter()
+            .position(|node| node.command.id == command_id && node.command.player_id == player);
+        match index.and_then(|index| self.net_command_list.get_mut(index)) {
+            Some(node) => {
+                node.relay |= relay;
+                node.time_last_sent = -1;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The queue, to stage a test's send times.
+    #[cfg(test)]
+    pub(crate) fn queue_mut(&mut self) -> &mut NetCommandList {
+        &mut self.net_command_list
     }
 
     /// `Connection::clearCommandsExceptFrom`.

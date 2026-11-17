@@ -5,6 +5,13 @@
 //! counts each player's commands per frame, and says when a frame has
 //! every player's commands.
 //!
+//! Port addition, the Enhanced mesh ([`crate::profile::CAP_MESH`]): a
+//! synchronised command goes straight to every peer instead, and through
+//! the router only when a direct copy stays unacked (a hedge) or that
+//! peer's direct path has been failing. Frame completion counts each
+//! sender's commands against its own `FrameInfo` and drops a second copy by
+//! `(player, id)`, so the path a command took never reaches lockstep.
+//!
 //! What retail reads from globals is explicit state here:
 //! - `TheGameLogic->getFrame()` and `timeGetTime()` are the
 //!   [`ConnectionManager::set_clock`] values the facade sets before each
@@ -64,6 +71,12 @@ pub const NO_SLOT: u32 = u32::MAX;
 /// Port addition: how long a rejoined packet router keeps announcing
 /// itself ([`ConnectionCore::announce_rejoined_router`]), in ms.
 pub const ROUTER_ANNOUNCE_MS: NetMillis = 2000;
+/// Port addition (the Enhanced mesh): milliseconds before a hedge whose
+/// stage-2 ack has not come back is queued to the router again.
+pub const MESH_HEDGE_RETRY_MS: i32 = 1000;
+/// Port addition (the Enhanced mesh): milliseconds between direct probes
+/// to a peer whose commands go through the router.
+pub const MESH_PROBE_MS: i32 = 1000;
 
 /// Port addition: the interval between those announcements, in ms.
 pub const ROUTER_ANNOUNCE_INTERVAL_MS: NetMillis = 250;
@@ -158,6 +171,16 @@ pub struct ConnectionCore {
     frame_data: [Option<FrameDataManager>; MAX_SLOTS],
     pending_commands: NetCommandList,
     relayed_commands: NetCommandList,
+    /// Port addition (Enhanced, [`crate::profile::CAP_MESH`]): synchronised
+    /// commands go straight to every peer, and through the router only as
+    /// a hedge ([`ConnectionCore::hedge_direct_commands`]).
+    mesh: bool,
+    /// The mesh: peers whose direct copies needed a hedge and have not
+    /// acked one since; new commands reach them through the router at once,
+    /// with a direct probe each [`MESH_PROBE_MS`].
+    mesh_routed: u8,
+    /// The mesh: when each routed peer was last sent a direct probe.
+    mesh_probe_at: [i32; MAX_SLOTS],
     frame_metrics: FrameMetrics,
     net_command_wrapper_list: NetCommandWrapperList,
     latency_averages: [f32; MAX_SLOTS],
@@ -276,6 +299,9 @@ impl ConnectionCore {
             frame_data: Default::default(),
             pending_commands: NetCommandList::new(),
             relayed_commands: NetCommandList::new(),
+            mesh: false,
+            mesh_routed: 0,
+            mesh_probe_at: [0; MAX_SLOTS],
             frame_metrics: FrameMetrics::new(timing),
             net_command_wrapper_list: NetCommandWrapperList::new(),
             latency_averages: [0.0; MAX_SLOTS],
@@ -504,6 +530,17 @@ impl ConnectionCore {
         for connection in self.connections.iter_mut().flatten() {
             connection.set_enhanced(profile.is_enhanced());
         }
+    }
+
+    /// Port addition: plays the mesh ([`crate::profile::CAP_MESH`]); only
+    /// under [`NetProfile::Enhanced`].
+    pub fn set_mesh(&mut self, mesh: bool) {
+        self.mesh = mesh && self.profile.is_enhanced();
+    }
+
+    /// Whether this game plays the mesh.
+    pub fn is_mesh(&self) -> bool {
+        self.mesh
     }
 
     /// The connection to `slot`, for inspection.
@@ -768,15 +805,23 @@ impl ConnectionCore {
             .connection_mut(msg.player_id)
             .and_then(|c| c.process_ack(ack.command_id, ack.original_player_id, now));
         if let Some(node) = acked {
+            // The mesh: a direct copy (relay just the acker) acked, so that
+            // pair's direct path works again.
+            let direct = node.relay == bit(msg.player_id);
+            if direct && node.command.player_id == self.local_slot {
+                self.mesh_routed &= !bit(msg.player_id);
+            }
             if node.command.command_type() == NetCommandType::FrameInfo {
                 let frame = node.command.execution_frame;
                 self.frame_metrics.process_latency_response(frame, now);
                 // Enhanced: the router's own frame info reaches each player
                 // straight, so each stage-1 ack times a whole delivery.
-                // (Everyone else's is timed at stage 2.)
+                // (Everyone else's is timed at stage 2.) The mesh: each
+                // direct copy times that pair's delivery, and the frame's
+                // figure is the slowest pair's.
                 if self.profile.is_enhanced()
                     && node.command.player_id == self.local_slot
-                    && self.local_slot == self.packet_router_slot
+                    && (self.local_slot == self.packet_router_slot || (self.mesh && direct))
                 {
                     self.frame_metrics
                         .process_enhanced_latency_response(frame, now);
@@ -797,8 +842,21 @@ impl ConnectionCore {
             .find_message_by_id(ack.command_id, ack.original_player_id)
         {
             let node = self.pending_commands.remove(index);
+            // The mesh: everyone the hedge went to has it, so the direct
+            // copies still queued to them are done too.
+            if self.mesh {
+                for slot in 0..MAX_SLOTS as u32 {
+                    if node.relay & bit(slot) != 0 {
+                        if let Some(connection) = self.connection_mut(slot) {
+                            connection.forget(node.command.id, node.command.player_id);
+                        }
+                    }
+                }
+            }
             // Enhanced: every player now has our frame info, through the
-            // router; the round trip spans the relayed path.
+            // router; the round trip spans the relayed path. (The mesh
+            // times each direct copy at stage 1 as well; a pair that needs
+            // the router so raises the run-ahead to cover it.)
             if self.profile.is_enhanced()
                 && node.command.command_type() == NetCommandType::FrameInfo
                 && node.command.player_id == self.local_slot
@@ -1360,12 +1418,175 @@ impl ConnectionCore {
             }
         } else {
             let temp_relay = relay & !bit(local);
+            if self.mesh && msg.command_type().is_synchronized() {
+                self.send_mesh_command(msg, temp_relay);
+                return;
+            }
             if let Some(connection) = self.connections[router as usize].as_mut() {
                 connection.send_net_command_msg(msg, temp_relay, &mut self.ids);
             }
             if command_requires_ack(msg) {
                 self.pending_commands
                     .add_message_with_relay(msg.clone(), temp_relay);
+            }
+        }
+    }
+
+    /// Port addition (the Enhanced mesh): a synchronised local command
+    /// straight to each live player in `relay` (the router too), relay
+    /// `bit(player)`, so it crosses one link. Frame completion counts each
+    /// sender's commands against its own `FrameInfo`, and a copy that
+    /// arrives twice is dropped by `(player, id)`, so the path never
+    /// matters to lockstep. A copy left unacked goes through the router as
+    /// well ([`ConnectionCore::hedge_direct_commands`]); a leave goes both
+    /// ways at once, as nobody is left to hedge it after.
+    fn send_mesh_command(&mut self, msg: &SharedCommand, relay: u8) {
+        let router = self.packet_router_slot;
+        let router_live = (router as usize) < MAX_SLOTS && self.live_connection(router);
+        let now = self.now as i32;
+        let mut sent: u8 = 0;
+        let mut routed: u8 = 0;
+        for slot in 0..MAX_SLOTS as u32 {
+            if relay & bit(slot) == 0 || !self.live_connection(slot) {
+                continue;
+            }
+            // A peer the direct path has been failing goes through the
+            // router, with a direct probe now and then to find it healed.
+            if router_live && slot != router && self.mesh_routed & bit(slot) != 0 {
+                routed |= bit(slot);
+                if now.wrapping_sub(self.mesh_probe_at[slot as usize]) < MESH_PROBE_MS {
+                    continue;
+                }
+                self.mesh_probe_at[slot as usize] = now;
+            }
+            if let Some(connection) = self.connections[slot as usize].as_mut() {
+                connection.send_net_command_msg(msg, bit(slot), &mut self.ids);
+                sent |= bit(slot);
+            }
+        }
+        if !command_requires_ack(msg) {
+            return;
+        }
+        if msg.command_type() == NetCommandType::PlayerLeave {
+            routed |= sent & !bit(router);
+        }
+        if routed != 0 && router_live {
+            self.hedge_through_router(msg, routed);
+        }
+    }
+
+    /// Port addition (the Enhanced mesh): `msg` also goes through the
+    /// packet router to `mask`. The router's queued copy (our direct one,
+    /// still unacked) has its relay widened, or a new copy is queued; the
+    /// router's stage-2 ack then clears the pending entry and every copy
+    /// still queued to `mask` ([`ConnectionCore::process_ack_stage2`]).
+    fn hedge_through_router(&mut self, msg: &SharedCommand, mask: u8) {
+        let router = self.packet_router_slot;
+        if router as usize >= MAX_SLOTS {
+            return;
+        }
+        let local = self.local_slot;
+        let now = self.now as i32;
+        let Some(connection) = self.connections[router as usize].as_mut() else {
+            return;
+        };
+        if !connection.widen_relay(msg.id, local, mask) {
+            connection.send_net_command_msg(msg, mask, &mut self.ids);
+        }
+        match self.pending_commands.find_message_by_id(msg.id, local as u8) {
+            Some(index) => {
+                if let Some(node) = self.pending_commands.get_mut(index) {
+                    node.relay |= mask;
+                    node.time_last_sent = now;
+                }
+            }
+            None => {
+                if self.pending_commands.add_message_with_relay(msg.clone(), mask) {
+                    if let Some(index) = self.pending_commands.find_message_by_id(msg.id, local as u8)
+                    {
+                        if let Some(node) = self.pending_commands.get_mut(index) {
+                            node.time_last_sent = now;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Port addition (the Enhanced mesh), each network update: a direct
+    /// copy of one of our synchronised commands unacked past its pair's
+    /// [`Connection::hedge_after`] also goes through the router, to every
+    /// player whose copy is still unacked. A stateless hedge, not a
+    /// reachability guess: a lost packet costs one router crossing, and a
+    /// pair that cannot reach each other at all falls back to the star
+    /// command by command. A hedge whose stage-2 ack has not come back in
+    /// [`MESH_HEDGE_RETRY_MS`] (the router may have acked our narrower
+    /// copy before the widened one went out) is queued to the router
+    /// again.
+    fn hedge_direct_commands(&mut self) {
+        self.hedge_unacked(false);
+    }
+
+    /// [`ConnectionCore::hedge_direct_commands`]; `all` hedges every
+    /// unacked direct copy at once, overdue or not (a quit, after which
+    /// nobody is left to hedge).
+    fn hedge_unacked(&mut self, all: bool) {
+        if !self.mesh {
+            return;
+        }
+        let local = self.local_slot;
+        let router = self.packet_router_slot;
+        if local == router || router as usize >= MAX_SLOTS || !self.live_connection(router) {
+            return;
+        }
+        let now = self.now as i32;
+        // (command, unacked mask, overdue mask)
+        let mut unacked: BTreeMap<u16, (SharedCommand, u8, u8)> = BTreeMap::new();
+        for slot in 0..MAX_SLOTS as u32 {
+            if slot == local || slot == router || !self.live_connection(slot) {
+                continue;
+            }
+            let Some(connection) = self.connections[slot as usize].as_ref() else {
+                continue;
+            };
+            let after = connection.hedge_after();
+            for node in connection.queue().iter() {
+                let msg = &node.command;
+                if msg.player_id != local
+                    || !msg.command_type().is_synchronized()
+                    || !command_requires_ack(msg)
+                    || (node.time_first_sent == -1 && !all)
+                {
+                    continue;
+                }
+                let entry = unacked
+                    .entry(msg.id)
+                    .or_insert_with(|| (msg.clone(), 0, 0));
+                entry.1 |= bit(slot);
+                if all || now.wrapping_sub(node.time_first_sent) > after {
+                    entry.2 |= bit(slot);
+                }
+            }
+        }
+        for (id, (msg, mask, overdue)) in unacked {
+            let pending = self
+                .pending_commands
+                .find_message_by_id(id, local as u8)
+                .and_then(|index| self.pending_commands.get(index))
+                .map(|node| (node.relay, node.time_last_sent));
+            match pending {
+                None if overdue != 0 => {
+                    if !all {
+                        self.mesh_routed |= overdue;
+                    }
+                    self.hedge_through_router(&msg, mask);
+                }
+                Some((relay, hedged_at))
+                    if now.wrapping_sub(hedged_at) > MESH_HEDGE_RETRY_MS =>
+                {
+                    self.hedge_through_router(&msg, relay | mask);
+                }
+                _ => {}
             }
         }
     }
@@ -2723,6 +2944,11 @@ impl ConnectionManager {
         self.core.incoming_filter = filter;
     }
 
+    /// Removes and returns the [`IncomingFilter`], to wrap it.
+    pub fn take_incoming_filter(&mut self) -> Option<IncomingFilter> {
+        self.core.incoming_filter.take()
+    }
+
     /// Drains the queued [`NetEvent`]s.
     pub fn take_events(&mut self) -> Vec<NetEvent> {
         std::mem::take(&mut self.core.events)
@@ -2777,6 +3003,7 @@ impl ConnectionManager {
         }
         self.core.do_keep_alive();
         self.core.do_router_announce();
+        self.core.hedge_direct_commands();
 
         let core = &mut self.core;
         let now = core.now;
@@ -3009,6 +3236,9 @@ impl ConnectionManager {
     pub fn quit_game_after(&mut self, last_frame: u32) {
         let core = &mut self.core;
         let local = core.local_slot;
+        // The mesh: our last frames go through the router as well, as no
+        // hedge can follow once our connections quit.
+        core.hedge_unacked(true);
         let msg = core
             .local_msg(NetCommandBody::DisconnectPlayer {
                 disconnect_slot: local as u8,
@@ -3306,6 +3536,145 @@ mod tests {
                 .count();
             assert_eq!(to_slot1, passed, "{profile:?}");
         }
+    }
+
+    /// Slot 2 of a mesh game of slots 0 (router), 1 and 2, at `now`.
+    fn mesh_peer(mesh: bool) -> ConnectionManager {
+        let mut cm = ConnectionManager::new(NetworkTiming::RETAIL);
+        cm.core.parse_user_list(&game_info(&[0, 1, 2]), 2);
+        cm.core.set_profile(NetProfile::Enhanced);
+        cm.core.set_mesh(mesh);
+        cm.set_clock(10, 10_000);
+        cm
+    }
+
+    fn queued(cm: &ConnectionManager, to: usize, id: u16) -> Option<u8> {
+        cm.core.connections[to]
+            .as_ref()
+            .unwrap()
+            .queue()
+            .iter()
+            .find(|n| n.command.id == id && n.command.player_id == 2)
+            .map(|n| n.relay)
+    }
+
+    fn frame_info(cm: &mut ConnectionManager, frame: u32) -> SharedCommand {
+        let mut msg = cm.core.local_msg(NetCommandBody::FrameInfo { command_count: 0 });
+        msg.execution_frame = frame;
+        msg.shared()
+    }
+
+    #[test]
+    fn the_mesh_sends_a_synchronised_command_straight_to_each_peer() {
+        // The star: one copy to the router, relayed to slots 0 and 1, and
+        // pending its stage-2 ack.
+        let mut star = mesh_peer(false);
+        let msg = frame_info(&mut star, 40);
+        star.core.send_local_command(&msg, !bit(2));
+        // (retail's mask: every slot but ours, the router skips the rest)
+        assert_eq!(queued(&star, 0, msg.id), Some(!bit(2)));
+        assert_eq!(queued(&star, 1, msg.id), None);
+        assert!(star.core.pending_commands.find_message_by_id(msg.id, 2).is_some());
+
+        // The mesh: a copy to each, for that peer alone, and nothing
+        // pending at the router.
+        let mut mesh = mesh_peer(true);
+        let msg = frame_info(&mut mesh, 40);
+        mesh.core.send_local_command(&msg, !bit(2));
+        assert_eq!(queued(&mesh, 0, msg.id), Some(bit(0)));
+        assert_eq!(queued(&mesh, 1, msg.id), Some(bit(1)));
+        assert!(mesh.core.pending_commands.find_message_by_id(msg.id, 2).is_none());
+
+        // Retail never plays the mesh.
+        let mut retail = ConnectionManager::new(NetworkTiming::RETAIL);
+        retail.core.parse_user_list(&game_info(&[0, 1, 2]), 2);
+        retail.core.set_mesh(true);
+        assert!(!retail.core.is_mesh());
+    }
+
+    #[test]
+    fn a_hedge_goes_through_the_router_and_its_stage_2_ack_clears_the_direct_copies() {
+        let mut cm = mesh_peer(true);
+        let msg = frame_info(&mut cm, 40);
+        cm.core.send_local_command(&msg, !bit(2));
+        // Slot 1's copy went out 10 s ago and is still unacked; the
+        // router's has been acked.
+        for node in cm.core.connections[1].as_mut().unwrap().queue_mut().iter_mut() {
+            node.time_first_sent = 0;
+            node.time_last_sent = 0;
+        }
+        cm.core.connections[0].as_mut().unwrap().process_ack(msg.id, 2, 10_000);
+        cm.core.hedge_direct_commands();
+        // A new copy for the router to pass to slot 1, pending its stage 2.
+        assert_eq!(queued(&cm, 0, msg.id), Some(bit(1)));
+        let pending = cm.core.pending_commands.find_message_by_id(msg.id, 2);
+        assert_eq!(pending.map(|i| cm.core.pending_commands.get(i).unwrap().relay), Some(bit(1)));
+        // Hedged once: the next update sends nothing more.
+        cm.core.hedge_direct_commands();
+        assert_eq!(queued(&cm, 0, msg.id), Some(bit(1)));
+
+        // The router's AckBoth: slot 1 has it. The pending entry and the
+        // direct copy to slot 1 both go, so the queues can empty.
+        let mut ack = NetCommandMsg::ack_for(NetCommandType::AckBoth, &msg).unwrap();
+        ack.player_id = 0;
+        cm.core.process_ack(&ack);
+        assert!(cm.core.pending_commands.find_message_by_id(msg.id, 2).is_none());
+        assert_eq!(queued(&cm, 1, msg.id), None);
+        assert_eq!(queued(&cm, 0, msg.id), None);
+    }
+
+    #[test]
+    fn a_hedged_peer_is_reached_through_the_router_until_a_probe_comes_back() {
+        let mut cm = mesh_peer(true);
+        let msg = frame_info(&mut cm, 40);
+        cm.core.send_local_command(&msg, !bit(2));
+        for node in cm.core.connections[1].as_mut().unwrap().queue_mut().iter_mut() {
+            node.time_first_sent = 0;
+            node.time_last_sent = 0;
+        }
+        cm.core.hedge_direct_commands();
+        assert_eq!(cm.core.mesh_routed, bit(1));
+
+        // The next command goes through the router to slot 1, with a
+        // direct probe (none has gone out yet).
+        cm.set_clock(11, 10_000 + MESH_PROBE_MS as u32);
+        let next = frame_info(&mut cm, 41);
+        cm.core.send_local_command(&next, !bit(2));
+        assert_eq!(queued(&cm, 1, next.id), Some(bit(1)));
+        assert_eq!(queued(&cm, 0, next.id), Some(bit(0) | bit(1)));
+        // Within the probe interval, no direct copy.
+        let third = frame_info(&mut cm, 42);
+        cm.core.send_local_command(&third, !bit(2));
+        assert_eq!(queued(&cm, 1, third.id), None);
+        assert_eq!(queued(&cm, 0, third.id), Some(bit(0) | bit(1)));
+
+        // Slot 1 acks the probe straight: the direct path is back.
+        let mut ack = NetCommandMsg::ack_for(NetCommandType::AckStage1, &next).unwrap();
+        ack.player_id = 1;
+        cm.core.process_ack(&ack);
+        assert_eq!(cm.core.mesh_routed, 0);
+        let fourth = frame_info(&mut cm, 43);
+        cm.core.send_local_command(&fourth, !bit(2));
+        assert_eq!(queued(&cm, 1, fourth.id), Some(bit(1)));
+        assert_eq!(queued(&cm, 0, fourth.id), Some(bit(0)));
+    }
+
+    #[test]
+    fn a_hedge_widens_the_routers_own_unacked_copy() {
+        let mut cm = mesh_peer(true);
+        let msg = frame_info(&mut cm, 40);
+        cm.core.send_local_command(&msg, !bit(2));
+        cm.core.hedge_through_router(&msg, bit(1));
+        // One copy to the router, for it and slot 1.
+        assert_eq!(queued(&cm, 0, msg.id), Some(bit(0) | bit(1)));
+        // A leave goes both ways at once.
+        let mut leave = cm.core.local_msg(NetCommandBody::PlayerLeave { leaving_player_id: 2 });
+        leave.execution_frame = 50;
+        let leave = leave.shared();
+        cm.core.send_local_command(&leave, !bit(2));
+        assert_eq!(queued(&cm, 1, leave.id), Some(bit(1)));
+        assert_eq!(queued(&cm, 0, leave.id), Some(bit(0) | bit(1)));
+        assert!(cm.core.pending_commands.find_message_by_id(leave.id, 2).is_some());
     }
 
     #[test]

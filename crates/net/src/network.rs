@@ -159,6 +159,8 @@ pub struct Network {
     /// starts a local leave held back past a CRC frame
     /// ([`Network::enhanced_leave_waits_for`]).
     deferred_leave: Option<u32>,
+    /// Port addition: plays the Enhanced mesh ([`Network::set_mesh`]).
+    mesh: bool,
 }
 
 /// Where a rejoining player re-enters lockstep ([`Network::begin_rejoin`]).
@@ -220,9 +222,24 @@ impl Network {
             rejoin: None,
             crc_interval: NET_CRC_INTERVAL as u32,
             deferred_leave: None,
+            mesh: false,
         };
         network.init();
         network
+    }
+
+    /// Port addition: plays the Enhanced mesh, when every human advertised
+    /// [`crate::profile::CAP_MESH`] (synchronised commands go straight to
+    /// every peer; see `ConnectionCore::send_local_command`). Ignored
+    /// under the Retail profile. Kept across [`Network::init`].
+    pub fn set_mesh(&mut self, mesh: bool) {
+        self.mesh = mesh && self.profile.is_enhanced();
+        self.conn_mgr.core_mut().set_mesh(self.mesh);
+    }
+
+    /// Whether this game plays the mesh.
+    pub fn is_mesh(&self) -> bool {
+        self.mesh
     }
 
     /// `Network::init`: a fresh connection manager and a run-ahead of 30
@@ -231,6 +248,7 @@ impl Network {
     pub fn init(&mut self) {
         self.conn_mgr = ConnectionManager::new(self.timing);
         self.conn_mgr.core_mut().set_profile(self.profile);
+        self.conn_mgr.core_mut().set_mesh(self.mesh);
         self.last_frame = 0;
         let run_ahead = if self.profile.is_enhanced() {
             ENHANCED_START_RUN_AHEAD
@@ -320,6 +338,11 @@ impl Network {
     /// Installs a hook on received packets (for impairment tests).
     pub fn set_incoming_filter(&mut self, filter: Option<IncomingFilter>) {
         self.conn_mgr.set_incoming_filter(filter);
+    }
+
+    /// Removes and returns the hook on received packets, to wrap it.
+    pub fn take_incoming_filter(&mut self) -> Option<IncomingFilter> {
+        self.conn_mgr.take_incoming_filter()
     }
 
     fn set_clock(&mut self, logic_frame: u32, now: Duration) {
