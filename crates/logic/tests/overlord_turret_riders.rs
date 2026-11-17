@@ -528,3 +528,55 @@ fn a_turret_fire_point_on_a_tilted_container_sums_as_retail() {
         );
     });
 }
+
+/// `convertBonePosToWorldPos` runs on the x87 with 24-bit precision: a
+/// product below `f32::MIN_POSITIVE` keeps its full significand until the
+/// store, where an `f32` product would already be denormal. An Overlord's
+/// tilt drifts to denormal entries in its Z row, and its turret rider
+/// takes the whole fire point transform (sw12craft x2 at frame 15731: a
+/// propaganda tower's Z row one bit off).
+#[test]
+fn a_turret_fire_point_on_a_denormal_tilt_rounds_as_the_x87() {
+    let bits = |v: [u32; 3]| v.map(f32::from_bits);
+    // The tower's rotation at that frame, as the Overlord's.
+    let r = [
+        bits([0xBF077083, 0xBF593CCF, 0x80D8AFC2]),
+        bits([0x3F593CCF, 0xBF077083, 0x80E25474]),
+        bits([0x004D6B6C, 0x8117CF3B, 0x3F800000]),
+    ];
+    let p = [2769.4, 1945.1, 57.87];
+    let t = Matrix3D([0, 1, 2].map(|i| [r[i][0], r[i][1], r[i][2], p[i]]));
+    let mut bone = Matrix3D::IDENTITY;
+    bone.translate([0.0, 2.0, 10.0]);
+    let at = |angle: f32| {
+        let mut turn = Matrix3D::IDENTITY;
+        turn.translate([0.0, 0.0, 10.0]);
+        turn.pre_rotate_z(angle);
+        turn.translate([0.0, 0.0, -10.0]);
+        let logic = Matrix3D::multiply_retail_x87(&turn, &bone);
+        let x87 = Matrix3D::multiply_retail_x87(&t, &logic);
+        let f32s = Matrix3D::multiply_retail(&t, &Matrix3D::multiply_retail(&turn, &bone));
+        (x87, f32s)
+    };
+    let rotation = |m: &Matrix3D| m.0.map(|row| [row[0], row[1], row[2]].map(f32::to_bits));
+    let angle = (1..64)
+        .map(|k| k as f32 * 0.1)
+        .find(|&a| {
+            let (x87, f32s) = at(a);
+            rotation(&x87) != rotation(&f32s)
+        })
+        .expect("an angle where the roundings differ");
+    let mut game = Game::new();
+    let art = tank_art();
+    game.run(Some(&art), |list, ctx| {
+        let (carrier, rider) = enter_one(list, ctx, b"Carrier", angle);
+        assert_eq!(list.objects[rider].contained_by, Some(carrier));
+        list.objects[carrier].rotation = Some(r);
+        set_position(list, ctx, carrier, p).unwrap();
+        let got = list.objects[rider]
+            .rotation
+            .expect("a rider with the whole transform")
+            .map(|row| row.map(f32::to_bits));
+        assert_eq!(got, rotation(&at(angle).0));
+    });
+}
