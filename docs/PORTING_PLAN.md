@@ -120,7 +120,7 @@ mesh off, the matrix matches main within run-to-run noise (an A/A run of
 main against itself varies stalls by 2-3x on lossy rows). Stage 8's ack
 bitmap is not pursued: Enhanced already resends every command unacked for
 30 ms in each frame's packet, so a lost packet is recovered within a frame,
-and no retransmit scheme crosses a dropout.
+and no retransmit scheme crosses a dropout. The lobby already makes Enhanced the default without a flag: the host starts with the capabilities every human advertised (all Iron Dunes players: Enhanced; any retail player: retail's profile, which stays for that case and for the `/profile retail` override), and a different Iron Dunes build is refused at join by the build checksum, which covers the network crate. `lan_capabilities` tests two- and three-player lobbies started with no flags, a retail-like player among three, and an older build without the mesh.
 Stage 8's client half, drawing at the display's rate, is in: the window
 redraws at the refresh rate and blends the posed models' bones between the
 last two logic frames (`crates/viewer/src/interpolate.rs`), at most one

@@ -361,7 +361,12 @@ under the Enhanced profile the peers resynchronise: the game pauses behind a
 and loaded, then carries on, and recovery gives up only after three failures
 in a row. When every player runs
 Iron Dunes the game plays the Enhanced network profile; otherwise it plays
-retail's. Enhanced keeps the game's commands and simulation identical and
+retail's. No flag is needed: each Iron Dunes viewer advertises what it
+supports in spare bytes of its lobby messages, which retail never reads, the
+host starts the game with what every player shares, and a player who
+advertises nothing (a retail game) makes the whole game retail's. Two Iron
+Dunes builds that differ cannot meet in a game, because the build checksum
+the host compares covers the network code as well as the simulation. Enhanced keeps the game's commands and simulation identical and
 changes network timing and recovery: it sets the run-ahead from measured round trips rather than the worst latency
 (on a LAN of two a command takes about 130 ms instead of 230 ms, and about
 165-200 ms with three or four players and 300 ms with eight), can send each command straight to every other player instead of through

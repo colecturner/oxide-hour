@@ -8,7 +8,7 @@ mod ports;
 
 use iron_dunes_net::lan::api::{LanApi, LanConfig, LanEvent, LanGameStart, LanPreferences};
 use iron_dunes_net::lan::game_info::{MapCache, MapMetaData};
-use iron_dunes_net::profile::{Capabilities, NetProfile};
+use iron_dunes_net::profile::{Capabilities, NetProfile, CAP_MESH};
 
 const MAP: &[u8] = b"maps\\tournament desert\\tournament desert.map";
 
@@ -50,8 +50,8 @@ fn lobby(last: u8, name: &str, port: u16) -> LanApi {
     LanApi::new(config, Some(Box::new(TestCache)))
 }
 
-/// A condition on both lobbies and their events.
-type Done = dyn Fn(&[LanApi; 2], &[Vec<LanEvent>; 2]) -> bool;
+/// A condition on the lobbies and their events.
+type Done = dyn Fn(&[LanApi], &[Vec<LanEvent>]) -> bool;
 
 fn game_start(events: &[LanEvent]) -> Option<LanGameStart> {
     events.iter().find_map(|event| match event {
@@ -63,14 +63,24 @@ fn game_start(events: &[LanEvent]) -> Option<LanGameStart> {
 /// Host and joiner on loopback addresses `hosts`, with the given
 /// advertised capabilities, up to the game start.
 fn start_game(hosts: [u8; 2], caps: [Capabilities; 2], port: u16) -> [LanGameStart; 2] {
-    let mut apis = [lobby(hosts[0], "Ann", port), lobby(hosts[1], "Bob", port)];
-    let mut events: [Vec<LanEvent>; 2] = Default::default();
+    let starts = start_lobbies(&hosts, &caps, port);
+    [starts[0].clone(), starts[1].clone()]
+}
+
+/// A host (`hosts[0]`) and joiners on loopback addresses `hosts`, each
+/// advertising `caps[i]`, up to the game start: every joiner joins and
+/// accepts, then the host starts with no profile chosen by hand.
+fn start_lobbies(hosts: &[u8], caps: &[Capabilities], port: u16) -> Vec<LanGameStart> {
+    const NAMES: [&str; 4] = ["Ann", "Bob", "Cat", "Dan"];
+    let n = hosts.len();
+    let mut apis: Vec<LanApi> = (0..n).map(|i| lobby(hosts[i], NAMES[i], port)).collect();
+    let mut events: Vec<Vec<LanEvent>> = vec![Vec::new(); n];
     let mut now = 1000u32;
     for (api, cap) in apis.iter_mut().zip(caps) {
-        api.set_capabilities(cap);
+        api.set_capabilities(*cap);
         api.open_lobby(now).expect("bind loopback lobby");
     }
-    let step = |apis: &mut [LanApi; 2], events: &mut [Vec<LanEvent>; 2], now: &mut u32| {
+    let step = |apis: &mut [LanApi], events: &mut [Vec<LanEvent>], now: &mut u32| {
         *now += 250;
         for (api, out) in apis.iter_mut().zip(events.iter_mut()) {
             out.extend(api.update(*now));
@@ -78,8 +88,8 @@ fn start_game(hosts: [u8; 2], caps: [Capabilities; 2], port: u16) -> [LanGameSta
         std::thread::sleep(std::time::Duration::from_millis(2));
     };
     let until = |what: &str,
-                 apis: &mut [LanApi; 2],
-                 events: &mut [Vec<LanEvent>; 2],
+                 apis: &mut [LanApi],
+                 events: &mut [Vec<LanEvent>],
                  now: &mut u32,
                  done: &Done| {
         for _ in 0..400 {
@@ -91,30 +101,38 @@ fn start_game(hosts: [u8; 2], caps: [Capabilities; 2], port: u16) -> [LanGameSta
         panic!("timed out waiting for {what}");
     };
     apis[0].request_game_create(&[], false, now);
-    apis[1].request_locations();
-    until("game list", &mut apis, &mut events, &mut now, &|a, _| {
-        a[1].games().count() == 1
-    });
-    let id = apis[1].games().next().unwrap().0;
-    apis[1].request_game_join(Some(id), 0, now);
-    until("join", &mut apis, &mut events, &mut now, &|a, _| {
-        a[0].my_game().is_some_and(|g| g.slot(1).is_human())
-            && a[1]
-                .my_game()
-                .is_some_and(|g| g.slot(1).is_human() && g.local_slot_num() == 1)
-    });
-    apis[1].request_accept();
-    until("accept", &mut apis, &mut events, &mut now, &|a, _| {
-        a[0].my_game().is_some_and(|g| g.slot(1).is_accepted)
+    for joiner in 1..n {
+        apis[joiner].request_locations();
+        until(
+            "game list",
+            &mut apis,
+            &mut events,
+            &mut now,
+            &move |a, _| a[joiner].games().count() == 1,
+        );
+        let id = apis[joiner].games().next().unwrap().0;
+        apis[joiner].request_game_join(Some(id), 0, now);
+        until("join", &mut apis, &mut events, &mut now, &move |a, _| {
+            a[0].my_game().is_some_and(|g| g.slot(joiner).is_human())
+                && a[joiner].my_game().is_some_and(|g| {
+                    g.slot(joiner).is_human() && g.local_slot_num() == joiner as i32
+                })
+        });
+    }
+    // A join clears every accept (as retail's slot-list change does), so
+    // everyone accepts once all have joined.
+    for api in apis.iter_mut().skip(1) {
+        api.request_accept();
+    }
+    until("accept", &mut apis, &mut events, &mut now, &move |a, _| {
+        a[0].my_game()
+            .is_some_and(|g| (1..n).all(|s| g.slot(s).is_accepted))
     });
     apis[0].start_pressed(now);
     until("start", &mut apis, &mut events, &mut now, &|_, e| {
-        game_start(&e[0]).is_some() && game_start(&e[1]).is_some()
+        e.iter().all(|e| game_start(e).is_some())
     });
-    [
-        game_start(&events[0]).unwrap(),
-        game_start(&events[1]).unwrap(),
-    ]
+    events.iter().map(|e| game_start(e).unwrap()).collect()
 }
 
 fn port(offset: u16) -> u16 {
@@ -144,5 +162,47 @@ fn a_peer_without_capabilities_makes_the_game_retail() {
             assert_eq!(start.net_profile, NetProfile::Retail, "{caps:?}");
             assert_eq!(start.capabilities, Capabilities::default());
         }
+    }
+}
+
+#[test]
+fn three_port_peers_start_enhanced_with_no_flags() {
+    let starts = start_lobbies(&[31, 32, 33], &[Capabilities::LOCAL; 3], port(3));
+    for start in &starts {
+        assert_eq!(start.net_profile, NetProfile::Enhanced);
+        assert_eq!(start.capabilities, Capabilities::LOCAL);
+        assert_eq!(start.game, starts[0].game);
+    }
+    let slots: Vec<i32> = starts.iter().map(|s| s.local_slot).collect();
+    assert_eq!(slots, [0, 1, 2]);
+}
+
+#[test]
+fn one_retail_peer_among_three_makes_the_game_retail() {
+    // The retail-like peer is the last joiner: the host must take every
+    // human's block, not only the first joiner's.
+    let caps = [
+        Capabilities::LOCAL,
+        Capabilities::LOCAL,
+        Capabilities::default(),
+    ];
+    let starts = start_lobbies(&[34, 35, 36], &caps, port(4));
+    for start in &starts {
+        assert_eq!(start.net_profile, NetProfile::Retail);
+        assert_eq!(start.capabilities, Capabilities::default());
+    }
+}
+
+#[test]
+fn the_game_plays_only_what_every_peer_shares() {
+    // An older Iron Dunes build without the mesh still plays Enhanced; the
+    // mesh bit drops out for everyone.
+    let older = Capabilities(Capabilities::LOCAL.0 & !CAP_MESH);
+    let caps = [Capabilities::LOCAL, older, Capabilities::LOCAL];
+    let starts = start_lobbies(&[37, 38, 39], &caps, port(5));
+    for start in &starts {
+        assert_eq!(start.net_profile, NetProfile::Enhanced);
+        assert_eq!(start.capabilities, older);
+        assert!(!start.capabilities.has(CAP_MESH));
     }
 }
