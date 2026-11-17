@@ -24,6 +24,7 @@ mod generals;
 mod hud;
 mod icons;
 mod input;
+mod interpolate;
 mod menus;
 mod mod_choice;
 mod model_sweep;
@@ -148,7 +149,7 @@ and prints each second's peak and RMS level. --live also plays it.
       [--replay <file.rep> [--replay-selects] [--replay-observer]]
       [--observe-player] [--screenshot-after <frame>]
       [--size <W>x<H>] [--shell-script <file> --screenshot <file.png>]
-      [--game-script <file> --screenshot <file.png>]
+      [--game-script <file> --screenshot <file.png>] [--no-interpolate]
   iron-dunes-viewer play --campaign <USA|GLA|China|CHALLENGE_n>[:<mission>]
       [--general <n>] [--difficulty easy|normal|hard] [options as above]
   iron-dunes-viewer play --list-maps
@@ -208,6 +209,11 @@ pixels. tools/compare_retail.sh --play compares such screenshots with
 retail's (tools/retail_screenshots.sh with PLAYER_VIEW=1). --replay-selects
 puts the local player's recorded selections on screen too, as the clicks
 that made them did (retail_screenshots.sh's SELECT_CLIENT=1).
+The window redraws at the display's rate and blends the posed models
+between the last two logic frames (at most one frame behind the newest);
+--no-interpolate, or IRON_DUNES_INTERPOLATE=0, draws each logic frame's
+exact pose as retail does. Scripted and screenshot runs draw exact poses
+unless IRON_DUNES_INTERPOLATE=1.
 --replay-observer sees the replay as retail plays one back, as its
 ReplayObserver: the map revealed, the radar on and the observer's control
 bar, whose player buttons show a player's counts and money. A game whose
@@ -390,6 +396,7 @@ fn parse_play(args: &[String]) -> Result<play::PlayArgs, String> {
         observe_player: false,
         shot_after: None,
         size: None,
+        no_interpolate: false,
     };
     let mut campaign: Option<(String, usize)> = None;
     let mut general = None;
@@ -413,6 +420,11 @@ fn parse_play(args: &[String]) -> Result<play::PlayArgs, String> {
         }
         if args[i] == "--no-music" {
             parsed.music = false;
+            i += 1;
+            continue;
+        }
+        if args[i] == "--no-interpolate" {
+            parsed.no_interpolate = true;
             i += 1;
             continue;
         }

@@ -121,6 +121,12 @@ main against itself varies stalls by 2-3x on lossy rows). Stage 8's ack
 bitmap is not pursued: Enhanced already resends every command unacked for
 30 ms in each frame's packet, so a lost packet is recovered within a frame,
 and no retransmit scheme crosses a dropout.
+Stage 8's client half, drawing at the display's rate, is in: the window
+redraws at the refresh rate and blends the posed models' bones between the
+last two logic frames (`crates/viewer/src/interpolate.rs`), at most one
+frame behind, holding the newest pose through a stall; the logic, its CRCs
+and the lockstep timing are untouched, and `--no-interpolate` draws exact
+logic frames.
 
 Method for one divergence:
 

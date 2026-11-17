@@ -133,6 +133,8 @@ pub(super) struct GameTest {
     pub redraw_total: f32,
     pub redraw_worst: f32,
     pub redraw_slow: u32,
+    /// Draws that showed a pose blended between logic frames.
+    pub blended: u32,
     started: Instant,
     /// The report, once the game is over or the limit is reached.
     pub done: Option<String>,
@@ -180,6 +182,7 @@ impl GameTest {
             redraw_total: 0.0,
             redraw_worst: 0.0,
             redraw_slow: 0,
+            blended: 0,
             started: Instant::now(),
             done: None,
             end_shot: false,
@@ -198,7 +201,8 @@ impl GameTest {
             "{how} at frame {frame} ({:.0} s of game in {wall:.0} s); placed {} structures, \
              queued {} units, peak army {}, {} waves, {} fight screenshots; lost structures {}; \
              select misses {}, site failures {}, scrolls without radar {}; slowest logic \
-             {:.0} frames/s of {:.0} asked; {} redraws taking {:.2} ms on average, worst {:.0} ms, {} over 33 ms; {} MB resident",
+             {:.0} frames/s of {:.0} asked; {} redraws taking {:.2} ms on average, worst {:.0} ms, {} over 33 ms; \
+             {:.1} draws/s for {:.1} logic frames/s, {} blended; {} MB resident",
             frame as f32 / 30.0,
             self.placed,
             self.trained,
@@ -219,6 +223,9 @@ impl GameTest {
             self.redraw_total * 1000.0 / self.redraws.max(1) as f32,
             self.redraw_worst * 1000.0,
             self.redraw_slow,
+            self.redraws as f32 / wall.max(1e-3),
+            frame as f32 / wall.max(1e-3),
+            self.blended,
             resident_mb(),
         )
     }

@@ -297,6 +297,18 @@ whichever is installed; without either, nothing is heard. The sounds of a
 replay can be mixed and played the same way with `watch3d --audio` and
 `audio-render`.
 
+The logic runs at retail's 30 frames a second while the window redraws at
+the display's refresh rate, and between logic frames every model's bones
+are blended from the previous frame's pose to the newest (rotation by
+quaternion, objects that teleport or just appeared snap), so units, turrets
+and animations move smoothly at 60 or 144 Hz. The picture is at most one
+logic frame behind the newest; orders reach the logic as before, and the
+simulation, its CRCs and the LAN lockstep never see the blend. When the
+next frame is late (a LAN stall, a pause) the picture holds the newest
+pose. `--no-interpolate` (or `IRON_DUNES_INTERPOLATE=0`) draws each logic
+frame's exact pose as retail does; scripted and screenshot runs draw exact
+poses unless `IRON_DUNES_INTERPOLATE=1`.
+
 Save and load: the quit menu's Save and Load, and the main menu's LOAD >
 Load Game list (`SaveLoad.wnd`, load only), use retail's save-game block
 layout (the `GameLogic`, `Players`, `TeamFactory`, `ScriptEngine`,

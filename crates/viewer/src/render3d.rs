@@ -3055,6 +3055,26 @@ impl Renderer {
         }
     }
 
+    /// Replaces the bone palette of the models last set, which keep their
+    /// instances (the draw-rate interpolation's blended poses). Returns
+    /// false, uploading nothing, when the palette no longer fits.
+    pub fn set_bones(&mut self, palette: &[Rows]) -> bool {
+        if palette.is_empty() || palette.len() as u64 > self.bone_capacity {
+            return false;
+        }
+        let started = Instant::now();
+        let floats = palette.as_flattened().as_flattened();
+        let mut bytes = Vec::with_capacity(floats.len() * 4);
+        for v in floats {
+            bytes.extend_from_slice(&v.to_le_bytes());
+        }
+        self.queue.write_buffer(&self.bones, 0, &bytes);
+        if let Some(stats) = &mut self.stats {
+            stats.pending_uploads += started.elapsed();
+        }
+        true
+    }
+
     fn set_models_inner(&mut self, instances: &[ModelInstance], palette: &[Rows]) {
         let bones = palette.len().max(1) as u64;
         if bones > self.bone_capacity {

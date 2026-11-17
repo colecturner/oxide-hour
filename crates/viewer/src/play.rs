@@ -51,7 +51,7 @@ use crate::generals;
 use crate::hud::{Hud, HudFrame, HudOverlay, HudTexture};
 use crate::icons;
 use crate::input::{self, DoubleClick};
-use crate::models::{Model, ModelInstance, ModelLibrary, TextureData};
+use crate::models::{Model, ModelInstance, ModelLibrary, Rows, TextureData};
 use crate::mouse_tip;
 use crate::observer;
 use crate::picking::{box_select, ray_box, ray_sphere, HeightGrid, Ray, Vec3, View};
@@ -260,6 +260,9 @@ pub struct PlayArgs {
     pub shot_after: Option<u32>,
     /// `--size WxH`: the window's size in physical pixels.
     pub size: Option<[u32; 2]>,
+    /// `--no-interpolate`: draw each logic frame's exact pose until the
+    /// next, as retail does, instead of blending between them.
+    pub no_interpolate: bool,
 }
 
 impl PlayArgs {
@@ -3698,6 +3701,12 @@ struct App {
     production_ids: HashMap<ObjectId, u32>,
     held: HashSet<String>,
     last_redraw: Instant,
+    /// The draw-rate blend of the posed models between logic frames.
+    interp: crate::interpolate::Interpolator,
+    /// The placement ghost's bones, after the frame's in the palette.
+    ghost_bones: Vec<Rows>,
+    /// The last draw uploaded a blended palette.
+    blended_last: bool,
     title: Option<String>,
     error: Option<io::Error>,
     autotest: Option<Autotest>,
@@ -7133,6 +7142,7 @@ impl App {
     /// A redraw, timed for the scripted game's report.
     fn redraw(&mut self) -> io::Result<()> {
         let begun = Instant::now();
+        self.blend_models(begun);
         let result = self.draw_frame();
         let took = begun.elapsed().as_secs_f32();
         let playing = self.latest.as_ref().is_some_and(|l| l.frame > 60);
@@ -7141,8 +7151,33 @@ impl App {
             game.redraw_total += took;
             game.redraw_worst = game.redraw_worst.max(took);
             game.redraw_slow += u32::from(took > 1.0 / 30.0);
+            game.blended = self.interp.blended_draws;
         }
         result
+    }
+
+    /// Uploads the posed models' bones blended between the last two logic
+    /// frames for this draw ([`crate::interpolate`]), or the newest frame's
+    /// once the blend has reached it.
+    fn blend_models(&mut self, now: Instant) {
+        let Some(renderer) = &mut self.renderer else {
+            return;
+        };
+        match self.interp.blend(now) {
+            Some(mut palette) => {
+                palette.extend(self.ghost_bones.iter().copied());
+                self.blended_last = renderer.set_bones(&palette);
+            }
+            None if self.blended_last => {
+                if let Some(latest) = &self.latest {
+                    let mut palette = latest.drawn.palette.clone();
+                    palette.extend(self.ghost_bones.iter().copied());
+                    renderer.set_bones(&palette);
+                }
+                self.blended_last = false;
+            }
+            None => {}
+        }
     }
 
     /// The setup screen, alone in the window. A scripted run saves it as
@@ -7877,11 +7912,23 @@ impl ApplicationHandler for App {
                             ..m
                         }));
                         let mut palette = drawn.palette.clone();
-                        palette.extend(bones);
+                        palette.extend(bones.iter().copied());
                         renderer.set_models(&models, &palette);
+                        self.ghost_bones = bones;
                     }
-                    _ => renderer.set_models(&drawn.models, &drawn.palette),
+                    _ => {
+                        renderer.set_models(&drawn.models, &drawn.palette);
+                        self.ghost_bones.clear();
+                    }
                 }
+                self.interp.snapshot(
+                    latest.frame,
+                    &drawn.models,
+                    &drawn.owners,
+                    &drawn.palette,
+                    Instant::now(),
+                );
+                self.blended_last = false;
                 renderer.set_sprites(&drawn.sprites);
                 renderer.set_ribbons(&drawn.ribbons);
                 renderer.set_decals(&drawn.decals, &drawn.streaks);
@@ -8429,6 +8476,18 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
     let game_script = args.game_script.clone();
     let (shot_after, size) = (args.shot_after, args.size);
     let capture_run = args.replay.is_some() && shot_after.is_some();
+    // Draw-rate interpolation: off for scripted, captured and recorded
+    // runs, whose pictures are of exact logic frames.
+    let interpolate = crate::interpolate::wanted(
+        args.autotest.is_some()
+            || args.game_test.is_some()
+            || !args.shell_script.is_empty()
+            || !args.game_script.is_empty()
+            || capture_run
+            || args.screenshot.is_some()
+            || args.record.is_some(),
+        args.no_interpolate,
+    );
     let args_autotest = args.autotest.is_some();
     let args_audio = args.audio || args.audio_wav.is_some();
     let args_observe_player = args.observe_player;
@@ -8690,6 +8749,9 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         shake: crate::view_fx::ViewShake::new(Default::default()),
         screen_filter: Default::default(),
         pan_blur: PanBlur::default(),
+        interp: crate::interpolate::Interpolator::new(interpolate),
+        ghost_bones: Vec::new(),
+        blended_last: false,
     };
     event_loop
         .run_app(&mut app)
