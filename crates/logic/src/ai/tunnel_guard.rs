@@ -507,12 +507,15 @@ fn update_stage(
             Status::Step(update_attack(list, ctx, object, module)?)
         }
         GuardStage::AttackAggressor => {
-            let nemesis = guard(list, object, module).nemesis;
-            if super::attack::is_firing(list, object, module) {
-                if let Some(nemesis) = list.find(nemesis) {
-                    update_player_tunnel_nemesis(list, ctx, player, nemesis);
-                }
-            }
+            // `AITNGuardAttackAggressorState::update` refreshes the tunnel
+            // system's nemesis only when `m_attackState->getMachine()
+            // ->getCurrentStateID() == AttackStateMachine::FIRE_WEAPON`
+            // (`AITNGuard.cpp:842`). `getMachine()` is the state's own
+            // machine, this guard machine, whose current state here is
+            // `AI_TN_GUARD_ATTACK_AGGRESSOR` (5005), never `FIRE_WEAPON` (3);
+            // so the nemesis is never refreshed from this state, and the
+            // one remembered expires `4*LOGICFRAMES_PER_SECOND` after it was
+            // last set elsewhere.
             Status::Step(update_attack(list, ctx, object, module)?)
         }
         GuardStage::Return => {

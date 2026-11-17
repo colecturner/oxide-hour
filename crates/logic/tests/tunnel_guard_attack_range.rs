@@ -149,13 +149,32 @@ Object Walker
   GeometryMajorRadius = 4
   GeometryHeight = 8
 End
+Object Bunker
+  KindOf = STRUCTURE SELECTABLE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100000
+    InitialHealth = 100000
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 12
+  GeometryHeight = 8
+End
 ";
 
 fn with_game<F>(f: F)
 where
     F: for<'a> FnOnce(&mut ObjectList, &mut NewObjectContext<'a>, usize, usize),
 {
+    with_game_chasing(0, f)
+}
+
+/// The game, with `GuardChaseUnitsDuration` of `chase` frames.
+fn with_game_chasing<F>(chase: u32, f: F)
+where
+    F: for<'a> FnOnce(&mut ObjectList, &mut NewObjectContext<'a>, usize, usize),
+{
     let mut data = GameData::default();
+    data.ai_data.guard_chase_unit_frames = chase;
     data.global_data.partition_cell_size = 40.0;
     data.load_ini(OBJECTS.as_bytes(), LoadType::Overwrite, None)
         .unwrap();
@@ -560,5 +579,89 @@ fn a_guard_order_to_a_tunnel_guard_guards_nothing() {
         assert!(guarded(list, guard).0);
         order(list, ctx, guard, spot);
         assert_eq!(guarded(list, guard), (false, [0.0; 3]));
+    });
+}
+
+/// `AITNGuardAttackAggressorState::update` (`AITNGuard.cpp:840-851`) means
+/// to refresh the tunnel system's nemesis while its attack fires, but asks
+/// `m_attackState->getMachine()`: the guard machine the attack state belongs
+/// to, whose current state is `AI_TN_GUARD_ATTACK_AGGRESSOR` (5005), never
+/// `AttackStateMachine::FIRE_WEAPON` (3). Only entering the state stamps the
+/// nemesis, which then lapses `4*LOGICFRAMES_PER_SECOND` later however long
+/// the guard keeps shooting. Crafted k3-whiteout-garrison-3v3: a Stealth
+/// general's tunnel defender, its chase given up at 26008, failed its return
+/// to the tunnel for the refreshed nemesis and stood to shoot, where retail's
+/// had lapsed and it walked home.
+#[test]
+fn a_tunnel_guard_shooting_its_aggressor_does_not_refresh_the_nemesis() {
+    use iron_dunes_logic::body::{attempt_damage, DamageInfo};
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::{AiStateId, CommandSource, GuardMode, GuardStage};
+    // Long enough to chase its aggressor well past the nemesis's four seconds.
+    with_game_chasing(1000, |list, ctx, human, computer| {
+        ctx.players.players[computer]
+            .relations
+            .insert(human, Relationship::Enemies);
+        let ours = ctx.players.players[human].default_team.unwrap();
+        let theirs = ctx.players.players[computer].default_team.unwrap();
+        spawn(list, ctx, b"Tunnel", theirs, [400.0, 400.0, 0.0]);
+        let guard = spawn(list, ctx, b"Walker", theirs, [200.0, 200.0, 0.0]);
+        // An aggressor in the rifle's range, alive for the whole test.
+        let aggressor = spawn(list, ctx, b"Bunker", ours, [260.0, 200.0, 0.0]);
+        let module = pathfind::ai_module(list, guard).unwrap();
+        iron_dunes_logic::ai::tunnel_guard::ai_guard_tunnel_network(
+            list,
+            ctx,
+            guard,
+            module,
+            GuardMode::Normal,
+            CommandSource::Script,
+        )
+        .unwrap();
+        update_objects(list, ctx).unwrap();
+        let info = DamageInfo {
+            damage_type: 0,
+            death_type: iron_dunes_data::armor::DEATH_NAMES
+                .iter()
+                .position(|n| *n == "NORMAL")
+                .expect("a death type"),
+            source: Some(aggressor),
+            amount: 1.0,
+            kill: false,
+            status_type: 0,
+        };
+        attempt_damage(list, ctx, guard, &info).unwrap();
+        let stage = |list: &ObjectList| match &ai_state(list, guard).machine.as_ref().unwrap().state
+        {
+            AiStateId::Guard(g) => g.stage,
+            other => panic!("not guarding: {other:?}"),
+        };
+        let mut entered = None;
+        for _ in 0..30 {
+            update_objects(list, ctx).unwrap();
+            if stage(list) == GuardStage::AttackAggressor {
+                entered = Some(ctx.frame);
+                break;
+            }
+        }
+        entered.expect("the guard turned on its aggressor");
+        let stamp = |ctx: &NewObjectContext<'_>| {
+            let t = ctx.players.players[computer]
+                .tunnel_system
+                .as_ref()
+                .unwrap();
+            (t.cur_nemesis, t.nemesis_timestamp)
+        };
+        let id = list.objects[aggressor].id;
+        let stamped = stamp(ctx);
+        assert_eq!(stamped.0, id);
+        let health = |list: &ObjectList| iron_dunes_logic::body::health(&list.objects[aggressor]);
+        let before = health(list);
+        for _ in 0..150 {
+            update_objects(list, ctx).unwrap();
+            assert_eq!(stage(list), GuardStage::AttackAggressor);
+        }
+        assert!(health(list) < before, "the guard never fired");
+        assert_eq!(stamp(ctx), stamped, "the nemesis was refreshed");
     });
 }

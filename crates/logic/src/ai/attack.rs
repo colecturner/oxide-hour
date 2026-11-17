@@ -1019,11 +1019,6 @@ fn want_to_squish_target(
         && !is_kind_of(thing, "DONT_AUTO_CRUSH_INFANTRY")
 }
 
-/// Whether the attack's machine is at `FIRE_WEAPON`.
-pub(super) fn is_firing(list: &mut ObjectList, object: usize, module: usize) -> bool {
-    attack(list, object, module).stage == AttackStage::Fire
-}
-
 pub(super) fn is_immobile(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> bool {
     is_kind_of(
         &ctx.things.templates[list.objects[object].template],
