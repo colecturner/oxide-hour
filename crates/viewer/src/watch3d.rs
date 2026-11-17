@@ -578,7 +578,11 @@ fn animate_frame(
 ) {
     for &index in &list.registered {
         let object = &list.objects[index];
-        if object.status & OBJECT_STATUS_DESTROYED != 0 || object.contained_by.is_some() {
+        if object.status & OBJECT_STATUS_DESTROYED != 0 {
+            continue;
+        }
+        if object.contained_by.is_some() {
+            animator.keep(object.id);
             continue;
         }
         let mut condition = (model_condition(list, ctx, index).unwrap_or(object.module_conditions)

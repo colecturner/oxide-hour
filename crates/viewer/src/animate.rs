@@ -757,6 +757,15 @@ impl Animator {
             if subs_changed && !changed {
                 m.update_sub_objects(&mut env);
             }
+            // `W3DModelDraw`'s constructor starts in the state for no
+            // condition at all, so that a new drawable's first condition
+            // plays its transition from there (a war factory's scaffold
+            // rising out of the ground).
+            if m.state.is_none() && debris.is_none() {
+                if let Some(empty) = env.lib.best_state(o.template, module, 0) {
+                    m.set_model_state(&mut env, empty);
+                }
+            }
             if changed {
                 let best = match env.lib.best_state(o.template, module, condition) {
                     Some(StateRef::Fixed) if debris.is_some() => debris,
@@ -774,6 +783,14 @@ impl Animator {
     }
 
     /// Ends a logic frame: drawables not seen in it are gone.
+    /// Keeps a contained object's draw modules as they are this frame:
+    /// its drawable lives on while it is hidden inside its container.
+    pub fn keep(&mut self, id: ObjectId) {
+        if let Some(o) = self.objects.get_mut(&id) {
+            o.seen = self.tick;
+        }
+    }
+
     pub fn end_frame(&mut self) {
         let tick = self.tick;
         self.objects.retain(|_, o| o.seen == tick);
