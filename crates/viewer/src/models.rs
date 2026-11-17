@@ -1257,7 +1257,7 @@ impl ModelLibrary {
     /// `RenderObjClass::Get_Sub_Object_By_Name`'s bone: the first
     /// sub-object whose full name, else whose name after the period,
     /// matches `name` in any case.
-    fn sub_object_bone(&self, model: u32, name: &[u8]) -> Option<usize> {
+    pub(crate) fn sub_object_bone(&self, model: u32, name: &[u8]) -> Option<usize> {
         let subs = self.sub_objects.get(model as usize)?;
         subs.iter()
             .find(|(full, _, _)| full.eq_ignore_ascii_case(name))
@@ -1266,6 +1266,24 @@ impl ModelLibrary {
                     .find(|(_, own, _)| own.eq_ignore_ascii_case(name))
             })
             .map(|&(_, _, bone)| bone)
+    }
+
+    /// Every sub-object name of the HLod `model_name` in
+    /// `HLodClass::Get_Sub_Object` order: each level of detail from the
+    /// lowest, then the aggregates (`RenderObjClass::Get_Sub_Object_By_Name`
+    /// searches them all). Lowercase full names (`MODEL.MESH`). Empty if
+    /// the model is no HLod or not loaded.
+    pub(crate) fn hlod_sub_object_names(&self, model_name: &[u8]) -> Vec<Vec<u8>> {
+        self.hlods
+            .get(&upper(model_name))
+            .map_or_else(Vec::new, |h| {
+                h.lods
+                    .iter()
+                    .flatten()
+                    .chain(h.aggregates.iter())
+                    .map(|s| s.name.to_ascii_lowercase())
+                    .collect()
+            })
     }
 
     /// The bone a weapon bone name (`WeaponFireFXBone`, `WeaponMuzzleFlash`

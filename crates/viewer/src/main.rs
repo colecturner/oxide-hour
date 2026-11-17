@@ -4,6 +4,7 @@
 
 mod anim2d;
 mod animate;
+mod asset_sweep;
 mod audio;
 mod build_sweep;
 mod campaign;
@@ -24,7 +25,6 @@ mod icons;
 mod input;
 mod menus;
 mod mod_choice;
-#[cfg(test)]
 mod model_sweep;
 mod models;
 mod mouse_tip;
@@ -246,6 +246,18 @@ waypoints, guard, attack move, rally point, capture, garrison, selecting
 an enemy and a mixed drag box) and the
 bar's disabled states; prints a line per step and exits 1 on a failure.
 
+  iron-dunes-viewer asset-sweep [OUT]
+
+Headless: for every object template of the profile, every condition and
+transition state of its draw modules, lists what does not resolve: models,
+HLod sub-objects, material passes, textures, animations, public bones,
+ParticleSysBone bones and HideSubObject/ShowSubObject names; and every
+particle system and FX list an INI file names that none defines. Each
+line is kind, class (retail: retail fails alike; case: retail fails, the
+port's case-blind particle lookup does not; port: a port bug), where,
+owner and name, tab separated, to OUT or standard output; counts by kind
+and class go to standard error.
+
   iron-dunes-viewer build-sweep
 
 Headless: lists, for every playable faction of the profile, what its build
@@ -296,6 +308,7 @@ enum Mode {
     DrawCheck(PathBuf, Option<usize>, Option<u32>),
     UiDump(PathBuf, Option<usize>, PathBuf, u32),
     BuildSweep,
+    AssetSweep(Option<PathBuf>),
 }
 
 fn parse_context_test(args: &[String]) -> Result<context_test::ContextTestArgs, String> {
@@ -329,6 +342,9 @@ fn parse_args() -> Result<Mode, String> {
         Some("audio-render") if args.len() >= 2 => parse_audio_render(&args).map(Mode::AudioRender),
         Some("context-test") => parse_context_test(&args).map(Mode::ContextTest),
         Some("build-sweep") if args.len() == 1 => Ok(Mode::BuildSweep),
+        Some("asset-sweep") if args.len() <= 2 => {
+            Ok(Mode::AssetSweep(args.get(1).map(PathBuf::from)))
+        }
         Some("draw-check") if args.len() >= 2 => parse_draw_check(&args)
             .map(|(replay, player, until)| Mode::DrawCheck(replay, player, until)),
         Some("ui-dump") if args.len() >= 2 => parse_ui_dump(&args)
@@ -941,6 +957,7 @@ fn main() -> std::process::ExitCode {
             play::ui_dump_run(&replay, player, &out, every).map(|line| println!("{line}"))
         }
         Ok(Mode::BuildSweep) => build_sweep::run().map(|report| print!("{report}")),
+        Ok(Mode::AssetSweep(out)) => asset_sweep::run(out.as_deref()),
         Err(message) => {
             eprintln!("{message}");
             return std::process::ExitCode::from(2);

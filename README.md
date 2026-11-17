@@ -66,7 +66,16 @@ particle count every hundred frames, which the viewer (watch3d or play)
 prints for the same replay with `IRON_DUNES_PARTICLE_COUNTS=1`; with `2` on
 both sides each priority's count is logged every frame, and on the frames
 listed in `PDUMP` (retail) or `IRON_DUNES_PARTICLE_DUMP` (viewer) every
-particle system's share, by template. LAN changes are checked with
+particle system's share, by template. `iron-dunes-viewer asset-sweep [OUT]`
+walks every object template's draw modules through every condition and
+transition state and lists, tab separated, what the drawing names but the
+files lack: models, sub-objects, materials, textures, animations, public and
+particle bones, hidden or shown sub-objects, and the particle systems and FX
+lists INI files name but none defines. Each finding is classed as one retail
+also fails on (`retail`), one only the port's case-blind particle lookup
+resolves (`case`), or a port bug (`port`). The release tests compare stock and
+ShockWave (`IRON_DUNES_SHOCKWAVE`) with the known lists in
+`crates/viewer/src/asset_sweep/`. LAN changes are checked with
 `tools/lan_soak_matrix.sh`, which
 plays 2-8 peer games over simulated LAN, VPN and lossy links with kills,
 rejoins and hiccups and must report no desyncs.
