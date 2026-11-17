@@ -384,11 +384,10 @@ for i in "${!SHOTS[@]}"; do
     python3 -I -c '
 import struct, sys
 want = "Shot view %s:" % sys.argv[1]
-for line in sys.stdin:
-    if line.startswith(want):
-        x, y, z = (struct.unpack("<f", struct.pack("<I", int(v, 16)))[0] for v in line.split()[3:6])
-        print("%.4f,%.4f,%.4f" % (x, y, z))
-        break
+found = [line for line in sys.stdin if line.startswith(want)]
+if found:
+    x, y, z = (struct.unpack("<f", struct.pack("<I", int(v, 16)))[0] for v in found[0].split()[3:6])
+    print("%.4f,%.4f,%.4f" % (x, y, z))
 ' "${SORTED[$i]}" > "$OUT/retail-${SORTED[$i]}.look"
   [ -s "$OUT/retail-${SORTED[$i]}.look" ] || rm -f "$OUT/retail-${SORTED[$i]}.look"
 done

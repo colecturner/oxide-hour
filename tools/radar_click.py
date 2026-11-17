@@ -11,6 +11,11 @@ radar window is ControlBar.wnd's LeftHUD (7,443)-(174,595) at 800x600,
 scaled as parseScreenRect scales it; Radar::localPixelToRadar maps a
 pixel in it to a cell through findDrawPositions' fitted area, and
 radarToWorld2D gives the cell's corner (cell * m_xSample).
+
+The cell is an estimate: a radar cell is about 1.5 pixels at 1024x768,
+and on 12-11-35 the oracle's view landed a row above it. The oracle's
+logged pivot (retail_screenshots.sh's retail-<frame>.look), which
+compare_retail.sh prefers, is exact.
 """
 import sys
 
