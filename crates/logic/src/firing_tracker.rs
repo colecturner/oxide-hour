@@ -213,7 +213,8 @@ fn calc_time_to_sleep(tracker: &FiringTracker, now: u32) -> u32 {
 }
 
 /// `FiringTracker::speedUp` (`reference/ea-FiringTracker.cpp:263-308`):
-/// fast from mean, mean from nothing, each exclusive.
+/// fast from mean, mean from nothing, each exclusive, on both the weapon
+/// bonus and the model conditions.
 fn speed_up(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -223,14 +224,31 @@ fn speed_up(
     if condition & CONTINUOUS_FIRE_FAST != 0 {
         return Ok(());
     }
-    if condition & CONTINUOUS_FIRE_MEAN != 0 {
+    // The drawable's model conditions follow the bonus, and the slow one
+    // clears: a dead gun's last shot still picks its bones from its
+    // `CONTINUOUS_FIRE_FAST ATTACKING` state over `RUBBLE` (z3-sw-bot-2v2).
+    let (fast, mean, slow) = model_condition_bits();
+    let set = if condition & CONTINUOUS_FIRE_MEAN != 0 {
         set_weapon_bonus_condition(list, ctx, object, CONTINUOUS_FIRE_FAST, true)?;
         set_weapon_bonus_condition(list, ctx, object, CONTINUOUS_FIRE_MEAN, false)?;
+        fast
     } else {
         set_weapon_bonus_condition(list, ctx, object, CONTINUOUS_FIRE_MEAN, true)?;
         set_weapon_bonus_condition(list, ctx, object, CONTINUOUS_FIRE_FAST, false)?;
-    }
+        mean
+    };
+    let o = &mut list.objects[object];
+    o.module_conditions = (o.module_conditions & !(fast | mean | slow)) | set;
     Ok(())
+}
+
+/// `MODELCONDITION_CONTINUOUS_FIRE_FAST`, `_MEAN` and `_SLOW`.
+fn model_condition_bits() -> (u128, u128, u128) {
+    (
+        crate::art::condition_bit("CONTINUOUS_FIRE_FAST"),
+        crate::art::condition_bit("CONTINUOUS_FIRE_MEAN"),
+        crate::art::condition_bit("CONTINUOUS_FIRE_SLOW"),
+    )
 }
 
 /// `FiringTracker::coolDown` (`reference/ea-FiringTracker.cpp:310-348`):
@@ -245,9 +263,17 @@ fn cool_down(
     let condition = list.objects[object].weapon_bonus_condition;
     set_weapon_bonus_condition(list, ctx, object, CONTINUOUS_FIRE_FAST, false)?;
     set_weapon_bonus_condition(list, ctx, object, CONTINUOUS_FIRE_MEAN, false)?;
-    if condition & (CONTINUOUS_FIRE_FAST | CONTINUOUS_FIRE_MEAN) == 0 {
+    // Straight to `CONTINUOUS_FIRE_SLOW` from either speed, or nothing at
+    // all when already stopped.
+    let (fast, mean, slow) = model_condition_bits();
+    let set = if condition & (CONTINUOUS_FIRE_FAST | CONTINUOUS_FIRE_MEAN) == 0 {
         tracker.frame_to_start_cooldown = 0;
-    }
+        0
+    } else {
+        slow
+    };
+    let o = &mut list.objects[object];
+    o.module_conditions = (o.module_conditions & !(fast | mean | slow)) | set;
     tracker.consecutive_shots = 0;
     tracker.victim = INVALID_ID;
     Ok(())
