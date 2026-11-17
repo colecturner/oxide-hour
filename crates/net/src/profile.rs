@@ -35,8 +35,12 @@
 //!   frame-synchronised `RUNAHEAD` command, so every peer switches on the
 //!   same frame.
 //! - **Pacing** slows the frame clock smoothly as the arrival cushion
-//!   shrinks ([`enhanced_frame_delay`]) instead of retail's single 10 %
-//!   step, so a late packet costs a slower second rather than a hard stall.
+//!   shrinks ([`EnhancedPacer`]) instead of retail's single 10 % step, so
+//!   a late packet costs a slower second rather than a hard stall, and
+//!   only by how far this peer runs ahead of the others: lateness past
+//!   what the last 30 s show the network gives. A cushion that is short
+//!   for every peer alike is network delay, which the run-ahead answers;
+//!   slowing everyone for it only costs frames.
 //! - **Abrupt quit** (`quitGame`, the disconnect screen's quit) no longer
 //!   desyncs the players who stay. Retail's survivors drop the quitter's
 //!   frame data the moment its `DisconnectPlayer` arrives, so one that is
@@ -127,19 +131,135 @@ pub fn enhanced_run_ahead(latency_seconds: f32, fps: i32, min: i32, max: i32) ->
     (frames + ENHANCED_RUN_AHEAD_MARGIN).clamp(min, max)
 }
 
-/// Enhanced pacing: the delay to the next frame, in clock counts, given
-/// the nominal `frame_delay`, the minimum arrival `cushion` in frames
-/// (`u32::MAX` when none was measured) and the `run_ahead`. Full speed
-/// while the cushion is at least half the run-ahead, then up to twice as
-/// slow, linearly, as it reaches zero. Returns the delay and whether it
-/// slowed (retail's `didSelfSlug`).
-pub fn enhanced_frame_delay(frame_delay: i64, cushion: u32, run_ahead: u32) -> (i64, bool) {
-    let target = (run_ahead / 2).max(1);
-    if cushion >= target {
-        return (frame_delay, false);
+/// Enhanced pacing: frames of lateness the pacer samples to learn what the
+/// network alone costs, 30 seconds' worth.
+pub const ENHANCED_PACE_WINDOW: usize = 900;
+/// Enhanced pacing: the samples needed before the learned figure is used;
+/// until then the pacer slows by the cushion's shortfall alone.
+pub const ENHANCED_PACE_MIN_SAMPLES: usize = 300;
+/// Enhanced pacing: the share of the window's frames, in percent, whose
+/// lateness the learned figure covers.
+pub const ENHANCED_PACE_QUANTILE: usize = 90;
+/// Enhanced pacing: frames of lateness past the learned figure the pacer
+/// leaves alone.
+pub const ENHANCED_LEAD_DEAD_BAND: u32 = 1;
+/// Enhanced pacing: a cushion under this many frames is about to stall,
+/// so the clock slows by what it lacks of them whatever the lead.
+pub const ENHANCED_PACE_URGENT_CUSHION: u32 = 2;
+
+/// The enhanced profile's frame-clock pacer.
+///
+/// A peer's arrival cushion is `run_ahead - 1 - lateness`: commands are
+/// stamped up to `run_ahead - 1` frames ahead of their sender and arrive
+/// `lateness` frames of ours later. That is the network's transit (with
+/// its jitter and resends) plus however far we run ahead of the sender.
+/// Slowing the clock helps only with the second part: slowing the peer
+/// that is ahead lets the others catch up, while slowing every peer for a
+/// network that is slow for all of them alike costs each the same frames
+/// and gains nothing (the run-ahead answers that). So the pacer learns the
+/// lateness the network alone gives, the [`ENHANCED_PACE_QUANTILE`]th
+/// percentile of the last [`ENHANCED_PACE_WINDOW`] frames', and slows only
+/// by the lateness beyond it (less [`ENHANCED_LEAD_DEAD_BAND`]), and only
+/// while the cushion is under half the run-ahead: smoothly, up to twice as
+/// slow. A cushion under [`ENHANCED_PACE_URGENT_CUSHION`] frames, about to
+/// stall, is slowed by its lack whatever the lead, as a slower frame or two
+/// costs less than a stall. A lead that persisted for most of the window
+/// becomes the norm; leads come from stalls and freezes, and pacing closes
+/// them in seconds.
+#[derive(Clone, Debug)]
+pub struct EnhancedPacer {
+    /// The latest frames' lateness, a ring.
+    ring: Vec<u8>,
+    next: usize,
+    /// How many of the ring's samples have each lateness.
+    counts: [u16; 256],
+    /// The frame last sampled: one sample per frame, however often the
+    /// clock is asked.
+    last_frame: Option<u32>,
+}
+
+impl Default for EnhancedPacer {
+    fn default() -> Self {
+        EnhancedPacer {
+            ring: Vec::with_capacity(ENHANCED_PACE_WINDOW),
+            next: 0,
+            counts: [0; 256],
+            last_frame: None,
+        }
     }
-    let short = i64::from(target - cushion);
-    (frame_delay + frame_delay * short / i64::from(target), true)
+}
+
+impl EnhancedPacer {
+    /// The delay to the next frame, in clock counts, given the nominal
+    /// `frame_delay`, the `frame` the clock waits to release, the minimum
+    /// arrival `cushion` in frames (`u32::MAX` when none was measured) and
+    /// the `run_ahead`. Returns the delay and whether it slowed (retail's
+    /// `didSelfSlug`).
+    pub fn frame_delay(
+        &mut self,
+        frame_delay: i64,
+        frame: u32,
+        cushion: u32,
+        run_ahead: u32,
+    ) -> (i64, bool) {
+        if cushion == u32::MAX {
+            return (frame_delay, false);
+        }
+        let lateness = run_ahead.saturating_sub(1).saturating_sub(cushion).min(255);
+        if self.last_frame != Some(frame) {
+            self.last_frame = Some(frame);
+            self.sample(lateness as u8);
+        }
+        let target = (run_ahead / 2).max(1);
+        if cushion >= target {
+            return (frame_delay, false);
+        }
+        let shortfall = target - cushion;
+        let mut short = shortfall;
+        if let Some(norm) = self.norm() {
+            let lead = lateness.saturating_sub(norm);
+            let urgent = ENHANCED_PACE_URGENT_CUSHION.saturating_sub(cushion);
+            short = lead
+                .saturating_sub(ENHANCED_LEAD_DEAD_BAND)
+                .max(urgent)
+                .min(shortfall);
+        }
+        if short == 0 {
+            return (frame_delay, false);
+        }
+        let short = i64::from(short);
+        (frame_delay + frame_delay * short / i64::from(target), true)
+    }
+
+    fn sample(&mut self, lateness: u8) {
+        if self.ring.len() < ENHANCED_PACE_WINDOW {
+            self.ring.push(lateness);
+        } else {
+            let old = std::mem::replace(&mut self.ring[self.next], lateness);
+            self.counts[old as usize] -= 1;
+            self.next = (self.next + 1) % ENHANCED_PACE_WINDOW;
+        }
+        self.counts[lateness as usize] += 1;
+    }
+
+    /// The learned lateness: the smallest that at least
+    /// [`ENHANCED_PACE_QUANTILE`] percent of the samples do not exceed;
+    /// `None` until [`ENHANCED_PACE_MIN_SAMPLES`] were taken.
+    fn norm(&self) -> Option<u32> {
+        let n = self.ring.len();
+        if n < ENHANCED_PACE_MIN_SAMPLES {
+            return None;
+        }
+        let need = (n * ENHANCED_PACE_QUANTILE).div_ceil(100);
+        let mut seen = 0usize;
+        for (lateness, &count) in self.counts.iter().enumerate() {
+            seen += usize::from(count);
+            if seen >= need {
+                return Some(lateness as u32);
+            }
+        }
+        Some(255)
+    }
 }
 
 /// Capability bit: the peer can play [`NetProfile::Enhanced`].
@@ -217,13 +337,70 @@ mod tests {
     }
 
     #[test]
-    fn pacing_slows_smoothly() {
+    fn pacing_slows_smoothly_until_the_network_is_learned() {
         let delay = 33_333_333;
-        assert_eq!(enhanced_frame_delay(delay, u32::MAX, 10), (delay, false));
-        assert_eq!(enhanced_frame_delay(delay, 5, 10), (delay, false));
-        let (slower, slugged) = enhanced_frame_delay(delay, 4, 10);
+        let mut pacer = EnhancedPacer::default();
+        assert_eq!(pacer.frame_delay(delay, 1, u32::MAX, 10), (delay, false));
+        assert_eq!(pacer.frame_delay(delay, 2, 5, 10), (delay, false));
+        let (slower, slugged) = pacer.frame_delay(delay, 3, 4, 10);
         assert!(slugged && slower > delay && slower < delay * 2);
-        assert_eq!(enhanced_frame_delay(delay, 0, 10).0, delay * 2);
+        assert_eq!(pacer.frame_delay(delay, 4, 0, 10).0, delay * 2);
+    }
+
+    #[test]
+    fn pacing_slows_only_the_peer_that_is_ahead() {
+        let delay = 33_333_333;
+        let mut pacer = EnhancedPacer::default();
+        // Run-ahead 14 over a network that gives every peer a lateness of
+        // 7 or 8 frames (a cushion of 6 or 5) for the whole window.
+        for frame in 0..ENHANCED_PACE_WINDOW as u32 {
+            let cushion = if frame % 3 == 0 { 5 } else { 6 };
+            pacer.frame_delay(delay, frame, cushion, 14);
+        }
+        let mut frame = ENHANCED_PACE_WINDOW as u32;
+        let mut next = |pacer: &mut EnhancedPacer, cushion| {
+            frame += 1;
+            pacer.frame_delay(delay, frame, cushion, 14)
+        };
+        // That network's cushion, although under half the run-ahead, is
+        // not slowed, nor one frame later (the dead band).
+        assert_eq!(next(&mut pacer, 5), (delay, false));
+        assert_eq!(next(&mut pacer, 4), (delay, false));
+        // Four frames ahead of the norm (cushion 1): slowed by the lead
+        // past the dead band, 3 of the 7-frame target.
+        assert_eq!(next(&mut pacer, 1), (delay + delay * 3 / 7, true));
+        // A comfortable cushion never slows.
+        assert_eq!(next(&mut pacer, 7), (delay, false));
+    }
+
+    #[test]
+    fn a_cushion_about_to_stall_slows_whatever_the_lead() {
+        let delay = 33_333_333;
+        let mut pacer = EnhancedPacer::default();
+        // A network that leaves a cushion of a frame or two at run-ahead 14.
+        for frame in 0..ENHANCED_PACE_WINDOW as u32 {
+            pacer.frame_delay(delay, frame, 1 + frame % 2, 14);
+        }
+        let frame = ENHANCED_PACE_WINDOW as u32;
+        assert_eq!(pacer.frame_delay(delay, frame, 2, 14), (delay, false));
+        assert_eq!(
+            pacer.frame_delay(delay, frame + 1, 1, 14),
+            (delay + delay / 7, true)
+        );
+        assert_eq!(
+            pacer.frame_delay(delay, frame + 2, 0, 14),
+            (delay + delay * 2 / 7, true)
+        );
+    }
+
+    #[test]
+    fn the_pacer_samples_each_frame_once() {
+        let mut pacer = EnhancedPacer::default();
+        for _ in 0..ENHANCED_PACE_MIN_SAMPLES {
+            pacer.frame_delay(1, 7, 3, 10);
+        }
+        assert_eq!(pacer.ring.len(), 1);
+        assert_eq!(pacer.norm(), None);
     }
 
     #[test]

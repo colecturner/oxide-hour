@@ -58,7 +58,7 @@ use crate::command_list::NetCommandRef;
 use crate::connection_manager::{ConnectionManager, IncomingFilter, NetEvent};
 use crate::frame_data::{MAX_FRAMES_AHEAD, MIN_RUNAHEAD};
 use crate::frame_metrics::{NetMillis, NetworkTiming};
-use crate::profile::{enhanced_frame_delay, NetProfile};
+use crate::profile::{EnhancedPacer, NetProfile};
 use crate::transport::Transport;
 
 /// `GameMessage::MSG_CLEAR_GAME_DATA`.
@@ -123,6 +123,8 @@ pub struct Network {
     frame_rate: i32,
     last_frame_completed: i32,
     did_self_slug: bool,
+    /// Not in retail: the enhanced profile's frame-clock pacer.
+    pacer: EnhancedPacer,
     next_frame_time: i64,
     frame_data_ready: bool,
     /// Not in retail, a diagnostic: why the last `update` did not make a
@@ -192,6 +194,7 @@ impl Network {
             frame_rate: 30,
             last_frame_completed: 0,
             did_self_slug: false,
+            pacer: EnhancedPacer::default(),
             next_frame_time: 0,
             frame_data_ready: false,
             wait_cause: WaitCause::Ready,
@@ -538,7 +541,9 @@ impl Network {
         if self.profile.is_enhanced() {
             let cushion = self.conn_mgr.core().get_minimum_cushion();
             let run_ahead = self.conn_mgr.run_ahead().max(0) as u32;
-            let (delay, slugged) = enhanced_frame_delay(frame_delay, cushion, run_ahead);
+            let (delay, slugged) =
+                self.pacer
+                    .frame_delay(frame_delay, self.logic_frame, cushion, run_ahead);
             frame_delay = delay;
             self.did_self_slug |= slugged;
         } else {
