@@ -2278,8 +2278,15 @@ pub(super) fn update_enter_move(
     if list.objects[object].disabled_mask & (1 << DISABLED_HELD) != 0 {
         return Ok(EnterStatus::Ended);
     }
-    if !update_internal_move_to(list, ctx, object, module)? || (goal_above && !self_above) {
-        return Ok(EnterStatus::Going);
+    // Only a move that arrived waits for a goal in the air; a failed one
+    // (no path and none coming, as when a move out of the way that took the
+    // enter's path ends) fails the state at once (`code == STATE_SUCCESS`,
+    // ea-AIStates.cpp:6354).
+    match internal_move_status(list, ctx, object, module)? {
+        MoveStatus::Continue => return Ok(EnterStatus::Going),
+        MoveStatus::Failed => return Ok(EnterStatus::Ended),
+        MoveStatus::Arrived if goal_above && !self_above => return Ok(EnterStatus::Going),
+        MoveStatus::Arrived => {}
     }
     let (o, g) = (&list.objects[object], &list.objects[goal]);
     let (dx, dy) = (o.position[0] - g.position[0], o.position[1] - g.position[1]);

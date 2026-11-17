@@ -19,6 +19,7 @@ use iron_dunes_logic::ai::moving::{
 };
 use iron_dunes_logic::ai_player::new_map;
 use iron_dunes_logic::body::BodyGlobals;
+use iron_dunes_logic::frame::update_objects;
 use iron_dunes_logic::minefield::MinefieldGlobals;
 use iron_dunes_logic::module::{
     AiState, AiStateId, ChinookFlightStatus, CommandSource, ModuleState,
@@ -67,6 +68,21 @@ Object ChinaInfantryHacker
     HeroicCashAmount = 10
     XpPerCashUpdate = 1
     PackUnpackVariationFactor = 0.5
+  End
+  Locomotor = SET_NORMAL Legs
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5
+  GeometryMinorRadius = 5
+  GeometryHeight = 5
+End
+Object ChinaRedguard
+  KindOf = INFANTRY
+  TransportSlotCount = 1
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
   End
   Locomotor = SET_NORMAL Legs
   Geometry = CYLINDER
@@ -716,6 +732,41 @@ fn a_forbidden_player_enter_is_ignored_but_a_scripts_is_not() {
             matches!(machine(list, forbidden).state, AiStateId::Enter(_)),
             "{:?}",
             machine(list, forbidden).state
+        );
+    });
+}
+
+/// `AIEnterState::update` waits for a goal in the air only when its move
+/// succeeded (`code == STATE_SUCCESS`, `reference/ea-AIStates.cpp:6354`).
+/// A move with no path and none on the way fails, and the failure ends the
+/// state even with the goal above the ground: the machine goes idle. In the
+/// ShockWave w2 replay a tunnel defender's script enter lost its path to a
+/// move out of the way and went idle at 13946.
+#[test]
+fn an_enter_whose_move_fails_goes_idle_with_its_goal_in_the_air() {
+    with_game(|list, ctx, team| {
+        let unit = spawn(list, ctx, b"ChinaRedguard", team, [100.0, 100.0, 0.0]);
+        let target = spawn(list, ctx, b"ChinaTransport", team, [300.0, 300.0, 20.0]);
+        update_objects(list, ctx).unwrap();
+        let module = ai_module(list, unit);
+        ai_enter(list, ctx, unit, module, target, CommandSource::Script).unwrap();
+        assert!(
+            matches!(machine(list, unit).state, AiStateId::Enter(_)),
+            "{:?}",
+            machine(list, unit).state
+        );
+        // The path asked for was found and then lost (a move out of the
+        // way's `onExit` destroys it), so none is held or coming.
+        let ModuleState::Ai(state) = &mut list.objects[unit].modules[module].state else {
+            unreachable!("an AI module")
+        };
+        state.waiting_for_path = false;
+        state.path = None;
+        update_objects(list, ctx).unwrap();
+        assert!(
+            matches!(machine(list, unit).state, AiStateId::Idle),
+            "{:?}",
+            machine(list, unit).state
         );
     });
 }
