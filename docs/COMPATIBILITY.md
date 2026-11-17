@@ -10368,6 +10368,26 @@ validation are not ported.
      only its CRCs meanwhile: 60/60 runs clean. Tests
      `network::tests::an_enhanced_exit_on_a_crc_frame_sends_that_crc_first`,
      `a_retail_exit_on_a_crc_frame_never_sends_that_crc`.
+363. An Enhanced quitter's missing CRC on its last frame is excused.
+     `GameLogic::processCommandList` reports fewer CRCs than connected
+     players as a mismatch ("Not enough CRCs!", ea-GameLogic.cpp:2568).
+     The disconnect screen's Enhanced quit counts through its execution
+     frame E, the last it names in its `DisconnectPlayer`, so the survivors
+     run its last orders. But it never sends the CRC of a frame its logic
+     has not run, and after a run-ahead drop the others' CRC of that frame
+     executes on E. For example, held on 900 at run-ahead 44, a drop to 43
+     gives `max(901 + 43, 944) = 944`. Unlike the graceful exit
+     (note 362), the quit cannot wait for that CRC, because it comes while
+     the game waits on the frame. Under Enhanced the network names the
+     quitters whose last frame is at or before the frame being checked
+     (`Network::crc_excused_slots`). The logic excuses a shortfall only when
+     every connected slot without a CRC is one of them. Any other missing
+     CRC, and any two different values, are still a mismatch. A killed or
+     cut-off peer has no such gap: it counts only on frames whose counts it
+     sent, and those hold its CRC. Retail excuses none. Tests
+     `dispatch::misc::tests::a_quitters_missing_crc_is_excused`,
+     `a_missing_crc_from_a_player_not_leaving_is_a_mismatch`,
+     `network::tests::a_quitters_missing_crc_is_excused_from_its_last_frame`.
 
 ## Evidence and limitations
 
