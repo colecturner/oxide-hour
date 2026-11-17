@@ -181,7 +181,7 @@ pub(crate) fn update_auto_heal(
     };
     let to_heal: Vec<usize> = if data.affects_whole_player {
         let player = controlling_player(list, ctx, object);
-        (0..list.objects.len())
+        list.slots()
             .filter(|&other| {
                 list.is_live(other)
                     && controlling_player(list, ctx, other) == player

@@ -318,7 +318,8 @@ pub(crate) fn transfer_attack(
 ) {
     let new_target = list.find(to);
     let new_position = list.find(to).map(|t| list.objects[t].position);
-    for object in 0..list.objects.len() {
+    let slots: Vec<usize> = list.slots().collect();
+    for object in slots {
         if !list.is_live(object) {
             continue;
         }

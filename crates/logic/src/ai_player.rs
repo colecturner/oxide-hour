@@ -1502,7 +1502,8 @@ fn process_base_building(
                 // original scans its object list newest first, so the last
                 // hole whose spawner is the prior building wins.
                 if building.is_none() {
-                    for o in (0..list.objects.len()).rev() {
+                    let slots: Vec<usize> = list.slots().collect();
+                    for o in slots.into_iter().rev() {
                         if !list.is_live(o)
                             || !is_kind_of(
                                 &ctx.things.templates[list.objects[o].template],
@@ -2405,7 +2406,8 @@ pub(crate) fn find_dozer(
     let mut closest: Option<(usize, f32)> = None;
     let mut busy: Option<usize> = None;
     let mut need_dozer = true;
-    for object in (0..list.objects.len()).rev() {
+    let slots: Vec<usize> = list.slots().collect();
+    for object in slots.into_iter().rev() {
         if !list.is_live(object)
             || controlling_player(list, ctx, object) != player
             || !is_kind_of(
@@ -2715,7 +2717,7 @@ fn can_build(list: &ObjectList, ctx: &NewObjectContext<'_>, player: usize, plan:
         _ => {}
     }
     let mine = || {
-        (0..list.objects.len())
+        list.slots()
             .filter(|&i| list.is_live(i) && controlling_player(list, ctx, i) == player)
     };
     // `ProductionPrerequisite::isSatisfied` counts through

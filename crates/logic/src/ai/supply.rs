@@ -253,7 +253,8 @@ fn find_closest_by_kind_of(
 ) -> Option<usize> {
     let player = controlling_player(list, ctx, source);
     let mut closest: Option<(usize, f32)> = None;
-    for object in (0..list.objects.len()).rev() {
+    let slots: Vec<usize> = list.slots().collect();
+    for object in slots.into_iter().rev() {
         if !list.is_live(object)
             || controlling_player(list, ctx, object) != player
             || !is_kind_of(&ctx.things.templates[list.objects[object].template], kind)

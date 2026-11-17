@@ -861,7 +861,8 @@ impl Player {
         which_units: u128,
         by_whom: usize,
     ) {
-        for object in 0..list.objects.len() {
+        let slots: Vec<usize> = list.slots().collect();
+        for object in slots {
             if !list.is_live(object) {
                 continue;
             }

@@ -279,7 +279,8 @@ fn try_to_recruit(
     let mut dist_sqr = max_dist * max_dist;
     let mut recruit = None;
     let variations = &ctx.things.templates[thing].build_variations;
-    for object in (0..list.objects.len()).rev() {
+    let slots: Vec<usize> = list.slots().collect();
+    for object in slots.into_iter().rev() {
         if !list.is_live(object) {
             continue;
         }

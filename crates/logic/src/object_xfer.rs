@@ -883,6 +883,7 @@ impl ObjectsSnapshot<'_> {
             });
         }
         list.registered = slots.iter().rev().map(|&(slot, _)| slot).collect();
+        list.set_slots_in_use(slots.iter().map(|&(slot, _)| slot).collect());
         Ok(())
     }
 }

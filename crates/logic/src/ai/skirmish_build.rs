@@ -114,7 +114,8 @@ pub fn process_skirmish_base_building(
                 // A destroyed building can leave a GLA hole. The original
                 // walks its list newest first and keeps the last match.
                 let mut hole = None;
-                for object in (0..list.objects.len()).rev() {
+                let slots: Vec<usize> = list.slots().collect();
+                for object in slots.into_iter().rev() {
                     if !list.is_live(object)
                         || !is_kind_of(
                             &ctx.things.templates[list.objects[object].template],

@@ -1046,7 +1046,8 @@ fn find_suitable_airfield(
             && relationship(list, ctx, object, other) == Relationship::Allies
     };
     // What the filter's reservations would purge and build first.
-    for other in 0..list.objects.len() {
+    let slots: Vec<usize> = list.slots().collect();
+    for other in slots {
         if list.is_live(other) && suitable(list, other) {
             if let Some(ParkingPlace::Airfield(a, m)) = get_pp(list, ctx, list.objects[other].id) {
                 parking_place::purge_dead(list, ctx, a, m)?;

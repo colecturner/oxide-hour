@@ -80,7 +80,8 @@ fn transfer_bombs(
 ) {
     let hole_id = list.objects[hole].id;
     let reconstruction_id = list.objects[reconstruction].id;
-    for bomb in (0..list.objects.len()).rev() {
+    let slots: Vec<usize> = list.slots().collect();
+    for bomb in slots.into_iter().rev() {
         if !list.is_live(bomb)
             || !crate::game_logic::is_kind_of(
                 &ctx.things.templates[list.objects[bomb].template],

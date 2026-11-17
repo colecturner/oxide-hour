@@ -517,6 +517,14 @@ impl ObjectList {
         }
     }
 
+    /// The slots a load filled: every other one stays empty.
+    pub(crate) fn set_slots_in_use(&mut self, mut slots: Vec<usize>) {
+        slots.sort_unstable();
+        slots.dedup();
+        self.slots_in_use = slots;
+        self.slots_known = self.objects.len();
+    }
+
     /// Take every slot as in use again, as a load that fills them does.
     pub(crate) fn reset_slots(&mut self) {
         self.slots_in_use.clear();

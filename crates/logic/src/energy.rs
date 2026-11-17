@@ -79,7 +79,8 @@ impl Player {
         } else {
             ctx.players.players[player].enable_radar();
         }
-        for object in 0..list.objects.len() {
+        let slots: Vec<usize> = list.slots().collect();
+        for object in slots {
             if !list.is_live(object)
                 || controlling_player(list, ctx, object) != player
                 || !is_kind_of(
