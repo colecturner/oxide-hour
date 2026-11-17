@@ -47,3 +47,9 @@ parity also run `tools/replay_progress.sh`, and for broad behaviour changes
 `tools/skirmish_matrix.sh`. Do not rely on GitHub Actions: push only work that
 passed the local gate, and batch pushes. Record missing prerequisites or
 baseline failures.
+
+Every push carries its documentation. Behaviour that departs from the source
+gets a COMPATIBILITY.md note. If the batch changes anything the docs state
+(replay match counts, LAN stages, client checks, tools or capabilities),
+update README.md and docs/PORTING_PLAN.md (the milestone table, the current
+milestone and the progress log) in the same push.
