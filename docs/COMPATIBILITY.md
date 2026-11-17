@@ -10906,6 +10906,40 @@ validation are not ported.
      mismatch 25509) and sw12craft x2 (24898) now match retail to the
      end.
 
+390. An Enhanced packet router passes a quit on (port addition, Enhanced
+     only).
+     Retail's quitting player sends its DisconnectPlayer straight to
+     each player, and the router drops it. Under the Enhanced profile a
+     player the quitter cannot reach directly would wait on the
+     quitter's frames for ever, so the Enhanced router passes the
+     quitter's own DisconnectPlayer on to every other live player. A
+     second copy changes nothing; commands, CRCs and order are
+     unchanged.
+
+391. The Enhanced mesh, opt-in (port addition, Enhanced only, CAP_MESH).
+     Not in retail, and off by default. When it is turned on, every
+     human advertised CAP_MESH and there are three or four of them, each
+     player sends its synchronised commands straight to every other
+     player and to the packet router, not through the router alone.
+     Frame completion counts each sender's commands against its own
+     FrameInfo, and a copy arriving twice is dropped by (player, id), so
+     the path never changes the command stream or CRCs. A direct copy
+     owed to a player stays queued until an ack naming that player
+     arrives, either straight or passed on by the router (the router
+     sends the sender an AckStage1 naming the player who acked its
+     relayed copy). An overdue copy also goes once through the router to
+     the overdue players, again after twice and four times the wait, up
+     to a second. A pair with no direct ack for max(500 ms, four hedge
+     waits) is routed through the router's own copy, with a direct probe
+     each second, until a direct ack returns. The mesh times its
+     run-ahead from direct copies that were not resent on their timeout
+     or hedged, and adds a frame. That run-ahead covers one hop, so it
+     is 6-7 frames shorter than the star's on a lossy link, and the
+     link's dropouts then stall it more: on the soak's `bad` link four
+     players stalled 4.2 s against 1.2 s in 9000 frames. This is why it
+     is off by default. Over a VPN it is better: p95 command latency 400
+     to 430 ms against about 530 ms.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from

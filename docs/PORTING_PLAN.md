@@ -50,7 +50,7 @@ a retail oracle.
 | 3 — done | Headless 30 Hz simulation with stable IDs, commands and snapshot diagnostics: new game players, teams, map object placement, object creation and the frame loop; retail CRC parity continues under the current milestone | Repeated command streams produce identical state; subsystems match reference traces |
 | 4 — largely done | Movement, pathfinding, combat, economy, construction, upgrades and powers (skirmishes of up to eight players run to victory; every 1.04 corpus replay matches retail to its end) | One complete faction can finish a skirmish with reference scenario outcomes |
 | 5 — in progress | All factions, scripts, AI, campaigns, General's Challenge, UI and audio/video (all factions and the skirmish AI are in; campaign and General's Challenge missions play; the UI and effects are being checked against retail screenshots) | Scenario matrix and visual/event comparisons cover the original game modes |
-| 6 — in progress | Saves, replays, LAN/network behavior and original mod formats (replays done; saves load and save in retail's layout; LAN stages 1-6 of 8 done, stage 7 (the mesh) opt-in; the ShockWave mod plays) | Corpus round trips and deterministic replay checks; stock peer interoperability tested separately |
+| 6 — in progress | Saves, replays, LAN/network behavior and original mod formats (replays done; saves load and save in retail's layout; LAN stages 1-8 done: the mesh opt-in, the ack bitmap not pursued, drawing at the display rate, stage 7 (the mesh) opt-in; the ShockWave mod plays) | Corpus round trips and deterministic replay checks; stock peer interoperability tested separately |
 | 7 — started | Packaging, performance and platform support (single-file Linux and Windows packages from `tools/package.sh`) | Owned-install discovery, no bundled proprietary assets, reproducible builds and regression suite |
 
 Stages may overlap, but a visible demo is not evidence of simulation parity.
@@ -102,7 +102,7 @@ peers use when every player runs Iron Dunes, while the Retail profile keeps
 retail's behaviour for mixed games. The lockstep command stream and CRCs are
 never changed. `tools/lan_soak_matrix.sh` runs 2-8 peer games over simulated
 LAN, VPN and lossy links with kills, rejoins and hiccups, and every change
-must keep it free of desyncs. Stages 1-6 of the eight-stage plan are in: fast
+must keep it free of desyncs. All eight stages of the plan are settled. Stages 1-6 are in: fast
 disconnect handling and rejoin, run-ahead from measured round trips, a pacer
 that slows only the peer that is ahead, a faster game start, rejoin resends
 after a packet-router kill, a run-ahead floor of 3 frames whose safety
@@ -120,7 +120,14 @@ mesh off, the matrix matches main within run-to-run noise (an A/A run of
 main against itself varies stalls by 2-3x on lossy rows). Stage 8's ack
 bitmap is not pursued: Enhanced already resends every command unacked for
 30 ms in each frame's packet, so a lost packet is recovered within a frame,
-and no retransmit scheme crosses a dropout. The lobby already makes Enhanced the default without a flag: the host starts with the capabilities every human advertised (all Iron Dunes players: Enhanced; any retail player: retail's profile, which stays for that case and for the `/profile retail` override), and a different Iron Dunes build is refused at join by the build checksum, which covers the network crate. `lan_capabilities` tests two- and three-player lobbies started with no flags, a retail-like player among three, and an older build without the mesh.
+and no retransmit scheme crosses a dropout. The lobby already makes Enhanced
+the default without a flag: the host starts with the capabilities every human
+advertised (all Iron Dunes players: Enhanced; any retail player: retail's
+profile, which stays for that case and for the `/profile retail` override),
+and a different Iron Dunes build is refused at join by the build checksum,
+which covers the network crate. `lan_capabilities` tests two- and three-player
+lobbies started with no flags, a retail-like player among three, and an older
+build without the mesh.
 Stage 8's client half, drawing at the display's rate, is in: the window
 redraws at the refresh rate and blends the posed models' bones between the
 last two logic frames (`crates/viewer/src/interpolate.rs`), at most one
@@ -784,7 +791,7 @@ limitations are the ones listed in `COMPATIBILITY.md` and the handoff below.
 The 2026-11-16/17 wave closed the 1.04 corpus (Golden now matches to its
 end) and both earlier ShockWave leads (w1, w2), and added crafted batches 6,
 7, 8 and 9 for stock and batches 12, 13 and 14 for ShockWave. Its fixes are
-COMPATIBILITY notes 357-389: guard orders that clear a retaliating machine, the AI's two guard
+COMPATIBILITY notes 357-391: guard orders that clear a retaliating machine, the AI's two guard
 target slots, a busy ally that blocks a building site, a state change that
 cancels its update's sleep, an Overlord rider's enclosure check, retail's
 term order in `FROM_CENTER_3D` distances and turret fire points, an enter
