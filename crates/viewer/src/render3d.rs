@@ -811,11 +811,15 @@ pub struct Renderer {
     logic_frame: u32,
     terrain_pipeline: wgpu::RenderPipeline,
     box_pipeline: wgpu::RenderPipeline,
+    /// [`Renderer::set_boxes_with_top`]'s second part.
+    box_top_pipeline: wgpu::RenderPipeline,
     water_pipeline: wgpu::RenderPipeline,
     cube: wgpu::Buffer,
     instances: wgpu::Buffer,
     instance_capacity: u64,
     instance_count: u32,
+    /// The first box drawn on top of the scene.
+    top_start: u32,
     map: Option<MapBuffers>,
     model_globals: wgpu::Buffer,
     model_globals_layout: wgpu::BindGroupLayout,
@@ -1322,6 +1326,59 @@ impl Renderer {
             None,
             true,
         );
+        // `W3DWaypointBuffer`'s line: `_PresetAdditiveShader` with
+        // `PASS_ALWAYS`, over everything already drawn. Back faces are
+        // culled so that a flat box adds its colour once.
+        let box_top_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("boxes on top"),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("box_vs"),
+                compilation_options: Default::default(),
+                buffers: &[
+                    wgpu::VertexBufferLayout {
+                        array_stride: 24,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &cube_attributes,
+                    },
+                    wgpu::VertexBufferLayout {
+                        array_stride: INSTANCE_BYTES,
+                        step_mode: wgpu::VertexStepMode::Instance,
+                        attributes: &instance_attributes,
+                    },
+                ],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("box_fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState {
+                        color: wgpu::BlendComponent {
+                            src_factor: wgpu::BlendFactor::One,
+                            dst_factor: wgpu::BlendFactor::One,
+                            operation: wgpu::BlendOperation::Add,
+                        },
+                        alpha: wgpu::BlendComponent::OVER,
+                    }),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                cull_mode: Some(wgpu::Face::Back),
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                depth_write_enabled: false,
+                depth_compare: wgpu::CompareFunction::Always,
+                ..depth_state(false)
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
         let water_attributes = wgpu::vertex_attr_array![0 => Float32x3];
         let water_pipeline = pipeline(
             "water",
@@ -2012,11 +2069,13 @@ impl Renderer {
             logic_frame: 0,
             terrain_pipeline,
             box_pipeline,
+            box_top_pipeline,
             water_pipeline,
             cube,
             instances,
             instance_capacity,
             instance_count: 0,
+            top_start: 0,
             map: None,
         })
     }
@@ -2474,8 +2533,23 @@ impl Renderer {
 
     /// The objects' boxes for the next draws.
     pub fn set_boxes(&mut self, boxes: &[BoxInstance]) {
+        self.set_boxes_with_top(boxes, &[]);
+    }
+
+    /// The objects' boxes for the next draws, and boxes drawn after the
+    /// scene with additive colour and no depth test (the waypoint and
+    /// rally lines, `W3DWaypointBuffer`'s).
+    pub fn set_boxes_with_top(&mut self, boxes: &[BoxInstance], top: &[BoxInstance]) {
         let started = Instant::now();
+        let all: Vec<BoxInstance>;
+        let boxes = if top.is_empty() {
+            boxes
+        } else {
+            all = boxes.iter().chain(top).copied().collect();
+            &all
+        };
         self.set_boxes_inner(boxes);
+        self.top_start = self.instance_count - top.len() as u32;
         if let Some(stats) = &mut self.stats {
             stats.pending_uploads += started.elapsed();
         }
@@ -3270,13 +3344,13 @@ impl Renderer {
                     pass.draw(0..*count, 0..1);
                 }
                 self.draw_roads(&mut pass, &map.bind_group);
-                if self.instance_count > 0 {
+                if self.top_start > 0 {
                     // The roads leave the sprite globals bound.
                     pass.set_bind_group(0, &map.bind_group, &[]);
                     pass.set_pipeline(&self.box_pipeline);
                     pass.set_vertex_buffer(0, self.cube.slice(..));
                     pass.set_vertex_buffer(1, self.instances.slice(..));
-                    pass.draw(0..36, 0..self.instance_count);
+                    pass.draw(0..36, 0..self.top_start);
                 }
                 // Decal shadows on the ground, under what stands on it
                 // (`DoShadows(rinfo, false)`); the stencil shadows over the
@@ -3316,6 +3390,13 @@ impl Renderer {
                         pass.set_bind_group(1, group, &[]);
                         pass.draw(0..6, range.clone());
                     }
+                }
+                if self.instance_count > self.top_start {
+                    pass.set_bind_group(0, &map.bind_group, &[]);
+                    pass.set_pipeline(&self.box_top_pipeline);
+                    pass.set_vertex_buffer(0, self.cube.slice(..));
+                    pass.set_vertex_buffer(1, self.instances.slice(..));
+                    pass.draw(0..36, self.top_start..self.instance_count);
                 }
             }
         }

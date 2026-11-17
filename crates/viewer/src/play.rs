@@ -114,6 +114,8 @@ use winit::window::{Window, WindowId};
 pub(crate) mod draw_checks;
 #[path = "play_game.rs"]
 mod game;
+#[path = "rally_line.rs"]
+mod rally_line;
 #[path = "ui_dump.rs"]
 mod ui_dump;
 #[path = "world_steps.rs"]
@@ -433,8 +435,8 @@ struct Snapshot {
     /// The selection's waypoint paths (`W3DWaypointBuffer`'s waypoint
     /// mode): each from the unit through its goal path's points left.
     waypoints: Vec<Vec<Vec3>>,
-    /// The selection's rally lines: from the object to its rally point.
-    rallies: Vec<Vec<Vec3>>,
+    /// The selection's rally lines ([`rally_line::rally_line`]).
+    rallies: Vec<rally_line::RallyLine>,
     /// Defeated players, with their display names.
     defeated: Vec<(usize, String)>,
     /// The middle of a laser being drawn, for the game test's picture.
@@ -3070,14 +3072,12 @@ fn run_replay_seat_as(
 ///   runs from it through its goal path from the current index
 ///   (`AIFollowPathState`'s), each point with a node.
 /// - Otherwise each locally controlled object with an exit interface draws
-///   a line to its rally point. Retail's line goes through the exit and the
-///   natural rally point and wraps the footprint's corner; this one goes
-///   straight from the object.
+///   its rally line ([`rally_line::rally_line`]).
 fn selection_paths(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     own: &[usize],
-) -> (Vec<Vec<Vec3>>, Vec<Vec<Vec3>>) {
+) -> (Vec<Vec<Vec3>>, Vec<rally_line::RallyLine>) {
     let ignored = kind_bit("IGNORED_IN_GUI");
     let mut waypoints = Vec::new();
     let mut rallies = Vec::new();
@@ -3101,7 +3101,7 @@ fn selection_paths(
             }
         }
         if let Some(rally) = o.modules.iter().find_map(|m| m.rally_point) {
-            rallies.push(vec![o.position, rally]);
+            rallies.extend(rally_line::rally_line(list, ctx, i, rally));
         }
     }
     (waypoints, rallies)
@@ -3663,6 +3663,12 @@ struct App {
     ctrl: bool,
     /// Whether the cursor is in the window, for the edge scroll.
     cursor_inside: bool,
+    /// A replay played to take a screenshot (`--replay` with
+    /// `--screenshot-after`): no one is at the mouse, so the pointer does
+    /// not edge-scroll the view. A headless display (gamescope) parks
+    /// the pointer at the window's corner, which would scroll the view
+    /// off the map at a rate set by the redraws' real time.
+    capture_run: bool,
     double_click: DoubleClick,
     started: Instant,
     /// The playable area in world units, for the radar.
@@ -6454,24 +6460,43 @@ impl App {
         }
     }
 
-    /// The frame's boxes plus the rally paths and the drag box.
-    fn overlay_boxes(&self) -> Vec<BoxInstance> {
+    /// The frame's boxes plus the drag box and the rally markers, and the
+    /// waypoint and rally lines, which draw over the scene
+    /// (`W3DWaypointBuffer`'s additive, `PASS_ALWAYS` line).
+    fn overlay_boxes(&self) -> (Vec<BoxInstance>, Vec<BoxInstance>) {
         let Some(latest) = &self.latest else {
-            return Vec::new();
+            return (Vec::new(), Vec::new());
         };
         let mut boxes = latest.drawn.boxes.clone();
+        let mut lines = Vec::new();
         // Waypoint mode while Alt is held, else the rally lines; the marker
         // shows for a single selected object (`populateCommand`).
         if self.alt {
             for path in &latest.waypoints {
-                path_boxes(&mut boxes, path, &self.grid, true);
+                path_boxes(&mut lines, path, &self.grid, false);
+                for p in path.iter().skip(1) {
+                    ring(
+                        &mut boxes,
+                        [p[0], p[1], self.grid.at(p[0], p[1])],
+                        4.0,
+                        [0.25, 0.5, 1.0],
+                    );
+                }
             }
         } else {
-            for path in &latest.rallies {
-                path_boxes(&mut boxes, path, &self.grid, false);
+            for line in &latest.rallies {
+                path_boxes(&mut lines, &line.points, &self.grid, false);
+                for p in &line.nodes {
+                    ring(
+                        &mut boxes,
+                        [p[0], p[1], self.grid.at(p[0], p[1])],
+                        4.0,
+                        [0.25, 0.5, 1.0],
+                    );
+                }
             }
             if latest.selected.len() == 1 {
-                if let Some(end) = latest.rallies.first().and_then(|p| p.last()) {
+                if let Some(end) = latest.rallies.first().and_then(|l| l.points.last()) {
                     rally_marker(&mut boxes, *end, &self.grid);
                 }
             }
@@ -6501,7 +6526,7 @@ impl App {
                 }
             }
         }
-        boxes
+        (boxes, lines)
     }
 
     /// The HUD: resources, health bars, the placement footprint and the
@@ -7300,7 +7325,11 @@ impl App {
         let menus_up = self.menus.is_open();
         let edge = match (
             &self.renderer,
-            !self.scripted() && !self.end_check && !menus_up && self.script_ui.input_enabled,
+            !self.scripted()
+                && !self.capture_run
+                && !self.end_check
+                && !menus_up
+                && self.script_ui.input_enabled,
         ) {
             (Some(renderer), true) => {
                 let (w, h) = renderer.size();
@@ -7350,7 +7379,7 @@ impl App {
             }
         }
         *lock(&self.shared.placement) = self.placement.as_ref().and_then(Placement::query);
-        let boxes = self.overlay_boxes();
+        let (boxes, lines) = self.overlay_boxes();
         let (Some(view), Some(camera)) = (self.view(), self.camera) else {
             return Ok(());
         };
@@ -7387,7 +7416,7 @@ impl App {
         let Some(renderer) = &mut self.renderer else {
             return Ok(());
         };
-        renderer.set_boxes(&boxes);
+        renderer.set_boxes_with_top(&boxes, &lines);
         let (right, up) = camera.axes();
         renderer.set_camera_axes(right, up);
         let (filter, skip) = self.screen_filter.clone();
@@ -8257,6 +8286,7 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
     let shell_script = args.shell_script.clone();
     let game_script = args.game_script.clone();
     let (shot_after, size) = (args.shot_after, args.size);
+    let capture_run = args.replay.is_some() && shot_after.is_some();
     let args_autotest = args.autotest.is_some();
     let args_audio = args.audio || args.audio_wav.is_some();
     let args_observe_player = args.observe_player;
@@ -8413,6 +8443,7 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         capture: None,
         ctrl: false,
         cursor_inside: false,
+        capture_run,
         double_click: DoubleClick::default(),
         started: Instant::now(),
         extent: [1.0, 1.0],
