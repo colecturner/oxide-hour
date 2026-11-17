@@ -51,9 +51,18 @@ LIMIT=${IRON_DUNES_ORACLE_TIMEOUT:-3600}
   # The debug log flushes late while object CRCs are logged, so a dump
   # run stops on its last DebugFrame file instead.
   LAST=$(printf 'crcdump-mission/DebugFrame_%06d.txt' "$END")
+  # The newest frame the log has reached. The log is read by grep itself:
+  # under pipefail a `cat | grep -q` pipeline fails with SIGPIPE once the
+  # log is large (ShockWave's always is), so it never saw the stop line.
+  # After the -DebugCRCUntilFrame window the CRC is still logged every
+  # 100 frames, so a frame past END also means END has been written.
+  reached() {
+    grep -aohE 'Appended CRC on frame [0-9]+' DebugLogFile_Instance0*.txt 2>/dev/null |
+      awk '{n = $5 + 0; if (n > m) m = n} END {print m + 0}' || echo 0
+  }
   until [ -n "${IRON_DUNES_ORACLE_DUMP:-}" ] && [ -s "$LAST" ] ||
-    cat DebugLogFile_Instance0*.txt 2>/dev/null | tr -d '\r' |
-    grep -q "Appended CRC on frame $END:" || [ $t -ge "$LIMIT" ]; do
+    { [ -z "${IRON_DUNES_ORACLE_DUMP:-}" ] && [ "$(reached)" -ge "$END" ]; } ||
+    [ $t -ge "$LIMIT" ]; do
     sleep 5
     t=$((t + 5))
   done
