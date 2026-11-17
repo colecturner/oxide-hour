@@ -53,8 +53,8 @@ use crate::frame_data::{
 use crate::frame_metrics::{FrameMetrics, NetMillis, NetworkTiming};
 use crate::packet::NetPacket;
 use crate::profile::{
-    enhanced_run_ahead, NetProfile, ENHANCED_DISCONNECT_NOTIFY_PERCENT,
-    ENHANCED_DISCONNECT_TIME_PERCENT, ENHANCED_MIN_RUN_AHEAD,
+    enhanced_run_ahead, NetProfile, RunAheadHold, ENHANCED_DISCONNECT_NOTIFY_PERCENT,
+    ENHANCED_DISCONNECT_TIME_PERCENT, ENHANCED_MIN_RUN_AHEAD, ENHANCED_RUN_AHEAD_ROUNDS,
 };
 use crate::transport::{Transport, TransportMessage};
 
@@ -173,9 +173,10 @@ pub struct ConnectionCore {
     last_execution_frame: i32,
     /// `updateRunAhead`'s `static time_t lasttimesent`.
     run_ahead_last_time_sent: i32,
-    /// Enhanced: the run-ahead this router last computed, which it lowers
-    /// from by one frame per update at most.
+    /// Enhanced: the run-ahead this router last sent.
     enhanced_run_ahead_sent: Option<i32>,
+    /// Enhanced: the hysteresis on its changes.
+    enhanced_hold: RunAheadHold,
     /// `doKeepAlive`'s `static Int nextIndex`.
     keep_alive_next_index: usize,
     /// `doKeepAlive`'s `static time_t startTime`.
@@ -277,6 +278,7 @@ impl ConnectionCore {
             last_execution_frame: 0,
             run_ahead_last_time_sent: 0,
             enhanced_run_ahead_sent: None,
+            enhanced_hold: RunAheadHold::default(),
             keep_alive_next_index: 0,
             keep_alive_start_time: 0,
             events: Vec::new(),
@@ -983,8 +985,20 @@ impl ConnectionCore {
     ) {
         let cur_time = self.now as i32;
         let last = self.run_ahead_last_time_sent;
-        if last != 0 && cur_time.wrapping_sub(last) <= self.timing.run_ahead_metrics_time {
+        // Enhanced: a round a second rather than every five.
+        let interval = if self.profile.is_enhanced() {
+            self.timing.run_ahead_metrics_time / ENHANCED_RUN_AHEAD_ROUNDS
+        } else {
+            self.timing.run_ahead_metrics_time
+        };
+        if last != 0 && cur_time.wrapping_sub(last) <= interval {
             return;
+        }
+        if last == 0 && self.profile.is_enhanced() {
+            // The game's first round: the links are timed from here on.
+            for connection in self.connections.iter_mut().flatten() {
+                connection.time_game_from(cur_time);
+            }
         }
         if self.local_slot == self.packet_router_slot {
             let local = self.local_slot as usize;
@@ -1017,25 +1031,31 @@ impl ConnectionCore {
                 // Each player's latency is its recurring end-to-end round
                 // trip, its stalls and rare spikes left out
                 // (`FrameMetrics::enhanced_latency`).
-                new_run_ahead = enhanced_run_ahead(
-                    self.get_largest_latency(),
-                    min_fps,
-                    ENHANCED_MIN_RUN_AHEAD,
-                    (MAX_FRAMES_AHEAD / 2) as i32,
-                );
-                // Hysteresis: up at once, down one frame per update, so a
-                // quiet spell does not drop the margin a jittery link needs.
-                // (The game's starting run-ahead is not a measurement.)
-                if let Some(last) = self.enhanced_run_ahead_sent {
-                    new_run_ahead = new_run_ahead.max(last - 1);
-                }
+                let current = self.enhanced_run_ahead_sent.unwrap_or(old_run_ahead);
                 if self.frame_metrics.has_enhanced_sample() {
+                    let computed = enhanced_run_ahead(
+                        self.get_largest_latency(),
+                        min_fps,
+                        ENHANCED_MIN_RUN_AHEAD,
+                        (MAX_FRAMES_AHEAD / 2) as i32,
+                    );
+                    // Up at once, down a frame a round after a few clean
+                    // rounds, so a quiet spell does not drop the margin a
+                    // jittery link needs ([`RunAheadHold`]).
+                    new_run_ahead = self.enhanced_hold.next(computed, current);
                     self.enhanced_run_ahead_sent = Some(new_run_ahead);
                 } else {
-                    // A router that has timed nothing yet (a rejoined or
-                    // new router, a game's first seconds) only raises it,
-                    // and its slow fall starts from its first figure.
-                    new_run_ahead = new_run_ahead.max(old_run_ahead);
+                    // A router that has timed no frame yet (a game's first
+                    // seconds, a rejoined or new router) only raises it,
+                    // from the ack round trips of its own connections.
+                    let computed = enhanced_run_ahead(
+                        self.connection_latency(),
+                        min_fps,
+                        ENHANCED_MIN_RUN_AHEAD,
+                        (MAX_FRAMES_AHEAD / 2) as i32,
+                    );
+                    new_run_ahead = computed.max(current);
+                    self.enhanced_run_ahead_sent = Some(new_run_ahead);
                 }
             }
 
@@ -1108,6 +1128,26 @@ impl ConnectionCore {
     /// back), so it already spans the relayed path that retail's sum of two
     /// links stands for. Doubled as retail's sum is, so the run-ahead is
     /// one such round trip and the pacer's half of it covers the delivery.
+    /// Enhanced, before any frame is timed: [`Self::get_largest_latency`]'s
+    /// figure from this router's own ack round trips since the game's
+    /// first round ([`Connection::game_round_trip`]). A command between two
+    /// other players crosses both their links, so the longest relayed round
+    /// trip is the two longest links' round trips together; each is its
+    /// smoothed figure plus its deviation, up to 100 ms more. Zero when no
+    /// link has been timed.
+    fn connection_latency(&self) -> f32 {
+        let mut trips: Vec<f32> = self
+            .connections
+            .iter()
+            .flatten()
+            .filter_map(Connection::game_round_trip)
+            .map(|(srtt, rttvar)| srtt + rttvar.min(100.0))
+            .collect();
+        trips.sort_unstable_by(|a, b| b.total_cmp(a));
+        let relayed: f32 = trips.iter().take(2).sum();
+        2.0 * relayed / 1000.0
+    }
+
     fn get_largest_latency(&self) -> f32 {
         2.0 * (0..MAX_SLOTS)
             .filter(|&slot| self.is_player_connected(slot as u32))
@@ -2933,6 +2973,58 @@ mod tests {
             }
         );
         assert_eq!(to_slow.command.id, node.command.id);
+    }
+
+    #[test]
+    fn the_enhanced_router_decides_each_second_and_raises_from_link_timing() {
+        let run_aheads = |cm: &ConnectionManager, frame: u32| -> Vec<u16> {
+            cm.core.frame_data[0]
+                .as_ref()
+                .unwrap()
+                .frame_command_list(frame)
+                .into_iter()
+                .flat_map(|list| list.iter())
+                .filter_map(|node| match node.command.body {
+                    NetCommandBody::RunAhead { run_ahead, .. } => Some(run_ahead),
+                    _ => None,
+                })
+                .collect()
+        };
+        let mut cm = ConnectionManager::new(NetworkTiming::RETAIL);
+        cm.core.parse_user_list(&game_info(&[0, 1]), 0);
+        cm.core.set_profile(NetProfile::Enhanced);
+        let start = crate::profile::ENHANCED_START_RUN_AHEAD;
+        // The first round: nothing timed in the game yet, so the start
+        // run-ahead stands (an ack from the loading screen is no measure).
+        cm.set_clock(0, 10_000);
+        cm.core.update_run_ahead(start, 30, false, 20);
+        assert_eq!(run_aheads(&cm, 20), vec![start as u16]);
+        // Not a second later: no round.
+        cm.set_clock(10, 10_900);
+        cm.core.update_run_ahead(start, 30, false, 30);
+        assert!(run_aheads(&cm, 30).is_empty());
+        // A second later, with a 400 ms round trip timed on the link: up at
+        // once, before any frame is timed (400 ms plus its 200 ms deviation
+        // capped at 100: 1.0 s in `getLargestLatency`'s units).
+        let link = cm.core.connections[1].as_mut().unwrap();
+        let mut ids = CommandIdGenerator::new();
+        let mut msg = NetCommandMsg::new(NetCommandBody::FrameInfo { command_count: 0 });
+        msg.id = 7;
+        msg.player_id = 0;
+        msg.execution_frame = 20;
+        link.send_net_command_msg(&msg.shared(), 0x02, &mut ids);
+        let mut transport = crate::transport::Transport::new();
+        transport
+            .init(u32::from(std::net::Ipv4Addr::LOCALHOST), 0)
+            .unwrap();
+        link.do_send(&mut transport, 10_100);
+        link.process_ack(7, 0, 10_500).unwrap();
+        cm.set_clock(30, 11_001);
+        cm.core.update_run_ahead(start, 30, false, 40);
+        let (fps, _) = cm.core.get_minimum_fps();
+        let expected = enhanced_run_ahead(1.0, fps.clamp(5, 30), ENHANCED_MIN_RUN_AHEAD, 64);
+        assert!(expected > start + 1);
+        assert_eq!(run_aheads(&cm, 40), vec![expected as u16]);
     }
 
     #[test]

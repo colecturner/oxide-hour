@@ -119,6 +119,59 @@ pub const ENHANCED_DISCONNECT_TIME_PERCENT: i32 = 50;
 pub const ENHANCED_DISCONNECT_NOTIFY_PERCENT: i32 = 20;
 /// Enhanced: frames added to the computed run-ahead as a safety margin.
 pub const ENHANCED_RUN_AHEAD_MARGIN: i32 = 2;
+/// Enhanced: run-ahead rounds per retail `NetworkRunAheadMetricsTime`
+/// (5 s), so the router decides once a second.
+pub const ENHANCED_RUN_AHEAD_ROUNDS: i32 = 5;
+/// Enhanced: rounds in a row the computed run-ahead must sit a frame off
+/// the current one before the current one follows it by a frame.
+pub const ENHANCED_HOLD_ROUNDS: u32 = 3;
+/// Enhanced: the run-ahead a game starts with (retail's is 30). Every peer
+/// of an Enhanced game uses it, so their first frames agree; the router
+/// raises it within a second from the round trips it times in the game.
+pub const ENHANCED_START_RUN_AHEAD: i32 = 8;
+
+/// Enhanced hysteresis on the router's run-ahead figure.
+///
+/// A rise of two frames or more goes out at once. A figure a frame above
+/// the current one (the margin covers that frame) or anywhere below it
+/// must hold for [`ENHANCED_HOLD_ROUNDS`] rounds in a row, and then moves
+/// the run-ahead one frame a round. A figure that wavers by a frame from
+/// round to round so leaves the run-ahead alone.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RunAheadHold {
+    above: u32,
+    below: u32,
+}
+
+impl RunAheadHold {
+    /// The run-ahead to send this round, given the `computed` figure and
+    /// the `current` run-ahead.
+    pub fn next(&mut self, computed: i32, current: i32) -> i32 {
+        if computed > current + 1 {
+            *self = Self::default();
+            computed
+        } else if computed == current + 1 {
+            self.below = 0;
+            self.above += 1;
+            if self.above >= ENHANCED_HOLD_ROUNDS {
+                current + 1
+            } else {
+                current
+            }
+        } else if computed < current {
+            self.above = 0;
+            self.below += 1;
+            if self.below >= ENHANCED_HOLD_ROUNDS {
+                current - 1
+            } else {
+                current
+            }
+        } else {
+            *self = Self::default();
+            current
+        }
+    }
+}
 
 /// Enhanced run-ahead: frames needed for a command to cross the network
 /// once (half of `latency_seconds`, the summed round trips the router
@@ -401,6 +454,27 @@ mod tests {
         }
         assert_eq!(pacer.ring.len(), 1);
         assert_eq!(pacer.norm(), None);
+    }
+
+    #[test]
+    fn the_run_ahead_rises_at_once_and_follows_a_frame_after_a_hold() {
+        let mut hold = RunAheadHold::default();
+        // Two frames up or more: at once.
+        assert_eq!(hold.next(16, 14), 16);
+        // A frame up, or any way down, must hold three rounds, then moves
+        // a frame a round.
+        assert_eq!(hold.next(17, 16), 16);
+        assert_eq!(hold.next(17, 16), 16);
+        assert_eq!(hold.next(17, 16), 17);
+        assert_eq!(hold.next(10, 17), 17);
+        assert_eq!(hold.next(10, 17), 17);
+        assert_eq!(hold.next(10, 17), 16);
+        assert_eq!(hold.next(10, 16), 15);
+        // A figure that wavers by a frame leaves it alone.
+        let mut hold = RunAheadHold::default();
+        for computed in [15, 14, 15, 13, 14, 15, 14, 14, 15] {
+            assert_eq!(hold.next(computed, 14), 14);
+        }
     }
 
     #[test]

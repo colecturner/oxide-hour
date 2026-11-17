@@ -58,7 +58,7 @@ use crate::command_list::NetCommandRef;
 use crate::connection_manager::{ConnectionManager, IncomingFilter, NetEvent};
 use crate::frame_data::{MAX_FRAMES_AHEAD, MIN_RUNAHEAD};
 use crate::frame_metrics::{NetMillis, NetworkTiming};
-use crate::profile::{EnhancedPacer, NetProfile};
+use crate::profile::{EnhancedPacer, NetProfile, ENHANCED_START_RUN_AHEAD};
 use crate::transport::Transport;
 
 /// `GameMessage::MSG_CLEAR_GAME_DATA`.
@@ -225,14 +225,20 @@ impl Network {
         network
     }
 
-    /// `Network::init`: a fresh connection manager and a run-ahead of 30.
+    /// `Network::init`: a fresh connection manager and a run-ahead of 30
+    /// (Enhanced: [`ENHANCED_START_RUN_AHEAD`], which every peer of an
+    /// Enhanced game starts with).
     pub fn init(&mut self) {
         self.conn_mgr = ConnectionManager::new(self.timing);
         self.conn_mgr.core_mut().set_profile(self.profile);
         self.last_frame = 0;
-        let run_ahead = 30i32
-            .max(MIN_RUNAHEAD as i32)
-            .min((MAX_FRAMES_AHEAD / 2) as i32);
+        let run_ahead = if self.profile.is_enhanced() {
+            ENHANCED_START_RUN_AHEAD
+        } else {
+            30i32
+                .max(MIN_RUNAHEAD as i32)
+                .min((MAX_FRAMES_AHEAD / 2) as i32)
+        };
         self.conn_mgr.set_run_ahead(run_ahead);
         self.frame_rate = 30;
         self.conn_mgr.set_last_execution_frame(run_ahead - 1);
@@ -1236,6 +1242,16 @@ mod tests {
         // No quit pending: nothing is excused.
         let survivor = in_game_before_crc_frame(NetProfile::Enhanced);
         assert!(survivor.crc_excused_slots(944).iter().all(|&e| !e));
+    }
+
+    #[test]
+    fn an_enhanced_game_starts_at_its_own_run_ahead() {
+        let retail = Network::with_profile(NetworkTiming::RETAIL, NetProfile::Retail);
+        assert_eq!(retail.run_ahead(), 30);
+        let mut enhanced = Network::with_profile(NetworkTiming::RETAIL, NetProfile::Enhanced);
+        assert_eq!(enhanced.run_ahead(), ENHANCED_START_RUN_AHEAD as u32);
+        enhanced.reset();
+        assert_eq!(enhanced.run_ahead(), ENHANCED_START_RUN_AHEAD as u32);
     }
 
     #[test]

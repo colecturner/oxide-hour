@@ -72,6 +72,12 @@ pub struct Connection {
     srtt: f32,
     /// Enhanced: smoothed round-trip deviation, milliseconds.
     rttvar: f32,
+    /// Enhanced: the same estimator over the commands first sent since
+    /// [`Connection::time_game_from`] only (a loading screen's acks wait
+    /// for the slowest player to load, which is not the network), as
+    /// (round trip, deviation, since); the round trip negative until the
+    /// first sample.
+    game_rtt: (f32, f32, Option<i32>),
 }
 
 impl Default for Connection {
@@ -100,6 +106,7 @@ impl Connection {
             enhanced: false,
             srtt: -1.0,
             rttvar: 0.0,
+            game_rtt: (-1.0, 0.0, None),
         };
         connection.init();
         connection
@@ -177,6 +184,19 @@ impl Connection {
     /// deviation, once measured.
     pub fn round_trip(&self) -> Option<(f32, f32)> {
         (self.srtt >= 0.0).then_some((self.srtt, self.rttvar))
+    }
+
+    /// Enhanced: times [`Connection::game_round_trip`] from the commands
+    /// first sent at `now` or later.
+    pub fn time_game_from(&mut self, now: i32) {
+        self.game_rtt = (-1.0, 0.0, Some(now));
+    }
+
+    /// Enhanced: the smoothed round trip and its deviation in
+    /// milliseconds over the commands first sent since
+    /// [`Connection::time_game_from`], once measured.
+    pub fn game_round_trip(&self) -> Option<(f32, f32)> {
+        (self.game_rtt.0 >= 0.0).then_some((self.game_rtt.0, self.game_rtt.1))
     }
 
     /// Drops every queued command (a rejoining peer gets a fresh resend of
@@ -395,12 +415,11 @@ impl Connection {
             // RFC 6298's estimator, timed from the first send so that a
             // redundant copy never makes the round trip look shorter.
             let sample = (now as i32).wrapping_sub(node.time_first_sent).max(0) as f32;
-            if self.srtt < 0.0 {
-                self.srtt = sample;
-                self.rttvar = sample / 2.0;
-            } else {
-                self.rttvar = 0.75 * self.rttvar + 0.25 * (self.srtt - sample).abs();
-                self.srtt = 0.875 * self.srtt + 0.125 * sample;
+            rfc6298(&mut self.srtt, &mut self.rttvar, sample);
+            if let (srtt, rttvar, Some(since)) = &mut self.game_rtt {
+                if node.time_first_sent.wrapping_sub(*since) >= 0 {
+                    rfc6298(srtt, rttvar, sample);
+                }
             }
         }
         Some(self.net_command_list.remove(index))
@@ -413,6 +432,18 @@ impl Connection {
             self.retry_metrics_time = cur_time;
             self.num_retries = 0;
         }
+    }
+}
+
+/// RFC 6298's smoothed round trip and deviation (`srtt` negative until the
+/// first sample).
+fn rfc6298(srtt: &mut f32, rttvar: &mut f32, sample: f32) {
+    if *srtt < 0.0 {
+        *srtt = sample;
+        *rttvar = sample / 2.0;
+    } else {
+        *rttvar = 0.75 * *rttvar + 0.25 * (*srtt - sample).abs();
+        *srtt = 0.875 * *srtt + 0.125 * sample;
     }
 }
 
@@ -470,6 +501,27 @@ mod tests {
         assert!(connection.is_queue_empty());
         // 100 ms over a 200-entry history.
         assert_eq!(connection.average_latency(), 100.0 / 200.0);
+    }
+
+    #[test]
+    fn the_game_round_trip_times_only_commands_sent_since_the_game_began() {
+        let mut ids = CommandIdGenerator::new();
+        let mut connection = Connection::new();
+        connection.set_enhanced(true);
+        connection.set_user(User::new(Vec::new(), 0x7f00_0001, 9));
+        let mut transport = transport();
+        // Sent on the loading screen, acked once the other player loaded.
+        connection.send_net_command_msg(&frame_info(5, 40), 0x01, &mut ids);
+        connection.do_send(&mut transport, 1_000);
+        connection.time_game_from(2_000);
+        connection.process_ack(5, 1, 4_000).unwrap();
+        assert_eq!(connection.round_trip(), Some((3_000.0, 1_500.0)));
+        assert_eq!(connection.game_round_trip(), None);
+        // Sent in the game.
+        connection.send_net_command_msg(&frame_info(6, 41), 0x01, &mut ids);
+        connection.do_send(&mut transport, 4_100);
+        connection.process_ack(6, 1, 4_160).unwrap();
+        assert_eq!(connection.game_round_trip(), Some((60.0, 30.0)));
     }
 
     #[test]
