@@ -655,6 +655,9 @@ pub struct ModelLibrary {
     /// Each `W3DScienceModelDraw` module's `RequiredScience`, by
     /// (template, module).
     sciences: HashMap<(usize, usize), iron_dunes_data::science::ScienceType>,
+    /// Each `W3DSupplyDraw` module's `SupplyBonePrefix`, by (template,
+    /// module).
+    supply_prefixes: HashMap<(usize, usize), Vec<u8>>,
 }
 
 /// What building the models could not resolve, for the model sweep.
@@ -735,6 +738,7 @@ impl ModelLibrary {
             unresolved: Unresolved::default(),
             check_only: false,
             sciences: HashMap::new(),
+            supply_prefixes: HashMap::new(),
             debris_names: Vec::new(),
         }
     }
@@ -902,6 +906,7 @@ impl ModelLibrary {
     ) -> &[DrawModule] {
         let sweep = self.check_only;
         let sciences = &mut self.sciences;
+        let supply_prefixes = &mut self.supply_prefixes;
         self.templates.entry(template).or_insert_with(|| {
             let t = &ctx_things.templates[template];
             let mut out = Vec::new();
@@ -914,6 +919,9 @@ impl ModelLibrary {
                 let data = &ctx_things.module_data[nugget.data].data;
                 if let ModuleData::W3DScienceModelDraw(d) = data {
                     sciences.insert((template, out.len()), d.required_science);
+                }
+                if let ModuleData::W3DSupplyDraw(d) = data {
+                    supply_prefixes.insert((template, out.len()), d.supply_bone_prefix.clone());
                 }
                 match data {
                     ModuleData::W3DTreeDraw(d) => out.push(DrawModule::Fixed {
@@ -959,6 +967,14 @@ impl ModelLibrary {
         module: usize,
     ) -> Option<iron_dunes_data::science::ScienceType> {
         self.sciences.get(&(template, module)).copied()
+    }
+
+    /// A `W3DSupplyDraw` module's `SupplyBonePrefix`; `None` for any other
+    /// module.
+    pub fn supply_bone_prefix(&self, template: usize, module: usize) -> Option<&[u8]> {
+        self.supply_prefixes
+            .get(&(template, module))
+            .map(Vec::as_slice)
     }
 
     /// How many draw modules a template shows.

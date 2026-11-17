@@ -180,6 +180,13 @@ pub struct ModuleAnim {
     /// `m_whichAnimInCurState`.
     which: Option<usize>,
     pub play: Option<Play>,
+    /// A `W3DSupplyDraw`'s `m_totalBones` (once counted) and
+    /// `m_lastNumberShown`.
+    supply: Option<(i32, i32)>,
+    /// The sub-objects a `W3DSupplyDraw`'s `doHideShowSubObjs` has hidden
+    /// or shown on the current render object, in order; a new render
+    /// object starts without them.
+    supply_hides: SubObjectOverrides,
 }
 
 /// One drawable's draw modules.
@@ -356,6 +363,91 @@ pub fn jet_conditions(list: &ObjectList, object: usize) -> u128 {
     c
 }
 
+/// `MAX_BONE_GET`: `getPristineBonePositionsForConditionState` returns at
+/// most this many bones.
+const MAX_BONE_GET: i32 = 64;
+
+/// `getPristineBonePositions(prefix, 1, ...)` on a model whose state makes
+/// `prefix` public (`ExtraPublicBone`): its bones `<prefix>01`,
+/// `<prefix>02`, ... while they last (`Get_Bone_Index`, the root not
+/// counting), at most [`MAX_BONE_GET`].
+fn supply_bone_count(skeleton: &Skeleton, prefix: &[u8]) -> i32 {
+    // `addPublicBone` ignores an empty name: no pristine bones.
+    if prefix.is_empty() {
+        return 0;
+    }
+    let mut count = 0;
+    while count < MAX_BONE_GET {
+        let mut name = prefix.to_vec();
+        name.extend_from_slice(format!("{:02}", count + 1).as_bytes());
+        if !skeleton.bone(&name).is_some_and(|bone| bone != 0) {
+            break;
+        }
+        count += 1;
+    }
+    count
+}
+
+/// `W3DSupplyDraw`'s `bonesToShow`: `ceil(m_totalBones * (currentSupply /
+/// (float)maxSupply))`, at most `m_totalBones`.
+fn supply_bones_to_show(total: i32, max: i32, current: i32) -> i32 {
+    let shown = (total as f32 * (current as f32 / max as f32)).ceil();
+    // A float past `Int`'s range (no boxes to start with) converts to
+    // `INT_MIN` on x86, which `min` keeps.
+    let shown = if shown.is_finite() && shown.abs() < 2_147_483_648.0 {
+        shown as i32
+    } else {
+        i32::MIN
+    };
+    shown.min(total)
+}
+
+/// The supply a `SupplyWarehouseDockUpdate` reports to its drawable
+/// (`updateDrawableSupplyStatus`): its `StartingBoxes` and the boxes it
+/// holds.
+pub fn warehouse_supply(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> Option<(i32, i32)> {
+    let o = &list.objects[object];
+    o.modules.iter().find_map(|m| {
+        let ModuleState::Dock(dock) = &m.state else {
+            return None;
+        };
+        if !dock.is_warehouse {
+            return None;
+        }
+        let ModuleKind::Behavior(i) = m.kind else {
+            return None;
+        };
+        let nugget = &ctx.things.templates[o.template].behavior_modules[i];
+        match &ctx.things.module_data[nugget.data].data {
+            ModuleData::SupplyWarehouseDockUpdate(d) => Some((d.starting_boxes, dock.boxes_stored)),
+            _ => None,
+        }
+    })
+}
+
+/// `W3DModelDraw::updateDrawModuleSupplyStatus`'s `CARRYING`, which the
+/// port's logic leaves to the client: set while the supply a warehouse,
+/// supply truck, Chinook or worker last reported is above 0
+/// (`SupplyWarehouseDockUpdate`, `SupplyTruckAIUpdate` and
+/// `WorkerAIUpdate` report each change of their boxes).
+pub fn supply_conditions(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> u128 {
+    use iron_dunes_logic::art::condition_bit;
+    let carrying = warehouse_supply(list, ctx, object).is_some_and(|(_, boxes)| boxes > 0)
+        || list.objects[object]
+            .modules
+            .iter()
+            .any(|m| matches!(&m.state, ModuleState::Ai(ai) if ai.number_boxes > 0));
+    if carrying {
+        condition_bit("CARRYING")
+    } else {
+        0
+    }
+}
+
 /// The conditions `AIDeadState::onEnter` clears as it sets `DYING`
 /// ("dying objects are NEVER firing, surrendered, etc"): the weapon
 /// slots' using, firing, between-shots, reloading and pre-attack states
@@ -487,7 +579,62 @@ impl ModuleAnim {
             shown: Shown::Nothing,
             which: None,
             play: None,
+            supply: None,
+            supply_hides: Vec::new(),
         }
+    }
+
+    /// The overrides the current render object shows with: a supply
+    /// draw's own hides, then the drawable's `m_subObjectVec`, which
+    /// `doHideShowSubObjs` applies again after them (`updateSubObjects`).
+    fn overrides(&self, env: &Env<'_, '_>) -> SubObjectOverrides {
+        self.supply_hides
+            .iter()
+            .chain(env.sub_objects)
+            .cloned()
+            .collect()
+    }
+
+    /// `W3DSupplyDraw::updateDrawModuleSupplyStatus`: the first call counts
+    /// the pristine bones `<prefix>01`, `<prefix>02`, ... and takes them
+    /// all as shown; each call shows `ceil(total * current / max)` of them
+    /// (at most all), hiding or showing the sub-objects of the same names
+    /// between the last count and the new one on the current render
+    /// object. `SupplyWarehouseDockUpdate` calls it as the object is made
+    /// and whenever its boxes change; a call with an unchanged count does
+    /// nothing, so calling it every frame is the same.
+    fn update_supply(&mut self, env: &mut Env<'_, '_>, prefix: &[u8], max: i32, current: i32) {
+        let Shown::Model(model) = self.shown else {
+            return;
+        };
+        let (total, last) = *self.supply.get_or_insert_with(|| {
+            let total = supply_bone_count(env.lib.skeleton(model), prefix);
+            (total, total)
+        });
+        let shown = supply_bones_to_show(total, max, current);
+        if shown == last {
+            return;
+        }
+        let (low, high) = (last.min(shown), last.max(shown));
+        let hide = shown < last;
+        for index in low + 1..=high {
+            let mut name = prefix.to_ascii_lowercase();
+            name.extend_from_slice(format!("{index:02}").as_bytes());
+            show_sub_object(&mut self.supply_hides, &name, !hide);
+        }
+        self.supply = Some((total, shown));
+        let Some(state) = self.state else {
+            return;
+        };
+        let overrides = self.overrides(env);
+        self.shown = env.lib.state_model_with(
+            env.fs,
+            env.ctx.things,
+            env.template,
+            env.module,
+            state,
+            &overrides,
+        );
     }
 
     /// `isAnimationComplete`: true without a model; an HLod without an
@@ -530,13 +677,14 @@ impl ModuleAnim {
             return;
         };
         if let Shown::Model(_) = self.shown {
+            let overrides = self.overrides(env);
             self.shown = env.lib.state_model_with(
                 env.fs,
                 env.ctx.things,
                 env.template,
                 env.module,
                 state,
-                env.sub_objects,
+                &overrides,
             );
         }
     }
@@ -579,13 +727,18 @@ impl ModuleAnim {
             None => true,
             Some(cur) => env.model_name(cur) != env.model_name(new) || cur == StateRef::Fixed,
         };
+        // A new render object has none of the supply draw's hides.
+        if model_changed {
+            self.supply_hides.clear();
+        }
+        let overrides = self.overrides(env);
         let shown = env.lib.state_model_with(
             env.fs,
             env.ctx.things,
             env.template,
             env.module,
             new,
-            env.sub_objects,
+            &overrides,
         );
         if model_changed || shown != self.shown {
             // A new render object, in its base pose.
@@ -801,6 +954,7 @@ impl Animator {
         // An upgrade's `showSubObject`s take effect at once
         // (`updateSubObjects`), on the render object each module shows.
         let sub_objects = upgrade_sub_objects(list, ctx, object);
+        let supply = warehouse_supply(list, ctx, object);
         let subs_changed = sub_objects != entry.sub_objects;
         if subs_changed {
             entry.sub_objects = sub_objects;
@@ -838,6 +992,18 @@ impl Animator {
             }
             if loop_duration {
                 m.set_animation_loop_duration(SELL_LOOP_DURATION_FRAMES);
+            }
+            if let (Some((max, current)), Some(prefix)) =
+                (supply, env.lib.supply_bone_prefix(o.template, module))
+            {
+                let public = env.lib.module_data(o.template, module).is_some_and(|d| {
+                    d.extra_public_bones
+                        .iter()
+                        .any(|b| b.eq_ignore_ascii_case(prefix))
+                });
+                // Bones are pristine only when the module makes them public.
+                let prefix = if public { prefix.to_vec() } else { Vec::new() };
+                m.update_supply(&mut env, &prefix, max, current);
             }
             m.draw_frame(&mut env, speed, frame_ms);
         }
@@ -894,6 +1060,48 @@ pub fn turret_captures(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A supply dock's skeleton: the root, a pad bone, then `SUP01` to
+    /// `SUP64` as ZBSupplyDK_B has them (named in any case), and a gap
+    /// after them that ends the count.
+    fn supply_skeleton(boxes: usize) -> Skeleton {
+        let mut s = Skeleton::single();
+        let mut names = vec![b"pad".to_vec()];
+        names.extend((1..=boxes).map(|i| format!("Sup{i:02}").into_bytes()));
+        names.push(b"sup99".to_vec());
+        for name in names {
+            s.parents.push(Some(0));
+            s.base.push(s.base[0]);
+            s.names.push(name.to_ascii_lowercase());
+        }
+        s
+    }
+
+    #[test]
+    fn a_supply_draw_counts_its_numbered_public_bones() {
+        assert_eq!(supply_bone_count(&supply_skeleton(64), b"SUP"), 64);
+        assert_eq!(supply_bone_count(&supply_skeleton(10), b"sup"), 10);
+        // `MAX_BONE_GET` caps the count.
+        assert_eq!(supply_bone_count(&supply_skeleton(80), b"SUP"), 64);
+        // No prefix (a supply pile's commented-out one): nothing public.
+        assert_eq!(supply_bone_count(&supply_skeleton(64), b""), 0);
+    }
+
+    #[test]
+    fn a_supply_draw_shows_its_share_of_the_boxes_rounded_up() {
+        // A full dock shows every box; an empty one none.
+        assert_eq!(supply_bones_to_show(64, 400, 400), 64);
+        assert_eq!(supply_bones_to_show(64, 400, 0), 0);
+        // ceil(64 * 0.5) and ceil(64 * 1/3 = 21.33).
+        assert_eq!(supply_bones_to_show(64, 400, 200), 32);
+        assert_eq!(supply_bones_to_show(64, 300, 100), 22);
+        // One box left still shows one.
+        assert_eq!(supply_bones_to_show(64, 400, 1), 1);
+        // More than it started with (a refilled dock) shows them all.
+        assert_eq!(supply_bones_to_show(64, 400, 800), 64);
+        // No bones: nothing to show or hide.
+        assert_eq!(supply_bones_to_show(0, 400, 200), 0);
+    }
 
     #[test]
     fn show_sub_object_changes_a_listed_name_in_place() {
