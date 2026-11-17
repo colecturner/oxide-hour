@@ -10516,6 +10516,19 @@ validation are not ported.
      now asks after the erase, in both removal paths (the transport one
      and RiderChangeContain's removeAllContained). Test:
      `w56_overlord_bunker::an_overlords_second_rider_returns_to_the_partition_when_it_dies`.
+371. Enhanced survivors resend to a rejoined packet router. When the packet
+     router dies and rejoins, retail only resends pending commands on the
+     survivor that serves the rejoin, and the rejoined router, resuming at
+     that survivor's frame, drops another survivor's resent command for the
+     frame it is still on as stale; both wait for the disconnect screen's
+     frame exchange (about 5.6 s, sometimes 9 s). Under Enhanced the rejoined
+     router sends PacketRouterAck to every peer every 250 ms for 2 s, so each
+     survivor runs processPacketRouterAck and resends (the ack no longer turns
+     the disconnect screen on while it is off), and a synchronised command
+     below the logic frame, still never taken locally, is relayed on to the
+     rest of its relay mask. The vpn router-kill sweep (8 seeds, two rounds)
+     goes from 4/8 runs with a wait of 5 s or more to 0/8; the soak matrix has
+     0 desyncs. Retail is unchanged.
 
 ## Evidence and limitations
 
