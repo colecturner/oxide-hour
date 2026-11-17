@@ -418,6 +418,10 @@ fn model_muzzle_flashes(draw: &W3DModelDrawModuleData, model: &[u8]) -> Vec<Vec<
 /// A model's sub-objects: lowercase full name, mesh name and bone.
 type SubObjects = Vec<(Vec<u8>, Vec<u8>, usize)>;
 
+/// A drawable's `m_subObjectVec`: lowercase sub-object names and whether
+/// each is hidden, in the order `showSubObject` first named them.
+pub type SubObjectOverrides = Vec<(Vec<u8>, bool)>;
+
 /// A template's drawing modules, resolved once.
 #[derive(Debug, Clone)]
 enum DrawModule {
@@ -641,7 +645,9 @@ pub struct ModelLibrary {
     /// Templates whose model failed, reported once each.
     failed: HashMap<Vec<u8>, ()>,
     /// The model each (template, module, state) shows.
-    state_models: HashMap<(usize, usize, StateRef), Shown>,
+    /// Keyed by the drawable's upgrade sub-object overrides too
+    /// (`m_subObjectVec`, see [`ModelLibrary::state_model_with`]).
+    state_models: HashMap<(usize, usize, StateRef, SubObjectOverrides), Shown>,
     /// What the models built so far could not resolve.
     pub unresolved: Unresolved,
     /// Textures are only looked for, not decoded (the model sweep).
@@ -1040,7 +1046,24 @@ impl ModelLibrary {
         module: usize,
         state: StateRef,
     ) -> Shown {
-        let key = (template, module, state);
+        self.state_model_with(fs, things, template, module, state, &[])
+    }
+
+    /// [`Self::state_model`] for a drawable whose `m_subObjectVec` holds
+    /// `overrides` (lowercase sub-object names and whether each is hidden,
+    /// as `SubObjectsUpgrade` sets them with `showSubObject`):
+    /// `doHideShowSubObjs` hides and shows the state's sub-objects, then
+    /// `updateSubObjects` applies the overrides over them.
+    pub fn state_model_with(
+        &mut self,
+        fs: &mut FileSystem,
+        things: &iron_dunes_data::thing::ThingFactory,
+        template: usize,
+        module: usize,
+        state: StateRef,
+        overrides: &[(Vec<u8>, bool)],
+    ) -> Shown {
+        let key = (template, module, state, overrides.to_vec());
         if let Some(shown) = self.state_models.get(&key) {
             return *shown;
         }
@@ -1061,6 +1084,7 @@ impl ModelLibrary {
                         .hide_show
                         .iter()
                         .map(|h| (h.name.to_ascii_lowercase(), h.hide))
+                        .chain(overrides.iter().cloned())
                         .collect(),
                     muzzle_flashes: model_muzzle_flashes(d, &s.model_name),
                     texture_override: None,

@@ -42,10 +42,10 @@
 //! The client's random values come from a local generator, not the
 //! original's `GameClientRandomValue` sequence.
 
-use crate::models::{ModelLibrary, Rows, Shown, Skeleton, StateRef};
-use iron_dunes_data::module::{ModelConditionInfo, AC_BITS_NAMES};
+use crate::models::{ModelLibrary, Rows, Shown, Skeleton, StateRef, SubObjectOverrides};
+use iron_dunes_data::module::{ModelConditionInfo, ModuleData, AC_BITS_NAMES};
 use iron_dunes_formats::vfs::FileSystem;
-use iron_dunes_logic::module::ModuleState;
+use iron_dunes_logic::module::{ModuleKind, ModuleState};
 use iron_dunes_logic::object::{NewObjectContext, ObjectId, ObjectList};
 use std::collections::HashMap;
 
@@ -180,6 +180,8 @@ pub struct ObjectAnim {
     seen: u32,
     /// The object was on the logic's sell list when last updated.
     selling: bool,
+    /// `m_subObjectVec`, as last applied.
+    sub_objects: SubObjectOverrides,
     pub modules: Vec<ModuleAnim>,
 }
 
@@ -274,6 +276,33 @@ pub fn death_conditions(list: &ObjectList, object: usize) -> u128 {
     c
 }
 
+/// The drawable conditions `PowerPlantUpdate` sets, which the logic does
+/// not keep: `extendRods(true)` sets `POWER_PLANT_UPGRADING` and wakes the
+/// update after `RodsExtendTime`, whose `update` then swaps it for
+/// `POWER_PLANT_UPGRADED` and sleeps forever; `extendRods(false)` clears
+/// both. So an extended module still waiting to wake is upgrading, and one
+/// asleep for good is upgraded (the state with the reactor's sparks).
+pub fn power_plant_conditions(list: &ObjectList, object: usize) -> u128 {
+    use iron_dunes_logic::art::condition_bit;
+    use iron_dunes_logic::update::UPDATE_SLEEP_FOREVER;
+    let mut c = 0;
+    for m in &list.objects[object].modules {
+        if !matches!(m.state, ModuleState::PowerPlant { extended: true }) {
+            continue;
+        }
+        let waiting = m
+            .update
+            .as_ref()
+            .is_some_and(|u| u.next_call_frame() < UPDATE_SLEEP_FOREVER);
+        c |= condition_bit(if waiting {
+            "POWER_PLANT_UPGRADING"
+        } else {
+            "POWER_PLANT_UPGRADED"
+        });
+    }
+    c
+}
+
 /// The conditions `AIDeadState::onEnter` clears as it sets `DYING`
 /// ("dying objects are NEVER firing, surrendered, etc"): the weapon
 /// slots' using, firing, between-shots, reloading and pre-attack states
@@ -300,6 +329,56 @@ pub fn dead_cleared_conditions(list: &ObjectList, object: usize) -> u128 {
 }
 
 /// `getTurretRotAndPitch` for each turret, 0 without one.
+/// The drawable's `m_subObjectVec` as its object's `SubObjectsUpgrade`
+/// modules leave it: each executed one, in module order, runs
+/// `showSubObject(name, true)` for its `ShowSubObjects` and then
+/// `showSubObject(name, false)` for its `HideSubObjects`. A name already
+/// listed (`stricmp`) changes in place; a new one is appended.
+/// Upgrades that execute on different frames apply in that order in
+/// retail, and module order is taken here; the conflicting-upgrade check
+/// at execution is not repeated.
+pub fn upgrade_sub_objects(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> SubObjectOverrides {
+    let o = &list.objects[object];
+    let things = ctx.things;
+    let mut vec: SubObjectOverrides = Vec::new();
+    for m in &o.modules {
+        if !m.upgrade.as_ref().is_some_and(|u| u.executed) {
+            continue;
+        }
+        let ModuleKind::Behavior(i) = m.kind else {
+            continue;
+        };
+        let nugget = &things.templates[o.template].behavior_modules[i];
+        let ModuleData::SubObjectsUpgrade(d) = &things.module_data[nugget.data].data else {
+            continue;
+        };
+        for name in &d.show_sub_object_names {
+            show_sub_object(&mut vec, name, true);
+        }
+        for name in &d.hide_sub_object_names {
+            show_sub_object(&mut vec, name, false);
+        }
+    }
+    vec
+}
+
+/// `W3DModelDraw::showSubObject`: an empty name does nothing; a listed one
+/// (compared without case) changes in place, otherwise it is appended.
+fn show_sub_object(vec: &mut SubObjectOverrides, name: &[u8], show: bool) {
+    if name.is_empty() {
+        return;
+    }
+    let name = name.to_ascii_lowercase();
+    match vec.iter_mut().find(|(n, _)| *n == name) {
+        Some(entry) => entry.1 = !show,
+        None => vec.push((name, !show)),
+    }
+}
+
 pub fn turret_angles(list: &ObjectList, object: usize) -> [(f32, f32); 2] {
     let mut out = [(0.0, 0.0); 2];
     if let Some(m) = iron_dunes_logic::pathfind::ai_module(list, object) {
@@ -333,6 +412,8 @@ struct Env<'a, 'b> {
     template: usize,
     module: usize,
     rng: &'a mut u64,
+    /// The drawable's `m_subObjectVec` ([`upgrade_sub_objects`]).
+    sub_objects: &'a [(Vec<u8>, bool)],
 }
 
 impl Env<'_, '_> {
@@ -388,6 +469,25 @@ impl ModuleAnim {
         }
     }
 
+    /// `W3DModelDraw::updateSubObjects`: the current state's render
+    /// object (its animation playing on) with the drawable's overrides
+    /// applied anew.
+    fn update_sub_objects(&mut self, env: &mut Env<'_, '_>) {
+        let Some(state) = self.state else {
+            return;
+        };
+        if let Shown::Model(_) = self.shown {
+            self.shown = env.lib.state_model_with(
+                env.fs,
+                env.ctx.things,
+                env.template,
+                env.module,
+                state,
+                env.sub_objects,
+            );
+        }
+    }
+
     /// `W3DModelDraw::setModelState`.
     fn set_model_state(&mut self, env: &mut Env<'_, '_>, new: StateRef) {
         let mut new = new;
@@ -426,9 +526,14 @@ impl ModuleAnim {
             None => true,
             Some(cur) => env.model_name(cur) != env.model_name(new) || cur == StateRef::Fixed,
         };
-        let shown = env
-            .lib
-            .state_model(env.fs, env.ctx.things, env.template, env.module, new);
+        let shown = env.lib.state_model_with(
+            env.fs,
+            env.ctx.things,
+            env.template,
+            env.module,
+            new,
+            env.sub_objects,
+        );
         if model_changed || shown != self.shown {
             // A new render object, in its base pose.
             if model_changed {
@@ -606,6 +711,7 @@ impl Animator {
             condition: None,
             seen: tick,
             selling: false,
+            sub_objects: Vec::new(),
             modules: Vec::new(),
         });
         if entry.template != o.template || entry.modules.len() != count {
@@ -614,6 +720,7 @@ impl Animator {
                 condition: None,
                 seen: tick,
                 selling: false,
+                sub_objects: Vec::new(),
                 modules: (0..count).map(|_| ModuleAnim::new()).collect(),
             };
         }
@@ -630,6 +737,13 @@ impl Animator {
         entry.condition = Some(condition);
         let speed = physics_speed(list, object);
         let debris = o.debris.as_ref().map(|d| lib.debris_state(&d.model));
+        // An upgrade's `showSubObject`s take effect at once
+        // (`updateSubObjects`), on the render object each module shows.
+        let sub_objects = upgrade_sub_objects(list, ctx, object);
+        let subs_changed = sub_objects != entry.sub_objects;
+        if subs_changed {
+            entry.sub_objects = sub_objects;
+        }
         for (module, m) in entry.modules.iter_mut().enumerate() {
             let mut env = Env {
                 fs,
@@ -638,7 +752,11 @@ impl Animator {
                 template: o.template,
                 module,
                 rng: &mut self.rng,
+                sub_objects: &entry.sub_objects,
             };
+            if subs_changed && !changed {
+                m.update_sub_objects(&mut env);
+            }
             if changed {
                 let best = match env.lib.best_state(o.template, module, condition) {
                     Some(StateRef::Fixed) if debris.is_some() => debris,
@@ -698,6 +816,26 @@ pub fn turret_captures(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn show_sub_object_changes_a_listed_name_in_place() {
+        // A Helix's addon upgrades, one after another: each shows its own
+        // sub-objects and hides the others' (case aside, one entry each).
+        let mut vec = Vec::new();
+        show_sub_object(&mut vec, b"Gattling", true);
+        show_sub_object(&mut vec, b"Bunker", false);
+        show_sub_object(&mut vec, b"", true);
+        assert_eq!(
+            vec,
+            [(b"gattling".to_vec(), false), (b"bunker".to_vec(), true)]
+        );
+        show_sub_object(&mut vec, b"GATTLING", false);
+        show_sub_object(&mut vec, b"bunker", true);
+        assert_eq!(
+            vec,
+            [(b"gattling".to_vec(), true), (b"bunker".to_vec(), false)]
+        );
+    }
 
     fn play(mode: usize, frame: f32) -> Play {
         Play {

@@ -132,6 +132,9 @@ pub(crate) fn ui_dump_run(
 #[path = "observer_check.rs"]
 mod observer_check;
 #[cfg(test)]
+#[path = "power_plant_check.rs"]
+mod power_plant_check;
+#[cfg(test)]
 #[path = "play_render_check.rs"]
 mod render_check;
 #[cfg(test)]
