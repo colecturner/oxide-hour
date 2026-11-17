@@ -319,6 +319,10 @@ pub fn run_soak(paths: &InstallPaths, soak: &SoakOptions) -> io::Result<SoakResu
     let progress: Arc<Vec<AtomicU32>> =
         Arc::new((0..ips.len()).map(|_| AtomicU32::new(0)).collect());
     let hung = Arc::new(AtomicBool::new(false));
+    // Each peer's game over for good (stopped, or killed and not back),
+    // so the peers holding at the last frame stop waiting for it.
+    let done: Arc<Vec<AtomicBool>> =
+        Arc::new((0..ips.len()).map(|_| AtomicBool::new(false)).collect());
     if let Some(limit) = soak.watchdog {
         spawn_watchdog(limit, ips.len(), &finished, &progress, &hung)?;
     }
@@ -330,6 +334,7 @@ pub fn run_soak(paths: &InstallPaths, soak: &SoakOptions) -> io::Result<SoakResu
             let finished = Arc::clone(&finished);
             let watch = Watch {
                 frame: Arc::clone(&progress),
+                done: Arc::clone(&done),
                 hung: Arc::clone(&hung),
             };
             let kill_at = soak.kill.filter(|&(s, _)| s == slot).map(|(_, f)| f);
@@ -396,6 +401,7 @@ pub fn run_soak(paths: &InstallPaths, soak: &SoakOptions) -> io::Result<SoakResu
                             killed: None,
                         },
                     };
+                    watch.done[slot].store(true, Ordering::SeqCst);
                     finished.fetch_add(1, Ordering::SeqCst);
                     Ok(peer)
                 })
@@ -436,11 +442,25 @@ struct Schedule {
     rejoin: bool,
 }
 
-/// What a peer reports to the watchdog and hears back from it.
+/// What a peer reports to the watchdog and the other peers, and hears
+/// back from them.
 #[derive(Clone)]
 struct Watch {
+    /// Each peer's last logic frame.
     frame: Arc<Vec<AtomicU32>>,
+    /// Each peer's game over for good.
+    done: Arc<Vec<AtomicBool>>,
     hung: Arc<AtomicBool>,
+}
+
+impl Watch {
+    /// Every peer has run `frames` frames or is gone for good.
+    fn all_at(&self, frames: u32) -> bool {
+        self.frame
+            .iter()
+            .zip(self.done.iter())
+            .all(|(f, d)| f.load(Ordering::SeqCst) >= frames || d.load(Ordering::SeqCst))
+    }
 }
 
 /// Fails the soak when no peer's frame moves for `limit`: it prints every
@@ -496,8 +516,8 @@ fn rejoined_event(summary: &LanGameSummary) -> bool {
     summary.rejoined_at.is_some()
 }
 
-/// One peer's game, bot-driven, as `schedule` says (Enhanced: quitting at
-/// its last frame lets the others finish our frames).
+/// One peer's game, bot-driven, as `schedule` says. At `frames` it holds
+/// until every peer is there too (or gone), then quits.
 fn play(
     paths: &InstallPaths,
     start: &LanGameStart,
@@ -585,7 +605,16 @@ fn play(
             std::thread::sleep(length);
         }
         if now >= frames {
-            return Ok(false);
+            // Hold here, servicing the network, until every peer has got
+            // this far, and only then quit. A peer quitting as soon as it
+            // arrives takes its resends (and, for the packet router, its
+            // relays) with it: on a lossy link the last peer still behind
+            // can then lack a frame nobody is left to send, and the soak
+            // hangs a few frames short of the end. Nobody runs another
+            // frame while held, so the stop cannot change what anyone
+            // executed.
+            frame.hold = !watch.all_at(frames);
+            return Ok(frame.hold);
         }
         bot.think(frame.live)?;
         Ok(true)
@@ -899,4 +928,40 @@ pub fn report(soak: &SoakOptions, result: &SoakResult) -> String {
         wall
     );
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Watch;
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    use std::sync::Arc;
+
+    fn watch(frames: &[u32], done: &[bool]) -> Watch {
+        Watch {
+            frame: Arc::new(frames.iter().map(|&f| AtomicU32::new(f)).collect()),
+            done: Arc::new(done.iter().map(|&d| AtomicBool::new(d)).collect()),
+            hung: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    /// A peer at the last frame holds while another is still behind (the
+    /// straggler a lossy link left a few frames short), and quits once it
+    /// is there too.
+    #[test]
+    fn a_peer_holds_at_the_end_until_every_peer_is_there() {
+        let w = watch(&[9000, 9000, 8996, 9000], &[false; 4]);
+        assert!(!w.all_at(9000));
+        w.frame[2].store(9000, Ordering::SeqCst);
+        assert!(w.all_at(9000));
+    }
+
+    /// A peer gone for good (stopped, or killed and not back) is not
+    /// waited for; one killed and still rejoining is.
+    #[test]
+    fn a_peer_gone_for_good_is_not_waited_for() {
+        let w = watch(&[9000, 3000, 9000], &[false, false, false]);
+        assert!(!w.all_at(9000));
+        w.done[1].store(true, Ordering::SeqCst);
+        assert!(w.all_at(9000));
+    }
 }
