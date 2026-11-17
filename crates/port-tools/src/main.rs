@@ -362,6 +362,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             if let Some((dir, _, _)) = &dump {
                 std::fs::create_dir_all(dir)?;
             }
+            // IRON_DUNES_MISSION_RNG_LOG=file writes every game-logic random
+            // draw, as `replay --rng-log` does, from the start of the game.
+            if let Some(path) = std::env::var_os("IRON_DUNES_MISSION_RNG_LOG") {
+                iron_dunes_core::random::install_logic_rng_log(std::fs::File::create(path)?);
+                iron_dunes_core::random::set_logic_rng_frame(0);
+            }
             let mut printed = 0usize;
             let mut out = io::BufWriter::new(&mut stdout);
             let summary = iron_dunes_tools::headless::run_map_file_game(
@@ -393,10 +399,13 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                     printed = history.len();
+                    // The next update's draws belong to the next frame.
+                    iron_dunes_core::random::set_logic_rng_frame(frame.ctx.frame + 1);
                     Ok(frame.ctx.frame <= frames)
                 },
             )?;
             out.flush()?;
+            iron_dunes_core::random::take_logic_rng_log();
             if let Some((frame, error)) = &summary.stop {
                 eprintln!("stopped\tframe {frame}\t{error}");
             }
