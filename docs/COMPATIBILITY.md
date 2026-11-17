@@ -10281,6 +10281,17 @@ validation are not ported.
      retail logged `getNextMoodTarget() - 1140 is attacking 629`, and
      fired at 4925. x1 4926 -> none; w1 6687 -> 12993; w2 8923 -> 13947.
      Test `mood_secondary_line_of_sight`.
+357. A guard order clears a retaliating machine before refusing a held unit.
+     `aiDoCommand`'s guard cases (ea-AIUpdate.cpp:2770-2833) call
+     `state->clear()` when the current state is `AI_GUARD_RETALIATE`, before
+     `privateGuardPosition` ignores a unit that is not `isMobile`
+     (:4040-4041). A held unit (BattleBusSlowDeath's second life) is left
+     with no current state, which `isInIdleState` counts as idle
+     (ea-StateMachine.h:267), so the next damage nearby recruits it to
+     retaliate again. The port refused first and kept it in guard. Golden
+     Replay #1 (Battle Bus 58667, guard order at 137878): computed 137900
+     -> none; all ten 1.04 replays now match to the end. Tests in
+     `w58_retaliation`.
 
 ## Evidence and limitations
 

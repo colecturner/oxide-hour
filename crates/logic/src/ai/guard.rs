@@ -269,7 +269,6 @@ fn leave(
     Ok(())
 }
 
-/// `AIGuardState::onExit`: the machine goes, its state exiting.
 /// `aiDoCommand`'s guard cases (`AICMD_GUARD_POSITION`, `_OBJECT`,
 /// `_TUNNEL_NETWORK` and `_AREA`, `ea-AIUpdate.cpp:2770-2833`): a unit in
 /// `AI_GUARD_RETALIATE` has its machine cleared before the `private` form
@@ -303,6 +302,7 @@ pub(super) fn clear_retaliation_for_guard(
     Ok(())
 }
 
+/// `AIGuardState::onExit`: the machine goes, its state exiting.
 pub(super) fn on_exit(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
