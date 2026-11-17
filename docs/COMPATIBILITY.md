@@ -10635,6 +10635,62 @@ validation are not ported.
      desyncs; LAN commands take 130 ms with two players and 165-220 ms
      with three to eight instead of 230; Retail is unchanged.
 
+378. A scuttled combat bike turns every new rider away.
+     `RiderChangeContain::isValidContainerFor`
+     (`RiderChangeContain.cpp:161-184`) skips the capacity check, since
+     a new rider puts out the old one, but returns FALSE once
+     `m_scuttledOnFrame` is set ("Scuttled... too late!").
+     `RiderChangeContain::onRemoving` sets that frame when a rider
+     leaves without being replaced. The port took any listed rider kind
+     regardless, so a unit walking to take over a bike kept walking
+     after the bike's rider was evacuated. In crafted batch 8
+     m2-long-armored-3v3, worker 620 was heading for combat bike 796
+     when the bot evacuated its terrorist at 7200; retail's worker
+     failed its enter and went idle at 7201. The port's scuttle frame
+     lives in the bike's exit-busy field (`frame_exit_not_busy`), which
+     the check now reads. First mismatch: 7202 -> none (all 12843 frames
+     match). Test `kill_pilot::a_scuttled_bike_takes_no_new_rider`.
+
+379. A fire point's transform rounds as the x87 does.
+     Retail computes `Thing::convertBonePosToWorldPos` (0x55cdc0, with
+     `Matrix3D::mul` inlined) and
+     `getSingleLogicalBonePositionOnTurret`'s `boneLogicTransform.mul`
+     on the x87 at 24-bit precision, so a product or sum below
+     `f32::MIN_POSITIVE` keeps its full significand and is rounded only
+     when stored. An Overlord's tilt drifts to denormal entries in its Z
+     row (the ground-vehicle drift of note 312, which added
+     `multiply_retail_x87`), and its turret rider takes the whole fire
+     point transform. The port rounded each product to `f32`. In
+     sw12craft x2-twilight-3v3-long the propaganda tower 48076 on an
+     Overlord came out with Z row 0x004D6B6D 0x8117CF3A against retail's
+     0x004D6B6C 0x8117CF3B (oracle transform log, `mkxf.sh`; frames
+     15730-15732 now equal in all 12 dwords). Both the turret path and
+     the plain fire point path (`put_at_fire_points`) now use
+     `multiply_retail_x87`, which equals `multiply_retail` whenever no
+     intermediate is below `f32::MIN_POSITIVE`. x2 15731 -> 17407. Test
+     `overlord_turret_riders::a_turret_fire_point_on_a_denormal_tilt_rounds_as_the_x87`.
+
+380. A Chinook-AI carrier idles its rider before itself.
+     `ChinookAIUpdate::privateIdle` idles its contain's
+     `friend_getRider` (an OverlordContain's or RiderChangeContain's
+     first rider, a HelixContain's portable structure) before it extends
+     `SupplyTruckAIUpdate::privateIdle` and
+     `AIUpdateInterface::privateIdle`, whose contain loop then idles
+     that rider again (`ChinookAIUpdate.cpp:1403-1421`). Each idle
+     enters `AIIdleState` and draws its sleep offset, so idling such a
+     carrier draws three times: rider, carrier, rider. The port only had
+     the base contain loop. ShockWave's Comanche is a ChinookAIUpdate
+     with an OverlordContain pilot
+     (`Lazr_AmericaPilotNoCanEnterDummyObject`); in sw13craft y2-sw-ffa3
+     a team's `TEAM_EXECUTE_SEQUENTIAL_SCRIPT` group idle reached
+     Comanche 305193 at 20430, and retail drew one more idle offset (90
+     draws against 89). The retail AIIdleState::onEnter hook logs
+     305194, 305193, 305194 with the Comanche's caller frame on all
+     three, while an ordinary carrier's rider (311538 in 311537) logs
+     once, after its carrier. Stock Helix gunships (ChinookAIUpdate with
+     a portable structure) take the same path. Test
+     `chinook_idle_rider::a_chinook_ai_carrier_idles_its_rider_before_itself`.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from
