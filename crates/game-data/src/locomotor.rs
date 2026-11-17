@@ -10,7 +10,7 @@ use crate::fields::{
     parse_duration_real, parse_velocity_real, SECONDS_PER_LOGICFRAME_REAL,
 };
 use iron_dunes_core::name_key::{NameKey, NameKeyGenerator};
-use iron_dunes_formats::ini::{FieldParser, Ini, IniErrorKind, IniResult, LoadType, SEPS};
+use iron_dunes_formats::ini::{FieldParser, Ini, IniErrorKind, IniResult, SEPS};
 use std::collections::BTreeMap;
 
 /// `TheLocomotorSurfaceTypeNames`, one per bit of `Surfaces`.
@@ -458,11 +458,16 @@ const FIELDS: &[(&[u8], FieldParser<LocomotorTemplate>)] = &[
 /// name's spelling), so a failure part-way keeps the fields set so far.
 ///
 /// A map's `INI_LOAD_CREATE_OVERRIDES` of a defined name reads into
-/// `newOverride`'s copy, chained behind the stored template; nothing finds
-/// that copy (`findLocomotorTemplate` and every locomotor set keep the
-/// stored template, `reference/ea-Locomotor.cpp:534-560`, `:587-638`), so
-/// it is read and validated, then dropped. A map's new name is stored as
-/// any other.
+/// `newOverride`'s copy of the final override, chained behind it
+/// (`reference/ea-Locomotor.cpp:587-638`). `findLocomotorTemplate` and the
+/// locomotor sets keep the stored template, but a `Locomotor` holds it as
+/// a `LocomotorTemplateOverride` (`ea-Locomotor.h:438`), whose `->` reads
+/// `friend_getFinalOverride()`: every getter reads the map's values (1.04
+/// `getMaxSpeedForCondition` at 0x604ad0 calls 0x526210 before each
+/// field). Every read of a template in the port is a locomotor's, and the
+/// store is loaded afresh for each game, where `LocomotorStore::reset`
+/// drops the overrides, so the block is read into the stored template in
+/// place, as an existing name is. A map's new name is stored as any other.
 pub fn parse_definition(
     ini: &mut Ini<'_>,
     store: &mut LocomotorStore,
@@ -471,12 +476,6 @@ pub fn parse_definition(
     let name = ini.token(SEPS)?.to_vec();
     let key = name_keys.name_to_key(&name);
     if let Some(loco) = store.templates.get_mut(&key) {
-        if ini.load_type() == LoadType::CreateOverrides {
-            let mut copy = loco.clone();
-            copy.name = name;
-            ini.init_from_ini(&mut copy, FIELDS)?;
-            return copy.validate(ini);
-        }
         loco.name = name;
         ini.init_from_ini(loco, FIELDS)?;
         return loco.validate(ini);
