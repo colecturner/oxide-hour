@@ -57,6 +57,12 @@
 #                          game (playback changes only the logic's groups);
 #                          for selection boxes and health bars, with the
 #                          port's play --replay-selects
+#   PARTICLES              1: on each hooked frame, log retail's particle
+#                          count, its cap and the dynamic LOD's minimum
+#                          priority, as createParticle's gate reads them,
+#                          into <out dir>/particles.txt ("Particles F: N of
+#                          M, min priority P"), the lines the viewer
+#                          prints with IRON_DUNES_PARTICLE_COUNTS=1
 #   IRON_DUNES_ORACLE_TIMEOUT  seconds before the oracle is killed (default
 #                          600 + the last frame / 8, or / 2 when every
 #                          frame is a CRC frame)
@@ -120,6 +126,24 @@ PY
   echo ".globl _start"
   echo "_start:"
   echo "    pushad"
+  if [ "${PARTICLES:-0}" = 1 ]; then
+    # "Particles F: N of M, min priority P": TheParticleSystemManager
+    # (0xa49cc0) m_particleCount (+0x84), TheGlobalData (0xa4936c)
+    # m_maxParticleCount (+0x82c) and TheGameLODManager (0xa4aa10)
+    # getMinDynamicParticlePriority (+0xcd4), as createParticle's gate
+    # (0x4dcfa0) reads them.
+    echo "    mov edx, dword ptr ds:0xa4aa10"
+    echo "    push dword ptr [edx+0xcd4]"
+    echo "    mov edx, dword ptr ds:0xa4936c"
+    echo "    push dword ptr [edx+0x82c]"
+    echo "    mov edx, dword ptr ds:0xa49cc0"
+    echo "    push dword ptr [edx+0x84]"
+    echo "    push dword ptr [edi+0x3c]"
+    echo "    push OFFSET partfmt"
+    echo "    mov eax, 0x8c8550"
+    echo "    call eax"
+    echo "    add esp, 20"
+  fi
   echo "    mov eax, [edi+0x3c]"
   i=0
   for l in "${LOOKS[@]}"; do
@@ -176,6 +200,8 @@ PY
   echo "    jmp done"
   echo "viewfmt:"
   echo "    .asciz \"Shot view %d: %08x %08x %08x\\n\""
+  echo "partfmt:"
+  echo "    .asciz \"Particles %d: %d of %d, min priority %d\\n\""
   echo "done:"
   echo "    popad"
   echo "    mov eax, 0x8c8550"
@@ -391,4 +417,8 @@ if found:
 ' "${SORTED[$i]}" > "$OUT/retail-${SORTED[$i]}.look"
   [ -s "$OUT/retail-${SORTED[$i]}.look" ] || rm -f "$OUT/retail-${SORTED[$i]}.look"
 done
+if [ "${PARTICLES:-0}" = 1 ]; then
+  tr -d '\r' < "$WORK/DebugLogFile_Instance02.txt" 2>/dev/null |
+    grep '^Particles ' > "$OUT/particles.txt" || true
+fi
 ls "$OUT"/retail-*.png 2>/dev/null

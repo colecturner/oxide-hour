@@ -61,7 +61,10 @@ Simulation CRCs cannot see drawing bugs, so the client is also compared with
 retail picture by picture: `tools/compare_retail.sh` renders the same replay
 frame and camera in the retail oracle and in the viewer, on a private headless
 display (`tools/headless_display.sh`, which needs gamescope), and scores each
-pair by SSIM. LAN changes are checked with `tools/lan_soak_matrix.sh`, which
+pair by SSIM. With `PARTICLES=1` the retail run also logs retail's live
+particle count every hundred frames, which the viewer prints for the same
+replay with `IRON_DUNES_PARTICLE_COUNTS=1`. LAN changes are checked with
+`tools/lan_soak_matrix.sh`, which
 plays 2-8 peer games over simulated LAN, VPN and lossy links with kills,
 rejoins and hiccups and must report no desyncs.
 

@@ -319,6 +319,9 @@ impl Recorder {
 struct Shared {
     control: Mutex<Control>,
     status: Mutex<Status>,
+    /// The window's view region (`Camera::view_region`) at its last
+    /// redraw, for the logic thread's effects.
+    view: Mutex<Option<[f32; 4]>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -1108,10 +1111,7 @@ fn run_logic(
                 ground = args.pivot.unwrap_or(view.ground);
                 height = Some(view.height);
             }
-            let mut status = lock(&shared.status);
-            // The roads' textures go up before the roads.
-            status.new_textures.append(&mut library.new_textures);
-            status.map = Some(MapData {
+            let map_data = MapData {
                 mesh,
                 atlas,
                 water,
@@ -1127,10 +1127,20 @@ fn run_logic(
                 anims: anims.clone(),
                 veterancy: veterancy.clone(),
                 hud_textures: std::mem::take(&mut hud_textures),
-            });
+            };
+            // The view the window opens on, until it draws its own.
+            let [w, h] = args.size.unwrap_or([1280, 800]);
+            effects.view_region = Some(Camera::new(&map_data, args.height).view_region(w, h));
+            let mut status = lock(&shared.status);
+            // The roads' textures go up before the roads.
+            status.new_textures.append(&mut library.new_textures);
+            status.map = Some(map_data);
             drop(status);
             let _ = proxy.send_event(());
             due = Instant::now();
+        }
+        if let Some(region) = *lock(&shared.view) {
+            effects.view_region = Some(region);
         }
         let frame = ctx.frame.saturating_sub(1);
         if let Some(audio) = &mut audio {
@@ -1413,6 +1423,63 @@ impl Camera {
         mul(&viewport, &mul(&proj, &view))
     }
 
+    /// `W3DView::getAxisAlignedViewRegion` for a `width` by `height`
+    /// window: the box around the points the tactical view's four
+    /// corners look at on the plane z = 0
+    /// (`getScreenCornerWorldPointsAtZ`), overscanned by
+    /// `DRAWABLE_OVERSCAN` (75) and 60 more below; the guard band bias,
+    /// which only a script sets, is taken as 0. Low x, low y, high x,
+    /// high y.
+    fn view_region(&self, width: u32, height: u32) -> [f32; 4] {
+        const DRAWABLE_OVERSCAN: f32 = 75.0;
+        let eye = self.eye(self.ground);
+        let unit = |v: [f32; 3]| {
+            let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-6);
+            v.map(|c| c / l)
+        };
+        let f = unit([
+            self.target[0] - eye[0],
+            self.target[1] - eye[1],
+            self.ground - eye[2],
+        ]);
+        // `look_at`'s side and up.
+        let side = unit([f[1], -f[0], 0.0]);
+        let up = [
+            side[1] * f[2] - side[2] * f[1],
+            side[2] * f[0] - side[0] * f[2],
+            side[0] * f[1] - side[1] * f[0],
+        ];
+        let window = height.max(1) as f32;
+        let rows = if self.view_height < 1.0 {
+            (window * self.view_height).floor().max(1.0)
+        } else {
+            window
+        };
+        let tan_x = 25f32.to_radians().tan();
+        let tan_y = tan_x * rows / width.max(1) as f32;
+        let mut region = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+        for (nx, ny) in [(-1.0, 1.0), (1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)] {
+            let d = [0, 1, 2].map(|i| f[i] + side[i] * nx * tan_x + up[i] * ny * tan_y);
+            // `Vector3::Find_X_At_Z` on the pick ray: along the line, not
+            // just the segment.
+            let t = if d[2].abs() > 1e-6 {
+                -eye[2] / d[2]
+            } else {
+                0.0
+            };
+            let p = [eye[0] + d[0] * t, eye[1] + d[1] * t];
+            region[0] = region[0].min(p[0]);
+            region[1] = region[1].min(p[1]);
+            region[2] = region[2].max(p[0]);
+            region[3] = region[3].max(p[1]);
+        }
+        region[0] -= DRAWABLE_OVERSCAN;
+        region[1] -= DRAWABLE_OVERSCAN + 60.0;
+        region[2] += DRAWABLE_OVERSCAN;
+        region[3] += DRAWABLE_OVERSCAN;
+        region
+    }
+
     /// The camera's right and up directions in the world.
     fn axes(&self, ground: f32) -> ([f32; 3], [f32; 3]) {
         let eye = self.eye(ground);
@@ -1554,6 +1621,8 @@ impl App {
         }
         let (w, h) = renderer.size();
         let view_proj = camera.view_proj(w, h, camera.ground);
+        // The drawables the next logic frames draw.
+        lock(&self.shared.view).replace(camera.view_region(w, h));
         if let Some(hud) = &self.hud {
             let mut frame = crate::hud::HudFrame::new(w as f32, h as f32, hud.srgb());
             // `drawIconUI` with the view, before `InGameUI::postDraw`'s
@@ -1873,6 +1942,7 @@ pub fn watch3d(args: Watch3dArgs) -> io::Result<()> {
             quit: false,
         }),
         status: Mutex::new(Status::default()),
+        view: Mutex::new(None),
     });
     let screenshot = args
         .screenshot
@@ -2256,5 +2326,47 @@ mod streak_tests {
             streaks.iter().map(|s| s.a[0]).collect::<Vec<_>>(),
             vec![0.0, 1.0, 3.0]
         );
+    }
+}
+
+#[cfg(test)]
+mod view_region_tests {
+    use super::*;
+
+    fn camera(yaw: f32) -> Camera {
+        Camera {
+            target: [1000.0, 2000.0],
+            height: 300.0,
+            yaw,
+            pitch: 37.5f32.to_radians(),
+            ground: 0.0,
+            view_height: 0.8,
+        }
+    }
+
+    /// `W3DView::getAxisAlignedViewRegion`: the box holds the ground the
+    /// tactical view shows, overscanned by 75 and by 60 more at low y;
+    /// the far edge reaches further from the target than the near one.
+    #[test]
+    fn the_view_region_boxes_what_the_tactical_view_shows_with_retails_overscan() {
+        let c = camera(0.0);
+        let r = c.view_region(1024, 768);
+        assert!(r[0] < 1000.0 && 1000.0 < r[2] && r[1] < 2000.0 && 2000.0 < r[3]);
+        // Symmetric across the view at yaw 0.
+        assert!(((1000.0 - r[0]) - (r[2] - 1000.0)).abs() < 0.1);
+        // The far edge reaches further than the near one, less its 60.
+        assert!(r[3] - 2000.0 > 2000.0 - (r[1] + 60.0));
+        // A shorter tactical view (the control bar up) shows less ground.
+        let full = Camera {
+            view_height: 1.0,
+            ..c
+        }
+        .view_region(1024, 768);
+        assert!(full[3] - full[1] > r[3] - r[1]);
+        // Turned half round, still symmetric about the target in x.
+        let back = camera(std::f32::consts::PI).view_region(1024, 768);
+        assert!((back[0] + back[2] - 2000.0).abs() < 0.1);
+        // ... and the far side is now at low y.
+        assert!(2000.0 - back[1] > back[3] - 2000.0);
     }
 }

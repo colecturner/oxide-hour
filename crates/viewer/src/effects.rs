@@ -66,6 +66,14 @@ fn fx_trace() -> bool {
     *ON.get_or_init(|| std::env::var_os("IRON_DUNES_FX_TRACE").is_some_and(|v| v != "0"))
 }
 
+/// `IRON_DUNES_PARTICLE_COUNTS=1`: every hundredth frame, the particle
+/// count, its cap and the minimum priority, on stderr, in the format of
+/// `tools/retail_screenshots.sh`'s `PARTICLES=1` log of retail's.
+fn particle_counts() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("IRON_DUNES_PARTICLE_COUNTS").is_some_and(|v| v != "0"))
+}
+
 /// `ADJUST_HEIGHT_BY_CONSTRUCTION_PERCENT`.
 const CONSTRUCTION_HEIGHT: u32 = 1 << 3;
 /// At most this many uplink scorch marks or ground hits play in one
@@ -162,6 +170,9 @@ struct Tracked {
     rows: Rows,
     /// Each draw module's state and the particle systems it runs.
     states: Vec<(Option<StateRef>, Vec<u32>)>,
+    /// Each draw module's `m_needRecalcBoneParticleSystems`: its state's
+    /// particle systems are made the next time the drawable is drawn.
+    pending: Vec<bool>,
     hidden: bool,
     seen: u32,
     /// The body's damage state, and the particle systems each state's
@@ -260,6 +271,14 @@ pub struct Effects {
     pub uplink_beams: HashMap<ObjectId, Laser>,
     /// The viewer's player: the one whose shroud is drawn.
     pub local_player: Option<usize>,
+    /// `W3DView::getAxisAlignedViewRegion` (low x, low y, high x, high y):
+    /// the drawables drawn this frame are the ones whose position is in
+    /// it, and only a drawn drawable makes its draw states' particle
+    /// systems. `None` draws every drawable.
+    pub view_region: Option<[f32; 4]>,
+    /// The objects with a draw state whose particle systems wait for the
+    /// drawable to be drawn.
+    pending_states: std::collections::BTreeSet<ObjectId>,
     /// Each particle uplink cannon's client effects.
     uplinks: HashMap<ObjectId, UplinkClient>,
     /// The `ViewShake`s played (where and their `CameraShakeType`), when
@@ -299,6 +318,8 @@ impl Effects {
             lasers: Vec::new(),
             uplink_beams: HashMap::new(),
             local_player: None,
+            view_region: None,
+            pending_states: std::collections::BTreeSet::new(),
             uplinks: HashMap::new(),
             shakes: None,
         }
@@ -713,7 +734,6 @@ impl Effects {
         // Lists to play: the list, where, and the object for `doFXObj`.
         let mut queued: Vec<Queued> = Vec::new();
         self.recorded(list, ctx, library, animator, &mut queued);
-        let mut new_states: Vec<(usize, usize)> = Vec::new();
         let mut bone_calls: Vec<BoneCall> = Vec::new();
         // `WW3D::Get_Sync_Time`: a logic frame's milliseconds a frame.
         let now = tick as f32 * 1000.0 / 30.0;
@@ -731,6 +751,7 @@ impl Effects {
                 template,
                 rows,
                 states: Vec::new(),
+                pending: Vec::new(),
                 hidden: false,
                 seen: tick,
                 damage: body_damage(o).0,
@@ -803,7 +824,10 @@ impl Effects {
                 &mut self.scorches,
                 (&mut queued, &mut bone_calls),
             );
-            // Draw states whose particle systems change.
+            // Draw states whose particle systems change:
+            // `W3DModelDraw::setModelState` stops the old state's systems
+            // at once and marks the new state's to be made when the
+            // drawable is next drawn.
             if let Some(anim) = animator.object(o.id) {
                 if entry.states.len() != anim.modules.len() {
                     for (_, systems) in entry.states.drain(..) {
@@ -812,10 +836,16 @@ impl Effects {
                         }
                     }
                     entry.states = vec![(None, Vec::new()); anim.modules.len()];
+                    entry.pending = vec![false; anim.modules.len()];
                 }
                 for (module, m) in anim.modules.iter().enumerate() {
                     if entry.states[module].0 != m.state {
-                        new_states.push((index, module));
+                        for s in std::mem::take(&mut entry.states[module].1) {
+                            self.particles.destroy(s);
+                        }
+                        entry.states[module].0 = m.state;
+                        entry.pending[module] = true;
+                        self.pending_states.insert(o.id);
                     }
                 }
             }
@@ -1119,8 +1149,40 @@ impl Effects {
             track.update(now);
         }
         self.fading_tracks.retain(|t| !t.is_empty());
-        for (index, module) in new_states {
-            self.start_state_systems(list, ctx, library, animator, index, module);
+        // `W3DView::draw` draws the drawables in its region, and each
+        // drawn `W3DModelDraw::doDrawModule` makes its pending state's
+        // systems (`recalcBonesForClientParticleSystems`); a hidden or
+        // fully shrouded drawable is not drawn (`Drawable::draw`).
+        let waiting: Vec<ObjectId> = self.pending_states.iter().copied().collect();
+        for id in waiting {
+            let Some(index) = list
+                .find(id)
+                .filter(|&i| list.objects[i].status & OBJECT_STATUS_DESTROYED == 0)
+            else {
+                self.pending_states.remove(&id);
+                continue;
+            };
+            let o = &list.objects[index];
+            let in_view = self.view_region.is_none_or(|r| {
+                (r[0]..=r[2]).contains(&o.position[0]) && (r[1]..=r[3]).contains(&o.position[1])
+            });
+            let Some(entry) = self.tracked.get(&id) else {
+                self.pending_states.remove(&id);
+                continue;
+            };
+            if !in_view || entry.hidden || self.particles.obscured.contains(&id) {
+                continue;
+            }
+            let modules: Vec<usize> = (0..entry.pending.len())
+                .filter(|&m| entry.pending[m])
+                .collect();
+            for module in modules {
+                self.start_state_systems(list, ctx, library, animator, index, module);
+                if let Some(entry) = self.tracked.get_mut(&id) {
+                    entry.pending[module] = false;
+                }
+            }
+            self.pending_states.remove(&id);
         }
         self.particles
             .resolve_textures(&mut |name| library.texture(fs, name));
@@ -1132,6 +1194,15 @@ impl Effects {
             },
             &|x, y| ctx.terrain.map_or(0.0, |t| t.ground_height(x, y)),
         );
+        if particle_counts() && ctx.frame.is_multiple_of(100) {
+            eprintln!(
+                "Particles {}: {} of {}, min priority {}",
+                ctx.frame,
+                self.particles.particle_count(),
+                self.particles.max_particles,
+                self.particles.min_priority
+            );
+        }
         // `WW3D::Sync` a logic frame's whole milliseconds on.
         let ms = |t: u32| (u64::from(t) * 1000 / 30) as u32;
         let frame_ms = ms(tick.wrapping_add(1)).wrapping_sub(ms(tick));
@@ -1393,7 +1464,6 @@ impl Effects {
             return;
         };
         let (_, old) = std::mem::replace(&mut entry.states[module], (m.state, Vec::new()));
-        let hidden = entry.hidden;
         for s in old {
             self.particles.destroy(s);
         }
@@ -1422,9 +1492,6 @@ impl Effects {
             self.particles.set_position(sys, pos);
             self.particles.rotate_local(sys, 2, rotation);
             self.particles.attach(sys, Attach::Object(o.id));
-            if hidden {
-                self.particles.set_stopped(sys, true);
-            }
             systems.push(sys);
         }
         self.bones = bones;
