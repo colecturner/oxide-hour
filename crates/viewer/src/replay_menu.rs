@@ -1,7 +1,8 @@
 // Based on EA's ReplayMenu.cpp (PopulateReplayFileListbox,
 // GetReplayFilenameFromListbox, ReplayMenuInit, ReplayMenuSystem,
-// deleteReplay, copyReplay), GameState.cpp (getUnicodeTimeBuffer) and the
-// Menus/ReplayMenu.wnd layout.
+// deleteReplay, copyReplay), GameState.cpp (getUnicodeTimeBuffer,
+// getUnicodeDateBuffer), TheSuperHackers' ReplayMenu.cpp (the time and
+// date in one column, createMapName) and the Menus/ReplayMenu.wnd layout.
 // Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
@@ -78,6 +79,27 @@ pub fn time_text(t: &ReplaySystemTime) -> String {
     format!("{h}:{:02} {tt}", t.minute)
 }
 
+/// `getUnicodeDateBuffer`: `GetDateFormatW` with `DATE_SHORTDATE` in the
+/// default (US English) locale, `M/d/yyyy`.
+pub fn date_text(t: &ReplaySystemTime) -> String {
+    format!("{}/{}/{}", t.month, t.day, t.year)
+}
+
+/// The time column of the oracle's four-column list (TheSuperHackers'
+/// `PopulateReplayFileListbox`): `"%s %s"` of the time and the date.
+pub fn time_date_text(t: &ReplaySystemTime) -> String {
+    format!("{} {}", time_text(t), date_text(t))
+}
+
+/// `createMapName`: the map cache's display name, else the map path's
+/// file name (after its last backslash).
+fn map_name(label: Option<String>, map: &[u8]) -> String {
+    label.unwrap_or_else(|| {
+        let name = map.rsplit(|&b| b == b'\\').next().unwrap_or(map);
+        String::from_utf8_lossy(name).into_owned()
+    })
+}
+
 /// What the menu asks of the shell.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Request {
@@ -129,6 +151,15 @@ impl ReplayMenu {
             confirm: None,
             copy_dir,
         };
+        // TheSuperHackers' `ReplayMenuInit` (`ENABLE_GUI_HACKS`): the time
+        // column, now with the date, swaps widths with the wider version
+        // column.
+        if let Some(i) = menu.layout.find("ListboxReplayFiles") {
+            let columns = &mut menu.layout.windows[i].columns;
+            if columns.len() == 4 && columns[1] < columns[2] {
+                columns.swap(1, 2);
+            }
+        }
         menu.populate();
         menu
     }
@@ -152,15 +183,14 @@ impl ReplayMenu {
                     stem
                 };
                 let map = h.game_info.as_ref().map_or(Vec::new(), |i| i.map.clone());
-                let map = (self.map_label)(&map)
-                    .unwrap_or_else(|| String::from_utf8_lossy(&map).into_owned());
+                let map = map_name((self.map_label)(&map), &map);
                 let version = String::from_utf16_lossy(&h.version_string);
                 let colour = if h.version_number == VERSION_NUMBER {
                     [255, 255, 255, 255]
                 } else {
                     [128, 128, 128, 255]
                 };
-                let time = time_text(&h.system_time);
+                let time = time_date_text(&h.system_time);
                 (format!("{name}\t{time}\t{version}\t{map}"), colour)
             })
             .collect();
@@ -286,6 +316,17 @@ mod tests {
         assert_eq!(time_text(&t(0, 5)), "12:05 AM");
         assert_eq!(time_text(&t(13, 40)), "1:40 PM");
         assert_eq!(time_text(&t(12, 0)), "12:00 PM");
+        let dated = ReplaySystemTime {
+            year: 2025,
+            month: 4,
+            day: 27,
+            ..t(13, 40)
+        };
+        assert_eq!(time_date_text(&dated), "1:40 PM 4/27/2025");
+        assert_eq!(
+            map_name(None, b"maps\\tournament island\\tournament island.map"),
+            "tournament island.map"
+        );
     }
 
     #[test]

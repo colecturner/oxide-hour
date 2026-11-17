@@ -53,6 +53,8 @@ pub struct Window {
     pub on_mouse_down: bool,
     /// `CHECK_LIKE`: a push button with two states, flipped as it goes down.
     pub check_like: bool,
+    /// `ONE_LINE`: a list box's entries never word-wrap.
+    pub one_line: bool,
     /// `TEXT`: a string label (or the text itself).
     pub text: String,
     /// `TEXTCOLOR`'s `ENABLED`, `DISABLED` and `HILITE` colours.
@@ -232,6 +234,7 @@ pub fn parse(text: &str) -> Vec<Window> {
             w.see_thru = flags.contains(&"SEE_THRU");
             w.on_mouse_down = flags.contains(&"ON_MOUSE_DOWN");
             w.check_like = flags.contains(&"CHECK_LIKE");
+            w.one_line = flags.contains(&"ONE_LINE");
         } else if let Some(v) = s.strip_prefix("NAME =") {
             let name = quoted(v);
             w.name = name
@@ -410,6 +413,36 @@ fn wrap(line: &str, scale: f32, room: f32) -> Vec<String> {
 
 /// `gogoGadgetComboBox`'s drop-down button width, in screen pixels.
 const COMBO_BUTTON_WIDTH: f32 = 21.0;
+
+/// A list box's scroll bar width (`GadgetListboxCreateScrollbar`'s
+/// buttons and slider), in screen pixels.
+const LIST_SLIDER_WIDTH: i32 = 21;
+
+/// `Gadget.h`'s `TEXT_X_OFFSET` and `TEXT_WIDTH_OFFSET`.
+const TEXT_X_OFFSET: i32 = 5;
+const TEXT_WIDTH_OFFSET: i32 = 7;
+
+/// A text list box's layout ([`Layout::list_text`]).
+struct ListText {
+    x: i32,
+    /// The width the selection bar spans.
+    draw_width: i32,
+    columns: Vec<i32>,
+    /// The font's line height.
+    line: i32,
+    scale: f32,
+    squeeze: f32,
+    rows: Vec<ListRow>,
+}
+
+/// One entry of a text list box: its lines per cell, top and height.
+struct ListRow {
+    item: usize,
+    y: i32,
+    height: i32,
+    cells: Vec<Vec<String>>,
+    colour: [u8; 4],
+}
 
 /// `HeaderTemplateManager::init`'s templates (`Data\English\HeaderTemplate.ini`).
 pub(crate) fn header_templates(
@@ -663,8 +696,25 @@ impl Layout {
                 continue;
             }
             let row = (self.windows[i].kind == "SCROLLLISTBOX").then(|| {
-                let line = self.row_height(i, width);
-                self.state[i].scroll + ((p[1] - r[1] - 2.0) / line).max(0.0) as usize
+                if self.state[i].image_rows.is_empty() {
+                    // The text rows as `drawListBoxText` lays them out; past
+                    // the last, the row after it.
+                    let text = self.list_text(i, width, height);
+                    match text
+                        .rows
+                        .iter()
+                        .find(|row| p[1] < (row.y + row.height + 1) as f32)
+                    {
+                        Some(row) => row.item,
+                        None => text
+                            .rows
+                            .last()
+                            .map_or(self.state[i].scroll, |r| r.item + 1),
+                    }
+                } else {
+                    let line = self.row_height(i, width);
+                    self.state[i].scroll + ((p[1] - r[1] - 2.0) / line).max(0.0) as usize
+                }
             });
             return Some((i, row));
         }
@@ -684,6 +734,24 @@ impl Layout {
         }
     }
 
+    /// `winFontHeight` of window `i`'s font on a screen `width` wide: the
+    /// GDI Arial's `tmHeight` at its pixel em (`Create_GDI_Font`:
+    /// `-MulDiv(points, 96, 72)`), its rounded ascent plus its rounded
+    /// descent (Arial's `usWinAscent` 1854 and `usWinDescent` 434 of 2048).
+    pub fn font_height(&self, i: usize, width: f32) -> i32 {
+        let w = &self.windows[i];
+        let points = if w.font_adjusted {
+            let language = iron_dunes_data::language::GlobalLanguage::default();
+            language.adjust_font_size(w.font_size.max(1), width as i32)
+        } else {
+            w.font_size
+        }
+        .max(1);
+        let em = (points * 96 + 36) / 72;
+        let part = |units: i32| (em * units + 1024) / 2048;
+        part(1854) + part(434)
+    }
+
     /// A list box's row height.
     pub fn row_height(&self, i: usize, width: f32) -> f32 {
         (self.text_scale(i, width) * 7.0 + 6.0).round()
@@ -693,6 +761,131 @@ impl Layout {
     pub fn rows_shown(&self, i: usize, width: f32, height: f32) -> usize {
         let r = self.rect(i, width, height);
         ((r[3] - 4.0) / self.row_height(i, width)).max(1.0) as usize
+    }
+
+    /// A text list box's rows as `drawListBoxText` lays them out, from
+    /// the first one scrolled to: each cell word-wrapped to its column
+    /// less `TEXT_WIDTH_OFFSET` (`GadgetListBoxAddEntryText`, unless the
+    /// list is `ONE_LINE`), a row as tall as its tallest cell
+    /// (`computeTotalHeight`) and one pixel between rows, from 4 below the
+    /// list's top. The columns share the width less the scroll bar's
+    /// (`GadgetListBox`'s resize: `columnWidthPercentage * totalWidth /
+    /// 100`); the selection bar spans the drawn width, which the colour
+    /// draw narrows by the slider and 3 more (`W3DGadgetListBoxDraw`).
+    fn list_text(&self, i: usize, width: f32, height: f32) -> ListText {
+        let w = &self.windows[i];
+        let s = &self.state[i];
+        let r = self.rect(i, width, height);
+        let (x, top) = (r[0] as i32, r[1] as i32 + 4);
+        let slider = if w.scroll_bar { LIST_SLIDER_WIDTH } else { 0 };
+        let total = r[2] as i32 - slider;
+        let draw_width = if !w.scroll_bar {
+            r[2] as i32
+        } else if w.image_status {
+            r[2] as i32 - slider
+        } else {
+            r[2] as i32 - (slider + 3)
+        };
+        let columns: Vec<i32> = if w.columns.len() > 1 {
+            w.columns.iter().map(|p| p * total / 100).collect()
+        } else {
+            vec![total]
+        };
+        let scale = self.text_scale(i, width);
+        let squeeze = if w.font_generals {
+            crate::font::atlas().map_or(1.0, |a| a.generals_squeeze())
+        } else {
+            1.0
+        };
+        let line = self.font_height(i, width);
+        let bottom = r[1] as i32 + r[3] as i32 - 1;
+        let mut rows = Vec::new();
+        let mut y = top;
+        for (k, (t, colour)) in s.items.iter().enumerate().skip(s.scroll) {
+            let cells: Vec<Vec<String>> = t
+                .split('\t')
+                .zip(&columns)
+                .map(|(cell, &cw)| {
+                    let room = if w.one_line {
+                        f32::INFINITY
+                    } else {
+                        (cw - TEXT_WIDTH_OFFSET) as f32 / squeeze
+                    };
+                    cell.split('\n')
+                        .flat_map(|l| wrap(l, scale, room))
+                        .collect()
+                })
+                .collect();
+            // A wrapped cell's lines a pixel apart (as the shots measure).
+            let lines = cells.iter().map(Vec::len).max().unwrap_or(1) as i32;
+            let row_height = lines * line + (lines - 1);
+            if y + row_height > bottom && !rows.is_empty() {
+                break;
+            }
+            rows.push(ListRow {
+                item: k,
+                y,
+                height: row_height,
+                cells,
+                colour: *colour,
+            });
+            y += row_height + 1;
+        }
+        ListText {
+            x,
+            draw_width,
+            columns,
+            line,
+            scale,
+            squeeze,
+            rows,
+        }
+    }
+
+    /// `drawHiliteBar`: the selected row's left end, the centre repeated
+    /// whole, the small centre repeated (clipped) up to the right end,
+    /// then both ends, from `x0` to `x1` and `y0` to `y1`. False without
+    /// the four images.
+    fn hilite_bar(&self, frame: &mut HudFrame, d: &[Draw], [x0, y0, x1, y1]: [i32; 4]) -> bool {
+        let (Some(left), Some(right), Some(center), Some(small)) = (
+            self.image(d.get(1)),
+            self.image(d.get(2)),
+            self.image(d.get(3)),
+            self.image(d.get(4)),
+        ) else {
+            return false;
+        };
+        let (lw, rw) = (left.1[0] as i32, right.1[0] as i32);
+        let bar_w = (x1 - x0).max(lw + rw);
+        let bar_h = (y1 - y0) as f32;
+        let left_end = x0 + lw;
+        let right_start = x0 + bar_w - rw;
+        let (cw, sw) = (center.1[0].max(1.0) as i32, small.1[0].max(1.0) as i32);
+        let center_width = right_start - left_end;
+        let mut sx = left_end;
+        for _ in 0..(center_width / cw).max(0) {
+            frame.image(&center.0, sx as f32, y0 as f32, cw as f32, bar_h, [1.0; 4]);
+            sx += cw;
+        }
+        let gap = right_start - sx;
+        if gap > 0 {
+            let mark = frame.mark();
+            for _ in 0..gap / sw + 1 {
+                frame.image(&small.0, sx as f32, y0 as f32, sw as f32, bar_h, [1.0; 4]);
+                sx += sw;
+            }
+            frame.clip_x_since(mark, left_end as f32, (left_end + center_width) as f32);
+        }
+        frame.image(&left.0, x0 as f32, y0 as f32, lw as f32, bar_h, [1.0; 4]);
+        frame.image(
+            &right.0,
+            right_start as f32,
+            y0 as f32,
+            rw as f32,
+            bar_h,
+            [1.0; 4],
+        );
+        true
     }
 
     fn image(&self, d: Option<&Draw>) -> Option<(ImageRef, [f32; 2])> {
@@ -1137,30 +1330,38 @@ impl Layout {
                     self.plain(frame, list.first(), false, r);
                     let rows = self.rows_shown(i, width, height);
                     self.list_scroll_buttons(frame, i, r, rows);
-                    let line = self.row_height(i, width);
-                    for (k, (t, c)) in s.items.iter().enumerate().skip(s.scroll).take(rows) {
-                        let y = r[1] + 2.0 + (k - s.scroll) as f32 * line;
-                        let row = [r[0] + 2.0, y, r[2] - 4.0, line];
-                        if s.selected == Some(k) {
-                            let sel = w.draw[ENABLED].get(1).map_or([0, 0, 128, 255], |d| d.color);
-                            frame.rect(row[0], row[1], row[2], row[3], rgba(sel));
+                    // `drawListBoxText`: the selected row's hilite bar (the
+                    // state's images 1 to 4; none without them), then each
+                    // cell's lines from its column's left plus
+                    // `TEXT_X_OFFSET`, clipped to the column.
+                    let text = self.list_text(i, width, height);
+                    let bottom = (r[1] + r[3]) as i32 - 1;
+                    for row in &text.rows {
+                        if s.selected == Some(row.item) {
+                            let y1 = (row.y + row.height + 1).min(bottom);
+                            let bar = [text.x + 1, row.y, text.x + text.draw_width, y1];
+                            self.hilite_bar(frame, list, bar);
                         }
-                        // `drawListBoxText`'s cells: a multi-column
-                        // list's entry is its cells joined by tabs, each
-                        // drawn from its column's left and clipped to the
-                        // column (`setClipRegion(&columnRegion)`).
-                        if w.columns.len() > 1 && t.contains('\t') {
-                            let total = row[2] as i32;
-                            let mut x = row[0];
-                            for (cell, p) in t.split('\t').zip(&w.columns) {
-                                let cw = (p * total / 100) as f32;
-                                let mark = frame.mark();
-                                self.text(frame, i, [x, y, cw, line], cell, *c, false, width);
-                                frame.clip_x_since(mark, x, x + cw);
-                                x += cw;
+                        let mut cx = text.x;
+                        for (cell, &cw) in row.cells.iter().zip(&text.columns) {
+                            let mark = frame.mark();
+                            for (l, line) in cell.iter().enumerate() {
+                                if line.is_empty() || row.colour[3] == 0 {
+                                    continue;
+                                }
+                                let ly = (row.y + l as i32 * (text.line + 1)) as f32;
+                                let ty = ly + (text.line as f32 - 7.0 * text.scale) / 2.0;
+                                frame.text_squeezed(
+                                    (cx + TEXT_X_OFFSET) as f32,
+                                    ty,
+                                    text.scale,
+                                    text.squeeze,
+                                    line,
+                                    rgba(row.colour),
+                                );
                             }
-                        } else {
-                            self.text(frame, i, row, t, *c, false, width);
+                            frame.clip_x_since(mark, cx as f32, (cx + cw) as f32);
+                            cx += cw;
                         }
                     }
                 }
