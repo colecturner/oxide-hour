@@ -213,6 +213,7 @@ fn prepare_for_object_load(
     }
     partition.rebuild_occupied();
     partition.data = vec![None; len];
+    partition.gco_flags.reset_all();
     partition.modules.clear();
     partition.dirty.clear();
     Ok(())

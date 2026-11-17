@@ -32,7 +32,7 @@ use iron_dunes_data::global_data::GlobalData;
 use iron_dunes_data::thing::GEOMETRY_NAMES;
 use iron_dunes_formats::ini::XferCrc;
 use iron_dunes_map::map_object::MAP_XY_FACTOR;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, VecDeque};
 use std::io;
 
@@ -342,6 +342,75 @@ pub struct PartitionManager {
     /// touching them. Kept by the functions that change a `cois` list and
     /// rebuilt by [`PartitionManager::rebuild_occupied`]; never saved.
     pub occupied: Vec<u64>,
+    /// `getClosestObjects`' iteration flag and each object's
+    /// `PartitionData::m_doneFlag`; never saved.
+    pub gco_flags: GcoFlags,
+}
+
+/// `getClosestObjects`' `static Int theIterFlag` and each registered
+/// object's `PartitionData::m_doneFlag`, by object index. A search counts
+/// the flag up and marks each object it meets with it, skipping one that
+/// already has it. The routine is not reentrant (its debug build asserts
+/// so): a search a filter starts counts the shared flag up again, and the
+/// outer search, reading the flag afresh, then skips whatever the inner
+/// one met (and meets again what it had met itself before). A contact
+/// weapon's range test against a structure makes such a search
+/// (`Weapon::isWithinAttackRange`'s `iteratePotentialCollisions`), so a
+/// terrorist's enemy scan can miss the unit beside it. Scratch state, not
+/// part of the game: neither saved nor compared.
+#[derive(Debug, Clone)]
+pub struct GcoFlags {
+    iter_flag: Cell<i32>,
+    done: RefCell<Vec<i32>>,
+}
+
+impl Default for GcoFlags {
+    fn default() -> Self {
+        Self {
+            iter_flag: Cell::new(1),
+            done: RefCell::new(Vec::new()),
+        }
+    }
+}
+
+impl PartialEq for GcoFlags {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl GcoFlags {
+    /// `++theIterFlag` at a search's start.
+    fn begin(&self) {
+        self.iter_flag.set(self.iter_flag.get().wrapping_add(1));
+    }
+
+    /// The done-flag test and mark: false for an object that already has
+    /// the flag as it now stands, else marks it and is true.
+    fn visit(&self, object: usize) -> bool {
+        let flag = self.iter_flag.get();
+        let mut done = self.done.borrow_mut();
+        if done.len() <= object {
+            done.resize(object + 1, 0);
+        }
+        if done[object] == flag {
+            return false;
+        }
+        done[object] = flag;
+        true
+    }
+
+    /// A new `PartitionData`'s `m_doneFlag` of 0.
+    pub(crate) fn reset(&self, object: usize) {
+        if let Some(flag) = self.done.borrow_mut().get_mut(object) {
+            *flag = 0;
+        }
+    }
+
+    /// Every object's data made anew, as a load does.
+    pub(crate) fn reset_all(&self) {
+        self.done.borrow_mut().clear();
+    }
 }
 
 impl Default for PartitionManager {
@@ -364,6 +433,7 @@ impl Default for PartitionManager {
             max_gco_radius: 0,
             radius_vec: Vec::new(),
             contact_list_removed: None,
+            gco_flags: GcoFlags::default(),
         }
     }
 }
@@ -1035,6 +1105,7 @@ pub(crate) fn register_object(list: &mut ObjectList, object: usize) {
     }
     let geometry = list.objects[object].geometry;
     pm.modules.push(object);
+    pm.gco_flags.reset(object);
     pm.data[object] = Some(PartitionData {
         cells: Vec::new(),
         coi_array_count: calc_max_coi(pm, geometry.major_radius, geometry.minor_radius),
@@ -1897,26 +1968,6 @@ fn closest_objects(
     closest_objects_from(list, Some(object), pos, max_dist, dc, all, allow)
 }
 
-/// The objects a search has met, by index: `insert` is true for one not met
-/// before, as a set's is.
-struct Seen(Vec<u64>);
-
-impl Seen {
-    fn new(objects: usize) -> Self {
-        Self(vec![0; objects.div_ceil(64)])
-    }
-
-    fn insert(&mut self, object: usize) -> bool {
-        let (word, bit) = (object / 64, 1u64 << (object % 64));
-        if word >= self.0.len() {
-            self.0.resize(word + 1, 0);
-        }
-        let new = self.0[word] & bit == 0;
-        self.0[word] |= bit;
-        new
-    }
-}
-
 /// [`closest_objects`] from an object or (with none) a position.
 fn closest_objects_from(
     list: &ObjectList,
@@ -1929,6 +1980,7 @@ fn closest_objects_from(
 ) -> io::Result<Vec<usize>> {
     let pm = &list.partition;
     let mut found = Vec::new();
+    pm.gco_flags.begin();
     // A partition not yet initialized has no cells to search.
     if pm.radius_vec.is_empty() {
         return Ok(found);
@@ -1940,7 +1992,6 @@ fn closest_objects_from(
         max_radius = max_radius.min(pm.world_to_cell_dist(max_dist));
     }
     let mut limit = max_radius;
-    let mut done = Seen::new(list.objects.len());
     let mut radius = 0;
     while radius <= limit {
         for &[x, y] in &pm.radius_vec[radius as usize] {
@@ -1951,7 +2002,7 @@ fn closest_objects_from(
                 continue;
             }
             for &other in pm.cells[cell].cois.iter().rev() {
-                if Some(other) == object || !done.insert(other) {
+                if Some(other) == object || !pm.gco_flags.visit(other) {
                     continue;
                 }
                 let (within, dist_sqr) = match (dc, object) {
@@ -2256,6 +2307,30 @@ mod tests {
         let b = [113.38991, 3343.0603, 1731.0682];
         assert_eq!(center_distance_sqr_3d_between(a, b).to_bits(), 0x4AF6_D444);
         assert_eq!(center_distance_sqr_3d_between(b, a).to_bits(), 0x4AF6_D444);
+    }
+
+    #[test]
+    fn a_search_inside_a_filter_hides_what_it_met_from_the_outer_one() {
+        // Stock crafted n1, frame 11240: terrorist 2021's hunt scan asked
+        // PossibleToAttack about a structure, whose contact-weapon range
+        // test ran `iteratePotentialCollisions` (11 units round the
+        // terrorist). That search counted the shared `theIterFlag` up and
+        // marked the unit 2769 beside it; the scan then skipped 2769 as
+        // done and took supply truck 695, far away.
+        let flags = GcoFlags::default();
+        flags.begin();
+        assert!(flags.visit(610));
+        flags.begin(); // the filter's own search
+        assert!(flags.visit(2769));
+        assert!(flags.visit(610));
+        // Back in the outer search, under the inner search's flag.
+        assert!(!flags.visit(2769));
+        assert!(!flags.visit(610));
+        flags.begin();
+        assert!(flags.visit(2769));
+        // A new object's data starts with a done flag of 0.
+        flags.reset(2769);
+        assert!(flags.visit(2769));
     }
 
     #[test]
