@@ -57,9 +57,9 @@ executable is measured against the logic CRCs recorded in a corpus of ten
 1.04 replays, and all ten match retail to their end
 (`tools/replay_progress.sh`). Crafted replays written by the port's bot are
 checked frame by frame against the retail executable (`tools/craft_oracle.sh`,
-`tools/craft_compare.py`): 50 of 51 stock ones match to the end. ShockWave
-replays are checked the same way (`tools/shockwave_oracle_tree.sh`), and 16 of
-17 match.
+`tools/craft_compare.py`): 58 of 59 stock ones match to the end. ShockWave
+replays are checked the same way (`tools/shockwave_oracle_tree.sh`), and 20 of
+22 match.
 
 Simulation CRCs cannot see drawing bugs, so the client is also compared with
 retail picture by picture: `tools/compare_retail.sh` renders the same replay

@@ -77,10 +77,10 @@ corpora, and the crafted ones keep growing to reach code the corpus does not:
    garrisons and crates, long 3v3, 6- and 8-player games.
    `tools/craft_oracle.sh` plays each one in the retail oracle and keeps its
    full logic CRC for every frame, and `tools/craft_compare.py` reports the
-   port's first divergence. 50 of 51 stock crafted replays match to the end.
+   port's first divergence. 58 of 59 stock crafted replays match to the end.
 3. **ShockWave replays.** These are played in an isolated ShockWave oracle tree
    (`tools/shockwave_oracle_tree.sh`), so the mod's rules are checked too.
-   16 of 17 match to the end; new batches are being crafted for content the
+   20 of 22 match to the end; new batches are being crafted for content the
    corpus has not exercised.
 
 The live per-replay table, the next lead for each replay and the running
@@ -766,8 +766,8 @@ take-off, then replayed through the derived `aiDoCommand`. The remaining
 limitations are the ones listed in `COMPATIBILITY.md` and the handoff below.
 The 2026-11-16/17 wave closed the 1.04 corpus (Golden now matches to its
 end) and both earlier ShockWave leads (w1, w2), and added crafted batches 6,
-7 and 8 for stock and batches 12 and 13 for ShockWave. Its fixes are COMPATIBILITY notes
-357-380: guard orders that clear a retaliating machine, the AI's two guard
+7, 8 and 9 for stock and batches 12, 13 and 14 for ShockWave. Its fixes are
+COMPATIBILITY notes 357-387: guard orders that clear a retaliating machine, the AI's two guard
 target slots, a busy ally that blocks a building site, a state change that
 cancels its update's sleep, an Overlord rider's enclosure check, retail's
 term order in `FROM_CENTER_3D` distances and turret fire points, an enter
@@ -775,17 +775,33 @@ whose move fails, a delivery jet's strafe point, a tunnel guard that never
 refreshes its nemesis while firing (which completes the stock crafted set),
 a forward speed squared on the x87 stack, a scuttled
 bike that refuses new riders, an Overlord rider's fire point at x87
-precision, a Chinook-AI carrier that idles its rider first, rider lookups through the rider
+precision, a Chinook-AI carrier that idles its rider first, a transport rider's
+position aim that asks its container for range, a sneak attack start that
+dies subdued, the burning, continuous-fire and other model conditions a
+model-condition audit found missing (they choose fire bones and trigger
+redeploys), an airfield's parking spaces rebuilt on load and a spy vision
+upgrade kept across saves, rider lookups through the rider
 index (which also fixed a large slowdown and a snapshot-load bug), and LAN
 stages 3-6 with two
 false-desync fixes on leaving and quitting and a quit the packet router
-passes on. The client gained the
+passes on. Replays run about twice as fast (x2's 40,000 frames in 25
+minutes with a CRC every frame) because loops over every object slot ever
+made now walk only the live ones, and `replay --save-at`/`--resume-from`
+checkpoints let a hunt rerun only the frames near a divergence;
+`tools/save_roundtrip.sh` checks that a save and load continues the game
+exactly. Message types with no case in retail's release dispatcher now pass
+as they do there. The client gained the
 superweapon and aircraft-crash effects, streak trails, jet contrails, status
 icons, supply boxes, retail's particle visibility rule, and the headless
 retail screenshot comparison, and it now creates an object's particle
 systems only once the object is drawn in view, as retail does,
 attaches creation-list particle systems, and plays body damage fire, smoke
-and DamageFX.
+and DamageFX. Its HUD now matches retail's late-game frames (the general's
+rank bar, superweapon timers, "unit under attack" messages, shortcut
+borders, deselecting units that enter a building or die), the Load Replay,
+Credits and replay-list screens work, and `iron-dunes-viewer asset-sweep`
+lists every model, texture and particle system the INI names but the files
+lack.
 
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in

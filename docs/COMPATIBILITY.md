@@ -10691,6 +10691,178 @@ validation are not ported.
      a portable structure) take the same path. Test
      `chinook_idle_rider::a_chinook_ai_carrier_idles_its_rider_before_itself`.
 
+381. A transport rider's position aim asks its container for range.
+     `AIAttackAimAtTargetState::onEnter`
+     (`reference/community-AIStates.cpp:4953-4987`) asks an enclosing
+     container (`isEnclosingContainerFor`) for a contained attacker's
+     range through `attemptBestFirePointPosition`, both for an object
+     victim and for a position. Only `GarrisonContain` overrides that
+     call; the base `OpenContain` answers FALSE, so a contact weapon
+     inside a transport, a bike (`RiderChangeContain`) or a tunnel is
+     never "in range" there and keeps aiming instead of passing to the
+     fire state. The port already did this for an object victim but, for
+     a position, asked the weapon's own range for every container other
+     than an enclosing garrison. Both aims now share one answer
+     (`rider_fire_point`, `crates/logic/src/ai/attack.rs`): an enclosing
+     garrison's fire point; the weapon for a non-enclosing garrison, a
+     parachute, an overlord's first rider and a helix's portable
+     structure; no otherwise.
+     ShockWave case: the GLA Toxin terrorist carries a
+     `FundamentalistDummy1` whose `OCLUpdate` (`OCL_CreateRealFortress`,
+     an `Attack` nugget) attacks its own position with
+     `FieldGunDummyDeleteWeapon` (AttackRange 1, PreAttackDelay 5000,
+     LeechRangeWeapon). While held in a Technical, the dummy's timer
+     counted up as disabled; when the Technical died (frame 9630) it was
+     let go and the OCL fired at 9631 (both sides draw OCLUpdate.cpp:253
+     there). The oracle kept aiming; the port began the pre-attack and
+     the leech range.
+     Crafted sw14 z2 (ChinaNuke bot vs GLAToxin, Barren Badlands [SHW],
+     seed 14102): first mismatch 9632 -> none (match to its end, 21483
+     frames). z3 (AmericaSuperWeapon + ChinaInfantry vs GLAStealth +
+     ChinaTank, Golden Oasis): 13901 -> 15582. Test:
+     `attack_position.rs`
+     `a_transport_riders_contact_attack_on_a_position_keeps_aiming`.
+
+382. A sneak attack start that dies subdued makes a subdued tunnel.
+     `CreateObjectDie::onDie` with `TransferPreviousHealth`
+     (`CreateObjectDie.cpp:107-133`) first passes the old body's current
+     subdual damage to the new body as `DAMAGE_SUBDUAL_UNRESISTABLE`
+     from no source, and only then the lost health as
+     `DAMAGE_UNRESISTABLE` from the last damage source. The port
+     transferred only the health. In crafted batch 8
+     m7-long-destruction-ffa8, GLA sneak attack start 65087 died at
+     61654 with 1200 subdual damage (its cap, over 1000 health), so
+     retail's tunnel 65871 was born `DISABLED_SUBDUED`: its AI's sleepy
+     update was skipped and woken each next frame with no work (retail
+     UPD hook on vtable 0x955700, no `getNextMoodTarget` call in
+     61640-61662). The port's tunnel ran its idle mood scan at 61657,
+     acquired object 568 and entered Attack, logging an extra
+     `outOfWeaponRangeObject()`. First mismatch: 61658 -> none (all
+     68722 frames match). Test
+     `create_object_die_transfer::a_subdued_start_makes_a_subdued_tunnel`.
+
+383. Burning sets and clears the AFLAME and SMOLDERING model conditions.
+     `FlammableUpdate::tryToIgnite` sets `MODELCONDITION_AFLAME` along
+     with `OBJECT_STATUS_AFLAME`, `update` sets
+     `MODELCONDITION_SMOLDERING` when the object becomes burned and
+     clears `AFLAME` when the fire is out
+     (`reference/ea-FlammableUpdate.cpp:146-166, 199-201`). The port set
+     only the status bits. The model condition is logic-visible: a
+     container's `OpenContain::update` (`monitorConditionChanges`)
+     redeploys its riders when its drawable's condition changes. In
+     sw12craft x2-twilight-3v3-long, Overlord 33874 caught fire on
+     17406; retail logged the condition change (bit 61, AFLAME) and
+     redeployed its propaganda tower 48076 (hooked
+     `monitorConditionChanges` and `redeployOccupants` in the rng
+     build), the port did not. x2 17407 -> 24898. Test
+     `firespread::burning_sets_and_clears_the_aflame_and_smoldering_conditions`.
+
+384. Continuous fire sets its model conditions as well as its weapon
+     bonus.
+     `FiringTracker::speedUp` and `coolDown`
+     (`reference/checkouts/community/GeneralsMD/Code/GameEngine/Source/GameLogic/Object/FiringTracker.cpp:255-340`)
+     change the object's `CONTINUOUS_FIRE_MEAN`/`_FAST` weapon bonus
+     and, in the same call, the drawable's
+     `MODELCONDITION_CONTINUOUS_FIRE_MEAN`/`_FAST`/`_SLOW`: speeding up
+     sets mean (from nothing) or fast (from mean) and clears the other
+     two; cooling down from either speed sets slow, and the second
+     cooldown (nothing left to clear) clears all three. The port changed
+     only the bonus. The model conditions are logic-visible because
+     `Weapon::calcProjectileLaunchPosition` takes its launch bone from
+     `findBestInfo(m_conditionState)`
+     (`community-W3DModelDraw.cpp:3248`). They are now kept in
+     `module_conditions` (`crates/logic/src/firing_tracker.rs`).
+     ShockWave case: a `Tank_ChinaReaperTank_Real` firing its chain gun
+     at full speed (`ContinuousFireTwo` reached, a shot every 2 frames)
+     is killed by a `MissileDefenderMissile` collision at the end of
+     frame 15580. Its AI still fires once at 15581, before `AIDeadState`
+     takes over. Its condition is then `RUBBLE ATTACKING FIRING_A
+     USING_WEAPON_A` (plus `CONTINUOUS_FIRE_FAST` in retail). Without
+     the fast bit, `RUBBLE` (no weapon bones) ties `ATTACKING` and wins
+     as the earlier state, so the shot left from the tank's origin. With
+     it, `CONTINUOUS_FIRE_FAST ATTACKING` scores two and the shot leaves
+     the `Muzzle01` barrel, as the oracle's transform log shows
+     (1984.219, 1131.845, 34.289).
+     Crafted sw14 z3 (AmericaSuperWeapon + ChinaInfantry vs GLAStealth +
+     ChinaTank, Golden Oasis, seed 14103): 15582 -> none (match to its
+     end, 25000 frames); z1, z2 and z5 still match. Test:
+     `continuous_fire_model_conditions.rs`
+     `continuous_fire_sets_and_clears_its_model_conditions`.
+
+385. Model conditions the port did not keep.
+     The port keeps the drawable's module-set model conditions in
+     `Object::module_conditions`. They choose the art's ConditionState
+     and with it the fire bones, so they are logic state. An audit of
+     every set/clear site in GameLogic
+     (target/tmp/forkSW24-modelconditions.md, 84 grouped sites: 62
+     present, 22 missing) found these missing and now ports them:
+     - `EnemyNearUpdate::update` sets `ENEMYNEAR` as an enemy comes near
+       and clears it as none is.
+     - `Locomotor::moveTowardsPositionHover` keeps the locomotor's
+       `OVER_WATER` flag (bit 5) and the condition.
+     - `PhysicsUpdate::update` sets `FREEFALL` along with
+       `DISABLED_FREEFALL`, and clears it once grounded.
+     - `SalvageCrateCollide::doArmorSet` switches
+       `ARMORSET_CRATEUPGRADE_ONE`/`_TWO` with the armor set.
+     - `JetAIUpdate::update` shows `JETEXHAUST` while the jet moves on
+       its air locomotor. `JetPauseBeforeTakeoffState` turns
+       `JETAFTERBURNER` on, and `JetTakeoffOrLandingState::onExit` turns
+       it off again (the helicopter state does neither). Still missing:
+     - `RailedTransportDockUpdate`'s `MOVING`, because the dock update
+       itself is unported.
+     - `DeliverPayloadAIUpdate`'s `DOOR_1_*`.
+     - Art-only conditions on unarmed objects, which cannot reach the
+       logic. ShockWave crafted z6-mixed-ffa6 still first differs at
+       25509; that is unrelated (see forkSW24-findings.md).
+
+386. A load rebuilds an airfield's parking spaces and runways from the
+     bones.
+     of a new drawable, not of the airfield's current look.
+     `ParkingPlaceBehavior::xfer` calls `buildInfo` before it reads the
+     occupants (`reference/ea-ParkingPlaceBehavior.cpp:967`), and
+     `buildInfo` asks the drawable for its pristine bones in its current
+     condition state. During a load the drawable is the one just made
+     with the object. The game client's block, which restores the
+     drawable's condition flags, comes after the logic's
+     (`GameState.cpp:319` and `:324`). `ActiveBody::xfer` restores
+     `m_curDamageState` without telling the drawable
+     (`reference/ea-ActiveBody.cpp:1559`). So the bones are those of the
+     new drawable's conditions, which are only the forced NIGHT and SNOW
+     (`Object::onDrawableBoundToObject`). The port derives the
+     drawable's conditions from the object's state
+     (`art::model_condition`), so a damaged airfield's load picked the
+     damaged model, whose parking bones differ by up to about 22 units
+     and swap two spaces. A jet that was taxiing to its space then went
+     to the wrong spot (Nic 00-41-30 frame 28047 after a load at 28000;
+     Emkill 15-07-24 frame 34660 after a load at 34000). The load now
+     builds the spaces with the object's `time_and_weather` conditions
+     only (`parking_place::build_info_on_load`). In-game builds still
+     use the derived conditions. Test:
+     `parking_exit_accessors::a_load_builds_the_spaces_on_a_new_drawables_bones`.
+     The flight deck needs no change: the port keeps its saved deck
+     positions rather than rebuilding them. They equal what retail
+     rebuilds as long as the deck was first built on its pristine model.
+
+387. A save keeps whether `SpyVisionUpdate`'s upgrade has already fired.
+     Retail's `SpyVisionUpdate::xfer` writes only the update module and
+     its four fields (`SpyVisionUpdate.cpp:248-270`), not its
+     `UpgradeMux`, and nothing on a load rebuilds `m_upgradeExecuted`.
+     So after a retail load, the next upgrade the player completes fires
+     a `NeedsUpgrade` module again (`upgradeImplementation`'s
+     `!isAlreadyUpgraded()` is true once more). That second activation
+     counts every enemy unit as spied a second time, so each of them
+     looks again for the spying player. In Golden, all of player 3's
+     enemies re-looked at frame 70715 after any load before it (the
+     partition's shroud then differs across the map). The port carries
+     the mux in the module's extras, as it already did for `FXListDie`,
+     the only other `UpgradeMux` class whose `xfer` leaves it out. A
+     load therefore continues as the game it came from, which the LAN
+     resync relies on. A save from before this change has an empty
+     extras block for the module. The object extras loader now skips any
+     empty module extras block on a load, and that module keeps what its
+     own load left. Test:
+     `w53_spy_vision::a_save_keeps_that_the_upgrade_already_fired`.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from
