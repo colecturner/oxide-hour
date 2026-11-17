@@ -10592,6 +10592,33 @@ validation are not ported.
      that state. Regression test:
      `tunnel_guard_attack_range::a_tunnel_guard_shooting_its_aggressor_does_not_refresh_the_nemesis`.
 
+376. `PhysicsBehavior::getForwardSpeed2D` and `getForwardSpeed3D` square
+     the last velocity component on the x87 stack.
+     The compiled body (0x5a5c20 in the rng build; 3D at 0x5a5c70)
+     stores each `m_vel * dir` product to `Real`, but squares the last
+     one (`vy` in 2D, `vz` in 3D) as the register value times its stored
+     copy (`fst [esp]; fmul [esp]`), adds the other stored squares, and
+     runs `FSQRT` there. Every caller then stores the result to `Real`.
+     Precision control rounds each step to 24 bits, but the extended
+     exponent keeps a square below about 1e-38 from underflowing. In
+     `f32` a component of a few subnormals squares to 0 and the speed
+     reads 0. Retail reads the subnormal speed, and a wheeled
+     locomotor's `turnAmount = turnFactor * maxTurnRate` turns the
+     vehicle by a subnormal angle. Observed in ShockWave batch 13 y3
+     (`y3-urban-inf-2v2`, Tournament Urban, seed 13103) at frame 17558.
+     A Stealth quad cannon (`Slth_GLAVehicleQuadCannon`, object 2249)
+     stopped on its goal faces 0xA6 (a subnormal angle) with a velocity
+     of (0, 0x3CCB132A). Retail's forward speed is 4 subnormals, the
+     turn amount 1 subnormal, and its facing goes 0xA6 -> 0xA5 -> 0x11C.
+     The port read 0 and kept 0xA6, so the physics spin left the
+     transform's [1][0]/[0][1] one unit high (0x11E/-0xA6 against
+     0x11D/-0xA5), confirmed with the XF transform logger.
+     `x87_forward_speed` (crates/logic/src/ai/ locomotion.rs) does the
+     squares, sum and root at 24 bits with an f64 exponent, and stores
+     once. In the normal range this equals the f32 arithmetic. The test
+     `a_subnormal_forward_speed_survives_the_square` covers it.
+     y3-urban-inf-2v2: first mismatch 17559 -> 20508.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from
