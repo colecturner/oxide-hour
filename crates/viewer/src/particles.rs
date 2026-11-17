@@ -3,9 +3,11 @@
 //! their emission volume, and particles that move, grow, turn and fade
 //! through their alpha and colour keyframes, one step a frame. Systems can
 //! follow an object, a particle (`PerParticleAttachedSystem`) or feed a
-//! slave system. Wind motion, drawable and smudge particles and the
-//! manager's priority culling are not ported; streaks and volume particles
-//! are drawn as plain particles.
+//! slave system. The particle cap deletes the oldest particles of lower
+//! priorities (`removeOldestParticles`) and the dynamic LOD's minimum
+//! priority holds; wind motion, drawable and smudge particles, the skip
+//! mask and the ground-aligned AREA_EFFECT field cap are not ported;
+//! streaks and volume particles are drawn as plain particles.
 
 // The original works component by component; so does the port.
 #![allow(clippy::needless_range_loop)]
@@ -391,7 +393,7 @@ pub fn parse_templates(bytes: &[u8], out: &mut Vec<Template>) {
 }
 
 /// What `generateParticleInfo` hands a new particle.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 struct ParticleInfo {
     pos: [f32; 3],
     vel: [f32; 3],
@@ -440,6 +442,9 @@ struct Particle {
     /// `m_personality`: its system's count of particles added before it
     /// (`ParticleSystem::addParticle`), which a streak's texture follows.
     personality: u32,
+    /// Its place in the manager's creation order (`m_allParticlesHead`'s
+    /// lists, which `removeOldestParticles` empties from the head).
+    seq: u64,
 }
 
 impl Particle {
@@ -470,6 +475,7 @@ impl Particle {
             up_towards_emitter,
             controls: None,
             personality: 0,
+            seq: 0,
         };
         p.compute_alpha_rate();
         p.compute_colour_rate();
@@ -515,14 +521,24 @@ impl Particle {
         }
     }
 
-    /// `isInvisible`.
+    /// `isInvisible` as the 1.04 binary has it (0x4dab70), not as the
+    /// released source does: no particle dies on its way to a key frame
+    /// (an alpha one for ALPHA, as for the colour shaders), and every
+    /// channel must pass 0.01 (or 0.99) on its own. The source's test
+    /// (alpha under 0.02, the sum of the colours at most 0.06, their
+    /// product over 0.95) kills a particle fading in from zero alpha on
+    /// its first update: `NukeShockwave`'s cloud.
     fn is_invisible(&self, shader: Shader) -> bool {
         let [r, g, b] = self.colour;
         match shader {
-            Shader::Additive => self.colour_frame(self.colour_target) == 0 && r + g + b <= 0.06,
-            Shader::Alpha => self.alpha < 0.02,
+            Shader::Additive => {
+                self.colour_frame(self.colour_target) == 0 && r < 0.01 && g < 0.01 && b < 0.01
+            }
+            Shader::Alpha => self.alpha_frame(self.alpha_target) == 0 && self.alpha < 0.01,
             Shader::AlphaTest => false,
-            Shader::Multiply => self.colour_frame(self.colour_target) == 0 && r * g * b > 0.95,
+            Shader::Multiply => {
+                self.colour_frame(self.colour_target) == 0 && r > 0.99 && g > 0.99 && b > 0.99
+            }
             Shader::Invalid => true,
         }
     }
@@ -683,8 +699,15 @@ pub struct ParticleSystems {
     pub rng: Rng,
     frame: u32,
     particle_count: usize,
-    /// `m_maxParticleCount`: no particles are made past it.
+    /// `m_maxParticleCount`: past it a new particle first deletes the
+    /// oldest particles of lower priorities (`createParticle`).
     pub max_particles: usize,
+    /// `getMinDynamicParticlePriority`: lower priorities make no
+    /// particles. Retail with dynamic LOD off forces the VeryHigh level,
+    /// whose `MinParticlePriority` is WEAPON_EXPLOSION.
+    pub min_priority: usize,
+    /// The creation order of the next particle.
+    next_seq: u64,
     /// `m_particleScale`.
     pub particle_scale: f32,
     /// The objects whose drawables are fully obscured by the local
@@ -748,6 +771,8 @@ impl ParticleSystems {
             frame: 0,
             particle_count: 0,
             max_particles: 2500,
+            min_priority: 1,
+            next_seq: 0,
             particle_scale: 1.0,
             obscured: std::collections::HashSet::new(),
         }
@@ -1074,6 +1099,90 @@ impl ParticleSystems {
     /// `ParticleSystemManager::update`: each system in the order made, then
     /// its particles. `object` gives an attached object's transform, or
     /// `None` once it has gone; `ground` the terrain's height.
+    /// `ParticleSystem::createParticle`'s gate for a particle of
+    /// `priority`; true when it may be made, its count already taken.
+    /// `cur` is the system being updated, out of `systems`.
+    ///
+    /// Past `m_maxParticleCount` (strictly: the count may reach the cap
+    /// plus one), `removeOldestParticles` deletes the oldest particles of
+    /// the lower priorities, one for each in excess, but its unsigned
+    /// countdown wraps, so its result never equals the excess and the new
+    /// particle is refused all the same.
+    #[allow(clippy::too_many_arguments)]
+    fn admit(
+        systems: &mut BTreeMap<u32, System>,
+        templates: &[Template],
+        cur: (u32, &mut System),
+        count: &mut usize,
+        max: usize,
+        min_priority: usize,
+        priority: usize,
+    ) -> bool {
+        if priority < min_priority {
+            return false;
+        }
+        if priority != PRIORITY_NAMES.len() - 1 {
+            if *count > max {
+                for _ in 0..*count - max {
+                    Self::remove_oldest(systems, templates, (cur.0, &mut *cur.1), count, priority);
+                }
+                return false;
+            }
+            if max == 0 {
+                return false;
+            }
+        }
+        *count += 1;
+        true
+    }
+
+    /// One pass of `removeOldestParticles`' loop: deletes the head of the
+    /// lowest non-empty priority list below `cap`, the oldest particle of
+    /// the systems of that priority.
+    fn remove_oldest(
+        systems: &mut BTreeMap<u32, System>,
+        templates: &[Template],
+        cur: (u32, &mut System),
+        count: &mut usize,
+        cap: usize,
+    ) {
+        let key = |s: &System| {
+            let pr = templates[s.template].priority;
+            (pr < cap)
+                .then(|| s.particles.first().map(|p| (pr, p.seq)))
+                .flatten()
+        };
+        let mut best: Option<((usize, u64), Option<u32>)> = key(cur.1).map(|k| (k, None));
+        for (&id, s) in systems.iter() {
+            if let Some(k) = key(s) {
+                if best.is_none_or(|(b, _)| k < b) {
+                    best = Some((k, Some(id)));
+                }
+            }
+        }
+        let Some((_, victim)) = best else {
+            return;
+        };
+        let sys = match victim {
+            Some(id) => systems.get_mut(&id).expect("victim"),
+            None => &mut *cur.1,
+        };
+        let p = sys.particles.remove(0);
+        *count -= 1;
+        // `~Particle`: the system it carried is destroyed.
+        if let Some(c) = p.controls {
+            let sys = if c == cur.0 {
+                Some(&mut *cur.1)
+            } else {
+                systems.get_mut(&c)
+            };
+            if let Some(c) = sys {
+                c.controlled = false;
+                c.destroyed = true;
+            }
+        }
+    }
+
     pub fn update(
         &mut self,
         object: &dyn Fn(u32) -> Option<Rows>,
@@ -1082,8 +1191,8 @@ impl ParticleSystems {
         self.frame += 1;
         let frame = self.frame;
         let ids: Vec<u32> = self.systems.keys().copied().collect();
-        let mut new_controlled: Vec<(usize, usize)> = Vec::new();
-        let mut slave_particles: Vec<(u32, ParticleInfo)> = Vec::new();
+        let mut new_controlled: Vec<(u64, usize)> = Vec::new();
+        let mut slave_particles: Vec<(u32, ParticleInfo, u64)> = Vec::new();
         let mut destroy: Vec<u32> = Vec::new();
         for id in ids {
             let Some(mut s) = self.systems.remove(&id) else {
@@ -1161,17 +1270,25 @@ impl ParticleSystems {
                             {
                                 continue;
                             }
-                            if self.particle_count >= self.max_particles
-                                && t.priority != PRIORITY_NAMES.len() - 1
-                            {
+                            if !Self::admit(
+                                &mut self.systems,
+                                &self.templates,
+                                (id, &mut s),
+                                &mut self.particle_count,
+                                self.max_particles,
+                                self.min_priority,
+                                t.priority,
+                            ) {
                                 continue;
                             }
-                            self.particle_count += 1;
-                            s.add(Particle::new(&info, frame, t.up_towards_emitter));
+                            let mut p = Particle::new(&info, frame, t.up_towards_emitter);
+                            p.seq = self.next_seq;
+                            self.next_seq += 1;
+                            s.add(p);
                             if !t.attached.is_empty() {
                                 if let Some(&a) = self.by_name.get(&t.attached.to_ascii_uppercase())
                                 {
-                                    new_controlled.push((s.particles.len() - 1, a));
+                                    new_controlled.push((self.next_seq - 1, a));
                                 }
                             }
                             if let Some(slave) = s.slave {
@@ -1209,7 +1326,20 @@ impl ParticleSystems {
                                     for i in 0..3 {
                                         merged.pos[i] += st.slave_offset[i];
                                     }
-                                    slave_particles.push((slave, merged));
+                                    // The slave's particle passes the same
+                                    // gate, at the master's priority.
+                                    if Self::admit(
+                                        &mut self.systems,
+                                        &self.templates,
+                                        (id, &mut s),
+                                        &mut self.particle_count,
+                                        self.max_particles,
+                                        self.min_priority,
+                                        t.priority,
+                                    ) {
+                                        slave_particles.push((slave, merged, self.next_seq));
+                                        self.next_seq += 1;
+                                    }
                                 }
                             }
                         }
@@ -1224,13 +1354,18 @@ impl ParticleSystems {
                 // Systems made for new particles follow them from now on.
                 // They are made before the particles' first update: one
                 // that dies in it takes its system with it.
-                for (index, template) in std::mem::take(&mut new_controlled) {
+                for (seq, template) in std::mem::take(&mut new_controlled) {
                     let child = self.make(template, true);
+                    // A particle the cap deleted since took its system with it.
+                    let p = s.particles.iter_mut().find(|p| p.seq == seq);
                     if let Some(c) = self.systems.get_mut(&child) {
-                        c.controlled = true;
-                        c.control_pos = Some(s.particles[index].pos);
+                        c.controlled = p.is_some();
+                        c.destroyed = p.is_none();
+                        c.control_pos = p.as_ref().map(|p| p.pos);
                     }
-                    s.particles[index].controls = Some(child);
+                    if let Some(p) = p {
+                        p.controls = Some(child);
+                    }
                 }
                 let before = s.particles.len();
                 s.particles.retain_mut(|p| {
@@ -1275,11 +1410,14 @@ impl ParticleSystems {
                     c.destroyed = true;
                 }
             }
-            for (slave, info) in slave_particles.drain(..) {
+            for (slave, info, seq) in slave_particles.drain(..) {
                 if let Some(sl) = self.systems.get_mut(&slave) {
                     let up = self.templates[sl.template].up_towards_emitter;
-                    sl.add(Particle::new(&info, frame, up));
-                    self.particle_count += 1;
+                    let mut p = Particle::new(&info, frame, up);
+                    p.seq = seq;
+                    sl.add(p);
+                } else {
+                    self.particle_count -= 1;
                 }
             }
             if keep {
@@ -1476,6 +1614,104 @@ End\r
         assert_eq!(r.blend, crate::render3d::DecalBlend::Additive);
         // The oldest particle comes first: it has drifted furthest.
         assert!(r.points[0][2] > r.points[r.points.len() - 1][2]);
+    }
+
+    /// `NukeShockwave` fades in from zero alpha over 40 frames: 0.015 after
+    /// its first update. The released source's `isInvisible` (alpha under
+    /// 0.02) would kill it there; the 1.04 binary waits for the last alpha
+    /// key, and its B-52 strike leaves the cloud.
+    #[test]
+    fn a_particle_fading_in_from_zero_alpha_lives() {
+        let slow = String::from_utf8_lossy(INI)
+            .replace("Alpha2 = 1.00 1.00 4", "Alpha2 = 0.60 0.60 40")
+            .replace("Alpha3 = 0.00 0.00 8", "Alpha3 = 0.00 0.00 600")
+            .replace("Lifetime = 10.00 10.00", "Lifetime = 600.00 600.00");
+        let mut templates = Vec::new();
+        parse_templates(slow.as_bytes(), &mut templates);
+        let mut systems = ParticleSystems::new(templates);
+        let id = systems.create(0);
+        systems.set_position(id, [0.0; 3]);
+        let none = |_: u32| None;
+        let flat = |_: f32, _: f32| 0.0;
+        systems.update(&none, &flat);
+        assert_eq!(systems.particle_count(), 3);
+        for _ in 0..100 {
+            systems.update(&none, &flat);
+        }
+        assert!(systems.particle_count() >= 3);
+    }
+
+    #[test]
+    fn invisibility_tests_each_channel_once_the_keys_are_done() {
+        let info = ParticleInfo::default();
+        let mut p = Particle::new(&info, 0, false);
+        p.alpha = 0.005;
+        assert!(p.is_invisible(Shader::Alpha));
+        p.alpha_keys[1] = (0.6, 40);
+        p.alpha_target = 1;
+        assert!(!p.is_invisible(Shader::Alpha));
+        // Additive: black only when every channel is under 0.01.
+        p.colour = [0.02, 0.0, 0.0];
+        assert!(!p.is_invisible(Shader::Additive));
+        p.colour = [0.009, 0.009, 0.009];
+        assert!(p.is_invisible(Shader::Additive));
+        // Multiply: white only when every channel is over 0.99.
+        p.colour = [1.0, 1.0, 0.98];
+        assert!(!p.is_invisible(Shader::Multiply));
+        p.colour = [0.995; 3];
+        assert!(p.is_invisible(Shader::Multiply));
+        assert!(!p.is_invisible(Shader::AlphaTest));
+    }
+
+    /// `createParticle` past `m_maxParticleCount`: the count may reach the
+    /// cap plus one; past that a particle deletes the oldest particles of
+    /// lower priorities and is refused, so a CRITICAL burst at the cap
+    /// makes every other particle, each in place of an older one.
+    #[test]
+    fn the_cap_trades_old_low_priority_particles_for_critical_ones() {
+        let low = String::from_utf8_lossy(INI)
+            .replace("BurstCount = 3.00 3.00", "BurstCount = 4.00 4.00")
+            .replace("Lifetime = 10.00 10.00", "Lifetime = 100.00 100.00")
+            .replace("Shader = ALPHA", "Shader = ALPHA_TEST");
+        let critical = low
+            .replace("ParticleSystem Puff", "ParticleSystem Cloud")
+            .replace("Priority = WEAPON_EXPLOSION", "Priority = CRITICAL")
+            .replace("BurstCount = 4.00 4.00", "BurstCount = 6.00 6.00");
+        let mut templates = Vec::new();
+        parse_templates(low.as_bytes(), &mut templates);
+        parse_templates(critical.as_bytes(), &mut templates);
+        let mut systems = ParticleSystems::new(templates);
+        systems.max_particles = 4;
+        let none = |_: u32| None;
+        let flat = |_: f32, _: f32| 0.0;
+        let puff = systems.create(0);
+        systems.set_position(puff, [0.0; 3]);
+        systems.update(&none, &flat);
+        assert_eq!(systems.particle_count(), 4);
+        let cloud = systems.create(1);
+        systems.set_position(cloud, [0.0; 3]);
+        systems.update(&none, &flat);
+        // Six tries: made (5), refused after deleting one (4), made (5),
+        // refused (4), made (5), refused (4).
+        assert_eq!(systems.particle_count(), 4);
+        let live = |s: &ParticleSystems, id: u32| s.systems[&id].particles.len();
+        assert_eq!(live(&systems, cloud), 3);
+        assert_eq!(live(&systems, puff), 1);
+        // The oldest went first.
+        let seqs: Vec<u64> = systems.systems[&puff]
+            .particles
+            .iter()
+            .map(|p| p.seq)
+            .collect();
+        assert_eq!(seqs, [3]);
+        // A lower priority makes the one particle up to the cap plus one;
+        // past it there is nothing below it to delete, and it is refused.
+        let more = systems.create(0);
+        systems.set_position(more, [0.0; 3]);
+        systems.update(&none, &flat);
+        assert_eq!(live(&systems, cloud), 3);
+        assert_eq!(live(&systems, more), 1);
+        assert_eq!(systems.particle_count(), 5);
     }
 
     #[test]

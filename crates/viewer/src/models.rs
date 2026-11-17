@@ -311,6 +311,19 @@ impl Skeleton {
         s
     }
 
+    /// Whether `bone` lies below `ancestor` (`doHideShowBoneSubObjs`' walk
+    /// up the parents from the bone, which stops at the root).
+    pub fn below(&self, bone: usize, ancestor: usize) -> bool {
+        let mut b = bone;
+        while b != 0 {
+            b = self.parents.get(b).copied().flatten().unwrap_or(0);
+            if b == ancestor {
+                return true;
+            }
+        }
+        false
+    }
+
     pub fn bone_count(&self) -> usize {
         self.parents.len()
     }
@@ -1358,7 +1371,7 @@ impl ModelLibrary {
         &mut self,
         fs: &mut FileSystem,
         name: &[u8],
-    ) -> Option<(Skeleton, Vec<(Vec<u8>, usize)>)> {
+    ) -> Option<(Skeleton, Vec<(Vec<u8>, usize)>, Vec<(Vec<u8>, usize)>)> {
         let key = upper(name);
         let known = |l: &Self| {
             l.hlods.contains_key(&key)
@@ -1372,13 +1385,13 @@ impl ModelLibrary {
         }
         let Some(hlod) = self.hlods.get(&key).cloned() else {
             if self.meshes.contains_key(&key) {
-                return Some((Skeleton::single(), vec![(key, 0)]));
+                return Some((Skeleton::single(), vec![(key, 0)], Vec::new()));
             }
             // A box prototype draws nothing here.
             return self
                 .boxes
                 .contains_key(&key)
-                .then(|| (Skeleton::single(), Vec::new()));
+                .then(|| (Skeleton::single(), Vec::new(), Vec::new()));
         };
         let skeleton = if hlod.hierarchy_name.is_empty() {
             Skeleton::single()
@@ -1396,8 +1409,15 @@ impl ModelLibrary {
         let mut subs = hlod.lods.last().cloned().unwrap_or_default();
         subs.extend(hlod.aggregates.iter().cloned());
         let mut out = Vec::new();
+        // Every sub-object, boxes too, by name, with its bone: what a
+        // HideSubObject finds (`Get_Sub_Object_By_Name`).
+        let mut named = Vec::new();
         for sub in subs {
             let mesh_key = upper(&sub.name);
+            named.push((
+                mesh_key.to_ascii_lowercase(),
+                (sub.bone_index as usize).min(skeleton.bone_count() - 1),
+            ));
             if !self.meshes.contains_key(&mesh_key) {
                 let stem = sub
                     .name
@@ -1417,7 +1437,7 @@ impl ModelLibrary {
             let bone = (sub.bone_index as usize).min(skeleton.bone_count() - 1);
             out.push((mesh_key, bone));
         }
-        Some((skeleton, out))
+        Some((skeleton, out, named))
     }
 
     #[allow(clippy::type_complexity)]
@@ -1426,7 +1446,30 @@ impl ModelLibrary {
         fs: &mut FileSystem,
         choice: &DrawChoice,
     ) -> Option<(Model, Skeleton, Vec<(usize, Vec<u8>)>, SubObjects)> {
-        let (skeleton, meshes) = self.model_meshes(fs, &choice.model_name)?;
+        let (skeleton, meshes, named_subs) = self.model_meshes(fs, &choice.model_name)?;
+        // `doHideShowSubObjs`: each HideSubObject or ShowSubObject (and
+        // each upgrade's, `updateSubObjects`) sets the named sub-object and,
+        // through `doHideShowBoneSubObjs`, every sub-object on a bone below
+        // that sub-object's bone. ShockWave's quad tank hides the TURRET of
+        // its hull model this way, and with it the hull's barrels and their
+        // flashes, which its turret module draws instead.
+        let entries: Vec<(&Vec<u8>, bool, Option<usize>)> = choice
+            .hide_show
+            .iter()
+            .map(|(name, hide)| {
+                let bone = named_subs
+                    .iter()
+                    .find(|(full, _)| {
+                        full == name
+                            || full
+                                .rsplit(|&b| b == b'.')
+                                .next()
+                                .is_some_and(|own| own == &name[..])
+                    })
+                    .map(|&(_, bone)| bone);
+                (name, *hide, bone)
+            })
+            .collect();
         let mut subs = Vec::with_capacity(meshes.len());
         let mut model = Model::default();
         // `hideAllMuzzleFlashes` hides them; a fire shows its barrel's
@@ -1456,9 +1499,9 @@ impl ModelLibrary {
             // own BarrelFX01, the flash they name). A flash is collapsed
             // whenever it is not firing, so a hide changes nothing for it.
             let mut hidden = !muzzle && mesh.is_hidden();
-            for (name, hide) in &choice.hide_show {
-                if named(name) {
-                    hidden = *hide;
+            for &(name, hide, sub_bone) in &entries {
+                if named(name) || sub_bone.is_some_and(|b| skeleton.below(bone, b)) {
+                    hidden = hide;
                 }
             }
             if hidden && !muzzle {
@@ -1962,6 +2005,39 @@ mod tests {
             vec![b"turretfx".to_vec()]
         );
         assert!(model_muzzle_flashes(&draw, b"other").is_empty());
+    }
+
+    /// `doHideShowBoneSubObjs`: a hidden sub-object takes every sub-object
+    /// on a bone below its own with it, not those on its bone or beside
+    /// it. ShockWave's UVQuadTnk hull hides TURRET, and with it the barrels
+    /// and their flashes (BARRELFX01) that hang below.
+    #[test]
+    fn a_hidden_sub_object_hides_the_bones_below_it() {
+        let skeleton = Skeleton {
+            // ROOT, CHASSIS, TURRET, BARREL01, BARRELFX01, TURRETEL01.
+            parents: vec![None, Some(0), Some(0), Some(2), Some(3), Some(2)],
+            base: vec![IDENTITY; 6],
+            names: [
+                "root",
+                "chassis",
+                "turret",
+                "barrel01",
+                "barrelfx01",
+                "turretel01",
+            ]
+            .iter()
+            .map(|n| n.as_bytes().to_vec())
+            .collect(),
+        };
+        assert!(skeleton.below(3, 2));
+        assert!(skeleton.below(4, 2));
+        assert!(skeleton.below(5, 2));
+        assert!(!skeleton.below(2, 2));
+        assert!(!skeleton.below(1, 2));
+        assert!(!skeleton.below(0, 2));
+        // Everything but the root lies below the root.
+        assert!(skeleton.below(1, 0));
+        assert!(!skeleton.below(0, 0));
     }
 
     #[test]
