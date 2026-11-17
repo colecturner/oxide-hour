@@ -183,16 +183,43 @@ pub(crate) fn velocity_magnitude(physics: &mut Physics) -> f32 {
 
 /// `PhysicsBehavior::getForwardSpeed2D`: the velocity scaled, axis by
 /// axis, by the facing, negative when it points backward.
+///
+/// The compiled body (0x5a5c20 in the rng build) stores `vx` and `vy` to
+/// `Real`, but squares `vy` from the register it was just stored from,
+/// and the squares, the sum and `FSQRT` stay on the x87 stack: see
+/// [`x87_forward_speed`].
 fn forward_speed_2d(list: &ObjectList, object: usize, physics: &Physics) -> f32 {
     let dir = unit_direction_2d(&list.objects[object]);
     let vx = physics.vel[0] * dir[0];
     let vy = physics.vel[1] * dir[1];
-    let speed = (vx * vx + vy * vy).sqrt();
+    let speed = x87_forward_speed([physics.vel[1], dir[1]], &[vx]);
     if vx + vy >= 0.0 {
         speed
     } else {
         -speed
     }
+}
+
+/// The speed `getForwardSpeed2D`/`3D` compute on the x87 stack. The last
+/// component, `last[0] * last[1]`, is stored to `Real` with `FST` and then
+/// squared as the register (rounded to 24 bits, extended exponent) times
+/// the stored copy; the others' stored values are squared and added in
+/// order; precision control rounds each step to 24 bits and only the
+/// caller's store rounds to `f32`. In `f32` the square of a component
+/// below about 1e-19 underflows, so a vehicle whose velocity is crosswise
+/// to a facing a few subnormals off an axis would read no speed where
+/// retail reads a few subnormals (and turns by about one).
+pub(crate) fn x87_forward_speed(last: [f32; 2], stored: &[f32]) -> f32 {
+    use crate::physics::x87_round_to_reg24;
+    use iron_dunes_core::fast_math::X87Dd;
+    let reg = x87_round_to_reg24(f64::from(last[0]) * f64::from(last[1]), 0.0);
+    let mut sum = x87_round_to_reg24(reg * f64::from(reg as f32), 0.0);
+    for &v in stored {
+        let square = x87_round_to_reg24(f64::from(v) * f64::from(v), 0.0);
+        let total = X87Dd::from_f64(sum).add(X87Dd::from_f64(square));
+        sum = x87_round_to_reg24(total.hi, total.lo);
+    }
+    x87_round_to_reg24(sum.sqrt(), 0.0) as f32
 }
 
 /// [`forward_speed_2d`] of an object's physics module.
@@ -992,7 +1019,9 @@ fn move_towards_position_thrust(
     let actual_forward = {
         // `getForwardSpeed3D` (0x5a6792-0x5a67b8) sums z, y, then x, for
         // both the speed and the dot.
-        let speed = (vz * vz + vy * vy + vx * vx).sqrt();
+        // `vz` is squared from its register, as `getForwardSpeed2D`
+        // squares `vy` ([`x87_forward_speed`]).
+        let speed = x87_forward_speed([vel[2], forward[2]], &[vy, vx]);
         if vz + vy + vx >= 0.0 {
             speed
         } else {
@@ -1927,6 +1956,24 @@ mod invalid_position_tests {
         let dist =
             super::wheels_slow_down_dist(f32::from_bits(0x3E99_999A), f32::from_bits(0x40CC_CCCC));
         assert_eq!(dist.to_bits(), 0x3FCA_3D72);
+    }
+
+    /// ShockWave batch 13 y3 (Tournament Urban), frame 17558: a Stealth
+    /// quad cannon faces `0xA6` (a subnormal angle) with a velocity of
+    /// (0, 0x3CCB132A). Retail's `vy` is about 4.1 subnormals; squared on
+    /// the x87 stack it gives a speed of 4 (`0x00000004`), so the wheels
+    /// turn it by one subnormal (its facing goes 0xA6 -> 0xA5). In `f32`
+    /// the square underflows and the speed is 0.
+    #[test]
+    fn a_subnormal_forward_speed_survives_the_square() {
+        let vel_y = f32::from_bits(0x3CCB_132A);
+        let dir_y = f32::from_bits(0xA6);
+        let speed = super::x87_forward_speed([vel_y, dir_y], &[0.0]);
+        assert_eq!(speed.to_bits(), 4);
+        // Normal-range speeds are what `f32` gives.
+        let speed = super::x87_forward_speed([0.3, 0.8], &[0.25]);
+        let (vy, vx) = (0.3f32 * 0.8, 0.25f32);
+        assert_eq!(speed, (vy * vy + vx * vx).sqrt());
     }
 
     #[test]
