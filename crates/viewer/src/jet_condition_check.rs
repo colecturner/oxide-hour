@@ -35,10 +35,7 @@ fn a_flying_jet_has_its_exhaust_and_a_parked_one_none() {
         continue_on_mismatch: true,
         ..ReplayOptions::default()
     };
-    let (exhaust, afterburner) = (
-        condition_bit("JETEXHAUST"),
-        condition_bit("JETAFTERBURNER"),
-    );
+    let (exhaust, afterburner) = (condition_bit("JETEXHAUST"), condition_bit("JETAFTERBURNER"));
     let (mut flying, mut parked, mut burning) = (0u32, 0u32, 0u32);
     run_replay_observed(&paths, &replay, &options, &mut |list, ctx, _map| {
         for &i in &list.registered {

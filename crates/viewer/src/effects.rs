@@ -203,8 +203,8 @@ struct SuperweaponSeen {
     /// helicopter's smoke).
     crash_begun: bool,
     /// `JetSlowDeathBehavior::m_timerDeathFrame` seen set, so its clearing
-    /// is the secondary FX.
-    jet_secondary_due: bool,
+    /// is the secondary FX: the frame it falls due and the FX.
+    jet_secondary_due: Option<(u32, Option<NameKey>)>,
     /// The helicopter's blade countdown seen running.
     blade_due: bool,
     /// On the ground (`m_timerOnGroundFrame`, `m_hitGroundFrame`): the
@@ -1083,6 +1083,17 @@ impl Effects {
                     self.particles.destroy(s);
                 }
             }
+            // A jet whose `DestructionDelay` ends in the air, on or before
+            // its secondary timer: `JetSlowDeathBehavior::update` runs the
+            // base's `destroyObject` first, then still plays the secondary
+            // FX the same frame, so the object is gone before the viewer
+            // sees the timer cleared (the SW B-52's `FX_BigPlaneDeath`).
+            if let Some((due, fx @ Some(_))) = t.superweapon.jet_secondary_due {
+                if ctx.frame >= due {
+                    let p = [t.rows[0][3], t.rows[1][3], t.rows[2][3]];
+                    queued.push((fx, p, Some(t.rows), None, None));
+                }
+            }
             // A crashed jet or helicopter goes with its final blow-up
             // (`doFXObj` just before `destroyObject`).
             if let Some(fx @ Some(_)) = t.superweapon.final_fx {
@@ -1746,8 +1757,12 @@ fn superweapon_effects(
                     }
                 }
                 if jet.timer_death_frame != 0 {
-                    seen.jet_secondary_due = true;
-                } else if std::mem::take(&mut seen.jet_secondary_due) && d.fx_secondary.is_some() {
+                    seen.jet_secondary_due = Some((
+                        jet.timer_death_frame
+                            .wrapping_add(d.delay_secondary_from_initial_death),
+                        d.fx_secondary,
+                    ));
+                } else if seen.jet_secondary_due.take().is_some() && d.fx_secondary.is_some() {
                     queued.push((d.fx_secondary, at.0, at.1, at.2, at.3));
                 }
             }
