@@ -26,8 +26,10 @@ struct Shown {
     x: i32,
     y: i32,
     height: i32,
-    /// The font's point size, already through `adjustFontSize`.
+    /// The font's point size, already through `adjustFontSize`, and
+    /// whether it is bold.
     points: u32,
+    bold: bool,
 }
 
 /// `CreditsManager`, with each line's text as `getUnicodeString` gives it.
@@ -134,6 +136,7 @@ impl CreditsRoll {
         let style = line.style;
         let (first, second) = &self.texts[self.next];
         let points = self.points(style, width);
+        let bold = self.font(style).bold;
         let (x, height) = match style {
             CREDIT_STYLE_BLANK => (0, self.normal_font_height(width)),
             CREDIT_STYLE_COLUMN if first.is_empty() && second.is_empty() => (0, 0),
@@ -145,7 +148,7 @@ impl CreditsRoll {
                 } else {
                     first
                 };
-                let (w, h) = string_size(text, points);
+                let (w, h) = string_size(text, points, bold);
                 (width / 2 - w / 2, h)
             }
         };
@@ -155,13 +158,15 @@ impl CreditsRoll {
             y: start + height * offset_start,
             height,
             points,
+            bold,
         });
         self.next += 1;
     }
 
     /// `m_normalFontHeight`: the normal credits font's height.
     fn normal_font_height(&self, width: i32) -> i32 {
-        string_size("", self.points(CREDIT_STYLE_NORMAL, width)).1
+        let bold = self.language.credits_normal_font.bold;
+        string_size("", self.points(CREDIT_STYLE_NORMAL, width), bold).1
     }
 
     /// `CreditsManager::draw` on a `width` by `height` display: each line
@@ -195,17 +200,17 @@ impl CreditsRoll {
             let (first, second) = &self.texts[shown.line];
             match line.style {
                 CREDIT_STYLE_TITLE | CREDIT_STYLE_POSITION | CREDIT_STYLE_NORMAL => {
-                    draw_string(frame, first, shown.points, shown.x, shown.y, fg);
+                    draw_string(frame, first, shown, shown.x, fg);
                 }
                 CREDIT_STYLE_COLUMN => {
                     let third = w / 3;
                     if !first.is_empty() {
-                        let (sw, _) = string_size(first, shown.points);
-                        draw_string(frame, first, shown.points, third - sw / 2, shown.y, fg);
+                        let (sw, _) = string_size(first, shown.points, shown.bold);
+                        draw_string(frame, first, shown, third - sw / 2, fg);
                     }
                     if !second.is_empty() {
-                        let (sw, _) = string_size(second, shown.points);
-                        draw_string(frame, second, shown.points, 2 * third - sw / 2, shown.y, fg);
+                        let (sw, _) = string_size(second, shown.points, shown.bold);
+                        draw_string(frame, second, shown, 2 * third - sw / 2, fg);
                     }
                 }
                 _ => {}
@@ -221,39 +226,66 @@ fn colour_components(c: iron_dunes_data::color::Color) -> [u8; 4] {
 
 /// `DisplayString::getSize`: the glyphs' whole advances across and the
 /// font's height (`Create_GDI_Font`: `-MulDiv(points, 96, 72)` pixels per
-/// em) down.
-fn string_size(text: &str, points: u32) -> (i32, i32) {
+/// em) down. A bold font is drawn as the regular one struck twice a pixel
+/// apart, so each glyph is a pixel wider.
+fn string_size(text: &str, points: u32, bold: bool) -> (i32, i32) {
     let em = ((points * 96 + 36) / 72) as f32;
+    let extra = if bold { text.chars().count() as i32 } else { 0 };
     match crate::font::atlas().and_then(|a| a.face_at(em)) {
         Some(face) => (
-            crate::world_text::cell_width(face, text) as i32,
+            crate::world_text::cell_width(face, text) as i32 + extra,
             face.height as i32,
         ),
         None => (
-            HudFrame::text_width(text, crate::font::point_scale(points)) as i32,
+            HudFrame::text_width(text, crate::font::point_scale(points)) as i32 + extra,
             em.round() as i32,
         ),
     }
 }
 
-/// `DisplayString::draw(x, y, colour, black, 1, 1)`: the shadow first.
-fn draw_string(frame: &mut HudFrame, text: &str, points: u32, x: i32, y: i32, fg: [f32; 4]) {
+/// `DisplayString::draw(x, y, colour, black, 1, 1)`: the shadow first; a
+/// bold font a second stroke a pixel right.
+fn draw_string(frame: &mut HudFrame, text: &str, line: &Shown, x: i32, fg: [f32; 4]) {
     if text.is_empty() || fg[3] <= 0.0 {
         return;
     }
-    let em = ((points * 96 + 36) / 72) as f32;
+    let em = ((line.points * 96 + 36) / 72) as f32;
     let shadow = [0.0, 0.0, 0.0, fg[3]];
-    let (x, y) = (x as f32, y as f32);
+    let strokes: &[f32] = if line.bold { &[0.0, 1.0] } else { &[0.0] };
+    let (x, y) = (x as f32, line.y as f32);
     match crate::font::atlas().and_then(|a| Some((a, a.face_at(em)?))) {
         Some((atlas, face)) => {
             let font = (atlas, crate::font::FONT_TEXTURE);
-            crate::world_text::draw_cell(frame, font, face, x + 1.0, y + 1.0, text, shadow);
-            crate::world_text::draw_cell(frame, font, face, x, y, text, fg);
+            // Glyph by glyph, a bold one a pixel wider.
+            let spacing = strokes.len() as f32 - 1.0;
+            for (offset, colour) in [(1.0, shadow), (0.0, fg)] {
+                let mut pen = x + offset;
+                for c in text.chars() {
+                    let glyph = c.to_string();
+                    for dx in strokes {
+                        let at = pen + dx;
+                        crate::world_text::draw_cell(
+                            frame,
+                            font,
+                            face,
+                            at,
+                            y + offset,
+                            &glyph,
+                            colour,
+                        );
+                    }
+                    pen += crate::world_text::cell_width(face, &glyph) + spacing;
+                }
+            }
         }
         None => {
-            let scale = crate::font::point_scale(points);
-            frame.text(x + 1.0, y + 1.0, scale, text, shadow);
-            frame.text(x, y, scale, text, fg);
+            let scale = crate::font::point_scale(line.points);
+            for dx in strokes {
+                frame.text(x + 1.0 + dx, y + 1.0, scale, text, shadow);
+            }
+            for dx in strokes {
+                frame.text(x + dx, y, scale, text, fg);
+            }
         }
     }
 }

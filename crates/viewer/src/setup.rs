@@ -351,6 +351,8 @@ pub struct Setup {
     lan: lan_shell::LanShell,
     /// `SaveLoad.wnd`, and the load list made of it while up.
     save_load: Option<Layout>,
+    /// `CreditsMenu.wnd`: the picture behind the credits.
+    credits_layout: Option<Layout>,
     save_menu: Option<crate::save_menu::SaveLoadMenu>,
     /// `Credits.ini` and `Language.ini`'s fonts, and the roll while up.
     credits_data: Option<(
@@ -662,11 +664,12 @@ impl Setup {
                 ),
             };
         let transitions = load_transitions(&mut fs, &mut images);
-        let save_load = match (&mut fs, &mut images, &gui_text) {
-            (Some(fs), Some(images), Some(t)) => {
-                Layout::load(fs, images, t, b"Window\\Menus\\SaveLoad.wnd")
-            }
-            _ => None,
+        let (save_load, credits_layout) = match (&mut fs, &mut images, &gui_text) {
+            (Some(fs), Some(images), Some(t)) => (
+                Layout::load(fs, images, t, b"Window\\Menus\\SaveLoad.wnd"),
+                Layout::load(fs, images, t, b"Window\\Menus\\CreditsMenu.wnd"),
+            ),
+            _ => (None, None),
         };
         let credits_data =
             (!data.credits.lines.is_empty()).then(|| (data.credits.clone(), data.language.clone()));
@@ -714,6 +717,7 @@ impl Setup {
             load_screen: None,
             lan: lan_shell::LanShell::default(),
             save_load,
+            credits_layout,
             save_menu: None,
             credits_data,
             credits: None,
@@ -2198,6 +2202,9 @@ impl Setup {
         // over black (`showShellMap(FALSE)`), and pop back when done.
         if self.screen == Screen::Credits {
             let steps = self.step_transitions();
+            if let Some(layout) = &self.credits_layout {
+                layout.draw(frame, w, h, [-1.0, -1.0]);
+            }
             if let Some(roll) = &mut self.credits {
                 for _ in 0..steps {
                     roll.update(w as i32, h as i32);
