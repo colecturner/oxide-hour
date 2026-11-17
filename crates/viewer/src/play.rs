@@ -1928,16 +1928,16 @@ fn score_rows(
 }
 
 /// The kinds `icon_conditions` reads.
-struct IconKinds {
-    structure: bool,
-    vehicle: bool,
-    huge_vehicle: bool,
-    no_heal_icon: bool,
-    own: bool,
+pub(crate) struct IconKinds {
+    pub(crate) structure: bool,
+    pub(crate) vehicle: bool,
+    pub(crate) huge_vehicle: bool,
+    pub(crate) no_heal_icon: bool,
+    pub(crate) own: bool,
 }
 
 /// `Drawable::drawHealing` .. `drawDisabled`'s view of the object.
-fn icon_conditions(
+pub(crate) fn icon_conditions(
     o: &Object,
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,

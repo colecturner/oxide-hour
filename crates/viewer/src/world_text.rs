@@ -1,13 +1,14 @@
 //! Text drawn over the world: `InGameUI`'s floating text (the cash a
 //! deposit, a hack or a bounty pays) and `Drawable::drawConstructPercent`'s
-//! `Building: n%` over a site being built, laid out for the HUD.
+//! `Building: n%` over a site being built, laid out for the HUD; and
+//! `Drawable::drawIconUI`'s icons over a living drawable.
 
 use crate::hud::HudFrame;
 use crate::particles::Rng;
 use iron_dunes_data::thing::GEOMETRY_NAMES;
 use iron_dunes_logic::fx_events::FxEvent;
 use iron_dunes_logic::object::{
-    ObjectList, OBJECT_STATUS_DESTROYED, OBJECT_STATUS_UNDER_CONSTRUCTION,
+    ObjectId, ObjectList, OBJECT_STATUS_DESTROYED, OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
 
 /// InGameUI.ini's `FloatingTextTimeOut` (333 ms) in frames, as
@@ -197,6 +198,72 @@ pub fn construct_labels(
             serif: false,
         });
     }
+}
+
+/// One living drawable's `drawIconUI` (the icons a replay's view shows:
+/// no health bar, ammo or contained pips, which need a selection): its
+/// `getHealthBoxPosition`, the health box's width, its veterancy level
+/// and what `drawHealing` .. `drawDisabled` read.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct IconMark {
+    pub id: ObjectId,
+    pub at: [f32; 3],
+    pub box_width: f32,
+    pub veterancy: usize,
+    pub conditions: crate::anim2d::Conditions,
+}
+
+/// What [`draw_icon_marks`] draws with: the `Anim2D` templates, the
+/// drawables' icon instances and `SCVeter1` to `SCVeter3`.
+#[derive(Debug, Default)]
+pub struct IconArt {
+    pub library: std::sync::Arc<crate::anim2d::Library>,
+    pub icons: crate::anim2d::Icons,
+    pub veterancy: [Option<crate::icons::Icon>; 3],
+}
+
+/// The marks drawn over a `size` screen seen through `view_proj` at the
+/// view's `zoom` on logic frame `now`, each as `drawIconUI` draws a
+/// living drawable: `drawHealing`, `drawBombed`, `drawEnthusiastic`,
+/// `drawDisabled`, then `drawVeterancy`. A mark whose position is off the
+/// view (`worldToScreen` failing) has no health region and no veterancy.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_icon_marks(
+    frame: &mut HudFrame,
+    marks: &[IconMark],
+    art: &mut IconArt,
+    view_proj: &[f32; 16],
+    size: [f32; 2],
+    zoom: f32,
+    now: u32,
+) {
+    // `Anim2DCollection::update`, in `GameClient::update` before drawing.
+    art.icons.update(now);
+    let m = view_proj;
+    for mark in marks {
+        let p = mark.at;
+        let clip =
+            [0, 1, 2, 3].map(|r| m[r] * p[0] + m[4 + r] * p[1] + m[8 + r] * p[2] + m[12 + r]);
+        let ndc = (clip[3] > 0.0).then(|| [clip[0] / clip[3], clip[1] / clip[3]]);
+        let center = ndc
+            .filter(|n| n[0].abs() <= 1.0 && n[1].abs() <= 1.0)
+            .map(|n| {
+                crate::icons::screen_pixel([
+                    (n[0] + 1.0) / 2.0 * size[0],
+                    (1.0 - n[1]) / 2.0 * size[1],
+                ])
+            });
+        let region = center.map(|c| crate::icons::health_region(c, mark.box_width, zoom));
+        art.icons
+            .draw_object(frame, &art.library, mark.id, &mark.conditions, region, now);
+        if let Some(center) = center {
+            let origin = crate::icons::veterancy_origin(center, mark.box_width, zoom);
+            crate::icons::draw_veterancy(frame, &art.veterancy, mark.veterancy, origin);
+        }
+    }
+    // A destroyed drawable's icons go with it.
+    let alive: std::collections::HashSet<ObjectId> = marks.iter().map(|m| m.id).collect();
+    art.icons.retain(&alive);
 }
 
 /// The labels drawn over a `width` by `height` screen seen through

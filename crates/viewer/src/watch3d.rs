@@ -15,7 +15,9 @@ use crate::render3d::{
 };
 use crate::terrain3d::{build_mesh, Atlas, Mesh, Tiles};
 use crate::visuals::VisualTextures;
-use crate::world_text::{construct_labels, draw_labels, FloatingTexts, WorldLabel};
+use crate::world_text::{
+    construct_labels, draw_icon_marks, draw_labels, FloatingTexts, IconArt, IconMark, WorldLabel,
+};
 use iron_dunes_data::thing::{GEOMETRY_NAMES, KIND_OF_NAMES};
 use iron_dunes_formats::ini::LoadType;
 use iron_dunes_formats::vfs::FileSystem;
@@ -97,6 +99,11 @@ struct MapData {
     lights: ObjectLights,
     /// The map's roads, a decal per road type in drawing order.
     roads: Vec<crate::render3d::Decal>,
+    /// The `Anim2D` icon templates, `SCVeter1` to `SCVeter3` and the HUD
+    /// textures they are in.
+    anims: Arc<crate::anim2d::Library>,
+    veterancy: [Option<crate::icons::Icon>; 3],
+    hud_textures: Vec<(u32, crate::hud::HudTexture)>,
 }
 
 struct Control {
@@ -125,6 +132,8 @@ struct DrawnFrame {
     streaks: Vec<Streak>,
     /// The construction percents and the floating text.
     labels: Vec<WorldLabel>,
+    /// The living drawables' icons.
+    marks: Vec<IconMark>,
 }
 
 /// What [`frame_extras`] adds to a frame: decals, shadow volumes, streaks
@@ -395,12 +404,7 @@ fn retail_start_view(
     // `startNewGame` looks at the recorder's slot's `Player_<n>_Start`,
     // where its buildings were placed (the slot's start position is
     // resolved by then).
-    let name = format!("player{local_slot}");
-    let player = ctx
-        .players
-        .players
-        .iter()
-        .position(|p| ctx.name_keys.key_to_name(p.name_key) == Some(name.as_bytes()));
+    let player = slot_player(ctx, local_slot);
     let command_center = kind_bit("COMMANDCENTER");
     let building = player.and_then(|player| {
         list.registered.iter().map(|&i| &list.objects[i]).find(|o| {
@@ -468,6 +472,78 @@ fn default_player(ctx: &NewObjectContext<'_>) -> usize {
         .iter()
         .position(|p| p.player_type == PlayerType::Human)
         .unwrap_or(1)
+}
+
+/// The player of a replay's slot (`player<n>`).
+fn slot_player(ctx: &NewObjectContext<'_>, slot: i32) -> Option<usize> {
+    let name = format!("player{slot}");
+    ctx.players
+        .players
+        .iter()
+        .position(|p| ctx.name_keys.key_to_name(p.name_key) == Some(name.as_bytes()))
+}
+
+/// `drawablePostDraw`'s `drawIconUI` over each drawable it reaches: shown
+/// (not inside a container, and its shroud status for the local `player`
+/// no worse than partly clear), alive and not `KINDOF_IGNORED_IN_GUI`
+/// (the icons below `drawConstructPercent`). `local` is the replay's
+/// local slot, whose car bombs show.
+fn icon_marks(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    player: Option<usize>,
+    local: Option<usize>,
+    out: &mut Vec<IconMark>,
+) {
+    let (ignored, mob_nexus) = (kind_bit("IGNORED_IN_GUI"), kind_bit("MOB_NEXUS"));
+    let (structure, vehicle) = (kind_bit("STRUCTURE"), kind_bit("VEHICLE"));
+    let (huge_vehicle, no_heal_icon) = (kind_bit("HUGE_VEHICLE"), kind_bit("NO_HEAL_ICON"));
+    for &index in &list.registered {
+        let o = &list.objects[index];
+        if o.status & OBJECT_STATUS_DESTROYED != 0
+            || o.contained_by.is_some()
+            || o.effectively_dead
+            || player.is_some_and(|p| !crate::radar::object_visible(list, index, p, false))
+        {
+            continue;
+        }
+        let kind = ctx.things.templates[o.template].kind_of;
+        let g = &o.geometry;
+        let Some(box_width) =
+            crate::icons::health_box_width(g.major_radius, g.minor_radius, kind & ignored != 0)
+        else {
+            continue;
+        };
+        let top = iron_dunes_logic::collide::max_height_above_position(g);
+        let p = o.position;
+        let owner = ctx
+            .teams
+            .teams
+            .get(o.team)
+            .map(|t| ctx.teams.prototypes[t.prototype].owner);
+        out.push(IconMark {
+            id: o.id,
+            at: [
+                p[0],
+                p[1],
+                p[2] + crate::icons::health_box_lift(top, kind & mob_nexus != 0),
+            ],
+            box_width,
+            veterancy: o.veterancy_level,
+            conditions: crate::play::icon_conditions(
+                o,
+                list,
+                ctx,
+                crate::play::IconKinds {
+                    structure: kind & structure != 0,
+                    vehicle: kind & vehicle != 0,
+                    huge_vehicle: kind & huge_vehicle != 0,
+                    no_heal_icon: kind & no_heal_icon != 0,
+                    own: owner.is_some() && owner == local,
+                },
+            ),
+        });
+    }
 }
 
 /// The player's shroud over the partition cells (`W3DDisplay::setShroudLevel`).
@@ -902,6 +978,15 @@ fn run_logic(
     let mut floating = FloatingTexts::new(fetch(b"GUI:AddCash"));
     let construct_format =
         fetch(b"CONTROLBAR:UnderConstructionDesc").unwrap_or_else(|| "Building: %.0f%%".into());
+    // `Drawable::initStaticImages`' icon templates and veterancy images.
+    let mut images = crate::controlbar::ImageLoader::new(&mut fs);
+    let anims = Arc::new(crate::anim2d::Library::new(images.animations(&mut fs)));
+    let veterancy = [&b"SCVeter1"[..], b"SCVeter2", b"SCVeter3"].map(|name| {
+        images
+            .find_sized(&mut fs, name)
+            .map(|(image, size)| crate::icons::Icon { image, size })
+    });
+    let mut hud_textures = std::mem::take(&mut images.new_textures);
     // `IRON_DUNES_FRAME_STATS`: each shown frame's logic and client times.
     let frame_stats = std::env::var_os("IRON_DUNES_FRAME_STATS").is_some();
     let mut per_frame: Vec<[f32; 2]> = Vec::new();
@@ -1018,6 +1103,9 @@ fn run_logic(
                 view_height: if args.retail_view { 0.8 } else { 1.0 },
                 lights: object_lights(map),
                 roads,
+                anims: anims.clone(),
+                veterancy: veterancy.clone(),
+                hud_textures: std::mem::take(&mut hud_textures),
             });
             drop(status);
             let _ = proxy.send_event(());
@@ -1135,6 +1223,9 @@ fn run_logic(
             drawn.labels.clear();
             construct_labels(list, &construct_format, |_| true, &mut drawn.labels);
             floating.labels(&mut drawn.labels);
+            drawn.marks.clear();
+            let local = slot_player(ctx, local_slot);
+            icon_marks(list, ctx, player, local, &mut drawn.marks);
             drawn.frame = frame;
             if let Some(p) = player {
                 player_shroud(list, p, client.shroud_levels, &mut drawn.shroud);
@@ -1353,6 +1444,8 @@ struct App {
     /// The text over the world, on the HUD's layer.
     hud: Option<Arc<crate::hud::Hud>>,
     labels: Vec<WorldLabel>,
+    marks: Vec<IconMark>,
+    icon_art: IconArt,
 }
 
 /// The keys that move the camera while held.
@@ -1442,6 +1535,20 @@ impl App {
         let view_proj = camera.view_proj(w, h, camera.ground);
         if let Some(hud) = &self.hud {
             let mut frame = crate::hud::HudFrame::new(w as f32, h as f32, hud.srgb());
+            // `drawIconUI` with the view, before `InGameUI::postDraw`'s
+            // floating text.
+            let zoom = self.defaults.map_or(1.0, |d| {
+                crate::icons::zoom(camera.ground, camera.height, d.max_height)
+            });
+            draw_icon_marks(
+                &mut frame,
+                &self.marks,
+                &mut self.icon_art,
+                &view_proj,
+                [w as f32, h as f32],
+                zoom,
+                self.frame,
+            );
             draw_labels(&mut frame, &self.labels, &view_proj, [w as f32, h as f32]);
             *lock(&hud.frame) = frame;
         }
@@ -1609,6 +1716,13 @@ impl ApplicationHandler for App {
             renderer.set_roads(&map.roads);
             self.camera = Some(Camera::new(&map, self.start_height));
             self.defaults = Some(map.camera);
+            if let Some(hud) = &self.hud {
+                for (id, texture) in &map.hud_textures {
+                    hud.add_texture(*id, texture);
+                }
+            }
+            self.icon_art.library = map.anims;
+            self.icon_art.veterancy = map.veterancy;
         }
         let mut changed = false;
         if let (Some(mut drawn), Some(renderer)) = (latest, &mut self.renderer) {
@@ -1620,6 +1734,7 @@ impl ApplicationHandler for App {
             renderer.set_logic_frame(drawn.frame);
             renderer.set_shroud((drawn.shroud.width > 0).then_some(&drawn.shroud));
             std::mem::swap(&mut self.labels, &mut drawn.labels);
+            std::mem::swap(&mut self.marks, &mut drawn.marks);
             self.frame = drawn.frame;
             self.shown = Some(drawn.frame);
             changed = true;
@@ -1780,6 +1895,8 @@ pub fn watch3d(args: Watch3dArgs) -> io::Result<()> {
         redraw_time: Duration::ZERO,
         hud: None,
         labels: Vec::new(),
+        marks: Vec::new(),
+        icon_art: IconArt::default(),
         recorder: record.map(Recorder::new),
     };
     event_loop.run_app(&mut app).map_err(other)?;
