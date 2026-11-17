@@ -824,10 +824,17 @@ impl ConnectionCore {
                 // straight, so each stage-1 ack times a whole delivery.
                 // (Everyone else's is timed at stage 2.) The mesh: each
                 // direct copy times that pair's delivery, and the frame's
-                // figure is the slowest pair's.
+                // figure is the slowest pair's. Only a direct copy that went
+                // out once is timed (Karn's rule): one resent was lost, and
+                // its hedge, not the resend, delivered it. With three pairs
+                // a frame, a slow peer's every lost copy would otherwise
+                // set its second's figure, and the run-ahead would follow
+                // the loss tail rather than the link.
+                let resent = node.time_last_sent != node.time_first_sent;
                 if self.profile.is_enhanced()
                     && node.command.player_id == self.local_slot
-                    && (self.local_slot == self.packet_router_slot || (self.mesh && direct))
+                    && (self.local_slot == self.packet_router_slot
+                        || (self.mesh && direct && !resent))
                 {
                     self.frame_metrics
                         .process_enhanced_latency_response(frame, now);
@@ -843,9 +850,16 @@ impl ConnectionCore {
             NetCommandBody::AckStage2(ack) | NetCommandBody::AckBoth(ack) => *ack,
             _ => return,
         };
+        // The mesh: only the router's stage 2 says a hedge reached
+        // everyone. A peer's `AckBoth` for its direct copy names the same
+        // id and sender, and taken as one it would drop the hedge and the
+        // direct copies still owed to the others.
+        let from_router = msg.player_id == self.packet_router_slot;
+        let hedge_ack = !self.mesh || self.local_slot == self.packet_router_slot || from_router;
         if let Some(index) = self
             .pending_commands
             .find_message_by_id(ack.command_id, ack.original_player_id)
+            .filter(|_| hedge_ack)
         {
             let node = self.pending_commands.remove(index);
             // The mesh: everyone the hedge went to has it, so the direct
@@ -1018,7 +1032,17 @@ impl ConnectionCore {
             }
         }
         send_relay &= node.relay;
-        let ack_type = if send_relay == 0 {
+        // The mesh: a synchronised command for the router alone is a
+        // direct copy, which has no stage 2. An `AckBoth` for it would
+        // reach its sender as the stage 2 of a hedge of the same command
+        // (acks name only the id and the sender) and drop that hedge's
+        // pending entry and the direct copies it covers, though the router
+        // never relayed it.
+        let direct_copy = self.mesh
+            && self.local_slot == router
+            && msg.command_type().is_synchronized()
+            && node.relay & !bit(self.local_slot) == 0;
+        let ack_type = if send_relay == 0 && !direct_copy {
             NetCommandType::AckBoth
         } else {
             NetCommandType::AckStage1
@@ -3735,6 +3759,92 @@ mod tests {
             .pending_commands
             .find_message_by_id(leave.id, 2)
             .is_some());
+    }
+
+    #[test]
+    fn only_the_routers_stage_2_clears_a_hedge() {
+        let mut cm = mesh_peer(true);
+        let msg = frame_info(&mut cm, 40);
+        cm.core.send_local_command(&msg, !bit(2));
+        cm.core.hedge_through_router(&msg, bit(1));
+        let pending = |cm: &ConnectionManager| {
+            cm.core
+                .pending_commands
+                .find_message_by_id(msg.id, 2)
+                .is_some()
+        };
+        // Slot 1's AckBoth for its direct copy names the same command, but
+        // it says nothing of the router's relay.
+        let mut ack = NetCommandMsg::ack_for(NetCommandType::AckBoth, &msg).unwrap();
+        ack.player_id = 1;
+        cm.core.process_ack(&ack);
+        assert!(pending(&cm));
+        assert_eq!(queued(&cm, 1, msg.id), None);
+        ack.player_id = 0;
+        cm.core.process_ack(&ack);
+        assert!(!pending(&cm));
+    }
+
+    #[test]
+    fn the_router_acks_a_direct_copy_at_stage_1_only() {
+        // A direct copy names the router alone; an AckBoth for it would
+        // read at the sender as the stage 2 of a hedge of the same command.
+        for (mesh, expected) in [
+            (true, NetCommandType::AckStage1),
+            (false, NetCommandType::AckBoth),
+        ] {
+            let mut router = ConnectionManager::new(NetworkTiming::RETAIL);
+            router.core.parse_user_list(&game_info(&[0, 1, 2]), 0);
+            router.core.set_profile(NetProfile::Enhanced);
+            router.core.set_mesh(mesh);
+            router.set_clock(10, 10_000);
+            let mut msg = NetCommandMsg::new(NetCommandBody::FrameInfo { command_count: 0 });
+            msg.execution_frame = 40;
+            msg.id = 77;
+            msg.player_id = 2;
+            let mut node = NetCommandRef::new(msg.shared());
+            node.relay = bit(0);
+            router.relay_one(&mut node, Some(2));
+            let acks: Vec<NetCommandType> = router.core.connections[2]
+                .as_ref()
+                .unwrap()
+                .queue()
+                .iter()
+                .map(|n| n.command.command_type())
+                .filter(|t| matches!(t, NetCommandType::AckStage1 | NetCommandType::AckBoth))
+                .collect();
+            assert_eq!(acks, vec![expected], "mesh {mesh}");
+        }
+    }
+
+    #[test]
+    fn a_resent_direct_copy_is_not_timed() {
+        let mut cm = mesh_peer(true);
+        cm.set_clock(100, 10_000);
+        let msg = frame_info(&mut cm, 120);
+        cm.core
+            .frame_metrics
+            .do_per_frame_metrics(120, 10_000, 30.0);
+        cm.core.send_local_command(&msg, !bit(2));
+        for (slot, last) in [(0, 10_000), (1, 10_200)] {
+            for node in cm.core.connections[slot]
+                .as_mut()
+                .unwrap()
+                .queue_mut()
+                .iter_mut()
+            {
+                node.time_first_sent = 10_000;
+                node.time_last_sent = last;
+            }
+        }
+        cm.set_clock(100, 10_300);
+        let mut ack = NetCommandMsg::ack_for(NetCommandType::AckStage1, &msg).unwrap();
+        ack.player_id = 1;
+        cm.core.process_ack(&ack);
+        assert!(!cm.core.frame_metrics.has_enhanced_sample());
+        ack.player_id = 0;
+        cm.core.process_ack(&ack);
+        assert!(cm.core.frame_metrics.has_enhanced_sample());
     }
 
     #[test]
