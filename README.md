@@ -50,11 +50,20 @@ changes are adopted only after individual review. Tests compare the port
 with C++ functions compiled from both pinned upstream sources. Optional
 tests run against a real installation. Agreement with the retail
 executable is measured against the logic CRCs recorded in a corpus of ten
-1.04 replays: nine match retail to their end, and the Golden replay matches
-for its first 132,300 frames (`tools/replay_progress.sh`). Crafted replays
-written by the port's bot are checked frame by frame against the retail
-executable (`tools/craft_oracle.sh`, `tools/craft_compare.py`), and so are
-ShockWave replays (`tools/shockwave_oracle_tree.sh`).
+1.04 replays, and all ten match retail to their end
+(`tools/replay_progress.sh`). Crafted replays written by the port's bot are
+checked frame by frame against the retail executable (`tools/craft_oracle.sh`,
+`tools/craft_compare.py`): 42 of 43 stock ones match to the end. ShockWave
+replays are checked the same way (`tools/shockwave_oracle_tree.sh`), and 11 of
+12 match.
+
+Simulation CRCs cannot see drawing bugs, so the client is also compared with
+retail picture by picture: `tools/compare_retail.sh` renders the same replay
+frame and camera in the retail oracle and in the viewer, on a private headless
+display (`tools/headless_display.sh`, which needs gamescope), and scores each
+pair by SSIM. LAN changes are checked with `tools/lan_soak_matrix.sh`, which
+plays 2-8 peer games over simulated LAN, VPN and lossy links with kills,
+rejoins and hiccups and must report no desyncs.
 
 ## Build and test
 
@@ -275,8 +284,13 @@ under the Enhanced profile the peers resynchronise: the game pauses behind a
 "Resyncing..." banner while the host's logic snapshot is sent to the others
 and loaded, then carries on, and recovery gives up only after three failures
 in a row. When every player runs
-Iron Dunes the game plays the Enhanced network profile, which tolerates lag
-and lets a player whose viewer died rejoin; otherwise it plays retail's.
+Iron Dunes the game plays the Enhanced network profile; otherwise it plays
+retail's. Enhanced keeps the game's commands and simulation identical and
+changes network timing and recovery: it sets the run-ahead from measured round trips rather than the worst latency,
+slows only the peer that is ahead, starts the game faster, shows the
+disconnect screen sooner, lets a player whose viewer died rejoin (survivors
+resend to a rejoined packet router), and does not report a false desync when
+a player leaves or quits on a CRC frame.
 [Playing with a friend](#playing-with-a-friend) walks through a game on a
 home network.
 

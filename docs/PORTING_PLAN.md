@@ -45,13 +45,13 @@ a retail oracle.
 | Stage | Deliverable | Required evidence |
 | --- | --- | --- |
 | 0 — done | Provenance, compatibility policy, integer RNG, oracle harness | Both pinned C++ sources and Rust agree on committed fixtures |
-| 1 — nearly done | BIG archive reader, virtual file resolution, RefPack, INI reader and INI CRC, INI block parsing of every CRC-tracked file and most client files (done); `ParticleSystem`, `CommandMap`, `ControlBarScheme`, `InGameUI`, `WebpageURL`; zlib if needed | List/read files from owned installation; synthetic malformed-input tests; original override behavior fixtures |
-| 2 | Map chunks and terrain data (done, logic side); W3D models, textures, camera, minimal rendering | Load an unmodified stock map and show its terrain and a unit; compare captures |
-| 3 — largely done | Headless 30 Hz simulation with stable IDs, commands and snapshot diagnostics: new game players, teams, map object placement, object creation and the frame loop (done); retail CRC parity in progress (see Current milestone) | Repeated command streams produce identical state; subsystems match reference traces |
-| 4 — in progress | Movement, pathfinding, combat, economy, construction, upgrades and powers (a two-player skirmish runs headless to victory) | One complete faction can finish a skirmish with reference scenario outcomes |
-| 5 — started | All factions, scripts, AI, campaigns, General's Challenge, UI and audio/video | Scenario matrix and visual/event comparisons cover the original game modes |
-| 6 — started | Saves, replays (header, command reader and logic CRC checks done), LAN/network behavior and original mod formats | Corpus round trips and deterministic replay checks; stock peer interoperability tested separately |
-| 7 | Packaging, performance and platform support | Owned-install discovery, no bundled proprietary assets, reproducible builds and regression suite |
+| 1 — done | BIG archive reader, virtual file resolution, RefPack, INI reader and INI CRC, INI block parsing of every CRC-tracked file and most client files (done); `ParticleSystem`, `CommandMap`, `ControlBarScheme`, `InGameUI`, `WebpageURL`; zlib if needed | List/read files from owned installation; synthetic malformed-input tests; original override behavior fixtures |
+| 2 — done | Map chunks and terrain data; W3D models, textures, camera and rendering (the viewer draws terrain, water, models, particles, shroud and the HUD) | Load an unmodified stock map and show its terrain and a unit; compare captures |
+| 3 — done | Headless 30 Hz simulation with stable IDs, commands and snapshot diagnostics: new game players, teams, map object placement, object creation and the frame loop; retail CRC parity continues under the current milestone | Repeated command streams produce identical state; subsystems match reference traces |
+| 4 — largely done | Movement, pathfinding, combat, economy, construction, upgrades and powers (skirmishes of up to eight players run to victory; every 1.04 corpus replay matches retail to its end) | One complete faction can finish a skirmish with reference scenario outcomes |
+| 5 — in progress | All factions, scripts, AI, campaigns, General's Challenge, UI and audio/video (all factions and the skirmish AI are in; campaign and General's Challenge missions play; the UI and effects are being checked against retail screenshots) | Scenario matrix and visual/event comparisons cover the original game modes |
+| 6 — in progress | Saves, replays, LAN/network behavior and original mod formats (replays done; saves load and save in retail's layout; LAN stages 1-5 of 8 done; the ShockWave mod plays) | Corpus round trips and deterministic replay checks; stock peer interoperability tested separately |
+| 7 — started | Packaging, performance and platform support (single-file Linux and Windows packages from `tools/package.sh`) | Owned-install discovery, no bundled proprietary assets, reproducible builds and regression suite |
 
 Stages may overlap, but a visible demo is not evidence of simulation parity.
 The work is going headless first: Stage 3 comes before the rendering half
@@ -65,20 +65,23 @@ if full toolchain replacement becomes part of the intended scope.
 The ten 1.04 corpus replays
 (`reference/checkouts/GeneralsReplays-src/GeneralsZH/1.04`) were the first
 evidence of agreement with the retail executable rather than with the source.
-Nine now reproduce every recorded `MSG_LOGIC_CRC` to their end, and the
-Golden replay matches through frame 132,300 of 178,496. The milestone now
-covers three corpora:
+All ten now reproduce every recorded `MSG_LOGIC_CRC` to their end, Golden
+included (1,766 checks over 178,497 frames). The milestone covers three
+corpora, and the crafted ones keep growing to reach code the corpus does not:
 
 1. **The 1.04 corpus.** `tools/replay_progress.sh` prints each replay's first
    mismatching CRC frame. A change must not move any replay's first mismatch
-   earlier. The remaining work is Golden.
+   earlier. All ten match.
 2. **Crafted replays.** The port's bot writes replays with `craft-replay`, aimed
    at areas the corpus does not reach: every general, air, superweapons,
-   long 3v3 and 6-player games. `tools/craft_oracle.sh` plays each one in the
-   retail oracle and keeps its full logic CRC for every frame, and
-   `tools/craft_compare.py` reports the port's first divergence.
+   garrisons and crates, long 3v3, 6- and 8-player games.
+   `tools/craft_oracle.sh` plays each one in the retail oracle and keeps its
+   full logic CRC for every frame, and `tools/craft_compare.py` reports the
+   port's first divergence. 42 of 43 stock crafted replays match to the end.
 3. **ShockWave replays.** These are played in an isolated ShockWave oracle tree
    (`tools/shockwave_oracle_tree.sh`), so the mod's rules are checked too.
+   11 of 12 match to the end; new batches are being crafted for content the
+   corpus has not exercised.
 
 The live per-replay table, the next lead for each replay and the running
 agents' deliverables are in the supervisor handoff (`.handoff/HANDOFF.md`,
@@ -88,7 +91,21 @@ Alongside parity, the client track brings the playable skirmish
 (`iron-dunes-viewer play`) to retail's interface. Simulation CRCs cannot see
 drawing bugs, so the client gets checks of its own: headless scripted games
 (`iron-dunes-viewer context-test`), per-frame checks that compare what the
-viewer draws against the logic's state, and screenshot comparisons with retail.
+viewer draws against the logic's state, and screenshot comparisons with
+retail. `tools/compare_retail.sh` renders the same replay frame and camera in
+the retail oracle and in the port, both on a private headless display
+(`tools/headless_display.sh`), and scores each pair by SSIM. Most stock and
+ShockWave scenes score 0.90-0.99.
+
+The LAN track replaces the network timing under the Enhanced profile, which
+peers use when every player runs Iron Dunes, while the Retail profile keeps
+retail's behaviour for mixed games. The lockstep command stream and CRCs are
+never changed. `tools/lan_soak_matrix.sh` runs 2-8 peer games over simulated
+LAN, VPN and lossy links with kills, rejoins and hiccups, and every change
+must keep it free of desyncs. Stages 1-5 of the eight-stage plan are in: fast
+disconnect handling and rejoin, run-ahead from measured round trips, a pacer
+that slows only the peer that is ahead, a faster game start, and rejoin
+resends after a packet-router kill.
 
 Method for one divergence:
 
@@ -743,6 +760,20 @@ and departure; and jet and Chinook face orders kept pending through
 take-off, landing, a combat drop or a parked jet's and grounded Chinook's
 take-off, then replayed through the derived `aiDoCommand`. The remaining
 limitations are the ones listed in `COMPATIBILITY.md` and the handoff below.
+The 2026-11-16/17 wave closed the 1.04 corpus (Golden now matches to its
+end) and both earlier ShockWave leads (w1, w2), and added crafted batches 6
+and 7 for stock and finished batch 12 for ShockWave (batch 13 is in progress). Its fixes are COMPATIBILITY notes
+357-372: guard orders that clear a retaliating machine, the AI's two guard
+target slots, a busy ally that blocks a building site, a state change that
+cancels its update's sleep, an Overlord rider's enclosure check, retail's
+term order in `FROM_CENTER_3D` distances and turret fire points, an enter
+whose move fails, rider lookups through the rider index (which also fixed a
+large slowdown and a snapshot-load bug), and LAN stages 3-5 with two
+false-desync fixes on leaving and quitting. The client gained the
+superweapon and aircraft-crash effects, streak trails, jet contrails, status
+icons, supply boxes, retail's particle visibility rule, and the headless
+retail screenshot comparison.
+
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in
 between:
@@ -768,5 +799,5 @@ create reference traces, port the smallest coherent interface, and compare
 output and state. Record unresolved differences rather than weakening expected
 results. Add new crates when a real boundary emerges: formats, simulation,
 rendering, platform services, and the game executable. Currently the
-`engine-core`, `formats`, `game-data`, `map`, `logic` and `port-tools` crates
-exist.
+`engine-core`, `formats`, `game-data`, `map`, `logic`, `net`, `port-tools`
+and `viewer` crates exist.
