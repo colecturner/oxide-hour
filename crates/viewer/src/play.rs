@@ -2500,6 +2500,14 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
         })
         .collect();
     world_script.sort_by_key(|(f, _)| *f);
+    // World steps change the logic outside the command stream: a replay or
+    // LAN game would desync, so they are local test fixtures only.
+    if !world_script.is_empty() && (args.lan.is_some() || args.replay.is_some()) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "game-script world steps (place, fire, move, kill, bases) only run in a local game, not a replay or LAN game",
+        ));
+    }
     let mut world = world_steps::World::default();
     // The shell's game names its computers by their slots; the command
     // line's one computer is named by its difficulty.
