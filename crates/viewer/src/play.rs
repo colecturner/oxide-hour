@@ -7749,6 +7749,7 @@ impl ApplicationHandler for App {
                     _ => renderer.set_models(&drawn.models, &drawn.palette),
                 }
                 renderer.set_sprites(&drawn.sprites);
+                renderer.set_ribbons(&drawn.ribbons);
                 renderer.set_decals(&drawn.decals, &drawn.streaks);
                 renderer.step_water();
                 renderer.set_shadows(&drawn.casters);

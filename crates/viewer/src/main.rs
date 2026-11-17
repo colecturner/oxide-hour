@@ -51,6 +51,7 @@ mod select_rules;
 mod setup;
 mod shadow;
 mod stealth_look;
+mod streak_line;
 mod superweapons;
 mod terrain3d;
 mod transitions;

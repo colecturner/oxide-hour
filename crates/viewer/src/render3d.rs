@@ -891,6 +891,9 @@ pub struct Renderer {
     /// draw (the streaks face the camera).
     ground_decals: Vec<Decal>,
     streaks: Vec<Streak>,
+    /// The streak particle systems' ribbons, made into triangles facing
+    /// the eye at each draw.
+    ribbons: Vec<crate::streak_line::Ribbon>,
     /// Each run of decal vertices with one pipeline and texture: the
     /// ground's (before the models), then the streaks' (after them).
     decal_draws: Vec<(usize, Option<u32>, std::ops::Range<u32>)>,
@@ -2027,6 +2030,7 @@ impl Renderer {
             decal_capacity,
             ground_decals: Vec::new(),
             streaks: Vec::new(),
+            ribbons: Vec::new(),
             decal_draws: Vec::new(),
             late_decal_draws: Vec::new(),
             volume_pipelines,
@@ -2688,6 +2692,12 @@ impl Renderer {
         self.streaks = streaks.to_vec();
     }
 
+    /// The streak particle systems for the next draws
+    /// ([`crate::streak_line`]).
+    pub fn set_ribbons(&mut self, ribbons: &[crate::streak_line::Ribbon]) {
+        self.ribbons = ribbons.to_vec();
+    }
+
     /// The shadow volumes' world-space triangles for the next draws.
     /// Times the terrain's cloud scroll from the logic frame drawn.
     pub fn set_logic_frame(&mut self, frame: u32) {
@@ -2726,7 +2736,7 @@ impl Renderer {
 
     /// The decals' and streaks' triangles for this camera, batched by
     /// blend and texture, and the textures' bind groups.
-    fn upload_decals(&mut self) {
+    fn upload_decals(&mut self, eye: [f32; 3]) {
         let index = |b: DecalBlend| match b {
             DecalBlend::Multiply => 0,
             DecalBlend::Ground | DecalBlend::Alpha => 1,
@@ -2757,6 +2767,16 @@ impl Renderer {
                 blend: s.blend,
                 vertices: vec![a0, a1, b1, a0, b1, b0],
             });
+        }
+        for r in &self.ribbons {
+            let vertices = crate::streak_line::triangles(r, eye);
+            if !vertices.is_empty() {
+                streak_decals.push(Decal {
+                    texture: r.texture,
+                    blend: r.blend,
+                    vertices,
+                });
+            }
         }
         let mut bytes = Vec::new();
         let mut count = 0u32;
@@ -3429,7 +3449,7 @@ impl Renderer {
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
         let started = Instant::now();
-        self.upload_decals();
+        self.upload_decals(eye_of(view_proj));
         self.filter.prepare(
             &self.device,
             &self.queue,

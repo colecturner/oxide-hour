@@ -124,6 +124,8 @@ struct DrawnFrame {
     /// Each model instance's object.
     owners: Vec<usize>,
     sprites: Vec<Sprite>,
+    /// The streak particle systems.
+    ribbons: Vec<crate::streak_line::Ribbon>,
     shroud: Shroud,
     /// The terrain's scorches and tracks and the decal shadows; the volume
     /// shadows' triangles; tracers, streams and lasers.
@@ -800,6 +802,7 @@ fn drawables(
         palette,
         owners,
         sprites,
+        ribbons,
         ..
     } = out_frame;
     out.clear();
@@ -807,6 +810,7 @@ fn drawables(
     owners.clear();
     palette.clear();
     sprites.clear();
+    ribbons.clear();
     let structure = kind_bit("STRUCTURE");
     let projectile = kind_bit("PROJECTILE");
     let shrub = kind_bit("SHRUBBERY") | kind_bit("OPTIMIZED_TREE");
@@ -900,6 +904,7 @@ fn drawables(
         });
     }
     effects.particles.sprites(sprites);
+    effects.particles.ribbons(ribbons);
     effects.w3d.sprites(library, sprites);
 }
 
@@ -1729,6 +1734,7 @@ impl ApplicationHandler for App {
             renderer.set_boxes(&drawn.boxes);
             renderer.set_models(&drawn.models, &drawn.palette);
             renderer.set_sprites(&drawn.sprites);
+            renderer.set_ribbons(&drawn.ribbons);
             renderer.set_decals(&drawn.decals, &drawn.streaks);
             renderer.set_shadows(&drawn.casters);
             renderer.set_logic_frame(drawn.frame);
@@ -2004,6 +2010,7 @@ pub(crate) struct PlayDrawn {
     pub(crate) models: Vec<ModelInstance>,
     pub(crate) palette: Vec<Rows>,
     pub(crate) sprites: Vec<Sprite>,
+    pub(crate) ribbons: Vec<crate::streak_line::Ribbon>,
     pub(crate) shroud: Shroud,
     /// Decal shadows, volume shadows' triangles, and tracers and streams.
     pub(crate) decals: Vec<Decal>,
@@ -2174,6 +2181,7 @@ impl PlayScene {
             models: drawn.models,
             palette: drawn.palette,
             sprites: drawn.sprites,
+            ribbons: drawn.ribbons,
             shroud: drawn.shroud,
             decals,
             casters,

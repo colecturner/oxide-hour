@@ -437,6 +437,9 @@ struct Particle {
     up_towards_emitter: bool,
     /// The system this particle carries (`m_systemUnderControl`).
     controls: Option<u32>,
+    /// `m_personality`: its system's count of particles added before it
+    /// (`ParticleSystem::addParticle`), which a streak's texture follows.
+    personality: u32,
 }
 
 impl Particle {
@@ -466,6 +469,7 @@ impl Particle {
             emitter: info.emitter,
             up_towards_emitter,
             controls: None,
+            personality: 0,
         };
         p.compute_alpha_rate();
         p.compute_colour_rate();
@@ -636,6 +640,18 @@ struct System {
     slave: Option<u32>,
     master: Option<u32>,
     particles: Vec<Particle>,
+    /// `m_personalityStore`: the next added particle's personality.
+    personality_store: u32,
+}
+
+impl System {
+    /// `ParticleSystem::addParticle`: the particle joins the list's tail
+    /// and takes the next personality.
+    fn add(&mut self, mut p: Particle) {
+        p.personality = self.personality_store;
+        self.personality_store = self.personality_store.wrapping_add(1);
+        self.particles.push(p);
+    }
 }
 
 /// A particle to draw.
@@ -804,6 +820,7 @@ impl ParticleSystems {
             slave: None,
             master: None,
             particles: Vec::new(),
+            personality_store: 0,
         };
         self.systems.insert(id, system);
         if let Some(slave) = slave_name.and_then(|n| self.find(&n)) {
@@ -1150,8 +1167,7 @@ impl ParticleSystems {
                                 continue;
                             }
                             self.particle_count += 1;
-                            s.particles
-                                .push(Particle::new(&info, frame, t.up_towards_emitter));
+                            s.add(Particle::new(&info, frame, t.up_towards_emitter));
                             if !t.attached.is_empty() {
                                 if let Some(&a) = self.by_name.get(&t.attached.to_ascii_uppercase())
                                 {
@@ -1262,7 +1278,7 @@ impl ParticleSystems {
             for (slave, info) in slave_particles.drain(..) {
                 if let Some(sl) = self.systems.get_mut(&slave) {
                     let up = self.templates[sl.template].up_towards_emitter;
-                    sl.particles.push(Particle::new(&info, frame, up));
+                    sl.add(Particle::new(&info, frame, up));
                     self.particle_count += 1;
                 }
             }
@@ -1288,12 +1304,15 @@ impl ParticleSystems {
         }
     }
 
-    /// Every live particle that draws as a sprite, system by system.
+    /// Every live particle that draws as a sprite, system by system. A
+    /// streak system draws its particles as a ribbon ([`Self::ribbons`])
+    /// once it has two; one alone draws as a point (W3DParticleSys.cpp:257).
     pub fn sprites(&self, out: &mut Vec<Sprite>) {
         for s in self.systems.values() {
             let t = &self.templates[s.template];
             if !matches!(t.kind, Kind::Particle | Kind::Streak | Kind::VolumeParticle)
                 || t.shader == Shader::Invalid
+                || (t.kind == Kind::Streak && s.particles.len() >= 2)
             {
                 continue;
             }
@@ -1312,6 +1331,38 @@ impl ParticleSystems {
                     uv: WHOLE_TEXTURE,
                 });
             }
+        }
+    }
+
+    /// Each streak system with two particles or more, as
+    /// `doParticles` hands it to its `StreakLineClass`: the particles in
+    /// list order with their sizes, colours and personalities.
+    pub fn ribbons(&self, out: &mut Vec<crate::streak_line::Ribbon>) {
+        use crate::render3d::DecalBlend;
+        for s in self.systems.values() {
+            let t = &self.templates[s.template];
+            if t.kind != Kind::Streak || s.particles.len() < 2 {
+                continue;
+            }
+            // The sprite shaders' blends; alpha test draws alpha-blended.
+            let blend = match t.shader {
+                Shader::Invalid => continue,
+                Shader::Additive => DecalBlend::Additive,
+                Shader::Alpha | Shader::AlphaTest => DecalBlend::Alpha,
+                Shader::Multiply => DecalBlend::Multiply,
+            };
+            out.push(crate::streak_line::Ribbon {
+                points: s.particles.iter().map(|p| p.pos).collect(),
+                widths: s.particles.iter().map(|p| p.size).collect(),
+                colours: s
+                    .particles
+                    .iter()
+                    .map(|p| [p.colour[0], p.colour[1], p.colour[2], p.alpha])
+                    .collect(),
+                personalities: s.particles.iter().map(|p| p.personality).collect(),
+                texture: self.textures[s.template].flatten(),
+                blend,
+            });
         }
     }
 }
@@ -1380,6 +1431,51 @@ End\r
             }
         );
         assert_eq!(t.system_lifetime, 2);
+    }
+
+    /// A `STREAK` system of two particles or more draws one ribbon through
+    /// them in list order, each with its personality, and no sprites; one
+    /// particle alone draws as a point (W3DParticleSys.cpp:257).
+    #[test]
+    fn a_streak_system_draws_a_ribbon_once_it_has_two_particles() {
+        let streak = String::from_utf8_lossy(INI)
+            .replace("Type = PARTICLE", "Type = STREAK")
+            .replace("Shader = ALPHA", "Shader = ADDITIVE")
+            .replace("BurstCount = 3.00 3.00", "BurstCount = 1.00 1.00")
+            .replace("BurstDelay = 5.00 5.00", "BurstDelay = 0.00 0.00");
+        let mut templates = Vec::new();
+        parse_templates(streak.as_bytes(), &mut templates);
+        assert_eq!(templates[0].kind, Kind::Streak);
+        let mut systems = ParticleSystems::new(templates);
+        let id = systems.create(0);
+        systems.resolve_textures(&mut |_| Some(7));
+        systems.set_position(id, [10.0, 20.0, 30.0]);
+        let none = |_: u32| None;
+        let flat = |_: f32, _: f32| 0.0;
+        systems.update(&none, &flat);
+        let (mut sprites, mut ribbons) = (Vec::new(), Vec::new());
+        systems.sprites(&mut sprites);
+        systems.ribbons(&mut ribbons);
+        assert_eq!((sprites.len(), ribbons.len()), (1, 0));
+        for _ in 0..3 {
+            systems.update(&none, &flat);
+        }
+        sprites.clear();
+        systems.sprites(&mut sprites);
+        systems.ribbons(&mut ribbons);
+        assert!(sprites.is_empty());
+        assert_eq!(ribbons.len(), 1);
+        let r = &ribbons[0];
+        assert!(r.points.len() >= 2);
+        assert_eq!(
+            r.personalities,
+            (0..r.points.len() as u32).collect::<Vec<_>>()
+        );
+        assert_eq!(r.widths.len(), r.points.len());
+        assert_eq!(r.texture, Some(7));
+        assert_eq!(r.blend, crate::render3d::DecalBlend::Additive);
+        // The oldest particle comes first: it has drifted furthest.
+        assert!(r.points[0][2] > r.points[r.points.len() - 1][2]);
     }
 
     #[test]
