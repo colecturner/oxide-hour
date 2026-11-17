@@ -320,8 +320,8 @@ pub fn power_plant_conditions(list: &ObjectList, object: usize) -> u128 {
 /// The drawable conditions `JetAIUpdate` sets, which the port's logic
 /// leaves to the client (they change no logic state):
 /// - `JETEXHAUST` while the jet moves with its air locomotor allowed
-///   (`JetAIUpdate::update`, JetAIUpdate.cpp:1969: `getVelocityMagnitude()
-///   > 0 && getFlag(ALLOW_AIR_LOCO)`), the state whose `ParticleSysBone`s
+///   (`JetAIUpdate::update`, JetAIUpdate.cpp:1969: a velocity magnitude
+///   over 0 and `ALLOW_AIR_LOCO`), the state whose `ParticleSysBone`s
 ///   trail the wingtip contrails;
 /// - `JETAFTERBURNER` from the pause before takeoff, once its countdown is
 ///   running (`JetPauseBeforeTakeoffState::update` enables them as it
@@ -341,11 +341,14 @@ pub fn jet_conditions(list: &ObjectList, object: usize) -> u128 {
         if jet.allow_air_loco && physics_speed(list, object).is_some_and(|v| v > 0.0) {
             c |= condition_bit("JETEXHAUST");
         }
-        let afterburners = ai.machine.as_ref().is_some_and(|machine| match &machine.state {
-            AiStateId::PauseBeforeTakeoff(p) => p.reset_timer,
-            AiStateId::JetFlight(f) => !f.landing && jet.takeoff_in_progress,
-            _ => false,
-        });
+        let afterburners = ai
+            .machine
+            .as_ref()
+            .is_some_and(|machine| match &machine.state {
+                AiStateId::PauseBeforeTakeoff(p) => p.reset_timer,
+                AiStateId::JetFlight(f) => !f.landing && jet.takeoff_in_progress,
+                _ => false,
+            });
         if afterburners {
             c |= condition_bit("JETAFTERBURNER");
         }

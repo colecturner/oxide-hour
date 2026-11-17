@@ -131,14 +131,14 @@ pub(crate) fn ui_dump_run(
     ui_dump::run(replay, slot, out, every)
 }
 #[cfg(test)]
+#[path = "jet_condition_check.rs"]
+mod jet_condition_check;
+#[cfg(test)]
 #[path = "observer_check.rs"]
 mod observer_check;
 #[cfg(test)]
 #[path = "power_plant_check.rs"]
 mod power_plant_check;
-#[cfg(test)]
-#[path = "jet_condition_check.rs"]
-mod jet_condition_check;
 #[cfg(test)]
 #[path = "play_render_check.rs"]
 mod render_check;
