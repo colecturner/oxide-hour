@@ -464,12 +464,18 @@ fn load_track_data(
     let my_pos = list.objects[object].position;
     let mut closest_distance = 99_999.9f32;
     let mut anchor = None;
-    for (i, w) in waypoints.iter().enumerate() {
-        let delta = [0, 1, 2].map(|k| my_pos[k] - w.location[k]);
-        if closest_distance > length(delta) {
-            closest_distance = length(delta);
-            anchor = Some(i);
-            r.anchor_waypoint_id = Some(w.id);
+    // An anchor a save recorded ("loaded my track data in a prior life")
+    // is looked up by its id; only a train that never had one scans.
+    if let Some(id) = r.anchor_waypoint_id {
+        anchor = waypoints.iter().position(|w| w.id == id);
+    } else {
+        for (i, w) in waypoints.iter().enumerate() {
+            let delta = [0, 1, 2].map(|k| my_pos[k] - w.location[k]);
+            if closest_distance > length(delta) {
+                closest_distance = length(delta);
+                anchor = Some(i);
+                r.anchor_waypoint_id = Some(w.id);
+            }
         }
     }
     let Some(anchor) = anchor else {

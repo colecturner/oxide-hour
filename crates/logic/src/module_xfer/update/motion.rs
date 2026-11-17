@@ -16,12 +16,14 @@ use super::{
 use crate::module::ModuleState;
 use crate::module_xfer::update_module;
 use crate::object_xfer::{invalid, version};
+use crate::physics::Physics;
 use iron_dunes_core::xfer::{Xfer, XferMode};
 use std::io;
 
 pub(super) fn lookup(class: &[u8]) -> Option<ModuleXfer> {
     Some(match class {
         b"PhysicsBehavior" => ModuleXfer::with_extras(physics, physics_extras),
+        b"RailroadBehavior" => ModuleXfer::with_extras(railroad, railroad_extras),
         b"ToppleUpdate" => ModuleXfer::retail(topple),
         b"StructureCollapseUpdate" => {
             ModuleXfer::with_extras(structure_collapse, structure_collapse_extras)
@@ -44,6 +46,11 @@ fn physics(xfer: &mut dyn Xfer, args: &mut ModuleXferArgs<'_, '_>) -> io::Result
     let v = version(xfer, 2)?;
     update_module(xfer, args)?;
     let p = state!(args, ModuleState::Physics(p) => p, "PhysicsBehavior");
+    physics_fields(xfer, v, p)
+}
+
+/// `PhysicsBehavior::xfer`'s own fields, after its `UpdateModule` base.
+fn physics_fields(xfer: &mut dyn Xfer, v: u8, p: &mut Physics) -> io::Result<()> {
     xfer.xfer_real(&mut p.yaw_rate)?;
     xfer.xfer_real(&mut p.roll_rate)?;
     xfer.xfer_real(&mut p.pitch_rate)?;
@@ -73,6 +80,74 @@ fn physics(xfer: &mut dyn Xfer, args: &mut ModuleXferArgs<'_, '_>) -> io::Result
 fn physics_extras(xfer: &mut dyn Xfer, args: &mut ModuleXferArgs<'_, '_>) -> io::Result<()> {
     let p = state!(args, ModuleState::Physics(p) => p, "PhysicsBehavior");
     xfer.xfer_object_id(&mut p.last_collidee)
+}
+
+/// `RailroadBehavior::xfer` version 3 (`RailroadGuideAIUpdate.cpp:1527`):
+/// its `PhysicsBehavior` base, then the train. The track (and whether it
+/// was loaded) is not saved: `loadPostProcess` clears the flag, and the
+/// locomotive's next update rebuilds the track from the saved anchor
+/// waypoint and hitches its saved trailer again. `m_nextStationTask` is
+/// only ever the constructor's `DO_NOTHING`.
+fn railroad(xfer: &mut dyn Xfer, args: &mut ModuleXferArgs<'_, '_>) -> io::Result<()> {
+    use crate::railroad::{ConductorState as C, PullInfo};
+    /// `TerrainLogic.h`'s `INVALID_WAYPOINT_ID`.
+    const INVALID_WAYPOINT_ID: u32 = 0x7FFF_FFFF;
+    fn pull_info(xfer: &mut dyn Xfer, p: &mut PullInfo) -> io::Result<()> {
+        version(xfer, 1)?;
+        xfer.xfer_real(&mut p.direction)?;
+        xfer.xfer_real(&mut p.speed)?;
+        xfer.xfer_real(&mut p.track_distance)?;
+        xfer_coord(xfer, &mut p.tow_hitch_position)?;
+        xfer.xfer_int(&mut p.most_recent_special_point_handle)?;
+        xfer.xfer_unsigned_int(&mut p.previous_waypoint)?;
+        xfer.xfer_unsigned_int(&mut p.current_waypoint)
+    }
+    let v = version(xfer, 3)?;
+    if v < 2 {
+        return Err(invalid("a RailroadBehavior save older than version 2"));
+    }
+    let physics_version = version(xfer, 2)?;
+    update_module(xfer, args)?;
+    let r = state!(args, ModuleState::Railroad(r) => r, "RailroadBehavior");
+    physics_fields(xfer, physics_version, &mut r.physics)?;
+    unkept_i32(xfer, 0)?;
+    xfer.xfer_object_id(&mut r.trailer_id)?;
+    xfer.xfer_int(&mut r.current_point_handle)?;
+    xfer.xfer_int(&mut r.wait_at_station_timer)?;
+    xfer.xfer_bool(&mut r.carriages_created)?;
+    xfer.xfer_bool(&mut r.has_ever_been_hitched)?;
+    xfer.xfer_bool(&mut r.waiting_in_wings)?;
+    xfer.xfer_bool(&mut r.end_of_line)?;
+    xfer.xfer_bool(&mut r.is_locomotive)?;
+    xfer.xfer_bool(&mut r.is_lead_carriage)?;
+    xfer.xfer_int(&mut r.wants_to_be_lead_carriage)?;
+    xfer.xfer_bool(&mut r.disembark)?;
+    xfer.xfer_bool(&mut r.in_tunnel)?;
+    xfer_ordered(
+        xfer,
+        &mut r.conductor_state,
+        &[C::ApplyBrakes, C::WaitAtStation, C::Accelerate, C::Coast],
+    )?;
+    let mut anchor = r.anchor_waypoint_id.unwrap_or(INVALID_WAYPOINT_ID);
+    xfer.xfer_unsigned_int(&mut anchor)?;
+    r.anchor_waypoint_id = (anchor != INVALID_WAYPOINT_ID).then_some(anchor);
+    pull_info(xfer, &mut r.pull)?;
+    pull_info(xfer, &mut r.conductor)?;
+    if v >= 3 {
+        xfer.xfer_bool(&mut r.held)?;
+    }
+    if xfer.mode() == XferMode::Load {
+        // `loadPostProcess`: the track is loaded again on the next update.
+        r.track = None;
+        r.track_data_loaded = false;
+    }
+    Ok(())
+}
+
+/// The base physics' `m_lastCollidee`, which retail does not save.
+fn railroad_extras(xfer: &mut dyn Xfer, args: &mut ModuleXferArgs<'_, '_>) -> io::Result<()> {
+    let r = state!(args, ModuleState::Railroad(r) => r, "RailroadBehavior");
+    xfer.xfer_object_id(&mut r.physics.last_collidee)
 }
 
 /// `ToppleUpdate::xfer` version 1 (`ToppleUpdate.cpp:413`). The bounce FX

@@ -738,3 +738,83 @@ fn a_slope_car_takes_the_ground_height_and_a_tunnel_car_keeps_its_height() {
         );
     });
 }
+
+/// `RailroadBehavior::xfer` keeps the train (its physics base, trailer,
+/// conductor and pull, the anchor waypoint, `m_held`) and not its track:
+/// the load leaves the track unloaded, so the locomotive's next update
+/// rebuilds it from the saved anchor, as `loadPostProcess` does.
+#[test]
+fn a_save_keeps_the_train_and_rebuilds_its_track_from_the_anchor() {
+    use iron_dunes_core::xfer::{XferLoad, XferSave};
+    use iron_dunes_logic::module_xfer::{module_xfer, ModuleXferArgs};
+    use std::io::Cursor;
+    with_game(0, |list, ctx, team| {
+        let locomotive = spawn(list, ctx, b"TrainLocomotive", team, [0.0, 0.0, 0.0]);
+        let carriage = spawn(list, ctx, b"TrainCarriage", team, [-100.0, 0.0, 0.0]);
+        couple(list, locomotive, carriage);
+        let module = railroad_module(list, locomotive);
+        {
+            let r = railroad_state(list, locomotive);
+            r.track = Some(line(
+                vec![
+                    point(0.0, [0.0, 0.0, 10.0], 1, false),
+                    point(100.0, [100.0, 0.0, 10.0], 2, false),
+                ],
+                100.0,
+                false,
+            ));
+            r.track_data_loaded = true;
+            r.anchor_waypoint_id = Some(7);
+            r.conductor.speed = 3.5;
+            r.conductor.track_distance = 42.0;
+            r.pull.tow_hitch_position = [1.0, 2.0, 3.0];
+            r.pull.current_waypoint = 2;
+            r.wait_at_station_timer = 11;
+            r.wants_to_be_lead_carriage = 4;
+            r.conductor_state = ConductorState::WaitAtStation;
+            r.held = true;
+            r.in_tunnel = true;
+            r.physics.vel = [0.25, -0.5, 0.0];
+        }
+        let before = railroad_state(list, locomotive).clone();
+
+        let class = module_xfer(b"RailroadBehavior").expect("a RailroadBehavior xfer");
+        let mut save = XferSave::new(Cursor::new(Vec::new()));
+        let mut args = ModuleXferArgs {
+            list: &mut *list,
+            ctx: &mut *ctx,
+            object: locomotive,
+            module,
+        };
+        (class.retail)(&mut save, &mut args).unwrap();
+        let bytes = save.into_inner().into_inner();
+
+        {
+            let r = railroad_state(list, locomotive);
+            r.trailer_id = INVALID_ID;
+            r.anchor_waypoint_id = None;
+            r.conductor.speed = 0.0;
+            r.conductor_state = ConductorState::Coast;
+            r.held = false;
+            r.physics.vel = [0.0; 3];
+        }
+        let mut load = XferLoad::new(Cursor::new(&bytes[..]));
+        let mut args = ModuleXferArgs {
+            list: &mut *list,
+            ctx: &mut *ctx,
+            object: locomotive,
+            module,
+        };
+        (class.retail)(&mut load, &mut args).unwrap();
+
+        let after = railroad_state(list, locomotive).clone();
+        assert!(after.track.is_none(), "the track is rebuilt, not loaded");
+        assert!(!after.track_data_loaded);
+        assert_eq!(after.anchor_waypoint_id, Some(7));
+        assert_eq!(after.trailer_id, list.objects[carriage].id);
+        let mut expected = before;
+        expected.track = None;
+        expected.track_data_loaded = false;
+        assert_eq!(after, expected);
+    });
+}
