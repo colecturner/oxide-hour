@@ -137,6 +137,9 @@ mod observer_check;
 #[path = "power_plant_check.rs"]
 mod power_plant_check;
 #[cfg(test)]
+#[path = "jet_condition_check.rs"]
+mod jet_condition_check;
+#[cfg(test)]
 #[path = "play_render_check.rs"]
 mod render_check;
 #[cfg(test)]

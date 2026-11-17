@@ -675,7 +675,8 @@ fn animate_frame(
         let mut condition = (model_condition(list, ctx, index).unwrap_or(object.module_conditions)
             & !crate::animate::dead_cleared_conditions(list, index))
             | crate::animate::death_conditions(list, index)
-            | crate::animate::power_plant_conditions(list, index);
+            | crate::animate::power_plant_conditions(list, index)
+            | crate::animate::jet_conditions(list, index);
         // A collapse that has ended swaps the drawable's `RUBBLE` for
         // `POST_COLLAPSE`.
         if crate::effects::collapse_states(ctx, object)

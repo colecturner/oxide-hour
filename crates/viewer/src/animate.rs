@@ -317,6 +317,42 @@ pub fn power_plant_conditions(list: &ObjectList, object: usize) -> u128 {
     c
 }
 
+/// The drawable conditions `JetAIUpdate` sets, which the port's logic
+/// leaves to the client (they change no logic state):
+/// - `JETEXHAUST` while the jet moves with its air locomotor allowed
+///   (`JetAIUpdate::update`, JetAIUpdate.cpp:1969: `getVelocityMagnitude()
+///   > 0 && getFlag(ALLOW_AIR_LOCO)`), the state whose `ParticleSysBone`s
+///   trail the wingtip contrails;
+/// - `JETAFTERBURNER` from the pause before takeoff, once its countdown is
+///   running (`JetPauseBeforeTakeoffState::update` enables them as it
+///   resets its timer, :1378-1381), through the takeoff run, until
+///   `JetTakeoffOrLandingState::onExit` turns them off (:902).
+pub fn jet_conditions(list: &ObjectList, object: usize) -> u128 {
+    use iron_dunes_logic::art::condition_bit;
+    use iron_dunes_logic::module::AiStateId;
+    let mut c = 0;
+    for m in &list.objects[object].modules {
+        let ModuleState::Ai(ai) = &m.state else {
+            continue;
+        };
+        let Some(jet) = ai.jet.as_ref() else {
+            continue;
+        };
+        if jet.allow_air_loco && physics_speed(list, object).is_some_and(|v| v > 0.0) {
+            c |= condition_bit("JETEXHAUST");
+        }
+        let afterburners = ai.machine.as_ref().is_some_and(|machine| match &machine.state {
+            AiStateId::PauseBeforeTakeoff(p) => p.reset_timer,
+            AiStateId::JetFlight(f) => !f.landing && jet.takeoff_in_progress,
+            _ => false,
+        });
+        if afterburners {
+            c |= condition_bit("JETAFTERBURNER");
+        }
+    }
+    c
+}
+
 /// The conditions `AIDeadState::onEnter` clears as it sets `DYING`
 /// ("dying objects are NEVER firing, surrendered, etc"): the weapon
 /// slots' using, firing, between-shots, reloading and pre-attack states
