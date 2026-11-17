@@ -116,6 +116,42 @@ pub(crate) fn team_relationship(
     })
 }
 
+/// `Object::getShroudedStatus(player) >= OBJECTSHROUD_FOGGED`, as
+/// `ParticleSystem::update` asks it of an attached object, without the
+/// ghost and memory bookkeeping (which only turns fogged into shrouded).
+/// `player` `None` is a replay's observer, whose map is revealed
+/// (`revealMapForPlayerPermanently`): only an object off the map, with
+/// no partition cells, is shrouded for it. An always visible object, one
+/// out of the partition, or any object before the partition's first
+/// update (`OBJECTSHROUD_INVALID`, below fogged) is not.
+pub fn fogged_or_worse(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    player: Option<usize>,
+) -> bool {
+    let thing = &ctx.things.templates[list.objects[object].template];
+    if thing.kind_of & kind_bit("ALWAYS_VISIBLE") != 0 {
+        return false;
+    }
+    let pm = &list.partition;
+    let Some(data) = pm.data.get(object).and_then(Option::as_ref) else {
+        return false;
+    };
+    if !pm.updated_since_last_reset {
+        return false;
+    }
+    if data.cells.is_empty() {
+        return true;
+    }
+    let Some(player) = player else {
+        return false;
+    };
+    data.cells
+        .iter()
+        .all(|&c| pm.cells[c].shroud_status(player) != CellShroudStatus::Clear)
+}
+
 /// `calcStealthedStatusForPlayer(...) == STEALTHLOOK_INVISIBLE`.
 pub fn invisible_by_stealth(
     list: &ObjectList,

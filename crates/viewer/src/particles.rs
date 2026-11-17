@@ -620,8 +620,12 @@ impl Particle {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Attach {
     None,
-    /// An object, by id: its transform times the local one.
+    /// An object, by id: its transform times the local one
+    /// (`attachToObject`).
     Object(u32),
+    /// The same, through the object's drawable (`attachToDrawable`): it
+    /// stops while the drawable is fully obscured by the shroud.
+    Drawable(u32),
 }
 
 /// `ParticleSystem`.
@@ -696,6 +700,10 @@ pub struct ParticleSystems {
     textures: Vec<Option<Option<u32>>>,
     systems: BTreeMap<u32, System>,
     next_id: u32,
+    /// `m_allParticleSystemList`: the systems in the order each was
+    /// added (`friend_addParticleSystem` ends the constructor, so a slave,
+    /// made in its master's, comes first), which is their update order.
+    order: Vec<u32>,
     pub rng: Rng,
     frame: u32,
     particle_count: usize,
@@ -711,7 +719,8 @@ pub struct ParticleSystems {
     /// `m_particleScale`.
     pub particle_scale: f32,
     /// The objects whose drawables are fully obscured by the local
-    /// player's shroud: systems attached to them make no particles.
+    /// player's shroud: systems attached to the drawables make no
+    /// particles.
     pub obscured: std::collections::HashSet<u32>,
 }
 
@@ -767,6 +776,7 @@ impl ParticleSystems {
             by_name,
             systems: BTreeMap::new(),
             next_id: 0,
+            order: Vec::new(),
             rng: Rng::new(0x5eed_1234_abcd),
             frame: 0,
             particle_count: 0,
@@ -894,6 +904,7 @@ impl ParticleSystems {
                 s.slave = Some(slave_id);
             }
         }
+        self.order.push(id);
         id
     }
 
@@ -1220,18 +1231,29 @@ impl ParticleSystems {
         }
     }
 
+    /// `ParticleSystemManager::update`: `object` gives an attached
+    /// object's transform, and whether the object is fogged or shrouded
+    /// for the local player (`getShroudedStatus(localPlayerIndex) >=
+    /// OBJECTSHROUD_FOGGED`), or `None` once it is gone.
     pub fn update(
         &mut self,
-        object: &dyn Fn(u32) -> Option<Rows>,
+        object: &dyn Fn(u32) -> Option<(Rows, bool)>,
         ground: &dyn Fn(f32, f32) -> f32,
     ) {
         self.frame += 1;
         let frame = self.frame;
-        let ids: Vec<u32> = self.systems.keys().copied().collect();
         let mut new_controlled: Vec<(u64, usize)> = Vec::new();
         let mut slave_particles: Vec<(u32, ParticleInfo, u64)> = Vec::new();
         let mut destroy: Vec<u32> = Vec::new();
-        for id in ids {
+        // `ParticleSystemManager::update` walks the list as it grows: a
+        // system made during the pass (a particle's attached system)
+        // updates in it too, after the others.
+        let systems = &self.systems;
+        self.order.retain(|id| systems.contains_key(id));
+        let mut next = 0;
+        while next < self.order.len() {
+            let id = self.order[next];
+            next += 1;
             let Some(mut s) = self.systems.remove(&id) else {
                 continue;
             };
@@ -1245,9 +1267,18 @@ impl ParticleSystems {
                     break 'update true;
                 }
                 let mut parent = None;
-                if let Attach::Object(o) = s.attach {
+                // `ParticleSystem::update`: a system on a drawable stops
+                // while the drawable is fully obscured by the shroud; one
+                // on an object, while the object is fogged or shrouded
+                // for the local player (off the map it always is).
+                let mut shrouded = false;
+                if let Attach::Object(o) | Attach::Drawable(o) = s.attach {
                     match object(o) {
-                        Some(rows) => {
+                        Some((rows, object_shrouded)) => {
+                            shrouded = match s.attach {
+                                Attach::Drawable(_) => self.obscured.contains(&o),
+                                _ => object_shrouded,
+                            };
                             s.last_pos = s.pos;
                             s.pos = [rows[0][3], rows[1][3], rows[2][3]];
                             parent = Some(rows);
@@ -1281,8 +1312,6 @@ impl ParticleSystems {
                         s.pos = c;
                     }
                 }
-                // `getFullyObscuredByShroud` of the drawable followed.
-                let shrouded = matches!(s.attach, Attach::Object(o) if self.obscured.contains(&o));
                 if !s.destroyed
                     && (s.forever || s.lifetime_left > 0)
                     && !s.stopped
@@ -1794,14 +1823,35 @@ End\r
         parse_templates(INI, &mut templates);
         let mut systems = ParticleSystems::new(templates);
         let id = systems.create(0);
-        systems.attach(id, Attach::Object(5));
-        let at = |_: u32| Some(IDENTITY);
+        systems.attach(id, Attach::Drawable(5));
+        let at = |_: u32| Some((IDENTITY, false));
         let flat = |_: f32, _: f32| 0.0;
         systems.obscured.insert(5);
         systems.update(&at, &flat);
         assert_eq!(systems.particle_count(), 0);
         systems.obscured.clear();
         systems.update(&at, &flat);
+        assert_eq!(systems.particle_count(), 3);
+    }
+    /// `ParticleSystem::update`: a system on an object checks the
+    /// object's own shroud status, not its drawable's; debris flung off
+    /// the map (no partition cells, so shrouded) stops making particles,
+    /// whatever the drawable shows.
+    #[test]
+    fn a_system_on_a_shrouded_object_makes_no_particles() {
+        let mut templates = Vec::new();
+        parse_templates(INI, &mut templates);
+        let mut systems = ParticleSystems::new(templates);
+        let id = systems.create(0);
+        systems.attach(id, Attach::Object(5));
+        let off_map = |_: u32| Some((IDENTITY, true));
+        let flat = |_: f32, _: f32| 0.0;
+        systems.update(&off_map, &flat);
+        assert_eq!(systems.particle_count(), 0);
+        // The drawable's state does not matter to an object's system.
+        systems.obscured.insert(5);
+        let on_map = |_: u32| Some((IDENTITY, false));
+        systems.update(&on_map, &flat);
         assert_eq!(systems.particle_count(), 3);
     }
 }

@@ -1185,7 +1185,7 @@ impl Effects {
                         let pair = [&t.debris_name_left, &t.debris_name_right].map(|name| {
                             let template = self.particles.find(name)?;
                             let sys = self.particles.create(template);
-                            self.particles.attach(sys, Attach::Object(o.id));
+                            self.particles.attach(sys, Attach::Drawable(o.id));
                             self.particles.set_stopped(sys, true);
                             Some(sys)
                         });
@@ -1457,11 +1457,15 @@ impl Effects {
         }
         self.particles
             .resolve_textures(&mut |name| library.texture(fs, name));
+        let player = self.local_player;
         self.particles.update(
             &|id| {
                 list.find(id)
                     .filter(|&i| list.objects[i].status & OBJECT_STATUS_DESTROYED == 0)
-                    .map(|i| object_rows(list, i))
+                    .map(|i| {
+                        let shrouded = crate::fog::fogged_or_worse(list, ctx, i, player);
+                        (object_rows(list, i), shrouded)
+                    })
             },
             &|x, y| ctx.terrain.map_or(0.0, |t| t.ground_height(x, y)),
         );
@@ -1778,7 +1782,8 @@ impl Effects {
             };
             self.particles.set_position(sys, pos);
             self.particles.rotate_local(sys, 2, rotation);
-            self.particles.attach(sys, Attach::Object(o.id));
+            // `W3DModelDraw` attaches them to its drawable.
+            self.particles.attach(sys, Attach::Drawable(o.id));
             systems.push(sys);
         }
         self.bones = bones;
