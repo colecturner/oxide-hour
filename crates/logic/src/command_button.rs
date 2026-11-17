@@ -389,8 +389,13 @@ pub fn do_command_button_at_position(
 }
 
 /// `CommandButton::isValidToUseOn` with no target, by script: for an
-/// upgrade, an object with a queue with no upgrade in it, that the upgrade
-/// would change and that does not have it. A button that needs a target
+/// upgrade, an object with an empty production queue, that the upgrade
+/// would change and that does not have it. The source refuses an object
+/// whose queue holds an entry with `getProductionUpgrade() != NULL`, but
+/// `ProductionEntry` keeps `m_objectToProduce` and `m_upgradeToResearch`
+/// in one union, so a unit in production fails the test as well
+/// (retail 1.04 tests the shared slot at entry+8, rng build 0x54085b). A
+/// button that needs a target
 /// cannot be used without one; otherwise `ActionManager::canDoSpecialPower`
 /// must accept its special power, and a button with no power cannot be used.
 pub(crate) fn is_valid_to_use(
@@ -405,7 +410,7 @@ pub(crate) fn is_valid_to_use(
         let Some(queue) = crate::production::production(list, ctx, object) else {
             return Ok(false);
         };
-        if queue.queue.iter().any(|entry| entry.upgrade.is_some()) {
+        if !queue.queue.is_empty() {
             return Ok(false);
         }
         let mask = template_mask(&ctx.upgrades.templates[upgrade]);

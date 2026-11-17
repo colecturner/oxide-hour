@@ -226,6 +226,44 @@ Object UpgradeAlreadyDone
   GeometryMinorRadius = 10
   GeometryHeight = 10
 End
+Object Recruit
+  KindOf = INFANTRY
+  BuildCost = 50
+  BuildTime = 10.0
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 4
+  GeometryHeight = 8
+End
+CommandButton Command_Recruit
+  Command = UNIT_BUILD
+  Object = Recruit
+End
+CommandSet BusySet
+  1 = Command_Armor
+  2 = Command_Recruit
+End
+Object UpgradeBusy
+  KindOf = STRUCTURE IMMOBILE
+  CommandSet = BusySet
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Behavior = ProductionUpdate ModuleTag_Production
+    MaxQueueEntries = 9
+  End
+  Behavior = ArmorUpgrade ModuleTag_Armor
+    TriggeredBy = Upgrade_Armor
+  End
+  Geometry = BOX
+  GeometryMajorRadius = 10
+  GeometryMinorRadius = 10
+  GeometryHeight = 10
+End
 Object UpgradeUnaffected
   KindOf = STRUCTURE IMMOBILE
   CommandSet = UpgradeSet
@@ -615,6 +653,49 @@ fn the_upgrade_branch_keeps_its_queue_and_effect_checks() {
         assert!(queue(unaffected).is_empty());
         assert_eq!(list.objects[unaffected].upgrades_completed & mask, 0);
         assert_eq!(ctx.players.players[player].money, 900);
+    });
+}
+
+#[test]
+fn a_unit_in_production_makes_an_upgrade_button_invalid() {
+    // `ProductionEntry` keeps `m_objectToProduce` and `m_upgradeToResearch`
+    // in one union, so `isValidToUseOn`'s `getProductionUpgrade() != NULL`
+    // also refuses an object building a unit (ShockWave z6, frame 25209:
+    // retail skips two war factories and a barracks, so 50% of the
+    // remaining twelve never reaches the propaganda center).
+    let scripts = script_list(vec![partial_use(b"Command_Armor")]);
+    with_game(scripts, |list, ctx, player, team| {
+        ctx.players.players[player].money = 1000;
+        let busy = spawn(list, ctx, team, b"UpgradeBusy", [100.0, 100.0, 0.0]);
+        let idle = spawn(list, ctx, team, b"UpgradePending", [130.0, 100.0, 0.0]);
+        let recruit = ctx
+            .commands
+            .find_button(b"Command_Recruit")
+            .expect("the recruit button");
+        do_command_button(list, ctx, busy, recruit, CommandSource::Player)
+            .expect("a unit is queued");
+        let queue = |list: &ObjectList, ctx: &NewObjectContext<'_>, object| {
+            production(list, ctx, object).unwrap().queue.clone()
+        };
+        assert_eq!(queue(list, ctx, busy).len(), 1);
+        assert_eq!(queue(list, ctx, busy)[0].upgrade, None);
+        assert_eq!(ctx.players.players[player].money, 950);
+
+        update_objects(list, ctx).expect("the partial use runs");
+
+        let upgrade = ctx
+            .upgrades
+            .templates
+            .iter()
+            .position(|upgrade| upgrade.name == b"Upgrade_Armor")
+            .expect("Upgrade_Armor");
+        let busy_queue = queue(list, ctx, busy);
+        assert_eq!(busy_queue.len(), 1);
+        assert_eq!(busy_queue[0].upgrade, None);
+        let idle_queue = queue(list, ctx, idle);
+        assert_eq!(idle_queue.len(), 1);
+        assert_eq!(idle_queue[0].upgrade, Some(upgrade));
+        assert_eq!(ctx.players.players[player].money, 850);
     });
 }
 
