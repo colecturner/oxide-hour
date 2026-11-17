@@ -9,6 +9,7 @@ use iron_dunes_core::random::Random;
 use iron_dunes_data::module::{CommandButtonHuntUpdateModuleData, ModuleData};
 use iron_dunes_data::GameData;
 use iron_dunes_formats::ini::LoadType;
+use iron_dunes_logic::ai::hunt::ai_hunt;
 use iron_dunes_logic::ai_player::new_map;
 use iron_dunes_logic::body::BodyGlobals;
 use iron_dunes_logic::command_button::hunt_update;
@@ -1030,6 +1031,85 @@ fn a_special_power_hunt_prefers_a_priority_target_over_a_nearer_one() {
         let ability = ability_state(list, hunter);
         assert_eq!(ability.target, list.objects[priority].id);
         assert_ne!(ability.target, list.objects[nearest].id);
+    });
+}
+
+/// `AI::findClosestEnemy` raises a target's priority to its riders' only
+/// through `getContain()`, which is null for an object with no contain
+/// module (ea-AI.cpp:694): nothing pointed at it counts as its rider, and
+/// the port does not walk the object list looking for some. An AI hunt
+/// with an attack priority set takes the far high-priority enemy over the
+/// near low one, even with a stray high-priority object naming the near one
+/// as its container.
+#[test]
+fn a_priority_hunt_finds_no_riders_in_an_object_that_cannot_contain() {
+    with_game(|list, ctx, human, computer, _neutral| {
+        let human_team = ctx.players.players[human].default_team.unwrap();
+        let computer_team = ctx.players.players[computer].default_team.unwrap();
+        let low = template(ctx, b"AbilityHunter");
+        let high = template(ctx, b"Hunter");
+        let empty = AttackPriorityInfo {
+            name: Vec::new(),
+            default_priority: 1,
+            priorities: HashMap::new(),
+        };
+        let mut priorities = HashMap::new();
+        priorities.insert(low, 1);
+        priorities.insert(high, 10);
+        let mut scripts = ScriptEngine::default();
+        scripts.attack_infos = vec![
+            empty,
+            AttackPriorityInfo {
+                name: b"PRIORITY".to_vec(),
+                default_priority: 1,
+                priorities,
+            },
+        ];
+        list.scripts = Some(Box::new(scripts));
+        let hunter = spawn(list, ctx, b"Hunter", human_team, [100.0, 100.0, 0.0]);
+        let nearest = spawn(
+            list,
+            ctx,
+            b"AbilityHunter",
+            computer_team,
+            [130.0, 100.0, 0.0],
+        );
+        let priority = spawn(list, ctx, b"Hunter", computer_team, [180.0, 100.0, 0.0]);
+        // A high-priority object far out of range that names the nearer
+        // enemy as its container, which that enemy cannot be.
+        let stray = spawn(list, ctx, b"Hunter", computer_team, [4000.0, 4000.0, 0.0]);
+        list.set_contained_by(stray, Some(nearest));
+        pathfind::new_map(list, ctx);
+        partition::update(list, ctx).unwrap();
+        let ai = list.objects[hunter]
+            .modules
+            .iter()
+            .rposition(|m| matches!(m.state, ModuleState::Ai(_)))
+            .expect("an AI module");
+        let ModuleState::Ai(state) = &mut list.objects[hunter].modules[ai].state else {
+            unreachable!("an AI module");
+        };
+        state.attack_info = Some(1);
+        ai_hunt(list, ctx, hunter, ai, CommandSource::Script).unwrap();
+        let hunt_goal = |list: &ObjectList| match &ai_state(list, hunter)
+            .machine
+            .as_ref()
+            .expect("a machine")
+            .state
+        {
+            AiStateId::Hunt(hunt) => hunt.goal,
+            other => panic!("not hunting: {other:?}"),
+        };
+        // The hunt's first scan comes within its scan rate.
+        for _ in 0..SCAN_RATE {
+            if hunt_goal(list) != INVALID_ID {
+                break;
+            }
+            ctx.frame += 1;
+            iron_dunes_logic::frame::update_sleepy_modules(list, ctx).unwrap();
+        }
+        assert_eq!(hunt_goal(list), list.objects[priority].id);
+        assert_ne!(hunt_goal(list), list.objects[nearest].id);
     });
 }
 

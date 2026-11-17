@@ -1403,28 +1403,32 @@ pub(crate) fn rider_list(
 ) -> Vec<usize> {
     let o = &list.objects[member];
     let nuggets = &ctx.things.templates[o.template].behavior_modules;
-    if let Some(module) = o.modules.iter().find(|m| match m.kind {
+    // `Object::getContain()` is null without a contain module: nothing
+    // rides it, and callers (`AI::findClosestEnemy`'s priority loop among
+    // them) skip it rather than scan the object list.
+    let Some(module) = o.modules.iter().find(|m| match m.kind {
         ModuleKind::Behavior(i) => nuggets[i].name.ends_with(b"Contain"),
         _ => false,
-    }) {
-        match &module.state {
-            ModuleState::Overlord(contain) => {
-                // `OverlordContain::getRedirectedContain`: a portable structure
-                // turns redirection on, and its own contain answers for the
-                // overlord if it has one.
-                if contain.redirection_activated {
-                    if let Some(&first) = contain.contained.first() {
-                        if crate::contain::has_contain(list, ctx, first) {
-                            return rider_list(list, ctx, first);
-                        }
+    }) else {
+        return Vec::new();
+    };
+    match &module.state {
+        ModuleState::Overlord(contain) => {
+            // `OverlordContain::getRedirectedContain`: a portable structure
+            // turns redirection on, and its own contain answers for the
+            // overlord if it has one.
+            if contain.redirection_activated {
+                if let Some(&first) = contain.contained.first() {
+                    if crate::contain::has_contain(list, ctx, first) {
+                        return rider_list(list, ctx, first);
                     }
                 }
-                return contain.contained.clone();
             }
-            ModuleState::Transport(contain) => return contain.contained.clone(),
-            ModuleState::Garrison(state) => return state.contain.contained.clone(),
-            _ => {}
+            return contain.contained.clone();
         }
+        ModuleState::Transport(contain) => return contain.contained.clone(),
+        ModuleState::Garrison(state) => return state.contain.contained.clone(),
+        _ => {}
     }
     // `TunnelContain::getContainedItemsList` and `CaveContain`'s override use
     // the shared tracker, not the contain module's own list.
