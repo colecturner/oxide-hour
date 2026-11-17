@@ -1908,10 +1908,32 @@ fn create_object_die(
         return Ok(());
     }
     let o = &list.objects[object];
+    let made_has_body = list.objects[made].body.is_some();
     if let Some(ModuleState::ActiveBody(body)) = o.body.map(|m| &o.modules[m].state) {
+        let subdual = body.current_subdual_damage;
         let amount = body.max_health - body.prev_health;
         let source = list.find(body.last_damage_source);
-        if amount > 0.0 {
+        // First the subdual damage, as `SUBDUAL_UNRESISTABLE` from no
+        // source: a sneak attack start that dies subdued makes a tunnel
+        // that is subdued as it appears.
+        if made_has_body && subdual > 0.0 {
+            let info = DamageInfo {
+                damage_type: DAMAGE_TYPE_NAMES
+                    .iter()
+                    .position(|n| *n == "SUBDUAL_UNRESISTABLE")
+                    .expect("a damage type"),
+                death_type: DEATH_NAMES
+                    .iter()
+                    .position(|n| *n == "NORMAL")
+                    .expect("a death type"),
+                source: None,
+                amount: subdual,
+                kill: false,
+                status_type: 0,
+            };
+            body::attempt_damage(list, ctx, made, &info)?;
+        }
+        if made_has_body && amount > 0.0 {
             let info = DamageInfo {
                 damage_type: DAMAGE_TYPE_NAMES
                     .iter()
