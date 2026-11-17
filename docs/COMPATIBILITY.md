@@ -10888,6 +10888,24 @@ validation are not ported.
      frames match). Test
      `partition::tests::a_search_inside_a_filter_hides_what_it_met_from_the_outer_one`.
 
+389. A unit in production makes an upgrade button invalid to use.
+     `CommandButton::isValidToUseOn` refuses an object whose
+     production queue holds an entry with
+     `getProductionUpgrade() != NULL`. `ProductionEntry` keeps
+     `m_objectToProduce` and `m_upgradeToResearch` in one union, so
+     the test is true for a unit entry too, and retail 1.04 refuses
+     any object with anything in its queue (rng build 0x54085b tests
+     the shared slot at entry+8). The port tested only upgrade
+     entries. In ShockWave sw14craft z6 at frame 25209 a
+     `TEAM_PARTIAL_USE_COMMANDBUTTON` at 50% of
+     Command_UpgradeEMPMines found 12 valid members in retail (two war
+     factories and a barracks were building units) and chose six; the
+     port found 15, chose seven, reached the propaganda center and
+     placed its EMP mines at 25509. The hooked retail build logged both
+     the validity answers and the six doCommandButton calls. z6 (first
+     mismatch 25509) and sw12craft x2 (24898) now match retail to the
+     end.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from
