@@ -348,8 +348,9 @@ changes network timing and recovery: it sets the run-ahead from measured round t
 (on a LAN of two a command takes about 130 ms instead of 230 ms, and about
 170-220 ms with four to eight players), slows only the peer that is ahead, starts the game faster, shows the
 disconnect screen sooner, lets a player whose viewer died rejoin (survivors
-resend to a rejoined packet router), and does not report a false desync when
-a player leaves or quits on a CRC frame.
+resend to a rejoined packet router), does not report a false desync when
+a player leaves or quits on a CRC frame, and has the packet router pass a
+quit on, so a player the quitter cannot reach does not wait for it forever.
 [Playing with a friend](#playing-with-a-friend) walks through a game on a
 home network.
 

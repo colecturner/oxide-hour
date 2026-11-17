@@ -2153,6 +2153,25 @@ impl DisconnectManager {
                 // frame; retail sends 0 there and drops the player now.
                 let slot = u32::from(*disconnect_slot);
                 if cm.profile.is_enhanced() && msg.player_id == slot && *disconnect_frame != 0 {
+                    // Port addition: the packet router passes a quit on,
+                    // so a player the quitter cannot reach straight (who
+                    // would wait on its frames, with nobody to time it out)
+                    // learns of it too. A second copy changes nothing.
+                    if cm.local_slot == cm.packet_router_slot {
+                        let others = !(bit(cm.local_slot) | bit(slot));
+                        let shared = msg.clone().shared();
+                        for other in 0..MAX_SLOTS as u32 {
+                            if others & bit(other) != 0 && cm.live_connection(other) {
+                                if let Some(connection) = cm.connections[other as usize].as_mut() {
+                                    connection.send_net_command_msg(
+                                        &shared,
+                                        bit(other),
+                                        &mut cm.ids,
+                                    );
+                                }
+                            }
+                        }
+                    }
                     cm.defer_leave(slot, *disconnect_frame);
                 } else {
                     self.disconnect_player(i32::from(*disconnect_slot), cm);
@@ -3255,6 +3274,37 @@ mod tests {
             survivor.process_net_command(&mut node);
             assert_eq!(to_router(&survivor).map(|r| r & bit(1)), Some(bit(1)));
             assert!(survivor.disconnect.allowed_to_continue());
+        }
+    }
+
+    #[test]
+    fn an_enhanced_router_passes_a_quit_on() {
+        // Slot 2 quits after frame 150; slot 1 may not hear it straight.
+        for (profile, passed) in [(NetProfile::Enhanced, 1), (NetProfile::Retail, 0)] {
+            let mut router = ConnectionManager::new(NetworkTiming::RETAIL);
+            router.core.parse_user_list(&game_info(&[0, 1, 2]), 0);
+            router.core.set_profile(profile);
+            router.set_clock(100, 10_000);
+            let mut msg = NetCommandMsg::new(NetCommandBody::DisconnectPlayer {
+                disconnect_slot: 2,
+                disconnect_frame: 150,
+            });
+            msg.player_id = 2;
+            msg.id = 900;
+            let mut node = NetCommandRef::new(msg.shared());
+            node.relay = bit(0);
+            router.process_net_command(&mut node);
+            let to_slot1 = router.core.connections[1]
+                .as_ref()
+                .unwrap()
+                .queue()
+                .iter()
+                .filter(|n| {
+                    n.command.player_id == 2
+                        && n.command.command_type() == NetCommandType::DisconnectPlayer
+                })
+                .count();
+            assert_eq!(to_slot1, passed, "{profile:?}");
         }
     }
 

@@ -778,7 +778,8 @@ bike that refuses new riders, an Overlord rider's fire point at x87
 precision, a Chinook-AI carrier that idles its rider first, rider lookups through the rider
 index (which also fixed a large slowdown and a snapshot-load bug), and LAN
 stages 3-6 with two
-false-desync fixes on leaving and quitting. The client gained the
+false-desync fixes on leaving and quitting and a quit the packet router
+passes on. The client gained the
 superweapon and aircraft-crash effects, streak trails, jet contrails, status
 icons, supply boxes, retail's particle visibility rule, and the headless
 retail screenshot comparison, and it now creates an object's particle
