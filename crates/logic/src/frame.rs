@@ -793,7 +793,10 @@ pub fn check_disabled_status(
     ctx: &mut NewObjectContext<'_>,
 ) -> io::Result<()> {
     let now = ctx.frame;
-    for object in 0..list.objects.len() {
+    // `processDestroyList` clears an emptied slot's mask, so the slots in
+    // use are every slot that can pass the test.
+    let slots: Vec<usize> = list.slots().collect();
+    for object in slots {
         if list.objects[object].disabled_mask == 0 {
             continue;
         }
