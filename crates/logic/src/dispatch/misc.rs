@@ -112,6 +112,15 @@ pub struct NetworkCrc {
     pub slot_names: [Vec<u16>; iron_dunes_formats::game_info::MAX_SLOTS],
     /// `TheNetwork->isPlayerConnected(slot)` for each slot.
     pub slot_connected: [bool; iron_dunes_formats::game_info::MAX_SLOTS],
+    /// Not in retail: the slots whose missing CRC this frame is excused,
+    /// set by the driver before the frame from the network (under the
+    /// Enhanced profile, a player quitting whose last counted frame is at
+    /// or before this one; always empty under Retail). Such a player still
+    /// counts as connected here but left before its logic computed the CRC
+    /// that executes here, so retail's "Not enough CRCs!" would report a
+    /// mismatch nobody has. A CRC missing from any other connected slot is
+    /// still a mismatch, as in retail.
+    pub slot_crc_excused: [bool; iron_dunes_formats::game_info::MAX_SLOTS],
     /// `TheNetwork->sawCRCMismatch()`. The validation sets it, and the
     /// driver forwards it with `setSawCRCMismatch`; once set, retail stops
     /// validating (`GameLogic.cpp:2555`).
@@ -127,6 +136,9 @@ pub struct NetworkCrc {
     cached: std::collections::BTreeMap<i32, u32>,
     /// `m_shouldValidateCRCs`.
     should_validate: bool,
+    /// Not in retail: the slots whose CRC is in [`Self::cached`], for
+    /// [`Self::slot_crc_excused`].
+    cached_slots: [bool; iron_dunes_formats::game_info::MAX_SLOTS],
 }
 
 /// One `processCommandList` CRC validation.
@@ -147,6 +159,16 @@ impl NetworkCrc {
     pub(crate) fn begin_command_list(&mut self) {
         self.cached.clear();
         self.should_validate = false;
+        self.cached_slots = [false; iron_dunes_formats::game_info::MAX_SLOTS];
+    }
+
+    /// Not in retail: every connected slot without a CRC this frame is
+    /// excused ([`Self::slot_crc_excused`]), and there is at least one.
+    fn missing_crcs_excused(&self) -> bool {
+        let mut missing = (0..self.slot_connected.len())
+            .filter(|&slot| self.slot_connected[slot] && !self.cached_slots[slot])
+            .peekable();
+        missing.peek().is_some() && missing.all(|slot| self.slot_crc_excused[slot])
     }
 
     /// The end of `processCommandList` (`GameLogic.cpp:2555-2603`): once
@@ -158,7 +180,7 @@ impl NetworkCrc {
         }
         let num_players = self.slot_connected.iter().filter(|&&c| c).count();
         let mut mismatch = false;
-        if self.cached.len() < num_players {
+        if self.cached.len() < num_players && !self.missing_crcs_excused() {
             // "Not enough CRCs!"
             mismatch = true;
         } else {
@@ -226,6 +248,7 @@ pub(crate) fn handle_network_crc_message(
         net.should_validate = true;
     }
     net.cached.insert(msg.player, *value as u32);
+    net.cached_slots[slot] = true;
     Ok(())
 }
 
@@ -358,5 +381,63 @@ pub fn handle(
             "MSG_CLEAR_GAME_DATA (27): GameLogic::clearGameData is not ported",
         )),
         _ => Ok(false),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::NetworkCrc;
+
+    /// Three connected players (slots 0-2), CRCs in from slots 0 and 1
+    /// (slot 2's is missing); `excused` are the slots the network excuses.
+    fn two_of_three(crc: u32, other: u32, excused: &[usize]) -> NetworkCrc {
+        let mut net = NetworkCrc::default();
+        net.slot_connected[..3].fill(true);
+        for &slot in excused {
+            net.slot_crc_excused[slot] = true;
+        }
+        net.should_validate = true;
+        net.cached.insert(0, crc);
+        net.cached.insert(1, other);
+        net.cached_slots[..2].fill(true);
+        net
+    }
+
+    /// A connected player's CRC is missing and nobody is leaving: "Not
+    /// enough CRCs!" (as under Retail, whose network never excuses one).
+    #[test]
+    fn a_missing_crc_from_a_player_not_leaving_is_a_mismatch() {
+        let mut net = two_of_three(0x1234, 0x1234, &[]);
+        net.validate(944);
+        assert!(net.saw_crc_mismatch);
+        assert_eq!(net.mismatch.as_ref().map(|c| c.num_players), Some(3));
+    }
+
+    /// Another player's excuse does not cover a missing CRC.
+    #[test]
+    fn an_excuse_covers_only_its_own_slot() {
+        let mut net = two_of_three(0x1234, 0x1234, &[1]);
+        net.validate(944);
+        assert!(net.saw_crc_mismatch);
+    }
+
+    /// The missing CRC is a quitter's, excused on its last counted frame:
+    /// the CRCs in are compared, and they agree.
+    #[test]
+    fn a_quitters_missing_crc_is_excused() {
+        let mut net = two_of_three(0x1234, 0x1234, &[2]);
+        net.validate(944);
+        assert!(!net.saw_crc_mismatch);
+        let check = net.last_check.expect("validated");
+        assert!(!check.mismatch);
+        assert_eq!(check.crcs, [(0, 0x1234), (1, 0x1234)]);
+    }
+
+    /// With the quitter excused, two different values still mismatch.
+    #[test]
+    fn an_excused_quitter_does_not_hide_different_crcs() {
+        let mut net = two_of_three(0x1234, 0x5678, &[2]);
+        net.validate(944);
+        assert!(net.saw_crc_mismatch);
     }
 }

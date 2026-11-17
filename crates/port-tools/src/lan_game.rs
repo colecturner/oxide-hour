@@ -48,6 +48,11 @@
 //!
 //! - `LanGameStart::net_profile` (negotiated in the lobby) picks the
 //!   network's `NetProfile`; `Retail` is retail's exact behaviour.
+//! - Under `Enhanced` a quitting player's missing CRC on or after its last
+//!   counted frame is no CRC mismatch (`Network::crc_excused_slots`, into
+//!   `NetworkCrc::slot_crc_excused`): it left before computing that CRC,
+//!   and retail's "Not enough CRCs!" would report a desync nobody has. Any
+//!   other missing CRC is still a mismatch.
 //! - With `CAP_REJOIN` negotiated, the game serves rejoins on TCP at the
 //!   game address and records the execution frame of every CRC it sends;
 //!   [`rejoin_lan_game_with`] is the returning side.
@@ -1119,6 +1124,8 @@ where
                 net_crc.slot_names[slot] = network.player_name(slot as u32);
                 net_crc.slot_connected[slot] = network.is_player_connected(slot as u32);
             }
+            // Enhanced: a quitter's missing CRC on its last frame.
+            net_crc.slot_crc_excused = network.crc_excused_slots(logic_frame);
             if catch_up.is_some() {
                 // Re-simulating: the network is not in game yet, but we
                 // were, as the survivor saw us.

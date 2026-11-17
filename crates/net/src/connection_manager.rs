@@ -1449,6 +1449,12 @@ impl ConnectionCore {
         }
     }
 
+    /// Port addition: the last frame a quitting player's `DisconnectPlayer`
+    /// named ([`ConnectionCore::defer_leave`]), while its leave is pending.
+    pub fn deferred_leave_frame(&self, slot: u32) -> Option<u32> {
+        self.deferred_leave.get(slot as usize).copied().flatten()
+    }
+
     /// Port addition: the deferred leaves due on this logic frame (the
     /// frame after the player's last).
     fn due_deferred_leaves(&self) -> Vec<u32> {

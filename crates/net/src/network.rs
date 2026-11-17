@@ -839,6 +839,28 @@ impl Network {
         self.conn_mgr.core().get_num_players()
     }
 
+    /// Not in retail ([`NetProfile::Enhanced`] only): the slots whose
+    /// missing CRC on logic frame `frame` is no mismatch, for the logic's
+    /// check (`NetworkCrc::slot_crc_excused`). Those are players quitting
+    /// from the disconnect screen whose last counted frame (named in their
+    /// `DisconnectPlayer`) is at or before `frame`: they still count as
+    /// connected through it, but never sent the CRC of a frame their logic
+    /// had not run, and after a run-ahead drop the others' CRC of it
+    /// executes on that last frame ([`Network::quit_game`]). Every other
+    /// missing CRC stays a mismatch. Retail: none.
+    pub fn crc_excused_slots(&self, frame: u32) -> [bool; MAX_SLOTS] {
+        let mut excused = [false; MAX_SLOTS];
+        if self.profile.is_enhanced() {
+            let core = self.conn_mgr.core();
+            for (slot, excused) in excused.iter_mut().enumerate() {
+                *excused = core
+                    .deferred_leave_frame(slot as u32)
+                    .is_some_and(|last| last <= frame);
+            }
+        }
+        excused
+    }
+
     /// `isPlayerConnected`.
     pub fn is_player_connected(&self, player_id: u32) -> bool {
         if player_id == self.local_player_id() {
@@ -1153,6 +1175,67 @@ mod tests {
         assert!(sent.is_empty());
         assert_eq!(net.local_status(), NetLocalStatus::Leaving);
         assert_eq!(net.last_frame_completed, 944);
+    }
+
+    /// An Enhanced quit from the disconnect screen while held on CRC frame
+    /// 900 (its update ran, its logic did not): the quitter counts as
+    /// connected through its execution frame 944, the last it names, and
+    /// never sends the CRC of 900. A peer that plays on sends its CRC of
+    /// 900 on 901's update; after a run-ahead drop to 43 that executes on
+    /// `max(901 + 43, 944) = 944` too. So frame 944 has a connected
+    /// player's CRC missing, which retail's "Not enough CRCs!" takes for a
+    /// mismatch; under Enhanced the survivors excuse the quitter's on 944
+    /// ([`Network::crc_excused_slots`]). The quit cannot be held until
+    /// that CRC is out, as a graceful exit's leave is: the disconnect
+    /// screen's quit comes while the game waits on the frame, so its logic
+    /// may never run it.
+    #[test]
+    fn an_enhanced_quit_held_on_a_crc_frame_counts_past_its_last_crc() {
+        let update = |net: &mut Network, frame: u32, mut local: Vec<GameMessage>| {
+            net.set_clock(
+                frame,
+                Duration::from_millis(10_000 + 33 * u64::from(frame - 900)),
+            );
+            local.push(GameMessage::new(MSG_FRAME_TICK));
+            net.get_commands_from_command_list(&mut local);
+        };
+        let mut quitter = in_game_before_crc_frame(NetProfile::Enhanced);
+        update(&mut quitter, 900, Vec::new());
+        quitter.quit_game();
+        assert!(quitter.take_sent_log().is_empty());
+        assert_eq!(quitter.conn_mgr.core().last_frame_ticked(), 944);
+
+        let mut peer = in_game_before_crc_frame(NetProfile::Enhanced);
+        update(&mut peer, 900, Vec::new());
+        peer.conn_mgr.set_run_ahead(43);
+        let mut crc = GameMessage::new(MSG_LOGIC_CRC);
+        crc.arguments.push(ReplayArgument::Integer(0x1234));
+        crc.arguments.push(ReplayArgument::Boolean(false));
+        update(&mut peer, 901, vec![crc]);
+        let sent: Vec<(u32, i32)> = peer
+            .take_sent_log()
+            .iter()
+            .map(|(frame, m)| (*frame, m.message_type))
+            .collect();
+        assert_eq!(sent, [(944, MSG_LOGIC_CRC)]);
+    }
+
+    /// A survivor whose quitter (slot 0) named 944 as its last frame
+    /// excuses its missing CRC on 944 (and on, while still pending), not
+    /// before; nobody else's. Retail never excuses one.
+    #[test]
+    fn a_quitters_missing_crc_is_excused_from_its_last_frame() {
+        for profile in [NetProfile::Enhanced, NetProfile::Retail] {
+            let mut survivor = in_game_before_crc_frame(profile);
+            survivor.conn_mgr.core_mut().defer_leave(0, 944);
+            assert!(!survivor.crc_excused_slots(943)[0]);
+            let excused = survivor.crc_excused_slots(944);
+            assert_eq!(excused[0], profile.is_enhanced(), "{profile:?}");
+            assert!(excused[1..].iter().all(|&e| !e));
+        }
+        // No quit pending: nothing is excused.
+        let survivor = in_game_before_crc_frame(NetProfile::Enhanced);
+        assert!(survivor.crc_excused_slots(944).iter().all(|&e| !e));
     }
 
     #[test]
