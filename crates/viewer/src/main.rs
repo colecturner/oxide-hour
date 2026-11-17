@@ -12,6 +12,7 @@ mod chrome;
 mod context;
 mod context_test;
 mod controlbar;
+mod credits;
 mod cursor;
 mod decals;
 mod diplomacy;

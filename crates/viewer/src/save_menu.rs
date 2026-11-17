@@ -127,6 +127,9 @@ pub struct SaveLoadMenu {
     new_save: String,
     /// A map label's text (`TheGameText->fetch`).
     label: LabelText,
+    /// `SLLT_LOAD_ONLY`: the main menu's `SaveLoad.wnd`, with no new-save
+    /// row and its save button disabled.
+    load_only: bool,
 }
 
 impl SaveLoadMenu {
@@ -155,9 +158,28 @@ impl SaveLoadMenu {
             default_description,
             new_save,
             label: Box::new(label),
+            load_only: false,
         };
         menu.populate();
         menu
+    }
+
+    /// `SaveLoadMenuFullScreenInit`: the main menu's load list
+    /// (`SLLT_LOAD_ONLY`).
+    pub fn open_load_only(
+        layout: Layout,
+        dir: PathBuf,
+        label: impl Fn(&[u8]) -> String + 'static,
+    ) -> Self {
+        let mut menu = Self::open(layout, dir, String::new(), String::new(), label);
+        menu.load_only = true;
+        menu.populate();
+        menu
+    }
+
+    /// The rows before the first save: the new-save row when saving.
+    fn first_save_row(&self) -> usize {
+        usize::from(!self.load_only)
     }
 
     /// `populateSaveGameListbox`: the new-save row, then each save's
@@ -165,7 +187,10 @@ impl SaveLoadMenu {
     /// green and the rest alternating; the first row selected.
     fn populate(&mut self) {
         self.entries = list_saves(&self.dir);
-        let mut items = vec![(self.new_save.clone(), [200, 200, 255, 255])];
+        let mut items = Vec::new();
+        if !self.load_only {
+            items.push((self.new_save.clone(), [200, 200, 255, 255]));
+        }
         for (count, e) in self.entries.iter().enumerate() {
             let i = &e.info;
             let mut shown = String::from_utf16_lossy(&i.description);
@@ -197,11 +222,17 @@ impl SaveLoadMenu {
     fn selected(&self) -> Option<&SaveEntry> {
         let i = self.layout.find("ListboxGames")?;
         let row = self.layout.state[i].selected?;
-        row.checked_sub(1).and_then(|k| self.entries.get(k))
+        row.checked_sub(self.first_save_row())
+            .and_then(|k| self.entries.get(k))
     }
 
-    /// `updateMenuActions`: load and delete need a save selected.
+    /// `updateMenuActions`: no saving when loading only; load and delete
+    /// need a save selected.
     fn update_actions(&mut self) {
+        let load_only = self.load_only;
+        if let Some(s) = self.layout.state_of("ButtonSave") {
+            s.disabled = load_only;
+        }
         let has = self.selected().is_some();
         for name in ["ButtonLoad", "ButtonDelete"] {
             if let Some(s) = self.layout.state_of(name) {
@@ -239,7 +270,7 @@ impl SaveLoadMenu {
         }
         match name {
             "ListboxGames" => {
-                let rows = self.entries.len() + 1;
+                let rows = self.entries.len() + self.first_save_row();
                 if let (Some(row), Some(s)) = (row, self.layout.state_of("ListboxGames")) {
                     if row < rows {
                         s.selected = Some(row);
@@ -248,6 +279,7 @@ impl SaveLoadMenu {
                 self.update_actions();
                 None
             }
+            "ButtonSave" if self.load_only => None,
             "ButtonSave" => {
                 if self.selected().is_some() {
                     self.show(Some(Dialog::Overwrite));

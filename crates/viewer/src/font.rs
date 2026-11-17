@@ -46,6 +46,9 @@ pub struct Face {
     pub ascent: f32,
     /// The capital height, from the baseline up.
     pub cap: f32,
+    /// The cell's height, ascent and descent in whole pixels (GDI's
+    /// `tmHeight`).
+    pub height: f32,
     pub glyphs: HashMap<char, Glyph>,
     /// Kerning by pair.
     pub kerning: HashMap<(char, char), f32>,
@@ -222,6 +225,7 @@ fn build(path: String, bytes: Vec<u8>) -> Option<Atlas> {
             em: px,
             ascent: scaled.ascent().round(),
             cap: px * cap_em,
+            height: scaled.ascent().round() + (-scaled.descent()).round(),
             ..Face::default()
         };
         let chars: Vec<char> = charset().collect();

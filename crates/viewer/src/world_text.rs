@@ -336,7 +336,7 @@ pub fn draw_labels(
 
 /// `getWidth`: the glyphs' whole pixel advances, as `FontCharsClass`
 /// keeps them (no kerning).
-fn cell_width(face: &crate::font::Face, text: &str) -> f32 {
+pub(crate) fn cell_width(face: &crate::font::Face, text: &str) -> f32 {
     text.chars()
         .map(|c| glyph(face, c).map_or(0.0, |g| g.advance.round()))
         .sum()
@@ -348,7 +348,7 @@ fn glyph(face: &crate::font::Face, c: char) -> Option<&crate::font::Glyph> {
 
 /// `Render2DSentenceClass`: each glyph unscaled at whole pixels, the
 /// baseline the font's ascent below the cell's top.
-fn draw_cell(
+pub(crate) fn draw_cell(
     frame: &mut HudFrame,
     (atlas, texture): (&crate::font::Atlas, u32),
     face: &crate::font::Face,

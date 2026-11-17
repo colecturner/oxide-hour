@@ -51,13 +51,12 @@ const OPTIONS_NOT_SHOWN: [&str; 3] = [
 ];
 
 /// The options menu's controls this port does not have, greyed.
-const OPTIONS_UNAVAILABLE: [&str; 11] = [
+const OPTIONS_UNAVAILABLE: [&str; 10] = [
     "SliderGamma",
     "ComboBoxAntiAliasing",
     "CheckLanguageFilter",
     "CheckSendDelay",
     "TextEntryHTTPProxy",
-    "TextEntryFirewallPortOverride",
     "ButtonKeyboardOptions",
     "CheckBoxSaveCamera",
     "CheckBoxUseCamera",
@@ -77,6 +76,18 @@ const OPTIONS_SHELL_ONLY: [&str; 5] = [
     "ComboBoxOnlineIP",
     "ButtonFirewallRefresh",
 ];
+
+/// The firewall port override's entry: `OptionsMenu.wnd` gives it
+/// `NUMERICALONLY` and a `MAXLEN` of 16, the terminator's place among them.
+const FIREWALL_ENTRY: &str = "TextEntryFirewallPortOverride";
+const FIREWALL_ENTRY_CHARS: usize = 15;
+
+/// `OptionPreferences::getFirewallPortOverride`: the preference, 0 when
+/// out of range; `GlobalData`'s 0 without one.
+fn firewall_port_pref(p: &Prefs) -> u16 {
+    p.get("FirewallPortOverride")
+        .map_or(0, |v| u16::try_from(atoi(v)).unwrap_or(0))
+}
 
 /// The options entry that picks between Stock and ShockWave.
 const MOD_BUTTON: &str = "ButtonKeyboardOptions";
@@ -375,6 +386,10 @@ pub struct Menus {
     prefs: Prefs,
     path: Option<PathBuf>,
     defaults: Defaults,
+    /// `GlobalData::m_firewallPortOverride`, and its entry's text while
+    /// the entry has the focus (a click on it).
+    firewall_port_override: u16,
+    firewall_entry: Option<String>,
     /// The settings in force.
     pub settings: Settings,
     /// The screen the menus were last drawn on: the display mode the game
@@ -433,6 +448,8 @@ impl Menus {
             popup: None,
             dragging: None,
             pending_mod: None,
+            firewall_port_override: firewall_port_pref(&prefs),
+            firewall_entry: None,
             prefs,
             path,
             defaults,
@@ -535,11 +552,31 @@ impl Menus {
         }
     }
 
-    /// Typed text, for the save menu's description.
+    /// Typed text, for the save menu's description or the options' port
+    /// entry (digits only, `NUMERICALONLY`).
     pub fn type_text(&mut self, text: &str) {
         if let Some(m) = &mut self.save_menu {
             m.type_text(text);
+            return;
         }
+        if !self.options_open || self.popup.is_some() {
+            return;
+        }
+        let Some(entry) = &mut self.firewall_entry else {
+            return;
+        };
+        for c in text.chars() {
+            match c {
+                '\u{8}' => {
+                    entry.pop();
+                }
+                c if c.is_ascii_digit() && entry.chars().count() < FIREWALL_ENTRY_CHARS => {
+                    entry.push(c);
+                }
+                _ => {}
+            }
+        }
+        self.set_firewall_text();
     }
 
     /// Enter: the save menu's description confirmed.
@@ -736,11 +773,18 @@ impl Menus {
                 s.value = value;
             }
         }
-        // The proxy and port entries hold no text (`GadgetTextEntrySetText`).
-        for name in ["TextEntryHTTPProxy", "TextEntryFirewallPortOverride"] {
-            if let Some(s) = o.state_of(name) {
-                s.text = Some(String::new());
-            }
+        // The proxy entry holds no text; the port entry the override, empty
+        // when 0 (`GadgetTextEntrySetText`).
+        if let Some(s) = o.state_of("TextEntryHTTPProxy") {
+            s.text = Some(String::new());
+        }
+        let port = self.firewall_port_override;
+        if let Some(s) = o.state_of(FIREWALL_ENTRY) {
+            s.text = Some(if port == 0 {
+                String::new()
+            } else {
+                port.to_string()
+            });
         }
         // Where ShockWave is at hand the keyboard options button (which
         // this port greys) is the mod button, showing the mod picked.
@@ -771,6 +815,27 @@ impl Menus {
     fn close_options(&mut self) {
         self.options_open = false;
         self.dragging = None;
+        self.firewall_entry = None;
+    }
+
+    /// The port entry's text, shown with the caret while it has the focus.
+    fn set_firewall_text(&mut self) {
+        let shown = self.firewall_entry.as_ref().map(|t| format!("{t}_"));
+        if let (Some(o), Some(shown)) = (self.options.as_mut(), shown) {
+            if let Some(s) = o.state_of(FIREWALL_ENTRY) {
+                s.text = Some(shown);
+            }
+        }
+    }
+
+    /// The port entry's text as typed (without the caret).
+    fn firewall_text(&self) -> Option<String> {
+        if let Some(t) = &self.firewall_entry {
+            return Some(t.clone());
+        }
+        let o = self.options.as_ref()?;
+        let i = o.find(FIREWALL_ENTRY)?;
+        o.state[i].text.clone()
     }
 
     fn slider(&self, name: &str) -> i32 {
@@ -820,6 +885,16 @@ impl Menus {
             self.defaults.relative_2d,
             sliders,
         );
+        // `saveOptions`' firewall port override: `atoi` of the entry, 0
+        // out of range, written when it changed.
+        if let Some(text) = self.firewall_text() {
+            let port = u16::try_from(atoi(&text)).unwrap_or(0);
+            if port != self.firewall_port_override {
+                self.firewall_port_override = port;
+                self.prefs.set("FirewallPortOverride", port);
+            }
+        }
+        self.firewall_entry = None;
         if let Some(path) = &self.path {
             let written = path
                 .parent()
@@ -1002,6 +1077,28 @@ impl Menus {
     }
 
     fn options_press(&mut self, name: &str) -> Option<Event> {
+        // A click on the port entry gives it the focus; anywhere else
+        // takes it away.
+        if name == FIREWALL_ENTRY {
+            if self.firewall_entry.is_none() {
+                self.firewall_entry = Some(self.firewall_text().unwrap_or_default());
+            }
+            self.set_firewall_text();
+            return None;
+        }
+        if let Some(text) = self.firewall_entry.clone() {
+            if let Some(s) = self
+                .options
+                .as_mut()
+                .and_then(|o| o.state_of(FIREWALL_ENTRY))
+            {
+                s.text = Some(text);
+            }
+        }
+        // Accepting reads the entry as typed, then drops the focus.
+        if name != "ButtonAccept" {
+            self.firewall_entry = None;
+        }
         match name {
             "ButtonBack" => {
                 self.close_options();
@@ -1236,6 +1333,29 @@ mod tests {
             m.options_press("ButtonAccept"),
             Some(Event::Applied(_))
         ));
+    }
+
+    #[test]
+    fn the_firewall_port_entry_takes_digits_and_saves_the_override() {
+        let mut m = Menus::new(None);
+        m.path = None;
+        m.options_open = true;
+        // Typing goes nowhere until the entry has the focus.
+        m.type_text("12");
+        assert_eq!(m.firewall_entry, None);
+        assert_eq!(m.options_press(FIREWALL_ENTRY), None);
+        m.type_text("80a8\u{8}0");
+        assert_eq!(m.firewall_entry.as_deref(), Some("800"));
+        assert!(matches!(
+            m.options_press("ButtonAccept"),
+            Some(Event::Applied(_))
+        ));
+        assert_eq!(m.firewall_port_override, 800);
+        assert_eq!(m.prefs.get("FirewallPortOverride"), Some("800"));
+        // Out of range is 0, as `getFirewallPortOverride` reads it back.
+        let mut p = Prefs::default();
+        p.set("FirewallPortOverride", 70000);
+        assert_eq!(firewall_port_pref(&p), 0);
     }
 
     #[test]

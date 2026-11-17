@@ -7361,6 +7361,18 @@ impl App {
                 }
             }
             Some(crate::setup::Action::Options) => self.menus.open_options(),
+            // The main menu's `SaveLoad.wnd`: the logic thread, waiting in
+            // the shell, resumes the saved game.
+            Some(crate::setup::Action::Load(file)) => match crate::save_play::load(&file) {
+                Ok((start, save)) => {
+                    eprintln!("load: {}", file.display());
+                    *lock(&self.shared.load_request) = Some((start, Box::new(save)));
+                    if let Some(setup) = &mut self.setup {
+                        setup.starting = true;
+                    }
+                }
+                Err(error) => eprintln!("load: {}: {error}", file.display()),
+            },
             None => {}
         }
     }
@@ -8427,8 +8439,13 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
                     let mut shell_audio = InstallPaths::from_env()
                         .ok()
                         .and_then(|paths| ShellAudio::start(&paths, args.audio));
+                    let mut loaded = None;
                     let choice = loop {
                         if lock(&shared.control).quit {
+                            break None;
+                        }
+                        if let Some(load) = lock(&shared.load_request).take() {
+                            loaded = Some(load);
                             break None;
                         }
                         let sounds = std::mem::take(&mut *lock(&shared.shell_sounds));
@@ -8444,6 +8461,25 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
                         audio.finish();
                     }
                     lock(&shared.shell_sounds).clear();
+                    if let Some((start, save)) = loaded {
+                        // `loadGame` from the shell: the saved game's
+                        // start, resumed.
+                        start_game(&mut args, start);
+                        args.resume = Some(save);
+                        match run_chain(&mut args, &shared, &proxy) {
+                            Ok(summary) => played.push(summary),
+                            Err(error) => break Err(error),
+                        }
+                        let mut control = lock(&shared.control);
+                        if control.quit {
+                            drop(control);
+                            break Ok(played.join("\n"));
+                        }
+                        control.leave = false;
+                        control.paused = false;
+                        control.exit = false;
+                        continue;
+                    }
                     let Some(choice) = choice else {
                         break Ok(if played.is_empty() {
                             "left the setup screen".to_owned()

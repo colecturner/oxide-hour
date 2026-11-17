@@ -103,6 +103,8 @@ pub enum Action {
     Quit,
     /// The main menu's options (`TheShell->getOptionsLayout`).
     Options,
+    /// `SaveLoad.wnd`'s load: `TheGameState->loadGame` of this save.
+    Load(std::path::PathBuf),
 }
 
 /// What the map list hides of the options screen beneath it, the slot
@@ -134,6 +136,12 @@ pub enum Screen {
     Challenge,
     /// The multiplayer drop-down and the LAN screens (`lan_shell`).
     Lan(lan_shell::LanScreen),
+    /// The main menu's load and replay drop-down (`MapBorder3`).
+    LoadReplay,
+    /// `SaveLoad.wnd`, its saved games to load.
+    Load,
+    /// `CreditsMenu.wnd`'s scrolling credits.
+    Credits,
 }
 
 /// The main menu's drop-downs, as its transitions know them.
@@ -143,6 +151,7 @@ enum DropDown {
     Single,
     Multi,
     Difficulty,
+    LoadReplay,
 }
 
 /// `TheTransitionHandler->load`: `WindowTransitions.ini`'s groups, and the
@@ -340,6 +349,15 @@ pub struct Setup {
     load_screen: Option<(Layout, String)>,
     /// The LAN lobby and its screens.
     lan: lan_shell::LanShell,
+    /// `SaveLoad.wnd`, and the load list made of it while up.
+    save_load: Option<Layout>,
+    save_menu: Option<crate::save_menu::SaveLoadMenu>,
+    /// `Credits.ini` and `Language.ini`'s fonts, and the roll while up.
+    credits_data: Option<(
+        iron_dunes_data::credits::Credits,
+        iron_dunes_data::language::GlobalLanguage,
+    )>,
+    credits: Option<crate::credits::CreditsRoll>,
 }
 
 /// `MainMenuInit`'s hidden windows: the drop-downs but the main one,
@@ -381,7 +399,7 @@ const MAIN_HIDDEN: [&str; 32] = [
 ];
 
 /// The main menu's entries this port does not have.
-const MAIN_UNAVAILABLE: [&str; 3] = ["ButtonLoadReplay", "ButtonCredits", "ButtonCustomMission"];
+const MAIN_UNAVAILABLE: [&str; 2] = ["ButtonReplay", "ButtonCustomMission"];
 
 /// `PopulatePlayerTemplateComboBox`'s factions: every template with a
 /// starting building whose general is not locked, one per side, named
@@ -491,6 +509,14 @@ impl Setup {
             let mut bytes = Vec::new();
             if matches!(fs.copy(b"Maps\\MapCache.ini", &mut bytes), Ok(Some(_))) {
                 let _ = data.load_ini(&bytes, LoadType::Overwrite, None);
+            }
+            // `CreditsManager::load` and `GlobalLanguage::init`.
+            let language = iron_dunes_data::language::language_file_name("English");
+            for name in [&b"Data\\INI\\Credits.ini"[..], &language] {
+                let mut bytes = Vec::new();
+                if matches!(fs.copy(name, &mut bytes), Ok(Some(_))) {
+                    let _ = data.load_ini(&bytes, LoadType::Overwrite, None);
+                }
             }
             for (key, meta) in &data.map_cache {
                 if !meta.is_multiplayer || meta.num_players < 2 {
@@ -636,6 +662,14 @@ impl Setup {
                 ),
             };
         let transitions = load_transitions(&mut fs, &mut images);
+        let save_load = match (&mut fs, &mut images, &gui_text) {
+            (Some(fs), Some(images), Some(t)) => {
+                Layout::load(fs, images, t, b"Window\\Menus\\SaveLoad.wnd")
+            }
+            _ => None,
+        };
+        let credits_data =
+            (!data.credits.lines.is_empty()).then(|| (data.credits.clone(), data.language.clone()));
         let fixed_seed = (seed != 0).then_some(seed);
         let mut setup = Self {
             maps,
@@ -679,6 +713,10 @@ impl Setup {
             sounds: Vec::new(),
             load_screen: None,
             lan: lan_shell::LanShell::default(),
+            save_load,
+            save_menu: None,
+            credits_data,
+            credits: None,
         };
         setup.init_main();
         setup.init_options();
@@ -991,7 +1029,9 @@ impl Setup {
             let single = matches!(self.screen, Screen::Main { single: true });
             let difficulty = self.screen == Screen::Difficulty;
             main.hide("MapBorder", !single);
-            main.hide("MapBorder2", single || difficulty);
+            let load_replay = self.screen == Screen::LoadReplay;
+            main.hide("MapBorder2", single || difficulty || load_replay);
+            main.hide("MapBorder3", !load_replay);
             main.hide("MapBorder4", !difficulty);
             main.hide("StaticTextSelectDifficulty", !difficulty);
             for name in DIFFICULTY_FACTIONS {
@@ -1010,6 +1050,7 @@ impl Setup {
             Screen::Main { single: true } => Some(DropDown::Single),
             Screen::Difficulty => Some(DropDown::Difficulty),
             Screen::Lan(lan_shell::LanScreen::Multi) => Some(DropDown::Multi),
+            Screen::LoadReplay => Some(DropDown::LoadReplay),
             _ => None,
         }
     }
@@ -1030,6 +1071,7 @@ impl Setup {
             "WinFactionChinaMedium" => ("China", "China"),
             _ => ("Training", "Training"),
         };
+        let credits = self.screen == Screen::Credits;
         let t = &mut self.transitions;
         match (was, now) {
             (Some(DropDown::Main), Some(DropDown::Single)) => {
@@ -1046,6 +1088,25 @@ impl Setup {
                 t.remove("MainMenuSinglePlayerMenu", false);
                 t.reverse("MainMenuSinglePlayerMenuBack");
                 t.set_group("MainMenuDefaultMenu", false);
+            }
+            (Some(DropDown::Main), Some(DropDown::LoadReplay)) => {
+                t.remove("MainMenuDefaultMenu", false);
+                t.reverse("MainMenuDefaultMenuBack");
+                t.set_group("MainMenuLoadReplayMenu", false);
+            }
+            (Some(DropDown::LoadReplay), Some(DropDown::Main)) => {
+                t.remove("MainMenuLoadReplayMenu", false);
+                t.reverse("MainMenuLoadReplayMenuBack");
+                t.set_group("MainMenuDefaultMenu", false);
+            }
+            // `buttonLoad`: the drop-down flashes out as `SaveLoad.wnd`
+            // comes up.
+            (Some(DropDown::LoadReplay), None) => {
+                t.reverse("MainMenuLoadReplayMenuBackTransition");
+            }
+            // `buttonCredits`.
+            (Some(DropDown::Main), None) if credits => {
+                t.reverse("MainMenuDefaultMenu");
             }
             (Some(DropDown::Multi), Some(DropDown::Main)) => {
                 t.remove("MainMenuMultiPlayerMenu", false);
@@ -1073,7 +1134,7 @@ impl Setup {
 
     /// `TheTransitionHandler->update` at the window manager's 30 updates a
     /// second, or once a draw for a scripted run, and the sounds started.
-    fn step_transitions(&mut self) {
+    fn step_transitions(&mut self) -> usize {
         let steps = if self.transitions_per_draw {
             1
         } else {
@@ -1091,6 +1152,7 @@ impl Setup {
             self.sounds
                 .push(ShellSound::Play(sound.as_bytes().to_vec()));
         }
+        steps
     }
 
     /// `ChallengeMenuInit`'s and the callbacks' state of the general
@@ -1389,6 +1451,9 @@ impl Setup {
             Screen::Options => "setup-options",
             Screen::MapSelect => "setup-maps",
             Screen::Lan(_) => "setup-lan",
+            Screen::LoadReplay => "setup-loadreplay",
+            Screen::Load => "setup-load",
+            Screen::Credits => "setup-credits",
         }
     }
 
@@ -1503,7 +1568,9 @@ impl Setup {
 
     fn layout(&self) -> Option<&Layout> {
         match self.screen {
-            Screen::Main { .. } | Screen::Difficulty => self.main.as_ref(),
+            Screen::Main { .. } | Screen::Difficulty | Screen::LoadReplay => self.main.as_ref(),
+            Screen::Load => self.save_menu.as_ref().map(|m| &m.layout),
+            Screen::Credits => None,
             Screen::Options => self.options.as_ref(),
             Screen::MapSelect => self.map_select.as_ref(),
             Screen::Challenge => self.challenge.as_ref(),
@@ -1513,12 +1580,71 @@ impl Setup {
 
     fn layout_mut(&mut self) -> Option<&mut Layout> {
         match self.screen {
-            Screen::Main { .. } | Screen::Difficulty => self.main.as_mut(),
+            Screen::Main { .. } | Screen::Difficulty | Screen::LoadReplay => self.main.as_mut(),
+            Screen::Load => self.save_menu.as_mut().map(|m| &mut m.layout),
+            Screen::Credits => None,
             Screen::Options => self.options.as_mut(),
             Screen::MapSelect => self.map_select.as_mut(),
             Screen::Challenge => self.challenge.as_mut(),
             Screen::Lan(s) => self.lan_layout_mut(s),
         }
+    }
+
+    /// `buttonLoad`: `SaveLoad.wnd` (`SaveLoadMenuFullScreenInit`) lists
+    /// the saves to load.
+    fn open_load(&mut self) {
+        let (Some(layout), Some(dir)) = (&self.save_load, crate::save_menu::save_directory())
+        else {
+            return;
+        };
+        let text = self.text.clone();
+        let label = move |l: &[u8]| match &text {
+            Some(t) => t.fetch_shown(l),
+            None => String::from_utf8_lossy(l).into_owned(),
+        };
+        self.save_menu = Some(crate::save_menu::SaveLoadMenu::open_load_only(
+            layout.clone(),
+            dir,
+            label,
+        ));
+        self.screen = Screen::Load;
+    }
+
+    /// The load list's request: its back button pops back to the main
+    /// menu, a load starts the saved game.
+    fn save_request(&mut self, request: Option<crate::save_menu::Request>) -> Option<Action> {
+        use crate::save_menu::Request;
+        match request? {
+            Request::Close => {
+                self.save_menu = None;
+                self.screen = Screen::Main { single: false };
+                None
+            }
+            Request::Load(file) => Some(Action::Load(file)),
+            Request::Save { .. } => None,
+        }
+    }
+
+    /// `CreditsMenuInit`: the shell map hidden, the credits from the top
+    /// and their music.
+    fn open_credits(&mut self) {
+        let Some((credits, language)) = self.credits_data.clone() else {
+            return;
+        };
+        let text = self.text.clone();
+        let fetch = move |l: &[u8]| match &text {
+            Some(t) => t.fetch_shown(l),
+            None => String::from_utf8_lossy(l).into_owned(),
+        };
+        self.credits = Some(crate::credits::CreditsRoll::new(credits, language, fetch));
+        self.sounds.push(ShellSound::Play(b"Credits".to_vec()));
+        self.screen = Screen::Credits;
+    }
+
+    /// `CreditsMenuShutdown`: back to the main menu.
+    fn close_credits(&mut self) {
+        self.credits = None;
+        self.screen = Screen::Main { single: false };
     }
 
     /// The options screen comes up: `SkirmishGameOptionsMenuInit` rolls
@@ -1595,6 +1721,15 @@ impl Setup {
         });
         if sound && click.is_some() {
             self.sounds.push(ShellSound::Play(b"GUIClick".to_vec()));
+        }
+        if self.screen == Screen::Load {
+            let m = self.save_menu.as_mut()?;
+            let (i, row) = m.layout.hit(p, w, h)?;
+            let name = m.layout.windows[i].name.clone();
+            let request = m.click(&name, row);
+            let action = self.save_request(request);
+            self.sync();
+            return action;
         }
         let layout = self.layout_mut()?;
         let hit = layout.hit(p, w, h);
@@ -1691,6 +1826,22 @@ impl Setup {
                 self.general = None;
                 self.campaign.clear();
                 self.screen = Screen::Main { single: false };
+                None
+            }
+            (Screen::Main { .. }, "ButtonLoadReplay") => {
+                self.screen = Screen::LoadReplay;
+                None
+            }
+            (Screen::Main { .. }, "ButtonCredits") => {
+                self.open_credits();
+                None
+            }
+            (Screen::LoadReplay, "ButtonLoadReplayBack") => {
+                self.screen = Screen::Main { single: false };
+                None
+            }
+            (Screen::LoadReplay, "ButtonLoadGame") => {
+                self.open_load();
                 None
             }
             (Screen::Main { .. }, "ButtonExit") => Some(Action::Quit),
@@ -1912,6 +2063,11 @@ impl Setup {
             }
             Screen::Challenge => self.play_challenge(),
             Screen::Lan(s) => self.lan_enter(s),
+            Screen::LoadReplay | Screen::Credits => None,
+            Screen::Load => {
+                let request = self.save_menu.as_mut()?.key_enter();
+                self.save_request(request)
+            }
         }
     }
 
@@ -1944,6 +2100,15 @@ impl Setup {
             }
             Screen::Main { single: false } => return Some(Action::Quit),
             Screen::Lan(s) => self.lan_escape(s),
+            Screen::LoadReplay => self.screen = Screen::Main { single: false },
+            Screen::Load => {
+                let request = self.save_menu.as_mut().and_then(|m| m.escape());
+                let action = self.save_request(request);
+                self.sync();
+                return action;
+            }
+            // `CreditsMenuInput`'s `KEY_ESC`: `TheShell->pop()`.
+            Screen::Credits => self.close_credits(),
         }
         self.sync();
         None
@@ -2029,9 +2194,28 @@ impl Setup {
             }
             return;
         }
+        // `CreditsMenuUpdate`: the credits move a shell update at a time
+        // over black (`showShellMap(FALSE)`), and pop back when done.
+        if self.screen == Screen::Credits {
+            let steps = self.step_transitions();
+            if let Some(roll) = &mut self.credits {
+                for _ in 0..steps {
+                    roll.update(w as i32, h as i32);
+                }
+                roll.draw(frame, w, h);
+            }
+            if self.credits.as_ref().is_none_or(|r| r.is_finished()) {
+                self.close_credits();
+                self.sync();
+            }
+            return;
+        }
         // The shell map stands behind every menu; its stand-in is the main
         // menu's backdrop.
-        if !matches!(self.screen, Screen::Main { .. } | Screen::Difficulty) {
+        if !matches!(
+            self.screen,
+            Screen::Main { .. } | Screen::Difficulty | Screen::LoadReplay
+        ) {
             if let Some(main) = &self.main {
                 if let Some(parent) = main.find("MainMenuParent") {
                     let mut only = main.clone();
@@ -2387,6 +2571,32 @@ mod tests {
         assert_eq!(s.escape(), None);
         assert_eq!(s.screen, Screen::Main { single: false });
         assert_eq!(s.escape(), Some(Action::Quit));
+    }
+
+    #[test]
+    fn the_load_drop_down_and_the_credits_back_out_to_the_main_menu() {
+        use iron_dunes_data::credits::{Credits, CreditsLine, CREDIT_STYLE_TITLE};
+        let mut s = setup();
+        s.screen = Screen::LoadReplay;
+        assert_eq!(s.drop_down(), Some(DropDown::LoadReplay));
+        assert_eq!(s.escape(), None);
+        assert_eq!(s.screen, Screen::Main { single: false });
+        // `CreditsMenuInit` with a line, then ESC pops it.
+        let mut credits = Credits::default();
+        credits.lines.push(CreditsLine {
+            style: CREDIT_STYLE_TITLE,
+            text: b"Title".to_vec(),
+            second_text: Vec::new(),
+            use_second: false,
+            done: false,
+        });
+        s.credits_data = Some((credits, Default::default()));
+        s.open_credits();
+        assert_eq!(s.screen, Screen::Credits);
+        assert_eq!(s.shot_name(), "setup-credits");
+        assert_eq!(s.escape(), None);
+        assert_eq!(s.screen, Screen::Main { single: false });
+        assert!(s.credits.is_none());
     }
 
     fn with_campaigns(mut s: Setup) -> Setup {

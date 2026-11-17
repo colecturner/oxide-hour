@@ -8,7 +8,8 @@ rules, timing and determinism.
 What plays now: a skirmish against the computer player, LAN games, the
 single-player campaign and General's Challenge missions, and the ShockWave
 data mod. The viewer has the game's shell (main menu, skirmish setup, options
-and a mod button) and saves and loads games in retail's save-game layout.
+and a mod button, the load list and the scrolling credits) and saves and loads
+games in retail's save-game layout.
 Replays can be watched from above or in 3D over the map's textured terrain,
 with objects drawn as animated W3D models, particle effects, shroud and the
 game's audio. Iron Dunes is a provisional name; the project is not endorsed or
@@ -287,7 +288,8 @@ whichever is installed; without either, nothing is heard. The sounds of a
 replay can be mixed and played the same way with `watch3d --audio` and
 `audio-render`.
 
-Save and load: the quit menu's Save and Load use retail's save-game block
+Save and load: the quit menu's Save and Load, and the main menu's LOAD >
+Load Game list (`SaveLoad.wnd`, load only), use retail's save-game block
 layout (the `GameLogic`, `Players`, `TeamFactory`, `ScriptEngine`,
 `SidesList` and partition blocks, with the port's own state in extra
 blocks). A loaded game continues with the same frame CRCs as the game it was
