@@ -105,6 +105,8 @@ pub enum Action {
     Options,
     /// `SaveLoad.wnd`'s load: `TheGameState->loadGame` of this save.
     Load(std::path::PathBuf),
+    /// `ReplayMenu.wnd`'s load: `TheRecorder->playbackFile` of this replay.
+    Replay(std::path::PathBuf),
 }
 
 /// What the map list hides of the options screen beneath it, the slot
@@ -140,6 +142,8 @@ pub enum Screen {
     LoadReplay,
     /// `SaveLoad.wnd`, its saved games to load.
     Load,
+    /// `ReplayMenu.wnd`, the replays to play back.
+    Replay,
     /// `CreditsMenu.wnd`'s scrolling credits.
     Credits,
 }
@@ -354,6 +358,9 @@ pub struct Setup {
     /// `CreditsMenu.wnd`: the picture behind the credits.
     credits_layout: Option<Layout>,
     save_menu: Option<crate::save_menu::SaveLoadMenu>,
+    /// `ReplayMenu.wnd`, and the replay list made of it while up.
+    replay_layout: Option<Layout>,
+    replay_menu: Option<crate::replay_menu::ReplayMenu>,
     /// `Credits.ini` and `Language.ini`'s fonts, and the roll while up.
     credits_data: Option<(
         iron_dunes_data::credits::Credits,
@@ -401,7 +408,7 @@ const MAIN_HIDDEN: [&str; 32] = [
 ];
 
 /// The main menu's entries this port does not have.
-const MAIN_UNAVAILABLE: [&str; 2] = ["ButtonReplay", "ButtonCustomMission"];
+const MAIN_UNAVAILABLE: [&str; 1] = ["ButtonCustomMission"];
 
 /// `PopulatePlayerTemplateComboBox`'s factions: every template with a
 /// starting building whose general is not locked, one per side, named
@@ -664,12 +671,13 @@ impl Setup {
                 ),
             };
         let transitions = load_transitions(&mut fs, &mut images);
-        let (save_load, credits_layout) = match (&mut fs, &mut images, &gui_text) {
+        let (save_load, credits_layout, replay_layout) = match (&mut fs, &mut images, &gui_text) {
             (Some(fs), Some(images), Some(t)) => (
                 Layout::load(fs, images, t, b"Window\\Menus\\SaveLoad.wnd"),
                 Layout::load(fs, images, t, b"Window\\Menus\\CreditsMenu.wnd"),
+                Layout::load(fs, images, t, b"Window\\Menus\\ReplayMenu.wnd"),
             ),
-            _ => (None, None),
+            _ => (None, None, None),
         };
         let credits_data =
             (!data.credits.lines.is_empty()).then(|| (data.credits.clone(), data.language.clone()));
@@ -719,6 +727,8 @@ impl Setup {
             save_load,
             credits_layout,
             save_menu: None,
+            replay_layout,
+            replay_menu: None,
             credits_data,
             credits: None,
         };
@@ -1457,6 +1467,7 @@ impl Setup {
             Screen::Lan(_) => "setup-lan",
             Screen::LoadReplay => "setup-loadreplay",
             Screen::Load => "setup-load",
+            Screen::Replay => "setup-replay",
             Screen::Credits => "setup-credits",
         }
     }
@@ -1574,6 +1585,7 @@ impl Setup {
         match self.screen {
             Screen::Main { .. } | Screen::Difficulty | Screen::LoadReplay => self.main.as_ref(),
             Screen::Load => self.save_menu.as_ref().map(|m| &m.layout),
+            Screen::Replay => self.replay_menu.as_ref().map(|m| &m.layout),
             Screen::Credits => None,
             Screen::Options => self.options.as_ref(),
             Screen::MapSelect => self.map_select.as_ref(),
@@ -1586,6 +1598,7 @@ impl Setup {
         match self.screen {
             Screen::Main { .. } | Screen::Difficulty | Screen::LoadReplay => self.main.as_mut(),
             Screen::Load => self.save_menu.as_mut().map(|m| &mut m.layout),
+            Screen::Replay => self.replay_menu.as_mut().map(|m| &mut m.layout),
             Screen::Credits => None,
             Screen::Options => self.options.as_mut(),
             Screen::MapSelect => self.map_select.as_mut(),
@@ -1612,6 +1625,75 @@ impl Setup {
             label,
         ));
         self.screen = Screen::Load;
+    }
+
+    /// `buttonReplay`: `ReplayMenu.wnd` (`ReplayMenuInit`) lists the
+    /// replays in the user's `Replays` directory.
+    fn open_replays(&mut self) {
+        let (Some(layout), Some(dir)) = (
+            &self.replay_layout,
+            iron_dunes_tools::lan_replay::default_replay_dir(),
+        ) else {
+            return;
+        };
+        let last = self.fetch_or("GUI:LastReplay", "Last Replay");
+        // `TheMapCache->findMap`: the map's label by its lower-cased path.
+        let maps: Vec<(String, String)> = self
+            .maps
+            .iter()
+            .map(|m| (m.file.to_ascii_lowercase(), m.label.clone()))
+            .collect();
+        let label = move |map: &[u8]| {
+            let wanted = String::from_utf8_lossy(map).to_ascii_lowercase();
+            maps.iter()
+                .find(|(f, _)| *f == wanted)
+                .map(|(_, l)| l.clone())
+        };
+        let desktop = std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join("Desktop"));
+        let mut layout = layout.clone();
+        // `ReplayMenuInit` hides `GadgetParent` for `ReplayMenuFade` to
+        // show; without the fade it is up at once.
+        layout.hide("GadgetParent", false);
+        self.replay_menu = Some(crate::replay_menu::ReplayMenu::open(
+            layout, dir, last, label, desktop,
+        ));
+        self.screen = Screen::Replay;
+    }
+
+    /// The replay list's request: back to the main menu, or a playback.
+    fn replay_request(&mut self, request: Option<crate::replay_menu::Request>) -> Option<Action> {
+        use crate::replay_menu::Request;
+        match request? {
+            Request::Close => {
+                self.replay_menu = None;
+                self.screen = Screen::Main { single: false };
+                None
+            }
+            Request::Play(file) => {
+                self.starting = true;
+                Some(Action::Replay(file))
+            }
+        }
+    }
+
+    /// The replay list's delete or copy question, in the message banner
+    /// (`MessageBoxYesNo`): Enter answers yes, a click or Escape no.
+    fn replay_question(&mut self) {
+        let Some(confirm) = self.replay_menu.as_ref().and_then(|m| m.confirm) else {
+            return;
+        };
+        let (title, body) = match confirm {
+            crate::replay_menu::Confirm::Delete => ("GUI:DeleteFile", "GUI:AreYouSureDelete"),
+            crate::replay_menu::Confirm::Copy => ("GUI:CopyReplay", "GUI:AreYouSureCopy"),
+        };
+        self.message = Some(format!("{}\n{}", self.fetch(title), self.fetch(body)));
+    }
+
+    /// A dismissed banner answers the replay list's question.
+    fn answer_replay(&mut self, yes: bool) {
+        if let Some(m) = &mut self.replay_menu {
+            m.answer(yes);
+        }
     }
 
     /// The load list's request: its back button pops back to the main
@@ -1704,6 +1786,7 @@ impl Setup {
             return None;
         }
         if self.message.take().is_some() {
+            self.answer_replay(false);
             return None;
         }
         self.sync();
@@ -1725,6 +1808,16 @@ impl Setup {
         });
         if sound && click.is_some() {
             self.sounds.push(ShellSound::Play(b"GUIClick".to_vec()));
+        }
+        if self.screen == Screen::Replay {
+            let m = self.replay_menu.as_mut()?;
+            let (i, row) = m.layout.hit(p, w, h)?;
+            let name = m.layout.windows[i].name.clone();
+            let request = m.click(&name, row);
+            self.replay_question();
+            let action = self.replay_request(request);
+            self.sync();
+            return action;
         }
         if self.screen == Screen::Load {
             let m = self.save_menu.as_mut()?;
@@ -1846,6 +1939,10 @@ impl Setup {
             }
             (Screen::LoadReplay, "ButtonLoadGame") => {
                 self.open_load();
+                None
+            }
+            (Screen::LoadReplay, "ButtonReplay") => {
+                self.open_replays();
                 None
             }
             (Screen::Main { .. }, "ButtonExit") => Some(Action::Quit),
@@ -2052,6 +2149,7 @@ impl Setup {
     /// Enter: the screen's default button.
     pub fn enter(&mut self) -> Option<Action> {
         if self.message.take().is_some() {
+            self.answer_replay(true);
             return None;
         }
         match self.screen {
@@ -2067,7 +2165,7 @@ impl Setup {
             }
             Screen::Challenge => self.play_challenge(),
             Screen::Lan(s) => self.lan_enter(s),
-            Screen::LoadReplay | Screen::Credits => None,
+            Screen::LoadReplay | Screen::Credits | Screen::Replay => None,
             Screen::Load => {
                 let request = self.save_menu.as_mut()?.key_enter();
                 self.save_request(request)
@@ -2078,6 +2176,7 @@ impl Setup {
     /// Escape: the screen's back button, quitting from the main menu.
     pub fn escape(&mut self) -> Option<Action> {
         if self.message.take().is_some() {
+            self.answer_replay(false);
             return None;
         }
         if let Some(layout) = self.layout_mut() {
@@ -2105,6 +2204,12 @@ impl Setup {
             Screen::Main { single: false } => return Some(Action::Quit),
             Screen::Lan(s) => self.lan_escape(s),
             Screen::LoadReplay => self.screen = Screen::Main { single: false },
+            Screen::Replay => {
+                let request = self.replay_menu.as_mut().and_then(|m| m.escape());
+                let action = self.replay_request(request);
+                self.sync();
+                return action;
+            }
             Screen::Load => {
                 let request = self.save_menu.as_mut().and_then(|m| m.escape());
                 let action = self.save_request(request);

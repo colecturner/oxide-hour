@@ -581,6 +581,8 @@ struct Shared {
     >,
     /// `IRON_DUNES_DEBUG_SAVELOAD`'s CRCs of the frames after the save.
     debug_crcs: Mutex<Vec<(u32, u32)>>,
+    /// The replay menu's replay, for the logic thread to play back.
+    replay_request: Mutex<Option<PathBuf>>,
 }
 
 /// `OBJECT_STATUS_SOLD`.
@@ -6879,6 +6881,10 @@ impl App {
             self.radar_panel = None;
         }
         if let Some(chrome) = &chrome {
+            // `GeneralsExp` precedes `ExpBarForeground` in ControlBar.wnd.
+            if let Some(g) = latest.generals.as_ref().filter(|g| g.active) {
+                chrome.draw_gen_exp(&mut frame, sw, sh, g.progress);
+            }
             chrome.draw_exp_bar(&mut frame, sw, sh);
             // The observer's bar shows only the portrait
             // (`setPortraitByObject`).
@@ -7373,6 +7379,12 @@ impl App {
                 }
                 Err(error) => eprintln!("load: {}: {error}", file.display()),
             },
+            // `ReplayMenu.wnd`'s load: the logic thread, waiting in the
+            // shell, plays the replay back.
+            Some(crate::setup::Action::Replay(file)) => {
+                eprintln!("replay: {}", file.display());
+                *lock(&self.shared.replay_request) = Some(file);
+            }
             None => {}
         }
     }
@@ -8285,6 +8297,7 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         save_request: Mutex::new(None),
         load_request: Mutex::new(None),
         debug_crcs: Mutex::new(Vec::new()),
+        replay_request: Mutex::new(None),
     });
     let autotest = args.autotest.map(|frames| Autotest {
         frames,
@@ -8440,12 +8453,17 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
                         .ok()
                         .and_then(|paths| ShellAudio::start(&paths, args.audio));
                     let mut loaded = None;
+                    let mut replay = None;
                     let choice = loop {
                         if lock(&shared.control).quit {
                             break None;
                         }
                         if let Some(load) = lock(&shared.load_request).take() {
                             loaded = Some(load);
+                            break None;
+                        }
+                        if let Some(file) = lock(&shared.replay_request).take() {
+                            replay = Some(file);
                             break None;
                         }
                         let sounds = std::mem::take(&mut *lock(&shared.shell_sounds));
@@ -8461,6 +8479,33 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
                         audio.finish();
                     }
                     lock(&shared.shell_sounds).clear();
+                    if let Some(file) = replay {
+                        // `playbackFile` from the shell: the recording's
+                        // game, seen as retail plays one back
+                        // (`ReplayObserver`).
+                        let observer = args.replay_observer;
+                        args.campaign = None;
+                        args.lan = None;
+                        args.skirmish = None;
+                        args.replay = Some(file);
+                        args.replay_observer = true;
+                        let result = run_chain(&mut args, &shared, &proxy);
+                        args.replay = None;
+                        args.replay_observer = observer;
+                        match result {
+                            Ok(summary) => played.push(summary),
+                            Err(error) => break Err(error),
+                        }
+                        let mut control = lock(&shared.control);
+                        if control.quit {
+                            drop(control);
+                            break Ok(played.join("\n"));
+                        }
+                        control.leave = false;
+                        control.paused = false;
+                        control.exit = false;
+                        continue;
+                    }
                     if let Some((start, save)) = loaded {
                         // `loadGame` from the shell: the saved game's
                         // start, resumed.

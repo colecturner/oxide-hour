@@ -40,6 +40,7 @@ mod profile_args;
 mod radar;
 mod radius_cursor;
 mod render3d;
+mod replay_menu;
 mod responses;
 mod roads;
 mod save_menu;

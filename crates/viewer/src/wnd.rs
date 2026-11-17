@@ -83,6 +83,8 @@ pub struct Window {
     /// buttons' `LISTBOX*UPBUTTONDRAWDATA` and `LISTBOX*DOWNBUTTONDRAWDATA`.
     pub scroll_bar: bool,
     pub list_buttons: [[Vec<Draw>; 3]; 2],
+    /// `SLIDERTHUMBENABLEDDRAWDATA`: the scroll bar's thumb.
+    pub thumb: Vec<Draw>,
 }
 
 /// A list box image cell: its column, image, size and colour.
@@ -262,6 +264,8 @@ pub fn parse(text: &str) -> Vec<Window> {
                     }
                 }
             }
+        } else if let Some(d) = s.strip_prefix("SLIDERTHUMBENABLEDDRAWDATA =") {
+            w.thumb = draw_data(d);
         } else if s.starts_with("LISTBOXDATA =") {
             w.scroll_bar = numbers_after(s, "SCROLLBAR:") == [1];
             w.columns = s
@@ -455,6 +459,7 @@ impl Layout {
                 .chain(&w.combo_button)
                 .chain(&w.combo_edit)
                 .chain(w.list_buttons.iter().flatten())
+                .chain(std::iter::once(&w.thumb))
                 .flatten()
             {
                 if let Some(n) = &d.image {
@@ -694,12 +699,14 @@ impl Layout {
         self.images.get(d?.image.as_ref()?).copied()
     }
 
-    /// `W3DGameWinDefaultDraw`: the image, else the fill and the border.
     /// `GadgetListboxCreateScrollbar`'s buttons, made after the layout is
     /// scaled: 21 by 22 screen pixels, 2 in from the list's right, top and
     /// bottom; each drawn as `W3DGadgetPushButtonImageDraw` its image 0.
-    /// (The slider's thumb between them is not drawn.)
-    fn list_scroll_buttons(&self, frame: &mut HudFrame, i: usize, r: [f32; 4]) {
+    /// Between them the slider (`top + 25` down, 50 shorter than the list)
+    /// and its thumb (`gogoGadgetSlider`'s button, the slider's width by
+    /// one more), at the slider's top until the list scrolls, then down
+    /// the rest of the slider as far as the list has scrolled.
+    fn list_scroll_buttons(&self, frame: &mut HudFrame, i: usize, r: [f32; 4], rows: usize) {
         let w = &self.windows[i];
         if !w.scroll_bar {
             return;
@@ -714,8 +721,23 @@ impl Layout {
                 self.plain(frame, d, true, [x, y, bw, bh]);
             }
         }
+        let d = w.thumb.first();
+        if self.image(d).is_some() {
+            let s = &self.state[i];
+            let slider_h = (bottom - top) - 2.0 * bh - 6.0;
+            let thumb_h = bw + 1.0;
+            let most = s.items.len().saturating_sub(rows);
+            let t = if most == 0 {
+                0.0
+            } else {
+                s.scroll.min(most) as f32 / most as f32
+            };
+            let y = top + bh + 3.0 + ((slider_h - thumb_h).max(0.0) * t).floor();
+            self.plain(frame, d, true, [x, y, bw, thumb_h]);
+        }
     }
 
+    /// `W3DGameWinDefaultDraw`: the image, else the fill and the border.
     fn plain(&self, frame: &mut HudFrame, d: Option<&Draw>, image: bool, r: [f32; 4]) {
         let [x, y, w, h] = r;
         if image {
@@ -1113,9 +1135,9 @@ impl Layout {
                 }
                 "SCROLLLISTBOX" => {
                     self.plain(frame, list.first(), false, r);
-                    self.list_scroll_buttons(frame, i, r);
-                    let line = self.row_height(i, width);
                     let rows = self.rows_shown(i, width, height);
+                    self.list_scroll_buttons(frame, i, r, rows);
+                    let line = self.row_height(i, width);
                     for (k, (t, c)) in s.items.iter().enumerate().skip(s.scroll).take(rows) {
                         let y = r[1] + 2.0 + (k - s.scroll) as f32 * line;
                         let row = [r[0] + 2.0, y, r[2] - 4.0, line];
@@ -1123,7 +1145,20 @@ impl Layout {
                             let sel = w.draw[ENABLED].get(1).map_or([0, 0, 128, 255], |d| d.color);
                             frame.rect(row[0], row[1], row[2], row[3], rgba(sel));
                         }
-                        self.text(frame, i, row, t, *c, false, width);
+                        // `drawListBoxText`'s cells: a multi-column
+                        // list's entry is its cells joined by tabs, each
+                        // drawn from its column's left.
+                        if w.columns.len() > 1 && t.contains('\t') {
+                            let total = row[2] as i32;
+                            let mut x = row[0];
+                            for (cell, p) in t.split('\t').zip(&w.columns) {
+                                let cw = (p * total / 100) as f32;
+                                self.text(frame, i, [x, y, cw, line], cell, *c, false, width);
+                                x += cw;
+                            }
+                        } else {
+                            self.text(frame, i, row, t, *c, false, width);
+                        }
                     }
                 }
                 "HORZSLIDER" if w.image_status => {

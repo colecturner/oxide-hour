@@ -544,6 +544,12 @@ pub fn parse_replay(data: &[u8]) -> io::Result<ReplayFile> {
     Ok(ReplayFile { header, commands })
 }
 
+/// `readReplayHeader` alone (`forPlayback` FALSE): the header of a `.rep`
+/// file, its commands unread, as the replay menu lists it.
+pub fn parse_replay_header(data: &[u8]) -> io::Result<ReplayHeader> {
+    read_header(&mut Reader::new(data))
+}
+
 impl ReplayCommand {
     /// A command whose descriptors group consecutive arguments of one type,
     /// as `GameMessageParser`'s constructor does before
