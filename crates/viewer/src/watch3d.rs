@@ -1431,53 +1431,20 @@ impl Camera {
     /// which only a script sets, is taken as 0. Low x, low y, high x,
     /// high y.
     fn view_region(&self, width: u32, height: u32) -> [f32; 4] {
-        const DRAWABLE_OVERSCAN: f32 = 75.0;
-        let eye = self.eye(self.ground);
-        let unit = |v: [f32; 3]| {
-            let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-6);
-            v.map(|c| c / l)
-        };
-        let f = unit([
-            self.target[0] - eye[0],
-            self.target[1] - eye[1],
-            self.ground - eye[2],
-        ]);
-        // `look_at`'s side and up.
-        let side = unit([f[1], -f[0], 0.0]);
-        let up = [
-            side[1] * f[2] - side[2] * f[1],
-            side[2] * f[0] - side[0] * f[2],
-            side[0] * f[1] - side[1] * f[0],
-        ];
         let window = height.max(1) as f32;
         let rows = if self.view_height < 1.0 {
             (window * self.view_height).floor().max(1.0)
         } else {
             window
         };
-        let tan_x = 25f32.to_radians().tan();
-        let tan_y = tan_x * rows / width.max(1) as f32;
-        let mut region = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
-        for (nx, ny) in [(-1.0, 1.0), (1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)] {
-            let d = [0, 1, 2].map(|i| f[i] + side[i] * nx * tan_x + up[i] * ny * tan_y);
-            // `Vector3::Find_X_At_Z` on the pick ray: along the line, not
-            // just the segment.
-            let t = if d[2].abs() > 1e-6 {
-                -eye[2] / d[2]
-            } else {
-                0.0
-            };
-            let p = [eye[0] + d[0] * t, eye[1] + d[1] * t];
-            region[0] = region[0].min(p[0]);
-            region[1] = region[1].min(p[1]);
-            region[2] = region[2].max(p[0]);
-            region[3] = region[3].max(p[1]);
+        crate::picking::View {
+            eye: self.eye(self.ground),
+            target: [self.target[0], self.target[1], self.ground],
+            hfov: 50f32.to_radians(),
+            width: width.max(1) as f32,
+            height: rows,
         }
-        region[0] -= DRAWABLE_OVERSCAN;
-        region[1] -= DRAWABLE_OVERSCAN + 60.0;
-        region[2] += DRAWABLE_OVERSCAN;
-        region[3] += DRAWABLE_OVERSCAN;
-        region
+        .axis_aligned_region()
     }
 
     /// The camera's right and up directions in the world.
@@ -2142,6 +2109,13 @@ impl PlayScene {
             looks: crate::stealth_look::StealthLooks::new(),
             trees: crate::trees::Trees::new(),
         }
+    }
+
+    /// The tactical view's `getAxisAlignedViewRegion`: only the drawables
+    /// in it are drawn, so only they make their draw states' particle
+    /// systems. `None` (no view yet) makes them at once.
+    pub(crate) fn set_view_region(&mut self, region: Option<[f32; 4]>) {
+        self.effects.view_region = region;
     }
 
     /// Whether the local player sees the drawable of `id`.

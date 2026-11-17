@@ -90,6 +90,40 @@ impl View {
         }
     }
 
+    /// `W3DView::getAxisAlignedViewRegion` (low x, low y, high x, high
+    /// y): `getScreenCornerWorldPointsAtZ` puts the view's four corners'
+    /// pick rays on z = 0 (`Vector3::Find_X_At_Z`, along the line), and
+    /// the box around them grows by `DRAWABLE_OVERSCAN`, with 60 more at
+    /// low y. The guard band bias, which only a script sets, is not
+    /// ported.
+    pub fn axis_aligned_region(&self) -> [f32; 4] {
+        const DRAWABLE_OVERSCAN: f32 = 75.0;
+        let mut region = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+        for (px, py) in [
+            (0.0, 0.0),
+            (self.width, 0.0),
+            (self.width, self.height),
+            (0.0, self.height),
+        ] {
+            let ray = self.ray(px, py);
+            let t = if ray.dir[2].abs() > 1e-6 {
+                -ray.origin[2] / ray.dir[2]
+            } else {
+                0.0
+            };
+            let p = ray.at(t);
+            region[0] = region[0].min(p[0]);
+            region[1] = region[1].min(p[1]);
+            region[2] = region[2].max(p[0]);
+            region[3] = region[3].max(p[1]);
+        }
+        region[0] -= DRAWABLE_OVERSCAN;
+        region[1] -= DRAWABLE_OVERSCAN + 60.0;
+        region[2] += DRAWABLE_OVERSCAN;
+        region[3] += DRAWABLE_OVERSCAN;
+        region
+    }
+
     /// The pixel `p` projects to, or `None` behind the camera.
     pub fn project(&self, p: Vec3) -> Option<[f32; 2]> {
         let (f, s, u) = self.basis();
@@ -291,6 +325,26 @@ mod tests {
         assert_eq!(hit(15.0, 0.0), None);
         // A sphere of the same reach would have taken both.
         assert!(ray_sphere(&down(15.0, 0.0), [0.0, 0.0, 15.0], 20.0).is_some());
+    }
+
+    #[test]
+    fn the_axis_aligned_region_puts_the_corners_on_the_ground_plane_with_retails_overscan() {
+        // Looking north and down at 45 degrees with a 60 degree field of
+        // view: the far corners meet z = 0 at x = +-193.185, y = 273.205,
+        // the near ones at x = +-51.764, y = -73.205; then 75 overscan
+        // round, and 60 more at low y.
+        let view = View {
+            eye: [0.0, -100.0, 100.0],
+            target: [0.0, 0.0, 0.0],
+            hfov: 60f32.to_radians(),
+            width: 100.0,
+            height: 100.0,
+        };
+        let r = view.axis_aligned_region();
+        let want = [-268.185, -208.205, 268.185, 348.205];
+        for (got, want) in r.iter().zip(want) {
+            assert!((got - want).abs() < 0.01, "{r:?}");
+        }
     }
     use crate::render3d::{look_at, mul, perspective};
 

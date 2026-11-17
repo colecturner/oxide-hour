@@ -548,6 +548,11 @@ struct Shared {
     next_campaign: Mutex<Option<CampaignGame>>,
     /// The window's camera, with the last scripted pose it took.
     view_pose: Mutex<Option<(u64, script_ui::ViewPose)>>,
+    /// The tactical view's axis-aligned region as the window last drew
+    /// it (`W3DView::getAxisAlignedViewRegion`), for the client effects
+    /// only: which drawables are drawn and so make their state particle
+    /// systems. The logic never reads it.
+    view_region: Mutex<Option<[f32; 4]>>,
     /// The shell's sounds, for the logic thread's shell audio.
     shell_sounds: Mutex<Vec<crate::setup::ShellSound>>,
     /// While the game can be saved, the save menu's default description.
@@ -2872,6 +2877,7 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
         if let Some(p) = observed {
             frame.human = p;
         }
+        loaders.scene.set_view_region(*lock(&shared.view_region));
         let mut shot = snapshot(frame, &mut fs, &mut loaders, query, aim, false);
         frame.human = local;
         loaders.local_player = None;
@@ -7283,6 +7289,7 @@ impl App {
         self.script_tick = 0;
         self.pose_serial = 0;
         *lock(&self.shared.view_pose) = None;
+        *lock(&self.shared.view_region) = None;
         if let Some(window) = &self.window {
             window.set_cursor_visible(true);
         }
@@ -7730,6 +7737,9 @@ impl ApplicationHandler for App {
             self.radar_events.drain(..over);
             self.context_events(events);
             self.script_frames(script, ticks, pose);
+            // The view this frame is drawn with, for the logic thread's
+            // client effects.
+            *lock(&self.shared.view_region) = self.view().map(|v| v.axis_aligned_region());
             // The ghost's models join the frame's while placing.
             let ghost = self
                 .placement_answer()
@@ -8192,6 +8202,7 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         campaign: Mutex::new(None),
         next_campaign: Mutex::new(None),
         view_pose: Mutex::new(None),
+        view_region: Mutex::new(None),
         shell_sounds: Mutex::new(Vec::new()),
         save_description: Mutex::new(None),
         no_save_quit: Mutex::new(false),
