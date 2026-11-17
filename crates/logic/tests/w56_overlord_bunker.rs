@@ -151,6 +151,24 @@ Object Turret
   GeometryMajorRadius = 6
   GeometryHeight = 8
 End
+Object OverlordPilotSeat
+  KindOf = VEHICLE TRANSPORT
+  TransportSlotCount = 3
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 1100
+    InitialHealth = 1100
+  End
+  Behavior = OverlordContain ModuleTag_Contain
+    Slots = 2
+    AllowInsideKindOf = PORTABLE_STRUCTURE INFANTRY
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Locomotor = SET_NORMAL Wheels
+  Geometry = CYLINDER
+  GeometryMajorRadius = 12
+  GeometryHeight = 6
+End
 Object InternetCenter
   KindOf = STRUCTURE IMMOBILE
   Body = ActiveBody ModuleTag_Body
@@ -618,6 +636,47 @@ fn defecting_an_overlord_with_a_plain_turret_keeps_the_turret() {
 
         assert_eq!(contained(list, overlord), vec![turret]);
         assert_eq!(list.objects[turret].contained_by, Some(overlord));
+    });
+}
+
+/// `OpenContain::removeFromContainViaIterator` erases the rider before it
+/// asks `isEnclosingContainerFor` (`reference/ea-OpenContain.cpp:643-662`),
+/// and an Overlord encloses all but its first rider
+/// (`reference/ea-OverlordContain.cpp:494-504`). When the overlord dies with
+/// a plain turret first and an infantry second, the turret leaves first, so
+/// the infantry is no longer behind it but is the only rider, enclosed, and
+/// comes back into the partition (sw12craft x5-oasis-2v2: a ShockWave
+/// Paladin's pilot, burned to death, collides with the `FlamingInfantry` it
+/// becomes in 18891).
+#[test]
+fn an_overlords_second_rider_returns_to_the_partition_when_it_dies() {
+    with_game(|list, ctx, mine| {
+        let overlord = spawn(list, ctx, b"OverlordPilotSeat", mine, [100.0, 100.0, 0.0]);
+        let turret = spawn(list, ctx, b"Turret", mine, [90.0, 100.0, 0.0]);
+        enter(list, ctx, turret, overlord, overlord);
+        let infantry = spawn(list, ctx, b"Infantry", mine, [110.0, 100.0, 0.0]);
+        enter(list, ctx, infantry, overlord, overlord);
+        assert_eq!(contained(list, overlord), vec![turret, infantry]);
+        let registered = |list: &ObjectList, o: usize| list.partition.data[o].is_some();
+        // The turret, first, is not enclosed and stays in the world.
+        assert!(registered(list, turret));
+        assert!(!registered(list, infantry));
+
+        let blow = DamageInfo {
+            damage_type: 0,
+            death_type: 0,
+            source: None,
+            amount: 2000.0,
+            kill: false,
+            status_type: 0,
+        };
+        attempt_damage(list, ctx, overlord, &blow).unwrap();
+
+        assert!(list.objects[overlord].effectively_dead);
+        assert_eq!(list.objects[infantry].contained_by, None);
+        assert_eq!(list.objects[turret].contained_by, None);
+        assert!(registered(list, infantry));
+        assert!(registered(list, turret));
     });
 }
 

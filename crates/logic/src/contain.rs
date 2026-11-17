@@ -1714,13 +1714,13 @@ pub(crate) fn rider_change_on_die(
     while let Some(&rider) = overlord(list, bike, module).contained.first() {
         let thing = &ctx.things.templates[list.objects[rider].template];
         let stealthy = is_kind_of(thing, "STEALTH_GARRISON");
-        let enclosing = is_enclosing_container_for(list, bike, module, rider);
         let contain = overlord(list, bike, module);
         contain.contained.retain(|&r| r != rider);
         if stealthy {
             contain.stealth_units_contained -= 1;
         }
-        if enclosing {
+        // Asked after the rider left the list, as the original does.
+        if is_enclosing_container_for(list, bike, module, rider) {
             register_object(list, rider);
             add_object_to_pathfind_map(list, ctx, rider);
             let position = list.objects[bike].position;
@@ -4418,14 +4418,17 @@ fn remove_from_contain_via_iterator(
 ) -> io::Result<()> {
     let things = ctx.things;
     let thing = &things.templates[list.objects[rider].template];
-    let enclosing = is_enclosing_container_for(list, container, module, rider);
     let contain = overlord(list, container, module);
     contain.contained.retain(|&r| r != rider);
     if is_kind_of(thing, "STEALTH_GARRISON") {
         contain.stealth_units_contained -= 1;
     }
-    // addOrRemoveObjFromWorld, adding.
-    if enclosing {
+    // addOrRemoveObjFromWorld, adding. `isEnclosingContainerFor` is asked
+    // after the rider left the list (`reference/ea-OpenContain.cpp:643-662`),
+    // so an Overlord no longer counts a rider that has become its first as
+    // its unenclosed addon: a pilot that was second comes back into the
+    // partition (sw12craft x5-oasis-2v2, 18891).
+    if is_enclosing_container_for(list, container, module, rider) {
         add_obj_to_world(list, ctx, rider)?;
     }
     let (position, layer) = (
