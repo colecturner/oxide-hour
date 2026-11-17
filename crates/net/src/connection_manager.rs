@@ -1027,6 +1027,29 @@ impl ConnectionCore {
         }
     }
 
+    /// Port addition (Enhanced, [`ConnectionManager::process_net_command`]):
+    /// relays a synchronised command for a frame we have already run to
+    /// the other players it is for, as [`ConnectionCore::send_remote_command`]
+    /// would, but neither adds it to our frame data nor counts its
+    /// cushion. Only a router relays: a command sent straight to us names
+    /// no one else.
+    fn forward_stale_command(&mut self, node: &NetCommandRef) {
+        let relay = node.relay & !bit(self.local_slot);
+        let mut actual_relay: u8 = 0;
+        for slot in 0..MAX_SLOTS as u32 {
+            if relay & bit(slot) != 0 && self.live_connection(slot) {
+                if let Some(connection) = self.connections[slot as usize].as_mut() {
+                    connection.send_net_command_msg(&node.command, bit(slot), &mut self.ids);
+                }
+                actual_relay |= bit(slot);
+            }
+        }
+        if actual_relay != 0 && command_requires_ack(&node.command) {
+            self.relayed_commands
+                .add_message_with_relay(node.command.clone(), actual_relay);
+        }
+    }
+
     /// `updateRunAhead`: every `NetworkRunAheadMetricsTime` the packet
     /// router turns the players' latencies and frame rates into a new
     /// run-ahead and frame rate (the slowest player gets ten percent
@@ -2826,6 +2849,13 @@ impl ConnectionManager {
         // Stale synchronised commands would land in the slot 258 frames
         // on and spoil its count.
         if command_type.is_synchronized() && msg.execution_frame < core.logic_frame {
+            // Port addition (Enhanced): a frame we are past can still be
+            // ahead of another player, as a rejoined router's resume frame
+            // is for a survivor a frame behind the one who served the
+            // rejoin. Pass it on to them, without taking it ourselves.
+            if core.profile.is_enhanced() {
+                core.forward_stale_command(node);
+            }
             return true;
         }
         match command_type {
@@ -3225,6 +3255,49 @@ mod tests {
             survivor.process_net_command(&mut node);
             assert_eq!(to_router(&survivor).map(|r| r & bit(1)), Some(bit(1)));
             assert!(survivor.disconnect.allowed_to_continue());
+        }
+    }
+
+    #[test]
+    fn an_enhanced_router_relays_a_frame_it_is_past_to_a_player_behind() {
+        // The rejoined router (slot 0) resumes at 2008, the frame its
+        // server (slot 1) was on; slot 2 is still on 2007. Slot 1's resent
+        // count for 2007 reaches the router, for slots 0 and 2.
+        for profile in [NetProfile::Retail, NetProfile::Enhanced] {
+            let mut router = ConnectionManager::new(NetworkTiming::RETAIL);
+            router.core.parse_user_list(&game_info(&[0, 1, 2]), 0);
+            router.core.set_profile(profile);
+            router.set_clock(2008, 20_000);
+            let mut msg = NetCommandMsg::new(NetCommandBody::FrameInfo { command_count: 0 });
+            msg.execution_frame = 2007;
+            msg.id = 555;
+            msg.player_id = 1;
+            let mut node = NetCommandRef::new(msg.shared());
+            node.relay = bit(0) | bit(2);
+            assert!(router.process_net_command(&mut node));
+            let to_slot2 = router.core.connections[2]
+                .as_ref()
+                .unwrap()
+                .queue()
+                .iter()
+                .filter(|n| n.command.id == 555 && n.command.player_id == 1)
+                .count();
+            // Retail drops it as out of date; Enhanced passes it on to slot
+            // 2 and tracks it for the stage-2 ack to slot 1.
+            let enhanced = profile == NetProfile::Enhanced;
+            assert_eq!(to_slot2, usize::from(enhanced), "{profile:?}");
+            assert_eq!(
+                router
+                    .core
+                    .relayed_commands
+                    .find_message_by_id(555, 1)
+                    .is_some(),
+                enhanced,
+                "{profile:?}"
+            );
+            // Never into the router's own frame data for 2007 + 256.
+            let data = router.core.frame_data[1].as_ref().unwrap();
+            assert_eq!(data.frame_command_count(2007), u32::MAX, "{profile:?}");
         }
     }
 
