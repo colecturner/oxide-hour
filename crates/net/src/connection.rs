@@ -21,7 +21,7 @@ use crate::transport::Transport;
 
 /// Port addition (the Enhanced mesh): the shortest wait before an
 /// unacked direct copy is also sent through the packet router.
-pub const MESH_HEDGE_MIN_MS: i32 = 60;
+pub const MESH_HEDGE_MIN_MS: i32 = 100;
 /// `MaxQuitFlushTime`: how long a quitting connection keeps retrying.
 pub const MAX_QUIT_FLUSH_TIME: u32 = 30000;
 /// `CONNECTION_LATENCY_HISTORY_LENGTH`.
@@ -81,6 +81,10 @@ pub struct Connection {
     /// (round trip, deviation, since); the round trip negative until the
     /// first sample.
     game_rtt: (f32, f32, Option<i32>),
+    /// Port addition (the Enhanced mesh): copies packed once at the next
+    /// [`Connection::do_send`] and never kept (a hedge's carrier through
+    /// the packet router, which the sender resends on its own backoff).
+    once: Vec<NetCommandRef>,
 }
 
 impl Default for Connection {
@@ -110,6 +114,7 @@ impl Connection {
             srtt: -1.0,
             rttvar: 0.0,
             game_rtt: (-1.0, 0.0, None),
+            once: Vec::new(),
         };
         connection.init();
         connection
@@ -119,6 +124,7 @@ impl Connection {
     pub fn init(&mut self) {
         self.user = None;
         self.net_command_list.reset();
+        self.once.clear();
         self.last_time_sent = 0;
         self.frame_grouping = 1;
         self.num_retries = 0;
@@ -298,44 +304,42 @@ impl Connection {
     }
 
     /// Port addition (the Enhanced mesh): drops the queued copy of
-    /// `(command_id, player)` without timing it, once the packet router
-    /// confirmed every player it went to has it.
-    pub fn forget(&mut self, command_id: u16, player: u32) -> bool {
+    /// `(command_id, player)` without timing it: the packet router says
+    /// this player has the command through its relayed copy, so the ack
+    /// spans two links and is no sample of this one.
+    pub fn forget(&mut self, command_id: u16, player: u32) -> Option<NetCommandRef> {
         let index = self
             .net_command_list
             .iter()
-            .position(|node| node.command.id == command_id && node.command.player_id == player);
-        match index {
-            Some(index) => {
-                self.net_command_list.remove(index);
-                true
-            }
-            None => false,
-        }
+            .position(|node| node.command.id == command_id && node.command.player_id == player)?;
+        Some(self.net_command_list.remove(index))
     }
 
-    /// Port addition (the Enhanced mesh): widens the relay of the queued
-    /// copy of `(command_id, player)` by `relay` and sends it again at the
-    /// next [`Connection::do_send`]. False when no copy is queued.
-    pub fn widen_relay(&mut self, command_id: u16, player: u32, relay: u8) -> bool {
-        let index = self
-            .net_command_list
-            .iter()
-            .position(|node| node.command.id == command_id && node.command.player_id == player);
-        match index.and_then(|index| self.net_command_list.get_mut(index)) {
-            Some(node) => {
-                node.relay |= relay;
-                node.time_last_sent = -1;
-                true
-            }
-            None => false,
-        }
+    /// Port addition (the Enhanced mesh): `msg` for `relay`, packed once at
+    /// the next [`Connection::do_send`] and not kept for resending, even
+    /// when a copy of the same command is queued here already.
+    pub fn send_once(&mut self, msg: &SharedCommand, relay: u8) {
+        let mut node = NetCommandRef::new(msg.clone());
+        node.relay = relay;
+        self.once.push(node);
+    }
+
+    /// Port addition (the Enhanced mesh): the queued copies, to time and
+    /// mark their hedges.
+    pub fn queue_nodes_mut(&mut self) -> std::slice::IterMut<'_, NetCommandRef> {
+        self.net_command_list.iter_mut()
     }
 
     /// The queue, to stage a test's send times.
     #[cfg(test)]
     pub(crate) fn queue_mut(&mut self) -> &mut NetCommandList {
         &mut self.net_command_list
+    }
+
+    /// The copies waiting to go out once, for tests.
+    #[cfg(test)]
+    pub(crate) fn once_queue(&self) -> &[NetCommandRef] {
+        &self.once
     }
 
     /// `Connection::clearCommandsExceptFrom`.
@@ -384,8 +388,8 @@ impl Connection {
         // Enhanced: resend on the adaptive timeout, and once anything is due
         // (so a packet goes out anyway) let every command unacked for
         // `ENHANCED_REDUNDANT_AFTER_MS` ride along.
+        let rto = self.resend_timeout();
         let retry_time = if self.enhanced {
-            let rto = self.resend_timeout();
             let any_due = self.net_command_list.iter().any(|node| {
                 node.time_last_sent == -1 || cur_time.wrapping_sub(node.time_last_sent) > rto
             });
@@ -397,6 +401,30 @@ impl Connection {
         } else {
             self.retry_time
         };
+
+        // The mesh's hedge carriers, once each.
+        let once = std::mem::take(&mut self.once);
+        let mut once = once.iter().peekable();
+        while once.peek().is_some() && could_queue {
+            let mut packet = NetPacket::new();
+            packet.set_address(addr, port);
+            packet.set_strict_repeats(self.enhanced);
+            while let Some(node) = once.peek() {
+                if !packet.add_command(node) {
+                    break;
+                }
+                once.next();
+            }
+            if packet.num_commands() == 0 {
+                // One that never fits a packet is dropped; its sender
+                // hedges it again.
+                once.next();
+                continue;
+            }
+            num_packets += 1;
+            could_queue = transport.queue_send(packet.addr(), packet.port(), packet.data());
+            self.last_time_sent = cur_time;
+        }
 
         let mut index = 0;
         while index < self.net_command_list.len() && could_queue {
@@ -421,6 +449,13 @@ impl Connection {
                             }
                             self.do_retry_metrics(cur_time);
                             if let Some(node) = self.net_command_list.get_mut(index) {
+                                // Enhanced: past its resend timeout, not a
+                                // copy riding along in a packet going anyway.
+                                if time_last_sent != -1
+                                    && cur_time.wrapping_sub(time_last_sent) > rto
+                                {
+                                    node.rto_resent = true;
+                                }
                                 node.time_last_sent = cur_time;
                                 if node.time_first_sent == -1 {
                                     node.time_first_sent = cur_time;

@@ -181,9 +181,12 @@ pub struct LanGameOptions {
     /// A test knob: this peer's desync-recovery restores fail
     /// ([`crate::lan_recovery::LanSnapshot::fail_restore`]).
     pub fail_restore: bool,
-    /// Plays the Enhanced mesh when every human can (true for play); false
-    /// keeps the star, to compare the two in one build.
+    /// Plays the Enhanced mesh when every human can and there are three or
+    /// four of them. Off by default: it wins over a VPN but loses to the
+    /// star on lossy links (target/tmp/net13-results.md), so it is opt-in.
     pub mesh: bool,
+    /// A soak knob: plays the mesh for any number of humans who can.
+    pub force_mesh: bool,
     /// A test knob: `(from, to, after)` addresses (host order): from
     /// `after` past the network's start, the peer at `to` never receives a
     /// game packet from the one at `from`. One way only.
@@ -203,7 +206,8 @@ impl Default for LanGameOptions {
             build_checksums: (0, 0),
             replay_dir: crate::lan_replay::default_replay_dir(),
             fail_restore: false,
-            mesh: true,
+            mesh: false,
+            force_mesh: false,
             block: None,
         }
     }
@@ -627,8 +631,19 @@ where
     // `OnGameStart`: the network exists, bound, with its user list, before
     // the map loads, so a peer that loads faster finds our socket.
     let mut network = Network::with_profile(options.timing, start.net_profile);
-    // Not in retail: the Enhanced mesh, when every human can play it.
-    network.set_mesh(start.capabilities.has(CAP_MESH) && options.mesh);
+    // Not in retail: the Enhanced mesh, when every human can play it and
+    // there are three or four of them.
+    let humans = start
+        .game
+        .slots
+        .iter()
+        .filter(|slot| slot.is_human())
+        .count();
+    network.set_mesh(
+        start.capabilities.has(CAP_MESH)
+            && options.mesh
+            && (options.force_mesh || iron_dunes_net::profile::mesh_suits(humans)),
+    );
     network.set_local_address(start.local_ip, start.local_port);
     network.init_transport()?;
     if let Some(spec) = options.link {
@@ -1385,6 +1400,7 @@ where
         summary.local_status = network.local_status();
         let (resends, traffic) = network.totals();
         summary.net.resends = resends;
+        summary.net.frame_resends = network.frame_resends_served();
         summary.net.traffic = traffic;
         summary.net.pacing = network.pacing();
         if let Some(first) = first_frame_at {
@@ -1769,7 +1785,8 @@ impl Default for SelfTestOptions {
                 build_checksums: (0, 0),
                 replay_dir: None,
                 fail_restore: false,
-                mesh: true,
+                mesh: false,
+                force_mesh: false,
                 block: None,
             },
         }

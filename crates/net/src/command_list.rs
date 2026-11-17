@@ -24,6 +24,16 @@ pub struct NetCommandRef {
     /// Port addition: when this copy first went out (-1 until then), for
     /// the enhanced profile's round-trip estimate. Not on the wire.
     pub time_first_sent: i32,
+    /// Port addition (the Enhanced mesh): this copy went out again after
+    /// its resend timeout ran out, not just riding along in a packet that
+    /// was going anyway, so its ack no longer times one crossing. Not on
+    /// the wire.
+    pub rto_resent: bool,
+    /// Port addition (the Enhanced mesh): when this direct copy was last
+    /// hedged through the packet router, and how many times (backoff).
+    /// Not on the wire.
+    pub hedged_at: i32,
+    pub hedges: u8,
 }
 
 impl NetCommandRef {
@@ -35,6 +45,9 @@ impl NetCommandRef {
             relay: 0,
             time_last_sent: -1,
             time_first_sent: -1,
+            rto_resent: false,
+            hedged_at: -1,
+            hedges: 0,
         }
     }
 

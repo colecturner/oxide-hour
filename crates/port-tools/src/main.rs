@@ -25,7 +25,7 @@ Usage:
                            [--slow-peer <p>[:lan|vpn|bad]] [--kill <p>@<frame>] [--rejoin-after <s>]
                            [--hiccup <p>@<frame>:<ms>] [--display-fps <fps>|auto]
                            [--mod-dir <dir>] [--seed <n>] [--ip-base <n>] [--clock-scale <n>]
-                           [--watchdog <s>] [--no-mesh] [--block <from>><to>[@<s>]]
+                           [--watchdog <s>] [--mesh | --force-mesh | --no-mesh] [--block <from>><to>[@<s>]]
                            [--leave <p>@<frame>[:quit|exit]]
                            [--report <file>]
   iron-dunes-tools lan-doctor [--lan-ip A.B.C.D] [--listen <seconds>]
@@ -489,6 +489,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                     "--no-mesh" => soak.mesh = false,
+                    "--mesh" => soak.mesh = true,
+                    "--force-mesh" => {
+                        soak.mesh = true;
+                        soak.force_mesh = true;
+                    }
                     "--leave" => {
                         let value = rest.next().ok_or(USAGE)?;
                         let (peer, rest_of) = value.split_once('@').ok_or(USAGE)?;

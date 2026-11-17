@@ -378,6 +378,18 @@ pub const CAP_RECOVERY: u32 = 1 << 2;
 /// (the Enhanced mesh, see `ConnectionCore::send_local_command`). Played
 /// only when every human advertised it; otherwise the star, unchanged.
 pub const CAP_MESH: u32 = 1 << 3;
+
+/// The mesh pays off only for three or four humans: two have one link
+/// either way, and from five on its N(N-1) streams cost more than the one
+/// router crossing saves (soaks: no gain for eight on `vpn` or `lan`, and
+/// more loss events for a lossy peer).
+pub const MESH_HUMANS: std::ops::RangeInclusive<usize> = 3..=4;
+
+/// Whether a game of `humans` that all advertised [`CAP_MESH`] plays the
+/// mesh, unless a soak forces it.
+pub fn mesh_suits(humans: usize) -> bool {
+    MESH_HUMANS.contains(&humans)
+}
 /// Every capability this build has.
 pub const LOCAL_CAPABILITIES: u32 = CAP_ENHANCED_NET | CAP_REJOIN | CAP_RECOVERY | CAP_MESH;
 

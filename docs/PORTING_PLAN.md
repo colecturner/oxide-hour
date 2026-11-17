@@ -50,7 +50,7 @@ a retail oracle.
 | 3 — done | Headless 30 Hz simulation with stable IDs, commands and snapshot diagnostics: new game players, teams, map object placement, object creation and the frame loop; retail CRC parity continues under the current milestone | Repeated command streams produce identical state; subsystems match reference traces |
 | 4 — largely done | Movement, pathfinding, combat, economy, construction, upgrades and powers (skirmishes of up to eight players run to victory; every 1.04 corpus replay matches retail to its end) | One complete faction can finish a skirmish with reference scenario outcomes |
 | 5 — in progress | All factions, scripts, AI, campaigns, General's Challenge, UI and audio/video (all factions and the skirmish AI are in; campaign and General's Challenge missions play; the UI and effects are being checked against retail screenshots) | Scenario matrix and visual/event comparisons cover the original game modes |
-| 6 — in progress | Saves, replays, LAN/network behavior and original mod formats (replays done; saves load and save in retail's layout; LAN stages 1-7 of 8 done; the ShockWave mod plays) | Corpus round trips and deterministic replay checks; stock peer interoperability tested separately |
+| 6 — in progress | Saves, replays, LAN/network behavior and original mod formats (replays done; saves load and save in retail's layout; LAN stages 1-6 of 8 done, stage 7 (the mesh) opt-in; the ShockWave mod plays) | Corpus round trips and deterministic replay checks; stock peer interoperability tested separately |
 | 7 — started | Packaging, performance and platform support (single-file Linux and Windows packages from `tools/package.sh`) | Owned-install discovery, no bundled proprietary assets, reproducible builds and regression suite |
 
 Stages may overlap, but a visible demo is not evidence of simulation parity.
@@ -102,16 +102,19 @@ peers use when every player runs Iron Dunes, while the Retail profile keeps
 retail's behaviour for mixed games. The lockstep command stream and CRCs are
 never changed. `tools/lan_soak_matrix.sh` runs 2-8 peer games over simulated
 LAN, VPN and lossy links with kills, rejoins and hiccups, and every change
-must keep it free of desyncs. Stages 1-7 of the eight-stage plan are in: fast
+must keep it free of desyncs. Stages 1-6 of the eight-stage plan are in: fast
 disconnect handling and rejoin, run-ahead from measured round trips, a pacer
 that slows only the peer that is ahead, a faster game start, rejoin resends
 after a packet-router kill, a run-ahead floor of 3 frames whose safety
-allowance shrinks with a short round trip, and a mesh: each peer sends its
-commands straight to every other, hedging a copy that stays unacked through
-the router, and the router passes a quit on (LAN command latency 230 ms ->
-about 130 ms for two or three players, 150 ms for four, 200 ms for eight;
-VPN with four to eight players 500 ms -> 350-370 ms; the router's upload
-from 4-13x the others' to about theirs; lossy links unchanged).
+allowance shrinks with a short round trip (LAN command latency 230 ms ->
+about 130 ms for two players, 200 ms for four), and the router passes a quit
+on. Stage 7, the mesh (each peer sends its commands straight to every
+other, hedging a copy that stays unacked through the router), is in as an
+opt-in for three or four players and off by default: over a VPN it takes
+p95 command latency from about 530 ms to 400-430 ms, but on lossy links it
+stalls more than the star (four players on the `bad` link: 4.2 s against
+1.2 s in a 9000-frame game), because each lossy peer sends N-1 streams
+rather than one.
 
 Method for one divergence:
 
@@ -786,7 +789,7 @@ upgrade kept across saves, nested area searches that share one
 visited flag, an upgrade button that a busy production queue
 refuses, rider lookups through the rider
 index (which also fixed a large slowdown and a snapshot-load bug), and LAN
-stages 3-6 with two
+stages 3-6 and an opt-in mesh (stage 7) with two
 false-desync fixes on leaving and quitting and a quit the packet router
 passes on. Replays run about twice as fast (x2's 40,000 frames in 25
 minutes with a CRC every frame) because loops over every object slot ever

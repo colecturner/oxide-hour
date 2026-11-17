@@ -405,6 +405,11 @@ impl Network {
         self.conn_mgr.core().totals()
     }
 
+    /// Not in retail: frame resend requests this player served.
+    pub fn frame_resends_served(&self) -> u64 {
+        self.conn_mgr.core().frame_resends_served()
+    }
+
     /// `Network::liteupdate`: services the connections only (retail calls
     /// it from the loading screen).
     pub fn liteupdate(&mut self, logic_frame: u32, now: Duration) {

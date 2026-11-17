@@ -68,6 +68,9 @@ pub struct NetMeasure {
     pub command_latency: Vec<CommandLatency>,
     /// Resends at the end of the game.
     pub resends: u64,
+    /// Frame resend requests this peer served (a command lost for good on
+    /// the way, or a peer behind after a kill or rejoin).
+    pub frame_resends: u64,
     /// The transport's totals at the end of the game.
     pub traffic: TransportTotals,
     /// The frame clock's pacing at the end of the game.
@@ -224,6 +227,8 @@ pub struct SoakOptions {
     /// Plays the Enhanced mesh (`CAP_MESH`); false negotiates without it,
     /// as a lobby with one peer lacking it does, and plays the star.
     pub mesh: bool,
+    /// Plays the mesh whatever the number of humans (`--force-mesh`).
+    pub force_mesh: bool,
     /// `(from, to, after)` peers: from `after` of wall time past the
     /// network's start, `to` never receives a game packet from `from`.
     pub block: Option<(usize, usize, Duration)>,
@@ -249,7 +254,8 @@ impl Default for SoakOptions {
             ip_base: 60,
             clock_scale: 1,
             watchdog: Some(Duration::from_secs(30)),
-            mesh: true,
+            mesh: false,
+            force_mesh: false,
             block: None,
             leave: None,
         }
@@ -282,6 +288,8 @@ impl SoakOptions {
             ..SelfTestOptions::default()
         };
         test.leave = self.leave;
+        test.options.force_mesh = self.force_mesh;
+        test.options.mesh = self.mesh;
         if let Some((from, to, after)) = self.block {
             test.options.block = Some((u32::from(ip(from)), u32::from(ip(to)), after));
         }
@@ -877,6 +885,9 @@ pub fn report(soak: &SoakOptions, result: &SoakResult) -> String {
                 waits.join(", "),
                 m.wait_resend.as_secs_f64(),
             );
+        }
+        if m.frame_resends > 0 {
+            let _ = writeln!(text, "      frame resends served: {}", m.frame_resends);
         }
         if !m.gaps.is_empty() {
             let mut gaps = m.gaps.clone();
