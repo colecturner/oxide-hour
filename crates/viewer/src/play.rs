@@ -116,6 +116,8 @@ pub(crate) mod draw_checks;
 mod game;
 #[path = "ui_dump.rs"]
 mod ui_dump;
+#[path = "world_steps.rs"]
+mod world_steps;
 
 /// `ui-dump` ([`ui_dump::run`]).
 pub(crate) fn ui_dump_run(
@@ -2488,6 +2490,17 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
     let mut tick: u64 = 0;
     let mut decided: Option<u32> = None;
     let mut due = Instant::now();
+    // The game script's world steps, for this thread to apply.
+    let mut world_script: Vec<(u32, world_steps::WorldStep)> = args
+        .game_script
+        .iter()
+        .filter_map(|s| match &s.step {
+            ShellStep::World(w) => Some((s.frame, w.clone())),
+            _ => None,
+        })
+        .collect();
+    world_script.sort_by_key(|(f, _)| *f);
+    let mut world = world_steps::World::default();
     // The shell's game names its computers by their slots; the command
     // line's one computer is named by its difficulty.
     if args.skirmish.is_some() {
@@ -2745,6 +2758,11 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
             std::thread::sleep(due - now);
         } else if now - due > Duration::from_millis(250) {
             due = now - Duration::from_millis(250);
+        }
+        // The game script's world steps due by this frame.
+        while world_script.first().is_some_and(|s| s.0 <= frame.ctx.frame) {
+            let (_, step) = world_script.remove(0);
+            world.run(frame, &step)?;
         }
         // The window's orders join this frame's command list.
         for message in std::mem::take(&mut *lock(&shared.orders)) {
@@ -3376,12 +3394,19 @@ pub enum ShellStep {
     /// The tactical view looks at a world point (a game script's camera
     /// move, as a radar click makes it).
     Look(f32, f32),
+    /// A game script's test fixture, which the logic thread applies
+    /// ([`world_steps`]); the window passes over it.
+    World(world_steps::WorldStep),
     Quit,
 }
 
 /// A script line's step after its time: `move X Y`, `click X Y`, `down X
-/// Y`, `up X Y`, `shot NAME`, `look X Y` or `quit`.
+/// Y`, `up X Y`, `shot NAME`, `look X Y` or `quit`, or a world step
+/// ([`world_steps::parse`]).
 fn script_step(words: &[&str], bad: &dyn Fn() -> String) -> Result<ShellStep, String> {
+    if let Some(step) = world_steps::parse(words, bad) {
+        return step.map(ShellStep::World);
+    }
     let xy = |i: usize| -> Result<f32, String> {
         words.get(i).and_then(|v| v.parse().ok()).ok_or_else(bad)
     };
@@ -4311,8 +4336,8 @@ impl App {
                         self.shell_capture = path;
                     }
                 }
-                // The shell has no tactical view.
-                ShellStep::Look(..) => {}
+                // The shell has no tactical view, nor a world.
+                ShellStep::Look(..) | ShellStep::World(_) => {}
                 ShellStep::Quit => {
                     lock(&self.shared.control).quit = true;
                 }
@@ -4388,6 +4413,8 @@ impl App {
                     return;
                 }
                 ShellStep::Look(x, y) => self.radar_look_at([x, y, 0.0]),
+                // The logic thread's.
+                ShellStep::World(_) => {}
                 ShellStep::Quit => {
                     lock(&self.shared.control).quit = true;
                     event_loop.exit();

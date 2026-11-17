@@ -1,7 +1,8 @@
 //! The superweapons' own client calls, as a live game's client plays them:
 //! a script-fired particle uplink cannon's ground hits, scorch marks and
 //! launch flares, and a script-fired neutron missile's launch, ignition,
-//! exhaust and ground blast with its scorch.
+//! exhaust and ground blast with its scorch; and, through a game script's
+//! world steps, an airborne helicopter's and jet's crash lists.
 
 use super::draw_checks::loaders;
 use super::{owner, snapshot};
@@ -181,5 +182,114 @@ fn script_fired_superweapons_play_their_ground_and_launch_effects() {
         done,
         "by frame {LAST_FRAME}: lists not played {missing:?}; scorch radii {radii:?} \
          (the cannon's {uplink_radius}, the blast's {blast_radius})"
+    );
+}
+
+/// The world steps' kills: a Helix and a MiG placed in the air near the
+/// human's base and killed there play every list of their slow deaths
+/// (`HelicopterSlowDeathBehavior`'s blade, ground and blow-up lists,
+/// `JetSlowDeathBehavior`'s initial, secondary, ground and blow-up ones).
+#[test]
+#[cfg_attr(debug_assertions, ignore = "the release suite plays the scripted run")]
+fn world_step_kills_play_the_aircraft_crash_lists() {
+    use super::world_steps::{World, WorldStep};
+    let Ok(paths) = InstallPaths::from_env() else {
+        eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
+        return;
+    };
+    let mut fs = FileSystem::open(&paths.game, paths.base.as_deref()).expect("the game");
+    let mut loaders = loaders(&mut fs);
+    let options = SkirmishOptions {
+        scenario: ScenarioOptions {
+            seed: 11,
+            ..ScenarioOptions::default()
+        },
+        human: Seat {
+            faction: "FactionChina".into(),
+            difficulty: None,
+        },
+        computer: Seat {
+            faction: "FactionAmerica".into(),
+            difficulty: Some(0),
+        },
+    };
+    let mut world = World::default();
+    let mut expected: Option<Vec<NameKey>> = None;
+    let mut done = false;
+    run_skirmish(&paths, &options, |frame| {
+        let now = frame.ctx.frame;
+        let mut steps = Vec::new();
+        if now == PLACE {
+            let ctx = &*frame.ctx;
+            let heli = module(ctx, b"ChinaVehicleHelix", |d| match d {
+                ModuleData::HelicopterSlowDeath(d) => Some(d),
+                _ => None,
+            });
+            let jet = module(ctx, b"ChinaJetMIG", |d| match d {
+                ModuleData::JetSlowDeath(d) => Some(d),
+                _ => None,
+            });
+            let lists = [
+                heli.fx_blade,
+                heli.fx_hit_ground,
+                heli.fx_final_blow_up,
+                jet.fx_initial_death,
+                jet.fx_secondary,
+                jet.fx_hit_ground,
+                jet.fx_final_blow_up,
+            ];
+            assert!(
+                lists.iter().all(Option::is_some),
+                "the lists resolve: {lists:?}"
+            );
+            expected = Some(lists.into_iter().flatten().collect());
+            let list = &*frame.list;
+            let [x, y, _] = list
+                .registered
+                .iter()
+                .map(|&i| &list.objects[i])
+                .find(|o| {
+                    owner(ctx, o) == frame.human
+                        && ctx.things.templates[o.template].kind_of & kind_bit("COMMANDCENTER") != 0
+                })
+                .expect("a command center")
+                .position;
+            for (label, template, dx) in [
+                ("heli", "ChinaVehicleHelix", 150.0),
+                ("jet", "ChinaJetMIG", -150.0),
+            ] {
+                steps.push(WorldStep::Place {
+                    label: label.into(),
+                    template: template.into(),
+                    at: [x + dx, y + 300.0],
+                    height: Some(120.0),
+                    enemy: false,
+                });
+            }
+        }
+        if now == FIRE {
+            for label in ["heli", "jet"] {
+                steps.push(WorldStep::Kill {
+                    label: label.into(),
+                });
+            }
+        }
+        for step in &steps {
+            world.run(frame, step)?;
+        }
+        snapshot(frame, &mut fs, &mut loaders, None, None, false);
+        if let Some(lists) = &expected {
+            let log = &loaders.scene.effects().fx_log;
+            done = lists.iter().all(|k| log.contains(k));
+        }
+        Ok(!done && now < LAST_FRAME)
+    })
+    .expect("the skirmish");
+    let lists = expected.expect("placed");
+    let log = &loaders.scene.effects().fx_log;
+    let missing: Vec<&NameKey> = lists.iter().filter(|k| !log.contains(k)).collect();
+    assert!(
+        done,
+        "by frame {LAST_FRAME}: crash lists not played {missing:?}"
     );
 }

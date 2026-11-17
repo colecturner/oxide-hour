@@ -59,6 +59,13 @@ use iron_dunes_logic::special_power::{DoorState, UplinkStatus};
 use iron_dunes_viewer::MAP_XY_FACTOR;
 use std::collections::HashMap;
 
+/// `IRON_DUNES_FX_TRACE=1`: each FX list the client plays, on stderr, for
+/// checking a scripted run's effects against the data.
+fn fx_trace() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("IRON_DUNES_FX_TRACE").is_some_and(|v| v != "0"))
+}
+
 /// `ADJUST_HEIGHT_BY_CONSTRUCTION_PERCENT`.
 const CONSTRUCTION_HEIGHT: u32 = 1 << 3;
 /// At most this many uplink scorch marks or ground hits play in one
@@ -379,6 +386,16 @@ impl Effects {
         #[cfg(test)]
         self.fx_log.extend(fx);
         let (pos, mtx) = at;
+        if fx_trace() {
+            let name = fx
+                .and_then(|k| ctx.name_keys.key_to_name(k))
+                .unwrap_or(b"?");
+            eprintln!(
+                "fx: frame {} {} at {pos:?}",
+                ctx.frame,
+                String::from_utf8_lossy(name)
+            );
+        }
         for nugget in &fx_list.nuggets {
             match nugget {
                 FxNugget::ParticleSystem(p) => {

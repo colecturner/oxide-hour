@@ -222,6 +222,11 @@ camera to world point X, Y) and `FRAME[+N] quit`, each
 run N redraws after logic FRAME is drawn (the
 redraws go on while a menu pauses the game), for the in-game screens
 tools/retail_shell_screenshots.sh shoots with REPLAY and PLAYER_VIEW=1.
+In a skirmish it also takes world steps, test fixtures that change the
+game (a replay played with them desyncs): `FRAME place LABEL TEMPLATE X Y
+[HEIGHT] [enemy]`, `FRAME fire LABEL POWER X Y`, `FRAME move LABEL X Y`,
+`FRAME kill LABEL` and `FRAME bases` (the command centers, on stderr).
+IRON_DUNES_FX_TRACE=1 prints each FX list the client plays.
 --campaign plays a single player mission of Campaign.ini (the first,
 or the 0-based <mission>) with its map's scripts; a Generals' Challenge
 campaign (CHALLENGE_0..) plays as --general <n> (0-based in
