@@ -1232,45 +1232,22 @@ fn enter_aim(
         return Ok(Step::Failure);
     };
     // A rider in an enclosing container asks it for the best fire point:
-    // only a garrison has any (not ported); the others answer no.
-    let mut in_range_override = None;
-    if let Some(container) = list.objects[object].contained_by {
-        in_range_override = match crate::contain::contain_module_data(list, ctx, container) {
-            Some(ModuleData::GarrisonContain(d)) if d.is_enclosing_container => {
-                match victim_of(list, object, module) {
-                    Some(victim) => Some(crate::contain::attempt_best_fire_point_position(
-                        list,
-                        ctx,
-                        container,
-                        object,
-                        victim,
-                        |list| is_within_attack_range(list, ctx, object, victim, weapon),
-                    )?),
-                    None => Some(false),
-                }
-            }
-            Some(ModuleData::GarrisonContain(_) | ModuleData::ParachuteContain(_)) => None,
-            Some(ModuleData::OverlordContain(_)) => {
-                // `isEnclosingContainerFor` asks the literal list's first
-                // rider, never a redirected one.
-                let first = crate::contain::first_contained_own(list, container);
-                (first != Some(object)).then_some(false)
-            }
-            Some(ModuleData::HelixContain(_)) => {
-                // `HelixContain::isEnclosingContainerFor` is false for the
-                // portable structure it carries, so that rider asks the
-                // weapon, not the container's fire point. Infantry behind
-                // it still get the base `OpenContain` answer, false.
-                let thing = &ctx.things.templates[list.objects[object].template];
-                if is_kind_of(thing, "PORTABLE_STRUCTURE") {
-                    None
-                } else {
-                    Some(false)
-                }
-            }
-            _ => Some(false),
-        };
-    }
+    // a garrison finds one, the others answer no.
+    let in_range_override = match rider_fire_point(list, ctx, object) {
+        RiderFirePoint::Weapon => None,
+        RiderFirePoint::NotInRange => Some(false),
+        RiderFirePoint::Garrison(container) => match victim_of(list, object, module) {
+            Some(victim) => Some(crate::contain::attempt_best_fire_point_position(
+                list,
+                ctx,
+                container,
+                object,
+                victim,
+                |list| is_within_attack_range(list, ctx, object, victim, weapon),
+            )?),
+            None => Some(false),
+        },
+    };
     let victim = victim_of(list, object, module);
     if turrets_linked(list, ctx, object, module) {
         for slot in 0..2 {
@@ -1289,6 +1266,59 @@ fn enter_aim(
     }
     list.objects[object].status |= status_bit("IS_AIMING_WEAPON");
     Ok(Step::Continue)
+}
+
+/// What `AIAttackAimAtTargetState::onEnter` asks for a rider's range
+/// (`reference/community-AIStates.cpp:4953-4987`): a container that
+/// `isEnclosingContainerFor` the rider answers with
+/// `attemptBestFirePointPosition`, which only a garrison overrides; the
+/// base `OpenContain` one is false, so a transport's or a bike's rider is
+/// never in range. Riders on top (an overlord's first, a helix's portable
+/// structure), parachutists and the riders of a non-enclosing garrison ask
+/// their weapon.
+enum RiderFirePoint {
+    Weapon,
+    Garrison(usize),
+    NotInRange,
+}
+
+fn rider_fire_point(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> RiderFirePoint {
+    let Some(container) = list.objects[object].contained_by else {
+        return RiderFirePoint::Weapon;
+    };
+    match crate::contain::contain_module_data(list, ctx, container) {
+        Some(ModuleData::GarrisonContain(d)) if d.is_enclosing_container => {
+            RiderFirePoint::Garrison(container)
+        }
+        Some(ModuleData::GarrisonContain(_) | ModuleData::ParachuteContain(_)) => {
+            RiderFirePoint::Weapon
+        }
+        Some(ModuleData::OverlordContain(_)) => {
+            // `isEnclosingContainerFor` asks the literal list's first
+            // rider, never a redirected one.
+            if crate::contain::first_contained_own(list, container) == Some(object) {
+                RiderFirePoint::Weapon
+            } else {
+                RiderFirePoint::NotInRange
+            }
+        }
+        Some(ModuleData::HelixContain(_)) => {
+            // `HelixContain::isEnclosingContainerFor` is false for the
+            // portable structure it carries; infantry behind it get the
+            // base `OpenContain` answer, false.
+            let thing = &ctx.things.templates[list.objects[object].template];
+            if is_kind_of(thing, "PORTABLE_STRUCTURE") {
+                RiderFirePoint::Weapon
+            } else {
+                RiderFirePoint::NotInRange
+            }
+        }
+        _ => RiderFirePoint::NotInRange,
+    }
 }
 
 /// `Weapon::getAutoReloadsClip`.
@@ -1372,26 +1402,20 @@ pub(super) fn enter_position_aim(
     let Some(weapon) = current_template(list, ctx, object) else {
         return Ok(Step::Failure);
     };
-    // A rider in an enclosing garrison asks it for the best fire point for
-    // the position; every other container uses the weapon's own range.
-    let contained_by = list.objects[object].contained_by;
-    let enclosing_garrison = contained_by.filter(|&container| {
-        matches!(
-            crate::contain::contain_module_data(list, ctx, container),
-            Some(ModuleData::GarrisonContain(d)) if d.is_enclosing_container
-        )
-    });
-    let in_firing_range = if let Some(container) = enclosing_garrison {
-        crate::contain::attempt_best_fire_point_position_at(
+    // A rider asks its container as for an object victim: a garrison finds
+    // the best fire point for the position, and the other enclosing
+    // containers answer no.
+    let in_firing_range = match rider_fire_point(list, ctx, object) {
+        RiderFirePoint::Weapon => is_within_attack_range_at(list, ctx, object, position, weapon)?,
+        RiderFirePoint::NotInRange => false,
+        RiderFirePoint::Garrison(container) => crate::contain::attempt_best_fire_point_position_at(
             list,
             ctx,
             container,
             object,
             position,
             |list| is_within_attack_range_at(list, ctx, object, position, weapon),
-        )?
-    } else {
-        is_within_attack_range_at(list, ctx, object, position, weapon)?
+        )?,
     };
     if turrets_linked(list, ctx, object, module) {
         for slot in 0..2 {

@@ -151,6 +151,43 @@ Object Victim
   GeometryMinorRadius = 4
   GeometryHeight = 4
 End
+Object Sapper
+  KindOf = INFANTRY
+  VisionRange = 200
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Locomotor = SET_NORMAL Legs
+  WeaponSet
+    Conditions = None
+    Weapon = PRIMARY ContactBomb
+  End
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  Geometry = BOX
+  GeometryMajorRadius = 4
+  GeometryMinorRadius = 4
+  GeometryHeight = 4
+End
+Object SapperCarrier
+  KindOf = VEHICLE TRANSPORT
+  Behavior = TransportContain ModuleTag_Contain
+    Slots = 1
+    AllowInsideKindOf = INFANTRY
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Locomotor = SET_NORMAL Legs
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  Geometry = BOX
+  GeometryMajorRadius = 8
+  GeometryMinorRadius = 8
+  GeometryHeight = 4
+End
 Object Hall
   KindOf = STRUCTURE IMMOBILE
   Body = ActiveBody ModuleTag_Body
@@ -504,5 +541,44 @@ fn a_turreted_units_position_attack_aims_its_turret_and_fires() {
         let t = turret(list, shooter, 0);
         assert!(t.has_target);
         assert_eq!(t.target, INVALID_ID);
+    });
+}
+
+/// The rider goes straight into the transport's list, as a test of the
+/// aim alone needs no entering.
+fn contain_rider(list: &mut ObjectList, container: usize, rider: usize) {
+    for module in &mut list.objects[container].modules {
+        if let ModuleState::Transport(contain) = &mut module.state {
+            contain.contained.push(rider);
+        }
+    }
+    list.set_contained_by(rider, Some(container));
+}
+
+/// `AIAttackAimAtTargetState::onEnter` asks an enclosing container for a
+/// rider's range (`reference/community-AIStates.cpp:4953-4987`), and the
+/// base `OpenContain::attemptBestFirePointPosition` answers no, so a contact
+/// weapon inside a transport keeps aiming at a position under itself
+/// instead of firing. ShockWave's toxin terrorist carries a
+/// `FundamentalistDummy1` whose `OCLUpdate` attacks its own position with a
+/// pre-attack weapon: crafted sw14 z2 frame 9632 had the port start that
+/// pre-attack (and the leech range) where the oracle kept aiming.
+#[test]
+fn a_transport_riders_contact_attack_on_a_position_keeps_aiming() {
+    with_game(|list, ctx, own, _theirs| {
+        let carrier = spawn(list, ctx, b"SapperCarrier", own, [100.0, 100.0, 0.0]);
+        let rider = spawn(list, ctx, b"Sapper", own, [100.0, 100.0, 0.0]);
+        let free = spawn(list, ctx, b"Sapper", own, [300.0, 100.0, 0.0]);
+        contain_rider(list, carrier, rider);
+        assert_eq!(list.objects[rider].contained_by, Some(carrier));
+        for object in [rider, free] {
+            let at = list.objects[object].position;
+            let module = ai_module(list, object);
+            ai_attack_position(list, ctx, object, module, at, 1, CommandSource::Ai).unwrap();
+        }
+        // The free sapper is in range and its aim succeeds into the fire
+        // state; the rider's container says it is not, so it aims.
+        assert_eq!(attack_state(list, free).stage, AttackStage::Fire);
+        assert_eq!(attack_state(list, rider).stage, AttackStage::Aim);
     });
 }
