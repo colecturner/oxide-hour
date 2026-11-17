@@ -3297,7 +3297,7 @@ pub(crate) fn ai_tighten_to_position(
     // the path asked for rather than asking again.
     let mut move_to = moving::new_move_to(list, object, module, goal, false);
     moving::internal_on_enter_before_path(list, ctx, object, module, &mut move_to)?;
-    moving::internal_on_enter_after_path(list, object, module);
+    moving::internal_on_enter_after_path(list, ctx, object, module);
     ai_mut(list, object, module).last_command_source = source;
     let machine = moving::machine(list, object, module);
     machine.sleep_till = 0;

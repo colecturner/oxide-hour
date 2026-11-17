@@ -222,6 +222,13 @@ pub struct AudioEngine {
     pub refused: usize,
     pub not_local: usize,
     pub shrouded: usize,
+    /// With `IRON_DUNES_AUDIO_EVENTS` set, the logic frame of the sounds
+    /// being asked for: each request is printed as `AU frame event owner`
+    /// (and the sound's position, `at X Y`) on stderr, where retail's
+    /// `addAudioEvent` takes it (after its empty and `NoSound` test,
+    /// before `shouldPlayLocally`), to compare with a hooked retail
+    /// build's log (target/tmp/cl30/mkau.sh).
+    trace_frame: Option<u32>,
 }
 
 impl AudioEngine {
@@ -252,6 +259,25 @@ impl AudioEngine {
             refused: 0,
             not_local: 0,
             shrouded: 0,
+            trace_frame: None,
+        }
+    }
+
+    /// Prints a request as retail's `addAudioEvent` receives it, when
+    /// tracing (see [`Self::trace_frame`]).
+    fn trace_request(&self, event: &[u8], owner: Option<ObjectId>, at: Option<[f32; 3]>) {
+        if let Some(frame) = self.trace_frame {
+            if !event.is_empty() && event != b"NoSound" {
+                let [x, y, _] = at.unwrap_or_default();
+                eprintln!(
+                    "AU {} {} {} at {} {}",
+                    frame,
+                    String::from_utf8_lossy(event),
+                    owner.unwrap_or(0),
+                    x as i32,
+                    y as i32
+                );
+            }
         }
     }
 
@@ -586,6 +612,7 @@ impl AudioEngine {
         owner: Option<ObjectId>,
         player: Option<usize>,
     ) -> u64 {
+        self.trace_request(event, owner, at);
         // `addAudioEvent` asks `shouldPlayLocally` before it picks a file.
         if !self.for_local(event, owner, player) {
             self.not_local += 1;
@@ -645,6 +672,9 @@ impl AudioEngine {
     ) -> FrameSounds {
         self.take_camera();
         self.update_volumes();
+        if std::env::var_os("IRON_DUNES_AUDIO_EVENTS").is_some() {
+            self.trace_frame = Some(ctx.frame);
+        }
         let mut sounds = self.tracker.observe(list, ctx, audible);
         if let Some(local) = self.local {
             self.view = Some(filter::View::from_logic(local, list, ctx));
@@ -771,6 +801,9 @@ impl AudioEngine {
                     || mixer::spatial(&self.listener, at, sound.min_distance, sound.max_distance)
                         .is_some();
                 let handle = if in_range {
+                    if let Some(e) = event_for_local {
+                        self.trace_request(e, Some(id), Some(at));
+                    }
                     self.start(sound, Some(at), Some(id), None)
                 } else {
                     0

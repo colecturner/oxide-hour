@@ -1236,7 +1236,7 @@ pub(super) fn internal_on_enter(
     state.waiting_for_path = true;
     request_path(list, ctx, object, module, state.goal_position, adjusts)?;
     starting_move(ai_mut(list, object, module));
-    internal_on_enter_after_path(list, object, module);
+    internal_on_enter_after_path(list, ctx, object, module);
     Ok(())
 }
 
@@ -1313,11 +1313,34 @@ pub(super) fn internal_on_enter_before_path(
     Ok(adjusts)
 }
 
-/// [`internal_on_enter`] after `computePath`.
-pub(super) fn internal_on_enter_after_path(list: &mut ObjectList, object: usize, module: usize) {
+/// [`internal_on_enter`] after `computePath`, ending with
+/// `startMoveSound`.
+pub(super) fn internal_on_enter_after_path(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) {
     let ai_state = ai_mut(list, object, module);
     ai_state.path_extra_distance = 0.0;
     ai_state.desired_speed = FAST_AS_POSSIBLE;
+    start_move_sound(list, ctx, object);
+}
+
+/// `AIInternalMoveToState::startMoveSound`: a body worse than damaged
+/// plays `SoundMoveStartDamaged`, otherwise `SoundMoveStart`, following
+/// the object. The looping fallbacks (`SoundMoveLoop`,
+/// `SoundMoveLoopDamaged`), which the state stops again on exit, are
+/// not played yet.
+fn start_move_sound(list: &mut ObjectList, ctx: &NewObjectContext<'_>, object: usize) {
+    let field = if crate::body::damage_state(list, object) > crate::body::BODY_DAMAGED {
+        "SoundMoveStartDamaged"
+    } else {
+        "SoundMoveStart"
+    };
+    let id = list.objects[object].id;
+    let thing = &ctx.things.templates[list.objects[object].template];
+    list.fx_events.object_sound(thing, field, id);
 }
 
 /// The cell under the object (`getCell` of its layer at its position).
@@ -4554,7 +4577,7 @@ pub(super) fn out_of_the_way_on_enter(
     if state.is_blocked_and_stuck {
         state.set_can_path_through_units(true);
     }
-    internal_on_enter_after_path(list, object, module);
+    internal_on_enter_after_path(list, ctx, object, module);
     Ok(move_to)
 }
 

@@ -11,6 +11,7 @@
 
 use crate::object::ObjectId;
 use iron_dunes_core::name_key::NameKey;
+use iron_dunes_data::thing::{ThingTemplate, AUDIO_FIELD_NAMES};
 
 /// Why an effect played.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -150,6 +151,24 @@ pub enum FxEvent {
         only_for: Option<usize>,
         jitter: [f32; 2],
     },
+    /// A `TheAudio->addAudioEvent` the logic makes itself (a template's
+    /// sound such as `SoundMoveStart`, `SoundEnter` or `VoiceCreated`):
+    /// `event`, following `object` (`setObjectID`) or at `position`
+    /// (`setPosition`), with `player` as `setPlayerIndex` gives it.
+    Sound {
+        event: Vec<u8>,
+        object: Option<ObjectId>,
+        position: Option<[f32; 3]>,
+        player: Option<usize>,
+    },
+}
+
+/// A template's `DynamicAudioEventRTS` field by its INI name
+/// (`iron_dunes_data::thing::AUDIO_FIELD_NAMES`): the event, or `None` for
+/// an empty field or `NoSound`.
+pub fn template_sound<'a>(thing: &'a ThingTemplate, field: &str) -> Option<&'a [u8]> {
+    let index = AUDIO_FIELD_NAMES.iter().position(|&f| f == field)?;
+    thing.audio[index].as_deref().filter(|e| !e.is_empty())
 }
 
 /// The frame's events. Not game state: it never compares unequal, so
@@ -166,6 +185,41 @@ impl PartialEq for FxEvents {
 impl FxEvents {
     pub fn push(&mut self, event: FxEvent) {
         self.0.push(event);
+    }
+
+    /// `OpenContain::doLoadSound` / `doUnloadSound`: `event` following
+    /// `object`, at most once a frame for that object (the container's
+    /// `m_lastLoadSoundFrame` / `m_lastUnloadSoundFrame`, which the
+    /// recorded frame stands in for).
+    pub fn object_sound_once_a_frame(&mut self, event: &[u8], object: ObjectId) {
+        if event.is_empty() {
+            return;
+        }
+        let already = self.0.iter().any(|e| {
+            matches!(e, FxEvent::Sound { event: e, object: Some(o), .. }
+                if *o == object && e.as_slice() == event)
+        });
+        if !already {
+            self.push(FxEvent::Sound {
+                event: event.to_vec(),
+                object: Some(object),
+                position: None,
+                player: None,
+            });
+        }
+    }
+
+    /// `addAudioEvent` of `thing`'s `field` sound following `object`
+    /// (`setObjectID`), when the field names one.
+    pub fn object_sound(&mut self, thing: &ThingTemplate, field: &str, object: ObjectId) {
+        if let Some(event) = template_sound(thing, field) {
+            self.push(FxEvent::Sound {
+                event: event.to_vec(),
+                object: Some(object),
+                position: None,
+                player: None,
+            });
+        }
     }
 
     /// Takes the events recorded so far.

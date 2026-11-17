@@ -1450,9 +1450,36 @@ fn attempt_damage_out(
         };
         if new_state != old_state {
             on_body_damage_state_change(list, ctx, object, old_state, new_state, info.source)?;
+            // `SoundOnDamaged` / `SoundOnReallyDamaged`, after the damage
+            // modules (`ea-ActiveBody.cpp:633-645`).
+            let field = match new_state {
+                BODY_DAMAGED => Some("SoundOnDamaged"),
+                BODY_REALLYDAMAGED => Some("SoundOnReallyDamaged"),
+                _ => None,
+            };
+            if let Some(field) = field {
+                let id = list.objects[object].id;
+                let thing = &ctx.things.templates[list.objects[object].template];
+                list.fx_events.object_sound(thing, field, id);
+            }
         }
         if prev / max > YELLOW_DAMAGE_PERCENT && cur / max < YELLOW_DAMAGE_PERCENT && cur > 0.0 {
-            ctx.random.inclusive_i32(0, 99);
+            // A 25% chance of the fear voice, at the object's position for
+            // its controlling player.
+            if ctx.random.inclusive_i32(0, 99) < 25 {
+                let thing = &ctx.things.templates[list.objects[object].template];
+                if let Some(event) = crate::fx_events::template_sound(thing, "VoiceFear") {
+                    let event = event.to_vec();
+                    let player = crate::upgrade::controlling_player(list, ctx, object);
+                    let position = Some(list.objects[object].position);
+                    list.fx_events.push(crate::fx_events::FxEvent::Sound {
+                        event,
+                        object: None,
+                        position,
+                        player: Some(player),
+                    });
+                }
+            }
         }
         if cur <= 0.0 && prev > 0.0 {
             if let Some(source) = info.source {

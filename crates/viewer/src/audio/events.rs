@@ -99,9 +99,35 @@ pub fn fx_sounds(
     }
 }
 
-/// The sounds of the effects the logic recorded this frame.
-pub fn recorded_sounds(events: &[FxEvent], fx_lists: &FxListStore, out: &mut Vec<Trigger>) {
+/// The sounds of the effects the logic recorded this frame. `position`
+/// gives a live object's position, for a sound that follows its object.
+pub fn recorded_sounds(
+    events: &[FxEvent],
+    fx_lists: &FxListStore,
+    position: &dyn Fn(ObjectId) -> Option<[f32; 3]>,
+    out: &mut Vec<Trigger>,
+) {
     for event in events {
+        if let FxEvent::Sound {
+            event,
+            object,
+            position: at,
+            player,
+        } = event
+        {
+            // The logic's own `addAudioEvent`: at its object (which it
+            // then follows) or at its position.
+            if let Some(at) = object.and_then(position).or(*at) {
+                out.push(Trigger {
+                    event: event.clone(),
+                    at,
+                    owner: *object,
+                    player: *player,
+                    kind: Kind::OneShot,
+                });
+            }
+            continue;
+        }
         match *event {
             FxEvent::Fx {
                 fx,
@@ -129,7 +155,8 @@ pub fn recorded_sounds(events: &[FxEvent], fx_lists: &FxListStore, out: &mut Vec
             // The damage FX's sounds wait for its throttle, which the
             // effects keep (not ported).
             | FxEvent::DamageFx { .. }
-            | FxEvent::FloatingCash { .. } => {}
+            | FxEvent::FloatingCash { .. }
+            | FxEvent::Sound { .. } => {}
         }
     }
 }
@@ -168,7 +195,13 @@ impl Tracker {
         let now = ctx.frame.saturating_sub(1);
         let mut out = FrameSounds::default();
         if audible {
-            recorded_sounds(&list.fx_events.0, ctx.fx_lists, &mut out.triggers);
+            let position = |id: ObjectId| list.find(id).map(|i| list.objects[i].position);
+            recorded_sounds(
+                &list.fx_events.0,
+                ctx.fx_lists,
+                &position,
+                &mut out.triggers,
+            );
         }
         let mut seen = HashMap::with_capacity(list.registered.len());
         for &index in &list.registered {

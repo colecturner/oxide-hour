@@ -310,7 +310,9 @@ Sound (weapon fire, deaths, unit responses, EVA voices and the game's music
 playlist) is mixed by the viewer and played through `pw-cat` or `pacat`,
 whichever is installed; without either, nothing is heard. The sounds of a
 replay can be mixed and played the same way with `watch3d --audio` and
-`audio-render`.
+`audio-render`. With `IRON_DUNES_AUDIO_EVENTS` set, `audio-render` prints
+each sound it asks for (`AU frame event owner at X Y`) to stderr. That
+output can be compared with a retail build hooked at `addAudioEvent`.
 
 The logic runs at retail's 30 frames a second while the window redraws at
 the display's refresh rate, and between logic frames every model's bones

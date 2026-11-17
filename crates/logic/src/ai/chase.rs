@@ -360,7 +360,7 @@ fn internal_enter(
         ending_move(ai_mut(list, object, module));
         return Ok(Step::Failure);
     }
-    internal_on_enter_after_path(list, object, module);
+    internal_on_enter_after_path(list, ctx, object, module);
     Ok(Step::Continue)
 }
 

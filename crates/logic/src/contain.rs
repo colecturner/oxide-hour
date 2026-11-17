@@ -933,6 +933,73 @@ fn transfer_combat_bike_weapon_timer(
     transfer_next_shot_stats(source, target, ctx.frame);
 }
 
+/// `OpenContain::onContaining`'s audio: the container's `SoundEnter`
+/// following it, unless its load sounds are off.
+fn open_contain_on_containing(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    container: usize,
+    load_sounds_enabled: bool,
+) {
+    if load_sounds_enabled {
+        let id = list.objects[container].id;
+        let thing = &ctx.things.templates[list.objects[container].template];
+        list.fx_events.object_sound(thing, "SoundEnter", id);
+    }
+}
+
+/// `OpenContain::onRemoving`: the container's `SoundExit` following it,
+/// then the rider's `SoundFallingFromPlane` following the rider.
+fn open_contain_on_removing(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    container: usize,
+    rider: usize,
+) {
+    let id = list.objects[container].id;
+    let thing = &ctx.things.templates[list.objects[container].template];
+    list.fx_events.object_sound(thing, "SoundExit", id);
+    let id = list.objects[rider].id;
+    let thing = &ctx.things.templates[list.objects[rider].template];
+    list.fx_events
+        .object_sound(thing, "SoundFallingFromPlane", id);
+}
+
+/// `m_loadSoundsEnabled` of a transport's or garrison's contain state.
+fn load_sounds_enabled(list: &ObjectList, container: usize, module: usize) -> bool {
+    match &list.objects[container].modules[module].state {
+        ModuleState::Transport(c) | ModuleState::Overlord(c) => c.load_sounds_enabled,
+        ModuleState::Garrison(g) => g.contain.load_sounds_enabled,
+        _ => true,
+    }
+}
+
+/// `OpenContain::doLoadSound` (`load` true) or `doUnloadSound`: the
+/// container module's `EnterSound` / `ExitSound` following the
+/// container, once a frame; loading only while its load sounds are on.
+fn open_contain_load_sound(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    container: usize,
+    module: usize,
+    load: bool,
+    load_sounds_enabled: bool,
+) {
+    if load && !load_sounds_enabled {
+        return;
+    }
+    let Some(data) = module_data(list, ctx, container, module).and_then(open_contain_data) else {
+        return;
+    };
+    let event = if load {
+        &data.enter_sound
+    } else {
+        &data.exit_sound
+    };
+    let id = list.objects[container].id;
+    list.fx_events.object_sound_once_a_frame(event, id);
+}
+
 /// `OpenContain::addToContain`, while an overlord is not redirecting:
 /// the rider joins the list, leaves the world if the container encloses
 /// it, the riders are redeployed, then `onContaining` and the rider's
@@ -992,8 +1059,11 @@ pub(crate) fn add_to_contain(
         rider_change_on_containing(list, ctx, container, module, rider, d)?;
     }
 
-    // TransportContain::onContaining: riders are held, take their extra
-    // slots, and may arm the container.
+    // TransportContain::onContaining: `OpenContain::onContaining` first,
+    // then riders are held, take their extra slots, and may arm the
+    // container.
+    let load_sounds = overlord(list, container, module).load_sounds_enabled;
+    open_contain_on_containing(list, ctx, container, load_sounds);
     set_disabled(list, rider, DISABLED_HELD, ctx);
     let slots = get_transport_slot_count(list, ctx, rider);
     overlord(list, container, module).extra_slots_in_use += slots - 1;
@@ -1040,6 +1110,9 @@ pub(crate) fn add_to_contain(
     }
 
     on_contained_by(list, ctx, container, rider, enclosing);
+    // `doLoadSound`, after `onContainedBy`.
+    let load_sounds = load_sounds_enabled(list, container, module);
+    open_contain_load_sound(list, ctx, container, module, true, load_sounds);
     Ok(())
 }
 
@@ -4113,8 +4186,13 @@ fn add_to_garrison(
     if enclosing {
         remove_obj_from_world(list, ctx, rider)?;
     }
-    // `OpenContain::addToContain` redeploys before `onContaining`.
+    // `OpenContain::addToContain` redeploys before `onContaining`, which
+    // begins with `OpenContain::onContaining`.
     redeploy_garrison(list, ctx, container, module, d)?;
+    let load_sounds = garrison(list, container, module)
+        .contain
+        .load_sounds_enabled;
+    open_contain_on_containing(list, ctx, container, load_sounds);
     set_disabled(list, rider, DISABLED_HELD, ctx);
     list.objects[container].status |= crate::death::status_bit("CAN_ATTACK");
     crate::weapon::set_weapon_bonus_condition(
@@ -4136,6 +4214,9 @@ fn add_to_garrison(
     // `GarrisonContain::isEnclosingContainerFor` (its module's
     // `IsEnclosingContainer`) says so: a fire base's riders stay targetable.
     on_contained_by(list, ctx, container, rider, enclosing);
+    // `doLoadSound`, after `onContainedBy`.
+    let load_sounds = load_sounds_enabled(list, container, module);
+    open_contain_load_sound(list, ctx, container, module, true, load_sounds);
     Ok(())
 }
 
@@ -4188,7 +4269,10 @@ fn remove_from_garrison(
         Some(ModuleData::GarrisonContain(d)) => d.is_enclosing_container,
         _ => true,
     };
-    // onRemoving: off its fire point.
+    // `doUnloadSound`, then onRemoving: off its fire point, after
+    // `OpenContain::onRemoving`.
+    open_contain_load_sound(list, ctx, container, module, false, true);
+    open_contain_on_removing(list, ctx, container, rider);
     if enclosing {
         remove_from_point(list, ctx, container, module, rider, None)?;
     }
@@ -4502,6 +4586,8 @@ fn remove_from_contain_via_iterator(
     set_position(list, ctx, rider, position)?;
     set_layer(list, ctx, rider, layer)?;
 
+    // `doUnloadSound`, before `onRemoving`.
+    open_contain_load_sound(list, ctx, container, module, false, true);
     // `RiderChangeContain::onRemoving` (reference/ea-RiderChangeContain.cpp:
     // 269-283) checks for a dead bike before it extends the transport: the
     // rider is destroyed and nothing of `TransportContain::onRemoving` runs,
@@ -4515,8 +4601,10 @@ fn remove_from_contain_via_iterator(
         _ => true,
     };
     if transport_part {
-        // TransportContain::onRemoving. HelixContain::onRemoving gives back the
+        // TransportContain::onRemoving, which begins with
+        // `OpenContain::onRemoving`. HelixContain::onRemoving gives back the
         // regular weapon too.
+        open_contain_on_removing(list, ctx, container, rider);
         clear_disabled(list, rider, DISABLED_HELD, ctx);
         if matches!(
             module_data(list, ctx, container, module),

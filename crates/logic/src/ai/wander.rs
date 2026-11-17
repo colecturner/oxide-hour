@@ -100,7 +100,7 @@ pub(super) fn enter_move_away_from_repulsors(
     let position = list.objects[object].position;
     let mut move_to = new_move_to(list, object, module, position, false);
     internal_on_enter_before_path(list, ctx, object, module, &mut move_to)?;
-    internal_on_enter_after_path(list, object, module);
+    internal_on_enter_after_path(list, ctx, object, module);
     let m = machine(list, object, module);
     m.sleep_till = 0;
     // computePath, as the move began, took the one repath allowed.
