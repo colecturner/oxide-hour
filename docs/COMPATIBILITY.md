@@ -10388,6 +10388,37 @@ validation are not ported.
      `dispatch::misc::tests::a_quitters_missing_crc_is_excused`,
      `a_missing_crc_from_a_player_not_leaving_is_a_mismatch`,
      `network::tests::a_quitters_missing_crc_is_excused_from_its_last_frame`.
+364. A busy ally blocks a building site.
+     `BuildAssistant::isLocationClearOfObjects`
+     (ea-BuildAssistant.cpp:704-711) does not try to move an allied unit
+     off the footprint when that ally is busy: an ally whose status has
+     `OBJECT_STATUS_IS_USING_ABILITY` *or whose AI is in the busy state*
+     (packing an ability, a hack in progress) makes the location
+     illegal, even for a check that only forbids enemy overlap. The port
+     only tested the ability status bit, so a GLA AI placed a structure
+     on top of a busy allied worker and the build queues split. The port
+     now also asks the ally's AI `is_busy()`
+     (`crates/logic/src/build_assistant.rs`). Crafted h5 (gla 6-player
+     FFA) diverged at 4532 and now matches to the end. Test:
+     `build_assistant_no_builder_and_priority::a_busy_ally_on_the_site_blocks_an_enemy_only_check`.
+365. The AI keeps two guard target slots.
+     `AIUpdateInterface` keeps `m_guardTargetType[2]` with
+     `m_locationToGuard`, `m_objectToGuard` and `m_areaToGuard`
+     (AIUpdate.cpp; AIStates.cpp:6789, 6936, 7067). `aiGuard*` writes
+     the target into slot 1 when it is empty, else into slot 0, and the
+     guard state reads its target from slot 1. Leaving `AIGuardState`,
+     `AIGuardRetaliateState` or `AITunnelNetworkGuardState` calls
+     `clearGuardTargetType`, which shifts slot 0 into slot 1 and empties
+     slot 0. So a guard order given while a unit already guards (or
+     after a tunnel guard) can make the new state guard the *previous*
+     target, or nothing (slot type NONE → position 0,0,0), instead of
+     the ordered one. The port stored only the current target. It now
+     keeps the two slots (`GuardTargetType`,
+     `AiState::{guard_target_types, location_to_guard,
+     object_to_guard}`), xfers them in the retail AIUpdate order and
+     registers them in the snapshot extras. Crafted h1 (toxin/scud 3v3)
+     moved from 8848 to 9694. Test:
+     `tunnel_guard_attack_range::a_guard_order_to_a_tunnel_guard_guards_nothing`.
 
 ## Evidence and limitations
 
