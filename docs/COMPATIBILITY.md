@@ -10476,6 +10476,18 @@ validation are not ported.
      idle, the sleep stands, to the scan time idle drew on its re-entry.
      Regression test:
      `tunnel_guard_attack_range::an_idle_guard_sent_back_by_its_crate_does_not_sleep`.
+369. Enhanced run-ahead rounds each second and starts at 8. The router
+     decides once a second (retail: every NetworkRunAheadMetricsTime, 5 s)
+     and sends RunAhead only when its decision changes. Every peer of an
+     Enhanced game starts at a run-ahead of 8 instead of 30, so a LAN game's
+     first commands take 300 ms instead of a second; until it has timed a
+     frame the router only raises it, from its links' ack round trips since
+     the game's first round. A rise of two frames or more goes out at once,
+     a one-frame rise or any fall only after three rounds, a frame a round;
+     no round runs while the game stands still. The pacer measures the
+     frames scheduled before a rise against the old run-ahead. Local timing
+     and RunAhead commands only: the soak matrix has 0 desyncs; Retail is
+     unchanged.
 
 ## Evidence and limitations
 
