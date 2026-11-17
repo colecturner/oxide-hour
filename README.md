@@ -35,9 +35,12 @@ Hour installation you own.
   - the script engine and the skirmish AI.
 
   A two-player skirmish on a stock map runs headless until one side wins;
-  all 15 campaign and 9 General's Challenge maps run 9,000 frames with no
-  stop, as does a four-player free-for-all on Golden Oasis, Fallen Empire
-  and Homeland Alliance.
+  every campaign and General's Challenge mission (the 15 campaign and 9
+  General's Challenge maps, each challenge with each of its generals, stock
+  and ShockWave) runs with no player input to its scripted defeat or to
+  60,000 frames with no stop, and every script action and condition those
+  maps use is ported; a four-player free-for-all on Golden Oasis, Fallen
+  Empire and Homeland Alliance runs 9,000 frames with no stop.
   Many object modules are still unported and stop with an explicit
   "not ported" error rather than guessing.
 - **Client:** `iron-dunes-viewer` watches replays in 2D and 3D (W3D models,
