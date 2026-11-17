@@ -87,6 +87,21 @@ ObjectCreationList SUPERWEAPON_OwnerDelivery
     Payload = OwnerDeliveryPayload 1
   End
 End
+ObjectCreationList SUPERWEAPON_OwnerDeliveryMixed
+  CreateObject
+    ObjectNames = RepairVehiclesInArea_InvisibleMarker_Level1
+  End
+  DeliverPayload
+    Transport = RepairTransport
+    MaxAttempts = 1
+    DeliveryDistance = 20
+    PutInContainer = OwnerDeliveryChute
+    Payload = OwnerDeliveryPayload 1
+  End
+  CreateObject
+    ObjectNames = RepairVehiclesInArea_InvisibleMarker_Level2
+  End
+End
 Object RepairVehiclesInArea_InvisibleMarker_Level1
   Geometry = SPHERE
   GeometryMajorRadius = 1
@@ -295,6 +310,34 @@ Object EmergencyRepairOwnerDeliver
   Behavior = OCLSpecialPower ModuleTag_Power
     SpecialPowerTemplate = SuperweaponEmergencyRepair
     OCL = SUPERWEAPON_OwnerDelivery
+    CreateLocation = USE_OWNER_OBJECT
+  End
+  Behavior = DeliverPayloadAIUpdate ModuleTag_Delivery
+  End
+  Locomotor = SET_NORMAL DeliveryPlane
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 2
+  End
+  Behavior = TransportContain ModuleTag_Contain
+    Slots = 2
+    AllowInsideKindOf = INFANTRY PARACHUTE
+    NumberOfExitPaths = 0
+    DoorOpenTime = 0
+  End
+  Geometry = BOX
+  GeometryMajorRadius = 10
+  GeometryMinorRadius = 10
+  GeometryHeight = 10
+End
+Object EmergencyRepairOwnerMixed
+  KindOf = AIRCRAFT
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Behavior = OCLSpecialPower ModuleTag_Power
+    SpecialPowerTemplate = SuperweaponEmergencyRepair
+    OCL = SUPERWEAPON_OwnerDeliveryMixed
     CreateLocation = USE_OWNER_OBJECT
   End
   Behavior = DeliverPayloadAIUpdate ModuleTag_Delivery
@@ -851,6 +894,45 @@ fn a_locationless_delivery_reuses_its_owner_as_the_transport() {
                 (player, b"SuperweaponEmergencyRepair".to_vec(), source_id),
             ]
         );
+    });
+}
+
+#[test]
+fn a_locationless_list_mixing_a_delivery_runs_every_nugget_in_order() {
+    with_game(|list, ctx, player| {
+        ctx.frame = 100;
+        let source = spawn_for(
+            list,
+            ctx,
+            player,
+            b"EmergencyRepairOwnerMixed",
+            [150.0, 150.0, 0.0],
+        );
+        let before = list.objects.len();
+
+        // `createInternal` with `createOwner=false` walks the list in
+        // order: the plain nuggets go through the base `Bool` overload
+        // (their location form at the source, `INVALID_ANGLE`) and the
+        // delivery uses the owner as its transport.
+        do_special_power(list, ctx, source, b"SuperweaponEmergencyRepair").unwrap();
+
+        assert_eq!(list.objects.len(), before + 4, "no transport is made");
+        let names: Vec<Vec<u8>> = (before..before + 4)
+            .map(|i| created_name(list, ctx, i))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                b"RepairVehiclesInArea_InvisibleMarker_Level1".to_vec(),
+                b"OwnerDeliveryPayload".to_vec(),
+                b"OwnerDeliveryChute".to_vec(),
+                b"RepairVehiclesInArea_InvisibleMarker_Level2".to_vec(),
+            ]
+        );
+        assert_eq!(list.objects[before].position, [150.0, 150.0, 0.0]);
+        assert_eq!(list.objects[before + 3].position, [150.0, 150.0, 0.0]);
+        assert_eq!(list.objects[before + 2].contained_by, Some(source));
+        assert_eq!(timer(list, source).available_on_frame, 100 + 7200);
     });
 }
 

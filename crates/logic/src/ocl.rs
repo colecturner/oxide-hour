@@ -264,78 +264,112 @@ fn create_internal(
     };
     let mut first = None;
     for nugget in &ocl.nuggets {
-        let made = match nugget {
-            OclNugget::Create(nugget) => {
-                create_generic(list, ctx, nugget, primary, place, lifetime_frames)?
-            }
-            OclNugget::ApplyRandomForce(nugget) => {
-                if matches!(place, Primary::Object) {
-                    apply_random_force(list, ctx, nugget, primary);
-                }
-                None
-            }
-            OclNugget::FireWeapon(nugget) => {
-                if let (Some(target), Some(key)) = (secondary, nugget.weapon) {
-                    let weapons = ctx.weapons;
-                    let template = weapons.get(key).expect("a weapon's template");
-                    crate::weapon::fire_temp_weapon_at_position(
-                        list, ctx, primary, template, target,
-                    )?;
-                }
-                None
-            }
-            OclNugget::Attack(nugget) => {
-                if let Some(target) = secondary {
-                    if let Some(module) = ai_module(list, primary) {
-                        // `AttackNugget::create` locks the requested slot and
-                        // attacks the secondary position. The original's
-                        // constructor loaded the weapon set before any lock;
-                        // this port loads it on first use.
-                        crate::ai::attack::update_weapon_set(list, ctx, primary);
-                        // `aiAttackPosition` has no failure path in the
-                        // original; the port's unported continue-range and
-                        // turret aim stops happen after the lock and part of
-                        // the attack state are set. Keep the lazy weapon-set
-                        // load (the original's constructor had already made
-                        // it), but put the lock, current slot and AI state
-                        // back so an unsupported attack leaves no command
-                        // behind.
-                        let before = list.objects[primary].clone();
-                        crate::weapon::set_weapon_lock(
-                            &mut list.objects[primary].weapon_set,
-                            nugget.weapon_slot as usize,
-                            crate::weapon::WeaponLock::Temporarily,
-                        );
-                        if let Err(error) = crate::ai::chase::ai_attack_position(
-                            list,
-                            ctx,
-                            primary,
-                            module,
-                            target,
-                            nugget.number_of_shots,
-                            crate::module::CommandSource::Ai,
-                        ) {
-                            list.objects[primary] = before;
-                            return Err(error);
-                        }
-                    }
-                    attack_radius_decal(list, ctx, primary, nugget);
-                }
-                None
-            }
-            OclNugget::DeliverPayload(nugget) => {
-                let primary_at = match place {
-                    Primary::Object => list.objects[primary].position,
-                    Primary::Place { pos, .. } => pos,
-                };
-                create_deliver_payload(list, ctx, nugget, primary, primary_at, secondary)?
-            }
-        };
+        let made = create_nugget(
+            list,
+            ctx,
+            nugget,
+            primary,
+            place,
+            secondary,
+            lifetime_frames,
+        )?;
         if first.is_none() {
             first = made;
         }
     }
     Ok(first)
+}
+
+/// `ObjectCreationNugget::create`'s location form with no angle
+/// (`INVALID_ANGLE`), as the base `create(..., Bool createOwner, ...)`
+/// forwards every nugget but a delivery (`ea-ObjectCreationList.cpp:122-125`).
+pub(crate) fn create_nugget_at(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    nugget: &OclNugget,
+    primary: usize,
+    pos: [f32; 3],
+    secondary: Option<[f32; 3]>,
+) -> io::Result<Option<usize>> {
+    let place = Primary::Place { pos, angle: None };
+    create_nugget(list, ctx, nugget, primary, place, secondary, 0)
+}
+
+/// One nugget's `create`.
+fn create_nugget(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    nugget: &OclNugget,
+    primary: usize,
+    place: Primary,
+    secondary: Option<[f32; 3]>,
+    lifetime_frames: u32,
+) -> io::Result<Option<usize>> {
+    Ok(match nugget {
+        OclNugget::Create(nugget) => {
+            create_generic(list, ctx, nugget, primary, place, lifetime_frames)?
+        }
+        OclNugget::ApplyRandomForce(nugget) => {
+            if matches!(place, Primary::Object) {
+                apply_random_force(list, ctx, nugget, primary);
+            }
+            None
+        }
+        OclNugget::FireWeapon(nugget) => {
+            if let (Some(target), Some(key)) = (secondary, nugget.weapon) {
+                let weapons = ctx.weapons;
+                let template = weapons.get(key).expect("a weapon's template");
+                crate::weapon::fire_temp_weapon_at_position(list, ctx, primary, template, target)?;
+            }
+            None
+        }
+        OclNugget::Attack(nugget) => {
+            if let Some(target) = secondary {
+                if let Some(module) = ai_module(list, primary) {
+                    // `AttackNugget::create` locks the requested slot and
+                    // attacks the secondary position. The original's
+                    // constructor loaded the weapon set before any lock;
+                    // this port loads it on first use.
+                    crate::ai::attack::update_weapon_set(list, ctx, primary);
+                    // `aiAttackPosition` has no failure path in the
+                    // original; the port's unported continue-range and
+                    // turret aim stops happen after the lock and part of
+                    // the attack state are set. Keep the lazy weapon-set
+                    // load (the original's constructor had already made
+                    // it), but put the lock, current slot and AI state
+                    // back so an unsupported attack leaves no command
+                    // behind.
+                    let before = list.objects[primary].clone();
+                    crate::weapon::set_weapon_lock(
+                        &mut list.objects[primary].weapon_set,
+                        nugget.weapon_slot as usize,
+                        crate::weapon::WeaponLock::Temporarily,
+                    );
+                    if let Err(error) = crate::ai::chase::ai_attack_position(
+                        list,
+                        ctx,
+                        primary,
+                        module,
+                        target,
+                        nugget.number_of_shots,
+                        crate::module::CommandSource::Ai,
+                    ) {
+                        list.objects[primary] = before;
+                        return Err(error);
+                    }
+                }
+                attack_radius_decal(list, ctx, primary, nugget);
+            }
+            None
+        }
+        OclNugget::DeliverPayload(nugget) => {
+            let primary_at = match place {
+                Primary::Object => list.objects[primary].position,
+                Primary::Place { pos, .. } => pos,
+            };
+            create_deliver_payload(list, ctx, nugget, primary, primary_at, secondary)?
+        }
+    })
 }
 
 /// The end of `AttackNugget::create`: the primary's first

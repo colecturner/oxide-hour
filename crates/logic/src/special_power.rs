@@ -805,10 +805,12 @@ fn create_deliver_payload_at_owner(
     Ok(None)
 }
 
-/// An OCL with `createOwner == false`: a delivery-only list uses the owner
-/// as its transport. A list that mixes the delivery with another nugget
-/// would also have to run the ordinary creation path, which is not ported
-/// for this form.
+/// `ObjectCreationList::createInternal` with `createOwner == false`: each
+/// nugget in list order, a delivery with the owner as its transport and
+/// every other nugget through the base `create(..., Bool createOwner, ...)`,
+/// which forwards to its location form with `INVALID_ANGLE`
+/// (`ea-ObjectCreationList.cpp:122-125`, `:1533-1545`). The first object
+/// made is returned.
 fn ocl_create_at_owner(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -820,23 +822,18 @@ fn ocl_create_at_owner(
     let Some(ocl) = ocl.and_then(|key| ctx.ocls.lists.get(&key)) else {
         return Ok(None);
     };
-    if ocl
-        .nuggets
-        .iter()
-        .any(|nugget| !matches!(nugget, OclNugget::DeliverPayload(_)))
-    {
-        return Err(unsupported(
-            "an object creation list mixing a delivery at its owner with other nuggets is not ported",
-        ));
-    }
     let mut first = None;
     for nugget in &ocl.nuggets {
-        if let OclNugget::DeliverPayload(nugget) = nugget {
-            let made =
-                create_deliver_payload_at_owner(list, ctx, nugget, primary, primary_at, secondary)?;
-            if first.is_none() {
-                first = made;
+        let made = match nugget {
+            OclNugget::DeliverPayload(nugget) => {
+                create_deliver_payload_at_owner(list, ctx, nugget, primary, primary_at, secondary)?
             }
+            other => {
+                crate::ocl::create_nugget_at(list, ctx, other, primary, primary_at, secondary)?
+            }
+        };
+        if first.is_none() {
+            first = made;
         }
     }
     Ok(first)
