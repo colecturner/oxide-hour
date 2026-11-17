@@ -11,7 +11,8 @@ data mod. The viewer has the game's shell (main menu, skirmish setup, options
 and a mod button, the load list, the replay list and the scrolling credits)
 and saves and loads games in retail's save-game layout. LOAD > LOAD REPLAY
 lists the replays in the `Replays` folder beside `Options.ini` (where LAN
-games record) and plays one back as retail does, seen by its observer.
+games record) and plays one back as retail does, seen by its observer;
+its delete and copy ask in retail's `MessageBox.wnd`.
 Replays can be watched from above or in 3D over the map's textured terrain,
 with objects drawn as animated W3D models, particle effects, shroud and the
 game's audio. Iron Dunes is a provisional name; the project is not endorsed or
