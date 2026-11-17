@@ -257,6 +257,41 @@ impl HudFrame {
         }
     }
 
+    /// Clips every quad drawn since `mark` to the pixel columns `x0..x1`
+    /// (a `DisplayString`'s clip region, left and right): each quad is
+    /// cut there with its texture coordinates, or dropped when outside.
+    /// The quads are the axis-aligned ones [`HudFrame::quad`] makes.
+    pub fn clip_x_since(&mut self, mark: usize, x0: f32, x1: f32) {
+        let (lo, hi) = (x0 / self.width * 2.0 - 1.0, x1 / self.width * 2.0 - 1.0);
+        const QUAD: usize = 6 * FLOATS_PER_VERTEX;
+        for quad in self.vertices[mark..].as_chunks_mut::<QUAD>().0 {
+            let xs: Vec<f32> = (0..6).map(|v| quad[v * FLOATS_PER_VERTEX]).collect();
+            let left = xs.iter().copied().fold(f32::INFINITY, f32::min);
+            let right = xs.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+            if right <= lo || left >= hi {
+                for v in 0..6 {
+                    quad[v * FLOATS_PER_VERTEX] = lo;
+                    quad[v * FLOATS_PER_VERTEX + 9] = 0.0;
+                }
+                continue;
+            }
+            if left >= lo && right <= hi || right - left <= 0.0 {
+                continue;
+            }
+            let u_at = |x: f32| {
+                let v = (0..6).find(|&v| xs[v] == x).unwrap_or(0);
+                quad[v * FLOATS_PER_VERTEX + 4]
+            };
+            let (u_left, u_right) = (u_at(left), u_at(right));
+            for v in 0..6 {
+                let x = xs[v].clamp(lo, hi);
+                quad[v * FLOATS_PER_VERTEX] = x;
+                quad[v * FLOATS_PER_VERTEX + 4] =
+                    u_left + (x - left) / (right - left) * (u_right - u_left);
+            }
+        }
+    }
+
     /// Each vertex's clip y, for tests.
     #[cfg(test)]
     pub fn vertex_ys(&self) -> Vec<f32> {
@@ -795,6 +830,27 @@ impl Overlay for HudOverlay {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_clip_cuts_quads_at_the_column_and_drops_those_outside() {
+        let mut f = HudFrame::new(100.0, 100.0, false);
+        let mark = f.mark();
+        // Pixels 10..30 (u 0..1) straddle the right edge at 20; 40..50 is
+        // outside.
+        f.screen_quad(1, [10.0, 0.0, 20.0, 10.0], [0.0, 0.0], [1.0, 1.0], [1.0; 4]);
+        f.screen_quad(1, [40.0, 0.0, 10.0, 10.0], [0.0, 0.0], [1.0, 1.0], [1.0; 4]);
+        f.clip_x_since(mark, 0.0, 20.0);
+        let v = f.vertices.as_chunks::<FLOATS_PER_VERTEX>().0;
+        let px = |x: f32| (x + 1.0) * 50.0;
+        let right = v[..6].iter().map(|v| px(v[0])).fold(0.0, f32::max);
+        assert!((right - 20.0).abs() < 1e-4, "{right}");
+        let u_max = v[..6].iter().map(|v| v[4]).fold(0.0, f32::max);
+        assert!((u_max - 0.5).abs() < 1e-4, "{u_max}");
+        assert!(
+            v[6..].iter().all(|v| v[9] == 0.0),
+            "the outside quad is invisible"
+        );
+    }
 
     #[test]
     fn the_remaining_clock_shrinks_in_retail_steps() {

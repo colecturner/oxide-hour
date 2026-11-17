@@ -713,6 +713,20 @@ fn is_enclosing_container_for(
     }
 }
 
+/// Whether `object` rides in a container that encloses it: hidden and out
+/// of the world (`OpenContain::addOrRemoveObjFromWorld`), which a client
+/// takes as `Drawable::updateHiddenStatus` deselecting it. A client
+/// query; the logic never calls it.
+pub fn is_enclosed_rider(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> bool {
+    let Some(container) = list.objects[object].contained_by else {
+        return false;
+    };
+    match contain_module_index(list, ctx, container) {
+        Some(module) => is_enclosing_container_for(list, container, module, object),
+        None => true,
+    }
+}
+
 /// `getContainedItemsList` of the container's module, as the world
 /// removal walks it. An activated overlord redirects to its first rider's
 /// contain when that rider has one, as the original does. A tunnel keeps

@@ -107,6 +107,12 @@ pub enum Action {
     Load(std::path::PathBuf),
     /// `ReplayMenu.wnd`'s load: `TheRecorder->playbackFile` of this replay.
     Replay(std::path::PathBuf),
+    /// The replay list's delete (true) or copy question, for
+    /// `MessageBox.wnd`; the answer comes back through
+    /// [`Setup::answer_replay`].
+    AskReplay {
+        delete: bool,
+    },
 }
 
 /// What the map list hides of the options screen beneath it, the slot
@@ -1677,8 +1683,9 @@ impl Setup {
     }
 
     /// The replay list's delete or copy question, in the message banner
-    /// (`MessageBoxYesNo`): Enter answers yes, a click or Escape no.
-    fn replay_question(&mut self) {
+    /// when `MessageBox.wnd` is missing: Enter answers yes, a click or
+    /// Escape no.
+    pub fn replay_question(&mut self) {
         let Some(confirm) = self.replay_menu.as_ref().and_then(|m| m.confirm) else {
             return;
         };
@@ -1689,8 +1696,9 @@ impl Setup {
         self.message = Some(format!("{}\n{}", self.fetch(title), self.fetch(body)));
     }
 
-    /// A dismissed banner answers the replay list's question.
-    fn answer_replay(&mut self, yes: bool) {
+    /// A dismissed banner or message box answers the replay list's
+    /// question.
+    pub fn answer_replay(&mut self, yes: bool) {
         if let Some(m) = &mut self.replay_menu {
             m.answer(yes);
         }
@@ -1814,8 +1822,14 @@ impl Setup {
             let (i, row) = m.layout.hit(p, w, h)?;
             let name = m.layout.windows[i].name.clone();
             let request = m.click(&name, row);
-            self.replay_question();
-            let action = self.replay_request(request);
+            let ask =
+                self.replay_menu
+                    .as_ref()
+                    .and_then(|m| m.confirm)
+                    .map(|c| Action::AskReplay {
+                        delete: c == crate::replay_menu::Confirm::Delete,
+                    });
+            let action = self.replay_request(request).or(ask);
             self.sync();
             return action;
         }

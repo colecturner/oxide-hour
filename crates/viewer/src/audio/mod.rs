@@ -654,6 +654,7 @@ impl AudioEngine {
                 .observe(list, ctx, local, &mut self.eva, misc);
             // `play` draws the radar's events from its own watch.
             self.eva_watch.take_radar_events();
+            self.eva_watch.take_messages();
             if audible {
                 sounds.notices = notices;
                 // `Eva::update`, after the logic's frame.

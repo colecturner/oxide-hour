@@ -244,3 +244,22 @@ fn a_selected_unit_leaves_its_group_when_another_objects_slow_death_begins() {
         assert_eq!(list.selections.current(human).unwrap().ids(), &[trooper_id]);
     });
 }
+
+/// `deselectObject(..., PLAYERMASK_ALL, TRUE)` also takes the drawable out
+/// of `TheInGameUI`'s selection: a client mirroring the selections (its
+/// `client_log` on) gets one deselect for the dying object.
+#[test]
+fn a_slow_death_tells_the_client_to_deselect_once() {
+    with_game(|list, ctx, human| {
+        let depot = spawn(list, ctx, b"Depot", team(ctx, human), [100.0, 100.0, 0.0]);
+        let depot_id = list.objects[depot].id;
+        list.selections.client_log = Some(Vec::new());
+
+        attempt_damage(list, ctx, depot, &lethal()).unwrap();
+
+        let log = list.selections.client_log.as_deref().unwrap();
+        let deselects: Vec<_> = log.iter().filter(|s| s.deselect).collect();
+        assert_eq!(deselects.len(), 1, "{log:?}");
+        assert_eq!(deselects[0].id, depot_id);
+    });
+}

@@ -348,10 +348,19 @@ pub struct Watch {
     objects: HashMap<ObjectId, Seen>,
     ranks: Vec<i32>,
     radar: RadarEvents,
-    /// The display labels of the local player's upgrades that finished
-    /// this frame, for `ProductionUpdate`'s `UPGRADE:UpgradeComplete`
-    /// message.
-    upgrades_done: Vec<Vec<u8>>,
+    /// The local player's message-line messages this frame, in order.
+    messages: Vec<UiNote>,
+}
+
+/// A message the logic's watch gives the message line
+/// (`InGameUI::message`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UiNote {
+    /// `ProductionUpdate`'s `UPGRADE:UpgradeComplete` with the upgrade's
+    /// display label.
+    Upgrade(Vec<u8>),
+    /// A fixed label (`Radar::tryUnderAttackEvent`'s `RADAR:...`).
+    Label(&'static str),
 }
 
 fn kind(template: &ThingTemplate, name: &str) -> bool {
@@ -419,11 +428,11 @@ impl Watch {
         std::mem::take(&mut self.radar.fresh)
     }
 
-    /// The display labels of the local player's upgrades finished since
-    /// the last call, in the order they finished (`ProductionUpdate`'s
-    /// `UPGRADE:UpgradeComplete`, told only for a label that is set).
-    pub fn take_upgrades_done(&mut self) -> Vec<Vec<u8>> {
-        std::mem::take(&mut self.upgrades_done)
+    /// The message-line messages since the last call, oldest first:
+    /// finished upgrades (`ProductionUpdate`'s `UPGRADE:UpgradeComplete`,
+    /// told only for a label that is set) and the radar's attack notes.
+    pub fn take_messages(&mut self) -> Vec<UiNote> {
+        std::mem::take(&mut self.messages)
     }
 
     /// `Radar::getLastEventLoc`: where the newest radar event is.
@@ -531,7 +540,8 @@ impl Watch {
                     if !done || player != local || upgrade.display_name_label.is_empty() {
                         continue;
                     }
-                    self.upgrades_done.push(upgrade.display_name_label.clone());
+                    self.messages
+                        .push(UiNote::Upgrade(upgrade.display_name_label.clone()));
                     self.radar.create(RadarEvent::Upgrade, object.position, now);
                     if !upgrade.research_sound.is_empty() {
                         out.push(Notice {
@@ -657,21 +667,27 @@ impl Watch {
         let sound = |field: &str| misc.sound(field).map(<[u8]>::to_vec).unwrap_or_default();
         let event = if kind(template, "INFANTRY") || kind(template, "VEHICLE") {
             if kind(template, "HARVESTER") {
+                self.messages
+                    .push(UiNote::Label("RADAR:HarvesterUnderAttack"));
                 sound("RadarNotifyHarvesterUnderAttackSound")
             } else {
+                self.messages.push(UiNote::Label("RADAR:UnitUnderAttack"));
                 // Retail plays the structure sound for units too.
                 sound("RadarNotifyStructureUnderAttackSound")
             }
-        } else {
-            if kind(template, "STRUCTURE") && kind(template, "MP_COUNT_FOR_VICTORY") {
-                if player == local {
-                    eva.set_should_play(message("BASEUNDERATTACK"));
-                } else if ctx.players.players[local].get_relationship(ctx.teams, object.team)
-                    == Relationship::Allies
-                {
-                    eva.set_should_play(message("ALLYUNDERATTACK"));
-                }
+        } else if kind(template, "STRUCTURE") && kind(template, "MP_COUNT_FOR_VICTORY") {
+            if player == local {
+                eva.set_should_play(message("BASEUNDERATTACK"));
+            } else if ctx.players.players[local].get_relationship(ctx.teams, object.team)
+                == Relationship::Allies
+            {
+                eva.set_should_play(message("ALLYUNDERATTACK"));
             }
+            self.messages
+                .push(UiNote::Label("RADAR:StructureUnderAttack"));
+            sound("RadarNotifyStructureUnderAttackSound")
+        } else {
+            self.messages.push(UiNote::Label("RADAR:UnderAttack"));
             sound("RadarNotifyStructureUnderAttackSound")
         };
         if !event.is_empty() {

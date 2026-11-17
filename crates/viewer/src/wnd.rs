@@ -1147,13 +1147,16 @@ impl Layout {
                         }
                         // `drawListBoxText`'s cells: a multi-column
                         // list's entry is its cells joined by tabs, each
-                        // drawn from its column's left.
+                        // drawn from its column's left and clipped to the
+                        // column (`setClipRegion(&columnRegion)`).
                         if w.columns.len() > 1 && t.contains('\t') {
                             let total = row[2] as i32;
                             let mut x = row[0];
                             for (cell, p) in t.split('\t').zip(&w.columns) {
                                 let cw = (p * total / 100) as f32;
+                                let mark = frame.mark();
                                 self.text(frame, i, [x, y, cw, line], cell, *c, false, width);
+                                frame.clip_x_since(mark, x, x + cw);
                                 x += cw;
                             }
                         } else {

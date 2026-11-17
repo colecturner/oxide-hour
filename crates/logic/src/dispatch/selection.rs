@@ -164,12 +164,15 @@ impl Default for PlayerSelection {
 
 /// One `selectObject` reaching its `affectClient` branch: the player, the
 /// object, and whether it starts a new selection (`deselectAllDrawables`
-/// first).
+/// first). With `deselect`, a `deselectObject(..., affectClient = TRUE)`
+/// instead: `TheInGameUI->deselectDrawable`, whatever the local player
+/// (`player` is the first player in the mask).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ClientSelect {
     pub player: usize,
     pub id: ObjectId,
     pub new_selection: bool,
+    pub deselect: bool,
 }
 
 /// Every player's selection state, indexed by `PlayerList` index.
@@ -389,6 +392,7 @@ pub(crate) fn select_object(
             player,
             id,
             new_selection: create_new_selection,
+            deselect: false,
         });
     }
 }
@@ -483,6 +487,21 @@ pub(crate) fn deselect_object_from_all_players(
     for player in 0..MAX_PLAYER_COUNT {
         deselect_object(list, ctx, object, player);
     }
+    log_client_deselect(list, object, 0);
+}
+
+/// `deselectObject`'s `affectClient` branch: the drawable leaves
+/// `TheInGameUI`'s selection (client state only).
+fn log_client_deselect(list: &mut ObjectList, object: usize, player: usize) {
+    let id = list.objects[object].id;
+    if let Some(log) = list.selections.client_log.as_mut() {
+        log.push(ClientSelect {
+            player,
+            id,
+            new_selection: false,
+            deselect: true,
+        });
+    }
 }
 
 /// `GameLogic::deselectObject` with `~controllingPlayer->getPlayerMask()`:
@@ -499,6 +518,9 @@ pub(crate) fn deselect_object_from_all_players_except(
         if player != controlling_player {
             deselect_object(list, ctx, object, player);
         }
+    }
+    if let Some(first) = (0..MAX_PLAYER_COUNT).find(|&p| p != controlling_player) {
+        log_client_deselect(list, object, first);
     }
 }
 

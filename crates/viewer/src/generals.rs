@@ -170,6 +170,9 @@ pub struct Shortcut {
     pub availability: Availability,
     /// `countReadyShortcutSpecialPowersOfType`, drawn when above one.
     pub ready: i32,
+    /// The command's `ButtonBorderType` (`setControlCommand` sets it on
+    /// the shortcut's button too).
+    pub border: i32,
 }
 
 impl Shortcut {
@@ -703,6 +706,7 @@ fn shortcuts(
             image: images.find(fs, &image_name),
             availability,
             ready,
+            border: b.border,
         });
     }
     out
@@ -1347,6 +1351,11 @@ impl Ui {
             if let Availability::NotReady(done) = s.availability {
                 clock(frame, r, done);
             }
+            // `W3DGadgetPushButtonImageDraw`: the border after the clock,
+            // enabled or not.
+            if let Some(c) = chrome.button_border(s.border) {
+                frame.frame(r[0] - 1.0, r[1] - 1.0, r[2] + 2.0, r[3] + 2.0, 1.0, c);
+            }
         }
         // The shortcuts' overlay states (`WIN_STATUS_USE_OVERLAY_STATES`).
         for (i, (s, &r)) in g.shortcuts.iter().zip(&self.layout.shortcuts).enumerate() {
@@ -1432,6 +1441,7 @@ mod tests {
             image: None,
             availability: Availability::NotReady(0.25),
             ready: 0,
+            border: 0,
         };
         Generals {
             rank: 1,

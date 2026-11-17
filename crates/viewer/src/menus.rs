@@ -325,6 +325,10 @@ enum Confirm {
     Restart,
     /// The main menu's exit (`quitCallback`).
     QuitProgram,
+    /// The replay list's delete or copy (`ReplayMenu.cpp`'s
+    /// `MessageBoxYesNo(..., reallyDeleteReplay / reallyCopyReplay,
+    /// NULL)`).
+    Replay,
 }
 
 /// A message box up: its layout, filled, and its yes.
@@ -355,6 +359,8 @@ pub enum Event {
     Save { file: PathBuf, description: String },
     /// `GameState::loadGame` of the file.
     Load(PathBuf),
+    /// The replay list's question answered: yes, or no.
+    ReplayAnswer(bool),
 }
 
 pub struct Menus {
@@ -671,6 +677,19 @@ impl Menus {
             "GUI:QuitPopupMessage",
             Confirm::QuitProgram,
         );
+        self.popup.is_some()
+    }
+
+    /// The replay list's delete (`GUI:DeleteFile`, `GUI:AreYouSureDelete`)
+    /// or copy (`GUI:CopyReplay`, `GUI:AreYouSureCopy`) in `MessageBox.wnd`
+    /// (`MessageBoxYesNo`); false without the layout.
+    pub fn confirm_replay(&mut self, delete: bool) -> bool {
+        let (title, body) = if delete {
+            ("GUI:DeleteFile", "GUI:AreYouSureDelete")
+        } else {
+            ("GUI:CopyReplay", "GUI:AreYouSureCopy")
+        };
+        self.message_box(false, title, body, Confirm::Replay);
         self.popup.is_some()
     }
 
@@ -1016,7 +1035,7 @@ impl Menus {
                 }
                 "ButtonNo" => {
                     self.popup = None;
-                    None
+                    (confirm == Confirm::Replay).then_some(Event::ReplayAnswer(false))
                 }
                 _ => None,
             };
@@ -1073,6 +1092,7 @@ impl Menus {
                 Some(Event::Restart)
             }
             Confirm::QuitProgram => Some(Event::QuitProgram),
+            Confirm::Replay => Some(Event::ReplayAnswer(true)),
         }
     }
 
@@ -1171,8 +1191,8 @@ impl Menus {
         }
         if self.options_open {
             self.close_options();
-        } else {
-            self.popup = None;
+        } else if let Some(popup) = self.popup.take() {
+            return (popup.confirm == Confirm::Replay).then_some(Event::ReplayAnswer(false));
         }
         None
     }
@@ -1214,6 +1234,40 @@ impl Menus {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_replay_lists_question_answers_through_the_message_box() {
+        use crate::wnd::{State, Window};
+        let mut m = Menus::new(None);
+        assert!(!m.confirm_replay(true), "no layout, no box");
+        let mut l = Layout::default();
+        l.windows = [
+            "ButtonOk",
+            "ButtonCancel",
+            "ButtonYes",
+            "ButtonNo",
+            "StaticTextTitle",
+        ]
+        .iter()
+        .map(|n| Window {
+            name: (*n).into(),
+            kind: "PUSHBUTTON".into(),
+            enabled: true,
+            ..Window::default()
+        })
+        .collect();
+        l.state = vec![State::default(); l.windows.len()];
+        m.message_box = Some(l);
+        assert!(m.confirm_replay(true));
+        assert!(m.is_open());
+        assert_eq!(m.press("ButtonNo"), Some(Event::ReplayAnswer(false)));
+        assert!(!m.is_open());
+        assert!(m.confirm_replay(false));
+        assert_eq!(m.press("ButtonYes"), Some(Event::ReplayAnswer(true)));
+        assert!(m.confirm_replay(false));
+        assert_eq!(m.escape(false), Some(Event::ReplayAnswer(false)));
+        assert!(!m.is_open());
+    }
 
     fn defaults() -> Defaults {
         Defaults {

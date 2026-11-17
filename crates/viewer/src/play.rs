@@ -454,9 +454,10 @@ struct Snapshot {
     /// finished this frame, for `DOZER:ConstructionComplete` and the
     /// radar's `RADAR_EVENT_CONSTRUCTION`.
     built: Vec<(String, [f32; 2])>,
-    /// The display labels of the human's upgrades that finished this
-    /// frame (`ProductionUpdate`'s `UPGRADE:UpgradeComplete`).
-    upgraded: Vec<Vec<u8>>,
+    /// The human's message-line messages this frame, in order: finished
+    /// upgrades (`ProductionUpdate`'s `UPGRADE:UpgradeComplete`) and the
+    /// radar's attack notes (`Radar::tryUnderAttackEvent`).
+    messages: Vec<crate::audio::eva::UiNote>,
     /// `PopulateInGameDiplomacyPopup`'s rows; empty in a mission, which
     /// shows the briefing list instead.
     diplomacy: Vec<diplomacy::Row>,
@@ -1445,11 +1446,18 @@ fn snapshot(
         // `selectObject` with `affectClient` for the local player:
         // `deselectAllDrawables` on a new selection, then
         // `selectDrawable`, which puts a drawable not yet selected at the
-        // front of `m_selectedDrawables`. Deselections leave the client
-        // alone (retail's selection cave only hooks `selectObject`).
+        // front of `m_selectedDrawables`. The recorded deselections leave
+        // the client alone (retail's selection cave only hooks
+        // `selectObject`); the logic's own `deselectObject(..., TRUE)`
+        // (a slow death, a collapse, an unmanned vehicle, a sale)
+        // deselects the drawable whoever the local player is.
         let client = client.get_or_insert_with(|| selected.clone());
         let log = list.selections.client_log.as_deref().unwrap_or_default();
         for select in log.iter().skip(*taken) {
+            if select.deselect {
+                client.retain(|&id| id != select.id);
+                continue;
+            }
             if select.player != frame.human {
                 continue;
             }
@@ -1461,7 +1469,14 @@ fn snapshot(
             }
         }
         *taken = log.len().max(*taken);
-        client.retain(|&id| list.find(id).is_some());
+        // `disregardDrawable` for a destroyed drawable, and
+        // `updateHiddenStatus` for one an enclosing container hides
+        // (`OpenContain::addOrRemoveObjFromWorld`; `GarrisonContain::
+        // onContaining` deselects its riders too).
+        client.retain(|&id| {
+            list.find(id)
+                .is_some_and(|i| !iron_dunes_logic::contain::is_enclosed_rider(list, ctx, i))
+        });
         selected = client.clone();
     }
     selection_flash(loaders, list, &selected, &mut drawn);
@@ -1716,7 +1731,7 @@ fn snapshot(
         laser: loaders.scene.laser_spot(),
         generals,
         built,
-        upgraded: Vec::new(),
+        messages: Vec::new(),
         diplomacy: diplomacy_rows(ctx, names, &loaders.slots, &loaders.text),
         events: Vec::new(),
         hint: Hint::Nothing,
@@ -2141,8 +2156,8 @@ fn publish(shared: &Shared, loaders: &mut Loaders, mut shot: Snapshot) {
         shot.camera = shot.camera.or(old.camera);
         old.built.append(&mut shot.built);
         shot.built = old.built;
-        old.upgraded.append(&mut shot.upgraded);
-        shot.upgraded = old.upgraded;
+        old.messages.append(&mut shot.messages);
+        shot.messages = old.messages;
         old.radar.append(&mut shot.radar);
         shot.radar = old.radar;
     }
@@ -2950,7 +2965,7 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
             &radar_watch.2,
         );
         shot.radar = radar_watch.0.take_radar_events();
-        shot.upgraded = radar_watch.0.take_upgrades_done();
+        shot.messages = radar_watch.0.take_messages();
         shot.last_radar_event = radar_watch.0.last_radar_event();
         if let Some(dump) = &mut ui_dump {
             dump.frame(frame, &shot, &loaders)?;
@@ -4199,7 +4214,7 @@ impl App {
             _ => one,
         };
         let frame = self.latest.as_ref().map_or(0, |l| l.frame);
-        eprintln!("message: {text}");
+        eprintln!("message: {text} (frame {frame})");
         self.messages.insert(
             0,
             UiMessage {
@@ -5239,6 +5254,11 @@ impl App {
             Event::QuitProgram => {
                 lock(&self.shared.control).quit = true;
                 quit = true;
+            }
+            Event::ReplayAnswer(yes) => {
+                if let Some(setup) = &mut self.setup {
+                    setup.answer_replay(yes);
+                }
             }
             Event::Save { file, description } => {
                 *lock(&self.shared.save_request) = Some((file, description));
@@ -7367,6 +7387,15 @@ impl App {
                 }
             }
             Some(crate::setup::Action::Options) => self.menus.open_options(),
+            // `MessageBoxYesNo` over the replay list; the banner without
+            // the layout.
+            Some(crate::setup::Action::AskReplay { delete }) => {
+                if !self.menus.confirm_replay(delete) {
+                    if let Some(setup) = &mut self.setup {
+                        setup.replay_question();
+                    }
+                }
+            }
             // The main menu's `SaveLoad.wnd`: the logic thread, waiting in
             // the shell, resumes the saved game.
             Some(crate::setup::Action::Load(file)) => match crate::save_play::load(&file) {
@@ -7793,7 +7822,7 @@ impl ApplicationHandler for App {
         if let Some(mut latest) = latest {
             let events = std::mem::take(&mut latest.events);
             let built = std::mem::take(&mut latest.built);
-            let upgraded = std::mem::take(&mut latest.upgraded);
+            let messages = std::mem::take(&mut latest.messages);
             let radar = std::mem::take(&mut latest.radar);
             let script = std::mem::take(&mut latest.script);
             let ticks = std::mem::take(&mut latest.script_ticks);
@@ -7803,14 +7832,19 @@ impl ApplicationHandler for App {
             for (name, _) in built {
                 self.say("DOZER:ConstructionComplete", &[&name]);
             }
-            // `ProductionUpdate::update`: `UPGRADE:UpgradeComplete` with the
-            // upgrade's display name.
-            for label in upgraded {
-                let name = match &self.text {
-                    Some(t) => String::from_utf16_lossy(&t.fetch(&label).0),
-                    None => String::from_utf8_lossy(&label).into_owned(),
-                };
-                self.say("UPGRADE:UpgradeComplete", &[&name]);
+            for note in messages {
+                match note {
+                    // `ProductionUpdate::update`: `UPGRADE:UpgradeComplete`
+                    // with the upgrade's display name.
+                    crate::audio::eva::UiNote::Upgrade(label) => {
+                        let name = match &self.text {
+                            Some(t) => String::from_utf16_lossy(&t.fetch(&label).0),
+                            None => String::from_utf8_lossy(&label).into_owned(),
+                        };
+                        self.say("UPGRADE:UpgradeComplete", &[&name]);
+                    }
+                    crate::audio::eva::UiNote::Label(label) => self.say(label, &[]),
+                }
             }
             for (kind, at) in radar {
                 if let Some(colours) = kind.colours() {

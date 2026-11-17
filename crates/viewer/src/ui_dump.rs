@@ -308,6 +308,7 @@ pub(crate) fn run(
             &radar_watch.2,
         );
         shot.radar = radar_watch.0.take_radar_events();
+        radar_watch.0.take_messages();
         shot.last_radar_event = radar_watch.0.last_radar_event();
         dump.frame(frame, &shot, &loaders)?;
         Ok(true)
