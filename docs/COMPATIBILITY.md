@@ -10454,6 +10454,28 @@ validation are not ported.
      with "object 822 rides slot 733, which does not list it". Logic tests
      that placed riders by hand now use `set_contained_by`. No CRC change
      on sw-all, the 1.04 corpus or stock crafted (see below). (59a136f1)
+368. A state change inside an update cancels that update's sleep.
+     `StateMachine::updateStateMachine` (`ea-StateMachine.cpp:446-455`)
+     compares the current state before and after `update()`. If the
+     update called `setState`, it ignores whatever the update returned,
+     sleep included, and treats it as `STATE_CONTINUE`, so the new state
+     runs on the next frame. The idle states of the guard machines rely
+     on this. Told of a crate they made (`AIGuard.cpp:730-734`,
+     `AIGuardRetaliate.cpp:683-686`, `AITNGuard.cpp:700-704`), they do
+     `setState(..._GET_CRATE)` and then `return
+     STATE_SLEEP(m_nextEnemyScanTime - now)`. The crate state finds no
+     crate and goes on to the return. That return's move therefore
+     starts on the next frame, not one scan period later. The port's
+     idle stages returned the sleep whenever the chain left them, so the
+     returning unit stood still for up to `GuardEnemyScanRate` frames.
+     In crafted h1-toxin-scud-3v3, the Demolition AI's quad cannon 3256
+     killed something next to its tunnel at 19550. Retail had it walking
+     at 19552; the port slept until 19565. The port now continues when
+     the stage changed, in both `guard.rs` and `tunnel_guard.rs` (the
+     retaliation guard shares `guard.rs`). If the chain ends back in
+     idle, the sleep stands, to the scan time idle drew on its re-entry.
+     Regression test:
+     `tunnel_guard_attack_range::an_idle_guard_sent_back_by_its_crate_does_not_sleep`.
 
 ## Evidence and limitations
 
