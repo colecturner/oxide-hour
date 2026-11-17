@@ -10350,6 +10350,24 @@ validation are not ported.
      Local timing only: the soak matrix has 0 desyncs; vpn rows slow on
      0.5-2.6 % of frames instead of 16-28 % and run at 29.4-30 fps
      instead of 28.2-28.9.
+362. An Enhanced graceful exit on a CRC frame sends that frame's CRC first.
+     `Network::processCommand` starts a local leave at once (`MSG_CLEAR_GAME_DATA`,
+     GeneralsMD Network.cpp:544-557). The leaver stays connected to its
+     execution frame E, leaves on E + 1, and sends nothing more:
+     `GetCommandsFromCommandList` sends only while `INGAME`, :468-486. So the
+     CRCs its logic computes on the way never go out. The others send their
+     CRC of a frame C on C + 1's update, to execute on
+     max(C + 1 + runAhead, m_lastExecutionFrame). An exit on a CRC frame's
+     own update (before the logic runs it, as the quit menu's click is) with
+     a run-ahead drop of one puts that on E. Every survivor then finds the
+     leaver's CRC missing, "Not enough CRCs!" (ea-GameLogic.cpp:2568), and
+     reports a CRC mismatch. lan_leave's Retail case failed 2 in 17 runs
+     this way (frames 944 and 929, CRC of 900). The Retail profile keeps
+     retail's behaviour. Enhanced holds the leave until the update after the
+     CRC frame whenever the others' CRC of it could execute by E, sending
+     only its CRCs meanwhile: 60/60 runs clean. Tests
+     `network::tests::an_enhanced_exit_on_a_crc_frame_sends_that_crc_first`,
+     `a_retail_exit_on_a_crc_frame_never_sends_that_crc`.
 
 ## Evidence and limitations
 
