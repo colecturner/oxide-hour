@@ -97,11 +97,15 @@ plays 2-8 peer games over simulated LAN, VPN and lossy links with kills,
 rejoins and hiccups and must report no desyncs.
 
 Saves are checked by round trip: `tools/save_roundtrip.sh` runs a replay
-once for its logic CRC on every frame, then again saving and loading the
-logic back into the same game before chosen frames, and once more per frame
-saving it to a file that a new process loads into a freshly started game of
-that replay before carrying on. Every frame's CRC after a load must equal
-the uninterrupted run's, to the replay's end.
+once for its logic CRC on every frame, writing the logic to a file before
+each chosen frame on the way. A second run saves and loads the logic back
+into the same game before those frames, and for each frame a new process
+loads its file into a freshly started game of that replay and carries on.
+Every frame's CRC after a load must equal the uninterrupted run's, to the
+replay's end. With `ORACLE=FILE` (retail's per-frame CRCs) the loads are
+compared with retail instead, and `UNTIL=N` stops a replay that diverges
+from retail at frame N. The 1.04 corpus, and every stock and ShockWave
+crafted replay up to its first divergence from retail, round-trip cleanly.
 
 ## Build and test
 

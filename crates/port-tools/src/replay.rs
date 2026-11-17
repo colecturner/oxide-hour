@@ -330,8 +330,9 @@ pub fn crc_debug_frame_text(debug: &CrcDebug) -> String {
 ///   runs, the logic is saved and loaded back into the same game, which
 ///   then runs on. The load clears every object and makes the saved ones
 ///   again, so state the save misses goes back to its constructor's.
-/// - `IRON_DUNES_REPLAY_SAVE_AT=F:PATH`: before frame `F` runs, the
-///   logic's snapshot is written to `PATH`, and the run goes on.
+/// - `IRON_DUNES_REPLAY_SAVE_AT=F:PATH[,F:PATH...]`: before each frame
+///   `F` runs, the logic's snapshot is written to its `PATH`, and the run
+///   goes on, so one run can write several checkpoints.
 /// - `IRON_DUNES_REPLAY_LOAD=PATH`: the snapshot is loaded into the
 ///   freshly started game before its first frame, so a new process carries
 ///   on from the saved frame; the recorded commands before it are dropped.
@@ -341,7 +342,7 @@ pub fn crc_debug_frame_text(debug: &CrcDebug) -> String {
 #[derive(Default)]
 struct RoundTrip {
     reload_at: Vec<u32>,
-    save_at: Option<(u32, PathBuf)>,
+    save_at: Vec<(u32, PathBuf)>,
     load: Option<PathBuf>,
 }
 
@@ -358,14 +359,17 @@ impl RoundTrip {
             }
             round_trip.reload_at.sort_unstable();
         }
-        if let Ok(spec) = std::env::var("IRON_DUNES_REPLAY_SAVE_AT") {
-            let (frame, path) = spec
-                .split_once(':')
-                .ok_or_else(|| invalid("IRON_DUNES_REPLAY_SAVE_AT is FRAME:PATH"))?;
-            let frame = frame
-                .parse()
-                .map_err(|_| invalid(format!("IRON_DUNES_REPLAY_SAVE_AT: {frame}")))?;
-            round_trip.save_at = Some((frame, PathBuf::from(path)));
+        if let Ok(list) = std::env::var("IRON_DUNES_REPLAY_SAVE_AT") {
+            for spec in list.split(',').filter(|spec| !spec.is_empty()) {
+                let (frame, path) = spec.split_once(':').ok_or_else(|| {
+                    invalid("IRON_DUNES_REPLAY_SAVE_AT is FRAME:PATH[,FRAME:PATH...]")
+                })?;
+                let frame = frame
+                    .trim()
+                    .parse()
+                    .map_err(|_| invalid(format!("IRON_DUNES_REPLAY_SAVE_AT: {frame}")))?;
+                round_trip.save_at.push((frame, PathBuf::from(path)));
+            }
         }
         round_trip.load = std::env::var_os("IRON_DUNES_REPLAY_LOAD").map(PathBuf::from);
         Ok(round_trip)
@@ -801,9 +805,15 @@ pub fn run_replay_file(
             &bytes,
         )?;
         if !report.missing.is_empty() {
+            let names: Vec<String> = report
+                .missing
+                .iter()
+                .map(|name| String::from_utf8_lossy(name).into_owned())
+                .collect();
             eprintln!(
-                "load: {} module classes loaded without their state",
-                report.missing.len()
+                "load: {} module classes loaded without their state: {}",
+                report.missing.len(),
+                names.join(" ")
             );
         }
         loaded_frame = ctx.frame;
@@ -873,7 +883,7 @@ pub fn run_replay_file(
 
     for _ in loaded_frame.min(frames)..frames {
         iron_dunes_core::random::set_logic_rng_frame(ctx.frame);
-        if let Some((frame, path)) = &round_trip.save_at {
+        for (frame, path) in &round_trip.save_at {
             if ctx.frame == *frame {
                 let bytes = snapshot_of(
                     &mut list,
