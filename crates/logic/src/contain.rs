@@ -598,6 +598,16 @@ fn is_valid_container_for(
         return false;
     }
     if let Kind::RiderChange(d) = kind {
+        // "Scuttled... too late!" (`RiderChangeContain::isValidContainerFor`):
+        // once a rider has left, `m_scuttledOnFrame` (the bike's copy of
+        // the exit-busy frame) turns every new rider away.
+        if let ModuleState::Overlord(contain) | ModuleState::Transport(contain) =
+            &list.objects[container].modules[module].state
+        {
+            if contain.frame_exit_not_busy != 0 {
+                return false;
+            }
+        }
         return rider_info(ctx, d, rider_template).is_some();
     }
     if !check_capacity {

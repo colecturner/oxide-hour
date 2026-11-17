@@ -358,6 +358,43 @@ fn a_stationary_bike_is_scuttled_by_evacuating_and_killing_its_rider() {
     });
 }
 
+/// Crafted batch 8 m2-long-armored-3v3 frame 7201: a worker walking to
+/// take over a combat bike gives up when the bike's rider is evacuated,
+/// as `RiderChangeContain::isValidContainerFor` turns every rider away
+/// once `m_scuttledOnFrame` is set ("Scuttled... too late!"). Before the
+/// scuttle a second rider may enter (capacity is not checked).
+#[test]
+fn a_scuttled_bike_takes_no_new_rider() {
+    with_game(|list, ctx, human, computer| {
+        let _ = human;
+        let computer_team = ctx.players.players[computer].default_team.unwrap();
+        let bike = spawn(list, ctx, b"Bike", computer_team);
+        let walker = spawn(list, ctx, b"Rifleman", computer_team);
+        for _ in 0..3 {
+            iron_dunes_logic::frame::update_objects(list, ctx).unwrap();
+        }
+        let riders = contained_riders(list, bike);
+        assert_eq!(riders.len(), 1);
+        let can_enter = |list: &ObjectList, ctx: &NewObjectContext<'_>| {
+            iron_dunes_logic::ai::guard::can_enter_object(
+                list,
+                ctx,
+                walker,
+                bike,
+                CommandSource::Ai,
+                true,
+            )
+            .unwrap()
+        };
+        assert!(can_enter(list, ctx));
+
+        attempt_damage(list, ctx, bike, &kill_pilot_info()).unwrap();
+
+        assert!(!list.objects[bike].effectively_dead);
+        assert!(!can_enter(list, ctx));
+    });
+}
+
 #[test]
 fn a_moving_bike_is_destroyed_with_its_rider_aboard() {
     with_game(|list, ctx, human, computer| {
