@@ -10541,6 +10541,19 @@ validation are not ported.
      its transform. x2 13134 -> 14833. Test
      `overlord_turret_riders::a_turret_fire_point_on_a_tilted_container_sums_as_retail`.
 
+373. Scorch marks clamp their light as the community build does.
+     Client only (replay CRCs are unaffected): EA's
+     `BaseHeightMapRenderObjClass::updateScorches`
+     (`reference/ea-BaseHeightMap.cpp:1936-1945`) packs ambient plus
+     half the diffuse of the first terrain light, times 255, unclamped
+     into `B | G << 8 | R << 16`. On a map whose light passes 255, a
+     channel carries into its neighbour's bits and the scorch marks turn
+     blue (ShockWave's Homeland Alliance packs to `[57, 40, 232]`).
+     `decals::scorch_shade` follows the community build instead
+     (`W3DScorch::updateScorches`, the screenshot oracle's 0x474ad0): it
+     takes `(ambient + diffuse) * 0.5` and clamps each channel to [0, 1]
+     before packing. Tracks keep EA's shade (`decals::terrain_shade`).
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from
