@@ -28,7 +28,6 @@ use crate::pathfind::ai_module;
 use crate::physics::{
     apply_force, physics_module, set_has_pitch_roll_yaw, unit_direction_2d, INVALID_VEL_MAG,
 };
-use crate::projectile::normalize;
 use crate::terrain::ground_height;
 use crate::update::UPDATE_SLEEP_NONE;
 use crate::upgrade::module_data;
@@ -102,6 +101,19 @@ pub(crate) fn free_to_exit(list: &ObjectList, object: usize, module: usize) -> b
         .deliver
         .as_ref()
         .is_some_and(|d| d.free_to_exit)
+}
+
+/// `DeliverPayloadAIUpdate::update`'s strafe point before its ground
+/// height: the velocity flattened, `Coord3D::normalize`d and scaled by
+/// the dive ratio times 100 (`backwards` a third of that), then
+/// `target - backwards + velocity`. `Coord3D::normalize` divides by the
+/// length; `Vector3::Normalize`'s `Inv_Sqrt` product can leave the point
+/// an ulp off.
+fn strafe_point(target: [f32; 3], velocity: [f32; 3], dive_ratio: f32) -> [f32; 3] {
+    let planar = crate::terrain::normalize([velocity[0], velocity[1], 0.0])
+        .map(|v| v * (dive_ratio * 100.0));
+    let backwards = planar.map(|v| v * 0.33);
+    std::array::from_fn(|i| target[i] - backwards[i] + planar[i])
 }
 
 /// `isAllowedToRespondToAiCommands`'s own part: once heading off the map,
@@ -385,17 +397,7 @@ pub(crate) fn update(
                     let current_distance = current_sqr.sqrt();
                     let dive_ratio =
                         (start_distance - current_distance) / (start_distance - end_distance);
-                    let mut planar = velocity;
-                    planar[2] = 0.0;
-                    let planar = normalize(planar).map(|v| v * (dive_ratio * 100.0));
-                    // `backwards = velocity * 0.33`, then
-                    // `strafePoint = target - backwards + velocity`.
-                    let backwards = planar.map(|v| v * 0.33);
-                    let mut strafe = [
-                        target[0] - backwards[0] + planar[0],
-                        target[1] - backwards[1] + planar[1],
-                        target[2] - backwards[2] + planar[2],
-                    ];
+                    let mut strafe = strafe_point(target, velocity, dive_ratio);
                     strafe[2] = ground_height(ctx.terrain, strafe[0], strafe[1]);
                     // The weapon set is loaded lazily in this port; the
                     // original's constructor loaded it before any lock.
@@ -1225,4 +1227,26 @@ pub(super) fn update_exit(
         enter_idle(list, ctx, object, module);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::strafe_point;
+
+    /// ShockWave x2-twilight-3v3-long, frame 14852: A-10 93476 strafes
+    /// during its dive. Retail's `Coord3D::normalize` divides by the
+    /// length, and its strafe point (the vulcan shell's flight path end)
+    /// is x `0x4550F7B6`; `Vector3::Normalize`'s `Inv_Sqrt` gave
+    /// `0x4550F7B5`, and the shell's orientation differed from frame 14853.
+    #[test]
+    fn a_strafe_point_divides_by_the_velocitys_length() {
+        let f = f32::from_bits;
+        let target = [f(0x45537B2C), f(0x457AB530), f(0x42C6C000)];
+        let velocity = [f(0xC08C5687), f(0x402511FB), f(0xBFD2211F)];
+        let point = strafe_point(target, velocity, f(0x3F32447B));
+        assert_eq!(
+            point.map(f32::to_bits),
+            [0x4550F7B6, 0x457C2F9F, 0x42C6C000]
+        );
+    }
 }
