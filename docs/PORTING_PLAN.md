@@ -50,7 +50,7 @@ a retail oracle.
 | 3 — done | Headless 30 Hz simulation with stable IDs, commands and snapshot diagnostics: new game players, teams, map object placement, object creation and the frame loop; retail CRC parity continues under the current milestone | Repeated command streams produce identical state; subsystems match reference traces |
 | 4 — largely done | Movement, pathfinding, combat, economy, construction, upgrades and powers (skirmishes of up to eight players run to victory; every 1.04 corpus replay matches retail to its end) | One complete faction can finish a skirmish with reference scenario outcomes |
 | 5 — in progress | All factions, scripts, AI, campaigns, General's Challenge, UI and audio/video (all factions and the skirmish AI are in; campaign and General's Challenge missions play; the UI and effects are being checked against retail screenshots) | Scenario matrix and visual/event comparisons cover the original game modes |
-| 6 — in progress | Saves, replays, LAN/network behavior and original mod formats (replays done; saves load and save in retail's layout; LAN stages 1-5 of 8 done; the ShockWave mod plays) | Corpus round trips and deterministic replay checks; stock peer interoperability tested separately |
+| 6 — in progress | Saves, replays, LAN/network behavior and original mod formats (replays done; saves load and save in retail's layout; LAN stages 1-6 of 8 done; the ShockWave mod plays) | Corpus round trips and deterministic replay checks; stock peer interoperability tested separately |
 | 7 — started | Packaging, performance and platform support (single-file Linux and Windows packages from `tools/package.sh`) | Owned-install discovery, no bundled proprietary assets, reproducible builds and regression suite |
 
 Stages may overlap, but a visible demo is not evidence of simulation parity.
@@ -102,10 +102,14 @@ peers use when every player runs Iron Dunes, while the Retail profile keeps
 retail's behaviour for mixed games. The lockstep command stream and CRCs are
 never changed. `tools/lan_soak_matrix.sh` runs 2-8 peer games over simulated
 LAN, VPN and lossy links with kills, rejoins and hiccups, and every change
-must keep it free of desyncs. Stages 1-5 of the eight-stage plan are in: fast
+must keep it free of desyncs. Stages 1-6 of the eight-stage plan are in: fast
 disconnect handling and rejoin, run-ahead from measured round trips, a pacer
-that slows only the peer that is ahead, a faster game start, and rejoin
-resends after a packet-router kill.
+that slows only the peer that is ahead, a faster game start, rejoin resends
+after a packet-router kill, and a run-ahead floor of 3 frames whose safety
+allowance shrinks with a short round trip (LAN command latency 230 ms ->
+about 130 ms for two players, 170-220 ms for four to eight; VPN and lossy
+links unchanged). Stage 7 (a mesh instead of the router star) is what can
+take four to eight LAN players to the two-player figure.
 
 Method for one divergence:
 
@@ -768,8 +772,10 @@ target slots, a busy ally that blocks a building site, a state change that
 cancels its update's sleep, an Overlord rider's enclosure check, retail's
 term order in `FROM_CENTER_3D` distances and turret fire points, an enter
 whose move fails, a delivery jet's strafe point, a tunnel guard that never
-refreshes its nemesis while firing (which completes the stock crafted set), a forward speed squared on the x87 stack, rider lookups through the rider index (which also fixed a
-large slowdown and a snapshot-load bug), and LAN stages 3-5 with two
+refreshes its nemesis while firing (which completes the stock crafted set),
+a forward speed squared on the x87 stack, rider lookups through the rider
+index (which also fixed a large slowdown and a snapshot-load bug), and LAN
+stages 3-6 with two
 false-desync fixes on leaving and quitting. The client gained the
 superweapon and aircraft-crash effects, streak trails, jet contrails, status
 icons, supply boxes, retail's particle visibility rule, and the headless

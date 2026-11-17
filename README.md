@@ -292,8 +292,9 @@ and loaded, then carries on, and recovery gives up only after three failures
 in a row. When every player runs
 Iron Dunes the game plays the Enhanced network profile; otherwise it plays
 retail's. Enhanced keeps the game's commands and simulation identical and
-changes network timing and recovery: it sets the run-ahead from measured round trips rather than the worst latency,
-slows only the peer that is ahead, starts the game faster, shows the
+changes network timing and recovery: it sets the run-ahead from measured round trips rather than the worst latency
+(on a LAN of two a command takes about 130 ms instead of 230 ms, and about
+170-220 ms with four to eight players), slows only the peer that is ahead, starts the game faster, shows the
 disconnect screen sooner, lets a player whose viewer died rejoin (survivors
 resend to a rejoined packet router), and does not report a false desync when
 a player leaves or quits on a CRC frame.
