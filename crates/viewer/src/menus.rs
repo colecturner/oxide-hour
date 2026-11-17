@@ -50,26 +50,32 @@ const OPTIONS_NOT_SHOWN: [&str; 3] = [
     "CheckSendDelay",
 ];
 
-/// The options menu's controls this port does not have (the in-game
-/// options also disable the IP boxes, send delay, firewall refresh,
-/// detail and resolution: `OptionsMenuInit`).
-const OPTIONS_UNAVAILABLE: [&str; 16] = [
+/// The options menu's controls this port does not have, greyed.
+const OPTIONS_UNAVAILABLE: [&str; 11] = [
     "SliderGamma",
-    "ComboBoxDetail",
-    "ComboBoxResolution",
     "ComboBoxAntiAliasing",
     "CheckLanguageFilter",
     "CheckSendDelay",
-    "ButtonFirewallRefresh",
     "TextEntryHTTPProxy",
     "TextEntryFirewallPortOverride",
-    "ComboBoxIP",
-    "ComboBoxOnlineIP",
     "ButtonKeyboardOptions",
     "CheckBoxSaveCamera",
     "CheckBoxUseCamera",
     "CheckBoxDrawAnchor",
     "CheckBoxMoveAnchor",
+];
+
+/// `OptionsMenuInit` in a game (not the shell): the controls it disables
+/// that the shell leaves on. The port keeps them on in the shell as retail
+/// does, though each only shows what the port runs with (the window's
+/// size, the drawn detail, the LAN's address) and the refresh probes no
+/// firewall, so a pick changes nothing.
+const OPTIONS_SHELL_ONLY: [&str; 5] = [
+    "ComboBoxDetail",
+    "ComboBoxResolution",
+    "ComboBoxIP",
+    "ComboBoxOnlineIP",
+    "ButtonFirewallRefresh",
 ];
 
 /// The options entry that picks between Stock and ShockWave.
@@ -635,12 +641,13 @@ impl Menus {
     /// the check boxes from the preferences, the controls this port lacks
     /// greyed.
     pub fn open_options(&mut self) {
-        self.open_options_for(crate::mod_choice::offered());
+        self.open_options_for(crate::mod_choice::offered(), false);
     }
 
     /// [`Self::open_options`] with the mod choice on offer (the shell's
-    /// options, where ShockWave is at hand) or without it.
-    fn open_options_for(&mut self, mod_now: Option<crate::mod_choice::Choice>) {
+    /// options, where ShockWave is at hand) or without it, in a game or
+    /// the shell.
+    fn open_options_for(&mut self, mod_now: Option<crate::mod_choice::Choice>, in_game: bool) {
         self.pending_mod = mod_now.map(|now| (now, now));
         let (p, d) = (&self.prefs, &self.defaults);
         let scroll = (self.settings.scroll_factor * 100.0) as i32;
@@ -692,6 +699,11 @@ impl Menus {
         for name in OPTIONS_UNAVAILABLE {
             if let Some(s) = o.state_of(name) {
                 s.disabled = true;
+            }
+        }
+        for name in OPTIONS_SHELL_ONLY {
+            if let Some(s) = o.state_of(name) {
+                s.disabled = in_game;
             }
         }
         for name in OPTIONS_NOT_SHOWN {
@@ -951,7 +963,7 @@ impl Menus {
                 "ButtonReturn" => self.toggle_quit_menu(),
                 "ButtonOptions" => {
                     // A game runs: no restart for a mod.
-                    self.open_options_for(None);
+                    self.open_options_for(None, true);
                     None
                 }
                 "ButtonSaveLoad" => {
@@ -1195,7 +1207,7 @@ mod tests {
         let mut m = Menus::new(None);
         m.path = None;
         // Offered: each press flips the pick; back and accept differ.
-        m.open_options_for(Some(Choice::Stock));
+        m.open_options_for(Some(Choice::Stock), false);
         assert_eq!(m.pending_mod, Some((Choice::Stock, Choice::Stock)));
         assert_eq!(m.options_press(MOD_BUTTON), None);
         assert_eq!(m.pending_mod, Some((Choice::Stock, Choice::ShockWave)));
@@ -1204,7 +1216,7 @@ mod tests {
             Some(Event::SwitchMod(Choice::ShockWave))
         );
         // Picked and picked back: nothing to restart.
-        m.open_options_for(Some(Choice::ShockWave));
+        m.open_options_for(Some(Choice::ShockWave), false);
         m.options_press(MOD_BUTTON);
         m.options_press(MOD_BUTTON);
         assert!(matches!(
@@ -1212,13 +1224,13 @@ mod tests {
             Some(Event::Applied(_))
         ));
         // A pick the player backs out of is dropped with the screen.
-        m.open_options_for(Some(Choice::Stock));
+        m.open_options_for(Some(Choice::Stock), false);
         m.options_press(MOD_BUTTON);
         assert_eq!(m.options_press("ButtonBack"), None);
-        m.open_options_for(Some(Choice::Stock));
+        m.open_options_for(Some(Choice::Stock), false);
         assert_eq!(m.pending_mod, Some((Choice::Stock, Choice::Stock)));
         // Not offered (in a game, or without ShockWave): the button is inert.
-        m.open_options_for(None);
+        m.open_options_for(None, true);
         assert_eq!(m.options_press(MOD_BUTTON), None);
         assert!(matches!(
             m.options_press("ButtonAccept"),

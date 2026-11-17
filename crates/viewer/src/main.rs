@@ -383,6 +383,7 @@ fn parse_play(args: &[String]) -> Result<play::PlayArgs, String> {
         resume: None,
         replay: None,
         replay_selects: false,
+        setup_flags: false,
         replay_observer: false,
         observe_player: false,
         shot_after: None,
@@ -429,6 +430,10 @@ fn parse_play(args: &[String]) -> Result<play::PlayArgs, String> {
             continue;
         }
         let value = args.get(i + 1).ok_or(USAGE)?;
+        parsed.setup_flags |= matches!(
+            args[i].as_str(),
+            "--map" | "--faction" | "--ai-faction" | "--opponents" | "--difficulty"
+        );
         match args[i].as_str() {
             "--map" => parsed.map = Some(value.clone()),
             "--faction" => parsed.faction = value.clone(),

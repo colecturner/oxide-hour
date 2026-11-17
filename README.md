@@ -75,7 +75,11 @@ lists INI files name but none defines. Each finding is classed as one retail
 also fails on (`retail`), one only the port's case-blind particle lookup
 resolves (`case`), or a port bug (`port`). The release tests compare stock and
 ShockWave (`IRON_DUNES_SHOCKWAVE`) with the known lists in
-`crates/viewer/src/asset_sweep/`. LAN changes are checked with
+`crates/viewer/src/asset_sweep/`. With `SELECT_CLIENT=1` both sides
+put the local player's recorded selections on screen (retail through a
+`selectObject` cave, the viewer through `play --replay-selects`), so the
+control bars of a selected unit, structure or group can be compared.
+LAN changes are checked with
 `tools/lan_soak_matrix.sh`, which
 plays 2-8 peer games over simulated LAN, VPN and lossy links with kills,
 rejoins and hiccups and must report no desyncs.
@@ -223,7 +227,10 @@ against one computer player on a stock map, with the same environment
 variables as above. `play --list-maps` prints every stock map and marks the
 recommended 1v1 ones.
 `play` with no arguments opens a setup screen first, where the map, the
-sides and the difficulty are chosen.
+sides and the difficulty are chosen. It starts from retail's skirmish
+defaults (Random armies, an Easy computer, the other slots open and the
+first multiplayer map) unless `--map`, `--faction`, `--ai-faction`,
+`--difficulty` or `--opponents` is given.
 
 ```sh
 cargo run --release -p iron-dunes-viewer -- play --map "Tournament Desert" \

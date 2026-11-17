@@ -310,12 +310,18 @@ objcopy -O binary -j .text "$WORK/cave.elf" "$WORK/cave.bin"
 # first deselects every drawable (deselectAllDrawables, vtable
 # +0xd4), then selectDrawable (+0xcc) marks the object's drawable
 # ([obj+0x70]). Hooked at 0x4ba1d6, `if (affectClient)`; bl holds
-# createNewSelection, ebp the object.
+# createNewSelection, ebp the object, edi the player of the mask being
+# walked. Only the local player's selections reach the client, as only
+# that player's clicks made them (ThePlayerList at 0xa4d158, m_local at
+# +0xc); the others' groups stay the logic's.
 cat > "$WORK/select.s" <<'EOS'
 .intel_syntax noprefix
 .code32
 .globl _start
 _start:
+    mov eax, dword ptr ds:0xa4d158
+    cmp edi, [eax+0xc]
+    jne 2f
     test bl, bl
     je 1f
     mov ecx, dword ptr ds:0xa4aac4

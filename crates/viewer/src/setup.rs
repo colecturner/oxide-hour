@@ -442,6 +442,32 @@ impl Setup {
         self
     }
 
+    /// `SkirmishGameOptionsMenuInit` without a `Skirmish.ini`, for a shell
+    /// started without setup flags: the local player and the computer in
+    /// slot 1 on Random (`getPreferredFaction`; slot 1 is slot 0's copy),
+    /// that computer Easy (`SkirmishBattleHonors` has no wins), the other
+    /// slots Open as retail 1.04 shows them, and `getDefaultMap`: the
+    /// map cache's first multiplayer map by path.
+    pub fn with_retail_defaults(mut self) -> Self {
+        let easy = self.fetch("GUI:EasyAI");
+        let open = self.fetch("GUI:Open");
+        self.slots[0].player_template = PLAYERTEMPLATE_RANDOM;
+        self.slots[1].state = SlotState::EasyAi;
+        self.slots[1].name = easy.encode_utf16().collect();
+        self.slots[1].player_template = PLAYERTEMPLATE_RANDOM;
+        for slot in &mut self.slots[2..] {
+            slot.state = SlotState::Open;
+            slot.name = open.encode_utf16().collect();
+        }
+        if let Some(first) =
+            (0..self.maps.len()).min_by_key(|&k| self.maps[k].file.to_ascii_lowercase())
+        {
+            self.map = first;
+            self.map_before = first;
+        }
+        self
+    }
+
     /// The multiplayer maps of two or more players from `MapCache.ini`,
     /// named as the game names them, the layouts and the defaults: the
     /// local player in slot 0 with `faction`, a computer of `difficulty`
@@ -2270,6 +2296,22 @@ mod tests {
         assert_eq!(s.slots[1].state, SlotState::MedAi);
         assert_eq!(s.slots[4].state, SlotState::Closed);
         assert_eq!(setup().with_opponents(1).slots[2].state, SlotState::Closed);
+    }
+
+    #[test]
+    fn without_flags_the_slots_and_map_are_retails_defaults() {
+        let mut s = setup();
+        s.map = 2;
+        let s = s.with_retail_defaults();
+        assert_eq!(s.slots[0].state, SlotState::Player);
+        assert_eq!(s.slots[0].player_template, PLAYERTEMPLATE_RANDOM);
+        assert_eq!(s.slots[1].state, SlotState::EasyAi);
+        assert_eq!(s.slots[1].player_template, PLAYERTEMPLATE_RANDOM);
+        for slot in &s.slots[2..] {
+            assert_eq!(slot.state, SlotState::Open);
+        }
+        // `getDefaultMap`: the first by path.
+        assert_eq!(s.maps[s.map].label, "Alpha");
     }
 
     #[test]

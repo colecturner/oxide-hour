@@ -162,10 +162,25 @@ impl Default for PlayerSelection {
     }
 }
 
+/// One `selectObject` reaching its `affectClient` branch: the player, the
+/// object, and whether it starts a new selection (`deselectAllDrawables`
+/// first).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClientSelect {
+    pub player: usize,
+    pub id: ObjectId,
+    pub new_selection: bool,
+}
+
 /// Every player's selection state, indexed by `PlayerList` index.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Selections {
     players: Vec<PlayerSelection>,
+    /// When a client asks for it, every `selectObject` as its
+    /// `affectClient` branch would see it, in order, for a client that
+    /// mirrors the recorded selections on screen. Client state only: no
+    /// CRC or save holds it.
+    pub client_log: Option<Vec<ClientSelect>>,
 }
 
 impl Default for Selections {
@@ -180,12 +195,15 @@ impl Selections {
             players: (0..MAX_PLAYER_COUNT)
                 .map(|_| PlayerSelection::default())
                 .collect(),
+            client_log: None,
         }
     }
 
-    /// `Player::init`'s per-game squad reset.
+    /// `Player::init`'s per-game squad reset (a client's log stays).
     pub fn reset(&mut self) {
+        let log = self.client_log.take();
         *self = Self::new();
+        self.client_log = log;
     }
 
     /// A player's `m_currentSelection`; always present for a valid index.
@@ -365,6 +383,14 @@ pub(crate) fn select_object(
         add_group_to_current_selection(list, player, group);
     }
     list.ai_groups.destroy_group(group);
+    let id = list.objects[object].id;
+    if let Some(log) = list.selections.client_log.as_mut() {
+        log.push(ClientSelect {
+            player,
+            id,
+            new_selection: create_new_selection,
+        });
+    }
 }
 
 /// The command-centre selection `GameLogic::startNewGame` makes for a

@@ -243,6 +243,10 @@ pub struct PlayArgs {
     /// game; playback alone changes only the logic's groups
     /// (`GameLogic::selectObject`'s `affectClient` is FALSE).
     pub replay_selects: bool,
+    /// Whether --map, --faction, --ai-faction, --difficulty or --opponents
+    /// was given: the shell then starts from them, else from retail's
+    /// defaults (`Setup::with_retail_defaults`).
+    pub setup_flags: bool,
     /// `--replay-observer`: the replay is seen as retail plays one back,
     /// by `ReplayObserver` (`GameLogic::startNewGame`'s `GAME_REPLAY`): the
     /// map revealed, the radar on and the observer's control bar.
@@ -876,6 +880,10 @@ struct Loaders {
     chrome: Option<Option<Arc<crate::chrome::Chrome>>>,
     /// `--replay`: the client's selection, set by the start alone.
     replay_selection: Option<Option<Vec<ObjectId>>>,
+    /// `--replay-selects`: the client's selection as the recorded
+    /// selections would make it with `affectClient` on, and how much of
+    /// the logic's log it has taken.
+    client_selects: Option<(usize, Option<Vec<ObjectId>>)>,
     /// The players whose defeat the game never tells: defeated by frame 1,
     /// or before the client's first look. `None` until that look.
     defeat_untold: Option<Vec<usize>>,
@@ -1430,6 +1438,29 @@ fn snapshot(
         let kept = kept.get_or_insert_with(|| selected.clone());
         kept.retain(|&id| list.find(id).is_some());
         selected = kept.clone();
+    }
+    if let Some((taken, client)) = loaders.client_selects.as_mut().filter(|_| !watching) {
+        // `selectObject` with `affectClient` for the local player:
+        // `deselectAllDrawables` on a new selection, then
+        // `selectDrawable`, which puts a drawable not yet selected at the
+        // front of `m_selectedDrawables`. Deselections leave the client
+        // alone (retail's selection cave only hooks `selectObject`).
+        let client = client.get_or_insert_with(|| selected.clone());
+        let log = list.selections.client_log.as_deref().unwrap_or_default();
+        for select in log.iter().skip(*taken) {
+            if select.player != frame.human {
+                continue;
+            }
+            if select.new_selection {
+                client.clear();
+            }
+            if !client.contains(&select.id) {
+                client.insert(0, select.id);
+            }
+        }
+        *taken = log.len().max(*taken);
+        client.retain(|&id| list.find(id).is_some());
+        selected = client.clone();
     }
     selection_flash(loaders, list, &selected, &mut drawn);
     let first = selected
@@ -2446,6 +2477,11 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
             .as_ref()
             .filter(|_| !args.replay_selects)
             .map(|_| None),
+        client_selects: args
+            .replay
+            .as_ref()
+            .filter(|_| args.replay_selects)
+            .map(|_| (0, None)),
         defeat_untold: None,
         idle_workers: Vec::new(),
         superweapons: crate::superweapons::Superweapons::new(),
@@ -2605,6 +2641,9 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
             // The window takes the scripts' client actions, and the view
             // their camera; while an older save's journal runs, its
             // answers are the journal's.
+            if args.replay_selects {
+                frame.list.selections.client_log = Some(Vec::new());
+            }
             if let Some(scripts) = frame.list.scripts.as_mut() {
                 scripts.client_actions = Some(Vec::new());
                 scripts.view = Some(match &journal {
@@ -8266,7 +8305,7 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         let fs = InstallPaths::from_env()
             .and_then(|p| p.open_file_system())
             .ok();
-        crate::setup::Setup::new(
+        let setup = crate::setup::Setup::new(
             fs,
             text.as_ref(),
             args.map.as_deref(),
@@ -8276,7 +8315,12 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
             args.seed,
         )
         .with_opponents(args.opponents)
-        .with_transitions_per_draw(!args.shell_script.is_empty())
+        .with_transitions_per_draw(!args.shell_script.is_empty());
+        if args.setup_flags {
+            setup
+        } else {
+            setup.with_retail_defaults()
+        }
     });
     // The menus and the saved options, whose volumes the game's audio
     // starts at.
