@@ -228,6 +228,9 @@ pub struct Chrome {
     placed: HashMap<&'static str, Placed>,
     /// `ExpBarForegroundImage`.
     exp_bar: Option<ImageRef>,
+    /// `W3DCommandBarGenExpDraw`'s `GenExpBarBottom1`, `GenExpBar1` and
+    /// `GenExpBarTop1`, with their sizes.
+    gen_exp: [Option<(ImageRef, [f32; 2])>; 3],
     /// The player template's `SpecialPowerShortcutWinName` layout.
     shortcuts: Option<wnd::Layout>,
     /// `Cameo_push`: `W3DGadgetPushButtonImageDraw`'s overlay on a
@@ -401,6 +404,8 @@ impl Chrome {
         ]
         .map(|key| image(value(key)));
         let power_purchase = images.find_sized(fs, value("PowerPurchaseImage").as_bytes());
+        let gen_exp = [&b"GenExpBarBottom1"[..], b"GenExpBar1", b"GenExpBarTop1"]
+            .map(|name| images.find_sized(fs, name));
         let mut image = |name: &str| images.find(fs, name.as_bytes());
         let right_hud = image(value("RightHUDImage"));
         let exp_bar = image(value("ExpBarForegroundImage"));
@@ -420,6 +425,7 @@ impl Chrome {
             ],
             placed,
             exp_bar,
+            gen_exp,
             shortcuts,
             cameo_push,
             cameo_hilited,
@@ -622,6 +628,69 @@ impl Chrome {
             Look::enabled(false, false),
             false,
         );
+    }
+
+    /// `GeneralsExp` (`W3DCommandBarGenExpDraw`): the rank's progress,
+    /// `progress` percent of the window's height from its bottom, as the
+    /// bottom end, whole centre pieces from the top down, the last piece
+    /// clipped at the bottom end, then the top end drawn from the bar's
+    /// top upwards. That rectangle is upside down, and `Render2DClass`'s
+    /// default shader culls the reversed quad, so the top end shows only
+    /// when the bar is too short for a centre piece.
+    pub fn draw_gen_exp(&self, frame: &mut HudFrame, w: f32, h: f32, progress: i32) {
+        if progress <= 0 {
+            return;
+        }
+        let progress = progress.min(100);
+        let [Some(begin), Some(centre), Some(top)] = &self.gen_exp else {
+            return;
+        };
+        let Some([x, y, sw, sh]) = self.rect("GeneralsExp", w, h) else {
+            return;
+        };
+        let (x, y, sw, sh) = (x as i32, y as i32, sw as i32, sh as i32);
+        let range = sh * progress / 100;
+        let size = |s: [f32; 2]| [s[0] as i32, s[1] as i32];
+        let (bottom, top_size, piece) = (size(begin.1), size(top.1), size(centre.1)[1]);
+        let bottom_end_y = y + sh - bottom[1];
+        let top_start_y = y + sh - range - top_size[1];
+        // `winDrawImage` from a start to an end corner; a quad turned over
+        // (an end above or left of its start) is culled.
+        let mut draw = |image: &ImageRef, x0: i32, y0: i32, x1: i32, y1: i32| {
+            if x1 < x0 || y1 < y0 {
+                return;
+            }
+            let r = [x0 as f32, y0 as f32, (x1 - x0) as f32, (y1 - y0) as f32];
+            frame.image(image, r[0], r[1], r[2], r[3], [1.0; 4]);
+        };
+        if bottom_end_y - top_start_y <= 0 {
+            draw(&begin.0, x, y + sh - bottom[1], x + sw, y + sh);
+            let sy = y + sh - bottom[1] - top_size[1];
+            draw(&top.0, x, sy, x + sw, sy + top_size[1]);
+            return;
+        }
+        let mut sy = top_start_y;
+        if piece > 0 {
+            for _ in 0..(bottom_end_y - top_start_y) / piece {
+                draw(&centre.0, x, sy, x + sw, sy + piece);
+                sy += piece;
+            }
+            // The last piece through `setClipRegion` down to the bottom
+            // end: its top part, the texture cut to match.
+            let left = bottom_end_y - sy;
+            if left > 0 {
+                let image = &centre.0;
+                let t = left.min(piece) as f32 / piece as f32;
+                let cut = ImageRef {
+                    hi: [image.hi[0], image.lo[1] + (image.hi[1] - image.lo[1]) * t],
+                    ..*image
+                };
+                draw(&cut, x, sy, x + sw, sy + left.min(piece));
+            }
+        }
+        draw(&begin.0, x, bottom_end_y, x + sw, y + sh);
+        let sy = y + sh - range;
+        draw(&top.0, x, sy, x + sw, sy - top_size[1]);
     }
 
     /// `ExpBarForeground`'s default draw: its image over the window.

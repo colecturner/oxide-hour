@@ -188,6 +188,8 @@ pub struct Generals {
     pub points: i32,
     /// `ProgressBarExperience`, in percent.
     pub progress: i32,
+    /// `isPlayerActive`: neither dead nor an observer.
+    pub active: bool,
     /// `SCIENCE:Rank%d`.
     pub title: String,
     /// `None` when the player template lacks one of the three purchase
@@ -736,6 +738,7 @@ pub fn build(
 ) -> Option<Generals> {
     let p = ctx.players.players.get(player)?;
     let (rank, points) = (p.rank_level, p.science_purchase_points);
+    let active = !p.is_player_dead && !p.observer;
     let span = p.level_up.wrapping_sub(p.level_down);
     let progress = p
         .skill_points
@@ -752,6 +755,7 @@ pub fn build(
         rank,
         points,
         progress,
+        active,
         title,
         purchase,
         shortcuts,
@@ -1433,6 +1437,7 @@ mod tests {
             rank: 1,
             points: 1,
             progress: 40,
+            active: true,
             title: "Brigadier General".into(),
             purchase: purchase.then(|| Purchase {
                 ranks: [

@@ -31,8 +31,10 @@ const POSITION: [f32; 2] = [0.90, 0.01];
 const FLASH_FRAMES: u32 = 15;
 /// `SuperweaponCountdownFlashColor`.
 const FLASH_COLOUR: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
-/// The HUD text scale and line height of the 10 point Arial
-/// (`SuperweaponCountdownNormalFont` and `ReadyFont`).
+/// `SuperweaponCountdownNormalPointSize` and `ReadyPointSize`: Arial 10,
+/// through `adjustFontSize`.
+const POINTS: u32 = 10;
+/// Without the font atlas: the text scale and line height.
 const TEXT_SCALE: f32 = 1.5;
 const LINE_HEIGHT: f32 = 14.0;
 /// `LOGICFRAMES_PER_SECOND`.
@@ -313,10 +315,24 @@ fn argb(c: u32) -> [f32; 4] {
 /// `drawTime` (from it), each with its black drop shadow. A line that
 /// would start below 82% of the view is a flashing-colour `...` in the
 /// ready font, and nothing follows it.
+///
+/// The position is whole pixels (`(Int)` of the fractions), a string's
+/// cell top at it (its capitals the face's ascent less their height
+/// below), and each line the font's height (`getHeight`) below the last.
 pub fn draw(frame: &mut HudFrame, rows: &[Row], w: f32, h: f32) {
-    let x = POSITION[0] * w;
-    let mut y = POSITION[1] * h;
+    let x = (POSITION[0] * w).trunc();
+    let mut y = (POSITION[1] * h).trunc();
     let bottom = h * 0.82;
+    let scale = crate::font::adjusted_point_scale(POINTS, w);
+    let (cap_down, line_height) = match crate::font::atlas().and_then(|a| a.face_for(7.0 * scale)) {
+        Some((face, _)) => (face.ascent - face.cap, face.height),
+        None => (0.0, LINE_HEIGHT),
+    };
+    let scale = if crate::font::atlas().is_some() {
+        scale
+    } else {
+        TEXT_SCALE
+    };
     for row in rows {
         let ellipsis = Row {
             name: String::new(),
@@ -325,26 +341,27 @@ pub fn draw(frame: &mut HudFrame, rows: &[Row], w: f32, h: f32) {
             bold: true,
         };
         let past = y >= bottom;
+        let ty = y + cap_down;
         let row = if past { &ellipsis } else { row };
-        let name_x = x - HudFrame::text_width(&row.name, TEXT_SCALE);
+        let name_x = x - HudFrame::text_width(&row.name, scale).round();
         let shadow = [0.0, 0.0, 0.0, 1.0];
         let strokes: &[f32] = if row.bold { &[0.0, 1.0] } else { &[0.0] };
         for &dx in strokes {
             if !row.name.is_empty() {
-                frame.text(name_x + dx + 1.0, y + 1.0, TEXT_SCALE, &row.name, shadow);
+                frame.text(name_x + dx + 1.0, ty + 1.0, scale, &row.name, shadow);
             }
-            frame.text(x + dx + 1.0, y + 1.0, TEXT_SCALE, &row.time, shadow);
+            frame.text(x + dx + 1.0, ty + 1.0, scale, &row.time, shadow);
         }
         for &dx in strokes {
             if !row.name.is_empty() {
-                frame.text(name_x + dx, y, TEXT_SCALE, &row.name, row.colour);
+                frame.text(name_x + dx, ty, scale, &row.name, row.colour);
             }
-            frame.text(x + dx, y, TEXT_SCALE, &row.time, row.colour);
+            frame.text(x + dx, ty, scale, &row.time, row.colour);
         }
         if past {
             break;
         }
-        y += LINE_HEIGHT;
+        y += line_height;
     }
 }
 
