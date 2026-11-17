@@ -9,6 +9,8 @@
 use crate::chrome::{Chrome, Look};
 use crate::hud::{HudFrame, HudTexture, ImageRef};
 use iron_dunes_data::command::{GUI_COMMAND_NAMES, MAX_COMMANDS_PER_SET};
+use iron_dunes_data::module::ModuleData;
+use iron_dunes_data::science::SCIENCE_INVALID;
 use iron_dunes_formats::ini::{ini_directory_files, LoadType};
 use iron_dunes_formats::texture;
 use iron_dunes_formats::vfs::FileSystem;
@@ -187,6 +189,11 @@ pub struct Button {
     pub text_label: Vec<u8>,
     /// `DescriptLabel`: the tooltip's description.
     pub description_label: Vec<u8>,
+    /// `GadgetButtonDrawOverlayImage`: the veterancy chevron
+    /// (`calculateVeterancyOverlayForObject` for a rider,
+    /// `calculateVeterancyOverlayForThing` for anything built), drawn over
+    /// the whole button after its image.
+    pub overlay: Option<ImageRef>,
     /// The thing's or upgrade's `BuildTime` in seconds, 0 for others.
     pub build_time: f32,
     /// A thing button's unmet prerequisites, one list per
@@ -315,6 +322,8 @@ pub struct QueueItem {
     pub production_id: u32,
     /// The upgrade's name key, for an upgrade entry.
     pub upgrade_key: Option<u32>,
+    /// A unit's veterancy chevron (`calculateVeterancyOverlayForThing`).
+    pub overlay: Option<ImageRef>,
 }
 
 /// The selected object's bar.
@@ -668,13 +677,29 @@ pub fn build_bar(
     let player = client::controlling_player(list, ctx, object);
     let production = iron_dunes_logic::production::production(list, ctx, object).cloned();
     let mut buttons = Vec::new();
-    // `evaluateContextUI`: under construction wins, then an `OCLUpdate`'s
-    // timer, then the command set.
-    let ocl = (o.status & OBJECT_STATUS_UNDER_CONSTRUCTION == 0)
+    // `evaluateContextUI`: under construction wins, then a garrisonable
+    // structure without a command set (`CB_CONTEXT_STRUCTURE_INVENTORY`),
+    // then an `OCLUpdate`'s timer, then the command set.
+    let building = o.status & OBJECT_STATUS_UNDER_CONSTRUCTION == 0;
+    let command_set_empty = if o.command_set_override.is_empty() {
+        ctx.things.templates[template].command_set.is_empty()
+    } else {
+        false
+    };
+    let inventory = (building && command_set_empty)
+        .then(|| iron_dunes_logic::contain::garrison_contain_max(list, ctx, object))
+        .flatten();
+    let ocl = (building && inventory.is_none())
         .then(|| ocl_timer(list, ctx, object))
         .flatten();
+    if let Some(max) = inventory {
+        structure_inventory(list, ctx, player, object, max, images, fs, &mut buttons);
+    }
     let slots: Vec<(usize, usize)> = if o.status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0 {
         // `ControlBar`'s under-construction context: only the cancel.
+        Vec::new()
+    } else if inventory.is_some() {
+        // `populateStructureInventory`'s buttons, above.
         Vec::new()
     } else if ocl.is_some() {
         // `populateOCLTimer`'s one button, below.
@@ -705,6 +730,7 @@ pub fn build_bar(
             description_label: Vec::new(),
             build_time: 0.0,
             requires: Vec::new(),
+            overlay: None,
         });
     }
     // `doTransportInventoryUI`: the exit buttons take the riders in turn;
@@ -785,12 +811,17 @@ pub fn build_bar(
                     )
                 }
             };
+            let level = match entry.upgrade {
+                Some(_) => 0,
+                None => thing_veterancy(ctx, player, entry.unit),
+            };
             queue.push(QueueItem {
                 label,
                 image: image.and_then(|name| images.find(fs, &name)),
                 percent,
                 production_id: entry.production_id,
                 upgrade_key,
+                overlay: veterancy_overlay(level, images, fs),
             });
         }
     }
@@ -850,6 +881,81 @@ fn switch_weapon(
         Availability::Available
     } else {
         Availability::Active
+    }
+}
+
+/// `MAX_STRUCTURE_INVENTORY_BUTTONS`.
+const STRUCTURE_INVENTORY_BUTTONS: usize = 10;
+
+/// `ControlBar::populateStructureInventory`: `Command_StructureExit` in
+/// the first ten slots, those past the garrison's `ContainMax` hidden;
+/// each rider, in the contain list's order, enables its slot with its
+/// template's `ButtonImage` and its veterancy chevron
+/// (`populateButtonProc`). The others stay disabled; retail's shots show
+/// them as the bar's empty slots, so they are not drawn.
+/// `Command_Stop` (slot 10) and `Command_Evacuate` (slot 11) are enabled
+/// once anyone is inside.
+#[allow(clippy::too_many_arguments)]
+fn structure_inventory(
+    list: &ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    player: usize,
+    object: usize,
+    contain_max: i32,
+    images: &mut ImageLoader,
+    fs: &mut FileSystem,
+    buttons: &mut Vec<Button>,
+) {
+    let riders = iron_dunes_logic::contain::garrison_riders(list, object)
+        .unwrap_or_else(|| client_action::contained(list, object));
+    if let Some(exit) = ctx.commands.find_button(b"Command_StructureExit") {
+        let shown = usize::try_from(contain_max)
+            .unwrap_or(0)
+            .min(STRUCTURE_INVENTORY_BUTTONS);
+        for slot in 0..shown {
+            let button = match riders.get(slot) {
+                Some(&rider) => make_button(
+                    list,
+                    ctx,
+                    player,
+                    exit,
+                    Availability::Available,
+                    &mut std::iter::once(rider),
+                    images,
+                    fs,
+                ),
+                // An empty slot: retail's disabled exit button shows as
+                // the bar's empty slot (the shots), so nothing is drawn.
+                None => None,
+            };
+            if let Some(mut button) = button {
+                button.slot = slot;
+                buttons.push(button);
+            }
+        }
+    }
+    let availability = if riders.is_empty() {
+        Availability::Restricted
+    } else {
+        Availability::Available
+    };
+    for (slot, name) in [(10, &b"Command_Stop"[..]), (11, b"Command_Evacuate")] {
+        let Some(b) = ctx.commands.find_button(name) else {
+            continue;
+        };
+        if let Some(mut button) = make_button(
+            list,
+            ctx,
+            player,
+            b,
+            availability,
+            &mut std::iter::empty(),
+            images,
+            fs,
+        ) {
+            button.slot = slot;
+            buttons.push(button);
+        }
     }
 }
 
@@ -977,6 +1083,18 @@ fn make_button(
     };
     let enabled = action != Action::Other
         && matches!(availability, Availability::Available | Availability::Active);
+    let level = match action {
+        // `populateButtonProc` and the transport's exit buttons:
+        // `calculateVeterancyOverlayForObject`.
+        Action::Exit { rider } => list
+            .find(rider)
+            .map_or(0, |r| list.objects[r].veterancy_level),
+        // `updateContextCommand`: `calculateVeterancyOverlayForThing`.
+        _ => button
+            .thing_template
+            .map_or(0, |thing| thing_veterancy(ctx, player, thing)),
+    };
+    let overlay = veterancy_overlay(level, images, fs);
     Some(Button {
         action,
         label,
@@ -996,7 +1114,46 @@ fn make_button(
         description_label: button.description_label.clone(),
         build_time,
         requires: needs,
+        overlay,
     })
+}
+
+/// `calculateVeterancyOverlayForThing`'s level: the highest
+/// `VeterancyGainCreate` starting level of the template whose science
+/// (if any) the player has.
+fn thing_veterancy(ctx: &NewObjectContext<'_>, player: usize, thing: usize) -> usize {
+    let Some(p) = ctx.players.players.get(player) else {
+        return 0;
+    };
+    ctx.things.templates[thing]
+        .behavior_modules
+        .iter()
+        .filter_map(|nugget| match &ctx.things.module_data[nugget.data].data {
+            ModuleData::VeterancyGainCreate(d)
+                if d.science_required == SCIENCE_INVALID || p.has_science(d.science_required) =>
+            {
+                Some(d.starting_level)
+            }
+            _ => None,
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+/// `ControlBar`'s rank icons (`SSChevron1L` to `SSChevron3L`) for a
+/// veteran, elite or heroic level; none for a regular one.
+fn veterancy_overlay(
+    level: usize,
+    images: &mut ImageLoader,
+    fs: &mut FileSystem,
+) -> Option<ImageRef> {
+    let name: &[u8] = match level {
+        1 => b"SSChevron1L",
+        2 => b"SSChevron2L",
+        3 => b"SSChevron3L",
+        _ => return None,
+    };
+    images.find(fs, name)
 }
 
 /// `populateCommand`: a `NEED_SPECIAL_POWER_SCIENCE` button (other than a
@@ -1357,6 +1514,11 @@ pub fn draw_in(
             Some(image) => frame.image(image, bx, by, bw, bh, tint),
             None => frame.text(bx + 2.0, by + 2.0, 1.0, &fit(&button.label, 9), [0.9; 4]),
         }
+        // `W3DGadgetPushButtonImageDraw`: the overlay over the button,
+        // then the clock.
+        if let Some(overlay) = &button.overlay {
+            frame.image(overlay, bx, by, bw, bh, [1.0; 4]);
+        }
         if let Availability::NotReady(done) = button.availability {
             // `drawRemainingRectClock` in `BuildUpClockColor`.
             let percent = (done * 100.0) as i32;
@@ -1418,6 +1580,9 @@ pub fn draw_queue_in(
         match &item.image {
             Some(image) => frame.image(image, qx, qy, qw, qh, [1.0; 4]),
             None => frame.text(qx + 2.0, qy + 3.0, 1.0, &fit(&item.label, 7), [0.9; 4]),
+        }
+        if let Some(overlay) = &item.overlay {
+            frame.image(overlay, qx, qy, qw, qh, [1.0; 4]);
         }
         if i == 0 {
             // `updateContextCommand`: `GadgetButtonDrawInverseClock` over
@@ -1549,6 +1714,9 @@ pub fn draw(frame: &mut HudFrame, bar: &Bar, layout: &Layout, hover: Option<Hit>
         match &item.image {
             Some(image) => frame.image(image, qx, qy, qw, qh, [1.0; 4]),
             None => frame.text(qx + 2.0, qy + 3.0, 1.0, &fit(&item.label, 7), [0.9; 4]),
+        }
+        if let Some(overlay) = &item.overlay {
+            frame.image(overlay, qx, qy, qw, qh, [1.0; 4]);
         }
         // `getPercentComplete` as a bar along the bottom, and on top for
         // the head of the queue.
@@ -1754,6 +1922,7 @@ mod tests {
             description_label: Vec::new(),
             build_time: 0.0,
             requires: Vec::new(),
+            overlay: None,
         };
         let item = QueueItem {
             label: "DOZER".into(),
@@ -1761,6 +1930,7 @@ mod tests {
             percent: 50.0,
             production_id: 1,
             upgrade_key: None,
+            overlay: None,
         };
         Bar {
             object: 1,

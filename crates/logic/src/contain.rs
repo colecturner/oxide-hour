@@ -713,6 +713,33 @@ fn is_enclosing_container_for(
     }
 }
 
+/// `ContainModuleInterface::isGarrisonable` and `getContainMax` for a
+/// client: the object's `GarrisonContain` capacity, `None` when its contain
+/// is not a garrison. A client query; the logic never calls it.
+pub fn garrison_contain_max(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> Option<i32> {
+    match contain_module_data(list, ctx, object)? {
+        ModuleData::GarrisonContain(d) => Some(d.open.contain_max),
+        _ => None,
+    }
+}
+
+/// A garrison's riders in its `m_containList` order (what
+/// `iterateContained` walks), for a client; `None` when the object's
+/// contain is not a garrison.
+pub fn garrison_riders(list: &ObjectList, object: usize) -> Option<Vec<usize>> {
+    list.objects[object]
+        .modules
+        .iter()
+        .find_map(|m| match &m.state {
+            ModuleState::Garrison(state) => Some(state.contain.contained.clone()),
+            _ => None,
+        })
+}
+
 /// Whether `object` rides in a container that encloses it: hidden and out
 /// of the world (`OpenContain::addOrRemoveObjFromWorld`), which a client
 /// takes as `Drawable::updateHiddenStatus` deselecting it. A client
