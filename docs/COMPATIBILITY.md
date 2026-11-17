@@ -10529,6 +10529,17 @@ validation are not ported.
      rest of its relay mask. The vpn router-kill sweep (8 seeds, two rounds)
      goes from 4/8 runs with a wait of 5 s or more to 0/8; the soak matrix has
      0 desyncs. Retail is unchanged.
+372. A turret fire point's transform sums as retail's `Matrix3D::mul`.
+     `Object::getSingleLogicalBonePositionOnTurret` builds the bone's logic
+     transform with `Matrix3D::mul` (`boneLogicTransform.mul(turnAdjustment,
+     boneOffset)`) and takes it to world space through
+     `convertBonePosToWorldPos`, which inlines the same product. As compiled,
+     both sum row 0 as (first + third) + second, and rows 1 and 2 as
+     (second + third) + first. The port summed left to right. In
+     sw12craft x2-twilight-3v3-long, the Paladin laser turret 38992 (an
+     OverlordContain rider with PassengersInTurret) came out one bit off in
+     its transform. x2 13134 -> 14833. Test
+     `overlord_turret_riders::a_turret_fire_point_on_a_tilted_container_sums_as_retail`.
 
 ## Evidence and limitations
 
