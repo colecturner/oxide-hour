@@ -15,6 +15,7 @@ use iron_dunes_logic::build_assistant::{
     CLEAR_PATH, NO_ENEMY_OBJECT_OVERLAP, NO_OBJECT_OVERLAP,
 };
 use iron_dunes_logic::minefield::MinefieldGlobals;
+use iron_dunes_logic::module::{AiStateId, ModuleState};
 use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
 use iron_dunes_logic::partition;
 use iron_dunes_logic::pathfind::{self, CellType};
@@ -336,6 +337,45 @@ fn enemy_only_checks_still_block_on_a_disabled_object_without_a_builder() {
             None,
             player
         ));
+        assert!(!legal(
+            list,
+            ctx,
+            pos,
+            plan,
+            NO_ENEMY_OBJECT_OVERLAP,
+            Some(builder),
+            player
+        ));
+    });
+}
+
+/// `reference/ea-BuildAssistant.cpp:704-711` (Patch 1.01): an ally on the
+/// site blocks it while its AI is in the busy state, not only while it has
+/// `IS_USING_ABILITY`. Crafted h5-gla-6ffa: a Toxin rebel packing after its
+/// capture (busy, its ability status already cleared by `endPreparation`)
+/// kept its AI's demo trap off the site until 4591.
+#[test]
+fn a_busy_ally_on_the_site_blocks_an_enemy_only_check() {
+    with_game(|list, ctx, player, _| {
+        let builder = spawn(list, ctx, b"Dozer", player, [50.0, 200.0, 0.0]);
+        let ally = spawn(list, ctx, b"Dozer", player, [200.0, 200.0, 0.0]);
+        partition::update(list, ctx).unwrap();
+        let plan = ctx.things.find_index(b"Site").unwrap();
+        let pos = [200.0, 200.0, 0.0];
+        assert!(legal(
+            list,
+            ctx,
+            pos,
+            plan,
+            NO_ENEMY_OBJECT_OVERLAP,
+            Some(builder),
+            player
+        ));
+        let module = pathfind::ai_module(list, ally).expect("an AI module");
+        let ModuleState::Ai(ai) = &mut list.objects[ally].modules[module].state else {
+            unreachable!("an AI module");
+        };
+        ai.machine.as_mut().expect("a machine").state = AiStateId::Busy;
         assert!(!legal(
             list,
             ctx,

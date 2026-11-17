@@ -66,7 +66,8 @@ fn box_of(major_radius: f32, minor_radius: f32) -> GeometryInfo {
 
 /// `BuildAssistant::isLocationClearOfObjects` for a builder, or without
 /// one for a scripted placement. Any object the site overlaps blocks it if
-/// an ally is using an ability (no ported AI state is busy), or if the
+/// an ally is using an ability or its AI is in the busy state (Patch 1.01,
+/// ea-BuildAssistant.cpp:704-711), or if the
 /// object is immobile (only an enemy, when checking only for enemies, and
 /// only with a builder), disabled or an enemy of the builder; what building
 /// clears, mines and inert things never do. Without a builder the
@@ -98,7 +99,12 @@ fn is_location_clear_of_objects(
         };
         let o = &list.objects[them];
         let their_thing = &ctx.things.templates[o.template];
-        if rel == Relationship::Allies && o.status & OBJECT_STATUS_IS_USING_ABILITY != 0 {
+        // Patch 1.01: a busy ally (an ability's packing, a hack) is not moved
+        // off the site; it blocks it.
+        if rel == Relationship::Allies
+            && (o.status & OBJECT_STATUS_IS_USING_ABILITY != 0
+                || ai_module(list, them).is_some_and(|m| crate::ai::ai(list, them, m).is_busy()))
+        {
             return Ok(false);
         }
         if crate::ai_player::is_removable_for_construction(list, ctx, them)
