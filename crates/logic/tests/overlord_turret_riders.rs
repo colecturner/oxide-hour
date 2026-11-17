@@ -480,3 +480,51 @@ fn a_fire_point_on_a_tilted_container_sums_as_retail() {
         );
     });
 }
+
+/// `Object::getSingleLogicalBonePositionOnTurret` builds the bone's logic
+/// transform with `Matrix3D::mul` and puts it in the world through
+/// `convertBonePosToWorldPos`; both sum as `Matrix3D::mul` is compiled
+/// (sw12craft x2 at frame 13134: a Paladin's laser turret one bit off).
+#[test]
+fn a_turret_fire_point_on_a_tilted_container_sums_as_retail() {
+    let bits = |v: [u32; 3]| v.map(f32::from_bits);
+    let r = [
+        bits([0xBEA64AD4, 0x3F67FB36, 0x3E8AABAD]),
+        bits([0xBF71BBB8, 0xBE96C69D, 0xBE169B9B]),
+        bits([0xBD5B381C, 0xBE9B668A, 0x3F7389D3]),
+    ];
+    let p = [1745.3, 3651.7, 61.875];
+    let t = Matrix3D([0, 1, 2].map(|i| [r[i][0], r[i][1], r[i][2], p[i]]));
+    let mut bone = Matrix3D::IDENTITY;
+    bone.translate([0.0, 2.0, 10.0]);
+    let at = |angle: f32| {
+        let mut turn = Matrix3D::IDENTITY;
+        turn.translate([0.0, 0.0, 10.0]);
+        turn.pre_rotate_z(angle);
+        turn.translate([0.0, 0.0, -10.0]);
+        let retail = Matrix3D::multiply_retail(&t, &Matrix3D::multiply_retail(&turn, &bone));
+        let plain = Matrix3D::multiply(&t, &Matrix3D::multiply(&turn, &bone));
+        (retail.translation(), plain.translation())
+    };
+    // The first turret angle, in tenths of a radian, where the two orders
+    // round differently.
+    let angle = (1..64)
+        .map(|k| k as f32 * 0.1)
+        .find(|&a| {
+            let (retail, plain) = at(a);
+            retail.map(f32::to_bits) != plain.map(f32::to_bits)
+        })
+        .expect("an angle where the sums differ");
+    let mut game = Game::new();
+    let art = tank_art();
+    game.run(Some(&art), |list, ctx| {
+        let (carrier, rider) = enter_one(list, ctx, b"Carrier", angle);
+        assert_eq!(list.objects[rider].contained_by, Some(carrier));
+        list.objects[carrier].rotation = Some(r);
+        set_position(list, ctx, carrier, p).unwrap();
+        assert_eq!(
+            list.objects[rider].position.map(f32::to_bits),
+            at(angle).0.map(f32::to_bits)
+        );
+    });
+}

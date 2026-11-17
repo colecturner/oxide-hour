@@ -2000,8 +2000,10 @@ pub(crate) fn single_logical_bone_position_on_turret(
         turn.translate(turret_position);
         turn.pre_rotate_z(turret_angle);
         turn.translate(turret_position.map(|c| -c));
-        let bone_logic = Matrix3D::multiply(&turn, &bone_offset);
-        return Ok(Some(Matrix3D::multiply(
+        // `boneLogicTransform.mul` and `convertBonePosToWorldPos`'s inlined
+        // product both sum as the compiled `Matrix3D::mul`.
+        let bone_logic = Matrix3D::multiply_retail(&turn, &bone_offset);
+        return Ok(Some(Matrix3D::multiply_retail(
             &object_transform(list, object),
             &bone_logic,
         )));
