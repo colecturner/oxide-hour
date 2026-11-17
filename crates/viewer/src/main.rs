@@ -217,7 +217,8 @@ tools/retail_shell_screenshots.sh runs in retail;
 tools/compare_retail.sh --shell compares the two.
 --game-script drives a --replay's game as a person would, a line a step:
 `FRAME[+N] move X Y`, `FRAME[+N] click X Y`, `FRAME[+N] down X Y`,
-`FRAME[+N] up X Y`, `FRAME[+N] shot NAME` and `FRAME[+N] quit`, each
+`FRAME[+N] up X Y`, `FRAME[+N] shot NAME`, `FRAME[+N] look X Y` (the
+camera to world point X, Y) and `FRAME[+N] quit`, each
 run N redraws after logic FRAME is drawn (the
 redraws go on while a menu pauses the game), for the in-game screens
 tools/retail_shell_screenshots.sh shoots with REPLAY and PLAYER_VIEW=1.

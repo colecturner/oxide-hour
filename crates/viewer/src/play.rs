@@ -3370,11 +3370,14 @@ pub enum ShellStep {
     /// The left button comes up at a point.
     Up(f32, f32),
     Shot(String),
+    /// The tactical view looks at a world point (a game script's camera
+    /// move, as a radar click makes it).
+    Look(f32, f32),
     Quit,
 }
 
 /// A script line's step after its time: `move X Y`, `click X Y`, `down X
-/// Y`, `up X Y`, `shot NAME` or `quit`.
+/// Y`, `up X Y`, `shot NAME`, `look X Y` or `quit`.
 fn script_step(words: &[&str], bad: &dyn Fn() -> String) -> Result<ShellStep, String> {
     let xy = |i: usize| -> Result<f32, String> {
         words.get(i).and_then(|v| v.parse().ok()).ok_or_else(bad)
@@ -3385,6 +3388,7 @@ fn script_step(words: &[&str], bad: &dyn Fn() -> String) -> Result<ShellStep, St
         Some("down") => ShellStep::Down(xy(2)?, xy(3)?),
         Some("up") => ShellStep::Up(xy(2)?, xy(3)?),
         Some("shot") => ShellStep::Shot(words.get(2).ok_or_else(bad)?.to_string()),
+        Some("look") => ShellStep::Look(xy(2)?, xy(3)?),
         Some("quit") => ShellStep::Quit,
         _ => return Err(bad()),
     })
@@ -4304,6 +4308,8 @@ impl App {
                         self.shell_capture = path;
                     }
                 }
+                // The shell has no tactical view.
+                ShellStep::Look(..) => {}
                 ShellStep::Quit => {
                     lock(&self.shared.control).quit = true;
                 }
@@ -4378,6 +4384,7 @@ impl App {
                     // One picture a redraw.
                     return;
                 }
+                ShellStep::Look(x, y) => self.radar_look_at([x, y, 0.0]),
                 ShellStep::Quit => {
                     lock(&self.shared.control).quit = true;
                     event_loop.exit();
@@ -8486,6 +8493,8 @@ mod hud_push_tests {
         let steps = parse_game_script("90+2 down 1 2").unwrap();
         assert_eq!(steps[0].step, ShellStep::Down(1.0, 2.0));
         assert_eq!(steps[0].redraws, 2);
+        let steps = parse_game_script("13620 look 258 1230.5").unwrap();
+        assert_eq!(steps[0].step, ShellStep::Look(258.0, 1230.5));
     }
 }
 
