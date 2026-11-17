@@ -199,6 +199,10 @@ pub struct Button {
     /// A thing button's unmet prerequisites, one list per
     /// `ProductionPrerequisite` (`getRequiresList`), empty lists left out.
     pub requires: Vec<Vec<Require>>,
+    /// An exit slot with no rider: `updateSlotExitImage` gave
+    /// `Command_StructureExit` and `Command_TransportExit` the scheme's
+    /// `CommandMarkerImage`, which [`draw_in`] draws in place of `image`.
+    pub empty_exit: bool,
 }
 
 /// A piece of `ProductionPrerequisite::getRequiresList`'s text.
@@ -731,6 +735,7 @@ pub fn build_bar(
             build_time: 0.0,
             requires: Vec::new(),
             overlay: None,
+            empty_exit: false,
         });
     }
     // `doTransportInventoryUI`: the exit buttons take the riders in turn;
@@ -764,6 +769,12 @@ pub fn build_bar(
         }
     }
     let script_only = client_action::option_bit("SCRIPT_ONLY");
+    // `doTransportInventoryUI`: the exit commands past `getContainMax` are
+    // hidden; the others take the riders in turn, and those left over stay
+    // disabled with the scheme's marker image.
+    let transport_max = iron_dunes_logic::contain::client_contain_max(list, ctx, object);
+    let mut exits = 0;
+    let mut riders = riders.peekable();
     for &(slot, b) in &slots {
         if ctx.commands.buttons[b].options & script_only != 0 {
             continue;
@@ -773,9 +784,37 @@ pub fn build_bar(
         if availability == Availability::Hidden || lacks_science(ctx, player, b) {
             continue;
         }
-        if let Some(mut button) =
+        let made = if GUI_COMMAND_NAMES[ctx.commands.buttons[b].command] == "EXIT_CONTAINER" {
+            exits += 1;
+            if transport_max.is_some_and(|max| exits > max) {
+                continue;
+            }
+            match riders.peek() {
+                // A contain whose capacity is not known yet shows only its
+                // riders.
+                Some(_) | None if transport_max.is_none() => {
+                    make_button(list, ctx, player, b, availability, &mut riders, images, fs)
+                }
+                Some(_) => make_button(list, ctx, player, b, availability, &mut riders, images, fs),
+                None => make_button(
+                    list,
+                    ctx,
+                    player,
+                    b,
+                    availability,
+                    &mut std::iter::once(EMPTY_INVENTORY_SLOT),
+                    images,
+                    fs,
+                )
+                .map(|mut button| {
+                    button.enabled = false;
+                    button
+                }),
+            }
+        } else {
             make_button(list, ctx, player, b, availability, &mut riders, images, fs)
-        {
+        };
+        if let Some(mut button) = made {
             button.slot = slot;
             buttons.push(button);
         }
@@ -887,12 +926,17 @@ fn switch_weapon(
 /// `MAX_STRUCTURE_INVENTORY_BUTTONS`.
 const STRUCTURE_INVENTORY_BUTTONS: usize = 10;
 
+/// Passed to [`make_button`] as an `EXIT_CONTAINER` rider for an empty
+/// structure inventory slot: no object, the command's own image.
+const EMPTY_INVENTORY_SLOT: usize = usize::MAX;
+
 /// `ControlBar::populateStructureInventory`: `Command_StructureExit` in
 /// the first ten slots, those past the garrison's `ContainMax` hidden;
 /// each rider, in the contain list's order, enables its slot with its
 /// template's `ButtonImage` and its veterancy chevron
-/// (`populateButtonProc`). The others stay disabled; retail's shots show
-/// them as the bar's empty slots, so they are not drawn.
+/// (`populateButtonProc`). The others stay disabled with the command's
+/// `SSEvacButton` and `WIN_STATUS_ALWAYS_COLOR`, which
+/// `W3DGadgetPushButtonImageDraw` draws in colour at 144/255.
 /// `Command_Stop` (slot 10) and `Command_Evacuate` (slot 11) are enabled
 /// once anyone is inside.
 #[allow(clippy::too_many_arguments)]
@@ -913,23 +957,24 @@ fn structure_inventory(
             .unwrap_or(0)
             .min(STRUCTURE_INVENTORY_BUTTONS);
         for slot in 0..shown {
-            let button = match riders.get(slot) {
-                Some(&rider) => make_button(
-                    list,
-                    ctx,
-                    player,
-                    exit,
-                    Availability::Available,
-                    &mut std::iter::once(rider),
-                    images,
-                    fs,
-                ),
-                // An empty slot: retail's disabled exit button shows as
-                // the bar's empty slot (the shots), so nothing is drawn.
-                None => None,
+            let (rider, availability) = match riders.get(slot) {
+                Some(&rider) => (rider, Availability::Available),
+                // Disabled with `WIN_STATUS_ALWAYS_COLOR`: drawn as a
+                // can't-afford button is.
+                None => (EMPTY_INVENTORY_SLOT, Availability::CantAfford),
             };
-            if let Some(mut button) = button {
+            if let Some(mut button) = make_button(
+                list,
+                ctx,
+                player,
+                exit,
+                availability,
+                &mut std::iter::once(rider),
+                images,
+                fs,
+            ) {
                 button.slot = slot;
+                button.enabled = rider != EMPTY_INVENTORY_SLOT;
                 buttons.push(button);
             }
         }
@@ -982,6 +1027,7 @@ fn make_button(
     let mut view_angle = 0.0;
     let mut build_time = 0.0;
     let mut needs = Vec::new();
+    let mut empty_exit = false;
     let label_of =
         |b: &iron_dunes_data::command::CommandButton| short_name(&b.name).replace('_', " ");
     let (action, label) = if button.options & need_target != 0 {
@@ -1052,16 +1098,23 @@ fn make_button(
                 }
             }
             "EVACUATE" => (Action::Evacuate, "EVACUATE".into()),
-            "EXIT_CONTAINER" => {
-                let rider = riders.next()?;
-                let r = &list.objects[rider];
-                let thing = &ctx.things.templates[r.template];
-                let (name, portrait) = (thing.name.clone(), thing.button_image.clone());
-                if let Some(i) = images.find(fs, &portrait) {
-                    image = Some(i);
+            "EXIT_CONTAINER" => match riders.next()? {
+                // An exit slot with no rider keeps the command's image
+                // (`setControlCommand`): the scheme's marker.
+                EMPTY_INVENTORY_SLOT => {
+                    empty_exit = true;
+                    (Action::Other, String::new())
                 }
-                (Action::Exit { rider: r.id }, short_name(&name))
-            }
+                rider => {
+                    let r = &list.objects[rider];
+                    let thing = &ctx.things.templates[r.template];
+                    let (name, portrait) = (thing.name.clone(), thing.button_image.clone());
+                    if let Some(i) = images.find(fs, &portrait) {
+                        image = Some(i);
+                    }
+                    (Action::Exit { rider: r.id }, short_name(&name))
+                }
+            },
             "HACK_INTERNET" => (Action::HackInternet, "HACK".into()),
             "TOGGLE_OVERCHARGE" => (Action::ToggleOvercharge, "OVERCHARGE".into()),
             "SWITCH_WEAPON" => (
@@ -1115,6 +1168,7 @@ fn make_button(
         build_time,
         requires: needs,
         overlay,
+        empty_exit,
     })
 }
 
@@ -1509,7 +1563,12 @@ pub fn draw_in(
         } else {
             [1.0; 4]
         };
-        match &button.image {
+        let image = if button.empty_exit {
+            chrome.slot_exit.as_ref().or(button.image.as_ref())
+        } else {
+            button.image.as_ref()
+        };
+        match image {
             Some(image) if grey => frame.image_grayscale(image, bx, by, bw, bh),
             Some(image) => frame.image(image, bx, by, bw, bh, tint),
             None => frame.text(bx + 2.0, by + 2.0, 1.0, &fit(&button.label, 9), [0.9; 4]),
@@ -1923,6 +1982,7 @@ mod tests {
             build_time: 0.0,
             requires: Vec::new(),
             overlay: None,
+            empty_exit: false,
         };
         let item = QueueItem {
             label: "DOZER".into(),

@@ -727,6 +727,18 @@ pub fn garrison_contain_max(
     }
 }
 
+/// `ContainModuleInterface::getContainMax` for a client (how many exit
+/// slots a transport's bar shows), 0 without a contain and `None` for a
+/// kind of contain not named yet. A client query; the logic never calls
+/// it.
+pub fn client_contain_max(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> Option<i32> {
+    get_contain_max(list, ctx, object).ok()
+}
+
 /// A garrison's riders in its `m_containList` order (what
 /// `iterateContained` walks), for a client; `None` when the object's
 /// contain is not a garrison.

@@ -238,6 +238,11 @@ pub struct Chrome {
     pub cameo_push: Option<ImageRef>,
     /// `Cameo_hilited`: its overlay on a cameo the mouse is on.
     pub cameo_hilited: Option<ImageRef>,
+    /// `CommandMarkerImage`: `ControlBarScheme::init`'s
+    /// `updateSlotExitImage` makes it `Command_StructureExit`'s and
+    /// `Command_TransportExit`'s button image, shown by an exit slot with
+    /// no rider.
+    pub slot_exit: Option<ImageRef>,
     /// `GeneralsExpPoints.wnd`, the general's powers window
     /// (`ControlBar::showPurchaseScience`).
     pub exp_points: Option<wnd::Layout>,
@@ -411,7 +416,9 @@ impl Chrome {
         let exp_bar = image(value("ExpBarForegroundImage"));
         let cameo_push = image("Cameo_push");
         let cameo_hilited = image("Cameo_hilited");
+        let slot_exit = image(value("CommandMarkerImage"));
         Some(Chrome {
+            slot_exit,
             layout,
             resolution: scheme.resolution,
             parts,
