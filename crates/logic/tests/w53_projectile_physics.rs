@@ -393,6 +393,12 @@ fn entering_freefall_disables_the_object_until_it_lands() {
             0,
             "above the ground, `IS_IN_FREEFALL` sets `DISABLED_FREEFALL`"
         );
+        let freefall = iron_dunes_logic::art::condition_bit("FREEFALL");
+        assert_ne!(
+            list.objects[object].module_conditions & freefall,
+            0,
+            "and `MODELCONDITION_FREEFALL` (PhysicsUpdate.cpp:787-791)"
+        );
         assert!(list.objects[object].position[2] < 300.0);
 
         // Set it down and stop it so the landing does not hurt; the flag and
@@ -406,5 +412,6 @@ fn entering_freefall_disables_the_object_until_it_lands() {
             0,
             "landing clears `DISABLED_FREEFALL`"
         );
+        assert_eq!(list.objects[object].module_conditions & freefall, 0);
     });
 }

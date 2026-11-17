@@ -380,7 +380,15 @@ fn update_module(
                 else {
                     unreachable!("an EnemyNearUpdate");
                 };
-                *enemy_near = enemy.is_some();
+                let was_near = std::mem::replace(enemy_near, enemy.is_some());
+                // The art switches to `ENEMYNEAR` as an enemy comes near
+                // and back as none is.
+                let bit = crate::art::condition_bit("ENEMYNEAR");
+                match (was_near, enemy.is_some()) {
+                    (false, true) => list.objects[at.object].module_conditions |= bit,
+                    (true, false) => list.objects[at.object].module_conditions &= !bit,
+                    _ => {}
+                }
                 d.enemy_scan_delay_time
             } else {
                 enemy_scan_delay - 1

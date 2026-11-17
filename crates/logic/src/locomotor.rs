@@ -23,6 +23,7 @@ pub const ALLOW_INVALID_POSITION: u32 = 1 << 1;
 pub const MAINTAIN_POS_IS_VALID: u32 = 1 << 2;
 pub const PRECISE_Z_POS: u32 = 1 << 3;
 pub const NO_SLOW_DOWN_AS_APPROACHING_DEST: u32 = 1 << 4;
+pub const OVER_WATER: u32 = 1 << 5;
 pub const ULTRA_ACCURATE: u32 = 1 << 6;
 pub const MOVING_BACKWARDS: u32 = 1 << 7;
 pub const DOING_THREE_POINT_TURN: u32 = 1 << 8;

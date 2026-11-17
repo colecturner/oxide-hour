@@ -523,12 +523,18 @@ fn a_finished_deck_takeoff_releases_its_runway_on_exit() {
                 can_turn_in_place: false,
             });
         }
+        let afterburner = iron_dunes_logic::art::condition_bit("JETAFTERBURNER");
+        assert_eq!(list.objects[jet].module_conditions & afterburner, 0);
         update_objects(list, ctx).unwrap();
         assert!(matches!(machine_state(list, jet), AiStateId::JetFlight(_)));
         assert_eq!(deck(list, carrier).runways[0].in_use_by_for_takeoff, jet_id);
+        // The pause turns the afterburners on (`JetAIUpdate.cpp:1445-1449`)
+        // and the takeoff's `onExit` off again (905).
+        assert_ne!(list.objects[jet].module_conditions & afterburner, 0);
 
         finish_jet_flight(list, ctx, jet);
         assert!(matches!(machine_state(list, jet), AiStateId::Idle));
+        assert_eq!(list.objects[jet].module_conditions & afterburner, 0);
         assert_eq!(
             deck(list, carrier).runways[0].in_use_by_for_takeoff,
             INVALID_ID,

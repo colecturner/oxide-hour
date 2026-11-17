@@ -604,3 +604,34 @@ fn a_player_to_team_override_decides_a_disguise() {
         assert!(scan_now(list, ctx, watcher));
     });
 }
+
+/// `EnemyNearUpdate::update` sets `MODELCONDITION_ENEMYNEAR` as an enemy
+/// comes near and clears it as none is
+/// (`EnemyNearUpdate.cpp:92-105`).
+#[test]
+fn an_enemy_coming_near_sets_and_clears_the_enemynear_condition() {
+    with_game(|list, ctx, human, computer| {
+        set_enemies(ctx, human, computer);
+        let human_team = team(ctx, human);
+        let computer_team = team(ctx, computer);
+        let near = iron_dunes_logic::art::condition_bit("ENEMYNEAR");
+        let watcher = spawn(list, ctx, b"Watcher", human_team, [100.0, 100.0, 0.0]);
+        hold_scan(list, watcher);
+        assert!(!scan_now(list, ctx, watcher));
+        assert_eq!(list.objects[watcher].module_conditions & near, 0);
+        let bunker = spawn(
+            list,
+            ctx,
+            b"GarrisonBunker",
+            computer_team,
+            [150.0, 100.0, 0.0],
+        );
+        let rider = spawn(list, ctx, b"Rifleman", computer_team, [150.0, 100.0, 0.0]);
+        enter_garrison(list, ctx, bunker, rider);
+        assert!(scan_now(list, ctx, watcher));
+        assert_ne!(list.objects[watcher].module_conditions & near, 0);
+        set_position(list, ctx, bunker, [3000.0, 3000.0, 0.0]).unwrap();
+        assert!(!scan_now(list, ctx, watcher));
+        assert_eq!(list.objects[watcher].module_conditions & near, 0);
+    });
+}

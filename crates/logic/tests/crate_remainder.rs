@@ -520,6 +520,12 @@ fn a_salvage_crate_prefers_an_armor_upgrade() {
         };
         assert_eq!(body.armor_set_flags & one, one);
         assert_eq!(body.armor_set_flags & two, 0);
+        // `doArmorSet` switches the art with the armor
+        // (`SalvageCrateCollide.cpp:212-226`).
+        let art_one = iron_dunes_logic::art::condition_bit("ARMORSET_CRATEUPGRADE_ONE");
+        let art_two = iron_dunes_logic::art::condition_bit("ARMORSET_CRATEUPGRADE_TWO");
+        let art = list.objects[salvager].module_conditions & (art_one | art_two);
+        assert_eq!(art, art_one);
 
         let crate_object = spawn(list, ctx, b"SalvageCrate", None, [104.0, 100.0, 0.0]);
         collect_crate(list, ctx, crate_object);
@@ -530,6 +536,8 @@ fn a_salvage_crate_prefers_an_armor_upgrade() {
         };
         assert_eq!(body.armor_set_flags & two, two);
         assert_eq!(body.armor_set_flags & one, 0);
+        let art = list.objects[salvager].module_conditions & (art_one | art_two);
+        assert_eq!(art, art_two);
     });
 }
 

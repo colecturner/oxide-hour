@@ -551,3 +551,44 @@ fn an_air_only_set_is_not_doing_ground_movement() {
         assert_eq!(goal_unit(list, [25, 25]), None);
     });
 }
+
+/// `Locomotor::moveTowardsPositionHover` sets its `OVER_WATER` flag and
+/// `MODELCONDITION_OVER_WATER` as a hover locomotor moves over water
+/// (`Locomotor.cpp:1981-2004`); only a change touches them.
+#[test]
+fn a_hover_boat_moving_over_water_sets_the_over_water_flag_and_condition() {
+    with_world(true, |list, ctx, own| {
+        pathfind::new_map(list, ctx);
+        let boat = spawn(
+            list,
+            ctx,
+            b"CivilianVehiclePTBoat",
+            own,
+            [250.0, 250.0, 0.0],
+        );
+        let over_water = iron_dunes_logic::art::condition_bit("OVER_WATER");
+        assert_eq!(list.objects[boat].module_conditions & over_water, 0);
+        let module = pathfind::ai_module(list, boat).expect("an AI");
+        iron_dunes_logic::ai::moving::ai_move_to_position(
+            list,
+            ctx,
+            boat,
+            module,
+            [400.0, 250.0, 0.0],
+            iron_dunes_logic::module::CommandSource::Player,
+        )
+        .unwrap();
+        for _ in 0..10 {
+            iron_dunes_logic::partition::update(list, ctx).unwrap();
+            iron_dunes_logic::frame::update_objects(list, ctx).unwrap();
+            ctx.frame += 1;
+        }
+        assert_ne!(list.objects[boat].module_conditions & over_water, 0);
+        let ai = ai_state(list, boat);
+        let current = ai.current_locomotor.expect("a locomotor");
+        assert_ne!(
+            ai.locomotor_set.locomotors[current].flags & iron_dunes_logic::locomotor::OVER_WATER,
+            0
+        );
+    });
+}

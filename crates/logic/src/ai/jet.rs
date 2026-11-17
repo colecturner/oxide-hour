@@ -498,10 +498,10 @@ pub(crate) fn set_locomotor_goal_none(list: &mut ObjectList, object: usize, modu
 /// pending command is done (once any reload ends), and an idle time runs
 /// out and returns it to base. Busy, it heals no more and its timer
 /// stops. Attacking keeps the attack locomotors from expiring, and the
-/// AI update runs last, its sleep ignored. Interrupting a guard to reload
-/// is not ported, as guarding is not. The engines' ambient sound, the
-/// minimum height drawn, the exhaust and lockon drawables are client
-/// effects.
+/// AI update runs last, its sleep ignored. Moving on its air locomotor
+/// shows `JETEXHAUST`. Interrupting a guard to reload is not ported, as
+/// guarding is not. The engines' ambient sound, the minimum height drawn
+/// and the lockon drawables are client effects.
 pub(crate) fn update_jet(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -586,6 +586,17 @@ pub(crate) fn update_jet(
             ai_mut(list, object, module).last_command_source = CommandSource::Ai;
             set_state(list, ctx, object, module, Next::ReturningForLanding)?;
         }
+    }
+    // The exhaust shows while it moves on its air locomotor.
+    let moving = match physics_module(list, ctx, object) {
+        Some(p) => crate::physics::velocity_magnitude(list, object, p) > 0.0,
+        None => false,
+    };
+    let exhaust = crate::art::condition_bit("JETEXHAUST");
+    if moving && jet_state(list, object, module).allow_air_loco {
+        list.objects[object].module_conditions |= exhaust;
+    } else {
+        list.objects[object].module_conditions &= !exhaust;
     }
     let attacking = list.objects[object].status & status_bit("IS_ATTACKING") != 0;
     let jet = jet_state_mut(list, object, module);
@@ -1319,12 +1330,15 @@ pub(super) fn on_exit(
                     release_parking_space(list, ctx, pp, id)?;
                 }
             }
-            // Only `JetTakeoffOrLandingState::onExit` releases the runway;
-            // `HeliTakeoffOrLandingState::onExit` never does.
+            // Only `JetTakeoffOrLandingState::onExit` releases the runway
+            // and turns the afterburners off;
+            // `HeliTakeoffOrLandingState::onExit` does neither.
             if needs_runway {
                 if let Some(pp) = pp {
                     release_runway(list, ctx, pp, id)?;
                 }
+                list.objects[object].module_conditions &=
+                    !crate::art::condition_bit("JETAFTERBURNER");
             }
             if !needs_runway && landing {
                 let jet = jet_state_mut(list, object, module);
@@ -2073,7 +2087,7 @@ fn find_waiter(
 
 /// `JetPauseBeforeTakeoffState::update`, the retail way: facing all the
 /// while, it waits for jets taxiing on other runways, then for its pause,
-/// giving up its runway on the way. The afterburners are the client's.
+/// giving up its runway on the way, its afterburners on.
 fn update_pause(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -2109,6 +2123,8 @@ fn update_pause(
         pause.reset_timer = true;
     }
     let (when_takeoff, when_transfer) = (pause.when_takeoff, pause.when_transfer);
+    // `friend_enableAfterburners(true)` once; the sound is the client's.
+    list.objects[object].module_conditions |= crate::art::condition_bit("JETAFTERBURNER");
     if now >= when_transfer {
         if let Some(pp) = get_pp(list, ctx, list.objects[object].producer) {
             transfer_runway_reservation(list, ctx, pp, id)?;

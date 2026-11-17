@@ -1077,17 +1077,27 @@ fn salvage_test_level_chance(
     d.level_chance == 1.0 || ctx.random.real_f32(0.0, 1.0) < d.level_chance
 }
 
-/// `SalvageCrateCollide::doArmorSet`: the first upgrade, then the second.
+/// `SalvageCrateCollide::doArmorSet`: the first upgrade, then the second,
+/// with the art's `ARMORSET_CRATEUPGRADE_ONE` and `_TWO` to match.
 fn salvage_do_armor_set(list: &mut ObjectList, other: usize) {
     let one = set_flag_bit(&ARMOR_SET_NAMES, "CRATE_UPGRADE_ONE");
     let two = set_flag_bit(&ARMOR_SET_NAMES, "CRATE_UPGRADE_TWO");
+    let had_one = armor_set_flags(list, other) & one != 0;
     if let Some(flags) = armor_set_flags_mut(list, other) {
-        if *flags & one != 0 {
+        if had_one {
             *flags &= !one;
             *flags |= two;
         } else {
             *flags |= one;
         }
+    }
+    let art_one = crate::art::condition_bit("ARMORSET_CRATEUPGRADE_ONE");
+    let conditions = &mut list.objects[other].module_conditions;
+    if had_one {
+        *conditions =
+            (*conditions & !art_one) | crate::art::condition_bit("ARMORSET_CRATEUPGRADE_TWO");
+    } else {
+        *conditions |= art_one;
     }
 }
 

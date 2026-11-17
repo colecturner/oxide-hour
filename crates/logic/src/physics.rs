@@ -2044,6 +2044,7 @@ pub(crate) fn update(
     }
     if entered_freefall {
         crate::properties::set_disabled(list, object, DISABLED_FREEFALL_INDEX, ctx);
+        list.objects[object].module_conditions |= crate::art::condition_bit("FREEFALL");
     }
     if !airborne_at_end {
         let ModuleState::Physics(p) = &mut list.objects[object].modules[module].state else {
@@ -2053,6 +2054,7 @@ pub(crate) fn update(
         if list.objects[object].disabled_mask & DISABLED_FREEFALL != 0 {
             crate::properties::clear_disabled(list, object, DISABLED_FREEFALL_INDEX, ctx);
         }
+        list.objects[object].module_conditions &= !crate::art::condition_bit("FREEFALL");
     }
     let o = &list.objects[object];
     // Resting on the ground, it dies, unless a living drone still crewed.

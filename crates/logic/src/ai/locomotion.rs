@@ -14,7 +14,7 @@ use crate::game_logic::is_kind_of;
 use crate::locomotor::{
     surface, Locomotor, ALLOW_INVALID_POSITION, CLIMBING, DOING_THREE_POINT_TURN,
     DONUT_TIME_DELAY_FRAMES, IS_BRAKING, MAINTAIN_POS_IS_VALID, MOVING_BACKWARDS,
-    NO_SLOW_DOWN_AS_APPROACHING_DEST, OFFSET_INCREASING, PRECISE_Z_POS, ULTRA_ACCURATE,
+    NO_SLOW_DOWN_AS_APPROACHING_DEST, OFFSET_INCREASING, OVER_WATER, PRECISE_Z_POS, ULTRA_ACCURATE,
 };
 use crate::minefield::bounding_circle_radius;
 use crate::module::ModuleState;
@@ -791,8 +791,6 @@ pub(crate) fn move_towards_position(
                 on_path_dist_to_goal,
                 desired_speed,
             )?,
-            // Hover's over-water flag only changes the model condition,
-            // and wings have no more than the 2D part.
             "THRUST" => move_towards_position_thrust(
                 list,
                 ctx,
@@ -804,7 +802,19 @@ pub(crate) fn move_towards_position(
                 on_path_dist_to_goal,
                 desired_speed,
             )?,
-            "HOVER" | "WINGS" => move_towards_position_other(
+            "HOVER" => move_towards_position_hover(
+                list,
+                ctx,
+                object,
+                module,
+                current,
+                p,
+                goal,
+                on_path_dist_to_goal,
+                desired_speed,
+            )?,
+            // Wings have no more than the 2D part.
+            "WINGS" => move_towards_position_other(
                 list,
                 ctx,
                 object,
@@ -1638,6 +1648,56 @@ pub(crate) fn circle_over_position(
     move_towards_position_other(
         list, ctx, object, module, current, p, desired, 0.0, min_speed,
     )
+}
+
+/// `Locomotor::moveTowardsPositionHover`: the 2D part, then the
+/// `OVER_WATER` flag and model condition follow whether the new position
+/// is under water.
+#[allow(clippy::too_many_arguments)]
+fn move_towards_position_hover(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    current: usize,
+    p: usize,
+    goal: [f32; 3],
+    on_path_dist_to_goal: f32,
+    desired_speed: f32,
+) -> io::Result<()> {
+    move_towards_position_other(
+        list,
+        ctx,
+        object,
+        module,
+        current,
+        p,
+        goal,
+        on_path_dist_to_goal,
+        desired_speed,
+    )?;
+    let position = list.objects[object].position;
+    let underwater = match ctx.terrain {
+        Some(terrain) => terrain.is_underwater(position[0], position[1])?,
+        None => false,
+    };
+    let flags = &mut ai_mut(list, object, module).locomotor_set.locomotors[current].flags;
+    let was = *flags & OVER_WATER != 0;
+    if underwater != was {
+        if underwater {
+            *flags |= OVER_WATER;
+        } else {
+            *flags &= !OVER_WATER;
+        }
+        let bit = crate::art::condition_bit("OVER_WATER");
+        let o = &mut list.objects[object];
+        if underwater {
+            o.module_conditions |= bit;
+        } else {
+            o.module_conditions &= !bit;
+        }
+    }
+    Ok(())
 }
 
 /// `Locomotor::moveTowardsPositionOther`: the object turns toward the

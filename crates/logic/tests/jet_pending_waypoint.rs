@@ -197,3 +197,45 @@ fn a_jet_that_may_not_fly_keeps_a_waypoint_as_the_append_command() {
         );
     });
 }
+
+/// `JetAIUpdate::update` shows `MODELCONDITION_JETEXHAUST` while the jet
+/// moves on its air locomotor and clears it otherwise
+/// (`JetAIUpdate.cpp:2133-2137`).
+#[test]
+fn a_jet_shows_its_exhaust_only_while_moving_on_its_air_locomotor() {
+    with_game(|list, ctx, team| {
+        let template = ctx.things.find_index(b"Jet").unwrap();
+        let jet = new_object(list, ctx, template, Some(team), 0).unwrap();
+        set_position(list, ctx, jet, [100.0, 100.0, 0.0]).unwrap();
+        frame(list, ctx);
+        frame(list, ctx);
+        let exhaust = iron_dunes_logic::art::condition_bit("JETEXHAUST");
+        let module = ai_module(list, jet);
+        let physics = list.objects[jet]
+            .modules
+            .iter()
+            .position(|m| matches!(m.state, ModuleState::Physics(_)))
+            .expect("a physics module");
+        let set = |list: &mut ObjectList, vel: [f32; 3], air: bool| {
+            if let ModuleState::Physics(p) = &mut list.objects[jet].modules[physics].state {
+                p.vel = vel;
+                p.vel_mag = -1.0; // `INVALID_VEL_MAG`
+            }
+            if let ModuleState::Ai(state) = &mut list.objects[jet].modules[module].state {
+                state.jet.as_mut().unwrap().allow_air_loco = air;
+            }
+        };
+        set(list, [3.0, 0.0, 0.0], true);
+        update_objects(list, ctx).unwrap();
+        assert_ne!(list.objects[jet].module_conditions & exhaust, 0);
+        set(list, [3.0, 0.0, 0.0], false);
+        update_objects(list, ctx).unwrap();
+        assert_eq!(list.objects[jet].module_conditions & exhaust, 0);
+        set(list, [3.0, 0.0, 0.0], true);
+        update_objects(list, ctx).unwrap();
+        assert_ne!(list.objects[jet].module_conditions & exhaust, 0);
+        set(list, [0.0, 0.0, 0.0], true);
+        update_objects(list, ctx).unwrap();
+        assert_eq!(list.objects[jet].module_conditions & exhaust, 0);
+    });
+}
