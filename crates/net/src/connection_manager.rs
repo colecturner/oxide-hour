@@ -181,6 +181,11 @@ pub struct ConnectionCore {
     mesh_routed: u8,
     /// The mesh: when each routed peer was last sent a direct probe.
     mesh_probe_at: [i32; MAX_SLOTS],
+    /// The mesh: frames (by `frame % MAX_FRAMES_AHEAD`) whose frame info
+    /// went through the router when it was sent, which alone time the
+    /// router's path at stage 2 (a later hedge's figure would count the
+    /// wait before it).
+    mesh_routed_frames: Vec<u32>,
     frame_metrics: FrameMetrics,
     net_command_wrapper_list: NetCommandWrapperList,
     latency_averages: [f32; MAX_SLOTS],
@@ -302,6 +307,7 @@ impl ConnectionCore {
             mesh: false,
             mesh_routed: 0,
             mesh_probe_at: [0; MAX_SLOTS],
+            mesh_routed_frames: vec![u32::MAX; MAX_FRAMES_AHEAD as usize],
             frame_metrics: FrameMetrics::new(timing),
             net_command_wrapper_list: NetCommandWrapperList::new(),
             latency_averages: [0.0; MAX_SLOTS],
@@ -855,11 +861,15 @@ impl ConnectionCore {
             }
             // Enhanced: every player now has our frame info, through the
             // router; the round trip spans the relayed path. (The mesh
-            // times each direct copy at stage 1 as well; a pair that needs
-            // the router so raises the run-ahead to cover it.)
+            // times each direct copy at stage 1, and a frame sent through
+            // the router for a pair that needs it here, so the run-ahead
+            // covers that path.)
+            let frame = node.command.execution_frame;
             if self.profile.is_enhanced()
                 && node.command.command_type() == NetCommandType::FrameInfo
                 && node.command.player_id == self.local_slot
+                && (!self.mesh
+                    || self.mesh_routed_frames[(frame % MAX_FRAMES_AHEAD) as usize] == frame)
             {
                 let now = self.now;
                 self.frame_metrics
@@ -1466,6 +1476,10 @@ impl ConnectionCore {
         }
         if !command_requires_ack(msg) {
             return;
+        }
+        if routed != 0 && msg.command_type() == NetCommandType::FrameInfo {
+            let frame = msg.execution_frame;
+            self.mesh_routed_frames[(frame % MAX_FRAMES_AHEAD) as usize] = frame;
         }
         let leave = msg.command_type() == NetCommandType::PlayerLeave;
         if leave {
