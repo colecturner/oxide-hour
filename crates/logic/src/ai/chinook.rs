@@ -728,20 +728,25 @@ pub(super) fn exit_flight(
 /// entering it or leaving it.
 pub(crate) fn has_objects_wanting_to_enter_or_exit(list: &ObjectList, object: usize) -> bool {
     let id = list.objects[object].id;
+    let wants = |m: &crate::module::Module| match &m.state {
+        ModuleState::Ai(ai) => ai
+            .machine
+            .as_ref()
+            .is_some_and(|machine| match &machine.state {
+                AiStateId::Enter(enter) => enter.goal == id,
+                AiStateId::Exit { goal } => *goal == id,
+                _ => false,
+            }),
+        _ => false,
+    };
     // A deleted slot has no modules, so only registered objects can match.
     list.registered.iter().any(|&o| {
-        list.objects[o].modules.iter().any(|m| match &m.state {
-            ModuleState::Ai(ai) => {
-                ai.machine
-                    .as_ref()
-                    .is_some_and(|machine| match &machine.state {
-                        AiStateId::Enter(enter) => enter.goal == id,
-                        AiStateId::Exit { goal } => *goal == id,
-                        _ => false,
-                    })
-            }
-            _ => false,
-        })
+        let object = &list.objects[o];
+        match object.ai_modules {
+            crate::object::AiModules::None => false,
+            crate::object::AiModules::One(m) => wants(&object.modules[m]),
+            crate::object::AiModules::Several => object.modules.iter().any(wants),
+        }
     })
 }
 

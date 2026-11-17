@@ -324,13 +324,27 @@ pub fn crc_debug_frame_text(debug: &CrcDebug) -> String {
 }
 
 /// The frame interval [`LogicCrc`] computes on: the replay's own interval,
-/// or 1 for the `IRON_DUNES_REPLAY_CRC_EVERY_FRAME` diagnostic.
-fn logic_crc_interval(interval: u32, every_frame: bool) -> u32 {
+/// or 1 for the `IRON_DUNES_REPLAY_CRC_EVERY_FRAME` diagnostic. A
+/// `stride` (`IRON_DUNES_REPLAY_CRC_STRIDE`) samples more often than the
+/// interval without leaving its frames: the CRC is computed every
+/// `gcd(interval, stride)` frames, so the recorded checks still find
+/// theirs (a stride of 25 on a `C=100` replay computes every 25 frames).
+fn logic_crc_interval(interval: u32, every_frame: bool, stride: Option<u32>) -> u32 {
     if every_frame {
-        1
-    } else {
-        interval
+        return 1;
     }
+    match stride {
+        Some(stride) if stride > 0 && interval > 0 => gcd(interval, stride),
+        Some(stride) if stride > 0 => stride,
+        _ => interval,
+    }
+}
+
+fn gcd(mut a: u32, mut b: u32) -> u32 {
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
 }
 
 /// Load and start one retail replay, run its frames and CRC-check every
@@ -727,7 +741,19 @@ pub fn run_replay_file(
         }
     }
     let mut printed = 0usize;
-    let mut crc_hook = LogicCrc::new(logic_crc_interval(interval, every_frame && dump_from == 0));
+    // Diagnostic: with `IRON_DUNES_REPLAY_CRC_STRIDE=N` the full CRC is also
+    // sampled between the replay's own CRC frames (see
+    // [`logic_crc_interval`]): a crafted-replay sweep needs the first
+    // divergence only to within N frames, at a fraction of the cost of
+    // every frame. The every-frame diagnostic overrides it.
+    let stride: Option<u32> = std::env::var("IRON_DUNES_REPLAY_CRC_STRIDE")
+        .ok()
+        .and_then(|value| value.parse().ok());
+    let mut crc_hook = LogicCrc::new(logic_crc_interval(
+        interval,
+        every_frame && dump_from == 0,
+        stride,
+    ));
     if let Some(dir) = &options.crc_dump {
         std::fs::create_dir_all(dir)?;
     }

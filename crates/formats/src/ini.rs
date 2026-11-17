@@ -105,6 +105,12 @@ impl XferCrc {
         }
     }
 
+    /// [`XferCrc::xfer`] of the four bytes `value.to_be_bytes()`: one
+    /// whole word, without building the bytes.
+    pub fn xfer_be_word(&mut self, value: u32) {
+        self.add(value);
+    }
+
     /// `Xfer::xferByte`: one byte, which takes the 1-3 trailing-byte path of
     /// `xferImplementation` rather than a zero-padded word.
     pub fn xfer_u8(&mut self, value: u8) {

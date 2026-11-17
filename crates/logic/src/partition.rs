@@ -244,7 +244,12 @@ impl PartitionCell {
     /// cell's coordinates; the manager derives them from its x-major cell
     /// array, where the original's `m_cellX` and `m_cellY` are set.
     pub fn crc(&self, x: i16, y: i16, crc: &mut XferCrc) {
-        crc.xfer(&self.shroud_bytes());
+        // `shroud_bytes`, one whole word per player, added as it is read.
+        for level in &self.shroud {
+            let [c0, c1] = level.current.to_le_bytes();
+            let [a0, a1] = level.active.to_le_bytes();
+            crc.xfer_be_word(u32::from_be_bytes([c0, c1, a0, a1]));
+        }
         crc.xfer(&x.to_le_bytes());
         crc.xfer(&y.to_le_bytes());
     }
@@ -332,6 +337,11 @@ pub struct PartitionManager {
     /// left the manager; `removeSpecificPartitionData` drops their
     /// remaining contacts.
     pub contact_list_removed: Option<Vec<usize>>,
+    /// Port-only, derived: one bit per cell, set while the cell's `cois`
+    /// is not empty, so the radius searches skip empty cells without
+    /// touching them. Kept by the functions that change a `cois` list and
+    /// rebuilt by [`PartitionManager::rebuild_occupied`]; never saved.
+    pub occupied: Vec<u64>,
 }
 
 impl Default for PartitionManager {
@@ -344,6 +354,7 @@ impl Default for PartitionManager {
             extent_hi: [0.0; 2],
             cell_count: [0; 2],
             cells: Vec::new(),
+            occupied: Vec::new(),
             data: Vec::new(),
             modules: Vec::new(),
             dirty: Vec::new(),
@@ -419,6 +430,7 @@ impl PartitionManager {
             }
         }
         self.cells = cells;
+        self.rebuild_occupied();
         self.calc_radius_vec();
     }
 
@@ -526,6 +538,32 @@ impl PartitionManager {
     }
 
     /// `getCellAt`: None off the grid.
+    /// Recompute [`PartitionManager::occupied`] from the cells' `cois`.
+    pub fn rebuild_occupied(&mut self) {
+        self.occupied = vec![0; self.cells.len().div_ceil(64)];
+        for cell in 0..self.cells.len() {
+            self.note_occupancy(cell);
+        }
+    }
+
+    /// Set the cell's [`PartitionManager::occupied`] bit from its `cois`.
+    fn note_occupancy(&mut self, cell: usize) {
+        let (word, bit) = (cell / 64, 1u64 << (cell % 64));
+        if self.cells[cell].cois.is_empty() {
+            self.occupied[word] &= !bit;
+        } else {
+            self.occupied[word] |= bit;
+        }
+    }
+
+    /// Whether the cell may hold objects: false only for a cell whose
+    /// `cois` is empty.
+    fn may_be_occupied(&self, cell: usize) -> bool {
+        self.occupied
+            .get(cell / 64)
+            .is_none_or(|word| word & (1u64 << (cell % 64)) != 0)
+    }
+
     pub fn cell_at(&self, x: i32, y: i32) -> Option<usize> {
         let [count_x, count_y] = self.cell_count;
         (x >= 0 && y >= 0 && x < count_x && y < count_y).then(|| (y * count_x + x) as usize)
@@ -596,16 +634,22 @@ impl PartitionManager {
         }
         data.cells.push(cell);
         self.cells[cell].cois.push(object);
+        self.note_occupancy(cell);
     }
 
     /// `removeAllTouchedCells`.
     fn remove_all_touched_cells(&mut self, object: usize) {
         let data = self.data[object].as_mut().expect("a registered object");
-        for cell in data.cells.drain(..) {
+        let mut cells = std::mem::take(&mut data.cells);
+        for &cell in &cells {
             let cois = &mut self.cells[cell].cois;
             let at = cois.iter().position(|&o| o == object).expect("in the cell");
             cois.remove(at);
+            self.note_occupancy(cell);
         }
+        // Hand the emptied list back with its allocation, as `drain` did.
+        cells.clear();
+        self.data[object].as_mut().expect("a registered object").cells = cells;
     }
 
     /// `doRectFill`: a grid of points at half the cell size over the
@@ -678,6 +722,7 @@ impl PartitionManager {
                     let data = self.data[object].as_mut().expect("a registered object");
                     data.cells.push(cell);
                     self.cells[cell].cois.push(object);
+                    self.note_occupancy(cell);
                 }
             }
         }
@@ -1899,6 +1944,9 @@ fn closest_objects_from(
             let Some(cell) = pm.cell_at(center_x + x, center_y + y) else {
                 continue;
             };
+            if !pm.may_be_occupied(cell) {
+                continue;
+            }
             for &other in pm.cells[cell].cois.iter().rev() {
                 if Some(other) == object || !done.insert(other) {
                     continue;

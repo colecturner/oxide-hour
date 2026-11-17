@@ -1493,10 +1493,15 @@ fn remove_wall_piece_from_pathfind_map(
 
 /// The object's AI module (`getAIUpdateInterface`), the last one made.
 pub fn ai_module(list: &ObjectList, object: usize) -> Option<usize> {
-    list.objects[object]
-        .modules
-        .iter()
-        .rposition(|m| matches!(m.state, ModuleState::Ai(_)))
+    let object = &list.objects[object];
+    match object.ai_modules {
+        crate::object::AiModules::None => None,
+        crate::object::AiModules::One(m) => Some(m),
+        crate::object::AiModules::Several => object
+            .modules
+            .iter()
+            .rposition(|m| matches!(m.state, ModuleState::Ai(_))),
+    }
 }
 
 fn ai_state(list: &mut ObjectList, object: usize, module: usize) -> &mut AiState {

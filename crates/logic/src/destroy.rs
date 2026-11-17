@@ -241,6 +241,7 @@ pub fn process_destroy_list(
         let o = &mut list.objects[object];
         o.id = INVALID_ID;
         o.modules.clear();
+        o.ai_modules = crate::object::AiModules::None;
         o.disabled_mask = 0;
     }
     list.objects_to_destroy.clear();

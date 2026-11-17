@@ -183,6 +183,7 @@ fn removed_slot(
     object.id = INVALID_ID;
     object.team = neutral;
     object.modules.clear();
+    object.ai_modules = crate::object::AiModules::None;
     object.body = None;
     object.disabled_mask = 0;
     object.contained_by = None;
@@ -209,6 +210,7 @@ fn prepare_for_object_load(
     for cell in &mut partition.cells {
         cell.cois.clear();
     }
+    partition.rebuild_occupied();
     partition.data = vec![None; len];
     partition.modules.clear();
     partition.dirty.clear();
@@ -485,6 +487,7 @@ pub(crate) fn xfer_world(
         cell.threat.sx(xfer)?;
         cell.cash.sx(xfer)?;
     }
+    partition.rebuild_occupied();
     partition.data.sx(xfer)?;
     partition.modules.sx(xfer)?;
     partition.dirty.sx(xfer)?;

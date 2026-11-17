@@ -117,6 +117,9 @@ pub struct Object {
     pub modules: Vec<Module>,
     /// `m_body`: the index in `modules` of the last body module.
     pub body: Option<usize>,
+    /// Port-only, derived: where `modules` keeps its AI state, so a search
+    /// over every object's AI need not walk all of each one's modules.
+    pub ai_modules: AiModules,
     /// The private `EFFECTIVELY_DEAD` status.
     pub effectively_dead: bool,
     /// The private `CAPTURED` status (`Object::isCaptured`): set when an
@@ -819,6 +822,7 @@ pub(crate) fn build_object(
         vision_range,
         shroud_clearing_range,
         shroud_range: 0.0,
+        ai_modules: AiModules::of(&made),
         modules: made,
         body,
         effectively_dead: changes.effectively_dead,
@@ -1736,4 +1740,29 @@ pub(crate) fn set_trigger_area_flags_for_change_in_position(
         list.teams_entered_or_exited.insert(team);
     }
     Ok(())
+}
+
+/// Which of an object's modules hold an AI state: [`Object::ai_modules`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AiModules {
+    None,
+    /// Exactly one, at this index.
+    One(usize),
+    /// More than one; a search walks them all.
+    Several,
+}
+
+impl AiModules {
+    pub fn of(modules: &[Module]) -> Self {
+        let mut found = Self::None;
+        for (i, m) in modules.iter().enumerate() {
+            if matches!(m.state, ModuleState::Ai(_)) {
+                found = match found {
+                    Self::None => Self::One(i),
+                    _ => Self::Several,
+                };
+            }
+        }
+        found
+    }
 }
