@@ -31,7 +31,8 @@
 //!   so a hiccup or a dropout does not raise everyone's input delay. The
 //!   router takes twice the largest in place of retail's sum of the two
 //!   largest, raises the run-ahead at once and lowers it one frame per
-//!   update ([`enhanced_run_ahead`]). It is still announced with retail's
+//!   update ([`enhanced_run_ahead`]); on a short round trip its safety
+//!   allowance shrinks with it, down to [`ENHANCED_MIN_RUN_AHEAD`]. It is still announced with retail's
 //!   frame-synchronised `RUNAHEAD` command, so every peer switches on the
 //!   same frame.
 //! - **Pacing** slows the frame clock smoothly as the arrival cushion
@@ -108,8 +109,10 @@ pub const ENHANCED_MIN_RETRY_MS: i32 = 40;
 /// Enhanced: an unacked command rides along in outgoing packets once it
 /// is this many milliseconds old.
 pub const ENHANCED_REDUNDANT_AFTER_MS: i32 = 30;
-/// Enhanced: the smallest run-ahead (retail's `MIN_RUNAHEAD` is 10).
-pub const ENHANCED_MIN_RUN_AHEAD: i32 = 6;
+/// Enhanced: the smallest run-ahead (retail's `MIN_RUNAHEAD` is 10). Two
+/// frames leave a command one frame to arrive in, which even a loopback
+/// LAN of two misses every few seconds.
+pub const ENHANCED_MIN_RUN_AHEAD: i32 = 3;
 /// Enhanced: the percentage of `NetworkDisconnectTime` (5 s) a frame may
 /// stall before the disconnect screen comes up: 2.5 s.
 pub const ENHANCED_DISCONNECT_TIME_PERCENT: i32 = 50;
@@ -175,13 +178,19 @@ impl RunAheadHold {
 
 /// Enhanced run-ahead: frames needed for a command to cross the network
 /// once (half of `latency_seconds`, the summed round trips the router
-/// measured with their jitter allowance), plus two send intervals and
-/// [`ENHANCED_RUN_AHEAD_MARGIN`], at `fps`.
+/// measured with their jitter allowance) plus an allowance, at `fps`. The
+/// allowance is two send intervals and [`ENHANCED_RUN_AHEAD_MARGIN`], or,
+/// when that is less, three quarters of the crossing again and at least a
+/// frame: the measured round trip already holds both ends' send intervals,
+/// and a short one (a LAN's) has little jitter to cover. From a crossing of
+/// about 132 ms at 30 fps the first is less, as before.
 pub fn enhanced_run_ahead(latency_seconds: f32, fps: i32, min: i32, max: i32) -> i32 {
     let fps = fps.max(1) as f32;
     let grouping = 2.0 * ENHANCED_MAX_FRAME_GROUPING_MS as f32 / 1000.0;
-    let frames = ((latency_seconds / 2.0 + grouping) * fps).ceil() as i32;
-    (frames + ENHANCED_RUN_AHEAD_MARGIN).clamp(min, max)
+    let crossing = latency_seconds / 2.0;
+    let full = ((crossing + grouping) * fps).ceil() as i32 + ENHANCED_RUN_AHEAD_MARGIN;
+    let short = ((crossing * 1.75 * fps).ceil() as i32).max((crossing * fps).ceil() as i32 + 1);
+    full.min(short).clamp(min, max)
 }
 
 /// Enhanced pacing: frames of lateness the pacer samples to learn what the
@@ -196,8 +205,11 @@ pub const ENHANCED_PACE_QUANTILE: usize = 90;
 /// Enhanced pacing: frames of lateness past the learned figure the pacer
 /// leaves alone.
 pub const ENHANCED_LEAD_DEAD_BAND: u32 = 1;
-/// Enhanced pacing: a cushion under this many frames is about to stall,
-/// so the clock slows by what it lacks of them whatever the lead.
+/// Enhanced pacing: a cushion under this many frames, or under a third of
+/// the run-ahead when that is less, is about to stall, so the clock slows
+/// by what it lacks of them whatever the lead. (At a run-ahead of 3 to 5 a
+/// command a frame early is the network's norm, not a peer falling
+/// behind.)
 pub const ENHANCED_PACE_URGENT_CUSHION: u32 = 2;
 
 /// The enhanced profile's frame-clock pacer.
@@ -214,9 +226,9 @@ pub const ENHANCED_PACE_URGENT_CUSHION: u32 = 2;
 /// percentile of the last [`ENHANCED_PACE_WINDOW`] frames', and slows only
 /// by the lateness beyond it (less [`ENHANCED_LEAD_DEAD_BAND`]), and only
 /// while the cushion is under half the run-ahead: smoothly, up to twice as
-/// slow. A cushion under [`ENHANCED_PACE_URGENT_CUSHION`] frames, about to
-/// stall, is slowed by its lack whatever the lead, as a slower frame or two
-/// costs less than a stall. A lead that persisted for most of the window
+/// slow. A cushion under [`ENHANCED_PACE_URGENT_CUSHION`] frames (fewer
+/// at a short run-ahead), about to stall, is slowed by its lack whatever
+/// the lead, as a slower frame or two costs less than a stall. A lead that persisted for most of the window
 /// becomes the norm; leads come from stalls and freezes, and pacing closes
 /// them in seconds.
 #[derive(Clone, Debug)]
@@ -306,7 +318,9 @@ impl EnhancedPacer {
         let mut short = shortfall;
         if let Some(norm) = self.norm() {
             let lead = lateness.saturating_sub(norm);
-            let urgent = ENHANCED_PACE_URGENT_CUSHION.saturating_sub(cushion);
+            let urgent = ENHANCED_PACE_URGENT_CUSHION
+                .min(run_ahead / 3)
+                .saturating_sub(cushion);
             short = lead
                 .saturating_sub(ENHANCED_LEAD_DEAD_BAND)
                 .max(urgent)
@@ -544,5 +558,43 @@ mod tests {
         // 400 ms: 200 + 32 ms -> 7 frames + 2 = 9 -> 10.
         assert_eq!(enhanced_run_ahead(0.4, 30, 3, 64), 9);
         assert_eq!(enhanced_run_ahead(10.0, 30, 3, 64), 64);
+    }
+
+    #[test]
+    fn a_short_round_trip_shrinks_the_run_ahead_allowance() {
+        // Round trips the loopback soak's router measures (`latency_seconds`
+        // is twice the largest): 2 LAN peers 42 ms, 4 peers 75 ms, 8 peers
+        // 85 ms. Before: 5, 6 and 6 frames.
+        assert_eq!(enhanced_run_ahead(0.084, 30, ENHANCED_MIN_RUN_AHEAD, 64), 3);
+        assert_eq!(enhanced_run_ahead(0.150, 30, ENHANCED_MIN_RUN_AHEAD, 64), 4);
+        assert_eq!(enhanced_run_ahead(0.170, 30, ENHANCED_MIN_RUN_AHEAD, 64), 5);
+        // Under a frame: the floor.
+        assert_eq!(enhanced_run_ahead(0.010, 30, ENHANCED_MIN_RUN_AHEAD, 64), 3);
+        // From a 132 ms crossing the allowance is two send intervals and two
+        // frames, as before: a VPN's and a bad link's run-ahead stand.
+        for latency in [0.40_f32, 0.5, 0.8, 1.2, 2.0] {
+            let fps = 30.0;
+            let old = ((latency / 2.0 + 0.032) * fps).ceil() as i32 + 2;
+            assert_eq!(enhanced_run_ahead(latency, 30, 3, 64), old.clamp(3, 64));
+        }
+    }
+
+    #[test]
+    fn a_short_run_ahead_is_not_urgent_at_a_frame_of_cushion() {
+        // Run-ahead 4: a cushion of one frame is the network's norm.
+        let mut pacer = EnhancedPacer::default();
+        for frame in 0..ENHANCED_PACE_MIN_SAMPLES as u32 {
+            pacer.frame_delay(1000, frame, 1, 4);
+        }
+        let start = ENHANCED_PACE_MIN_SAMPLES as u32;
+        assert_eq!(pacer.frame_delay(1000, start, 1, 4), (1000, false));
+        // An empty cushion still slows it.
+        assert!(pacer.frame_delay(1000, start + 1, 0, 4).1);
+        // At a run-ahead of 6 and more, two frames stay urgent.
+        let mut pacer = EnhancedPacer::default();
+        for frame in 0..ENHANCED_PACE_MIN_SAMPLES as u32 {
+            pacer.frame_delay(1000, frame, 1, 6);
+        }
+        assert!(pacer.frame_delay(1000, start, 1, 6).1);
     }
 }
