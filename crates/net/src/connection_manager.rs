@@ -179,6 +179,9 @@ pub struct ConnectionCore {
     enhanced_hold: RunAheadHold,
     /// Enhanced: the logic frame of the last run-ahead round.
     enhanced_round_frame: Option<u32>,
+    /// Enhanced: the router's last `RunAhead` decision (run-ahead, frame
+    /// rate, slowest player).
+    enhanced_last_decision: Option<(i32, i32, i32)>,
     /// `doKeepAlive`'s `static Int nextIndex`.
     keep_alive_next_index: usize,
     /// `doKeepAlive`'s `static time_t startTime`.
@@ -282,6 +285,7 @@ impl ConnectionCore {
             enhanced_run_ahead_sent: None,
             enhanced_hold: RunAheadHold::default(),
             enhanced_round_frame: None,
+            enhanced_last_decision: None,
             keep_alive_next_index: 0,
             keep_alive_start_time: 0,
             events: Vec::new(),
@@ -1070,6 +1074,17 @@ impl ConnectionCore {
                     new_run_ahead = computed.max(current);
                     self.enhanced_run_ahead_sent = Some(new_run_ahead);
                 }
+            }
+
+            // Enhanced: a round that changes nothing sends nothing (retail
+            // sends every round, every five seconds).
+            if self.profile.is_enhanced() {
+                let decision = (new_run_ahead, min_fps, min_fps_player);
+                if self.enhanced_last_decision == Some(decision) {
+                    self.run_ahead_last_time_sent = cur_time;
+                    return;
+                }
+                self.enhanced_last_decision = Some(decision);
             }
 
             // At least the old run-ahead past now, so frames whose counts
