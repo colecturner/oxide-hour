@@ -27,9 +27,13 @@ command -v gamescope > /dev/null || {
 }
 STATUS=$(mktemp)
 # gamescope exits when its primary child does; the child records its status.
+# The child writes to this script's stdout and stderr, reopened by path
+# (gamescope does not pass its descriptors on); gamescope's own output goes
+# to HEADLESS_LOG.
 env -u DISPLAY -u WAYLAND_DISPLAY gamescope --backend headless \
   -W "$W" -H "$H" -w "$W" -h "$H" -- \
-  sh -c '"$@"; echo $? > "$0"' "$STATUS" "$@" > "${HEADLESS_LOG:-/dev/null}" 2>&1 || true
+  sh -c 'p=$1; shift; "$@" >> "/proc/$p/fd/1" 2>> "/proc/$p/fd/2"; echo $? > "$0"' \
+  "$STATUS" "$$" "$@" > "${HEADLESS_LOG:-/dev/null}" 2>&1 || true
 code=$(cat "$STATUS" 2>/dev/null || true)
 rm -f "$STATUS"
 exit "${code:-1}"

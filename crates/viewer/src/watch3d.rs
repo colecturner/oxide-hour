@@ -392,35 +392,53 @@ fn retail_start_view(
     look_at: Option<[f32; 2]>,
 ) -> Option<RetailView> {
     let terrain = ctx.terrain?;
-    // The recorder's player, and the start waypoint its buildings were
-    // placed on (the slot's start position is resolved by then).
+    // `startNewGame` looks at the recorder's slot's `Player_<n>_Start`,
+    // where its buildings were placed (the slot's start position is
+    // resolved by then).
     let name = format!("player{local_slot}");
     let player = ctx
         .players
         .players
         .iter()
-        .position(|p| ctx.name_keys.key_to_name(p.name_key) == Some(name.as_bytes()))?;
+        .position(|p| ctx.name_keys.key_to_name(p.name_key) == Some(name.as_bytes()));
     let command_center = kind_bit("COMMANDCENTER");
-    let building = list
-        .registered
-        .iter()
-        .map(|&i| &list.objects[i])
-        .find(|o| {
+    let building = player.and_then(|player| {
+        list.registered.iter().map(|&i| &list.objects[i]).find(|o| {
             ctx.things.templates[o.template].kind_of & command_center != 0 && {
                 let team = &ctx.teams.teams[o.team];
                 ctx.teams.prototypes[team.prototype].owner == player
             }
-        })?;
-    let at = building.position;
-    let distance = |w: &iron_dunes_map::terrain_logic::Waypoint| {
-        (w.location[0] - at[0]).powi(2) + (w.location[1] - at[1]).powi(2)
+        })
+    });
+    let start = |name: &[u8]| {
+        terrain
+            .waypoints
+            .iter()
+            .find(|w| w.name.eq_ignore_ascii_case(name))
+            .map(|w| [w.location[0], w.location[1]])
     };
-    let waypoint = terrain
-        .waypoints
-        .iter()
-        .filter(|w| w.name.starts_with(b"Player_") && w.name.ends_with(b"_Start"))
-        .min_by(|a, b| distance(a).total_cmp(&distance(b)))?;
-    let [x, y, _] = waypoint.location;
+    let [x, y] = match building {
+        Some(building) => {
+            let at = building.position;
+            let distance = |w: &iron_dunes_map::terrain_logic::Waypoint| {
+                (w.location[0] - at[0]).powi(2) + (w.location[1] - at[1]).powi(2)
+            };
+            let waypoint = terrain
+                .waypoints
+                .iter()
+                .filter(|w| w.name.starts_with(b"Player_") && w.name.ends_with(b"_Start"))
+                .min_by(|a, b| distance(a).total_cmp(&distance(b)))?;
+            [waypoint.location[0], waypoint.location[1]]
+        }
+        // A recorder with no base is an observer. `populateRandomStartPosition`
+        // gives an observer slot a random taken start position (the
+        // player's `multiplayerStartIndex`), and `startNewGame` looks at
+        // its `Player_<n>_Start`, else "just looks somewhere", (50, 50).
+        None => player
+            .map(|p| ctx.players.players[p].mp_start_index)
+            .and_then(|i| start(format!("Player_{}_Start", i + 1).as_bytes()))
+            .unwrap_or([50.0, 50.0]),
+    };
     // `initHeightForMap` keeps the start's ground level.
     let ground_level = terrain.ground_height(x, y).min(120.0);
     // `setZoomToDefault` sets the zoom over the start: the eye stands
