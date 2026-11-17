@@ -33,8 +33,9 @@ use super::{update_module, ModuleXfer, ModuleXferArgs};
 use crate::module::{
     AiCommand, AiMachine, AiState, AiStateId, AttackStage, AttackState, ChinookFlightStatus,
     CommandSource, DeployStage, DockStage, DockState, DozerAction, DozerIdle, DozerPrimary,
-    FollowPathState, GuardMode, GuardStage, GuardState, GuardTarget, HuntState, LocomotorGoalType,
-    ModuleState, MoveToState, SupplyTruckState, TaxiMode, TemporaryState, Turret,
+    FollowPathState, GuardMode, GuardStage, GuardState, GuardTarget, GuardTargetType, HuntState,
+    LocomotorGoalType, ModuleState, MoveToState, SupplyTruckState, TaxiMode, TemporaryState,
+    Turret,
 };
 use crate::object::{ObjectId, INVALID_ID};
 use crate::object_xfer::{invalid, version};
@@ -83,11 +84,6 @@ const INVALID_STATE_ID: u32 = 999_999;
 const INVALID_WAYPOINT_ID: u32 = 0x7FFF_FFFF;
 /// `LAYER_GROUND`.
 const LAYER_GROUND: u32 = 1;
-/// `GUARDTARGET_LOCATION`, `_OBJECT`, `_AREA` and `_NONE`.
-const GUARDTARGET_LOCATION: u32 = 0;
-const GUARDTARGET_OBJECT: u32 = 1;
-const GUARDTARGET_AREA: u32 = 2;
-const GUARDTARGET_NONE: u32 = 3;
 /// `Weapon.h`'s `NO_MAX_SHOTS_LIMIT`.
 const NO_MAX_SHOTS_LIMIT: i32 = 0x7fff_ffff;
 /// `AICMD_NO_COMMAND`.
@@ -1436,25 +1432,6 @@ fn turret(x: &mut dyn Xfer, t: &mut Turret) -> io::Result<()> {
 // ---------------------------------------------------------------------------
 // AIUpdateInterface.
 
-/// The guard target retail's `AIUpdateInterface` keeps from the last
-/// guard command: the port keeps it in the guard state only, so it is
-/// written from the current guard state, as the first guard command
-/// (`m_guardTargetType[1]`) sets it.
-fn guard_target(state: &AiState) -> (u32, [f32; 3], ObjectId) {
-    match state.machine.as_ref().map(|m| &m.state) {
-        Some(AiStateId::Guard(g)) if !g.retaliate && !g.tunnel_network => {
-            if g.target_to_guard != INVALID_ID {
-                (GUARDTARGET_OBJECT, [0.0; 3], g.target_to_guard)
-            } else if g.area.is_some() {
-                (GUARDTARGET_AREA, [0.0; 3], INVALID_ID)
-            } else {
-                (GUARDTARGET_LOCATION, g.position, INVALID_ID)
-            }
-        }
-        _ => (GUARDTARGET_NONE, [0.0; 3], INVALID_ID),
-    }
-}
-
 /// `AIUpdateInterface::xfer` version 4 (`AIUpdate.cpp:5019`), the update
 /// module first.
 ///
@@ -1462,7 +1439,6 @@ fn guard_target(state: &AiState) -> (u32, [f32; 3], ObjectId) {
 /// the waypoint IDs (`0xfacade`), `m_nextEnemyScanTime` (0), the waypoint
 /// queue (empty), `m_requestedDestination2`, `m_finalPosition` and
 /// `m_doFinalPosition` (zero), and `m_turretSyncFlag` (`TURRET_INVALID`).
-/// The guard target is written from the guard state ([`guard_target`]).
 fn interface(x: &mut dyn Xfer, args: &mut ModuleXferArgs<'_, '_>) -> io::Result<()> {
     let v = version(x, 4)?;
     update_module(x, args)?;
@@ -1489,21 +1465,27 @@ fn interface(x: &mut dyn Xfer, args: &mut ModuleXferArgs<'_, '_>) -> io::Result<
     x.xfer_object_id(&mut s.current_victim)?;
     x.xfer_real(&mut s.desired_speed)?;
     s.last_command_source = source_of(user(x, source_value(s.last_command_source))?)?;
-    let (guard_type, mut guard_location, mut guard_object) = guard_target(s);
     // Version 4 writes `m_guardTargetType[0]` with the whole array's size,
     // then `m_guardTargetType[1]` with it again, so it reads [0], [1], [1]
     // and the first four bytes past the array, `m_locationToGuard.x`
     // (the community's AIUpdate.cpp:5140-5149 keeps that layout).
-    user(x, GUARDTARGET_NONE as i32)?;
-    user(x, guard_type as i32)?;
-    user(x, guard_type as i32)?;
-    let mut x_bits = guard_location[0].to_bits() as i32;
+    let slot = |t: GuardTargetType| t.value() as i32;
+    let first = user(x, slot(s.guard_target_types[0]))?;
+    user(x, slot(s.guard_target_types[1]))?;
+    let second = user(x, slot(s.guard_target_types[1]))?;
+    if x.mode() == XferMode::Load {
+        s.guard_target_types = [
+            GuardTargetType::from_value(first as u32),
+            GuardTargetType::from_value(second as u32),
+        ];
+    }
+    let mut x_bits = s.location_to_guard[0].to_bits() as i32;
     x_bits = user(x, x_bits)?;
     if x.mode() == XferMode::Load {
-        guard_location[0] = f32::from_bits(x_bits as u32);
+        s.location_to_guard[0] = f32::from_bits(x_bits as u32);
     }
-    coord(x, &mut guard_location)?;
-    x.xfer_object_id(&mut guard_object)?;
+    coord(x, &mut s.location_to_guard)?;
+    x.xfer_object_id(&mut s.object_to_guard)?;
     let name = ascii(x, cx.trigger_name(s.area_to_guard))?;
     s.area_to_guard = cx.trigger_index(&name);
     let attack_name = s

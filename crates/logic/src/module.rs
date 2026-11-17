@@ -555,6 +555,16 @@ pub struct AiState {
     pub attack_info: Option<usize>,
     /// `m_areaToGuard`, an index into the map's polygon triggers.
     pub area_to_guard: Option<usize>,
+    /// `m_guardTargetType[2]`: a guard command fills `[1]` when it is
+    /// `GUARDTARGET_NONE`, else `[0]`; a guard state's `onExit`
+    /// (`clearGuardTargetType`) moves `[0]` into `[1]`, and
+    /// `AIGuardState::onEnter` guards what `[1]` names.
+    pub guard_target_types: [GuardTargetType; 2],
+    /// `m_locationToGuard`: a position guard's spot, or a guarded area's
+    /// center. Kept after the guard ends.
+    pub location_to_guard: [f32; 3],
+    /// `m_objectToGuard`. Kept after the guard ends.
+    pub object_to_guard: crate::object::ObjectId,
     /// Whether `current_locomotor` is known: not when the pathfinder's
     /// cell that picked it was unknown.
     pub current_locomotor_known: bool,
@@ -926,6 +936,32 @@ pub enum GuardTarget {
     Position([f32; 3]),
     Object(crate::object::ObjectId),
     Area(usize),
+}
+
+/// `GuardTargetType` itself (`AIUpdate.h:89-95`), in its order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuardTargetType {
+    Location,
+    Object,
+    Area,
+    None,
+}
+
+impl GuardTargetType {
+    /// The enum's value in a save.
+    pub fn value(self) -> u32 {
+        self as u32
+    }
+
+    /// The type a saved value names; anything past the last is `None`.
+    pub fn from_value(value: u32) -> Self {
+        match value {
+            0 => Self::Location,
+            1 => Self::Object,
+            2 => Self::Area,
+            _ => Self::None,
+        }
+    }
 }
 
 /// `GuardMode`.
@@ -1677,6 +1713,9 @@ impl AiState {
             current_locomotor: None,
             attack_info: None,
             area_to_guard: None,
+            guard_target_types: [GuardTargetType::None; 2],
+            location_to_guard: [0.0; 3],
+            object_to_guard: crate::object::INVALID_ID,
             current_locomotor_known: true,
             pathfind_goal_cell: [-1, -1],
             pathfind_cur_cell: [-1, -1],

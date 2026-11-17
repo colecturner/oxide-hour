@@ -26,7 +26,7 @@ use crate::contain::{has_contain, relationship};
 use crate::game_logic::is_kind_of;
 use crate::module::{
     AiCommand, AiStateId, CommandSource, GuardExit, GuardMode, GuardStage, GuardState, GuardTarget,
-    ModuleState,
+    GuardTargetType, ModuleState,
 };
 use crate::object::{NewObjectContext, ObjectList, INVALID_ID, OBJECT_STATUS_UNDER_CONSTRUCTION};
 use crate::partition::closest_object_to_position;
@@ -114,19 +114,61 @@ pub fn ai_guard(
     if !is_mobile(list, ctx, object) || is_kind_of(thing, "PROJECTILE") {
         return Ok(());
     }
-    if let GuardTarget::Area(area) = target {
-        ai_mut(list, object, module).area_to_guard = Some(area);
+    // The `private` form's target: the type into `m_guardTargetType[1]`
+    // if that is free, else into `[0]`, and what it names. An area's
+    // center is its location too, and it guards no object.
+    let kind = match target {
+        GuardTarget::Position(position) => {
+            ai_mut(list, object, module).location_to_guard = position;
+            GuardTargetType::Location
+        }
+        GuardTarget::Object(id) => {
+            ai_mut(list, object, module).object_to_guard = id;
+            GuardTargetType::Object
+        }
+        GuardTarget::Area(area) => {
+            let center = area_center(ctx, area).unwrap_or([0.0; 3]);
+            let state = ai_mut(list, object, module);
+            state.area_to_guard = Some(area);
+            state.location_to_guard = center;
+            state.object_to_guard = INVALID_ID;
+            GuardTargetType::Area
+        }
+    };
+    let slots = &mut ai_mut(list, object, module).guard_target_types;
+    if slots[1] == GuardTargetType::None {
+        slots[1] = kind;
+    } else {
+        slots[0] = kind;
     }
+    // Leaving a guard state shifts the slots (`clearGuardTargetType`).
     exit_state_to_clear(list, ctx, object, module)?;
     let m = machine(list, object, module);
     m.goal_position = [0.0; 3];
     m.goal_object = INVALID_ID;
     wake_up_now(list, ctx, object, module);
     ai_mut(list, object, module).last_command_source = source;
-    let (position, target_to_guard, area) = match target {
-        GuardTarget::Position(position) => (position, INVALID_ID, None),
-        GuardTarget::Object(id) => ([0.0; 3], id, None),
-        GuardTarget::Area(area) => ([0.0; 3], INVALID_ID, Some(area)),
+    // `AIGuardState::onEnter` guards what `m_guardTargetType[1]` names,
+    // which need not be this command's target: a command to a unit
+    // already in a guard state whose `[1]` was free loses its type to the
+    // old state's `onExit`, and guards nothing (the origin, no area).
+    let state = ai(list, object, module);
+    let (position, target_to_guard, area) = match state.guard_target_types[1] {
+        GuardTargetType::Location => (state.location_to_guard, INVALID_ID, None),
+        GuardTargetType::Object => {
+            let id = state.object_to_guard;
+            (
+                [0.0; 3],
+                if list.find(id).is_some() {
+                    id
+                } else {
+                    INVALID_ID
+                },
+                None,
+            )
+        }
+        GuardTargetType::Area => ([0.0; 3], INVALID_ID, state.area_to_guard),
+        GuardTargetType::None => ([0.0; 3], INVALID_ID, None),
     };
     let move_to = new_move_to(list, object, module, [0.0; 3], true);
     let m = machine(list, object, module);
@@ -302,7 +344,10 @@ pub(super) fn clear_retaliation_for_guard(
     Ok(())
 }
 
-/// `AIGuardState::onExit`: the machine goes, its state exiting.
+/// `AIGuardState::onExit`: the machine goes, its state exiting. It, the
+/// retaliation and tunnel-network guard states' alike, ends with
+/// `clearGuardTargetType` (`AIStates.cpp:6789, 6936, 7067`):
+/// `m_guardTargetType[0]` moves into `[1]`, and `[0]` is cleared.
 pub(super) fn on_exit(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -310,9 +355,14 @@ pub(super) fn on_exit(
     module: usize,
 ) -> io::Result<()> {
     if guard(list, object, module).tunnel_network {
-        return super::tunnel_guard::exit_stage(list, ctx, object, module);
+        super::tunnel_guard::exit_stage(list, ctx, object, module)?;
+    } else {
+        exit_stage(list, ctx, object, module)?;
     }
-    exit_stage(list, ctx, object, module)
+    let slots = &mut ai_mut(list, object, module).guard_target_types;
+    slots[1] = slots[0];
+    slots[0] = GuardTargetType::None;
+    Ok(())
 }
 
 /// `AIGuardMachine::getStdGuardRange`.

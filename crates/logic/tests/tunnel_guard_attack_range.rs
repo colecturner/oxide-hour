@@ -391,3 +391,66 @@ fn a_tunnel_guard_told_of_a_crate_goes_through_its_crate_state() {
         assert_ne!(next, scan + rate, "idle was not entered anew");
     });
 }
+
+/// `m_guardTargetType[2]` (`AIUpdate.cpp:4078-4082`, `AIUpdate.h:364-365`,
+/// `AIStates.cpp:6766-6771, 7061-7068`): a guard command to a unit in a
+/// tunnel-network guard fills the free `[1]`, then the tunnel state's
+/// `onExit` moves the empty `[0]` over it, so `AIGuardState::onEnter`
+/// guards nothing: the origin. Crafted h1-toxin-scud-3v3: the Demolition
+/// AI's tunnel defenders, sent from their tunnels to guard an area at
+/// 8847, set out for the map's corner. A unit that was not guarding guards
+/// the spot, and a second order while it guards it takes the new one.
+#[test]
+fn a_guard_order_to_a_tunnel_guard_guards_nothing() {
+    use iron_dunes_logic::ai::guard::ai_guard;
+    use iron_dunes_logic::module::{AiStateId, CommandSource, GuardMode, GuardTarget};
+    with_game(|list, ctx, _human, computer| {
+        let theirs = ctx.players.players[computer].default_team.unwrap();
+        spawn(list, ctx, b"Tunnel", theirs, [200.0, 200.0, 0.0]);
+        let guarded = |list: &ObjectList, unit: usize| match &ai_state(list, unit)
+            .machine
+            .as_ref()
+            .unwrap()
+            .state
+        {
+            AiStateId::Guard(g) => (g.tunnel_network, g.position),
+            other => panic!("not guarding: {other:?}"),
+        };
+        let spot = [100.0, 120.0, 0.0];
+        let order = |list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, unit, at| {
+            let module = pathfind::ai_module(list, unit).unwrap();
+            ai_guard(
+                list,
+                ctx,
+                unit,
+                module,
+                GuardTarget::Position(at),
+                GuardMode::Normal,
+                CommandSource::Script,
+            )
+            .unwrap();
+        };
+
+        let fresh = spawn(list, ctx, b"Guard", theirs, [150.0, 150.0, 0.0]);
+        order(list, ctx, fresh, spot);
+        assert_eq!(guarded(list, fresh), (false, spot));
+        let again = [130.0, 90.0, 0.0];
+        order(list, ctx, fresh, again);
+        assert_eq!(guarded(list, fresh), (false, again));
+
+        let guard = spawn(list, ctx, b"Guard", theirs, [205.0, 200.0, 0.0]);
+        let module = pathfind::ai_module(list, guard).unwrap();
+        iron_dunes_logic::ai::tunnel_guard::ai_guard_tunnel_network(
+            list,
+            ctx,
+            guard,
+            module,
+            GuardMode::Normal,
+            CommandSource::Script,
+        )
+        .unwrap();
+        assert!(guarded(list, guard).0);
+        order(list, ctx, guard, spot);
+        assert_eq!(guarded(list, guard), (false, [0.0; 3]));
+    });
+}

@@ -24,8 +24,8 @@ use crate::module::{
     AttackStage, AttackState, ChinookFlightStatus, CommandSource, DeployStage, DockStage,
     DockState, DozerAction, DozerBuildTask, DozerIdle, DozerPrimary, EnterState, FlightDeck,
     FlightDeckRunway, FlightDeckSpace, FollowExactState, FollowPathState, FollowWaypointPathState,
-    GuardExit, GuardMode, GuardStage, GuardState, GuardTarget, HeliFlightState, HuntState, Jet,
-    JetFlightState, LocomotorGoalType, MoveAndDeleteState, MoveAndEvacuateState,
+    GuardExit, GuardMode, GuardStage, GuardState, GuardTarget, GuardTargetType, HeliFlightState,
+    HuntState, Jet, JetFlightState, LocomotorGoalType, MoveAndDeleteState, MoveAndEvacuateState,
     MoveAndTightenState, MoveAwayFromRepulsorsState, MoveToState, PauseBeforeTakeoffState,
     RailedTransport, SupplyTruckState, TaxiMode, TaxiState, TemporaryState, Turret, TurretState,
     WanderInPlaceState, WanderState,
@@ -325,6 +325,13 @@ sx_enum!(GuardMode {
     0 => Normal {},
     1 => WithoutPursuit {},
     2 => FlyingUnitsOnly {},
+});
+
+sx_enum!(GuardTargetType {
+    0 => Location {},
+    1 => Object {},
+    2 => Area {},
+    3 => None {},
 });
 
 sx_enum!(GuardStage {
@@ -718,6 +725,9 @@ sx_struct!(AiState {
     current_locomotor,
     attack_info,
     area_to_guard,
+    guard_target_types,
+    location_to_guard,
+    object_to_guard,
     current_locomotor_known,
     pathfind_goal_cell,
     pathfind_cur_cell,
