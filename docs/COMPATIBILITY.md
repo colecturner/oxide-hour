@@ -10419,6 +10419,41 @@ validation are not ported.
      registers them in the snapshot extras. Crafted h1 (toxin/scud 3v3)
      moved from 8848 to 9694. Test:
      `tunnel_guard_attack_range::a_guard_order_to_a_tunnel_guard_guards_nothing`.
+366. An object without a contain module has no riders, and finding them takes no scan.
+     `Object::getContain()` is null without a contain module, so
+     `AI::findClosestEnemy`'s priority loop and the other callers skip such
+     an object. The port's `rider_list` fell through to a scan of every
+     object slot for each member it was asked about. The object list never
+     frees a slot, so by frame 20000 of the sw12craft x2 craft (3v3 hard AI,
+     Twilight Flame) that scan dominated: 76% of stack samples were in
+     hunt::update -> find_closest_enemy -> rider_list, and the sim fell from
+     about 16 fps to about 0.7 fps. The supervisor saw this as a hang. There
+     is no CRC change: the scan found nothing for these objects. Test
+     `command_button_hunt::a_priority_hunt_finds_no_riders_in_an_object_that_cannot_contain`
+     links a stray rider to a non-container. The hunt must still pick the
+     priority target. (c514d83c)
+367. Rider lookups use the rider index, and a snapshot load keeps it in step.
+     `destroy_object`'s rider walk (`OpenContain::onDelete`),
+     `contained_by_riders` (and through it `rider_list`'s open-contain
+     fallback) and the stealth detector's garrison checks scanned every
+     slot ever made. They now read `ObjectList::riders_of`. That is the
+     existing `RiderIndex`, a superset of each container's riders in
+     ascending slot order, so the same riders come back in the same order.
+     The Chinook's `hasObjectsWantingToEnterOrExit` walks the registered
+     objects, since a deleted slot has no modules. With these, the x2 craft
+     reached frame 20000 in about 12 minutes. The old build was on frame
+     25000 after more than half an hour, with 14 of 40 samples in the
+     destroy scan.
+     The index only learned riders through `set_contained_by`, and
+     `ObjectsSnapshot::load_post_process` assigned `contained_by` directly.
+     After a load into a fresh list, riders were missing from the index,
+     which the physics rider walk already relied on. The load now uses
+     `set_contained_by`. `game_logic_xfer` clears the index while
+     scrambling, and `check_loaded` asserts that every loaded rider is
+     listed by its container. Without the fix, the campaign reload fails
+     with "object 822 rides slot 733, which does not list it". Logic tests
+     that placed riders by hand now use `set_contained_by`. No CRC change
+     on sw-all, the 1.04 corpus or stock crafted (see below). (59a136f1)
 
 ## Evidence and limitations
 
