@@ -7,6 +7,8 @@
 //! `MSG_GAME_ANNOUNCE`, accepts, and both start the same game. Every
 //! message after that goes by unicast to the game's players.
 
+mod ports;
+
 use iron_dunes_net::lan::api::{LanApi, LanConfig, LanEvent, LanGameStart, LanPreferences};
 use iron_dunes_net::lan::game_info::{MapCache, MapMetaData};
 use iron_dunes_net::lan::message::ReturnType;
@@ -81,14 +83,14 @@ fn until(
     panic!("timed out waiting for {what}");
 }
 
-fn port() -> u16 {
-    45000 + (std::process::id() % 9000) as u16
+fn port(offset: u16) -> u16 {
+    ports::pick(18000, offset, 101)
 }
 
 #[test]
 fn a_joiner_without_broadcast_joins_by_address_and_starts() {
     let (host_ip, join_ip) = (61, 62);
-    let port = port();
+    let port = port(0);
     let mut apis = [lobby(host_ip, "Ann", port), lobby(join_ip, "Bob", port)];
     let mut events: [Vec<LanEvent>; 2] = Default::default();
     let mut now = 1000u32;
@@ -146,7 +148,7 @@ fn a_joiner_without_broadcast_joins_by_address_and_starts() {
 
 #[test]
 fn a_direct_join_to_nobody_times_out() {
-    let port = port() + 101;
+    let port = port(1);
     let mut apis = [lobby(63, "Cid", port), lobby(64, "Dee", port)];
     let mut events: [Vec<LanEvent>; 2] = Default::default();
     let mut now = 1000u32;

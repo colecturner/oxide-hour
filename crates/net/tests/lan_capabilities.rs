@@ -4,6 +4,8 @@
 //! the same profile. A peer advertising nothing (as a retail peer, whose
 //! spare bytes never carry the marker) makes the game exactly retail.
 
+mod ports;
+
 use iron_dunes_net::lan::api::{LanApi, LanConfig, LanEvent, LanGameStart, LanPreferences};
 use iron_dunes_net::lan::game_info::{MapCache, MapMetaData};
 use iron_dunes_net::profile::{Capabilities, NetProfile};
@@ -116,7 +118,7 @@ fn start_game(hosts: [u8; 2], caps: [Capabilities; 2], port: u16) -> [LanGameSta
 }
 
 fn port(offset: u16) -> u16 {
-    30000 + (std::process::id() % 15000) as u16 + offset * 7
+    ports::pick(16000, offset, 7)
 }
 
 #[test]

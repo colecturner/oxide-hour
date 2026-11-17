@@ -1,6 +1,8 @@
 //! LAN lobby tests: the game-options serializer against real replay headers
 //! and full lobby sessions between in-process `LanApi`s over loopback.
 
+mod ports;
+
 use std::path::{Path, PathBuf};
 
 use iron_dunes_formats::game_info::{parse_ascii_string_to_game_info, SlotState};
@@ -122,7 +124,7 @@ fn loopback(last: u8) -> u32 {
 /// A lobby port per test so tests can run in parallel with each other and
 /// with a real game on 8086.
 fn test_port(offset: u16) -> u16 {
-    20000 + (std::process::id() % 20000) as u16 + offset * 7
+    ports::pick(10000, offset, 7)
 }
 
 fn lobby(last: u8, name: &str, port: u16) -> LanApi {

@@ -2,6 +2,8 @@
 //! (computers, closing, kicking) and lobby chat, between in-process
 //! `LanApi`s over loopback.
 
+mod ports;
+
 use iron_dunes_formats::game_info::SlotState;
 use iron_dunes_net::lan::api::{LanApi, LanConfig, LanEvent, LanMenu, LanPreferences};
 use iron_dunes_net::lan::game_info::{MapCache, MapMetaData};
@@ -43,7 +45,7 @@ fn loopback(last: u8) -> u32 {
 
 /// A lobby port per test, apart from `tests/lan.rs`'s.
 fn test_port(offset: u16) -> u16 {
-    21000 + (std::process::id() % 19000) as u16 + offset * 11
+    ports::pick(12000, offset, 11)
 }
 
 fn lobby(last: u8, name: &str, port: u16) -> LanApi {

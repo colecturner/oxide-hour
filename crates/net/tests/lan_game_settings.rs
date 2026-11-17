@@ -4,6 +4,8 @@
 //! joiner who becomes an observer (`handlePlayerTemplateSelection` with
 //! `PLAYERTEMPLATE_OBSERVER`), through to the started game.
 
+mod ports;
+
 use iron_dunes_formats::game_info::{SlotState, PLAYERTEMPLATE_OBSERVER};
 use iron_dunes_net::lan::api::{
     LanApi, LanConfig, LanEvent, LanGameStart, LanMenu, LanPreferences,
@@ -33,7 +35,7 @@ fn loopback(last: u8) -> u32 {
 
 /// A lobby port per test, apart from the other LAN test files'.
 fn test_port(offset: u16) -> u16 {
-    40000 + (std::process::id() % 19000) as u16 + offset * 13
+    ports::pick(14000, offset, 13)
 }
 
 fn lobby(last: u8, name: &str, port: u16) -> LanApi {

@@ -3,6 +3,9 @@
 //! differs is refused with `CrcMismatch` even when its INI CRC matches. The
 //! host's deny carries its checksums, so the joiner learns which differed.
 
+#[path = "../../net/tests/ports/mod.rs"]
+mod ports;
+
 use iron_dunes_net::crc::crc_of;
 use iron_dunes_net::lan::api::{LanApi, LanConfig, LanEvent, LanPreferences, SystemMessage};
 use iron_dunes_net::lan::game_info::{MapCache, MapMetaData};
@@ -88,7 +91,7 @@ fn join_result(port: u16, host: (u32, u32), join: (u32, u32)) -> (ReturnType, Ve
 }
 
 fn test_port(offset: u16) -> u16 {
-    21000 + (std::process::id() % 19000) as u16 + offset * 7
+    ports::pick(22000, offset, 7)
 }
 
 fn mismatch_of(events: &[LanEvent]) -> Option<(bool, bool)> {

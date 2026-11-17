@@ -2,6 +2,8 @@
 //! (`MSG_LOBBY_ANNOUNCE`) and the other lobby's player list shows the new
 //! name in place of the old one; our own list shows it at once.
 
+mod ports;
+
 use iron_dunes_net::lan::api::{LanApi, LanConfig, LanEvent, LanPreferences};
 
 fn loopback(last: u8) -> u32 {
@@ -36,7 +38,7 @@ fn names(api: &LanApi) -> Vec<String> {
 }
 
 fn port() -> u16 {
-    41000 + (std::process::id() % 9000) as u16
+    ports::pick(20000, 0, 1)
 }
 
 #[test]
