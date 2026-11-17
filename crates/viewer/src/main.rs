@@ -102,7 +102,7 @@ quits. --screenshot writes the window's picture once a frame at or after
 --screenshot-after is shown, then quits.
 
   iron-dunes-viewer watch3d <replay.rep> [--from <frame>] [--speed <x>]
-      [--height <camera height>] [--at <x>,<y>] [--until <frame>]
+      [--height <camera height>] [--at <x>,<y>[,<z>]] [--until <frame>]
       [--player <n>] [--record <file.mp4> --until <frame>]
       [--screenshot-after <frame> --screenshot <file.png|.ppm>]
       [--retail-view] [--size <W>x<H>]
@@ -121,7 +121,9 @@ through PipeWire's pw-cat or pacat; --audio-wav <file.wav> also records
 the mix, written on exit; --music adds the in-game music playlist.
 --retail-view starts the camera where a retail replay does (the
 recorder's start position at the default pitch and zoom) and draws no
-shroud, as the replay observer sees it; --size fixes the window's size
+shroud, as the replay observer sees it; with it, --at's <z> is the pivot
+height the screenshot oracle's view logged (its lookAt re-pivots on the
+ground there; retail keeps the start's); --size fixes the window's size
 in pixels. tools/compare_retail.sh compares such screenshots with
 retail's.
 
@@ -600,6 +602,7 @@ fn parse_watch3d(args: &[String]) -> Result<watch3d::Watch3dArgs, String> {
     let mut rest = Vec::with_capacity(args.len());
     let mut height = None;
     let (mut at, mut record, mut until, mut player) = (None, None, None, None);
+    let mut pivot = None;
     let (mut audio, mut audio_wav) = (false, None);
     let (mut retail_view, mut size) = (false, None);
     let mut i = 0;
@@ -631,10 +634,14 @@ fn parse_watch3d(args: &[String]) -> Result<watch3d::Watch3dArgs, String> {
                     .map(str::parse::<f32>)
                     .collect::<Result<_, _>>()
                     .map_err(|e| format!("--at: {e}"))?;
-                let [x, y] = xy[..] else {
-                    return Err("--at takes X,Y".into());
-                };
-                at = Some([x, y]);
+                match xy[..] {
+                    [x, y] => at = Some([x, y]),
+                    [x, y, z] => {
+                        at = Some([x, y]);
+                        pivot = Some(z);
+                    }
+                    _ => return Err("--at takes X,Y or X,Y,Z".into()),
+                }
             }
             _ => {
                 rest.push(args[i].clone());
@@ -656,6 +663,7 @@ fn parse_watch3d(args: &[String]) -> Result<watch3d::Watch3dArgs, String> {
         screenshot_after: w.screenshot_after,
         screenshot: w.screenshot,
         at,
+        pivot,
         record,
         until,
         player,

@@ -63,8 +63,13 @@
 #   IRON_DUNES_ORACLE_STALL    seconds without the exe's CPU time moving
 #                          before it is killed as stalled (default 180)
 #
-# Output: <out dir>/retail-<frame>.png. Nothing is written to the
-# installation.
+# Output: <out dir>/retail-<frame>.png, and retail-<frame>.look: the
+# tactical view's pivot at the shot (m_pos, "X,Y,Z"), which
+# compare_retail.sh hands the port's watch3d as --at. The oracle is a
+# GeneralsGameCode build whose W3DView::lookAt re-pivots the camera on the
+# ground around the new point (resetPivotToGround); retail 1.04 keeps the
+# start's ground level, which the port's --retail-view keeps without Z.
+# Nothing is written to the installation.
 set -euo pipefail
 if [ $# -lt 3 ]; then
   sed -n '2,60p' "$0" >&2
@@ -157,6 +162,20 @@ PY
   echo "    mov eax, 0x4909c0"
   echo "    call eax"
   echo "    add esp, 8"
+  # The tactical view's m_pos (TheTacticalView at 0xa4a620, the pivot
+  # at +0x14): "Shot view F: X Y Z" with the floats' bits in hex.
+  echo "    mov esi, dword ptr ds:0xa4a620"
+  echo "    push dword ptr [esi+0x1c]"
+  echo "    push dword ptr [esi+0x18]"
+  echo "    push dword ptr [esi+0x14]"
+  echo "    push dword ptr [edi+0x3c]"
+  echo "    push OFFSET viewfmt"
+  echo "    mov eax, 0x8c8550"
+  echo "    call eax"
+  echo "    add esp, 20"
+  echo "    jmp done"
+  echo "viewfmt:"
+  echo "    .asciz \"Shot view %d: %08x %08x %08x\\n\""
   echo "done:"
   echo "    popad"
   echo "    mov eax, 0x8c8550"
@@ -360,5 +379,17 @@ fi
 for i in "${!SHOTS[@]}"; do
   [ "$i" -lt ${#SORTED[@]} ] || break
   mv "$U/Screenshots/${SHOTS[$i]}" "$OUT/retail-${SORTED[$i]}.png"
+  # The view's pivot at the shot, as compare_retail.sh's AT (X,Y,Z).
+  tr -d '\r' < "$WORK/DebugLogFile_Instance02.txt" 2>/dev/null |
+    python3 -I -c '
+import struct, sys
+want = "Shot view %s:" % sys.argv[1]
+for line in sys.stdin:
+    if line.startswith(want):
+        x, y, z = (struct.unpack("<f", struct.pack("<I", int(v, 16)))[0] for v in line.split()[3:6])
+        print("%.4f,%.4f,%.4f" % (x, y, z))
+        break
+' "${SORTED[$i]}" > "$OUT/retail-${SORTED[$i]}.look"
+  [ -s "$OUT/retail-${SORTED[$i]}.look" ] || rm -f "$OUT/retail-${SORTED[$i]}.look"
 done
 ls "$OUT"/retail-*.png 2>/dev/null

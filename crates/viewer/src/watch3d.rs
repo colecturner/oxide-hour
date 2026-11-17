@@ -53,6 +53,11 @@ pub struct Watch3dArgs {
     /// the point a radar click had the view look at (`W3DView::lookAt`),
     /// with the zoom settled there.
     pub at: Option<[f32; 2]>,
+    /// With --retail-view, the camera pivot's height for `at` (`--at
+    /// X,Y,Z`): the screenshot oracle (a GeneralsGameCode build) logs its
+    /// view's `m_pos`, whose `lookAt` re-pivots on `getHeightAroundPos`
+    /// at the new point, where retail 1.04 keeps the start's ground level.
+    pub pivot: Option<f32>,
     /// A video of every frame from `from` to `until`, through ffmpeg.
     pub record: Option<PathBuf>,
     /// The last frame run.
@@ -1089,7 +1094,8 @@ fn run_logic(
                     view.target[0], view.target[1], view.ground, view.height
                 );
                 start_xy = view.target;
-                ground = view.ground;
+                // The eye stays the same height above the pivot.
+                ground = args.pivot.unwrap_or(view.ground);
                 height = Some(view.height);
             }
             let mut status = lock(&shared.status);

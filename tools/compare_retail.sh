@@ -21,7 +21,8 @@
 # $CARGO_TARGET_DIR/release/iron-dunes-viewer, else target/release's).
 # AT="X,Y" has the watch3d camera look at that point, as a radar click
 # on the retail side (retail_screenshots.sh's LOOK) had retail's look;
-# tools/radar_click.py gives both.
+# tools/radar_click.py gives both. A retail-<frame>.look beside the shot
+# (the oracle's logged pivot, X,Y,Z) is used in its place.
 # Each frame plays the replay from its start; effects warm up for two
 # seconds before the frame. The viewer draws on a private headless display
 # (tools/headless_display.sh; HEADLESS=0 uses the desktop).
@@ -57,7 +58,14 @@ for f in "$@"; do
   else
     run=("$VIEWER" watch3d "$REP" --from "$from" --retail-view --size "$size"
       --screenshot-after "$f" --screenshot "$OUT/port-$f.png")
-    [ -n "${AT:-}" ] && run+=(--at "$AT")
+    # The oracle's own pivot at the shot (retail_screenshots.sh's
+    # retail-<frame>.look) beats AT's radar-cell estimate: the oracle
+    # re-pivots on the ground at the look point.
+    if [ -s "$OUT/retail-$f.look" ]; then
+      run+=(--at "$(cat "$OUT/retail-$f.look")")
+    elif [ -n "${AT:-}" ]; then
+      run+=(--at "$AT")
+    fi
   fi
   "$ROOT/tools/headless_display.sh" "$size" "${run[@]}" > "$OUT/port-$f.log" 2>&1 || {
     echo "frame $f: the port's render failed (see $OUT/port-$f.log)" | tee -a "$OUT/summary.txt"
