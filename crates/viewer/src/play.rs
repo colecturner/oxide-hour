@@ -450,6 +450,9 @@ struct Snapshot {
     /// finished this frame, for `DOZER:ConstructionComplete` and the
     /// radar's `RADAR_EVENT_CONSTRUCTION`.
     built: Vec<(String, [f32; 2])>,
+    /// The display labels of the human's upgrades that finished this
+    /// frame (`ProductionUpdate`'s `UPGRADE:UpgradeComplete`).
+    upgraded: Vec<Vec<u8>>,
     /// `PopulateInGameDiplomacyPopup`'s rows; empty in a mission, which
     /// shows the briefing list instead.
     diplomacy: Vec<diplomacy::Row>,
@@ -1680,6 +1683,7 @@ fn snapshot(
         laser: loaders.scene.laser_spot(),
         generals,
         built,
+        upgraded: Vec::new(),
         diplomacy: diplomacy_rows(ctx, names, &loaders.slots, &loaders.text),
         events: Vec::new(),
         hint: Hint::Nothing,
@@ -2104,6 +2108,8 @@ fn publish(shared: &Shared, loaders: &mut Loaders, mut shot: Snapshot) {
         shot.camera = shot.camera.or(old.camera);
         old.built.append(&mut shot.built);
         shot.built = old.built;
+        old.upgraded.append(&mut shot.upgraded);
+        shot.upgraded = old.upgraded;
         old.radar.append(&mut shot.radar);
         shot.radar = old.radar;
     }
@@ -2903,6 +2909,7 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
             &radar_watch.2,
         );
         shot.radar = radar_watch.0.take_radar_events();
+        shot.upgraded = radar_watch.0.take_upgrades_done();
         shot.last_radar_event = radar_watch.0.last_radar_event();
         if let Some(dump) = &mut ui_dump {
             dump.frame(frame, &shot, &loaders)?;
@@ -6699,17 +6706,24 @@ impl App {
         let now = latest.frame;
         self.messages
             .retain(|m| message_alpha(now.saturating_sub(m.frame), MESSAGE_DELAY_MS) > 0);
-        let mut y = 10.0;
+        // `MessagePosition` is the top of the line's cell; Arial 10's
+        // capitals start 3 pixels below it (retail 1.04 at 1024x768: the
+        // tops at y 13). `MessageBold`: a second stroke a pixel right.
+        let mut y = 10.0 + 3.0;
         for m in self.messages.iter().rev() {
             let a = f32::from(message_alpha(now.saturating_sub(m.frame), MESSAGE_DELAY_MS)) / 255.0;
-            frame.text(11.0, y + 1.0, 1.5, &m.text, [0.0, 0.0, 0.0, a]);
-            frame.text(
-                10.0,
-                y,
-                1.5,
-                &m.text,
-                [m.colour[0], m.colour[1], m.colour[2], a],
-            );
+            for dx in [0.0, 1.0] {
+                frame.text(11.0 + dx, y + 1.0, 1.5, &m.text, [0.0, 0.0, 0.0, a]);
+            }
+            for dx in [0.0, 1.0] {
+                frame.text(
+                    10.0 + dx,
+                    y,
+                    1.5,
+                    &m.text,
+                    [m.colour[0], m.colour[1], m.colour[2], a],
+                );
+            }
             y += 14.0;
         }
         // `doLetterBoxMode`'s `HideControlBar`: the bar, its radar and the
@@ -7716,6 +7730,7 @@ impl ApplicationHandler for App {
         if let Some(mut latest) = latest {
             let events = std::mem::take(&mut latest.events);
             let built = std::mem::take(&mut latest.built);
+            let upgraded = std::mem::take(&mut latest.upgraded);
             let radar = std::mem::take(&mut latest.radar);
             let script = std::mem::take(&mut latest.script);
             let ticks = std::mem::take(&mut latest.script_ticks);
@@ -7724,6 +7739,15 @@ impl ApplicationHandler for App {
             let now = self.latest.as_ref().map_or(0, |l| l.frame);
             for (name, _) in built {
                 self.say("DOZER:ConstructionComplete", &[&name]);
+            }
+            // `ProductionUpdate::update`: `UPGRADE:UpgradeComplete` with the
+            // upgrade's display name.
+            for label in upgraded {
+                let name = match &self.text {
+                    Some(t) => String::from_utf16_lossy(&t.fetch(&label).0),
+                    None => String::from_utf8_lossy(&label).into_owned(),
+                };
+                self.say("UPGRADE:UpgradeComplete", &[&name]);
             }
             for (kind, at) in radar {
                 if let Some(colours) = kind.colours() {

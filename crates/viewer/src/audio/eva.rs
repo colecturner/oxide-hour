@@ -348,6 +348,10 @@ pub struct Watch {
     objects: HashMap<ObjectId, Seen>,
     ranks: Vec<i32>,
     radar: RadarEvents,
+    /// The display labels of the local player's upgrades that finished
+    /// this frame, for `ProductionUpdate`'s `UPGRADE:UpgradeComplete`
+    /// message.
+    upgrades_done: Vec<Vec<u8>>,
 }
 
 fn kind(template: &ThingTemplate, name: &str) -> bool {
@@ -413,6 +417,13 @@ impl Watch {
     /// The radar events created since the last call, oldest first.
     pub fn take_radar_events(&mut self) -> Vec<(RadarEvent, [f32; 2])> {
         std::mem::take(&mut self.radar.fresh)
+    }
+
+    /// The display labels of the local player's upgrades finished since
+    /// the last call, in the order they finished (`ProductionUpdate`'s
+    /// `UPGRADE:UpgradeComplete`, told only for a label that is set).
+    pub fn take_upgrades_done(&mut self) -> Vec<Vec<u8>> {
+        std::mem::take(&mut self.upgrades_done)
     }
 
     /// `Radar::getLastEventLoc`: where the newest radar event is.
@@ -520,6 +531,7 @@ impl Watch {
                     if !done || player != local || upgrade.display_name_label.is_empty() {
                         continue;
                     }
+                    self.upgrades_done.push(upgrade.display_name_label.clone());
                     self.radar.create(RadarEvent::Upgrade, object.position, now);
                     if !upgrade.research_sound.is_empty() {
                         out.push(Notice {
