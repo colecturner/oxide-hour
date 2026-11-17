@@ -486,6 +486,7 @@ pub fn run_replay_file(
         None => (8, terrain_start_spots(&logic.waypoints)),
     };
     let layout = start_spot_layout(num_players, &spots);
+    crate::headless::check_seats(&game_info, num_players, &map_name)?;
 
     let mut players = PlayerList::new(&mut data.name_keys);
     let mut teams = TeamFactory::default();

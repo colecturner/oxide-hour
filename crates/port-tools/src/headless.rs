@@ -1171,6 +1171,31 @@ pub struct StartedGame<'f, 'c> {
     pub stop: Option<(u32, io::Error)>,
 }
 
+/// The lobby never offers more seats than the map has start positions
+/// (`GameInfo`'s slot limit), so `populateRandomStartPosition` always finds
+/// a free one for every player; past that, retail indexes its `taken` array
+/// at -1. Refuse such a game (a hand-made `GameInfo` or a crafted replay)
+/// before it starts.
+pub(crate) fn check_seats(
+    game_info: &iron_dunes_formats::game_info::GameInfo,
+    num_players: i32,
+    map_name: &str,
+) -> io::Result<()> {
+    use iron_dunes_formats::game_info::PLAYERTEMPLATE_OBSERVER;
+    let seated = game_info
+        .slots
+        .iter()
+        .filter(|slot| slot.is_occupied() && slot.player_template != PLAYERTEMPLATE_OBSERVER)
+        .count();
+    if seated > usize::try_from(num_players).unwrap_or(0) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{map_name} has {num_players} start positions, too few for {seated} players"),
+        ));
+    }
+    Ok(())
+}
+
 /// [`run_skirmish_game`]'s start for any multiplayer `mode` (`GAME_SKIRMISH`
 /// or `GAME_LAN`): everything up to the first frame, then `drive` with the
 /// started game.
@@ -1238,19 +1263,7 @@ pub fn start_game<R>(
         None => (8, terrain_start_spots(&logic.waypoints)),
     };
     let layout = start_spot_layout(num_players, &spots);
-    // The lobby never offers more seats than the map has start positions
-    // (`GameInfo`'s slot limit), so `populateRandomStartPosition` finds a
-    // free one for every player; refuse a game set up past that.
-    let seated = game_info
-        .slots
-        .iter()
-        .filter(|slot| slot.is_occupied() && slot.player_template != PLAYERTEMPLATE_OBSERVER)
-        .count();
-    if seated > usize::try_from(num_players).unwrap_or(0) {
-        return Err(invalid(format!(
-            "{map_name} has {num_players} start positions, too few for {seated} players"
-        )));
-    }
+    check_seats(&game_info, num_players, &map_name)?;
 
     let mut players = PlayerList::new(&mut data.name_keys);
     let mut teams = TeamFactory::default();
@@ -1812,6 +1825,28 @@ mod tests {
     use iron_dunes_data::global_data::GlobalData;
     use iron_dunes_logic::partition::CellShroudStatus;
     use iron_dunes_logic::player::MAX_PLAYER_COUNT;
+
+    /// A crafted three-player game on a two-start map is refused before
+    /// `populateRandomStartPosition` runs out of free spots; two players,
+    /// or three with one of them an observer, still start.
+    #[test]
+    fn a_game_with_more_players_than_start_positions_is_refused() {
+        let game = |slots: &str| {
+            iron_dunes_formats::game_info::parse_ascii_string_to_game_info(
+                format!("US=1;M=03maps/tournament desert;MC=15F63DEA;MS=144534;SD=1;C=100;SR=1;SC=50000;O=N;S={slots}X:X:X:X:X:;").as_bytes(),
+            )
+            .expect("the GameInfo parses")
+        };
+        let three = game("HBot,1A000001,8088,TT,0,3,-1,-1,1:CH,1,2,-1,-1:CH,2,4,-1,-1:");
+        let error = check_seats(&three, 2, "maps\\tournament desert").unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "maps\\tournament desert has 2 start positions, too few for 3 players"
+        );
+        assert!(check_seats(&three, 3, "m").is_ok());
+        let with_observer = game("HBot,1A000001,8088,TT,0,-2,-1,-1,1:CH,1,2,-1,-1:CH,2,4,-1,-1:");
+        assert!(check_seats(&with_observer, 2, "m").is_ok());
+    }
 
     /// `GlobalData::default`'s zero cell size is clamped to one, and the unit
     /// extent's ceiling makes a 2x2 grid.
