@@ -10312,6 +10312,32 @@ validation are not ported.
      Retail (`ConnectionManager::updateRunAhead`) sums the two largest link
      latencies and counts stalls as latency, which drove run-ahead to 64 on
      a one-second hiccup.
+359. A FROM_CENTER_3D distance sums its squares z first.
+     `distCalcProc_CenterAndCenter_3D` (rng build 0x51ac80, audited: three
+     differences stored as floats, then `dz*dz + dy*dy`, then `+ dx*dx`),
+     behind every `getDistanceSquared` and range query measuring
+     `FROM_CENTER_3D`, adds `(dz² + dy²) + dx²`. The port summed x first in
+     the delivery dive, the partition scan, supply docking costs and the
+     slaved-spawn helpers. In w1-twilight-ffa7 an A10's dive distance at
+     12992 came out one ulp high, which moved its strafe point and turned
+     the Vulcan shell at 12993. w1 12993 -> none. Test
+     `partition::tests::center_distance_3d_sums_the_squares_z_first`.
+360. An enter whose move fails goes idle even with its goal in the air.
+     `AIEnterState::update` keeps waiting for a goal above the ground only
+     when its move succeeded (`code == STATE_SUCCESS`, ea-AIStates.cpp:6354).
+     A move with no path and none coming fails
+     (`AIInternalMoveToState::update`, :1787-1803), and the state then fails
+     to idle. The port waited on any ended move. In w2-homeland-2v2, a
+     script told tunnel defender 79126 to enter Battle Bus 49246 at 13889,
+     while it was moving out of the way. The new enter path was taken by
+     that temporary state. At 13945 another unit's `moveAllies` made it
+     move out of the way again: `setTemporaryState` exits the old state,
+     whose `onExit` destroys the path, and the new state fails for want of
+     one. Retail's enter then failed at 13946, and `AIIdleState::onEnter`
+     drew its offset; this was confirmed with the idle hook on the rng
+     build, where 79126 enters idle before the supply truck's
+     `findPositionAround`. The port kept entering. w2 13947 -> none. Test
+     `ai_module_commands::an_enter_whose_move_fails_goes_idle_with_its_goal_in_the_air`.
 
 ## Evidence and limitations
 
