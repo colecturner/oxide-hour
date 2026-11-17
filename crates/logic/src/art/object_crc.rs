@@ -53,8 +53,21 @@ pub fn crc_object_with_debug(
     // The per-frame oracle (`tools/retail_per_frame_crc.sh`) also logs each
     // object's matrix; IRON_DUNES_CRC_TRANSFORMS adds the same line here.
     if let Some(debug) = debug.as_deref_mut() {
-        if std::env::var_os("IRON_DUNES_CRC_TRANSFORMS").is_some() {
-            let bytes = transform_bytes(o);
+        if let Some(mode) = std::env::var_os("IRON_DUNES_CRC_TRANSFORMS") {
+            let mut bytes = transform_bytes(o);
+            // `vel`, as generalszh-or16-vel.exe logs it: the first three
+            // dwords are the physics velocity when the object has physics.
+            if mode == "vel" {
+                let vel = o.modules.iter().find_map(|m| match &m.state {
+                    crate::module::ModuleState::Physics(p) => Some(p.vel),
+                    _ => None,
+                });
+                if let Some(vel) = vel {
+                    for (k, v) in vel.iter().enumerate() {
+                        bytes[k * 4..k * 4 + 4].copy_from_slice(&v.to_le_bytes());
+                    }
+                }
+            }
             let rows: Vec<String> = bytes
                 .chunks(16)
                 .map(|row| {

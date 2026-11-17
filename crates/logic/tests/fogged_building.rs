@@ -63,7 +63,8 @@ struct Game {
     teams: TeamFactory,
 }
 
-/// The neutral player, a human and a computer, all America.
+/// The neutral player, a human, a computer and `startNewGame`'s human
+/// `ReplayObserver`, all America.
 fn new_game() -> Game {
     let mut data = GameData::default();
     data.init_upgrade_center();
@@ -71,7 +72,12 @@ fn new_game() -> Game {
         .unwrap();
     let mut keys = std::mem::take(&mut data.name_keys);
     let mut sides = SidesList::default();
-    for (name, human) in [("", false), ("Human", true), ("Computer", false)] {
+    for (name, human) in [
+        ("", false),
+        ("Human", true),
+        ("Computer", false),
+        ("ReplayObserver", true),
+    ] {
         let mut dict = Dict::default();
         let mut set = |key: &[u8], value| dict.set(keys.name_to_key(key), value);
         set(b"playerName", DictValue::AsciiString(name.into()));
@@ -99,6 +105,8 @@ fn new_game() -> Game {
         waypoints: &[],
     };
     players.new_game(&mut teams, &mut sides, &mut game).unwrap();
+    // The players' name keys come from this generator; the game keeps it.
+    data.name_keys = keys;
     Game {
         data,
         players,
@@ -117,6 +125,14 @@ where
 /// [`with_game`], with `scripts` running for the human player. The map has a
 /// second boundary of the same extent for `MAP_SWITCH_BORDER` to select.
 fn with_game_scripts<F>(scripts: Option<ScriptList>, f: F)
+where
+    F: for<'a> FnOnce(&mut ObjectList, &mut NewObjectContext<'a>, usize, usize),
+{
+    with_game_boundaries(scripts, vec![(40, 40), (40, 40)], f);
+}
+
+/// [`with_game_scripts`] with the map's boundaries.
+fn with_game_boundaries<F>(scripts: Option<ScriptList>, boundaries: Vec<(i32, i32)>, f: F)
 where
     F: for<'a> FnOnce(&mut ObjectList, &mut NewObjectContext<'a>, usize, usize),
 {
@@ -142,7 +158,7 @@ where
         width: 41,
         height: 41,
         data: vec![0; 41 * 41],
-        boundaries: vec![(40, 40), (40, 40)],
+        boundaries,
         ..WorldHeightMap::default()
     };
     let terrain = Terrain::new(&height_map, &[], false);
@@ -483,4 +499,33 @@ fn a_fully_shrouded_building_forgets_that_it_was_seen() {
         assert!(shrouded(list, ctx, observer, building));
         assert!(!ever_seen(list, building, human));
     });
+}
+
+/// `doBorderSwitch` undoes `ReplayObserver`'s permanent reveal before the
+/// switch and makes it again after, so the observer sees every cell of the
+/// new boundary with one looker. The restore alone stops at the shorter
+/// map's last row after the first player
+/// (`reference/ea-ScriptActions.cpp:4929-4960`).
+#[test]
+fn a_map_border_switch_reveals_the_new_map_for_the_observer() {
+    with_game_boundaries(
+        Some(switch_border_script()),
+        vec![(40, 40), (40, 20)],
+        |list, ctx, human, _computer| {
+            let observer = ctx
+                .players
+                .players
+                .iter()
+                .position(|p| p.name.as_slice() == b"ReplayObserver")
+                .expect("the observer");
+            list.partition.reveal_map_for_player_permanently(observer);
+            iron_dunes_logic::script_engine::update(list, ctx).unwrap();
+            assert_eq!(list.partition.active_boundary, 1);
+            for cell in &list.partition.cells {
+                let level = cell.shroud[observer];
+                assert_eq!((level.current, level.active), (-1, 0));
+                assert_eq!(cell.shroud[human].current, 1);
+            }
+        },
+    );
 }

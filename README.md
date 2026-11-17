@@ -69,6 +69,15 @@ checked frame by frame against the retail executable (`tools/craft_oracle.sh`,
 replays are checked the same way (`tools/shockwave_oracle_tree.sh`), and all 22
 match.
 
+Retail records no single-player game, and it plays every replay back as a
+multiplayer session, which turns a mission map into a skirmish. Campaign and
+General's Challenge maps are therefore compared without a replay: both sides
+start the map as the debug build's `-file` does, with no input, and log the
+logic CRC of every frame. `tools/mission_oracle.sh` patches a debug oracle
+build so `-replay <map>` starts a single-player game, and
+`iron-dunes-tools mission-crcs <map> <frames>` does the same in the port;
+`tools/craft_compare.py` finds the first frame that differs.
+
 Simulation CRCs cannot see drawing bugs, so the client is also compared with
 retail picture by picture: `tools/compare_retail.sh` renders the same replay
 frame and camera in the retail oracle and in the viewer, on a private headless

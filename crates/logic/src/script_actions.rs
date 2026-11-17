@@ -1225,7 +1225,21 @@ pub(crate) fn execute_action(
             Ok(())
         }
         action::MAP_SWITCH_BORDER => {
+            // doBorderSwitch: the observer's permanent reveal is undone
+            // around the switch and made again on the new cells, whether
+            // or not the boundary changes
+            // (`reference/ea-ScriptActions.cpp:4929-4960`).
+            let key = ctx.name_keys.name_to_key(b"ReplayObserver");
+            let observer = ctx.players.find_player_with_name_key(key);
+            if let Some(observer) = observer {
+                let count = ctx.players.player_count;
+                list.partition
+                    .undo_reveal_map_for_player_permanently(observer, count);
+            }
             crate::partition::set_active_boundary(list, ctx, p[0].int);
+            if let Some(observer) = observer {
+                list.partition.reveal_map_for_player_permanently(observer);
+            }
             Ok(())
         }
         action::PLAYER_SCIENCE_AVAILABILITY => {

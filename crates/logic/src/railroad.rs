@@ -727,12 +727,17 @@ fn update_position_track_distance(
     let dy = puller.tow_hitch_position[1] - turn[1];
     let desired_angle = iron_dunes_core::fast_math::x87_atan2(dy, dx);
     let transform = object_transform(list, object);
-    let rel_angle = normalize_angle(desired_angle - transform.z_rotation())?;
-    let mut tmp = Matrix3D::IDENTITY;
-    tmp.translate([turn[0], turn[1], 0.0]);
-    tmp.translate([delta[0], delta[1], 0.0]);
-    tmp.pre_rotate_z(rel_angle);
-    tmp.translate([-turn[0], -turn[1], 0.0]);
+    // `Get_Z_Rotation` returns its `FPATAN` on the x87 stack, so the
+    // difference rounds the extended angle's subtraction once to `Real`
+    // (`0x6ae804`-`0x6ae810`). Rounding is symmetric, and an exact zero is
+    // `+0` as `FSUB` gives it.
+    let diff = -iron_dunes_core::fast_math::x87_atan2_diff(
+        transform.0[1][0],
+        transform.0[0][0],
+        desired_angle,
+    );
+    let rel_angle = normalize_angle(if diff == 0.0 { 0.0 } else { diff })?;
+    let tmp = track_turn_matrix(turn, delta, rel_angle);
     let mtx = Matrix3D::multiply(&tmp, &transform);
     let enforce_elevation = ground_height(ctx.terrain, turn[0], turn[1]);
     set_transform_matrix(list, ctx, object, &mtx)?;
@@ -746,6 +751,26 @@ fn update_position_track_distance(
     }
     handle_partition_cell_maintenance(list, ctx, object);
     Ok(())
+}
+
+/// `updatePositionTrackDistance`'s `tmp(1)`, two translations,
+/// `In_Place_Pre_Rotate_Z` and the translation back, as the compiler folds
+/// them over the identity (`0x6ae81e`-`0x6ae93a`): the rotation's zero
+/// products are gone, so `tmp[0][1]` is `0 - sin` and the z column's tops
+/// are `0 - 0` and `0 + 0`, `+0` whatever the angle's quadrant, and the
+/// last translation adds the y product before the x one.
+fn track_turn_matrix(turn: [f32; 3], delta: [f32; 2], rel_angle: f32) -> Matrix3D {
+    let (s, c) = crate::art::sin_cos_x87(rel_angle);
+    let t03 = (0.0 + delta[0]) + turn[0];
+    let t13 = (0.0 + delta[1]) + turn[1];
+    let t01 = 0.0 - s;
+    let t10 = 0.0 + s;
+    let (nx, ny) = (-turn[0], -turn[1]);
+    Matrix3D([
+        [c - 0.0, t01, 0.0, (t01 * ny + nx * c) + t03],
+        [t10, 0.0 + c, 0.0, (t10 * nx + c * ny) + t13],
+        [0.0, 0.0, 1.0, 0.0],
+    ])
 }
 
 /// `RailroadBehavior::FindPosByPathDistance`: the car is out of the
@@ -1030,5 +1055,23 @@ mod tests {
     fn length_adds_x_last_as_retail_inlines_it() {
         let v = [202.55f32, 33.87, 85.38];
         assert_eq!(length(v).to_bits(), 0x435e_675c);
+    }
+
+    /// MD_USA01's trains: a turn in the second quadrant (cosine negative,
+    /// sine positive) keeps `+0` above the z axis, where a generic
+    /// pre-rotation of the identity gives `cos * 0 - sin * 0 = -0`, and a
+    /// zero turn keeps `tmp[0][1]` at `+0` rather than `-sin = -0`.
+    #[test]
+    fn the_turn_matrix_keeps_retails_positive_zeros() {
+        let m = track_turn_matrix([100.0, 50.0, 0.0], [1.0, -2.0], 2.5);
+        assert!(m.0[0][0] < 0.0 && m.0[1][0] > 0.0);
+        assert_eq!(m.0[0][2].to_bits(), 0);
+        assert_eq!(m.0[1][2].to_bits(), 0);
+        let m = track_turn_matrix([100.0, 50.0, 0.0], [1.0, -2.0], 0.0);
+        assert_eq!(m.0[0][1].to_bits(), 0);
+        assert_eq!(m.0[0][3], 101.0 - 100.0);
+        assert_eq!(m.0[1][3], 48.0 - 50.0);
+        let m = track_turn_matrix([100.0, 50.0, 0.0], [1.0, -2.0], -2.5);
+        assert_eq!(m.0[1][2].to_bits(), 0);
     }
 }

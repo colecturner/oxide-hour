@@ -23,7 +23,7 @@ use iron_dunes_logic::ai_player;
 use iron_dunes_logic::art::{time_and_weather, ArtLibrary};
 use iron_dunes_logic::body::BodyGlobals;
 use iron_dunes_logic::command_list::CommandList;
-use iron_dunes_logic::frame::{update_frame, update_objects, FrameHooks};
+use iron_dunes_logic::frame::{update_frame, update_objects, FrameHooks, LogicCrc};
 use iron_dunes_logic::game_logic::{
     add_replay_observer, place_map_objects, prepare_skirmish_game_sides, PlacementOptions,
 };
@@ -1492,17 +1492,112 @@ pub struct CampaignGame {
 pub fn run_campaign_game<F>(
     paths: &InstallPaths,
     game: &CampaignGame,
-    mut on_frame: F,
+    on_frame: F,
 ) -> io::Result<ScenarioSummary>
 where
     F: FnMut(&mut LiveFrame<'_, '_>) -> io::Result<bool>,
 {
-    use iron_dunes_logic::game_logic::{start_campaign_game, start_challenge_game};
-    use iron_dunes_logic::network_start::place_challenge_network_buildings;
-    use iron_dunes_logic::player::PlayerType;
-    let invalid = |message: String| io::Error::new(io::ErrorKind::InvalidData, message);
+    run_single_player(
+        paths,
+        SinglePlayerStart::Campaign(game),
+        SinglePlayerOptions::default(),
+        on_frame,
+    )
+}
+
+/// A map started as the debug build's `-file` starts one
+/// (`reference/checkouts/community/GeneralsMD/Code/GameEngine/Source/Common/
+/// GameEngine.cpp:693-714`): `MSG_NEW_GAME(GAME_SINGLE_PLAYER,
+/// DIFFICULTY_NORMAL, 0)` after `InitRandom(0)`, with no current campaign,
+/// so no challenge game info, no carried rank points and the map's own
+/// sides (`start_campaign_game`). With `crc_every_frame`, the logic CRC is
+/// taken where a solo `DEBUG_CRC` build takes it each frame inside its
+/// `-DebugCRCFromFrame` window with `-ReplayCRCInterval 1`
+/// (`GameLogic.cpp:3762-3789`), into [`misc::crc_history`]. This is the
+/// port's side of `tools/mission_oracle.sh`.
+pub fn run_map_file_game<F>(
+    paths: &InstallPaths,
+    map_path: &[u8],
+    options: SinglePlayerOptions,
+    on_frame: F,
+) -> io::Result<ScenarioSummary>
+where
+    F: FnMut(&mut LiveFrame<'_, '_>) -> io::Result<bool>,
+{
+    run_single_player(
+        paths,
+        SinglePlayerStart::MapFile(map_path),
+        options,
+        on_frame,
+    )
+}
+
+/// What a single player game's start leaves to the machine or the caller.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SinglePlayerOptions {
+    /// Take the logic CRC every this many frames ([`LogicCrc`]).
+    pub crc_interval: Option<u32>,
+    /// `startNewGame`'s `forceFluffToProp`: outside a multiplayer session
+    /// it is the machine's static LOD below High (or Custom without
+    /// volumetric shadows), which makes removable "fluff" map objects
+    /// client-only props instead of logic objects
+    /// (`reference/ea-GameLogic.cpp:1764-1778`, `:1862-1871`). The default,
+    /// false, is the High static LOD a campaign game here has always used.
+    pub force_fluff_to_prop: bool,
+}
+
+/// How a `GAME_SINGLE_PLAYER` game was started.
+enum SinglePlayerStart<'a> {
+    /// The shell's campaign or challenge screens.
+    Campaign(&'a CampaignGame),
+    /// `-file <map>`: no current campaign, normal difficulty.
+    MapFile(&'a [u8]),
+}
+
+fn run_single_player<F>(
+    paths: &InstallPaths,
+    start: SinglePlayerStart<'_>,
+    options: SinglePlayerOptions,
+    on_frame: F,
+) -> io::Result<ScenarioSummary>
+where
+    F: FnMut(&mut LiveFrame<'_, '_>) -> io::Result<bool>,
+{
     let mut fs = paths.open_file_system()?;
     let mut data = load_campaign_data(&mut fs)?;
+    let file_game;
+    let (game, map_path, is_challenge) = match start {
+        SinglePlayerStart::MapFile(map) => {
+            file_game = CampaignGame {
+                campaign: Vec::new(),
+                mission: 0,
+                difficulty: 1,
+                rank_points: 0,
+                general: None,
+            };
+            (&file_game, map.to_ascii_lowercase(), false)
+        }
+        SinglePlayerStart::Campaign(game) => {
+            let (map, challenge) = campaign_mission_map(&mut data, game)?;
+            (game, map, challenge)
+        }
+    };
+    run_single_player_map(
+        paths,
+        fs,
+        data,
+        game,
+        map_path,
+        is_challenge,
+        options,
+        on_frame,
+    )
+}
+
+/// `TheCampaignManager`'s campaign, mission and difficulty for `game`, and
+/// the mission's map with whether the campaign is a challenge one.
+fn campaign_mission_map(data: &mut GameData, game: &CampaignGame) -> io::Result<(Vec<u8>, bool)> {
+    let invalid = |message: String| io::Error::new(io::ErrorKind::InvalidData, message);
     data.campaigns.set_campaign(&game.campaign);
     let (map_path, is_challenge) = {
         let campaign = data.campaigns.current_campaign().ok_or_else(|| {
@@ -1529,6 +1624,28 @@ where
         2 => iron_dunes_data::campaign::GameDifficulty::Hard,
         _ => iron_dunes_data::campaign::GameDifficulty::Normal,
     };
+    Ok((map_path, is_challenge))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_single_player_map<F>(
+    paths: &InstallPaths,
+    mut fs: FileSystem,
+    mut data: GameData,
+    game: &CampaignGame,
+    map_path: Vec<u8>,
+    is_challenge: bool,
+    options: SinglePlayerOptions,
+    mut on_frame: F,
+) -> io::Result<ScenarioSummary>
+where
+    F: FnMut(&mut LiveFrame<'_, '_>) -> io::Result<bool>,
+{
+    use iron_dunes_logic::game_logic::{start_campaign_game, start_challenge_game};
+    use iron_dunes_logic::network_start::place_challenge_network_buildings;
+    use iron_dunes_logic::player::PlayerType;
+    let _ = paths;
+    let invalid = |message: String| io::Error::new(io::ErrorKind::InvalidData, message);
     let map_name = String::from_utf8_lossy(&map_path).into_owned();
     iron_dunes_logic::map_ini::load_map_ini(&mut fs, &mut data, &map_path)
         .map_err(|error| invalid(format!("{map_name}: {error}")))?;
@@ -1690,15 +1807,34 @@ where
     terrain.terrain_types = Some(&data.terrain);
     terrain.waypoints = &logic.waypoints;
 
-    // The partition manager is made for the map, the local player sees
-    // all of it, and the script engine is in before the map's objects
-    // (`reference/ea-GameLogic.cpp:1643-1644`, `:2084`, `:2095`).
+    // The partition manager is made for the map, and the script engine is
+    // in before the map's objects (`reference/ea-GameLogic.cpp:1643-1644`,
+    // `:2084`, `:2095`). Only `ReplayObserver` sees the whole map, plus a
+    // challenge game info's slot when shroud is off in multiplayer
+    // (`:1727-1756`): a campaign game has no game info, so its local
+    // player starts shrouded.
     let challenge_generals = data.challenge_generals.clone();
     let mut list = ObjectList::default();
     list.group_move_click_to_gather_factor = data.global_data.group_move_click_to_gather_factor;
     list.sell_percentage = data.global_data.sell_percentage;
     list.partition.init(&data.global_data, Some(&terrain));
-    list.partition.reveal_map_for_player_permanently(local);
+    {
+        let observer = player_with_name(&players, &mut map.name_keys, b"ReplayObserver")?;
+        let slots: Vec<StartupShroudSlot> = if challenge_slot.is_some() {
+            vec![StartupShroudSlot {
+                player: player_with_name(&players, &mut map.name_keys, b"player0")?,
+                observer_template: false,
+            }]
+        } else {
+            Vec::new()
+        };
+        reveal_start_new_game_shroud(
+            &mut list.partition,
+            observer,
+            &slots,
+            data.multiplayer.shroud_in_multiplayer,
+        );
+    }
     list.scripts = Some(scripts);
     iron_dunes_logic::script_engine::set_logical_audio(&mut list, &data.audio);
     let mut ctx = NewObjectContext {
@@ -1733,7 +1869,7 @@ where
     };
     let placement = PlacementOptions {
         use_trees: data.global_data.use_trees,
-        force_fluff_to_prop: false,
+        force_fluff_to_prop: options.force_fluff_to_prop,
     };
     let placed = place_map_objects(&mut map.objects, &mut list, &mut ctx, placement)?;
     crate::client_map::record(&placed);
@@ -1779,6 +1915,7 @@ where
 
     let mut frames_run = 0;
     let mut commands = CommandList::default();
+    let mut crc = options.crc_interval.map(LogicCrc::new);
     if stop.is_none() {
         loop {
             let go = on_frame(&mut LiveFrame {
@@ -1800,12 +1937,18 @@ where
             let mut hooks = FrameHooks {
                 commands: Some(&mut commands),
                 scheduled: None,
-                crc: None,
+                crc: crc.as_mut(),
                 ai_overrides: &data.ai_data_overrides,
             };
             if let Err(error) = update_frame(&mut list, &mut ctx, Some(&mut hooks)) {
                 stop = Some((ctx.frame, error));
                 break;
+            }
+            if crc.is_some() {
+                // The hook queues `MSG_LOGIC_CRC` for the next frame; a solo
+                // game only compares it against a recording, which there is
+                // none of, so it is dropped rather than collected.
+                commands.reset();
             }
         }
     }

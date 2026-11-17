@@ -18,6 +18,7 @@ Usage:
   iron-dunes-tools object-coverage <game dir> [base game dir]
   iron-dunes-tools replay <replay.rep> [--crc-dump <dir>] [--rng-log <file>] [--until <frame>]
       [--save-at <frame>:<file>] [--resume-from <file>]
+  iron-dunes-tools mission-crcs <map path> <frames> [--high-lod]
   iron-dunes-tools lan-selftest [frames] [--perturb <peer 0|1> <frame>] [--surrender <peer 0|1> <frame>] [--replays <dir>]
   iron-dunes-tools desync-diff <reportA> <reportB>
   iron-dunes-tools lan-soak [--peers 2-8] [--computers <n>] [--frames <n>]
@@ -38,6 +39,12 @@ big-read and vfs-read write raw stored bytes to stdout; redirect them to a file.
 vfs-find reports which loose file or archive entry the original would open.
 ini-crc recomputes the INI CRC the engine uses to compare game data.
 object-coverage reports how much of the Object directory the port parses.
+mission-crcs starts a campaign or challenge map as the debug build's -file
+does (single player, normal difficulty, seed 0, no current campaign, no
+input) and prints \"frame CRC\" for frames 1..frames, to compare with
+tools/mission_oracle.sh through tools/craft_compare.py. Removable map fluff
+is client-only, as at the oracle's static LOD; --high-lod keeps it in the
+logic, as a High static LOD does.
 replay --crc-dump writes DebugFrame_%06d.txt for each CRC frame in the
 community build's frame:index text format. replay --rng-log writes every
 game-logic random draw in the community build's DEBUG_RANDOM_LOGIC format.
@@ -320,6 +327,78 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             if let Some((frame, error)) = &summary.stop {
                 writeln!(stdout, "stopped\tframe {frame}\t{error}")?;
+            }
+        }
+        Some("mission-crcs") if (3..=4).contains(&args.len()) => {
+            let frames: u32 = args[2]
+                .to_str()
+                .and_then(|text| text.parse().ok())
+                .ok_or("frames must be a number")?;
+            let map = args[1].to_string_lossy().into_owned();
+            // The oracle's static LOD is below High, so removable fluff is
+            // client-only; --high-lod keeps it as logic objects.
+            let high_lod = match args.get(3).and_then(|a| a.to_str()) {
+                None => false,
+                Some("--high-lod") => true,
+                Some(_) => return Err(USAGE.into()),
+            };
+            let options = iron_dunes_tools::headless::SinglePlayerOptions {
+                crc_interval: Some(1),
+                force_fluff_to_prop: !high_lod,
+            };
+            let paths = iron_dunes_tools::headless::InstallPaths::from_env()?;
+            iron_dunes_logic::dispatch::misc::reset_crc_info(0);
+            // IRON_DUNES_MISSION_DUMP=dir:from:until writes the community
+            // build's DebugFrame_%06d.txt object CRC lines for those frames,
+            // as `replay --crc-dump` does.
+            let dump = std::env::var("IRON_DUNES_MISSION_DUMP")
+                .ok()
+                .and_then(|spec| {
+                    let mut parts = spec.rsplitn(3, ':');
+                    let until: u32 = parts.next()?.parse().ok()?;
+                    let from: u32 = parts.next()?.parse().ok()?;
+                    Some((std::path::PathBuf::from(parts.next()?), from, until))
+                });
+            if let Some((dir, _, _)) = &dump {
+                std::fs::create_dir_all(dir)?;
+            }
+            let mut printed = 0usize;
+            let mut out = io::BufWriter::new(&mut stdout);
+            let summary = iron_dunes_tools::headless::run_map_file_game(
+                &paths,
+                map.as_bytes(),
+                options,
+                |frame| {
+                    use iron_dunes_logic::logic_crc::{set_crc_debug, take_crc_debug, CrcDebug};
+                    if let Some((dir, from, until)) = &dump {
+                        if let Some(debug) = take_crc_debug() {
+                            if !debug.lines.is_empty() {
+                                iron_dunes_tools::replay::write_crc_debug_frame(dir, &debug)?;
+                            }
+                        }
+                        let at = frame.ctx.frame;
+                        if at >= *from && at <= *until {
+                            let mut debug = CrcDebug::new(at);
+                            debug.object_headers =
+                                iron_dunes_tools::replay::crc_object_headers(frame.list, frame.ctx);
+                            debug.partition_cells = true;
+                            set_crc_debug(Some(debug));
+                        }
+                    }
+                    let history = iron_dunes_logic::dispatch::misc::crc_history();
+                    for (at, value) in history.iter().skip(printed) {
+                        // A solo DEBUG_CRC build logs frames from 1.
+                        if *at >= 1 {
+                            writeln!(out, "{at} {value:08X}")?;
+                        }
+                    }
+                    printed = history.len();
+                    Ok(frame.ctx.frame <= frames)
+                },
+            )?;
+            out.flush()?;
+            if let Some((frame, error)) = &summary.stop {
+                eprintln!("stopped\tframe {frame}\t{error}");
             }
         }
         Some("object-coverage") if (2..=3).contains(&args.len()) => {
