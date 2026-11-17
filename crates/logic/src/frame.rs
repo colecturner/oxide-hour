@@ -191,6 +191,12 @@ fn update_module(
         // ObjectDefectionHelper.cpp: the timer runs in the Normal phase
         // among the other sleepy modules, not after them.
         "Defection helper" => return crate::capture::update_helper(list, at.object, ctx.frame),
+        // ObjectSMCHelper::update: the special conditions end, and it
+        // sleeps until a new one wakes it.
+        "SpecialModelCondition helper" => {
+            crate::dispatch::misc::clear_special_model_condition_states(list, at.object);
+            return Ok(UPDATE_SLEEP_FOREVER);
+        }
         "SubdualDamage helper" => {
             return crate::body::update_subdual_damage_helper(list, ctx, at.object, at.module)
         }

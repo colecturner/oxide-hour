@@ -24,12 +24,22 @@ use std::io;
 
 use super::Message;
 use crate::command_list::{MessageArgument, MSG_CLEAR_GAME_DATA, MSG_LOGIC_CRC};
+use crate::module::{Helper, ModuleKind};
 use crate::object::{NewObjectContext, ObjectList};
+use crate::update::{Phase, UpdateRef};
 
 /// `MSG_SET_LOGICAL_RETALIATION_MODE`.
 const MSG_SET_LOGICAL_RETALIATION_MODE: i32 = 1097;
 /// `MSG_MESSAGE`, the client-only text caption.
 const MSG_MESSAGE: i32 = 1091;
+/// `MSG_DO_CHEER`, the multiplayer `MSG_META_ALL_CHEER` hotkey's order.
+const MSG_DO_CHEER: i32 = 1077;
+/// `MSG_CLEAR_INGAME_POPUP_MESSAGE`, sent when a script's popup closes.
+const MSG_CLEAR_INGAME_POPUP_MESSAGE: i32 = 1088;
+/// `MSG_SET_REPLAY_CAMERA`, the camera a skirmish records for its replay.
+const MSG_SET_REPLAY_CAMERA: i32 = crate::command_list::MSG_SET_REPLAY_CAMERA;
+/// `MODELCONDITION_SPECIAL_CHEERING`'s timeout: `LOGICFRAMES_PER_SECOND * 3`.
+const CHEER_FRAMES: u32 = 90;
 
 /// The CRC values and comparison state of one playback, mirroring
 /// `CRCInfo` plus the crash detail retail logs.
@@ -355,12 +365,31 @@ fn handle_retaliation(ctx: &mut NewObjectContext<'_>, msg: &Message) -> io::Resu
 
 /// Handle `msg` if its type belongs here.
 pub fn handle(
-    _list: &mut ObjectList,
+    list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     msg: &Message,
-    _group: &mut Option<u32>,
+    group: &mut Option<u32>,
 ) -> io::Result<bool> {
     match msg.kind {
+        // `AIGroup::groupCheer` (`AIGroup.cpp:2775-2786`): every member,
+        // in the group's order, cheers for three seconds.
+        MSG_DO_CHEER => {
+            if let Some(id) = *group {
+                for object in list.ai_group_members(id) {
+                    set_special_model_condition_state(
+                        list,
+                        ctx.frame,
+                        object,
+                        crate::art::condition_bit("SPECIAL_CHEERING"),
+                        CHEER_FRAMES,
+                    );
+                }
+            }
+            Ok(true)
+        }
+        // Both only reach the client (`TheInGameUI->clearPopupMessageData`
+        // and, in playback, the tactical view); logic does nothing.
+        MSG_CLEAR_INGAME_POPUP_MESSAGE | MSG_SET_REPLAY_CAMERA => Ok(true),
         MSG_LOGIC_CRC => {
             handle_crc_message(ctx, msg)?;
             Ok(true)
@@ -382,6 +411,42 @@ pub fn handle(
         )),
         _ => Ok(false),
     }
+}
+
+/// `Object::setSpecialModelConditionState`: the special conditions are
+/// cleared, `set` is set, and the object's `ObjectSMCHelper` sleeps until
+/// `frames` (at least one) from now, when its update clears them again
+/// ([`clear_special_model_condition_states`]). `ObjectHelper::sleepUntil`
+/// does nothing for a destroyed object.
+pub(crate) fn set_special_model_condition_state(
+    list: &mut ObjectList,
+    now: u32,
+    object: usize,
+    set: u128,
+    frames: u32,
+) {
+    clear_special_model_condition_states(list, object);
+    list.objects[object].module_conditions |= set;
+    let frames = frames.max(1);
+    if list.objects[object].status & crate::object::OBJECT_STATUS_DESTROYED != 0 {
+        return;
+    }
+    let Some(module) = list.objects[object]
+        .modules
+        .iter()
+        .position(|m| m.kind == ModuleKind::Helper(Helper::SpecialModelCondition))
+    else {
+        return;
+    };
+    let at = UpdateRef { object, module };
+    list.sleepy_updates
+        .set_wake_frame(&mut list.objects, at, now, frames, Phase::Normal);
+}
+
+/// `Object::clearSpecialModelConditionStates`: only `SPECIAL_CHEERING` is
+/// special. `m_smcUntil` is the helper's own wake frame in the port.
+pub(crate) fn clear_special_model_condition_states(list: &mut ObjectList, object: usize) {
+    list.objects[object].module_conditions &= !crate::art::condition_bit("SPECIAL_CHEERING");
 }
 
 #[cfg(test)]

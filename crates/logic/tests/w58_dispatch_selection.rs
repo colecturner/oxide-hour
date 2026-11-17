@@ -737,3 +737,59 @@ fn a_new_game_or_reset_starts_with_empty_selection_and_squads() {
         assert!(fresh.selections.current(1).unwrap().is_empty());
     });
 }
+
+/// `MSG_DO_CHEER` (the multiplayer cheer hotkey): `AIGroup::groupCheer`
+/// gives every selected unit `SPECIAL_CHEERING` for three seconds through
+/// `Object::setSpecialModelConditionState`, and the object's
+/// `ObjectSMCHelper` clears it when it wakes (`AIGroup.cpp:2775-2786`,
+/// `Object.cpp:1358-1378`, `ObjectSMCHelper.cpp:44-52`).
+#[test]
+fn cheer_sets_the_special_condition_until_the_helper_clears_it() {
+    use iron_dunes_logic::art::condition_bit;
+    use iron_dunes_logic::frame::update_frame;
+    with_game(|list, ctx, team, _| {
+        let first = spawn(list, ctx, b"Rifleman", team, [0.0; 3]);
+        let second = spawn(list, ctx, b"Rifleman", team, [10.0, 0.0, 0.0]);
+        let other = spawn(list, ctx, b"Rifleman", team, [20.0, 0.0, 0.0]);
+        update_frame(list, ctx, None).unwrap();
+        select(list, ctx, 1, true, &[first, second]);
+        let cheering = condition_bit("SPECIAL_CHEERING");
+        let start = ctx.frame;
+        run(list, ctx, &GameMessage::new(1077, 1));
+        for object in [first, second] {
+            assert_ne!(list.objects[object].module_conditions & cheering, 0);
+        }
+        assert_eq!(list.objects[other].module_conditions & cheering, 0);
+        loop {
+            let frame = ctx.frame;
+            update_frame(list, ctx, None).unwrap();
+            let set = list.objects[first].module_conditions & cheering != 0;
+            assert_eq!(set, frame < start + 90, "frame {frame}");
+            assert_eq!(list.objects[second].module_conditions & cheering != 0, set);
+            if !set {
+                break;
+            }
+        }
+    });
+}
+
+/// The dispatcher's switch has no default case: a message type it does
+/// not handle (a hack type only the client converts, a debug type the
+/// release build leaves out) passes and does nothing, as do the
+/// client-only popup and replay camera types. Only `MSG_NEW_GAME` and
+/// `MSG_EXECUTE_RAILED_TRANSPORT`, cases the port lacks, still stop.
+#[test]
+fn types_without_a_logic_case_pass_and_unported_cases_stop() {
+    with_game(|list, ctx, team, _| {
+        let unit = spawn(list, ctx, b"Rifleman", team, [0.0; 3]);
+        select(list, ctx, 1, true, &[unit]);
+        for kind in [1080, 1081, 1085, 1088, 1092, 1901, 1903] {
+            run(list, ctx, &GameMessage::new(kind, 1));
+        }
+        // `MSG_NEW_GAME` and `MSG_EXECUTE_RAILED_TRANSPORT`.
+        for kind in [28, 1055] {
+            let error = dispatch(list, ctx, &GameMessage::new(kind, 1)).unwrap_err();
+            assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
+        }
+    });
+}

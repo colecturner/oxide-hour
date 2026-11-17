@@ -62,6 +62,10 @@ pub fn process_network_command_list(
     Ok(())
 }
 
+/// `MSG_NEW_GAME` and `MSG_EXECUTE_RAILED_TRANSPORT`: the release
+/// dispatcher's cases the port does not have.
+const UNPORTED_CASES: [i32; 2] = [crate::command_list::MSG_NEW_GAME, 1055];
+
 /// `logicMessageDispatcher` for one message.
 pub fn dispatch(
     list: &mut ObjectList,
@@ -73,7 +77,18 @@ pub fn dispatch(
         || orders::handle(list, ctx, msg, &mut group)?
         || economy::handle(list, ctx, msg, &mut group)?
         || misc::handle(list, ctx, msg, &mut group)?;
-    if !handled {
+    // The switch has no default: a type it has no case for (a debug type
+    // the release build leaves out, `MSG_DO_SURRENDER` without
+    // `ALLOW_SURRENDER`, a hack type only the client converts) passes
+    // through the prologue and epilogue and does nothing. Only the cases
+    // retail has and the port lacks stop: `MSG_NEW_GAME`, which the
+    // client sends to its own logic and never travels in a network or
+    // replay command list, and `MSG_EXECUTE_RAILED_TRANSPORT`, whose
+    // `privateExecuteRailedTransport` asks the RailedTransportDock, which
+    // is not kept. (The meta path build markers are client-local too,
+    // "never sent over the network"; their case only sets the
+    // dispatcher's static build plan flag.)
+    if !handled && UNPORTED_CASES.contains(&msg.kind) {
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
             format!("game message type {} is not ported", msg.kind),

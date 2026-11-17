@@ -194,12 +194,10 @@ fn misc_handlers_are_explicit() {
         assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
         assert!(error.to_string().contains("clearGameData"));
 
-        // Through the real dispatch entry point, an unknown type still stops
-        // explicitly.
+        // Through the real dispatch entry point, a type the release switch
+        // has no case for does nothing: the switch has no default.
         let message = GameMessage::new(4242, 0);
-        let error = dispatch::dispatch(list, ctx, &message).unwrap_err();
-        assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
-        assert!(error.to_string().contains("4242"));
+        dispatch::dispatch(list, ctx, &message).unwrap();
     });
 }
 
