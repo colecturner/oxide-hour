@@ -180,7 +180,7 @@ fn frame_extras(
         decals.extend(crate::decals::scorch_decal(
             &effects.scorches,
             terrain.height_map,
-            shade,
+            crate::decals::scorch_shade(terrain.height_map),
             effects.scorch_texture.flatten(),
         ));
         for track in effects.tracks.values().chain(&effects.fading_tracks) {

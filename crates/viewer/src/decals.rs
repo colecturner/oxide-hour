@@ -69,6 +69,34 @@ pub fn terrain_shade(map: &WorldHeightMap) -> [f32; 3] {
     [16, 8, 0].map(|shift| ((packed >> shift) & 0xFF) as f32 / 255.0)
 }
 
+/// The colour the scorch buffer shades its vertices with, from the first
+/// terrain light. EA's `BaseHeightMapRenderObjClass::updateScorches` takes
+/// ambient plus half the diffuse per channel, times 255, and packs it
+/// unclamped (`REAL_TO_INT(shadeB) | REAL_TO_INT(shadeG) << 8 | ...`), so
+/// on a map whose light passes 255 a channel carries into its neighbour's
+/// bits and the scorches turn blue (ShockWave's Homeland Alliance: brown
+/// light packs to `[57, 40, 232]`). The port deviates on purpose and
+/// follows the community build's `W3DScorch::updateScorches` (the
+/// screenshot oracle, or8 0x474ad0): `(ambient + diffuse) * 0.5`, each
+/// channel clamped to [0, 1] before packing. A client-only fix of a
+/// visible retail bug; the logic never reads it.
+pub fn scorch_shade(map: &WorldHeightMap) -> [f32; 3] {
+    let Some(l) = map.lighting.as_ref() else {
+        return [1.0; 3];
+    };
+    let t = &l.terrain_lighting[time_index(l.time_of_day)][0];
+    scorch_shade_of(t.ambient, t.diffuse)
+}
+
+/// [`scorch_shade`] of one light: each channel `(a + d) * 0.5` clamped to
+/// [0, 1], then packed to a byte (truncated) and back.
+fn scorch_shade_of(ambient: [f32; 3], diffuse: [f32; 3]) -> [f32; 3] {
+    std::array::from_fn(|i| {
+        let c = ((ambient[i] + diffuse[i]) * 0.5).clamp(0.0, 1.0);
+        f32::from((c * 255.0) as u8) / 255.0
+    })
+}
+
 fn time_index(time_of_day: i32) -> usize {
     usize::try_from(time_of_day - 1).unwrap_or(1).min(3)
 }
@@ -510,6 +538,29 @@ pub fn water_alpha_limit(look: &WaterLook) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    /// ShockWave Homeland Alliance's first terrain light at its time of
+    /// day: EA's unclamped packing makes it blue, the clamp keeps it the
+    /// light's own warm brown.
+    #[test]
+    fn an_overflowing_light_shades_scorches_brown_not_blue() {
+        let (ambient, diffuse) = (
+            [0.7254902, 0.6901961, 0.5568628],
+            [1.0, 0.9411765, 0.7058824],
+        );
+        let byte = |i: usize| ((ambient[i] + diffuse[i] / 2.0) * 255.0) as i32;
+        let packed = byte(2) | (byte(1) << 8) | (byte(0) << 16);
+        let ea = [16, 8, 0].map(|shift| (packed >> shift) & 0xFF);
+        assert_eq!(ea, [57, 40, 232], "EA's packing overflows to blue");
+        let c = super::scorch_shade_of(ambient, diffuse).map(|v| (v * 255.0).round() as i32);
+        assert_eq!(c, [220, 208, 161]);
+        assert!(
+            c[0] > c[1] && c[1] > c[2],
+            "brown: red over green over blue"
+        );
+        // A light past 1 in every channel saturates to white.
+        assert_eq!(super::scorch_shade_of([1.0; 3], [1.5; 3]), [1.0; 3]);
+    }
+
     use super::*;
 
     fn flat(p: [f32; 3]) -> Ground {
