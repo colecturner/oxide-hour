@@ -17,6 +17,7 @@ Usage:
   iron-dunes-tools ini-crc <game dir> [base game dir]
   iron-dunes-tools object-coverage <game dir> [base game dir]
   iron-dunes-tools replay <replay.rep> [--crc-dump <dir>] [--rng-log <file>] [--until <frame>]
+      [--save-at <frame>:<file>] [--resume-from <file>]
   iron-dunes-tools lan-selftest [frames] [--perturb <peer 0|1> <frame>] [--surrender <peer 0|1> <frame>] [--replays <dir>]
   iron-dunes-tools desync-diff <reportA> <reportB>
   iron-dunes-tools lan-soak [--peers 2-8] [--computers <n>] [--frames <n>]
@@ -242,6 +243,26 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             .ok_or("--until needs a frame number")?
                             .parse::<u32>()?;
                         frames = Some(until.saturating_add(1));
+                    }
+                    // A checkpoint: write the logic snapshot before frame
+                    // FRAME runs, and stop there unless `--until` follows.
+                    Some("--save-at") => {
+                        index += 1;
+                        let spec = args
+                            .get(index)
+                            .and_then(|value| value.to_str())
+                            .ok_or("--save-at needs FRAME:FILE")?;
+                        let (frame, _) =
+                            spec.split_once(':').ok_or("--save-at needs FRAME:FILE")?;
+                        frames = Some(frame.parse::<u32>()?.saturating_add(1));
+                        std::env::set_var("IRON_DUNES_REPLAY_SAVE_AT", spec);
+                    }
+                    // Carry on from a checkpoint `--save-at` wrote for this
+                    // replay, with the usual CRC, dump and trace options.
+                    Some("--resume-from") => {
+                        index += 1;
+                        let file = args.get(index).ok_or("--resume-from needs a file")?;
+                        std::env::set_var("IRON_DUNES_REPLAY_LOAD", file);
                     }
                     _ => return Err(USAGE.into()),
                 }

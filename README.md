@@ -126,6 +126,20 @@ A small diagnostic tool is included; run it with no arguments for usage:
 cargo run -p iron-dunes-tools
 ```
 
+A divergence hunt late in a long replay need not replay the whole game each
+time. Save a checkpoint once, then rerun only the window from it with the
+usual `--crc-dump`, `--until`, `IRON_DUNES_REPLAY_*` and trace options:
+
+```sh
+iron-dunes-tools replay game.rep --save-at 70000:target/tmp/game-70000.sav
+iron-dunes-tools replay game.rep --resume-from target/tmp/game-70000.sav \
+  --crc-dump target/tmp/dump --until 70720
+```
+
+A checkpoint is the logic snapshot, loaded into a freshly started game of
+the same replay. Trust it only for a replay that `tools/save_roundtrip.sh`
+round-trips cleanly at nearby frames.
+
 Regenerating the reference fixtures (`tools/generate_*.py`) needs Python 3
 and a C++ compiler; C++ is used only at development time and is not linked
 into the port.
