@@ -1467,11 +1467,17 @@ impl ConnectionCore {
         if !command_requires_ack(msg) {
             return;
         }
-        if msg.command_type() == NetCommandType::PlayerLeave {
+        let leave = msg.command_type() == NetCommandType::PlayerLeave;
+        if leave {
             routed |= sent & !bit(router);
         }
         if routed != 0 && router_live {
             self.hedge_through_router(msg, routed);
+        }
+        // Our own leave: everything still unacked goes through the router
+        // too, as our last frames must reach everyone before we go.
+        if leave && msg.player_id == self.local_slot {
+            self.hedge_unacked(true);
         }
     }
 
@@ -1493,7 +1499,10 @@ impl ConnectionCore {
         if !connection.widen_relay(msg.id, local, mask) {
             connection.send_net_command_msg(msg, mask, &mut self.ids);
         }
-        match self.pending_commands.find_message_by_id(msg.id, local as u8) {
+        match self
+            .pending_commands
+            .find_message_by_id(msg.id, local as u8)
+        {
             Some(index) => {
                 if let Some(node) = self.pending_commands.get_mut(index) {
                     node.relay |= mask;
@@ -1501,8 +1510,13 @@ impl ConnectionCore {
                 }
             }
             None => {
-                if self.pending_commands.add_message_with_relay(msg.clone(), mask) {
-                    if let Some(index) = self.pending_commands.find_message_by_id(msg.id, local as u8)
+                if self
+                    .pending_commands
+                    .add_message_with_relay(msg.clone(), mask)
+                {
+                    if let Some(index) = self
+                        .pending_commands
+                        .find_message_by_id(msg.id, local as u8)
                     {
                         if let Some(node) = self.pending_commands.get_mut(index) {
                             node.time_last_sent = now;
@@ -1559,9 +1573,7 @@ impl ConnectionCore {
                 {
                     continue;
                 }
-                let entry = unacked
-                    .entry(msg.id)
-                    .or_insert_with(|| (msg.clone(), 0, 0));
+                let entry = unacked.entry(msg.id).or_insert_with(|| (msg.clone(), 0, 0));
                 entry.1 |= bit(slot);
                 if all || now.wrapping_sub(node.time_first_sent) > after {
                     entry.2 |= bit(slot);
@@ -1581,9 +1593,7 @@ impl ConnectionCore {
                     }
                     self.hedge_through_router(&msg, mask);
                 }
-                Some((relay, hedged_at))
-                    if now.wrapping_sub(hedged_at) > MESH_HEDGE_RETRY_MS =>
-                {
+                Some((relay, hedged_at)) if now.wrapping_sub(hedged_at) > MESH_HEDGE_RETRY_MS => {
                     self.hedge_through_router(&msg, relay | mask);
                 }
                 _ => {}
@@ -3559,7 +3569,9 @@ mod tests {
     }
 
     fn frame_info(cm: &mut ConnectionManager, frame: u32) -> SharedCommand {
-        let mut msg = cm.core.local_msg(NetCommandBody::FrameInfo { command_count: 0 });
+        let mut msg = cm
+            .core
+            .local_msg(NetCommandBody::FrameInfo { command_count: 0 });
         msg.execution_frame = frame;
         msg.shared()
     }
@@ -3574,7 +3586,11 @@ mod tests {
         // (retail's mask: every slot but ours, the router skips the rest)
         assert_eq!(queued(&star, 0, msg.id), Some(!bit(2)));
         assert_eq!(queued(&star, 1, msg.id), None);
-        assert!(star.core.pending_commands.find_message_by_id(msg.id, 2).is_some());
+        assert!(star
+            .core
+            .pending_commands
+            .find_message_by_id(msg.id, 2)
+            .is_some());
 
         // The mesh: a copy to each, for that peer alone, and nothing
         // pending at the router.
@@ -3583,7 +3599,11 @@ mod tests {
         mesh.core.send_local_command(&msg, !bit(2));
         assert_eq!(queued(&mesh, 0, msg.id), Some(bit(0)));
         assert_eq!(queued(&mesh, 1, msg.id), Some(bit(1)));
-        assert!(mesh.core.pending_commands.find_message_by_id(msg.id, 2).is_none());
+        assert!(mesh
+            .core
+            .pending_commands
+            .find_message_by_id(msg.id, 2)
+            .is_none());
 
         // Retail never plays the mesh.
         let mut retail = ConnectionManager::new(NetworkTiming::RETAIL);
@@ -3599,16 +3619,27 @@ mod tests {
         cm.core.send_local_command(&msg, !bit(2));
         // Slot 1's copy went out 10 s ago and is still unacked; the
         // router's has been acked.
-        for node in cm.core.connections[1].as_mut().unwrap().queue_mut().iter_mut() {
+        for node in cm.core.connections[1]
+            .as_mut()
+            .unwrap()
+            .queue_mut()
+            .iter_mut()
+        {
             node.time_first_sent = 0;
             node.time_last_sent = 0;
         }
-        cm.core.connections[0].as_mut().unwrap().process_ack(msg.id, 2, 10_000);
+        cm.core.connections[0]
+            .as_mut()
+            .unwrap()
+            .process_ack(msg.id, 2, 10_000);
         cm.core.hedge_direct_commands();
         // A new copy for the router to pass to slot 1, pending its stage 2.
         assert_eq!(queued(&cm, 0, msg.id), Some(bit(1)));
         let pending = cm.core.pending_commands.find_message_by_id(msg.id, 2);
-        assert_eq!(pending.map(|i| cm.core.pending_commands.get(i).unwrap().relay), Some(bit(1)));
+        assert_eq!(
+            pending.map(|i| cm.core.pending_commands.get(i).unwrap().relay),
+            Some(bit(1))
+        );
         // Hedged once: the next update sends nothing more.
         cm.core.hedge_direct_commands();
         assert_eq!(queued(&cm, 0, msg.id), Some(bit(1)));
@@ -3618,7 +3649,11 @@ mod tests {
         let mut ack = NetCommandMsg::ack_for(NetCommandType::AckBoth, &msg).unwrap();
         ack.player_id = 0;
         cm.core.process_ack(&ack);
-        assert!(cm.core.pending_commands.find_message_by_id(msg.id, 2).is_none());
+        assert!(cm
+            .core
+            .pending_commands
+            .find_message_by_id(msg.id, 2)
+            .is_none());
         assert_eq!(queued(&cm, 1, msg.id), None);
         assert_eq!(queued(&cm, 0, msg.id), None);
     }
@@ -3628,7 +3663,12 @@ mod tests {
         let mut cm = mesh_peer(true);
         let msg = frame_info(&mut cm, 40);
         cm.core.send_local_command(&msg, !bit(2));
-        for node in cm.core.connections[1].as_mut().unwrap().queue_mut().iter_mut() {
+        for node in cm.core.connections[1]
+            .as_mut()
+            .unwrap()
+            .queue_mut()
+            .iter_mut()
+        {
             node.time_first_sent = 0;
             node.time_last_sent = 0;
         }
@@ -3668,13 +3708,19 @@ mod tests {
         // One copy to the router, for it and slot 1.
         assert_eq!(queued(&cm, 0, msg.id), Some(bit(0) | bit(1)));
         // A leave goes both ways at once.
-        let mut leave = cm.core.local_msg(NetCommandBody::PlayerLeave { leaving_player_id: 2 });
+        let mut leave = cm.core.local_msg(NetCommandBody::PlayerLeave {
+            leaving_player_id: 2,
+        });
         leave.execution_frame = 50;
         let leave = leave.shared();
         cm.core.send_local_command(&leave, !bit(2));
         assert_eq!(queued(&cm, 1, leave.id), Some(bit(1)));
         assert_eq!(queued(&cm, 0, leave.id), Some(bit(0) | bit(1)));
-        assert!(cm.core.pending_commands.find_message_by_id(leave.id, 2).is_some());
+        assert!(cm
+            .core
+            .pending_commands
+            .find_message_by_id(leave.id, 2)
+            .is_some());
     }
 
     #[test]

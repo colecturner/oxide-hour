@@ -363,6 +363,10 @@ pub fn run_soak(paths: &InstallPaths, soak: &SoakOptions) -> io::Result<SoakResu
                 .filter(|&(s, _, _)| s == slot)
                 .map(|(_, f, d)| (f, d));
             let rejoin_after = soak.rejoin_after;
+            let leave = soak
+                .leave
+                .filter(|&(s, _, _)| s == slot)
+                .map(|(_, f, m)| (f, m));
             let start = LanGameStart {
                 game: game.clone(),
                 options: Vec::new(),
@@ -382,6 +386,7 @@ pub fn run_soak(paths: &InstallPaths, soak: &SoakOptions) -> io::Result<SoakResu
                         kill_at,
                         hiccup,
                         rejoin: false,
+                        leave,
                     };
                     let first = play(&paths, &start, &options, schedule, &watch);
                     let peer = match (kill_at, first) {
@@ -403,6 +408,7 @@ pub fn run_soak(paths: &InstallPaths, soak: &SoakOptions) -> io::Result<SoakResu
                                         kill_at: None,
                                         hiccup: None,
                                         rejoin: true,
+                                        leave: None,
                                     };
                                     play(&paths, &start, &options, schedule, &watch)
                                 })?
@@ -460,6 +466,8 @@ struct Schedule {
     kill_at: Option<u32>,
     hiccup: Option<(u32, Duration)>,
     rejoin: bool,
+    /// Leave the game on this frame, this way.
+    leave: Option<(u32, crate::lan_game::LeaveMode)>,
 }
 
 /// What a peer reports to the watchdog and the other peers, and hears
@@ -550,7 +558,9 @@ fn play(
         kill_at,
         hiccup,
         rejoin,
+        leave,
     } = schedule;
+    let mut left = false;
     let mut bot = crate::bot::Bot::new(crate::bot::BotConfig::default());
     // A diagnostic: `IRON_DUNES_SOAK_EVENTS=1` prints this peer's network
     // events (all but the disconnect screen's per-update countdown) with
@@ -624,6 +634,16 @@ fn play(
             let _ = at;
             std::thread::sleep(length);
         }
+        if let Some((_, mode)) = leave.filter(|&(at, _)| now >= at) {
+            match mode {
+                crate::lan_game::LeaveMode::Quit => return Ok(false),
+                crate::lan_game::LeaveMode::Exit if !left => {
+                    crate::lan_game::exit_game(frame.live);
+                    left = true;
+                }
+                crate::lan_game::LeaveMode::Exit => {}
+            }
+        }
         if now >= frames {
             // Hold here, servicing the network, until every peer has got
             // this far, and only then quit. A peer quitting as soon as it
@@ -636,7 +656,9 @@ fn play(
             frame.hold = !watch.all_at(frames);
             return Ok(frame.hold);
         }
-        bot.think(frame.live)?;
+        if !left {
+            bot.think(frame.live)?;
+        }
         Ok(true)
     };
     if rejoin {
@@ -669,7 +691,15 @@ fn verdict(soak: &SoakOptions, peers: &[SoakPeer]) -> Vec<String> {
                 peer.slot
             ));
         }
-        if s.frames_run < soak.frames {
+        let leaver = soak.leave.filter(|&(p, _, _)| p == peer.slot);
+        if let Some((_, at, _)) = leaver {
+            if s.frames_run < at {
+                problems.push(format!(
+                    "peer {}: ran {} frames, left at {at}",
+                    peer.slot, s.frames_run
+                ));
+            }
+        } else if s.frames_run < soak.frames {
             problems.push(format!(
                 "peer {}: ran {} of {} frames",
                 peer.slot, s.frames_run, soak.frames
@@ -679,8 +709,10 @@ fn verdict(soak: &SoakOptions, peers: &[SoakPeer]) -> Vec<String> {
     // Every peer must agree on the CRCs and commands of every frame they
     // all ran. A recovered desync is followed by the host's state, so
     // compare only from the last recovery on.
+    // (A leaver is compared over the frames it ran.)
     let common = peers
         .iter()
+        .filter(|p| soak.leave.is_none_or(|(l, _, _)| l != p.slot))
         .map(|p| p.summary.frames_run)
         .min()
         .unwrap_or(0);
@@ -689,29 +721,40 @@ fn verdict(soak: &SoakOptions, peers: &[SoakPeer]) -> Vec<String> {
         .flat_map(|p| p.summary.desyncs.iter().map(|d| d.frame))
         .max()
         .map_or(0, |f| f + 1);
-    let crcs = |s: &LanGameSummary| -> Vec<(u32, u32)> {
+    let crcs = |s: &LanGameSummary, upto: u32| -> Vec<(u32, u32)> {
         s.crc_history
             .iter()
             .copied()
-            .filter(|&(f, _)| f >= since && f < common)
+            .filter(|&(f, _)| f >= since && f < upto)
             .collect()
     };
-    let commands = |s: &LanGameSummary| -> Vec<_> {
+    let commands = |s: &LanGameSummary, upto: u32| -> Vec<_> {
         s.executed
             .iter()
-            .filter(|(f, _)| *f >= since && *f < common)
+            .filter(|(f, _)| *f >= since && *f < upto)
             .cloned()
             .collect()
     };
     if let Some(first) = peers.first() {
         for peer in &peers[1..] {
-            if crcs(&peer.summary) != crcs(&first.summary) {
+            // A leaver's game runs on alone once its leave executes.
+            let left_at = |slot: usize| {
+                soak.leave
+                    .filter(|&(p, _, _)| p == slot)
+                    .map_or(u32::MAX, |(_, at, _)| at)
+            };
+            let upto = common
+                .min(peer.summary.frames_run)
+                .min(first.summary.frames_run)
+                .min(left_at(peer.slot))
+                .min(left_at(first.slot));
+            if crcs(&peer.summary, upto) != crcs(&first.summary, upto) {
                 problems.push(format!(
                     "peer {}: CRCs differ from peer {}",
                     peer.slot, first.slot
                 ));
             }
-            if commands(&peer.summary) != commands(&first.summary) {
+            if commands(&peer.summary, upto) != commands(&first.summary, upto) {
                 problems.push(format!(
                     "peer {}: executed commands differ from peer {}",
                     peer.slot, first.slot

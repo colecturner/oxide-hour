@@ -2,7 +2,8 @@
 # The LAN soak matrix: lan-soak for each peer count (2, 3, 4, 8) and link
 # (lan, vpn, bad), each without and with a peer killed at a third of the game
 # (it rejoins 3 s later), plus ShockWave runs when IRON_DUNES_SW_DIR names a
-# ShockWave directory.
+# ShockWave directory, and rows where one pair of peers cannot reach each
+# other straight.
 #
 #   tools/lan_soak_matrix.sh OUT_DIR [FRAMES] [PARALLEL]
 #
@@ -45,6 +46,12 @@ if [ -n "${IRON_DUNES_SW_DIR:-}" ]; then
   runs+=("sw-p2-vpn|--peers 2 --profile vpn --mod-dir $IRON_DUNES_SW_DIR")
   runs+=("sw-p4-bad-kill|--peers 4 --profile bad --kill 1@$KILL --mod-dir $IRON_DUNES_SW_DIR")
 fi
+# Asymmetric reachability (Enhanced mesh): one peer's packets to another are
+# dropped from 20 s on, so that pair must go through the packet router; with
+# the router killed besides, and with the blocked sender quitting.
+runs+=("p3-lan-blocked|--peers 3 --profile lan --block 2>1@20")
+runs+=("p4-vpn-blocked-killrouter|--peers 4 --profile vpn --block 2>3@20 --kill 0@$KILL")
+runs+=("p3-lan-blocked-quit|--peers 3 --profile lan --block 2>1@20 --leave 2@$((FRAMES / 2)):quit")
 
 base=${IRON_DUNES_SOAK_IP_BASE:-70}
 seed=70
