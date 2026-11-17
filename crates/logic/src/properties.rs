@@ -726,7 +726,7 @@ pub fn clear_disabled(
 /// `OverlordContain` and `RiderChangeContain` override it to their first
 /// rider and `HelixContain` to its portable structure. A garrison,
 /// transport or internet center therefore has no rider here.
-fn first_contained_rider(
+pub(crate) fn first_contained_rider(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     index: usize,

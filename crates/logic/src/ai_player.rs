@@ -1753,6 +1753,22 @@ pub(crate) fn ai_idle_from(
     if crate::ai::jet::intercept_command(list, ctx, object, module, command, source)? {
         return Ok(());
     }
+    // `ChinookAIUpdate::privateIdle` first idles its contain's
+    // `friend_getRider` (an Overlord-style container's first rider, a
+    // Helix's portable structure), then extends `SupplyTruckAIUpdate`'s and
+    // `AIUpdateInterface`'s, whose contain loop idles that rider again
+    // (`ChinookAIUpdate.cpp:1403-1421`).
+    let chinook = match &list.objects[object].modules[module].state {
+        ModuleState::Ai(state) => state.chinook.is_some(),
+        _ => false,
+    };
+    if chinook {
+        if let Some(rider) = crate::properties::first_contained_rider(list, ctx, object) {
+            if crate::pathfind::ai_module(list, rider).is_some() {
+                ai_idle_from(list, ctx, rider, source)?;
+            }
+        }
+    }
     // `privateIdle` leaves a projectile alone.
     if crate::game_logic::is_kind_of(
         &ctx.things.templates[list.objects[object].template],
