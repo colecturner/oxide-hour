@@ -205,6 +205,9 @@ struct Tracked {
     /// `TransitionDamageFX` started.
     damage: u8,
     damage_systems: [Vec<u32>; 4],
+    /// What `ActiveBody::updateBodyParticleSystems` last saw, and the
+    /// systems it made (`m_particleSystems`).
+    body: BodyEval,
     /// The weapon set and the frame its weapons were made.
     weapon_set: (Option<usize>, u32),
     /// Each tank draw's left and right tread debris systems, made with
@@ -222,6 +225,116 @@ struct Tracked {
     exhaust: (Option<u32>, bool),
     /// The superweapons' own client calls already made for this object.
     superweapon: SuperweaponSeen,
+}
+
+/// The state `ActiveBody`'s calls to `updateBodyParticleSystems` follow,
+/// as last seen, and the systems the last call made.
+#[derive(Debug, Clone, Default)]
+struct BodyEval {
+    /// The body's damage state.
+    damage: u8,
+    /// `OBJECT_STATUS_AFLAME` (`setAflame`).
+    aflame: bool,
+    /// `OBJECT_STATUS_UNDER_CONSTRUCTION`.
+    under_construction: bool,
+    /// A `StructureCollapseUpdate` or `StructureToppleUpdate` done.
+    collapsed: bool,
+    systems: Vec<u32>,
+}
+
+/// `GameData`'s `AutoFireParticle*`, `AutoSmokeParticle*` and
+/// `AutoAflameParticle*`: a bone prefix, a system and the most systems
+/// for each.
+#[derive(Debug, Clone, Default)]
+pub struct BodyAutoSystems {
+    /// Fire small, medium and large, then smoke small, medium and large.
+    pub slots: [(Vec<u8>, Vec<u8>, i32); 6],
+    pub aflame: (Vec<u8>, Vec<u8>, i32),
+}
+
+impl BodyAutoSystems {
+    pub fn of(g: &iron_dunes_data::global_data::GlobalData) -> Self {
+        let slot = |p: &Vec<u8>, s: &Vec<u8>, m: i32| (p.clone(), s.clone(), m);
+        Self {
+            slots: [
+                slot(
+                    &g.auto_fire_particle_small_prefix,
+                    &g.auto_fire_particle_small_system,
+                    g.auto_fire_particle_small_max,
+                ),
+                slot(
+                    &g.auto_fire_particle_medium_prefix,
+                    &g.auto_fire_particle_medium_system,
+                    g.auto_fire_particle_medium_max,
+                ),
+                slot(
+                    &g.auto_fire_particle_large_prefix,
+                    &g.auto_fire_particle_large_system,
+                    g.auto_fire_particle_large_max,
+                ),
+                slot(
+                    &g.auto_smoke_particle_small_prefix,
+                    &g.auto_smoke_particle_small_system,
+                    g.auto_smoke_particle_small_max,
+                ),
+                slot(
+                    &g.auto_smoke_particle_medium_prefix,
+                    &g.auto_smoke_particle_medium_system,
+                    g.auto_smoke_particle_medium_max,
+                ),
+                slot(
+                    &g.auto_smoke_particle_large_prefix,
+                    &g.auto_smoke_particle_large_system,
+                    g.auto_smoke_particle_large_max,
+                ),
+            ],
+            aflame: slot(
+                &g.auto_aflame_particle_prefix,
+                &g.auto_aflame_particle_system,
+                g.auto_aflame_particle_max,
+            ),
+        }
+    }
+}
+
+/// `TheDamageFXStore` from `Data\INI\DamageFX.ini`, keyed as the
+/// logic's data: the names through a copy of its name keys, the lists
+/// through its FX lists.
+fn load_damage_fxs(
+    fs: &mut FileSystem,
+    ctx: &NewObjectContext<'_>,
+) -> iron_dunes_data::damage_fx::DamageFxStore {
+    use iron_dunes_formats::ini::{Ini, LoadType};
+    let mut store = iron_dunes_data::damage_fx::DamageFxStore::default();
+    let mut name_keys = ctx.name_keys.clone();
+    for name in [
+        &b"Data\\INI\\Default\\DamageFX.ini"[..],
+        b"Data\\INI\\DamageFX.ini",
+    ] {
+        let mut bytes = Vec::new();
+        if !matches!(fs.copy(name, &mut bytes), Ok(Some(_))) {
+            continue;
+        }
+        let mut ini = Ini::new(&bytes, LoadType::Overwrite, None);
+        let _ = ini.parse_blocks(|block, ini| match block {
+            b"DamageFX" => iron_dunes_data::damage_fx::parse_definition(
+                ini,
+                &mut store,
+                ctx.fx_lists,
+                &mut name_keys,
+            ),
+            _ => Ok(()),
+        });
+    }
+    store
+}
+
+/// `ActiveBody::createParticleSystems`' `MAX_BONES`.
+const BODY_MAX_BONES: usize = 16;
+
+/// `OBJECT_STATUS_AFLAME`.
+fn aflame_bit() -> u128 {
+    iron_dunes_logic::death::status_bit("AFLAME")
 }
 
 /// What [`superweapon_effects`] has played for an object.
@@ -310,6 +423,14 @@ pub struct Effects {
     /// The `ViewShake`s played (where and their `CameraShakeType`), when
     /// a view takes them.
     pub shakes: Option<Vec<([f32; 3], usize)>>,
+    /// `GameData`'s automatic body fire and smoke, once a caller hands
+    /// them over (none: no automatic body systems).
+    pub body_auto: Option<BodyAutoSystems>,
+    /// `TheDamageFXStore`, read once the logic's name keys are at hand.
+    damage_fxs: Option<iron_dunes_data::damage_fx::DamageFxStore>,
+    /// Each body's damage FX throttle: `m_lastDamageFXDone` and
+    /// `m_nextDamageFXTime`.
+    damage_fx_throttle: HashMap<ObjectId, (usize, u32)>,
 }
 
 impl Effects {
@@ -348,6 +469,9 @@ impl Effects {
             pending_states: std::collections::BTreeSet::new(),
             uplinks: HashMap::new(),
             shakes: None,
+            body_auto: None,
+            damage_fxs: None,
+            damage_fx_throttle: HashMap::new(),
         }
     }
 
@@ -735,6 +859,63 @@ impl Effects {
                         }
                     }
                 }
+                FxEvent::DamageFx {
+                    object,
+                    damage_fx,
+                    damage_type,
+                    amount,
+                    source_veterancy,
+                    ..
+                } => {
+                    // `ActiveBody::doDamageFX`: the same type again within
+                    // its throttle time plays nothing; else the throttle
+                    // restarts and `DamageFX::doDamageFX` plays the major
+                    // or minor list (none for no damage) on the victim.
+                    let Some(d) = self
+                        .damage_fxs
+                        .as_ref()
+                        .and_then(|store| store.damage_fxs.get(damage_fx))
+                    else {
+                        continue;
+                    };
+                    let now = ctx.frame;
+                    let throttle = self
+                        .damage_fx_throttle
+                        .entry(*object)
+                        .or_insert((usize::MAX, 0));
+                    if throttle.0 == *damage_type && throttle.1 > now {
+                        continue;
+                    }
+                    let Some(dfx) = d
+                        .dfx
+                        .get(*damage_type)
+                        .and_then(|levels| levels.get(source_veterancy.unwrap_or(0)))
+                    else {
+                        continue;
+                    };
+                    *throttle = (*damage_type, now + dfx.throttle_time);
+                    if *amount == 0.0 {
+                        continue;
+                    }
+                    let fx = if *amount >= dfx.amount_for_major_fx {
+                        dfx.major_fx
+                    } else {
+                        dfx.minor_fx
+                    };
+                    let (Some(fx), Some(index)) = (fx, list.find(*object)) else {
+                        continue;
+                    };
+                    let o = &list.objects[index];
+                    let alive = o.status & OBJECT_STATUS_DESTROYED == 0;
+                    let rows = object_rows(list, index);
+                    queued.push((
+                        Some(fx),
+                        o.position,
+                        Some(rows),
+                        alive.then_some(index),
+                        None,
+                    ));
+                }
                 _ => {}
             }
         }
@@ -759,8 +940,13 @@ impl Effects {
         }
         // Lists to play: the list, where, and the object for `doFXObj`.
         let mut queued: Vec<Queued> = Vec::new();
+        if self.damage_fxs.is_none() {
+            self.damage_fxs = Some(load_damage_fxs(fs, ctx));
+        }
         self.recorded(list, ctx, library, animator, &mut queued);
         let mut bone_calls: Vec<BoneCall> = Vec::new();
+        // The objects whose body remakes its automatic systems.
+        let mut body_calls: Vec<usize> = Vec::new();
         // `WW3D::Get_Sync_Time`: a logic frame's milliseconds a frame.
         let now = tick as f32 * 1000.0 / 30.0;
         if self.scorch_texture.is_none() {
@@ -782,6 +968,12 @@ impl Effects {
                 seen: tick,
                 damage: body_damage(o).0,
                 damage_systems: Default::default(),
+                body: BodyEval {
+                    under_construction: o.status
+                        & iron_dunes_logic::object::OBJECT_STATUS_UNDER_CONSTRUCTION
+                        != 0,
+                    ..BodyEval::default()
+                },
                 weapon_set: (o.weapon_set.set, ctx.frame),
                 treads: None,
                 tires: Vec::new(),
@@ -885,6 +1077,38 @@ impl Effects {
                 }
                 entry.damage = damage;
             }
+            // `ActiveBody::updateBodyParticleSystems`' calls: a change of
+            // the damage state (`evaluateVisualCondition`, skipped while
+            // under construction), of `AFLAME` (`setAflame`), the end of
+            // construction (`DozerAIUpdate` evaluates the state again) and
+            // the end of a structure's collapse or topple.
+            let aflame = o.status & aflame_bit() != 0;
+            let building =
+                o.status & iron_dunes_logic::object::OBJECT_STATUS_UNDER_CONSTRUCTION != 0;
+            let collapsed = collapse_states(ctx, o)
+                .iter()
+                .any(|c| c.state == StructureCollapseState::Done)
+                || o.modules.iter().any(|m| {
+                    matches!(&m.state, ModuleState::StructureTopple(t)
+                        if t.state == iron_dunes_logic::structure_topple::StructureToppleState::Done)
+                });
+            let b = &mut entry.body;
+            let mut call = false;
+            if damage != b.damage {
+                b.damage = damage;
+                call |= !building;
+            }
+            if aflame != b.aflame {
+                b.aflame = aflame;
+                call = true;
+            }
+            call |= b.under_construction && !building;
+            b.under_construction = building;
+            call |= collapsed && !b.collapsed;
+            b.collapsed = collapsed;
+            if call {
+                body_calls.push(index);
+            }
             // `StructureCollapseUpdate::update`'s shudder and sinking (on
             // the client's stream, as retail's `GameClientRandomValue`).
             for c in collapse_states(ctx, o) {
@@ -970,19 +1194,31 @@ impl Effects {
                     entry.treads = Some(treads);
                 }
             }
+            // Only a drawable in the view's region is drawn, so only its
+            // draw modules' `doDrawModule` runs.
+            let in_view = self.view_region.is_none_or(|r| {
+                (r[0]..=r[2]).contains(&o.position[0]) && (r[1]..=r[3]).contains(&o.position[1])
+            });
             // `W3DTankDraw::doDrawModule`: a tank moving on the ground
             // kicks up its treads' debris, higher and more of it the
-            // faster it goes.
+            // faster it goes. Out of the view it is not drawn, and its
+            // debris carries on as last set; hiding it or shrouding it
+            // fully stops it (`setHidden`, `setFullyObscuredByShroud`).
             if let Some(treads) = entry.treads.as_ref().filter(|t| !t.is_empty()) {
                 const DEBRIS_THRESHOLD: f32 = 0.00001;
                 let vel = o.modules.iter().find_map(|m| match &m.state {
                     ModuleState::Physics(p) => Some(p.vel),
                     _ => None,
                 });
-                if let Some(vel) = vel {
+                let obscured = self.particles.obscured.contains(&o.id);
+                if hidden || obscured {
+                    for &sys in treads.iter().flatten().flatten() {
+                        self.particles.set_stopped(sys, true);
+                    }
+                }
+                if let Some(vel) = vel.filter(|_| in_view && !hidden && !obscured) {
                     let mag2 = vel[0] * vel[0] + vel[1] * vel[1];
-                    let obscured = self.particles.obscured.contains(&o.id);
-                    let moving = mag2 > DEBRIS_THRESHOLD && !hidden && !obscured;
+                    let moving = mag2 > DEBRIS_THRESHOLD;
                     let mag = mag2.sqrt();
                     let xy = (0.5 * mag + 0.1).min(1.0);
                     let z = (mag + 0.1).min(1.0);
@@ -1031,7 +1267,8 @@ impl Effects {
                     // Decelerating, actually.
                     accelerating = false;
                 }
-                for module in 0..anim.modules.len() {
+                // `doDrawModule` again: not run out of the view.
+                for module in (0..anim.modules.len()).filter(|_| in_view) {
                     let Some(t) = library.tire_data(template, module) else {
                         continue;
                     };
@@ -1100,6 +1337,9 @@ impl Effects {
                 }
             }
         }
+        for index in body_calls {
+            self.update_body_particle_systems(list, ctx, index);
+        }
         // Objects gone since the last frame.
         let gone: Vec<ObjectId> = self
             .tracked
@@ -1126,6 +1366,11 @@ impl Effects {
                 for &s in systems {
                     self.particles.destroy(s);
                 }
+            }
+            self.damage_fx_throttle.remove(&id);
+            // `ActiveBody::onDelete`'s `deleteAllParticleSystems`.
+            for &s in &t.body.systems {
+                self.particles.destroy(s);
             }
             let keys: Vec<(ObjectId, usize)> =
                 self.tracks.keys().filter(|k| k.0 == id).copied().collect();
@@ -2045,6 +2290,103 @@ fn is_contact_weapon(attack_range: f32) -> bool {
 }
 
 impl Effects {
+    /// `ActiveBody::updateBodyParticleSystems`: the body's automatic
+    /// systems go (`deleteAllParticleSystems`) and new ones are made for
+    /// the drawable's present state. Aflame, each kind moves up a size
+    /// (smoke becomes small fire) and twice as many are made, and the
+    /// aflame bones get their systems too.
+    fn update_body_particle_systems(
+        &mut self,
+        list: &ObjectList,
+        ctx: &NewObjectContext<'_>,
+        index: usize,
+    ) {
+        let Some(auto) = self.body_auto.take() else {
+            return;
+        };
+        let o = &list.objects[index];
+        let id = o.id;
+        let aflame = o.status & aflame_bit() != 0;
+        let find = |p: &ParticleSystems, name: &[u8]| p.find(name);
+        let t = auto
+            .slots
+            .each_ref()
+            .map(|(_, s, _)| find(&self.particles, s));
+        let (systems, modifier) = if aflame {
+            ([t[1], t[2], t[2], t[0], t[0], t[0]], 2)
+        } else {
+            (t, 1)
+        };
+        let old = self
+            .tracked
+            .get_mut(&id)
+            .map(|e| std::mem::take(&mut e.body.systems))
+            .unwrap_or_default();
+        for s in old {
+            self.particles.destroy(s);
+        }
+        let mut made = Vec::new();
+        for (k, system) in systems.into_iter().enumerate() {
+            let (prefix, _, max) = &auto.slots[k];
+            self.create_body_systems(list, ctx, index, prefix, system, max * modifier, &mut made);
+        }
+        if aflame {
+            let (prefix, name, max) = &auto.aflame;
+            let system = find(&self.particles, name);
+            self.create_body_systems(list, ctx, index, prefix, system, max * modifier, &mut made);
+        }
+        if let Some(e) = self.tracked.get_mut(&id) {
+            e.body.systems = made;
+        }
+        self.body_auto = Some(auto);
+    }
+
+    /// `ActiveBody::createParticleSystems`: up to `max` systems of
+    /// `system`, at bones `<prefix>01` onward in the object's space,
+    /// attached to it; with more bones than systems, each takes a bone
+    /// not yet used, picked on the client stream.
+    #[allow(clippy::too_many_arguments)]
+    fn create_body_systems(
+        &mut self,
+        list: &ObjectList,
+        ctx: &NewObjectContext<'_>,
+        index: usize,
+        prefix: &[u8],
+        system: Option<usize>,
+        max: i32,
+        made: &mut Vec<u32>,
+    ) {
+        let Some(system) = system else {
+            return;
+        };
+        let bones = iron_dunes_logic::art::multi_logical_bone_positions(
+            list,
+            ctx,
+            index,
+            prefix,
+            BODY_MAX_BONES,
+        )
+        .unwrap_or_default();
+        let num_bones = bones.len() as i32;
+        if num_bones == 0 {
+            return;
+        }
+        let max = max.min(num_bones);
+        let mut used = [false; BODY_MAX_BONES];
+        let id = list.objects[index].id;
+        for i in 0..max {
+            let pick = self.particles.rng.int(0, max - i - 1);
+            let Some(j) = (0..bones.len()).filter(|&j| !used[j]).nth(pick as usize) else {
+                continue;
+            };
+            used[j] = true;
+            let sys = self.particles.create(system);
+            self.particles.set_position(sys, bones[j]);
+            self.particles.attach(sys, Attach::Object(id));
+            made.push(sys);
+        }
+    }
+
     /// The frame's recorded `TransitionDamageFX` slots: a list at its
     /// place on the object (`convertBonePosToWorldPos`, `doFXPos`), or a
     /// particle system there attached to it until the state changes. The

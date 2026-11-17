@@ -333,13 +333,15 @@ fn other(error: impl std::fmt::Display) -> io::Error {
 }
 
 /// What the client reads from `GameData` besides the camera.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct ClientData {
     /// `ClearAlpha`, `FogAlpha` and `ShroudAlpha`.
     shroud_levels: [u8; 3],
     particle_scale: f32,
     /// `SelectionFlashSaturationFactor` and `SelectionFlashHouseColor`.
     selection_flash: (f32, bool),
+    /// The automatic body fire and smoke systems.
+    body_auto: crate::effects::BodyAutoSystems,
 }
 
 /// `GameData`'s camera fields from `Data\INI\Default\GameData.ini` and
@@ -366,6 +368,7 @@ fn camera_defaults(fs: &mut FileSystem) -> (CameraDefaults, ClientData) {
             g.selection_flash_saturation_factor,
             g.selection_flash_house_color,
         ),
+        body_auto: crate::effects::BodyAutoSystems::of(g),
     };
     if !loaded || g.camera_pitch <= 0.0 || g.max_camera_height <= 0.0 {
         let camera = CameraDefaults {
@@ -379,6 +382,7 @@ fn camera_defaults(fs: &mut FileSystem) -> (CameraDefaults, ClientData) {
             shroud_levels: [255, 127, 0],
             particle_scale: 1.0,
             selection_flash: (0.5, false),
+            body_auto: crate::effects::BodyAutoSystems::of(g),
         };
         return (camera, client);
     }
@@ -956,6 +960,7 @@ fn run_logic(
     );
     let mut effects = Effects::new(&mut fs);
     effects.particles.particle_scale = client.particle_scale;
+    effects.body_auto = Some(client.body_auto.clone());
     // `MaxParticleCount` of the high `StaticGameLOD`.
     effects.particles.max_particles = 3000;
     eprintln!(
@@ -2096,6 +2101,7 @@ impl PlayScene {
         let (_, client) = camera_defaults(fs);
         let mut effects = Effects::new(fs);
         effects.particles.particle_scale = client.particle_scale;
+        effects.body_auto = Some(client.body_auto.clone());
         // `MaxParticleCount` of the high `StaticGameLOD`.
         effects.particles.max_particles = 3000;
         effects.shakes = Some(Vec::new());

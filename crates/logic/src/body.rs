@@ -1299,6 +1299,8 @@ fn attempt_damage_out(
         info.damage_type,
         amount,
     );
+    // `validateArmorAndDamageFX`'s `m_curDamageFX`.
+    let damage_fx = find_armor_template_set(thing, state.armor_set_flags).and_then(|s| s.damage_fx);
     let mut already_handled = false;
     match type_name {
         "HEALING" => {
@@ -1455,6 +1457,14 @@ fn attempt_damage_out(
             crate::death::on_die(list, ctx, object, info, out)?;
         }
     }
+    record_damage_fx(
+        list,
+        object,
+        damage_fx,
+        info.damage_type,
+        out.dealt,
+        info.source,
+    );
     if ctx.enable_repulsors
         && is_kind_of(
             &ctx.things.templates[list.objects[object].template],
@@ -1872,7 +1882,9 @@ pub fn attempt_healing(
         .position(|&n| n == "HEALING")
         .expect("the healing damage type");
     let amount = adjust_damage(thing, ctx.armors, body.armor_set_flags, healing, amount);
+    let damage_fx = find_armor_template_set(thing, body.armor_set_flags).and_then(|s| s.damage_fx);
     if amount <= 0.0 {
+        record_damage_fx(list, object, damage_fx, healing, 0.0, source);
         return Ok(());
     }
     let old_state = body.damage_state;
@@ -1922,7 +1934,34 @@ pub fn attempt_healing(
         let new_state = damage_state(list, object);
         on_body_damage_state_change(list, ctx, object, old_state, new_state, source)?;
     }
+    record_damage_fx(list, object, damage_fx, healing, amount, source);
     Ok(())
+}
+
+/// `ActiveBody::doDamageFX`, noted for the client: the body's
+/// `m_curDamageFX` (its armor set's `DamageFX`; none plays nothing), the
+/// damage type, the damage dealt and the source. The throttle and the
+/// list played are the client's; the logic never reads the record.
+fn record_damage_fx(
+    list: &mut ObjectList,
+    object: usize,
+    damage_fx: Option<iron_dunes_core::name_key::NameKey>,
+    damage_type: usize,
+    amount: f32,
+    source: Option<usize>,
+) {
+    let Some(damage_fx) = damage_fx else {
+        return;
+    };
+    let event = crate::fx_events::FxEvent::DamageFx {
+        object: list.objects[object].id,
+        damage_fx,
+        damage_type,
+        amount,
+        source: source.map(|s| list.objects[s].id),
+        source_veterancy: source.map(|s| list.objects[s].veterancy_level),
+    };
+    list.fx_events.push(event);
 }
 
 /// `SupplyWarehouseCripplingBehavior::update`: the suppression has already

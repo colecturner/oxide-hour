@@ -1681,6 +1681,21 @@ pub(crate) fn pristine_bone_transforms(
     pristine_bone_transforms_for_condition(list, ctx, object, condition, prefix, start, max)
 }
 
+/// `Object::getMultiLogicalBonePosition(prefix, max, positions, NULL,
+/// FALSE)`: the positions, in the object's space, of the bones
+/// `prefix01` onward ([`pristine_bone_transforms`] from index 1). For
+/// the client: it reads the art and the object, and changes nothing.
+pub fn multi_logical_bone_positions(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    prefix: &[u8],
+    max: usize,
+) -> io::Result<Vec<[f32; 3]>> {
+    let bones = pristine_bone_transforms(list, ctx, object, prefix, 1, max)?;
+    Ok(bones.iter().map(Matrix3D::translation).collect())
+}
+
 /// [`pristine_bone_transforms`] with the drawable's condition flags set to
 /// `condition`, as a caller that switches them around the lookup
 /// (`clearAndSetModelConditionFlags`, then `replaceModelConditionFlags`)

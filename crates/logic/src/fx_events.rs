@@ -120,6 +120,20 @@ pub enum FxEvent {
     /// system of that template is made (`createParticleSystem`) and
     /// attached to the object the nugget created (`attachToObject`).
     OclParticles { object: ObjectId, system: Vec<u8> },
+    /// `ActiveBody::doDamageFX` (from `attemptDamage` and
+    /// `attemptHealing`): `object`'s `DamageFX` `damage_fx` for
+    /// `damage_type` (after `m_damageFXOverride`), `amount` the damage
+    /// dealt, from `source` at `source_veterancy`. The client keeps the
+    /// throttle (`m_lastDamageFXDone`, `m_nextDamageFXTime`) and plays
+    /// the list.
+    DamageFx {
+        object: ObjectId,
+        damage_fx: NameKey,
+        damage_type: usize,
+        amount: f32,
+        source: Option<ObjectId>,
+        source_veterancy: Option<usize>,
+    },
     /// `InGameUI::addFloatingText` of `GUI:AddCash` with `amount` at
     /// `position`, in `color` (a `Color`, ARGB). `only_for`: the source is
     /// stealthed and undetected, so only a local player in control of it
@@ -162,6 +176,36 @@ impl FxEvents {
 
     pub fn clear(&mut self) {
         self.0.clear();
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// `DamageInfoInput::m_damageFXOverride`: `object`'s `doDamageFX`
+    /// records from `from` on show `damage_type`.
+    pub(crate) fn override_damage_fx_type(
+        &mut self,
+        from: usize,
+        object: ObjectId,
+        damage_type: usize,
+    ) {
+        for event in self.0.iter_mut().skip(from) {
+            if let FxEvent::DamageFx {
+                object: o,
+                damage_type: t,
+                ..
+            } = event
+            {
+                if *o == object {
+                    *t = damage_type;
+                }
+            }
+        }
     }
 }
 

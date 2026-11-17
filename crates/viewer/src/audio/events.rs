@@ -126,6 +126,9 @@ pub fn recorded_sounds(events: &[FxEvent], fx_lists: &FxListStore, out: &mut Vec
             | FxEvent::Laser { .. }
             | FxEvent::TransitionParticles { .. }
             | FxEvent::OclParticles { .. }
+            // The damage FX's sounds wait for its throttle, which the
+            // effects keep (not ported).
+            | FxEvent::DamageFx { .. }
             | FxEvent::FloatingCash { .. } => {}
         }
     }

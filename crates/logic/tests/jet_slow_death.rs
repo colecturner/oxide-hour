@@ -122,6 +122,25 @@ Object Tree
   Geometry = SPHERE
   GeometryMajorRadius = 2.0
 End
+DamageFX BunkerDamageFX
+  ThrottleTime = DEFAULT 100
+End
+Armor BunkerArmor
+  Armor = DEFAULT 100%
+End
+Object Bunker
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  ArmorSet
+    Conditions = None
+    Armor = BunkerArmor
+    DamageFX = BunkerDamageFX
+  End
+  Geometry = SPHERE
+  GeometryMajorRadius = 2.0
+End
 Object Jet
   KindOf = AIRCRAFT
   Body = ActiveBody ModuleTag_Body
@@ -545,6 +564,46 @@ fn an_ocl_nuggets_particle_system_is_recorded_for_its_object() {
             .fx_events
             .iter()
             .any(|e| matches!(e, FxEvent::OclParticles { .. })));
+    });
+}
+
+/// `ActiveBody::doDamageFX`: damage to a body whose armor set names a
+/// `DamageFX` is noted for the client with the damage dealt; a body
+/// without one notes nothing. The record changes no state.
+#[test]
+fn damage_to_a_body_with_damage_fx_is_recorded_for_the_client() {
+    use iron_dunes_logic::fx_events::FxEvent;
+    with_game(|list, ctx| {
+        let team = some_team(ctx);
+        let bunker = spawn(list, ctx, b"Bunker", team, [100.0, 100.0, 0.0]);
+        let tree = spawn(list, ctx, b"Tree", team, [200.0, 100.0, 0.0]);
+        let expected = ctx.things.templates[template(ctx, b"Bunker")].armor_sets[0]
+            .damage_fx
+            .expect("the bunker's DamageFX");
+        ctx.frame = 1;
+        let hit = DamageInfo {
+            amount: 10.0,
+            ..lethal()
+        };
+        attempt_damage(list, ctx, bunker, &hit).unwrap();
+        attempt_damage(list, ctx, tree, &hit).unwrap();
+        let recorded: Vec<_> = list
+            .fx_events
+            .iter()
+            .filter_map(|e| match e {
+                FxEvent::DamageFx {
+                    object,
+                    damage_fx,
+                    damage_type,
+                    amount,
+                    source,
+                    ..
+                } => Some((*object, *damage_fx, *damage_type, *amount, *source)),
+                _ => None,
+            })
+            .collect();
+        let id = list.objects[bunker].id;
+        assert_eq!(recorded, vec![(id, expected, 0, 10.0, None)]);
     });
 }
 

@@ -115,7 +115,15 @@ pub(crate) fn update(
             kill: false,
             status_type: 0,
         };
+        let mark = list.fx_events.len();
         attempt_damage(list, ctx, object, &info)?;
+        // `m_damageFXOverride = DAMAGE_POISON`: the visual is poison's.
+        let id = list.objects[object].id;
+        let poison = DAMAGE_TYPE_NAMES
+            .iter()
+            .position(|&n| n == "POISON")
+            .expect("the poison damage type");
+        list.fx_events.override_damage_fx_type(mark, id, poison);
         state_mut(list, object, module).damage_frame = now + data.poison_damage_interval;
     }
     let dead = list.objects[object].effectively_dead;
