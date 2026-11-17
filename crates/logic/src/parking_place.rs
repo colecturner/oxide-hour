@@ -4,7 +4,9 @@
 //! those doors is not wired here; defecting with the airfield is in
 //! `capture`.
 
-use crate::art::{object_transform, pristine_bone_transforms, Matrix3D};
+use crate::art::{
+    model_condition, object_transform, pristine_bone_transforms_for_condition, Matrix3D,
+};
 use crate::game_logic::is_kind_of;
 use crate::module::{ModuleState, ParkingPlace, ParkingRunway, ParkingSpace};
 use crate::object::{
@@ -81,7 +83,20 @@ pub(crate) fn bone_position_and_angle(
     object: usize,
     name: &[u8],
 ) -> io::Result<([f32; 3], f32)> {
-    let bones = pristine_bone_transforms(list, ctx, object, name, 0, 1)?;
+    let condition = model_condition(list, ctx, object)?;
+    bone_position_and_angle_for(list, ctx, object, condition, name)
+}
+
+/// [`bone_position_and_angle`] with the drawable's condition flags set to
+/// `condition`.
+fn bone_position_and_angle_for(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    condition: u128,
+    name: &[u8],
+) -> io::Result<([f32; 3], f32)> {
+    let bones = pristine_bone_transforms_for_condition(list, ctx, object, condition, name, 0, 1)?;
     let transform = object_transform(list, object);
     Ok(match bones.first() {
         Some(bone) => {
@@ -101,6 +116,33 @@ pub(crate) fn build_info(
     object: usize,
     module: usize,
 ) -> io::Result<()> {
+    let condition = model_condition(list, ctx, object)?;
+    build_info_for_condition(list, ctx, object, module, condition)
+}
+
+/// `buildInfo` as `ParkingPlaceBehavior::xfer` calls it on a load. The
+/// object was just made and its drawable not yet loaded (the game client's
+/// block comes after the logic's), and `ActiveBody::xfer` restores the
+/// damage state without telling the drawable, so the bones are those of a
+/// new drawable's conditions, only the forced time of day and weather,
+/// even for a damaged airfield whose damaged model moves them.
+pub fn build_info_on_load(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    let condition = list.objects[object].time_and_weather;
+    build_info_for_condition(list, ctx, object, module, condition)
+}
+
+fn build_info_for_condition(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    condition: u128,
+) -> io::Result<()> {
     if state_ref(list, object, module).got_info {
         return Ok(());
     }
@@ -114,12 +156,13 @@ pub(crate) fn build_info(
         for col in 1..=d.num_cols.max(0) {
             let hangar = format!("Runway{col}Park{row}Han");
             let (hangar_start, hangar_start_orient) =
-                bone_position_and_angle(list, ctx, object, hangar.as_bytes())?;
+                bone_position_and_angle_for(list, ctx, object, condition, hangar.as_bytes())?;
             let parking = format!("Runway{col}Parking{row}");
             let (location, orientation) =
-                bone_position_and_angle(list, ctx, object, parking.as_bytes())?;
+                bone_position_and_angle_for(list, ctx, object, condition, parking.as_bytes())?;
             let prep = format!("Runway{col}Prep{row}");
-            let (prep, _) = bone_position_and_angle(list, ctx, object, prep.as_bytes())?;
+            let (prep, _) =
+                bone_position_and_angle_for(list, ctx, object, condition, prep.as_bytes())?;
             spaces.push(ParkingSpace {
                 hangar_start,
                 hangar_start_orient,
@@ -139,9 +182,11 @@ pub(crate) fn build_info(
     if d.has_runways {
         for col in 1..=d.num_cols.max(0) {
             let start = format!("RunwayStart{col}");
-            let (start, _) = bone_position_and_angle(list, ctx, object, start.as_bytes())?;
+            let (start, _) =
+                bone_position_and_angle_for(list, ctx, object, condition, start.as_bytes())?;
             let end = format!("RunwayEnd{col}");
-            let (end, _) = bone_position_and_angle(list, ctx, object, end.as_bytes())?;
+            let (end, _) =
+                bone_position_and_angle_for(list, ctx, object, condition, end.as_bytes())?;
             runways.push(ParkingRunway {
                 start,
                 end,
@@ -313,7 +358,7 @@ fn helipark_position(
     ctx: &NewObjectContext<'_>,
     object: usize,
 ) -> io::Result<Option<[f32; 3]>> {
-    let bones = pristine_bone_transforms(list, ctx, object, b"HeliPark01", 0, 1)?;
+    let bones = crate::art::pristine_bone_transforms(list, ctx, object, b"HeliPark01", 0, 1)?;
     Ok(bones
         .first()
         .map(|bone| object_transform(list, object).transform_vector(bone.translation())))

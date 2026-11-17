@@ -323,6 +323,71 @@ pub fn crc_debug_frame_text(debug: &CrcDebug) -> String {
     text
 }
 
+/// Save round-trip diagnostics, read from the environment
+/// (`tools/save_roundtrip.sh` drives them):
+///
+/// - `IRON_DUNES_REPLAY_RELOAD_AT=F1,F2,...`: before each listed frame
+///   runs, the logic is saved and loaded back into the same game, which
+///   then runs on. The load clears every object and makes the saved ones
+///   again, so state the save misses goes back to its constructor's.
+/// - `IRON_DUNES_REPLAY_SAVE_AT=F:PATH`: before frame `F` runs, the
+///   logic's snapshot is written to `PATH`, and the run goes on.
+/// - `IRON_DUNES_REPLAY_LOAD=PATH`: the snapshot is loaded into the
+///   freshly started game before its first frame, so a new process carries
+///   on from the saved frame; the recorded commands before it are dropped.
+///
+/// After a reload or a load, a faithful save gives the same logic CRCs as
+/// the run that never saved.
+#[derive(Default)]
+struct RoundTrip {
+    reload_at: Vec<u32>,
+    save_at: Option<(u32, PathBuf)>,
+    load: Option<PathBuf>,
+}
+
+impl RoundTrip {
+    fn from_env() -> io::Result<Self> {
+        let mut round_trip = RoundTrip::default();
+        if let Ok(list) = std::env::var("IRON_DUNES_REPLAY_RELOAD_AT") {
+            for item in list.split(',').filter(|item| !item.is_empty()) {
+                round_trip.reload_at.push(
+                    item.trim()
+                        .parse()
+                        .map_err(|_| invalid(format!("IRON_DUNES_REPLAY_RELOAD_AT: {item}")))?,
+                );
+            }
+            round_trip.reload_at.sort_unstable();
+        }
+        if let Ok(spec) = std::env::var("IRON_DUNES_REPLAY_SAVE_AT") {
+            let (frame, path) = spec
+                .split_once(':')
+                .ok_or_else(|| invalid("IRON_DUNES_REPLAY_SAVE_AT is FRAME:PATH"))?;
+            let frame = frame
+                .parse()
+                .map_err(|_| invalid(format!("IRON_DUNES_REPLAY_SAVE_AT: {frame}")))?;
+            round_trip.save_at = Some((frame, PathBuf::from(path)));
+        }
+        round_trip.load = std::env::var_os("IRON_DUNES_REPLAY_LOAD").map(PathBuf::from);
+        Ok(round_trip)
+    }
+}
+
+fn snapshot_of<'s, 'c>(
+    list: &'s mut ObjectList,
+    ctx: &'s mut NewObjectContext<'c>,
+    triggers: &'s [iron_dunes_map::polygon_trigger::PolygonTrigger],
+    waypoints: &'s [iron_dunes_map::terrain_logic::Waypoint],
+    ai_overrides: &'s [iron_dunes_data::ai_data::AiData],
+) -> crate::logic_snapshot::LogicSnapshot<'s, 'c> {
+    crate::logic_snapshot::LogicSnapshot {
+        list,
+        ctx,
+        triggers,
+        waypoints,
+        ai_overrides,
+    }
+}
+
 /// The frame interval [`LogicCrc`] computes on: the replay's own interval,
 /// or 1 for the `IRON_DUNES_REPLAY_CRC_EVERY_FRAME` diagnostic. A
 /// `stride` (`IRON_DUNES_REPLAY_CRC_STRIDE`) samples more often than the
@@ -716,6 +781,35 @@ pub fn run_replay_file(
     let mut command_list = CommandList::default();
     let mut scheduled: VecDeque<ScheduledCommand> =
         replay.commands.iter().map(scheduled_command).collect();
+    let round_trip = RoundTrip::from_env()?;
+    // `IRON_DUNES_REPLAY_LOAD`: carry on from a saved frame in this fresh
+    // game. What ran before it is the save's, so its commands and CRC
+    // intervals are skipped.
+    let mut loaded_frame = 0u32;
+    if let Some(path) = &round_trip.load {
+        let bytes = std::fs::read(path)?;
+        let mut campaign = crate::save_game::CampaignBlock::default();
+        let report = iron_dunes_logic::snapshot::load(
+            &mut iron_dunes_logic::snapshot::GameState {
+                list: &mut list,
+                ctx: &mut ctx,
+                triggers: &map.polygon_triggers.triggers,
+                waypoints: &logic.waypoints,
+                campaign: &mut campaign,
+                rank_points_to_add: 0,
+            },
+            &bytes,
+        )?;
+        if !report.missing.is_empty() {
+            eprintln!(
+                "load: {} module classes loaded without their state",
+                report.missing.len()
+            );
+        }
+        loaded_frame = ctx.frame;
+        eprintln!("load: carrying on from frame {loaded_frame}");
+        scheduled.retain(|command| command.frame >= loaded_frame);
+    }
     // Diagnostic: compute the full CRC (and its per-frame object debug
     // lines) on every frame, as a replay whose GameInfo `C=` is 1 makes the
     // retail build do. The recorded CRC groups are still compared on the
@@ -770,11 +864,48 @@ pub fn run_replay_file(
         crc_groups_unchecked: groups.len(),
         stop: None,
     };
-    let mut next_group = 0usize;
+    let mut next_group = groups
+        .iter()
+        .enumerate()
+        .take_while(|(index, _)| interval * (*index as u32 + 1) < loaded_frame)
+        .count();
     let mut frozen_attempts = 0u32;
 
-    for _ in 0..frames {
+    for _ in loaded_frame.min(frames)..frames {
         iron_dunes_core::random::set_logic_rng_frame(ctx.frame);
+        if let Some((frame, path)) = &round_trip.save_at {
+            if ctx.frame == *frame {
+                let bytes = snapshot_of(
+                    &mut list,
+                    &mut ctx,
+                    &map.polygon_triggers.triggers,
+                    &logic.waypoints,
+                    &data.ai_data_overrides,
+                )
+                .capture(*frame);
+                if bytes.is_empty() {
+                    return Err(invalid(format!("the save of frame {frame} failed")));
+                }
+                std::fs::write(path, bytes)?;
+                eprintln!("save: frame {frame} written to {}", path.display());
+            }
+        }
+        if round_trip.reload_at.binary_search(&ctx.frame).is_ok() {
+            let frame = ctx.frame;
+            let mut snapshot = snapshot_of(
+                &mut list,
+                &mut ctx,
+                &map.polygon_triggers.triggers,
+                &logic.waypoints,
+                &data.ai_data_overrides,
+            );
+            let bytes = snapshot.capture(frame);
+            if bytes.is_empty() {
+                return Err(invalid(format!("the save of frame {frame} failed")));
+            }
+            snapshot.restore(frame, &bytes)?;
+            eprintln!("reload: frame {frame} ({} bytes)", bytes.len());
+        }
         if let (Some(seat), Some((human, computer))) = (live.as_deref_mut(), live_players) {
             let mut fresh = CommandList::default();
             let go_on = {

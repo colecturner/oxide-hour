@@ -59,6 +59,32 @@ Object Airfield
   GeometryMinorRadius = 20
   GeometryHeight = 10
 End
+Object DamagedModelAirfield
+  KindOf = STRUCTURE IMMOBILE
+  Scale = 1.0
+  Draw = W3DModelDraw ModuleTag_Draw
+    ExtraPublicBone = Runway1Parking1
+    DefaultConditionState
+      Model = AIRFIELD
+    End
+    ConditionState = DAMAGED
+      Model = AIRFIELDD
+    End
+  End
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 200
+    InitialHealth = 200
+  End
+  Behavior = ParkingPlaceBehavior ModuleTag_Parking
+    NumRows = 1
+    NumCols = 1
+    HasRunways = No
+  End
+  Geometry = BOX
+  GeometryMajorRadius = 30
+  GeometryMinorRadius = 20
+  GeometryHeight = 10
+End
 Object Fighter
   KindOf = AIRCRAFT
   Body = ActiveBody ModuleTag_Body
@@ -392,6 +418,84 @@ fn w3d_model(model: &str, bones: &[(&str, [f32; 3], [f32; 4])]) -> Vec<u8> {
     header.extend(name(model, 16));
     file.extend(chunk(0x700, true, &chunk(0x701, false, &header)));
     file
+}
+
+/// `AIRFIELD.w3d` with `RUNWAY1PARKING1` at the model's (10, 0, 0), and
+/// the damaged `AIRFIELDD.w3d` with it at (20, 0, 0).
+fn damaged_model_airfield_art() -> RefCell<ArtLibrary> {
+    let pristine = w3d_model(
+        "AIRFIELD",
+        &[("RUNWAY1PARKING1", [10.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0])],
+    );
+    let damaged = w3d_model(
+        "AIRFIELDD",
+        &[("RUNWAY1PARKING1", [20.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0])],
+    );
+    RefCell::new(ArtLibrary::new(move |name| {
+        Ok(if name.eq_ignore_ascii_case(b"Art\\W3D\\AIRFIELD.w3d") {
+            Some(pristine.clone())
+        } else if name.eq_ignore_ascii_case(b"Art\\W3D\\AIRFIELDD.w3d") {
+            Some(damaged.clone())
+        } else {
+            None
+        })
+    }))
+}
+
+/// A load rebuilds the spaces before the drawable is loaded, and the
+/// body's damage state never reached the new drawable: a damaged
+/// airfield's spaces come from its pristine model, as the live game's
+/// did when they were first built (ParkingPlaceBehavior.cpp:967,
+/// ActiveBody.cpp's `xfer`).
+#[test]
+fn a_load_builds_the_spaces_on_a_new_drawables_bones() {
+    let art = damaged_model_airfield_art();
+    with_game(Some(&art), |list, ctx, team| {
+        let airfield = spawn(
+            list,
+            ctx,
+            b"DamagedModelAirfield",
+            team,
+            [100.0, 200.0, 0.0],
+        );
+        let module = parking_module(list, airfield);
+        build_by_update(list, ctx, airfield, module);
+        assert_eq!(
+            parking_state(list, airfield, module).spaces[0].location,
+            [110.0, 200.0, 0.0]
+        );
+
+        let body = list.objects[airfield].body.expect("a body");
+        let ModuleState::ActiveBody(state) = &mut list.objects[airfield].modules[body].state else {
+            unreachable!("an active body");
+        };
+        state.damage_state = 1;
+        let forget = |list: &mut ObjectList| {
+            let ModuleState::ParkingPlace(state) =
+                &mut list.objects[airfield].modules[module].state
+            else {
+                unreachable!("a parking place");
+            };
+            state.got_info = false;
+            state.spaces.clear();
+        };
+
+        // Built while the game runs, the damaged model's bone.
+        forget(list);
+        build_by_update(list, ctx, airfield, module);
+        assert_eq!(
+            parking_state(list, airfield, module).spaces[0].location,
+            [120.0, 200.0, 0.0]
+        );
+
+        // Built by a load, the new drawable's.
+        forget(list);
+        iron_dunes_logic::parking_place::build_info_on_load(list, ctx, airfield, module).unwrap();
+        assert_eq!(
+            parking_state(list, airfield, module).spaces[0].location,
+            [110.0, 200.0, 0.0]
+        );
+    });
 }
 
 /// `Art\W3D\AIRFIELD.w3d`: `HELIPARK01` at the model's (10, 0, 2).

@@ -523,7 +523,12 @@ fn parking_place(xfer: &mut dyn Xfer, args: &mut ModuleXferArgs<'_, '_>) -> io::
         if !matches!(args.state(), ModuleState::ParkingPlace(_)) {
             return Err(wrong_state("ParkingPlaceBehavior"));
         }
-        crate::parking_place::build_info(&mut *args.list, &*args.ctx, args.object, args.module)?;
+        crate::parking_place::build_info_on_load(
+            &mut *args.list,
+            &*args.ctx,
+            args.object,
+            args.module,
+        )?;
     }
     let module = args.module();
     let ModuleState::ParkingPlace(p) = &mut module.state else {

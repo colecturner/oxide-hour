@@ -71,6 +71,13 @@ particle system's share, by template. LAN changes are checked with
 plays 2-8 peer games over simulated LAN, VPN and lossy links with kills,
 rejoins and hiccups and must report no desyncs.
 
+Saves are checked by round trip: `tools/save_roundtrip.sh` runs a replay
+once for its logic CRC on every frame, then again saving and loading the
+logic back into the same game before chosen frames, and once more per frame
+saving it to a file that a new process loads into a freshly started game of
+that replay before carrying on. Every frame's CRC after a load must equal
+the uninterrupted run's, to the replay's end.
+
 ## Build and test
 
 Requires a stable Rust toolchain. The simulation and format crates have no
