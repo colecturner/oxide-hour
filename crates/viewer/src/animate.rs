@@ -66,6 +66,16 @@ const MSEC_PER_LOGIC_FRAME: f32 = 1000.0 / 30.0;
 /// frame, not a logic frame's 33.3.
 const W3D_FRAME_LENGTH_MSEC: f32 = (1000 / 30) as f32;
 
+/// The screenshot oracle's step: a GeneralsGameCode build, whose
+/// `W3DDisplay::update` adds `FramePacer::getLogicTimeStepMilliseconds`
+/// (`MSEC_PER_LOGICFRAME_REAL`, 33.3 ms) to `WW3D::FractionalSyncMs` and
+/// moves the sync time on frames the logic updated (`WW3D::Sync(
+/// hasUpdated)`). Its logged sync time is 33.33 ms a frame plus 833
+/// (frames 100-3200 of a ShockWave replay), 1 % faster than retail's, so
+/// its looping animations (radar dishes) run ahead of retail's and the
+/// port's by a growing phase.
+const ORACLE_FRAME_LENGTH_MSEC: f32 = MSEC_PER_LOGIC_FRAME;
+
 /// `NAMEKEY_INVALID`.
 const NAMEKEY_INVALID: u32 = 0;
 
@@ -198,6 +208,10 @@ pub struct Animator {
     pub objects: HashMap<ObjectId, ObjectAnim>,
     rng: u64,
     tick: u32,
+    /// The sync time a logic frame adds: retail's `TheW3DFrameLengthInMsec`
+    /// ([`W3D_FRAME_LENGTH_MSEC`]), or the screenshot oracle's
+    /// ([`ORACLE_FRAME_LENGTH_MSEC`], [`Animator::oracle_clock`]).
+    frame_ms: f32,
 }
 
 /// A small generator standing in for `GameClientRandomValue`.
@@ -643,7 +657,7 @@ impl ModuleAnim {
     }
 
     /// `doDrawModule`'s animation part, then a logic frame of playback.
-    fn draw_frame(&mut self, env: &mut Env<'_, '_>, speed: Option<f32>) {
+    fn draw_frame(&mut self, env: &mut Env<'_, '_>, speed: Option<f32>, frame_ms: f32) {
         if self.complete() {
             if self.state.is_some() {
                 if let Some(next) = self.next.take() {
@@ -679,7 +693,7 @@ impl ModuleAnim {
             }
         }
         if let Some(play) = self.play.as_mut() {
-            play.advance(W3D_FRAME_LENGTH_MSEC);
+            play.advance(frame_ms);
         }
     }
 }
@@ -690,7 +704,15 @@ impl Animator {
             objects: HashMap::new(),
             rng: 0x2545_f491_4f6c_dd1d,
             tick: 0,
+            frame_ms: W3D_FRAME_LENGTH_MSEC,
         }
+    }
+
+    /// Steps the animations by the screenshot oracle's clock instead of
+    /// retail's, for comparisons with its shots (`watch3d --oracle-clock`).
+    pub fn oracle_clock(mut self) -> Self {
+        self.frame_ms = ORACLE_FRAME_LENGTH_MSEC;
+        self
     }
 
     /// One logic frame for the drawable of `object` under `condition`.
@@ -704,7 +726,7 @@ impl Animator {
         condition: u128,
     ) {
         let o = &list.objects[object];
-        let tick = self.tick;
+        let (tick, frame_ms) = (self.tick, self.frame_ms);
         let count = lib.module_count(ctx.things, o.template);
         let entry = self.objects.entry(o.id).or_insert_with(|| ObjectAnim {
             template: o.template,
@@ -778,7 +800,7 @@ impl Animator {
             if loop_duration {
                 m.set_animation_loop_duration(SELL_LOOP_DURATION_FRAMES);
             }
-            m.draw_frame(&mut env, speed);
+            m.draw_frame(&mut env, speed, frame_ms);
         }
     }
 
@@ -868,6 +890,17 @@ mod tests {
             },
             multiplier: 1.0,
         }
+    }
+
+    /// Retail steps 33 ms a frame; the screenshot oracle's 33.3 runs a
+    /// second ahead every 3000 frames (its logged sync time: 100 833 ms at
+    /// frame 3000, 833 of them before the first frame).
+    #[test]
+    fn the_oracle_clock_runs_one_percent_ahead_of_retails() {
+        let (retail, oracle) = (Animator::new(), Animator::new().oracle_clock());
+        assert_eq!(retail.frame_ms, 33.0);
+        let ahead = (oracle.frame_ms - retail.frame_ms) * 3000.0;
+        assert!((ahead - 1000.0).abs() < 0.1, "{ahead}");
     }
 
     #[test]

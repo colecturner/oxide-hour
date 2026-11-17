@@ -73,6 +73,10 @@ pub struct Watch3dArgs {
     pub retail_view: bool,
     /// `--size WxH`: the window's size in physical pixels.
     pub size: Option<[u32; 2]>,
+    /// `--oracle-clock`: animations step by the screenshot oracle's sync
+    /// time (33.3 ms a frame) instead of retail's 33 ms, for comparisons
+    /// with its shots (`animate::Animator::oracle_clock`).
+    pub oracle_clock: bool,
 }
 
 /// The camera's settings from `GameData`, in degrees and world units.
@@ -967,7 +971,11 @@ fn run_logic(
     };
     let mut have_map = false;
     let mut library = ModelLibrary::new();
-    let mut animator = Animator::new();
+    let mut animator = if args.oracle_clock {
+        Animator::new().oracle_clock()
+    } else {
+        Animator::new()
+    };
     let mut looks = crate::stealth_look::StealthLooks::new();
     let mut trees = crate::trees::Trees::new();
     let mut textures = VisualTextures::default();

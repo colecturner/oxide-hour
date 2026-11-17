@@ -23,6 +23,8 @@
 # on the retail side (retail_screenshots.sh's LOOK) had retail's look;
 # tools/radar_click.py gives both. A retail-<frame>.look beside the shot
 # (the oracle's logged pivot, X,Y,Z) is used in its place.
+# ORACLE_CLOCK=0 animates by retail's clock (33 ms a frame) in place of
+# the oracle's (33.3; watch3d --oracle-clock, the default here).
 # Each frame plays the replay from its start; effects warm up for two
 # seconds before the frame. The viewer draws on a private headless display
 # (tools/headless_display.sh; HEADLESS=0 uses the desktop).
@@ -61,6 +63,9 @@ for f in "$@"; do
     # The oracle's own pivot at the shot (retail_screenshots.sh's
     # retail-<frame>.look) beats AT's radar-cell estimate: the oracle
     # re-pivots on the ground at the look point.
+    # The oracle's sync time steps 33.3 ms a frame, retail's 33: its
+    # looping animations run 1 % ahead (watch3d --oracle-clock).
+    [ "${ORACLE_CLOCK:-1}" = 1 ] && run+=(--oracle-clock)
     if [ -s "$OUT/retail-$f.look" ]; then
       run+=(--at "$(cat "$OUT/retail-$f.look")")
     elif [ -n "${AT:-}" ]; then

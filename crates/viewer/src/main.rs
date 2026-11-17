@@ -105,7 +105,7 @@ quits. --screenshot writes the window's picture once a frame at or after
       [--height <camera height>] [--at <x>,<y>[,<z>]] [--until <frame>]
       [--player <n>] [--record <file.mp4> --until <frame>]
       [--screenshot-after <frame> --screenshot <file.png|.ppm>]
-      [--retail-view] [--size <W>x<H>]
+      [--retail-view] [--oracle-clock] [--size <W>x<H>]
 
 Plays the replay in 3D (wgpu): the map's textured terrain under the game's
 camera pitch, water, and every live object's animated W3D model (a box in
@@ -123,7 +123,8 @@ the mix, written on exit; --music adds the in-game music playlist.
 recorder's start position at the default pitch and zoom) and draws no
 shroud, as the replay observer sees it; with it, --at's <z> is the pivot
 height the screenshot oracle's view logged (its lookAt re-pivots on the
-ground there; retail keeps the start's); --size fixes the window's size
+ground there; retail keeps the start's); --oracle-clock steps animations
+by the oracle's 33.3 ms sync time, not retail's 33; --size fixes the window's size
 in pixels. tools/compare_retail.sh compares such screenshots with
 retail's.
 
@@ -605,12 +606,18 @@ fn parse_watch3d(args: &[String]) -> Result<watch3d::Watch3dArgs, String> {
     let mut pivot = None;
     let (mut audio, mut audio_wav) = (false, None);
     let (mut retail_view, mut size) = (false, None);
+    let mut oracle_clock = false;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "--height" => height = Some(number(args, i)? as f32),
             "--retail-view" => {
                 retail_view = true;
+                i += 1;
+                continue;
+            }
+            "--oracle-clock" => {
+                oracle_clock = true;
                 i += 1;
                 continue;
             }
@@ -671,6 +678,7 @@ fn parse_watch3d(args: &[String]) -> Result<watch3d::Watch3dArgs, String> {
         audio_wav,
         retail_view,
         size,
+        oracle_clock,
     })
 }
 
