@@ -649,7 +649,10 @@ impl PartitionManager {
         }
         // Hand the emptied list back with its allocation, as `drain` did.
         cells.clear();
-        self.data[object].as_mut().expect("a registered object").cells = cells;
+        self.data[object]
+            .as_mut()
+            .expect("a registered object")
+            .cells = cells;
     }
 
     /// `doRectFill`: a grid of points at half the cell size over the
