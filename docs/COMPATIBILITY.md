@@ -10569,6 +10569,29 @@ validation are not ported.
      matched on main a8358875). Test
      `ai::deliver::tests::a_strafe_point_divides_by_the_velocitys_length`.
 
+375. A tunnel guard shooting its aggressor never refreshes the nemesis.
+     `AITNGuardAttackAggressorState::update` (`AITNGuard.cpp:840-851`)
+     is meant to keep the tunnel system's nemesis fresh while the guard
+     fires: it calls `TunnelTracker::updateNemesis` when
+     `m_attackState->getMachine()->getCurrentStateID() ==
+     AttackStateMachine::FIRE_WEAPON`. `m_attackState` is an
+     `AIAttackState` built on the guard's own machine, so `getMachine()`
+     is the tunnel-guard machine, whose current state there is
+     `AI_TN_GUARD_ATTACK_AGGRESSOR` (5005), never `FIRE_WEAPON` (3). The
+     test is always false. Only `onEnter` stamps the nemesis, and
+     `getCurNemesis` drops it `4*LOGICFRAMES_PER_SECOND` after that
+     stamp, however long the guard keeps shooting. The port checked the
+     attack machine's own stage and refreshed the stamp on every fire
+     frame. In crafted k3-whiteout-garrison-3v3, the Stealth general's
+     tunnel defender 665 gave up its chase at 26008. In the port its
+     return to the tunnel then found a nemesis stamped at 26007, failed
+     to the inner state and re-attacked (the attack's `onEnter` reset
+     `m_maxShotCount`). In retail the nemesis had lapsed, so it walked
+     home. First mismatch: before 26010 (object 665), after none (all
+     39724 frames match). The port no longer refreshes the nemesis in
+     that state. Regression test:
+     `tunnel_guard_attack_range::a_tunnel_guard_shooting_its_aggressor_does_not_refresh_the_nemesis`.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from

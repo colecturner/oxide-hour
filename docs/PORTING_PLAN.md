@@ -77,7 +77,7 @@ corpora, and the crafted ones keep growing to reach code the corpus does not:
    garrisons and crates, long 3v3, 6- and 8-player games.
    `tools/craft_oracle.sh` plays each one in the retail oracle and keeps its
    full logic CRC for every frame, and `tools/craft_compare.py` reports the
-   port's first divergence. 42 of 43 stock crafted replays match to the end.
+   port's first divergence. All 43 stock crafted replays match to the end.
 3. **ShockWave replays.** These are played in an isolated ShockWave oracle tree
    (`tools/shockwave_oracle_tree.sh`), so the mod's rules are checked too.
    11 of 12 match to the end; new batches are being crafted for content the
@@ -763,16 +763,18 @@ limitations are the ones listed in `COMPATIBILITY.md` and the handoff below.
 The 2026-11-16/17 wave closed the 1.04 corpus (Golden now matches to its
 end) and both earlier ShockWave leads (w1, w2), and added crafted batches 6
 and 7 for stock and finished batch 12 for ShockWave (batch 13 is in progress). Its fixes are COMPATIBILITY notes
-357-372: guard orders that clear a retaliating machine, the AI's two guard
+357-375: guard orders that clear a retaliating machine, the AI's two guard
 target slots, a busy ally that blocks a building site, a state change that
 cancels its update's sleep, an Overlord rider's enclosure check, retail's
 term order in `FROM_CENTER_3D` distances and turret fire points, an enter
-whose move fails, rider lookups through the rider index (which also fixed a
+whose move fails, a delivery jet's strafe point, a tunnel guard that never
+refreshes its nemesis while firing (which completes the stock crafted set), rider lookups through the rider index (which also fixed a
 large slowdown and a snapshot-load bug), and LAN stages 3-5 with two
 false-desync fixes on leaving and quitting. The client gained the
 superweapon and aircraft-crash effects, streak trails, jet contrails, status
 icons, supply boxes, retail's particle visibility rule, and the headless
-retail screenshot comparison.
+retail screenshot comparison, and it now creates an object's particle
+systems only once the object is drawn in view, as retail does.
 
 Matching the retail name key count (2,265 after the
 Object directory) also needs the keys allocated outside these files in

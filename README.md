@@ -53,7 +53,7 @@ executable is measured against the logic CRCs recorded in a corpus of ten
 1.04 replays, and all ten match retail to their end
 (`tools/replay_progress.sh`). Crafted replays written by the port's bot are
 checked frame by frame against the retail executable (`tools/craft_oracle.sh`,
-`tools/craft_compare.py`): 42 of 43 stock ones match to the end. ShockWave
+`tools/craft_compare.py`): all 43 stock ones match to the end. ShockWave
 replays are checked the same way (`tools/shockwave_oracle_tree.sh`), and 11 of
 12 match.
 
