@@ -10554,6 +10554,21 @@ validation are not ported.
      takes `(ambient + diffuse) * 0.5` and clamps each channel to [0, 1]
      before packing. Tracks keep EA's shade (`decals::terrain_shade`).
 
+374. A delivery jet's strafe point divides by its velocity's length.
+     `DeliverPayloadAIUpdate::update`'s strafing branch flattens the jet's
+     velocity and calls `Coord3D::normalize`, which divides each part by
+     `sqrt(x*x + y*y + z*z)` (`reference/ea-BaseType.h:338-348`), before
+     scaling it by the dive ratio times 100 and taking
+     `target - backwards + velocity` (`reference/ea-DeliverPayloadAIUpdate.cpp:221-236`).
+     The port used `Vector3::Normalize`'s `Inv_Sqrt` product, which can
+     leave the strafe point an ulp off. In sw12craft x2-twilight-3v3-long,
+     A-10 93476's vulcan shell 103213 (a DumbProjectileBehavior with two
+     flight path steps) got flight path end x 0x4550F7B5 instead of
+     retail's 0x4550F7B6. Its orientation, from the first step's
+     direction, differed from 14853. x2 14853 -> 15731 (14833 already
+     matched on main a8358875). Test
+     `ai::deliver::tests::a_strafe_point_divides_by_the_velocitys_length`.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from
