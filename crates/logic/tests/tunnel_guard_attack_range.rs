@@ -149,6 +149,27 @@ Object Walker
   GeometryMajorRadius = 4
   GeometryHeight = 8
 End
+Object Sentry
+  KindOf = INFANTRY SELECTABLE
+  WeaponSet
+    Weapon = PRIMARY Rifle
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 10
+  End
+  Locomotor = SET_NORMAL Walk
+  TransportSlotCount = 1
+  VisionRange = 100
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 4
+  GeometryHeight = 8
+End
 Object Bunker
   KindOf = STRUCTURE SELECTABLE
   Body = ActiveBody ModuleTag_Body
@@ -738,6 +759,78 @@ fn a_tunnel_guard_inner_attack_giving_way_to_an_aggressor_forgets_the_tunnel() {
             goal,
             iron_dunes_logic::object::INVALID_ID,
             "the tunnel is still the goal"
+        );
+    });
+}
+
+/// `AIAttackState::onExit` ends with `ai->friend_setGoalObject(nullptr)`
+/// (`AIStates.cpp:5738-5767`), on the AI's own machine whichever machine
+/// the attack state belongs to. A tunnel network guard's return sets that
+/// goal to its tunnel (`AITNGuard.cpp:593-594`); its inner attack, given
+/// up, clears it on the way to the outer one. Crafted
+/// p1-fallenempire-hard-ffa4: a Stealth general's tunnel defender, recruited
+/// at 8925 by a team being built, took the temporary move to its new team's
+/// home rather than to its old tunnel, as retail's machine had no goal
+/// object left from the return.
+#[test]
+fn a_tunnel_guards_given_up_attack_forgets_the_tunnel() {
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::{AiStateId, CommandSource, GuardMode, GuardStage};
+    with_game_chasing(5, |list, ctx, human, computer| {
+        ctx.players.players[computer]
+            .relations
+            .insert(human, Relationship::Enemies);
+        let ours = ctx.players.players[human].default_team.unwrap();
+        let theirs = ctx.players.players[computer].default_team.unwrap();
+        let tunnel = spawn(list, ctx, b"Tunnel", theirs, [400.0, 400.0, 0.0]);
+        let guard = spawn(list, ctx, b"Sentry", theirs, [200.0, 200.0, 0.0]);
+        let module = pathfind::ai_module(list, guard).unwrap();
+        iron_dunes_logic::ai::tunnel_guard::ai_guard_tunnel_network(
+            list,
+            ctx,
+            guard,
+            module,
+            GuardMode::Normal,
+            CommandSource::Script,
+        )
+        .unwrap();
+        update_objects(list, ctx).unwrap();
+        let goal = |list: &ObjectList| ai_state(list, guard).machine.as_ref().unwrap().goal_object;
+        let tunnel_id = list.objects[tunnel].id;
+        assert_eq!(goal(list), tunnel_id, "the return set the tunnel");
+        // On its way back, the tunnels learn of an enemy close by: the
+        // return fails to the inner attack.
+        let enemy = spawn(list, ctx, b"Rifleman", ours, [260.0, 200.0, 0.0]);
+        let now = ctx.frame;
+        let tunnels = ctx.players.players[computer]
+            .tunnel_system
+            .as_mut()
+            .unwrap();
+        tunnels.cur_nemesis = list.objects[enemy].id;
+        tunnels.nemesis_timestamp = now;
+        let stage = |list: &ObjectList| match &ai_state(list, guard).machine.as_ref().unwrap().state
+        {
+            AiStateId::Guard(g) => g.stage,
+            other => panic!("not guarding: {other:?}"),
+        };
+        let mut inner = false;
+        for _ in 0..60 {
+            update_objects(list, ctx).unwrap();
+            match stage(list) {
+                GuardStage::Inner => {
+                    inner = true;
+                    assert_eq!(goal(list), tunnel_id, "the inner attack kept the goal");
+                }
+                GuardStage::Outer => break,
+                _ => {}
+            }
+        }
+        assert!(inner, "the guard never attacked");
+        assert_eq!(stage(list), GuardStage::Outer, "the chase was not given up");
+        assert_eq!(
+            goal(list),
+            iron_dunes_logic::object::INVALID_ID,
+            "the given-up attack kept the tunnel as the machine's goal"
         );
     });
 }
