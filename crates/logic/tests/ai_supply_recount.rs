@@ -27,7 +27,9 @@ PlayerTemplate FactionAmerica
 End
 AIData
   SideInfo America
+    ResourceGatherersEasy = 1
     ResourceGatherersNormal = 3
+    ResourceGatherersHard = 5
   End
 End
 Locomotor Wheels
@@ -433,6 +435,33 @@ fn recount_keeps_a_full_center_at_its_desired_count() {
                 };
                 assert_eq!(state.last_command_source, CommandSource::Player);
             }
+        },
+    );
+}
+
+/// The recount's `checkForSupplyCenter` reads the AI's own difficulty, as
+/// the build-time one does: an easy AI wants its side's easy count (MD_CHI02
+/// at easy queued a GLA worker at 2690 for the normal count and diverged at
+/// 2871).
+#[test]
+fn recount_wants_the_easy_count_of_an_easy_ai() {
+    with_game(
+        b"Center",
+        &[(b"Warehouse", [100.0, 130.0, 0.0])],
+        |list, ctx, computer| {
+            let center = full_center(list, ctx, computer, b"Center");
+            let center_id = list.objects[center].id;
+            ctx.players.players[computer]
+                .ai
+                .as_mut()
+                .unwrap()
+                .difficulty = iron_dunes_logic::player::DIFFICULTY_EASY;
+            set_entry_current(ctx, computer, b"Center", 4);
+            make_trucks(list, ctx, computer, 4, center_id);
+            partition::update(list, ctx).unwrap();
+            count_next_frame(list, ctx, computer);
+            assert_eq!(entry_desired(ctx, computer, b"Center"), 2);
+            assert_eq!(entry_current(ctx, computer, b"Center"), 4);
         },
     );
 }

@@ -42,7 +42,10 @@ copied, calls relocated), setGeneralCampaign(GENERAL) makes that general's
 challenge campaign current and its slot 0 the general's, the campaign
 advances MISSION missions (gotoNextMission), setGameDifficulty takes
 DIFFICULTY, and the challenge game info's map is getCurrentMap(). Mission
-MISSION's map must be the map started.
+MISSION's map must be the map started. ChallengeLoadScreen::init then
+takes its no-video-buffer path (LoadScreen.cpp:956-967), since opening
+the mission's Bink movie crashes a -headless run; the load screen is
+client-only.
 """
 import re
 import struct
@@ -217,8 +220,35 @@ if challenge is not None:
     d[f(CAVE2):f(CAVE2) + len(cave2)] = cave2
     d[msg_stream_site:msg_stream_site + 6] = (
         b"\xe9" + struct.pack("<i", CAVE2 - (MSG_HOOK + 5)) + b"\x90")
+    # A challenge game loads behind ChallengeLoadScreen, whose init opens
+    # the mission's Bink movie; that crashes in a -headless run before
+    # frame 1. Its init gets the path it takes when the display makes no
+    # video buffer (LoadScreen.cpp:956-967): no movie, portraits or taunt,
+    # all client-side (the taunt picks with CRT rand()). The jump replaces
+    # the movie label's load before TheVideoPlayer->open, so no argument
+    # is pushed yet, and lands on the failure path's deletes and return.
+    wnd = d.find(b"Menus/ChallengeLoadScreen.wnd\0")
+    assert wnd > 0
+    for nm_off in range(pe + 24 + opt, pe + 24 + opt + 40 * struct.unpack_from("<H", d, pe + 6)[0], 40):
+        s_vs, s_va, s_rs, s_raw = struct.unpack_from("<IIII", d, nm_off + 8)
+        if s_raw <= wnd < s_raw + s_rs:
+            wnd_va = base + s_va + wnd - s_raw
+    push_wnd = d.find(b"\x68" + struct.pack("<I", wnd_va), raw, raw + rsize)
+    assert push_wnd > 0 and d.find(b"\x68" + struct.pack("<I", wnd_va), push_wnd + 1, raw + rsize) < 0
+    movie = re.compile(
+        rb"\x8b\x0d....\xe8....\x51\x83\xc0\x10\x8b\xcc\x89\x64\x24\x24\x50\xe8...."
+        rb"\x8b\x0d....\x8b\x11\xff\x52\x24\x89\x46\x10"
+        rb"\x8b\x0d....\x8b\x01\xff\x50\x68\x89\x46\x0c\x85\xc0\x0f\x84(....)",
+        re.S,
+    )
+    sites = list(movie.finditer(d, push_wnd, push_wnd + 0x200))
+    assert len(sites) == 1, sites
+    no_video = v(sites[0].end(1)) + struct.unpack("<i", sites[0].group(1))[0]
+    MOVIE = v(sites[0].start())
+    d[f(MOVIE):f(MOVIE) + 5] = b"\xe9" + struct.pack("<i", no_video - (MOVIE + 5))
     print(f"challenge: general {general} mission {mission} cave {CAVE2:#x} "
-          f"setGeneralCampaign {set_general_campaign:#x} setMap {set_map:#x}")
+          f"setGeneralCampaign {set_general_campaign:#x} setMap {set_map:#x} "
+          f"load-screen movie {MOVIE:#x} -> {no_video:#x}")
 open(out, "wb").write(d)
 print(f"patched {out}: hook {HOOK:#x} cave {CAVE:#x} globals {global_data:#x} "
       f"operator= {opeq:#x} tail {RET:#x} difficulty {difficulty}")

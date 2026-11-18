@@ -26,8 +26,7 @@ use crate::script_engine::{
 };
 use crate::spawn::choose_locomotor_set;
 use crate::team::MAX_GENERIC_SCRIPTS;
-use crate::upgrade::{controlling_player, module_data};
-use iron_dunes_data::module::ModuleData;
+use crate::upgrade::controlling_player;
 use iron_dunes_map::script::Script;
 use std::io;
 use std::rc::Rc;
@@ -807,34 +806,6 @@ fn queue_units(
     Ok(())
 }
 
-/// `AIPlayer::checkForSupplyCenter`: a building with a
-/// `SupplyCenterDockUpdate` wants the gatherers its side's `AIData` gives
-/// for the difficulty (normal, as the global difficulty is not ported),
-/// and one more that comes with it, from none yet (-1).
-fn check_for_supply_center(
-    list: &ObjectList,
-    ctx: &mut NewObjectContext<'_>,
-    player: usize,
-    index: usize,
-    center: usize,
-) {
-    let has_center = (0..list.objects[center].modules.len()).any(|module| {
-        matches!(
-            module_data(list, ctx, center, module),
-            Some(ModuleData::SupplyCenterDockUpdate(_))
-        )
-    });
-    if !has_center {
-        return;
-    }
-    let side = &ctx.players.players[player].side;
-    let desired = ctx.ai_data.side_info(side).map_or(0, |info| info.normal);
-    let info = &mut ctx.players.players[player].build_list[index];
-    info.is_supply_building = true;
-    info.current_gatherers = -1;
-    info.desired_gatherers = desired + 1;
-}
-
 /// `AIPlayer::queueSupplyTruck`: while a supply center on the build list wants
 /// more gatherers, a lost one is sent to it, or a truck is queued at the front,
 /// the first one for a center free and on its factory already. A center that
@@ -936,7 +907,7 @@ fn queue_supply_truck(
                     continue;
                 }
             }
-            check_for_supply_center(list, ctx, player, index, center);
+            crate::ai_player::check_for_supply_center(list, ctx, player, index, center);
             let center_id = list.objects[center].id;
             let mut cur_gatherers = 0;
             for &(member, module) in &harvesters {

@@ -25,7 +25,8 @@
 # challenge menu's play button does: general N's challenge campaign is
 # current at its mission K, whose map must be <map>, and the challenge game
 # info's one slot is the general's (ChallengeMenu.cpp:180-197, 661-694).
-# Compare with `mission-crcs --general N`.
+# Its load screen skips the Bink movie, which crashes a headless run
+# (client-only; see mkmission.py). Compare with `mission-crcs --general N`.
 #
 # IRON_DUNES_TRACE_ROOT names the oracle tree (default target/zh-trace-np).
 # IRON_DUNES_MOD_DIR, when set, is the ShockWave oracle tree's game dir

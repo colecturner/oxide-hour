@@ -802,8 +802,9 @@ fn build_structure_now(
 /// `AIPlayer::checkForSupplyCenter`: a building with a
 /// `SupplyCenterDockUpdate` wants the gatherers its side's `AIData` gives
 /// for the AI's difficulty (`m_difficulty`, `ea-AIPlayer.cpp:195-215`), and
-/// one more that comes with it, from none yet (-1).
-fn check_for_supply_center(
+/// one more that comes with it, from none yet (-1). `queueSupplyTruck`
+/// calls it too when it recounts a full center.
+pub(crate) fn check_for_supply_center(
     list: &ObjectList,
     ctx: &mut NewObjectContext<'_>,
     player: usize,
