@@ -2029,6 +2029,14 @@ pub(crate) fn single_logical_bone_position_on_turret(
         let mut turn = Matrix3D::IDENTITY;
         turn.translate(turret_position);
         turn.pre_rotate_z(turret_angle);
+        // `turnAdjustment` starts as the literal identity, and the compiler
+        // folds `In_Place_Pre_Rotate_Z`'s third column (`c*0 - s*0`,
+        // `s*0 + c*0`) to `+0.0`; the generic sums give `-0.0` in the second
+        // row when the sine and cosine are both negative. ShockWave crafted
+        // a4: an Overlord's propaganda tower, whose turret had turned past
+        // -pi/2, took a `-0.0` where retail's has `+0.0`.
+        turn.0[0][2] = 0.0;
+        turn.0[1][2] = 0.0;
         turn.translate(turret_position.map(|c| -c));
         // `boneLogicTransform.mul` and `convertBonePosToWorldPos`'s inlined
         // product both sum as the compiled `Matrix3D::mul`, on the x87: an

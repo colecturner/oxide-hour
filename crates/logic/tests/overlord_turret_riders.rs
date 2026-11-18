@@ -580,3 +580,34 @@ fn a_turret_fire_point_on_a_denormal_tilt_rounds_as_the_x87() {
         assert_eq!(got, rotation(&at(angle).0));
     });
 }
+
+/// `getSingleLogicalBonePositionOnTurret`'s `turnAdjustment` starts as the
+/// literal identity, and the compiler folds `In_Place_Pre_Rotate_Z`'s third
+/// column to `+0.0`. With the turret past -pi/2 (sine and cosine both
+/// negative) the generic sum gives `-0.0` in its second row, and the
+/// rider's first row then ends in `+0.0` instead of retail's `-0.0`
+/// (ShockWave crafted a4 at frame 32300: an Overlord's propaganda tower).
+#[test]
+fn a_turret_turned_past_a_quarter_back_keeps_retail_signed_zeros() {
+    let bits = |v: [u32; 3]| v.map(f32::from_bits);
+    // The Overlord's flat rotation at that frame, a negative zero included.
+    let r = [
+        bits([0xBF7FB23E, 0xBD4778B4, 0x80000000]),
+        bits([0x3D4778B4, 0xBF7FB23E, 0x00000000]),
+        bits([0x00000000, 0x00000000, 0x3F800000]),
+    ];
+    let p = [2512.5, 1327.15, 12.5];
+    let angle = f32::from_bits(0xBFDC4A7E);
+    let mut game = Game::new();
+    let art = tank_art();
+    game.run(Some(&art), |list, ctx| {
+        let (carrier, rider) = enter_one(list, ctx, b"Carrier", angle);
+        assert_eq!(list.objects[rider].contained_by, Some(carrier));
+        list.objects[carrier].rotation = Some(r);
+        set_position(list, ctx, carrier, p).unwrap();
+        let got = list.objects[rider]
+            .rotation
+            .expect("a rider with the whole transform");
+        assert_eq!(got[0][2].to_bits(), 0x8000_0000, "{got:?}");
+    });
+}
