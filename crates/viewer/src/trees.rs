@@ -139,20 +139,22 @@ struct Tree {
 /// `Matrix3D::In_Place_Pre_Rotate_X`: the rotation part pre-multiplied.
 fn pre_rotate_x(m: &mut Rows, theta: f32) {
     let (s, c) = (theta.sin(), theta.cos());
-    for j in 0..3 {
-        let (t1, t2) = (m[1][j], m[2][j]);
-        m[1][j] = c * t1 - s * t2;
-        m[2][j] = s * t1 + c * t2;
+    let [_, r1, r2] = m;
+    for (a, b) in r1.iter_mut().zip(r2.iter_mut()).take(3) {
+        let (t1, t2) = (*a, *b);
+        *a = c * t1 - s * t2;
+        *b = s * t1 + c * t2;
     }
 }
 
 /// `Matrix3D::In_Place_Pre_Rotate_Y`.
 fn pre_rotate_y(m: &mut Rows, theta: f32) {
     let (s, c) = (theta.sin(), theta.cos());
-    for j in 0..3 {
-        let (t1, t2) = (m[0][j], m[2][j]);
-        m[0][j] = c * t1 + s * t2;
-        m[2][j] = -s * t1 + c * t2;
+    let [r0, _, r2] = m;
+    for (a, b) in r0.iter_mut().zip(r2.iter_mut()).take(3) {
+        let (t1, t2) = (*a, *b);
+        *a = c * t1 + s * t2;
+        *b = -s * t1 + c * t2;
     }
 }
 
