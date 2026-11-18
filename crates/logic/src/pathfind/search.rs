@@ -3870,9 +3870,10 @@ pub(crate) fn check_path_cost(
             }
             neighbor_flags[i] = true;
             if !pf.allocate(new_cell) {
-                // Out of cells for pathing; the original also leaves its
-                // lists here, which would only mislead the next search.
-                pf.clean_open_and_closed_lists();
+                // Out of cells for pathing. The lists stay as they are:
+                // the next search starts its own, and the cells left on
+                // these keep their infos, which `releaseInfo` refuses to
+                // give back while they are open or closed.
                 return Ok(cell_count);
             }
             cell_count += 1;
@@ -4308,6 +4309,44 @@ End
             .unwrap();
             assert!(adjusted, "the simple adjust finds the destination's cell");
             assert_eq!(dest, cell_center([8, 5]));
+        });
+    }
+
+    /// `Pathfinder::checkPathCost` that runs out of cell infos returns at
+    /// once, leaving its open and closed lists as they are: their cells
+    /// keep their infos, which `releaseInfo` refuses to give back while
+    /// they are on a list, so the pool stays short (ShockWave crafted b7
+    /// frame 19856, where a unit's old goal cells, left on such lists, were
+    /// not freed when it took a new goal).
+    #[test]
+    fn a_path_cost_out_of_cell_infos_leaves_its_lists() {
+        with_game(|list, ctx| {
+            build_map(list, ctx);
+            let walker = spawn_cell(list, ctx, b"Walker", [3, 5], 0.0);
+            // Room for the goal, the start and one neighbour.
+            list.pathfinder.infos_in_use = super::super::CELL_INFOS_TO_ALLOCATE - 3;
+            let cost =
+                check_path_cost(list, ctx, walker, cell_center([3, 5]), cell_center([15, 5]))
+                    .unwrap();
+            assert!(
+                cost < 0x7fff_0000,
+                "the cells counted before the pool ran out"
+            );
+            let pf = &mut list.pathfinder;
+            let full = super::super::CELL_INFOS_TO_ALLOCATE;
+            assert_eq!(pf.infos_in_use, full);
+            let (open, closed) = (pf.open_list, pf.closed_list);
+            assert!(open.is_some() && closed.is_some(), "both lists left");
+            for (head, on_open) in [(open, true), (closed, false)] {
+                let mut at = head;
+                while let Some(cell) = at {
+                    pf.release(cell);
+                    let info = pf.c(cell).info.expect("a listed cell keeps its info");
+                    assert_eq!((info.open, info.closed), (on_open, !on_open));
+                    at = info.next_open;
+                }
+            }
+            assert_eq!(pf.infos_in_use, full, "no listed info is given back");
         });
     }
 
