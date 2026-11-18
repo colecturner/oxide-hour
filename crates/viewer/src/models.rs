@@ -518,6 +518,36 @@ pub struct Detail {
     pub alpha: u8,
 }
 
+/// `W3DTankDraw`'s `TreadType`, or no tread.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Tread {
+    #[default]
+    None,
+    Left,
+    Right,
+    Middle,
+}
+
+impl Tread {
+    /// `W3DTankDraw::updateTreadObjects`: a sub-object whose name after
+    /// the container's starts `TREADS` (any case), with a linear offset
+    /// mapper, is a tread: left or right by the letter after `TREADS`,
+    /// else middle.
+    pub fn of(mesh_name: &[u8], stage0: Option<StageMapper>) -> Self {
+        if mesh_name.len() < 6
+            || !mesh_name[..6].eq_ignore_ascii_case(b"TREADS")
+            || !matches!(stage0, Some(StageMapper::Linear(_)))
+        {
+            return Self::None;
+        }
+        match mesh_name.get(6).map(u8::to_ascii_lowercase) {
+            Some(b'l') => Self::Left,
+            Some(b'r') => Self::Right,
+            _ => Self::Middle,
+        }
+    }
+}
+
 /// One draw call's worth of a model: one texture, blend and house mode.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Part {
@@ -543,6 +573,9 @@ pub struct Part {
     pub scroll: [Option<StageMapper>; 2],
     /// The second stage's coordinate source.
     pub detail_mapping: Mapping,
+    /// A tank's tread sub-object, whose stage 0 offset a drawable's
+    /// [`ModelInstance::treads`] overrides.
+    pub tread: Tread,
     /// How the texture and the detail texture are sampled.
     pub filters: [TextureFilter; 2],
 }
@@ -582,6 +615,11 @@ pub struct ModelInstance {
     /// What `W3DScene` adds to every light's diffuse colour and to the
     /// ambient (`Drawable::getTintColor` plus `getSelectionColor`).
     pub tint: [f32; 3],
+    /// A tank draw's `Material_Override::customUVOffset.X` of its left,
+    /// right and middle treads: `DX8MeshRendererClass` sets it as the
+    /// tread's stage 0 mapper offset and lets no time pass for it. `None`
+    /// for a draw that keeps its mappers (no `TreadAnimationRate`).
+    pub treads: Option<[f32; 3]>,
 }
 
 /// A model's hierarchy (`HTreeClass`): each pivot's parent, its base
@@ -1369,6 +1407,16 @@ impl ModelLibrary {
     }
 
     /// A tank draw's tread fields: the debris its treads kick up.
+    /// A tank draw's tread fields and whether it is a `W3DTankDraw`, whose
+    /// treads also scroll as it pivots (a `W3DTankTruckDraw` has tires too,
+    /// and its pivot scrolling is commented out).
+    pub fn tread_draw(&self, template: usize, module: usize) -> Option<(&TreadData, bool)> {
+        match self.templates.get(&template)?.get(module)? {
+            DrawModule::Model(_, t, tires) => t.as_deref().map(|t| (t, tires.is_none())),
+            DrawModule::Fixed { .. } => None,
+        }
+    }
+
     pub fn tread_data(&self, template: usize, module: usize) -> Option<&TreadData> {
         match self.templates.get(&template)?.get(module)? {
             DrawModule::Model(_, t, _) => t.as_deref(),
@@ -2119,17 +2167,8 @@ impl ModelLibrary {
             let emissive = vm.emissive.map(|c| f32::from(c) / 255.0);
             let mapping = stage_mapping(vm.attributes, &vm.mapper_args[0], 0);
             let detail_mapping = stage_mapping(vm.attributes, &vm.mapper_args[1], 1);
-            let mut scroll = [0, 1].map(|s| StageMapper::of(vm.attributes, &vm.mapper_args[s], s));
-            // A tank's `TREADS` sub-objects carry `W3DTankDraw`'s material
-            // override: `DX8MeshRendererClass` sets the stage 0 mapper's
-            // offset to the tread's own (moved only as the tank moves, which
-            // is not drawn yet, so 0) and lets no time pass for it.
-            if mesh.mesh_name.len() >= 6 && mesh.mesh_name[..6].eq_ignore_ascii_case(b"TREADS") {
-                if let Some(StageMapper::Linear(s)) = scroll[0].as_mut() {
-                    s.per_ms = [0.0; 2];
-                    s.start = [0.0; 2];
-                }
-            }
+            let scroll = [0, 1].map(|s| StageMapper::of(vm.attributes, &vm.mapper_args[s], s));
+            let tread = Tread::of(&mesh.mesh_name, scroll[0]);
             let mut part = Part {
                 vertices: Vec::with_capacity(tris.len() * 3 * MODEL_VERTEX_FLOATS),
                 indices: Vec::with_capacity(tris.len() * 3),
@@ -2150,6 +2189,7 @@ impl ModelLibrary {
                 two_sided: mesh.attributes & W3D_MESH_FLAG_TWO_SIDED != 0,
                 scroll,
                 detail_mapping,
+                tread,
                 filters: [
                     texture.map_or_else(TextureFilter::default, |t| self.filter(t)),
                     detail.map_or_else(TextureFilter::default, |d| self.filter(d.texture)),
@@ -2375,6 +2415,21 @@ mod tests {
             stage_mapping(0x0011_0000, b"UseReflect=no", 0),
             Mapping::Edge { reflect: false }
         );
+    }
+
+    #[test]
+    fn a_tread_is_a_treads_sub_object_with_a_linear_offset_mapper() {
+        let linear = StageMapper::of(0x0004_0000, b"UPerSec=-1", 0);
+        assert!(matches!(linear, Some(StageMapper::Linear(_))));
+        assert_eq!(Tread::of(b"TREADSL", linear), Tread::Left);
+        assert_eq!(Tread::of(b"treadsr01", linear), Tread::Right);
+        assert_eq!(Tread::of(b"TREADS", linear), Tread::Middle);
+        assert_eq!(Tread::of(b"TREADS02", linear), Tread::Middle);
+        assert_eq!(Tread::of(b"TREAD", linear), Tread::None);
+        assert_eq!(Tread::of(b"XTREADSL", linear), Tread::None);
+        assert_eq!(Tread::of(b"TREADSL", None), Tread::None);
+        let grid = StageMapper::of(0x0007_0000, b"", 0);
+        assert_eq!(Tread::of(b"TREADSL", grid), Tread::None);
     }
 
     #[test]

@@ -751,6 +751,7 @@ impl Trees {
                 heat: 0.0,
                 heat_only: false,
                 tint: [0.0; 3],
+                treads: None,
             });
         }
     }

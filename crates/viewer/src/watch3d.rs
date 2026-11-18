@@ -782,6 +782,13 @@ fn object_models(
             heat: 0.0,
             heat_only: false,
             tint: [0.0; 3],
+            // A tank draw's treads keep offset 0 until it is first drawn.
+            treads: effects.tread_offsets(object.id, module, model).or_else(|| {
+                library
+                    .tread_draw(object.template, module)
+                    .filter(|(t, _)| t.animation_rate != 0.0)
+                    .map(|_| [0.0; 3])
+            }),
         });
     }
     true

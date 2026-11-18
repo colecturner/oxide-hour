@@ -5,7 +5,7 @@
 
 use crate::models::{
     Blend, House, Mapping, Model, ModelInstance, Rows, StageMapper, TextureData, TextureFilter,
-    MODEL_VERTEX_FLOATS,
+    Tread, MODEL_VERTEX_FLOATS,
 };
 use crate::particles::{Shader as ParticleShader, Sprite};
 use crate::terrain3d::{Atlas, Mesh, NoiseTexture, NO_TILE, VERTEX_BYTES};
@@ -323,7 +323,8 @@ struct PartParams {
     // The emissive colour, then 1 for an additive part.
     emissive: vec4<f32>,
     // The second stage's `DETAILCOLOR_*` and `DETAILALPHA_*` (0: none),
-    // then its mapping (as mode.z), unused.
+    // then its mapping (as mode.z), then the tread it is (0 none, 1 left,
+    // 2 right, 3 middle).
     detail: vec4<f32>,
     // Each stage's texture matrix (a linear offset mapper's): the
     // coordinates' scale, then their offset.
@@ -394,6 +395,7 @@ fn model_vs(
     @location(10) ambient: vec3<f32>,
     @location(11) sources: f32,
     @location(12) tint: vec3<f32>,
+    @location(13) treads: vec3<f32>,
 ) -> ModelOut {
     let b = (bone_base + u32(bone + 0.5)) * 3u;
     let r0 = bones[b];
@@ -405,7 +407,17 @@ fn model_vs(
     out.clip = g.view_proj * vec4<f32>(world, 1.0);
     out.colour = colour;
     out.normal = vec3<f32>(dot(r0.xyz, normal), dot(r1.xyz, normal), dot(r2.xyz, normal));
-    out.uv = stage_uv(part.mode.z, uv, part.uv0, out.normal, world);
+    // A tank draw's tread offset (negative: none) in place of the stage 0
+    // mapper's.
+    var uv0 = part.uv0;
+    let tread = u32(part.detail.w + 0.5);
+    if (tread > 0u) {
+        let o = treads[tread - 1u];
+        if (o >= 0.0) {
+            uv0 = vec4<f32>(uv0.xy, o, 0.0);
+        }
+    }
+    out.uv = stage_uv(part.mode.z, uv, uv0, out.normal, world);
     out.house = house;
     out.world = world;
     out.opacity = opacity;
@@ -707,7 +719,7 @@ const SPRITE_GLOBALS_BYTES: u64 = 128;
 
 /// A bone index base, the house colour, the opacity, the heat vision and
 /// the tint.
-const MODEL_INSTANCE_BYTES: u64 = 9 * 4;
+const MODEL_INSTANCE_BYTES: u64 = 12 * 4;
 /// Three rows of four floats.
 const BONE_BYTES: u64 = 3 * 16;
 const MODEL_GLOBALS_BYTES: u64 = 256;
@@ -1562,7 +1574,8 @@ impl Renderer {
             9 => Float32x2, 10 => Float32x3, 11 => Float32
         ];
         let model_instance_attributes = wgpu::vertex_attr_array![
-            5 => Uint32, 6 => Float32x3, 7 => Float32, 8 => Float32, 12 => Float32x3
+            5 => Uint32, 6 => Float32x3, 7 => Float32, 8 => Float32, 12 => Float32x3,
+            13 => Float32x3
         ];
         let additive = wgpu::BlendState {
             color: wgpu::BlendComponent {
@@ -3062,7 +3075,12 @@ impl Renderer {
                 part.detail.map_or(0.0, |d| f32::from(d.color)),
                 part.detail.map_or(0.0, |d| f32::from(d.alpha)),
                 mapping_code(part.detail_mapping),
-                0.0,
+                match part.tread {
+                    Tread::None => 0.0,
+                    Tread::Left => 1.0,
+                    Tread::Right => 2.0,
+                    Tread::Middle => 3.0,
+                },
             ]
             .into_iter()
             .chain(uv_matrices(&part.scroll, 0.0))
@@ -3237,6 +3255,9 @@ impl Renderer {
             bytes.extend_from_slice(&i.opacity.to_le_bytes());
             bytes.extend_from_slice(&i.heat.to_le_bytes());
             for v in &i.tint {
+                bytes.extend_from_slice(&v.to_le_bytes());
+            }
+            for v in &i.treads.unwrap_or([-1.0; 3]) {
                 bytes.extend_from_slice(&v.to_le_bytes());
             }
             let draws = if n >= base {

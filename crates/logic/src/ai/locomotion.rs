@@ -241,6 +241,20 @@ pub(super) fn current_locomotor_speed(
     })
 }
 
+/// `obj->getAIUpdateInterface()->getCurLocomotorSpeed()` for the client
+/// (`W3DTankDraw::doDrawModule`): `None` without an AI update.
+pub fn current_locomotor_speed_of(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> Option<f32> {
+    let module = list.objects[object]
+        .modules
+        .iter()
+        .rposition(|m| matches!(m.state, ModuleState::Ai(_)))?;
+    Some(current_locomotor_speed(list, ctx, object, module))
+}
+
 /// `PhysicsBehavior::scrubVelocity2D`: the speed across the ground cut
 /// to the desired one, or stopped below a thousandth.
 pub(crate) fn scrub_velocity_2d(physics: &mut Physics, desired: f32) {

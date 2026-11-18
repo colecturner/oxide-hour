@@ -426,7 +426,7 @@ pub fn is_doing_ground_movement(
 
 /// `Thing::getUnitDirectionVector2D`: the x87 `fcos`/`fsin` pair
 /// (`reference/ea-Thing.cpp:100-112`, `reference/ea-wwmath.h:345-380`).
-pub(crate) fn unit_direction_2d(o: &Object) -> [f32; 2] {
+pub fn unit_direction_2d(o: &Object) -> [f32; 2] {
     let (sin, cos) = crate::art::sin_cos_x87(o.orientation);
     [cos, sin]
 }
