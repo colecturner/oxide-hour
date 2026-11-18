@@ -1532,7 +1532,7 @@ pub(crate) fn is_off_partition_cells(
     object: usize,
 ) -> bool {
     let thing = &ctx.things.templates[list.objects[object].template];
-    if is_kind_of(thing, "ALWAYS_VISIBLE") {
+    if kind_of!(thing, "ALWAYS_VISIBLE") {
         return false;
     }
     let pm = &list.partition;
