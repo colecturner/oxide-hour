@@ -375,8 +375,9 @@ fn a_reinforcement_adopts_a_busy_members_enter_goal_object() {
         let member = spawn(list, ctx, b"HurtRaider", ours, [200.0, 200.0, 0.0]);
         let reinforcement = spawn(list, ctx, b"Raider", ours, [100.0, 200.0, 0.0]);
         let (_, member_ai) = ai_state(list, member);
-        // `privateEnter` clears the machine and keeps the object it heads for
-        // in `AIEnterState`, off the machine's goal object.
+        // `privateEnter` clears the machine and sets the object it heads for
+        // as the machine's goal object (`setGoalObject`), which `AIEnterState`
+        // also keeps.
         ai_enter(list, ctx, member, member_ai, pad, CommandSource::Ai).unwrap();
         let pad_id = list.objects[pad].id;
         let member_machine = machine(list, member);
@@ -384,7 +385,7 @@ fn a_reinforcement_adopts_a_busy_members_enter_goal_object() {
             panic!("the member is entering");
         };
         assert_eq!(enter.goal, pad_id);
-        assert_eq!(member_machine.goal_object, INVALID_ID);
+        assert_eq!(member_machine.goal_object, pad_id);
         assert!(!ai_state(list, member).0.is_idle());
 
         queue_reinforcement(ctx, computer, ours, list, reinforcement);

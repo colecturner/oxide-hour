@@ -90,6 +90,21 @@ Object ChinaRedguard
   GeometryMinorRadius = 5
   GeometryHeight = 5
 End
+Object ChinaBigTrooper
+  KindOf = INFANTRY
+  TransportSlotCount = 3
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Locomotor = SET_NORMAL Legs
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5
+  GeometryMinorRadius = 5
+  GeometryHeight = 5
+End
 Object ChinaForbiddenHacker
   KindOf = INFANTRY
   TransportSlotCount = 1
@@ -768,5 +783,29 @@ fn an_enter_whose_move_fails_goes_idle_with_its_goal_in_the_air() {
             "{:?}",
             machine(list, unit).state
         );
+    });
+}
+
+/// `AIUpdateInterface::privateEnter` sets the machine's goal object before
+/// `AI_ENTER` checks the capacity, and a full transport fails only that
+/// `onEnter`: the unit goes idle with the transport still its machine's
+/// goal object (`reference/ea-AIStates.cpp:6221-6230`), which a temporary
+/// `AI_MOVE_TO` kept through the clear then heads for. In ShockWave crafted
+/// b4 a team's `TEAM_LOAD_TRANSPORTS` sent eight infantry to a Troop
+/// Crawler already full of its own, and their temporary moves repathed to it.
+#[test]
+fn an_enter_that_finds_the_transport_full_keeps_it_as_the_goal_object() {
+    with_game(|list, ctx, team| {
+        let unit = spawn(list, ctx, b"ChinaBigTrooper", team, [100.0, 100.0, 0.0]);
+        let target = spawn(list, ctx, b"ChinaTransport", team, [300.0, 300.0, 0.0]);
+        let module = ai_module(list, unit);
+        ai_enter(list, ctx, unit, module, target, CommandSource::Script).unwrap();
+        assert!(
+            matches!(machine(list, unit).state, AiStateId::Idle),
+            "{:?}",
+            machine(list, unit).state
+        );
+        assert_eq!(machine(list, unit).goal_object, list.objects[target].id);
+        assert_eq!(machine(list, unit).goal_position, [300.0, 300.0, 0.0]);
     });
 }

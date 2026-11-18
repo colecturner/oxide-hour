@@ -1960,8 +1960,13 @@ fn private_enter(
     wake_up_now(list, ctx, object, module);
     let (goal_id, position) = (list.objects[goal].id, list.objects[goal].position);
     ai_mut(list, object, module).last_command_source = source;
-    // setGoalObject: the machine's goal position follows it.
+    // setGoalObject: the machine's goal position follows it. The goal
+    // object stays the machine's after `AI_ENTER` fails (a full transport)
+    // or ends, until something clears it, so a temporary `AI_MOVE_TO` kept
+    // through the clear heads for it (`AIMoveToState::update`,
+    // `reference/ea-AIStates.cpp:2091-2096`).
     let m = machine(list, object, module);
+    m.goal_object = goal_id;
     m.goal_position = position;
     m.sleep_till = 0;
     if !can_enter_object(list, ctx, object, goal, source, true)? {
