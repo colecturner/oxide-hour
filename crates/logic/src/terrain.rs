@@ -86,7 +86,7 @@ pub struct Terrain<'a> {
     pub terrain_types: Option<&'a iron_dunes_data::terrain::TerrainTypes>,
     /// The raw heights `setRawMapHeight` has lowered, by the height map's
     /// own cell.
-    pub lowered: RefCell<BTreeMap<(i32, i32), u8>>,
+    pub lowered: RefCell<LoweredHeights>,
     /// `setWaterHeight`'s heights, by water-area trigger index. The
     /// trigger's points hold the height the map loaded with; this
     /// replacement leaves the map data untouched.
@@ -249,7 +249,7 @@ impl Terrain<'_> {
             grid = None;
         }
         if loading {
-            *self.lowered.borrow_mut() = lowered.into_iter().collect();
+            self.lowered.borrow_mut().replace_all(lowered);
             *self.water_levels.borrow_mut() =
                 levels.into_iter().map(|(k, v)| (k as usize, v)).collect();
             self.water_grid_height.set(grid_height);
@@ -652,6 +652,94 @@ const MAX_BRIDGES: usize = 200;
 /// `BRIDGE_FLOAT_AMT`, how far a bridge's ends float above the ground.
 const BRIDGE_FLOAT_AMT: f32 = 0.25;
 
+/// The raw heights `setRawMapHeight` has lowered, by the height map's own
+/// cell: the ordered map the snapshot writes, and a derived per-cell copy of
+/// the in-map entries (`-1` where nothing is lowered) so a height lookup
+/// needs no tree search. Cells off the map stay in the map alone, so a
+/// lookup there reads exactly what it read before.
+#[derive(Debug, Clone, Default)]
+pub struct LoweredHeights {
+    map: BTreeMap<(i32, i32), u8>,
+    width: i32,
+    height: i32,
+    len: usize,
+    dense: Vec<i16>,
+}
+
+impl LoweredHeights {
+    fn new(height_map: &WorldHeightMap) -> Self {
+        Self {
+            map: BTreeMap::new(),
+            width: height_map.width,
+            height: height_map.height,
+            len: height_map.data.len(),
+            dense: Vec::new(),
+        }
+    }
+
+    /// The `dense` slot of an in-map cell.
+    fn slot(&self, x: i32, y: i32) -> Option<usize> {
+        if x < 0 || y < 0 || x >= self.width || y >= self.height {
+            return None;
+        }
+        let ndx = (y * self.width + x) as usize;
+        (ndx < self.len).then_some(ndx)
+    }
+
+    pub fn get(&self, cell: &(i32, i32)) -> Option<&u8> {
+        self.map.get(cell)
+    }
+
+    pub fn insert(&mut self, cell: (i32, i32), height: u8) -> Option<u8> {
+        if let Some(ndx) = self.slot(cell.0, cell.1) {
+            if self.dense.is_empty() {
+                self.dense = vec![-1; self.len];
+            }
+            self.dense[ndx] = i16::from(height);
+        }
+        self.map.insert(cell, height)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.map.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.map.len()
+    }
+
+    pub fn iter(&self) -> std::collections::btree_map::Iter<'_, (i32, i32), u8> {
+        self.map.iter()
+    }
+
+    /// Replaces every entry, as a snapshot load does.
+    fn replace_all(&mut self, entries: impl IntoIterator<Item = ((i32, i32), u8)>) {
+        self.map.clear();
+        self.dense.clear();
+        for (cell, height) in entries {
+            self.insert(cell, height);
+        }
+    }
+
+    /// The cell's lowered height, else the height map's.
+    pub fn height(&self, height_map: &WorldHeightMap, x: i32, y: i32) -> u8 {
+        if self.map.is_empty() {
+            return height_map.get_height(x, y);
+        }
+        match self.slot(x, y) {
+            Some(ndx) => match self.dense[ndx] {
+                -1 => height_map.get_height(x, y),
+                lowered => lowered as u8,
+            },
+            None => self
+                .map
+                .get(&(x, y))
+                .copied()
+                .unwrap_or_else(|| height_map.get_height(x, y)),
+        }
+    }
+}
+
 impl<'a> Terrain<'a> {
     pub fn new(
         height_map: &'a WorldHeightMap,
@@ -667,7 +755,7 @@ impl<'a> Terrain<'a> {
             bridges: Vec::new(),
             waypoints: &[],
             terrain_types: None,
-            lowered: RefCell::new(BTreeMap::new()),
+            lowered: RefCell::new(LoweredHeights::new(height_map)),
             water_levels: RefCell::new(BTreeMap::new()),
             water_grid_height: Cell::new(None),
             grid_water: RefCell::new(None),
@@ -763,10 +851,7 @@ impl<'a> Terrain<'a> {
             return terrain_logic::ground_height(Some(self.height_map), x, y);
         }
         terrain_logic::ground_height_sampled(self.height_map, x, y, |x, y| {
-            lowered
-                .get(&(x, y))
-                .copied()
-                .unwrap_or_else(|| self.height_map.get_height(x, y))
+            lowered.height(self.height_map, x, y)
         })
     }
 
@@ -778,10 +863,7 @@ impl<'a> Terrain<'a> {
             return terrain_logic::ground_normal(Some(self.height_map), x, y);
         }
         terrain_logic::ground_normal_sampled(self.height_map, x, y, |x, y| {
-            lowered
-                .get(&(x, y))
-                .copied()
-                .unwrap_or_else(|| self.height_map.get_height(x, y))
+            lowered.height(self.height_map, x, y)
         })
     }
 
@@ -823,12 +905,7 @@ impl<'a> Terrain<'a> {
         let zinc = (other[2] - z) * ns_inv;
         let max_height = 255.0 * MAP_HEIGHT_SCALE;
         let lowered = self.lowered.borrow();
-        let height = |x: i32, y: i32| {
-            lowered
-                .get(&(x, y))
-                .copied()
-                .unwrap_or_else(|| map.get_height(x, y))
-        };
+        let height = |x: i32, y: i32| lowered.height(map, x, y);
         let (mut x, mut y) = (start_x, start_y);
         for _ in 0..numpixels {
             if x < 0 || y < 0 || x >= map.width - 1 || y >= map.height - 1 {
@@ -865,11 +942,11 @@ impl<'a> Terrain<'a> {
             x + self.height_map.border_size,
             y + self.height_map.border_size,
         );
-        let lowered = self.lowered.borrow();
-        match lowered.get(&cell) {
-            Some(&height) => i32::from(height),
-            None => i32::from(self.height_map.get_height(cell.0, cell.1)),
-        }
+        i32::from(
+            self.lowered
+                .borrow()
+                .height(self.height_map, cell.0, cell.1),
+        )
     }
 
     /// `W3DTerrainVisual::setRawMapHeight`: a cell of the map's own grid
@@ -880,10 +957,7 @@ impl<'a> Terrain<'a> {
             y + self.height_map.border_size,
         );
         let mut lowered = self.lowered.borrow_mut();
-        let current = lowered
-            .get(&cell)
-            .copied()
-            .unwrap_or_else(|| self.height_map.get_height(cell.0, cell.1));
+        let current = lowered.height(self.height_map, cell.0, cell.1);
         if i32::from(current) > height {
             lowered.insert(cell, height as u8);
         }
