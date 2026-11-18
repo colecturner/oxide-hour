@@ -490,7 +490,7 @@ fn starts_a_new_game_on_every_map_in_a_local_installation() -> io::Result<()> {
         "{maps} maps: {players_in_use} players ({humans} human), {prototypes} team prototypes, \
          {teams_made} teams, {observer_local} maps where the observer is local"
     );
-    assert_eq!(maps, 170);
+    assert_eq!(maps, 171);
     // As many players and prototypes as the maps have sides and teams,
     // plus the observer's.
     assert_eq!(
@@ -501,7 +501,7 @@ fn starts_a_new_game_on_every_map_in_a_local_installation() -> io::Result<()> {
             teams_made,
             observer_local
         ),
-        (1901, 365, 7975, 2586, 88)
+        (1907, 366, 7981, 2592, 89)
     );
     Ok(())
 }

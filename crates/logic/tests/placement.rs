@@ -1346,14 +1346,14 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     );
     eprintln!("{off_map} objects off the map, {hordes} in a horde");
     eprintln!("{updated} maps run {requested_frames} frames; the others stop at {blocked:?}");
-    assert_eq!(maps, 170);
-    assert_eq!(counts, [229, 92_594, 73, 82_028, 9_323]);
+    assert_eq!(maps, 171);
+    assert_eq!(counts, [229, 93_212, 73, 82_139, 9_323]);
     // The terrain's bridges, each with its object for the damage system.
     assert_eq!(
         (bridge_points, terrain_bridges, bridge_objects),
-        (219, 219, 233)
+        (221, 221, 235)
     );
-    assert_eq!((created, variations), (91_943, 139));
+    assert_eq!((created, variations), (92_056, 139));
     // 28be27d ported SpectreGunshipDeploymentUpdate (65 modules on the
     // command centers) and SpectreGunshipUpdate (the gunship's one), moving
     // them from the unported count to the ported one. 3db6183 gave
@@ -1370,16 +1370,16 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     // one.
     assert_eq!(
         (heap, ported, scheduled, unported),
-        (637_964, 458_543, 16_984, 163_011)
+        (638_558, 458_935, 16_990, 163_151)
     );
     assert_eq!((locomotors, turrets, idle), (11_420, 3_810, 11_762));
     assert_eq!(upgraded, 2_170);
-    assert_eq!(veterans, [91_789, 66, 36, 52]);
-    assert_eq!((named, disabled, dead, contained), (6_182, 302, 20_601, 42));
+    assert_eq!(veterans, [91_902, 66, 36, 52]);
+    assert_eq!((named, disabled, dead, contained), (6_182, 302, 20_627, 42));
     // The pathfinder's ground cells, and the locomotors they pick for
     // the AI modules (unknown on the maps whose cells are).
     // The zones of every map.
-    assert_eq!((zoned, zones, max_zones), (170, 265_846, 5_255));
+    assert_eq!((zoned, zones, max_zones), (171, 266_532, 5_255));
     assert!(unknown_zones.is_empty());
     use iron_dunes_logic::pathfind::CellType;
     // fdca5af reclassifies a structure's footprint on each health change,
@@ -1393,26 +1393,26 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     assert_eq!(
         cells.into_iter().collect::<Vec<_>>(),
         [
-            (CellType::Clear, 12_005_205),
-            (CellType::Water, 2_055_372),
-            (CellType::Cliff, 3_460_287),
+            (CellType::Clear, 12_037_382),
+            (CellType::Water, 2_059_821),
+            (CellType::Cliff, 3_465_678),
             (CellType::Rubble, 1_877),
-            (CellType::Obstacle, 721_367),
-            (CellType::BridgeImpassable, 32_676),
-            (CellType::Impassable, 18_905),
+            (CellType::Obstacle, 722_800),
+            (CellType::BridgeImpassable, 32_803),
+            (CellType::Impassable, 18_928),
         ]
     );
     // The bridges' layers, and the ground cells leading onto them.
     assert_eq!(
         layer_cells.into_iter().collect::<Vec<_>>(),
         [
-            (CellType::Clear, 90_849),
+            (CellType::Clear, 91_230),
             (CellType::Cliff, 3_106),
-            (CellType::BridgeImpassable, 37_627),
-            (CellType::Impassable, 276_620),
+            (CellType::BridgeImpassable, 37_872),
+            (CellType::Impassable, 277_374),
         ]
     );
-    assert_eq!(connected, 6_232);
+    assert_eq!(connected, 6_271);
     // 2d88d1f added the three idle offsets AIStateMachine's constructor
     // draws for its attack-move sub-machines before the main machine's
     // (reference/ea-AIStates.cpp:690-696, :1328, :3518-3519, :4373-4374).
@@ -1449,7 +1449,7 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
         .iter()
         .map(|(e, n)| (e.trim_end_matches("'s update is not ported"), *n))
         .collect();
-    assert_eq!(updated, 170);
+    assert_eq!(updated, 171);
     assert_eq!(blocked, Vec::<(&str, usize)>::new());
     Ok(())
 }
