@@ -870,7 +870,10 @@ pub fn place_map_objects(
     };
     // The client's road buffer reads the road points as the map loads.
     if let Some(art) = ctx.art {
-        art.borrow_mut().road_points = crate::art::road_point_pairs(objects);
+        let mut art = art.borrow_mut();
+        art.road_points = crate::art::road_point_pairs(objects);
+        // And the terrain visual's load, its scorch objects.
+        art.map_scorches = crate::art::map_scorches(objects, ctx.name_keys);
     }
     // The terrain logic's newMap, through the client's bridge buffer,
     // adds the bridges the terrain loaded.

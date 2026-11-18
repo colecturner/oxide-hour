@@ -528,6 +528,8 @@ pub struct Effects {
     /// The terrain's scorch marks and their texture.
     pub scorches: Scorches,
     pub scorch_texture: Option<Option<u32>>,
+    /// Whether the map's scorch objects have been laid.
+    map_scorches_laid: bool,
     /// Each model draw's track while its object lives, and the tracks
     /// left to fade.
     pub tracks: HashMap<(ObjectId, usize), Track>,
@@ -593,6 +595,7 @@ impl Effects {
             secondary: None,
             scorches: Scorches::default(),
             scorch_texture: None,
+            map_scorches_laid: false,
             tracks: HashMap::new(),
             fading_tracks: Vec::new(),
             collapse_offsets: HashMap::new(),
@@ -1047,6 +1050,16 @@ impl Effects {
         let mut queued: Vec<Queued> = Vec::new();
         if self.damage_fxs.is_none() {
             self.damage_fxs = Some(load_damage_fxs(fs, ctx));
+        }
+        // `W3DTerrainVisual::load`: the map's scorch objects, before any
+        // the game makes.
+        if !self.map_scorches_laid {
+            if let Some(art) = ctx.art {
+                self.map_scorches_laid = true;
+                for &(at, radius, kind) in &art.borrow().map_scorches {
+                    self.scorches.add(at, radius, kind);
+                }
+            }
         }
         self.recorded(list, ctx, library, animator, &mut queued);
         for (fx, at) in self.client_fx.drain(..) {
@@ -1684,6 +1697,32 @@ impl Effects {
                         ctx.frame,
                         String::from_utf8_lossy(name)
                     );
+                }
+                // `tools/retail_screenshots.sh`'s PPOS lines.
+                if let Some(pr) = std::env::var("IRON_DUNES_PARTICLE_POS")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                {
+                    for (name, p, size, v) in self.particles.priority_particles(pr) {
+                        eprintln!(
+                            "Pos {}: {} {} {} {} {size} {} {} {}",
+                            ctx.frame,
+                            String::from_utf8_lossy(name),
+                            p[0],
+                            p[1],
+                            p[2],
+                            v[0],
+                            v[1],
+                            v[2]
+                        );
+                    }
+                    // `tools/retail_screenshots.sh`'s SCORCHES lines.
+                    for s in &self.scorches.marks {
+                        eprintln!(
+                            "Scorch {}: {} {} {} {}",
+                            ctx.frame, s.location[0], s.location[1], s.radius, s.kind
+                        );
+                    }
                 }
             }
         } else if particle_counts() && ctx.frame.is_multiple_of(100) {

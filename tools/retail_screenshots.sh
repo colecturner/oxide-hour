@@ -83,7 +83,13 @@
 #                          list) every run of one system's particles
 #                          along each list ("Run F: P template N"), as
 #                          IRON_DUNES_PARTICLE_COUNTS=2 prints the
-#                          viewer's
+#                          viewer's; with PPOS=P, also "Pos F: name x y z
+#                          size r g b" (bits in hex) for each particle
+#                          of priority P on the PDUMP frames
+#   SCORCHES               1: on each shot frame, log the terrain's scorch
+#                          marks ("Scorch F: L x y radius type", L 0 for
+#                          the dynamic list and 1 for the static one, the
+#                          floats' bits in hex) into <out dir>/scorches.txt
 #   IRON_DUNES_ORACLE_TIMEOUT  seconds before the oracle is killed (default
 #                          600 + the last frame / 8, or / 2 when every
 #                          frame is a CRC frame)
@@ -240,6 +246,37 @@ PY
     echo "    inc ebp"
     echo "    cmp ebp, 14"
     echo "    jl rl"
+    if [ -n "${PPOS:-}" ]; then
+      # PPOS=P: also "Pos F: name x y z size r g b" (the floats' bits
+      # in hex) for each particle of priority list P: Particle's
+      # ParticleInfo follows the two vtables, m_pos at +0x14, m_size +0x40,
+      # and m_color +0x150 (m_colorRate follows at +0x15c).
+      echo "    mov esi, [ebx+$((PPOS * 4 + 0xc))]"
+      echo "q1:"
+      echo "    test esi, esi"
+      echo "    je rdone"
+      for o in 0x158 0x154 0x150 0x40 0x1c 0x18 0x14; do
+        echo "    push dword ptr [esi+$o]"
+      done
+      echo "    mov edx, [esi+0x128]"
+      echo "    mov eax, [edx+0x334]"
+      echo "    mov eax, [eax+0x264]"
+      echo "    test eax, eax"
+      echo "    je q4"
+      echo "    add eax, 4"
+      echo "    jmp q5"
+      echo "q4:"
+      echo "    mov eax, OFFSET noname"
+      echo "q5:"
+      echo "    push eax"
+      echo "    push dword ptr [edi+0x3c]"
+      echo "    push OFFSET posfmt"
+      echo "    mov eax, 0x8c8550"
+      echo "    call eax"
+      echo "    add esp, 40"
+      echo "    mov esi, [esi+0x120]"
+      echo "    jmp q1"
+    fi
     echo "rdone:"
   fi
   echo "    mov eax, [edi+0x3c]"
@@ -295,9 +332,51 @@ PY
   echo "    mov eax, 0x8c8550"
   echo "    call eax"
   echo "    add esp, 20"
+  if [ "${SCORCHES:-0}" = 1 ]; then
+    # "Scorch F: L x y radius type" (the floats' bits in hex) for each
+    # scorch mark of the terrain's dynamic (L 0) and static (L 1) lists:
+    # TheTerrainRenderObject (0xa47a64) m_scorches (+0x110) and
+    # m_staticScorches (+0x114), each W3DScorch's std::deque<TScorch> of
+    # 20-byte marks in 0x78-byte blocks (start cur/last/node at +0x18,
+    # +0x20, +0x24, finish cur at +0x28).
+    for l in 0 1; do
+      echo "    mov eax, dword ptr ds:0xa47a64"
+      echo "    test eax, eax"
+      echo "    je sd$l"
+      echo "    mov ebx, [eax+$((0x110 + 4 * l))]"
+      echo "    test ebx, ebx"
+      echo "    je sd$l"
+      echo "    mov esi, [ebx+0x18]"
+      echo "    mov ebp, [ebx+0x24]"
+      echo "s$l:"
+      echo "    cmp esi, [ebx+0x28]"
+      echo "    je sd$l"
+      echo "    push dword ptr [esi+0x10]"
+      echo "    push dword ptr [esi+0xc]"
+      echo "    push dword ptr [esi+0x4]"
+      echo "    push dword ptr [esi]"
+      echo "    push $l"
+      echo "    push dword ptr [edi+0x3c]"
+      echo "    push OFFSET scorchfmt"
+      echo "    mov eax, 0x8c8550"
+      echo "    call eax"
+      echo "    add esp, 28"
+      echo "    add esi, 0x14"
+      echo "    mov eax, [ebp]"
+      echo "    add eax, 0x78"
+      echo "    cmp esi, eax"
+      echo "    jne s$l"
+      echo "    add ebp, 4"
+      echo "    mov esi, [ebp]"
+      echo "    jmp s$l"
+      echo "sd$l:"
+    done
+  fi
   echo "    jmp done"
   echo "viewfmt:"
   echo "    .asciz \"Shot view %d: %08x %08x %08x\\n\""
+  echo "scorchfmt:"
+  echo "    .asciz \"Scorch %d: %d %08x %08x %08x %d\\n\""
   echo "partfmt:"
   echo "    .asciz \"Particles %d: %d of %d, min priority %d\\n\""
   if [ "${PARTICLES:-0}" = 2 ]; then
@@ -305,6 +384,8 @@ PY
     echo "    .asciz \"Prio %d:$(printf ' %%d%.0s' {1..13})\\n\""
     echo "runfmt:"
     echo "    .asciz \"Run %d: %d %s %d\\n\""
+    echo "posfmt:"
+    echo "    .asciz \"Pos %d: %s %08x %08x %08x %08x %08x %08x %08x\\n\""
     echo "noname:"
     echo "    .asciz \"?\""
   fi
@@ -544,6 +625,10 @@ if [ "${PARTICLES:-0}" = 1 ]; then
     grep '^Particles ' > "$OUT/particles.txt" || true
 elif [ "${PARTICLES:-0}" = 2 ]; then
   tr -d '\r' < "$WORK/DebugLogFile_Instance02.txt" 2>/dev/null |
-    grep -E '^(Prio|Run) ' > "$OUT/particles.txt" || true
+    grep -E '^(Prio|Run|Pos) ' > "$OUT/particles.txt" || true
+fi
+if [ "${SCORCHES:-0}" = 1 ]; then
+  tr -d '\r' < "$WORK/DebugLogFile_Instance02.txt" 2>/dev/null |
+    grep '^Scorch ' > "$OUT/scorches.txt" || true
 fi
 ls "$OUT"/retail-*.png 2>/dev/null

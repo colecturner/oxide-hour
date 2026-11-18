@@ -1114,6 +1114,36 @@ fn other_animations(data: &[u8]) -> HashMap<Vec<u8>, VecDeque<OtherAnimation>> {
 /// Reads a file by name from the game's file system, if it is there.
 pub type Loader = dyn FnMut(&[u8]) -> io::Result<Option<Vec<u8>>>;
 
+/// A scorch mark the map places: its location, radius and `Scorches` type.
+pub type MapScorch = ([f32; 3], f32, i32);
+
+/// `W3DTerrainVisual::load`'s walk of the map objects: each scorch object
+/// (`isScorch`) adds a mark at its location (as the map has it, without
+/// the ground's height) of its `objectRadius` and `scorchType`, in map
+/// order. A missing value reads as 0, as `Dict::getReal` and `getInt`
+/// return. The keys are found by name, so that none is made here.
+pub fn map_scorches(
+    objects: &[MapObject],
+    name_keys: &iron_dunes_core::name_key::NameKeyGenerator,
+) -> Vec<MapScorch> {
+    use iron_dunes_core::dict::DictValue;
+    objects
+        .iter()
+        .filter(|o| o.is_scorch())
+        .map(|o| {
+            let (mut radius, mut kind) = (0.0, 0);
+            for (key, value) in o.properties.iter() {
+                match (name_keys.key_to_name(key), value) {
+                    (Some(b"objectRadius"), DictValue::Real(r)) => radius = *r,
+                    (Some(b"scorchType"), DictValue::Int(t)) => kind = *t,
+                    _ => {}
+                }
+            }
+            (o.location, radius, kind)
+        })
+        .collect()
+}
+
 /// `W3DRoadBuffer::addMapObjects`' walk of the map objects: a
 /// `FLAG_ROAD_POINT1` object pairs with the object after it if that one
 /// is a `FLAG_ROAD_POINT2`; the last object ends the walk.
@@ -1155,6 +1185,9 @@ pub struct ArtLibrary {
     /// after it, in map order (`W3DRoadBuffer::addMapObjects` walks the
     /// map object list for them). [`road_point_pairs`] makes them.
     pub road_points: Vec<(MapObject, MapObject)>,
+    /// The map's scorch marks for the terrain's scorch buffer
+    /// ([`map_scorches`]).
+    pub map_scorches: Vec<MapScorch>,
     tried: HashMap<Vec<u8>, ()>,
     hlods: HashMap<Vec<u8>, HLod>,
     trees: HashMap<Vec<u8>, Hierarchy>,
@@ -1189,6 +1222,7 @@ impl ArtLibrary {
             standard_public_bones: Vec::new(),
             time_and_weather: 0,
             road_points: Vec::new(),
+            map_scorches: Vec::new(),
             tried: HashMap::new(),
             hlods: HashMap::new(),
             trees: HashMap::new(),
@@ -2492,5 +2526,36 @@ mod tests {
         assert_eq!(float_to_int_floor(-f32::from_bits(0x2F80_0000)), -1);
         assert_eq!(float_to_int_floor(-2.0), -2);
         assert_eq!(float_to_int_floor(0.5), 0);
+    }
+
+    #[test]
+    fn a_scorch_object_lays_its_radius_and_type_and_others_none() {
+        use iron_dunes_core::dict::{Dict, DictValue};
+        use iron_dunes_core::name_key::NameKeyGenerator;
+        use iron_dunes_map::map_object::MO_SCORCH;
+        let mut keys = NameKeyGenerator::new();
+        let mut properties = Dict::default();
+        properties.set(keys.name_to_key(b"objectRadius"), DictValue::Real(30.0));
+        properties.set(keys.name_to_key(b"scorchType"), DictValue::Int(2));
+        let object = |runtime_flags, properties| MapObject {
+            location: [10.0, 20.0, 0.0],
+            name: b"Scorch".to_vec(),
+            angle: 0.0,
+            flags: 0,
+            properties,
+            runtime_flags,
+        };
+        let objects = [
+            object(MO_SCORCH, properties),
+            object(0, Dict::default()),
+            object(MO_SCORCH, Dict::default()),
+        ];
+        let next = keys.next_id();
+        let marks = map_scorches(&objects, &keys);
+        assert_eq!(keys.next_id(), next, "no key is made");
+        assert_eq!(
+            marks,
+            [([10.0, 20.0, 0.0], 30.0, 2), ([10.0, 20.0, 0.0], 0.0, 0)]
+        );
     }
 }

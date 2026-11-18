@@ -401,6 +401,9 @@ pub fn parse_templates(bytes: &[u8], out: &mut Vec<Template>) {
     }
 }
 
+/// A particle's template name, position, size and colour.
+pub type PriorityParticle<'a> = (&'a [u8], [f32; 3], f32, [f32; 3]);
+
 /// What `generateParticleInfo` hands a new particle.
 #[derive(Debug, Clone, Copy, Default)]
 struct ParticleInfo {
@@ -852,6 +855,24 @@ impl ParticleSystems {
             }
         }
         runs
+    }
+
+    /// Each particle of priority `priority`, oldest first: its template's
+    /// name, position, size and colour (`IRON_DUNES_PARTICLE_POS`).
+    pub fn priority_particles(&self, priority: usize) -> Vec<PriorityParticle<'_>> {
+        let mut all: Vec<(u64, PriorityParticle<'_>)> = self
+            .systems
+            .values()
+            .filter(|s| self.templates[s.template].priority == priority)
+            .flat_map(|s| {
+                let name = self.templates[s.template].name.as_slice();
+                s.particles
+                    .iter()
+                    .map(move |p| (p.seq, (name, p.pos, p.size, p.colour)))
+            })
+            .collect();
+        all.sort_unstable_by_key(|p| p.0);
+        all.into_iter().map(|(_, p)| p).collect()
     }
 
     /// Looks up the textures of the templates used since the last call.
