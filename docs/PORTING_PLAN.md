@@ -78,12 +78,11 @@ corpora, and the crafted ones keep growing to reach code the corpus does not:
    `tools/craft_oracle.sh` plays each one in the retail oracle and keeps its
    full logic CRC for every frame, and `tools/craft_compare.py` reports the
    port's first divergence. 67 of 67 stock crafted replays in batches 1-10
-   match to the end; batch 11 has 6 of 8 (p1 first differs at 8927, p3 at
-   27013).
+   match to the end; batch 11 has 7 of 8 (p1 first differs at 22283).
 3. **ShockWave replays.** These are played in an isolated ShockWave oracle tree
    (`tools/shockwave_oracle_tree.sh`), so the mod's rules are checked too.
-   26 of 30 match to the end (batch 15: a1, a5, a7 and a8 match; a3, a4 and a6
-   first differ later, at 22341, 20939 and 11131, and a2 at 18601).
+   27 of 30 match to the end (batch 15: a1, a5, a6, a7 and a8 match; a3 and a4
+   first differ later, at 22341 and 20939, and a2 at 18601).
 4. **Campaign and General's Challenge maps.** Retail records no single-player
    game, so `tools/mission_oracle.sh` and `iron-dunes-tools mission-crcs` start
    each map with no input on both sides and compare every frame's CRC. 10 of
@@ -852,7 +851,7 @@ The 2026-11-17/18 batch (c101) completed the stock crafted set at 67 of 67
 (crafted batch 10 now matches: a failed attack-follow path enters its
 sub-machine's idle on entry and exit, and a Chinook's transport update prunes
 dead wanters, which a save keeps). Crafted batch 11's eight stock replays are
-written; their oracle runs are pending. ShockWave crafted replays stay at 26 of 30.
+written; their oracle runs are pending. ShockWave crafted replays stay at 26 of 30 (27 after c103).
 Stock mission parity went from 0 to 18 of 45 maps matching for 300 frames
 (6 of 11 through 3,000) after a map's Locomotor and Science overrides were
 read in place and a landmark bridge's corners were summed in 1.04's order;
@@ -885,6 +884,19 @@ disable, radar and stealth sounds reach it, crushers topple trees, a bunker
 buster plays its crash-through FX, and rally and waypoint nodes draw
 retail's models. COMPATIBILITY notes 405-416 record the departures. Gate:
 3,303 release tests, 109 replays in the sweep, 0 corpus mismatches.
+
+The 2026-11-18 batch (c103) made an attack's exit clear the AI machine's goal
+object (a tunnel guard that gave up an attack forgot its tunnel; found by
+ShockWave a6 and stock p1) and made Object::setTeam give a dead or observing
+player's team the neutral one (stock p3). ShockWave crafted is now 27 of 30:
+a6 matches, and a3 (22341), a4 (20939) and a2 (18601) remain; a3 differs only
+in the pathfinder's cumulative cell count. Stock crafted batch 11 has 7 of 8
+matching: p3 matches and p1 first differs at 22283 (a supply Chinook still
+carries a passenger when retail has none). The client's tree buffer now sounds
+ToppleFX and BounceFX in audio-render, watch3d and play (play one logic frame
+late), and crates record their pickup, ExecuteFX and sabotage sounds. COMPATIBILITY
+notes 417-419 record the departures. Gate: 3,308 release tests, 104 replays in
+the sweep, 0 corpus mismatches.
 
 ## Dependency replacement inventory
 

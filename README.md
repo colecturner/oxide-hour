@@ -66,8 +66,8 @@ executable is measured against the logic CRCs recorded in a corpus of ten
 (`tools/replay_progress.sh`). Crafted replays written by the port's bot are
 checked frame by frame against the retail executable (`tools/craft_oracle.sh`,
 `tools/craft_compare.py`): 67 of 67 stock ones in batches 1-10 match to the end,
-and 6 of the 8 in batch 11. ShockWave
-replays are checked the same way (`tools/shockwave_oracle_tree.sh`), and 26 of
+and 7 of the 8 in batch 11. ShockWave
+replays are checked the same way (`tools/shockwave_oracle_tree.sh`), and 27 of
 30 match.
 
 Retail records no single-player game, and it plays every replay back as a
