@@ -2826,6 +2826,8 @@ pub(crate) fn contain_count(list: &ObjectList, ctx: &NewObjectContext<'_>, objec
                 return contain.contained.len();
             }
             ModuleState::Garrison(state) => return state.contain.contained.len(),
+            // `ParachuteContain` counts its one rider as `OpenContain` does.
+            ModuleState::ParachuteContain(p) => return usize::from(p.rider.is_some()),
             _ => {}
         }
     }

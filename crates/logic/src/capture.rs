@@ -410,6 +410,7 @@ pub(crate) fn remove_all_contained(
                 ModuleState::Transport(contain) => Some(contain.contained.clone()),
                 ModuleState::Garrison(state) => Some(state.contain.contained.clone()),
                 ModuleState::Overlord(contain) => Some(contain.contained.clone()),
+                ModuleState::ParachuteContain(p) => Some(p.rider.into_iter().collect()),
                 _ => None,
             })
             .unwrap_or_default()

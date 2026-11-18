@@ -68,6 +68,38 @@ Object Transport
   GeometryMajorRadius = 12
   GeometryHeight = 6
 End
+Object CargoPlane
+  KindOf = VEHICLE TRANSPORT
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 200
+    InitialHealth = 200
+  End
+  Behavior = TransportContain ModuleTag_Contain
+    Slots = 4
+    AllowInsideKindOf = INFANTRY PARACHUTABLE
+    OrientLikeContainerOnExit = Yes
+  End
+  Behavior = DestroyDie ModuleTag_Die
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 12
+  GeometryHeight = 6
+End
+Object Chute
+  KindOf = PARACHUTE UNATTACKABLE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Behavior = ParachuteContain ModuleTag_Contain
+    AllowInsideKindOf = INFANTRY
+  End
+  Behavior = DestroyDie ModuleTag_Die
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 6
+  GeometryHeight = 4
+End
 Object Bunker
   KindOf = STRUCTURE IMMOBILE
   Body = ActiveBody ModuleTag_Body
@@ -501,5 +533,40 @@ fn every_container_is_collected_before_any_is_emptied() {
         update_objects(list, ctx).unwrap();
         assert_eq!(list.objects[garrison_rider].contained_by, None);
         assert_eq!(list.objects[transport_rider].contained_by, None);
+    });
+}
+
+/// A chute counts its rider as `OpenContain::getContainCount` does, so
+/// `evacuateTeam` empties it too. The chute, made after the plane, comes
+/// first in `members`: its rider leaves while the chute still faces as it
+/// did inside the plane, before the plane's `OrientLikeContainerOnExit`
+/// turns the chute (MD_USA04's paradrop rangers at 1040).
+#[test]
+fn a_chute_in_a_plane_drops_its_rider_before_the_plane_drops_the_chute() {
+    let mut game = Game::new();
+    game.run(|list, ctx| {
+        let team_a = ctx.teams.create_team(b"TeamA", ctx.name_keys).unwrap();
+        let plane = make(list, ctx, b"CargoPlane", team_a);
+        let chute = make(list, ctx, b"Chute", team_a);
+        let rider = make(list, ctx, b"Rifleman", team_a);
+        iron_dunes_logic::object::set_orientation(list, ctx, plane, 1.0).unwrap();
+        put_in_transport(list, plane, chute);
+        let module = list.objects[chute]
+            .modules
+            .iter()
+            .position(|m| matches!(m.state, ModuleState::ParachuteContain(_)))
+            .expect("a parachute module");
+        let ModuleState::ParachuteContain(p) = &mut list.objects[chute].modules[module].state
+        else {
+            unreachable!("a parachute");
+        };
+        p.rider = Some(rider);
+        list.set_contained_by(rider, Some(chute));
+        install_team_action(list, ctx, action::TEAM_KILL, b"TeamA");
+        update_objects(list, ctx).unwrap();
+        assert_eq!(list.objects[rider].contained_by, None);
+        assert_eq!(list.objects[chute].contained_by, None);
+        assert_eq!(list.objects[chute].orientation, 1.0);
+        assert_eq!(list.objects[rider].orientation, 0.0);
     });
 }
