@@ -93,8 +93,40 @@ fn is_mobile(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> bo
     !is_immobile(list, ctx, object) && list.objects[object].disabled_mask == 0
 }
 
-/// `aiHunt`, through `aiDoCommand`, then `privateHunt`: an immobile or
-/// disabled unit and a projectile ignore it.
+/// `aiDoCommand`'s gate, `isAllowedToRespondToAiCommands` (the dead and a
+/// computer player's sleeping units refuse; `ScriptActions::doTeamHunt` on
+/// a sleeping patrol does nothing). The overriding modules' work before
+/// their own gate is done first and survives a refusal: an assault
+/// transport resets its orders, a jet finds its producer location, a
+/// Chinook forgets its airfield for healing and a dozer stops showing it
+/// builds (`AssaultTransportAIUpdate.cpp:84-115`, `JetAIUpdate.cpp:2577`,
+/// `ChinookAIUpdate.cpp:1292`, `DozerAIUpdate.cpp:2449`,
+/// `WorkerAIUpdate.cpp:1047`).
+fn refuses_command(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    source: CommandSource,
+) -> bool {
+    super::moving::reset_assault_transport_for_command(list, object, module, source);
+    if ai(list, object, module).jet.is_some() {
+        super::jet::get_producer_location(list, ctx, object, module);
+    }
+    if ai(list, object, module).chinook.is_some() {
+        super::chinook::set_airfield_for_healing(list, ctx, object, module, INVALID_ID);
+    }
+    if ai(list, object, module).dozer.is_some() {
+        list.objects[object].module_conditions &=
+            !crate::art::condition_bit("ACTIVELY_CONSTRUCTING");
+    }
+    !super::face::allowed_to_respond(list, ctx, object, module, source)
+}
+
+/// `aiHunt`, through `aiDoCommand`, then `privateHunt`: a unit that may not
+/// respond to AI commands (`isAllowedToRespondToAiCommands`: the dead and a
+/// computer player's sleeping units), an immobile or disabled unit and a
+/// projectile ignore it.
 pub fn ai_hunt(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -102,7 +134,7 @@ pub fn ai_hunt(
     module: usize,
     source: CommandSource,
 ) -> io::Result<()> {
-    if list.objects[object].effectively_dead
+    if refuses_command(list, ctx, object, module, source)
         || intercept_command(list, ctx, object, module, AiCommand::Hunt, source)?
     {
         return Ok(());
@@ -123,7 +155,7 @@ pub fn ai_attack_area(
     area: usize,
     source: CommandSource,
 ) -> io::Result<()> {
-    if list.objects[object].effectively_dead
+    if refuses_command(list, ctx, object, module, source)
         || intercept_command(
             list,
             ctx,
@@ -153,7 +185,7 @@ pub fn ai_attack_team(
     max_shots: i32,
     source: CommandSource,
 ) -> io::Result<()> {
-    if list.objects[object].effectively_dead
+    if refuses_command(list, ctx, object, module, source)
         || intercept_command(
             list,
             ctx,

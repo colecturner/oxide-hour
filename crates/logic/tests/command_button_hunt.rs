@@ -1317,3 +1317,50 @@ fn a_hidden_stealth_garrison_is_not_a_capture_target() {
         assert_eq!(ability_state(list, hunter).target, list.objects[farther].id);
     });
 }
+
+/// `AIUpdateInterface::aiDoCommand` asks `isAllowedToRespondToAiCommands`
+/// before `privateHunt`: a computer player's unit asleep ignores a hunt (the
+/// ShockWave Training01 GLA patrol's TEAM_HUNT at frame 894), while an awake
+/// one and a human player's sleeping unit hunt.
+#[test]
+fn a_sleeping_computer_unit_ignores_a_hunt() {
+    with_game(|list, ctx, human, computer, _neutral| {
+        let computer_team = ctx.players.players[computer].default_team.unwrap();
+        let human_team = ctx.players.players[human].default_team.unwrap();
+        let asleep = spawn(list, ctx, b"Hunter", computer_team, [300.0, 300.0, 0.0]);
+        let awake = spawn(list, ctx, b"Hunter", computer_team, [400.0, 300.0, 0.0]);
+        let human_asleep = spawn(list, ctx, b"Hunter", human_team, [500.0, 300.0, 0.0]);
+        partition::update(list, ctx).unwrap();
+        let ai_module = |list: &ObjectList, object: usize| {
+            list.objects[object]
+                .modules
+                .iter()
+                .rposition(|m| matches!(m.state, ModuleState::Ai(_)))
+                .expect("an AI module")
+        };
+        for object in [asleep, human_asleep] {
+            let module = ai_module(list, object);
+            let ModuleState::Ai(state) = &mut list.objects[object].modules[module].state else {
+                unreachable!("an AI module");
+            };
+            state.attitude = -2; // `AI_SLEEP`.
+        }
+        let hunting = |list: &ObjectList, object: usize| {
+            matches!(
+                ai_state(list, object).machine.as_ref().map(|m| &m.state),
+                Some(AiStateId::Hunt(_))
+            )
+        };
+        for object in [asleep, awake, human_asleep] {
+            let module = ai_module(list, object);
+            ai_hunt(list, ctx, object, module, CommandSource::Script).unwrap();
+        }
+        assert!(!hunting(list, asleep));
+        assert_eq!(
+            ai_state(list, asleep).last_command_source,
+            CommandSource::Ai
+        );
+        assert!(hunting(list, awake));
+        assert!(hunting(list, human_asleep));
+    });
+}

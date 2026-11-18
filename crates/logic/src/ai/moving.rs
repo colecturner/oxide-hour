@@ -319,7 +319,7 @@ pub(crate) fn assault_transport_command(
 }
 
 /// [`assault_transport_command`]'s default branch.
-fn reset_assault_transport_for_command(
+pub(super) fn reset_assault_transport_for_command(
     list: &mut ObjectList,
     object: usize,
     module: usize,
