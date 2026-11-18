@@ -1,5 +1,8 @@
 // `DeliverPayloadAIUpdate`'s visible payload fired through a projectile
-// interface: `NeutronMissileUpdate::projectileFireAtObjectOrPosition` takes
+// interface, which the delivery asks every behavior module for whatever the
+// payload's KindOf (`reference/ea-DeliverPayloadAIUpdate.cpp:858-872`), so ShockWave's
+// V1FlyingBomb (BALLISTIC_MISSILE AIRCRAFT, a MissileAIUpdate) is fired too.
+// `NeutronMissileUpdate::projectileFireAtObjectOrPosition` takes
 // no launcher, so the delivered payload fires in place with the
 // constructor's invalid launcher, and its first update destroys it. The
 // neutron values follow the retail `NeutronMissile`
@@ -88,6 +91,44 @@ Object VisibleNeutron
   Geometry = CYLINDER
   GeometryMajorRadius = 7
   GeometryHeight = 60
+End
+Locomotor BombLocomotor
+  Surfaces = AIR
+  Speed = 120
+  Acceleration = 120
+  Braking = 120
+  TurnRate = 90
+  Appearance = THRUST
+End
+Object VisibleFlyingBomb
+  KindOf = BALLISTIC_MISSILE AIRCRAFT
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 200
+    InitialHealth = 200
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 1
+  End
+  Behavior = MissileAIUpdate ModuleTag_Missile
+    InitialVelocity = 50
+    DistanceToTargetBeforeDiving = 600
+  End
+  Locomotor = SET_NORMAL BombLocomotor
+  Geometry = CYLINDER
+  GeometryMajorRadius = 7
+  GeometryHeight = 10
+End
+ObjectCreationList OCL_FlyingBombDeliver
+  DeliverPayload
+    Transport = A10Plane
+    MaxAttempts = 1
+    DeliveryDistance = 500
+    DropDelay = 0
+    VisibleNumBones = 1
+    VisibleItemsDroppedPerInterval = 1
+    VisiblePayloadTemplateName = VisibleFlyingBomb
+    VisiblePayloadWeaponTemplate = BombWeapon
+  End
 End
 ObjectCreationList OCL_ProjectileDeliver
   DeliverPayload
@@ -262,11 +303,21 @@ fn start_delivery(
     plane_position: [f32; 3],
     target: [f32; 3],
 ) -> usize {
+    start_delivery_of(list, ctx, b"OCL_ProjectileDeliver", plane_position, target)
+}
+
+fn start_delivery_of(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    ocl: &[u8],
+    plane_position: [f32; 3],
+    target: [f32; 3],
+) -> usize {
     let team = ctx.players.players[1].default_team.unwrap();
     let plane = spawn(list, ctx, b"A10Plane", plane_position, team);
     set_orientation(list, ctx, plane, 0.0).unwrap();
     let ai = pathfind::ai_module(list, plane).expect("the delivery AI");
-    let data = deliver_data(ctx, b"OCL_ProjectileDeliver");
+    let data = deliver_data(ctx, ocl);
     deliver_payload(list, ctx, plane, ai, [0.0, 0.0, 0.0], target, &data).unwrap();
     plane
 }
@@ -365,5 +416,41 @@ fn a_delivered_neutron_payload_is_destroyed_by_its_first_update() {
             neutron_state(list, shell).is_none(),
             "the destroyed payload's modules are gone"
         );
+    });
+}
+
+#[test]
+fn a_delivered_missile_payload_without_the_projectile_kind_is_fired() {
+    with_game(|list, ctx| {
+        let plane = start_delivery_of(
+            list,
+            ctx,
+            b"OCL_FlyingBombDeliver",
+            [0.0, 0.0, 100.0],
+            [300.0, 0.0, 0.0],
+        );
+        drop_on_frame_zero(list, plane);
+        step(list, ctx, ctx.frame).unwrap();
+
+        let template = ctx
+            .things
+            .find_index(b"VisibleFlyingBomb")
+            .expect("the payload");
+        let payloads = payload_indices(list, template);
+        assert_eq!(payloads.len(), 1, "one visible payload was made");
+        let missile = list.objects[payloads[0]]
+            .modules
+            .iter()
+            .find_map(|module| match &module.state {
+                ModuleState::Ai(ai) => ai.missile.as_deref(),
+                _ => None,
+            })
+            .expect("a missile");
+        assert_eq!(
+            missile.state,
+            iron_dunes_logic::ai::missile::MissileState::Launch,
+            "projectileFireAtObjectOrPosition switched it to LAUNCH"
+        );
+        assert!(missile.detonation_weapon.is_some());
     });
 }

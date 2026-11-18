@@ -873,7 +873,7 @@ fn create_visible_payload(
     let mut projectile_fired = false;
     if let Some(key) = data.visible_payload_weapon_template {
         if let Some(weapon) = ctx.weapons.get(key) {
-            if crate::projectile::pui(list, ctx, payload).is_some() {
+            if crate::projectile::projectile_module(list, ctx, payload).is_some() {
                 fire_visible_projectile(list, ctx, payload, target, weapon)?;
                 projectile_fired = true;
             }
@@ -970,7 +970,7 @@ fn fire_visible_projectile(
     target: [f32; 3],
     weapon: &iron_dunes_data::weapon::WeaponTemplate,
 ) -> io::Result<()> {
-    let Some(module) = crate::projectile::pui(list, ctx, payload) else {
+    let Some(module) = crate::projectile::projectile_module(list, ctx, payload) else {
         return Ok(());
     };
     let transform = object_transform(list, payload);
