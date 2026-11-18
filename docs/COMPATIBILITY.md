@@ -11052,6 +11052,101 @@ validation are not ported.
      `an_initially_built_power_plant_counts_its_energy` in
      `crates/logic/tests/ai_build_list_unit.rs`.
 
+399. A failed attack-follow path still idles its sub-machine (matches
+     the original, AIStates.cpp `AIAttackFollowWaypointPathState`).
+     onEnter clears the attack-follow sub-machine and sets it to AI_IDLE
+     (one idle sleep draw), then runs the base follow-path onEnter. If
+     that fails (the last waypoint fails adjustDestination, or the unit
+     is IMMOBILE) the main machine goes to AI_IDLE. onExit runs first
+     and sets the sub-machine to AI_IDLE again (a second draw), and then
+     the main idle draws a third. The port now enters the sub-machine
+     idle in `ai_attack_follow_waypoint_path` itself, not on the first
+     follow update. On failure it leaves through `leave_attack_idle`,
+     which reproduces the second draw and swaps it with the main offset.
+     The follow update no longer draws on its moved-on branch. Measured
+     on crafted10 o4-deathvalley-eight-generals-ffa8: rebel 1860's mood
+     turns its team path into an attack-follow path at 9042, and retail
+     draws 23, 16 and 43 where the port drew once. o4 went from
+     diverging at frame 9043 to matching all 74,708 frames. Test:
+     deploy_attack_follow::a_failed_attack_follow_enters_its_sub_machine_s_idle_on_entry_and_exit.
+
+400. A container drops a dead wanter in its own update (matches the
+     original, OpenContain.cpp `pruneDeadWanters`).
+     `OpenContain::update` erases from `m_objectEnterExitInfo` any
+     wanter that is gone or effectively dead, though the wanter's
+     AIEnterState or AIExitState lasts until its own AI update. The port
+     computes `hasObjectsWantingToEnterOrExit` by scanning for enter and
+     exit states. It now marks a dead wanter `enter_exit_pruned` in the
+     transport update and skips marked wanters. The scan runs only for a
+     Chinook, the only AI that asks. Measured on crafted10
+     o6-flasheffect-three-way: a SupW Missile Defender walking to board
+     landed SupW Chinook 495 was killed at 29968. Retail's Chinook
+     stopped waiting and took off that frame, which builds its Locomotor
+     and makes three random draws. The port took off at 29969. o6 went
+     from diverging at frame 29969 to matching to its end. Retail saves
+     `m_objectEnterExitInfo` in `OpenContain::xfer`, so it saves the
+     prune too; the port keeps the mark in the object extras (v3) and a
+     save made between a wanter's death and its AI update round-trips
+     (checked against the retail CRCs at 29960 and 29968). Tests:
+     chinook_exit_wanting::a_dead_rider_on_its_way_in_is_pruned_by_the_container_update
+     and the save round trip.
+
+401. A map's Locomotor block changes every locomotor of that type.
+     `Locomotor::m_template` is a `LocomotorTemplateOverride`, and every
+     read goes through `friend_getFinalOverride()`
+     (`reference/ea-Locomotor.h:438`). So a `map.ini` override, read
+     under `INI_LOAD_CREATE_OVERRIDES` (community `GameLogic.cpp:2496`,
+     `:2506`; `ea-Locomotor.cpp:587-638`), reaches locomotors that
+     already exist and any made later. In 1.04 the parse is at 0x604ad0,
+     and the getter it uses is at 0x526210. The port loads its stores
+     afresh for each game, so it reads the override into the stored
+     template in place, as it already does for special powers and
+     crates. Before this fix the port copied the template under a new
+     key and dropped it. As a result MD_USA01's CINE combat bike turned
+     1.2 times as far as retail's at its first pivot. MD_USA01 now first
+     differs at frame 181, not frame 4. Stock maps with a Locomotor
+     override in `map.ini`: GC_ChinaBoss (6), MD_GLA02 (1),
+     MD_GLA02_CINE (1), MD_GLA05 (3), MD_USA01 (3), MD_USA01_CINE (2),
+     MD_USA02 (1), and the skirmish map Hovercraft (2).
+
+402. A landmark bridge's corners use 1.04's sums, not the source's.
+     `Bridge::Bridge(Object*)` (`reference/ea-TerrainLogic.cpp:350-353`)
+     writes `pos->y + halfsizeY*c + halfsizeX*s` for `toLeft.y` and
+     `pos->x + halfsizeX*c + halfsizeY*s` for `toRight.x`. 1.04 rounds
+     each product once and adds the two products before adding the
+     position (0x4e7cca-0x4e7d91). The other six sums keep the source's
+     order, and `Sin` and `Cos` are bare `fsin` and `fcos` (0x8cc040,
+     0x8cc050). The normalized `toLeft - toRight` places every tower, so
+     the source's order put MD_GLA01's four bridge towers one ulp off in
+     y at frame 1. `landmark_corners` now uses the binary's order, and
+     MD_GLA01 matches retail for 300 frames.
+
+403. A map's Science blocks override the stored science.
+     `ScienceStore::friend_parseScienceDefinition` under
+     `INI_LOAD_CREATE_OVERRIDES` (`reference/ea-Science.cpp:194-217`)
+     handles a known science by copying its final override, root
+     sciences included. It reads the block into that copy and calls
+     `addRootSciences` again, and every lookup reads the copy
+     (`getFinalOverride`). An unknown science is added to the store, as
+     at startup. The port loads its stores afresh for each game, so it
+     updates the stored science in place or appends the new one. A
+     second definition at startup is still `INI_INVALID_DATA`.
+     MD_USA03_END and MD_USA03_END1 redefine the America sciences in
+     `map.ini`. They now load; before, they stopped with "unsupported
+     map INI part".
+
+404. UnitPromoted is not requested for a unit promoted as it is made
+     (matches the retail audio log).
+     OCL `InheritsVeterancy` (EA `setVeterancyLevel(v)`, feedback TRUE)
+     and `VeterancyGainCreate`'s `setMinVeterancyLevel` give no
+     promotion feedback in the port. The retail oracle never requests
+     UnitPromoted for an object promoted as it is made. The 12 extras in
+     ShockWave a7 were ejected pilots and new units, for example 2832,
+     4202, 3366 and 6014. The community build passes FALSE for the OCL
+     too. The constructor's production level still gives feedback, as
+     there is no evidence either way. UnitPromoted requests in a7 frames
+     3000-14900 went from 48 to 36, as retail has.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from
