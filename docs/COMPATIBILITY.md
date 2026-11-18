@@ -11319,6 +11319,91 @@ markers draw retail's models.
      ported (retail's `DarkeningFactor` is zero for every stock and ShockWave
      tree); `flashAsSelected` for sabotage feedback is not drawn.
 
+420. FlightDeckBehavior keeps designated orders and launches waves.
+     Ports `aiDoCommand`, `propagateOrdersToPlanes`, `hasTakeoffOrders`,
+     `propagateOrderToSpecificPlane` and the launch-wave part of `update()`
+     (ramp up, launch after LaunchRampDelay, catapult, ramp down; DOOR_2/3
+     states). Orders from outside the AI record the designated command, target
+     and position; object attacks reach the jets as
+     `aiForceAttackObject(..., CMD_FROM_PLAYER)`, idle as `aiEnter(carrier)`.
+     The xfer writes the designated target, position and per-runway frames
+     (MD_USA02 402 -> 430). Test: `flight_deck_orders.rs`.
+
+421. A jet in ParkOrient on a deck hovers over `runwayPrep`.
+     `JetOrHeliParkOrientState` uses `ppinfo.runwayPrep` when the jet has
+     OBJECT_STATUS_DECK_HEIGHT_OFFSET, else the parking space (MD_USA02
+     430 -> 627).
+
+422. A jet replays a stored force attack as a force attack.
+     `AiCommand::AttackObject` gains `force` (AICMD_FORCE_ATTACK_OBJECT, xfer
+     id 12); a jet keeps the force type of its pending command (MD_USA02
+     627 -> 1290).
+
+423. MAP_REVEAL_PERMANENTLY_AT_WAYPOINT reads (waypoint, radius, player, name).
+     The reveal's name is parameter 3 (`ScriptActions.cpp:6015, 7435`); the
+     port took it from parameter 0 (MD_USA02 1290 -> 1652). Test:
+     `script_reveal_permanent.rs`.
+
+424. The local player's retaliation post reaches the command list once input is enabled.
+     `Player::update` of the local player posts MSG_ENABLE_RETALIATION_MODE on
+     frames that are multiples of 30 while the mode is off.
+     `CommandTranslator` destroys non-system messages only while input is
+     disabled (`CommandXlat.cpp:2345-2350`), so the headless loop follows
+     DISABLE_INPUT and ENABLE_INPUT and posts after a played frame. This
+     replaces the old claim that these posts never reach a solo command list
+     (MD_USA02 1652 -> 3000, MD_GLAMINI 766 -> 3000, Training01 164 -> 300).
+
+425. NAMED_EXIT_ALL goes through aiDoCommand.
+     `doNamedExitAll` calls `aiEvacuate`, so a Chinook that has not landed
+     lands first and keeps the order (`ChinookAIUpdate.cpp:1313-1325`; MD_USAMINI
+     544 -> 3000). Test: `chinook_evacuate.rs`.
+
+426. findSuitableAirfield's map-status filter runs after the parking reservation.
+     `PartitionFilterSameMapStatus` follows the reserving
+     `PartitionFilterHasParkingPlace`: an off-map jet refuses on-map airfields
+     but they keep the space the earlier filter reserved (MD_GLA03 -> 3000).
+
+427. The pathfinder's logical extent is the active boundary's.
+     `processPathfindQueue` takes `TheTerrainLogic->getExtent`, which is
+     `m_boundaries[m_activeBoundary]`, the one MAP_SWITCH_BORDER selects; the
+     port read the first boundary, so `checkForAdjust` snapped MD_USA04's
+     intro C130s to another goal (60 -> 300). Test:
+     `pathfind_logical_extent.rs`.
+
+428. ThingTemplate::isEquivalentTo accepts a shared final override.
+     `ea-ThingTemplate.cpp:1488`. A command button resolved before map.ini
+     names the master template while `findTemplate` returns the map's
+     override, so `isPossibleToMakeUnit` failed and MD_GLA05's AI never rebuilt
+     its Patriots (242 -> 300). Test: `template_override_equivalence.rs`.
+
+429. A squad attack's next victim is a living squad member.
+     `PartitionFilterAcceptOnSquad` also refuses effectively dead objects
+     (`ea-PartitionManager.cpp:5265-5268`); `choose_victim` skips them
+     (MD_CHI02 486 -> 2170).
+
+430. A Chinook counts a rider deleted on its way in until its container updates.
+     `~AIUpdateInterface` halts the state machine, so no WANTS_NEITHER is
+     sent and the `m_objectEnterExitInfo` entry stays until
+     `pruneDeadWanters`. Port-only `Object::stale_wanters` (Chinook
+     containers, saved in object extras version 4) models it (MD_CHI05
+     634 -> 1235).
+
+431. Client audio and flashes (departures only).
+     A sound asked for on an object destroyed later that frame plays at its
+     last position; quiet 3D sounds are released (mixer cull) and muted ones
+     culled by volume without VolumeShift; `m_captureFlashPhase` is set only
+     by the constructor. Logic emits client-only `FxEvent::Flash` (no state
+     change, no RNG draw). Departure: play mode starts a flash once per logic
+     frame actually run, so skipped catch-up frames start it too. Unresolved:
+     ChinookAmbientLoop, retail 30 requests against the port's 6 (a refusal
+     band just inside MaxRange 600; canPlayNow's shroud test or Limit 2).
+
+432. A particle system template with no Priority is the lowest priority.
+     `ParticleSystemInfo` starts `m_priority` at PARTICLE_PRIORITY_LOWEST
+     (`ParticleSys.cpp:730`); the viewer defaulted to NONE, which the minimum
+     priority refuses. Six ShockWave templates lack the line (ERA tank-struck
+     smoke and sparks among them); no stock template does.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from
