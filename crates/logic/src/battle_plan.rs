@@ -372,13 +372,20 @@ fn set_status(
     new_status: TransitionStatus,
 ) -> io::Result<()> {
     let now = ctx.frame;
+    let (old_status, old_plan) = {
+        let ModuleState::BattlePlan(plan) = &list.objects[object].modules[module].state else {
+            unreachable!("a BattlePlanUpdate");
+        };
+        (plan.status, plan.current_plan)
+    };
+    if old_status == new_status {
+        return Ok(());
+    }
+    play_status_sounds(list, object, data, old_status, new_status, old_plan);
     let current = {
         let ModuleState::BattlePlan(plan) = &mut list.objects[object].modules[module].state else {
             unreachable!("a BattlePlanUpdate");
         };
-        if plan.status == new_status {
-            return Ok(());
-        }
         match new_status {
             TransitionStatus::Idle => {
                 plan.current_plan = None;
@@ -399,6 +406,93 @@ fn set_status(
         TransitionStatus::Active => set_battle_plan(list, ctx, object, module, data, current),
         TransitionStatus::Packing => set_battle_plan(list, ctx, object, module, data, None),
         TransitionStatus::Idle | TransitionStatus::Unpacking => Ok(()),
+    }
+}
+
+/// `BattlePlanUpdate::setStatus`'s sounds, for the client: leaving
+/// unpacking or packing stops that plan's held unpack or pack sound, and
+/// leaving an active search and destroy its idle loop. Unpacking plays the
+/// plan's unpack sound on the center and its announcement at the center's
+/// position; active search and destroy starts its idle loop; packing plays
+/// the plan's pack sound when its *unpack* name is set (the original tests
+/// the unpack event's name before it plays the pack one).
+fn play_status_sounds(
+    list: &mut ObjectList,
+    object: usize,
+    data: &BattlePlanUpdateModuleData,
+    old_status: TransitionStatus,
+    new_status: TransitionStatus,
+    plan: Option<Plan>,
+) {
+    use crate::fx_events::{FxEvent, HeldSound};
+    let id = list.objects[object].id;
+    let position = list.objects[object].position;
+    let stop = match (old_status, plan) {
+        (TransitionStatus::Unpacking, Some(_)) => Some(HeldSound::BattlePlanUnpack),
+        (TransitionStatus::Packing, Some(_)) => Some(HeldSound::BattlePlanPack),
+        (TransitionStatus::Active, Some(Plan::SearchAndDestroy)) => Some(HeldSound::BattlePlanIdle),
+        _ => None,
+    };
+    if let Some(slot) = stop {
+        list.fx_events
+            .push(FxEvent::HeldSoundStop { holder: id, slot });
+    }
+    let Some(plan) = plan else {
+        return;
+    };
+    let (unpack, pack, announcement) = match plan {
+        Plan::Bombardment => (
+            &data.bombardment_unpack_name,
+            &data.bombardment_pack_name,
+            &data.bombardment_announcement_name,
+        ),
+        Plan::HoldTheLine => (
+            &data.hold_the_line_unpack_name,
+            &data.hold_the_line_pack_name,
+            &data.hold_the_line_announcement_name,
+        ),
+        Plan::SearchAndDestroy => (
+            &data.search_and_destroy_unpack_name,
+            &data.search_and_destroy_pack_name,
+            &data.search_and_destroy_announcement_name,
+        ),
+    };
+    let held = |slot, event: &Vec<u8>| FxEvent::HeldSoundStart {
+        holder: id,
+        slot,
+        event: event.clone(),
+        object: id,
+        unless_playing: false,
+    };
+    match new_status {
+        TransitionStatus::Unpacking => {
+            if !unpack.is_empty() {
+                list.fx_events
+                    .push(held(HeldSound::BattlePlanUnpack, unpack));
+            }
+            if !announcement.is_empty() {
+                list.fx_events.push(FxEvent::Sound {
+                    event: announcement.clone(),
+                    object: None,
+                    position: Some(position),
+                    player: None,
+                });
+            }
+        }
+        TransitionStatus::Active => {
+            if plan == Plan::SearchAndDestroy && !data.search_and_destroy_idle_name.is_empty() {
+                list.fx_events.push(held(
+                    HeldSound::BattlePlanIdle,
+                    &data.search_and_destroy_idle_name,
+                ));
+            }
+        }
+        TransitionStatus::Packing => {
+            if !unpack.is_empty() {
+                list.fx_events.push(held(HeldSound::BattlePlanPack, pack));
+            }
+        }
+        TransitionStatus::Idle => {}
     }
 }
 

@@ -356,3 +356,27 @@ macro_rules! sx_enum {
 }
 
 pub(crate) use {sx_enum, sx_struct};
+
+/// A field the original keeps but never saves and the simulation never
+/// reads (a client-only "already played" flag): not in the save, blank
+/// after a load, and never unequal in a state comparison.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Unsaved<T>(pub T);
+
+impl<T> PartialEq for Unsaved<T> {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl<T> Sx for Unsaved<T> {
+    fn sx(&mut self, _: &mut dyn Xfer) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<T: Default> Blank for Unsaved<T> {
+    fn blank() -> Self {
+        Self(T::default())
+    }
+}

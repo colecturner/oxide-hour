@@ -385,6 +385,7 @@ sx_struct!(JetFlightState {
     follow,
     landing,
     max_lift,
+    landing_sound_played,
 });
 
 sx_struct!(HeliFlightState {

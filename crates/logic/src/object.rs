@@ -1394,9 +1394,31 @@ pub fn set_veterancy_level(
     level: usize,
     ctx: &mut NewObjectContext<'_>,
 ) -> io::Result<()> {
+    set_veterancy_level_with_feedback(list, index, level, true, ctx)
+}
+
+/// `ExperienceTracker::setVeterancyLevel(level, FALSE)`: the same, with no
+/// promotion feedback (`provideFeedback` FALSE), as a hijack crate and a
+/// rider changing bikes copy a level.
+pub fn set_veterancy_level_quietly(
+    list: &mut ObjectList,
+    index: usize,
+    level: usize,
+    ctx: &mut NewObjectContext<'_>,
+) -> io::Result<()> {
+    set_veterancy_level_with_feedback(list, index, level, false, ctx)
+}
+
+fn set_veterancy_level_with_feedback(
+    list: &mut ObjectList,
+    index: usize,
+    level: usize,
+    feedback: bool,
+    ctx: &mut NewObjectContext<'_>,
+) -> io::Result<()> {
     let old = list.objects[index].veterancy_level;
     if old != level {
-        change_veterancy_level(list, index, level, ctx)?;
+        change_veterancy_level(list, index, level, feedback, ctx)?;
     }
     Ok(())
 }
@@ -1410,7 +1432,7 @@ fn set_min_veterancy_level(
 ) -> io::Result<()> {
     let old = list.objects[index].veterancy_level;
     if old < level {
-        change_veterancy_level(list, index, level, ctx)?;
+        change_veterancy_level(list, index, level, true, ctx)?;
     }
     Ok(())
 }
@@ -1479,7 +1501,7 @@ fn add_experience(
     let old = object.veterancy_level;
     if old != level {
         object.veterancy_level = level;
-        on_veterancy_level_changed(list, index, old, level, ctx)?;
+        on_veterancy_level_changed(list, index, old, level, true, ctx)?;
     }
     Ok(())
 }
@@ -1489,6 +1511,7 @@ fn change_veterancy_level(
     list: &mut ObjectList,
     index: usize,
     level: usize,
+    feedback: bool,
     ctx: &mut NewObjectContext<'_>,
 ) -> io::Result<()> {
     let thing = &ctx.things.templates[list.objects[index].template];
@@ -1496,7 +1519,7 @@ fn change_veterancy_level(
     let old = object.veterancy_level;
     object.veterancy_level = level;
     object.experience = thing.experience_required[level];
-    on_veterancy_level_changed(list, index, old, level, ctx)
+    on_veterancy_level_changed(list, index, old, level, feedback, ctx)
 }
 
 /// `Object::onVeterancyLevelChanged`:
@@ -1511,6 +1534,7 @@ fn on_veterancy_level_changed(
     index: usize,
     old: usize,
     level: usize,
+    feedback: bool,
     ctx: &mut NewObjectContext<'_>,
 ) -> io::Result<()> {
     let thing = &ctx.things.templates[list.objects[index].template];
@@ -1519,13 +1543,27 @@ fn on_veterancy_level_changed(
         give_upgrade(list, index, template_mask(upgrade), ctx)?;
     }
     let object = &mut list.objects[index];
+    let has_active_body = body::active_body_data(object).is_some();
     body::on_veterancy_level_changed(object, thing, &ctx.body, old, level);
+    // `ActiveBody::onVeterancyLevelChanged`'s `SoundPromotedVeteran`,
+    // `Elite` or `Hero`, played before the object's `UnitPromoted`.
+    if feedback && level > old && has_active_body {
+        let field = [
+            "",
+            "SoundPromotedVeteran",
+            "SoundPromotedElite",
+            "SoundPromotedHero",
+        ][level];
+        let id = object.id;
+        list.fx_events.object_sound(thing, field, id);
+    }
+    let object = &mut list.objects[index];
     // The promotion's `UnitPromoted` sound (with its animation), for a
     // level gained by an object shown in the GUI; a stealthed, undetected,
     // undisguised object only for a local player in control of it.
-    // `provideFeedback` is false only for a hijacker's or a bike's level,
-    // which go through `set_veterancy_level` and still sound here.
-    if level > old && !crate::game_logic::is_kind_of(thing, "IGNORED_IN_GUI") {
+    // `provideFeedback` is false for a hijack crate's and a bike rider's
+    // copied level (`set_veterancy_level_quietly`), which stay silent.
+    if feedback && level > old && !crate::game_logic::is_kind_of(thing, "IGNORED_IN_GUI") {
         const STEALTHED: u128 = 1 << 16;
         const DETECTED: u128 = 1 << 17;
         const DISGUISED: u128 = 1 << 43;

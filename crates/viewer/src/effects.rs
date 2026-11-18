@@ -884,6 +884,12 @@ impl Effects {
                     let secondary = Some((*target, template.weapon_speed));
                     queued.push((Some(fx), at.0, at.1, None, secondary));
                 }
+                // Drawn from the slow death's state (`observe_modules`);
+                // the event is for its sounds.
+                FxEvent::Fx {
+                    cause: iron_dunes_logic::fx_events::FxCause::JetSlowDeath,
+                    ..
+                } => {}
                 FxEvent::Fx {
                     fx,
                     position,

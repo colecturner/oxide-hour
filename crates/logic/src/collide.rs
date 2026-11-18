@@ -839,8 +839,9 @@ fn execute_hijack_crate(
     let level = list.objects[object]
         .veterancy_level
         .max(list.objects[other].veterancy_level);
-    crate::object::set_veterancy_level(list, object, level, ctx)?;
-    crate::object::set_veterancy_level(list, other, level, ctx)?;
+    // `setVeterancyLevel(highestLevel, FALSE)`: no promotion feedback.
+    crate::object::set_veterancy_level_quietly(list, object, level, ctx)?;
+    crate::object::set_veterancy_level_quietly(list, other, level, ctx)?;
 
     let target_can_eject = ctx.things.templates[list.objects[other].template]
         .behavior_modules

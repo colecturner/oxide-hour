@@ -1041,6 +1041,8 @@ pub struct JetFlightState {
     pub follow: FollowPathState,
     pub landing: bool,
     pub max_lift: f32,
+    /// `m_landingSoundPlayed`: the wheels have screeched (client only).
+    pub landing_sound_played: crate::sx::Unsaved<bool>,
 }
 
 /// `HeliTakeoffOrLandingState`.

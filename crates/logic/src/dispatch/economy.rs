@@ -82,6 +82,19 @@ fn boolean(msg: &Message, index: usize) -> Option<bool> {
     }
 }
 
+/// `MSG_DOZER_CONSTRUCT`'s and `MSG_DOZER_CONSTRUCT_LINE`'s `PlaceBuilding`
+/// following the constructor, for the client: once the template and the
+/// constructor are found, whether or not anything was placed.
+fn place_building_sound(list: &mut ObjectList, constructor: usize) {
+    let id = list.objects[constructor].id;
+    list.fx_events.push(crate::fx_events::FxEvent::Sound {
+        event: b"PlaceBuilding".to_vec(),
+        object: Some(id),
+        position: None,
+        player: None,
+    });
+}
+
 /// `getSingleObjectFromSelection`: the first ID in the transient group's
 /// `m_memberList`, looked up. The original only debug-asserts a size of
 /// one.
@@ -421,13 +434,13 @@ pub fn handle(
                 destination,
                 angle,
             )?;
+            place_building_sound(list, constructor);
             Ok(true)
         }
         MSG_DOZER_CONSTRUCT_LINE => {
             // The case it shares with `MSG_DOZER_CONSTRUCT`, whose else
             // branch takes the line's end from the fourth argument
-            // (`GameLogicDispatch.cpp:1388-1421`). The placement sound is
-            // the client's.
+            // (`GameLogicDispatch.cpp:1388-1421`).
             let Some(constructor) = single_object_from_selection(list, *group) else {
                 return Ok(true);
             };
@@ -454,6 +467,7 @@ pub fn handle(
                 angle,
                 owner,
             )?;
+            place_building_sound(list, constructor);
             Ok(true)
         }
         MSG_DOZER_CANCEL_CONSTRUCT => {

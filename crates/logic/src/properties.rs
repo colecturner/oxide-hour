@@ -430,7 +430,7 @@ fn unmanned_losses(
         // around it to match the original's unconditional assignment.
         if ctx.things.templates[list.objects[object].template].is_trainable {
             list.objects[object].experience = 0;
-            crate::object::set_veterancy_level(list, object, 0, ctx)?;
+            crate::object::set_veterancy_level_quietly(list, object, 0, ctx)?;
             list.objects[object].experience = 0;
         }
         // `AutoHealBehavior::undoUpgrade`: the first one stops being

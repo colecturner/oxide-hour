@@ -24,7 +24,7 @@ use crate::game_logic::is_kind_of;
 use crate::locomotor::surface;
 use crate::minefield::bounding_circle_radius;
 use crate::module::{CommandSource, ModuleKind, ModuleState};
-use crate::object::{find_weapon_template_set, set_veterancy_level};
+use crate::object::{find_weapon_template_set, set_veterancy_level_quietly};
 use crate::object::{
     new_object, set_layer, set_orientation, set_position, set_transform_matrix, NewObjectContext,
     ObjectId, ObjectList,
@@ -1243,10 +1243,12 @@ fn rider_change_on_containing(
     if list.objects[bike].status & OBJECT_STATUS_STEALTHED != 0 {
         crate::stealth::mark_as_detected_by_ability(list, ctx, bike)?;
     }
+    // `setVeterancyLevel(..., FALSE)` and `setExperienceAndLevel(0, FALSE)`:
+    // no promotion feedback.
     let level = list.objects[rider].veterancy_level;
-    set_veterancy_level(list, bike, level, ctx)?;
+    set_veterancy_level_quietly(list, bike, level, ctx)?;
     if ctx.things.templates[list.objects[rider].template].is_trainable {
-        set_veterancy_level(list, rider, 0, ctx)?;
+        set_veterancy_level_quietly(list, rider, 0, ctx)?;
         list.objects[rider].experience = 0;
     }
     Ok(())
@@ -1279,9 +1281,9 @@ fn rider_change_on_removing(
         // Transfer experience from the bike to the rider; a null player is
         // game teardown in the original and is not modelled.
         let level = list.objects[bike].veterancy_level;
-        set_veterancy_level(list, rider, level, ctx)?;
+        set_veterancy_level_quietly(list, rider, level, ctx)?;
         if ctx.things.templates[list.objects[bike].template].is_trainable {
-            set_veterancy_level(list, bike, 0, ctx)?;
+            set_veterancy_level_quietly(list, bike, 0, ctx)?;
             list.objects[bike].experience = 0;
         }
     }

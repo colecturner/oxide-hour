@@ -485,6 +485,14 @@ pub(crate) fn on_die_jet(
     let on_ground = !crate::ai::chase::is_significantly_above_terrain(list, ctx, object)
         || list.objects[object].status & deck != 0;
     let result = if on_ground {
+        crate::fx_events::record_fx_obj(
+            list,
+            ctx,
+            d.fx_on_ground_death,
+            crate::fx_events::FxCause::JetGroundDeath,
+            object,
+            0,
+        );
         crate::ocl::create(list, ctx, d.ocl_on_ground_death, object, None, 0)
             .and_then(|_| destroy_object(list, ctx, object))
     } else {
@@ -886,7 +894,8 @@ fn set_pitch_rate(list: &mut ObjectList, object: usize, physics: usize, pitch: f
 /// `JetSlowDeathBehavior::beginSlowDeath`: the base's; the frame the
 /// secondary OCL counts from is recorded, the initial OCL runs, the roll
 /// starts at its data rate, and the locomotor lifts less than gravity and
-/// stops turning. The sound is the client's.
+/// stops turning. The initial list and the death loop sound are noted for
+/// the client.
 fn begin_jet_slow_death(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -897,7 +906,19 @@ fn begin_jet_slow_death(
     begin_slow_death(list, ctx, object, module, &d.slow_death)?;
     let now = ctx.frame;
     state_mut(list, object, module).jet.timer_death_frame = now;
+    jet_fx(list, ctx, d.fx_initial_death, object);
     crate::ocl::create(list, ctx, d.ocl_initial_death, object, None, 0)?;
+    if !d.death_loop_sound.is_empty() {
+        let id = list.objects[object].id;
+        list.fx_events
+            .push(crate::fx_events::FxEvent::HeldSoundStart {
+                holder: id,
+                slot: crate::fx_events::HeldSound::JetDeathLoop,
+                event: d.death_loop_sound.clone(),
+                object: id,
+                unless_playing: false,
+            });
+    }
     state_mut(list, object, module).jet.roll_rate = d.roll_rate;
     let Some(ai) = crate::pathfind::ai_module(list, object) else {
         return Ok(());
@@ -963,6 +984,13 @@ pub(crate) fn update_jet(
                 is_kind_of(&ctx.things.templates[list.objects[t].template], "SHRUBBERY")
             });
         if height <= 0.0 || tree {
+            let id = list.objects[object].id;
+            list.fx_events
+                .push(crate::fx_events::FxEvent::HeldSoundStop {
+                    holder: id,
+                    slot: crate::fx_events::HeldSound::JetDeathLoop,
+                });
+            jet_fx(list, ctx, d.fx_hit_ground, object);
             crate::ocl::create(list, ctx, d.ocl_hit_ground, object, None, 0)?;
             jet.timer_on_ground_frame = now;
             if let Some(physics) = physics_module(list, ctx, object) {
@@ -972,15 +1000,29 @@ pub(crate) fn update_jet(
         if jet.timer_death_frame != 0
             && now.wrapping_sub(jet.timer_death_frame) >= d.delay_secondary_from_initial_death
         {
+            jet_fx(list, ctx, d.fx_secondary, object);
             crate::ocl::create(list, ctx, d.ocl_secondary, object, None, 0)?;
             jet.timer_death_frame = 0;
         }
     } else if now.wrapping_sub(jet.timer_on_ground_frame) >= d.delay_final_blow_up_from_hit_ground {
+        jet_fx(list, ctx, d.fx_final_blow_up, object);
         crate::ocl::create(list, ctx, d.ocl_final_blow_up, object, None, 0)?;
         destroy_object(list, ctx, object)?;
     }
     state_mut(list, object, module).jet = jet;
     Ok(UPDATE_SLEEP_NONE)
+}
+
+/// A `JetSlowDeathBehavior` list's `doFXObj`, noted for its sounds (the
+/// client draws it from the slow death's state).
+fn jet_fx(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    fx: Option<iron_dunes_core::name_key::NameKey>,
+    object: usize,
+) {
+    let cause = crate::fx_events::FxCause::JetSlowDeath;
+    crate::fx_events::record_fx_obj(list, ctx, fx, cause, object, 0);
 }
 
 /// `GROUND_CHECK_DELAY` and `EMPTY_HULK_CHECK_DELAY`.

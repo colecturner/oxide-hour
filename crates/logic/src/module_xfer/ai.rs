@@ -975,7 +975,7 @@ fn main_state(x: &mut dyn Xfer, cx: &Cx<'_>, id: u32, m: &mut AiMachine) -> io::
         }
         JET_TAKING_OFF | JET_LANDING => {
             let landing = id == JET_LANDING;
-            let f = want!(s, AiStateId::JetFlight(f) => f, AiStateId::JetFlight(Box::new(crate::module::JetFlightState { follow: Blank::blank(), landing, max_lift: 0.0 })));
+            let f = want!(s, AiStateId::JetFlight(f) => f, AiStateId::JetFlight(Box::new(crate::module::JetFlightState { follow: Blank::blank(), landing, max_lift: 0.0, landing_sound_played: Blank::blank() })));
             // JetTakeoffOrLandingState keeps AIFollowPathState::xfer.
             follow_path_state(x, cx, &mut f.follow)
         }

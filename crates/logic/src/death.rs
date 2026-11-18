@@ -1043,9 +1043,9 @@ fn rider_change_on_removing_for_kill(
         };
         // `Object::clearWeaponSetFlag` updates the weapon set at once.
         crate::ai::attack::update_weapon_set(list, ctx, bike);
-        crate::object::set_veterancy_level(list, rider, level, ctx)?;
+        crate::object::set_veterancy_level_quietly(list, rider, level, ctx)?;
         if ctx.things.templates[list.objects[bike].template].is_trainable {
-            crate::object::set_veterancy_level(list, bike, 0, ctx)?;
+            crate::object::set_veterancy_level_quietly(list, bike, 0, ctx)?;
             list.objects[bike].experience = 0;
         }
     }

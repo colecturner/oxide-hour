@@ -442,3 +442,27 @@ fn replacing_the_rider_of_a_stealthed_bike_marks_the_bike_detected() {
         );
     });
 }
+
+#[test]
+fn a_rider_hands_its_level_to_the_bike_without_promotion_feedback() {
+    use iron_dunes_logic::fx_events::FxEvent;
+    let promoted = |list: &ObjectList, object: usize| {
+        let id = list.objects[object].id;
+        list.fx_events.iter().any(|e| {
+            matches!(e, FxEvent::MiscSound { field: "UnitPromoted", object, .. } if *object == id)
+        })
+    };
+    with_game(|list, ctx, mine| {
+        let bike = spawn(list, ctx, b"Bike", mine, [100.0, 100.0, 0.0]);
+        initial_rider(list, ctx, bike);
+        let new = spawn(list, ctx, b"Rifleman", mine, [90.0, 100.0, 0.0]);
+        // An ordinary level gain gives feedback.
+        iron_dunes_logic::object::set_veterancy_level(list, new, 1, ctx).unwrap();
+        assert!(promoted(list, new));
+        list.fx_events.clear();
+        // `RiderChangeContain::onContaining`'s `setVeterancyLevel(.., FALSE)`.
+        enter(list, ctx, bike, new);
+        assert_eq!(list.objects[bike].veterancy_level, 1);
+        assert!(!promoted(list, bike), "a copied level must stay silent");
+    });
+}

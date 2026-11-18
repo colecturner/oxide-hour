@@ -2451,6 +2451,29 @@ pub(crate) fn mark_triggered_at(
             .triggered_special_powers
             .push((player, power.to_vec(), id));
     }
+    // `aboutToDoSpecialPower`'s sounds (the EVA lines are the client's):
+    // the template's `InitiateSound` following the object, and with a
+    // location its `InitiateAtLocationSound` there, for the controlling
+    // player.
+    let audible = |event: &[u8]| !event.is_empty() && !event.eq_ignore_ascii_case(b"NoSound");
+    if audible(&template.initiate_sound) {
+        list.fx_events.push(crate::fx_events::FxEvent::Sound {
+            event: template.initiate_sound.clone(),
+            object: Some(id),
+            position: None,
+            player: None,
+        });
+    }
+    if let Some(location) = location {
+        if audible(&template.initiate_at_location_sound) {
+            list.fx_events.push(crate::fx_events::FxEvent::Sound {
+                event: template.initiate_at_location_sound.clone(),
+                object: None,
+                position: Some(location),
+                player: Some(player),
+            });
+        }
+    }
     if let Some(location) = location {
         create_view_object(list, ctx, object, &template, location)?;
     }

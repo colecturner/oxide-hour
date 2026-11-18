@@ -1593,6 +1593,7 @@ fn enter_jet_flight(
         },
         landing,
         max_lift,
+        landing_sound_played: Default::default(),
     }));
     let Some(pp) = get_pp(list, ctx, producer) else {
         return Ok(Step::Success);
@@ -1635,14 +1636,53 @@ fn enter_jet_flight(
         follow,
         landing,
         max_lift,
+        landing_sound_played: Default::default(),
     }));
     Ok(Step::Continue)
+}
+
+/// `JetTakeoffOrLandingState::update`'s `m_aircraftWheelScreech`: once the
+/// jet is within `zSlop` (0.25) of the highest layer under it, raised by its
+/// parking place's landing deck offset, the screech plays where it is. Only
+/// pure terrain reads; the flag is client-only and never saved, as in the
+/// original.
+fn landing_screech(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    let pos = list.objects[object].position;
+    let layer = crate::ai::highest_layer_for_destination(list, ctx, pos)?;
+    let mut ground = crate::ai::layer_height(list, ctx, pos[0], pos[1], layer)?;
+    if let Some(ParkingPlace::FlightDeck(a, m) | ParkingPlace::Airfield(a, m)) =
+        get_pp(list, ctx, list.objects[object].producer)
+    {
+        match module_data(list, ctx, a, m) {
+            Some(ModuleData::ParkingPlaceBehavior(d)) => ground += d.landing_deck_height_offset,
+            Some(ModuleData::FlightDeckBehavior(d)) => ground += d.landing_deck_height_offset,
+            _ => {}
+        }
+    }
+    if pos[2] - 0.25 <= ground {
+        if let AiStateId::JetFlight(state) = machine_state_mut(list, object, module) {
+            state.landing_sound_played.0 = true;
+        }
+        let id = list.objects[object].id;
+        list.fx_events.push(crate::fx_events::FxEvent::MiscSound {
+            field: "AircraftWheelScreech",
+            object: id,
+            only_for: None,
+        });
+    }
+    Ok(())
 }
 
 /// `JetTakeoffOrLandingState::update`: landing it has all its lift; taking
 /// off it asks its parking place to hand the runway to the next in line (a
 /// carrier has none), and its lift grows, by the square, as it nears the end
-/// of the runway. The wheels' screech is the client's.
+/// of the runway. Landing, the wheels screech (for the client) the first
+/// time it is within a quarter of the landing height.
 fn update_jet_flight(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1655,9 +1695,13 @@ fn update_jet_flight(
     let AiStateId::JetFlight(state) = machine_state_mut(list, object, module) else {
         unreachable!("a jet's flight");
     };
-    let (landing, max_lift) = (state.landing, state.max_lift);
+    let (landing, max_lift, screeched) =
+        (state.landing, state.max_lift, state.landing_sound_played.0);
     if landing {
         set_max_lift(list, object, module, BIGNUM);
+        if !screeched {
+            landing_screech(list, ctx, object, module)?;
+        }
     } else {
         let id = list.objects[object].id;
         if let Some(pp) = get_pp(list, ctx, list.objects[object].producer) {
@@ -2283,7 +2327,12 @@ fn update_reload(
 
 /// `friend_enableAfterburners`'s sound, for the client: on, the template's
 /// `Afterburner` per-unit sound starts unless it plays; off, it stops.
-fn afterburner_sound(list: &mut ObjectList, ctx: &NewObjectContext<'_>, object: usize, on: bool) {
+pub(crate) fn afterburner_sound(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    on: bool,
+) {
     use crate::fx_events::{FxEvent, HeldSound};
     let o = &list.objects[object];
     let id = o.id;

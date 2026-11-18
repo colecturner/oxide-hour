@@ -29,6 +29,13 @@ pub enum FxCause {
     /// `ToppleUpdate`'s `ToppleFX` as it starts to fall
     /// (`applyTopplingForce`), or its `BounceFX` on a bounce (`update`).
     Topple,
+    /// `JetSlowDeathBehavior::onDie`'s `FXOnGroundDeath` for a jet killed
+    /// on the ground.
+    JetGroundDeath,
+    /// `JetSlowDeathBehavior`'s initial, secondary, hit-ground and final
+    /// blow-up lists. The client draws these from the slow death's state
+    /// already; the event carries their sounds.
+    JetSlowDeath,
 }
 
 /// The sounds a logic module holds a handle to.
@@ -38,6 +45,14 @@ pub enum HeldSound {
     Afterburner,
     /// `DozerAIUpdate::m_buildingSound`.
     Building,
+    /// `BattlePlanUpdate`'s current plan's unpack sound.
+    BattlePlanUnpack,
+    /// `BattlePlanUpdate`'s current plan's pack sound.
+    BattlePlanPack,
+    /// `BattlePlanUpdate::m_searchAndDestroyIdle`.
+    BattlePlanIdle,
+    /// `JetSlowDeathBehavior::m_deathLoopSound`.
+    JetDeathLoop,
 }
 
 /// One call the logic made toward the client.

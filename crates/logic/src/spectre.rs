@@ -8,9 +8,10 @@
 //! own copy of the power. `SpectreGunshipUpdate`: the gunship's insertion
 //! arc, its orbit, its gattling's strafe and the howitzer barrage that
 //! follows, and its departure. The radius decals, the door and afterburner
-//! model conditions, the sounds and the smoke particle
-//! systems are the client's; the logic state, the AI goals and orders, the
-//! disabledness and the howitzer shots are here.
+//! model conditions and the smoke particle systems are the client's, and
+//! the afterburner and howitzer sounds are noted for it; the logic state,
+//! the AI goals and orders, the disabledness and the howitzer shots are
+//! here.
 
 use crate::ai::moving::ai_move_to_position;
 use crate::art::condition_bit;
@@ -447,7 +448,7 @@ pub fn gunship_initiate_intent(
         *conditions =
             (*conditions & !condition_bit("DOOR_1_OPENING")) | condition_bit("DOOR_1_CLOSING");
     }
-    enable_afterburners(list, object, true);
+    enable_afterburners(list, ctx, object, true);
     gunship_mut(list, object, module).status = GunshipStatus::Inserting;
 
     // Hold the gunners' fire until orbit insertion.
@@ -495,8 +496,10 @@ fn contain_module(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) 
     })
 }
 
-/// `SpectreGunshipUpdate::friend_enableAfterburners`.
-fn enable_afterburners(list: &mut ObjectList, object: usize, on: bool) {
+/// `SpectreGunshipUpdate::friend_enableAfterburners`: the model condition
+/// and (for the client) the `Afterburner` per-unit sound.
+fn enable_afterburners(list: &mut ObjectList, ctx: &NewObjectContext<'_>, object: usize, on: bool) {
+    crate::ai::jet::afterburner_sound(list, ctx, object, on);
     let bit = condition_bit("JETAFTERBURNER");
     let conditions = &mut list.objects[object].module_conditions;
     if on {
@@ -639,7 +642,7 @@ fn disengage_and_depart(
         *conditions =
             (*conditions & !condition_bit("DOOR_1_OPENING")) | condition_bit("DOOR_1_CLOSING");
     }
-    enable_afterburners(list, object, true);
+    enable_afterburners(list, ctx, object, true);
     clean_up(list, ctx, object, module)
 }
 
@@ -757,7 +760,7 @@ pub(crate) fn gunship_update(
                 *conditions = (*conditions & !condition_bit("DOOR_1_CLOSING"))
                     | condition_bit("DOOR_1_OPENING");
             }
-            enable_afterburners(list, object, false);
+            enable_afterburners(list, ctx, object, false);
         }
     }
 
@@ -856,6 +859,21 @@ pub(crate) fn gunship_update(
                         crate::weapon::fire_temp_weapon_at_position(
                             list, ctx, object, weapon, position,
                         )?;
+                        // `m_howitzerFireSound`, for the client.
+                        let thing = &ctx.things.templates[list.objects[object].template];
+                        if let Some(event) = thing
+                            .per_unit_sounds
+                            .get(&b"HowitzerFire"[..])
+                            .filter(|e| !e.is_empty())
+                        {
+                            let id = list.objects[object].id;
+                            list.fx_events.push(crate::fx_events::FxEvent::Sound {
+                                event: event.clone(),
+                                object: Some(id),
+                                position: None,
+                                player: None,
+                            });
+                        }
                     }
                 }
             }
