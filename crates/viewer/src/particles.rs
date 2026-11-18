@@ -671,6 +671,9 @@ struct System {
     particles: Vec<Particle>,
     /// `m_personalityStore`: the next added particle's personality.
     personality_store: u32,
+    /// `setEmissionVolumeSphereRadius` / `setEmissionVolumeCylinderRadius`:
+    /// the system's own copy of its template's volume radius, once set.
+    volume_radius: Option<f32>,
 }
 
 impl System {
@@ -902,6 +905,7 @@ impl ParticleSystems {
             master: None,
             particles: Vec::new(),
             personality_store: 0,
+            volume_radius: None,
         };
         self.systems.insert(id, system);
         if let Some(slave) = slave_name.and_then(|n| self.find(&n)) {
@@ -991,6 +995,22 @@ impl ParticleSystems {
         }
     }
 
+    /// `findParticleSystem` and, for a sphere or cylinder volume,
+    /// `setEmissionVolumeSphereRadius` / `setEmissionVolumeCylinderRadius`.
+    /// False when the system is gone.
+    pub fn set_emission_volume_radius(&mut self, id: u32, radius: f32) -> bool {
+        let Some(s) = self.systems.get_mut(&id) else {
+            return false;
+        };
+        if matches!(
+            self.templates[s.template].volume_type,
+            VolumeType::Sphere | VolumeType::Cylinder
+        ) {
+            s.volume_radius = Some(radius);
+        }
+        true
+    }
+
     /// `stop` / `start`.
     pub fn set_stopped(&mut self, id: u32, stopped: bool) {
         if let Some(s) = self.systems.get_mut(&id) {
@@ -1011,8 +1031,12 @@ impl ParticleSystems {
     }
 
     /// `computeParticlePosition`.
-    fn particle_position(t: &Template, rng: &mut Rng, scale: f32) -> [f32; 3] {
-        let v = &t.volume;
+    fn particle_position(t: &Template, radius: Option<f32>, rng: &mut Rng, scale: f32) -> [f32; 3] {
+        let mut v = t.volume;
+        if let Some(r) = radius {
+            v[0] = r;
+        }
+        let v = &v;
         let mut pos = [0.0; 3];
         let line = |rng: &mut Rng| {
             let tt = rng.real(0.0, 1.0);
@@ -1109,7 +1133,7 @@ impl ParticleSystems {
         number: usize,
         count: usize,
     ) -> ParticleInfo {
-        let mut pos = Self::particle_position(t, rng, scale);
+        let mut pos = Self::particle_position(t, s.volume_radius, rng, scale);
         let mut vel = Self::particle_velocity(t, rng, pos);
         for (v, k) in vel.iter_mut().zip(s.vel_coeff) {
             *v *= k * (0.5 + scale / 2.0);
@@ -1695,6 +1719,46 @@ End\r
     /// (`ParticleSystemInfo::ParticleSystemInfo`), so the minimum priority
     /// lets it make particles: ShockWave's TankStruckERASmoke and
     /// TankStruckERAparks, which an upgraded tank's damage FX plays.
+    /// `FirestormDynamicGeometryInfoUpdate` widens its systems' sphere or
+    /// cylinder volumes to the firestorm's radius; a point volume keeps its
+    /// own, and a system that is gone reports so.
+    #[test]
+    fn a_systems_own_volume_radius_places_its_particles() {
+        let sphere = String::from_utf8_lossy(INI)
+            .replace(
+                "VolumeType = POINT",
+                "VolumeType = SPHERE\r\n  VolSphereRadius = 1.00\r\n  IsHollow = Yes",
+            )
+            .replace("ParticleSystem Puff", "ParticleSystem Storm")
+            .replace("VelOrthoX = 2.00 2.00", "VelOrthoX = 0.00 0.00")
+            .replace(
+                "DriftVelocity = X:0.00 Y:0.00 Z:1.00",
+                "DriftVelocity = X:0.00 Y:0.00 Z:0.00",
+            );
+        let mut templates = Vec::new();
+        parse_templates(sphere.as_bytes(), &mut templates);
+        parse_templates(INI, &mut templates);
+        let mut systems = ParticleSystems::new(templates);
+        let (plain, wide, point) = (systems.create(0), systems.create(0), systems.create(1));
+        for id in [plain, wide, point] {
+            systems.set_position(id, [0.0; 3]);
+        }
+        assert!(systems.set_emission_volume_radius(wide, 30.0));
+        assert!(systems.set_emission_volume_radius(point, 30.0));
+        assert_eq!(systems.systems[&point].volume_radius, None);
+        systems.update(&|_: u32| None, &|_: f32, _: f32| 0.0);
+        let farthest = |id: u32| {
+            systems.systems[&id]
+                .particles
+                .iter()
+                .map(|p| (p.pos[0] * p.pos[0] + p.pos[1] * p.pos[1] + p.pos[2] * p.pos[2]).sqrt())
+                .fold(0.0f32, f32::max)
+        };
+        assert!((farthest(plain) - 1.0).abs() < 1e-3, "{}", farthest(plain));
+        assert!((farthest(wide) - 30.0).abs() < 1e-2, "{}", farthest(wide));
+        assert!(!systems.set_emission_volume_radius(9999, 30.0));
+    }
+
     #[test]
     fn a_template_without_a_priority_is_the_lowest_and_makes_particles() {
         let unset = String::from_utf8_lossy(INI).replace("  Priority = WEAPON_EXPLOSION\r\n", "");

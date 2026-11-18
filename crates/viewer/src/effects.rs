@@ -461,7 +461,7 @@ fn aflame_bit() -> u128 {
 }
 
 /// What [`superweapon_effects`] has played for an object.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 struct SuperweaponSeen {
     /// `NeutronMissileUpdate::doLaunch`'s first pass (`m_isLaunched`).
     launched: bool,
@@ -484,6 +484,11 @@ struct SuperweaponSeen {
     /// hit-ground FX played, and the final blow-up FX due when the slow
     /// death destroys the object.
     final_fx: Option<Option<NameKey>>,
+    /// `FirestormDynamicGeometryInfoUpdate`'s `m_effectsFired`, its
+    /// `m_myParticleSystemID`s still found, and `m_scorchPlaced`.
+    firestorm_fired: bool,
+    firestorm_systems: Vec<u32>,
+    firestorm_scorch: bool,
 }
 
 /// `SlowDeathBehavior`'s `SLOW_DEATH_ACTIVATED` flag (slow_death.rs).
@@ -2319,6 +2324,43 @@ fn superweapon_effects(
                     ));
                 } else if seen.jet_secondary_due.take().is_some() && d.fx_secondary.is_some() {
                     queued.push((d.fx_secondary, at.0, at.1, at.2, at.3));
+                }
+            }
+            (
+                ModuleState::DynamicGeometry(g),
+                ModuleData::FirestormDynamicGeometryInfoUpdate(d),
+            ) => {
+                // Nothing until the starting delay has run out.
+                if !g.started {
+                    continue;
+                }
+                if !seen.firestorm_fired {
+                    seen.firestorm_fired = true;
+                    // On the ground, raised by ParticleOffsetZ so flat
+                    // particles do not pop through the terrain.
+                    let [x, y, _] = o.position;
+                    let z =
+                        d.particle_offset_z + ctx.terrain.map_or(0.0, |t| t.ground_height(x, y));
+                    for name in d.particle_system.iter().filter(|n| !n.is_empty()) {
+                        if let Some(template) = particles.find(name) {
+                            let sys = particles.create(template);
+                            particles.set_position(sys, [x, y, z]);
+                            seen.firestorm_systems.push(sys);
+                        }
+                    }
+                    if d.fx_list.is_some() {
+                        queued.push((d.fx_list, o.position, Some(rows), Some(index), None));
+                    }
+                }
+                // The running systems' volumes follow the geometry's major
+                // radius; one not found stops being looked for.
+                let radius = o.geometry.major_radius;
+                seen.firestorm_systems
+                    .retain(|&sys| particles.set_emission_volume_radius(sys, radius));
+                // A scorch as it first runs backward.
+                if g.switched_directions && !seen.firestorm_scorch {
+                    seen.firestorm_scorch = true;
+                    scorches.add(o.position, d.scorch_size, 0);
                 }
             }
             (ModuleState::SlowDeath(s), ModuleData::HelicopterSlowDeath(d)) => {
