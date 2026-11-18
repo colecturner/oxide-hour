@@ -99,6 +99,7 @@ pub fn snapshot_of<'s, 'c>(
             triggers: started.triggers,
             waypoints: started.waypoints,
             ai_overrides: started.ai_overrides,
+            ai_base: Some(started.ai_base),
         },
         fail_restore,
     }

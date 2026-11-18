@@ -1054,6 +1054,9 @@ pub struct FrameHooks<'a> {
     /// `AI::m_aiData`'s `map.ini` override links, oldest first, for the AI
     /// section of the logic CRC (`reference/ea-AI.cpp:1001-1027`).
     pub ai_overrides: &'a [iron_dunes_data::ai_data::AiData],
+    /// The loaded `AIData` the override chain ends with; `None` when the
+    /// map has no overrides, so `ctx.ai_data` is that block.
+    pub ai_base: Option<&'a iron_dunes_data::ai_data::AiData>,
 }
 
 /// `TheGameInfo->getCRCInterval()` for the frame hook.
@@ -1136,7 +1139,7 @@ fn update_frame_with(
                     ctx.weapons,
                     ctx.random,
                     ctx.players,
-                    ctx.ai_data,
+                    hooks.ai_base.unwrap_or(ctx.ai_data),
                     hooks.ai_overrides,
                     &mut |crc| crate::ai_crc::crc_ai_groups(&list.ai_groups, crc),
                 );

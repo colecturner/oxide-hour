@@ -74,3 +74,39 @@ fn the_first_usa_mission_and_a_challenge_mission_start_and_run() {
     assert_eq!(computer, PlayerType::Computer);
     assert_eq!(difficulty, 0);
 }
+
+/// `TheAI->getAiData()` is the newest `map.ini` override
+/// (`reference/ea-AI.cpp:386-436`): the China campaign's second map
+/// (MD_CHI02) sets its GLA side's gatherers to 2/4/6 and a skill set led by
+/// SCIENCE_MarauderTank, where AIData.ini has 5/5/5. Its GLA computer
+/// player reads those, so it buys the Marauder science and can build the
+/// map's Marauder team (MD_CHI02 matched retail only to frame 2169 while
+/// the logic read the loaded block).
+#[test]
+fn a_map_ini_ai_data_block_is_the_ai_data_the_logic_reads() {
+    if opt_in_install().is_none() {
+        return;
+    }
+    let chi02 = CampaignGame {
+        campaign: b"CHINA".to_vec(),
+        mission: 1,
+        difficulty: 1,
+        rank_points: 0,
+        general: None,
+    };
+    let paths = opt_in_install().unwrap();
+    let mut seen = None;
+    run_campaign_game(&paths, &chi02, |frame| {
+        if seen.is_none() {
+            let gla = frame.ctx.ai_data.side_info(b"GLA").unwrap();
+            let first = gla.skill_sets[1].first().copied().unwrap();
+            let name = frame.ctx.name_keys.key_to_name(first).map(<[u8]>::to_vec);
+            seen = Some((gla.easy, gla.normal, gla.hard, name));
+        }
+        Ok(frame.ctx.frame < 2)
+    })
+    .unwrap();
+    let (easy, normal, hard, first_of_set2) = seen.unwrap();
+    assert_eq!((easy, normal, hard), (2, 4, 6));
+    assert_eq!(first_of_set2.as_deref(), Some(&b"SCIENCE_MarauderTank"[..]));
+}

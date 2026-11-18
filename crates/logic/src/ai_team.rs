@@ -1662,7 +1662,7 @@ mod tests {
             max_tunnel_capacity: 10,
             upgrades: &data.upgrades,
             commands: &data.commands,
-            ai_data: &data.ai_data,
+            ai_data: data.active_ai_data(),
             weapons: &data.weapons,
             ocls: &data.ocls,
             fx_lists: &data.fx_lists,

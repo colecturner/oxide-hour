@@ -828,7 +828,11 @@ where
     )?;
     let slots = [player0_slot, player1_slot];
 
-    let mut force_skirmish_ai = data.ai_data.force_skirmish_ai;
+    let mut force_skirmish_ai = data
+        .ai_data_overrides
+        .last()
+        .unwrap_or(&data.ai_data)
+        .force_skirmish_ai;
     {
         let mut ctx = NewGameContext {
             name_keys: &mut map.name_keys,
@@ -969,15 +973,23 @@ where
         teams: &mut teams,
         name_keys: &mut map.name_keys,
         random: &mut random,
-        enable_repulsors: data.ai_data.enable_repulsors,
+        enable_repulsors: data
+            .ai_data_overrides
+            .last()
+            .unwrap_or(&data.ai_data)
+            .enable_repulsors,
         frame: 0,
         base_regen_health_percent_per_second: data.global_data.base_regen_health_percent_per_second,
-        force_idle_frames: data.ai_data.force_idle_frames_count,
+        force_idle_frames: data
+            .ai_data_overrides
+            .last()
+            .unwrap_or(&data.ai_data)
+            .force_idle_frames_count,
         base_value_per_supply_box: data.global_data.base_value_per_supply_box,
         max_tunnel_capacity: data.global_data.max_tunnel_capacity,
         upgrades: &data.upgrades,
         commands: &data.commands,
-        ai_data: &data.ai_data,
+        ai_data: data.ai_data_overrides.last().unwrap_or(&data.ai_data),
         weapons: &data.weapons,
         ocls: &data.ocls,
         fx_lists: &data.fx_lists,
@@ -1052,6 +1064,7 @@ where
                 scheduled: None,
                 crc: None,
                 ai_overrides: &data.ai_data_overrides,
+                ai_base: Some(&data.ai_data),
             };
             if let Err(error) = update_frame(&mut list, &mut ctx, Some(&mut hooks)) {
                 stop = Some((ctx.frame, error));
@@ -1133,6 +1146,7 @@ where
                         scheduled: None,
                         crc: None,
                         ai_overrides: started.ai_overrides,
+                        ai_base: Some(started.ai_base),
                     };
                     if let Err(error) = update_frame(started.list, started.ctx, Some(&mut hooks)) {
                         stop = Some((started.ctx.frame, error));
@@ -1160,6 +1174,8 @@ pub struct StartedGame<'f, 'c> {
     pub ctx: &'f mut NewObjectContext<'c>,
     pub height_map: &'f WorldHeightMap,
     pub ai_overrides: &'f [iron_dunes_data::ai_data::AiData],
+    /// The loaded `AIData` the overrides were parsed over.
+    pub ai_base: &'f iron_dunes_data::ai_data::AiData,
     pub human: usize,
     pub computer: usize,
     pub map_name: &'f str,
@@ -1373,15 +1389,23 @@ pub fn start_game<R>(
         teams: &mut teams,
         name_keys: &mut data.name_keys,
         random: &mut random,
-        enable_repulsors: data.ai_data.enable_repulsors,
+        enable_repulsors: data
+            .ai_data_overrides
+            .last()
+            .unwrap_or(&data.ai_data)
+            .enable_repulsors,
         frame: 0,
         base_regen_health_percent_per_second: data.global_data.base_regen_health_percent_per_second,
-        force_idle_frames: data.ai_data.force_idle_frames_count,
+        force_idle_frames: data
+            .ai_data_overrides
+            .last()
+            .unwrap_or(&data.ai_data)
+            .force_idle_frames_count,
         base_value_per_supply_box: data.global_data.base_value_per_supply_box,
         max_tunnel_capacity: data.global_data.max_tunnel_capacity,
         upgrades: &data.upgrades,
         commands: &data.commands,
-        ai_data: &data.ai_data,
+        ai_data: data.ai_data_overrides.last().unwrap_or(&data.ai_data),
         weapons: &data.weapons,
         ocls: &data.ocls,
         fx_lists: &data.fx_lists,
@@ -1437,6 +1461,7 @@ pub fn start_game<R>(
         ctx: &mut ctx,
         height_map: &height_map,
         ai_overrides: &data.ai_data_overrides,
+        ai_base: &data.ai_data,
         human,
         computer,
         map_name: &map_name,
@@ -1847,7 +1872,11 @@ where
             player_templates: &mut data.player_templates,
             default_starting_cash: data.global_data.default_starting_cash,
             game_info_starting_cash: None,
-            force_skirmish_ai: data.ai_data.force_skirmish_ai,
+            force_skirmish_ai: data
+                .ai_data_overrides
+                .last()
+                .unwrap_or(&data.ai_data)
+                .force_skirmish_ai,
             ranks: &data.ranks,
             network: false,
             waypoints: &logic.waypoints,
@@ -1951,15 +1980,23 @@ where
         teams: &mut teams,
         name_keys: &mut map.name_keys,
         random: &mut random,
-        enable_repulsors: data.ai_data.enable_repulsors,
+        enable_repulsors: data
+            .ai_data_overrides
+            .last()
+            .unwrap_or(&data.ai_data)
+            .enable_repulsors,
         frame: 0,
         base_regen_health_percent_per_second: data.global_data.base_regen_health_percent_per_second,
-        force_idle_frames: data.ai_data.force_idle_frames_count,
+        force_idle_frames: data
+            .ai_data_overrides
+            .last()
+            .unwrap_or(&data.ai_data)
+            .force_idle_frames_count,
         base_value_per_supply_box: data.global_data.base_value_per_supply_box,
         max_tunnel_capacity: data.global_data.max_tunnel_capacity,
         upgrades: &data.upgrades,
         commands: &data.commands,
-        ai_data: &data.ai_data,
+        ai_data: data.ai_data_overrides.last().unwrap_or(&data.ai_data),
         weapons: &data.weapons,
         ocls: &data.ocls,
         fx_lists: &data.fx_lists,
@@ -2050,6 +2087,7 @@ where
                 scheduled: None,
                 crc: crc.as_mut(),
                 ai_overrides: &data.ai_data_overrides,
+                ai_base: Some(&data.ai_data),
             };
             let frame = ctx.frame;
             if let Err(error) = update_frame(&mut list, &mut ctx, Some(&mut hooks)) {

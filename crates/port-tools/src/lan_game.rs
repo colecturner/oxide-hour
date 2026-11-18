@@ -1189,6 +1189,7 @@ where
                 scheduled: None,
                 crc: Some(&mut crc),
                 ai_overrides: started.ai_overrides,
+                ai_base: Some(started.ai_base),
             };
             // A CRC frame's dump, kept for a desync report.
             let dump = options.replay_dir.is_some()

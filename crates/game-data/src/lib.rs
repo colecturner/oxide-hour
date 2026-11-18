@@ -208,6 +208,13 @@ impl GameData {
         self.upgrades.init(&mut self.name_keys);
     }
 
+    /// `TheAI->getAiData()`: the newest `map.ini` override link, or the
+    /// loaded `AIData` when the map has none (`reference/ea-AI.cpp:386-410`;
+    /// `AI::newOverride` makes the new link `m_aiData`).
+    pub fn active_ai_data(&self) -> &ai_data::AiData {
+        self.ai_data_overrides.last().unwrap_or(&self.ai_data)
+    }
+
     /// `INI::load` for one file's bytes, optionally feeding the INI CRC.
     pub fn load_ini<'a>(
         &mut self,

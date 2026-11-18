@@ -318,12 +318,13 @@ pub fn start_game_from_info(
     // Playback is always a multiplayer session, so the skirmish side
     // preparation always runs (`reference/ea-GameLogic.cpp:1313-1316`).
     {
+        let force_skirmish_ai = data.active_ai_data().force_skirmish_ai;
         let mut ctx = NewGameContext {
             name_keys: &mut data.name_keys,
             player_templates: &mut data.player_templates,
             default_starting_cash: data.global_data.default_starting_cash,
             game_info_starting_cash: Some(info.game_info.starting_cash),
-            force_skirmish_ai: data.ai_data.force_skirmish_ai,
+            force_skirmish_ai,
             ranks: &data.ranks,
             network: false,
             waypoints: info.waypoints,
@@ -349,12 +350,13 @@ pub fn start_game_from_info(
 
     teams.reset();
     {
+        let force_skirmish_ai = data.active_ai_data().force_skirmish_ai;
         let mut ctx = NewGameContext {
             name_keys: &mut data.name_keys,
             player_templates: &mut data.player_templates,
             default_starting_cash: data.global_data.default_starting_cash,
             game_info_starting_cash: Some(info.game_info.starting_cash),
-            force_skirmish_ai: data.ai_data.force_skirmish_ai,
+            force_skirmish_ai,
             ranks: &data.ranks,
             network: false,
             waypoints: info.waypoints,

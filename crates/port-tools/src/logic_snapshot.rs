@@ -27,6 +27,8 @@ pub struct LogicSnapshot<'s, 'c> {
     pub waypoints: &'s [Waypoint],
     /// The map's AI data overrides, as the CRC writes them.
     pub ai_overrides: &'s [AiData],
+    /// The loaded `AIData` behind the overrides (`None`: `ctx.ai_data`).
+    pub ai_base: Option<&'s AiData>,
 }
 
 fn with_state<R>(
@@ -104,7 +106,7 @@ impl LogicSnapshot<'_, '_> {
             self.ctx.weapons,
             self.ctx.random,
             self.ctx.players,
-            self.ctx.ai_data,
+            self.ai_base.unwrap_or(self.ctx.ai_data),
             self.ai_overrides,
             &mut |crc| iron_dunes_logic::ai_crc::crc_ai_groups(&list.ai_groups, crc),
         )

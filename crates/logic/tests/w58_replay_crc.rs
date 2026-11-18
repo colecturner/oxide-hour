@@ -103,6 +103,7 @@ fn frame_hook_records_crc_and_defers_its_message_one_frame() {
                 scheduled: None,
                 crc: Some(&mut crc),
                 ai_overrides: &[],
+                ai_base: None,
             };
             update_frame(list, ctx, Some(&mut hooks)).unwrap();
         }
@@ -128,6 +129,7 @@ fn frame_hook_records_crc_and_defers_its_message_one_frame() {
                 scheduled: None,
                 crc: Some(&mut crc),
                 ai_overrides: &[],
+                ai_base: None,
             };
             update_frame(list, ctx, Some(&mut hooks)).unwrap();
         }
@@ -150,6 +152,7 @@ fn crc_info_reports_the_first_mismatch() {
                 scheduled: None,
                 crc: Some(&mut crc),
                 ai_overrides: &[],
+                ai_base: None,
             };
             update_frame(list, ctx, Some(&mut hooks)).unwrap();
         }
@@ -161,6 +164,7 @@ fn crc_info_reports_the_first_mismatch() {
                 scheduled: None,
                 crc: Some(&mut crc),
                 ai_overrides: &[],
+                ai_base: None,
             };
             update_frame(list, ctx, Some(&mut hooks)).unwrap();
         }
@@ -214,6 +218,7 @@ fn crc_history_is_in_frame_order() {
                 scheduled: None,
                 crc: Some(&mut crc),
                 ai_overrides: &[],
+                ai_base: None,
             };
             update_frame(list, ctx, Some(&mut hooks)).unwrap();
         }

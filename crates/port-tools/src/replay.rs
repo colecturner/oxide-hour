@@ -246,6 +246,7 @@ fn section_crcs(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     ai_overrides: &[iron_dunes_data::ai_data::AiData],
+    ai_base: &iron_dunes_data::ai_data::AiData,
 ) -> Vec<(&'static str, u32)> {
     let mut sections = Vec::new();
     let mut crc = XferCrc::new();
@@ -272,7 +273,7 @@ fn section_crcs(
     for data in ai_overrides.iter().rev() {
         iron_dunes_logic::logic_crc::write_taidata(data, &mut crc);
     }
-    iron_dunes_logic::logic_crc::write_taidata(ctx.ai_data, &mut crc);
+    iron_dunes_logic::logic_crc::write_taidata(ai_base, &mut crc);
     crc_ai_groups_with_debug(&list.ai_groups, &mut crc, None);
     sections.push(("AI", crc.crc()));
     sections
@@ -382,6 +383,7 @@ fn snapshot_of<'s, 'c>(
     triggers: &'s [iron_dunes_map::polygon_trigger::PolygonTrigger],
     waypoints: &'s [iron_dunes_map::terrain_logic::Waypoint],
     ai_overrides: &'s [iron_dunes_data::ai_data::AiData],
+    ai_base: &'s iron_dunes_data::ai_data::AiData,
 ) -> crate::logic_snapshot::LogicSnapshot<'s, 'c> {
     crate::logic_snapshot::LogicSnapshot {
         list,
@@ -389,6 +391,7 @@ fn snapshot_of<'s, 'c>(
         triggers,
         waypoints,
         ai_overrides,
+        ai_base: Some(ai_base),
     }
 }
 
@@ -687,15 +690,23 @@ pub fn run_replay_file(
         teams: &mut teams,
         name_keys: &mut data.name_keys,
         random: &mut random,
-        enable_repulsors: data.ai_data.enable_repulsors,
+        enable_repulsors: data
+            .ai_data_overrides
+            .last()
+            .unwrap_or(&data.ai_data)
+            .enable_repulsors,
         frame: 0,
         base_regen_health_percent_per_second: data.global_data.base_regen_health_percent_per_second,
-        force_idle_frames: data.ai_data.force_idle_frames_count,
+        force_idle_frames: data
+            .ai_data_overrides
+            .last()
+            .unwrap_or(&data.ai_data)
+            .force_idle_frames_count,
         base_value_per_supply_box: data.global_data.base_value_per_supply_box,
         max_tunnel_capacity: data.global_data.max_tunnel_capacity,
         upgrades: &data.upgrades,
         commands: &data.commands,
-        ai_data: &data.ai_data,
+        ai_data: data.ai_data_overrides.last().unwrap_or(&data.ai_data),
         weapons: &data.weapons,
         ocls: &data.ocls,
         fx_lists: &data.fx_lists,
@@ -892,6 +903,7 @@ pub fn run_replay_file(
                     &map.polygon_triggers.triggers,
                     &logic.waypoints,
                     &data.ai_data_overrides,
+                    &data.ai_data,
                 )
                 .capture(*frame);
                 if bytes.is_empty() {
@@ -909,6 +921,7 @@ pub fn run_replay_file(
                 &map.polygon_triggers.triggers,
                 &logic.waypoints,
                 &data.ai_data_overrides,
+                &data.ai_data,
             );
             let bytes = snapshot.capture(frame);
             if bytes.is_empty() {
@@ -975,6 +988,7 @@ pub fn run_replay_file(
             scheduled: Some(&mut scheduled),
             crc,
             ai_overrides: &data.ai_data_overrides,
+            ai_base: Some(&data.ai_data),
         };
         let result = update_frame(&mut list, &mut ctx, Some(&mut hooks));
         if dump_frame {
@@ -1041,7 +1055,7 @@ pub fn run_replay_file(
                     player: expected.player,
                     expected: expected.value,
                     actual,
-                    sections: section_crcs(&list, &ctx, &data.ai_data_overrides),
+                    sections: section_crcs(&list, &ctx, &data.ai_data_overrides, &data.ai_data),
                 });
                 break;
             }
