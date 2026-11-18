@@ -1561,6 +1561,77 @@ fn pre_game_retaliation_message() -> iron_dunes_logic::command_list::GameMessage
     message
 }
 
+/// `TheInGameUI->getInputEnabled()`, as the script actions set it
+/// (`doDisableInput`/`doEnableInput`, `reference/ea-ScriptActions.cpp:3200-3222`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct InputEnabled(bool);
+
+impl Default for InputEnabled {
+    fn default() -> Self {
+        Self(true)
+    }
+}
+
+impl InputEnabled {
+    /// Follow the frame's `DISABLE_INPUT` and `ENABLE_INPUT` in order.
+    fn follow(&mut self, actions: &[iron_dunes_map::script::ScriptAction]) {
+        use iron_dunes_map::script_templates::action;
+        for a in actions {
+            match a.action_type {
+                action::DISABLE_INPUT => self.0 = false,
+                action::ENABLE_INPUT => self.0 = true,
+                _ => {}
+            }
+        }
+    }
+}
+
+/// The local player's `MSG_ENABLE_RETALIATION_MODE` that reaches the next
+/// frame's command list, if any.
+///
+/// `Player::update` of the local player (`Player.cpp:740-756`), on a frame
+/// that is a multiple of `LOGICFRAMES_PER_SECOND`, posts
+/// `MSG_ENABLE_RETALIATION_MODE(index, TRUE)` while its logical mode is off
+/// (`m_clientRetaliationModeEnabled` is TRUE by default). The message
+/// stream's `CommandTranslator` destroys every non-system message while
+/// the in-game UI's input is disabled (`CommandXlat.cpp:2345-2350`,
+/// `isSystemMessage` `:5163-5178`), so a post during a scripted
+/// `DISABLE_INPUT` is lost and the next one after `ENABLE_INPUT` is
+/// dispatched. A frame frozen by a script never reaches `Player::update`.
+fn local_retaliation_post(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    input: &mut InputEnabled,
+    frame: u32,
+    played: bool,
+) -> Option<iron_dunes_logic::command_list::GameMessage> {
+    if let Some(actions) = list
+        .scripts
+        .as_mut()
+        .and_then(|s| s.client_actions.as_mut())
+    {
+        input.follow(actions);
+        actions.clear();
+    }
+    let local = ctx.players.local;
+    let player = ctx.players.players.get(local)?;
+    if !played
+        || !frame.is_multiple_of(iron_dunes_data::fields::LOGICFRAMES_PER_SECOND)
+        || player.retaliation_mode_enabled
+        || !input.0
+    {
+        return None;
+    }
+    let mut message = iron_dunes_logic::command_list::GameMessage::new(
+        iron_dunes_logic::command_list::MSG_ENABLE_RETALIATION_MODE,
+        local as i32,
+    );
+    message
+        .append_integer_argument(local as i32)
+        .append_boolean_argument(true);
+    Some(message)
+}
+
 /// What a single player game's start leaves to the machine or the caller.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SinglePlayerOptions {
@@ -1803,6 +1874,9 @@ where
     };
     scripts.challenge = is_challenge;
     scripts.global_difficulty = game.difficulty;
+    // The script actions the client sees, for `CommandTranslator`'s
+    // input-disabled filter on the local player's retaliation posts.
+    scripts.client_actions = Some(Vec::new());
     let local = players.local;
     let computer = (0..players.player_count)
         .find(|&p| p != local && players.players[p].player_type == PlayerType::Computer)
@@ -1948,6 +2022,7 @@ where
 
     let mut frames_run = 0;
     let mut commands = CommandList::default();
+    let mut input = InputEnabled::default();
     if file_start {
         commands.append(pre_game_retaliation_message());
     }
@@ -1976,6 +2051,7 @@ where
                 crc: crc.as_mut(),
                 ai_overrides: &data.ai_data_overrides,
             };
+            let frame = ctx.frame;
             if let Err(error) = update_frame(&mut list, &mut ctx, Some(&mut hooks)) {
                 stop = Some((ctx.frame, error));
                 break;
@@ -1985,6 +2061,12 @@ where
                 // game only compares it against a recording, which there is
                 // none of, so it is dropped rather than collected.
                 commands.reset();
+            }
+            let played = ctx.frame != frame;
+            if let Some(message) =
+                local_retaliation_post(&mut list, &ctx, &mut input, frame, played)
+            {
+                commands.append(message);
             }
         }
     }
@@ -2015,6 +2097,23 @@ mod tests {
             msg.arguments[..],
             [MessageArgument::Integer(0), MessageArgument::Boolean(true)]
         ));
+    }
+    /// `CommandTranslator` drops the local player's retaliation post while
+    /// a script has the input disabled (`CommandXlat.cpp:2345-2350`).
+    #[test]
+    fn scripted_input_follows_disable_and_enable_in_order() {
+        use iron_dunes_map::script::ScriptAction;
+        use iron_dunes_map::script_templates::action;
+        let a = |action_type| ScriptAction {
+            action_type,
+            parameters: Vec::new(),
+        };
+        let mut input = InputEnabled::default();
+        assert!(input.0);
+        input.follow(&[a(action::DISABLE_INPUT)]);
+        assert!(!input.0);
+        input.follow(&[a(action::DISABLE_INPUT), a(action::ENABLE_INPUT)]);
+        assert!(input.0);
     }
     use iron_dunes_logic::partition::CellShroudStatus;
     use iron_dunes_logic::player::MAX_PLAYER_COUNT;
