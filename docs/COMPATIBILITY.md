@@ -11284,6 +11284,41 @@ markers draw retail's models.
      colour). The rings and post remain the fallback when the models do not
      load.
 
+417. An attack's exit clears the AI machine's goal object.
+     `AIAttackState::onExit` ends with `friend_setGoalObject(NULL)` on the
+     AI's own machine, whichever machine the attack ran in
+     (`AIStates.cpp:5738-5767`). A tunnel guard's return stage sets its
+     tunnel as that goal (`AITNGuard.cpp:593-594`), and `getEnterTarget`
+     hands the goal to `OpenContain::onCollide`. When an inner attack is
+     given up or gives way to an aggressor, its exit drops the tunnel: the
+     guard no longer enters it on touch, and a later temporary move goes to
+     its own position. The port's `exit_attack` kept the goal. Found twice:
+     crafted ShockWave a6-dogsofwar-2v2 (first mismatch 11131, now a match;
+     SW28) and stock p1-fallenempire-hard-ffa4 (a recruited tunnel defender
+     moved toward its old tunnel at 8925, first mismatch 8927 → 22283; ST11).
+     Tests: `a_tunnel_guard_inner_attack_giving_way_to_an_aggressor_forgets_the_tunnel`
+     and `a_tunnel_guards_given_up_attack_forgets_the_tunnel`.
+
+418. Object::setTeam neutralises a team of an inactive player.
+     If the team's controlling player is an observer or dead
+     (`!isPlayerActive()`), `Object::setTeam` swaps in the neutral player's
+     default team (`ea-Object.cpp:830-839`). Script teams recruiting a dead
+     player's units thus make them neutral. `capture::set_team` now
+     redirects (stock p3-beartown-hard-ffa4, 27013 → match). Test:
+     `joining_a_dead_players_team_makes_the_object_neutral`.
+
+419. Tree and crate sounds reach the client; play mode hears trees a frame late.
+     The client's tree buffer hands its ToppleFX (CrushTree) and BounceFX
+     (TreeBounce) lists to the audio engine behind doFXPos's shroud test;
+     this supersedes 415's note that audio-render does not play them. Crate
+     pickups record their ExecuteFX, money, salvage and unit sounds,
+     sabotage feedback and HijackDriver as client-only FxEvents (no state
+     change, no draws). Departure: play mode's audio runs before the scene's
+     tree step, so trees sound one logic frame after retail's; watch3d and
+     audio-render play them in the frame they happen. Tree darkening is not
+     ported (retail's `DarkeningFactor` is zero for every stock and ShockWave
+     tree); `flashAsSelected` for sabotage feedback is not drawn.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from
