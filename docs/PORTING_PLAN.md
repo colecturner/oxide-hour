@@ -78,21 +78,20 @@ corpora, and the crafted ones keep growing to reach code the corpus does not:
    `tools/craft_oracle.sh` plays each one in the retail oracle and keeps its
    full logic CRC for every frame, and `tools/craft_compare.py` reports the
    port's first divergence. 67 of 67 stock crafted replays in batches 1-10
-   match to the end; batch 11 has 7 of 8 (p1 first differs at 22283) and
-   batch 12 has 4 of the 7 with retail CRCs (r4 first differs at 15151, r6 at
-   26410 and r8 at 34381).
+   match to the end, and so do all 8 in batch 11; batch 12 has 5 of 8 (r7
+   first differs at 7438, r6 at 26410 and r8 at 34381).
 3. **ShockWave replays.** These are played in an isolated ShockWave oracle tree
    (`tools/shockwave_oracle_tree.sh`), so the mod's rules are checked too.
-   29 of 34 match to the end (batch 15: a1, a5, a6, a7 and a8 match; a3 and a4
-   first differ later, at 22341 and 20939, and a2 at 18601; batch 16: b2 and
-   b3 match, b1 first differs at 15820 and b4 at 10222).
+   34 of 40 match to the end (batch 15: all but a4, which first differs at
+   20939; batch 16: b2, b3, b5, b6 and b8 match, b4 first differs at 10222, b1
+   at 15820 and b7 at 19856).
 4. **Campaign and General's Challenge maps.** Retail records no single-player
    game, so `tools/mission_oracle.sh` and `iron-dunes-tools mission-crcs` start
    each map with no input on both sides and compare every frame's CRC. Of
    the 16 ShockWave mission maps, 14 match for their first 300 frames and 10
    for 3,000 frames or retail's end. Of the 45 stock mission maps in
    MapsZH.big, 43 match for 300 frames (MD_GLA05 differs at 300 and
-   MD_ShellMap at 297) and 17 of the 28 run so far for 3,000; the rest are
+   MD_ShellMap at 297) and 18 of the 28 run so far for 3,000; the rest are
    being worked through.
 
 The live per-replay table, the next lead for each replay and the running
@@ -917,6 +916,19 @@ releases quiet 3D sounds, keeps dying units' sounds, plays logic-side flashes
 and draws particle systems with no Priority (ShockWave's ERA tank-struck smoke
 and sparks). COMPATIBILITY notes 420-432 record the departures. Gate: 3,324
 release tests, 120 replays in the sweep, 0 corpus mismatches.
+
+The 2026-11-18 batch (c105) completed stock crafted batch 11 (75 of 75 in
+batches 1-11): a docking supply truck wants again only when it is available for
+supplying, so a Chinook still carrying a rider stays docked (p1). A player's
+attack move clips its goal into the map (batch 12 r4), the logic reads the
+newest map.ini AIData override (MD_CHI02 matches through 3,000 frames), and a
+structure's footprint reads its cached height above its own layer (ShockWave
+a3, and a2 with it). ShockWave crafted is 34 of 40 with batch 16's first eight
+replays, and stock batch 12 is 5 of 8. The client's asset sweep now covers
+textures, terrain, audio, particles, roads, mapped images, maps and W3D chunks;
+linear offset texture mappers scroll, and Zlib-wrapped maps (Woodcrest Circle)
+load. COMPATIBILITY notes 433-437 record the departures. Gate: 3,333 release
+tests, 120 replays in the sweep, 0 corpus mismatches.
 
 ## Dependency replacement inventory
 
