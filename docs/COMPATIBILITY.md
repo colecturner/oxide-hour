@@ -11649,6 +11649,81 @@ markers draw retail's models.
      `a_turret_turned_past_a_quarter_back_keeps_retail_signed_zeros`
      (overlord_turret_riders.rs).
 
+452. A firestorm plays its particle systems, FX list and scorch.
+     The port's viewer drew no firestorm.
+     `FirestormDynamicGeometryInfoUpdate`
+     (ea-FirestormDynamicGeometryInfoUpdate.cpp) is a client-side module
+     as well: once the logic's DynamicGeometry has started, the viewer
+     creates each named ParticleSystem (up to 16) at the object's x,y on
+     the ground plus ParticleOffsetZ and queues the FXList once. Every
+     frame each live system's emission volume radius is set to the
+     object's geometry major radius (`setVolumeSphereRadius` /
+     `setVolumeCylinderRadius`, which act on sphere and cylinder volumes
+     only, as retail's do). When `switched_directions` first becomes
+     true it adds a scorch of ScorchSize with type 0 (SCORCH_1).
+     Port-only `set_emission_volume_radius` in particles.rs is a
+     per-system override of the template's radius. Evidence: retail
+     screenshot comparison, ShockWave s2 (salvage-vs-special, frame
+     15000) mean SSIM 0.921 -> 0.949, with scorch field and fire
+     matching the retail crop. Test: a unit test of
+     `set_emission_volume_radius` (particles.rs).
+
+453. A brownout an object's own power brings pauses none of its powers.
+     `Object::Object` calls `setTeam` (`ea-Object.cpp:321`) before it
+     makes any behavior module, and `Player::becomingTeamMember` adjusts
+     the player's power then (`friend_adjustPowerForPlayer`, unless the
+     object is under construction). When that consumption browns the
+     player out, `onPowerBrownOutChange` disables the new object
+     (`doPowerDisable`) while `m_behaviors` is still empty:
+     `pauseAllSpecialPowers` pauses nothing and no module's
+     `onDisabledEdge` runs. The `SpecialPowerModule` constructor then
+     starts with `m_pausedCount` 0, so the object is disabled but its
+     timer runs, and the power's return (`clearDisabled`,
+     `pauseCountdown(FALSE)` on a count of 0) leaves its ready frame
+     alone. The port makes its modules before this power change, so the
+     brownout paused the new object's own timer and the return added the
+     outage. Port-only `ObjectList::modules_unmade` names the object
+     during `new_object`'s power change; `pause_all_special_powers` and
+     `on_disabled_edge`'s module loop skip it. Evidence: a hook on the
+     rng build's `SpecialPowerModule::pauseCountdown` (0x6d1200;
+     `target/tmp/np16/mksp.sh`) on MD_CHI05_Intro logs no pause for the
+     three US particle cannons and, at 2764, three unpauses with count 0
+     (available 2467/6067/7867, paused-on 2317, from `clearDisabled`'s
+     call at 0x528d8e). MD_CHI05_Intro: first mismatch 6067 -> matches
+     through 10002. Test:
+     `special_power::a_brownout_a_new_object_brings_does_not_pause_its_own_powers`.
+
+454. A sleeping computer unit ignores a guard or position attack.
+     `aiGuard` and `aiAttackPosition` go through `aiDoCommand`, whose
+     `isAllowedToRespondToAiCommands` (`ea-AIUpdate.cpp:2626-2629`)
+     refuses the dead, a unit not accepting commands, a player-forbidden
+     unit and a computer player's units in the sleep mood. The port's
+     `ai_guard` and `ai_attack_position` refused only the dead; they now
+     use the hunt's gate (note 449), after the overrides' early work. No
+     mission or replay was seen to diverge on this; it completes the
+     hunt behind note 449. The other `ai_*` entry points either gate
+     already (wander, waypoint paths, move, face, dock, combat drop,
+     guard object/retaliate, evacuate) or were not audited (attack
+     object, enter/exit, follow path, idle, get healed/repaired, hack,
+     rappel, tunnel guard, resume construction). Test:
+     `command_button_hunt::a_sleeping_computer_unit_ignores_a_guard_and_a_position_attack`.
+
+455. A China command center shows its radar tower as retail does.
+     `RadarUpdate::extendRadar` sets RADAR_EXTENDING, and
+     `RadarUpdate::update` clears it and sets RADAR_UPGRADED once the
+     extension is complete (ea-RadarUpdate.cpp:74-117). The logic kept
+     that state (`ModuleState::Radar`) but the viewer never derived
+     either condition from it, so the radar draw module of
+     Nuke_ChinaCommandCenter (ModuleTag_02, NBConYard_A2 under
+     RADAR_UPGRADED) showed a bare pad. Port-only
+     `animate::radar_conditions` derives both in watch3d's
+     animate_frame, which play shares. Edge case not modelled: a second
+     `extendRadar` after completion (a re-applied upgrade) leaves retail
+     with both RADAR_EXTENDING and RADAR_UPGRADED set, while the derived
+     state shows only RADAR_UPGRADED. Evidence: 1.04 00-31-22 frame
+     12000 mean SSIM 0.947 -> 0.954; the tower draws as in retail. Test:
+     `a_radar_extends_after_its_upgrade_then_shows_upgraded`.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from
