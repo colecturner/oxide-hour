@@ -38,6 +38,21 @@ fn sqr(f: f32) -> f32 {
     f * f
 }
 
+/// `a < b` as retail compiles it: `fcomp b; fnstsw ax; test ah,0x1; je
+/// skip`. The body runs on C0, which an unordered (NaN) compare also sets.
+fn x87_lt_or_unordered(a: f32, b: f32) -> bool {
+    !matches!(
+        a.partial_cmp(&b),
+        Some(std::cmp::Ordering::Greater | std::cmp::Ordering::Equal)
+    )
+}
+
+/// `a <= b` as retail compiles it: `fcomp b; fnstsw ax; test ah,0x41; je
+/// skip`. The body runs on C0 or C3, which an unordered (NaN) compare sets.
+fn x87_le_or_unordered(a: f32, b: f32) -> bool {
+    a.partial_cmp(&b) != Some(std::cmp::Ordering::Greater)
+}
+
 /// `CollideInfo`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CollideInfo {
@@ -154,7 +169,10 @@ fn test_rotated_points_against_rect(
         let y = pt[1] - a.position[1];
         let x_new = (x * c - mul_s(y)).abs();
         let y_new = (mul_s(x) + y * c).abs();
-        if x_new <= major && y_new <= minor {
+        // Both compares are `test ah,0x41; je skip` (rng 0x51a52f,
+        // 0x51a548): a NaN radius, from a sphere's slice taken just past its
+        // edge, takes every point.
+        if x87_le_or_unordered(x_new, major) && x87_le_or_unordered(y_new, minor) {
             avg[0] += pt[0];
             avg[1] += pt[1];
             *total += 1;
@@ -245,10 +263,15 @@ fn z_sphere_nonsphere(
         amod.geom.major_radius = (sqr(a.geom.major_radius) - sqr(z - az)).sqrt();
         amod
     };
-    if az < b_bot && az + a.geom.major_radius >= b_bot {
+    // Retail (or8 0x519fe5-0x51a104, rng +0x60) tests `az < b_bot` with `test ah,0x1;
+    // je` and `az - r <= b_top` below with `test ah,0x41; je`, so an
+    // unordered compare passes both; the others fail on one, as Rust's do.
+    // When `az + r` rounds to `b_bot`, the slice's radius is `fsqrt` of a
+    // negative, NaN, and the 2D test takes the NaN as touching.
+    if x87_lt_or_unordered(az, b_bot) && az + a.geom.major_radius >= b_bot {
         return xy(&slice_at(b_bot), b, cinfo);
     }
-    if az > b_top && az - a.geom.major_radius <= b_top {
+    if az > b_top && x87_le_or_unordered(az - a.geom.major_radius, b_top) {
         return xy(&slice_at(b_top), b, cinfo);
     }
     false
@@ -2168,5 +2191,41 @@ mod tests {
         let mut cinfo = CollideLocAndNormal::default();
         assert!(!xy_rect_rect(&scorpion, &technical, &mut cinfo));
         assert!(!xy_rect_rect(&technical, &scorpion, &mut cinfo));
+    }
+
+    /// In crafted s7-tournamenta-2v2 at frame 22298 sinking debris 6531, a
+    /// sphere of radius 1 at z 7.1249995, touches box 14, whose bottom is at
+    /// 8.125. `az + r` rounds to the bottom, so the slice there has radius
+    /// `fsqrt(1 - 1.0000005^2)`, NaN. Retail's `test ah,0x41` compares take
+    /// the unordered result as inside, so the two collide and the debris's
+    /// physics wakes at 22299.
+    #[test]
+    fn a_sphere_sliced_past_its_edge_touches_a_box_as_retail_compares_nan() {
+        let debris = CollideInfo {
+            position: [2247.8303, 2478.221, f32::from_bits(0x40E3_FFFF)],
+            geom: GeometryInfo {
+                geometry_type: SPHERE,
+                is_small: true,
+                height: 1.0,
+                major_radius: 1.0,
+                minor_radius: 1.0,
+            },
+            angle: 0.0,
+        };
+        let building = CollideInfo {
+            position: [2255.6282, 2473.847, 8.125],
+            geom: GeometryInfo {
+                geometry_type: 2,
+                is_small: false,
+                height: 30.0,
+                major_radius: 23.0,
+                minor_radius: 21.0,
+            },
+            angle: 0.0,
+        };
+        assert_eq!(debris.position[2] + 1.0, building.position[2]);
+        let mut cinfo = CollideLocAndNormal::default();
+        assert!(collide_test(&debris, &building, &mut cinfo));
+        assert!(cinfo.loc[0].is_nan() && cinfo.loc[1].is_nan());
     }
 }
