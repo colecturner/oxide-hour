@@ -997,7 +997,11 @@ fn apply_difficulty_bonuses_for_object(
     let health_factor = ctx.body.solo_player_health_bonus_for_difficulty[player_type][difficulty];
     if health_factor != 1.0 {
         let max = body::max_health(&list.objects[object]);
-        let max = if apply { max * health_factor } else { max / health_factor };
+        let max = if apply {
+            max * health_factor
+        } else {
+            max / health_factor
+        };
         let thing = &ctx.things.templates[list.objects[object].template];
         let rubble = body::set_max_health(
             &mut list.objects[object],

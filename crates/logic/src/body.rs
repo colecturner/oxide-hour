@@ -71,8 +71,7 @@ impl BodyGlobals {
             default_structure_rubble_height: global.default_structure_rubble_height,
             health_bonus: global.health_bonus,
             base_regen_delay: global.base_regen_delay,
-            solo_player_health_bonus_for_difficulty: global
-                .solo_player_health_bonus_for_difficulty,
+            solo_player_health_bonus_for_difficulty: global.solo_player_health_bonus_for_difficulty,
         }
     }
 }
