@@ -133,6 +133,10 @@ pub(crate) const FRAMES_TO_SHOW_WIN_LOSE_MESSAGE: i32 = 120;
 const ATTACK_PRIORITY_DEFAULT: i32 = 1;
 /// `MAX_ATTACK_PRIORITIES`.
 const MAX_ATTACK_PRIORITIES: usize = 256;
+/// `MAX_COUNTERS` and `MAX_FLAGS` (`ScriptEngine.h:218`): the slots,
+/// slot 0 included.
+pub(crate) const MAX_COUNTERS: usize = 256;
+pub(crate) const MAX_FLAGS: usize = 256;
 
 /// `AttackPriorityInfo`: a set's name, and what it thinks of each template.
 #[derive(Debug, Clone, PartialEq)]
@@ -168,10 +172,15 @@ pub struct ScriptEngine {
     pub counters: Vec<Counter>,
     /// Each counter's place by its name.
     pub counter_at: HashMap<Vec<u8>, usize>,
+    /// `m_counters[0]`: every name past the `MAX_COUNTERS` - 1 named ones
+    /// shares it, and the countdown never decrements it.
+    pub spare_counter: Counter,
     /// `m_flags`, found by name.
     pub flags: Vec<(Vec<u8>, bool)>,
     /// Each flag's place by its name.
     pub flag_at: HashMap<Vec<u8>, usize>,
+    /// `m_flags[0]`, shared as `spare_counter` is.
+    pub spare_flag: (Vec<u8>, bool),
     /// `m_endGameTimer`, -1 until the game is ending.
     pub end_game_timer: i32,
     pub first_update: bool,
@@ -1542,21 +1551,16 @@ fn evaluate_condition(
         condition::CONDITION_FALSE => Ok(false),
         condition::CONDITION_TRUE => Ok(true),
         condition::COUNTER => {
-            let e = engine(list);
-            let at = e.allocate_counter(&c.parameters[0].string);
-            let (have, value) = (e.counters[at].value, c.parameters[2].int);
+            let have = engine(list).counter_mut(&c.parameters[0].string).value;
+            let value = c.parameters[2].int;
             Ok(compare(c.parameters[1].int, have, value))
         }
         condition::FLAG => {
             // UI interactions (hooks by name) are the client's.
-            let e = engine(list);
-            let at = e.allocate_flag(&c.parameters[0].string);
-            Ok((c.parameters[1].int != 0) == e.flags[at].1)
+            Ok((c.parameters[1].int != 0) == *engine(list).flag_mut(&c.parameters[0].string))
         }
         condition::TIMER_EXPIRED => {
-            let e = engine(list);
-            let at = e.allocate_counter(&c.parameters[0].string);
-            let counter = &e.counters[at];
+            let counter = engine(list).counter_mut(&c.parameters[0].string);
             Ok(counter.is_countdown_timer && counter.value < 1)
         }
         _ => crate::script_conditions::evaluate_condition(list, ctx, c),
@@ -1589,10 +1593,16 @@ impl ScriptEngine {
         Some(self.flags[at].1)
     }
 
-    /// `allocateCounter`.
-    fn allocate_counter(&mut self, name: &[u8]) -> usize {
+    /// `allocateCounter`: the counter by that name, made if new. Retail's
+    /// `m_counters` holds `MAX_COUNTERS` with slot 0 unnamed, so once 255
+    /// are named it returns 0 for any other name (`ScriptEngine.cpp:6130`):
+    /// those all share `spare_counter`.
+    fn counter_mut(&mut self, name: &[u8]) -> &mut Counter {
         if let Some(&at) = self.counter_at.get(name) {
-            return at;
+            return &mut self.counters[at];
+        }
+        if self.counters.len() + 1 >= MAX_COUNTERS {
+            return &mut self.spare_counter;
         }
         let at = self.counters.len();
         self.counters.push(Counter {
@@ -1600,18 +1610,22 @@ impl ScriptEngine {
             ..Counter::default()
         });
         self.counter_at.insert(name.to_vec(), at);
-        at
+        &mut self.counters[at]
     }
 
-    /// `allocateFlag`.
-    fn allocate_flag(&mut self, name: &[u8]) -> usize {
+    /// `allocateFlag`: the flag by that name, made if new; past
+    /// `MAX_FLAGS` - 1 named ones, slot 0 (`spare_flag`), as for counters.
+    fn flag_mut(&mut self, name: &[u8]) -> &mut bool {
         if let Some(&at) = self.flag_at.get(name) {
-            return at;
+            return &mut self.flags[at].1;
+        }
+        if self.flags.len() + 1 >= MAX_FLAGS {
+            return &mut self.spare_flag.1;
         }
         let at = self.flags.len();
         self.flags.push((name.to_vec(), false));
         self.flag_at.insert(name.to_vec(), at);
-        at
+        &mut self.flags[at].1
     }
 }
 
@@ -1647,10 +1661,9 @@ fn set_timer(
         }
         value
     };
-    let e = engine(list);
-    let at = e.allocate_counter(&a.parameters[0].string);
-    e.counters[at].value = value;
-    e.counters[at].is_countdown_timer = true;
+    let counter = engine(list).counter_mut(&a.parameters[0].string);
+    counter.value = value;
+    counter.is_countdown_timer = true;
 }
 
 /// `findGroup`: across the sides, its side and place.
@@ -1726,35 +1739,26 @@ pub(crate) fn execute_actions(
         match a.action_type {
             action::NO_OP => {}
             action::SET_COUNTER => {
-                let e = engine(list);
-                let at = e.allocate_counter(&a.parameters[0].string);
-                e.counters[at].value = a.parameters[1].int;
+                engine(list).counter_mut(&a.parameters[0].string).value = a.parameters[1].int;
             }
             action::INCREMENT_COUNTER => {
-                let e = engine(list);
-                let at = e.allocate_counter(&a.parameters[1].string);
-                e.counters[at].value += a.parameters[0].int;
+                engine(list).counter_mut(&a.parameters[1].string).value += a.parameters[0].int;
             }
             action::DECREMENT_COUNTER => {
-                let e = engine(list);
-                let at = e.allocate_counter(&a.parameters[1].string);
-                e.counters[at].value -= a.parameters[0].int;
+                engine(list).counter_mut(&a.parameters[1].string).value -= a.parameters[0].int;
             }
             action::SET_FLAG => {
-                let e = engine(list);
-                let at = e.allocate_flag(&a.parameters[0].string);
-                e.flags[at].1 = a.parameters[1].int != 0;
+                *engine(list).flag_mut(&a.parameters[0].string) = a.parameters[1].int != 0;
             }
             action::STOP_TIMER => {
-                let e = engine(list);
-                let at = e.allocate_counter(&a.parameters[0].string);
-                e.counters[at].is_countdown_timer = false;
+                engine(list)
+                    .counter_mut(&a.parameters[0].string)
+                    .is_countdown_timer = false;
             }
             action::RESTART_TIMER => {
-                let e = engine(list);
-                let at = e.allocate_counter(&a.parameters[0].string);
-                if e.counters[at].value > 0 {
-                    e.counters[at].is_countdown_timer = true;
+                let counter = engine(list).counter_mut(&a.parameters[0].string);
+                if counter.value > 0 {
+                    counter.is_countdown_timer = true;
                 }
             }
             action::SET_TIMER => set_timer(list, ctx, a, false, false),
@@ -1766,9 +1770,8 @@ pub(crate) fn execute_actions(
                 if a.action_type == action::SUB_FROM_MSEC_TIMER {
                     value = -value;
                 }
-                let e = engine(list);
-                let at = e.allocate_counter(&a.parameters[1].string);
-                e.counters[at].value += seconds_timer_frames(value);
+                engine(list).counter_mut(&a.parameters[1].string).value +=
+                    seconds_timer_frames(value);
             }
             action::ENABLE_SCRIPT => {
                 let name = &a.parameters[0].string;

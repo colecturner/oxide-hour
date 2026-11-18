@@ -32,7 +32,7 @@ use crate::object_xfer::{invalid, version};
 use crate::player::MAX_PLAYER_COUNT;
 use crate::script_engine::{
     AttackPriorityInfo, ConditionCache, Counter, NamedReveal, RunningScript, ScriptEngine,
-    SequentialScript,
+    SequentialScript, MAX_COUNTERS, MAX_FLAGS,
 };
 use iron_dunes_core::xfer::{Coord3D, Xfer, XferMode};
 use iron_dunes_map::script::Script;
@@ -42,10 +42,7 @@ use std::rc::Rc;
 
 /// `ScriptEngine::xfer`'s current version (`ScriptEngine.cpp:8841`).
 pub const SCRIPT_ENGINE_XFER_VERSION: u8 = 5;
-/// `MAX_COUNTERS`, `MAX_FLAGS` and `MAX_ATTACK_PRIORITIES`
-/// (`ScriptEngine.h:224`).
-const MAX_COUNTERS: usize = 256;
-const MAX_FLAGS: usize = 256;
+/// `MAX_ATTACK_PRIORITIES` (`ScriptEngine.h:218`).
 const MAX_ATTACK_PRIORITIES: usize = 256;
 /// `TEAM_ID_INVALID`.
 const TEAM_ID_INVALID: u32 = 0;
@@ -433,8 +430,8 @@ fn xfer_engine(
         }
     }
 
-    // :8896 the counters. Retail's slot 0 is never used; the port's
-    // counters are retail's from slot 1.
+    // :8896 the counters. Retail's slot 0 is `spare_counter`, used only
+    // once the others are full; the port's counters are retail's from slot 1.
     let count = xfer_count_u16(xfer, e.counters.len() + 1)?;
     if count > MAX_COUNTERS {
         return Err(invalid(
@@ -442,7 +439,7 @@ fn xfer_engine(
         ));
     }
     let mut counters = if saving {
-        std::iter::once(Counter::default())
+        std::iter::once(e.spare_counter.clone())
             .chain(e.counters.iter().cloned())
             .collect()
     } else {
@@ -461,7 +458,7 @@ fn xfer_engine(
             .filter(|&n| (1..=MAX_COUNTERS).contains(&n))
             .ok_or_else(|| invalid(format!("m_numCounters {num}")))?;
         counters.resize(num, Counter::default());
-        counters.remove(0);
+        e.spare_counter = counters.remove(0);
         e.counter_at = counters
             .iter()
             .enumerate()
@@ -478,7 +475,7 @@ fn xfer_engine(
         ));
     }
     let mut flags: Vec<(Vec<u8>, bool)> = if saving {
-        std::iter::once((Vec::new(), false))
+        std::iter::once(e.spare_flag.clone())
             .chain(e.flags.iter().cloned())
             .collect()
     } else {
@@ -496,7 +493,7 @@ fn xfer_engine(
             .filter(|&n| (1..=MAX_FLAGS).contains(&n))
             .ok_or_else(|| invalid(format!("m_numFlags {num}")))?;
         flags.resize(num, (Vec::new(), false));
-        flags.remove(0);
+        e.spare_flag = flags.remove(0);
         e.flag_at = flags
             .iter()
             .enumerate()
@@ -1281,6 +1278,13 @@ mod tests {
         }
         e.flags.push((b"f".to_vec(), true));
         e.flag_at.insert(b"f".to_vec(), 0);
+        // Retail's slot 0, in use once the others are full.
+        e.spare_counter = Counter {
+            name: Vec::new(),
+            value: 3,
+            is_countdown_timer: true,
+        };
+        e.spare_flag = (Vec::new(), true);
         e.attack_infos.push(AttackPriorityInfo {
             name: b"set".to_vec(),
             default_priority: 4,

@@ -13997,6 +13997,99 @@ fn scripts_run_timers_flags_and_subroutines_in_order() {
 }
 
 #[test]
+fn counters_and_flags_past_the_limit_share_slot_zero() {
+    // Retail's m_counters and m_flags hold 256 slots, slot 0 unnamed, so
+    // allocateCounter and allocateFlag return 0 for every name past the
+    // 255th (ScriptEngine.cpp:6130, :6268). ScriptEngine::update counts
+    // down from slot 1, so a timer in slot 0 never expires. ShockWave's
+    // six-AI defcon6 (sw15craft a3) names 257 counters, and China's
+    // "Invasion Alert - Catch0" never fires in retail.
+    use iron_dunes_map::script_templates::{action, condition};
+    let mut fill = Vec::new();
+    for i in 0..255 {
+        let name = format!("C{i}");
+        fill.push(then(
+            action::SET_COUNTER,
+            vec![name_parameter(name.as_bytes()), int_parameter(1)],
+        ));
+        let name = format!("F{i}");
+        fill.push(then(
+            action::SET_FLAG,
+            vec![name_parameter(name.as_bytes()), int_parameter(0)],
+        ));
+    }
+    fill.push(then(
+        action::SET_TIMER,
+        vec![name_parameter(b"Late"), int_parameter(2)],
+    ));
+    fill.push(then(
+        action::SET_FLAG,
+        vec![name_parameter(b"ExtraFlag"), int_parameter(1)],
+    ));
+    let start = Script {
+        is_one_shot: true,
+        ..script(
+            b"Start",
+            vec![when(condition::CONDITION_TRUE, Vec::new())],
+            fill,
+        )
+    };
+    let fire = script(
+        b"Fire",
+        vec![when(
+            condition::TIMER_EXPIRED,
+            vec![name_parameter(b"Late")],
+        )],
+        vec![then(
+            action::SET_COUNTER,
+            vec![name_parameter(b"C0"), int_parameter(99)],
+        )],
+    );
+    // Another name past the limit reads the same slot.
+    let shared = Script {
+        is_one_shot: true,
+        ..script(
+            b"Shared",
+            vec![when(
+                condition::FLAG,
+                vec![name_parameter(b"OtherFlag"), int_parameter(1)],
+            )],
+            vec![then(
+                action::SET_COUNTER,
+                vec![name_parameter(b"C1"), int_parameter(7)],
+            )],
+        )
+    };
+    let scripts = ScriptList {
+        scripts: vec![start, fire, shared],
+        groups: Vec::new(),
+    };
+    run_frames_with_scripts(
+        b"Dozer",
+        6,
+        |_| {},
+        None,
+        Some(scripts),
+        |list, _, frame| {
+            if frame == 0 {
+                return;
+            }
+            let engine = list.scripts.as_ref().unwrap();
+            assert_eq!(engine.counters.len(), 255);
+            assert_eq!(engine.flags.len(), 255);
+            assert_eq!(engine.counter(b"Late"), None);
+            assert_eq!(engine.flag(b"ExtraFlag"), None);
+            assert_eq!(engine.spare_counter.value, 2, "frame {frame}");
+            assert!(engine.spare_counter.is_countdown_timer);
+            assert!(engine.spare_flag.1);
+            assert_eq!(engine.counter(b"C0"), Some(1), "frame {frame}");
+            assert_eq!(engine.counter(b"C1"), Some(7));
+        },
+    )
+    .unwrap();
+}
+
+#[test]
 fn script_conditions_ask_of_named_objects_and_players() {
     use iron_dunes_map::script_templates::{action, condition};
     let set = |flag: &[u8]| {
