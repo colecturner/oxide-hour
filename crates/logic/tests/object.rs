@@ -10309,6 +10309,110 @@ fn clearing_a_wander_draws_no_idle_offset_and_a_new_locomotor_set_dirties_the_gr
     assert_eq!(draws(&mut list, &mut ctx, exact), from_idle);
 }
 
+/// `AIFollowWaypointPathExactState::onEnter` gives the waypoint to the
+/// machine's goal, never to its own `AIInternalMoveToState::m_goalPosition`,
+/// which keeps the constructor's zero (`ea-AIStateMachine.h:253`,
+/// `ea-AIStates.cpp:4287-4330`). A follower whose path `destroyObject` took
+/// away repaths to that zero (`ea-AIStates.cpp:1607`), not to the waypoint
+/// (MD_CHI05's deleted CINE_Invaders01 at 1234).
+#[test]
+fn an_exact_path_follower_repaths_to_its_states_zero_goal() {
+    use iron_dunes_logic::ai::wander::ai_follow_waypoint_path_exact;
+    use iron_dunes_logic::destroy::destroy_object;
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::{AiStateId, CommandSource};
+    use iron_dunes_logic::object::set_position;
+    use iron_dunes_logic::pathfind;
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_map::height_map::WorldHeightMap;
+    use iron_dunes_map::terrain_logic::Waypoint;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let height_map = WorldHeightMap {
+        width: 61,
+        height: 41,
+        data: vec![0; 61 * 41],
+        boundaries: vec![(60, 40)],
+        ..WorldHeightMap::default()
+    };
+    let waypoint = |id: u32, x: f32, links: Vec<usize>| Waypoint {
+        id,
+        name: Vec::new(),
+        location: [x, 200.0, 0.0],
+        path_labels: Default::default(),
+        bi_directional: false,
+        links,
+    };
+    let waypoints = [waypoint(1, 300.0, vec![1]), waypoint(2, 400.0, Vec::new())];
+    let mut terrain = Terrain::new(&height_map, &[], false);
+    terrain.waypoints = &waypoints;
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let team = players.players[1].default_team;
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        fx_lists: &data.fx_lists,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let thing = data.things.find_index(b"Bystander").unwrap();
+    let exact = new_object(&mut list, &mut ctx, thing, team, 0).unwrap();
+    set_position(&mut list, &ctx, exact, [100.0, 200.0, 0.0]).unwrap();
+    update_objects(&mut list, &mut ctx).unwrap();
+    let m = pathfind::ai_module(&list, exact).unwrap();
+    ai_follow_waypoint_path_exact(&mut list, &mut ctx, exact, m, 0, false, CommandSource::Ai)
+        .unwrap();
+    let machine = last_ai(&list.objects[exact]).machine.clone().unwrap();
+    assert_eq!(machine.goal_position, [300.0, 200.0, 0.0]);
+    let AiStateId::FollowWaypointExact(state) = machine.state else {
+        panic!("not following the exact path: {:?}", machine.state);
+    };
+    assert_eq!(state.move_to.goal_position, [0.0; 3]);
+    for _ in 0..3 {
+        ctx.frame += 1;
+        update_objects(&mut list, &mut ctx).unwrap();
+    }
+    // Deleted at the start of a frame, it still updates before the frame's
+    // end takes it out of the world.
+    ctx.frame += 1;
+    destroy_object(&mut list, &mut ctx, exact).unwrap();
+    iron_dunes_logic::frame::update_sleepy_modules(&mut list, &mut ctx).unwrap();
+    let ai = last_ai(&list.objects[exact]);
+    assert!(ai.waiting_for_path);
+    assert_eq!(ai.requested_destination, [0.0; 3]);
+    assert!(!ai.is_final_goal);
+}
+
 #[test]
 fn a_reinforcement_team_arrives_on_foot_or_is_carried_and_let_out() {
     use iron_dunes_logic::frame::update_objects;

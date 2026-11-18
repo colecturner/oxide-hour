@@ -402,7 +402,12 @@ pub fn ai_follow_waypoint_path_exact(
         offset = [position[0] - center[0], position[1] - center[1]];
     }
     ai_mut(list, object, module).set_can_path_through_units(true);
-    let mut move_to = new_move_to(list, object, module, location, false);
+    // The waypoint goes to the machine's goal only. The state's own
+    // `AIInternalMoveToState::m_goalPosition` is never set: it keeps the
+    // constructor's zero (`AIStateMachine.h:253`), and that is what the
+    // exact state's repaths request (`AIStates.cpp:1607`), as when a
+    // destroyed object's path is gone.
+    let mut move_to = new_move_to(list, object, module, [0.0; 3], false);
     internal_on_enter(list, ctx, object, module, &mut move_to)?;
     set_path_from_waypoint(list, ctx, object, module, waypoint, offset)?;
     let state = ai_mut(list, object, module);
