@@ -1070,7 +1070,6 @@ image-texture	retail	InGameUIGLATopSmall	Texture	GLA2_FrameSM.tga
 image-texture	retail	MainMenuBlackBorder	Texture	MainMenuBlackBorder.tga
 image-texture	retail	Skirmish_Load	Texture	Skirmish_Load.tga
 image-texture	retail	USAMissionDemoLoadScreen	Texture	USAMissionDemoLoadScreen.tga
-map-load	port	Maps\woodcrest circle\woodcrest circle.map	expand	Zlib(5) decompression is not ported
 map-object	retail	Maps\allbuildingsallsidesunittest_save\allbuildingsallsidesunittest_save.map	-	Boss_Airfield
 map-object	retail	Maps\allbuildingsallsidesunittest_save\allbuildingsallsidesunittest_save.map	-	Boss_Barracks
 map-object	retail	Maps\allbuildingsallsidesunittest_save\allbuildingsallsidesunittest_save.map	-	Boss_Bunker

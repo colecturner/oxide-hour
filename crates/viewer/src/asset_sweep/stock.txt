@@ -362,7 +362,6 @@ image-texture	retail	InGameUIGLATopSmall	Texture	GLA2_FrameSM.tga
 image-texture	retail	MainMenuBlackBorder	Texture	MainMenuBlackBorder.tga
 image-texture	retail	Skirmish_Load	Texture	Skirmish_Load.tga
 image-texture	retail	USAMissionDemoLoadScreen	Texture	USAMissionDemoLoadScreen.tga
-map-load	port	Maps\woodcrest circle\woodcrest circle.map	expand	Zlib(5) decompression is not ported
 map-object	retail	Maps\chi01\chi01.map	-	Fountain01
 map-object	retail	Maps\chi02\chi02.map	-	Fountain01
 map-object	retail	Maps\chi02\chi02.map	-	Fountain02
@@ -414,6 +413,9 @@ map-terrain	retail	Maps\chi03\chi03.map	no type	CliffLargeType5
 map-terrain	retail	Maps\chi07\chi07.map	no type	DirtMediumType6
 map-terrain	retail	Maps\chifinal\chifinal.map	no type	DirtMediumType6
 map-terrain	retail	Maps\usa07\usa07.map	no type	DirtMediumType6
+map-terrain	retail	Maps\woodcrest circle\woodcrest circle.map	no type	CliffMediumType6
+map-terrain	retail	Maps\woodcrest circle\woodcrest circle.map	no type	CliffMediumType7
+map-terrain	retail	Maps\woodcrest circle\woodcrest circle.map	no type	DirtMediumType6
 particle-drawable	retail	CarCrushGlassDebris	ParticleName	GlassShard01
 particle-texture	retail	GPSMicrowaveScambler	ParticleName	SMUDGE.tga
 particle-texture	retail	JetExplosionTrail	ParticleName	EXDots.tga
