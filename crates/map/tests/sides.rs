@@ -630,7 +630,7 @@ fn reads_the_sides_and_scripts_of_every_map_in_a_local_installation() -> io::Res
     // No stock condition or action is invalidated: these are as written.
     assert_eq!(
         totals,
-        [170, 1731, 1356, 7805, 23934, 2296, 33918, 82614, 7, 678]
+        [171, 1736, 1356, 7810, 23934, 2296, 33918, 82614, 7, 678]
     );
     Ok(())
 }

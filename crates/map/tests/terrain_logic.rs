@@ -230,7 +230,7 @@ fn loads_the_terrain_logic_of_every_map_in_a_local_installation() -> io::Result<
         }
     }
     eprintln!("{maps} maps: {waypoints} waypoints, {links} links, {full} with 8 links, {water} with a water grid");
-    assert_eq!(maps, 170);
-    assert_eq!((waypoints, links, full, water), (27_273, 18_189, 4, 3));
+    assert_eq!(maps, 171);
+    assert_eq!((waypoints, links, full, water), (27_285, 18_195, 4, 3));
     Ok(())
 }

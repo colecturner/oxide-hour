@@ -319,7 +319,7 @@ fn reads_the_objects_and_triggers_of_every_map_in_a_local_installation() -> io::
         }
     }
     eprintln!("{maps} maps: {objects} objects, {waypoints} waypoints, {triggers} triggers");
-    assert_eq!(maps, 170);
-    assert_eq!((objects, waypoints, triggers), (301_786, 27_273, 2_480));
+    assert_eq!(maps, 171);
+    assert_eq!((objects, waypoints, triggers), (302_688, 27_285, 2_485));
     Ok(())
 }

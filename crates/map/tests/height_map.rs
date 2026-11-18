@@ -408,6 +408,6 @@ fn loads_the_terrain_of_every_map_in_a_local_installation() -> io::Result<()> {
         "loaded {maps} maps; weather {weather:?}; {} sizes",
         sizes.len()
     );
-    assert_eq!(maps, 170);
+    assert_eq!(maps, 171);
     Ok(())
 }
