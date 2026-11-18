@@ -78,8 +78,7 @@ corpora, and the crafted ones keep growing to reach code the corpus does not:
    `tools/craft_oracle.sh` plays each one in the retail oracle and keeps its
    full logic CRC for every frame, and `tools/craft_compare.py` reports the
    port's first divergence. 67 of 67 stock crafted replays in batches 1-10
-   match to the end, and so do all 8 in batch 11; batch 12 has 5 of 8 (r7
-   first differs at 7438, r6 at 26410 and r8 at 34381).
+   match to the end, and so do all 16 in batches 11 and 12 (83 of 83).
 3. **ShockWave replays.** These are played in an isolated ShockWave oracle tree
    (`tools/shockwave_oracle_tree.sh`), so the mod's rules are checked too.
    34 of 40 match to the end (batch 15: all but a4, which first differs at
@@ -88,11 +87,10 @@ corpora, and the crafted ones keep growing to reach code the corpus does not:
 4. **Campaign and General's Challenge maps.** Retail records no single-player
    game, so `tools/mission_oracle.sh` and `iron-dunes-tools mission-crcs` start
    each map with no input on both sides and compare every frame's CRC. Of
-   the 16 ShockWave mission maps, 14 match for their first 300 frames and 10
-   for 3,000 frames or retail's end. Of the 45 stock mission maps in
-   MapsZH.big, 43 match for 300 frames (MD_GLA05 differs at 300 and
-   MD_ShellMap at 297) and 18 of the 28 run so far for 3,000; the rest are
-   being worked through.
+   the 16 ShockWave mission maps, the 14 with a retail run match (the nine
+   challenge maps to retail's end, five campaign maps through 3,000 frames);
+   Training01 and MD_USA01 have no retail run yet. Of the 45 stock mission maps in
+   MapsZH.big, all 45 match through 3,000 frames; longer runs are next.
 
 The live per-replay table, the next lead for each replay and the running
 agents' deliverables are in the supervisor handoff (`.handoff/HANDOFF.md`,
@@ -929,6 +927,20 @@ textures, terrain, audio, particles, roads, mapped images, maps and W3D chunks;
 linear offset texture mappers scroll, and Zlib-wrapped maps (Woodcrest Circle)
 load. COMPATIBILITY notes 433-437 record the departures. Gate: 3,333 release
 tests, 120 replays in the sweep, 0 corpus mismatches.
+
+The 2026-11-18 batch (c106) brought every stock mission map to a match
+through 3,000 frames: an exact waypoint path's own move goal stays zero (a
+script-deleted follower's costly path request fills the queue as retail's
+does), a parachute counts its rider so PLAYER_KILL drops it before the chute,
+a chute keeps its rider above the rider's own layer, and a map's rank level
+limit is at least 1. Stock crafted batch 12 matches 8 of 8 (83 of 83 in all): a
+dying jet circles while its cached height is above the terrain, a
+parachute's damping reads the rider's own layer, and a climbing infantryman's
+probe divides by the root. The client honours W3D texture infos (mip levels,
+NO_LOD, clamps), draws the grid and edge texture mappers, and scrolls tank
+treads as units drive and turn. COMPATIBILITY notes 438-446 record the
+departures. Gate: 3,347 release tests, 120 replays in the sweep, 0 corpus
+mismatches.
 
 ## Dependency replacement inventory
 
