@@ -399,8 +399,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                     printed = history.len();
-                    // The next update's draws belong to the next frame.
-                    iron_dunes_core::random::set_logic_rng_frame(frame.ctx.frame + 1);
+                    // Retail tags the next update's draws with the frame before it.
+                    iron_dunes_core::random::set_logic_rng_frame(frame.ctx.frame);
                     Ok(frame.ctx.frame <= frames)
                 },
             )?;

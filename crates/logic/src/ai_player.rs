@@ -838,7 +838,7 @@ fn check_for_supply_center(
 /// player's default team, under construction if a structure and with no
 /// starting status if a unit, and placed on the ground. A structure's
 /// pathfinding footprint is made twice over as the player hears of it
-/// (`onStructureConstructionComplete`, whose power is not kept
+/// (`onStructureConstructionComplete`, which also counts its energy,
 /// and whose speech is the client's), and with the AI's delays restarted
 /// (`onStructureProduced`, finding no entry yet for the object, nor a
 /// rebuild hole making it). Its create modules are told it is built, and
@@ -951,7 +951,7 @@ pub(crate) fn build_object_line_now(
 /// unit with no starting status, the constructor its producer when there
 /// is one, placed on the ground and oriented, and registered on the
 /// pathfinder. A structure's completion callbacks are simulated (the
-/// footprint again, and the AI's delays restarted). A unit's
+/// footprint again, its energy, and the AI's delays restarted). A unit's
 /// `onUnitCreated` only scores it here (its creation notification is not
 /// kept, and its AI callback finds no factory), and
 /// its voice is the client's; its create modules are told it is built,
@@ -990,6 +990,12 @@ fn instantiate_object(
         remove_object_from_pathfind_map(list, ctx, made)?;
         add_object_to_pathfind_map(list, ctx, made);
         crate::score_keeper::structure_completed(list, ctx, player, made, false);
+        // `structure->friend_adjustPowerForPlayer(TRUE)`
+        // (`reference/ea-Player.cpp:1685`): the structure still carries its
+        // starting under-construction status, which `objectEnteringInfluence`
+        // does not check, so its energy counts at once.
+        let controller = controlling_player(list, ctx, made);
+        crate::energy::adjust_power_for_player(list, ctx, made, controller, true);
         // `if( m_ai ) m_ai->onStructureProduced(...)`: a human's line
         // build has no AI to tell.
         if let Some(ai) = ctx.players.players[player].ai.as_mut() {

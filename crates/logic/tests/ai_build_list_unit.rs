@@ -76,6 +76,18 @@ Object Depot
   GeometryMinorRadius = 10
   GeometryHeight = 10
 End
+Object Reactor
+  KindOf = STRUCTURE IMMOBILE
+  EnergyProduction = 8
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 200
+    InitialHealth = 200
+  End
+  Geometry = BOX
+  GeometryMajorRadius = 10
+  GeometryMinorRadius = 10
+  GeometryHeight = 10
+End
 ";
 
 fn build_entry(
@@ -330,6 +342,27 @@ fn a_structure_in_the_same_list_still_takes_the_structure_path() {
             assert_eq!(entry.desired_gatherers, 4);
             // And the unit in the same list was made too.
             assert_eq!(live_of_template(list, ctx, b"TestRanger").len(), 1);
+        },
+    );
+}
+
+/// `buildObjectNow`'s simulated `onStructureConstructionComplete` calls
+/// `friend_adjustPowerForPlayer(TRUE)` (`reference/ea-Player.cpp:1685`), so
+/// an initially built power plant counts at once; its creation under
+/// construction did not (`becomingTeamMember`). A ShockWave challenge
+/// map's AI base of plants otherwise read as unpowered at frame 0.
+#[test]
+fn an_initially_built_power_plant_counts_its_energy() {
+    with_ai_game(
+        vec![
+            build_entry(b"Reactor", [200.0, 100.0, 0.0], true, 100),
+            build_entry(b"Reactor", [100.0, 100.0, 0.0], true, 100),
+        ],
+        |list, ctx, computer| {
+            assert_eq!(live_of_template(list, ctx, b"Reactor").len(), 2);
+            let player = &ctx.players.players[computer];
+            assert_eq!(player.energy_production, 16);
+            assert_eq!(player.energy_consumption, 0);
         },
     );
 }
