@@ -635,14 +635,20 @@ fn rider_info<'d>(
     })
 }
 
-/// `ThingTemplate::isEquivalentTo`: the same template, one reskinned from
-/// the other or both from the same, or one a build variation of the
-/// other. (Overrides are already merged.)
+/// `ThingTemplate::isEquivalentTo`: the same template or final override
+/// (a map.ini override and what it overrides), one reskinned from the
+/// other or both from the same, or one a build variation of the other.
 pub(crate) fn is_equivalent_to(ctx: &NewObjectContext<'_>, a: usize, b: usize) -> bool {
     if a == b {
         return true;
     }
     let things = ctx.things;
+    // One template and a map.ini override of it share their final
+    // override: a command button made before the map's overrides still
+    // builds the overridden template.
+    if things.resolve(a) == things.resolve(b) {
+        return true;
+    }
     let (ta, tb) = (&things.templates[a], &things.templates[b]);
     let from = |t: &iron_dunes_data::thing::ThingTemplate| {
         t.reskinned_from
