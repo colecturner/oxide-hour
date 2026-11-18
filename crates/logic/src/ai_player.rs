@@ -1079,6 +1079,12 @@ fn clear_removable_for_construction(
             destroy_object(list, ctx, them)?;
         }
     }
+    list.fx_events
+        .push(crate::fx_events::FxEvent::ClearedForConstruction {
+            position: location,
+            geometry,
+            angle,
+        });
     Ok(())
 }
 

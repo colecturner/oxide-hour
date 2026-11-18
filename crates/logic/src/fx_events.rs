@@ -282,6 +282,28 @@ pub enum FxEvent {
         turned: bool,
         hold: bool,
     },
+    /// `GameClient::notifyTerrainObjectMoved`, from
+    /// `setTriggerAreaFlagsForChangeInPosition`: an infantry or vehicle that
+    /// is not immobile changed its integer position, at `position` facing
+    /// `orientation`. The terrain's tree buffer topples or pushes aside the
+    /// trees within `radius` (its geometry's major radius, a box's smaller
+    /// one) plus a tree's (`W3DTreeBuffer::unitMoved`).
+    TerrainObjectMoved {
+        object: ObjectId,
+        position: [f32; 3],
+        orientation: f32,
+        radius: f32,
+        crusher_level: u8,
+    },
+    /// `BuildAssistant::clearRemovableForConstruction`'s
+    /// `removeTreesAndPropsForConstruction`: the terrain's trees on the
+    /// site of a structure with `geometry` at `position` turned `angle`
+    /// are removed (`W3DTreeBuffer::removeTreesForConstruction`).
+    ClearedForConstruction {
+        position: [f32; 3],
+        geometry: iron_dunes_data::thing::GeometryInfo,
+        angle: f32,
+    },
 }
 
 /// A template's `DynamicAudioEventRTS` field by its INI name

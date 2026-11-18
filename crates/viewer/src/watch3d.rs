@@ -1162,6 +1162,10 @@ fn run_logic(
             if lock(&shared.control).quit {
                 return Ok(false);
             }
+            // Trees knocked down before the first frame shown stay down.
+            trees.observe(list, ctx, &mut fs, &mut library);
+            trees.fx.clear();
+            trees.step(list, ctx, &mut fs, &mut library, effects.local_player);
             due = Instant::now();
             return Ok(true);
         }
@@ -1170,8 +1174,10 @@ fn run_logic(
             let started = Instant::now();
             animate_frame(list, ctx, &mut fs, &mut library, &mut animator);
             looks.update(list, ctx, None);
+            trees.observe(list, ctx, &mut fs, &mut library);
+            effects.client_fx.append(&mut trees.fx);
             effects.update(list, ctx, &mut fs, &mut library, &animator);
-            trees.step(ctx, &mut fs, &mut library);
+            trees.step(list, ctx, &mut fs, &mut library, effects.local_player);
             times.animate += started.elapsed();
             due = Instant::now();
             return Ok(true);
@@ -1227,8 +1233,10 @@ fn run_logic(
         looks.update(list, ctx, None);
         times.animate += started.elapsed();
         let started = Instant::now();
+        trees.observe(list, ctx, &mut fs, &mut library);
+        effects.client_fx.append(&mut trees.fx);
         effects.update(list, ctx, &mut fs, &mut library, &animator);
-        trees.step(ctx, &mut fs, &mut library);
+        trees.step(list, ctx, &mut fs, &mut library, effects.local_player);
         textures.load(list, ctx, &mut fs, &mut library);
         times.effects += started.elapsed();
         times.frames += 1;
@@ -2186,8 +2194,11 @@ impl PlayScene {
             .particles
             .obscured
             .clone_from(&self.fog.obscured);
+        self.trees.observe(list, ctx, fs, library);
+        self.effects.client_fx.append(&mut self.trees.fx);
         self.effects.update(list, ctx, fs, library, &self.animator);
-        self.trees.step(ctx, fs, library);
+        self.trees
+            .step(list, ctx, fs, library, self.effects.local_player);
         self.textures.load(list, ctx, fs, library);
     }
 

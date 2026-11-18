@@ -330,3 +330,38 @@ fn a_fall_records_its_topple_fx_and_a_fast_bounce_its_bounce_fx() {
         assert!(loud > 0, "loud {loud}, quiet {quiet}");
     });
 }
+
+/// `GameClient::notifyTerrainObjectMoved` for the client's tree buffer.
+fn terrain_moves(list: &ObjectList) -> Vec<(u32, [f32; 3], f32, u8)> {
+    list.fx_events
+        .iter()
+        .filter_map(|e| match *e {
+            FxEvent::TerrainObjectMoved {
+                object,
+                position,
+                radius,
+                crusher_level,
+                ..
+            } => Some((object, position, radius, crusher_level)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_vehicle_changing_its_integer_position_tells_the_terrain_and_an_immobile_one_does_not() {
+    with_game(|list, ctx| {
+        let crusher = new_object(list, ctx, template(ctx, b"Crusher"), None, 0).unwrap();
+        let tree = new_object(list, ctx, template(ctx, b"TreeStartTopples"), None, 0).unwrap();
+        iron_dunes_logic::object::set_position(list, ctx, crusher, [100.0, 100.0, 0.0]).unwrap();
+        iron_dunes_logic::object::set_position(list, ctx, tree, [200.0, 100.0, 0.0]).unwrap();
+        let id = list.objects[crusher].id;
+        assert_eq!(terrain_moves(list), vec![(id, [100.0, 100.0, 0.0], 5.0, 2)]);
+        list.fx_events.clear();
+        // Within the same integer position: no call.
+        iron_dunes_logic::object::set_position(list, ctx, crusher, [100.25, 100.0, 0.0]).unwrap();
+        assert!(terrain_moves(list).is_empty());
+        iron_dunes_logic::object::set_position(list, ctx, crusher, [101.0, 100.0, 0.0]).unwrap();
+        assert_eq!(terrain_moves(list).len(), 1);
+    });
+}

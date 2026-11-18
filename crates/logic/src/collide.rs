@@ -350,7 +350,7 @@ pub(crate) fn collides_with(
 
 /// `PartitionManager::geomCollidesWithGeom`: the heights overlap (from
 /// each position up), and the geometries collide.
-pub(crate) fn geom_collides_with_geom(a: &CollideInfo, b: &CollideInfo) -> bool {
+pub fn geom_collides_with_geom(a: &CollideInfo, b: &CollideInfo) -> bool {
     let a_top = a.position[2] + max_height_above_position(&a.geom);
     let b_top = b.position[2] + max_height_above_position(&b.geom);
     a_top >= b.position[2]

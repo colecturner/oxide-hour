@@ -1922,6 +1922,26 @@ pub(crate) fn set_trigger_area_flags_for_change_in_position(
     if object.i_pos == i_pos {
         return Ok(());
     }
+    if !is_kind_of(thing, "IMMOBILE")
+        && (is_kind_of(thing, "INFANTRY") || is_kind_of(thing, "VEHICLE"))
+    {
+        // `W3DTreeBuffer::unitMoved`'s radius: the major radius, or a
+        // box's smaller one.
+        let geom = object.geometry;
+        let mut radius = geom.major_radius;
+        if geom.geometry_type == iron_dunes_data::thing::GEOMETRY_BOX && radius > geom.minor_radius
+        {
+            radius = geom.minor_radius;
+        }
+        let event = crate::fx_events::FxEvent::TerrainObjectMoved {
+            object: object.id,
+            position: object.position,
+            orientation: object.orientation,
+            radius,
+            crusher_level: thing.crusher_level,
+        };
+        list.fx_events.push(event);
+    }
     if crate::pathfind::ai_module(list, index).is_some() {
         let pos = list.objects[index].position;
         crate::pathfind::update_pos(list, ctx, index, pos)?;

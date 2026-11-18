@@ -488,6 +488,9 @@ pub struct Effects {
     /// Each body's damage FX throttle: `m_lastDamageFXDone` and
     /// `m_nextDamageFXTime`.
     damage_fx_throttle: HashMap<ObjectId, (usize, u32)>,
+    /// Lists the client plays itself at a place (`FXList::doFXPos`), such
+    /// as a toppling tree's: played with the next update's.
+    pub client_fx: Vec<(NameKey, [f32; 3])>,
 }
 
 impl Effects {
@@ -530,6 +533,7 @@ impl Effects {
             body_auto: None,
             damage_fxs: None,
             damage_fx_throttle: HashMap::new(),
+            client_fx: Vec::new(),
         }
     }
 
@@ -972,6 +976,9 @@ impl Effects {
             self.damage_fxs = Some(load_damage_fxs(fs, ctx));
         }
         self.recorded(list, ctx, library, animator, &mut queued);
+        for (fx, at) in self.client_fx.drain(..) {
+            queued.push((Some(fx), at, None, None, None));
+        }
         let mut bone_calls: Vec<BoneCall> = Vec::new();
         // The objects whose body remakes its automatic systems.
         let mut body_calls: Vec<usize> = Vec::new();
