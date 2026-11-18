@@ -78,12 +78,12 @@ corpora, and the crafted ones keep growing to reach code the corpus does not:
    `tools/craft_oracle.sh` plays each one in the retail oracle and keeps its
    full logic CRC for every frame, and `tools/craft_compare.py` reports the
    port's first divergence. 67 of 67 stock crafted replays in batches 1-10
-   match to the end, and so do all 16 in batches 11 and 12 (83 of 83). Batch
-   13 has 6 of 8 (s7 first differs at 22333, s8 at 59941).
+   match to the end, and so do all 16 in batches 11 and 12 (83 of 83). Batches
+   13 and 14 match too: 99 of 99 stock crafted replays match retail.
 3. **ShockWave replays.** These are played in an isolated ShockWave oracle tree
    (`tools/shockwave_oracle_tree.sh`), so the mod's rules are checked too.
-   52 of 54 match to the end: batches 5-15 and 17 all match, batch 16 all but
-   b7 (first differs at 19856), and batch 18 all but c4 (16202).
+   60 of 62 match to the end: batches 5-15, 17 and 19 all match, batch 16 all
+   but b7 (first differs at 21525), and batch 18 all but c4 (16202).
 4. **Campaign and General's Challenge maps.** Retail records no single-player
    game, so `tools/mission_oracle.sh` and `iron-dunes-tools mission-crcs` start
    each map with no input on both sides and compare every frame's CRC. Of
@@ -982,6 +982,23 @@ Windows package under Proton's Wine passes `context-test`, takes headless
 shell and game screenshots, and gives every-frame CRCs identical to the Linux
 build on a 1.04 corpus replay (8,027 frames). RELEASING.md describes cutting a
 release.
+
+The 2026-11-18 batch (c110-c111) made every stock crafted replay match (99 of
+99): a sphere sliced just past its edge touches a box, as retail's x87
+compares take a NaN radius as inside (s7), and launch offsets, parking places,
+spawn points and combat-drop bones go to world space on the x87 as
+convertBonePosToWorldPos does, rounding only at the store (s8). A path cost
+that runs out of cell infos leaves its open and closed lists, as checkPathCost
+does (ShockWave b7 moves from 19856 to 21525). ShockWave crafted batch 19 and
+stock batch 14 (surrender, transfer, observer and 90,000-frame games) match
+with no change. A turret-pivot rule that fixed ShockWave c4 broke y1 and was
+reverted; the right rule is being found. PERF3 and PERF4 made replays about
+1.5-3x faster with every CRC unchanged (the gate went from about 2h20 to 33
+min), packages are versioned and reproducible, and the Windows package
+matches the Linux build's CRCs under wine. Long LAN bot games (2-8 peers,
+lossy links, rejoins) showed no desync. COMPATIBILITY notes 460-462 record the
+departures. Gate: 3,370 release tests, 160 replays in the sweep, 0 corpus
+mismatches.
 
 ## Dependency replacement inventory
 
