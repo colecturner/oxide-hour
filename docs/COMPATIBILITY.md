@@ -11147,6 +11147,143 @@ validation are not ported.
      there is no evidence either way. UnitPromoted requests in a7 frames
      3000-14900 went from 48 to 36, as retail has.
 
+405. A script counter or flag past the 255th shares slot 0.
+     `ScriptEngine::allocateCounter` and `allocateFlag`
+     (`reference/ea-ScriptEngine.cpp`) hand out slots 1 to MAX_COUNTERS-1
+     and return slot 0 once those are full. The timer countdown starts at
+     slot 1, so slot 0 is never decremented. The port grew its vectors
+     without bound; ShockWave defcon FFA6 names 257 counters, so its
+     `Catch0` timer expired in the port and fired scripts retail never runs.
+     Later names now share `spare_counter` and `spare_flag`, which the
+     snapshot saves as slot 0. sw15craft a3-defcon-ffa6 first mismatch 6412
+     -> 22341.
+
+406. A dead or unresponsive transport ignores move-and-evacuate.
+     `aiMoveToAndEvacuate` (`AIUpdate.cpp:2631`, overridden at
+     `ChinookAIUpdate.cpp:1299`) first checks
+     `isAllowedToRespondToAiCommands` (dead, sleeping, or player commands
+     forbidden). The port skipped the check, so a dead Comanche entered
+     MoveAndEvacuate and drew its idle-state random.
+     `ai_move_to_and_evacuate` now takes the CommandSource and applies the
+     gate. sw15craft a4-irondragon-4v4-long 4521 -> 20939.
+
+407. W3D files load from Data/English/Art/W3D first.
+     `GameFileClass::Set_Name` (`W3DFileSystem.cpp:170-188`) tries
+     `Data/<language>/Art/W3D/<file>` before `Art/W3D/<file>`. The port
+     looked only in Art/W3D, so ShockWave's combat bike rider
+     (UITer_Local_A5 from W3DEnglishZH.big) lost its animation and its
+     PARA_MAN bone came from the base pose, which misplaced a paradropped
+     bike under its chute. The language is fixed to English, like the
+     viewer's. sw15craft a6-dogsofwar-2v2 7581 -> 11131.
+
+408. A `-file` mission start dispatches one pre-game retaliation
+message.
+     `MSG_NEW_GAME` is dispatched by a `GameLogic::update` whose
+     `AI::update` still runs `PlayerList::update` on the pre-game list. That
+     list's local player 0, on logic frame 0, sees
+     `m_clientRetaliationModeEnabled` (TRUE by default,
+     `GlobalData.cpp:1084`) differ from its logical mode (FALSE,
+     `Player.cpp:533`) and appends `MSG_ENABLE_RETALIATION_MODE(0, TRUE)`
+     (`Player.cpp:740-756`). The message reaches the first in-game frame's
+     command list as player 0's. Its dispatch prologue creates player 0's
+     empty selection group and destroys it at once
+     (`GameLogicDispatch.cpp:364-381`), which spends an AIGroup id and turns
+     on the new player 0's retaliation. Retail evidence from rng-build
+     hooks: the post at 0x548884 logs "RP 0 player 0 local 0" before the
+     map's players exist, and createGroup is called from the dispatcher at
+     0x649659. The map's local player posts again every 30 frames, but none
+     of those reach a solo `-file` game's command list in 62 frames.
+     `mission-crcs` now queues that message before frame 0
+     (`pre_game_retaliation_message`), for `-file` starts only. A
+     shell-started campaign is unverified. Network and replay games already
+     carry their recorded 1097 messages. The live client never posts 1097;
+     that gap is separate.
+
+409. StateMachine::clear of a wander-in-place, repulsor flight or exact
+path runs only onExit.
+     The port entered AI_IDLE there and drew an idle sleep offset
+     (`ea-StateMachine.cpp:351-370`, `ea-AIStates.cpp:2336-2344, 4334-4345,
+     4738-4741`). A panicking civilian killed on GC_DemolitionGeneral frame
+     207 drew one. The ChinookFlight branch still enters idle and was not
+     checked.
+
+410. A changed current locomotor has its group recompute its speed.
+     `chooseGoodLocomotorFromCurrentSet` calls
+     `getGroup()->recomputeGroupSpeed()` when the locomotor changes
+     (`ea-AIUpdate.cpp:857-891`), and `chooseLocomotorSetExplicit` empties
+     `m_curLocomotor`, so a new set always counts as a change. The port
+     never marked the group, so GC_DemolitionGeneral's group 1 `m_dirty`
+     differed at frame 208. The port compares locomotor indexes, which is
+     equivalent within one set. Set changes now report a change through
+     `AiState::choose_locomotor_set_noting_change` and the callers mark the
+     group (`ObjectList::recompute_group_speed_of`). This touches skirmish
+     AI paths (mob members, panic, jets, chinooks, bikes, upgrades).
+
+411. HAS_FINISHED_SPEECH and HAS_FINISHED_AUDIO wait for the event's
+length.
+     `ScriptEngine::isSpeechComplete` and `isAudioComplete`
+     (`ScriptEngine.cpp:7292-7360`) keep each event asked about with the
+     frame it ends: this frame plus `REAL_TO_UNSIGNEDINT(getAudioLengthMS /
+     MSEC_PER_LOGICFRAME_REAL)`, however long ago the sound began. Asked on
+     or after that frame it is complete and forgotten. The lists are saved
+     in `ScriptEngine::xfer`. The port answered true at once;
+     `HAS_FINISHED_VIDEO` stays true. On GC_Stealth the lose script's
+     `HAS_FINISHED_SPEECH Taunts_Stealth095` (141 frames) is first asked on
+     frame 92, so retail reaches DEFEAT on 233, where the port defeated on
+     92. `getAudioLengthMS` is read by the host
+     (`iron_dunes_tools::audio_length`): a WAVE's `data` bytes times 1000
+     over its average bytes per second, whole milliseconds (for IMA ADPCM
+     the block count, not the `fact` sample count); an MP3's decoded
+     samples; the attack, sound and decay files' lengths summed.
+
+     Departure: a non-logical event's random sound, attack or decay index
+     comes from the audio random stream, which the logic cannot follow, so
+     the port takes the first. With no host (unit tests) every length is 0,
+     the old behaviour. GC_Stealth now matches all 354 retail frames;
+     GC_DemolitionGeneral and GC_LaserGeneral match through retail's end.
+
+412. audio-render hears from retail's replay start camera by default.
+     The retail oracle runs `-headless`, so no view sets the audio listener
+     and it stays at the world origin. `audio-render --headless` hears from
+     the origin to compare against it. Without the flag, the listener is
+     retail's replay start camera (`retail_start_view`, as `watch3d
+     --retail-view`), which is what a player watching the replay hears. With
+     the origin listener, ShockWave a7 frames 3000-14983 differ from retail
+     by 20 requests in total (45632 before).
+
+413. FX-list and disabled sounds are judged after the logic frame.
+     Retail judges the shroud for `FXList::doFXPos` (a cell not clear for
+     the local player) and `doFXObj` (an object fogged or worse) at the
+     moment of the call (`ea-FXList.cpp:806-829`). The port records the
+     sound as an `FxEvent` with its `FxGate` and the client judges it after
+     the logic frame, with shroud and positions at frame end. The same holds
+     for the disabled and enabled sounds of `setDisabledUntil` and
+     `clearDisabled`.
+
+414. Tree events start as client-only FxEvents.
+     Retail calls `TheTerrainVisual->unitMoved` and
+     `removeTreesForConstruction` directly from the logic. The port records
+     them as client-only FxEvents (`TerrainObjectMoved`,
+     `ClearedForConstruction`) at the same call sites, with no RNG draw and
+     no state change, so CRCs are unchanged.
+
+415. The tree buffer steps toppling once per logic frame.
+     Retail steps toppling trees at draw time, guarded by
+     `m_lastFrameUpdated`. The viewer's tree buffer consumes the events and
+     steps once per logic frame; the two match at one draw per frame. Tree
+     darkening from the shroud (`m_isDarkened`) is not ported, and
+     audio-render does not play the CrushTree and TreeBounce sounds.
+
+416. A bunker buster killing itself plays CrashThroughBunkerFX; rally
+markers draw retail's models.
+     `BunkerBusterBehavior::update` plays CrashThroughBunkerFX when frame %
+     `CrashThroughBunkerFXFrequency` == 1 while MISSILE_KILLING_SELF is set.
+     Play mode draws rally line and waypoint nodes with W3DWaypointBuffer's
+     SCMNode model and the rally point with the ControlBar's
+     RallyPointMarker (SCMRally, looping, DownwindAngle, local player
+     colour). The rings and post remain the fallback when the models do not
+     load.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from
