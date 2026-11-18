@@ -28,6 +28,7 @@ use iron_dunes_formats::w3d::{self, HLod, Hierarchy, Item, MotionChannel, Pivot,
 use iron_dunes_map::map_object::{MapObject, FLAG_ROAD_POINT1, FLAG_ROAD_POINT2};
 use std::collections::{HashMap, VecDeque};
 use std::io;
+use std::rc::Rc;
 use std::sync::OnceLock;
 
 /// `Matrix3D`: three rows of a 3x4 transform, the last column the
@@ -1162,6 +1163,10 @@ pub struct ArtLibrary {
     /// Each model's pristine bones by its upper-case name, scale and
     /// public bone names.
     bones: HashMap<BonesKey, PristineBones>,
+    /// [`state_bones`]' shared copies of `bones` entries, by a hash of
+    /// their key's parts streamed from the state without building the
+    /// key; each bucket holds the full keys, compared exactly.
+    state_bones: HashMap<u64, Vec<(BonesKey, Rc<PristineBones>)>>,
     /// The bones cached from a sub-object on the root bone, by model's
     /// upper-case name: `findPristineBone` finds them with an index of 0.
     root_sub_objects: HashMap<Vec<u8>, Vec<Vec<u8>>>,
@@ -1189,6 +1194,7 @@ impl ArtLibrary {
             trees: HashMap::new(),
             meshes: HashMap::new(),
             bones: HashMap::new(),
+            state_bones: HashMap::new(),
             root_sub_objects: HashMap::new(),
         }
     }
@@ -1768,28 +1774,100 @@ fn state_bones(
     scale: f32,
     draw: &W3DModelDrawModuleData,
     state: &ModelConditionInfo,
-) -> io::Result<PristineBones> {
+) -> io::Result<Rc<PristineBones>> {
+    use std::hash::{Hash, Hasher};
     let in_final_frame = state.flags & PRISTINE_BONE_POS_IN_FINAL_FRAME != 0;
     let anim = state
         .animations
         .first()
         .map(|a| (a.name.as_slice(), in_final_frame));
-    let mut names: Vec<Vec<u8>> = art.standard_public_bones.clone();
-    let mut publics = state.public_bones.clone();
+    // The module's extras the state does not already name, lower-case, in
+    // order and each once.
+    let mut extras: Vec<Vec<u8>> = Vec::new();
     for bone in &draw.extra_public_bones {
         let lower = bone.to_ascii_lowercase();
-        if !bone.is_empty() && !bone.eq_ignore_ascii_case(b"None") && !publics.contains(&lower) {
-            publics.push(lower);
+        if !bone.is_empty()
+            && !bone.eq_ignore_ascii_case(b"None")
+            && !state.public_bones.contains(&lower)
+            && !extras.contains(&lower)
+        {
+            extras.push(lower);
         }
     }
-    names.extend(publics);
-    let bones = art.pristine_bones(
-        &state.model_name,
-        scale,
-        anim,
-        names.iter().map(Vec::as_slice),
-    )?;
-    Ok(bones.clone())
+    let names = || {
+        art.standard_public_bones
+            .iter()
+            .chain(&state.public_bones)
+            .chain(&extras)
+    };
+    // The parts of the key `pristine_bones` builds, hashed where they stand.
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    state.model_name.len().hash(&mut hasher);
+    for b in &state.model_name {
+        b.to_ascii_uppercase().hash(&mut hasher);
+    }
+    scale.to_bits().hash(&mut hasher);
+    match anim {
+        Some((name, last)) => {
+            name.len().hash(&mut hasher);
+            for b in name {
+                b.to_ascii_uppercase().hash(&mut hasher);
+            }
+            last.hash(&mut hasher);
+        }
+        None => usize::MAX.hash(&mut hasher),
+    }
+    for name in names() {
+        name.hash(&mut hasher);
+    }
+    let hash = hasher.finish();
+    let upper_eq = |a: &[u8], b: &[u8]| {
+        a.len() == b.len() && a.iter().zip(b).all(|(x, y)| *x == y.to_ascii_uppercase())
+    };
+    let same = |key: &BonesKey| {
+        upper_eq(&key.0, &state.model_name)
+            && key.1 == scale.to_bits()
+            && match (&key.2, anim) {
+                (None, None) => true,
+                (Some((k, kl)), Some((n, l))) => *kl == l && upper_eq(k, n),
+                _ => false,
+            }
+            && key.3.len() == names().count()
+            && key.3.iter().zip(names()).all(|(a, b)| a == b)
+    };
+    let found = art
+        .state_bones
+        .get(&hash)
+        .and_then(|bucket| bucket.iter().find(|(key, _)| same(key)))
+        .map(|(_, bones)| bones.clone());
+    let owned: Vec<Vec<u8>> = if found.is_none() {
+        names().cloned().collect()
+    } else {
+        Vec::new()
+    };
+    if let Some(bones) = found {
+        return Ok(bones);
+    }
+    let bones = Rc::new(
+        art.pristine_bones(
+            &state.model_name,
+            scale,
+            anim,
+            owned.iter().map(Vec::as_slice),
+        )?
+        .clone(),
+    );
+    let key = (
+        state.model_name.to_ascii_uppercase(),
+        scale.to_bits(),
+        anim.map(|(name, last)| (name.to_ascii_uppercase(), last)),
+        owned,
+    );
+    art.state_bones
+        .entry(hash)
+        .or_default()
+        .push((key, bones.clone()));
+    Ok(bones)
 }
 
 /// The bones of a model on its root bone, which do not count as found.
