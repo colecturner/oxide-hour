@@ -2442,8 +2442,8 @@ pub(crate) fn first_contained_own(list: &ObjectList, container: usize) -> Option
             _ => {}
         }
     }
-    (0..list.objects.len())
-        .filter(|&rider| list.objects[rider].contained_by == Some(container))
+    list.riders_of(container)
+        .into_iter()
         .min_by_key(|&rider| (list.objects[rider].contained_by_frame, rider))
 }
 
@@ -2801,11 +2801,7 @@ pub(crate) fn contain_count(list: &ObjectList, ctx: &NewObjectContext<'_>, objec
         return tunnel_system(list, ctx, object).map_or(0, |t| t.contained.len());
     }
     if let Some(ModuleData::HealContain(_)) = contain_module_data(list, ctx, object) {
-        return list
-            .objects
-            .iter()
-            .filter(|rider| rider.contained_by == Some(object))
-            .count();
+        return list.riders_of(object).len();
     }
     for (module, m) in list.objects[object].modules.iter().enumerate() {
         match &m.state {

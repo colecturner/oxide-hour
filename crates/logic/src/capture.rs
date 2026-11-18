@@ -327,9 +327,7 @@ pub(crate) fn remove_all_contained(
         )
     });
     let riders: Vec<usize> = if heal {
-        let mut riders: Vec<usize> = (0..list.objects.len())
-            .filter(|&rider| list.objects[rider].contained_by == Some(object))
-            .collect();
+        let mut riders: Vec<usize> = list.riders_of(object);
         riders.sort_by_key(|&rider| (list.objects[rider].contained_by_frame, rider));
         riders
     } else {

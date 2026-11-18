@@ -498,9 +498,7 @@ fn kill_all_contained(
         .any(|m| matches!(m.state, ModuleState::OpenContain { .. }))
         && !crate::contain::has_tunnel_contain(list, ctx, object)
     {
-        let riders: Vec<usize> = (0..list.objects.len())
-            .filter(|&rider| list.objects[rider].contained_by == Some(object))
-            .collect();
+        let riders: Vec<usize> = list.riders_of(object);
         for rider in riders {
             on_removed_from(list, ctx, rider);
             kill(list, ctx, rider)?;
@@ -651,9 +649,7 @@ fn on_removed_from(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, rider:
 /// kept yet, so the objects naming it as their container stand in, in the
 /// order they entered (the frame, then the object).
 fn contained_by_riders(list: &ObjectList, container: usize) -> Vec<usize> {
-    let mut riders: Vec<usize> = (0..list.objects.len())
-        .filter(|&rider| list.objects[rider].contained_by == Some(container))
-        .collect();
+    let mut riders: Vec<usize> = list.riders_of(container);
     riders.sort_by_key(|&rider| (list.objects[rider].contained_by_frame, rider));
     riders
 }

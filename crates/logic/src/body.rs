@@ -879,12 +879,7 @@ fn hive_taker(
             // order, which the entering frame stands in for, ties in object
             // order.
             None => {
-                let mut riders: Vec<usize> = list
-                    .objects
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(rider, o)| (o.contained_by == Some(hive)).then_some(rider))
-                    .collect();
+                let mut riders: Vec<usize> = list.riders_of(hive);
                 riders.sort_by_key(|&rider| (list.objects[rider].contained_by_frame, rider));
                 riders
             }
@@ -2185,11 +2180,7 @@ fn on_body_damage_state_change(
         if EMPTY_ON_DAMAGE_STATE_MODULES.contains(&name.as_slice()) {
             continue;
         }
-        let riders = || -> Vec<usize> {
-            (0..list.objects.len())
-                .filter(|&o| list.objects[o].contained_by == Some(object))
-                .collect()
-        };
+        let riders = || -> Vec<usize> { list.riders_of(object) };
         match name.as_slice() {
             b"BoneFXDamage" => {
                 crate::bonefx::change_body_damage_state(list, ctx, object, new_state);

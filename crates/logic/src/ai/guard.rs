@@ -728,8 +728,10 @@ pub fn can_enter_object(
             is_kind_of(&ctx.things.templates[x.template], "STEALTH_GARRISON")
         };
         let riders = || {
-            list.objects
+            list.rider_candidates
+                .candidates(target)
                 .iter()
+                .map(|&r| &list.objects[r])
                 .filter(|x| x.contained_by == Some(target))
         };
         if riders().any(|x| !is_stealthed(x))
