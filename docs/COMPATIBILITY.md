@@ -11724,6 +11724,69 @@ markers draw retail's models.
      12000 mean SSIM 0.947 -> 0.954; the tower draws as in retail. Test:
      `a_radar_extends_after_its_upgrade_then_shows_upgraded`.
 
+456. An object on no partition cell plays no FX.
+     FXList::doFXObj returns when getShroudedStatus is above
+     PARTIAL_CLEAR (FXList.cpp:820), and an object with no cells of
+     interest is SHROUDED for every player (PartitionManager.cpp:1647).
+     Its cells come only at the partition's next update. A rocket
+     buggy's GLARocketBuggyFullDebris dies the frame it is made, so
+     retail never plays its initial FX_RocketBuggyAirDeathGroundPart.
+     The port played it: 6 ground smoke particles plus 12
+     BuggyNewAirDeathSubExplosionSmoke, 120 extra DEATH_EXPLOSION
+     particles. `record_fx_obj` now drops that event
+     (`is_off_partition_cells`). Not ported: the query's
+     m_everSeenByPlayer side effect for the local player (the logic has
+     no local player and the object dies at once). Logic CRCs are
+     unaffected, since fx_events are client-only. Evidence: census at s2
+     15000, priority 7, retail 154, port 280 before and 154 after.
+
+457. A radar extended again keeps RADAR_EXTENDING.
+     RadarUpdate::update returns early once m_extendComplete is set, so
+     a second extendRadar sets RADAR_EXTENDING and a done frame that
+     nothing clears; retail then has RADAR_EXTENDING and RADAR_UPGRADED
+     both set. This closes the edge case left open in note 455:
+     `radar_state_conditions` now adds RADAR_EXTENDING when
+     extend_done_frame is not 0 and the extension is complete. Test: a
+     new radar test for the re-extend.
+
+458. A game's difficulty reaches its computer players.
+     `prepareNewGame` hands MSG_NEW_GAME's difficulty to
+     setGlobalDifficulty before startNewGame makes the players, so the
+     port sets `PlayerList::global_difficulty` from the game (headless
+     single player, `replay_start`). The AIPlayer constructor copies it
+     (ea-AIPlayer.cpp:104), a skirmish side's skirmishDifficulty
+     replaces it (ea-Player.cpp:909), and `get_player_difficulty` falls
+     back to the global (ea-Player.cpp:1551-1558). Now
+     difficulty-dependent: AIAttackSquadState::chooseVictim
+     (ea-AIStates.cpp:5928-6022; the controlling player's difficulty,
+     HARD for a CMD_FROM_PLAYER order, NORMAL when
+     ChooseVictimAlwaysUsesNormal is set; EASY draws
+     GameLogicRandomValue(0, n-1) over the live selectable members,
+     NORMAL keeps the closest-on-squad filter, HARD takes the first live
+     member); setTeamTargetObject, which returns at once on EASY
+     (ea-Team.cpp:1503-1515); checkForSupplyCenter's gatherer count from
+     the easy, normal or hard entry (ea-AIPlayer.cpp:195-215); and team
+     production conditions, which use the owner's difficulty. Oracle
+     tooling: mission_oracle.sh gains IRON_DUNES_MISSION_DIFFICULTY and
+     a stock-build-only IRON_DUNES_CHALLENGE_GENERAL cave, checked by
+     disassembly only; no challenge-context oracle has run. The shell
+     menu's TheChallengeGenerals difficulty and the client FPS argument
+     are not modelled.
+
+459. A sleeping computer unit ignores more AI commands.
+     Every aiXxx command passes aiDoCommand's
+     isAllowedToRespondToAiCommands (ea-AIUpdate.cpp:2596-2629). Attack
+     object (plain, shot-limited and forced, checked before the jet's
+     intercept), aiExit/aiExitFrom, aiRappelInto and
+     aiGuardTunnelNetwork refused only the dead and now use the full
+     gate. Enter, follow path (and waypoint forms), idle, get healed,
+     get repaired, hack and resume construction already had it. Not
+     ported: the module-specific pre-gate work of the jet, Chinook and
+     dozer aiDoCommand overrides (jet getProducerLocation, the Chinook
+     airfield reset, dozer ACTIVELY_CONSTRUCTING) for the newly gated
+     orders, which `refuses_command` does for hunt, guard and position
+     attack. This completes the audit left open in note 454.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from
