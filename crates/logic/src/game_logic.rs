@@ -673,6 +673,21 @@ fn add_bridge_to_logic(
     Ok(())
 }
 
+/// The `Bridge` constructor's four corners (from left, to left, from
+/// right, to right) from the position and the products `halfsizeY*c`,
+/// `halfsizeX*s`, `halfsizeX*c` and `halfsizeY*s`, summed as 1.04
+/// compiles them (0x4e7cca-0x4e7d91): `toLeft.y` and `toRight.x` add the
+/// two products before the position, unlike the source's order.
+fn landmark_corners(p: [f32; 3], [hy_c, hx_s, hx_c, hy_s]: [f32; 4]) -> [[f32; 3]; 4] {
+    let [x, y, z] = p;
+    [
+        [x - hx_c - hy_s, hy_c + y - hx_s, z],
+        [hx_c + x - hy_s, hx_s + hy_c + y, z],
+        [x - hx_c + hy_s, y - hy_c - hx_s, z],
+        [hy_s + hx_c + x, y - hy_c + hx_s, z],
+    ]
+}
+
 /// `TerrainLogic::addLandmarkBridgeToLogic`: the `Bridge` constructor
 /// for an object placed on the map: the rectangle of its geometry's radii,
 /// turned with it, at its height. If the roads name a bridge for its
@@ -689,26 +704,8 @@ fn add_landmark_bridge_to_logic(
     let [x, y, z] = o.position;
     let (half_x, half_y) = (o.geometry.major_radius, o.geometry.minor_radius);
     let (sin, cos) = crate::art::sin_cos_x87(o.orientation);
-    let from_left = [
-        x - half_x * cos - half_y * sin,
-        y + half_y * cos - half_x * sin,
-        z,
-    ];
-    let to_left = [
-        x + half_x * cos - half_y * sin,
-        y + half_y * cos + half_x * sin,
-        z,
-    ];
-    let from_right = [
-        x - half_x * cos + half_y * sin,
-        y - half_y * cos - half_x * sin,
-        z,
-    ];
-    let to_right = [
-        x + half_x * cos + half_y * sin,
-        y - half_y * cos + half_x * sin,
-        z,
-    ];
+    let products = [half_y * cos, half_x * sin, half_x * cos, half_y * sin];
+    let [from_left, to_left, from_right, to_right] = landmark_corners([x, y, z], products);
     let middle = |a: [f32; 3], b: [f32; 3]| [0, 1, 2].map(|i| (a[i] + b[i]) / 2.0);
     let info = BridgeInfo {
         from: middle(from_left, from_right),
@@ -981,6 +978,20 @@ pub fn place_map_objects(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn landmark_corners_add_the_products_first_where_retail_does() {
+        // At 2^24 a lone 1.0 rounds away; two added together first do not.
+        let big = 16_777_216.0f32;
+        let [from_left, to_left, from_right, to_right] =
+            landmark_corners([big, big, 0.0], [1.0, 1.0, 1.0, 1.0]);
+        assert_eq!(to_left[1], big + 2.0);
+        assert_eq!(to_right[0], big + 2.0);
+        // The source's order, which the other sums keep.
+        assert_eq!(from_left[1], big + 1.0 - 1.0);
+        assert_eq!(from_right[0], big - 1.0 + 1.0);
+        assert_eq!(to_left[0], 1.0 + big - 1.0);
+    }
+
     use super::*;
     use crate::player::{AiKind, PlayerList, PlayerType};
     use crate::team::TeamFactory;
