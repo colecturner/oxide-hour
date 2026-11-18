@@ -8,10 +8,14 @@ use crate::render3d::{Decal, DecalBlend, DecalVertex};
 use iron_dunes_map::height_map::{TerrainLighting, WorldHeightMap, MAP_HEIGHT_SCALE};
 use iron_dunes_viewer::MAP_XY_FACTOR;
 
-/// `MAX_SCORCH_MARKS`, `MAX_SCORCH_VERTEX`, `MAX_SCORCH_INDEX`.
+/// `MAX_SCORCH_MARKS`, `MAX_SCORCH_VERTEX`, `MAX_SCORCH_INDEX`: the
+/// community build's `W3DScorch` buffers (the screenshot oracle), not EA's
+/// 8194 vertices, which hold under 200 marks of radius 15 and so
+/// leave the older marks of a long battle undrawn while `addScorch` still
+/// keeps them (s2 salvage-vs-special at frame 15000: 124 of its 317).
 const MAX_SCORCH_MARKS: usize = 500;
-const MAX_SCORCH_VERTEX: usize = 8194;
-const MAX_SCORCH_INDEX: usize = 6 * 8194;
+const MAX_SCORCH_VERTEX: usize = 32768;
+const MAX_SCORCH_INDEX: usize = 65535;
 /// `SCORCH_MARKS_IN_TEXTURE`, `SCORCH_PER_ROW`.
 const SCORCH_MARKS_IN_TEXTURE: i32 = 9;
 const SCORCH_PER_ROW: i32 = 3;
@@ -125,7 +129,7 @@ pub fn scorch_decal(
     let amt_to_float = MAP_HEIGHT_SCALE / 10.0;
     let mut vertices = Vec::new();
     let (mut vertex_count, mut index_count) = (0usize, 0usize);
-    'marks: for s in scorches.marks.iter().rev() {
+    for s in scorches.marks.iter().rev() {
         let (radius, loc) = (s.radius, s.location);
         let kind = if (0..SCORCH_MARKS_IN_TEXTURE).contains(&s.kind) {
             s.kind
@@ -154,17 +158,21 @@ pub fn scorch_decal(
                 colour,
             }
         };
-        let grid = ((max_x - min_x).max(0) * (max_y - min_y).max(0)) as usize;
-        if vertex_count + grid > MAX_SCORCH_VERTEX {
+        // `writeScorchToBuffer`: a mark with no vertices is skipped, and
+        // the first that does not fit whole ends the buffer.
+        let (count_x, count_y) = (max_x - min_x, max_y - min_y);
+        if count_x <= 0 || count_y <= 0 {
+            continue;
+        }
+        let grid = (count_x * count_y) as usize;
+        let indices = 6 * ((count_x - 1) * (count_y - 1)) as usize;
+        if vertex_count + grid > MAX_SCORCH_VERTEX || index_count + indices > MAX_SCORCH_INDEX {
             break;
         }
         vertex_count += grid;
+        index_count += indices;
         for j in min_y..max_y - 1 {
             for i in min_x..max_x - 1 {
-                if index_count + 6 > MAX_SCORCH_INDEX {
-                    break 'marks;
-                }
-                index_count += 6;
                 let (a, b, c, d) = (
                     corner(i, j),
                     corner(i + 1, j),
@@ -616,6 +624,32 @@ mod tests {
         assert_eq!(d.vertices.len(), 3 * 6);
         t.update(33.0 * 3.0 + MAX_TANK_TRACK_FADE_DELAY);
         assert!(t.count < 4, "faded edges leave");
+    }
+
+    /// s2 salvage-vs-special at frame 15000 holds 317 marks: the community
+    /// build's buffers draw them all, where EA's 8194 vertices held only
+    /// the newest 124 (here, 227 of the 6-by-6 grids).
+    #[test]
+    fn three_hundred_marks_all_draw() {
+        let map = WorldHeightMap {
+            width: 400,
+            height: 400,
+            data: vec![0; 400 * 400],
+            ..WorldHeightMap::default()
+        };
+        let mut s = Scorches::default();
+        for i in 0..317 {
+            let (x, y) = (
+                (i % 20) as f32 * 150.0 + 55.0,
+                (i / 20) as f32 * 150.0 + 55.0,
+            );
+            s.add([x, y, 0.0], 25.0, 3);
+        }
+        assert_eq!(s.marks.len(), 317);
+        let d = scorch_decal(&s, &map, [1.0; 3], None).expect("drawn");
+        // Each mark from 30 to 80 takes the vertices 3 to 8 (past its
+        // ceiling by one): 5 by 5 cells of two triangles.
+        assert_eq!(d.vertices.len(), 317 * 5 * 5 * 6);
     }
 
     #[test]
