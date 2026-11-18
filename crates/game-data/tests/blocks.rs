@@ -74,6 +74,43 @@ fn sciences_key_names_in_order_and_compute_roots() {
 }
 
 #[test]
+fn map_ini_sciences_override_in_place_or_add() {
+    let mut data = GameData::default();
+    load(&mut data, SCIENCES).unwrap();
+    let map_ini = "\
+Science SCIENCE_C
+  PrerequisiteSciences = SCIENCE_A
+  SciencePurchasePointCost = 3
+End
+Science SCIENCE_E
+  PrerequisiteSciences = SCIENCE_C
+End
+";
+    data.load_ini(map_ini.as_bytes(), LoadType::CreateOverrides, None)
+        .unwrap();
+    let sciences = &data.sciences.sciences;
+    assert_eq!(sciences.len(), 5);
+    // The override starts as a copy of SCIENCE_C: its own root stays and
+    // the new prerequisite's root joins it.
+    let c = &sciences[2];
+    assert_eq!(c.science, 3);
+    assert_eq!(c.prerequisite_sciences, [1]);
+    assert_eq!(c.purchase_point_cost, 3);
+    assert_eq!(c.root_sciences, [3, 1]);
+    // A new science is added after the others; its roots follow the
+    // override's prerequisites.
+    assert_eq!(sciences[4].science, 5);
+    assert_eq!(sciences[4].root_sciences, [1]);
+    // Startup loading still rejects a second definition.
+    let mut data = GameData::default();
+    load(&mut data, SCIENCES).unwrap();
+    assert_eq!(
+        load(&mut data, "Science SCIENCE_C\nEnd\n"),
+        Err((IniErrorKind::InvalidData, 1))
+    );
+}
+
+#[test]
 fn science_errors_follow_the_original() {
     let mut data = GameData::default();
     let duplicate = "Science S\nEnd\nScience S\nEnd\n";
@@ -110,9 +147,11 @@ fn science_errors_follow_the_original() {
         Err((IniErrorKind::MissingEndToken, 3))
     );
 
+    // A map's override of an unknown science adds it.
     let mut data = GameData::default();
-    let overrides = data.load_ini(b"Science S\nEnd\n", LoadType::CreateOverrides, None);
-    assert_eq!(overrides.unwrap_err().kind, IniErrorKind::NotPorted);
+    data.load_ini(b"Science S\nEnd\n", LoadType::CreateOverrides, None)
+        .unwrap();
+    assert_eq!(data.sciences.sciences.len(), 1);
 }
 
 #[test]

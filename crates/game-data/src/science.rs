@@ -3,9 +3,9 @@
 // Modified Rust implementation, 2026. GPL v3 or later with additional terms.
 // See LICENSE.md.
 //! `Science` blocks: general's promotions and the prerequisites between them.
-use crate::{parse_label, require_overwrite, Label};
+use crate::{parse_label, Label};
 use iron_dunes_core::name_key::{NameKey, NameKeyGenerator};
-use iron_dunes_formats::ini::{Ini, IniErrorKind, IniResult, SEPS};
+use iron_dunes_formats::ini::{Ini, IniErrorKind, IniResult, LoadType, SEPS};
 
 /// `ScienceType`: the name key of the science's name.
 pub type ScienceType = NameKey;
@@ -136,10 +136,17 @@ fn description(ini: &mut Ini<'_>, parse: &mut Parse<'_>) -> IniResult<()> {
     Ok(())
 }
 
-/// `ScienceStore::friend_parseScienceDefinition` for startup loading. The
-/// original adds the new science to the store before reading its fields,
-/// still marked invalid; no lookup can match it then, so adding it after is
-/// equivalent. Defining a science twice is `INI_INVALID_DATA`.
+/// `ScienceStore::friend_parseScienceDefinition`
+/// (`reference/ea-Science.cpp:162-233`). The original adds a new science to
+/// the store before reading its fields, still marked invalid; no lookup
+/// can match it then, so adding it after is equivalent. At startup,
+/// defining a science twice is `INI_INVALID_DATA`.
+///
+/// A map's `INI_LOAD_CREATE_OVERRIDES` adds a science it does not know
+/// as at startup. One it knows gets an override that starts as a copy of
+/// the final override, root sciences included, which every lookup then
+/// reads (`getFinalOverride`); the port's stores are loaded afresh for
+/// each game, so the stored science takes the override's values in place.
 pub fn parse_definition(
     ini: &mut Ini<'_>,
     store: &mut ScienceStore,
@@ -147,13 +154,20 @@ pub fn parse_definition(
 ) -> IniResult<()> {
     let name = ini.token(SEPS)?.to_vec();
     let science = name_keys.name_to_key(&name);
-    require_overwrite(ini)?;
-    if store.find(science).is_some() {
-        let detail = format!("duplicate science {}", String::from_utf8_lossy(&name));
-        return Err(ini.error(IniErrorKind::InvalidData, detail));
-    }
+    let existing = store
+        .sciences
+        .iter()
+        .position(|info| info.science == science);
+    let info = match (ini.load_type(), existing) {
+        (LoadType::CreateOverrides, Some(index)) => store.sciences[index].clone(),
+        (_, None) => ScienceInfo::default(),
+        (_, Some(_)) => {
+            let detail = format!("duplicate science {}", String::from_utf8_lossy(&name));
+            return Err(ini.error(IniErrorKind::InvalidData, detail));
+        }
+    };
     let mut parse = Parse {
-        info: ScienceInfo::default(),
+        info,
         store,
         name_keys,
     };
@@ -169,9 +183,12 @@ pub fn parse_definition(
     )?;
     let mut info = parse.info;
     info.science = science;
-    let mut roots = Vec::new();
+    let mut roots = std::mem::take(&mut info.root_sciences);
     store.add_root_sciences(&info, &mut roots);
     info.root_sciences = roots;
-    store.sciences.push(info);
+    match existing.filter(|_| ini.load_type() == LoadType::CreateOverrides) {
+        Some(index) => store.sciences[index] = info,
+        None => store.sciences.push(info),
+    }
     Ok(())
 }
