@@ -9,7 +9,7 @@ use iron_dunes_core::random::Random;
 use iron_dunes_data::module::MODEL_CONDITION_NAMES;
 use iron_dunes_data::GameData;
 use iron_dunes_formats::ini::LoadType;
-use iron_dunes_logic::ai::moving::ai_move_to_position;
+use iron_dunes_logic::ai::moving::{ai_attack_move_to_position, ai_move_to_position};
 use iron_dunes_logic::body::BodyGlobals;
 use iron_dunes_logic::minefield::MinefieldGlobals;
 use iron_dunes_logic::module::{
@@ -464,5 +464,43 @@ fn the_fudge_is_half_the_partition_cell() {
         )
         .unwrap();
         assert_eq!(goal_position(list, unit), [380.0, 380.0, 0.0]);
+    });
+}
+
+/// `privateAttackMoveToPosition` sets its goal through
+/// `setGoalPositionClipped` too, so a player's attack move off the map
+/// starts from inside it, as a move does; an AI attack move is not clipped.
+/// Crafted r4-bitterwinter-long-1v1: an attack move to y = -31.9 adjusted its
+/// units' goals from the map's first pathfind row in the port and from the
+/// clipped point in retail (15151).
+#[test]
+fn a_player_attack_move_is_clipped_inside_the_map() {
+    with_map(10.0, |list, ctx| {
+        let walker = ctx.things.find_index(b"Walker").expect("Walker");
+        let unit = new_object(list, ctx, walker, None, 0).unwrap();
+        set_position(list, ctx, unit, [200.0, 200.0, 0.0]).unwrap();
+        let module = pathfind::ai_module(list, unit).expect("an AI update module");
+
+        ai_attack_move_to_position(
+            list,
+            ctx,
+            unit,
+            module,
+            [-10.0, -20.0, 0.0],
+            CommandSource::Player,
+        )
+        .unwrap();
+        assert_eq!(goal_position(list, unit), [5.0, 5.0, 0.0]);
+
+        ai_attack_move_to_position(
+            list,
+            ctx,
+            unit,
+            module,
+            [-10.0, -20.0, 0.0],
+            CommandSource::Ai,
+        )
+        .unwrap();
+        assert_eq!(goal_position(list, unit), [-10.0, -20.0, 0.0]);
     });
 }

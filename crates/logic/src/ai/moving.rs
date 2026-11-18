@@ -1679,6 +1679,9 @@ pub fn ai_attack_move_to_position_limited(
     m.goal_object = INVALID_ID;
     m.goal_path.clear();
     wake_up_now(list, ctx, object, module);
+    // `setGoalPositionClipped`: a player's goal is kept half a partition
+    // cell inside the map, and the move starts from the clipped goal.
+    let pos = set_goal_position_clipped(list, ctx, object, module, pos, source);
     machine(list, object, module).goal_position = pos;
     ai_mut(list, object, module).last_command_source = source;
     machine(list, object, module).sleep_till = 0;
