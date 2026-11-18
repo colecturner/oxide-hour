@@ -447,6 +447,13 @@ impl FxEvents {
 }
 
 /// Notes `FXList::doFXObj(fx, object)`: at the object, as its player's.
+/// `doFXObj` plays nothing for a primary shrouded for the local player
+/// (`getShroudedStatus > OBJECTSHROUD_PARTIAL_CLEAR`, FXList.cpp:820),
+/// and an object touching no partition cell is shrouded for every player:
+/// one made this frame, whose cells wait for the partition's next update
+/// (a rocket buggy's debris, dying as it is made, plays no
+/// `FX_RocketBuggyAirDeathGroundPart`). The client judges the rest of the
+/// status for its own player.
 pub(crate) fn record_fx_obj(
     list: &mut crate::object::ObjectList,
     ctx: &crate::object::NewObjectContext<'_>,
@@ -458,6 +465,9 @@ pub(crate) fn record_fx_obj(
     let Some(fx) = fx else {
         return;
     };
+    if crate::partition::is_off_partition_cells(list, ctx, object) {
+        return;
+    }
     let player = crate::upgrade::controlling_player(list, ctx, object);
     let o = &list.objects[object];
     let event = FxEvent::Fx {

@@ -35,6 +35,20 @@
 #   LOD                    static game LOD preset written to the prefix's
 #                          options (default High, the detail the port draws)
 #   PROTON                 Proton directory (default Proton 11.0)
+#   DYNAMIC_LOD            1: keep retail's dynamic LOD. By default
+#                          W3DDisplay::draw's `if (m_enableDynamicLOD &&
+#                          getShowDynamicLOD())` is skipped, so each draw
+#                          forces the VeryHigh dynamic level, as a machine
+#                          drawing above its MinimumFPS (25) gets. A static
+#                          preset sets m_enableDynamicLOD from its
+#                          StaticGameLODInfo, which is always TRUE (the
+#                          Options.ini DynamicLOD line counts only for the
+#                          Custom preset), and the oracle draws at a few
+#                          frames a second under Wine, so the dynamic level
+#                          would drop to Low and refuse every particle
+#                          below AREA_EFFECT priority (smoke, exhaust,
+#                          debris), which the port, drawing at VeryHigh,
+#                          makes
 #   PLAYER_VIEW            1: watch as the recording's local player, with
 #                          that player's shroud, control bar scheme and
 #                          HUD, as a live game shows them, in place of the
@@ -344,10 +358,19 @@ ld -m elf_i386 -Ttext=0x944400 -o "$WORK/select.elf" "$WORK/select.o"
 objcopy -O binary -j .text "$WORK/select.elf" "$WORK/select.bin"
 PEXE=generalszh-shots.exe
 python3 -I - "$GAME/$EXE" "$GAME/$PEXE" "$WORK/cave.bin" "${PLAYER_VIEW:-0}" \
-  "$WORK/select.bin" "${SELECT_CLIENT:-0}" <<'PY'
+  "$WORK/select.bin" "${SELECT_CLIENT:-0}" "${DYNAMIC_LOD:-0}" <<'PY'
 import struct, sys
 src, dst, cave = sys.argv[1], sys.argv[2], open(sys.argv[3], "rb").read()
 exe = bytearray(open(src, "rb").read())
+if sys.argv[7] != "1":
+    # W3DDisplay::draw: `if (TheGlobalData->m_enableDynamicLOD (+0x5c) &&
+    # TheGameLogic->getShowDynamicLOD())` picks the dynamic level from the
+    # average frame rate, else setDynamicLODLevel(VERY_HIGH); the je to
+    # the else becomes a jmp.
+    at = 0x421A73 - 0x401000 + 0x1000
+    if exe[at:at + 7] != bytes.fromhex("8a415c84c07420"):
+        raise SystemExit("unexpected bytes at W3DDisplay::draw's dynamic LOD test")
+    exe[at + 5] = 0xEB
 if sys.argv[6] == "1":
     sel = open(sys.argv[5], "rb").read()
     at = 0x4BA1D6 - 0x401000 + 0x1000
@@ -419,10 +442,11 @@ done
 export WINEDLLOVERRIDES="d3d8,d3d9=n,b"
 U="$WINEPREFIX/drive_c/users/steamuser/Documents/Command and Conquer Generals Zero Hour Data"
 mkdir -p "$U/Replays/perframe" "$U/Screenshots"
-# The detail the port draws: the High static LOD preset (GameLOD.ini),
-# with no dynamic LOD dropping effects when the frame rate falls. The
-# prefix's options default to Low, which, for one, skips every draw
+# The detail the port draws: the High static LOD preset (GameLOD.ini).
+# The prefix's options default to Low, which, for one, skips every draw
 # module with MinLODRequired = MEDIUM (China's construction scaffolds).
+# The DynamicLOD line is read only for the Custom preset; the exe patch
+# above (DYNAMIC_LOD) is what keeps the dynamic level at VeryHigh.
 LOD=${LOD:-High}
 for f in Options.ini Options_Instance02.ini; do
   touch "$U/$f"

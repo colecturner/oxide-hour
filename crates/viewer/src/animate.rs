@@ -335,22 +335,34 @@ pub fn radar_conditions(list: &ObjectList, object: usize) -> u128 {
     for m in &list.objects[object].modules {
         if let ModuleState::Radar {
             radar_active,
+            extend_done_frame,
             extend_complete,
-            ..
         } = m.state
         {
-            c |= radar_state_conditions(radar_active, extend_complete);
+            c |= radar_state_conditions(radar_active, extend_done_frame, extend_complete);
         }
     }
     c
 }
 
 /// One `RadarUpdate`'s conditions: extending from `extendRadar` until the
-/// extension completes, then upgraded.
-fn radar_state_conditions(radar_active: bool, extend_complete: bool) -> u128 {
+/// extension completes, then upgraded. `update` zeroes the done frame as
+/// it completes and returns early ever after, so an `extendRadar` after
+/// that (a done frame again, the extension still complete) sets
+/// `RADAR_EXTENDING` beside `RADAR_UPGRADED`, and nothing clears it.
+fn radar_state_conditions(
+    radar_active: bool,
+    extend_done_frame: u32,
+    extend_complete: bool,
+) -> u128 {
     use iron_dunes_logic::art::condition_bit;
     if extend_complete {
-        condition_bit("RADAR_UPGRADED")
+        let again = if extend_done_frame != 0 {
+            condition_bit("RADAR_EXTENDING")
+        } else {
+            0
+        };
+        condition_bit("RADAR_UPGRADED") | again
     } else if radar_active {
         condition_bit("RADAR_EXTENDING")
     } else {
@@ -1115,18 +1127,29 @@ mod tests {
     fn a_radar_extends_after_its_upgrade_then_shows_upgraded() {
         use iron_dunes_logic::art::condition_bit;
         // No upgrade: the command center's radar dish module draws nothing.
-        assert_eq!(radar_state_conditions(false, false), 0);
+        assert_eq!(radar_state_conditions(false, 0, false), 0);
         // extendRadar: active, extending until its done frame passes.
         assert_eq!(
-            radar_state_conditions(true, false),
+            radar_state_conditions(true, 400, false),
             condition_bit("RADAR_EXTENDING")
         );
-        // update: extending cleared, upgraded set.
+        // update: extending cleared, upgraded set, the done frame zeroed.
         assert_eq!(
-            radar_state_conditions(true, true),
+            radar_state_conditions(true, 0, true),
             condition_bit("RADAR_UPGRADED")
         );
         assert_ne!(condition_bit("RADAR_UPGRADED"), 0);
+    }
+
+    #[test]
+    fn a_radar_extended_again_after_completing_keeps_both_conditions() {
+        use iron_dunes_logic::art::condition_bit;
+        // A second extendRadar sets RADAR_EXTENDING and a done frame;
+        // update, the extension already complete, never clears it.
+        assert_eq!(
+            radar_state_conditions(true, 900, true),
+            condition_bit("RADAR_UPGRADED") | condition_bit("RADAR_EXTENDING")
+        );
     }
 
     #[test]

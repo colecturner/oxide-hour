@@ -1522,6 +1522,29 @@ pub fn is_shrouded_for(
     Ok(!(immobile && ever_seen.get()))
 }
 
+/// Whether `PartitionData::getShroudedStatus` finds the object touching
+/// no cell (no COIs), `OBJECTSHROUD_SHROUDED` for every player: in the
+/// partition, not `ALWAYS_VISIBLE`, the partition updated since its
+/// reset, and no cells, as for what is off the map or was made since the
+/// partition's last update.
+pub(crate) fn is_off_partition_cells(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> bool {
+    let thing = &ctx.things.templates[list.objects[object].template];
+    if is_kind_of(thing, "ALWAYS_VISIBLE") {
+        return false;
+    }
+    let pm = &list.partition;
+    pm.updated_since_last_reset
+        && pm
+            .data
+            .get(object)
+            .and_then(Option::as_ref)
+            .is_some_and(|d| d.cells.is_empty())
+}
+
 /// Whether `Object::getShroudedStatus` is `OBJECTSHROUD_CLEAR` for the
 /// viewer's controlling player: always visible, out of the partition, or
 /// every cell the object is on is clear. An object only partly clear is
