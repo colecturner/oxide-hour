@@ -554,10 +554,28 @@ fn update_module(
             crate::collide::update_hijacker(list, ctx, at.object, at.module, d)
         }
         // BunkerBusterBehavior.cpp: record the AI's current victim in its
-        // own `m_victimID` the first time it has one; the crash-through FX
-        // on the frequency is the client's.
-        Some(ModuleData::BunkerBusterBehavior(_)) => {
-            let current = crate::pathfind::ai_module(list, at.object)
+        // own `m_victimID` the first time it has one, and on every
+        // frequency'th frame play the crash-through list on a missile
+        // killing itself.
+        Some(ModuleData::BunkerBusterBehavior(d)) => {
+            let ai = crate::pathfind::ai_module(list, at.object);
+            if ai.is_some()
+                && d.crash_through_bunker_fx_frequency != 0
+                && ctx.frame % d.crash_through_bunker_fx_frequency == 1
+                && list.objects[at.object].status
+                    & crate::ai::missile::OBJECT_STATUS_MISSILE_KILLING_SELF
+                    != 0
+            {
+                crate::fx_events::record_fx_obj(
+                    list,
+                    ctx,
+                    d.crash_through_bunker_fx,
+                    crate::fx_events::FxCause::BunkerBusterCrash,
+                    at.object,
+                    0,
+                );
+            }
+            let current = ai
                 .and_then(
                     |module| match &list.objects[at.object].modules[module].state {
                         crate::module::ModuleState::Ai(ai) => list.find(ai.current_victim),

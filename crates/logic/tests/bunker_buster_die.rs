@@ -79,6 +79,24 @@ Object Buster
   Geometry = SPHERE
   GeometryMajorRadius = 5
 End
+FXList FX_Crash
+End
+Object BusterCrash
+  KindOf = PROJECTILE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+  End
+  Behavior = BunkerBusterBehavior ModuleTag_Buster
+    CrashThroughBunkerFX = FX_Crash
+    CrashThroughBunkerFXFrequency = 133
+  End
+  Locomotor = SET_NORMAL Legs
+  Geometry = SPHERE
+  GeometryMajorRadius = 5
+End
 Object BusterOccupantOnly
   KindOf = PROJECTILE
   Body = ActiveBody ModuleTag_Body
@@ -1037,6 +1055,53 @@ fn a_shockwave_from_a_shared_reload_victim_resets_its_weapons_to_the_shot_delay(
         assert_eq!(
             battery_timers(list, own),
             vec![(held, WeaponStatus::ReloadingClip); 2]
+        );
+    });
+}
+
+#[test]
+fn a_missile_killing_itself_plays_its_crash_through_list_every_frequency_frames() {
+    use iron_dunes_logic::fx_events::{FxCause, FxEvent};
+    with_game(|list, ctx, human, _| {
+        let team = ctx.players.players[human].default_team.unwrap();
+        let buster = spawn(list, ctx, b"BusterCrash", team, [100.0, 100.0, 0.0]);
+        let crashes = |list: &ObjectList| {
+            list.fx_events
+                .iter()
+                .filter(|e| {
+                    matches!(
+                        e,
+                        FxEvent::Fx {
+                            cause: FxCause::BunkerBusterCrash,
+                            ..
+                        }
+                    )
+                })
+                .count()
+        };
+        // Not yet killing itself: nothing.
+        for _ in 0..6 {
+            list.fx_events.clear();
+            update_objects(list, ctx).unwrap();
+            assert_eq!(crashes(list), 0);
+        }
+        // `OBJECT_STATUS_MISSILE_KILLING_SELF`; 133 ms is 4 frames.
+        list.objects[buster].status |= 1 << 39;
+        let mut frames = Vec::new();
+        for _ in 0..10 {
+            list.fx_events.clear();
+            // The modules run on the frame before the loop advances it.
+            let frame = ctx.frame;
+            update_objects(list, ctx).unwrap();
+            if crashes(list) > 0 {
+                frames.push(frame);
+            }
+        }
+        assert!(!frames.is_empty());
+        assert!(frames.iter().all(|f| f % 4 == 1), "{frames:?}");
+        assert_eq!(
+            frames.windows(2).map(|w| w[1] - w[0]).collect::<Vec<_>>(),
+            vec![4; frames.len() - 1]
         );
     });
 }

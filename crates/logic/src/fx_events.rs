@@ -40,6 +40,9 @@ pub enum FxCause {
     /// bone), hit-ground and final blow-up lists. The client draws these
     /// from the slow death's state already; the event carries their sounds.
     HelicopterSlowDeath,
+    /// `BunkerBusterBehavior::update`'s `CrashThroughBunkerFX` on a missile
+    /// killing itself, every `CrashThroughBunkerFXFrequency` frames.
+    BunkerBusterCrash,
 }
 
 /// The sounds a logic module holds a handle to.
