@@ -82,8 +82,8 @@ corpora, and the crafted ones keep growing to reach code the corpus does not:
    13 and 14 match too: 99 of 99 stock crafted replays match retail.
 3. **ShockWave replays.** These are played in an isolated ShockWave oracle tree
    (`tools/shockwave_oracle_tree.sh`), so the mod's rules are checked too.
-   60 of 62 match to the end: batches 5-15, 17 and 19 all match, batch 16 all
-   but b7 (first differs at 21525), and batch 18 all but c4 (16202).
+   61 of 62 match to the end: batches 5-15 and 17-19 all match, and batch 16
+   all but b7 (first differs at 21525).
 4. **Campaign and General's Challenge maps.** Retail records no single-player
    game, so `tools/mission_oracle.sh` and `iron-dunes-tools mission-crcs` start
    each map with no input on both sides and compare every frame's CRC. Of
@@ -999,6 +999,16 @@ matches the Linux build's CRCs under wine. Long LAN bot games (2-8 peers,
 lossy links, rejoins) showed no desync. COMPATIBILITY notes 460-462 record the
 departures. Gate: 3,370 release tests, 160 replays in the sweep, 0 corpus
 mismatches.
+
+The 2026-11-18 batch (c112) brought ShockWave crafted to 61 of 62: a turret
+rider with no launch transform turns about the last draw module's turret
+position, and power plant rods set POWER_PLANT_UPGRADING and
+POWER_PLANT_UPGRADED on the drawable, so an armour-upgraded Emperor's rider
+uses its upgraded model's turret bone (batch 18 c4 matches, and batch 13 y1
+keeps matching). The map's scorch objects now lay their marks, and the LAN
+soak accepts a game that ended in an agreed victory. COMPATIBILITY notes
+463-465 record the departures. Gate: 3,376 release tests, 160 replays in the
+sweep, 0 corpus mismatches.
 
 ## Dependency replacement inventory
 
