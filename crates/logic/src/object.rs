@@ -384,6 +384,13 @@ pub struct ObjectList {
     /// so a machine set from inside another's transition has fewer checks
     /// left (`reference/checkouts/ea/.../Common/StateMachine.cpp:116-125`).
     pub transition_depth: u32,
+    /// Port-only, transient: the shock wave of the weapon damage being
+    /// dealt, which retail carries in the `DamageInfo` a hive hands on to
+    /// its slave (`HiveStructureBody::attemptDamage` calls the slave's
+    /// `Object::attemptDamage`, which applies it). Set by the weapon's
+    /// damage loop for one `attemptDamage` and taken by the first body it
+    /// reaches; never saved and `None` between calls.
+    pub pending_shockwave: Option<crate::physics::Shockwave>,
 }
 
 impl Default for ObjectList {
@@ -428,6 +435,7 @@ impl Default for ObjectList {
             ai_groups: AiGroups::new(),
             selections: Selections::new(),
             transition_depth: 0,
+            pending_shockwave: None,
         }
     }
 }

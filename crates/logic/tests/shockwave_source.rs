@@ -103,6 +103,43 @@ Object FlungTarget
   Geometry = SPHERE
   GeometryMajorRadius = 1.0
 End
+Object Hive
+  KindOf = STRUCTURE IMMOBILE
+  Behavior = DefaultProductionExitUpdate ModuleTag_Exit
+    UnitCreatePoint = X:0 Y:0 Z:0
+    NaturalRallyPoint = X:10 Y:0 Z:0
+  End
+  Behavior = SpawnBehavior ModuleTag_Spawn
+    SpawnNumber = 1
+    SpawnReplaceDelay = 100000
+    InitialBurst = 1
+    SpawnTemplateName = HiveSlave
+  End
+  Body = HiveStructureBody ModuleTag_Body
+    MaxHealth = 1000.0
+    InitialHealth = 1000.0
+    PropagateDamageTypesToSlavesWhenExisting = NONE +EXPLOSION
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 1.0
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+  GeometryHeight = 10.0
+End
+Object HiveSlave
+  KindOf = INFANTRY
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 1000.0
+    InitialHealth = 1000.0
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 1.0
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 2.0
+  GeometryHeight = 5.0
+End
 Object Target
   KindOf = VEHICLE IMMOBILE
   Body = ActiveBody ModuleTag_Body
@@ -438,5 +475,94 @@ fn the_push_is_measured_before_the_damage_moves_the_victim() {
             "pushed from where it stood: {:?}, expected {before:?} (after the lift {after:?})",
             physics.accel
         );
+    });
+}
+
+/// `HiveStructureBody::attemptDamage` hands a propagated hit to its slave
+/// through `slave->attemptDamage(damageInfo)`, which is
+/// `Object::attemptDamage`: the slave's body takes the damage and then the
+/// damage info's shock wave, the one measured to the hive, pushes the
+/// slave (`HiveStructureBody.cpp` attemptDamage, `Object.cpp:1911-1951`).
+/// ShockWave crafted a4: a nuke's shock wave on a Stinger site woke its
+/// nearest Stinger soldier's physics at 20924.
+#[test]
+fn a_hive_slave_given_the_damage_takes_the_hive_shock_wave() {
+    with_game(|list, ctx, human, computer| {
+        let mine = ctx.players.players[human].default_team.unwrap();
+        let theirs = ctx.players.players[computer].default_team.unwrap();
+        let hive = spawn(list, ctx, b"Hive", theirs, [300.0, 100.0, 0.0]);
+        for _ in 0..3 {
+            update_objects(list, ctx).unwrap();
+        }
+        let slave_template = template(ctx, b"HiveSlave");
+        let slave = list
+            .objects
+            .iter()
+            .position(|o| {
+                o.id != iron_dunes_logic::object::INVALID_ID && o.template == slave_template
+            })
+            .expect("the hive made its slave");
+        // Outside the weapon's damage radius: only the hive's hit reaches it.
+        set_position(list, ctx, slave, [300.0, 200.0, 0.0]).unwrap();
+        let attacker = spawn(list, ctx, b"Attacker", mine, [100.0, 100.0, 0.0]);
+        ai_attack_object_with_max_shots(
+            list,
+            ctx,
+            attacker,
+            ai_module(list, attacker),
+            hive,
+            i32::MAX,
+            CommandSource::Script,
+        )
+        .unwrap();
+
+        let shell_template = template(ctx, b"ShockShell");
+        let mut placed = false;
+        let mut hit = false;
+        for _ in 0..120 {
+            update_objects(list, ctx).unwrap();
+            if !placed {
+                let shell = list.objects.iter().position(|o| {
+                    o.id != iron_dunes_logic::object::INVALID_ID && o.template == shell_template
+                });
+                let last = shell.and_then(|shell| {
+                    list.objects[shell]
+                        .modules
+                        .iter()
+                        .find_map(|m| match &m.state {
+                            ModuleState::DumbProjectile(d) => d.flight_path.last().copied(),
+                            _ => None,
+                        })
+                });
+                // The hive on the shell's path.
+                if let Some(last) = last {
+                    set_position(list, ctx, hive, last).unwrap();
+                    placed = true;
+                }
+            }
+            if health(list, slave) < 1000.0 {
+                hit = true;
+                break;
+            }
+        }
+        assert!(placed, "the shell was launched");
+        assert!(hit, "the hive passed the hit to its slave");
+        assert_eq!(health(list, hive), 1000.0, "the hive took none of it");
+
+        let accel = |object: usize| {
+            let module = physics_module(list, object);
+            let ModuleState::Physics(physics) = &list.objects[object].modules[module].state else {
+                unreachable!("a physics module")
+            };
+            physics.accel
+        };
+        // Pushed along the hive's vector, as the hive itself is (both have a
+        // mass of 1), not along one from the burst to the slave 100 away,
+        // which the radius would taper to nothing.
+        let pushed = accel(slave);
+        assert!(pushed[2] > 1.0, "the slave was pushed: {pushed:?}");
+        assert_eq!(pushed, accel(hive), "the hive's push");
+        let flailing = iron_dunes_logic::art::condition_bit("STUNNED_FLAILING");
+        assert_ne!(list.objects[slave].module_conditions & flailing, 0);
     });
 }

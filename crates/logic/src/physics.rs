@@ -166,18 +166,28 @@ pub fn set_stunned(
     }
 }
 
-/// `WeaponTemplate::dealDamageInternal`'s `m_shockWaveVector`: from the
+/// A `DamageInfo`'s shock wave: `m_shockWaveVector`, `m_shockWaveAmount`,
+/// `m_shockWaveRadius` and `m_shockWaveTaperOff`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Shockwave {
+    pub vector: [f32; 3],
+    pub amount: f32,
+    pub radius: f32,
+    pub taper_off: f32,
+}
+
+/// `WeaponTemplate::dealDamageInternal`'s shock wave: the vector from the
 /// source to the victim (up when that is zero), taken before the damage is
-/// dealt. A victim the damage kills may be moved by its death (a slow
-/// death's fling lifts it) before `Object::attemptDamage` gets to the
-/// shock wave, which still uses this vector. `None` for a weapon with no
-/// shock wave amount.
+/// dealt, with the weapon's amount, radius and taper. A victim the damage
+/// kills may be moved by its death (a slow death's fling lifts it) before
+/// `Object::attemptDamage` gets to the shock wave, which still uses this
+/// vector. `None` for a weapon with no shock wave amount.
 pub(crate) fn shockwave_vector(
     list: &ObjectList,
     source: Option<usize>,
     victim: usize,
     template: &WeaponTemplate,
-) -> Option<[f32; 3]> {
+) -> Option<Shockwave> {
     if template.shock_wave_amount <= 0.0 {
         return None;
     }
@@ -196,25 +206,36 @@ pub(crate) fn shockwave_vector(
     if vector.iter().all(|v| v.abs() < f32::EPSILON) {
         vector[2] = 1.0;
     }
-    Some(vector)
+    Some(Shockwave {
+        vector,
+        amount: template.shock_wave_amount,
+        radius: template.shock_wave_radius,
+        taper_off: template.shock_wave_taper_off,
+    })
 }
 
 /// `Object::attemptDamage`'s shock wave, after the body has taken the
 /// damage: a weapon with a positive amount and radius pushes a grounded,
 /// non-projectile object that has physics along the vector taken before
 /// the damage ([`shockwave_vector`]), tapered by its distance inside the
-/// radius, spins it randomly, and stuns it.
+/// radius, spins it randomly, and stuns it. A hive's slave given the
+/// hive's damage takes the hive's shock wave, vector included.
 pub(crate) fn apply_shockwave(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
-    vector: Option<[f32; 3]>,
+    shockwave: Option<Shockwave>,
     victim: usize,
-    template: &WeaponTemplate,
 ) {
-    let Some(vector) = vector else {
+    let Some(Shockwave {
+        vector,
+        amount,
+        radius,
+        taper_off,
+    }) = shockwave
+    else {
         return;
     };
-    if template.shock_wave_amount <= 0.0 || template.shock_wave_radius <= 0.0 {
+    if amount <= 0.0 || radius <= 0.0 {
         return;
     }
     let Some(module) = physics_module(list, ctx, victim) else {
@@ -229,9 +250,9 @@ pub(crate) fn apply_shockwave(
         return;
     }
     let scalar = (vector[0] * vector[0] + vector[1] * vector[1] + vector[2] * vector[2]).sqrt();
-    let distance = (scalar / template.shock_wave_radius).min(1.0);
-    let taper = distance * (1.0 - template.shock_wave_taper_off);
-    let magnitude = template.shock_wave_amount * (1.0 - taper);
+    let distance = (scalar / radius).min(1.0);
+    let taper = distance * (1.0 - taper_off);
+    let magnitude = amount * (1.0 - taper);
     // `Coord3D::normalize` then `scale`, as retail inlines them
     // (0x5282e9-0x52837b): each component is divided by the length and the
     // quotient multiplied by the magnitude. The upward force is the

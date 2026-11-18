@@ -2310,7 +2310,10 @@ fn deal(
             source = list.find(crate::projectile::launcher_of(list, from, pui)?);
         }
     }
-    body::attempt_damage(
+    // The damage info's shock wave reaches the victim's body, which a hive
+    // hands on to its slave with the damage.
+    list.pending_shockwave = shockwave;
+    let dealt = body::attempt_damage(
         list,
         ctx,
         victim,
@@ -2322,8 +2325,10 @@ fn deal(
             amount,
             status_type: template.damage_status_type,
         },
-    )?;
-    crate::physics::apply_shockwave(list, ctx, shockwave, victim, template);
+    );
+    list.pending_shockwave = None;
+    dealt?;
+    crate::physics::apply_shockwave(list, ctx, shockwave, victim);
     Ok(())
 }
 

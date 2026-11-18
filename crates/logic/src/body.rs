@@ -1233,6 +1233,9 @@ fn attempt_damage_out(
     object: usize,
     info: &DamageInfo,
 ) -> io::Result<crate::slow_death::DamageOut> {
+    // The shock wave belongs to this damage info only; damage this body
+    // goes on to cause carries its own.
+    let shockwave = list.pending_shockwave.take();
     let o = &list.objects[object];
     let thing = &ctx.things.templates[o.template];
     let Some(module) = o.body else {
@@ -1249,7 +1252,17 @@ fn attempt_damage_out(
             let bit = 1u64 << info.damage_type;
             if d.damage_types_to_propagate_to_slaves & bit != 0 {
                 match hive_taker(list, ctx, object, info)? {
-                    Some(Some(taker)) => return attempt_damage_reporting(list, ctx, taker, info),
+                    // `slave->attemptDamage(damageInfo)` is the slave's
+                    // `Object::attemptDamage`: its body, then the damage
+                    // info's shock wave on the slave.
+                    Some(Some(taker)) => {
+                        list.pending_shockwave = shockwave;
+                        let out = attempt_damage_reporting(list, ctx, taker, info);
+                        list.pending_shockwave = None;
+                        let out = out?;
+                        crate::physics::apply_shockwave(list, ctx, shockwave, taker);
+                        return Ok(out);
+                    }
                     // Nothing to pass it to: swallowed, or taken as a
                     // structure's.
                     Some(None) if d.damage_types_to_swallow & bit != 0 => {
