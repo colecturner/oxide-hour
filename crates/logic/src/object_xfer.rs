@@ -999,8 +999,9 @@ pub fn xfer_object_extras(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
 ) -> io::Result<()> {
-    // Version 2 adds the debris art a CreateDebris nugget gave the object.
-    let extras_version = version(xfer, 2)?;
+    // Version 2 adds the debris art a CreateDebris nugget gave the object;
+    // version 3 whether a container's update has pruned it as a dead wanter.
+    let extras_version = version(xfer, 3)?;
     let objects = listed(list);
     let mut count = objects.len() as u32;
     xfer.xfer_unsigned_int(&mut count)?;
@@ -1069,6 +1070,15 @@ pub fn xfer_object_extras(
             xfer_debris(xfer, &mut object.debris)?;
         } else {
             object.debris = None;
+        }
+        // `OpenContain::xfer` saves `m_objectEnterExitInfo`, from which
+        // `pruneDeadWanters` has already erased a dead wanter; the port
+        // derives that map from AI states, so it keeps the erasure as the
+        // wanter's own mark.
+        if extras_version >= 3 {
+            xfer.xfer_bool(&mut object.enter_exit_pruned)?;
+        } else {
+            object.enter_exit_pruned = false;
         }
         // Each module's extras, in a block.
         let mut modules = object.modules.len() as u16;

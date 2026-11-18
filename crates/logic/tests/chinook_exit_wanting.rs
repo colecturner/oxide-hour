@@ -335,3 +335,60 @@ fn a_dead_rider_on_its_way_in_is_pruned_by_the_container_update() {
         assert!(!waiting(list, chinook), "the update pruned the dead rider");
     });
 }
+
+/// `OpenContain::xfer` saves `m_objectEnterExitInfo` after `pruneDeadWanters`
+/// has erased a dead wanter, so a load in the frame between the wanter's death
+/// and its own AI update still finds it gone. The port keeps the erasure as
+/// the wanter's mark, in the object extras.
+#[test]
+fn a_pruned_wanter_stays_pruned_across_a_save() {
+    use iron_dunes_core::xfer::{XferLoad, XferSave};
+    use std::io::Cursor;
+    with_game(|list, ctx| {
+        let team = ctx.players.players[1].default_team.unwrap();
+        let airlifter = ctx.things.find_index(b"Airlifter").unwrap();
+        let chinook = new_object(list, ctx, airlifter, Some(team), 0).unwrap();
+        set_position(list, ctx, chinook, [200.0, 200.0, 0.0]).unwrap();
+        let module = ai_module(list, chinook);
+        let ModuleState::Ai(ai) = &mut list.objects[chinook].modules[module].state else {
+            unreachable!()
+        };
+        ai.chinook = Some(ChinookFlightStatus::Landed);
+        ai.machine.as_mut().unwrap().state = AiStateId::Idle;
+        let trooper = ctx.things.find_index(b"Trooper").unwrap();
+        let rider = new_object(list, ctx, trooper, Some(team), 0).unwrap();
+        set_position(list, ctx, rider, [150.0, 200.0, 0.0]).unwrap();
+        let rider_ai = ai_module(list, rider);
+        iron_dunes_logic::ai::moving::ai_enter(
+            list,
+            ctx,
+            rider,
+            rider_ai,
+            chinook,
+            CommandSource::Player,
+        )
+        .unwrap();
+        use iron_dunes_logic::ai::chinook::{
+            has_objects_wanting_to_enter_or_exit as waiting, prune_dead_wanters,
+        };
+        list.objects[rider].effectively_dead = true;
+        prune_dead_wanters(list, chinook);
+        assert!(!waiting(list, chinook), "the update pruned the dead rider");
+        let mut bytes = Vec::new();
+        {
+            let mut save = XferSave::new(Cursor::new(&mut bytes));
+            iron_dunes_logic::object_xfer::xfer_object_extras(&mut save, list, ctx).unwrap();
+        }
+        list.objects[rider].enter_exit_pruned = false;
+        assert!(
+            waiting(list, chinook),
+            "without the mark it would count again"
+        );
+        let mut load = XferLoad::new(Cursor::new(&bytes[..]));
+        iron_dunes_logic::object_xfer::xfer_object_extras(&mut load, list, ctx).unwrap();
+        assert!(
+            !waiting(list, chinook),
+            "a load keeps the rider pruned, as retail's saved map does"
+        );
+    });
+}
