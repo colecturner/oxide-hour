@@ -1273,11 +1273,17 @@ pub(crate) fn evaluate_condition(
         // camera moves.
         condition::CAMERA_MOVEMENT_FINISHED => crate::script_engine::view(list)
             .is_none_or(|v| v.0.borrow().is_camera_movement_finished()),
-        // The client's: with no video or audio to wait for, these end at
-        // once. Logic never plays the video, so it is complete.
-        condition::HAS_FINISHED_VIDEO
-        | condition::HAS_FINISHED_SPEECH
-        | condition::HAS_FINISHED_AUDIO => true,
+        // Logic never plays the video, so it is complete.
+        condition::HAS_FINISHED_VIDEO => true,
+        // `evaluateSpeechHasCompleted` and `evaluateAudioHasCompleted`
+        // (`ScriptConditions.cpp:1448-1462`): the event's length from when
+        // it is first asked about, not when it played.
+        condition::HAS_FINISHED_SPEECH => {
+            crate::script_engine::is_audio_complete(list, ctx.frame, &p[0].string, true)
+        }
+        condition::HAS_FINISHED_AUDIO => {
+            crate::script_engine::is_audio_complete(list, ctx.frame, &p[0].string, false)
+        }
         condition::PLAYER_TRIGGERED_SPECIAL_POWER
         | condition::PLAYER_TRIGGERED_SPECIAL_POWER_FROM_NAMED
         | condition::PLAYER_MIDWAY_SPECIAL_POWER

@@ -957,6 +957,7 @@ where
     );
     list.scripts = Some(scripts);
     iron_dunes_logic::script_engine::set_logical_audio(&mut list, &data.audio);
+    crate::audio_length::set_audio_lengths(&mut list, paths, &data.audio);
     let options_for_placement = PlacementOptions {
         use_trees: data.global_data.use_trees,
         force_fluff_to_prop: false,
@@ -1363,6 +1364,7 @@ pub fn start_game<R>(
     );
     list.scripts = Some(scripts);
     iron_dunes_logic::script_engine::set_logical_audio(&mut list, &data.audio);
+    crate::audio_length::set_audio_lengths(&mut list, paths, &data.audio);
 
     let mut ctx = NewObjectContext {
         things: &data.things,
@@ -1867,6 +1869,7 @@ where
     }
     list.scripts = Some(scripts);
     iron_dunes_logic::script_engine::set_logical_audio(&mut list, &data.audio);
+    crate::audio_length::set_audio_lengths(&mut list, paths, &data.audio);
     let mut ctx = NewObjectContext {
         things: &data.things,
         locomotors: &data.locomotors,

@@ -5,9 +5,9 @@
 //! - `IRON_DUNES_TRACE_FROM` / `IRON_DUNES_TRACE_UNTIL` bound the frames
 //!   (inclusive; default every frame);
 //! - `IRON_DUNES_TRACE_SCRIPTS=1` also prints each script action executed
-//!   in those frames (`T <frame> 0 script <action> <parameters>`), each team
-//!   generic script tried (`generic`) and each sequential script looked at
-//!   (`seq`).
+//!   in those frames (`T <frame> 0 script <action> <parameters>`), each
+//!   script whose true actions run (`run <name>`), each team generic script
+//!   tried (`generic`) and each sequential script looked at (`seq`).
 //!
 //! Lines go to stderr as `T <frame> <id> <what>`, so one
 //! `grep '^T '` collects them. Traced today: AI machine state before and

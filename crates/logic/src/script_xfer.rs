@@ -12,8 +12,7 @@
 //!
 //! Retail's engine keeps several things the port does not model, all the
 //! client's: the close window timer, the screen fade, the completed videos,
-//! the speech and audio under test, the UI interactions, the breeze and the
-//! music track. A save writes them as retail has them at rest (the values
+//! the UI interactions, the breeze and the music track. A save writes them as retail has them at rest (the values
 //! `ScriptEngine::reset` and `newMap` give, the fade finished) and a load
 //! reads past them.
 //!
@@ -259,14 +258,24 @@ fn xfer_unkept_strings(xfer: &mut dyn Xfer) -> io::Result<()> {
     Ok(())
 }
 
-/// `xferListAsciiStringUINT` version 1 (`ScriptEngine.cpp:8597`) of a
-/// list the port does not keep.
-fn xfer_unkept_strings_uint(xfer: &mut dyn Xfer) -> io::Result<()> {
+/// `xferListAsciiStringUINT` version 1 (`ScriptEngine.cpp:8597`), in
+/// list order.
+fn xfer_strings_uint(xfer: &mut dyn Xfer, list: &mut Vec<(Vec<u8>, u32)>) -> io::Result<()> {
     version(xfer, 1)?;
-    let count = xfer_count_u16(xfer, 0)?;
-    for _ in 0..count {
-        xfer_string(xfer, &[])?;
-        xfer.xfer_unsigned_int(&mut 0)?;
+    let count = xfer_count_u16(xfer, list.len())?;
+    if xfer.mode() == XferMode::Save {
+        for (name, frame) in list.iter() {
+            xfer_string(xfer, name)?;
+            xfer.xfer_unsigned_int(&mut frame.clone())?;
+        }
+    } else {
+        list.clear();
+        for _ in 0..count {
+            let name = xfer_string(xfer, &[])?;
+            let mut frame = 0;
+            xfer.xfer_unsigned_int(&mut frame)?;
+            list.push((name, frame));
+        }
     }
     Ok(())
 }
@@ -581,11 +590,11 @@ fn xfer_engine(
         xfer.xfer_int(&mut int)?;
     }
 
-    // :9062 the completed videos, the speech and audio under test and the
-    // UI interactions: the client's, saved empty.
+    // :9062 the completed videos, the client's, saved empty; the speech
+    // and audio under test; the UI interactions, the client's.
     xfer_unkept_strings(xfer)?;
-    xfer_unkept_strings_uint(xfer)?;
-    xfer_unkept_strings_uint(xfer)?;
+    xfer_strings_uint(xfer, &mut e.testing_speech)?;
+    xfer_strings_uint(xfer, &mut e.testing_audio)?;
     xfer_unkept_strings(xfer)?;
 
     // :9074 the special powers triggered, midway and finished, and the
@@ -1295,6 +1304,8 @@ mod tests {
         e.named.insert(b"gone".to_vec(), None);
         e.triggered_special_powers = vec![(3, b"p".to_vec(), 8), (1, b"q".to_vec(), 9)];
         e.completed_upgrades = vec![(2, b"u".to_vec(), 4)];
+        e.testing_speech = vec![(b"Taunt".to_vec(), 232), (b"Older".to_vec(), 40)];
+        e.testing_audio = vec![(b"Snipe".to_vec(), 36)];
         e.topple_directions
             .insert(b"tree".to_vec(), [1.0, -2.0, 0.5]);
         e.global_difficulty = 2;

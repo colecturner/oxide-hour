@@ -678,6 +678,7 @@ pub fn run_replay_file(
     }
     list.scripts = Some(scripts);
     iron_dunes_logic::script_engine::set_logical_audio(&mut list, &data.audio);
+    crate::audio_length::set_audio_lengths(&mut list, paths, &data.audio);
 
     let mut ctx = NewObjectContext {
         things: &data.things,

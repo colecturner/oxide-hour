@@ -263,6 +263,93 @@ pub struct ScriptEngine {
     /// The logic random draws a scripted (logical) sound makes, by event
     /// name; see [`logical_audio_draws`]. `None` makes none.
     pub logical_audio: Option<Rc<HashMap<Vec<u8>, Vec<i32>>>>,
+    /// `m_testingSpeech`: each speech event `HAS_FINISHED_SPEECH` has
+    /// asked about and the frame it ends on, the newest first.
+    pub testing_speech: Vec<(Vec<u8>, u32)>,
+    /// `m_testingAudio`, the same for `HAS_FINISHED_AUDIO`.
+    pub testing_audio: Vec<(Vec<u8>, u32)>,
+    /// `TheAudio->getAudioLengthMS` of an event by name, from the game's
+    /// sound files; none makes every length 0.
+    pub audio_length: Option<AudioLengthHook>,
+}
+
+/// `AudioManager::getAudioLengthMS` for an `AudioEventRTS` made from an
+/// event's name: the host reads the sound files.
+#[derive(Clone)]
+pub struct AudioLengthHook(pub Rc<AudioLengthFn>);
+
+/// An event's name to its length in milliseconds.
+pub type AudioLengthFn = dyn Fn(&[u8]) -> f32;
+
+impl std::fmt::Debug for AudioLengthHook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("AudioLengthHook")
+    }
+}
+
+/// The sound files are the host's, not the logic's state.
+impl PartialEq for AudioLengthHook {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+/// Give the list's script engine the host's audio lengths.
+pub fn set_audio_length(list: &mut ObjectList, hook: AudioLengthHook) {
+    if let Some(engine) = &mut list.scripts {
+        engine.audio_length = Some(hook);
+    }
+}
+
+/// `MSEC_PER_LOGICFRAME_REAL` (`GameCommon.h:76`).
+const MSEC_PER_LOGICFRAME_REAL: f32 = 1000.0 / LOGICFRAMES_PER_SECOND as f32;
+
+/// `ScriptEngine::isSpeechComplete` (`speech`) and `isAudioComplete`
+/// with `removeFromList`: the first time an event is asked about, it ends
+/// its length in frames after this frame, however long ago it began
+/// playing; asked on or after that frame, it is complete and forgotten
+/// (`reference/checkouts/ea/GeneralsMD/Code/GameEngine/Source/GameLogic/
+/// ScriptEngine/ScriptEngine.cpp:7292-7360`). `REAL_TO_UNSIGNEDINT`
+/// truncates.
+pub(crate) fn is_audio_complete(
+    list: &mut ObjectList,
+    frame: u32,
+    name: &[u8],
+    speech: bool,
+) -> bool {
+    let e = engine(list);
+    let at = {
+        let testing = if speech {
+            &e.testing_speech
+        } else {
+            &e.testing_audio
+        };
+        testing.iter().position(|(n, _)| n == name)
+    };
+    let at = match at {
+        Some(at) => at,
+        None => {
+            let length = e.audio_length.as_ref().map_or(0.0, |hook| (hook.0)(name));
+            let frames = (length / MSEC_PER_LOGICFRAME_REAL) as u32;
+            let testing = if speech {
+                &mut e.testing_speech
+            } else {
+                &mut e.testing_audio
+            };
+            testing.insert(0, (name.to_vec(), frames + frame));
+            0
+        }
+    };
+    let testing = if speech {
+        &mut e.testing_speech
+    } else {
+        &mut e.testing_audio
+    };
+    if frame >= testing[at].1 {
+        testing.remove(at);
+        return true;
+    }
+    false
 }
 
 /// What the logic asks of the client's tactical view (`TheTacticalView`)
@@ -1433,6 +1520,7 @@ fn execute_script(
     if instances.is_empty() {
         engine(list).condition_team = None;
         if evaluate_conditions(list, ctx, &script, None)? {
+            trace_run(ctx.frame, &script, None);
             execute_actions(list, ctx, &script.actions)?;
             if script.is_one_shot {
                 script_at(list, at).active = false;
@@ -1447,6 +1535,7 @@ fn execute_script(
         for team in instances {
             engine(list).condition_team = Some(team);
             if evaluate_conditions(list, ctx, &script, Some(team))? {
+                trace_run(ctx.frame, &script, Some(team));
                 execute_actions(list, ctx, &script.actions)?;
                 if script.is_one_shot {
                     script_at(list, at).active = false;
@@ -1459,6 +1548,16 @@ fn execute_script(
     }
     engine(list).condition_team = saved;
     Ok(())
+}
+
+/// `IRON_DUNES_TRACE_SCRIPTS`: the script whose true actions run.
+fn trace_run(frame: u32, script: &Script, team: Option<usize>) {
+    if crate::trace::wants_scripts(frame) {
+        eprintln!(
+            "T {frame} 0 run {} team {team:?}",
+            String::from_utf8_lossy(&script.name)
+        );
+    }
 }
 
 /// `evaluateConditions`: with the calling team and its controlling player
@@ -1878,5 +1977,37 @@ mod tests {
         // expansion timer, retail frame 2910).
         assert_eq!(seconds_timer_frames(97.0), 2910);
         assert_eq!(seconds_timer_frames(120.0), 3601);
+    }
+
+    #[test]
+    fn a_sound_finishes_its_length_after_it_is_first_asked_about() {
+        // GC_Stealth: `HAS_FINISHED_SPEECH Taunts_Stealth095` (4720 ms) is
+        // first asked on frame 92, so DEFEAT waits for frame 92 + 141.
+        let mut list = ObjectList::default();
+        list.scripts = Some(Box::default());
+        set_audio_length(
+            &mut list,
+            AudioLengthHook(Rc::new(|name: &[u8]| match name {
+                b"Taunt" => 4720.0,
+                b"Snipe" => 1230.0,
+                _ => 0.0,
+            })),
+        );
+        assert!(!is_audio_complete(&mut list, 92, b"Taunt", true));
+        assert!(!is_audio_complete(&mut list, 232, b"Taunt", true));
+        // Speech and audio are kept apart.
+        assert!(!is_audio_complete(&mut list, 100, b"Taunt", false));
+        assert!(is_audio_complete(&mut list, 233, b"Taunt", true));
+        // Complete, it is forgotten: asked again, it starts over.
+        assert!(!is_audio_complete(&mut list, 234, b"Taunt", true));
+        assert_eq!(engine(&mut list).testing_speech, [(b"Taunt".to_vec(), 375)]);
+        // 1230 / 33.333332 truncates to 36 frames.
+        assert!(!is_audio_complete(&mut list, 0, b"Snipe", false));
+        assert!(!is_audio_complete(&mut list, 35, b"Snipe", false));
+        assert!(is_audio_complete(&mut list, 36, b"Snipe", false));
+        // An unknown sound, or no host, has no length.
+        assert!(is_audio_complete(&mut list, 40, b"Other", true));
+        engine(&mut list).audio_length = None;
+        assert!(is_audio_complete(&mut list, 40, b"Snipe", false));
     }
 }
