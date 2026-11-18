@@ -150,6 +150,71 @@ Object CarrierTilt
   GeometryMajorRadius = 12
   GeometryHeight = 6
 End
+Object CarrierOffset
+  KindOf = VEHICLE
+  Scale = 1.0
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 200
+    InitialHealth = 200
+  End
+  Draw = W3DModelDraw ModuleTag_Draw
+    DefaultConditionState
+      Model = OFFSET
+      Turret = TURRET_MAIN
+    End
+  End
+  Behavior = OverlordContain ModuleTag_Contain
+    Slots = 1
+    AllowInsideKindOf = PORTABLE_STRUCTURE
+    PassengersInTurret = Yes
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+    Turret
+      ControlledWeaponSlots = PRIMARY
+      MinIdleScanInterval = 9999999
+      MaxIdleScanInterval = 9999999
+    End
+  End
+  Locomotor = SET_NORMAL Tracks
+  Geometry = CYLINDER
+  GeometryMajorRadius = 12
+  GeometryHeight = 6
+End
+Object CarrierArmored
+  KindOf = VEHICLE
+  Scale = 1.0
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 200
+    InitialHealth = 200
+  End
+  Draw = W3DModelDraw ModuleTag_Draw
+    DefaultConditionState
+      Model = OFFSET
+      Turret = TURRET_MAIN
+    End
+  End
+  Draw = W3DModelDraw ModuleTag_Armor
+    DefaultConditionState
+      Model = None
+    End
+  End
+  Behavior = OverlordContain ModuleTag_Contain
+    Slots = 1
+    AllowInsideKindOf = PORTABLE_STRUCTURE
+    PassengersInTurret = Yes
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+    Turret
+      ControlledWeaponSlots = PRIMARY
+      MinIdleScanInterval = 9999999
+      MaxIdleScanInterval = 9999999
+    End
+  End
+  Locomotor = SET_NORMAL Tracks
+  Geometry = CYLINDER
+  GeometryMajorRadius = 12
+  GeometryHeight = 6
+End
 ";
 
 struct Game {
@@ -609,5 +674,57 @@ fn a_turret_turned_past_a_quarter_back_keeps_retail_signed_zeros() {
             .rotation
             .expect("a rider with the whole transform");
         assert_eq!(got[0][2].to_bits(), 0x8000_0000, "{got:?}");
+    });
+}
+
+/// `Art\W3D\OFFSET.w3d`: `TURRET_MAIN` at (4, 0, 10) off the model's
+/// origin and its child `FIREPOINT01` at (0, 2, 0) relative to it, so
+/// (4, 2, 10) in the model.
+fn offset_turret_art() -> RefCell<ArtLibrary> {
+    let w3d = w3d_model(
+        "OFFSET",
+        &[
+            ("TURRET_MAIN", 0, [4.0, 0.0, 10.0], [0.0, 0.0, 0.0, 1.0]),
+            ("FIREPOINT01", 1, [0.0, 2.0, 0.0], [0.0, 0.0, 0.0, 1.0]),
+        ],
+    );
+    let file = "Art\\W3D\\OFFSET.w3d".to_owned();
+    let art = RefCell::new(ArtLibrary::new(move |name| {
+        Ok(name
+            .eq_ignore_ascii_case(file.as_bytes())
+            .then(|| w3d.clone()))
+    }));
+    art.borrow_mut().standard_public_bones = vec![b"FirePoint".to_vec(), b"TURRET_MAIN".to_vec()];
+    art
+}
+
+#[test]
+fn a_turret_rider_turns_about_the_turret_bone() {
+    let mut game = Game::new();
+    let art = offset_turret_art();
+    game.run(Some(&art), |list, ctx| {
+        let (carrier, rider) = enter_one(list, ctx, b"CarrierOffset", std::f32::consts::FRAC_PI_2);
+        let o = &list.objects[rider];
+        assert_eq!(o.contained_by, Some(carrier));
+        // (0, 2) off the turret at (4, 0), turned a quarter: (-2, 0).
+        assert!(close(o.position, [102.0, 100.0, 10.0]), "{:?}", o.position);
+    });
+}
+
+/// `Drawable::getProjectileLaunchOffset` with no launch transform asks every
+/// draw module, and each zeroes and resets `turretRotPos`, so the last
+/// module's answer stands. A second module whose state names no turret bone
+/// (as ShockWave's Emperor's armor art) leaves it zero, and the rider turns
+/// about the model's origin (sw18craft c4-destruction-quit-3v3 at 16202).
+#[test]
+fn a_last_draw_module_without_a_turret_bone_turns_riders_about_the_origin() {
+    let mut game = Game::new();
+    let art = offset_turret_art();
+    game.run(Some(&art), |list, ctx| {
+        let (carrier, rider) = enter_one(list, ctx, b"CarrierArmored", std::f32::consts::FRAC_PI_2);
+        let o = &list.objects[rider];
+        assert_eq!(o.contained_by, Some(carrier));
+        // (4, 2) off the origin, turned a quarter: (-2, 4).
+        assert!(close(o.position, [98.0, 104.0, 10.0]), "{:?}", o.position);
     });
 }

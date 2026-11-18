@@ -1971,10 +1971,10 @@ pub(crate) fn projectile_launch_offset(
 /// `Object::getSingleLogicalBonePositionOnTurret`: the named bone's pristine
 /// transform in model space, turned about the turret's logic position by the
 /// turret's logic angle, then through the object's transform. `None` when
-/// there is no drawable or AI, or the art's state has no such bone (the
-/// original returns false). The turret position is the turret angle bone of
-/// the same state, zero when it names none or the art lacks it, as
-/// `getProjectileLaunchOffset` leaves it when called with no launch transform.
+/// there is no drawable or AI, or no draw module's state has such a bone (the
+/// original returns false). The bone is the first draw module's that has it
+/// (`Drawable::getPristineBonePositions`); the turret position is
+/// [`turret_rotation_position`]'s, which the last draw module sets.
 pub(crate) fn single_logical_bone_position_on_turret(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -1990,6 +1990,7 @@ pub(crate) fn single_logical_bone_position_on_turret(
     }
     let thing = &ctx.things.templates[drawable_template(list, object)];
     let condition = model_condition(list, ctx, object)?;
+    let turret_position = turret_rotation_position(list, ctx, object, condition, which_turret)?;
     let lower = bone_name.to_ascii_lowercase();
     for nugget in &thing.draw_modules {
         let Some(draw) = model_draw_data(&ctx.things.module_data[nugget.data].data) else {
@@ -2002,18 +2003,6 @@ pub(crate) fn single_logical_bone_position_on_turret(
         let Some((_, bone)) = bones.iter().find(|(n, _)| *n == lower) else {
             continue;
         };
-        let turret_position = state
-            .turrets
-            .get(which_turret)
-            .and_then(|info| ctx.name_keys.key_to_name(info.angle_key))
-            .and_then(|name| {
-                let name = name.to_ascii_lowercase();
-                bones
-                    .iter()
-                    .find(|(n, _)| *n == name)
-                    .map(|(_, m)| m.translation())
-            })
-            .unwrap_or([0.0; 3]);
         let turret_angle = crate::pathfind::ai_module(list, object)
             .and_then(|module| match &list.objects[object].modules[module].state {
                 ModuleState::Ai(ai) => ai
@@ -2048,6 +2037,59 @@ pub(crate) fn single_logical_bone_position_on_turret(
         )));
     }
     Ok(None)
+}
+
+/// The `turretRotPos` that `Drawable::getProjectileLaunchOffset` leaves when
+/// asked with no launch transform (as `getSingleLogicalBonePositionOnTurret`
+/// asks). With no launch transform every draw module's
+/// `W3DModelDraw::getProjectileLaunchOffset` returns false, so the drawable
+/// asks them all, and each one with a best state for the condition zeroes
+/// the position and sets it again: the turret angle bone of its own state
+/// (zero when the state names none or lacks it), moved by the attach bone's
+/// offset (`CACHE_ATTACH_BONE`). The last such module's answer stands, so
+/// ShockWave's Emperor, whose second module (`ModuleTag_ArtArmor01`, the
+/// armor art) names no turret bone, turns its riders about the model's
+/// origin rather than its turret bone.
+fn turret_rotation_position(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    condition: u128,
+    which_turret: usize,
+) -> io::Result<[f32; 3]> {
+    let Some(library) = ctx.art else {
+        return Ok([0.0; 3]);
+    };
+    let thing = &ctx.things.templates[drawable_template(list, object)];
+    // `Coord3D turretPosition` starts uninitialized; every drawable with an
+    // AI has a model draw, so it is always set.
+    let mut position = [0.0; 3];
+    for nugget in &thing.draw_modules {
+        let Some(draw) = model_draw_data(&ctx.things.module_data[nugget.data].data) else {
+            continue;
+        };
+        let Some(state) = find_best_info(draw, condition) else {
+            continue;
+        };
+        position = [0.0; 3];
+        let key = state.turrets.get(which_turret).map(|info| info.angle_key);
+        if let Some(name) = key.and_then(|key| ctx.name_keys.key_to_name(key)) {
+            let name = name.to_ascii_lowercase();
+            let bones = state_bones(&mut library.borrow_mut(), thing.asset_scale, draw, state)?;
+            if let Some((_, m)) = bones.iter().find(|(n, _)| *n == name) {
+                position = m.translation();
+            }
+        }
+        if !draw.attach_to_drawable_bone.is_empty() {
+            let pivot =
+                pristine_bone_transforms(list, ctx, object, &draw.attach_to_drawable_bone, 0, 1)?;
+            let offset = pivot.first().map_or([0.0; 3], |m| m.translation());
+            for c in 0..3 {
+                position[c] += offset[c];
+            }
+        }
+    }
+    Ok(position)
 }
 
 /// The index of a model condition in [`MODEL_CONDITION_NAMES`] as a bit.
