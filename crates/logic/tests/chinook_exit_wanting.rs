@@ -392,3 +392,65 @@ fn a_pruned_wanter_stays_pruned_across_a_save() {
         );
     });
 }
+
+/// A rider deleted on its way in (a script removes it) leaves its enter state
+/// without `onExit`: `~AIUpdateInterface` halts the machine, so no
+/// `WANTS_NEITHER` erases it from `m_objectEnterExitInfo`. The Chinook still
+/// waits until its container's update prunes the entry whose object is gone.
+/// MD_CHI05: a Ranger walking to a landed Chinook was removed at 632, and
+/// retail's Chinook took off at 634, a frame after the port's. The entry is
+/// saved with the container.
+#[test]
+fn a_deleted_rider_on_its_way_in_counts_until_the_container_update() {
+    use iron_dunes_core::xfer::{XferLoad, XferSave};
+    use std::io::Cursor;
+    with_game(|list, ctx| {
+        let team = ctx.players.players[1].default_team.unwrap();
+        let airlifter = ctx.things.find_index(b"Airlifter").unwrap();
+        let chinook = new_object(list, ctx, airlifter, Some(team), 0).unwrap();
+        set_position(list, ctx, chinook, [200.0, 200.0, 0.0]).unwrap();
+        let module = ai_module(list, chinook);
+        let ModuleState::Ai(ai) = &mut list.objects[chinook].modules[module].state else {
+            unreachable!()
+        };
+        ai.chinook = Some(ChinookFlightStatus::Landed);
+        ai.machine.as_mut().unwrap().state = AiStateId::Idle;
+        let trooper = ctx.things.find_index(b"Trooper").unwrap();
+        let rider = new_object(list, ctx, trooper, Some(team), 0).unwrap();
+        set_position(list, ctx, rider, [150.0, 200.0, 0.0]).unwrap();
+        let rider_ai = ai_module(list, rider);
+        iron_dunes_logic::ai::moving::ai_enter(
+            list,
+            ctx,
+            rider,
+            rider_ai,
+            chinook,
+            CommandSource::Player,
+        )
+        .unwrap();
+        use iron_dunes_logic::ai::chinook::{
+            has_objects_wanting_to_enter_or_exit as waiting, prune_dead_wanters,
+        };
+        assert!(waiting(list, chinook), "a living rider on its way in waits");
+        iron_dunes_logic::destroy::destroy_object(list, ctx, rider).unwrap();
+        iron_dunes_logic::destroy::process_destroy_list(list, ctx).unwrap();
+        assert!(
+            !list.registered.contains(&rider),
+            "the rider has left the object list"
+        );
+        assert!(
+            waiting(list, chinook),
+            "its entry outlives it until the container's update"
+        );
+        let mut bytes = Vec::new();
+        {
+            let mut save = XferSave::new(Cursor::new(&mut bytes));
+            iron_dunes_logic::object_xfer::xfer_object_extras(&mut save, list, ctx).unwrap();
+        }
+        prune_dead_wanters(list, chinook);
+        assert!(!waiting(list, chinook), "the update pruned the entry");
+        let mut load = XferLoad::new(Cursor::new(&bytes[..]));
+        iron_dunes_logic::object_xfer::xfer_object_extras(&mut load, list, ctx).unwrap();
+        assert!(waiting(list, chinook), "a load keeps the unpruned entry");
+    });
+}

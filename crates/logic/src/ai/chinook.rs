@@ -731,27 +731,60 @@ pub(super) fn exit_flight(
 /// `AIEnterState` and `AIExitState` add it to the goal's
 /// `m_objectEnterExitInfo` on entry and take it out on exit.
 fn wants_to_enter_or_exit(wanter: &crate::object::Object, id: ObjectId) -> bool {
-    let wants = |m: &crate::module::Module| match &m.state {
+    enter_exit_goals(wanter).any(|goal| goal == id)
+}
+
+/// The containers whose enter or exit state the object is in.
+fn enter_exit_goals(wanter: &crate::object::Object) -> impl Iterator<Item = ObjectId> + '_ {
+    let goal = |m: &crate::module::Module| match &m.state {
         ModuleState::Ai(ai) => ai
             .machine
             .as_ref()
-            .is_some_and(|machine| match &machine.state {
-                AiStateId::Enter(enter) => enter.goal == id,
-                AiStateId::Exit { goal } => *goal == id,
-                _ => false,
+            .and_then(|machine| match &machine.state {
+                AiStateId::Enter(enter) => Some(enter.goal),
+                AiStateId::Exit { goal } => Some(*goal),
+                _ => None,
             }),
-        _ => false,
+        _ => None,
     };
-    match wanter.ai_modules {
-        crate::object::AiModules::None => false,
-        crate::object::AiModules::One(m) => wants(&wanter.modules[m]),
-        crate::object::AiModules::Several => wanter.modules.iter().any(wants),
+    let modules: &[crate::module::Module] = match wanter.ai_modules {
+        crate::object::AiModules::None => &[],
+        crate::object::AiModules::One(m) => std::slice::from_ref(&wanter.modules[m]),
+        crate::object::AiModules::Several => &wanter.modules,
+    };
+    modules.iter().filter_map(goal)
+}
+
+/// `~AIUpdateInterface` as an object is deleted: `halt()` drops its state
+/// without `onExit`, so a Chinook it wanted to enter or leave keeps its
+/// `m_objectEnterExitInfo` entry until that container's next
+/// `pruneDeadWanters`. One a prune already erased has none to keep.
+pub(crate) fn keep_deleted_wanter(list: &mut ObjectList, object: usize) {
+    let wanter = &list.objects[object];
+    if wanter.enter_exit_pruned {
+        return;
+    }
+    let id = wanter.id;
+    let goals: Vec<ObjectId> = enter_exit_goals(wanter).collect();
+    for goal in goals {
+        let Some(container) = list.find(goal) else {
+            continue;
+        };
+        let chinook = crate::pathfind::ai_module(list, container).is_some_and(|m| {
+            matches!(&list.objects[container].modules[m].state, ModuleState::Ai(state) if state.chinook.is_some())
+        });
+        if chinook && !list.objects[container].stale_wanters.contains(&id) {
+            list.objects[container].stale_wanters.push(id);
+        }
     }
 }
 
 /// `OpenContain::hasObjectsWantingToEnterOrExit`: anyone in the state of
 /// entering it or leaving it that its `pruneDeadWanters` has not dropped.
 pub fn has_objects_wanting_to_enter_or_exit(list: &ObjectList, object: usize) -> bool {
+    if !list.objects[object].stale_wanters.is_empty() {
+        return true;
+    }
     let id = list.objects[object].id;
     // A deleted slot has no modules, so only registered objects can match.
     list.registered.iter().any(|&o| {
@@ -764,6 +797,8 @@ pub fn has_objects_wanting_to_enter_or_exit(list: &ObjectList, object: usize) ->
 /// that is effectively dead leaves the map, even while its enter or exit
 /// state lasts until its own AI update.
 pub fn prune_dead_wanters(list: &mut ObjectList, object: usize) {
+    // A deleted wanter has no object to find.
+    list.objects[object].stale_wanters.clear();
     let id = list.objects[object].id;
     for i in 0..list.registered.len() {
         let o = list.registered[i];

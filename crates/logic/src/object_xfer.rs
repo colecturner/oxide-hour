@@ -1000,8 +1000,9 @@ pub fn xfer_object_extras(
     ctx: &mut NewObjectContext<'_>,
 ) -> io::Result<()> {
     // Version 2 adds the debris art a CreateDebris nugget gave the object;
-    // version 3 whether a container's update has pruned it as a dead wanter.
-    let extras_version = version(xfer, 3)?;
+    // version 3 whether a container's update has pruned it as a dead wanter;
+    // version 4 the deleted wanters a Chinook still counts.
+    let extras_version = version(xfer, 4)?;
     let objects = listed(list);
     let mut count = objects.len() as u32;
     xfer.xfer_unsigned_int(&mut count)?;
@@ -1079,6 +1080,18 @@ pub fn xfer_object_extras(
             xfer.xfer_bool(&mut object.enter_exit_pruned)?;
         } else {
             object.enter_exit_pruned = false;
+        }
+        // The rest of `m_objectEnterExitInfo`: deleted wanters not yet
+        // pruned (`keep_deleted_wanter`).
+        if extras_version >= 4 {
+            let mut stale = object.stale_wanters.len() as u32;
+            xfer.xfer_unsigned_int(&mut stale)?;
+            object.stale_wanters.resize(stale as usize, 0);
+            for id in &mut object.stale_wanters {
+                xfer.xfer_unsigned_int(id)?;
+            }
+        } else {
+            object.stale_wanters.clear();
         }
         // Each module's extras, in a block.
         let mut modules = object.modules.len() as u16;

@@ -127,6 +127,12 @@ pub struct Object {
     /// exit state no longer counts as wanting to enter or exit. Only an
     /// effectively dead object is pruned, and it never enters again.
     pub enter_exit_pruned: bool,
+    /// Port-only, a Chinook's: the IDs of deleted objects whose enter or exit
+    /// state wanted this container. `~AIUpdateInterface` halts the state
+    /// machine, which skips the state's `onExit` and so its
+    /// `WANTS_NEITHER`; `m_objectEnterExitInfo` keeps such an entry until
+    /// the container's next `pruneDeadWanters` finds no object for it.
+    pub stale_wanters: Vec<ObjectId>,
     /// The private `CAPTURED` status (`Object::isCaptured`): set when an
     /// infantry pilot takes a vehicle, and never cleared. It has no effect
     /// on skipping updates.
@@ -902,6 +908,7 @@ pub(crate) fn build_object(
         body,
         effectively_dead: changes.effectively_dead,
         enter_exit_pruned: false,
+        stale_wanters: Vec::new(),
         captured: false,
         defection_detection_end: 0,
         defection_detection_start: 0,

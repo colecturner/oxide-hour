@@ -200,6 +200,7 @@ pub fn process_destroy_list(
         for &at in updates.iter().rev() {
             list.sleepy_updates.erase(&mut list.objects, at);
         }
+        crate::ai::chinook::keep_deleted_wanter(list, object);
         list.registered.retain(|&o| o != object);
         remove_object_from_pathfind_map(list, ctx, object)?;
         let team = list.objects[object].team;
