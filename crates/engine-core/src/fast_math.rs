@@ -453,6 +453,14 @@ fn atan_series(z: X87Dd) -> X87Dd {
         term = term.mul(z2);
         let denominator = X87Dd::from_f64((2 * k + 1) as f64);
         let add = term.div(denominator);
+        // Below an eighth of an ulp of the sum's low word, adding or
+        // subtracting the term gives the (normalized) sum back unchanged
+        // in every rounding of `add`, and so does every later term, which
+        // is smaller (`|z| <= tan(pi/8)`): stopping leaves the 72-term
+        // result bit for bit. `2^-56 |lo|` is under an eighth of its ulp.
+        if sum.lo != 0.0 && add.hi.abs() < sum.lo.abs() * TERM_NEGLIGIBLE {
+            break;
+        }
         sum = if k & 1 == 1 {
             sum.sub(add)
         } else {
@@ -461,6 +469,9 @@ fn atan_series(z: X87Dd) -> X87Dd {
     }
     sum
 }
+
+/// `2^-56`: see [`atan_series`].
+const TERM_NEGLIGIBLE: f64 = 1.0 / 72_057_594_037_927_936.0;
 
 /// x87 `FSIN`/`FCOS`: correctly rounded extended 64-bit results, then one
 /// round to `f32` each.
@@ -549,9 +560,15 @@ fn sin_cos_small(r: X87Dd) -> (X87Dd, X87Dd) {
     let r2 = r.mul(r);
     let mut term = r;
     let mut sin = r;
+    // As in `atan_series`, a term below an eighth of an ulp of the sum's low
+    // word leaves the sum unchanged, and so does every later, smaller one
+    // (`|r| <= pi/4`), so the loops stop there with the 30-term result.
     for k in 1..=30 {
         let denom = X87Dd::from_f64(((2 * k) * (2 * k + 1)) as f64);
         term = term.mul(r2).div(denom).neg();
+        if sin.lo != 0.0 && term.hi.abs() < sin.lo.abs() * TERM_NEGLIGIBLE {
+            break;
+        }
         sin = sin.add(term);
     }
     let mut term = X87Dd::ONE;
@@ -559,6 +576,9 @@ fn sin_cos_small(r: X87Dd) -> (X87Dd, X87Dd) {
     for k in 1..=30 {
         let denom = X87Dd::from_f64(((2 * k - 1) * (2 * k)) as f64);
         term = term.mul(r2).div(denom).neg();
+        if cos.lo != 0.0 && term.hi.abs() < cos.lo.abs() * TERM_NEGLIGIBLE {
+            break;
+        }
         cos = cos.add(term);
     }
     (sin, cos)
@@ -607,6 +627,110 @@ const X87_PI_4: X87Dd = X87Dd {
     hi: std::f64::consts::FRAC_PI_4,
     lo: 3.061_616_997_868_383e-17,
 };
+
+#[cfg(test)]
+mod series_tests {
+    use super::*;
+
+    /// The 72- and 30-term series as they were before the negligible-term
+    /// stop, for the bit-for-bit comparison below.
+    fn atan_series_full(z: X87Dd) -> X87Dd {
+        let z2 = z.mul(z);
+        let mut term = z;
+        let mut sum = z;
+        for k in 1..=72 {
+            term = term.mul(z2);
+            let add = term.div(X87Dd::from_f64((2 * k + 1) as f64));
+            sum = if k & 1 == 1 {
+                sum.sub(add)
+            } else {
+                sum.add(add)
+            };
+        }
+        sum
+    }
+
+    fn sin_cos_full(r: X87Dd) -> (X87Dd, X87Dd) {
+        if r.hi == 0.0 && r.lo == 0.0 {
+            return (r, X87Dd::ONE);
+        }
+        let r2 = r.mul(r);
+        let (mut term, mut sin) = (r, r);
+        for k in 1..=30 {
+            let denom = X87Dd::from_f64(((2 * k) * (2 * k + 1)) as f64);
+            term = term.mul(r2).div(denom).neg();
+            sin = sin.add(term);
+        }
+        let (mut term, mut cos) = (X87Dd::ONE, X87Dd::ONE);
+        for k in 1..=30 {
+            let denom = X87Dd::from_f64(((2 * k - 1) * (2 * k)) as f64);
+            term = term.mul(r2).div(denom).neg();
+            cos = cos.add(term);
+        }
+        (sin, cos)
+    }
+
+    fn bits(v: X87Dd) -> (u64, u64) {
+        (v.hi.to_bits(), v.lo.to_bits())
+    }
+
+    /// A deterministic spread of finite `f32` bit patterns: every exponent,
+    /// both signs.
+    fn spread(n: usize) -> Vec<f32> {
+        let mut state = 0x2545_f491_4f6c_dd1du64;
+        (0..n)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                f32::from_bits(state as u32)
+            })
+            .filter(|v| v.is_finite())
+            .collect()
+    }
+
+    /// Stopping at the first negligible term gives the full series' bits,
+    /// for the arguments `atan2` and `sin`/`cos` reduce theirs to.
+    /// `IRON_DUNES_SERIES_SAMPLES` raises the random sample count.
+    #[test]
+    fn the_series_stop_keeps_every_bit() {
+        let n = std::env::var("IRON_DUNES_SERIES_SAMPLES")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(200_000);
+        let mut values = spread(n);
+        values.extend((-20_000..20_000).map(|i| i as f32 * 0.000_04));
+        values.extend((0..20_000).map(|i| (i as f32 * 0.37).sin() * 0.414));
+        values.extend([0.0, -0.0, 1.0, -1.0, 0.414_213_57, f32::MIN_POSITIVE]);
+        for (i, &y) in values.iter().enumerate() {
+            let x = values[(i * 7919 + 3) % values.len()];
+            let ay = X87Dd::from_f64(f64::from(y.abs()));
+            let ax = X87Dd::from_f64(f64::from(x.abs()));
+            if ax.hi != 0.0 {
+                let t = ay.div(ax);
+                let t = if t.hi > 1.0 { X87Dd::ONE.div(t) } else { t };
+                let z = if t.hi > 0.414_213_562_373_095_03 {
+                    t.sub(X87Dd::ONE).div(t.add(X87Dd::ONE))
+                } else {
+                    t
+                };
+                assert_eq!(
+                    bits(atan_series(z)),
+                    bits(atan_series_full(z)),
+                    "atan {y} {x}"
+                );
+            }
+            let angle = X87Dd::from_f64(f64::from(y));
+            if angle.hi.abs() < 1e6 {
+                let n = (angle.hi / std::f64::consts::FRAC_PI_2).round_ties_even() as i64;
+                let r = angle.sub(X87Dd::from_f64(n as f64).mul(X87_PI_2));
+                let (s1, c1) = sin_cos_small(r);
+                let (s2, c2) = sin_cos_full(r);
+                assert_eq!((bits(s1), bits(c1)), (bits(s2), bits(c2)), "sin/cos {y}");
+            }
+        }
+    }
+}
 
 #[cfg(test)]
 mod memo_tests {
