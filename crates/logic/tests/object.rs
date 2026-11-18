@@ -10073,6 +10073,141 @@ fn units_wander_panic_and_follow_exact_paths_and_teams_keep_together() {
     assert!(b[1] - a[1] > 20.0, "{a:?} {b:?}");
 }
 
+/// `StateMachine::clear` of a wander-in-place or an exact waypoint path runs
+/// only the state's `onExit` and never enters AI_IDLE, so a new command draws
+/// no idle sleep offset (`reference/ea-StateMachine.cpp:351-370`,
+/// `ea-AIStates.cpp:2336-2344, 4738-4741`). And a new locomotor set has the
+/// object's group recompute its speed (`ea-AIUpdate.cpp:857-891`).
+#[test]
+fn clearing_a_wander_draws_no_idle_offset_and_a_new_locomotor_set_dirties_the_group() {
+    use iron_dunes_logic::ai::moving::ai_move_to_position;
+    use iron_dunes_logic::ai::wander::{ai_follow_waypoint_path_exact, ai_wander_in_place};
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::CommandSource;
+    use iron_dunes_logic::object::set_position;
+    use iron_dunes_logic::pathfind;
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_map::height_map::WorldHeightMap;
+    use iron_dunes_map::terrain_logic::Waypoint;
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game(false);
+    let height_map = WorldHeightMap {
+        width: 61,
+        height: 41,
+        data: vec![0; 61 * 41],
+        boundaries: vec![(60, 40)],
+        ..WorldHeightMap::default()
+    };
+    let waypoint = |id: u32, x: f32, links: Vec<usize>| Waypoint {
+        id,
+        name: Vec::new(),
+        location: [x, 200.0, 0.0],
+        path_labels: Default::default(),
+        bi_directional: false,
+        links,
+    };
+    let waypoints = [waypoint(1, 200.0, vec![1]), waypoint(2, 300.0, Vec::new())];
+    let mut terrain = Terrain::new(&height_map, &[], false);
+    terrain.waypoints = &waypoints;
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let team = players.players[1].default_team;
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        fx_lists: &data.fx_lists,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let thing = data.things.find_index(b"Bystander").unwrap();
+    let unit = |list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, y: f32| {
+        let unit = new_object(list, ctx, thing, team, 0).unwrap();
+        set_position(list, ctx, unit, [100.0, y, 0.0]).unwrap();
+        unit
+    };
+    let (idler, roamer, exact) = (
+        unit(&mut list, &mut ctx, 150.0),
+        unit(&mut list, &mut ctx, 200.0),
+        unit(&mut list, &mut ctx, 250.0),
+    );
+    update_objects(&mut list, &mut ctx).unwrap();
+    let ai_of = |list: &ObjectList, unit| pathfind::ai_module(list, unit).unwrap();
+
+    // The roamer's group is clean before it changes locomotor sets.
+    let group = list.ai_groups.create_group();
+    assert!(list.ai_groups.add_member(group, list.objects[roamer].id));
+    let mut groups = std::mem::take(&mut list.ai_groups);
+    groups.get_speed(&list, &ctx, group).unwrap();
+    list.ai_groups = groups;
+    assert!(!list.ai_groups.group(group).unwrap().dirty());
+    let m = ai_of(&list, roamer);
+    ai_wander_in_place(&mut list, &mut ctx, roamer, m, CommandSource::Ai).unwrap();
+    assert!(list.ai_groups.group(group).unwrap().dirty());
+
+    let m = ai_of(&list, exact);
+    ai_follow_waypoint_path_exact(&mut list, &mut ctx, exact, m, 0, false, CommandSource::Ai)
+        .unwrap();
+    for _ in 0..5 {
+        update_objects(&mut list, &mut ctx).unwrap();
+    }
+    // A player's move draws the same from a wander or an exact path as
+    // from idle: no idle sleep offset.
+    let draws = |list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, unit| {
+        let before = ctx.random.state();
+        let m = pathfind::ai_module(list, unit).unwrap();
+        ai_move_to_position(
+            list,
+            ctx,
+            unit,
+            m,
+            [300.0, 300.0, 0.0],
+            CommandSource::Player,
+        )
+        .unwrap();
+        let after = ctx.random.state();
+        let mut probe = Random::from_state(before);
+        let mut n = 0;
+        while probe.state() != after {
+            probe.next_u32();
+            n += 1;
+            assert!(n < 1000);
+        }
+        n
+    };
+    let from_idle = draws(&mut list, &mut ctx, idler);
+    assert_eq!(draws(&mut list, &mut ctx, roamer), from_idle);
+    assert_eq!(draws(&mut list, &mut ctx, exact), from_idle);
+}
+
 #[test]
 fn a_reinforcement_team_arrives_on_foot_or_is_carried_and_let_out() {
     use iron_dunes_logic::frame::update_objects;
