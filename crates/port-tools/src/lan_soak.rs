@@ -677,6 +677,25 @@ fn play(
 }
 
 /// Every reason the soak failed.
+/// A peer that stopped before `wanted` frames ran short, unless its game
+/// ended: the end-game timer ran out (`game_over`, the frame the logic
+/// appended `MSG_CLEAR_GAME_DATA`), which stops every peer a few frames
+/// later on the same frame. A bot game can end in victory long before a
+/// long soak's frame count.
+fn ran_short(frames_run: u32, wanted: u32, game_over: Option<u32>) -> bool {
+    frames_run < wanted && game_over.is_none_or(|at| frames_run < at)
+}
+
+/// The peers that played to the end must agree on whether and when the
+/// game ended.
+fn game_over_disagreement(game_overs: &[Option<u32>]) -> Option<String> {
+    let first = *game_overs.first()?;
+    game_overs
+        .iter()
+        .any(|&g| g != first)
+        .then(|| format!("peers disagree on the game's end: {game_overs:?}"))
+}
+
 fn verdict(soak: &SoakOptions, peers: &[SoakPeer]) -> Vec<String> {
     let mut problems = Vec::new();
     for peer in peers {
@@ -707,12 +726,20 @@ fn verdict(soak: &SoakOptions, peers: &[SoakPeer]) -> Vec<String> {
                     peer.slot, s.frames_run
                 ));
             }
-        } else if s.frames_run < soak.frames {
+        } else if ran_short(s.frames_run, soak.frames, s.game_over) {
             problems.push(format!(
                 "peer {}: ran {} of {} frames",
                 peer.slot, s.frames_run, soak.frames
             ));
         }
+    }
+    let game_overs: Vec<Option<u32>> = peers
+        .iter()
+        .filter(|p| soak.leave.is_none_or(|(l, _, _)| l != p.slot))
+        .map(|p| p.summary.game_over)
+        .collect();
+    if let Some(problem) = game_over_disagreement(&game_overs) {
+        problems.push(problem);
     }
     // Every peer must agree on the CRCs and commands of every frame they
     // all ran. A recovered desync is followed by the host's state, so
@@ -945,6 +972,13 @@ pub fn report(soak: &SoakOptions, result: &SoakResult) -> String {
             m.pacing.slowed_ns as f64 / 1e9,
             m.pacing.resets
         );
+        if s.game_over.is_some() || !s.defeats.is_empty() {
+            let _ = writeln!(
+                text,
+                "      game end: over at {:?}, outcome {:?} (frame, victory), defeats {:?}",
+                s.game_over, s.outcome, s.defeats
+            );
+        }
     }
     for problem in &result.problems {
         let _ = writeln!(text, "PROBLEM: {problem}");
@@ -972,7 +1006,7 @@ pub fn report(soak: &SoakOptions, result: &SoakResult) -> String {
         "SOAK peers={} computers={} link={} profile={:?} seed={} frames={} kill={} ok={} \
          min_fps={:.2} stalls_ms={:.0} p50_cmd_ms={} p95_cmd_ms={} start_max_cmd_ms={} \
          max_run_ahead={} mean_run_ahead={:.1} worst_cmd_wait_s={:.1} desyncs={} \
-         recovered={} rejoin={} resends={} bytes_out={} wall_s={:.1}",
+         recovered={} rejoin={} resends={} bytes_out={} wall_s={:.1} game_over={}",
         soak.peers,
         soak.computers,
         soak.link.0,
@@ -999,14 +1033,39 @@ pub fn report(soak: &SoakOptions, result: &SoakResult) -> String {
         rejoin,
         resends,
         bytes,
-        wall
+        wall,
+        result
+            .peers
+            .first()
+            .and_then(|p| p.summary.game_over)
+            .map_or("none".to_owned(), |f| f.to_string())
     );
     text
 }
 
 #[cfg(test)]
 mod tests {
-    use super::Watch;
+    use super::{game_over_disagreement, ran_short, Watch};
+
+    /// A bot game that ends in victory before the soak's frame count has
+    /// not run short; one that stopped before its game ended, or with no
+    /// end at all, has.
+    #[test]
+    fn a_game_that_ended_has_not_run_short() {
+        assert!(!ran_short(12_769, 54_000, Some(12_766)));
+        assert!(ran_short(12_000, 54_000, Some(12_766)));
+        assert!(ran_short(12_769, 54_000, None));
+        assert!(!ran_short(54_000, 54_000, None));
+    }
+
+    /// Every peer that played to the end ends the game on the same frame.
+    #[test]
+    fn the_peers_must_agree_on_the_games_end() {
+        assert_eq!(game_over_disagreement(&[Some(5), Some(5)]), None);
+        assert_eq!(game_over_disagreement(&[None, None]), None);
+        assert!(game_over_disagreement(&[Some(5), None]).is_some());
+        assert!(game_over_disagreement(&[Some(5), Some(6)]).is_some());
+    }
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
     use std::sync::Arc;
 
