@@ -561,14 +561,16 @@ fn upgrade_implementation(
                     if let (Some(data), ModuleState::Ai(state)) =
                         (data, &mut list.objects[object].modules[ai].state)
                     {
-                        state.set_locomotor_upgrade(
+                        if state.set_locomotor_upgrade(
                             data,
                             true,
                             ctx.locomotors,
                             ctx.frame,
                             ctx.random,
                             surfaces,
-                        );
+                        ) {
+                            list.recompute_group_speed_of(object);
+                        }
                     }
                 }
                 _ => {}

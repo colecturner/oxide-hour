@@ -240,7 +240,17 @@ fn choose_set(
         return;
     };
     if let ModuleState::Ai(ai) = &mut list.objects[object].modules[module].state {
-        ai.choose_locomotor_set(data, set, ctx.locomotors, now, ctx.random, surfaces);
+        let changed = ai.choose_locomotor_set_noting_change(
+            data,
+            set,
+            ctx.locomotors,
+            now,
+            ctx.random,
+            surfaces,
+        );
+        if changed == Some(true) {
+            list.recompute_group_speed_of(object);
+        }
     }
 }
 

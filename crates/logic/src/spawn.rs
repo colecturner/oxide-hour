@@ -2566,7 +2566,17 @@ pub(crate) fn choose_locomotor_set(
     let ModuleState::Ai(state) = &mut list.objects[object].modules[module].state else {
         unreachable!("an AI module");
     };
-    state.choose_locomotor_set(data, set, ctx.locomotors, now, ctx.random, surfaces);
+    if state.choose_locomotor_set_noting_change(
+        data,
+        set,
+        ctx.locomotors,
+        now,
+        ctx.random,
+        surfaces,
+    ) == Some(true)
+    {
+        list.recompute_group_speed_of(object);
+    }
 }
 
 #[cfg(test)]

@@ -579,6 +579,15 @@ impl ObjectList {
         group
     }
 
+    /// `getGroup()->recomputeGroupSpeed()` for an object whose current
+    /// locomotor changed: its group's stored speed goes stale
+    /// (`reference/ea-AIUpdate.cpp:882-887`).
+    pub(crate) fn recompute_group_speed_of(&mut self, object: usize) {
+        if let Some(group) = self.ai_groups.group_of_object(self.objects[object].id) {
+            self.ai_groups.mark_dirty(group);
+        }
+    }
+
     /// `Object::m_group`'s id for an object index, if it is in a group.
     pub fn ai_group_of_object(&self, object: usize) -> Option<u32> {
         self.ai_groups.group_of_object(self.objects[object].id)

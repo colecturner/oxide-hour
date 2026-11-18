@@ -1674,6 +1674,7 @@ fn choose_good_locomotor(
         if let Some(i) = chosen {
             ai.locomotor_set.locomotors[i].flags &=
                 !(PRECISE_Z_POS | NO_SLOW_DOWN_AS_APPROACHING_DEST | ULTRA_ACCURATE);
+            list.recompute_group_speed_of(object);
         }
     }
     Ok(())

@@ -61,7 +61,7 @@ fn choose_set(
         .pathfinder
         .valid_surfaces_at(list.objects[object].layer, x, y);
     let now = ctx.frame;
-    ai_mut(list, object, module).choose_locomotor_set(
+    let changed = ai_mut(list, object, module).choose_locomotor_set_noting_change(
         &data.supply.ai,
         set,
         ctx.locomotors,
@@ -69,6 +69,9 @@ fn choose_set(
         ctx.random,
         surfaces,
     );
+    if changed == Some(true) {
+        list.recompute_group_speed_of(object);
+    }
 }
 
 /// The state machine goal object that marks an evacuation-and-exit run. It is

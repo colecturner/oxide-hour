@@ -436,7 +436,7 @@ fn choose_set(
         .valid_surfaces_at(list.objects[object].layer, x, y);
     let now = ctx.frame;
     let data = jet_data(list, ctx, object, module);
-    ai_mut(list, object, module).choose_locomotor_set(
+    let changed = ai_mut(list, object, module).choose_locomotor_set_noting_change(
         &data.ai,
         set,
         ctx.locomotors,
@@ -444,6 +444,9 @@ fn choose_set(
         ctx.random,
         surfaces,
     );
+    if changed == Some(true) {
+        list.recompute_group_speed_of(object);
+    }
 }
 
 /// The current locomotor's flags, with those set and cleared.

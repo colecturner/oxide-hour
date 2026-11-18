@@ -1856,6 +1856,27 @@ impl AiState {
         random: &mut Random,
         surfaces: Option<u32>,
     ) -> bool {
+        self.choose_locomotor_set_noting_change(data, set, locomotors, now, random, surfaces)
+            .is_some()
+    }
+
+    /// [`Self::choose_locomotor_set`], returning `None` for a set the
+    /// template does not name and otherwise whether the current locomotor
+    /// changed. `chooseLocomotorSetExplicit` empties `m_curLocomotor`, so a
+    /// new set's first pick always differs from the one before unless none
+    /// is found; `chooseGoodLocomotorFromCurrentSet` then has the object's
+    /// group recompute its speed (`reference/ea-AIUpdate.cpp:837-891`).
+    /// The caller marks the group ([`crate::object::ObjectList::
+    /// recompute_group_speed_of`]).
+    pub(crate) fn choose_locomotor_set_noting_change(
+        &mut self,
+        data: &AiUpdateModuleData,
+        set: usize,
+        locomotors: &LocomotorStore,
+        now: u32,
+        random: &mut Random,
+        surfaces: Option<u32>,
+    ) -> Option<bool> {
         // JetAIUpdate::chooseLocomotorSet: on the ground it taxis, then it
         // keeps to its attack or return locomotors.
         let set = match &self.jet {
@@ -1872,10 +1893,10 @@ impl AiState {
             set
         };
         if self.current_locomotor_set == Some(set) {
-            return true;
+            return Some(false);
         }
         if data.named_locomotor_sets & (1 << set) == 0 {
-            return false;
+            return None;
         }
         self.locomotor_set = LocomotorSet::default();
         for &key in &data.locomotor_sets[set] {
@@ -1883,7 +1904,7 @@ impl AiState {
         }
         self.current_locomotor_set = Some(set);
         self.choose_good_locomotor(locomotors, surfaces);
-        true
+        Some(self.current_locomotor.is_some())
     }
 
     /// `chooseGoodLocomotorFromCurrentSet` with no locomotor before it,
@@ -1906,6 +1927,7 @@ impl AiState {
     }
 
     /// `setLocomotorUpgrade`: the normal set is chosen again if current.
+    /// Returns whether the current locomotor changed.
     pub(crate) fn set_locomotor_upgrade(
         &mut self,
         data: &AiUpdateModuleData,
@@ -1914,14 +1936,24 @@ impl AiState {
         now: u32,
         random: &mut Random,
         surfaces: Option<u32>,
-    ) {
+    ) -> bool {
         self.upgraded_locomotors = upgraded;
         if matches!(
             self.current_locomotor_set,
             Some(LOCOMOTORSET_NORMAL | LOCOMOTORSET_NORMAL_UPGRADED)
         ) {
-            self.choose_locomotor_set(data, LOCOMOTORSET_NORMAL, locomotors, now, random, surfaces);
+            return self
+                .choose_locomotor_set_noting_change(
+                    data,
+                    LOCOMOTORSET_NORMAL,
+                    locomotors,
+                    now,
+                    random,
+                    surfaces,
+                )
+                .unwrap_or(false);
         }
+        false
     }
 
     /// `resetNextMoodCheckTime`.

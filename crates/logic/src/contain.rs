@@ -1231,7 +1231,7 @@ fn rider_change_on_containing(
         let ModuleState::Ai(state) = &mut list.objects[bike].modules[ai].state else {
             unreachable!("an AI module");
         };
-        state.choose_locomotor_set(
+        let changed = state.choose_locomotor_set_noting_change(
             ai_data,
             info.locomotor_set,
             ctx.locomotors,
@@ -1239,6 +1239,9 @@ fn rider_change_on_containing(
             ctx.random,
             surfaces,
         );
+        if changed == Some(true) {
+            list.recompute_group_speed_of(bike);
+        }
     }
     if list.objects[bike].status & OBJECT_STATUS_STEALTHED != 0 {
         crate::stealth::mark_as_detected_by_ability(list, ctx, bike)?;
