@@ -1087,7 +1087,9 @@ pub fn ai_exit_from(
     source: CommandSource,
     target: Option<ObjectId>,
 ) -> io::Result<()> {
-    if list.objects[object].effectively_dead {
+    // `aiDoCommand`'s gate: the dead and a computer player's sleeping units
+    // refuse (`ea-AIUpdate.cpp:2596-2629`).
+    if !super::face::allowed_to_respond(list, ctx, object, module, source) {
         return Ok(());
     }
     if super::hack::intercept_pending(

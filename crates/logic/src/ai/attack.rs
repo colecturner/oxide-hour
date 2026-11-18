@@ -490,9 +490,12 @@ pub fn ai_force_attack_object_with_max_shots(
         max_shots: Some(max_shots),
         force: true,
     };
-    if !list.objects[object].effectively_dead
-        && super::jet::intercept_command(list, ctx, object, module, command, source)?
-    {
+    // `aiDoCommand`'s gate, `isAllowedToRespondToAiCommands`: the dead and
+    // a computer player's sleeping units refuse (`ea-AIUpdate.cpp:2596-2629`).
+    if !super::face::allowed_to_respond(list, ctx, object, module, source) {
+        return Ok(());
+    }
+    if super::jet::intercept_command(list, ctx, object, module, command, source)? {
         return Ok(());
     }
     if !attack_object_from_after_command(
@@ -546,9 +549,12 @@ pub fn ai_attack_object_with_max_shots(
         max_shots: Some(max_shots),
         force: false,
     };
-    if !list.objects[object].effectively_dead
-        && super::jet::intercept_command(list, ctx, object, module, command, source)?
-    {
+    // `aiDoCommand`'s gate, `isAllowedToRespondToAiCommands`: the dead and
+    // a computer player's sleeping units refuse (`ea-AIUpdate.cpp:2596-2629`).
+    if !super::face::allowed_to_respond(list, ctx, object, module, source) {
+        return Ok(());
+    }
+    if super::jet::intercept_command(list, ctx, object, module, command, source)? {
         return Ok(());
     }
     if !attack_object_from_after_command(
@@ -581,7 +587,9 @@ pub(super) fn attack_object_from(
         source,
         super::moving::AssaultCommand::AttackObject,
     );
-    if list.objects[object].effectively_dead {
+    // `aiDoCommand`'s gate: the dead and a computer player's sleeping units
+    // refuse.
+    if !super::face::allowed_to_respond(list, ctx, object, module, source) {
         return Ok(());
     }
     let command = AiCommand::AttackObject {

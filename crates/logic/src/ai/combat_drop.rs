@@ -651,6 +651,11 @@ pub fn ai_rappel_into(
     pos: [f32; 3],
     source: CommandSource,
 ) -> io::Result<()> {
+    // `aiRappelInto` goes through `aiDoCommand`, whose gate the dead and a
+    // computer player's sleeping units fail (`ea-AIUpdate.cpp:2596-2629`).
+    if !allowed_to_respond_to_ai_commands(list, ctx, object, module, source) {
+        return Ok(());
+    }
     let id = target.map_or(INVALID_ID, |t| list.objects[t].id);
     exit_state_to_clear(list, ctx, object, module)?;
     let m = machine(list, object, module);
