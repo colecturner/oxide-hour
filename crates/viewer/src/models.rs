@@ -106,6 +106,89 @@ pub fn mapping_of(attributes: u32) -> Mapping {
     }
 }
 
+/// `LinearOffsetTextureMapperClass`, a vertex material stage's
+/// `W3DVERTMAT_STAGE*_MAPPING_LINEAR_OFFSET` mapper: its coordinates
+/// scaled, then moved by an offset that runs on with the sync time
+/// (`Calculate_Texture_Matrix`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct UvScroll {
+    /// `UVOffsetDeltaPerMS`: `UPerSec` and `VPerSec` times -0.001 (the
+    /// "horrible disgusting legacy" sign).
+    pub per_ms: [f32; 2],
+    /// `UOffset` and `VOffset`.
+    pub start: [f32; 2],
+    /// `UScale` and `VScale`.
+    pub scale: [f32; 2],
+    /// `ClampFix`: clamped to the scale rather than wrapped.
+    pub clamp: bool,
+}
+
+/// `W3DVERTMAT_STAGE0_MAPPING_LINEAR_OFFSET`, shifted per stage.
+const MAPPING_LINEAR_OFFSET: u32 = 4;
+
+impl UvScroll {
+    /// The stage's mapper when it is a linear offset one, read from its
+    /// arguments as `VertexMaterialClass::Parse_Mapping_Args` reads them
+    /// (the `[Args]` section of an `INIClass`).
+    pub fn of(attributes: u32, args: &[u8], stage: usize) -> Option<Self> {
+        let shift = if stage == 0 { 16 } else { 8 };
+        if (attributes >> shift) & 0xff != MAPPING_LINEAR_OFFSET {
+            return None;
+        }
+        let float = |key: &str, default: f32| ini_value(args, key).map_or(default, atof);
+        Some(Self {
+            per_ms: [
+                float("UPerSec", 0.0) * -0.001,
+                float("VPerSec", 0.0) * -0.001,
+            ],
+            start: [float("UOffset", 0.0), float("VOffset", 0.0)],
+            scale: [float("UScale", 1.0), float("VScale", 1.0)],
+            clamp: ini_value(args, "ClampFix")
+                .is_some_and(|v| matches!(v.first(), Some(b'1' | b't' | b'T' | b'y' | b'Y'))),
+        })
+    }
+
+    /// The texture matrix's scale and offset after `ms` of sync time:
+    /// the offset wraps into [0, 1), or with `ClampFix` stays within the
+    /// scale either way.
+    pub fn at(&self, ms: f64) -> [f32; 4] {
+        let offset = [0, 1].map(|i| {
+            let o = f64::from(self.start[i]) + f64::from(self.per_ms[i]) * ms;
+            if self.clamp {
+                let s = f64::from(self.scale[i]).abs();
+                o.clamp(-s, s) as f32
+            } else {
+                (o - o.floor()) as f32
+            }
+        });
+        [self.scale[0], self.scale[1], offset[0], offset[1]]
+    }
+}
+
+/// `INIClass::Get_String` of a key in mapper arguments: lines of
+/// `Key=Value`, keys matched without case.
+fn ini_value<'a>(args: &'a [u8], key: &str) -> Option<&'a [u8]> {
+    args.split(|&b| b == b'\n' || b == b'\r').find_map(|line| {
+        let eq = line.iter().position(|&b| b == b'=')?;
+        line[..eq]
+            .trim_ascii()
+            .eq_ignore_ascii_case(key.as_bytes())
+            .then(|| line[eq + 1..].trim_ascii())
+    })
+}
+
+/// `atof`: the longest leading number, 0 when there is none.
+fn atof(v: &[u8]) -> f32 {
+    let end = v
+        .iter()
+        .position(|&b| !(b.is_ascii_digit() || matches!(b, b'+' | b'-' | b'.' | b'e' | b'E')))
+        .unwrap_or(v.len());
+    (1..=end)
+        .rev()
+        .find_map(|n| std::str::from_utf8(&v[..n]).ok()?.parse::<f32>().ok())
+        .unwrap_or(0.0)
+}
+
 /// `W3D_MESH_FLAG_TWO_SIDED`.
 const W3D_MESH_FLAG_TWO_SIDED: u32 = 0x0000_2000;
 
@@ -236,6 +319,8 @@ pub struct Part {
     pub detail: Option<Detail>,
     /// `W3D_MESH_FLAG_TWO_SIDED`: `Disable_Backface_Culling`.
     pub two_sided: bool,
+    /// Each texture stage's linear offset mapper.
+    pub scroll: [Option<UvScroll>; 2],
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -1758,6 +1843,17 @@ impl ModelLibrary {
                 .unwrap_or_default();
             let emissive = vm.emissive.map(|c| f32::from(c) / 255.0);
             let mapping = mapping_of(vm.attributes);
+            let mut scroll = [0, 1].map(|s| UvScroll::of(vm.attributes, &vm.mapper_args[s], s));
+            // A tank's `TREADS` sub-objects carry `W3DTankDraw`'s material
+            // override: `DX8MeshRendererClass` sets the stage 0 mapper's
+            // offset to the tread's own (moved only as the tank moves, which
+            // is not drawn yet, so 0) and lets no time pass for it.
+            if mesh.mesh_name.len() >= 6 && mesh.mesh_name[..6].eq_ignore_ascii_case(b"TREADS") {
+                if let Some(s) = scroll[0].as_mut() {
+                    s.per_ms = [0.0; 2];
+                    s.start = [0.0; 2];
+                }
+            }
             let mut part = Part {
                 vertices: Vec::with_capacity(tris.len() * 3 * MODEL_VERTEX_FLOATS),
                 indices: Vec::with_capacity(tris.len() * 3),
@@ -1776,6 +1872,7 @@ impl ModelLibrary {
                 first_pass: false,
                 detail,
                 two_sided: mesh.attributes & W3D_MESH_FLAG_TWO_SIDED != 0,
+                scroll,
             };
             let mut remap: HashMap<u32, u32> = HashMap::new();
             for &t in tris {
@@ -1953,6 +2050,28 @@ mod tests {
         assert_eq!(blend_of(&s(1, 3, 0)), Some(Blend::Screen));
         assert_eq!(blend_of(&s(0, 2, 0)), Some(Blend::Multiply));
         assert_eq!(blend_of(&s(0, 3, 0)), None);
+    }
+
+    #[test]
+    fn a_linear_offset_mapper_scrolls_as_its_arguments_say() {
+        // Stage 0 LINEAR_OFFSET (0x0004_0000), stage 1 UV.
+        let args = b"UPerSec=0.5\r\nvpersec = -2\r\nUScale=2\r\n";
+        let s = UvScroll::of(0x0004_0000, args, 0).expect("stage 0 scrolls");
+        assert_eq!(s.per_ms, [0.5 * -0.001, -2.0 * -0.001]);
+        assert_eq!(s.scale, [2.0, 1.0]);
+        assert!(!s.clamp);
+        assert_eq!(UvScroll::of(0x0004_0000, args, 1), None);
+        // After 1 s: u = -0.5 wraps to 0.5, v = 2 wraps to 0.
+        let m = s.at(1000.0);
+        assert_eq!(m[..2], [2.0, 1.0]);
+        assert!((m[2] - 0.5).abs() < 1e-5 && m[3].abs() < 1e-5, "{m:?}");
+        // ClampFix holds the offset within the scale instead.
+        let c = UvScroll::of(0x0000_0400, b"UPerSec=-3\nClampFix=yes", 1).expect("stage 1");
+        assert!(c.clamp);
+        assert_eq!(c.at(1000.0)[2], 1.0);
+        // Unparsable values read as atof does.
+        assert_eq!(atof(b"1.5abc"), 1.5);
+        assert_eq!(atof(b"x"), 0.0);
     }
 
     #[test]

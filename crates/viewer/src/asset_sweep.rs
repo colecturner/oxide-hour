@@ -37,6 +37,9 @@
 //! key), name. A model's finding is listed once, however many templates
 //! share the model.
 
+mod media;
+mod w3d_chunks;
+
 use crate::models::{ModelLibrary, Shown, StateRef};
 use iron_dunes_data::thing::ThingFactory;
 use iron_dunes_formats::vfs::FileSystem;
@@ -539,7 +542,11 @@ pub fn sweep_ini(fs: &mut FileSystem) -> std::io::Result<IniRefs> {
 /// Everything, as tab-separated lines (the model sweep's lines first, as
 /// `kind<TAB>retail<TAB>-<TAB>-<TAB>name`), and a summary of the counts
 /// by kind and class.
-pub fn report(fs: &mut FileSystem, things: &ThingFactory) -> std::io::Result<(String, String)> {
+pub fn report(
+    fs: &mut FileSystem,
+    data: &mut iron_dunes_data::GameData,
+) -> std::io::Result<(String, String)> {
+    let things = &data.things;
     let mut lines = Vec::new();
     let models = crate::model_sweep::sweep(fs, things);
     let header = format!(
@@ -552,6 +559,8 @@ pub fn report(fs: &mut FileSystem, things: &ThingFactory) -> std::io::Result<(St
     }
     let mut findings = sweep_models(fs, things);
     findings.extend(sweep_ini(fs)?.findings());
+    findings.extend(media::sweep(fs, data)?);
+    findings.extend(w3d_chunks::sweep(fs)?);
     lines.extend(findings.iter().map(ToString::to_string));
     let mut counts: BTreeMap<(String, String), usize> = BTreeMap::new();
     for line in &lines {
@@ -573,8 +582,8 @@ pub fn report(fs: &mut FileSystem, things: &ThingFactory) -> std::io::Result<(St
 pub fn run(out: Option<&std::path::Path>) -> std::io::Result<()> {
     let paths = iron_dunes_tools::headless::InstallPaths::from_env()?;
     let mut fs = paths.open_file_system()?;
-    let data = iron_dunes_tools::headless::load_game_data(&mut fs)?;
-    let (lines, summary) = report(&mut fs, &data.things)?;
+    let mut data = iron_dunes_tools::headless::load_game_data(&mut fs)?;
+    let (lines, summary) = report(&mut fs, &mut data)?;
     match out {
         Some(path) => std::fs::write(path, lines)?,
         None => print!("{lines}"),
@@ -633,8 +642,8 @@ mod tests {
     }
 
     fn check(name: &str, fs: &mut FileSystem) {
-        let data = iron_dunes_tools::headless::load_game_data(fs).expect("the game data");
-        let (lines, summary) = report(fs, &data.things).expect("the sweep");
+        let mut data = iron_dunes_tools::headless::load_game_data(fs).expect("the game data");
+        let (lines, summary) = report(fs, &mut data).expect("the sweep");
         println!("{name}:\n{summary}");
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("src/asset_sweep")

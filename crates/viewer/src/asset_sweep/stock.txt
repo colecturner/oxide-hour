@@ -129,6 +129,92 @@ anim	retail	Scooter	CVSCTR_SKN	cvsctr_skl.cvsctr_stn (no file)
 anim	retail	Scooter	CVSCTR_SKN	cvsctr_skl.cvsctr_wal (no file)
 anim	retail	TechOilDerrick	ZBODERRICK_ENS	zboderrick_en.zboderrick_ens (not in its file)
 anim	retail	ValveStation	ZBVALVSTAT_G	zbvalvstat_g.zbvalvstat_dg (no file)
+audio-file	retail	AngryMobVoiceUpgradeArmTheMobCrowd	Sounds	iangupg.wav
+audio-file	retail	AvalancheTextureLoop	Decay	cavtlo3a.wav
+audio-file	retail	CarBomberDie	Sounds	vcardiea.wav
+audio-file	retail	CarBomberDie	Sounds	vcardieb.wav
+audio-file	retail	CarBomberDie	Sounds	vcardiec.wav
+audio-file	retail	CarDamagedMoveLoop	Sounds	gcardamai.wav
+audio-file	retail	Cin_USA_05_Test	Filename	USA05Test.mp3
+audio-file	retail	CivilianArabFemaleDie	Sounds	icifdif.wav
+audio-file	retail	CrateCash	Sounds	gcracash.wav
+audio-file	retail	DefaultMusicTrack	Filename	NoFilename
+audio-file	retail	DozerChinaVoiceClearMine	Sounds	vdocdlc.wav
+audio-file	retail	EvaChina_CashStolen	Filename	echcashs.wav
+audio-file	retail	EvaGLA_CashStolen	Filename	eglcashs.wav
+audio-file	retail	EvaGLA_FundsTransferred	Filename	egtrnfnd
+audio-file	retail	EvaGLA_VehicleStolen	Filename	eglvehst.wav
+audio-file	retail	EvaUSA_BaseDefensesOffLine	Filename	eusasoff.wav
+audio-file	retail	EvaUSA_CashStolen	Filename	euscashs.wav
+audio-file	retail	ExecuteDemoralize	Sounds	uconst1a.wav
+audio-file	retail	ExplosionGeneric	Sounds	gexp14a.wav
+audio-file	retail	ExplosionGeneric	Sounds	gexp14b.wav
+audio-file	retail	ExplosionGeneric	Sounds	gexp14c.wav
+audio-file	retail	ExplosionGeneric	Sounds	gexp14d.wav
+audio-file	retail	ExplosionGeneric	Sounds	gexp15a.wav
+audio-file	retail	FireStormLoop	Sounds	gstolo1b.wav
+audio-file	retail	FireStormLoop	Sounds	gstolo1c.wav
+audio-file	retail	GenericMachineGunFire	Sounds	iseaatta.wav
+audio-file	retail	GenericMachineGunFire	Sounds	iseaattb.wav
+audio-file	retail	HackerWeaponLoop	Attack	ihaco1a.wav
+audio-file	retail	HeroUSAChargeBeep	Sounds	iheubeep.wav
+audio-file	retail	HeroUSAChargePlace	Sounds	iheuchar.wav
+audio-file	retail	HeroUSATimeBombClick	Sounds	iheutima.wav
+audio-file	retail	HeroUSATimeBombClick	Sounds	iheutimb.wav
+audio-file	retail	HijackerVoiceAttack	Sounds	ihijtc.wav
+audio-file	retail	HumveeVoiceUnload	Sounds	vhumhunc.wav
+audio-file	retail	ListeningOutpostVoiceAttack	Sounds	vlisata.wav
+audio-file	retail	ListeningOutpostVoiceAttack	Sounds	vlisatb.wav
+audio-file	retail	ListeningOutpostVoiceAttack	Sounds	vlisatc.wav
+audio-file	retail	ListeningOutpostVoiceAttack	Sounds	vlisatd.wav
+audio-file	retail	ListeningOutpostVoiceAttack	Sounds	vlisate.wav
+audio-file	retail	MedicMoveStart	Sounds	vpristaa.wav
+audio-file	retail	MedicMoveStart	Sounds	vpristab.wav
+audio-file	retail	MedicMoveStart	Sounds	vpristac.wav
+audio-file	retail	MissionAccomplishedSound	Sounds	ucheer.wav
+audio-file	retail	NukeCannonVoiceUnDeploy	Sounds	vnuk2c.wav
+audio-file	retail	POWTruckUSAVoicePickup	Sounds	vvpoupib.wav
+audio-file	retail	QuadCannonVoiceCrush	Sounds	vquaacra.wav
+audio-file	retail	RangerVoiceClearBuilding	Sounds	irancl.wav
+audio-file	retail	RedGuardVoiceLaugh	Sounds	iredla.wav
+audio-file	retail	ScorpionTankVoiceAttackRocket	Sounds	vsco2b.wav
+audio-file	retail	Silence	Filename	NoFilename
+audio-file	retail	SupplyTruckVoiceSupply	Sounds	vsupspe.wav
+audio-file	retail	Taunts_GLABoss106	Filename	tglab106.wav
+audio-file	retail	Taunts_GLABoss107	Filename	tglab107.wav
+audio-file	retail	Taunts_GLABoss108	Filename	tglab108.wav
+audio-file	retail	Taunts_GLABoss109	Filename	tglab109.wav
+audio-file	retail	Taunts_GLABoss110	Filename	tglab110.wav
+audio-file	retail	Taunts_GLABoss111	Filename	tglab111.wav
+audio-file	retail	Taunts_GLABoss112	Filename	tglab112.wav
+audio-file	retail	Taunts_GLABoss113	Filename	tglab113.wav
+audio-file	retail	Taunts_GLABoss114	Filename	tglab114.wav
+audio-file	retail	Taunts_GLABoss115	Filename	tglab115.wav
+audio-file	retail	Taunts_GLABoss116	Filename	tglab116.wav
+audio-file	retail	Taunts_GLABoss117	Filename	tglab117.wav
+audio-file	retail	Taunts_GLABoss118	Filename	tglab118.wav
+audio-file	retail	Taunts_JarmenKell01	Filename	tJarmenKell01.wav
+audio-file	retail	UI_MenuGeneralMouseOver	Filename	ugensela.wav
+audio-file	retail	UnitDescriptXChina037	Filename	dxxoc037.wav
+audio-file	retail	WorkerVoiceGarrison	Sounds	iworga.wav
+audio-file	retail	WorkerVoiceRepair	Sounds	iworre.wav
+audio-file	retail	demo_Bomber01	Filename	DemoJuneBom01.wav
+audio-file	retail	demo_Bomber02	Filename	DemoJuneBom02.wav
+audio-file	retail	demo_Helix01	Filename	DemoJuneHel01.wav
+audio-file	retail	demo_Helix02	Filename	DemoJuneHel02.wav
+audio-file	retail	demo_Helix03	Filename	DemoJuneHel03.wav
+audio-file	retail	demo_Helix04	Filename	DemoJuneHel04.wav
+audio-file	retail	demo_Officer01	Filename	DemoJuneOff01.wav
+audio-file	retail	demo_Officer02	Filename	DemoJuneOff02.wav
+audio-file	retail	demo_Officer03	Filename	DemoJuneOff03.wav
+audio-file	retail	demo_Officer04	Filename	DemoJuneOff04.wav
+audio-file	retail	demo_Officer05	Filename	DemoJuneOff05.wav
+audio-file	retail	demo_Officer06	Filename	DemoJuneOff06.wav
+audio-file	retail	demo_Officer07	Filename	DemoJuneOff07.wav
+audio-file	retail	demo_Officer08	Filename	DemoJuneOff08.wav
+audio-file	retail	demo_Officer09	Filename	DemoJuneOff09.wav
+audio-file	retail	demo_Officer10	Filename	DemoJuneOff10.wav
+audio-file	retail	demo_Officer11	Filename	DemoJuneOff11.wav
 bone	retail	AirF_AmericaJetSpectreGunship1	AVSGUNSHIP_D1	muzzle
 bone	retail	AirF_AmericaJetSpectreGunship1	AVSGUNSHIP_D1	muzzlefx
 bone	retail	AirF_AmericaVehicleHellfireDrone	AVSCOUTDR	weapona
@@ -238,6 +324,105 @@ hide	retail	GLAVehicleBattleBusHighDef	UVBATTBUSHD	busup02
 hide	retail	Lazr_AmericaTankCrusader	AVLASERTNK	turretfx01
 hide	retail	Lazr_AmericaTankCrusader	AVLASERTNK_D	turretfx01
 hide	retail	Lazr_AmericaTankCrusader	AVLASERTNK_D1	turretfx01
+image	retail	Data\INI\mouse.ini	Image	SCCAttMov
+image	retail	Data\INI\mouse.ini	Image	SCCCashHack
+image	retail	Data\INI\mouse.ini	Image	SCCEnter
+image	retail	Data\INI\mouse.ini	Image	SCCExit
+image	retail	Data\INI\mouse.ini	Image	SCCFriendly
+image	retail	Data\INI\mouse.ini	Image	SCCHostile
+image	retail	Data\INI\mouse.ini	Image	SCCHostile2
+image	retail	Data\INI\mouse.ini	Image	SCCHostile3
+image	retail	Data\INI\mouse.ini	Image	SCCKnifeAttack
+image	retail	Data\INI\mouse.ini	Image	SCCMove
+image	retail	Data\INI\mouse.ini	Image	SCCNoAction
+image	retail	Data\INI\mouse.ini	Image	SCCNoBomb
+image	retail	Data\INI\mouse.ini	Image	SCCNoKnife
+image	retail	Data\INI\mouse.ini	Image	SCCPlaceBeacon
+image	retail	Data\INI\mouse.ini	Image	SCCPointer
+image	retail	Data\INI\mouse.ini	Image	SCCRallyPnt
+image	retail	Data\INI\mouse.ini	Image	SCCRemoteChg
+image	retail	Data\INI\mouse.ini	Image	SCCRepair
+image	retail	Data\INI\mouse.ini	Image	SCCResumeC
+image	retail	Data\INI\mouse.ini	Image	SCCSDIUplink
+image	retail	Data\INI\mouse.ini	Image	SCCScroll
+image	retail	Data\INI\mouse.ini	Image	SCCSelect
+image	retail	Data\INI\mouse.ini	Image	SCCSniper
+image	retail	Data\INI\mouse.ini	Image	SCCTNTAttack
+image	retail	Data\INI\mouse.ini	Image	SCCTimedChg
+image	retail	Data\INI\mouse.ini	Image	SCCWaypoint
+image-texture	retail	GeneralsChallengeMap	Texture	GeneralsChallengeMapInterface.tga
+image-texture	retail	InGameUIAmericaBaseSmall	Texture	COB2_BackgroundSM.tga
+image-texture	retail	InGameUIAmericaTopSmall	Texture	COB2_FrameSM.tga
+image-texture	retail	InGameUIChinaBaseSmall	Texture	China2_BackgroundSM.tga
+image-texture	retail	InGameUIChinaTop	Texture	China2_Frame.tga
+image-texture	retail	InGameUIChinaTopSmall	Texture	China2_FrameSM.tga
+image-texture	retail	InGameUIGLABaseSmall	Texture	GLA2_BackgroundSM.tga
+image-texture	retail	InGameUIGLATop	Texture	GLA2_Frame.tga
+image-texture	retail	InGameUIGLATopSmall	Texture	GLA2_FrameSM.tga
+image-texture	retail	MainMenuBlackBorder	Texture	MainMenuBlackBorder.tga
+image-texture	retail	Skirmish_Load	Texture	Skirmish_Load.tga
+image-texture	retail	USAMissionDemoLoadScreen	Texture	USAMissionDemoLoadScreen.tga
+map-load	port	Maps\woodcrest circle\woodcrest circle.map	expand	Zlib(5) decompression is not ported
+map-object	retail	Maps\chi01\chi01.map	-	Fountain01
+map-object	retail	Maps\chi02\chi02.map	-	Fountain01
+map-object	retail	Maps\chi02\chi02.map	-	Fountain02
+map-object	retail	Maps\chi04\chi04.map	-	Frosty
+map-object	retail	Maps\chi06\chi06.map	-	Fountain01
+map-object	retail	Maps\chi06\chi06.map	-	Fountain02
+map-object	retail	Maps\chifinal\chifinal.map	-	CINEGLATankScorpion
+map-object	retail	Maps\chifinal\chifinal.map	-	GLAPrison
+map-object	retail	Maps\cliff\cliff.map	-	CarBMW01
+map-object	retail	Maps\cliff\cliff.map	-	CarBMW02
+map-object	retail	Maps\cliff\cliff.map	-	CarBMW03
+map-object	retail	Maps\gla02\gla02.map	-	Fountain02
+map-object	retail	Maps\gla02\gla02.map	-	Fountain03
+map-object	retail	Maps\gla06\gla06.map	-	Fountain01
+map-object	retail	Maps\gla06\gla06.map	-	SimpleUrbanFixed
+map-object	retail	Maps\md_chi05_intro\md_chi05_intro.map	-	Fountain01
+map-object	retail	Maps\md_chi05_intro\md_chi05_intro.map	-	Fountain04
+map-object	retail	Maps\md_gla02_cine\md_gla02_cine.map	-	GC_Demo_GLAVehicleCombatBike
+map-object	retail	Maps\md_gla03_cine\md_gla03_cine.map	-	Fountain02
+map-object	retail	Maps\md_gla03_end\md_gla03_end.map	-	Fountain02
+map-object	retail	Maps\md_usa01_cine\md_usa01_cine.map	-	AmericaDetentionCamp
+map-object	retail	Maps\md_usa01_cine\md_usa01_cine.map	-	Frosty
+map-object	retail	Maps\md_usa03_cine\md_usa03_cine.map	-	Snowman
+map-object	retail	Maps\md_usa03_end\md_usa03_end.map	-	Snowman
+map-object	retail	Maps\md_usa03_intro\md_usa03_intro.map	-	Snowman
+map-object	retail	Maps\md_usa04_cine\md_usa04_cine.map	-	Fountain01
+map-object	retail	Maps\md_usa04_intro\md_usa04_intro.map	-	Fountain01
+map-object	retail	Maps\sand serpent\sand serpent.map	-	IndustrialWide
+map-object	retail	Maps\swissmp\swissmp.map	-	Fountain01
+map-object	retail	Maps\tournament island\tournament island.map	-	SimpleUrbanFixed
+map-object	retail	Maps\usa02\usa02.map	-	
+map-object	retail	Maps\usa02\usa02.map	-	Fountain01
+map-object	retail	Maps\usa02\usa02.map	-	Fountain02
+map-object	retail	Maps\usa04\usa04.map	-	Grav�lRoad
+map-object	retail	Maps\usa05\usa05.map	-	ThisIsNotAMosque
+map-object	retail	Maps\usa05_endsconflict\usa05_endsconflict.map	-	Fountain01
+map-object	retail	Maps\usa05_endsconflict_intro\usa05_endsconflict_intro.map	-	Fountain01
+map-object	retail	Maps\usa05_endsconflict_intro\usa05_endsconflict_intro.map	-	Fountain04
+map-object	retail	Maps\usa05_endsconflict_intro_n\usa05_endsconflict_intro_n.map	-	Fountain01
+map-object	retail	Maps\usa05_endsconflict_intro_n\usa05_endsconflict_intro_n.map	-	Fountain04
+map-object	retail	Maps\usa07-taskforces\usa07-taskforces.map	-	Snowman
+map-object	retail	Maps\usa07\usa07.map	-	Snowman
+map-object	retail	Maps\usa08\usa08.map	-	Fountain01
+map-terrain	retail	Maps\armored fury\armored fury.map	no type	CliffLargeType5
+map-terrain	retail	Maps\armored fury\armored fury.map	no type	RocksType5b
+map-terrain	retail	Maps\chi01\chi01.map	no type	DirtMediumType6
+map-terrain	retail	Maps\chi01\chi01.map	no type	RocksType5b
+map-terrain	retail	Maps\chi03\chi03.map	no type	CliffLargeType5
+map-terrain	retail	Maps\chi07\chi07.map	no type	DirtMediumType6
+map-terrain	retail	Maps\chifinal\chifinal.map	no type	DirtMediumType6
+map-terrain	retail	Maps\usa07\usa07.map	no type	DirtMediumType6
+particle-drawable	retail	CarCrushGlassDebris	ParticleName	GlassShard01
+particle-texture	retail	GPSMicrowaveScambler	ParticleName	SMUDGE.tga
+particle-texture	retail	JetExplosionTrail	ParticleName	EXDots.tga
+particle-texture	retail	LandingZoneSmoke	ParticleName	EXRedSmokePuff.tga
+particle-texture	retail	MicrowaveEmitter	ParticleName	SMUDGE.tga
+particle-texture	retail	SatelliteHackI	ParticleName	EXSateliteHack1.tga
+particle-texture	retail	SatelliteHackII	ParticleName	EXSateliteHack1.tga
+particle-texture	retail	ThunderBoltMicroRange	ParticleName	EXthunderWave.tga
+particle-texture	retail	ThunderBoltRadarRange	ParticleName	EXthunderRadar.tga
 psys	retail	Data\INI\fxlist.ini	Name	BattleMasterTransitionDebrisSmall
 psys	retail	Data\INI\fxlist.ini	Name	BlackFireFieldSmall
 psys	retail	Data\INI\fxlist.ini	Name	BuggyTurretExplosion
@@ -1638,3 +1823,7 @@ psys-bone	retail	Tank_ChinaCommandCenter	NBCONYARDT_ES	fire07
 psys-bone	retail	Tank_ChinaCommandCenter	NBCONYARDT_ES	smoke01
 psys-bone	retail	Tank_ChinaCommandCenter	NBCONYARDT_ES	smoke02
 psys-bone	retail	Tank_ChinaCommandCenter	NBCONYARDT_ES	smoke03
+road-texture	retail	ConcreteWide	TextureReallyDamaged	CBWBrdgeSt_.tga
+road-texture	retail	StreetHoleCover	Texture	TRStrtHoleCvr.tga
+w3d-chunk	port	Art\W3D\abarfrccmd.w3d	texture	W3D_CHUNK_TEXTURE_INFO in 29 files
+w3d-mapper	port	Art\W3D\exempsphere.w3d	stage0 mapper	GRID in 1 files

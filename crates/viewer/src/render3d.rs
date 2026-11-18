@@ -4,7 +4,7 @@
 //! `W3DView` sets it up.
 
 use crate::models::{
-    Blend, House, Mapping, Model, ModelInstance, Rows, TextureData, MODEL_VERTEX_FLOATS,
+    Blend, House, Mapping, Model, ModelInstance, Rows, TextureData, UvScroll, MODEL_VERTEX_FLOATS,
 };
 use crate::particles::{Shader as ParticleShader, Sprite};
 use crate::terrain3d::{Atlas, Mesh, NoiseTexture, NO_TILE, VERTEX_BYTES};
@@ -322,6 +322,10 @@ struct PartParams {
     emissive: vec4<f32>,
     // The second stage's `DETAILCOLOR_*` and `DETAILALPHA_*` (0: none).
     detail: vec4<f32>,
+    // Each stage's texture matrix (a linear offset mapper's): the
+    // coordinates' scale, then their offset.
+    uv0: vec4<f32>,
+    uv1: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> g: ModelGlobals;
 // Every drawn bone's bone-to-world rows, three vec4s each.
@@ -374,7 +378,7 @@ fn model_vs(
     out.clip = g.view_proj * vec4<f32>(world, 1.0);
     out.colour = colour;
     out.normal = vec3<f32>(dot(r0.xyz, normal), dot(r1.xyz, normal), dot(r2.xyz, normal));
-    out.uv = uv;
+    out.uv = uv * part.uv0.xy + part.uv0.zw;
     if (part.mode.z > 0.5) {
         // The mappers' texture matrix: camera space x and y scaled by a
         // half and moved by a half, of the reflection vector
@@ -391,7 +395,7 @@ fn model_vs(
     out.world = world;
     out.opacity = opacity;
     out.heat = heat;
-    out.detail_uv = detail_uv;
+    out.detail_uv = detail_uv * part.uv1.xy + part.uv1.zw;
     out.ambient = ambient;
     out.sources = u32(sources + 0.5);
     out.tint = tint;
@@ -692,7 +696,13 @@ const MODEL_INSTANCE_BYTES: u64 = 9 * 4;
 /// Three rows of four floats.
 const BONE_BYTES: u64 = 3 * 16;
 const MODEL_GLOBALS_BYTES: u64 = 256;
-const PART_PARAMS_BYTES: u64 = 48;
+const PART_PARAMS_BYTES: u64 = 80;
+/// Where a part's texture matrices start in its params: stage 0's scale
+/// and offset, then stage 1's.
+const PART_UV_OFFSET: u64 = 48;
+/// `TheW3DFrameLengthInMsec`: `W3DDisplay::draw` moves the sync time on
+/// by this each frame it draws, one a logic frame.
+const SYNC_MS_PER_FRAME: f64 = 33.0;
 
 /// The lights a map shines on its objects: ambient, then each light's
 /// direction towards it and diffuse colour.
@@ -721,6 +731,10 @@ impl Default for ObjectLights {
 }
 
 struct GpuPart {
+    /// Its `PartParams`, whose texture matrices a scrolling part
+    /// rewrites each draw.
+    params: wgpu::Buffer,
+    scroll: [Option<UvScroll>; 2],
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
     index_count: u32,
@@ -809,6 +823,8 @@ pub struct Renderer {
     /// `TerrainShader2Stage::updateNoise1`'s `m_xOffset`, `m_yOffset`.
     /// The logic frame drawn, which times the terrain's cloud scroll.
     logic_frame: u32,
+    /// The parts with a linear offset mapper, by model and part.
+    scrolling: Vec<(u32, usize)>,
     terrain_pipeline: wgpu::RenderPipeline,
     box_pipeline: wgpu::RenderPipeline,
     /// [`Renderer::set_boxes_with_top`]'s second part.
@@ -2071,6 +2087,7 @@ impl Renderer {
             cloud_sampler,
             light_map_sampler,
             logic_frame: 0,
+            scrolling: Vec::new(),
             terrain_pipeline,
             box_pipeline,
             box_top_pipeline,
@@ -2964,6 +2981,7 @@ impl Renderer {
 
     /// Uploads a model's parts; its textures go first.
     pub fn add_model(&mut self, id: u32, model: &Model) {
+        self.scrolling.retain(|&(m, _)| m != id);
         let mut parts = Vec::with_capacity(model.parts.len());
         for part in &model.parts {
             let vertex_bytes: Vec<u8> =
@@ -2991,11 +3009,16 @@ impl Renderer {
                 0.0,
                 0.0,
             ]
-            .iter()
-            .flat_map(|v| v.to_le_bytes())
+            .into_iter()
+            .chain(uv_matrices(&part.scroll, 0.0))
+            .flat_map(f32::to_le_bytes)
             .collect();
             debug_assert_eq!(params.len() as u64, PART_PARAMS_BYTES);
-            let params = self.buffer("part params", &params, wgpu::BufferUsages::UNIFORM);
+            let params = self.buffer(
+                "part params",
+                &params,
+                wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            );
             let view = part
                 .texture
                 .and_then(|t| self.textures.get(t as usize))
@@ -3028,7 +3051,12 @@ impl Renderer {
                     },
                 ],
             });
+            if part.scroll.iter().any(Option::is_some) {
+                self.scrolling.push((id, parts.len()));
+            }
             parts.push(GpuPart {
+                params: params.clone(),
+                scroll: part.scroll,
                 vertices: self.buffer("model vertices", &vertex_bytes, wgpu::BufferUsages::VERTEX),
                 indices: self.buffer("model indices", &index_bytes, wgpu::BufferUsages::INDEX),
                 index_count: part.indices.len() as u32,
@@ -3252,6 +3280,23 @@ impl Renderer {
     }
 
     fn encode(&self, target: &wgpu::TextureView, view_proj: &[f32; 16]) -> wgpu::CommandBuffer {
+        // `Calculate_Texture_Matrix` of each linear offset mapper at the
+        // sync time of the logic frame drawn.
+        let sync_ms = f64::from(self.logic_frame) * SYNC_MS_PER_FRAME;
+        for &(model, index) in &self.scrolling {
+            if let Some(Some(part)) = self
+                .models
+                .get(model as usize)
+                .map(|m| m.as_ref().and_then(|p| p.get(index)))
+            {
+                let bytes: Vec<u8> = uv_matrices(&part.scroll, sync_ms)
+                    .into_iter()
+                    .flat_map(f32::to_le_bytes)
+                    .collect();
+                self.queue
+                    .write_buffer(&part.params, PART_UV_OFFSET, &bytes);
+            }
+        }
         let mut model_globals = Vec::with_capacity(MODEL_GLOBALS_BYTES as usize);
         let l = &self.object_lights;
         let mut floats: Vec<f32> = view_proj.to_vec();
@@ -3657,6 +3702,13 @@ pub fn perspective(horizontal_fov: f32, aspect: f32, near: f32, far: f32) -> [f3
         a * near,
         0.0,
     ]
+}
+
+/// A part's two texture matrices (scale, then offset) at `ms` of sync
+/// time: identity for a stage with no linear offset mapper.
+fn uv_matrices(scroll: &[Option<UvScroll>; 2], ms: f64) -> [f32; 8] {
+    let [a, b] = scroll.map(|s| s.map_or([1.0, 1.0, 0.0, 0.0], |s| s.at(ms)));
+    [a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3]]
 }
 
 /// TerrainShader's cloud offsets after `frame` logic frames: (-0.02, -0.03)

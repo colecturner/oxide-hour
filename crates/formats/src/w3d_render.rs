@@ -33,6 +33,8 @@ pub const W3D_CHUNK_VERTEX_MATERIALS: u32 = 0x2a;
 pub const W3D_CHUNK_VERTEX_MATERIAL: u32 = 0x2b;
 pub const W3D_CHUNK_VERTEX_MATERIAL_NAME: u32 = 0x2c;
 pub const W3D_CHUNK_VERTEX_MATERIAL_INFO: u32 = 0x2d;
+pub const W3D_CHUNK_VERTEX_MAPPER_ARGS0: u32 = 0x2e;
+pub const W3D_CHUNK_VERTEX_MAPPER_ARGS1: u32 = 0x2f;
 pub const W3D_CHUNK_TEXTURES: u32 = 0x30;
 pub const W3D_CHUNK_TEXTURE: u32 = 0x31;
 pub const W3D_CHUNK_TEXTURE_NAME: u32 = 0x32;
@@ -136,6 +138,9 @@ pub struct VertexMaterial {
     pub shininess: f32,
     pub opacity: f32,
     pub translucency: f32,
+    /// `W3D_CHUNK_VERTEX_MAPPER_ARGS0` and `ARGS1`: each stage's mapper
+    /// arguments, INI lines (`UPerSec=0.5`) read as the `[Args]` section.
+    pub mapper_args: [Vec<u8>; 2],
 }
 
 impl Default for VertexMaterial {
@@ -151,6 +156,7 @@ impl Default for VertexMaterial {
             shininess: 1.0,
             opacity: 1.0,
             translucency: 0.0,
+            mapper_args: [Vec::new(), Vec::new()],
         }
     }
 }
@@ -325,6 +331,8 @@ fn read_vertex_material(data: &[u8]) -> io::Result<VertexMaterial> {
                 material.opacity = r.f32()?;
                 material.translucency = r.f32()?;
             }
+            W3D_CHUNK_VERTEX_MAPPER_ARGS0 => material.mapper_args[0] = string(chunk.data),
+            W3D_CHUNK_VERTEX_MAPPER_ARGS1 => material.mapper_args[1] = string(chunk.data),
             _ => {}
         }
     }

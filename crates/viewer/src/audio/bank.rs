@@ -32,7 +32,7 @@ pub const AP_CRITICAL: usize = 4;
 const LANGUAGE: &[u8] = b"English";
 
 /// The INI files `AudioManager::init` loads, in order.
-const AUDIO_INIS: [&[u8]; 10] = [
+pub(crate) const AUDIO_INIS: [&[u8]; 10] = [
     b"Data\\INI\\AudioSettings.ini",
     b"Data\\INI\\Default\\Music.ini",
     b"Data\\INI\\Music.ini",
@@ -229,20 +229,7 @@ impl Bank {
 
     /// `generateFilenamePrefix`.
     fn prefix(&self, sound_type: AudioType, localized: bool) -> Vec<u8> {
-        let s = &self.events.settings;
-        let mut out = s.audio_root.clone();
-        out.push(b'\\');
-        out.extend_from_slice(match sound_type {
-            AudioType::Music => &s.music_folder,
-            AudioType::Streaming => &s.streaming_folder,
-            AudioType::SoundEffect => &s.sounds_folder,
-        });
-        out.push(b'\\');
-        if localized {
-            out.extend_from_slice(LANGUAGE);
-            out.push(b'\\');
-        }
-        out
+        filename_prefix(&self.events.settings, sound_type, localized)
     }
 
     /// `generateFilenamePrefix + name + generateFilenameExtension`, then
@@ -429,6 +416,28 @@ impl Bank {
             streaming: info.sound_type == AudioType::Streaming,
         })
     }
+}
+
+/// `generateFilenamePrefix`: `AudioRoot\Folder\`, with the language's
+/// folder after it when `localized`.
+pub(crate) fn filename_prefix(
+    s: &iron_dunes_data::audio::AudioSettings,
+    sound_type: AudioType,
+    localized: bool,
+) -> Vec<u8> {
+    let mut out = s.audio_root.clone();
+    out.push(b'\\');
+    out.extend_from_slice(match sound_type {
+        AudioType::Music => &s.music_folder,
+        AudioType::Streaming => &s.streaming_folder,
+        AudioType::SoundEffect => &s.sounds_folder,
+    });
+    out.push(b'\\');
+    if localized {
+        out.extend_from_slice(LANGUAGE);
+        out.push(b'\\');
+    }
+    out
 }
 
 /// Decodes a WAVE file, or an MP3 when it is not RIFF.

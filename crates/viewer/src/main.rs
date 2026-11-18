@@ -263,7 +263,11 @@ Headless: for every object template of the profile, every condition and
 transition state of its draw modules, lists what does not resolve: models,
 HLod sub-objects, material passes, textures, animations, public bones,
 ParticleSysBone bones and HideSubObject/ShowSubObject names; and every
-particle system and FX list an INI file names that none defines. Each
+particle system and FX list an INI file names that none defines. It also
+decodes every texture and terrain texture and every audio event's files,
+checks particle, mapped image, road and map references (each map's
+objects and terrain), and lists the W3D chunks and texture mappers the
+port's drawing drops. Each
 line is kind, class (retail: retail fails alike; case: retail fails, the
 port's case-blind particle lookup does not; port: a port bug), where,
 owner and name, tab separated, to OUT or standard output; counts by kind
