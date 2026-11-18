@@ -3587,7 +3587,8 @@ pub(crate) fn execute_action(
             Ok(())
         }
         action::PLAYER_SET_RANKLEVELLIMIT => {
-            list.rank_level_limit = p[0].int;
+            // `GameLogic::setRankLevelLimit` keeps the limit at 1 or more.
+            list.rank_level_limit = p[0].int.max(1);
             Ok(())
         }
         action::PLAYER_SET_RANKLEVEL | action::PLAYER_ADD_RANKLEVEL => {

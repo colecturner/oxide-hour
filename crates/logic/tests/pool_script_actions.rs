@@ -385,3 +385,27 @@ fn team_guard_for_framecount_idles_every_member_and_holds_the_team_timer() {
         );
     });
 }
+
+/// `MAP_SET_RANK_LEVEL_LIMIT` goes through `GameLogic::setRankLevelLimit`,
+/// which raises a limit below 1 to 1, so a kill on MD_ShellMap is capped at
+/// rank 1's skill points (0) rather than uncapped.
+#[test]
+fn a_rank_level_limit_below_one_is_one() {
+    with_game(
+        |_| ScriptList {
+            scripts: vec![script(
+                b"Limit",
+                true,
+                vec![then(
+                    action::PLAYER_SET_RANKLEVELLIMIT,
+                    vec![int_parameter(0)],
+                )],
+            )],
+            groups: Vec::new(),
+        },
+        |list, ctx| {
+            update_objects(list, ctx).unwrap();
+            assert_eq!(list.rank_level_limit, 1);
+        },
+    );
+}
