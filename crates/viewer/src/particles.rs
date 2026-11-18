@@ -164,6 +164,9 @@ pub struct Template {
     used: bool,
 }
 
+/// `PARTICLE_PRIORITY_LOWEST`, `WEAPON_EXPLOSION`'s index.
+const PRIORITY_LOWEST: usize = 1;
+
 const SHADER_NAMES: [&str; 5] = ["NONE", "ADDITIVE", "ALPHA", "ALPHA_TEST", "MULTIPLY"];
 const KIND_NAMES: [&str; 6] = [
     "NONE",
@@ -371,8 +374,14 @@ pub fn parse_templates(bytes: &[u8], out: &mut Vec<Template>) {
         let rest: Vec<&str> = words.collect();
         match (&mut current, first) {
             (None, "ParticleSystem") => {
+                // `ParticleSystemInfo::ParticleSystemInfo`: a template with
+                // no `Priority` line is `PARTICLE_PRIORITY_LOWEST`
+                // (`WEAPON_EXPLOSION`), not `NONE`, which the minimum
+                // priority would never let make a particle (ShockWave's
+                // TankStruckERASmoke and TankStruckERAparks).
                 current = Some(Template {
                     name: rest.first().copied().unwrap_or("").as_bytes().to_vec(),
+                    priority: PRIORITY_LOWEST,
                     ..Template::default()
                 });
             }
@@ -1680,6 +1689,24 @@ End\r
         assert_eq!(r.blend, crate::render3d::DecalBlend::Additive);
         // The oldest particle comes first: it has drifted furthest.
         assert!(r.points[0][2] > r.points[r.points.len() - 1][2]);
+    }
+
+    /// A template with no `Priority` line is `PARTICLE_PRIORITY_LOWEST`
+    /// (`ParticleSystemInfo::ParticleSystemInfo`), so the minimum priority
+    /// lets it make particles: ShockWave's TankStruckERASmoke and
+    /// TankStruckERAparks, which an upgraded tank's damage FX plays.
+    #[test]
+    fn a_template_without_a_priority_is_the_lowest_and_makes_particles() {
+        let unset = String::from_utf8_lossy(INI).replace("  Priority = WEAPON_EXPLOSION\r\n", "");
+        assert!(!unset.contains("Priority"));
+        let mut templates = Vec::new();
+        parse_templates(unset.as_bytes(), &mut templates);
+        assert_eq!(templates[0].priority, 1);
+        let mut systems = ParticleSystems::new(templates);
+        let id = systems.create(0);
+        systems.set_position(id, [0.0; 3]);
+        systems.update(&|_: u32| None, &|_: f32, _: f32| 0.0);
+        assert_eq!(systems.particle_count(), 3);
     }
 
     /// `NukeShockwave` fades in from zero alpha over 40 frames: 0.015 after
