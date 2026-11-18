@@ -1599,7 +1599,8 @@ pub fn ai_attack_position(
     max_shots: i32,
     source: CommandSource,
 ) -> io::Result<()> {
-    if list.objects[object].effectively_dead {
+    // `aiDoCommand`'s gate, after the overrides' own early work.
+    if super::hunt::refuses_command(list, ctx, object, module, source) {
         return Ok(());
     }
     // `aiAttackPosition` goes through `aiDoCommand`, whose subclasses come

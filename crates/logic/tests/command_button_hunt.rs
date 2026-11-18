@@ -1364,3 +1364,74 @@ fn a_sleeping_computer_unit_ignores_a_hunt() {
         assert!(hunting(list, human_asleep));
     });
 }
+
+type Order = fn(&mut ObjectList, &mut NewObjectContext<'_>, usize, usize) -> std::io::Result<()>;
+
+#[test]
+fn a_sleeping_computer_unit_ignores_a_guard_and_a_position_attack() {
+    with_game(|list, ctx, _human, computer, _neutral| {
+        let team = ctx.players.players[computer].default_team.unwrap();
+        let asleep = spawn(list, ctx, b"Hunter", team, [300.0, 300.0, 0.0]);
+        let awake = spawn(list, ctx, b"Hunter", team, [400.0, 300.0, 0.0]);
+        partition::update(list, ctx).unwrap();
+        let ai_module = |list: &ObjectList, object: usize| {
+            list.objects[object]
+                .modules
+                .iter()
+                .rposition(|m| matches!(m.state, ModuleState::Ai(_)))
+                .expect("an AI module")
+        };
+        let module = ai_module(list, asleep);
+        let ModuleState::Ai(state) = &mut list.objects[asleep].modules[module].state else {
+            unreachable!("an AI module");
+        };
+        state.attitude = -2; // `AI_SLEEP`.
+        let machine = |list: &ObjectList, object: usize| {
+            format!(
+                "{:?}",
+                ai_state(list, object).machine.as_ref().map(|m| &m.state)
+            )
+        };
+        // `aiGuard` and `aiAttackPosition` go through `aiDoCommand`, whose
+        // `isAllowedToRespondToAiCommands` refuses a computer player's
+        // sleeping unit.
+        let orders: [Order; 2] = [
+            |list, ctx, object, module| {
+                iron_dunes_logic::ai::guard::ai_guard(
+                    list,
+                    ctx,
+                    object,
+                    module,
+                    iron_dunes_logic::module::GuardTarget::Position([350.0, 600.0, 0.0]),
+                    iron_dunes_logic::module::GuardMode::Normal,
+                    CommandSource::Script,
+                )
+            },
+            |list, ctx, object, module| {
+                iron_dunes_logic::ai::chase::ai_attack_position(
+                    list,
+                    ctx,
+                    object,
+                    module,
+                    [350.0, 600.0, 0.0],
+                    -1,
+                    CommandSource::Script,
+                )
+            },
+        ];
+        for order in orders {
+            let asleep_before = machine(list, asleep);
+            let awake_before = machine(list, awake);
+            for object in [asleep, awake] {
+                let module = ai_module(list, object);
+                order(list, ctx, object, module).unwrap();
+            }
+            assert_eq!(machine(list, asleep), asleep_before);
+            assert_eq!(
+                ai_state(list, asleep).last_command_source,
+                CommandSource::Ai
+            );
+            assert_ne!(machine(list, awake), awake_before);
+        }
+    });
+}

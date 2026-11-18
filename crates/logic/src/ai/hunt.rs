@@ -102,7 +102,7 @@ fn is_mobile(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> bo
 /// builds (`AssaultTransportAIUpdate.cpp:84-115`, `JetAIUpdate.cpp:2577`,
 /// `ChinookAIUpdate.cpp:1292`, `DozerAIUpdate.cpp:2449`,
 /// `WorkerAIUpdate.cpp:1047`).
-fn refuses_command(
+pub(super) fn refuses_command(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,
