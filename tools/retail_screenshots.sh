@@ -85,7 +85,13 @@
 #                          IRON_DUNES_PARTICLE_COUNTS=2 prints the
 #                          viewer's; with PPOS=P, also "Pos F: name x y z
 #                          size r g b" (bits in hex) for each particle
-#                          of priority P on the PDUMP frames
+#                          of priority P on the PDUMP frames;
+#                          PPOS_OFFS="0x.. 0x.." prints those dwords of
+#                          the Particle in their place (1.04's layout:
+#                          m_lifetimeLeft +0x13c, m_createTimestamp
+#                          +0x140, m_alpha +0x144, m_alphaRate +0x148,
+#                          m_color +0x150, m_colorRate +0x15c), beside
+#                          the viewer's IRON_DUNES_PARTICLE_STATE lines
 #   SCORCHES               1: on each shot frame, log the terrain's scorch
 #                          marks ("Scorch F: L x y radius type", L 0 for
 #                          the dynamic list and 1 for the static one, the
@@ -250,12 +256,17 @@ PY
       # PPOS=P: also "Pos F: name x y z size r g b" (the floats' bits
       # in hex) for each particle of priority list P: Particle's
       # ParticleInfo follows the two vtables, m_pos at +0x14, m_size +0x40,
-      # and m_color +0x150 (m_colorRate follows at +0x15c).
+      # and m_color +0x150 (m_colorRate follows at +0x15c: in 1.04 the
+      # fields from m_lifetimeLeft on sit 12 bytes before EA's source).
       echo "    mov esi, [ebx+$((PPOS * 4 + 0xc))]"
       echo "q1:"
       echo "    test esi, esi"
       echo "    je rdone"
-      for o in 0x158 0x154 0x150 0x40 0x1c 0x18 0x14; do
+      # PPOS_OFFS lists the dwords to print, in order (default: position,
+      # size and m_color).
+      offs=(${PPOS_OFFS:-0x14 0x18 0x1c 0x40 0x150 0x154 0x158})
+      for ((k = ${#offs[@]} - 1; k >= 0; k--)); do
+        o=${offs[k]}
         echo "    push dword ptr [esi+$o]"
       done
       echo "    mov edx, [esi+0x128]"
@@ -273,7 +284,7 @@ PY
       echo "    push OFFSET posfmt"
       echo "    mov eax, 0x8c8550"
       echo "    call eax"
-      echo "    add esp, 40"
+      echo "    add esp, $(( (${#offs[@]} + 3) * 4 ))"
       echo "    mov esi, [esi+0x120]"
       echo "    jmp q1"
     fi
@@ -385,7 +396,8 @@ PY
     echo "runfmt:"
     echo "    .asciz \"Run %d: %d %s %d\\n\""
     echo "posfmt:"
-    echo "    .asciz \"Pos %d: %s %08x %08x %08x %08x %08x %08x %08x\\n\""
+    offs=(${PPOS_OFFS:-0x14 0x18 0x1c 0x40 0x150 0x154 0x158})
+    echo "    .asciz \"Pos %d: %s$(printf ' %%08x%.0s' "${offs[@]}")\\n\""
     echo "noname:"
     echo "    .asciz \"?\""
   fi

@@ -875,6 +875,44 @@ impl ParticleSystems {
         all.into_iter().map(|(_, p)| p).collect()
     }
 
+    /// Each particle of priority `priority`, oldest first, as one line of
+    /// its life and colour state: lifetime left, creation frame, alpha,
+    /// alpha rate, colour, colour rate and size rate
+    /// (`IRON_DUNES_PARTICLE_STATE`, beside `retail_screenshots.sh`'s
+    /// `PPOS_OFFS` dump).
+    pub fn priority_particle_states(&self, priority: usize) -> Vec<String> {
+        let mut all: Vec<(u64, String)> = self
+            .systems
+            .values()
+            .filter(|s| self.templates[s.template].priority == priority)
+            .flat_map(|s| {
+                let name = String::from_utf8_lossy(&self.templates[s.template].name).into_owned();
+                s.particles.iter().map(move |p| {
+                    (
+                        p.seq,
+                        format!(
+                            "{name} left {} created {} alpha {} {} colour {} {} {} rate {} {} {} size {} {}",
+                            p.lifetime_left,
+                            p.created,
+                            p.alpha,
+                            p.alpha_rate,
+                            p.colour[0],
+                            p.colour[1],
+                            p.colour[2],
+                            p.colour_rate[0],
+                            p.colour_rate[1],
+                            p.colour_rate[2],
+                            p.size,
+                            p.size_rate
+                        ),
+                    )
+                })
+            })
+            .collect();
+        all.sort_unstable_by_key(|p| p.0);
+        all.into_iter().map(|(_, p)| p).collect()
+    }
+
     /// Looks up the textures of the templates used since the last call.
     pub fn resolve_textures(&mut self, texture: &mut dyn FnMut(&[u8]) -> Option<u32>) {
         for (t, slot) in self.templates.iter().zip(&mut self.textures) {

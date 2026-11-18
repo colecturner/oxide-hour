@@ -1716,6 +1716,11 @@ impl Effects {
                             v[2]
                         );
                     }
+                    if std::env::var_os("IRON_DUNES_PARTICLE_STATE").is_some() {
+                        for line in self.particles.priority_particle_states(pr) {
+                            eprintln!("State {}: {line}", ctx.frame);
+                        }
+                    }
                     // `tools/retail_screenshots.sh`'s SCORCHES lines.
                     for s in &self.scorches.marks {
                         eprintln!(
