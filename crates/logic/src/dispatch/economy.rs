@@ -179,7 +179,7 @@ fn kind_of_mask(name: &str) -> u128 {
 
 /// `VictoryConditions::hasSinglePlayerBeenDefeated`, in the same order as
 /// `frame.rs` (which is private to that module).
-fn has_single_player_been_defeated(
+pub(crate) fn has_single_player_been_defeated(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     player: usize,

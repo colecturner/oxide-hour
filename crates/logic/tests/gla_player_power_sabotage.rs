@@ -404,3 +404,61 @@ fn supply_source_attacks_scan_on_the_ten_frame_cadence() {
         );
     });
 }
+
+/// The client's sounds of a brownout and its end: `setDisabledUntil` and
+/// `clearDisabled` sound a structure's disabling and reenabling at its
+/// position, and `disableRadar` / `enableRadar` the radar going offline
+/// and online for the player (`okToPlayRadarEdgeSound`: past frame 0).
+#[test]
+fn a_brownout_sounds_the_buildings_and_the_radar() {
+    use iron_dunes_logic::fx_events::FxEvent;
+    with_game(|list, ctx| {
+        ctx.frame = 100;
+        let fence = new_thing(list, ctx, b"PowerFence");
+        let at = list.objects[fence].position;
+        let player = 1;
+        ctx.players.players[player].add_radar(false);
+        list.fx_events.clear();
+        Player::on_power_brown_out_change(list, ctx, player, true);
+        let sounds: Vec<_> = list
+            .fx_events
+            .iter()
+            .filter(|e| matches!(e, FxEvent::MiscSoundAt { .. }))
+            .cloned()
+            .collect();
+        assert_eq!(
+            sounds,
+            [
+                FxEvent::MiscSoundAt {
+                    field: "RadarNotifyOfflineSound",
+                    position: None,
+                    player: Some(player),
+                },
+                FxEvent::MiscSoundAt {
+                    field: "BuildingDisabled",
+                    position: Some(at),
+                    player: None,
+                },
+            ]
+        );
+        // Already disabled by a power type: no second sound.
+        list.fx_events.clear();
+        Player::on_power_brown_out_change(list, ctx, player, true);
+        assert!(!list
+            .fx_events
+            .iter()
+            .any(|e| matches!(e, FxEvent::MiscSoundAt { .. })));
+
+        list.fx_events.clear();
+        Player::on_power_brown_out_change(list, ctx, player, false);
+        let sounds: Vec<_> = list
+            .fx_events
+            .iter()
+            .filter_map(|e| match e {
+                FxEvent::MiscSoundAt { field, .. } => Some(*field),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(sounds, ["RadarNotifyOnlineSound", "BuildingReenabled"]);
+    });
+}

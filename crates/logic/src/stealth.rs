@@ -681,6 +681,25 @@ pub(crate) fn update_detector(
         }
         if let Some((module, stealth)) = stealth_of(list, ctx, other) {
             found_someone = true;
+            // Newly revealed: each side's client feedback
+            // (`StealthDetectorUpdate.cpp:222-302`).
+            let them = &list.objects[other];
+            if them.status & OBJECT_STATUS_DETECTED == 0 {
+                let thing = &ctx.things.templates[them.template];
+                let mine_like = ["MINE", "BOOBY_TRAP", "DEMOTRAP"]
+                    .iter()
+                    .any(|&k| is_kind_of(thing, k));
+                let event = crate::fx_events::FxEvent::StealthRevealed {
+                    target: them.id,
+                    position: them.position,
+                    detector_player: mine,
+                    target_player: controlling_player(list, ctx, other),
+                    mine_like,
+                    enemy_eva: stealth.enemy_detection_eva_event,
+                    own_eva: stealth.own_detection_eva_event,
+                };
+                list.fx_events.push(event);
+            }
             mark_as_detected(list, ctx, other, module, stealth, data.update_rate + 1)?;
         } else if is_garrisonable(list, ctx, other) {
             let riders = list.riders_of(other);

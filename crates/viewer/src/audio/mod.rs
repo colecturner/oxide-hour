@@ -691,6 +691,15 @@ impl AudioEngine {
             .observe(list, ctx, self.damage_fxs.as_ref(), audible);
         if let Some(local) = self.local {
             self.view = Some(filter::View::from_logic(local, list, ctx));
+            // `FXList::doFXPos` / `doFXObj`: a list the local player
+            // cannot see plays none of its sounds.
+            sounds.triggers.retain(|t| match t.gate {
+                events::FxGate::None => true,
+                events::FxGate::Pos => self.is_clear(t.at),
+                events::FxGate::Obj(id) => list
+                    .find(id)
+                    .is_none_or(|i| !crate::fog::fogged_or_worse(list, ctx, i, Some(local))),
+            });
             let misc = &self.bank.events.misc;
             let notices = self
                 .eva_watch
@@ -781,6 +790,15 @@ impl AudioEngine {
                 started += 1;
             }
         }
+        // `setPosition` or `setPlayerIndex`, then `addAudioEvent`.
+        for &(field, at, player) in &sounds.misc_at {
+            let Some(event) = self.bank.events.misc.sound(field).map(<[u8]>::to_vec) else {
+                continue;
+            };
+            if !event.is_empty() && self.play_owned(&event, at, None, player) != 0 {
+                started += 1;
+            }
+        }
         // `StealthDetectorUpdate`'s ping: only for a local player the
         // detector is not shrouded for (its cell, standing in for
         // `getShroudedStatus <= OBJECTSHROUD_PARTIAL_CLEAR`) and, while it
@@ -851,7 +869,7 @@ impl AudioEngine {
             if self.play_owned(&n.event, at, n.owner, n.player) != 0 {
                 match n.cue {
                     eva::Cue::Built => self.built_cues += 1,
-                    eva::Cue::Radar | eva::Cue::Upgrade => {}
+                    eva::Cue::Radar | eva::Cue::Upgrade | eva::Cue::Stealth => {}
                 }
             }
         }
@@ -867,8 +885,8 @@ impl AudioEngine {
                 self.speeches += 1;
             }
         }
-        for (id, event, at) in &sounds.ambients {
-            self.ambient(*id, event.as_deref(), *at);
+        for (id, event, at, created) in &sounds.ambients {
+            self.ambient(*id, event.as_deref(), *at, *created);
         }
         self.update_music(false);
         started
@@ -877,7 +895,10 @@ impl AudioEngine {
     /// `Drawable::startAmbientSound` and its per-frame restart of
     /// permanent sounds: tried only within `MaxRange` of the microphone
     /// (unless global or critical), restarted on a damage state change.
-    fn ambient(&mut self, id: ObjectId, event: Option<&[u8]>, at: [f32; 3]) {
+    /// The constructor's try for an object made during the game (`created`)
+    /// is from the origin, where the drawable stands until its object is
+    /// placed; the sound then follows the object.
+    fn ambient(&mut self, id: ObjectId, event: Option<&[u8]>, at: [f32; 3], created: bool) {
         let changed = self
             .ambients
             .get(&id)
@@ -895,9 +916,15 @@ impl AudioEngine {
         let (handle, permanent) = match event_for_local.and_then(|e| self.bank.resolve(e)) {
             Some(sound) => {
                 let permanent = sound.permanent();
+                let tried_from = if created && changed { [0.0; 3] } else { at };
                 let in_range = sound.everywhere
-                    || mixer::spatial(&self.listener, at, sound.min_distance, sound.max_distance)
-                        .is_some();
+                    || mixer::spatial(
+                        &self.listener,
+                        tried_from,
+                        sound.min_distance,
+                        sound.max_distance,
+                    )
+                    .is_some();
                 let handle = if in_range {
                     if let Some(e) = event_for_local {
                         self.trace_request(e, Some(id), Some(at));

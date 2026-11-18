@@ -297,8 +297,8 @@ pub fn clear_object_status(
 /// special-power countdown (never for `DISABLED_HELD`), the container's
 /// `friend_getRider` takes the same disabledness, and a spawner idles
 /// then passes it to its live slaves. The first disabledness of all runs
-/// `onDisabledEdge`. Not ported: the drawable's tint and the disabled
-/// sounds.
+/// `onDisabledEdge`. The disabled sounds are noted for the client; the
+/// drawable's tint is not ported.
 pub fn set_disabled(
     list: &mut ObjectList,
     index: usize,
@@ -328,8 +328,9 @@ pub(crate) fn set_disabled_result(
 /// and a spawner idles then passes it to its live slaves. The bit counts
 /// only while the frame is still in the future. The first disabledness of
 /// all runs `onDisabledEdge`, even when the frame has already passed.
-/// An unmanned non-drone then loses what [`unmanned_losses`] takes. Not
-/// ported: the drawable's tint and the disabled sounds.
+/// An unmanned non-drone then loses what [`unmanned_losses`] takes. The
+/// disabled sounds are noted for the client ([`disabled_sound`]); the
+/// drawable's tint is not ported.
 pub fn set_disabled_until(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -343,6 +344,7 @@ pub fn set_disabled_until(
         // `DEBUG_CRASH`, then return without touching the object.
         return Ok(());
     }
+    disabled_sound(list, ctx, index, disabled);
     if list.objects[index].disabled_till_frame[disabled] != frame {
         if disabled != DISABLED_HELD && list.objects[index].disabled_mask & (1 << disabled) == 0 {
             crate::special_power::pause_all_special_powers(list, ctx, index, true);
@@ -389,6 +391,56 @@ pub fn set_disabled_until(
     match error {
         Some(error) => Err(error),
         None => Ok(()),
+    }
+}
+
+/// `DISABLED_HACKED`, `DISABLED_EMP`, `DISABLED_UNDERPOWERED` and
+/// `DISABLED_SUBDUED`: the disablednesses that take an object's power.
+const POWER_DISABLEDS: u32 = (1 << 1) | (1 << 2) | (1 << 6) | (1 << 10);
+
+/// `MiscAudio`'s field for a structure, a vehicle or neither.
+fn structure_or_vehicle(
+    thing: &iron_dunes_data::thing::ThingTemplate,
+    structure: &'static str,
+    vehicle: &'static str,
+) -> Option<&'static str> {
+    if is_kind_of(thing, "STRUCTURE") {
+        Some(structure)
+    } else if is_kind_of(thing, "VEHICLE") {
+        Some(vehicle)
+    } else {
+        None
+    }
+}
+
+/// `Object::setDisabledUntil`'s sounds, before anything changes: a
+/// non-drone made unmanned splatters its pilot's brain; the first of the
+/// power disablednesses sounds a structure's or vehicle's disabling. Each
+/// is heard at the object's position.
+fn disabled_sound(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    index: usize,
+    disabled: usize,
+) {
+    let object = &list.objects[index];
+    let thing = &ctx.things.templates[object.template];
+    let unmanned = crate::physics::DISABLED_UNMANNED.trailing_zeros() as usize;
+    let field = if disabled == unmanned && !is_kind_of(thing, "DRONE") {
+        Some("SplatterVehiclePilotsBrain")
+    } else if POWER_DISABLEDS & (1 << disabled) != 0 && object.disabled_mask & POWER_DISABLEDS == 0
+    {
+        structure_or_vehicle(thing, "BuildingDisabled", "VehicleDisabled")
+    } else {
+        None
+    };
+    if let Some(field) = field {
+        let position = Some(object.position);
+        list.fx_events.push(crate::fx_events::FxEvent::MiscSoundAt {
+            field,
+            position,
+            player: None,
+        });
     }
 }
 
@@ -685,7 +737,8 @@ pub fn update_emp(
 /// special-power countdown (never for `DISABLED_HELD`), clears the first
 /// contained rider when the disabledness was forever, and clears a
 /// spawner's live slaves. What is disabled by the type no longer is; if
-/// that leaves nothing, the edge.
+/// that leaves nothing, the edge. Clearing the last power disabledness
+/// first sounds a structure's or vehicle's reenabling at its position.
 pub fn clear_disabled(
     list: &mut ObjectList,
     index: usize,
@@ -694,6 +747,20 @@ pub fn clear_disabled(
 ) {
     if list.objects[index].disabled_mask & (1 << disabled) == 0 {
         return;
+    }
+    let object = &list.objects[index];
+    if POWER_DISABLEDS & (1 << disabled) != 0
+        && object.disabled_mask & POWER_DISABLEDS & !(1 << disabled) == 0
+    {
+        let thing = &ctx.things.templates[object.template];
+        if let Some(field) = structure_or_vehicle(thing, "BuildingReenabled", "VehicleReenabled") {
+            let position = Some(object.position);
+            list.fx_events.push(crate::fx_events::FxEvent::MiscSoundAt {
+                field,
+                position,
+                player: None,
+            });
+        }
     }
     if disabled != DISABLED_HELD {
         crate::special_power::pause_all_special_powers(list, ctx, index, false);
@@ -836,10 +903,13 @@ fn on_disabled_edge(
             (executed, module_data(list, ctx, index, radar))
         {
             let player = controlling_player(list, ctx, index);
-            if becoming_disabled {
-                ctx.players.players[player].remove_radar(d.is_disable_proof);
+            let edge = if becoming_disabled {
+                ctx.players.players[player].remove_radar(d.is_disable_proof)
             } else {
-                ctx.players.players[player].add_radar(d.is_disable_proof);
+                ctx.players.players[player].add_radar(d.is_disable_proof)
+            };
+            if edge {
+                crate::player::radar_edge_sound(list, ctx, player, !becoming_disabled);
             }
         }
     }

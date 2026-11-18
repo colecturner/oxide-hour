@@ -712,8 +712,8 @@ pub(crate) fn update_neutron_missile(
 /// `HelicopterSlowDeathBehavior::beginSlowDeath`: the base's, then a
 /// frame for the blade to fly off, a spiral to the left from where it
 /// faces at the forward speed, spinning at the least; its locomotor lifts
-/// less than gravity and brakes no more than allowed. The sound and the
-/// attached smoke are the client's.
+/// less than gravity and brakes no more than allowed. Its `SoundDeathLoop`
+/// is noted for the client; the attached smoke is the client's.
 fn begin_helicopter_slow_death(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -722,6 +722,17 @@ fn begin_helicopter_slow_death(
     d: &HelicopterSlowDeathBehaviorModuleData,
 ) -> io::Result<()> {
     begin_slow_death(list, ctx, object, module, &d.slow_death)?;
+    if !d.death_sound.is_empty() {
+        let id = list.objects[object].id;
+        list.fx_events
+            .push(crate::fx_events::FxEvent::HeldSoundStart {
+                holder: id,
+                slot: crate::fx_events::HeldSound::HelicopterDeathLoop,
+                event: d.death_sound.clone(),
+                object: id,
+                unless_playing: false,
+            });
+    }
     let blade = ctx
         .random
         .real_f32(d.min_blade_fly_off_delay, d.max_blade_fly_off_delay) as u32;
@@ -766,7 +777,8 @@ fn spiral_force(forward_angle: f32, forward_speed: f32) -> [f32; 3] {
 /// least and most), is pushed along its spiral, and in time throws its
 /// blade (and a veteran's pilot). Once on the ground of its highest layer
 /// (or in a tree) it is held; a while later it blows up into its rubble.
-/// The effects are the client's.
+/// Its lists and the end of its death sound are noted for the client;
+/// the effects are the client's.
 pub(crate) fn update_helicopter(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -822,6 +834,8 @@ pub(crate) fn update_helicopter(
                     .first()
                     .map_or(list.objects[object].position, |b| b.translation());
                 let blade = crate::art::object_transform(list, object).transform_vector(blade);
+                let cause = crate::fx_events::FxCause::HelicopterSlowDeath;
+                crate::fx_events::record_fx_pos(list, d.fx_blade, cause, blade, 0.0, 0);
                 crate::ocl::create_at(list, ctx, d.ocl_blade, object, blade, None, None)?;
                 if d.ocl_eject_pilot.is_some() && list.objects[object].veterancy_level > 0 {
                     crate::death::eject_pilot(list, ctx, d.ocl_eject_pilot, object, None)?;
@@ -846,14 +860,22 @@ pub(crate) fn update_helicopter(
         if z <= ground + 1.0 || tree {
             h.hit_ground_frame = now;
             state_mut(list, object, module).helicopter = h;
+            helicopter_fx(list, ctx, d.fx_hit_ground, object);
             crate::ocl::create(list, ctx, d.ocl_hit_ground, object, None, 0)?;
             set_disabled(list, object, DISABLED_HELD, ctx);
             list.objects[object].module_conditions |= crate::art::condition_bit("SPECIAL_DAMAGED");
+            let id = list.objects[object].id;
+            list.fx_events
+                .push(crate::fx_events::FxEvent::HeldSoundStop {
+                    holder: id,
+                    slot: crate::fx_events::HeldSound::HelicopterDeathLoop,
+                });
         }
     }
     if h.hit_ground_frame != 0
         && now.wrapping_sub(h.hit_ground_frame) as f32 > d.delay_from_ground_to_final_death
     {
+        helicopter_fx(list, ctx, d.fx_final_blow_up, object);
         crate::ocl::create(list, ctx, d.ocl_final_blow_up, object, None, 0)?;
         let Some(template) = ctx.things.find_index(&d.final_rubble_object) else {
             return Err(io::Error::new(
@@ -1022,6 +1044,18 @@ fn jet_fx(
     object: usize,
 ) {
     let cause = crate::fx_events::FxCause::JetSlowDeath;
+    crate::fx_events::record_fx_obj(list, ctx, fx, cause, object, 0);
+}
+
+/// A `HelicopterSlowDeathBehavior` list's `doFXObj`, noted for its
+/// sounds (the client draws it from the slow death's state).
+fn helicopter_fx(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    fx: Option<iron_dunes_core::name_key::NameKey>,
+    object: usize,
+) {
+    let cause = crate::fx_events::FxCause::HelicopterSlowDeath;
     crate::fx_events::record_fx_obj(list, ctx, fx, cause, object, 0);
 }
 

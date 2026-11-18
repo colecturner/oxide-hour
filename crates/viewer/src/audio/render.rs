@@ -12,14 +12,20 @@ pub struct AudioRenderArgs {
     pub replay: PathBuf,
     pub from: u32,
     pub until: u32,
-    /// A fixed listener position on the ground; without it the listener
-    /// follows the latest sound that is out of earshot.
+    /// A fixed listener position on the ground. Without it the listener
+    /// stays where retail's replay camera does, at the camera
+    /// `startNewGame` sets up for the recorder's slot (no input moves it);
+    /// without a start position for that, it follows the latest sound
+    /// that is out of earshot.
     pub at: Option<[f32; 2]>,
     pub out: PathBuf,
     /// Also play live through the sound server.
     pub live: bool,
     /// Mix in the in-game music playlist.
     pub music: bool,
+    /// Hear the game as retail's `-headless` oracle does: no view ever
+    /// sets the listener, which stays at the world origin.
+    pub headless: bool,
 }
 
 /// A microphone over `xy` as the default camera would place it (pitch
@@ -60,6 +66,12 @@ pub fn audio_render(args: AudioRenderArgs) -> io::Result<()> {
         continue_on_mismatch: true,
     };
     let mut placed = false;
+    // The recorder's slot, whose start the retail camera looks at.
+    let local_slot =
+        iron_dunes_formats::replay::parse_replay_header(&std::fs::read(&args.replay)?)?
+            .local_player_index;
+    let (camera, _) = crate::watch3d::camera_defaults(&mut paths.open_file_system()?);
+    let mut home: Option<Option<Listener>> = None;
     let mut per_second = Vec::new();
     run_replay_observed(&paths, &args.replay, &options, &mut |list, ctx, _| {
         let frame = ctx.frame.saturating_sub(1);
@@ -67,6 +79,18 @@ pub fn audio_render(args: AudioRenderArgs) -> io::Result<()> {
             return Ok(false);
         }
         let audible = frame >= args.from;
+        if home.is_none() && args.at.is_none() && !args.headless {
+            // As the game starts: the start building may fall later.
+            let view = crate::watch3d::retail_start_view(list, ctx, local_slot, camera, None);
+            home = Some(view.map(|v| {
+                let [x, y] = v.target;
+                let pivot = [x, y, v.ground];
+                let back = v.height / camera.pitch.to_radians().tan();
+                let eye = [x, y - back, v.ground + v.height];
+                eprintln!("audio: listener at the retail camera over {x:.1},{y:.1}");
+                camera_listener(pivot, eye, &engine.bank.events.settings)
+            }));
+        }
         if !audible {
             engine.observe(list, ctx, false);
             return Ok(true);
@@ -88,15 +112,19 @@ pub fn audio_render(args: AudioRenderArgs) -> io::Result<()> {
             }
         }
         if !placed {
-            if let Some(xy) = args.at {
+            if args.headless {
+                engine.set_listener(Listener::default());
+            } else if let Some(xy) = args.at {
                 let l = listener_over(xy, ground_at(xy), &engine);
+                engine.set_listener(l);
+            } else if let Some(Some(l)) = home {
                 engine.set_listener(l);
             }
             placed = true;
         }
         let sounds = engine.observe_sounds(list, ctx, true);
         let triggers = &sounds.triggers;
-        if args.at.is_none() {
+        if args.at.is_none() && !args.headless && !matches!(home, Some(Some(_))) {
             // Follow the action: jump to the latest sound when none of this
             // frame's sounds is within earshot.
             let here = engine.listener.position;

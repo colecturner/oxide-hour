@@ -128,7 +128,9 @@ pub fn destroy_object(
                 let upgraded = m.upgrade.as_ref().is_some_and(|u| u.executed);
                 if upgraded && list.objects[object].disabled_mask == 0 {
                     let player = crate::upgrade::controlling_player(list, ctx, object);
-                    ctx.players.players[player].remove_radar(d.is_disable_proof);
+                    if ctx.players.players[player].remove_radar(d.is_disable_proof) {
+                        crate::player::radar_edge_sound(list, ctx, player, false);
+                    }
                     let m = &mut list.objects[object].modules[module];
                     m.upgrade.as_mut().expect("an upgrade").executed = false;
                 }

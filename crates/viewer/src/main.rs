@@ -132,12 +132,15 @@ in pixels. tools/compare_retail.sh compares such screenshots with
 retail's.
 
   iron-dunes-viewer audio-render <replay.rep> --until <frame> [--from <frame>]
-      [--at <x>,<y>] [--out <file.wav>] [--live] [--music]
+      [--at <x>,<y> | --headless] [--out <file.wav>] [--live] [--music]
 
 Plays the replay headless and mixes the sounds of frames --from..=--until
 to a 44.1 kHz stereo WAV (default target/viewer/audio.wav), heard from a
-microphone over --at (default: following the latest sound out of earshot),
-and prints each second's peak and RMS level. --live also plays it.
+microphone over --at (default: where retail's replay camera starts, over
+the recorder's start; without one, following the latest sound out of
+earshot), and prints each second's peak and RMS level. --headless keeps the
+listener at the world origin, as retail's -headless oracle (whose view never
+moves it) hears the game. --live also plays it.
 
   iron-dunes-viewer play [--map <name>] [--faction <F>] [--ai-faction <F>]
       [--difficulty easy|normal|hard] [--opponents <1-7>] [--seed <n>] [--speed <x>]
@@ -726,6 +729,7 @@ fn parse_audio_render(args: &[String]) -> Result<audio::render::AudioRenderArgs,
         out: PathBuf::from("target/viewer/audio.wav"),
         live: false,
         music: false,
+        headless: false,
     };
     let mut i = 2;
     while i < args.len() {
@@ -745,11 +749,11 @@ fn parse_audio_render(args: &[String]) -> Result<audio::render::AudioRenderArgs,
                 };
                 parsed.at = Some([x, y]);
             }
-            "--live" | "--music" => {
-                if args[i] == "--live" {
-                    parsed.live = true;
-                } else {
-                    parsed.music = true;
+            "--live" | "--music" | "--headless" => {
+                match args[i].as_str() {
+                    "--live" => parsed.live = true,
+                    "--music" => parsed.music = true,
+                    _ => parsed.headless = true,
                 }
                 i += 1;
                 continue;

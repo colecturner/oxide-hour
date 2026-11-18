@@ -81,11 +81,11 @@ pub struct Watch3dArgs {
 
 /// The camera's settings from `GameData`, in degrees and world units.
 #[derive(Debug, Clone, Copy)]
-struct CameraDefaults {
-    pitch: f32,
+pub(crate) struct CameraDefaults {
+    pub(crate) pitch: f32,
     yaw: f32,
     min_height: f32,
-    max_height: f32,
+    pub(crate) max_height: f32,
     /// `CameraHeight`: the height `W3DView` measures its zoom against.
     height: f32,
 }
@@ -334,7 +334,7 @@ fn other(error: impl std::fmt::Display) -> io::Error {
 
 /// What the client reads from `GameData` besides the camera.
 #[derive(Debug, Clone)]
-struct ClientData {
+pub(crate) struct ClientData {
     /// `ClearAlpha`, `FogAlpha` and `ShroudAlpha`.
     shroud_levels: [u8; 3],
     particle_scale: f32,
@@ -346,7 +346,7 @@ struct ClientData {
 
 /// `GameData`'s camera fields from `Data\INI\Default\GameData.ini` and
 /// `Data\INI\GameData.ini`; the retail values if they cannot be read.
-fn camera_defaults(fs: &mut FileSystem) -> (CameraDefaults, ClientData) {
+pub(crate) fn camera_defaults(fs: &mut FileSystem) -> (CameraDefaults, ClientData) {
     let mut data = iron_dunes_data::GameData::default();
     let mut loaded = false;
     for name in [
@@ -405,13 +405,13 @@ fn camera_defaults(fs: &mut FileSystem) -> (CameraDefaults, ClientData) {
 /// `buildCameraTransform` scales the offset by `1 - groundLevel / z`, so
 /// the eye stands that height minus the ground level above the ground
 /// level, behind the target by it over the pitch's tangent.
-struct RetailView {
-    target: [f32; 2],
-    ground: f32,
-    height: f32,
+pub(crate) struct RetailView {
+    pub(crate) target: [f32; 2],
+    pub(crate) ground: f32,
+    pub(crate) height: f32,
 }
 
-fn retail_start_view(
+pub(crate) fn retail_start_view(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     local_slot: i32,

@@ -225,6 +225,8 @@ pub enum Cue {
     Built,
     /// An upgrade's `ResearchCompleteSound` or `UnitSpecificSound`.
     Upgrade,
+    /// `StealthDetectorUpdate`'s discovered or neutralized sound.
+    Stealth,
 }
 
 /// A sound the local player's client plays because of a logic event.
@@ -256,6 +258,8 @@ pub enum RadarEvent {
     Construction,
     Upgrade,
     UnderAttack,
+    StealthDiscovered,
+    StealthNeutralized,
     Fake,
 }
 
@@ -267,6 +271,9 @@ impl RadarEvent {
             RadarEvent::Construction => Some([[128, 128, 255, 255], [128, 255, 255, 255]]),
             RadarEvent::Upgrade => Some([[128, 0, 64, 255], [255, 185, 220, 255]]),
             RadarEvent::UnderAttack => Some([[255, 0, 0, 255], [255, 128, 128, 255]]),
+            RadarEvent::StealthDiscovered | RadarEvent::StealthNeutralized => {
+                Some([[0, 255, 0, 255], [0, 128, 0, 255]])
+            }
             RadarEvent::Fake => None,
         }
     }
@@ -578,7 +585,83 @@ impl Watch {
             }
         }
         self.objects = seen;
+        self.stealth_revealed(list, ctx, local, eva, misc, &mut out);
         out
+    }
+
+    /// `StealthDetectorUpdate::update`'s feedback for a newly revealed
+    /// stealthed object: the detecting player hears it discovered when the
+    /// radar takes the event (`tryEvent`); the revealed player hears it
+    /// neutralized, after `tryEvent` for a mine-like object and always
+    /// after `createEvent` otherwise. Each adds its message and EVA event.
+    fn stealth_revealed(
+        &mut self,
+        list: &ObjectList,
+        ctx: &NewObjectContext<'_>,
+        local: usize,
+        eva: &mut Eva,
+        misc: &iron_dunes_data::audio::MiscAudio,
+        out: &mut Vec<Notice>,
+    ) {
+        let now = ctx.frame.saturating_sub(1);
+        for event in list.fx_events.iter() {
+            let iron_dunes_logic::fx_events::FxEvent::StealthRevealed {
+                position,
+                detector_player,
+                target_player,
+                mine_like,
+                enemy_eva,
+                own_eva,
+                ..
+            } = *event
+            else {
+                continue;
+            };
+            let mut feedback = |field: &str, player: usize, message: Option<usize>, label| {
+                let event = misc.sound(field).map(<[u8]>::to_vec).unwrap_or_default();
+                if !event.is_empty() {
+                    out.push(Notice {
+                        cue: Cue::Stealth,
+                        event,
+                        owner: None,
+                        player: Some(player),
+                    });
+                }
+                self.messages.push(UiNote::Label(label));
+                if let Some(message) = message {
+                    eva.set_should_play(message);
+                }
+            };
+            if local == detector_player
+                && self
+                    .radar
+                    .try_event(RadarEvent::StealthDiscovered, position, now)
+            {
+                feedback(
+                    "StealthDiscoveredSound",
+                    detector_player,
+                    enemy_eva,
+                    "MESSAGE:StealthDiscovered",
+                );
+            }
+            if local == target_player {
+                let neutralized = RadarEvent::StealthNeutralized;
+                let shown = if mine_like {
+                    self.radar.try_event(neutralized, position, now)
+                } else {
+                    self.radar.create(neutralized, position, now);
+                    true
+                };
+                if shown {
+                    feedback(
+                        "StealthNeutralizedSound",
+                        target_player,
+                        own_eva,
+                        "MESSAGE:StealthNeutralized",
+                    );
+                }
+            }
+        }
     }
 
     /// `Object::onDie`'s EVA: a locally viewed loss not self-inflicted

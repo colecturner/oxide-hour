@@ -38,6 +38,22 @@ pub struct Trigger {
     /// object (`SoundFXNugget::doFXObj` sets the primary's player).
     pub player: Option<usize>,
     pub kind: Kind,
+    /// The shroud test of the FX list that made it, if any.
+    pub gate: FxGate,
+}
+
+/// `FXList::doFXPos`'s and `doFXObj`'s test for the local player, made
+/// before any nugget plays: a list played at a position is skipped unless
+/// its cell is `CELLSHROUD_CLEAR`, one played on an object unless the
+/// object is no worse than `OBJECTSHROUD_PARTIAL_CLEAR`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FxGate {
+    /// Not from an FX list.
+    None,
+    /// `doFXPos` at the trigger's position.
+    Pos,
+    /// `doFXObj` on the object.
+    Obj(ObjectId),
 }
 
 /// What a frame changed.
@@ -47,8 +63,11 @@ pub struct FrameSounds {
     /// Objects whose looping fire sound ran past `FireSoundLoopTime`.
     pub fire_loops_ended: Vec<ObjectId>,
     /// Every live object with an ambient sound: the event for its damage
-    /// state (`None` when that state has none) and its position.
-    pub ambients: Vec<(ObjectId, Option<Vec<u8>>, [f32; 3])>,
+    /// state (`None` when that state has none), its position, and whether
+    /// it was made this frame after the level began (its drawable's
+    /// constructor then tries the sound from the origin, where it stands
+    /// before the object is placed).
+    pub ambients: Vec<AmbientState>,
     /// Objects that left the world this frame.
     pub gone: Vec<ObjectId>,
     /// The local player's client sounds for logic events (radar, unit
@@ -64,6 +83,9 @@ pub struct FrameSounds {
     /// `MiscAudio` sounds: the field, the object followed (at its
     /// position) and the only player to hear it, if any.
     pub misc: Vec<(&'static str, ObjectId, [f32; 3], Option<usize>)>,
+    /// `MiscAudio` sounds that follow no object: the field, its position
+    /// (none for a 2D sound) and its player index.
+    pub misc_at: Vec<MiscAt>,
     /// Stealth detectors' IR pings: the event, the detector, its position
     /// and, while it is stealthed, its owner (the only player to hear it).
     pub pings: Vec<OwnedSound>,
@@ -71,6 +93,13 @@ pub struct FrameSounds {
     /// the event, the object, its position and its controlling player.
     pub controlled: Vec<(Vec<u8>, ObjectId, [f32; 3], usize)>,
 }
+
+/// An object's ambient sound for the frame: the object, the event (`None`
+/// for a state without one), its position and whether it was just made.
+pub type AmbientState = (ObjectId, Option<Vec<u8>>, [f32; 3], bool);
+
+/// A `MiscAudio` field heard at a position (or 2D) with a player index.
+pub type MiscAt = (&'static str, Option<[f32; 3]>, Option<usize>);
 
 /// An event following an object, at its position, with a player it is
 /// restricted to.
@@ -117,6 +146,9 @@ pub struct Tracker {
     bounce_sounds: HashMap<ObjectId, Vec<u8>>,
     /// Missiles seen armed (`MissileAIUpdate::m_isArmed`).
     armed: HashMap<ObjectId, ()>,
+    /// Whether a frame has been observed: the objects of the first are the
+    /// level's own.
+    observed: bool,
 }
 
 /// The sound nuggets of an FX list (`SoundFXNugget::doFXObj` with the
@@ -126,6 +158,7 @@ pub fn fx_sounds(
     key: Option<u32>,
     at: [f32; 3],
     player: Option<usize>,
+    gate: FxGate,
     out: &mut Vec<Trigger>,
 ) {
     let Some(list) = key.and_then(|k| fx_lists.lists.get(&k)) else {
@@ -140,6 +173,7 @@ pub fn fx_sounds(
                     owner: None,
                     player,
                     kind: Kind::OneShot,
+                    gate,
                 });
             }
         }
@@ -171,6 +205,7 @@ pub fn recorded_sounds(
                     owner: *object,
                     player: *player,
                     kind: Kind::OneShot,
+                    gate: FxGate::None,
                 });
             }
             continue;
@@ -180,18 +215,22 @@ pub fn recorded_sounds(
                 fx,
                 position,
                 player,
+                primary,
                 ..
-            } => fx_sounds(fx_lists, Some(fx), position, player, out),
+            } => {
+                let gate = primary.map_or(FxGate::Pos, FxGate::Obj);
+                fx_sounds(fx_lists, Some(fx), position, player, gate, out)
+            }
             // `handleWeaponFireFX` plays the list at the firer's drawable
             // (for a detonation, the projectile).
             FxEvent::WeaponFx {
                 fx,
                 source_position,
                 ..
-            } => fx_sounds(fx_lists, fx, source_position, None, out),
+            } => fx_sounds(fx_lists, fx, source_position, None, FxGate::Pos, out),
             // `TransitionDamageFX`'s `doFXPos`, heard at the object.
             FxEvent::TransitionFx { fx, position, .. } => {
-                fx_sounds(fx_lists, Some(fx), position, None, out)
+                fx_sounds(fx_lists, Some(fx), position, None, FxGate::Pos, out)
             }
             FxEvent::Death { .. }
             | FxEvent::Ocl { .. }
@@ -207,6 +246,8 @@ pub fn recorded_sounds(
             | FxEvent::HeldSoundStart { .. }
             | FxEvent::HeldSoundStop { .. }
             | FxEvent::MiscSound { .. }
+            | FxEvent::MiscSoundAt { .. }
+            | FxEvent::StealthRevealed { .. }
             | FxEvent::DetectorPing { .. }
             | FxEvent::ControlledSound { .. }
             | FxEvent::Landed { .. }
@@ -268,7 +309,15 @@ impl Tracker {
             };
             let at = list.objects[index].position;
             let player = iron_dunes_logic::client::controlling_player(list, ctx, index);
-            fx_sounds(ctx.fx_lists, Some(fx), at, Some(player), &mut out.triggers);
+            let gate = FxGate::Obj(object);
+            fx_sounds(
+                ctx.fx_lists,
+                Some(fx),
+                at,
+                Some(player),
+                gate,
+                &mut out.triggers,
+            );
         }
         if audible {
             let position = |id: ObjectId| list.find(id).map(|i| list.objects[i].position);
@@ -319,6 +368,13 @@ impl Tracker {
                         out.misc.push((field, *object, at, *only_for));
                     }
                 }
+                FxEvent::MiscSoundAt {
+                    field,
+                    position,
+                    player,
+                } if audible => {
+                    out.misc_at.push((field, *position, *player));
+                }
                 FxEvent::DetectorPing {
                     object,
                     event,
@@ -353,6 +409,7 @@ impl Tracker {
                         owner: Some(*object),
                         player: None,
                         kind: Kind::OneShot,
+                        gate: FxGate::None,
                     });
                 }
                 _ => {}
@@ -396,6 +453,7 @@ impl Tracker {
         for &index in &list.registered {
             let object = &list.objects[index];
             seen.insert(object.id, ());
+            let created = self.observed && !self.fired.contains_key(&object.id);
             let at = object.position;
             let mut weapons = [None; 3];
             for (slot, weapon) in object.weapon_set.weapons.iter().enumerate() {
@@ -429,6 +487,7 @@ impl Tracker {
                         owner: Some(object.id),
                         player: None,
                         kind,
+                        gate: FxGate::None,
                     });
                 }
             }
@@ -458,11 +517,19 @@ impl Tracker {
                     })
                     .flatten();
                 let player = iron_dunes_logic::client::controlling_player(list, ctx, index);
-                fx_sounds(ctx.fx_lists, ignition, at, Some(player), &mut out.triggers);
+                let gate = FxGate::Obj(object.id);
+                fx_sounds(
+                    ctx.fx_lists,
+                    ignition,
+                    at,
+                    Some(player),
+                    gate,
+                    &mut out.triggers,
+                );
             }
             if audible {
                 if let Some(event) = ambient_for(object, ctx) {
-                    out.ambients.push((object.id, event, at));
+                    out.ambients.push((object.id, event, at, created));
                 }
             }
         }
@@ -480,6 +547,53 @@ impl Tracker {
             .retain(|&id, _| list.find(id).is_some());
         self.bounce_sounds.retain(|&id, _| list.find(id).is_some());
         self.armed.retain(|id, _| seen.contains_key(id));
+        self.observed = true;
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iron_dunes_data::fx_list::{FxList, SoundFx};
+    use iron_dunes_logic::fx_events::FxCause;
+
+    /// A list played on an object carries `doFXObj`'s test of that object,
+    /// one played at a position `doFXPos`'s test of its cell, and a
+    /// logic's own sound neither.
+    #[test]
+    fn fx_list_sounds_carry_their_lists_shroud_test() {
+        let mut store = FxListStore::default();
+        store.lists.insert(
+            7,
+            FxList {
+                nuggets: vec![FxNugget::Sound(SoundFx {
+                    sound_name: b"Boom".to_vec(),
+                })],
+            },
+        );
+        let fx = |primary| FxEvent::Fx {
+            fx: 7,
+            cause: FxCause::FxListDie,
+            position: [1.0, 2.0, 3.0],
+            orientation: 0.0,
+            primary,
+            player: None,
+            index: 0,
+        };
+        let events = [
+            fx(Some(42)),
+            fx(None),
+            FxEvent::Sound {
+                event: b"Own".to_vec(),
+                object: None,
+                position: Some([0.0; 3]),
+                player: None,
+            },
+        ];
+        let mut out = Vec::new();
+        recorded_sounds(&events, &store, &|_| None, &mut out);
+        let gates: Vec<_> = out.iter().map(|t| t.gate).collect();
+        assert_eq!(gates, [FxGate::Obj(42), FxGate::Pos, FxGate::None]);
     }
 }

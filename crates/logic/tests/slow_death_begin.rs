@@ -127,6 +127,7 @@ Object Copter
     MaxBladeFlyOffDelay = 3000
     DelayFromGroundToFinalDeath = 3000
     FinalRubbleObject = CopterRubble
+    SoundDeathLoop = ComancheDamagedLoop
   End
   Locomotor = SET_NORMAL CopterRotor
   Geometry = CYLINDER
@@ -529,6 +530,44 @@ fn a_helicopter_begins_its_spiral_at_its_least_spin_and_less_lift() {
         // (`ea-AIStates.cpp:1507`).
         let dying = iron_dunes_logic::art::condition_bit("DYING");
         assert_ne!(list.objects[object].module_conditions & dying, 0);
+    });
+}
+
+/// `beginSlowDeath` starts `m_deathSound` on the copter and its landing
+/// removes it (`ea-HelicopterSlowDeathUpdate.cpp:199-204, 471`), noted
+/// for the client.
+#[test]
+fn a_helicopter_holds_its_death_sound_until_it_hits_the_ground() {
+    use iron_dunes_logic::fx_events::{FxEvent, HeldSound};
+    with_game(|list, ctx| {
+        let team = some_team(ctx);
+        let object = spawn(list, ctx, b"Copter", team, [100.0, 100.0, 500.0]);
+        let id = list.objects[object].id;
+        ctx.frame = 3;
+        list.fx_events.clear();
+        attempt_damage(list, ctx, object, &lethal()).unwrap();
+        let start = FxEvent::HeldSoundStart {
+            holder: id,
+            slot: HeldSound::HelicopterDeathLoop,
+            event: b"ComancheDamagedLoop".to_vec(),
+            object: id,
+            unless_playing: false,
+        };
+        assert!(list.fx_events.iter().any(|e| *e == start));
+        let stop = FxEvent::HeldSoundStop {
+            holder: id,
+            slot: HeldSound::HelicopterDeathLoop,
+        };
+        list.fx_events.clear();
+        update_objects(list, ctx).unwrap();
+        assert!(!list.fx_events.iter().any(|e| *e == stop));
+
+        set_position(list, ctx, object, [100.0, 100.0, 0.0]).unwrap();
+        list.fx_events.clear();
+        ctx.frame += 1;
+        update_objects(list, ctx).unwrap();
+        assert_ne!(slow_state(list, object).helicopter.hit_ground_frame, 0);
+        assert!(list.fx_events.iter().any(|e| *e == stop));
     });
 }
 

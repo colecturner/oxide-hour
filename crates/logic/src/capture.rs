@@ -568,8 +568,12 @@ fn on_capture(
                     .add_kind_of_production_cost_change(d.kind_of, d.percentage);
             }
             Some(ModuleData::RadarUpgrade(d)) if upgraded && !disabled => {
-                ctx.players.players[old_owner].remove_radar(d.is_disable_proof);
-                ctx.players.players[new_owner].add_radar(d.is_disable_proof);
+                if ctx.players.players[old_owner].remove_radar(d.is_disable_proof) {
+                    crate::player::radar_edge_sound(list, ctx, old_owner, false);
+                }
+                if ctx.players.players[new_owner].add_radar(d.is_disable_proof) {
+                    crate::player::radar_edge_sound(list, ctx, new_owner, true);
+                }
             }
             // `OverchargeBehavior::onCapture`: an active overcharge on an
             // object that is not disabled moves its power bonus from the

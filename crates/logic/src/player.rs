@@ -539,21 +539,26 @@ impl Player {
         }
     }
 
-    /// `addRadar`; the "radar online" sound needs the logic to be updating
-    /// a frame after the first, so it never plays as a game starts.
-    pub fn add_radar(&mut self, disable_proof: bool) {
+    /// `addRadar`; whether the player just got radar, for the "radar
+    /// online" sound ([`radar_edge_sound`]).
+    pub fn add_radar(&mut self, disable_proof: bool) -> bool {
+        let had = self.has_radar();
         self.radar_count += 1;
         if disable_proof {
             self.disable_proof_radar_count += 1;
         }
+        !had && self.has_radar()
     }
 
-    /// `removeRadar`; the "radar offline" sound is not logical.
-    pub fn remove_radar(&mut self, disable_proof: bool) {
+    /// `removeRadar`; whether the player just lost radar, for the "radar
+    /// offline" sound ([`radar_edge_sound`]).
+    pub fn remove_radar(&mut self, disable_proof: bool) -> bool {
+        let had = self.has_radar();
         self.radar_count -= 1;
         if disable_proof {
             self.disable_proof_radar_count -= 1;
         }
+        had && !self.has_radar()
     }
 
     /// `Player::update`'s power-sabotage expiry check: a sabotage frame in
@@ -1172,6 +1177,34 @@ pub fn has_any_buildings_with(
 /// [`Player::has_any_units`] for a player index and context.
 pub fn has_any_units(list: &ObjectList, ctx: &NewObjectContext<'_>, player: usize) -> bool {
     ctx.players.players[player].has_any_units(list, ctx.teams, ctx.things)
+}
+
+/// `Player::okToPlayRadarEdgeSound` and, when it is, the radar's online
+/// (`online`) or offline sound for `player` (`setPlayerIndex`), noted
+/// for the client. Every caller runs inside the logic's update; the
+/// client is never quiet in a game.
+pub(crate) fn radar_edge_sound(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    player: usize,
+    online: bool,
+) {
+    if ctx.frame == 0
+        || ctx.players.players[player].is_player_dead
+        || crate::dispatch::economy::has_single_player_been_defeated(list, ctx, player)
+    {
+        return;
+    }
+    let field = if online {
+        "RadarNotifyOnlineSound"
+    } else {
+        "RadarNotifyOfflineSound"
+    };
+    list.fx_events.push(crate::fx_events::FxEvent::MiscSoundAt {
+        field,
+        position: None,
+        player: Some(player),
+    });
 }
 
 /// [`Player::has_any_objects`] for a player index and context.

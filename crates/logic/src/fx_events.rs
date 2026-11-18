@@ -36,6 +36,10 @@ pub enum FxCause {
     /// blow-up lists. The client draws these from the slow death's state
     /// already; the event carries their sounds.
     JetSlowDeath,
+    /// `HelicopterSlowDeathBehavior`'s blade (`doFXPos` at the blade
+    /// bone), hit-ground and final blow-up lists. The client draws these
+    /// from the slow death's state already; the event carries their sounds.
+    HelicopterSlowDeath,
 }
 
 /// The sounds a logic module holds a handle to.
@@ -55,6 +59,8 @@ pub enum HeldSound {
     JetDeathLoop,
     /// `SpecialAbilityUpdate::m_prepSoundLoop`.
     SpecialAbilityPrep,
+    /// `HelicopterSlowDeathBehavior::m_deathSound` (`SoundDeathLoop`).
+    HelicopterDeathLoop,
 }
 
 /// One call the logic made toward the client.
@@ -216,6 +222,15 @@ pub enum FxEvent {
         object: ObjectId,
         only_for: Option<usize>,
     },
+    /// `addAudioEvent` of a `MiscAudio` field's sound that follows no
+    /// object: at `position` (`setPosition`), or without one a sound
+    /// with `player` as `setPlayerIndex` gives it (the radar's online
+    /// and offline sounds).
+    MiscSoundAt {
+        field: &'static str,
+        position: Option<[f32; 3]>,
+        player: Option<usize>,
+    },
     /// `addAudioEvent` of `event` following `object`, made only when
     /// `object.isLocallyControlled()`: heard only by a local player who is
     /// `controller`.
@@ -232,6 +247,22 @@ pub enum FxEvent {
         object: ObjectId,
         event: Vec<u8>,
         stealthed_owner: Option<usize>,
+    },
+    /// `StealthDetectorUpdate::update` found `target`, a stealthed
+    /// non-ally of `detector_player`'s detector, not yet detected: the
+    /// detecting and the revealed player's clients give their feedback
+    /// (`tryEvent` or `createEvent` on the radar, the discovered or
+    /// neutralized sound and the stealth's EVA event). `mine_like`: a
+    /// `MINE`, `BOOBY_TRAP` or `DEMOTRAP`.
+    StealthRevealed {
+        target: ObjectId,
+        position: [f32; 3],
+        detector_player: usize,
+        target_player: usize,
+        mine_like: bool,
+        /// `getEnemyDetectionEvaEvent` and `getOwnDetectionEvaEvent`.
+        enemy_eva: Option<usize>,
+        own_eva: Option<usize>,
     },
     /// A turret's `friend_turnTowardsAngle` / `friend_turnTowardsPitch`
     /// turned by its rate this frame (`m_playRotSound` /

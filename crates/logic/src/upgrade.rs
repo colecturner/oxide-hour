@@ -464,7 +464,9 @@ fn upgrade_implementation(
         // The first RadarUpdate module, if any, extends: done once the
         // extend time (a float) has passed, the sum truncated.
         ModuleData::RadarUpgrade(d) => {
-            ctx.players.players[player].add_radar(d.is_disable_proof);
+            if ctx.players.players[player].add_radar(d.is_disable_proof) {
+                crate::player::radar_edge_sound(list, ctx, player, true);
+            }
             ctx.name_keys.name_to_key(b"RadarUpdate");
             let template = &ctx.things.templates[list.objects[object].template];
             let radar = list.objects[object].modules.iter().position(|m| {

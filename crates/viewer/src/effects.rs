@@ -887,7 +887,9 @@ impl Effects {
                 // Drawn from the slow death's state (`observe_modules`);
                 // the event is for its sounds.
                 FxEvent::Fx {
-                    cause: iron_dunes_logic::fx_events::FxCause::JetSlowDeath,
+                    cause:
+                        iron_dunes_logic::fx_events::FxCause::JetSlowDeath
+                        | iron_dunes_logic::fx_events::FxCause::HelicopterSlowDeath,
                     ..
                 } => {}
                 FxEvent::Fx {

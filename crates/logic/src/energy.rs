@@ -42,14 +42,20 @@ impl Player {
         !(self.radar_disabled && self.disable_proof_radar_count == 0) && self.radar_count > 0
     }
 
-    /// `Player::disableRadar`; the "radar offline" sound is not logical.
-    pub fn disable_radar(&mut self) {
+    /// `Player::disableRadar`; whether the player just lost radar, for
+    /// the "radar offline" sound.
+    pub fn disable_radar(&mut self) -> bool {
+        let had = self.has_radar();
         self.radar_disabled = true;
+        had && !self.has_radar()
     }
 
-    /// `Player::enableRadar`; the "radar online" sound is not logical.
-    pub fn enable_radar(&mut self) {
+    /// `Player::enableRadar`; whether the player just got radar, for the
+    /// "radar online" sound.
+    pub fn enable_radar(&mut self) -> bool {
+        let had = self.has_radar();
         self.radar_disabled = false;
+        !had && self.has_radar()
     }
 
     /// `Energy::hasSufficientPower`: enough production for everything
@@ -74,10 +80,13 @@ impl Player {
         player: usize,
         brown_out: bool,
     ) {
-        if brown_out {
-            ctx.players.players[player].disable_radar();
+        let edge = if brown_out {
+            ctx.players.players[player].disable_radar()
         } else {
-            ctx.players.players[player].enable_radar();
+            ctx.players.players[player].enable_radar()
+        };
+        if edge {
+            crate::player::radar_edge_sound(list, ctx, player, !brown_out);
         }
         let slots: Vec<usize> = list.slots().collect();
         for object in slots {
