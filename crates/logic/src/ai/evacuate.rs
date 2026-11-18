@@ -18,7 +18,6 @@ use super::moving::{
     internal_on_enter, machine, new_move_to, wake_up_now, MoveStatus,
 };
 use super::{ai, ai_mut};
-use crate::game_logic::is_kind_of;
 use crate::locomotor::ALLOW_INVALID_POSITION;
 use crate::module::{
     AiCommand, AiStateId, ChinookFlightStatus, CommandSource, MoveAndDeleteState,
@@ -73,7 +72,7 @@ pub fn ai_move_to_and_evacuate(
     // base private call's `isMobile()` test, so a held combat-dropping Chinook
     // still stores it. Other transports go through `privateMoveToAndEvacuate`,
     // whose `isMobile()` is false while disabled.
-    if is_kind_of(thing, "IMMOBILE") || (!chinook && list.objects[object].disabled_mask != 0) {
+    if kind_of!(thing, "IMMOBILE") || (!chinook && list.objects[object].disabled_mask != 0) {
         return Ok(());
     }
     if chinook {
@@ -561,8 +560,7 @@ pub fn group_evacuate(
         if let Some(module) = module {
             let o = &list.objects[member];
             let thing = &ctx.things.templates[o.template];
-            if is_kind_of(thing, "AIRCRAFT") && o.status & super::OBJECT_STATUS_AIRBORNE_TARGET != 0
-            {
+            if kind_of!(thing, "AIRCRAFT") && o.status & super::OBJECT_STATUS_AIRBORNE_TARGET != 0 {
                 let mut pos = o.position;
                 let layer = super::highest_layer_for_destination(list, ctx, pos)?;
                 pos[2] = super::layer_height(list, ctx, pos[0], pos[1], layer)?;
@@ -570,9 +568,9 @@ pub fn group_evacuate(
             } else {
                 ai_evacuate(list, ctx, member, module, source)?;
             }
-        } else if is_kind_of(
+        } else if kind_of!(
             &ctx.things.templates[list.objects[member].template],
-            "STRUCTURE",
+            "STRUCTURE"
         ) && crate::contain::has_contain(list, ctx, member)
         {
             crate::contain::order_all_passengers_to_exit_from(list, ctx, member, false, source)?;

@@ -14,7 +14,6 @@ use crate::contain::{
     add_entering, get_contain_max, get_transport_slot_count, has_contain, is_equivalent_to,
     is_valid_for_entering,
 };
-use crate::game_logic::is_kind_of;
 use crate::module::{CommandSource, ModuleState, LOCOMOTORSET_NORMAL};
 use crate::object::{new_object, set_orientation, set_position, NewObjectContext, ObjectList};
 use crate::pathfind::ai_module;
@@ -208,7 +207,7 @@ pub fn do_create_reinforcements(
                 continue;
             }
             let thing = &ctx.things.templates[list.objects[member].template];
-            if is_kind_of(thing, "TRANSPORT") {
+            if kind_of!(thing, "TRANSPORT") {
                 if has_contain(list, ctx, member) {
                     transports.push((member, get_contain_max(list, ctx, member)?));
                 }

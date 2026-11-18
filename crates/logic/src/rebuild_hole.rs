@@ -83,10 +83,7 @@ fn transfer_bombs(
     let slots: Vec<usize> = list.slots().collect();
     for bomb in slots.into_iter().rev() {
         if !list.is_live(bomb)
-            || !crate::game_logic::is_kind_of(
-                &ctx.things.templates[list.objects[bomb].template],
-                "MINE",
-            )
+            || !kind_of!(&ctx.things.templates[list.objects[bomb].template], "MINE")
         {
             continue;
         }

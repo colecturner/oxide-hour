@@ -10,7 +10,6 @@ use crate::ai_player::potential_collisions;
 use crate::collide::{geom_collides_with_geom, CollideInfo};
 use crate::contain::relationship;
 use crate::destroy::destroy_object;
-use crate::game_logic::is_kind_of;
 use crate::minefield::bounding_circle_radius;
 use crate::module::ModuleState;
 use crate::object::{layer_for_destination, NewObjectContext, ObjectList};
@@ -108,12 +107,12 @@ fn is_location_clear_of_objects(
             return Ok(false);
         }
         if crate::ai_player::is_removable_for_construction(list, ctx, them)
-            || is_kind_of(their_thing, "MINE")
-            || is_kind_of(their_thing, "INERT")
+            || kind_of!(their_thing, "MINE")
+            || kind_of!(their_thing, "INERT")
         {
             continue;
         }
-        if is_kind_of(their_thing, "IMMOBILE") {
+        if kind_of!(their_thing, "IMMOBILE") {
             if only_enemies && builder.is_some() && rel != Relationship::Enemies {
                 continue;
             }
@@ -130,9 +129,9 @@ fn is_location_clear_of_objects(
     let own = thing.geometry;
     let range = 2.0 * (own.major_radius + own.minor_radius);
     let structures = partition::objects_in_range_of_position_2d(list, pos, range, |other| {
-        Ok(is_kind_of(
+        Ok(kind_of!(
             &ctx.things.templates[list.objects[other].template],
-            "STRUCTURE",
+            "STRUCTURE"
         ))
     })?;
     let mut my_exit_width = thing.factory_exit_width;
@@ -225,7 +224,7 @@ fn is_location_clear_of_objects(
         if !check_my_exit && !check_his_exit && his_extra_width == 0.0 && my_extra_width == 0.0 {
             continue;
         }
-        if is_kind_of(their_thing, "IMMOBILE") {
+        if kind_of!(their_thing, "IMMOBILE") {
             let his_door = (his_exit, his_geom, o.orientation);
             let my_door = (my_exit, my_geom, angle);
             if (check_my_exit && collide(him, my_door))
@@ -388,9 +387,9 @@ pub fn adopt_skirmish_build_list(
         if !list.is_live(object) || controlling_player(list, ctx, object) != player {
             continue;
         }
-        if !is_kind_of(
+        if !kind_of!(
             &ctx.things.templates[list.objects[object].template],
-            "COMMANDCENTER",
+            "COMMANDCENTER"
         ) {
             continue;
         }
@@ -415,7 +414,7 @@ pub fn adopt_skirmish_build_list(
         let command_center = ctx
             .things
             .find_index(&info.template_name)
-            .is_some_and(|plan| is_kind_of(&ctx.things.templates[plan], "COMMANDCENTER"));
+            .is_some_and(|plan| kind_of!(&ctx.things.templates[plan], "COMMANDCENTER"));
         if command_center {
             build_pos = Some(info.location);
             info.is_initially_built = true;
@@ -465,7 +464,7 @@ pub fn adopt_skirmish_build_list(
     let first_is_command_center = build_list
         .first()
         .and_then(|info| ctx.things.find_index(&info.template_name))
-        .is_some_and(|plan| is_kind_of(&ctx.things.templates[plan], "COMMANDCENTER"));
+        .is_some_and(|plan| kind_of!(&ctx.things.templates[plan], "COMMANDCENTER"));
     if first_is_command_center {
         let build_pos = build_pos.expect("the first entry is a command center");
         let s = iron_dunes_core::fast_math::x87_sin(angle);
@@ -529,12 +528,12 @@ pub fn is_location_legal_to_build(
     }
     let thing = &ctx.things.templates[plan];
     let border = ctx.minefield.supply_build_border;
-    if is_kind_of(thing, "CANNOT_BUILD_NEAR_SUPPLIES") && border > 0.0 {
+    if kind_of!(thing, "CANNOT_BUILD_NEAR_SUPPLIES") && border > 0.0 {
         let range = bounding_circle_radius(&thing.geometry) + border * 2.0;
         let close = partition::closest_object_to_position_2d(list, pos, range, |other| {
-            Ok(is_kind_of(
+            Ok(kind_of!(
                 &ctx.things.templates[list.objects[other].template],
-                "SUPPLY_SOURCE",
+                "SUPPLY_SOURCE"
             ))
         })?;
         if let Some(close) = close {
@@ -560,9 +559,9 @@ pub fn is_location_legal_to_build(
     }
     if let Some(builder) = builder {
         if options & CLEAR_PATH != 0
-            && !is_kind_of(
+            && !kind_of!(
                 &ctx.things.templates[list.objects[builder].template],
-                "IMMOBILE",
+                "IMMOBILE"
             )
         {
             let b = &list.objects[builder];
@@ -809,7 +808,7 @@ fn try_position(
             relationship_object.is_none_or(|me| {
                 let thing = &ctx.things.templates[list.objects[them].template];
                 relationship(list, ctx, me, them) == Relationship::Enemies
-                    || !(is_kind_of(thing, "INFANTRY") || is_kind_of(thing, "VEHICLE"))
+                    || !(kind_of!(thing, "INFANTRY") || kind_of!(thing, "VEHICLE"))
             })
         })
     {

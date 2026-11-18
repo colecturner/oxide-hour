@@ -164,8 +164,7 @@ fn update_module(
             else {
                 unreachable!("a RadiusDecalUpdate module");
             };
-            let attacking =
-                list.objects[at.object].status & crate::death::status_bit("IS_ATTACKING") != 0;
+            let attacking = list.objects[at.object].status & status_bit!("IS_ATTACKING") != 0;
             return Ok(if kill_when_no_longer_attacking && !attacking {
                 UPDATE_SLEEP_FOREVER
             } else {

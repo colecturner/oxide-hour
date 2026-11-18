@@ -1059,8 +1059,8 @@ fn team_is_dead(list: &ObjectList, ctx: &NewObjectContext<'_>, team: usize) -> b
         let thing = &ctx.things.templates[o.template];
         o.effectively_dead
             || !(object_ai_is_idle(list, member).is_some()
-                || crate::game_logic::is_kind_of(thing, "STRUCTURE")
-                || crate::game_logic::is_kind_of(thing, "ALWAYS_SELECTABLE"))
+                || kind_of!(thing, "STRUCTURE")
+                || kind_of!(thing, "ALWAYS_SELECTABLE"))
     })
 }
 

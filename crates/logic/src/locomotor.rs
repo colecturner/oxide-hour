@@ -121,3 +121,11 @@ pub(crate) fn surface(name: &str) -> u32 {
         .position(|&n| n == name)
         .expect("a surface")
 }
+
+/// [`surface`] at compile time, for `surface!`.
+pub(crate) const fn surface_const(name: &str) -> u32 {
+    match crate::game_logic::const_position(&SURFACE_TYPE_NAMES, name) {
+        Some(i) => 1 << i,
+        None => panic!("a surface"),
+    }
+}

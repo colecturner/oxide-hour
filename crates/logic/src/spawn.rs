@@ -461,9 +461,9 @@ fn exit_by_budding(
 ) -> io::Result<()> {
     if spawn(list, object, module).initial_burst_countdown > 0 {
         if let Some(barracks) = list.find(list.objects[object].producer) {
-            if crate::game_logic::is_kind_of(
+            if kind_of!(
                 &ctx.things.templates[list.objects[barracks].template],
-                "STRUCTURE",
+                "STRUCTURE"
             ) {
                 if let Some(producer_exit) = producer_exit(list, ctx, barracks)? {
                     // The original reserves the producer's door but does not
@@ -756,7 +756,7 @@ fn leave_open_contain_by_path(
     let thing = &ctx.things.templates[list.objects[object].template];
     let container_idle =
         ai_module(list, object).is_some_and(|m| crate::ai::is_idle_now(list, object, m));
-    if container_idle && crate::game_logic::is_kind_of(thing, "VEHICLE") {
+    if container_idle && kind_of!(thing, "VEHICLE") {
         let at = list.objects[object].position;
         remove_unit_from_pathfind_map(list, ctx, object)?;
         crate::pathfind::update_pos(list, ctx, object, at)?;
@@ -1137,8 +1137,7 @@ fn exit_supply_center(
                 list.objects[made].modules[stealth].state,
                 ModuleState::Stealth { frames_granted, .. } if frames_granted > 0
             );
-            if temporary || list.objects[made].status & crate::death::status_bit("CAN_STEALTH") == 0
-            {
+            if temporary || list.objects[made].status & status_bit!("CAN_STEALTH") == 0 {
                 crate::stealth::receive_grant(list, ctx, made, stealth, true, frames)?;
             }
         }

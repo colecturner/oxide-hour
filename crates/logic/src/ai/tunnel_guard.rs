@@ -24,7 +24,6 @@ use crate::contain::{
     exit_object_in_a_hurry, is_exit_busy, player_tunnel_nemesis, relationship,
     update_player_tunnel_nemesis,
 };
-use crate::game_logic::is_kind_of;
 use crate::module::{
     AiCommand, AiStateId, CommandSource, GuardExit, GuardMode, GuardStage, GuardState, ModuleState,
 };
@@ -64,7 +63,7 @@ pub fn ai_guard_tunnel_network(
     let thing = &ctx.things.templates[list.objects[object].template];
     if is_immobile(list, ctx, object)
         || list.objects[object].disabled_mask != 0
-        || is_kind_of(thing, "PROJECTILE")
+        || kind_of!(thing, "PROJECTILE")
     {
         return Ok(());
     }
@@ -600,7 +599,7 @@ pub(super) fn update(
     module: usize,
 ) -> io::Result<Option<u32>> {
     let thing = &ctx.things.templates[list.objects[object].template];
-    if is_out_of_ammo(list, ctx, object) && !is_kind_of(thing, "PROJECTILE") {
+    if is_out_of_ammo(list, ctx, object) && !kind_of!(thing, "PROJECTILE") {
         leave(list, ctx, object, module)?;
         return Ok(None);
     }

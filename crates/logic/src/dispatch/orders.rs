@@ -330,10 +330,7 @@ fn source_group(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, source: u
         .modules
         .iter()
         .any(|m| matches!(m.state, crate::module::ModuleState::Ai(_)));
-    if has_ai
-        || crate::game_logic::is_kind_of(thing, "STRUCTURE")
-        || crate::game_logic::is_kind_of(thing, "ALWAYS_SELECTABLE")
-    {
+    if has_ai || kind_of!(thing, "STRUCTURE") || kind_of!(thing, "ALWAYS_SELECTABLE") {
         let member = object.id;
         list.ai_groups.add_member(id, member);
     }

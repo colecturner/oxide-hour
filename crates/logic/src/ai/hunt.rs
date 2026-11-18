@@ -19,8 +19,6 @@ use super::moving::{
     enter_idle, exit_state_to_clear, locked_into_reinforcement_run, machine, wake_up_now,
 };
 use super::{ai, ai_mut};
-use crate::death::status_bit;
-use crate::game_logic::is_kind_of;
 use crate::module::{AiCommand, AiStateId, CommandSource, HuntState, IDLE_COUNTDOWN_DELAY};
 use crate::object::{NewObjectContext, ObjectList, INVALID_ID};
 use crate::player::{PlayerType, DIFFICULTY_EASY, DIFFICULTY_HARD, DIFFICULTY_NORMAL};
@@ -53,13 +51,13 @@ pub(crate) fn team_target_object(
     }
     let target = list.find(id).filter(|&target| {
         let o = &list.objects[target];
-        let hidden = o.status & status_bit("STEALTHED") != 0
-            && o.status & status_bit("DETECTED") == 0
-            && o.status & status_bit("DISGUISED") == 0;
+        let hidden = o.status & status_bit!("STEALTHED") != 0
+            && o.status & status_bit!("DETECTED") == 0
+            && o.status & status_bit!("DISGUISED") == 0;
         !hidden
             && !o.effectively_dead
             && o.contained_by.is_none()
-            && !is_kind_of(&ctx.things.templates[o.template], "AIRCRAFT")
+            && !kind_of!(&ctx.things.templates[o.template], "AIRCRAFT")
     });
     if target.is_none() {
         ctx.teams.teams[team].common_attack_target = INVALID_ID;
@@ -335,9 +333,9 @@ fn live_squad_objects(
 }
 
 fn is_projectile(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> bool {
-    is_kind_of(
+    kind_of!(
         &ctx.things.templates[list.objects[object].template],
-        "PROJECTILE",
+        "PROJECTILE"
     )
 }
 

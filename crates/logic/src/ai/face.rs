@@ -7,7 +7,6 @@
 
 use super::moving::{enter_idle, exit_state_to_clear, machine, wake_up_now};
 use super::{ai, ai_mut, template};
-use crate::game_logic::is_kind_of;
 use crate::module::{AiCommand, AiStateId, CommandSource, LocomotorGoalType};
 use crate::object::{NewObjectContext, ObjectId, ObjectList, INVALID_ID};
 use crate::physics::relative_angle_2d;
@@ -162,7 +161,7 @@ fn ai_face_inner(
     source: CommandSource,
 ) -> io::Result<()> {
     let o = &list.objects[object];
-    if is_kind_of(&ctx.things.templates[o.template], "IMMOBILE") || o.disabled_mask != 0 {
+    if kind_of!(&ctx.things.templates[o.template], "IMMOBILE") || o.disabled_mask != 0 {
         return Ok(());
     }
     exit_state_to_clear(list, ctx, object, module)?;

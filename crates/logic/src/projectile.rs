@@ -10,7 +10,6 @@ use crate::art::Matrix3D;
 use crate::body::{self, DamageInfo};
 use crate::collide::OBJECT_STATUS_NO_COLLISIONS;
 use crate::destroy::destroy_object;
-use crate::game_logic::is_kind_of;
 use crate::module::ModuleState;
 use crate::object::{
     set_position, set_transform_matrix, NewObjectContext, ObjectId, ObjectList, INVALID_ID,
@@ -790,9 +789,9 @@ pub(crate) fn update(
 /// module of the interface. `PhysicsBehavior::onCollide` hands those their
 /// own collisions.
 pub(crate) fn pui(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> Option<usize> {
-    if !is_kind_of(
+    if !kind_of!(
         &ctx.things.templates[list.objects[object].template],
-        "PROJECTILE",
+        "PROJECTILE"
     ) {
         return None;
     }
@@ -887,9 +886,9 @@ pub fn height_die_update(
                 range,
                 crate::partition::DistanceCalc::BoundingSphere3d,
                 |other| {
-                    Ok(is_kind_of(
+                    Ok(kind_of!(
                         &ctx.things.templates[list.objects[other].template],
-                        "STRUCTURE",
+                        "STRUCTURE"
                     ))
                 },
             )?;

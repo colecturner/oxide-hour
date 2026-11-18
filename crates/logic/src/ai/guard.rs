@@ -112,7 +112,7 @@ pub fn ai_guard(
     }
     clear_retaliation_for_guard(list, ctx, object, module)?;
     let thing = &ctx.things.templates[list.objects[object].template];
-    if !is_mobile(list, ctx, object) || is_kind_of(thing, "PROJECTILE") {
+    if !is_mobile(list, ctx, object) || kind_of!(thing, "PROJECTILE") {
         return Ok(());
     }
     // The `private` form's target: the type into `m_guardTargetType[1]`
@@ -561,8 +561,7 @@ fn can_hijack_vehicle(
         return false;
     }
     let thing = &ctx.things.templates[them.template];
-    if !is_kind_of(thing, "VEHICLE") || is_kind_of(thing, "AIRCRAFT") || is_kind_of(thing, "DRONE")
-    {
+    if !kind_of!(thing, "VEHICLE") || kind_of!(thing, "AIRCRAFT") || kind_of!(thing, "DRONE") {
         return false;
     }
     let mine = &ctx.things.templates[list.objects[object].template];
@@ -683,22 +682,22 @@ pub fn can_enter_object(
         || is_shrouded_for_action(list, ctx, object, target, source)
         || o.status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0
         || pad.status & (OBJECT_STATUS_UNDER_CONSTRUCTION | OBJECT_STATUS_SOLD) != 0
-        || is_kind_of(thing, "IGNORED_IN_GUI")
-        || is_kind_of(thing, "MOB_NEXUS")
-        || is_kind_of(pad_thing, "IGNORED_IN_GUI")
+        || kind_of!(thing, "IGNORED_IN_GUI")
+        || kind_of!(thing, "MOB_NEXUS")
+        || kind_of!(pad_thing, "IGNORED_IN_GUI")
         || pad.disabled_mask & DISABLED_SUBDUED != 0
-        || is_kind_of(thing, "STRUCTURE")
-        || is_kind_of(thing, "IMMOBILE")
+        || kind_of!(thing, "STRUCTURE")
+        || kind_of!(thing, "IMMOBILE")
     {
         return Ok(false);
     }
-    if is_kind_of(thing, "INFANTRY")
+    if kind_of!(thing, "INFANTRY")
         && pad.disabled_mask & DISABLED_UNMANNED != 0
-        && !is_kind_of(thing, "REJECT_UNMANNED")
+        && !kind_of!(thing, "REJECT_UNMANNED")
     {
         return Ok(true);
     }
-    if is_kind_of(thing, "AIRCRAFT") && is_kind_of(pad_thing, "FS_AIRFIELD") {
+    if kind_of!(thing, "AIRCRAFT") && kind_of!(pad_thing, "FS_AIRFIELD") {
         return can_enter_airfield(list, ctx, object, target);
     }
     if crate::collide::would_like_to_collide_with(list, ctx, object, target) {
@@ -726,7 +725,7 @@ pub fn can_enter_object(
     let mut check_capacity = check_capacity;
     if controlling_player(list, ctx, target) != controlling_player(list, ctx, object) {
         let is_stealthed = |x: &crate::object::Object| {
-            is_kind_of(&ctx.things.templates[x.template], "STEALTH_GARRISON")
+            kind_of!(&ctx.things.templates[x.template], "STEALTH_GARRISON")
         };
         let riders = || {
             list.rider_candidates
@@ -1312,7 +1311,7 @@ pub(super) fn update(
     let thing = &ctx.things.templates[list.objects[object].template];
     if ai(list, object, module).jet.is_some()
         && is_out_of_ammo(list, ctx, object)
-        && !is_kind_of(thing, "PROJECTILE")
+        && !kind_of!(thing, "PROJECTILE")
         && !thing.enter_guard
     {
         leave(list, ctx, object, module)?;

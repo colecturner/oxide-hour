@@ -129,8 +129,8 @@ fn group_accepts(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -
         .modules
         .iter()
         .any(|module| matches!(module.state, ModuleState::Ai(_)))
-        || crate::game_logic::is_kind_of(thing, "STRUCTURE")
-        || crate::game_logic::is_kind_of(thing, "ALWAYS_SELECTABLE")
+        || kind_of!(thing, "STRUCTURE")
+        || kind_of!(thing, "ALWAYS_SELECTABLE")
 }
 
 /// `thisPlayer->getDefaultTeam()` for the beacon or a transfer.

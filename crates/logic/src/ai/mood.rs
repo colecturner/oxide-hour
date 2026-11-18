@@ -15,7 +15,6 @@ use crate::contain::{
     contain_module_data, is_contact_weapon, is_damage_weapon, is_passenger_allowed_to_fire,
     relationship,
 };
-use crate::death::status_bit;
 use crate::game_logic::is_kind_of;
 use crate::minefield::bounding_circle_radius;
 use crate::module::{AiStateId, CommandSource, ModuleKind, ModuleState};
@@ -205,7 +204,7 @@ pub(crate) fn next_mood_target(
             // whole mood range.
             within_range_and_clear: called_by_ai && is_human,
             can_see: ctx.ai_data.attack_uses_line_of_sight
-                && is_kind_of(thing, "ATTACK_NEEDS_LINE_OF_SIGHT"),
+                && kind_of!(thing, "ATTACK_NEEDS_LINE_OF_SIGHT"),
             ignore_insignificant: ctx.ai_data.attack_ignore_insignificant_buildings,
             attack_info,
             area: None,
@@ -468,7 +467,7 @@ pub(crate) fn is_using_airborne_locomotor(
 ) -> bool {
     crate::pathfind::ai_module(list, object).is_some_and(|ai| {
         super::locomotion::current_locomotor_surfaces(list, ctx, object, ai)
-            .is_some_and(|surfaces| surfaces & crate::locomotor::surface("AIR") != 0)
+            .is_some_and(|surfaces| surfaces & surface!("AIR") != 0)
     })
 }
 
@@ -530,12 +529,12 @@ pub(crate) fn has_line_of_sight(
     // of sight and the looker needs it (`reference/ea-AIPathfind.cpp:9393-9404`);
     // the mood's search only asks then, but a special ability's approach asks
     // for any unit.
-    if !ctx.ai_data.attack_uses_line_of_sight || !is_kind_of(thing, "ATTACK_NEEDS_LINE_OF_SIGHT") {
+    if !ctx.ai_data.attack_uses_line_of_sight || !kind_of!(thing, "ATTACK_NEEDS_LINE_OF_SIGHT") {
         return Ok(true);
     }
     // `attacker->getCurrentWeapon()`: the weapon in the current slot, which
     // for a unit with only a secondary weapon is not the primary.
-    if super::attack::current_template(list, ctx, me).is_some() && !is_kind_of(thing, "IMMOBILE") {
+    if super::attack::current_template(list, ctx, me).is_some() && !kind_of!(thing, "IMMOBILE") {
         let [x, y, z] = v.position;
         let center = if GEOMETRY_NAMES[v.geometry.geometry_type] == "SPHERE" {
             z
@@ -572,9 +571,9 @@ pub fn is_within_attack_range(
 ) -> io::Result<bool> {
     let bonus = compute_bonus(list, ctx, source, weapon)?;
     let range = attack_range(weapon, &bonus);
-    let dist_sqr = if is_kind_of(
+    let dist_sqr = if kind_of!(
         &ctx.things.templates[list.objects[target].template],
-        "BRIDGE",
+        "BRIDGE"
     ) {
         let (id, position) = (list.objects[target].id, list.objects[target].position);
         let points = crate::terrain::get_bridge_attack_points(&list.bridges, id, position);
@@ -595,9 +594,9 @@ pub fn is_within_attack_range(
     // collisions (its geometry at its position, unrotated) and accepts only
     // the target.
     if is_contact_weapon(weapon)
-        && is_kind_of(
+        && kind_of!(
             &ctx.things.templates[list.objects[target].template],
-            "STRUCTURE",
+            "STRUCTURE"
         )
         && !contact_collision(list, source, target)?
     {
@@ -712,27 +711,27 @@ fn able_to_attack_specific_object(
         || s.status & OBJECT_STATUS_DESTROYED != 0
         || v.status & OBJECT_STATUS_DESTROYED != 0
         || source == victim
-        || v.status & status_bit("MASKED") != 0
-        || (v.status & status_bit("NO_ATTACK_FROM_AI") != 0 && command_source == CommandSource::Ai)
+        || v.status & status_bit!("MASKED") != 0
+        || (v.status & status_bit!("NO_ATTACK_FROM_AI") != 0 && command_source == CommandSource::Ai)
     {
         return Ok(false);
     }
     let thing = &ctx.things.templates[v.template];
-    if is_kind_of(thing, "UNATTACKABLE") {
+    if kind_of!(thing, "UNATTACKABLE") {
         return Ok(false);
     }
     let same_owner_force_attack =
         forced && controlling_player(list, ctx, source) == controlling_player(list, ctx, victim);
     let forced_on_disguise =
-        forced && is_kind_of(thing, "DISGUISER") && v.status & status_bit("DISGUISED") != 0;
-    let stealth_prevents = s.status & status_bit("IGNORING_STEALTH") == 0
+        forced && kind_of!(thing, "DISGUISER") && v.status & status_bit!("DISGUISED") != 0;
+    let stealth_prevents = s.status & status_bit!("IGNORING_STEALTH") == 0
         && !same_owner_force_attack
         && !forced_on_disguise;
     if stealth_prevents
         && v.status & OBJECT_STATUS_STEALTHED != 0
-        && v.status & status_bit("DETECTED") == 0
+        && v.status & status_bit!("DETECTED") == 0
     {
-        if !is_kind_of(thing, "DISGUISER") {
+        if !kind_of!(thing, "DISGUISER") {
             return Ok(false);
         }
         if !disguised_player_is_enemy(list, ctx, source, victim) {
@@ -742,7 +741,7 @@ fn able_to_attack_specific_object(
     if command_source == CommandSource::Player {
         let relation = relationship(list, ctx, source, victim);
         if relation != Relationship::Enemies
-            && !(is_kind_of(thing, "MINE") && relation != Relationship::Allies)
+            && !(kind_of!(thing, "MINE") && relation != Relationship::Allies)
             && (v.script_status & crate::properties::OBJECT_STATUS_SCRIPT_TARGETABLE == 0
                 || relation == Relationship::Allies)
         {
@@ -810,21 +809,20 @@ pub(super) fn victim_anti_mask(
 ) -> u32 {
     let v = &list.objects[victim];
     let thing = &ctx.things.templates[v.template];
-    let is = |kind: &str| is_kind_of(thing, kind);
-    if is("SMALL_MISSILE") {
+    if kind_of!(thing, "SMALL_MISSILE") {
         WEAPON_ANTI_SMALL_MISSILE
-    } else if is("BALLISTIC_MISSILE") {
+    } else if kind_of!(thing, "BALLISTIC_MISSILE") {
         WEAPON_ANTI_BALLISTIC_MISSILE
-    } else if is("PROJECTILE") {
+    } else if kind_of!(thing, "PROJECTILE") {
         WEAPON_ANTI_PROJECTILE
-    } else if is("MINE") || is("DEMOTRAP") {
+    } else if kind_of!(thing, "MINE") || kind_of!(thing, "DEMOTRAP") {
         WEAPON_ANTI_MINE | WEAPON_ANTI_GROUND
     } else if v.status & OBJECT_STATUS_AIRBORNE_TARGET != 0 {
-        if is("VEHICLE") {
+        if kind_of!(thing, "VEHICLE") {
             WEAPON_ANTI_AIRBORNE_VEHICLE
-        } else if is("INFANTRY") {
+        } else if kind_of!(thing, "INFANTRY") {
             WEAPON_ANTI_AIRBORNE_INFANTRY
-        } else if is("PARACHUTE") {
+        } else if kind_of!(thing, "PARACHUTE") {
             WEAPON_ANTI_PARACHUTE
         } else {
             0
@@ -902,8 +900,8 @@ fn able_to_use_weapon_against_as(
         }
         if !within_range
             && !tunnel_guard
-            && (is_kind_of(thing, "IMMOBILE")
-                || is_kind_of(thing, "SPAWNS_ARE_THE_WEAPONS")
+            && (kind_of!(thing, "IMMOBILE")
+                || kind_of!(thing, "SPAWNS_ARE_THE_WEAPONS")
                 || o.contained_by.is_some())
         {
             return Ok(CanAttack::InvalidShot);
@@ -950,7 +948,7 @@ fn able_to_use_weapon_against_as(
                 // targeting of vehicles while his primary weapon is current
                 // (`ea-WeaponSet.cpp:729-733`).
                 if DAMAGE_TYPE_NAMES[weapon.damage_type] == "KILL_PILOT"
-                    && is_kind_of(thing, "HERO")
+                    && kind_of!(thing, "HERO")
                     && current == 0
                 {
                     continue;
@@ -983,8 +981,8 @@ fn able_to_use_weapon_against_as(
             // The original norks an immobile weapon-spawner's after-moving
             // result to possible once a slave can hit.
             if ok == CanAttack::AfterMoving
-                && is_kind_of(thing, "IMMOBILE")
-                && is_kind_of(thing, "SPAWNS_ARE_THE_WEAPONS")
+                && kind_of!(thing, "IMMOBILE")
+                && kind_of!(thing, "SPAWNS_ARE_THE_WEAPONS")
             {
                 return Ok(CanAttack::Possible);
             }
@@ -1045,8 +1043,8 @@ fn able_to_use_weapon_against_position(
             };
         }
         if !within_range
-            && (is_kind_of(thing, "IMMOBILE")
-                || is_kind_of(thing, "SPAWNS_ARE_THE_WEAPONS")
+            && (kind_of!(thing, "IMMOBILE")
+                || kind_of!(thing, "SPAWNS_ARE_THE_WEAPONS")
                 || o.contained_by.is_some())
         {
             return Ok(CanAttack::InvalidShot);
@@ -1102,8 +1100,8 @@ fn able_to_use_weapon_against_position(
         }
         if slaves_can {
             if ok == CanAttack::AfterMoving
-                && is_kind_of(thing, "IMMOBILE")
-                && is_kind_of(thing, "SPAWNS_ARE_THE_WEAPONS")
+                && kind_of!(thing, "IMMOBILE")
+                && kind_of!(thing, "SPAWNS_ARE_THE_WEAPONS")
             {
                 return Ok(CanAttack::Possible);
             }
@@ -1269,12 +1267,12 @@ fn estimate_weapon_template_damage(
     let amount = weapon.primary_damage * bonus[BONUS_DAMAGE];
     let thing = &ctx.things.templates[list.objects[victim].template];
     let damage = DAMAGE_TYPE_NAMES[weapon.damage_type];
-    if is_kind_of(thing, "SHRUBBERY") {
+    if kind_of!(thing, "SHRUBBERY") {
         let burned = DEATH_NAMES[weapon.death_type] == "BURNED";
         return Ok(if burned { 1.0 } else { 0.0 });
     }
     let riders = contained(list, ctx, victim);
-    if is_kind_of(thing, "STRUCTURE")
+    if kind_of!(thing, "STRUCTURE")
         && damage == "SNIPER"
         && riders.as_ref().is_some_and(|riders| riders.is_empty())
     {
@@ -1290,9 +1288,8 @@ fn estimate_weapon_template_damage(
         return Ok(1.0);
     }
     if damage == "DISARM" {
-        let target = is_kind_of(thing, "MINE")
-            || is_kind_of(thing, "BOOBY_TRAP")
-            || is_kind_of(thing, "DEMOTRAP");
+        let target =
+            kind_of!(thing, "MINE") || kind_of!(thing, "BOOBY_TRAP") || kind_of!(thing, "DEMOTRAP");
         return Ok(if target { 1.0 } else { 0.0 });
     }
     if damage == "DEPLOY" && list.objects[victim].status & OBJECT_STATUS_AIRBORNE_TARGET == 0 {
@@ -1330,7 +1327,7 @@ pub(crate) fn is_insignificant_building(
     other: usize,
 ) -> bool {
     let thing = &ctx.things.templates[list.objects[other].template];
-    if !is_kind_of(thing, "STRUCTURE")
+    if !kind_of!(thing, "STRUCTURE")
         || FACTION_STRUCTURES
             .iter()
             .any(|kind| is_kind_of(thing, kind))
@@ -1449,14 +1446,14 @@ pub fn is_able_to_attack(
         return Ok(false);
     }
     let thing = &ctx.things.templates[o.template];
-    if is_kind_of(thing, "PORTABLE_STRUCTURE") || is_kind_of(thing, "SPAWNS_ARE_THE_WEAPONS") {
+    if kind_of!(thing, "PORTABLE_STRUCTURE") || kind_of!(thing, "SPAWNS_ARE_THE_WEAPONS") {
         if o.disabled_mask & (DISABLED_HACKED | DISABLED_EMP) != 0 {
             return Ok(false);
         }
         // A stinger soldier is disabled with its site: the first slaved
         // update is the one looked at, and an invalid or missing slaver
         // falls through.
-        if is_kind_of(thing, "INFANTRY") {
+        if kind_of!(thing, "INFANTRY") {
             let slaver = o.modules.iter().find_map(|m| match m.state {
                 ModuleState::Slaved { slaver, .. }
                 | ModuleState::MobMemberSlaved { slaver, .. } => Some(slaver),
@@ -1469,7 +1466,7 @@ pub fn is_able_to_attack(
             }
         }
     }
-    let can_attack_kind = is_kind_of(thing, "CAN_ATTACK");
+    let can_attack_kind = kind_of!(thing, "CAN_ATTACK");
     let ai_module = o.modules.iter().position(|m| {
         matches!(m.state, ModuleState::Ai(_)) && matches!(m.kind, ModuleKind::Behavior(_))
     });

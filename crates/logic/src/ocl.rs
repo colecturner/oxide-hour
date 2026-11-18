@@ -10,7 +10,6 @@ use crate::ai_player::potential_collisions;
 use crate::art::Matrix3D;
 use crate::body::DamageInfo;
 use crate::build_assistant::ANY_Z_DELTA;
-use crate::game_logic::is_kind_of;
 use crate::module::{ModuleKind, ModuleState};
 use crate::object::{
     new_object, set_orientation, set_position, set_transform_matrix, NewObjectContext, ObjectList,
@@ -1059,7 +1058,7 @@ fn do_stuff_to_obj(
             }
         }
         let thing = &ctx.things.templates[list.objects[object].template];
-        if is_kind_of(thing, "STRUCTURE") {
+        if kind_of!(thing, "STRUCTURE") {
             // `TerrainLogic::flattenTerrain(obj)`: the object has just
             // been placed, so its footprint is at the created position.
             if let Some(terrain) = ctx.terrain {

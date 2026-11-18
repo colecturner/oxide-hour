@@ -828,7 +828,7 @@ pub(crate) fn update(
                 d.spaces[i].object_in_space = parked_id;
                 d.spaces[behind].object_in_space = front_id;
             }
-            list.objects[parked].status |= crate::death::status_bit("REASSIGN_PARKING");
+            list.objects[parked].status |= status_bit!("REASSIGN_PARKING");
             let carrier = list.objects[object].id;
             if let Some(m) = ai_module(list, parked) {
                 crate::ai::moving::ai_follow_path(

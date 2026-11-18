@@ -6,7 +6,6 @@
 //! as destroyed stays in the world until the end of the frame. The others
 //! keep their indices, so a removed object's slot stays, without an ID or
 //! modules ([`ObjectList::is_live`]).
-use crate::game_logic::is_kind_of;
 use crate::module::{ModuleKind, ModuleState};
 use crate::object::{
     NewObjectContext, ObjectList, INVALID_ID, OBJECT_STATUS_DESTROYED,
@@ -167,9 +166,9 @@ pub fn destroy_object(
     // pathfinder's wall list at once, whether or not the walls' layer is
     // in use. Whoever stood on it and the cells it held are dealt with
     // when the object leaves the list (`removeObjectFromPathfindMap`).
-    if is_kind_of(
+    if kind_of!(
         &ctx.things.templates[list.objects[object].template],
-        "WALK_ON_TOP_OF_WALL",
+        "WALK_ON_TOP_OF_WALL"
     ) {
         let id = list.objects[object].id;
         list.pathfinder.remove_wall_piece(id);
@@ -216,7 +215,7 @@ pub fn process_destroy_list(
         // interest to the conditions that count units.
         {
             let thing = &ctx.things.templates[list.objects[object].template];
-            if !is_kind_of(thing, "PROJECTILE") && !is_kind_of(thing, "INERT") {
+            if !kind_of!(thing, "PROJECTILE") && !kind_of!(thing, "INERT") {
                 list.frame_object_count_changed = ctx.frame;
                 list.frame_objects_changed_trigger_areas = ctx.frame;
             }

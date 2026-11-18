@@ -192,7 +192,7 @@ impl ZoneManager {
         }
         let [ground, water, cliff] =
             ["GROUND", "WATER", "CLIFF"].map(|s| surfaces & surface(s) != 0);
-        if surfaces & surface("AIR") != 0 || (ground && water && cliff) {
+        if surfaces & surface!("AIR") != 0 || (ground && water && cliff) {
             return 1;
         }
         let zone = if crusher {
@@ -206,7 +206,7 @@ impl ZoneManager {
         if ground && water {
             return self.ground_water[zone as usize];
         }
-        if ground && surfaces & surface("RUBBLE") != 0 {
+        if ground && surfaces & surface!("RUBBLE") != 0 {
             return self.ground_rubble[zone as usize];
         }
         self.hierarchical[zone as usize]
@@ -221,7 +221,7 @@ impl ZoneBlock {
         }
         let [ground, water, cliff] =
             ["GROUND", "WATER", "CLIFF"].map(|s| surfaces & surface(s) != 0);
-        if surfaces & surface("AIR") != 0 || (ground && water && cliff) {
+        if surfaces & surface!("AIR") != 0 || (ground && water && cliff) {
             return 1;
         }
         if self.num_zones < 2 {
@@ -241,7 +241,7 @@ impl ZoneBlock {
         if ground && water {
             return self.ground_water[zone as usize];
         }
-        if ground && surfaces & surface("RUBBLE") != 0 {
+        if ground && surfaces & surface!("RUBBLE") != 0 {
             return self.ground_rubble[zone as usize];
         }
         zone + first

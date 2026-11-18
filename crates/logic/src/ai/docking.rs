@@ -18,7 +18,6 @@ use crate::dock::{
     action, action_delay, advance_approach_position, cancel_dock, dock, dock_module, dock_mut,
     inner_position, on_dock_reached, on_enter_reached, on_exit_reached, reserve_approach_position,
 };
-use crate::game_logic::is_kind_of;
 use crate::module::AiCommand;
 use crate::module::{AiStateId, CommandSource, DockStage, DockState};
 use crate::object::{NewObjectContext, ObjectList, INVALID_ID};
@@ -117,7 +116,7 @@ pub fn ai_dock(
     }
     let o = &list.objects[object];
     let thing = &ctx.things.templates[o.template];
-    let mobile = !(is_kind_of(thing, "IMMOBILE") || o.disabled_mask != 0);
+    let mobile = !(kind_of!(thing, "IMMOBILE") || o.disabled_mask != 0);
     // SupplyTruckAIUpdate::privateDock and WorkerAIUpdate::privateDock call
     // the base class first, which returns for an immobile or disabled
     // object, and then remember a player's dock anyway.
@@ -490,7 +489,7 @@ fn find_my_drone(
         .into_iter()
         .find(|&o| {
             list.objects[o].producer == me
-                && is_kind_of(&ctx.things.templates[list.objects[o].template], "DRONE")
+                && kind_of!(&ctx.things.templates[list.objects[o].template], "DRONE")
         })?;
     state_mut(list, object, module).drone = list.objects[drone].id;
     Some(drone)

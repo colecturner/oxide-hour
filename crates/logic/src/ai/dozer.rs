@@ -21,7 +21,6 @@ use crate::art::condition_bit;
 use crate::body::{health, internal_change_health, max_health};
 use crate::contain::relationship;
 use crate::energy::adjust_power_for_player;
-use crate::game_logic::is_kind_of;
 use crate::module::{
     CommandSource, DozerAction, DozerIdle, DozerPrimary, ModuleKind, ModuleState,
     WEAPONSET_MINE_CLEARING_DETAIL,
@@ -122,8 +121,8 @@ pub fn choose_skirmish_build_entry(
         }
         let template = &things.templates[plan];
         if power.is_none()
-            && is_kind_of(template, "FS_POWER")
-            && !is_kind_of(template, "CASH_GENERATOR")
+            && kind_of!(template, "FS_POWER")
+            && !kind_of!(template, "CASH_GENERATOR")
             && (under_powered || entry.automatically_build)
         {
             power = Some((index, plan));
@@ -439,7 +438,7 @@ fn find_object_to_repair(
     let found = objects_in_range(list, dozer, range, DistanceCalc::Center2d, |other| {
         let thing = &ctx.things.templates[list.objects[other].template];
         Ok(controlling_player(list, ctx, other) == player
-            && is_kind_of(thing, "STRUCTURE")
+            && kind_of!(thing, "STRUCTURE")
             && list.objects[other].off_map == list.objects[dozer].off_map)
     })?;
     let center = list.objects[dozer].position;
@@ -492,12 +491,12 @@ pub(crate) fn can_repair_object(
     let player = controlling_player(list, ctx, dozer);
     relationship(list, ctx, dozer, target) != Relationship::Enemies
         && !it.effectively_dead
-        && !is_kind_of(thing, "BRIDGE")
-        && !is_kind_of(thing, "BRIDGE_TOWER")
+        && !kind_of!(thing, "BRIDGE")
+        && !kind_of!(thing, "BRIDGE_TOWER")
         && (me.status | it.status) & OBJECT_STATUS_UNDER_CONSTRUCTION == 0
-        && !is_kind_of(thing, "REBUILD_HOLE")
-        && is_kind_of(&ctx.things.templates[me.template], "DOZER")
-        && is_kind_of(thing, "STRUCTURE")
+        && !kind_of!(thing, "REBUILD_HOLE")
+        && kind_of!(&ctx.things.templates[me.template], "DOZER")
+        && kind_of!(thing, "STRUCTURE")
         && health(it) != max_health(it)
         && !(ctx.players.players[player].player_type == PlayerType::Human
             && is_fogged_for(list, ctx, dozer, target))
@@ -722,7 +721,7 @@ pub(crate) fn ai_resume_construction(
     }
     let thing = &ctx.things.templates[list.objects[object].template];
     let same = player == controlling_player(list, ctx, target);
-    if !is_kind_of(thing, "DOZER")
+    if !kind_of!(thing, "DOZER")
         || (!same && relationship(list, ctx, object, target) != Relationship::Allies)
         || list.objects[target].status & OBJECT_STATUS_UNDER_CONSTRUCTION == 0
         || list.objects[object].effectively_dead

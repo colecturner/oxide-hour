@@ -158,7 +158,7 @@ fn set_my_state(
         DeployStage::ReadyToAttack => {
             state.deploy_frame = 0;
             let o = &mut list.objects[object];
-            o.status |= status_bit("DEPLOYED");
+            o.status |= status_bit!("DEPLOYED");
             o.module_conditions = (o.module_conditions & !bit("UNPACKING")) | bit("DEPLOYED");
             if data.turrets_function_only_when_deployed {
                 set_current_turret_enabled(list, ctx, object, module, true);
@@ -194,7 +194,7 @@ pub(crate) fn update_deploy_style(
             if let Some(victim) = victim {
                 is_in_range = is_within_attack_range(list, ctx, object, victim, weapon)?;
             } else if current_victim == INVALID_ID
-                && list.objects[object].status & status_bit("IS_ATTACKING") != 0
+                && list.objects[object].status & status_bit!("IS_ATTACKING") != 0
             {
                 // `AIUpdateInterface::getCurrentVictimPos` in an attack on a
                 // position: only an invalid victim id means there is no

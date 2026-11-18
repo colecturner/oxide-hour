@@ -9,7 +9,6 @@
 //! hit point, and `InactiveBody`, which has none. Damage, healing,
 //! subdual and the damage modules' callbacks are ported; their client
 //! effects and the damage FX are not modelled.
-use crate::game_logic::is_kind_of;
 use crate::module::{ModuleState, ObjectChanges};
 use crate::object::{NewObjectContext, Object, ObjectList};
 use iron_dunes_data::armor::{ArmorStore, DAMAGE_TYPE_NAMES};
@@ -192,7 +191,7 @@ impl ActiveBody {
             back_crushed: false,
             current_subdual_damage: 0.0,
         };
-        if body.damage_state == BODY_RUBBLE && is_kind_of(thing, "STRUCTURE") {
+        if body.damage_state == BODY_RUBBLE && kind_of!(thing, "STRUCTURE") {
             changes.max_height_above_position = Some(rubble_height(thing, globals));
             changes.status |= OBJECT_STATUS_NO_COLLISIONS;
         }
@@ -318,7 +317,7 @@ pub(crate) fn internal_change_health(
     }
     body.damage_state = calc_damage_state(body.current_health, body.max_health, globals);
     let (rubble, dead) = (body.damage_state == BODY_RUBBLE, body.current_health <= 0.0);
-    let rubble = rubble && is_kind_of(thing, "STRUCTURE");
+    let rubble = rubble && kind_of!(thing, "STRUCTURE");
     if rubble {
         set_max_height_above_position(&mut object.geometry, rubble_height(thing, globals));
         object.status |= OBJECT_STATUS_NO_COLLISIONS;
@@ -419,7 +418,7 @@ pub(crate) fn set_indestructible(
         body.indestructible = indestructible;
     }
     let thing = &ctx.things.templates[list.objects[index].template];
-    if !is_kind_of(thing, "BRIDGE") {
+    if !kind_of!(thing, "BRIDGE") {
         return;
     }
     let towers = list.objects[index]
@@ -580,7 +579,7 @@ pub fn estimate_damage(
         });
     }
     if name == "SNIPER"
-        && crate::game_logic::is_kind_of(thing, "STRUCTURE")
+        && kind_of!(thing, "STRUCTURE")
         && o.status & crate::object::OBJECT_STATUS_UNDER_CONSTRUCTION != 0
     {
         return Ok(0.0);
@@ -1153,7 +1152,7 @@ fn kill_pilot(
     info: &DamageInfo,
 ) -> io::Result<()> {
     let thing = &ctx.things.templates[list.objects[object].template];
-    if !is_kind_of(thing, "VEHICLE") {
+    if !kind_of!(thing, "VEHICLE") {
         return Ok(());
     }
     let bike = (0..list.objects[object].modules.len()).any(|module| {
@@ -1194,9 +1193,9 @@ fn kill_pilot(
                     .iter()
                     .copied()
                     .filter(|&rider| {
-                        is_kind_of(
+                        kind_of!(
                             &ctx.things.templates[list.objects[rider].template],
-                            "STEALTH_GARRISON",
+                            "STEALTH_GARRISON"
                         )
                     })
                     .collect();
@@ -1395,8 +1394,8 @@ fn attempt_damage_out(
                     Some(source) => {
                         list.find(last).is_none() || {
                             let t = &ctx.things.templates[list.objects[source].template];
-                            is_kind_of(t, "VEHICLE")
-                                || is_kind_of(t, "INFANTRY")
+                            kind_of!(t, "VEHICLE")
+                                || kind_of!(t, "INFANTRY")
                                 || is_faction_structure(t)
                         }
                     }
@@ -1505,9 +1504,9 @@ fn attempt_damage_out(
         info.source,
     );
     if ctx.enable_repulsors
-        && is_kind_of(
+        && kind_of!(
             &ctx.things.templates[list.objects[object].template],
-            "CAN_BE_REPULSED",
+            "CAN_BE_REPULSED"
         )
     {
         set_repulsor_status(list, ctx, object, true);
@@ -1528,7 +1527,7 @@ fn should_retaliate_against_aggressor(
     damager: usize,
 ) -> bool {
     let d = &list.objects[damager];
-    if d.status & crate::death::status_bit("AIRBORNE_TARGET") != 0 {
+    if d.status & status_bit!("AIRBORNE_TARGET") != 0 {
         return false;
     }
     if crate::contain::relationship(list, ctx, damager, object)
@@ -1545,9 +1544,9 @@ fn should_retaliate_against_aggressor(
     if ctx.players.players[player].player_type != crate::player::PlayerType::Human {
         return false;
     }
-    !is_kind_of(
+    !kind_of!(
         &ctx.things.templates[list.objects[object].template],
-        "DRONE",
+        "DRONE"
     )
 }
 
@@ -1557,9 +1556,9 @@ fn should_retaliate_against_aggressor(
 fn should_retaliate(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> bool {
     let o = &list.objects[object];
     let thing = &ctx.things.templates[o.template];
-    if is_kind_of(thing, "CANNOT_RETALIATE")
-        || is_kind_of(thing, "IMMOBILE")
-        || is_kind_of(thing, "DRONE")
+    if kind_of!(thing, "CANNOT_RETALIATE")
+        || kind_of!(thing, "IMMOBILE")
+        || kind_of!(thing, "DRONE")
     {
         return false;
     }
@@ -1569,12 +1568,12 @@ fn should_retaliate(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize
     if !crate::ai::is_idle_now(list, object, module) {
         return false;
     }
-    let stealthed = crate::death::status_bit("STEALTHED");
-    let detected = crate::death::status_bit("DETECTED");
+    let stealthed = status_bit!("STEALTHED");
+    let detected = status_bit!("DETECTED");
     if o.status & stealthed != 0 && o.status & detected == 0 {
         return false;
     }
-    o.status & crate::death::status_bit("USING_ABILITY") == 0
+    o.status & status_bit!("USING_ABILITY") == 0
 }
 
 /// `ActiveBody::attemptDamage`'s retaliation tail
@@ -1626,9 +1625,9 @@ fn retaliate_against_aggressor(
         let Some(module) = crate::pathfind::ai_module(list, them) else {
             continue;
         };
-        if is_kind_of(
+        if kind_of!(
             &ctx.things.templates[list.objects[them].template],
-            "IMMOBILE",
+            "IMMOBILE"
         ) {
             continue;
         }
@@ -1669,7 +1668,7 @@ fn on_subdual_change(
     now_subdued: bool,
 ) -> io::Result<()> {
     let thing = &ctx.things.templates[list.objects[object].template];
-    if is_kind_of(thing, "PROJECTILE") {
+    if kind_of!(thing, "PROJECTILE") {
         // A missile is jammed; the other projectiles ignore it.
         if now_subdued {
             if let Some(module) = crate::projectile::projectile_module(list, ctx, object) {
@@ -1682,9 +1681,9 @@ fn on_subdual_change(
         }
         return Ok(());
     }
-    let internet_center = is_kind_of(
+    let internet_center = kind_of!(
         &ctx.things.templates[list.objects[object].template],
-        "FS_INTERNET_CENTER",
+        "FS_INTERNET_CENTER"
     );
     if now_subdued {
         crate::properties::set_disabled_result(list, object, DISABLED_SUBDUED, ctx)?;
@@ -1912,7 +1911,7 @@ pub fn attempt_healing(
     let Some(ModuleState::ActiveBody(body)) = o.body.map(|m| &o.modules[m].state) else {
         return Ok(());
     };
-    let bridge = is_kind_of(thing, "BRIDGE") || is_kind_of(thing, "BRIDGE_TOWER");
+    let bridge = kind_of!(thing, "BRIDGE") || kind_of!(thing, "BRIDGE_TOWER");
     if !bridge && o.effectively_dead {
         return Ok(());
     }
@@ -2237,7 +2236,7 @@ fn on_body_damage_state_change(
             b"GarrisonContain" => {
                 let thing = &ctx.things.templates[list.objects[object].template];
                 if new_state == REALLY_DAMAGED
-                    && !is_kind_of(thing, "GARRISONABLE_UNTIL_DESTROYED")
+                    && !kind_of!(thing, "GARRISONABLE_UNTIL_DESTROYED")
                     && !riders().is_empty()
                 {
                     crate::contain::order_all_passengers_to_exit(list, ctx, object, false)?;

@@ -5,7 +5,6 @@
 //! Selling structures (`Player::sellEverythingUnderTheSun`,
 //! `BuildAssistant::sellObject` and `BuildAssistant::update`'s sell list).
 use crate::body::is_faction_structure;
-use crate::game_logic::is_kind_of;
 use crate::object::{NewObjectContext, ObjectList, SellInfo};
 use crate::upgrade::{controlling_player, module_data};
 use iron_dunes_core::fast_math::{fast_float2long_round, fast_float_trunc};
@@ -127,7 +126,7 @@ pub fn sell_object(
         let o = &list.objects[object];
         (o.id, o.template)
     };
-    if !is_kind_of(&ctx.things.templates[template], "STRUCTURE") {
+    if !kind_of!(&ctx.things.templates[template], "STRUCTURE") {
         return Ok(());
     }
     if list.sell_list.iter().any(|sell| sell.id == id) {
@@ -173,7 +172,7 @@ pub fn sell_object(
         .rev()
         .filter(|&mine| {
             let o = &list.objects[mine];
-            o.producer == id && is_kind_of(&ctx.things.templates[o.template], "MINE")
+            o.producer == id && kind_of!(&ctx.things.templates[o.template], "MINE")
         })
         .collect();
     for mine in mines {
@@ -207,8 +206,8 @@ pub fn sell_everything_under_the_sun(
         let template = list.objects[object].template;
         let thing = &ctx.things.templates[template];
         if is_faction_structure(thing)
-            || is_kind_of(thing, "COMMANDCENTER")
-            || is_kind_of(thing, "FS_POWER")
+            || kind_of!(thing, "COMMANDCENTER")
+            || kind_of!(thing, "FS_POWER")
         {
             sell_object(list, ctx, object)?;
         }

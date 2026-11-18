@@ -9,7 +9,6 @@ use crate::ai::group::AiGroups;
 use crate::body::{self, set_max_height_above_position, BodyGlobals};
 use crate::contain::create_payload;
 use crate::dispatch::selection::Selections;
-use crate::game_logic::is_kind_of;
 use crate::minefield::MinefieldGlobals;
 use crate::module::{BehaviorRefs, Helper, Module, ModuleState, ObjectChanges};
 use crate::partition::{self, real_to_int, PartitionManager, PlayerMask, Sightings};
@@ -831,10 +830,10 @@ pub(crate) fn build_object(
     if !modules.iter().any(|m| m.name == b"InactiveBody") {
         helpers.extend([Helper::StatusDamage, Helper::SubdualDamage]);
     }
-    if ctx.enable_repulsors && is_kind_of(thing, "CAN_BE_REPULSED") {
+    if ctx.enable_repulsors && kind_of!(thing, "CAN_BE_REPULSED") {
         helpers.push(Helper::Repulsor);
     }
-    if !is_kind_of(thing, "SHRUBBERY") {
+    if !kind_of!(thing, "SHRUBBERY") {
         helpers.push(Helper::Defection);
     }
     if can_possibly_have_any_weapon(thing) {
@@ -856,7 +855,7 @@ pub(crate) fn build_object(
     let origin_surfaces = list.pathfinder.valid_surfaces_at(LAYER_GROUND, 0.0, 0.0);
     let mut changes = ObjectChanges {
         hulk_lifetime: (list.hulk_max_lifetime_override != -1
-            && is_kind_of(&things.templates[template], "HULK"))
+            && kind_of!(&things.templates[template], "HULK"))
         .then_some(list.hulk_max_lifetime_override as u32),
         ..ObjectChanges::default()
     };
@@ -950,7 +949,7 @@ pub(crate) fn build_object(
         time_and_weather: ctx.art.map_or(0, |art| art.borrow().time_and_weather),
         module_conditions: 0,
         last_weapon_condition: [crate::ai::attack::WSF_INVALID; 3],
-        is_selectable: is_kind_of(thing, "SELECTABLE"),
+        is_selectable: kind_of!(thing, "SELECTABLE"),
         // The constructor's FALSE; `initObject` turns it on through
         // `setReceivingDifficultyBonus` (see `new_object`).
         is_receiving_difficulty_bonus: false,
@@ -1136,7 +1135,7 @@ pub fn new_object(
 
     // Notify script conditions to update conditions that consider unit
     // counts; projectiles and inert things are of no general interest.
-    if !is_kind_of(thing, "PROJECTILE") && !is_kind_of(thing, "INERT") {
+    if !kind_of!(thing, "PROJECTILE") && !kind_of!(thing, "INERT") {
         list.frame_object_count_changed = ctx.frame;
         list.frame_objects_changed_trigger_areas = ctx.frame;
     }
@@ -1614,7 +1613,7 @@ fn on_veterancy_level_changed(
     // undisguised object only for a local player in control of it.
     // `provideFeedback` is false for a hijack crate's and a bike rider's
     // copied level (`set_veterancy_level_quietly`), which stay silent.
-    if feedback && level > old && !crate::game_logic::is_kind_of(thing, "IGNORED_IN_GUI") {
+    if feedback && level > old && !kind_of!(thing, "IGNORED_IN_GUI") {
         const STEALTHED: u128 = 1 << 16;
         const DETECTED: u128 = 1 << 17;
         const DISGUISED: u128 = 1 << 43;
@@ -1783,9 +1782,9 @@ pub fn set_position(
     pos: [f32; 3],
 ) -> io::Result<()> {
     let object = &mut list.objects[index];
-    if is_kind_of(
+    if kind_of!(
         &ctx.things.templates[object.template],
-        "STICK_TO_TERRAIN_SLOPE",
+        "STICK_TO_TERRAIN_SLOPE"
     ) {
         let angle = object.orientation;
         let m = align_on_terrain(list, ctx, angle, pos)?;
@@ -1811,9 +1810,9 @@ pub fn set_orientation(
     angle: f32,
 ) -> io::Result<()> {
     let object = &mut list.objects[index];
-    if is_kind_of(
+    if kind_of!(
         &ctx.things.templates[object.template],
-        "STICK_TO_TERRAIN_SLOPE",
+        "STICK_TO_TERRAIN_SLOPE"
     ) {
         let (old, old_angle) = (object.position, object.orientation);
         let pos = object.position;
@@ -1943,7 +1942,7 @@ pub(crate) fn set_trigger_area_flags_for_change_in_position(
 ) -> io::Result<()> {
     let object = &list.objects[index];
     let thing = &ctx.things.templates[object.template];
-    if is_kind_of(thing, "PROJECTILE") || is_kind_of(thing, "INERT") {
+    if kind_of!(thing, "PROJECTILE") || kind_of!(thing, "INERT") {
         return Ok(());
     }
     let [x, y, _] = object.position;
@@ -1951,9 +1950,7 @@ pub(crate) fn set_trigger_area_flags_for_change_in_position(
     if object.i_pos == i_pos {
         return Ok(());
     }
-    if !is_kind_of(thing, "IMMOBILE")
-        && (is_kind_of(thing, "INFANTRY") || is_kind_of(thing, "VEHICLE"))
-    {
+    if !kind_of!(thing, "IMMOBILE") && (kind_of!(thing, "INFANTRY") || kind_of!(thing, "VEHICLE")) {
         // `W3DTreeBuffer::unitMoved`'s radius: the major radius, or a
         // box's smaller one.
         let geom = object.geometry;

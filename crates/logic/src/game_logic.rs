@@ -586,6 +586,42 @@ pub(crate) fn is_kind_of(template: &ThingTemplate, name: &str) -> bool {
     bit.is_some_and(|bit| template.kind_of & (1 << bit) != 0)
 }
 
+/// A `KindOf` name's bit, its first place in [`KIND_OF_NAMES`] as
+/// [`kind_of_bits`] keeps it, for `kind_of!` to find at compile time.
+pub(crate) const fn kind_of_bit(name: &str) -> Option<u32> {
+    match const_position(&KIND_OF_NAMES, name) {
+        Some(i) => Some(i as u32),
+        None => None,
+    }
+}
+
+/// The first place of `name` in `names`, as `iter().position` finds it, for
+/// a compile-time lookup.
+pub(crate) const fn const_position(names: &[&str], name: &str) -> Option<usize> {
+    let name = name.as_bytes();
+    let mut i = 0;
+    while i < names.len() {
+        let candidate = names[i].as_bytes();
+        if candidate.len() == name.len() {
+            let mut j = 0;
+            while j < name.len() && candidate[j] == name[j] {
+                j += 1;
+            }
+            if j == name.len() {
+                return Some(i);
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+/// [`is_kind_of`] for a bit `kind_of!` found.
+#[inline]
+pub(crate) fn has_kind_of_bit(template: &ThingTemplate, bit: Option<u32>) -> bool {
+    bit.is_some_and(|bit| template.kind_of & (1 << bit) != 0)
+}
+
 /// The `KindOf` names by bit, hashed FNV-1a: the names are short and
 /// known, so the keyed default hash only costs time.
 type KindOfBits =
@@ -626,7 +662,7 @@ fn kind_of_bits() -> &'static KindOfBits {
 }
 
 fn is_bridge_like(template: &ThingTemplate) -> bool {
-    template.is_bridge || is_kind_of(template, "WALK_ON_TOP_OF_WALL")
+    template.is_bridge || kind_of!(template, "WALK_ON_TOP_OF_WALL")
 }
 
 /// `handleNameChange`: two renamed units take their new names (and
@@ -868,7 +904,7 @@ pub fn place_map_objects(
         if things.templates[template].is_bridge {
             add_landmark_bridge_to_logic(list, ctx, created)?;
         }
-        if is_kind_of(&things.templates[template], "WALK_ON_TOP_OF_WALL") {
+        if kind_of!(&things.templates[template], "WALK_ON_TOP_OF_WALL") {
             let id = list.objects[created].id;
             list.pathfinder.add_wall_piece(id);
         }
@@ -898,11 +934,11 @@ pub fn place_map_objects(
             continue;
         };
         let thing = &things.templates[template];
-        if is_bridge_like(thing) || (is_kind_of(thing, "SHRUBBERY") && !options.use_trees) {
+        if is_bridge_like(thing) || (kind_of!(thing, "SHRUBBERY") && !options.use_trees) {
             continue;
         }
         let (position, angle) = at(object)?;
-        if is_kind_of(thing, "OPTIMIZED_TREE") {
+        if kind_of!(thing, "OPTIMIZED_TREE") {
             placements.push(Placement::Tree {
                 object: index,
                 template,
@@ -911,8 +947,8 @@ pub fn place_map_objects(
             });
             continue;
         }
-        let fluff = is_kind_of(thing, "CLEARED_BY_BUILD") && thing.fence_width == 0.0;
-        if is_kind_of(thing, "PROP") || (fluff && options.force_fluff_to_prop) {
+        let fluff = kind_of!(thing, "CLEARED_BY_BUILD") && thing.fence_width == 0.0;
+        if kind_of!(thing, "PROP") || (fluff && options.force_fluff_to_prop) {
             placements.push(Placement::Prop {
                 object: index,
                 template,
@@ -929,8 +965,8 @@ pub fn place_map_objects(
         // kind, which a build variation can change.
         let made_thing = &things.templates[list.objects[created].template];
         let draws_in_mirror = object.flags & FLAG_DRAWS_IN_MIRROR != 0
-            || is_kind_of(made_thing, "CAN_CAST_REFLECTIONS");
-        if is_kind_of(made_thing, "STICK_TO_TERRAIN_SLOPE") {
+            || kind_of!(made_thing, "CAN_CAST_REFLECTIONS");
+        if kind_of!(made_thing, "STICK_TO_TERRAIN_SLOPE") {
             // `startNewGame` turns the object and then moves it; both steps
             // align a slope sticker on the terrain at its orientation.
             set_orientation(list, ctx, created, angle)?;

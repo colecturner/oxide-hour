@@ -21,7 +21,6 @@ use crate::body::{attempt_damage, DamageInfo};
 use crate::death::{is_die_applicable, kill};
 use crate::destroy::destroy_object;
 use crate::game_logic::is_kind_of;
-use crate::locomotor::surface;
 use crate::minefield::bounding_circle_radius;
 use crate::module::{CommandSource, ModuleKind, ModuleState};
 use crate::object::{find_weapon_template_set, set_veterancy_level_quietly};
@@ -576,9 +575,9 @@ fn is_valid_container_for(
     if matches!(
         module_data(list, ctx, container, module),
         Some(ModuleData::HelixContain(_))
-    ) && is_kind_of(
+    ) && kind_of!(
         &ctx.things.templates[list.objects[rider].template],
-        "PORTABLE_STRUCTURE",
+        "PORTABLE_STRUCTURE"
     ) && helix_portable_id(list, container, module).is_none()
     {
         return true;
@@ -821,10 +820,10 @@ fn remove_obj_from_world(
     let contained = contained_for_world(list, ctx, rider);
     list.leave_ai_group(rider);
     unregister_object(list, rider);
-    if !is_kind_of(thing, "MINE")
-        && !is_kind_of(thing, "PROJECTILE")
-        && !is_kind_of(thing, "BRIDGE_TOWER")
-        && !is_kind_of(thing, "BLAST_CRATER")
+    if !kind_of!(thing, "MINE")
+        && !kind_of!(thing, "PROJECTILE")
+        && !kind_of!(thing, "BRIDGE_TOWER")
+        && !kind_of!(thing, "BLAST_CRATER")
     {
         remove_unit_from_pathfind_map(list, ctx, rider)?;
     }
@@ -902,9 +901,9 @@ fn transfer_combat_bike_weapon_timer(
 ) {
     let bike_thing = &ctx.things.templates[list.objects[bike].template];
     let rider_thing = &ctx.things.templates[list.objects[rider].template];
-    if !is_kind_of(bike_thing, "CLIFF_JUMPER")
-        || !is_kind_of(rider_thing, "HERO")
-        || !is_kind_of(rider_thing, "SALVAGER")
+    if !kind_of!(bike_thing, "CLIFF_JUMPER")
+        || !kind_of!(rider_thing, "HERO")
+        || !kind_of!(rider_thing, "SALVAGER")
     {
         return;
     }
@@ -1028,9 +1027,9 @@ pub(crate) fn add_to_contain(
         Some(ModuleData::HelixContain(_))
     );
     if helix
-        && is_kind_of(
+        && kind_of!(
             &ctx.things.templates[list.objects[rider].template],
-            "PORTABLE_STRUCTURE",
+            "PORTABLE_STRUCTURE"
         )
         && helix_portable_id(list, container, module).is_none()
     {
@@ -1052,7 +1051,7 @@ pub(crate) fn add_to_contain(
     let player = controlling_player(list, ctx, rider);
     let contain = overlord(list, container, module);
     contain.contained.push(rider);
-    if is_kind_of(thing, "STEALTH_GARRISON") {
+    if kind_of!(thing, "STEALTH_GARRISON") {
         contain.stealth_units_contained += 1;
     }
     overlord(list, container, module).player_entered_mask = 1 << player;
@@ -1095,7 +1094,7 @@ pub(crate) fn add_to_contain(
     // redirection, and gives the container its experience. Stealth would
     // be granted to it by a stealthed container, which none is yet.
     if let Kind::Overlord(overlord_data) = kind {
-        if is_kind_of(thing, "PORTABLE_STRUCTURE") {
+        if kind_of!(thing, "PORTABLE_STRUCTURE") {
             overlord(list, container, module).redirection_activated = true;
             if overlord_data.experience_sink_for_rider {
                 list.objects[rider].experience_sink = list.objects[container].id;
@@ -1199,9 +1198,9 @@ fn rider_change_on_containing(
             let evacuated = (|| {
                 let riders = overlord(list, bike, module).contained.clone();
                 for rider in riders {
-                    if is_kind_of(
+                    if kind_of!(
                         &ctx.things.templates[list.objects[rider].template],
-                        "STEALTH_GARRISON",
+                        "STEALTH_GARRISON"
                     ) {
                         crate::stealth::mark_as_detected_by_ability(list, ctx, rider)?;
                     }
@@ -1308,7 +1307,7 @@ fn rider_change_on_removing(
         let o = &mut list.objects[bike];
         o.status |= OBJECT_STATUS_UNSELECTABLE;
         if !moving {
-            o.status |= crate::death::status_bit("IMMOBILE");
+            o.status |= status_bit!("IMMOBILE");
         }
     }
     Ok(())
@@ -1327,7 +1326,7 @@ fn let_riders_upgrade_weapon_set(
     let riders = overlord(list, container, module).contained.clone();
     let viable = riders.iter().any(|&rider| {
         let thing = &ctx.things.templates[list.objects[rider].template];
-        if !is_kind_of(thing, "INFANTRY") {
+        if !kind_of!(thing, "INFANTRY") {
             return false;
         }
         let Some(set) = find_weapon_template_set(thing, list.objects[rider].weapon_set_flags)
@@ -1870,7 +1869,7 @@ pub(crate) fn rider_change_on_die(
     // removeAllContained, each by OpenContain::removeFromContainViaIterator.
     while let Some(&rider) = overlord(list, bike, module).contained.first() {
         let thing = &ctx.things.templates[list.objects[rider].template];
-        let stealthy = is_kind_of(thing, "STEALTH_GARRISON");
+        let stealthy = kind_of!(thing, "STEALTH_GARRISON");
         let contain = overlord(list, bike, module);
         contain.contained.retain(|&r| r != rider);
         if stealthy {
@@ -2114,9 +2113,9 @@ pub(crate) fn is_specific_rider_free_to_exit(
         }
         if let ModuleState::Ai(state) = &list.objects[container].modules[ai].state {
             use crate::module::ChinookFlightStatus::{DoingCombatDrop, Landed};
-            let rappels = is_kind_of(
+            let rappels = kind_of!(
                 &ctx.things.templates[list.objects[rider].template],
-                "CAN_RAPPEL",
+                "CAN_RAPPEL"
             );
             if state
                 .chinook
@@ -2126,7 +2125,7 @@ pub(crate) fn is_specific_rider_free_to_exit(
             }
         }
         if current_locomotor_surfaces(list, ctx, container, ai)
-            .is_some_and(|surfaces| surfaces & surface("AIR") != 0)
+            .is_some_and(|surfaces| surfaces & surface!("AIR") != 0)
         {
             return Ok(true);
         }
@@ -2177,9 +2176,9 @@ pub fn order_all_passengers_to_hack_internet(
 ) -> io::Result<()> {
     let riders = crate::ai::group::rider_list(list, ctx, container);
     for rider in riders {
-        if !is_kind_of(
+        if !kind_of!(
             &ctx.things.templates[list.objects[rider].template],
-            "MONEY_HACKER",
+            "MONEY_HACKER"
         ) {
             continue;
         }
@@ -3280,7 +3279,7 @@ fn place_at_exit(
     // `onExit`), so a landed Chinook stays on the pathfind map.
     let container_idle =
         ai_module(list, container).is_some_and(|m| crate::ai::is_idle_now(list, container, m));
-    if container_idle && is_kind_of(thing, "VEHICLE") {
+    if container_idle && kind_of!(thing, "VEHICLE") {
         let at = list.objects[container].position;
         crate::pathfind::remove_unit_from_pathfind_map(list, ctx, container)?;
         crate::pathfind::update_pos(list, ctx, container, at)?;
@@ -3381,7 +3380,7 @@ pub(crate) fn is_valid_for_entering(
             let thing = &ctx.things.templates[list.objects[rider].template];
             let tunnels = tunnel_system(list, ctx, container);
             tunnels.is_some_and(|t| {
-                !is_kind_of(thing, "AIRCRAFT")
+                !kind_of!(thing, "AIRCRAFT")
                     && (!check_capacity || (t.contained.len() as i32) < ctx.max_tunnel_capacity)
             })
         }
@@ -3433,13 +3432,13 @@ fn garrison_is_valid(
     let thing = &ctx.things.templates[o.template];
     if crate::body::health(o) <= 0.0
         || (crate::body::damage_state(list, container) == BODY_REALLY_DAMAGED
-            && !is_kind_of(thing, "GARRISONABLE_UNTIL_DESTROYED"))
+            && !kind_of!(thing, "GARRISONABLE_UNTIL_DESTROYED"))
     {
         return false;
     }
-    if is_kind_of(
+    if kind_of!(
         &ctx.things.templates[list.objects[rider].template],
-        "NO_GARRISON",
+        "NO_GARRISON"
     ) {
         return false;
     }
@@ -3520,7 +3519,7 @@ pub(crate) fn container_pips(
     };
     let infantry = riders
         .iter()
-        .filter(|&&r| is_kind_of(&ctx.things.templates[list.objects[r].template], "INFANTRY"))
+        .filter(|&&r| kind_of!(&ctx.things.templates[list.objects[r].template], "INFANTRY"))
         .count();
     Some((total, full, infantry))
 }
@@ -3666,9 +3665,9 @@ pub(crate) fn on_collide(
         // `removeFromContain(rider, TRUE)` and the AI path both expose a
         // stealthed garrison rider before it leaves; the AI path cannot take
         // the flag, so `markAsDetected` comes first.
-        if is_kind_of(
+        if kind_of!(
             &ctx.things.templates[list.objects[rider].template],
-            "STEALTH_GARRISON",
+            "STEALTH_GARRISON"
         ) {
             crate::stealth::mark_as_detected_by_ability(list, ctx, rider)?;
         }
@@ -4045,10 +4044,8 @@ fn living_nemesis(list: &ObjectList, now: u32, nemesis: u32, stamp: u32) -> Opti
     }
     list.find(nemesis).filter(|&target| {
         let o = &list.objects[target];
-        let hidden = o.status & crate::death::status_bit("STEALTHED") != 0
-            && o.status
-                & (crate::death::status_bit("DETECTED") | crate::death::status_bit("DISGUISED"))
-                == 0;
+        let hidden = o.status & status_bit!("STEALTHED") != 0
+            && o.status & (status_bit!("DETECTED") | status_bit!("DISGUISED")) == 0;
         !hidden && !o.effectively_dead
     })
 }
@@ -4218,7 +4215,7 @@ fn add_to_garrison(
     let player = controlling_player(list, ctx, rider);
     let contain = &mut garrison(list, container, module).contain;
     contain.contained.push(rider);
-    if is_kind_of(thing, "STEALTH_GARRISON") {
+    if kind_of!(thing, "STEALTH_GARRISON") {
         contain.stealth_units_contained += 1;
     }
     contain.player_entered_mask = 1 << player;
@@ -4233,7 +4230,7 @@ fn add_to_garrison(
         .load_sounds_enabled;
     open_contain_on_containing(list, ctx, container, load_sounds);
     set_disabled(list, rider, DISABLED_HELD, ctx);
-    list.objects[container].status |= crate::death::status_bit("CAN_ATTACK");
+    list.objects[container].status |= status_bit!("CAN_ATTACK");
     crate::weapon::set_weapon_bonus_condition(
         list,
         ctx,
@@ -4300,7 +4297,7 @@ fn remove_from_garrison(
     let thing = &ctx.things.templates[list.objects[rider].template];
     let contain = &mut garrison(list, container, module).contain;
     contain.contained.retain(|&r| r != rider);
-    if is_kind_of(thing, "STEALTH_GARRISON") {
+    if kind_of!(thing, "STEALTH_GARRISON") {
         contain.stealth_units_contained -= 1;
     }
     let empty = contain.contained.is_empty();
@@ -4391,7 +4388,7 @@ pub(crate) fn update_garrison(
         heal_garrison_objects(list, ctx, object, module, d.frames_for_full_heal)?;
     }
     let thing = &ctx.things.templates[list.objects[object].template];
-    let mobile = !is_kind_of(thing, "IMMOBILE") && list.objects[object].disabled_mask == 0;
+    let mobile = !kind_of!(thing, "IMMOBILE") && list.objects[object].disabled_mask == 0;
     if d.mobile_garrison && mobile {
         move_objects_with_me(list, ctx, object, module)?;
     }
@@ -4533,9 +4530,9 @@ pub(crate) fn remove_from_contain_own(
     // `HelixContain::removeFromContain`: its portable structure is not in
     // the contained list, so leaving only clears the Helix's designation.
     if let Some(module) = helix_module(list, ctx, container) {
-        if is_kind_of(
+        if kind_of!(
             &ctx.things.templates[list.objects[rider].template],
-            "PORTABLE_STRUCTURE",
+            "PORTABLE_STRUCTURE"
         ) && helix_portable_id(list, container, module) == Some(list.objects[rider].id)
         {
             set_helix_portable_id(list, container, module, None);
@@ -4607,7 +4604,7 @@ fn remove_from_contain_via_iterator(
     let thing = &things.templates[list.objects[rider].template];
     let contain = overlord(list, container, module);
     contain.contained.retain(|&r| r != rider);
-    if is_kind_of(thing, "STEALTH_GARRISON") {
+    if kind_of!(thing, "STEALTH_GARRISON") {
         contain.stealth_units_contained -= 1;
     }
     // addOrRemoveObjFromWorld, adding. `isEnclosingContainerFor` is asked
@@ -5086,7 +5083,7 @@ pub(crate) fn calc_best_garrison_position(
 /// victim recorded (a position, or an object attack not yet updated), the
 /// machine's goal position.
 fn current_victim_pos(list: &ObjectList, rider: usize, ai: usize) -> Option<[f32; 3]> {
-    if list.objects[rider].status & crate::death::status_bit("IS_ATTACKING") == 0 {
+    if list.objects[rider].status & status_bit!("IS_ATTACKING") == 0 {
         return None;
     }
     let state = crate::ai::ai(list, rider, ai);
@@ -5328,8 +5325,7 @@ fn match_objects_to_garrison_points(
                     };
                 }
             }
-            let attacking =
-                list.objects[rider].status & crate::death::status_bit("IS_ATTACKING") != 0;
+            let attacking = list.objects[rider].status & status_bit!("IS_ATTACKING") != 0;
             if !attacking || !valid {
                 remove_from_point(list, ctx, container, module, rider, Some(i))?;
             }

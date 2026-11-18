@@ -127,9 +127,7 @@ pub(crate) fn update_helper(list: &mut ObjectList, object: usize, now: u32) -> i
         }
         return Ok(UPDATE_SLEEP_FOREVER);
     }
-    if defector.effectively_dead
-        || defector.status & crate::death::status_bit("IS_FIRING_WEAPON") != 0
-    {
+    if defector.effectively_dead || defector.status & status_bit!("IS_FIRING_WEAPON") != 0 {
         clear_undetected_defector(list, object);
         return Ok(UPDATE_SLEEP_FOREVER);
     }
@@ -202,8 +200,7 @@ pub fn defect_with_detection(
     }
     let player = controlling_player(list, ctx, object);
     if ctx.players.players[player].default_team == Some(team)
-        || list.objects[object].status
-            & (OBJECT_STATUS_UNDER_CONSTRUCTION | crate::death::status_bit("SOLD"))
+        || list.objects[object].status & (OBJECT_STATUS_UNDER_CONSTRUCTION | status_bit!("SOLD"))
             != 0
     {
         return Ok(());
@@ -270,7 +267,7 @@ pub fn defect_with_detection(
             continue;
         }
         let thing = &ctx.things.templates[list.objects[mine].template];
-        if crate::game_logic::is_kind_of(thing, "MINE") && list.objects[mine].producer == id {
+        if kind_of!(thing, "MINE") && list.objects[mine].producer == id {
             set_team(list, ctx, mine, team)?;
         }
     }
@@ -418,7 +415,7 @@ pub(crate) fn remove_all_contained(
     for rider in riders {
         if expose_stealth_units {
             let thing = &ctx.things.templates[list.objects[rider].template];
-            if crate::game_logic::is_kind_of(thing, "STEALTH_GARRISON") {
+            if kind_of!(thing, "STEALTH_GARRISON") {
                 crate::stealth::mark_as_detected_by_ability(list, ctx, rider)?;
             }
         }

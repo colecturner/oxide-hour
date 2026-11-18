@@ -1156,9 +1156,9 @@ fn free_to_exit_status(
     if let ModuleState::Ai(state) = &list.objects[goal].modules[ai].state {
         if let Some(status) = state.chinook {
             use crate::module::ChinookFlightStatus::{DoingCombatDrop, Landed};
-            let rappels = crate::game_logic::is_kind_of(
+            let rappels = kind_of!(
                 &ctx.things.templates[list.objects[exiter].template],
-                "CAN_RAPPEL",
+                "CAN_RAPPEL"
             );
             return if status == Landed || (status == DoingCombatDrop && rappels) {
                 FreeToExit::Free

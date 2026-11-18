@@ -12,7 +12,6 @@ use crate::art::{condition_bit, object_transform, pristine_bone_transforms};
 use crate::body::{self, DamageInfo};
 use crate::collide::OBJECT_STATUS_NO_COLLISIONS;
 use crate::contain::relationship;
-use crate::game_logic::is_kind_of;
 use crate::locomotor::{IS_CLOSE_ENOUGH_DIST_3D, ULTRA_ACCURATE};
 use crate::module::{CommandSource, ModuleState};
 use crate::object::{
@@ -145,8 +144,8 @@ pub(crate) fn is_valid_container_for(
     }
     let thing = &ctx.things.templates[list.objects[rider].template];
     if thing.transport_slot_count == 0
-        && !is_kind_of(thing, "INFANTRY")
-        && !is_kind_of(thing, "PARACHUTABLE")
+        && !kind_of!(thing, "INFANTRY")
+        && !kind_of!(thing, "PARACHUTABLE")
     {
         return false;
     }
@@ -271,7 +270,7 @@ pub fn add_to_contain(
     // The retail-compatible `redeployOccupants` before `onContaining`.
     redeploy_occupants(list, ctx, object, module)?;
     set_disabled(list, rider, DISABLED_HELD, ctx);
-    list.objects[rider].status |= crate::death::status_bit("PARACHUTING");
+    list.objects[rider].status |= status_bit!("PARACHUTING");
     // `clearAndSetModelConditionState(PARACHUTING, FREEFALL)`: the rider's
     // `PARA_MAN` bone below is looked up in his freefall art.
     clear_and_set_conditions(list, rider, "PARACHUTING", "FREEFALL");
@@ -280,7 +279,7 @@ pub fn add_to_contain(
     let frame = ctx.frame;
     list.set_contained_by(rider, Some(object));
     let o = &mut list.objects[rider];
-    o.status |= crate::death::status_bit("UNSELECTABLE");
+    o.status |= status_bit!("UNSELECTABLE");
     o.contained_by_frame = frame;
     crate::partition::handle_partition_cell_maintenance(list, ctx, rider);
     Ok(())
@@ -382,7 +381,7 @@ pub(crate) fn remove_from_contain(
         crate::death::kill(list, ctx, rider)?;
     }
     let o = &mut list.objects[rider];
-    o.status &= !(crate::death::status_bit("MASKED") | crate::death::status_bit("UNSELECTABLE"));
+    o.status &= !(status_bit!("MASKED") | status_bit!("UNSELECTABLE"));
     o.contained_by = None;
     o.contained_by_frame = 0;
     crate::partition::handle_partition_cell_maintenance(list, ctx, rider);

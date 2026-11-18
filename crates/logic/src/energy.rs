@@ -7,7 +7,6 @@
 //! `Player::onPowerBrownOutChange`, which takes the radar from a player
 //! short of power and disables its powered objects.
 
-use crate::game_logic::is_kind_of;
 use crate::object::{NewObjectContext, ObjectList};
 use crate::player::Player;
 use crate::properties::{clear_disabled, set_disabled};
@@ -92,9 +91,9 @@ impl Player {
         for object in slots {
             if !list.is_live(object)
                 || controlling_player(list, ctx, object) != player
-                || !is_kind_of(
+                || !kind_of!(
                     &ctx.things.templates[list.objects[object].template],
-                    "POWERED",
+                    "POWERED"
                 )
             {
                 continue;

@@ -17,7 +17,6 @@
 use crate::ai_player::{on_structure_produced, potential_collisions};
 use crate::build_assistant::ANY_Z_DELTA;
 use crate::energy::adjust_power_for_player;
-use crate::game_logic::is_kind_of;
 use crate::object::{
     new_object, set_orientation, set_position, NewObjectContext, ObjectList, LAYER_GROUND,
 };
@@ -109,9 +108,9 @@ fn place_object_at_position(
     }
     add_object_to_pathfind_map(list, ctx, made);
     if ai_module(list, made).is_some()
-        && !is_kind_of(
+        && !kind_of!(
             &ctx.things.templates[list.objects[made].template],
-            "IMMOBILE",
+            "IMMOBILE"
         )
     {
         let mut destination = *pos;

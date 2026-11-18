@@ -11,7 +11,6 @@
 use crate::body::{self, wake_module, DamageInfo};
 use crate::death::is_die_applicable;
 use crate::destroy::destroy_object;
-use crate::game_logic::is_kind_of;
 use crate::module::{slow_death, ModuleKind, ModuleState};
 use crate::object::{
     layer_for_destination, set_position, NewObjectContext, ObjectList, LAYER_GROUND,
@@ -78,7 +77,7 @@ pub fn exploded_condition(state: &SlowDeathState) -> Option<&'static str> {
 /// read-only view for the client.
 pub fn shadows_off(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> bool {
     let o = &list.objects[object];
-    if !is_kind_of(&ctx.things.templates[o.template], "INFANTRY") {
+    if !kind_of!(&ctx.things.templates[o.template], "INFANTRY") {
         return false;
     }
     (0..o.modules.len()).any(|m| {
@@ -241,7 +240,7 @@ fn begin_slow_death(
     if state_mut(list, object, module).flags & SLOW_DEATH_ACTIVATED != 0 {
         return Ok(());
     }
-    let hulk = is_kind_of(&ctx.things.templates[list.objects[object].template], "HULK");
+    let hulk = kind_of!(&ctx.things.templates[list.objects[object].template], "HULK");
     let (mut sink_frame, mut midpoint_frame, mut destruction_frame) = if hulk
         && list.hulk_max_lifetime_override != -1
     {
@@ -405,7 +404,7 @@ pub(crate) fn update(
                 ModuleState::Physics(p) => list.find(p.last_collidee),
                 _ => None,
             })
-            .filter(|&t| is_kind_of(&ctx.things.templates[list.objects[t].template], "SHRUBBERY"));
+            .filter(|&t| kind_of!(&ctx.things.templates[list.objects[t].template], "SHRUBBERY"));
         if tree.is_some() {
             set_disabled(list, object, DISABLED_HELD, ctx);
             // Snagged in a tree, he looks like he is parachuting
@@ -480,7 +479,7 @@ pub(crate) fn on_die_jet(
     info: &DamageInfo,
     out: DamageOut,
 ) -> io::Result<()> {
-    let deck = crate::death::status_bit("DECK_HEIGHT_OFFSET");
+    let deck = status_bit!("DECK_HEIGHT_OFFSET");
     let on_ground = !crate::ai::chase::is_significantly_above_terrain(list, ctx, object)
         || list.objects[object].status & deck != 0;
     let result = if on_ground {
@@ -849,7 +848,7 @@ pub(crate) fn update_helicopter(
                 _ => None,
             })
             .is_some_and(|t| {
-                is_kind_of(&ctx.things.templates[list.objects[t].template], "SHRUBBERY")
+                kind_of!(&ctx.things.templates[list.objects[t].template], "SHRUBBERY")
             });
     if h.hit_ground_frame == 0 {
         let [x, y, z] = list.objects[object].position;
@@ -1004,7 +1003,7 @@ pub(crate) fn update_jet(
                 _ => None,
             })
             .is_some_and(|t| {
-                is_kind_of(&ctx.things.templates[list.objects[t].template], "SHRUBBERY")
+                kind_of!(&ctx.things.templates[list.objects[t].template], "SHRUBBERY")
             });
         if height <= 0.0 || tree {
             let id = list.objects[object].id;

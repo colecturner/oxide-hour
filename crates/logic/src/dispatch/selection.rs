@@ -22,7 +22,6 @@ use crate::command_list::{
     MessageArgument, MSG_BEGIN_NETWORK_MESSAGES, MSG_END_NETWORK_MESSAGES, MSG_LOGIC_CRC,
     MSG_SET_REPLAY_CAMERA,
 };
-use crate::game_logic::is_kind_of;
 use crate::module::ModuleState;
 use crate::object::{NewObjectContext, ObjectId, ObjectList};
 use crate::player::{GameMode, MAX_PLAYER_COUNT};
@@ -248,21 +247,19 @@ impl ObjectList {
 /// (`reference/.../GameLogic/Object/Object.cpp:3025-3046`).
 pub fn is_selectable(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> bool {
     let o = &list.objects[object];
-    if is_kind_of(&ctx.things.templates[o.template], "ALWAYS_SELECTABLE") {
+    if kind_of!(&ctx.things.templates[o.template], "ALWAYS_SELECTABLE") {
         return true;
     }
-    o.is_selectable
-        && o.status & crate::death::status_bit("UNSELECTABLE") == 0
-        && !o.effectively_dead
+    o.is_selectable && o.status & status_bit!("UNSELECTABLE") == 0 && !o.effectively_dead
 }
 
 /// `Object::isMassSelectable`: selectable and not a structure
 /// (`reference/.../Object.cpp:3048-3051`).
 fn is_mass_selectable(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> bool {
     is_selectable(list, ctx, object)
-        && !is_kind_of(
+        && !kind_of!(
             &ctx.things.templates[list.objects[object].template],
-            "STRUCTURE",
+            "STRUCTURE"
         )
 }
 
@@ -278,8 +275,8 @@ fn group_accepts_object(list: &ObjectList, ctx: &NewObjectContext<'_>, object: u
         .rposition(|module| matches!(module.state, ModuleState::Ai(_)))
         .is_some();
     has_ai
-        || is_kind_of(&ctx.things.templates[o.template], "STRUCTURE")
-        || is_kind_of(&ctx.things.templates[o.template], "ALWAYS_SELECTABLE")
+        || kind_of!(&ctx.things.templates[o.template], "STRUCTURE")
+        || kind_of!(&ctx.things.templates[o.template], "ALWAYS_SELECTABLE")
 }
 
 /// `AIGroup::add` after its validity test: push and maintain the group's
@@ -431,7 +428,7 @@ pub fn select_command_centers_at_start(
             for &team in &prototype.instances {
                 for &member in &ctx.teams.teams[team].members {
                     let template = list.objects[member].template;
-                    if is_kind_of(&ctx.things.templates[template], "COMMANDCENTER") {
+                    if kind_of!(&ctx.things.templates[template], "COMMANDCENTER") {
                         command_center = Some(member);
                         break 'objects;
                     }

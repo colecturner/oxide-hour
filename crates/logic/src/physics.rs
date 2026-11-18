@@ -11,7 +11,6 @@
 //! crashes a vehicle falling onto a structure.
 use crate::ai::moving::{ai_move_to_position, point_on_path};
 use crate::game_logic::is_kind_of;
-use crate::locomotor::surface;
 use crate::minefield::bounding_circle_radius;
 use crate::module::{AiState, LocomotorGoalType, ModuleKind, ModuleState, LOCOMOTORSET_TAXIING};
 use crate::module::{AiStateId, CommandSource};
@@ -241,10 +240,10 @@ pub(crate) fn apply_shockwave(
     let Some(module) = physics_module(list, ctx, victim) else {
         return;
     };
-    if list.objects[victim].status & crate::death::status_bit("AIRBORNE_TARGET") != 0
-        || is_kind_of(
+    if list.objects[victim].status & status_bit!("AIRBORNE_TARGET") != 0
+        || kind_of!(
             &ctx.things.templates[list.objects[victim].template],
-            "PROJECTILE",
+            "PROJECTILE"
         )
     {
         return;
@@ -397,10 +396,10 @@ pub fn is_doing_ground_movement(
     }
     let o = &list.objects[object];
     let template = &ctx.things.templates[o.template];
-    if o.disabled_mask & DISABLED_UNMANNED != 0 && is_kind_of(template, "PRODUCED_AT_HELIPAD") {
+    if o.disabled_mask & DISABLED_UNMANNED != 0 && kind_of!(template, "PRODUCED_AT_HELIPAD") {
         return Ok(true);
     }
-    let air = surface("AIR");
+    let air = surface!("AIR");
     if ai.locomotor_set.valid_surfaces == air {
         return Ok(false);
     }
@@ -438,7 +437,7 @@ pub fn is_doing_ground_movement(
     // ground locomotor is the fallback for a cell none of them matches:
     // without one, the cell can be left with no locomotor at all, which
     // is not ground movement.
-    let ground = surface("GROUND");
+    let ground = surface!("GROUND");
     if surfaces.iter().any(|&s| s & ground != 0) {
         return Ok(!held && !falling);
     }
@@ -793,9 +792,9 @@ fn process_collision(
     }
     // Dead infantry get pushed around by crushers.
     if ai(list, object).is_some_and(|me| me.is_ai_dead)
-        && is_kind_of(
+        && kind_of!(
             &ctx.things.templates[list.objects[object].template],
-            "INFANTRY",
+            "INFANTRY"
         )
         && crate::pathfind::destination::can_squish(list, ctx, other, object)
     {
@@ -865,7 +864,7 @@ pub(crate) fn on_collide(
         // vehicle it ignores becomes its new pilot. It is done in the
         // collision so that it applies to every infantry
         // (`PhysicsBehavior::onCollide`).
-        let infantry = is_kind_of(&ctx.things.templates[o.template], "INFANTRY");
+        let infantry = kind_of!(&ctx.things.templates[o.template], "INFANTRY");
         let unmanned = them.disabled_mask & DISABLED_UNMANNED != 0;
         if infantry && unmanned {
             // other->clearDisabled( DISABLED_UNMANNED );
@@ -892,7 +891,7 @@ pub(crate) fn on_collide(
     if me.is_ignoring_collisions_with(them.id) {
         return Ok(());
     }
-    let other_immobile = is_kind_of(&ctx.things.templates[them.template], "IMMOBILE");
+    let other_immobile = kind_of!(&ctx.things.templates[them.template], "IMMOBILE");
     match physics(list, ctx, other) {
         Some(p) if p.is_ignoring_collisions_with(o.id) => return Ok(()),
         None if !other_immobile => return Ok(()),
@@ -1283,7 +1282,7 @@ fn collide_force(
     );
     let (z, vehicle) = (
         o.position[2],
-        is_kind_of(&ctx.things.templates[o.template], "VEHICLE"),
+        kind_of!(&ctx.things.templates[o.template], "VEHICLE"),
     );
     // `getMass`, which adds the contained items for the bounce factor.
     let us_mass = get_mass(list, ctx, object);
@@ -1329,9 +1328,9 @@ fn collide_force(
         let mag = p.vel_mag.max(min_bounce_speed);
         let factor = -mag * us_mass * stiffness;
         if delta[2] < 0.0 && z >= ctx.body.default_structure_rubble_height {
-            let structure = is_kind_of(
+            let structure = kind_of!(
                 &ctx.things.templates[list.objects[other].template],
-                "STRUCTURE",
+                "STRUCTURE"
             );
             // A vehicle falling on something crashes; into a building, it
             // blows up, and whatever falls on one is destroyed (it does not die).
@@ -1709,7 +1708,7 @@ pub(crate) fn update(
     // (`getPui`, which falling damage spares) also needs that kind: a
     // MissileAIUpdate object without it, such as ShockWave's V1FlyingBomb,
     // is neither (`ea-PhysicsUpdate.cpp:240-252, 676`).
-    let projectile_kind = is_kind_of(thing, "PROJECTILE");
+    let projectile_kind = kind_of!(thing, "PROJECTILE");
     let projectile = projectile_kind
         && o.modules.iter().any(|m| match m.kind {
             ModuleKind::Behavior(i) => {
@@ -2091,7 +2090,7 @@ pub(crate) fn update(
     let o = &list.objects[object];
     // Resting on the ground, it dies, unless a living drone still crewed.
     if splat {
-        let drone = is_kind_of(&ctx.things.templates[o.template], "DRONE");
+        let drone = kind_of!(&ctx.things.templates[o.template], "DRONE");
         let dies = !drone || o.effectively_dead || o.disabled_mask & DISABLED_UNMANNED != 0;
         if dies {
             crate::death::kill(list, ctx, object)?;
@@ -2241,10 +2240,10 @@ fn stunned_unit_illegal(
     let surfaces = state.locomotor_set.valid_surfaces;
     if let Some(terrain) = ctx.terrain {
         let [x, y, _] = o.position;
-        if terrain.is_cliff_cell(x, y) && surfaces & surface("CLIFF") == 0 {
+        if terrain.is_cliff_cell(x, y) && surfaces & surface!("CLIFF") == 0 {
             return Ok(true);
         }
-        if terrain.is_underwater(x, y)? && surfaces & surface("WATER") == 0 {
+        if terrain.is_underwater(x, y)? && surfaces & surface!("WATER") == 0 {
             return Ok(true);
         }
     }

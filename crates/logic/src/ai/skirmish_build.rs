@@ -5,7 +5,6 @@ use crate::ai_player::{
     build_structure_with_dozer, can_make_unit, find_dozer, is_location_safe, queue_dozer,
     repair_structure,
 };
-use crate::game_logic::is_kind_of;
 use crate::module::ModuleState;
 use crate::object::{NewObjectContext, ObjectList, INVALID_ID, OBJECT_STATUS_UNDER_CONSTRUCTION};
 use crate::pathfind::destination::client_safe_quick_does_path_exist;
@@ -117,9 +116,9 @@ pub fn process_skirmish_base_building(
                 let slots: Vec<usize> = list.slots().collect();
                 for object in slots.into_iter().rev() {
                     if !list.is_live(object)
-                        || !is_kind_of(
+                        || !kind_of!(
                             &ctx.things.templates[list.objects[object].template],
-                            "REBUILD_HOLE",
+                            "REBUILD_HOLE"
                         )
                     {
                         continue;
@@ -143,7 +142,7 @@ pub fn process_skirmish_base_building(
                 if controlling_player(list, ctx, building) == player {
                     if list.objects[building].status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0 {
                         let thing = &ctx.things.templates[list.objects[building].template];
-                        if is_kind_of(thing, "FS_POWER") && !is_kind_of(thing, "CASH_GENERATOR") {
+                        if kind_of!(thing, "FS_POWER") && !kind_of!(thing, "CASH_GENERATOR") {
                             power_under_construction = true;
                         }
                         let builder = list.objects[building].builder;

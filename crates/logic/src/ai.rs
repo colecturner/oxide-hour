@@ -35,9 +35,8 @@ pub mod tunnel_guard;
 pub mod wander;
 
 use crate::contain::relationship;
-use crate::game_logic::is_kind_of;
 use crate::locomotor::{
-    surface, Locomotor, DONUT_TIME_DELAY_FRAMES, IS_BRAKING, MAINTAIN_POS_IS_VALID,
+    Locomotor, DONUT_TIME_DELAY_FRAMES, IS_BRAKING, MAINTAIN_POS_IS_VALID,
     NO_SLOW_DOWN_AS_APPROACHING_DEST, PRECISE_Z_POS, ULTRA_ACCURATE,
 };
 use crate::module::{
@@ -369,9 +368,9 @@ pub(crate) fn transfer_attack(
 fn dead_update(list: &mut ObjectList, ctx: &NewObjectContext<'_>, object: usize, module: usize) {
     jet::set_locomotor_goal_none(list, object, module);
     list.objects[object].effectively_dead = true;
-    if !is_kind_of(
+    if !kind_of!(
         &ctx.things.templates[list.objects[object].template],
-        "INFANTRY",
+        "INFANTRY"
     ) {
         return;
     }
@@ -955,9 +954,9 @@ fn turret_aim_update(
     let Some(weapon) = weapons[current] else {
         return Ok(TurretStatus::Failure);
     };
-    let position = if is_kind_of(
+    let position = if kind_of!(
         &ctx.things.templates[list.objects[enemy].template],
-        "BRIDGE",
+        "BRIDGE"
     ) {
         let points = crate::terrain::get_bridge_attack_points(
             &list.bridges,
@@ -1540,7 +1539,7 @@ fn idle_update(
     // The machine is never locked as a game starts.
     let o = &list.objects[object];
     let thing = &ctx.things.templates[o.template];
-    if is_kind_of(thing, "CAN_BE_REPULSED") {
+    if kind_of!(thing, "CAN_BE_REPULSED") {
         let range = o.vision_range;
         if closest_repulsor(list, ctx, object, range)?.is_some() {
             wander::enter_move_away_from_repulsors(list, ctx, object, module)?;
@@ -1628,7 +1627,7 @@ fn mood_action_adjustment_ignores_all(
     module: usize,
 ) -> bool {
     let thing = &ctx.things.templates[list.objects[object].template];
-    if is_kind_of(thing, "INFANTRY") && is_kind_of(thing, "IGNORED_IN_GUI") {
+    if kind_of!(thing, "INFANTRY") && kind_of!(thing, "IGNORED_IN_GUI") {
         return false;
     }
     let player = controlling_player(list, ctx, object);
@@ -1667,7 +1666,7 @@ fn choose_good_locomotor(
     let previous = ai.current_locomotor;
     let chosen = find(ai, surfaces)
         .or(previous)
-        .or_else(|| find(ai, surface("GROUND")));
+        .or_else(|| find(ai, surface!("GROUND")));
     ai.current_locomotor = chosen;
     ai.current_locomotor_known = true;
     if chosen != previous {
@@ -1694,9 +1693,9 @@ fn do_locomotor(
     object: usize,
     module: usize,
 ) -> io::Result<u32> {
-    if is_kind_of(
+    if kind_of!(
         &ctx.things.templates[list.objects[object].template],
-        "IMMOBILE",
+        "IMMOBILE"
     ) {
         return Ok(UPDATE_SLEEP_FOREVER);
     }
@@ -2019,9 +2018,9 @@ fn ground_or_structure_height(
 ) -> io::Result<f32> {
     let terrain = ground_height(ctx.terrain, x, y);
     let structures = objects_in_range_of_position_2d(list, [x, y, terrain], 1.0, |other| {
-        Ok(is_kind_of(
+        Ok(kind_of!(
             &ctx.things.templates[list.objects[other].template],
-            "STRUCTURE",
+            "STRUCTURE"
         ))
     })?;
     let mut tallest = 0.0;
@@ -2296,7 +2295,7 @@ pub(super) fn closest_repulsor(
             false
         } else {
             let thing = &ctx.things.templates[o.template];
-            if !is_kind_of(thing, "STRUCTURE") && is_kind_of(thing, "INERT") {
+            if !kind_of!(thing, "STRUCTURE") && kind_of!(thing, "INERT") {
                 false
             } else {
                 mood::is_able_to_attack(list, ctx, other)?
@@ -2724,7 +2723,7 @@ fn idle_with_riders(
     // and the dead or a computer player's sleeping units do not listen.
     let o = &list.objects[object];
     if o.effectively_dead
-        || is_kind_of(&ctx.things.templates[o.template], "PROJECTILE")
+        || kind_of!(&ctx.things.templates[o.template], "PROJECTILE")
         || o.modules
             .iter()
             .rposition(|m| matches!(m.state, ModuleState::Ai(_)))
@@ -2767,7 +2766,7 @@ pub(crate) fn find_closest_enemy(
         Ok(!o.effectively_dead
             && o.off_map == list.objects[object].off_map
             && relationship(list, ctx, object, other) == Relationship::Enemies
-            && !is_kind_of(&ctx.things.templates[o.template], "UNATTACKABLE")
+            && !kind_of!(&ctx.things.templates[o.template], "UNATTACKABLE")
             && !rejects_building(list, ctx, object, other)?
             && !stealthed_and_undetected(list, ctx, object, other)?)
     })
@@ -2931,7 +2930,7 @@ pub(crate) fn rejects_building(
 ) -> io::Result<bool> {
     let o = &list.objects[other];
     let thing = &ctx.things.templates[o.template];
-    if !is_kind_of(thing, "STRUCTURE") {
+    if !kind_of!(thing, "STRUCTURE") {
         return Ok(false);
     }
     let mine = controlling_player(list, ctx, object);
@@ -2941,7 +2940,7 @@ pub(crate) fn rejects_building(
         return Ok(true);
     }
     if ctx.players.players[mine].player_type == PlayerType::Computer
-        || is_kind_of(thing, "FS_BASE_DEFENSE")
+        || kind_of!(thing, "FS_BASE_DEFENSE")
     {
         return Ok(false);
     }
@@ -2966,7 +2965,7 @@ fn stealthed_and_undetected(
 ) -> io::Result<bool> {
     let o = &list.objects[other];
     if o.status & OBJECT_STATUS_STEALTHED != 0 && o.status & OBJECT_STATUS_DETECTED == 0 {
-        if !is_kind_of(&ctx.things.templates[o.template], "DISGUISER") {
+        if !kind_of!(&ctx.things.templates[o.template], "DISGUISER") {
             return Ok(true);
         }
         if o.status & OBJECT_STATUS_DISGUISED != 0 {
@@ -3113,7 +3112,7 @@ pub(crate) fn update_railed_transport(
             // `m_path[-1]` first (retail's undefined read).
             let o = &list.objects[object];
             let mobile =
-                !is_kind_of(&ctx.things.templates[o.template], "IMMOBILE") && o.disabled_mask == 0;
+                !kind_of!(&ctx.things.templates[o.template], "IMMOBILE") && o.disabled_mask == 0;
             if mobile {
                 moving::clear_for_command(list, ctx, object, module, CommandSource::Ai)?;
                 moving::enter_idle(list, ctx, object, module);
@@ -3200,9 +3199,9 @@ fn tighten_goal_position_clipped(
     let mut pos = pos;
     if source == CommandSource::Player {
         let mut fudge = list.partition.cell_size * 0.5;
-        if is_kind_of(
+        if kind_of!(
             &ctx.things.templates[list.objects[object].template],
-            "AIRCRAFT",
+            "AIRCRAFT"
         ) && chase::is_significantly_above_terrain(list, ctx, object)
         {
             if let Some(current) = ai(list, object, module).current_locomotor {
@@ -3277,7 +3276,7 @@ pub(crate) fn ai_tighten_to_position(
     }
     // `Object::isMobile`.
     let o = &list.objects[object];
-    if is_kind_of(&ctx.things.templates[o.template], "IMMOBILE") || o.disabled_mask != 0 {
+    if kind_of!(&ctx.things.templates[o.template], "IMMOBILE") || o.disabled_mask != 0 {
         return Ok(());
     }
     let goal = tighten_goal_position_clipped(list, ctx, object, module, pos, source);

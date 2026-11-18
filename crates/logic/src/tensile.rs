@@ -271,7 +271,7 @@ pub(crate) fn update(
     // the empty case instead of panicking.
     if let Some(tree) = closest_object_to_position(list, new_pos, radius, |_| Ok(true))? {
         let kind_of = &ctx.things.templates[list.objects[tree].template];
-        if crate::game_logic::is_kind_of(kind_of, "SHRUBBERY") {
+        if kind_of!(kind_of, "SHRUBBERY") {
             // No bounce.
             topple_object(list, ctx, tree, inertia, length(inertia), 1)?;
         }

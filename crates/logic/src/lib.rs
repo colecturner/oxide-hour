@@ -3,6 +3,36 @@
 // See LICENSE.md.
 //! Game logic state: so far the players and teams a new game creates from
 //! a map's sides, and the objects it makes from the map's objects.
+
+/// `game_logic::is_kind_of(template, "NAME")` with the name's bit found at
+/// compile time: the same first-place search of `KIND_OF_NAMES`, and an
+/// unknown name is no kind, as the lookup at run time gives.
+macro_rules! kind_of {
+    ($template:expr, $name:literal) => {
+        $crate::game_logic::has_kind_of_bit($template, {
+            const BIT: Option<u32> = $crate::game_logic::kind_of_bit($name);
+            BIT
+        })
+    };
+}
+
+/// `death::status_bit("NAME")` found at compile time (an unknown name, which
+/// panics at run time, does not compile).
+macro_rules! status_bit {
+    ($name:literal) => {{
+        const BIT: u128 = $crate::death::status_bit_const($name);
+        BIT
+    }};
+}
+
+/// `locomotor::surface("NAME")` found at compile time.
+macro_rules! surface {
+    ($name:literal) => {{
+        const BIT: u32 = $crate::locomotor::surface_const($name);
+        BIT
+    }};
+}
+
 pub mod ai;
 pub mod ai_crc;
 pub mod ai_player;

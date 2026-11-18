@@ -14,7 +14,6 @@ use super::{
     PathfindCell, INV_PATHFIND_CELL_SIZE_F, PATHFIND_CELL_SIZE_F,
 };
 use crate::contain::relationship;
-use crate::game_logic::is_kind_of;
 use crate::module::{AiState, ModuleKind, ModuleState};
 use crate::object::{
     layer_for_destination, NewObjectContext, ObjectId, ObjectList, INVALID_ID, LAYER_GROUND,
@@ -645,7 +644,7 @@ pub(super) fn check_for_adjust(
         .expect("a cell on the map");
     let adjusted = adjust_coord_to_cell(list, ctx, cell, center, on)?;
     let o = &list.objects[object];
-    let reachable = if is_kind_of(&ctx.things.templates[o.template], "AIRCRAFT") {
+    let reachable = if kind_of!(&ctx.things.templates[o.template], "AIRCRAFT") {
         true
     } else {
         let surfaces = ai(list, object).map_or(0, |ai| ai.locomotor_set.valid_surfaces);
@@ -672,7 +671,7 @@ pub fn adjust_destination(
     dest: &mut [f32; 3],
 ) -> io::Result<bool> {
     let o = &list.objects[object];
-    if is_kind_of(&ctx.things.templates[o.template], "PROJECTILE") {
+    if kind_of!(&ctx.things.templates[o.template], "PROJECTILE") {
         return Ok(true);
     }
     known_zones(list)?;
@@ -786,7 +785,7 @@ pub(crate) fn adjust_destination_for_group(
     group_dest: [f32; 3],
 ) -> io::Result<bool> {
     let o = &list.objects[object];
-    if is_kind_of(&ctx.things.templates[o.template], "PROJECTILE") {
+    if kind_of!(&ctx.things.templates[o.template], "PROJECTILE") {
         return Ok(true);
     }
     known_zones(list)?;

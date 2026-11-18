@@ -25,7 +25,6 @@ use super::{
 };
 use crate::contain::relationship;
 use crate::death::status_bit;
-use crate::game_logic::is_kind_of;
 use crate::minefield::bounding_circle_radius;
 use crate::module::{
     AiCommand, AiStateId, AttackStage, AttackState, CommandSource, LocomotorGoalType, TurretState,
@@ -224,7 +223,7 @@ pub(crate) fn adjust_model_condition_for_weapon_status(
             o.last_weapon_condition[slot] = WSF_NONE;
             continue;
         };
-        let attacking = status_bits & status_bit("IS_ATTACKING") != 0;
+        let attacking = status_bits & status_bit!("IS_ATTACKING") != 0;
         let condition = if slot != current {
             WSF_NONE
         } else if weapon.last_fire_frame == now {
@@ -241,7 +240,7 @@ pub(crate) fn adjust_model_condition_for_weapon_status(
             };
             if status == WeaponStatus::ReadyToFire
                 && condition == WSF_NONE
-                && status_bits & (status_bit("IS_AIMING_WEAPON") | status_bit("IS_FIRING_WEAPON"))
+                && status_bits & (status_bit!("IS_AIMING_WEAPON") | status_bit!("IS_FIRING_WEAPON"))
                     != 0
             {
                 condition = WSF_BETWEEN;
@@ -407,7 +406,7 @@ fn mood_allows_attack(
     module: usize,
 ) -> bool {
     let thing = &ctx.things.templates[list.objects[object].template];
-    if is_kind_of(thing, "INFANTRY") && is_kind_of(thing, "IGNORED_IN_GUI") {
+    if kind_of!(thing, "INFANTRY") && kind_of!(thing, "IGNORED_IN_GUI") {
         return true;
     }
     let player = controlling_player(list, ctx, object);
@@ -812,7 +811,7 @@ fn on_enter_internal(
         return Ok(Step::Success);
     }
     let thing = &ctx.things.templates[list.objects[object].template];
-    if is_out_of_ammo(list, ctx, object) && !is_kind_of(thing, "PROJECTILE") {
+    if is_out_of_ammo(list, ctx, object) && !kind_of!(thing, "PROJECTILE") {
         return Ok(Step::Failure);
     }
     let victim = list
@@ -837,13 +836,13 @@ fn on_enter_internal(
         weapon.max_shot_count = NO_MAX_SHOTS_LIMIT;
     }
     if current_template(list, ctx, object).is_some_and(|w| w.continue_attack_range > 0.0) {
-        list.objects[object].status |= status_bit("IGNORING_STEALTH");
+        list.objects[object].status |= status_bit!("IGNORING_STEALTH");
     }
     let held = list.objects[object].weapon_set.weapons[current].is_some();
     attack(list, object, module).locked_weapon_on_enter = (locked && held).then_some(current);
     let step = init_sub_state(list, ctx, object, module)?;
     if step == Step::Continue {
-        list.objects[object].status |= status_bit("IS_ATTACKING");
+        list.objects[object].status |= status_bit!("IS_ATTACKING");
         list.objects[object].module_conditions |= crate::art::condition_bit("ATTACKING");
     }
     Ok(step)
@@ -1027,13 +1026,13 @@ fn want_to_squish_target(
     let thing = &ctx.things.templates[list.objects[object].template];
     ctx.players.players[player].player_type == PlayerType::Computer
         && can_crush_or_squish(list, ctx, object, victim)
-        && !is_kind_of(thing, "DONT_AUTO_CRUSH_INFANTRY")
+        && !kind_of!(thing, "DONT_AUTO_CRUSH_INFANTRY")
 }
 
 pub(super) fn is_immobile(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> bool {
-    is_kind_of(
+    kind_of!(
         &ctx.things.templates[list.objects[object].template],
-        "IMMOBILE",
+        "IMMOBILE"
     )
 }
 
@@ -1042,9 +1041,9 @@ pub(super) fn is_immobile(list: &ObjectList, ctx: &NewObjectContext<'_>, object:
 /// control its own motion.
 fn chases_in_place(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> bool {
     let thing = &ctx.things.templates[list.objects[object].template];
-    !is_kind_of(thing, "IMMOBILE")
-        && is_kind_of(thing, "PORTABLE_STRUCTURE")
-        && is_kind_of(thing, "CAN_ATTACK")
+    !kind_of!(thing, "IMMOBILE")
+        && kind_of!(thing, "PORTABLE_STRUCTURE")
+        && kind_of!(thing, "CAN_ATTACK")
 }
 
 /// The current state's `onExit` in the `AttackStateMachine`.
@@ -1077,7 +1076,7 @@ fn exit_sub_state(
 /// that has fired keeps its finished frame.
 pub(super) fn exit_fire_weapon(list: &mut ObjectList, object: usize, now: u32) {
     let o = &mut list.objects[object];
-    o.status &= !(status_bit("IS_FIRING_WEAPON") | status_bit("IGNORING_STEALTH"));
+    o.status &= !(status_bit!("IS_FIRING_WEAPON") | status_bit!("IGNORING_STEALTH"));
     let current = o.weapon_set.current;
     if let Some(weapon) = o.weapon_set.weapons[current].as_mut() {
         if weapon.get_status(now) == WeaponStatus::PreAttack {
@@ -1275,7 +1274,7 @@ fn enter_aim(
             return Ok(Step::Success);
         }
     }
-    list.objects[object].status |= status_bit("IS_AIMING_WEAPON");
+    list.objects[object].status |= status_bit!("IS_AIMING_WEAPON");
     Ok(Step::Continue)
 }
 
@@ -1322,7 +1321,7 @@ fn rider_fire_point(
             // portable structure it carries; infantry behind it get the
             // base `OpenContain` answer, false.
             let thing = &ctx.things.templates[list.objects[object].template];
-            if is_kind_of(thing, "PORTABLE_STRUCTURE") {
+            if kind_of!(thing, "PORTABLE_STRUCTURE") {
                 RiderFirePoint::Weapon
             } else {
                 RiderFirePoint::NotInRange
@@ -1437,7 +1436,7 @@ pub(super) fn enter_position_aim(
     } else if is_contact_weapon(weapon) && in_firing_range {
         return Ok(Step::Success);
     }
-    list.objects[object].status |= status_bit("IS_AIMING_WEAPON");
+    list.objects[object].status |= status_bit!("IS_AIMING_WEAPON");
     Ok(Step::Continue)
 }
 
@@ -1534,7 +1533,7 @@ pub(super) fn enter_fire_weapon(
             super::hunt::set_team_target_object(list, ctx, team, Some(victim));
         }
     }
-    list.objects[object].status |= status_bit("IS_FIRING_WEAPON");
+    list.objects[object].status |= status_bit!("IS_FIRING_WEAPON");
     let Some(template) = current_template(list, ctx, object) else {
         return Ok(Step::Continue);
     };
@@ -1681,8 +1680,8 @@ pub(super) fn fire_weapon(
     let v = &list.objects[victim];
     let cleared = v.effectively_dead
         || v.status & OBJECT_STATUS_DESTROYED != 0
-        || (is_kind_of(&ctx.things.templates[v.template], "MINE")
-            && v.status & status_bit("MASKED") != 0);
+        || (kind_of!(&ctx.things.templates[v.template], "MINE")
+            && v.status & status_bit!("MASKED") != 0);
     if turret.is_none() && continue_range > 0.0 && cleared {
         let original_pos = attack(list, object, module).original_victim_pos;
         let last_source = ai(list, object, module).last_command_source;
@@ -1854,12 +1853,12 @@ pub(super) fn out_of_weapon_range(
     let o = &list.objects[object];
     let thing = &ctx.things.templates[o.template];
     let mut on_ground = is_doing_ground_movement(list, ctx, object, ai(list, object, module))?;
-    if is_kind_of(thing, "IMMOBILE") || is_kind_of(thing, "SPAWNS_ARE_THE_WEAPONS") {
+    if kind_of!(thing, "IMMOBILE") || kind_of!(thing, "SPAWNS_ARE_THE_WEAPONS") {
         on_ground = true;
     }
     if let Some(container) = o.contained_by {
         let c = &list.objects[container];
-        let structure = is_kind_of(&ctx.things.templates[c.template], "STRUCTURE");
+        let structure = kind_of!(&ctx.things.templates[c.template], "STRUCTURE");
         if structure || c.status & super::OBJECT_STATUS_AIRBORNE_TARGET == 0 {
             on_ground = true;
         }
@@ -1894,12 +1893,12 @@ pub(super) fn out_of_weapon_range_position(
     let o = &list.objects[object];
     let thing = &ctx.things.templates[o.template];
     let mut on_ground = is_doing_ground_movement(list, ctx, object, ai(list, object, module))?;
-    if is_kind_of(thing, "IMMOBILE") || is_kind_of(thing, "SPAWNS_ARE_THE_WEAPONS") {
+    if kind_of!(thing, "IMMOBILE") || kind_of!(thing, "SPAWNS_ARE_THE_WEAPONS") {
         on_ground = true;
     }
     if let Some(container) = o.contained_by {
         let c = &list.objects[container];
-        let structure = is_kind_of(&ctx.things.templates[c.template], "STRUCTURE");
+        let structure = kind_of!(&ctx.things.templates[c.template], "STRUCTURE");
         if structure || c.status & super::OBJECT_STATUS_AIRBORNE_TARGET == 0 {
             on_ground = true;
         }
@@ -2000,10 +1999,10 @@ pub(crate) fn is_attack_view_blocked_at(
     victim_pos: [f32; 3],
 ) -> io::Result<bool> {
     let thing = &ctx.things.templates[list.objects[object].template];
-    if !ctx.ai_data.attack_uses_line_of_sight || !is_kind_of(thing, "ATTACK_NEEDS_LINE_OF_SIGHT") {
+    if !ctx.ai_data.attack_uses_line_of_sight || !kind_of!(thing, "ATTACK_NEEDS_LINE_OF_SIGHT") {
         return Ok(false);
     }
-    if !is_kind_of(thing, "IMMOBILE") {
+    if !kind_of!(thing, "IMMOBILE") {
         if let Some(terrain) = ctx.terrain {
             let v = &list.objects[victim];
             let [x, y, z] = v.position;
@@ -2032,10 +2031,10 @@ pub(crate) fn is_attack_view_blocked_at_position(
     target: [f32; 3],
 ) -> io::Result<bool> {
     let thing = &ctx.things.templates[list.objects[object].template];
-    if !ctx.ai_data.attack_uses_line_of_sight || !is_kind_of(thing, "ATTACK_NEEDS_LINE_OF_SIGHT") {
+    if !ctx.ai_data.attack_uses_line_of_sight || !kind_of!(thing, "ATTACK_NEEDS_LINE_OF_SIGHT") {
         return Ok(false);
     }
-    if !is_kind_of(thing, "IMMOBILE") {
+    if !kind_of!(thing, "IMMOBILE") {
         if let Some(terrain) = ctx.terrain {
             let above = eyes(list, object)[2] - list.objects[object].position[2];
             if !terrain.is_clear_line_of_sight([at[0], at[1], at[2] + above], target) {
@@ -2089,7 +2088,7 @@ pub(super) fn transport_passenger_takes_orders(
     // `DISABLED_SUBDUED`.
     const DISABLED_KEEPS_PORTABLE_IDLE: u32 = (1 << 1) | (1 << 2) | (1 << 4) | (1 << 10);
     let thing = &ctx.things.templates[list.objects[passenger].template];
-    !(is_kind_of(thing, "PORTABLE_STRUCTURE")
+    !(kind_of!(thing, "PORTABLE_STRUCTURE")
         && list.objects[passenger].disabled_mask & DISABLED_KEEPS_PORTABLE_IDLE != 0)
 }
 
@@ -2112,9 +2111,9 @@ fn chinook_attacks_with_passengers(
     // `DISABLED_HACKED`, `DISABLED_EMP`, `DISABLED_PARALYZED` and
     // `DISABLED_SUBDUED`.
     const DISABLED_KEEPS_PORTABLE_IDLE: u32 = (1 << 1) | (1 << 2) | (1 << 4) | (1 << 10);
-    if !is_kind_of(
+    if !kind_of!(
         &ctx.things.templates[list.objects[object].template],
-        "CAN_ATTACK",
+        "CAN_ATTACK"
     ) {
         return Ok(false);
     }
@@ -2141,10 +2140,10 @@ fn chinook_attacks_with_passengers(
             continue;
         }
         let thing = &ctx.things.templates[list.objects[passenger].template];
-        if !is_kind_of(thing, "INFANTRY") {
+        if !kind_of!(thing, "INFANTRY") {
             continue;
         }
-        if is_kind_of(thing, "PORTABLE_STRUCTURE")
+        if kind_of!(thing, "PORTABLE_STRUCTURE")
             && list.objects[passenger].disabled_mask & DISABLED_KEEPS_PORTABLE_IDLE != 0
         {
             continue;
@@ -2160,7 +2159,7 @@ fn chinook_attacks_with_passengers(
         .flatten()
     {
         let thing = &ctx.things.templates[list.objects[rider].template];
-        if is_kind_of(thing, "PORTABLE_STRUCTURE")
+        if kind_of!(thing, "PORTABLE_STRUCTURE")
             && list.objects[rider].disabled_mask & DISABLED_KEEPS_PORTABLE_IDLE == 0
         {
             order(list, ctx, rider)?;
@@ -2183,7 +2182,7 @@ fn helix_portable_structure_may_attack(
         return false;
     };
     let thing = &ctx.things.templates[list.objects[object].template];
-    if !is_kind_of(thing, "PORTABLE_STRUCTURE") || !is_kind_of(thing, "CAN_ATTACK") {
+    if !kind_of!(thing, "PORTABLE_STRUCTURE") || !kind_of!(thing, "CAN_ATTACK") {
         return false;
     }
     if !matches!(
@@ -2196,8 +2195,8 @@ fn helix_portable_structure_may_attack(
     let o = &list.objects[object];
     // `DISABLED_HACKED`, `DISABLED_EMP` and `DISABLED_SUBDUED`.
     const DISABLED_HACKED_EMP_SUBDUED: u32 = (1 << 1) | (1 << 2) | (1 << 10);
-    o.status & status_bit("NO_ATTACK") == 0
-        && o.status & (OBJECT_STATUS_UNDER_CONSTRUCTION | status_bit("SOLD")) == 0
+    o.status & status_bit!("NO_ATTACK") == 0
+        && o.status & (OBJECT_STATUS_UNDER_CONSTRUCTION | status_bit!("SOLD")) == 0
         && o.disabled_mask & DISABLED_HACKED_EMP_SUBDUED == 0
 }
 
@@ -2315,7 +2314,7 @@ pub(super) fn attack_step(
     module: usize,
 ) -> io::Result<Step> {
     let thing = &ctx.things.templates[list.objects[object].template];
-    if is_out_of_ammo(list, ctx, object) && !is_kind_of(thing, "PROJECTILE") {
+    if is_out_of_ammo(list, ctx, object) && !kind_of!(thing, "PROJECTILE") {
         return Ok(Step::Failure);
     }
     // `AIAttackState::update` of a position attack (`m_isAttackingObject`
@@ -2340,7 +2339,7 @@ pub(super) fn attack_step(
         let stage = attack(list, object, module).stage;
         let waiting = stage == AttackStage::Aim
             && chases_in_place(list, ctx, object)
-            && list.objects[object].status & status_bit("IS_AIMING_WEAPON") == 0;
+            && list.objects[object].status & status_bit!("IS_AIMING_WEAPON") == 0;
         let step = if waiting {
             if out_of_weapon_range_position(list, ctx, object, module)? {
                 return Ok(Step::Continue);
@@ -2418,7 +2417,7 @@ pub(super) fn attack_step(
     // range; until then it does nothing at all.
     let waiting = stage == AttackStage::Aim
         && chases_in_place(list, ctx, object)
-        && list.objects[object].status & status_bit("IS_AIMING_WEAPON") == 0;
+        && list.objects[object].status & status_bit!("IS_AIMING_WEAPON") == 0;
     let step = if waiting {
         if out_of_weapon_range(list, ctx, object, module, goal)? {
             return Ok(Step::Continue);
@@ -2444,10 +2443,10 @@ pub(super) fn exit_attack(
 ) -> io::Result<()> {
     exit_sub_state(list, ctx, object, module)?;
     let o = &mut list.objects[object];
-    o.status &= !(status_bit("IS_FIRING_WEAPON")
-        | status_bit("IS_AIMING_WEAPON")
-        | status_bit("IS_ATTACKING")
-        | status_bit("IGNORING_STEALTH"));
+    o.status &= !(status_bit!("IS_FIRING_WEAPON")
+        | status_bit!("IS_AIMING_WEAPON")
+        | status_bit!("IS_ATTACKING")
+        | status_bit!("IGNORING_STEALTH"));
     o.module_conditions &= !crate::art::condition_bit("ATTACKING");
     // `Object::clearLeechRangeModeForAllWeapons`: an aborted attack must not
     // leave a weapon with unlimited range.

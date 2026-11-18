@@ -15,7 +15,6 @@ use super::moving::{
     wake_up_now, waypoints, MoveStatus,
 };
 use super::{ai, ai_mut, closest_repulsor, template};
-use crate::game_logic::is_kind_of;
 use crate::locomotor::ALLOW_INVALID_POSITION;
 use crate::module::{
     AiCommand, AiStateId, CommandSource, FollowExactState, MoveAwayFromRepulsorsState,
@@ -62,7 +61,7 @@ fn look_for_repulsor(
     wait_frames: i32,
 ) -> io::Result<bool> {
     let thing = &ctx.things.templates[list.objects[object].template];
-    if !is_kind_of(thing, "CAN_BE_REPULSED") {
+    if !kind_of!(thing, "CAN_BE_REPULSED") {
         return Ok(false);
     }
     *timer -= 1;

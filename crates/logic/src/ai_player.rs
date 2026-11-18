@@ -17,7 +17,6 @@ use crate::build_assistant::{
 use crate::collide::{geom_collides_with_geom, CollideInfo};
 use crate::contain::is_equivalent_to;
 use crate::destroy::destroy_object;
-use crate::game_logic::is_kind_of;
 use crate::minefield::bounding_circle_radius;
 use crate::module::{
     CommandSource, DozerBuildTask, DozerRepairTask, ModuleState, IDLE_COUNTDOWN_DELAY,
@@ -247,7 +246,7 @@ fn relationship_to_default_team(
 fn build_facility_templates(ctx: &NewObjectContext<'_>) -> Vec<bool> {
     let mut facilities = vec![false; ctx.things.templates.len()];
     for (index, thing) in ctx.things.templates.iter().enumerate() {
-        if is_kind_of(thing, "COMMANDCENTER") {
+        if kind_of!(thing, "COMMANDCENTER") {
             facilities[index] = true;
         }
         for prerequisite in &thing.prerequisites {
@@ -271,9 +270,9 @@ fn player_has_any_units(list: &ObjectList, ctx: &NewObjectContext<'_>, player: u
                 let thing = &ctx.things.templates[object.template];
                 if !object.effectively_dead
                     && object.status & OBJECT_STATUS_DESTROYED == 0
-                    && !is_kind_of(thing, "STRUCTURE")
-                    && !is_kind_of(thing, "PROJECTILE")
-                    && !is_kind_of(thing, "MINE")
+                    && !kind_of!(thing, "STRUCTURE")
+                    && !kind_of!(thing, "PROJECTILE")
+                    && !kind_of!(thing, "MINE")
                 {
                     return true;
                 }
@@ -293,9 +292,9 @@ fn player_has_any_objects(list: &ObjectList, ctx: &NewObjectContext<'_>, player:
                 let thing = &ctx.things.templates[object.template];
                 if !object.effectively_dead
                     && object.status & OBJECT_STATUS_DESTROYED == 0
-                    && !is_kind_of(thing, "PROJECTILE")
-                    && !is_kind_of(thing, "INERT")
-                    && !is_kind_of(thing, "MINE")
+                    && !kind_of!(thing, "PROJECTILE")
+                    && !kind_of!(thing, "INERT")
+                    && !kind_of!(thing, "MINE")
                 {
                     return true;
                 }
@@ -339,7 +338,7 @@ pub(crate) fn player_structure_bounds(
         for &team in &ctx.teams.prototypes[prototype].instances {
             for &member in &ctx.teams.teams[team].members {
                 let object = &list.objects[member];
-                if !is_kind_of(&ctx.things.templates[object.template], "STRUCTURE") {
+                if !kind_of!(&ctx.things.templates[object.template], "STRUCTURE") {
                     continue;
                 }
                 let [x, y, _] = object.position;
@@ -506,7 +505,7 @@ pub(crate) fn find_supply_center(
         let mut best: Option<(usize, f32)> = None;
         for object in (0..list.objects.len()).rev() {
             let thing = &ctx.things.templates[list.objects[object].template];
-            if !is_kind_of(thing, "STRUCTURE") || !is_kind_of(thing, "SUPPLY_SOURCE") {
+            if !kind_of!(thing, "STRUCTURE") || !kind_of!(thing, "SUPPLY_SOURCE") {
                 continue;
             }
             let boxes = list.objects[object]
@@ -536,9 +535,9 @@ pub(crate) fn find_supply_center(
                 center,
                 radius,
                 |other| {
-                    Ok(is_kind_of(
+                    Ok(kind_of!(
                         &ctx.things.templates[list.objects[other].template],
-                        "CASH_GENERATOR",
+                        "CASH_GENERATOR"
                     ) && controlling_player(list, ctx, other) == player
                         && !list.objects[other].off_map)
                 },
@@ -589,14 +588,11 @@ pub(crate) fn is_location_safe(
             Ok(
                 ctx.players.players[player].relations.get(&owner) == Some(&Relationship::Enemies)
                     && !o.effectively_dead
-                    && !(o.status & crate::death::status_bit("STEALTHED") != 0
-                        && o.status
-                            & (crate::death::status_bit("DETECTED")
-                                | crate::death::status_bit("DISGUISED"))
-                            == 0)
+                    && !(o.status & status_bit!("STEALTHED") != 0
+                        && o.status & (status_bit!("DETECTED") | status_bit!("DISGUISED")) == 0)
                     && !crate::ai::mood::is_insignificant_building(list, ctx, other)
-                    && !is_kind_of(thing, "HARVESTER")
-                    && !is_kind_of(thing, "DOZER"),
+                    && !kind_of!(thing, "HARVESTER")
+                    && !kind_of!(thing, "DOZER"),
             )
         })?;
     Ok(enemy.is_none())
@@ -905,11 +901,11 @@ pub(crate) fn build_object_now_with_constructor(
         return Ok(None);
     }
     if let Some(constructor) = constructor {
-        let dozer = is_kind_of(
+        let dozer = kind_of!(
             &ctx.things.templates[list.objects[constructor].template],
-            "DOZER",
+            "DOZER"
         );
-        let line_build = is_kind_of(&ctx.things.templates[plan], "LINEBUILD");
+        let line_build = kind_of!(&ctx.things.templates[plan], "LINEBUILD");
         if dozer && !line_build {
             if ai_module(list, constructor).is_none() {
                 return Ok(None);
@@ -977,7 +973,7 @@ fn instantiate_object(
     angle: f32,
 ) -> io::Result<usize> {
     let thing = &ctx.things.templates[plan];
-    let structure = is_kind_of(thing, "STRUCTURE");
+    let structure = kind_of!(thing, "STRUCTURE");
     let status = if structure {
         OBJECT_STATUS_UNDER_CONSTRUCTION
     } else {
@@ -1066,10 +1062,10 @@ pub(crate) fn is_removable_for_construction(
 ) -> bool {
     let o = &list.objects[object];
     let thing = &ctx.things.templates[o.template];
-    if is_kind_of(thing, "INERT") {
+    if kind_of!(thing, "INERT") {
         return false;
     }
-    is_kind_of(thing, "SHRUBBERY") || is_kind_of(thing, "CLEARED_BY_BUILD") || o.effectively_dead
+    kind_of!(thing, "SHRUBBERY") || kind_of!(thing, "CLEARED_BY_BUILD") || o.effectively_dead
 }
 
 /// `BuildAssistant::clearRemovableForConstruction`: what is removable on
@@ -1085,8 +1081,7 @@ fn clear_removable_for_construction(
     let geometry = ctx.things.templates[plan].geometry;
     for them in potential_collisions(list, geometry, location, angle, false)? {
         let thing = &ctx.things.templates[list.objects[them].template];
-        if is_removable_for_construction(list, ctx, them) && !is_kind_of(thing, "ALWAYS_SELECTABLE")
-        {
+        if is_removable_for_construction(list, ctx, them) && !kind_of!(thing, "ALWAYS_SELECTABLE") {
             destroy_object(list, ctx, them)?;
         }
     }
@@ -1137,9 +1132,9 @@ fn move_objects_for_construction(
         * 1.4;
     for them in potential_collisions(list, geometry, location, angle, false)? {
         let thing = &ctx.things.templates[list.objects[them].template];
-        if is_kind_of(thing, "MINE")
-            || is_kind_of(thing, "INERT")
-            || is_kind_of(thing, "ALWAYS_SELECTABLE")
+        if kind_of!(thing, "MINE")
+            || kind_of!(thing, "INERT")
+            || kind_of!(thing, "ALWAYS_SELECTABLE")
             || is_removable_for_construction(list, ctx, them)
         {
             continue;
@@ -1528,9 +1523,9 @@ fn process_base_building(
                     let slots: Vec<usize> = list.slots().collect();
                     for o in slots.into_iter().rev() {
                         if !list.is_live(o)
-                            || !is_kind_of(
+                            || !kind_of!(
                                 &ctx.things.templates[list.objects[o].template],
-                                "REBUILD_HOLE",
+                                "REBUILD_HOLE"
                             )
                         {
                             continue;
@@ -1794,9 +1789,9 @@ pub(crate) fn ai_idle_from(
         }
     }
     // `privateIdle` leaves a projectile alone.
-    if crate::game_logic::is_kind_of(
+    if kind_of!(
         &ctx.things.templates[list.objects[object].template],
-        "PROJECTILE",
+        "PROJECTILE"
     ) {
         return Ok(());
     }
@@ -2007,9 +2002,9 @@ fn find_good_build_or_repair_position_and_target(
     dozer: usize,
     target: usize,
 ) -> io::Result<Option<(usize, [f32; 3])>> {
-    if is_kind_of(
+    if kind_of!(
         &ctx.things.templates[list.objects[target].template],
-        "BRIDGE",
+        "BRIDGE"
     ) {
         let towers = list.objects[target]
             .modules
@@ -2330,9 +2325,9 @@ pub(crate) fn on_structure_produced(
                     let Some(object) = list.find(info.object_id) else {
                         return false;
                     };
-                    if !is_kind_of(
+                    if !kind_of!(
                         &ctx.things.templates[list.objects[object].template],
-                        "REBUILD_HOLE",
+                        "REBUILD_HOLE"
                     ) {
                         return false;
                     }
@@ -2405,7 +2400,7 @@ pub(crate) fn calc_cost_to_build(
             modifier *= 1.0 + c.percent;
         }
     }
-    let handicap = p.handicap[0][usize::from(is_kind_of(thing, "STRUCTURE"))];
+    let handicap = p.handicap[0][usize::from(kind_of!(thing, "STRUCTURE"))];
     (f32::from(thing.build_cost) * modifier * handicap) as i32
 }
 
@@ -2433,9 +2428,9 @@ pub(crate) fn find_dozer(
     for object in slots.into_iter().rev() {
         if !list.is_live(object)
             || controlling_player(list, ctx, object) != player
-            || !is_kind_of(
+            || !kind_of!(
                 &ctx.things.templates[list.objects[object].template],
-                "DOZER",
+                "DOZER"
             )
         {
             continue;
@@ -2499,7 +2494,7 @@ pub(crate) fn queue_dozer(
         .team_build_queue;
     let in_queue = queue.iter().any(|team| {
         team.work_orders.iter().any(|order| {
-            is_kind_of(&ctx.things.templates[order.thing], "DOZER") && !order.is_resource_gatherer
+            kind_of!(&ctx.things.templates[order.thing], "DOZER") && !order.is_resource_gatherer
         })
     });
     if in_queue {
@@ -2509,7 +2504,7 @@ pub(crate) fn queue_dozer(
     ctx.players.players[player].can_build_units = true;
     let dozer = (0..ctx.things.templates.len())
         .rev()
-        .filter(|&t| is_kind_of(&ctx.things.templates[t], "DOZER"))
+        .filter(|&t| kind_of!(&ctx.things.templates[t], "DOZER"))
         .find(|&t| find_factory(list, ctx, player, t, true).is_some());
     if let Some(thing) = dozer {
         let frame_started = ctx.frame;
@@ -2724,7 +2719,7 @@ pub fn build_upgrade(
 fn can_build(list: &ObjectList, ctx: &NewObjectContext<'_>, player: usize, plan: usize) -> bool {
     let p = &ctx.players.players[player];
     let thing = &ctx.things.templates[plan];
-    let structure = is_kind_of(thing, "STRUCTURE");
+    let structure = kind_of!(thing, "STRUCTURE");
     if (structure && !p.can_build_base) || (!structure && !p.can_build_units) {
         return false;
     }

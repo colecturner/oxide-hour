@@ -10,11 +10,10 @@ use super::{ai, ai_mut, apply_motive_force, handle_behavior_z, template};
 use crate::art::mul_x87_f32;
 use crate::art::Matrix3D;
 use crate::body::damage_state;
-use crate::game_logic::is_kind_of;
 use crate::locomotor::{
-    surface, Locomotor, ALLOW_INVALID_POSITION, CLIMBING, DOING_THREE_POINT_TURN,
-    DONUT_TIME_DELAY_FRAMES, IS_BRAKING, MAINTAIN_POS_IS_VALID, MOVING_BACKWARDS,
-    NO_SLOW_DOWN_AS_APPROACHING_DEST, OFFSET_INCREASING, OVER_WATER, PRECISE_Z_POS, ULTRA_ACCURATE,
+    Locomotor, ALLOW_INVALID_POSITION, CLIMBING, DOING_THREE_POINT_TURN, DONUT_TIME_DELAY_FRAMES,
+    IS_BRAKING, MAINTAIN_POS_IS_VALID, MOVING_BACKWARDS, NO_SLOW_DOWN_AS_APPROACHING_DEST,
+    OFFSET_INCREASING, OVER_WATER, PRECISE_Z_POS, ULTRA_ACCURATE,
 };
 use crate::minefield::bounding_circle_radius;
 use crate::module::ModuleState;
@@ -341,9 +340,9 @@ fn fix_invalid_position(
     surfaces: u32,
     p: usize,
 ) -> bool {
-    if is_kind_of(
+    if kind_of!(
         &ctx.things.templates[list.objects[object].template],
-        "DOZER",
+        "DOZER"
     ) {
         return false;
     }
@@ -696,7 +695,7 @@ pub(crate) fn move_towards_position(
     }
     let locomotor = ai(list, object, module).locomotor_set.locomotors[current].clone();
     let loco = template(ctx, &locomotor);
-    let air = surface("AIR");
+    let air = surface!("AIR");
     let pos = list.objects[object].position;
     if loco.surfaces & air == 0
         && !valid_movement_terrain_on_layer(list, list.objects[object].layer, loco.surfaces, pos)
@@ -710,7 +709,7 @@ pub(crate) fn move_towards_position(
     let (dx, dy, dz) = (goal[0] - pos[0], goal[1] - pos[1], goal[2] - pos[2]);
     let dist = (dx * dx + dy * dy).sqrt();
     if dist > on_path_dist_to_goal {
-        if !is_kind_of(thing, "PROJECTILE") && dist > 2.0 * on_path_dist_to_goal {
+        if !kind_of!(thing, "PROJECTILE") && dist > 2.0 * on_path_dist_to_goal {
             ai_mut(list, object, module).locomotor_set.locomotors[current].flags |= IS_BRAKING;
         }
         on_path_dist_to_goal = dist;
@@ -867,7 +866,7 @@ pub(crate) fn move_towards_position(
     }
     if was_braking {
         let mut pos = list.objects[object].position;
-        if is_kind_of(thing, "PROJECTILE") {
+        if kind_of!(thing, "PROJECTILE") {
             // Projectiles never stop braking once they start, and cheat in
             // three dimensions.
             list.objects[object].status |= OBJECT_STATUS_BRAKING;
@@ -1973,7 +1972,7 @@ mod tests {
         };
         let mut list = ObjectList::default();
         list.pathfinder = pathfinder;
-        let ground = surface("GROUND");
+        let ground = surface!("GROUND");
         let middle = [15.0, 15.0, 0.0];
 
         assert!(

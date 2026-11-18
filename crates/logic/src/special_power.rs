@@ -1717,15 +1717,15 @@ fn get_player_superweapon_value(
                 let template = object.template;
                 let pos = object.position;
                 let thing = &ctx.things.templates[template];
-                let aircraft = crate::game_logic::is_kind_of(thing, "AIRCRAFT");
-                let base_defense = crate::game_logic::is_kind_of(thing, "FS_BASE_DEFENSE");
-                let tech_base_defense = crate::game_logic::is_kind_of(thing, "TECH_BASE_DEFENSE");
-                let vehicle = crate::game_logic::is_kind_of(thing, "VEHICLE");
-                let infantry = crate::game_logic::is_kind_of(thing, "INFANTRY");
-                let dozer = crate::game_logic::is_kind_of(thing, "DOZER");
-                let harvester = crate::game_logic::is_kind_of(thing, "HARVESTER");
-                let command_center = crate::game_logic::is_kind_of(thing, "COMMANDCENTER");
-                let superweapon = crate::game_logic::is_kind_of(thing, "FS_SUPERWEAPON");
+                let aircraft = kind_of!(thing, "AIRCRAFT");
+                let base_defense = kind_of!(thing, "FS_BASE_DEFENSE");
+                let tech_base_defense = kind_of!(thing, "TECH_BASE_DEFENSE");
+                let vehicle = kind_of!(thing, "VEHICLE");
+                let infantry = kind_of!(thing, "INFANTRY");
+                let dozer = kind_of!(thing, "DOZER");
+                let harvester = kind_of!(thing, "HARVESTER");
+                let command_center = kind_of!(thing, "COMMANDCENTER");
+                let superweapon = kind_of!(thing, "FS_SUPERWEAPON");
 
                 let mut apply_negative = false;
                 if !include_military_units {

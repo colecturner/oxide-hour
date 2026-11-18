@@ -10,7 +10,6 @@ use crate::ai_player::{find_supply_center, get_ai_enemy, player_structure_bounds
 use crate::build_assistant::{
     is_location_legal_to_build, CLEAR_PATH, NO_OBJECT_OVERLAP, TERRAIN_RESTRICTIONS,
 };
-use crate::game_logic::is_kind_of;
 use crate::minefield::bounding_circle_radius;
 use crate::object::{NewObjectContext, ObjectList};
 use crate::pathfind::PATHFIND_CELL_SIZE_F;
@@ -169,7 +168,7 @@ pub fn build_by_supplies(
     let Some(template) = template else {
         return Ok(());
     };
-    let cash_generator = is_kind_of(&ctx.things.templates[template], "CASH_GENERATOR");
+    let cash_generator = kind_of!(&ctx.things.templates[template], "CASH_GENERATOR");
     if !cash_generator {
         // Build by the current warehouse.
         let current = ctx.players.players[player]

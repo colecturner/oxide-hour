@@ -7,7 +7,6 @@
 use crate::art::{
     model_condition, object_transform, pristine_bone_transforms_for_condition, Matrix3D,
 };
-use crate::game_logic::is_kind_of;
 use crate::module::{ModuleState, ParkingPlace, ParkingRunway, ParkingSpace};
 use crate::object::{
     NewObjectContext, ObjectId, ObjectList, INVALID_ID, OBJECT_STATUS_UNDER_CONSTRUCTION,
@@ -212,7 +211,7 @@ fn is_gone(list: &ObjectList, id: ObjectId) -> bool {
 /// `ParkingPlaceBehaviorInterface::shouldReserveDoorWhenQueued`: a unit
 /// produced at a helipad lands on its pad rather than taking a space.
 pub(crate) fn should_reserve_door_when_queued(ctx: &NewObjectContext<'_>, unit: usize) -> bool {
-    !is_kind_of(&ctx.things.templates[unit], "PRODUCED_AT_HELIPAD")
+    !kind_of!(&ctx.things.templates[unit], "PRODUCED_AT_HELIPAD")
 }
 
 /// `ParkingPlaceBehaviorInterface::hasAvailableSpaceFor`: false until the
@@ -231,7 +230,7 @@ pub(crate) fn has_available_space_for(
     if !state.got_info {
         return false;
     }
-    if is_kind_of(&ctx.things.templates[unit], "PRODUCED_AT_HELIPAD") {
+    if kind_of!(&ctx.things.templates[unit], "PRODUCED_AT_HELIPAD") {
         return true;
     }
     state.spaces.iter().any(|space| {
@@ -310,7 +309,7 @@ pub fn reserve_door_for_exit(
 ) -> io::Result<ParkingExitDoor> {
     build_info(list, ctx, object, module)?;
     purge_dead(list, ctx, object, module)?;
-    if is_kind_of(&ctx.things.templates[unit], "PRODUCED_AT_HELIPAD") {
+    if kind_of!(&ctx.things.templates[unit], "PRODUCED_AT_HELIPAD") {
         return Ok(ParkingExitDoor::NoneNeeded);
     }
     let state = state(list, object, module);

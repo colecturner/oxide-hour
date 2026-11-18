@@ -7,7 +7,6 @@
 //! and shut for enemies, and the computer players' pilots.
 use crate::ai;
 use crate::body;
-use crate::game_logic::is_kind_of;
 use crate::module::{CommandSource, ModuleState};
 use crate::object::{NewObjectContext, ObjectList};
 use crate::partition;
@@ -103,7 +102,7 @@ pub fn update_pilot(
         data.scan_range,
         |o| {
             let them = &list.objects[o];
-            Ok(is_kind_of(&ctx.things.templates[them.template], "VEHICLE")
+            Ok(kind_of!(&ctx.things.templates[them.template], "VEHICLE")
                 && !them.effectively_dead
                 && controlling_player(list, ctx, o) == player
                 && them.off_map == off_map

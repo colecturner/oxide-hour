@@ -160,7 +160,7 @@ fn shrouded_peek(
     object: usize,
 ) -> bool {
     let t = thing(ctx, list, object);
-    if is_kind_of(t, "ALWAYS_VISIBLE") {
+    if kind_of!(t, "ALWAYS_VISIBLE") {
         return false;
     }
     let pm = &list.partition;
@@ -189,7 +189,7 @@ fn shrouded_peek(
     {
         return false;
     }
-    let immobile = is_kind_of(t, "IMMOBILE");
+    let immobile = kind_of!(t, "IMMOBILE");
     let ghost = immobile && !t.draw_modules.iter().any(|d| d.name == b"W3DDefaultDraw");
     if !ghost {
         return false;
@@ -197,7 +197,7 @@ fn shrouded_peek(
     if relationship(list, ctx, viewer, object) == Relationship::Neutral {
         return !immobile;
     }
-    if is_kind_of(t, "MINE") {
+    if kind_of!(t, "MINE") {
         return true;
     }
     !(immobile && data.ever_seen_by_player[player].get())
@@ -277,7 +277,7 @@ pub fn can_transfer_supplies_at(
     let (o, d) = (&list.objects[object], &list.objects[dest]);
     if d.effectively_dead
         || (o.status | d.status) & OBJECT_STATUS_UNDER_CONSTRUCTION != 0
-        || d.status & crate::death::status_bit("SOLD") != 0
+        || d.status & status_bit!("SOLD") != 0
     {
         return false;
     }
@@ -346,7 +346,7 @@ pub fn can_get_healed_at(
     relationship(list, ctx, object, pad) == Relationship::Allies
         && !p.effectively_dead
         && (o.status | p.status) & OBJECT_STATUS_UNDER_CONSTRUCTION == 0
-        && p.status & crate::death::status_bit("SOLD") == 0
+        && p.status & status_bit!("SOLD") == 0
         && kind(list, ctx, object, "INFANTRY")
         && kind(list, ctx, pad, "HEAL_PAD")
         && !shrouded_for_action(list, ctx, object, pad)
@@ -1305,12 +1305,12 @@ pub fn is_controlled_by(
 /// Whether the object is `OBJECT_STATUS_MASKED`, which a context click
 /// treats as ground.
 pub fn is_masked(list: &ObjectList, object: usize) -> bool {
-    list.objects[object].status & crate::death::status_bit("MASKED") != 0
+    list.objects[object].status & status_bit!("MASKED") != 0
 }
 
 /// Whether the object is stealthed (a client draws it only when detected).
 pub fn is_stealthed(list: &ObjectList, object: usize) -> bool {
-    list.objects[object].status & crate::death::status_bit("STEALTHED") != 0
+    list.objects[object].status & status_bit!("STEALTHED") != 0
 }
 
 /// The id of a special power template, for `MSG_DO_SPECIAL_POWER*`.

@@ -27,8 +27,6 @@ use crate::ai::chase::{
     attack_distance, is_goal_pos_within_attack_range, is_significantly_above_terrain,
 };
 use crate::contain::relationship;
-use crate::game_logic::is_kind_of;
-use crate::locomotor::surface;
 use crate::module::{AiStateId, ModuleState};
 use crate::object::{
     layer_for_destination, NewObjectContext, ObjectId, ObjectList, INVALID_ID, LAYER_GROUND,
@@ -122,9 +120,9 @@ struct Searcher {
 
 /// Whether an object's template is `KINDOF_INFANTRY`.
 fn is_infantry(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> bool {
-    is_kind_of(
+    kind_of!(
         &ctx.things.templates[list.objects[object].template],
-        "INFANTRY",
+        "INFANTRY"
     )
 }
 
@@ -581,7 +579,7 @@ fn check_for_movement(
                 continue;
             };
             let them = &ctx.things.templates[list.objects[unit].template];
-            if infantry && is_kind_of(them, "INFANTRY") {
+            if infantry && kind_of!(them, "INFANTRY") {
                 continue;
             }
             if relationship(list, ctx, s.object, unit) == Relationship::Allies {
@@ -957,7 +955,7 @@ fn segment_intersects_tall_building(
                 let obstacle = c.info.map_or(INVALID_ID, |info| info.obstacle);
                 if let Some(obj) = list.find(obstacle) {
                     let thing = &ctx.things.templates[list.objects[obj].template];
-                    if is_kind_of(thing, "AIRCRAFT_PATH_AROUND") {
+                    if kind_of!(thing, "AIRCRAFT_PATH_AROUND") {
                         if obstacle == ignore {
                             return Ok(0);
                         }
@@ -1026,7 +1024,7 @@ fn circle_clips_tall_building(
 ) -> io::Result<[f32; 3]> {
     let is_tall = |other: usize| {
         let thing = &ctx.things.templates[list.objects[other].template];
-        Ok(is_kind_of(thing, "AIRCRAFT_PATH_AROUND"))
+        Ok(kind_of!(thing, "AIRCRAFT_PATH_AROUND"))
     };
     let Some(tall) = closest_object_to_position_by_sphere(list, to, circle_radius, is_tall)? else {
         return Ok(to);
@@ -1434,9 +1432,9 @@ pub(crate) fn find_closest_path(
             let goal_obstacle = obstacle_of(goal);
             if goal_obstacle == obstacle_of(ignore_cell) && goal_obstacle != INVALID_ID {
                 let airfield = list.find(goal_obstacle).is_some_and(|o| {
-                    is_kind_of(
+                    kind_of!(
                         &ctx.things.templates[list.objects[o].template],
-                        "FS_AIRFIELD",
+                        "FS_AIRFIELD"
                     )
                 });
                 if airfield {
@@ -2016,7 +2014,7 @@ fn find_attack_path_inner(
             }
             if !blocked {
                 list.pathfinder.put_on_closed_list(parent);
-                if is_kind_of(thing, "VEHICLE") {
+                if kind_of!(thing, "VEHICLE") {
                     parent = strip_blocked_end(list, ctx, &s, parent);
                 }
                 let path =
@@ -2403,7 +2401,7 @@ fn process_hierarchical_cell(
     examined: &mut Vec<u16>,
     crusher: bool,
 ) {
-    let ground = surface("GROUND");
+    let ground = surface!("GROUND");
     let Some(new) = pf.index(scan[0], scan[1]) else {
         return;
     };
@@ -2994,7 +2992,7 @@ fn examine_neighboring_cells(
         let mut dozer_hack = false;
         if !valid_movement_cell(pf.c(new), pf.ignore_obstacle, s.crusher, s.surfaces) {
             movement_valid = false;
-            if is_kind_of(thing, "DOZER") && pf.c(new).kind == CellType::Obstacle {
+            if kind_of!(thing, "DOZER") && pf.c(new).kind == CellType::Obstacle {
                 let obstacle = pf.c(new).info.map_or(INVALID_ID, |i| i.obstacle);
                 if let Some(obstacle) = list.find(obstacle) {
                     if relationship(list, ctx, s.object, obstacle) != Relationship::Enemies {
@@ -3066,7 +3064,7 @@ fn examine_neighboring_cells(
             let cost = (COST_ORTHOGONAL as f32 * ((dx * dx + dy * dy) as f32).sqrt()) as i32;
             cost_remaining = (cost - attack_distance / 2).max(0) as u32;
             if info.ally_goal {
-                new_cost += if is_kind_of(thing, "VEHICLE") {
+                new_cost += if kind_of!(thing, "VEHICLE") {
                     3 * COST_ORTHOGONAL
                 } else {
                     COST_ORTHOGONAL
@@ -3484,7 +3482,7 @@ pub fn find_ground_path(
     crusher: bool,
 ) -> io::Result<Option<Path>> {
     known_zones(list)?;
-    let ground = surface("GROUND");
+    let ground = surface!("GROUND");
     list.pathfinder.set_all_passable(false);
     if find_hierarchical_path(list, ctx, true, ground, from, raw_to, false, false)?.is_none() {
         list.pathfinder.set_all_passable(true);
@@ -4191,7 +4189,7 @@ End
             let s = Searcher {
                 object,
                 ignore: INVALID_ID,
-                surfaces: surface("GROUND"),
+                surfaces: surface!("GROUND"),
                 crusher: false,
                 is_human: false,
                 radius: 0,
@@ -4274,7 +4272,7 @@ End
             let under = pf.index(3, 5).unwrap();
             pf.c_mut(under).kind = CellType::Cliff;
             let (x, y) = (35.0, 55.0);
-            let ground = surface("GROUND");
+            let ground = surface!("GROUND");
             let deck_surfaces = pf.valid_surfaces_at(deck, x, y).unwrap();
             assert_ne!(deck_surfaces & ground, 0, "the deck is clear");
             let below = pf.valid_surfaces_at(LAYER_GROUND, x, y).unwrap();

@@ -77,7 +77,8 @@ pub(crate) fn on_damage(
         return;
     }
     let now = ctx.frame;
-    let on_fire = list.objects[object].status & (status_bit("AFLAME") | status_bit("BURNED")) != 0;
+    let on_fire =
+        list.objects[object].status & (status_bit!("AFLAME") | status_bit!("BURNED")) != 0;
     let state = state_mut(list, object, module);
     if now.wrapping_sub(data.flame_damage_expiration_delay) > state.last_flame_damage_dealt {
         state.flame_damage_limit = data.flame_damage_limit;
@@ -111,7 +112,7 @@ pub(crate) fn try_to_ignite(
     if state_mut(list, object, module).status != FlammabilityStatus::Normal {
         return;
     }
-    list.objects[object].status |= status_bit("AFLAME");
+    list.objects[object].status |= status_bit!("AFLAME");
     // `setModelConditionState(MODELCONDITION_AFLAME)`: a container sees the
     // change in its next update (`monitorConditionChanges`) and redeploys.
     list.objects[object].module_conditions |= condition_bit("AFLAME");
@@ -177,12 +178,12 @@ pub(crate) fn update(
     }
     let burned_end_frame = state_mut(list, object, module).burned_end_frame;
     if burned_end_frame != 0 && now >= burned_end_frame {
-        list.objects[object].status |= status_bit("BURNED");
+        list.objects[object].status |= status_bit!("BURNED");
         list.objects[object].module_conditions |= condition_bit("SMOLDERING");
     }
     let aflame_end_frame = state_mut(list, object, module).aflame_end_frame;
     if aflame_end_frame != 0 && now >= aflame_end_frame {
-        let burned = list.objects[object].status & status_bit("BURNED") != 0;
+        let burned = list.objects[object].status & status_bit!("BURNED") != 0;
         state_mut(list, object, module).status = if burned {
             FlammabilityStatus::Burned
         } else {

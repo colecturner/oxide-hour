@@ -12,7 +12,6 @@ use crate::body::{attempt_damage, wake_module, DamageInfo};
 use crate::contain::relationship;
 use crate::death::{kill, status_bit};
 use crate::destroy::destroy_object;
-use crate::game_logic::is_kind_of;
 use crate::minefield::bounding_circle_radius;
 use crate::module::ModuleState;
 use crate::object::{new_object, set_position, NewObjectContext, ObjectId, ObjectList};
@@ -159,9 +158,9 @@ fn init_sticky_bomb(
     if let Some(specific) = specific_pos {
         pos = specific;
         pos[2] = ground_height(ctx.terrain, pos[0], pos[1]);
-    } else if is_kind_of(
+    } else if kind_of!(
         &ctx.things.templates[list.objects[target].template],
-        "IMMOBILE",
+        "IMMOBILE"
     ) {
         // A charge a bomber puts on a structure stays where it was put, for
         // a mine clearing unit to reach, rather than riding the structure.
@@ -176,8 +175,8 @@ fn init_sticky_bomb(
     }
     set_position(list, ctx, bomb, pos)?;
     let thing = &ctx.things.templates[list.objects[bomb].template];
-    if is_kind_of(thing, "BOOBY_TRAP") {
-        list.objects[target].status |= status_bit("BOOBY_TRAPPED");
+    if kind_of!(thing, "BOOBY_TRAP") {
+        list.objects[target].status |= status_bit!("BOOBY_TRAPPED");
     }
     Ok(())
 }
@@ -222,7 +221,7 @@ pub(crate) fn update(
             destroy_object(list, ctx, object)?;
             return Ok(UPDATE_SLEEP_NONE);
         }
-        let pos = if is_kind_of(&ctx.things.templates[t.template], "IMMOBILE") {
+        let pos = if kind_of!(&ctx.things.templates[t.template], "IMMOBILE") {
             let [x, y, _] = list.objects[object].position;
             [x, y, ground_height(ctx.terrain, x, y)]
         } else {
@@ -252,14 +251,14 @@ pub fn check_and_detonate(
     victim: Option<usize>,
 ) -> io::Result<bool> {
     let o = &list.objects[object];
-    if o.status & status_bit("BOOBY_TRAPPED") == 0 {
+    if o.status & status_bit!("BOOBY_TRAPPED") == 0 {
         return Ok(false);
     }
     let (id, pos, off_map) = (o.id, o.position, o.off_map);
     let range = BOOBY_TRAP_SCAN_RANGE + bounding_circle_radius(&o.geometry);
     let found = objects_near_to_far_by_center(list, pos, range, |other| {
         let x = &list.objects[other];
-        Ok(is_kind_of(&ctx.things.templates[x.template], "BOOBY_TRAP") && x.off_map == off_map)
+        Ok(kind_of!(&ctx.things.templates[x.template], "BOOBY_TRAP") && x.off_map == off_map)
     })?;
     let Some(bomb) = found.into_iter().find(|&b| list.objects[b].producer == id) else {
         return Ok(false);
@@ -326,9 +325,9 @@ fn detonate(
             attempt_damage(list, ctx, victim, &info)?;
         }
     }
-    if is_kind_of(
+    if kind_of!(
         &ctx.things.templates[list.objects[bomb].template],
-        "BOOBY_TRAP",
+        "BOOBY_TRAP"
     ) {
         list.objects[on].status &= !status_bit("BOOBY_TRAPPED");
     }

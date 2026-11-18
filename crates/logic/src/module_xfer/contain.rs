@@ -182,7 +182,7 @@ fn stealth_count(args: &ModuleXferArgs<'_, '_>, riders: &[usize]) -> u32 {
         .iter()
         .filter(|&&r| {
             let template = &args.ctx.things.templates[args.list.objects[r].template];
-            crate::game_logic::is_kind_of(template, "STEALTH_GARRISON")
+            kind_of!(template, "STEALTH_GARRISON")
         })
         .count() as u32
 }

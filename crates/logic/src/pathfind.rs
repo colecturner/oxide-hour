@@ -21,7 +21,6 @@ pub mod search;
 pub mod zone;
 
 use crate::game_logic::is_kind_of;
-use crate::locomotor::surface;
 use crate::logic_crc::CrcDebug;
 use crate::minefield::bounding_circle_radius;
 use crate::module::{AiState, ModuleState};
@@ -317,13 +316,13 @@ struct Footprint {
 
 /// `validLocomotorSurfacesForCellType`.
 pub fn valid_surfaces_for_cell_type(kind: CellType) -> u32 {
-    let air = surface("AIR");
+    let air = surface!("AIR");
     match kind {
         CellType::Obstacle | CellType::Impassable | CellType::BridgeImpassable => air,
-        CellType::Clear => surface("GROUND") | air,
-        CellType::Water => surface("WATER") | air,
-        CellType::Rubble => surface("RUBBLE") | air,
-        CellType::Cliff => surface("CLIFF") | air,
+        CellType::Clear => surface!("GROUND") | air,
+        CellType::Water => surface!("WATER") | air,
+        CellType::Rubble => surface!("RUBBLE") | air,
+        CellType::Cliff => surface!("CLIFF") | air,
     }
 }
 
@@ -1339,7 +1338,7 @@ fn object_footprint(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize
         major_radius: o.geometry.major_radius,
         minor_radius: o.geometry.minor_radius,
         is_rubble,
-        is_transparent: is_kind_of(thing, "CAN_SEE_THROUGH_STRUCTURE"),
+        is_transparent: kind_of!(thing, "CAN_SEE_THROUGH_STRUCTURE"),
     }
 }
 
@@ -1425,8 +1424,8 @@ pub fn remove_object_from_pathfind_map(
     }
     let o = &list.objects[object];
     let thing = &ctx.things.templates[o.template];
-    let mobile = !is_kind_of(thing, "IMMOBILE") && o.disabled_mask == 0;
-    if is_kind_of(thing, "STRUCTURE")
+    let mobile = !kind_of!(thing, "IMMOBILE") && o.disabled_mask == 0;
+    if kind_of!(thing, "STRUCTURE")
         && !mobile
         && !o.geometry.is_small
         && height_above_terrain(list, ctx, object) <= PATHFIND_CELL_SIZE_F
@@ -1569,7 +1568,7 @@ pub fn update_goal(
 ) -> io::Result<()> {
     let o = &list.objects[object];
     let thing = &ctx.things.templates[o.template];
-    if is_kind_of(thing, "IMMOBILE") {
+    if kind_of!(thing, "IMMOBILE") {
         return Ok(());
     }
     let Some(module) = ai_module(list, object) else {
@@ -1580,7 +1579,7 @@ pub fn update_goal(
     };
     if !is_doing_ground_movement(list, ctx, object, ai)? {
         let unmanned_helicopter =
-            is_kind_of(thing, "PRODUCED_AT_HELIPAD") && o.disabled_mask & DISABLED_UNMANNED != 0;
+            kind_of!(thing, "PRODUCED_AT_HELIPAD") && o.disabled_mask & DISABLED_UNMANNED != 0;
         if !unmanned_helicopter {
             return update_aircraft_goal(list, ctx, object, pos);
         }
@@ -1683,7 +1682,7 @@ pub(crate) fn remove_goal(
     object: usize,
 ) -> io::Result<()> {
     let o = &list.objects[object];
-    if is_kind_of(&ctx.things.templates[o.template], "IMMOBILE") {
+    if kind_of!(&ctx.things.templates[o.template], "IMMOBILE") {
         return Ok(());
     }
     let Some(module) = ai_module(list, object) else {
@@ -1744,7 +1743,7 @@ pub fn update_pos(
     pos: [f32; 3],
 ) -> io::Result<()> {
     let o = &list.objects[object];
-    if is_kind_of(&ctx.things.templates[o.template], "IMMOBILE") || !list.pathfinder.map_ready {
+    if kind_of!(&ctx.things.templates[o.template], "IMMOBILE") || !list.pathfinder.map_ready {
         return Ok(());
     }
     let Some(module) = ai_module(list, object) else {
@@ -1821,7 +1820,7 @@ pub fn remove_pos(
     object: usize,
 ) -> io::Result<()> {
     let o = &list.objects[object];
-    if is_kind_of(&ctx.things.templates[o.template], "IMMOBILE") || !list.pathfinder.map_ready {
+    if kind_of!(&ctx.things.templates[o.template], "IMMOBILE") || !list.pathfinder.map_ready {
         return Ok(());
     }
     let Some(module) = ai_module(list, object) else {

@@ -206,9 +206,9 @@ fn apply_battle_plan_bonuses_to_object(
     object: usize,
     bonus: &BattlePlanBonuses,
 ) -> io::Result<bool> {
-    let is_projectile = crate::game_logic::is_kind_of(
+    let is_projectile = kind_of!(
         &ctx.things.templates[list.objects[object].template],
-        "PROJECTILE",
+        "PROJECTILE"
     );
     let validated = if is_projectile {
         let producer = list.objects[object].producer;
@@ -394,7 +394,7 @@ fn kind_of_mask(name: &str) -> u128 {
 fn build_facility_templates(things: &ThingFactory) -> Vec<bool> {
     let mut facilities = vec![false; things.templates.len()];
     for (index, thing) in things.templates.iter().enumerate() {
-        if crate::game_logic::is_kind_of(thing, "COMMANDCENTER") {
+        if kind_of!(thing, "COMMANDCENTER") {
             facilities[index] = true;
         }
         for prerequisite in &thing.prerequisites {
@@ -609,9 +609,9 @@ impl Player {
         let found = self.team_members(teams).find_map(|member| {
             let object = &list.objects[member];
             let thing = &things.templates[object.template];
-            if !crate::game_logic::is_kind_of(thing, "CASH_GENERATOR")
-                && !crate::game_logic::is_kind_of(thing, "DOZER")
-                && !crate::game_logic::is_kind_of(thing, "HARVESTER")
+            if !kind_of!(thing, "CASH_GENERATOR")
+                && !kind_of!(thing, "DOZER")
+                && !kind_of!(thing, "HARVESTER")
             {
                 return None;
             }
@@ -928,7 +928,7 @@ impl Player {
             let object = &list.objects[member];
             !object.effectively_dead
                 && object.status & OBJECT_STATUS_DESTROYED == 0
-                && crate::game_logic::is_kind_of(&things.templates[object.template], "STRUCTURE")
+                && kind_of!(&things.templates[object.template], "STRUCTURE")
         })
     }
 
@@ -963,9 +963,9 @@ impl Player {
             let thing = &things.templates[object.template];
             !object.effectively_dead
                 && object.status & OBJECT_STATUS_DESTROYED == 0
-                && !crate::game_logic::is_kind_of(thing, "STRUCTURE")
-                && !crate::game_logic::is_kind_of(thing, "PROJECTILE")
-                && !crate::game_logic::is_kind_of(thing, "MINE")
+                && !kind_of!(thing, "STRUCTURE")
+                && !kind_of!(thing, "PROJECTILE")
+                && !kind_of!(thing, "MINE")
         })
     }
 
@@ -982,9 +982,9 @@ impl Player {
             let thing = &things.templates[object.template];
             !object.effectively_dead
                 && object.status & OBJECT_STATUS_DESTROYED == 0
-                && !crate::game_logic::is_kind_of(thing, "PROJECTILE")
-                && !crate::game_logic::is_kind_of(thing, "INERT")
-                && !crate::game_logic::is_kind_of(thing, "MINE")
+                && !kind_of!(thing, "PROJECTILE")
+                && !kind_of!(thing, "INERT")
+                && !kind_of!(thing, "MINE")
         })
     }
 
@@ -1286,7 +1286,7 @@ fn kill_team(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, team: usize)
         .collect();
     for object in objects {
         let thing = &ctx.things.templates[list.objects[object].template];
-        if crate::game_logic::is_kind_of(thing, "TECH_BUILDING") {
+        if kind_of!(thing, "TECH_BUILDING") {
             if let Some(neutral) = ctx.players.players[0].default_team {
                 crate::capture::set_team(list, ctx, object, neutral)?;
             }

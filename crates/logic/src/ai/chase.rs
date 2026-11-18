@@ -20,8 +20,7 @@ use super::moving::{
 use super::{ai, ai_mut, OBJECT_STATUS_STEALTHED};
 use crate::build_assistant::{find_position_around, ANY_Z_DELTA};
 use crate::death::status_bit;
-use crate::game_logic::is_kind_of;
-use crate::locomotor::{surface, NO_SLOW_DOWN_AS_APPROACHING_DEST, PRECISE_Z_POS};
+use crate::locomotor::{NO_SLOW_DOWN_AS_APPROACHING_DEST, PRECISE_Z_POS};
 use crate::minefield::bounding_circle_radius;
 use crate::module::{
     AiCommand, AiStateId, AttackStage, AttackState, CommandSource, LocomotorGoalType, MoveToState,
@@ -101,7 +100,7 @@ pub fn is_significantly_above_terrain(
 /// `Object::isMobile`.
 fn is_mobile(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> bool {
     let o = &list.objects[object];
-    !is_kind_of(&ctx.things.templates[o.template], "IMMOBILE") && o.disabled_mask == 0
+    !kind_of!(&ctx.things.templates[o.template], "IMMOBILE") && o.disabled_mask == 0
 }
 
 /// `AIUpdateInterface::setGoalPositionClipped`: a position from a player is
@@ -121,9 +120,9 @@ fn set_goal_position_clipped(
     let mut pos = pos;
     if source == CommandSource::Player {
         let mut fudge = list.partition.cell_size * 0.5;
-        if is_kind_of(
+        if kind_of!(
             &ctx.things.templates[list.objects[object].template],
-            "AIRCRAFT",
+            "AIRCRAFT"
         ) && is_significantly_above_terrain(list, ctx, object)
         {
             if let Some(current) = ai(list, object, module).current_locomotor {
@@ -246,9 +245,9 @@ pub fn is_goal_pos_within_attack_range(
     let quarter = PATHFIND_CELL_SIZE_F * 0.25;
     let bonus = crate::weapon::compute_bonus(list, ctx, source, weapon)?;
     let range = attack_range(weapon, &bonus) - quarter;
-    let dist_sqr = if is_kind_of(
+    let dist_sqr = if kind_of!(
         &ctx.things.templates[list.objects[target].template],
-        "BRIDGE",
+        "BRIDGE"
     ) {
         let (id, position) = (list.objects[target].id, list.objects[target].position);
         let points = crate::terrain::get_bridge_attack_points(&list.bridges, id, position);
@@ -449,7 +448,7 @@ pub(super) fn enter_pursue(
     module: usize,
 ) -> io::Result<Step> {
     let thing = &ctx.things.templates[list.objects[object].template];
-    if is_kind_of(thing, "PROJECTILE") {
+    if kind_of!(thing, "PROJECTILE") {
         return Ok(Step::Success);
     }
     let goal = attack(list, object, module).goal;
@@ -490,8 +489,8 @@ pub(super) fn enter_pursue(
 fn is_hidden(list: &ObjectList, victim: usize) -> bool {
     let v = &list.objects[victim];
     v.status & OBJECT_STATUS_STEALTHED != 0
-        && v.status & status_bit("DETECTED") == 0
-        && v.status & status_bit("DISGUISED") == 0
+        && v.status & status_bit!("DETECTED") == 0
+        && v.status & status_bit!("DISGUISED") == 0
 }
 
 /// `AIAttackPursueTargetState::update`: on its victim's heels, in range and in
@@ -735,7 +734,7 @@ pub(super) fn enter_approach(
     module: usize,
 ) -> io::Result<Step> {
     let thing = &ctx.things.templates[list.objects[object].template];
-    if is_kind_of(thing, "PROJECTILE") {
+    if kind_of!(thing, "PROJECTILE") {
         set_precise_z(list, object, module, true);
     }
     let goal = attack(list, object, module).goal;
@@ -816,7 +815,7 @@ fn chases_no_aircraft(
     victim: usize,
 ) -> bool {
     let v = &list.objects[victim];
-    is_kind_of(&ctx.things.templates[v.template], "AIRCRAFT")
+    kind_of!(&ctx.things.templates[v.template], "AIRCRAFT")
         && v.status & super::OBJECT_STATUS_AIRBORNE_TARGET != 0
         && !is_hunting(list, object, module)
 }
@@ -839,9 +838,9 @@ pub(super) fn update_approach(
     if attack(list, object, module).follow && goal != INVALID_ID {
         if let Some(victim) = list.find(goal) {
             let mobile = is_mobile(list, ctx, object);
-            let immobile_victim = is_kind_of(
+            let immobile_victim = kind_of!(
                 &ctx.things.templates[list.objects[victim].template],
-                "IMMOBILE",
+                "IMMOBILE"
             );
             if mobile && !immobile_victim {
                 if code != Step::Continue {
@@ -930,9 +929,9 @@ pub(super) fn exit_approach(
     object: usize,
     module: usize,
 ) -> io::Result<()> {
-    let projectile = is_kind_of(
+    let projectile = kind_of!(
         &ctx.things.templates[list.objects[object].template],
-        "PROJECTILE",
+        "PROJECTILE"
     );
     let state = ai_mut(list, object, module);
     ending_move(state);
@@ -1298,7 +1297,7 @@ pub(super) fn compute_attack_path(
         return Ok(true);
     }
     let surfaces = state.locomotor_set.valid_surfaces;
-    let land_bound = surfaces & surface("AIR") == 0;
+    let land_bound = surfaces & surface!("AIR") == 0;
     let Some(weapon) = current_template(list, ctx, object) else {
         return Ok(false);
     };
@@ -1426,9 +1425,9 @@ pub(super) fn compute_attack_path(
         }
         ai_mut(list, object, module).path = path;
         if blocked_by_ally
-            && !is_kind_of(
+            && !kind_of!(
                 &ctx.things.templates[list.objects[object].template],
-                "NO_COLLIDE",
+                "NO_COLLIDE"
             )
         {
             super::moving::move_allies(list, ctx, object, module)?;
@@ -1441,7 +1440,7 @@ pub(super) fn compute_attack_path(
         return Ok(state.path.is_some());
     };
     let v = &list.objects[victim];
-    let position = if is_kind_of(&ctx.things.templates[v.template], "BRIDGE") {
+    let position = if kind_of!(&ctx.things.templates[v.template], "BRIDGE") {
         let points = crate::terrain::get_bridge_attack_points(&list.bridges, v.id, v.position);
         let dist_sqr1 = boundary_distance_3d_from(list, points[0], object, f32::MAX).1;
         let dist_sqr2 = boundary_distance_3d_from(list, points[1], object, f32::MAX).1;
@@ -1534,9 +1533,9 @@ pub(super) fn compute_attack_path(
     let found = path.is_some();
     ai_mut(list, object, module).path = path;
     if blocked_by_ally
-        && !is_kind_of(
+        && !kind_of!(
             &ctx.things.templates[list.objects[object].template],
-            "NO_COLLIDE",
+            "NO_COLLIDE"
         )
     {
         super::moving::move_allies(list, ctx, object, module)?;
@@ -1559,7 +1558,7 @@ fn position_mood_allows_attack(
     module: usize,
 ) -> bool {
     let thing = &ctx.things.templates[list.objects[object].template];
-    if is_kind_of(thing, "INFANTRY") && is_kind_of(thing, "IGNORED_IN_GUI") {
+    if kind_of!(thing, "INFANTRY") && kind_of!(thing, "IGNORED_IN_GUI") {
         return true;
     }
     let player = controlling_player(list, ctx, object);
@@ -1645,7 +1644,7 @@ pub fn ai_attack_position(
         if weapon.continue_attack_range > 0.0 {
             // The original sets IGNORING_STEALTH around the search so a
             // nearby mine or other stealthed object can be found.
-            list.objects[object].status |= status_bit("IGNORING_STEALTH");
+            list.objects[object].status |= status_bit!("IGNORING_STEALTH");
             let found = crate::partition::closest_object_to_position(
                 list,
                 local,
@@ -1711,11 +1710,11 @@ pub fn ai_attack_position(
         machine.state = AiStateId::Attack(new_state);
     }
     if !position_mood_allows_attack(list, ctx, object, module)
-        || list.objects[object].status & status_bit("UNDER_CONSTRUCTION") != 0
+        || list.objects[object].status & status_bit!("UNDER_CONSTRUCTION") != 0
         || (super::attack::is_out_of_ammo(list, ctx, object)
-            && !is_kind_of(
+            && !kind_of!(
                 &ctx.things.templates[list.objects[object].template],
-                "PROJECTILE",
+                "PROJECTILE"
             ))
     {
         exit_attack(list, ctx, object, module)?;
@@ -1740,7 +1739,7 @@ pub fn ai_attack_position(
         weapon.max_shot_count = NO_MAX_SHOTS_LIMIT;
     }
     if current_template(list, ctx, object).is_some_and(|w| w.continue_attack_range > 0.0) {
-        list.objects[object].status |= status_bit("IGNORING_STEALTH");
+        list.objects[object].status |= status_bit!("IGNORING_STEALTH");
     }
     // `AttackStateMachine::initDefaultState`: the sub-machine starts in
     // `AIM_AT_TARGET`, and only `outOfWeaponRangePosition` moves it on to
@@ -1751,7 +1750,7 @@ pub fn ai_attack_position(
     // weapon is then current, even when the attack's entry has already ended.
     set_max_shot_count(list, object, max_shots);
     if step == Step::Continue {
-        list.objects[object].status |= status_bit("IS_ATTACKING");
+        list.objects[object].status |= status_bit!("IS_ATTACKING");
         list.objects[object].module_conditions |= crate::art::condition_bit("ATTACKING");
     } else {
         exit_attack(list, ctx, object, module)?;

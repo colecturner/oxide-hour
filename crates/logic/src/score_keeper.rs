@@ -44,7 +44,7 @@ impl Default for ScoreKeeper {
 
 /// `isKindOfMulti(STRUCTURE | other, NONE)`.
 fn structure_and(t: &ThingTemplate, other: &str) -> bool {
-    is_kind_of(t, "STRUCTURE") && is_kind_of(t, other)
+    kind_of!(t, "STRUCTURE") && is_kind_of(t, other)
 }
 
 fn bump(map: &mut BTreeMap<usize, i32>, template: usize, by: i32) {
@@ -83,8 +83,8 @@ impl ScoreKeeper {
         let counted = if structure_and(t, "SCORE") || structure_and(t, "SCORE_CREATE") {
             self.total_buildings_built += by;
             true
-        } else if (is_kind_of(t, "INFANTRY") || is_kind_of(t, "VEHICLE"))
-            && (is_kind_of(t, "SCORE") || is_kind_of(t, "SCORE_CREATE"))
+        } else if (kind_of!(t, "INFANTRY") || kind_of!(t, "VEHICLE"))
+            && (kind_of!(t, "SCORE") || kind_of!(t, "SCORE_CREATE"))
         {
             self.total_units_built += by;
             true
@@ -99,10 +99,10 @@ impl ScoreKeeper {
     /// `addObjectCaptured`: any structure, a scoring one being a faction
     /// building.
     fn captured(&mut self, t: &ThingTemplate, template: usize) {
-        if !is_kind_of(t, "STRUCTURE") {
+        if !kind_of!(t, "STRUCTURE") {
             return;
         }
-        if is_kind_of(t, "SCORE") {
+        if kind_of!(t, "SCORE") {
             self.total_faction_buildings_captured += 1;
         } else {
             self.total_tech_buildings_captured += 1;
@@ -117,8 +117,8 @@ impl ScoreKeeper {
         let finished = status & OBJECT_STATUS_UNDER_CONSTRUCTION == 0;
         if structure_and(t, "SCORE") || structure_and(t, "SCORE_DESTROY") {
             finished.then_some(true)
-        } else if (is_kind_of(t, "INFANTRY") || is_kind_of(t, "VEHICLE"))
-            && (is_kind_of(t, "SCORE") || is_kind_of(t, "SCORE_DESTROY"))
+        } else if (kind_of!(t, "INFANTRY") || kind_of!(t, "VEHICLE"))
+            && (kind_of!(t, "SCORE") || kind_of!(t, "SCORE_DESTROY"))
         {
             finished.then_some(false)
         } else {

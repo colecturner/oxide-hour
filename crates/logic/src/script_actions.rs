@@ -187,7 +187,7 @@ fn kill_team(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, team: usize)
             continue;
         }
         let thing = &ctx.things.templates[o.template];
-        if crate::game_logic::is_kind_of(thing, "TECH_BUILDING") {
+        if kind_of!(thing, "TECH_BUILDING") {
             if let Some(neutral) = ctx.players.players[0].default_team {
                 crate::capture::set_team(list, ctx, member, neutral)?;
             }
@@ -354,17 +354,17 @@ fn group_evacuate(
 ) -> io::Result<()> {
     for member in ctx.teams.teams[team].members.clone() {
         let Some(module) = ai_module_of(list, member) else {
-            if crate::game_logic::is_kind_of(
+            if kind_of!(
                 &ctx.things.templates[list.objects[member].template],
-                "STRUCTURE",
+                "STRUCTURE"
             ) {
                 order_passengers_out(list, ctx, member)?;
             }
             continue;
         };
-        let aircraft = crate::game_logic::is_kind_of(
+        let aircraft = kind_of!(
             &ctx.things.templates[list.objects[member].template],
-            "AIRCRAFT",
+            "AIRCRAFT"
         ) && list.objects[member].status & crate::ai::OBJECT_STATUS_AIRBORNE_TARGET
             != 0;
         if aircraft {
@@ -440,7 +440,7 @@ fn change_object_panel_flag(
         b"Selectable" => {
             let o = &mut list.objects[object];
             let thing = &ctx.things.templates[o.template];
-            let selectable = crate::game_logic::is_kind_of(thing, "ALWAYS_SELECTABLE")
+            let selectable = kind_of!(thing, "ALWAYS_SELECTABLE")
                 || (o.is_selectable && o.status & (1 << 4) == 0 && !o.effectively_dead);
             if selectable != value {
                 o.is_selectable = value;
@@ -484,9 +484,9 @@ pub fn do_load_all_transports(
     let mut units = Vec::new();
     let mut transports = Vec::new();
     for &member in &ctx.teams.teams[team].members {
-        if crate::game_logic::is_kind_of(
+        if kind_of!(
             &ctx.things.templates[list.objects[member].template],
-            "TRANSPORT",
+            "TRANSPORT"
         ) {
             if crate::contain::has_contain(list, ctx, member) {
                 transports.push((member, crate::contain::get_contain_max(list, ctx, member)?));
@@ -639,7 +639,7 @@ fn may_garrison(
     }
     let thing = &ctx.things.templates[list.objects[building].template];
     let entered = crate::contain::player_entered_mask(list, building);
-    (crate::game_logic::is_kind_of(thing, "STRUCTURE") && entered == 0) || entered == 1 << player
+    (kind_of!(thing, "STRUCTURE") && entered == 0) || entered == 1 << player
 }
 
 /// `ActionManager::canPlayerGarrison`.
@@ -651,7 +651,7 @@ fn can_player_garrison(
 ) -> bool {
     let o = &list.objects[target];
     if o.effectively_dead
-        || !crate::game_logic::is_kind_of(&ctx.things.templates[o.template], "STRUCTURE")
+        || !kind_of!(&ctx.things.templates[o.template], "STRUCTURE")
         || !matches!(
             crate::contain::contain_module_data(list, ctx, target),
             Some(ModuleData::GarrisonContain(_))
@@ -1482,7 +1482,7 @@ pub(crate) fn execute_action(
                     for team in ctx.teams.prototypes[proto].instances.clone() {
                         for member in ctx.teams.teams[team].members.clone() {
                             let thing = &ctx.things.templates[list.objects[member].template];
-                            if crate::game_logic::is_kind_of(thing, "STRUCTURE") {
+                            if kind_of!(thing, "STRUCTURE") {
                                 continue;
                             }
                             if let Some(module) = ai_module_of(list, member) {
@@ -1514,7 +1514,7 @@ pub(crate) fn execute_action(
                     for team in ctx.teams.prototypes[proto].instances.clone() {
                         for member in ctx.teams.teams[team].members.clone() {
                             let thing = &ctx.things.templates[list.objects[member].template];
-                            if crate::game_logic::is_kind_of(thing, "STRUCTURE") {
+                            if kind_of!(thing, "STRUCTURE") {
                                 continue;
                             }
                             let Some(module) = ai_module_of(list, member) else {
@@ -1683,10 +1683,8 @@ pub(crate) fn execute_action(
                             if ai_module_of(list, member).is_none() {
                                 continue;
                             }
-                            if crate::game_logic::is_kind_of(
-                                &ctx.things.templates[list.objects[member].template],
-                                "STRUCTURE",
-                            ) {
+                            if kind_of!(
+                                &ctx.things.templates[list.objects[member].template], "STRUCTURE") {
                                 evacuate(list, ctx, member)?;
                             }
                         }
@@ -1745,10 +1743,8 @@ pub(crate) fn execute_action(
             let Some(building) = unit_named(list, &p[0].string) else {
                 return Ok(());
             };
-            if !crate::game_logic::is_kind_of(
-                &ctx.things.templates[list.objects[building].template],
-                "STRUCTURE",
-            ) {
+            if !kind_of!(
+                &ctx.things.templates[list.objects[building].template], "STRUCTURE") {
                 return Ok(());
             }
             if let Some(module) = ai_module_of(list, building) {
@@ -1777,15 +1773,13 @@ pub(crate) fn execute_action(
             if ai_module_of(list, unit).is_none() {
                 return Ok(());
             }
-            let hacker = crate::game_logic::is_kind_of(
-                &ctx.things.templates[list.objects[unit].template],
-                "MONEY_HACKER",
-            );
+            let hacker = kind_of!(
+                &ctx.things.templates[list.objects[unit].template], "MONEY_HACKER");
             let player = crate::upgrade::controlling_player(list, ctx, unit);
             let buildings = buildings_near(list, ctx, unit, |list, ctx, other| {
                 let thing = &ctx.things.templates[list.objects[other].template];
-                crate::game_logic::is_kind_of(thing, "STRUCTURE")
-                    && crate::game_logic::is_kind_of(thing, "FS_INTERNET_CENTER") == hacker
+                kind_of!(thing, "STRUCTURE")
+                    && kind_of!(thing, "FS_INTERNET_CENTER") == hacker
             })?;
             for building in buildings {
                 if !crate::contain::has_contain(list, ctx, building) {
@@ -1808,14 +1802,12 @@ pub(crate) fn execute_action(
                 return Ok(());
             };
             let player = ctx.teams.prototypes[ctx.teams.teams[team].prototype].owner;
-            let hacker = crate::game_logic::is_kind_of(
-                &ctx.things.templates[list.objects[leader].template],
-                "MONEY_HACKER",
-            );
+            let hacker = kind_of!(
+                &ctx.things.templates[list.objects[leader].template], "MONEY_HACKER");
             let buildings = buildings_near(list, ctx, leader, |list, ctx, other| {
                 if hacker {
                     let thing = &ctx.things.templates[list.objects[other].template];
-                    crate::game_logic::is_kind_of(thing, "FS_INTERNET_CENTER")
+                    kind_of!(thing, "FS_INTERNET_CENTER")
                 } else {
                     can_player_garrison(list, ctx, player, other)
                 }
@@ -1831,8 +1823,8 @@ pub(crate) fn execute_action(
                         return Ok(());
                     };
                     let thing = &ctx.things.templates[list.objects[member].template];
-                    if crate::game_logic::is_kind_of(thing, "INFANTRY")
-                        && !crate::game_logic::is_kind_of(thing, "NO_GARRISON")
+                    if kind_of!(thing, "INFANTRY")
+                        && !kind_of!(thing, "NO_GARRISON")
                     {
                         if let Some(module) = ai_module_of(list, member) {
                             crate::ai::moving::ai_enter(
@@ -3768,7 +3760,7 @@ pub(crate) fn execute_action(
                 crate::object::set_orientation(list, ctx, made, angle)?;
                 set_position(list, ctx, made, rest[2].coord)?;
                 let thing = &ctx.things.templates[list.objects[made].template];
-                if crate::game_logic::is_kind_of(thing, "BLAST_CRATER") {
+                if kind_of!(thing, "BLAST_CRATER") {
                     if let Some(terrain) = ctx.terrain {
                         let (geometry, position) =
                             (list.objects[made].geometry, list.objects[made].position);

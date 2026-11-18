@@ -1594,7 +1594,7 @@ fn build_facilities(list: &mut ObjectList, ctx: &NewObjectContext<'_>) -> Rc<Has
     Rc::clone(engine.build_facilities.get_or_insert_with(|| {
         let mut facilities = HashSet::new();
         for (index, thing) in ctx.things.templates.iter().enumerate() {
-            if is_kind_of(thing, "COMMANDCENTER") {
+            if kind_of!(thing, "COMMANDCENTER") {
                 facilities.insert(index);
             }
             for prerequisite in &thing.prerequisites {

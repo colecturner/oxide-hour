@@ -7,7 +7,6 @@
 //! disables enemy infantry and vehicles around it. Its `onDie` runs the
 //! same disable at once. The particle system it creates and attaches is the
 //! client's, so only its "fired once" flag is kept.
-use crate::game_logic::is_kind_of;
 use crate::module::ModuleState;
 use crate::object::{NewObjectContext, ObjectList};
 use crate::player::Relationship;
@@ -82,7 +81,7 @@ fn do_disable_attack(
                 continue;
             }
             let thing = &ctx.things.templates[list.objects[victim].template];
-            if !is_kind_of(thing, "INFANTRY") && !is_kind_of(thing, "VEHICLE") {
+            if !kind_of!(thing, "INFANTRY") && !kind_of!(thing, "VEHICLE") {
                 continue;
             }
             // `curVictim->getRelationship(object)`, only enemies.

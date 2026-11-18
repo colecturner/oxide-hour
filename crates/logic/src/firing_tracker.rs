@@ -9,7 +9,6 @@
 //! clip that has been idle for `AutoReloadWhenIdle`. The state lives on the
 //! object's weapon set, as the retail object owns one tracker next to it.
 
-use crate::death::status_bit;
 use crate::module::{Helper, ModuleKind};
 use crate::object::{NewObjectContext, ObjectId, ObjectList, INVALID_ID};
 use crate::update::{UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
@@ -100,7 +99,7 @@ pub fn shot_fired(
     let now = ctx.frame;
     let faerie_fire = list
         .find(victim)
-        .is_some_and(|victim| list.objects[victim].status & status_bit("FAERIE_FIRE") != 0);
+        .is_some_and(|victim| list.objects[victim].status & status_bit!("FAERIE_FIRE") != 0);
     if (list.objects[object].weapon_bonus_condition & TARGET_FAERIE_FIRE != 0) != faerie_fire {
         set_weapon_bonus_condition(list, ctx, object, TARGET_FAERIE_FIRE, faerie_fire)?;
     }

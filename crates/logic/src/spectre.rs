@@ -896,9 +896,8 @@ pub(crate) fn gunship_update(
             let has_strafe_fx = !data.gattling_strafe_fx_particle_system.is_empty();
             let gattling = list.find(gunship(list, object, module).gattling_id);
             if has_strafe_fx
-                && gattling.is_some_and(|g| {
-                    list.objects[g].status & crate::death::status_bit("IS_FIRING_WEAPON") != 0
-                })
+                && gattling
+                    .is_some_and(|g| list.objects[g].status & status_bit!("IS_FIRING_WEAPON") != 0)
             {
                 let state = gunship_mut(list, object, module);
                 let mut delta = [

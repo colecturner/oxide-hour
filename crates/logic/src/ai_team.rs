@@ -13,7 +13,6 @@ use crate::ai_player::{
 };
 use crate::capture::set_team;
 use crate::contain::is_equivalent_to;
-use crate::game_logic::is_kind_of;
 use crate::minefield::bounding_circle_radius;
 use crate::module::{
     AiStateId, CommandSource, ModuleState, IDLE_COUNTDOWN_DELAY, LOCOMOTORSET_NORMAL,
@@ -244,9 +243,9 @@ fn has_any_units(list: &ObjectList, ctx: &NewObjectContext<'_>, team: usize) -> 
         let thing = &ctx.things.templates[o.template];
         !o.effectively_dead
             && o.status & OBJECT_STATUS_DESTROYED == 0
-            && !is_kind_of(thing, "STRUCTURE")
-            && !is_kind_of(thing, "PROJECTILE")
-            && !is_kind_of(thing, "MINE")
+            && !kind_of!(thing, "STRUCTURE")
+            && !kind_of!(thing, "PROJECTILE")
+            && !kind_of!(thing, "MINE")
     })
 }
 
@@ -257,9 +256,9 @@ fn has_any_objects(list: &ObjectList, ctx: &NewObjectContext<'_>, team: usize) -
         let thing = &ctx.things.templates[o.template];
         !o.effectively_dead
             && o.status & OBJECT_STATUS_DESTROYED == 0
-            && !is_kind_of(thing, "PROJECTILE")
-            && !is_kind_of(thing, "INERT")
-            && !is_kind_of(thing, "MINE")
+            && !kind_of!(thing, "PROJECTILE")
+            && !kind_of!(thing, "INERT")
+            && !kind_of!(thing, "MINE")
     })
 }
 
@@ -860,7 +859,7 @@ fn queue_supply_truck(
         for &team in &ctx.teams.prototypes[proto].instances {
             for &member in &ctx.teams.teams[team].members {
                 let thing = &ctx.things.templates[list.objects[member].template];
-                if !is_kind_of(thing, "HARVESTER") {
+                if !kind_of!(thing, "HARVESTER") {
                     continue;
                 }
                 if let Some(module) = ai_module(list, member) {
@@ -890,9 +889,9 @@ fn queue_supply_truck(
             let Some(center) = list.find(center_id) else {
                 continue;
             };
-            if is_kind_of(
+            if kind_of!(
                 &ctx.things.templates[list.objects[center].template],
-                "REBUILD_HOLE",
+                "REBUILD_HOLE"
             ) {
                 continue;
             }
@@ -905,7 +904,7 @@ fn queue_supply_truck(
                     if o.off_map {
                         return Ok(false);
                     }
-                    if !is_kind_of(&ctx.things.templates[o.template], "SUPPLY_SOURCE") {
+                    if !kind_of!(&ctx.things.templates[o.template], "SUPPLY_SOURCE") {
                         return Ok(false);
                     }
                     Ok(controlling_player(list, ctx, other) != player)
@@ -997,7 +996,7 @@ fn queue_supply_truck(
         // head, where each newly loaded template was linked; the port keeps
         // templates in definition order, so its head is the last one.
         let truck = (0..ctx.things.templates.len()).rev().find_map(|thing| {
-            if !is_kind_of(&ctx.things.templates[thing], "HARVESTER") {
+            if !kind_of!(&ctx.things.templates[thing], "HARVESTER") {
                 return None;
             }
             find_factory(list, ctx, player, thing, false).map(|factory| (thing, factory))
@@ -1379,7 +1378,7 @@ fn join_team(
     let o = &list.objects[object];
     let thing = &ctx.things.templates[o.template];
     if crate::ai::ai(list, object, module).is_ai_dead
-        || is_kind_of(thing, "IMMOBILE")
+        || kind_of!(thing, "IMMOBILE")
         || o.disabled_mask != 0
     {
         return Ok(());
@@ -1541,7 +1540,7 @@ pub fn on_unit_produced(
             break 'teams;
         }
     }
-    let dozer = is_kind_of(&ctx.things.templates[template], "DOZER");
+    let dozer = kind_of!(&ctx.things.templates[template], "DOZER");
     let unit_id = list.objects[unit].id;
     let ai = ai_of(ctx, player);
     if !supply_truck && dozer {

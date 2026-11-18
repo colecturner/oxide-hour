@@ -362,7 +362,7 @@ pub(crate) fn collides_with(
         }
     };
     let kind = |i: usize| &ctx.things.templates[list.objects[i].template];
-    if is_kind_of(kind(a), "NO_COLLIDE") || is_kind_of(kind(b), "NO_COLLIDE") {
+    if kind_of!(kind(a), "NO_COLLIDE") || kind_of!(kind(b), "NO_COLLIDE") {
         return false;
     }
     let (a, b) = (info(a), info(b));
@@ -573,7 +573,7 @@ fn crate_is_valid_to_execute(
     if player == 0 {
         return false;
     }
-    let building = d.is_building_pickup && is_kind_of(template, "STRUCTURE");
+    let building = d.is_building_pickup && kind_of!(template, "STRUCTURE");
     let has_ai = them
         .modules
         .iter()
@@ -607,7 +607,7 @@ fn crate_is_valid_to_execute(
     if d.pickup_science != SCIENCE_INVALID && !p.has_science(d.pickup_science) {
         return false;
     }
-    !is_kind_of(template, "PARACHUTE")
+    !kind_of!(template, "PARACHUTE")
 }
 
 /// `WEAPONSET_CARBOMB`, indexed by `WEAPON_SET_NAMES`.
@@ -845,7 +845,7 @@ fn execute_car_bomb_crate(
             crate::partition::handle_partition_cell_maintenance(list, ctx, other);
         }
     }
-    list.objects[other].status |= status_bit("IS_CARBOMB");
+    list.objects[other].status |= status_bit!("IS_CARBOMB");
     let level = list.objects[object].veterancy_level;
     crate::object::set_veterancy_level(list, other, level, ctx)?;
     Ok(true)
@@ -881,7 +881,7 @@ fn execute_hijack_crate(
     let player = controlling_player(list, ctx, object);
     let team = null_team_stand_in(ctx, player)?;
     crate::capture::set_team(list, ctx, other, team)?;
-    list.objects[other].status |= status_bit("HIJACKED");
+    list.objects[other].status |= status_bit!("HIJACKED");
 
     // The original assumes `AIUpdateInterface` is valid because
     // `CrateCollide::isValidToExecute` checks it, except for a building
@@ -948,7 +948,7 @@ fn execute_hijack_crate(
         // `m_ejectPos` is not written here: the original leaves the last
         // ride's position until the next update overwrites it.
         list.objects[object].status |=
-            OBJECT_STATUS_NO_COLLISIONS | status_bit("MASKED") | status_bit("UNSELECTABLE");
+            OBJECT_STATUS_NO_COLLISIONS | status_bit!("MASKED") | status_bit!("UNSELECTABLE");
     }
     // `obj->leaveGroup()`.
     list.leave_ai_group(object);
@@ -1052,7 +1052,7 @@ fn eject_hijacker(
 ) -> io::Result<u32> {
     crate::partition::register_object(list, object);
     // `getDrawable()->setDrawableHidden(false)` is the client's.
-    let clear = OBJECT_STATUS_NO_COLLISIONS | status_bit("MASKED") | status_bit("UNSELECTABLE");
+    let clear = OBJECT_STATUS_NO_COLLISIONS | status_bit!("MASKED") | status_bit!("UNSELECTABLE");
     list.objects[object].status &= !clear;
     if crate::pathfind::ai_module(list, object).is_some() {
         crate::ai_player::ai_idle_from(list, ctx, object, CommandSource::Ai)?;
@@ -1121,7 +1121,7 @@ fn salvage_eligible_for_armor_set(
 ) -> bool {
     let template = &ctx.things.templates[list.objects[other].template];
     let two = set_flag_bit(&ARMOR_SET_NAMES, "CRATE_UPGRADE_TWO");
-    is_kind_of(template, "ARMOR_SALVAGER") && armor_set_flags(list, other) & two == 0
+    kind_of!(template, "ARMOR_SALVAGER") && armor_set_flags(list, other) & two == 0
 }
 
 /// `SalvageCrateCollide::eligibleForWeaponSet`.
@@ -1132,7 +1132,7 @@ fn salvage_eligible_for_weapon_set(
 ) -> bool {
     let template = &ctx.things.templates[list.objects[other].template];
     let two = set_flag_bit(&WEAPON_SET_NAMES, "CRATEUPGRADE_TWO");
-    is_kind_of(template, "WEAPON_SALVAGER") && list.objects[other].weapon_set_flags & two == 0
+    kind_of!(template, "WEAPON_SALVAGER") && list.objects[other].weapon_set_flags & two == 0
 }
 
 /// `SalvageCrateCollide::eligibleForLevel`: not heroic and trainable.
@@ -1407,9 +1407,9 @@ fn execute_sabotage_internet_center_crate(
     let centers: Vec<usize> = (0..list.objects.len())
         .rev()
         .filter(|&center| {
-            is_kind_of(
+            kind_of!(
                 &ctx.things.templates[list.objects[center].template],
-                "FS_INTERNET_CENTER",
+                "FS_INTERNET_CENTER"
             ) && controlling_player(list, ctx, center) == target_player
         })
         .collect();

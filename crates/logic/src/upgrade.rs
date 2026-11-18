@@ -240,9 +240,7 @@ fn set_object_status(
     if list.objects[object].status == old {
         return Ok(());
     }
-    let stealth = crate::death::status_bit("STEALTHED")
-        | crate::death::status_bit("DETECTED")
-        | crate::death::status_bit("DISGUISED");
+    let stealth = status_bit!("STEALTHED") | status_bit!("DETECTED") | status_bit!("DISGUISED");
     if object_status & stealth != 0
         && ctx.things.templates[list.objects[object].template].shroud_reveal_to_all_range > 0.0
     {
@@ -259,10 +257,7 @@ fn set_object_status(
     for them in
         crate::ai_player::potential_collisions(list, geometry, position, orientation, false)?
     {
-        if !crate::game_logic::is_kind_of(
-            &ctx.things.templates[list.objects[them].template],
-            "MINE",
-        ) {
+        if !kind_of!(&ctx.things.templates[list.objects[them].template], "MINE") {
             continue;
         }
         if crate::contain::relationship(list, ctx, object, them)
@@ -321,11 +316,11 @@ fn upgrade_implementation(
         if ctx.things.templates[list.objects[object].template].behavior_modules[i].name
             == b"StealthUpgrade"
         {
-            let can_stealth = crate::death::status_bit("CAN_STEALTH");
+            let can_stealth = status_bit!("CAN_STEALTH");
             set_object_status(list, ctx, object, can_stealth, true)?;
-            if crate::game_logic::is_kind_of(
+            if kind_of!(
                 &ctx.things.templates[list.objects[object].template],
-                "SPAWNS_ARE_THE_WEAPONS",
+                "SPAWNS_ARE_THE_WEAPONS"
             ) {
                 let slaves = list.objects[object]
                     .modules

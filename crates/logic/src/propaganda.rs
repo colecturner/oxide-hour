@@ -124,7 +124,7 @@ fn do_scan(
     let o = &list.objects[object];
     if let Some(overlord) = o.contained_by {
         let thing = &ctx.things.templates[o.template];
-        if is_kind_of(thing, "VEHICLE") && !is_kind_of(thing, "PORTABLE_STRUCTURE") {
+        if kind_of!(thing, "VEHICLE") && !kind_of!(thing, "PORTABLE_STRUCTURE") {
             return Ok(());
         }
         if list.objects[overlord].contained_by.is_some() {
@@ -138,7 +138,7 @@ fn do_scan(
             relationship(list, ctx_ref, object, other) == Relationship::Allies
                 && !them.effectively_dead
                 && them.off_map == o.off_map
-                && !is_kind_of(&ctx_ref.things.templates[them.template], "STRUCTURE"),
+                && !kind_of!(&ctx_ref.things.templates[them.template], "STRUCTURE"),
         )
     })?;
     let mut new_inside: Vec<ObjectId> = found

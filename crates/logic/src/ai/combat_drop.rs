@@ -107,9 +107,9 @@ fn potential_rappeller(
     crate::ai::group::rider_list(list, ctx, object)
         .into_iter()
         .find(|&rider| {
-            is_kind_of(
+            kind_of!(
                 &ctx.things.templates[list.objects[rider].template],
-                "CAN_RAPPEL",
+                "CAN_RAPPEL"
             )
         })
 }
@@ -261,23 +261,23 @@ fn can_combat_drop_into(
     }
     if o.status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0
         || pad.status & (OBJECT_STATUS_UNDER_CONSTRUCTION | OBJECT_STATUS_SOLD) != 0
-        || is_kind_of(thing, "IGNORED_IN_GUI")
-        || is_kind_of(thing, "MOB_NEXUS")
-        || is_kind_of(pad_thing, "IGNORED_IN_GUI")
+        || kind_of!(thing, "IGNORED_IN_GUI")
+        || kind_of!(thing, "MOB_NEXUS")
+        || kind_of!(pad_thing, "IGNORED_IN_GUI")
         || pad.disabled_mask & (1u32 << DISABLED_SUBDUED) != 0
-        || is_kind_of(thing, "STRUCTURE")
-        || is_kind_of(thing, "IMMOBILE")
+        || kind_of!(thing, "STRUCTURE")
+        || kind_of!(thing, "IMMOBILE")
     {
         return Ok(false);
     }
     // Any infantry may take over an unmanned vehicle.
-    if is_kind_of(thing, "INFANTRY")
+    if kind_of!(thing, "INFANTRY")
         && pad.disabled_mask & (1u32 << DISABLED_UNMANNED) != 0
-        && !is_kind_of(thing, "REJECT_UNMANNED")
+        && !kind_of!(thing, "REJECT_UNMANNED")
     {
         return Ok(true);
     }
-    if is_kind_of(thing, "AIRCRAFT") && is_kind_of(pad_thing, "FS_AIRFIELD") {
+    if kind_of!(thing, "AIRCRAFT") && kind_of!(pad_thing, "FS_AIRFIELD") {
         return can_combat_drop_into_airfield(list, ctx, object, target);
     }
     if crate::collide::would_like_to_collide_with(list, ctx, object, target) {
@@ -380,7 +380,7 @@ fn enter_move_to_building(
     let (goal_object, goal_position) = (m.goal_object, m.goal_position);
     let bldg = list.find(goal_object).filter(|&b| {
         !list.objects[b].effectively_dead
-            && is_kind_of(&ctx.things.templates[list.objects[b].template], "STRUCTURE")
+            && kind_of!(&ctx.things.templates[list.objects[b].template], "STRUCTURE")
     });
     let dest = match bldg {
         Some(b) => {
@@ -668,9 +668,9 @@ pub fn ai_rappel_into(
     state.is_blocked = false;
     state.is_blocked_and_stuck = false;
     state.last_command_source = source;
-    if !is_kind_of(
+    if !kind_of!(
         &ctx.things.templates[list.objects[object].template],
-        "CAN_RAPPEL",
+        "CAN_RAPPEL"
     ) {
         enter_idle(list, ctx, object, module);
         return Ok(());
@@ -679,7 +679,7 @@ pub fn ai_rappel_into(
     crate::physics::reset_dynamic_physics(list, ctx, object)?;
     let bldg = target.filter(|&b| {
         !list.objects[b].effectively_dead
-            && is_kind_of(&ctx.things.templates[list.objects[b].template], "STRUCTURE")
+            && kind_of!(&ctx.things.templates[list.objects[b].template], "STRUCTURE")
     });
     let at = list.objects[object].position;
     let layer = highest_healthy_layer_for_destination(list, ctx, at)?;

@@ -885,7 +885,7 @@ fn start_preparation(
     if ai_module(list, object).is_some() {
         crate::ai_player::ai_idle_from(list, ctx, object, CommandSource::Ai)?;
     }
-    list.objects[object].status |= crate::death::status_bit("USING_ABILITY");
+    list.objects[object].status |= status_bit!("USING_ABILITY");
     // The preparation's loop, its handle replacing the last.
     if !data.prep_sound_loop.is_empty() {
         let id = list.objects[object].id;
@@ -1043,9 +1043,9 @@ fn trigger_ability_effect(
             // logic stream.
             let geometry = list.objects[target].geometry;
             if footprint_area(&geometry) < 300.0
-                && crate::game_logic::is_kind_of(
+                && kind_of!(
                     &ctx.things.templates[list.objects[target].template],
-                    "STRUCTURE",
+                    "STRUCTURE"
                 )
             {
                 let s = state(list, object, module);
@@ -1159,7 +1159,7 @@ fn trigger_ability_effect(
                 return Ok(());
             }
             if kind == Some(BOOBY_TRAP)
-                && list.objects[target].status & crate::death::status_bit("BOOBY_TRAPPED") != 0
+                && list.objects[target].status & status_bit!("BOOBY_TRAPPED") != 0
             {
                 return Ok(());
             }
@@ -1258,10 +1258,10 @@ fn finish_ability(
         // being fled to: step away from that mine instead.
         let player = crate::upgrade::controlling_player(list, ctx, object);
         let mine = crate::partition::closest_object_to_position(list, pos, flee, |other| {
-            Ok(crate::game_logic::is_kind_of(
-                &ctx.things.templates[list.objects[other].template],
-                "MINE",
-            ) && crate::upgrade::controlling_player(list, ctx, other) == player)
+            Ok(
+                kind_of!(&ctx.things.templates[list.objects[other].template], "MINE")
+                    && crate::upgrade::controlling_player(list, ctx, other) == player,
+            )
         })?;
         if let Some(mine) = mine {
             let mp = list.objects[mine].position;
@@ -1379,10 +1379,7 @@ pub(crate) fn update(
     let target_structure = missile_defender
         && target != INVALID_ID
         && list.find(target).is_some_and(|t| {
-            crate::game_logic::is_kind_of(
-                &ctx.things.templates[list.objects[t].template],
-                "STRUCTURE",
-            )
+            kind_of!(&ctx.things.templates[list.objects[t].template], "STRUCTURE")
         });
     let hidden_before_complete = capture
         || kind == Some(BLACKLOTUS_STEAL_CASH)
@@ -1396,8 +1393,7 @@ pub(crate) fn update(
         && target != INVALID_ID
         && list.find(target).is_some_and(|t| {
             let o = &list.objects[t];
-            o.status & crate::death::status_bit("STEALTHED") != 0
-                && o.status & crate::death::status_bit("DETECTED") == 0
+            o.status & status_bit!("STEALTHED") != 0 && o.status & status_bit!("DETECTED") == 0
         });
     let has_power = data.special_power.as_deref().is_some_and(|power| {
         (0..list.objects[object].modules.len()).any(|m| {

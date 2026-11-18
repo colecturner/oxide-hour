@@ -12,7 +12,6 @@ use crate::ai::{ai, ai_mut};
 use crate::art::{condition_bit, object_transform, pristine_bone_transforms};
 use crate::build_assistant::ANY_Z_DELTA;
 use crate::destroy::destroy_object;
-use crate::game_logic::is_kind_of;
 use crate::minefield::bounding_circle_radius;
 use crate::module::ModuleState;
 use crate::object::{set_position, NewObjectContext, ObjectId, ObjectList, INVALID_ID};
@@ -179,7 +178,7 @@ fn load_dock_positions(
     module: usize,
 ) -> io::Result<()> {
     let thing = &ctx.things.templates[list.objects[object].template];
-    if is_kind_of(thing, "IGNORE_DOCKING_BONES") {
+    if kind_of!(thing, "IGNORE_DOCKING_BONES") {
         let state = dock_mut(list, object, module);
         state.number_approach_position_bones = 0;
         state.positions_loaded = true;

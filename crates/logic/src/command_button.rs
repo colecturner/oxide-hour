@@ -719,13 +719,11 @@ fn hidden_by_stealth(
     other: usize,
 ) -> bool {
     let o = &list.objects[other];
-    if o.status & OBJECT_STATUS_STEALTHED != 0
-        && o.status & crate::death::status_bit("DETECTED") == 0
-    {
-        if !is_kind_of(&ctx.things.templates[o.template], "DISGUISER") {
+    if o.status & OBJECT_STATUS_STEALTHED != 0 && o.status & status_bit!("DETECTED") == 0 {
+        if !kind_of!(&ctx.things.templates[o.template], "DISGUISER") {
             return true;
         }
-        if o.status & crate::death::status_bit("DISGUISED") != 0 {
+        if o.status & status_bit!("DISGUISED") != 0 {
             return !disguised_player_is_enemy(list, ctx, me, other);
         }
         return false;
@@ -741,7 +739,7 @@ fn hidden_by_stealth(
         return false;
     };
     // One detected rider is enough to expose the whole garrison.
-    if list.objects[first].status & crate::death::status_bit("DETECTED") != 0 {
+    if list.objects[first].status & status_bit!("DETECTED") != 0 {
         return false;
     }
     let observer = controlling_player(list, ctx, me);
@@ -849,9 +847,11 @@ fn apparent_controlling_player(
     let current = controlling_player(list, ctx, object);
     let hidden = !state.contain.contained.is_empty()
         && state.contain.stealth_units_contained == state.contain.contained.len() as i32
-        && state.contain.contained.first().is_some_and(|&first| {
-            list.objects[first].status & crate::death::status_bit("DETECTED") == 0
-        });
+        && state
+            .contain
+            .contained
+            .first()
+            .is_some_and(|&first| list.objects[first].status & status_bit!("DETECTED") == 0);
     if hidden
         && player_relationship_to_default_team(ctx, current, observing) != Relationship::Allies
     {
@@ -938,8 +938,7 @@ pub(crate) fn can_hijack_vehicle(
         return false;
     }
     let thing = &ctx.things.templates[them.template];
-    if !is_kind_of(thing, "VEHICLE") || is_kind_of(thing, "AIRCRAFT") || is_kind_of(thing, "DRONE")
-    {
+    if !kind_of!(thing, "VEHICLE") || kind_of!(thing, "AIRCRAFT") || kind_of!(thing, "DRONE") {
         return false;
     }
     has_behavior(list, ctx, object, b"ConvertToHijackedVehicleCrateCollide")
@@ -1138,8 +1137,8 @@ pub(crate) fn appears_to_contain_friendlies(
 pub(crate) fn hidden_for_special_power(list: &ObjectList, other: usize) -> bool {
     let status = list.objects[other].status;
     status & OBJECT_STATUS_STEALTHED != 0
-        && status & crate::death::status_bit("DETECTED") == 0
-        && status & crate::death::status_bit("DISGUISED") == 0
+        && status & status_bit!("DETECTED") == 0
+        && status & status_bit!("DISGUISED") == 0
 }
 
 /// `ActionManager::canCaptureBuilding` past the source checks the hunt has
@@ -1155,24 +1154,21 @@ pub(crate) fn can_capture_building(
     source: CommandSource,
 ) -> bool {
     let thing = &ctx.things.templates[list.objects[other].template];
-    if is_kind_of(thing, "IMMUNE_TO_CAPTURE") || list.objects[other].effectively_dead {
+    if kind_of!(thing, "IMMUNE_TO_CAPTURE") || list.objects[other].effectively_dead {
         return false;
     }
-    if !is_kind_of(thing, "STRUCTURE") {
+    if !kind_of!(thing, "STRUCTURE") {
         return false;
     }
     let status = list.objects[other].status;
-    if status & (crate::death::status_bit("UNDER_CONSTRUCTION") | crate::death::status_bit("SOLD"))
-        != 0
-    {
+    if status & (status_bit!("UNDER_CONSTRUCTION") | status_bit!("SOLD")) != 0 {
         return false;
     }
     if shrouded_for_action(list, ctx, me, other, source) {
         return false;
     }
     let r = relationship(list, ctx, me, other);
-    if !(r == Relationship::Enemies
-        || (is_kind_of(thing, "CAPTURABLE") && r != Relationship::Allies))
+    if !(r == Relationship::Enemies || (kind_of!(thing, "CAPTURABLE") && r != Relationship::Allies))
     {
         return false;
     }
@@ -1273,14 +1269,14 @@ pub(crate) fn can_do_special_power_at_object(
         }
         "SPECIAL_BLACKLOTUS_DISABLE_VEHICLE_HACK" => {
             !kind_of("AIRCRAFT")
-                && o.status & crate::death::status_bit("AIRBORNE_TARGET") == 0
+                && o.status & status_bit!("AIRBORNE_TARGET") == 0
                 && r == Relationship::Enemies
                 && kind_of("VEHICLE")
                 && !hidden_for_special_power(list, other)
                 && !appears_to_contain_friendlies(list, ctx, me, other)
         }
         "SPECIAL_BLACKLOTUS_STEAL_CASH_HACK" => {
-            o.status & crate::death::status_bit("UNDER_CONSTRUCTION") == 0
+            o.status & status_bit!("UNDER_CONSTRUCTION") == 0
                 && r == Relationship::Enemies
                 && kind_of("CASH_GENERATOR")
                 && kind_of("CAPTURABLE")
@@ -1293,7 +1289,7 @@ pub(crate) fn can_do_special_power_at_object(
                 && r == Relationship::Enemies
                 && kind_of("CAPTURABLE")
                 && !kind_of("REBUILD_HOLE")
-                && o.status & crate::death::status_bit("UNDER_CONSTRUCTION") == 0
+                && o.status & status_bit!("UNDER_CONSTRUCTION") == 0
                 && kind_of("CASH_GENERATOR")
         }
         "SPECIAL_DISGUISE_AS_VEHICLE" => {

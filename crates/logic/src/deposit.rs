@@ -6,7 +6,6 @@
 //! `AutoDepositUpdate`: money paid to the controlling player at a fixed
 //! interval.
 use crate::fx_events::FxEvent;
-use crate::game_logic::is_kind_of;
 use crate::module::ModuleState;
 use crate::object::{NewObjectContext, ObjectList, CONSTRUCTION_COMPLETE};
 use crate::update::UPDATE_SLEEP_NONE;
@@ -121,7 +120,7 @@ pub(crate) fn update(
     if amount > 0 {
         let o = &list.objects[object];
         let [x, y, z] = o.position;
-        let jitter = if is_kind_of(&ctx.things.templates[o.template], "STRUCTURE") {
+        let jitter = if kind_of!(&ctx.things.templates[o.template], "STRUCTURE") {
             [o.geometry.major_radius * 0.3, o.geometry.minor_radius * 0.3]
         } else {
             [0.0; 2]

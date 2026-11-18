@@ -14,9 +14,7 @@ use super::moving::{
 };
 use super::{ai, ai_attack_move_to_position, ai_mut, attack, unsupported, update};
 use crate::contain::relationship;
-use crate::death::status_bit;
 use crate::flight_deck;
-use crate::game_logic::is_kind_of;
 use crate::locomotor::{ALLOW_INVALID_POSITION, BIGNUM, PRECISE_Z_POS, ULTRA_ACCURATE};
 use crate::module::{
     AiCommand, AiStateId, CommandSource, HeliFlightState, JetFlightState, LocomotorGoalType,
@@ -114,8 +112,7 @@ fn get_pp(list: &ObjectList, ctx: &NewObjectContext<'_>, id: ObjectId) -> Option
     let airfield = list.find(id)?;
     let a = &list.objects[airfield];
     let thing = &ctx.things.templates[a.template];
-    if a.effectively_dead || !is_kind_of(thing, "FS_AIRFIELD") || a.status & OBJECT_STATUS_SOLD != 0
-    {
+    if a.effectively_dead || !kind_of!(thing, "FS_AIRFIELD") || a.status & OBJECT_STATUS_SOLD != 0 {
         return None;
     }
     (0..a.modules.len()).find_map(|m| match module_data(list, ctx, airfield, m) {
@@ -377,9 +374,9 @@ fn machine_state_mut(list: &mut ObjectList, object: usize, module: usize) -> &mu
 }
 
 fn is_helipad_craft(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> bool {
-    is_kind_of(
+    kind_of!(
         &ctx.things.templates[list.objects[object].template],
-        "PRODUCED_AT_HELIPAD",
+        "PRODUCED_AT_HELIPAD"
     )
 }
 
@@ -601,7 +598,7 @@ pub(crate) fn update_jet(
     } else {
         list.objects[object].module_conditions &= !exhaust;
     }
-    let attacking = list.objects[object].status & status_bit("IS_ATTACKING") != 0;
+    let attacking = list.objects[object].status & status_bit!("IS_ATTACKING") != 0;
     let jet = jet_state_mut(list, object, module);
     if attacking {
         jet.attack_loco_expire_frame = now + data.attack_locomotor_persist_time;
@@ -1046,7 +1043,7 @@ fn find_suitable_airfield(
     let id = list.objects[object].id;
     let suitable = |list: &ObjectList, other: usize| {
         let a = &list.objects[other];
-        is_kind_of(&ctx.things.templates[a.template], "FS_AIRFIELD")
+        kind_of!(&ctx.things.templates[a.template], "FS_AIRFIELD")
             && a.status & (OBJECT_STATUS_UNDER_CONSTRUCTION | OBJECT_STATUS_SOLD) == 0
             && !a.effectively_dead
             && relationship(list, ctx, object, other) == Relationship::Allies
@@ -1525,7 +1522,7 @@ fn update_awaiting(
     if reserve_runway(list, ctx, pp, id, landing)? {
         return Ok(Step::Success);
     }
-    let on_deck = list.objects[object].status & crate::death::status_bit("DECK_HEIGHT_OFFSET") != 0;
+    let on_deck = list.objects[object].status & status_bit!("DECK_HEIGHT_OFFSET") != 0;
     if on_deck && !landing {
         if let ParkingPlace::FlightDeck(deck, deck_module) = pp {
             if let Some(best) =
@@ -1620,8 +1617,7 @@ fn enter_jet_flight(
     let path = if landing {
         // A deck-height jet lands down its carrier's separate landing strip;
         // a land airfield lands the way it took off, in reverse.
-        let on_deck =
-            list.objects[object].status & crate::death::status_bit("DECK_HEIGHT_OFFSET") != 0;
+        let on_deck = list.objects[object].status & status_bit!("DECK_HEIGHT_OFFSET") != 0;
         let landing_points = match pp {
             ParkingPlace::FlightDeck(deck, deck_module) if on_deck => {
                 deck_landing_points(list, deck, deck_module, id)
@@ -1928,7 +1924,7 @@ fn enter_taxi(
         )
         .map(|[x, y]| [x, y, (info.parking_space[2] + info.runway_prep[2]) * 0.5]);
     }
-    let on_deck = list.objects[object].status & crate::death::status_bit("DECK_HEIGHT_OFFSET") != 0;
+    let on_deck = list.objects[object].status & status_bit!("DECK_HEIGHT_OFFSET") != 0;
     let mut points = Vec::new();
     match mode {
         // A deck jet taxis over its runway's bones, then to wherever the best
@@ -1968,7 +1964,7 @@ fn enter_taxi(
         // whose producer is a land airfield has no creation locations; EA
         // returns `STATE_FAILURE` there.
         TaxiMode::FromHangar if on_deck => {
-            let reassigned = crate::death::status_bit("REASSIGN_PARKING");
+            let reassigned = status_bit!("REASSIGN_PARKING");
             if list.objects[object].status & reassigned != 0 {
                 list.objects[object].status &= !reassigned;
                 points.push(info.runway_prep);
@@ -2247,7 +2243,7 @@ fn update_park_orient(
     }
     // A carrier's jet stands on its space's prep point, not the space moved
     // by its parking offset.
-    let on_deck = list.objects[object].status & crate::death::status_bit("DECK_HEIGHT_OFFSET") != 0;
+    let on_deck = list.objects[object].status & status_bit!("DECK_HEIGHT_OFFSET") != 0;
     let mut hover = if on_deck {
         info.runway_prep
     } else {

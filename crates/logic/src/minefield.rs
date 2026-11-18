@@ -7,7 +7,6 @@
 //! Minefields: `GenerateMinefieldBehavior`, whose upgrade places mines
 //! around its object, and the `MinefieldBehavior` state of each mine.
 use crate::art::Matrix3D;
-use crate::game_logic::is_kind_of;
 use crate::module::ModuleState;
 use crate::object::{new_object, NewObjectContext, ObjectId, ObjectList, INVALID_ID};
 use crate::partition::real_to_int_ceil;
@@ -181,7 +180,7 @@ pub(crate) fn on_collide(
     }
     let them = &list.objects[other];
     let thing = &ctx.things.templates[them.template];
-    let worker = is_kind_of(thing, "INFANTRY") && is_kind_of(thing, "DOZER");
+    let worker = kind_of!(thing, "INFANTRY") && kind_of!(thing, "DOZER");
     let attacking = them.status & OBJECT_STATUS_IS_ATTACKING != 0;
     let ai = crate::pathfind::ai_module(list, other);
     let position = them.position;
@@ -351,7 +350,7 @@ fn damage_itself(
 
 /// `OBJECT_STATUS_MASKED`. The rubble model condition is the drawable's.
 fn set_masked(list: &mut ObjectList, object: usize, masked: bool) {
-    let bit = crate::death::status_bit("MASKED");
+    let bit = status_bit!("MASKED");
     if masked {
         list.objects[object].status |= bit;
     } else {
@@ -1036,9 +1035,9 @@ fn place_mine_at(
     );
     let max_dist = crate::physics::bounding_sphere_radius(&geom) * 1.1;
     let in_range = crate::partition::objects_in_range_of_position_3d(list, pt, max_dist, |them| {
-        Ok(is_kind_of(
+        Ok(kind_of!(
             &ctx.things.templates[list.objects[them].template],
-            "STRUCTURE",
+            "STRUCTURE"
         ))
     })?;
     let would_collide = |them: usize| {

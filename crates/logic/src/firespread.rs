@@ -7,7 +7,6 @@
 //! ignites the closest flammable object that can catch fire, and sleeps a
 //! random delay until the next try. The embers' particles and sounds are the
 //! client's.
-use crate::death::status_bit;
 use crate::flammable;
 use crate::object::{NewObjectContext, ObjectList};
 use crate::update::UPDATE_SLEEP_FOREVER;
@@ -59,7 +58,7 @@ pub(crate) fn update(
     _module: usize,
     data: &FireSpreadUpdateModuleData,
 ) -> io::Result<u32> {
-    if list.objects[object].status & status_bit("AFLAME") == 0 {
+    if list.objects[object].status & status_bit!("AFLAME") == 0 {
         return Ok(UPDATE_SLEEP_FOREVER);
     }
     crate::ocl::create(list, ctx, data.ocl_embers, object, None, 0)?;

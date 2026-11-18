@@ -282,8 +282,8 @@ impl AiGroups {
         };
         let thing = &ctx.things.templates[o.template];
         if ai_at(list, object).is_none()
-            && !is_kind_of(thing, "STRUCTURE")
-            && !is_kind_of(thing, "ALWAYS_SELECTABLE")
+            && !kind_of!(thing, "STRUCTURE")
+            && !kind_of!(thing, "ALWAYS_SELECTABLE")
         {
             return false;
         }
@@ -450,8 +450,8 @@ pub(crate) fn team_group(list: &ObjectList, ctx: &NewObjectContext<'_>, team: us
         .filter(|&member| {
             let thing = &ctx.things.templates[list.objects[member].template];
             ai_at(list, member).is_some()
-                || is_kind_of(thing, "STRUCTURE")
-                || is_kind_of(thing, "ALWAYS_SELECTABLE")
+                || kind_of!(thing, "STRUCTURE")
+                || kind_of!(thing, "ALWAYS_SELECTABLE")
         })
         .collect()
 }
@@ -513,10 +513,10 @@ fn compute_ground_path(
             continue;
         }
         let thing = &ctx.things.templates[o.template];
-        if is_kind_of(thing, "INFANTRY") {
+        if kind_of!(thing, "INFANTRY") {
             infantry += 1;
-        } else if is_kind_of(thing, "VEHICLE") {
-            if is_kind_of(thing, "AIRCRAFT") {
+        } else if kind_of!(thing, "VEHICLE") {
+            if kind_of!(thing, "AIRCRAFT") {
                 continue;
             }
             vehicles += 1;
@@ -554,7 +554,7 @@ fn compute_ground_path(
     let mut passable = true;
     for &member in group {
         let o = &list.objects[member];
-        if !is_kind_of(&ctx.things.templates[o.template], "INFANTRY") {
+        if !kind_of!(&ctx.things.templates[o.template], "INFANTRY") {
             continue;
         }
         if let Some(module) = ai_at(list, member) {
@@ -713,7 +713,7 @@ fn move_column_to_position(
             continue;
         };
         if infantry {
-            if is_kind_of(thing, "MOB_NEXUS") {
+            if kind_of!(thing, "MOB_NEXUS") {
                 return Ok(false);
             }
         } else if !is_doing_ground_movement(list, ctx, member, ai(list, member, module))? {
@@ -1170,7 +1170,7 @@ pub fn group_tighten_to_position(
     for &member in group {
         let o = &list.objects[member];
         if o.disabled_mask & DISABLED_HELD != 0
-            || is_kind_of(&ctx.things.templates[o.template], "IMMOBILE")
+            || kind_of!(&ctx.things.templates[o.template], "IMMOBILE")
             || ai_at(list, member).is_none()
         {
             continue;
@@ -1184,9 +1184,9 @@ pub fn group_tighten_to_position(
     let mut helicopter_index = 0;
     for &(_, member) in &movers {
         let module = ai_at(list, member).expect("a mover has an AI");
-        if is_kind_of(
+        if kind_of!(
             &ctx.things.templates[list.objects[member].template],
-            "PRODUCED_AT_HELIPAD",
+            "PRODUCED_AT_HELIPAD"
         ) {
             let offset = helicopter_offset(pos, helicopter_index);
             helicopter_index += 1;
@@ -1277,10 +1277,10 @@ fn group_move_to_position_internal(
     for &member in group {
         let o = &list.objects[member];
         let thing = &ctx.things.templates[o.template];
-        if is_kind_of(thing, "PRODUCED_AT_HELIPAD") {
+        if kind_of!(thing, "PRODUCED_AT_HELIPAD") {
             is_formation = false;
             extra_margin = extra_margin.max(o.geometry.major_radius);
-        } else if is_kind_of(thing, "AIRCRAFT") {
+        } else if kind_of!(thing, "AIRCRAFT") {
             if let Some(module) = ai_at(list, member) {
                 if !is_doing_ground_movement(list, ctx, member, ai(list, member, module))? {
                     tighten_group = false;
@@ -1319,16 +1319,16 @@ fn group_move_to_position_internal(
         let Some(module) = ai_at(list, member) else {
             continue;
         };
-        if o.disabled_mask & DISABLED_HELD != 0 || is_kind_of(thing, "IMMOBILE") {
+        if o.disabled_mask & DISABLED_HELD != 0 || kind_of!(thing, "IMMOBILE") {
             continue;
         }
-        if is_kind_of(thing, "INFANTRY") && did_infantry {
+        if kind_of!(thing, "INFANTRY") && did_infantry {
             continue;
         }
-        if is_kind_of(thing, "VEHICLE")
+        if kind_of!(thing, "VEHICLE")
             && did_vehicles
             && is_doing_ground_movement(list, ctx, member, ai(list, member, module))?
-            && !is_kind_of(thing, "CLIFF_JUMPER")
+            && !kind_of!(thing, "CLIFF_JUMPER")
         {
             continue;
         }
@@ -1388,7 +1388,7 @@ pub(crate) fn group_speed(list: &ObjectList, ctx: &NewObjectContext<'_>, group: 
     let mut speed = 9_999_999_999.9f32;
     for &member in group {
         let o = &list.objects[member];
-        if is_kind_of(&ctx.things.templates[o.template], "IMMOBILE")
+        if kind_of!(&ctx.things.templates[o.template], "IMMOBILE")
             || o.disabled_mask & DISABLED_HELD != 0
         {
             continue;
@@ -1954,12 +1954,12 @@ fn delay_stealth_mood_check(
 ) {
     let o = &list.objects[member];
     if source == CommandSource::Player
-        && o.status & crate::death::status_bit("CAN_STEALTH") != 0
+        && o.status & status_bit!("CAN_STEALTH") != 0
         && crate::upgrade::module_data(list, ctx, member, module)
             .and_then(iron_dunes_data::module::ModuleData::ai_update)
             .is_some_and(|data| data.auto_acquire_enemies_when_idle != 0)
-        && o.status & crate::death::status_bit("STEALTHED") == 0
-        && o.status & crate::death::status_bit("DETECTED") == 0
+        && o.status & status_bit!("STEALTHED") == 0
+        && o.status & status_bit!("DETECTED") == 0
     {
         // Not stealthed, not detected: does it auto-acquire while
         // stealthed (`canAutoAcquireWhileStealthed`)? Stealth granted by
@@ -2045,7 +2045,7 @@ pub fn group_scatter(
     for &member in group {
         let o = &list.objects[member];
         if o.disabled_mask & DISABLED_HELD != 0
-            || is_kind_of(&ctx.things.templates[o.template], "IMMOBILE")
+            || kind_of!(&ctx.things.templates[o.template], "IMMOBILE")
             || ai_at(list, member).is_none()
         {
             continue;
@@ -2138,9 +2138,9 @@ pub fn group_resume_construction(
         // (`reference/ea-AIUpdate.cpp:3723-3729`); only a dozer's own
         // command has work, and the ported entry point assumes one.
         if ai_at(list, member).is_some()
-            && is_kind_of(
+            && kind_of!(
                 &ctx.things.templates[list.objects[member].template],
-                "DOZER",
+                "DOZER"
             )
         {
             super::dozer::ai_resume_construction(list, ctx, member, target)?;

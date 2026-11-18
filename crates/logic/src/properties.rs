@@ -122,7 +122,7 @@ pub fn update_obj_values_from_map_properties(
         }
     }
     if let Some(selectable) = selectable {
-        let is_selectable = is_kind_of(thing, "ALWAYS_SELECTABLE")
+        let is_selectable = kind_of!(thing, "ALWAYS_SELECTABLE")
             || (object.is_selectable
                 && object.status & OBJECT_STATUS_UNSELECTABLE == 0
                 && !object.effectively_dead);
@@ -244,9 +244,7 @@ pub fn set_object_status(
     if list.objects[object].status == old {
         return Ok(());
     }
-    let stealth = crate::death::status_bit("STEALTHED")
-        | crate::death::status_bit("DETECTED")
-        | crate::death::status_bit("DISGUISED");
+    let stealth = status_bit!("STEALTHED") | status_bit!("DETECTED") | status_bit!("DISGUISED");
     if object_status & stealth != 0
         && ctx.things.templates[list.objects[object].template].shroud_reveal_to_all_range > 0.0
     {
@@ -263,10 +261,7 @@ pub fn set_object_status(
     for them in
         crate::ai_player::potential_collisions(list, geometry, position, orientation, false)?
     {
-        if !crate::game_logic::is_kind_of(
-            &ctx.things.templates[list.objects[them].template],
-            "MINE",
-        ) {
+        if !kind_of!(&ctx.things.templates[list.objects[them].template], "MINE") {
             continue;
         }
         if crate::contain::relationship(list, ctx, object, them)
@@ -361,9 +356,9 @@ pub fn set_disabled_until(
                 error.get_or_insert(e);
             }
         }
-        if is_kind_of(
+        if kind_of!(
             &ctx.things.templates[list.objects[index].template],
-            "SPAWNS_ARE_THE_WEAPONS",
+            "SPAWNS_ARE_THE_WEAPONS"
         ) {
             for slave in live_slaves(list, index) {
                 // `orderSlavesDisabledUntil`: `aiIdle(CMD_FROM_AI)` first.
@@ -377,7 +372,7 @@ pub fn set_disabled_until(
         }
     }
     if disabled == crate::physics::DISABLED_UNMANNED.trailing_zeros() as usize
-        && !is_kind_of(&ctx.things.templates[list.objects[index].template], "DRONE")
+        && !kind_of!(&ctx.things.templates[list.objects[index].template], "DRONE")
     {
         if let Err(e) = unmanned_losses(list, ctx, index) {
             error.get_or_insert(e);
@@ -404,9 +399,9 @@ fn structure_or_vehicle(
     structure: &'static str,
     vehicle: &'static str,
 ) -> Option<&'static str> {
-    if is_kind_of(thing, "STRUCTURE") {
+    if kind_of!(thing, "STRUCTURE") {
         Some(structure)
-    } else if is_kind_of(thing, "VEHICLE") {
+    } else if kind_of!(thing, "VEHICLE") {
         Some(vehicle)
     } else {
         None
@@ -426,7 +421,7 @@ fn disabled_sound(
     let object = &list.objects[index];
     let thing = &ctx.things.templates[object.template];
     let unmanned = crate::physics::DISABLED_UNMANNED.trailing_zeros() as usize;
-    let field = if disabled == unmanned && !is_kind_of(thing, "DRONE") {
+    let field = if disabled == unmanned && !kind_of!(thing, "DRONE") {
         Some("SplatterVehiclePilotsBrain")
     } else if POWER_DISABLEDS & (1 << disabled) != 0 && object.disabled_mask & POWER_DISABLEDS == 0
     {
@@ -644,21 +639,21 @@ pub fn emp_disable_attack(
         }
         let thing = &ctx.things.templates[list.objects[victim].template];
         if data.does_not_affect_my_own_buildings
-            && is_kind_of(thing, "STRUCTURE")
+            && kind_of!(thing, "STRUCTURE")
             && controlling_player(list, ctx, victim) == controlling_player(list, ctx, object)
         {
             continue;
         }
-        let is_vehicle = is_kind_of(thing, "VEHICLE");
-        let is_structure = is_kind_of(thing, "STRUCTURE");
-        let is_spawner = is_kind_of(thing, "SPAWNS_ARE_THE_WEAPONS");
+        let is_vehicle = kind_of!(thing, "VEHICLE");
+        let is_structure = kind_of!(thing, "STRUCTURE");
+        let is_spawner = kind_of!(thing, "SPAWNS_ARE_THE_WEAPONS");
         if !is_vehicle && !is_structure && !is_spawner {
             // People are not disabled, except stinger soldiers, which are
             // spawned weapons.
             continue;
         }
-        if is_kind_of(thing, "AIRCRAFT") && list.objects[victim].status & AIRBORNE_TARGET != 0 {
-            if is_kind_of(thing, "EMP_HARDENED") {
+        if kind_of!(thing, "AIRCRAFT") && list.objects[victim].status & AIRBORNE_TARGET != 0 {
+            if kind_of!(thing, "EMP_HARDENED") {
                 continue;
             }
             crate::death::kill(list, ctx, victim)?;
@@ -686,7 +681,7 @@ pub fn emp_disable_attack(
     // disabled when it is close enough.
     if let Some(victim) = intended_victim.filter(|_| !intended_victim_processed) {
         let thing = &ctx.things.templates[list.objects[victim].template];
-        if is_kind_of(thing, "AIRCRAFT") && !is_kind_of(thing, "EMP_HARDENED") {
+        if kind_of!(thing, "AIRCRAFT") && !kind_of!(thing, "EMP_HARDENED") {
             let p = list.objects[victim].position;
             let (dx, dy, dz) = (p[0] - pos[0], p[1] - pos[1], p[2] - pos[2]);
             let length_sqr = dx * dx + dy * dy + dz * dz;
@@ -770,9 +765,9 @@ pub fn clear_disabled(
             clear_disabled(list, rider, disabled, ctx);
         }
     }
-    if is_kind_of(
+    if kind_of!(
         &ctx.things.templates[list.objects[index].template],
-        "SPAWNS_ARE_THE_WEAPONS",
+        "SPAWNS_ARE_THE_WEAPONS"
     ) {
         for slave in live_slaves(list, index) {
             clear_disabled(list, slave, disabled, ctx);

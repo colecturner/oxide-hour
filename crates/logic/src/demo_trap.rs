@@ -2,7 +2,6 @@
 //! current weapon slot, detonating when an enemy comes near.
 
 use crate::contain::relationship;
-use crate::game_logic::is_kind_of;
 use crate::module::ModuleState;
 use crate::object::OBJECT_STATUS_UNDER_CONSTRUCTION;
 use crate::object::{NewObjectContext, ObjectList};
@@ -189,7 +188,7 @@ pub(crate) fn update(
             continue;
         }
         // A dozer disarming it is attacking it, which an idle one is not.
-        debug_assert!(!is_kind_of(thing, "DOZER") || them.status & (1 << 23) == 0);
+        debug_assert!(!kind_of!(thing, "DOZER") || them.status & (1 << 23) == 0);
         if relationship(list, ctx, object, other) != Relationship::Enemies {
             if !data.friendly_detonation {
                 return Ok(UPDATE_SLEEP_NONE);

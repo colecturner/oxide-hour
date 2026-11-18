@@ -11,8 +11,6 @@ use crate::ai_team::on_unit_produced;
 use crate::art::condition_bit;
 use crate::command_button::can_produce_upgrade;
 use crate::contain::is_equivalent_to;
-use crate::death::status_bit;
-use crate::game_logic::is_kind_of;
 use crate::module::ModuleState;
 use crate::object::{
     new_object, set_orientation, set_position, NewObjectContext, ObjectList, INVALID_ID,
@@ -446,7 +444,7 @@ pub(crate) fn calc_time_to_build(
     let thing = &ctx.things.templates[unit];
     let name_key = ctx.name_keys.name_to_key(&thing.name);
     let p = &ctx.players.players[player];
-    let handicap = p.handicap[1][usize::from(is_kind_of(thing, "STRUCTURE"))];
+    let handicap = p.handicap[1][usize::from(kind_of!(thing, "STRUCTURE"))];
     let change = p
         .production_time_changes
         .get(&name_key)
@@ -594,7 +592,7 @@ fn remove_from_production_queue(list: &mut ObjectList, object: usize, module: us
 /// `Player::canBuild`: a template's buildable status, its prerequisites and
 /// its limits are checked when the unit is queued, not here.
 pub fn allowed_to_build(player: &Player, thing: &ThingTemplate) -> bool {
-    let structure = is_kind_of(thing, "STRUCTURE");
+    let structure = kind_of!(thing, "STRUCTURE");
     if !player.can_build_base && structure {
         return false;
     }
@@ -641,7 +639,7 @@ pub(crate) fn update(
         *conditions = (*conditions & !clear) | set;
     }
     if state(list, object, module).queue.is_empty()
-        || list.objects[object].status & status_bit("SOLD") != 0
+        || list.objects[object].status & status_bit!("SOLD") != 0
     {
         return Ok(UPDATE_SLEEP_NONE);
     }
@@ -652,7 +650,7 @@ pub(crate) fn update(
     };
     if is_unit
         && !allowed_to_build(&ctx.players.players[player], &ctx.things.templates[unit])
-        && !is_kind_of(&ctx.things.templates[unit], "DOZER")
+        && !kind_of!(&ctx.things.templates[unit], "DOZER")
     {
         cancel_unit_create(list, ctx, object, module, production_id);
         return Ok(UPDATE_SLEEP_NONE);
@@ -721,9 +719,9 @@ pub(crate) fn exit_parking(
         space.reserved_for_exit = false;
     }
     let parking_offset = crate::ai::jet::parking_offset(list, ctx, made);
-    let produced_at_helipad = is_kind_of(
+    let produced_at_helipad = kind_of!(
         &ctx.things.templates[list.objects[made].template],
-        "PRODUCED_AT_HELIPAD",
+        "PRODUCED_AT_HELIPAD"
     );
     let (hangar_internal, hangar_internal_orient, parking_space) = if produced_at_helipad {
         // `getSingleLogicalBonePosition("HeliPark01")`; without the bone the

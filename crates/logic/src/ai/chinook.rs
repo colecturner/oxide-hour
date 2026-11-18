@@ -21,7 +21,6 @@ use crate::build_assistant::{find_position_around, ANY_Z_DELTA};
 use crate::capture::remove_all_contained;
 use crate::contain::relationship;
 use crate::flight_deck;
-use crate::game_logic::is_kind_of;
 use crate::locomotor::{PRECISE_Z_POS, ULTRA_ACCURATE};
 use crate::minefield::bounding_circle_radius;
 use crate::module::{
@@ -140,7 +139,7 @@ enum HealingPlace {
 fn get_pp(list: &ObjectList, ctx: &NewObjectContext<'_>, id: ObjectId) -> Option<HealingPlace> {
     let airfield = list.find(id)?;
     let a = &list.objects[airfield];
-    if a.effectively_dead || !is_kind_of(&ctx.things.templates[a.template], "FS_AIRFIELD") {
+    if a.effectively_dead || !kind_of!(&ctx.things.templates[a.template], "FS_AIRFIELD") {
         return None;
     }
     (0..a.modules.len()).find_map(|m| match module_data(list, ctx, airfield, m) {
@@ -210,7 +209,7 @@ pub(crate) fn can_get_repaired_at(
     }
     let (o, depot) = (&list.objects[object], &list.objects[repair_depot]);
     if o.effectively_dead
-        || is_kind_of(&ctx.things.templates[o.template], "IMMOBILE")
+        || kind_of!(&ctx.things.templates[o.template], "IMMOBILE")
         || o.disabled_mask != 0
     {
         return Ok(false);
@@ -224,14 +223,14 @@ pub(crate) fn can_get_repaired_at(
         &ctx.things.templates[o.template],
         &ctx.things.templates[depot.template],
     );
-    if !is_kind_of(thing, "VEHICLE") {
+    if !kind_of!(thing, "VEHICLE") {
         return Ok(false);
     }
-    if is_kind_of(thing, "AIRCRAFT") {
-        if !is_above_terrain(list, ctx, object)? || !is_kind_of(depot_thing, "FS_AIRFIELD") {
+    if kind_of!(thing, "AIRCRAFT") {
+        if !is_above_terrain(list, ctx, object)? || !kind_of!(depot_thing, "FS_AIRFIELD") {
             return Ok(false);
         }
-    } else if !is_kind_of(depot_thing, "REPAIR_PAD") {
+    } else if !kind_of!(depot_thing, "REPAIR_PAD") {
         return Ok(false);
     }
     if crate::body::health(o) == crate::body::max_health(o) {
@@ -260,9 +259,9 @@ fn goal_position_clipped(
     let mut pos = pos;
     if source == CommandSource::Player {
         let mut fudge = list.partition.cell_size * 0.5;
-        if is_kind_of(
+        if kind_of!(
             &ctx.things.templates[list.objects[object].template],
-            "AIRCRAFT",
+            "AIRCRAFT"
         ) && super::chase::is_significantly_above_terrain(list, ctx, object)
         {
             if let Some(current) = ai(list, object, module).current_locomotor {

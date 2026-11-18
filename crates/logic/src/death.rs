@@ -11,7 +11,6 @@ use crate::build_assistant::{
 };
 use crate::contain::relationship;
 use crate::destroy::destroy_object;
-use crate::game_logic::is_kind_of;
 use crate::module::{ModuleKind, ModuleState};
 use crate::object::{NewObjectContext, ObjectList, LAYER_GROUND, OBJECT_STATUS_UNDER_CONSTRUCTION};
 use crate::partition::handle_partition_cell_maintenance;
@@ -84,6 +83,14 @@ pub fn status_bit(name: &str) -> u128 {
         .iter()
         .position(|n| *n == name)
         .expect("an object status")
+}
+
+/// [`status_bit`] at compile time, for `status_bit!`.
+pub(crate) const fn status_bit_const(name: &str) -> u128 {
+    match crate::game_logic::const_position(&OBJECT_STATUS_NAMES, name) {
+        Some(i) => 1 << i,
+        None => panic!("an object status"),
+    }
 }
 
 /// `Object::kill`, by default: `DAMAGE_UNRESISTABLE` and `DEATH_NORMAL`,
@@ -243,9 +250,9 @@ pub(crate) fn score_the_kill(
         .and_then(|t| ctx.player_templates.templates.get(t))
         .is_some_and(|t| t.playable_side);
     if !playable
-        || is_kind_of(
+        || kind_of!(
             &ctx.things.templates[list.objects[victim].template],
-            "IGNORED_IN_GUI",
+            "IGNORED_IN_GUI"
         )
     {
         return Ok(());
@@ -315,7 +322,7 @@ fn fire_weapon_when_dead(
         .as_ref()
         .is_some_and(|u| u.executed)
         || !is_die_applicable(list, object, &d.die_mux, info)
-        || o.status & status_bit("UNDER_CONSTRUCTION") != 0
+        || o.status & status_bit!("UNDER_CONSTRUCTION") != 0
     {
         return Ok(());
     }
@@ -368,9 +375,9 @@ fn dam_on_die(
         .rev()
         .filter(|&other| {
             list.is_live(other)
-                && is_kind_of(
+                && kind_of!(
                     &ctx.things.templates[list.objects[other].template],
-                    "WAVEGUIDE",
+                    "WAVEGUIDE"
                 )
         })
         .collect();
@@ -611,9 +618,9 @@ fn bunker_buster_on_die(
                 );
                 while let Some(&rider) = contained_riders(list, ctx, target).first() {
                     if garrison
-                        && is_kind_of(
+                        && kind_of!(
                             &ctx.things.templates[list.objects[rider].template],
-                            "STEALTH_GARRISON",
+                            "STEALTH_GARRISON"
                         )
                     {
                         crate::stealth::mark_as_detected_by_ability(list, ctx, rider)?;
@@ -639,7 +646,7 @@ fn bunker_buster_on_die(
 /// forgets its container, and moves in the partition if need be.
 fn on_removed_from(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, rider: usize) {
     let o = &mut list.objects[rider];
-    o.status &= !(status_bit("MASKED") | status_bit("UNSELECTABLE"));
+    o.status &= !(status_bit!("MASKED") | status_bit!("UNSELECTABLE"));
     o.contained_by = None;
     o.contained_by_frame = 0;
     handle_partition_cell_maintenance(list, ctx, rider);
@@ -972,7 +979,7 @@ fn let_riders_upgrade_weapon_set(
     };
     let viable = riders.iter().any(|&rider| {
         let thing = &ctx.things.templates[list.objects[rider].template];
-        if !is_kind_of(thing, "INFANTRY") {
+        if !kind_of!(thing, "INFANTRY") {
             return false;
         }
         let Some(set) =
@@ -1059,9 +1066,9 @@ fn rider_change_on_removing_for_kill(
         contain.frame_exit_not_busy = now;
     }
     let o = &mut list.objects[bike];
-    o.status |= status_bit("UNSELECTABLE");
+    o.status |= status_bit!("UNSELECTABLE");
     if !moving {
-        o.status |= status_bit("IMMOBILE");
+        o.status |= status_bit!("IMMOBILE");
     }
     Ok(())
 }
@@ -1118,8 +1125,8 @@ fn neutron_blast_on_die(
     for target in targets {
         let thing = &ctx.things.templates[list.objects[target].template];
         if !d.is_affect_airborne
-            && (is_kind_of(thing, "AIRCRAFT")
-                || list.objects[target].status & status_bit("AIRBORNE_TARGET") != 0)
+            && (kind_of!(thing, "AIRCRAFT")
+                || list.objects[target].status & status_bit!("AIRBORNE_TARGET") != 0)
         {
             continue;
         }
@@ -1145,16 +1152,16 @@ fn neutron_blast_to_object(
     if !d.affect_allies && relationship(list, ctx, self_object, object) == Relationship::Allies {
         return Ok(());
     }
-    if is_kind_of(
+    if kind_of!(
         &ctx.things.templates[list.objects[object].template],
-        "INFANTRY",
+        "INFANTRY"
     ) {
         kill(list, ctx, object)?;
     }
     kill_all_contained(list, ctx, object)?;
     let thing = &ctx.things.templates[list.objects[object].template];
-    if is_kind_of(thing, "VEHICLE") && !is_kind_of(thing, "DRONE") {
-        if is_kind_of(thing, "CLIFF_JUMPER") {
+    if kind_of!(thing, "VEHICLE") && !kind_of!(thing, "DRONE") {
+        if kind_of!(thing, "CLIFF_JUMPER") {
             kill(list, ctx, object)?;
         } else {
             crate::properties::set_disabled(list, object, DISABLED_UNMANNED_INDEX, ctx);
@@ -1431,7 +1438,7 @@ pub(crate) fn on_die(
         let o = &list.objects[object];
         (o.status, o.producer, o.id, o.template)
     };
-    if status & status_bit("RECONSTRUCTING") != 0 {
+    if status & status_bit!("RECONSTRUCTING") != 0 {
         if let Some(hole) = list.find(producer) {
             crate::rebuild_hole::start_rebuild_process(
                 list,

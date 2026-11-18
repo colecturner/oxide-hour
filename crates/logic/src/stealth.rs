@@ -3,7 +3,6 @@
 
 use crate::ai::group::rider_list;
 use crate::contain::{contain_module_data, is_passenger_allowed_to_fire, relationship};
-use crate::death::status_bit;
 use crate::game_logic::is_kind_of;
 use crate::module::{CommandSource, ModuleState};
 use crate::object::{NewObjectContext, ObjectId, ObjectList};
@@ -93,7 +92,7 @@ pub fn receive_grant(
         list,
         ctx,
         object,
-        status_bit("CAN_STEALTH") | OBJECT_STATUS_STEALTHED,
+        status_bit!("CAN_STEALTH") | OBJECT_STATUS_STEALTHED,
         active,
     );
     let o = &mut list.objects[object];
@@ -147,7 +146,7 @@ pub(crate) fn grant_temporary_stealth(
     else {
         unreachable!("a stealth module");
     };
-    if frames_granted > 0 || list.objects[docker].status & status_bit("CAN_STEALTH") == 0 {
+    if frames_granted > 0 || list.objects[docker].status & status_bit!("CAN_STEALTH") == 0 {
         receive_grant(list, ctx, docker, module, true, frames)?;
     }
     Ok(())
@@ -482,7 +481,7 @@ fn allowed_to_stealth(
     let o = &list.objects[object];
     let thing = &ctx.things.templates[o.template];
     // Slaves that are the weapons stealth all together or not at all.
-    if is_kind_of(thing, "SPAWNS_ARE_THE_WEAPONS") {
+    if kind_of!(thing, "SPAWNS_ARE_THE_WEAPONS") {
         let slaves = o.modules.iter().find_map(|m| match &m.state {
             ModuleState::Spawn(s) => Some(s.spawn_ids.clone()),
             _ => None,
@@ -516,7 +515,7 @@ fn allowed_to_stealth(
         let player = controlling_player(list, ctx, object);
         let black_market = (0..list.objects.len()).any(|i| {
             let other = &list.objects[i];
-            is_kind_of(&ctx.things.templates[other.template], "FS_BLACK_MARKET")
+            kind_of!(&ctx.things.templates[other.template], "FS_BLACK_MARKET")
                 && list.is_live(i)
                 && !other.effectively_dead
                 && other.status & (OBJECT_STATUS_UNDER_CONSTRUCTION | OBJECT_STATUS_SOLD) == 0
@@ -661,9 +660,9 @@ pub(crate) fn update_detector(
         let stealthy = them.status & OBJECT_STATUS_STEALTHED != 0
             || (is_garrisonable(list, ctx, other)
                 && list.riders_of(other).into_iter().any(|r| {
-                    is_kind_of(
+                    kind_of!(
                         &ctx.things.templates[list.objects[r].template],
-                        "STEALTH_GARRISON",
+                        "STEALTH_GARRISON"
                     )
                 }));
         if !stealthy || relationship(list, ctx, object, other) == Relationship::Allies {
@@ -748,7 +747,7 @@ fn update_disguise_transition(
     module: usize,
     data: &StealthUpdateModuleData,
 ) -> io::Result<bool> {
-    if crate::game_logic::is_kind_of(&ctx.things.templates[list.objects[object].template], "MINE") {
+    if kind_of!(&ctx.things.templates[list.objects[object].template], "MINE") {
         return Ok(false);
     }
     let ModuleState::Stealth {
@@ -815,14 +814,14 @@ fn change_visual_disguise(
     if disguise_as_template.is_some() {
         *disguised = true;
         *drawable_template = *disguise_as_template;
-        set_stealth_status(list, ctx, object, status_bit("DISGUISED"), true);
+        set_stealth_status(list, ctx, object, status_bit!("DISGUISED"), true);
         list.objects[object].module_conditions |= crate::art::condition_bit("DISGUISED");
         crate::physics::reset_dynamic_physics(list, ctx, object)?;
     } else if *disguise_as_player_index != -1 {
         *disguise_as_player_index = -1;
         *disguised = false;
         *drawable_template = None;
-        set_stealth_status(list, ctx, object, status_bit("DISGUISED"), false);
+        set_stealth_status(list, ctx, object, status_bit!("DISGUISED"), false);
         list.objects[object].module_conditions &= !crate::art::condition_bit("DISGUISED");
         // The reveal binds a drawable too (the original tests the stale
         // pointer to the one it just destroyed, which is not NULL), and

@@ -8,7 +8,6 @@
 //! which sets the horde, nationalism and fanaticism bonuses.
 
 use crate::contain::relationship;
-use crate::game_logic::is_kind_of;
 use crate::module::ModuleState;
 use crate::object::{NewObjectContext, ObjectList};
 use crate::partition::{center_distance_sqr_2d, objects_in_range, DistanceCalc};
@@ -86,7 +85,7 @@ pub(crate) fn update(
         unreachable!("a HordeUpdate");
     };
     let thing = &ctx.things.templates[list.objects[object].template];
-    let infantry = is_kind_of(thing, "INFANTRY");
+    let infantry = kind_of!(thing, "INFANTRY");
     if infantry || ctx.frame > last_horde_refresh_frame.wrapping_add(data.update_rate) {
         let members = objects_in_range(
             list,

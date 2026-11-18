@@ -8,7 +8,6 @@ use crate::ai::OBJECT_STATUS_AIRBORNE_TARGET;
 use crate::body::attempt_healing;
 use crate::contain::relationship;
 use crate::demo_trap::WEAPONSET_VETERAN;
-use crate::game_logic::is_kind_of;
 use crate::module::{CommandSource, ModuleState};
 use crate::object::{
     NewObjectContext, ObjectId, ObjectList, INVALID_ID, OBJECT_STATUS_UNDER_CONSTRUCTION,
@@ -80,9 +79,9 @@ pub(crate) fn update(
     let pos = list.objects[object].position;
     let mut best: Option<(usize, f32)> = None;
     for other in objects_in_range_of_position(list, pos, data.scan_range, |_| Ok(true))? {
-        if !is_kind_of(
+        if !kind_of!(
             &ctx.things.templates[list.objects[other].template],
-            "HEAL_PAD",
+            "HEAL_PAD"
         ) {
             continue;
         }
@@ -124,7 +123,7 @@ fn can_get_healed_at(
         && !pad.effectively_dead
         && o.status & OBJECT_STATUS_UNDER_CONSTRUCTION == 0
         && pad.status & (OBJECT_STATUS_UNDER_CONSTRUCTION | OBJECT_STATUS_SOLD) == 0
-        && is_kind_of(&ctx.things.templates[o.template], "INFANTRY")
+        && kind_of!(&ctx.things.templates[o.template], "INFANTRY")
         && health != max_health
 }
 
@@ -573,7 +572,7 @@ fn scan_closest_hazard(
     let best = crate::partition::closest_object_to_position(list_ref, pos, range, |other| {
         let them = &list_ref.objects[other];
         Ok(them.off_map == off_map
-            && is_kind_of(&ctx.things.templates[them.template], "CLEANUP_HAZARD"))
+            && kind_of!(&ctx.things.templates[them.template], "CLEANUP_HAZARD"))
     })?;
     if let Some(best) = best {
         h.best_target = list.objects[best].id;

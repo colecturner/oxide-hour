@@ -8,7 +8,6 @@
 use crate::art::{object_transform, Matrix3D};
 use crate::body::{self, DamageInfo};
 use crate::contain::relationship;
-use crate::death::status_bit;
 use crate::game_logic::is_kind_of;
 use crate::module::ModuleState;
 use crate::object::{
@@ -1048,9 +1047,9 @@ fn disarm_targets(
             crate::minefield::disarm(list, ctx, victim, mine)?;
         }
         let thing = &ctx.things.templates[list.objects[victim].template];
-        if (mine.is_none() && is_kind_of(thing, "MINE"))
-            || is_kind_of(thing, "BOOBY_TRAP")
-            || is_kind_of(thing, "DEMOTRAP")
+        if (mine.is_none() && kind_of!(thing, "MINE"))
+            || kind_of!(thing, "BOOBY_TRAP")
+            || kind_of!(thing, "DEMOTRAP")
         {
             crate::destroy::destroy_object(list, ctx, victim)?;
         }
@@ -1608,7 +1607,7 @@ fn fire_template(
     }
     let dist_sqr = match victim {
         Some(v) => {
-            if is_kind_of(&ctx.things.templates[list.objects[v].template], "BRIDGE") {
+            if kind_of!(&ctx.things.templates[list.objects[v].template], "BRIDGE") {
                 let points = crate::terrain::get_bridge_attack_points(
                     &list.bridges,
                     list.objects[v].id,
@@ -1939,7 +1938,7 @@ fn launch_projectile(
         None => set_position(list, ctx, projectile, destination)?,
     }
     let thing = &ctx.things.templates[list.objects[projectile].template];
-    if is_kind_of(thing, "SMALL_MISSILE") {
+    if kind_of!(thing, "SMALL_MISSILE") {
         if let Some(v) = original {
             crate::countermeasures::report_missile(list, ctx, v, projectile);
         }
@@ -2035,7 +2034,7 @@ fn create_laser(
     let mut end = victim_pos;
     if let Some(v) = victim {
         let o = &list.objects[v];
-        if !is_kind_of(&ctx.things.templates[o.template], "PROJECTILE")
+        if !kind_of!(&ctx.things.templates[o.template], "PROJECTILE")
             && o.status & crate::ai::OBJECT_STATUS_AIRBORNE_TARGET == 0
         {
             end[2] += 10.0;
@@ -2358,12 +2357,12 @@ pub(crate) fn should_projectile_collide_with(
     if matches!(
         DAMAGE_TYPE_NAMES[template.damage_type],
         "FLAME" | "PARTICLE_BEAM"
-    ) && them.status & status_bit("BURNED") != 0
+    ) && them.status & status_bit!("BURNED") != 0
     {
         return Ok(false);
     }
     let thing = &ctx.things.templates[them.template];
-    if is_kind_of(thing, "FS_AIRFIELD") {
+    if kind_of!(thing, "FS_AIRFIELD") {
         // An airfield's invisible geometry can be hit while its plane is
         // targeted: a plane that has a space reserved there belongs to it,
         // so the collision is not with the airfield. Both behavior modules
@@ -2410,7 +2409,7 @@ pub(crate) fn should_projectile_collide_with(
         Relationship::Enemies => bit("ENEMIES"),
         Relationship::Neutral => 0,
     };
-    if is_kind_of(thing, "STRUCTURE") {
+    if kind_of!(thing, "STRUCTURE") {
         required |=
             if controlling_player(list, ctx, other) == controlling_player(list, ctx, projectile) {
                 bit("CONTROLLED_STRUCTURES")

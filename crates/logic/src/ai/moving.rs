@@ -14,10 +14,9 @@ use super::dozer::{cancel_current_task, reset_primary_machine};
 use super::jet::intercept_command;
 use super::{ai, ai_mut, unsupported, AI_SLEEP, OBJECT_STATUS_AIRBORNE_TARGET};
 use crate::contain::relationship;
-use crate::game_logic::is_kind_of;
 use crate::locomotor::{
-    surface, ALLOW_INVALID_POSITION, DONUT_TIME_DELAY_FRAMES, IS_CLOSE_ENOUGH_DIST_3D,
-    MOVING_BACKWARDS, PRECISE_Z_POS, ULTRA_ACCURATE,
+    ALLOW_INVALID_POSITION, DONUT_TIME_DELAY_FRAMES, IS_CLOSE_ENOUGH_DIST_3D, MOVING_BACKWARDS,
+    PRECISE_Z_POS, ULTRA_ACCURATE,
 };
 use crate::logic_crc::with_crc_debug;
 use crate::module::{
@@ -231,9 +230,9 @@ fn set_goal_position_clipped(
     let mut pos = pos;
     if source == CommandSource::Player {
         let mut fudge = list.partition.cell_size * 0.5;
-        if is_kind_of(
+        if kind_of!(
             &ctx.things.templates[list.objects[object].template],
-            "AIRCRAFT",
+            "AIRCRAFT"
         ) && super::chase::is_significantly_above_terrain(list, ctx, object)
         {
             if let Some(current) = ai(list, object, module).current_locomotor {
@@ -396,7 +395,7 @@ pub fn ai_move_to_position_even_if_sleeping(
     };
     let name = thing.behavior_modules[i].name.as_slice();
     let dozer = name == b"DozerAIUpdate" || name == b"WorkerAIUpdate";
-    let immobile = is_kind_of(thing, "IMMOBILE");
+    let immobile = kind_of!(thing, "IMMOBILE");
     if dozer {
         // `DozerAIUpdate::aiDoCommand` and `WorkerAIUpdate::aiDoCommand`
         // clear this before they ask whether the command is allowed.
@@ -532,7 +531,7 @@ pub(crate) fn ai_move_to_object(
         return Ok(());
     }
     let o = &list.objects[object];
-    if is_kind_of(&ctx.things.templates[o.template], "IMMOBILE") || o.disabled_mask != 0 {
+    if kind_of!(&ctx.things.templates[o.template], "IMMOBILE") || o.disabled_mask != 0 {
         return Ok(());
     }
     if locked_into_reinforcement_run(list, object, module) {
@@ -684,7 +683,7 @@ fn private_follow_path(
     }
     let o = &list.objects[object];
     // Object::isMobile.
-    if is_kind_of(thing, "IMMOBILE") || o.disabled_mask != 0 {
+    if kind_of!(thing, "IMMOBILE") || o.disabled_mask != 0 {
         return Ok(());
     }
     if locked_into_reinforcement_run(list, object, module) {
@@ -883,7 +882,7 @@ pub(super) fn follow_path_on_enter(
         move_to.adjusts_destination = adjust_final;
         ai_mut(list, object, module).path_extra_distance = 0.0;
         let thing = &ctx.things.templates[list.objects[object].template];
-        if is_kind_of(thing, "PROJECTILE") {
+        if kind_of!(thing, "PROJECTILE") {
             set_precise_z_pos(list, object, module);
         }
     }
@@ -1011,7 +1010,7 @@ pub(super) fn follow_path_status(
             update_goal(list, ctx, object, goal, layer)?;
         }
         let thing = &ctx.things.templates[list.objects[object].template];
-        if is_kind_of(thing, "PROJECTILE") {
+        if kind_of!(thing, "PROJECTILE") {
             set_precise_z_pos(list, object, module);
         }
         adjusts
@@ -1104,7 +1103,7 @@ fn move_to_on_enter(
         let target = &list.objects[g];
         goal = target.position;
         let thing = &ctx.things.templates[list.objects[object].template];
-        if is_kind_of(thing, "PROJECTILE") {
+        if kind_of!(thing, "PROJECTILE") {
             let half_height = crate::collide::max_height_above_position(&target.geometry) / 2.0;
             goal[2] += half_height;
             if target.position[2] < goal[2] {
@@ -1136,7 +1135,7 @@ pub(super) fn update_move_to_goal(
     module: usize,
 ) {
     let thing = &ctx.things.templates[list.objects[object].template];
-    let is_missile = is_kind_of(thing, "PROJECTILE");
+    let is_missile = kind_of!(thing, "PROJECTILE");
     let pos = list.objects[object].position;
     let goal_object = super::machine_goal_object(list, object, module);
     let goal = if let Some(g) = list.find(goal_object) {
@@ -1151,11 +1150,9 @@ pub(super) fn update_move_to_goal(
             let target_thing = &ctx.things.templates[target.template];
             let physics = crate::physics::physics_module(list, ctx, object);
             let target_physics = crate::physics::physics_module(list, ctx, g);
-            if let (Some(p), Some(q), false) = (
-                physics,
-                target_physics,
-                is_kind_of(target_thing, "IMMOBILE"),
-            ) {
+            if let (Some(p), Some(q), false) =
+                (physics, target_physics, kind_of!(target_thing, "IMMOBILE"))
+            {
                 let delta = [0, 1, 2].map(|i| goal[i] - pos[i]);
                 // `delta.length()` inlined (0x5ce91d-0x5ce940) adds y² and
                 // z² before x².
@@ -1366,7 +1363,7 @@ fn set_moving_condition_on_enter(list: &mut ObjectList, ctx: &NewObjectContext<'
         Some(if open { "MOVING" } else { "CLIMBING" })
     } else {
         let thing = &ctx.things.templates[list.objects[object].template];
-        (is_kind_of(thing, "DOZER") && is_kind_of(thing, "HARVESTER")).then_some("MOVING")
+        (kind_of!(thing, "DOZER") && kind_of!(thing, "HARVESTER")).then_some("MOVING")
     };
     if let Some(flag) = flag {
         list.objects[object].module_conditions |= crate::art::condition_bit(flag);
@@ -1519,7 +1516,7 @@ fn can_compute_quick_path(
     object: usize,
     module: usize,
 ) -> io::Result<bool> {
-    let air = crate::locomotor::surface("AIR");
+    let air = surface!("AIR");
     let state = ai(list, object, module);
     Ok(state.locomotor_set.valid_surfaces & air != 0
         && !is_doing_ground_movement(list, ctx, object, state)?)
@@ -1650,7 +1647,7 @@ pub fn ai_attack_move_to_position_limited(
             String::from_utf8_lossy(&thing.behavior_modules[i].name)
         )));
     }
-    if is_kind_of(thing, "IMMOBILE") || o.disabled_mask != 0 {
+    if kind_of!(thing, "IMMOBILE") || o.disabled_mask != 0 {
         return Ok(());
     }
     if locked_into_reinforcement_run(list, object, module) {
@@ -1806,10 +1803,10 @@ pub(crate) fn can_get_healed_at(
     if dest.status & SOLD != 0 {
         return false;
     }
-    if !is_kind_of(&ctx.things.templates[o.template], "INFANTRY") {
+    if !kind_of!(&ctx.things.templates[o.template], "INFANTRY") {
         return false;
     }
-    if !is_kind_of(&ctx.things.templates[dest.template], "HEAL_PAD") {
+    if !kind_of!(&ctx.things.templates[dest.template], "HEAL_PAD") {
         return false;
     }
     if ctx.players.players[controlling_player(list, ctx, object)].player_type == PlayerType::Human
@@ -1935,7 +1932,7 @@ fn private_enter(
             String::from_utf8_lossy(&thing.behavior_modules[i].name)
         )));
     }
-    if is_kind_of(thing, "IMMOBILE") || o.disabled_mask != 0 {
+    if kind_of!(thing, "IMMOBILE") || o.disabled_mask != 0 {
         return Ok(());
     }
     if locked_into_reinforcement_run(list, object, module) {
@@ -2079,9 +2076,9 @@ pub(super) fn private_enter_jet(
         return Ok(());
     }
     let id = list.objects[object].id;
-    let helipad = is_kind_of(
+    let helipad = kind_of!(
         &ctx.things.templates[list.objects[object].template],
-        "PRODUCED_AT_HELIPAD",
+        "PRODUCED_AT_HELIPAD"
     );
     if helipad {
         // The airfield's own position, unless a spot is found around it.
@@ -2132,8 +2129,8 @@ pub(super) fn private_enter_jet(
         if let Some(old) = list.find(old) {
             let old_o = &list.objects[old];
             if !old_o.effectively_dead
-                && is_kind_of(&ctx.things.templates[old_o.template], "FS_AIRFIELD")
-                && old_o.status & crate::death::status_bit("SOLD") == 0
+                && kind_of!(&ctx.things.templates[old_o.template], "FS_AIRFIELD")
+                && old_o.status & status_bit!("SOLD") == 0
             {
                 if let Some(old_pp) = first_parking_place(list, ctx, old) {
                     release_parking_place(list, ctx, old_pp, id)?;
@@ -2738,7 +2735,7 @@ fn move_becomes_attack_move(
     module: usize,
 ) -> bool {
     let thing = &ctx.things.templates[list.objects[object].template];
-    let mob_member = is_kind_of(thing, "INFANTRY") && is_kind_of(thing, "IGNORED_IN_GUI");
+    let mob_member = kind_of!(thing, "INFANTRY") && kind_of!(thing, "IGNORED_IN_GUI");
     let attitude = ai(list, object, module).attitude;
     !mob_member
         && is_computer_controlled(list, ctx, object)
@@ -2850,7 +2847,7 @@ fn check_can_follow_limited(
         }
         return Ok(false);
     }
-    Ok(!(is_kind_of(thing, "IMMOBILE") || o.disabled_mask != 0))
+    Ok(!(kind_of!(thing, "IMMOBILE") || o.disabled_mask != 0))
 }
 
 /// `AIStateMachine::clear` and the command's source.
@@ -2928,7 +2925,7 @@ pub(super) fn compute_waypoint_goal(
     ai_mut(list, object, module).path_extra_distance = calc_extra_path_distance(ctx, current);
     let mut adjusts = !has_next_waypoint(ctx, current);
     let thing = &ctx.things.templates[list.objects[object].template];
-    if adjusts && is_kind_of(thing, "PROJECTILE") {
+    if adjusts && kind_of!(thing, "PROJECTILE") {
         set_precise_z_pos(list, object, module);
     }
     let mut goal = [dest[0] + offset[0], dest[1] + offset[1], dest[2]];
@@ -3580,7 +3577,7 @@ pub(super) fn internal_move_status(
     }
     update_moving_conditions(list, object, module);
     let thing = &ctx.things.templates[list.objects[object].template];
-    if can_compute_quick_path(list, ctx, object, module)? && is_kind_of(thing, "PROJECTILE") {
+    if can_compute_quick_path(list, ctx, object, module)? && kind_of!(thing, "PROJECTILE") {
         // Paths are cheap to compute, so do not delay recomputing them.
         internal(list, object, module).path_timestamp = 0;
         force_recompute = true;
@@ -3924,7 +3921,7 @@ pub(crate) fn locomotor_distance_to_goal(
     };
     let locomotor = &state.locomotor_set.locomotors[current];
     let thing = &ctx.things.templates[list.objects[object].template];
-    if locomotor.flags & IS_CLOSE_ENOUGH_DIST_3D != 0 || is_kind_of(thing, "PROJECTILE") {
+    if locomotor.flags & IS_CLOSE_ENOUGH_DIST_3D != 0 || kind_of!(thing, "PROJECTILE") {
         let path = state.path.as_ref().expect("a path");
         let goal = path.nodes[path.last().expect("a node")].position;
         let pos = list.objects[object].position;
@@ -4169,7 +4166,7 @@ pub(super) fn compute_path(
     }
     let state = ai(list, object, module);
     let surfaces = state.locomotor_set.valid_surfaces;
-    if surfaces & surface("AIR") != 0 && !is_doing_ground_movement(list, ctx, object, state)? {
+    if surfaces & surface!("AIR") != 0 && !is_doing_ground_movement(list, ctx, object, state)? {
         return compute_quick_path(list, ctx, object, module, destination);
     }
     ai_mut(list, object, module).retry_path = false;
@@ -4260,7 +4257,7 @@ pub(super) fn compute_path(
         if ultra_accurate {
             path.update_last_node(destination, layer_for_destination(list, ctx, destination)?);
         }
-        let no_collide = is_kind_of(thing, "NO_COLLIDE");
+        let no_collide = kind_of!(thing, "NO_COLLIDE");
         let state = ai_mut(list, object, module);
         state.path = Some(path);
         state.locomotor_goal = LocomotorGoalType::PositionOnPath;
@@ -4317,7 +4314,7 @@ fn compute_quick_path(
     destroy_path(list, object, module);
     let o = &list.objects[object];
     let thing = &ctx.things.templates[o.template];
-    if is_kind_of(thing, "AIRCRAFT") && !is_kind_of(thing, "PROJECTILE") {
+    if kind_of!(thing, "AIRCRAFT") && !kind_of!(thing, "PROJECTILE") {
         let state = ai(list, object, module);
         let wings = state.current_locomotor.is_some_and(|c| {
             let locomotor = &state.locomotor_set.locomotors[c];
@@ -4470,7 +4467,7 @@ pub fn ai_move_away_from_unit(
     // with a current task ignores it unless the other unit is a dozer too
     // (`reference/ea-DozerAIUpdate.cpp` 2360-2375). `WorkerAIUpdate` has no
     // such case and moves away.
-    let other_is_dozer = is_kind_of(&ctx.things.templates[list.objects[unit].template], "DOZER");
+    let other_is_dozer = kind_of!(&ctx.things.templates[list.objects[unit].template], "DOZER");
     let ModuleKind::Behavior(i) = list.objects[object].modules[module].kind else {
         unreachable!("an AI behavior module");
     };
@@ -4500,8 +4497,7 @@ pub fn ai_move_away_from_unit(
     let ModuleKind::Behavior(i) = o.modules[module].kind else {
         unreachable!("an AI behavior module");
     };
-    if ai(list, object, module).is_ai_dead || is_kind_of(thing, "IMMOBILE") || o.disabled_mask != 0
-    {
+    if ai(list, object, module).is_ai_dead || kind_of!(thing, "IMMOBILE") || o.disabled_mask != 0 {
         return Ok(());
     }
     if !MOVING_AI_MODULES.contains(&thing.behavior_modules[i].name.as_slice())
@@ -4512,7 +4508,7 @@ pub fn ai_move_away_from_unit(
             String::from_utf8_lossy(&thing.behavior_modules[i].name)
         )));
     }
-    let no_collide = is_kind_of(thing, "NO_COLLIDE");
+    let no_collide = kind_of!(thing, "NO_COLLIDE");
     let id = list.objects[unit].id;
     let now = ctx.frame;
     let state = ai_mut(list, object, module);
@@ -4910,7 +4906,7 @@ pub(super) fn move_allies(
     let o = &list.objects[object];
     let thing = &ctx.things.templates[o.template];
     let path: Path = ai(list, object, module).path.clone().expect("a path");
-    if !is_kind_of(thing, "DOZER") && !is_kind_of(thing, "HARVESTER") && !path.blocked_by_ally {
+    if !kind_of!(thing, "DOZER") && !kind_of!(thing, "HARVESTER") && !path.blocked_by_ally {
         return Ok(());
     }
     list.pathfinder.move_allies_depth += 1;
@@ -4936,7 +4932,7 @@ fn move_allies_on_path(
     let ignore = ai(list, object, module).ignore_obstacle;
     let (radius, center) = radius_and_center(&o.geometry);
     let above = radius + i32::from(center);
-    let infantry = is_kind_of(thing, "INFANTRY");
+    let infantry = kind_of!(thing, "INFANTRY");
     let mut node = path.last();
     while let Some(n) = node {
         if Some(n) == path.first() {
@@ -4959,7 +4955,7 @@ fn move_allies_on_path(
                     continue;
                 }
                 let them = &ctx.things.templates[list.objects[other].template];
-                if infantry && is_kind_of(them, "INFANTRY") {
+                if infantry && kind_of!(them, "INFANTRY") {
                     continue;
                 }
                 if infantry && !path.blocked_by_ally {

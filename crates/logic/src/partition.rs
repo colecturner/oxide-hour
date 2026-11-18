@@ -13,7 +13,6 @@
 //! the cells' shroud changes invalidate, is worked out when asked for. The
 //! display and radar's shroud are client state.
 use crate::collide::{collides_with, on_collide, CollideLocAndNormal, OBJECT_STATUS_NO_COLLISIONS};
-use crate::game_logic::is_kind_of;
 use crate::logic_crc::CrcDebug;
 use crate::minefield::bounding_circle_radius;
 use crate::module::{ModuleKind, ModuleState};
@@ -1267,7 +1266,7 @@ pub fn update(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> io::Resu
             update_cells_touched(list, ctx, object);
         }
         let template = &ctx.things.templates[list.objects[object].template];
-        if collide && !is_kind_of(template, "IMMOBILE") {
+        if collide && !kind_of!(template, "IMMOBILE") {
             add_possible_collisions(list, object, &mut contacts);
         }
     }
@@ -1335,7 +1334,7 @@ fn process_contacts(
         for object in [a, b] {
             let template = &ctx.things.templates[list.objects[object].template];
             let registered = list.partition.data.get(object).is_some_and(Option::is_some);
-            if !destroyed(list, object) && registered && !is_kind_of(template, "IMMOBILE") {
+            if !destroyed(list, object) && registered && !kind_of!(template, "IMMOBILE") {
                 list.partition.make_dirty(object, false);
             }
         }
@@ -1464,7 +1463,7 @@ pub fn is_shrouded_for(
     object: usize,
 ) -> io::Result<bool> {
     let thing = &ctx.things.templates[list.objects[object].template];
-    if is_kind_of(thing, "ALWAYS_VISIBLE") {
+    if kind_of!(thing, "ALWAYS_VISIBLE") {
         return Ok(false);
     }
     let pm = &list.partition;
@@ -1500,7 +1499,7 @@ pub fn is_shrouded_for(
         ever_seen.set(true);
         return Ok(false);
     }
-    let immobile = is_kind_of(thing, "IMMOBILE");
+    let immobile = kind_of!(thing, "IMMOBILE");
     let ghost = immobile
         && !thing
             .draw_modules
@@ -1516,7 +1515,7 @@ pub fn is_shrouded_for(
     // An enemy unit is always shrouded unless it is a building the player
     // has already seen. A fogged enemy mine is always shrouded, seen or
     // not; the neutral branch above has already answered neutral mines.
-    if is_kind_of(thing, "MINE") {
+    if kind_of!(thing, "MINE") {
         return Ok(true);
     }
     Ok(!(immobile && ever_seen.get()))
@@ -1558,7 +1557,7 @@ pub(crate) fn is_clear_for(
     object: usize,
 ) -> bool {
     let thing = &ctx.things.templates[list.objects[object].template];
-    if is_kind_of(thing, "ALWAYS_VISIBLE") {
+    if kind_of!(thing, "ALWAYS_VISIBLE") {
         return true;
     }
     let pm = &list.partition;
@@ -1602,7 +1601,7 @@ pub(crate) fn is_fogged_for(
     object: usize,
 ) -> bool {
     let thing = &ctx.things.templates[list.objects[object].template];
-    if is_kind_of(thing, "ALWAYS_VISIBLE") {
+    if kind_of!(thing, "ALWAYS_VISIBLE") {
         return false;
     }
     let pm = &list.partition;
@@ -1678,7 +1677,7 @@ fn self_look(list: &mut ObjectList, ctx: &NewObjectContext<'_>, object: usize) {
     let status = o.status;
     let range = shroud_clearing_range(list, object);
     if range > 0.0 {
-        let mask = if is_kind_of(template, "REVEAL_TO_ALL") {
+        let mask = if kind_of!(template, "REVEAL_TO_ALL") {
             PLAYERMASK_ALL
         } else {
             let allies = (0..count)

@@ -17,7 +17,6 @@
 
 use crate::art::object_transform;
 use crate::body::DamageInfo;
-use crate::game_logic::is_kind_of;
 use crate::module::{CommandSource, ModuleState};
 use crate::object::{NewObjectContext, ObjectList};
 use crate::update::UPDATE_SLEEP_NONE;
@@ -261,11 +260,11 @@ fn do_damage(
                 continue;
             }
             let thing = &ctx.things.templates[list.objects[other].template];
-            if is_kind_of(thing, "WAVEGUIDE") || is_kind_of(thing, "BRIDGE_TOWER") {
+            if kind_of!(thing, "WAVEGUIDE") || kind_of!(thing, "BRIDGE_TOWER") {
                 continue;
             }
             let obj_pos = list.objects[other].position;
-            let bridge = is_kind_of(thing, "BRIDGE");
+            let bridge = kind_of!(thing, "BRIDGE");
             if obj_pos[2] > data.preferred_height && !bridge {
                 continue;
             }
@@ -276,7 +275,7 @@ fn do_damage(
             if angle >= 0.0 {
                 continue;
             }
-            let wet = crate::death::status_bit("WET");
+            let wet = status_bit!("WET");
             if list.objects[other].status & wet != 0 {
                 continue;
             }

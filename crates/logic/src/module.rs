@@ -8,7 +8,7 @@
 use crate::body::{ActiveBody, BodyGlobals};
 use crate::contain::TransportContain;
 use crate::deposit::AutoDeposit;
-use crate::locomotor::{surface, LocomotorSet};
+use crate::locomotor::LocomotorSet;
 use crate::minefield::{GenerateMinefield, Minefield};
 use crate::ocl::OclUpdate;
 use crate::pathfind::path::Path;
@@ -1937,7 +1937,7 @@ impl AiState {
                 store.templates.get(&l.template).map_or(0, |t| t.surfaces) & mask != 0
             })
         };
-        self.current_locomotor = find(surfaces).or_else(|| find(surface("GROUND")));
+        self.current_locomotor = find(surfaces).or_else(|| find(surface!("GROUND")));
         self.current_locomotor_known = true;
     }
 

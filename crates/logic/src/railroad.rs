@@ -908,7 +908,7 @@ pub(crate) fn on_collide(
         return Ok(());
     }
     let them = &ctx.things.templates[list.objects[other].template];
-    if is_kind_of(them, "STRUCTURE") {
+    if kind_of!(them, "STRUCTURE") {
         let faction = [
             "FS_POWER",
             "FS_FACTORY",
@@ -946,7 +946,7 @@ pub(crate) fn on_collide(
         let d = data(list, ctx, object, module);
         (d.kill_speed_min, d.running_garrison_speed_max)
     };
-    let infantry = is_kind_of(them, "INFANTRY");
+    let infantry = kind_of!(them, "INFANTRY");
     let (o, t) = (&list.objects[object], &list.objects[other]);
     let (my_loc, their_loc) = (o.position, t.position);
     let mut dlt = [0, 1, 2].map(|k| their_loc[k] - my_loc[k]);
