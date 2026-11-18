@@ -1249,6 +1249,18 @@ pub fn climb_angle_coefficient(rel_angle: f32) -> f32 {
 /// accelerating or braking along their new facing with no more force
 /// than they need.
 #[allow(clippy::too_many_arguments)]
+/// `moveTowardsPositionClimb`'s inlined `Coord3D::normalize` of the flat
+/// way to the goal, as the rng build compiles it (`0x6057f9`-`0x60584c`):
+/// the square root of y² + x², and each part divided by it unless it is
+/// zero (not `Vector3::Normalize`'s `Inv_Sqrt` product).
+pub(crate) fn climb_probe_direction(dx: f32, dy: f32) -> [f32; 2] {
+    let len = (dy * dy + dx * dx).sqrt();
+    if len == 0.0 {
+        return [dx, dy];
+    }
+    [dx / len, dy / len]
+}
+
 fn move_towards_position_climb(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -1282,7 +1294,7 @@ fn move_towards_position_climb(
     if climbing {
         // Project the goal horizontally one unit ahead and read the
         // ground there; a drop makes the climb a descent, backed into.
-        let delta = normalize([goal[0] - pos[0], goal[1] - pos[1], 0.0]);
+        let delta = climb_probe_direction(goal[0] - pos[0], goal[1] - pos[1]);
         let ground = ground_height(ctx.terrain, delta[0] + pos[0], delta[1] + pos[1]);
         // The source's `0.1` is a double literal, subtracted unrounded
         // (`fsubl` at 0x6070ef).
@@ -2258,5 +2270,25 @@ End
             "it turns toward the goal"
         );
         assert!(blocked, "it is still turning");
+    }
+}
+
+#[cfg(test)]
+mod climb_probe_tests {
+    use super::climb_probe_direction;
+    use crate::projectile::normalize;
+
+    /// The saboteur climbing in crafted r6-urban-infantry-2v2 at 26409: the
+    /// divided probe is not the `Inv_Sqrt` product, and retail reads the
+    /// ground at the divided one.
+    #[test]
+    fn the_climb_probe_divides_by_the_square_root() {
+        let (pos, goal) = ([1114.0125_f32, 2286.7197_f32], [1100.5_f32, 2300.5_f32]);
+        let (dx, dy) = (goal[0] - pos[0], goal[1] - pos[1]);
+        let len = (dy * dy + dx * dx).sqrt();
+        assert_eq!(climb_probe_direction(dx, dy), [dx / len, dy / len]);
+        let product = normalize([dx, dy, 0.0]);
+        assert_ne!(climb_probe_direction(dx, dy), [product[0], product[1]]);
+        assert_eq!(climb_probe_direction(0.0, 0.0), [0.0, 0.0]);
     }
 }
