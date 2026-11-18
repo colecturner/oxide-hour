@@ -372,15 +372,19 @@ pub(crate) fn initiate_intent(
     let s = state(list, object, module);
     // The special objects already made outlive an intent (remote charges
     // are detonated by a later, targetless one). The disable-particle toggle
-    // is constructor state the original's intent does not reset.
+    // and the capture flash phase are constructor state the original's
+    // intent does not reset, so a capturer's next building starts flashing
+    // where its last capture left off.
     let special_object_ids = std::mem::take(&mut s.special_object_ids);
     let do_disable_fx_particles = s.do_disable_fx_particles;
+    let capture_flash_phase = s.capture_flash_phase;
     *s = SpecialAbility {
         target: id,
         target_pos: pos.unwrap_or([0.0; 3]),
         packing: PackingState::Packed,
         do_disable_fx_particles,
         special_object_ids,
+        capture_flash_phase,
         ..SpecialAbility::default()
     };
     clear_conditions(
@@ -767,6 +771,11 @@ fn continue_preparation(
         s.capture_flash_phase += increment / 3.0;
         let this_phase = (s.capture_flash_phase as i32) & 1 != 0;
         if last_phase && !this_phase {
+            let capturer = list.objects[object].id;
+            list.fx_events.push(crate::fx_events::FxEvent::Flash {
+                object: target_id,
+                colour: crate::fx_events::FlashColour::HouseOf(capturer),
+            });
             list.fx_events.push(crate::fx_events::FxEvent::MiscSound {
                 field: "DefectorTimerTickSound",
                 object: target_id,

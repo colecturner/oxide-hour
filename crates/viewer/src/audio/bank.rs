@@ -398,8 +398,9 @@ impl Bank {
             portions.extend(self.load_pcm(path));
         }
         let volume = info.volume * volume_shift;
-        // `addAudioEvent` culls muted audio.
-        if volume < min_volume {
+        // `addAudioEvent` culls muted audio by `getVolume`, the event's
+        // volume without its shift.
+        if info.volume < min_volume {
             return None;
         }
         let seed = self.rng.next_seed();

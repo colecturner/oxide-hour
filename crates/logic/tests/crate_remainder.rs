@@ -619,6 +619,20 @@ fn crate_pickups_record_their_sounds_and_execute_fx() {
             at,
             [("MoneyWithdrawSound", Some(list.objects[target].position))]
         );
+        // Then the victim's drawable flashes as if selected.
+        let flashes: Vec<_> = list
+            .fx_events
+            .iter()
+            .filter(|e| matches!(e, FxEvent::Flash { .. }))
+            .cloned()
+            .collect();
+        assert_eq!(
+            flashes,
+            [FxEvent::Flash {
+                object: list.objects[target].id,
+                colour: iron_dunes_logic::fx_events::FlashColour::Selection,
+            }]
+        );
     });
 }
 

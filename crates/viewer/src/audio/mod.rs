@@ -749,6 +749,12 @@ impl AudioEngine {
             .map(|&i| (list.objects[i].id, list.objects[i].position))
             .collect();
         self.with_mixers(|m| m.follow(&|id| positions.get(&id).copied()));
+        // The audio update's `processPlayingList` runs before the client's
+        // drawables retry their ambient loops.
+        let min_volume = self.bank.events.settings.min_volume;
+        let sound_3d = self.category(false, true) * self.listener.zoom;
+        let sound_2d = self.category(false, false);
+        self.with_mixers(|m| m.cull_quiet(min_volume, sound_3d, sound_2d));
         let mut started = 0;
         for id in sounds.fire_loops_ended.iter().chain(&sounds.gone) {
             if let Some(handle) = self.fire_loops.remove(id) {

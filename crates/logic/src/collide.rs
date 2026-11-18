@@ -502,14 +502,18 @@ fn crate_sound(list: &mut ObjectList, other: usize, field: &'static str) {
 }
 
 /// `CrateCollide::doSabotageFeedbackFX` (none for a fake building): the
-/// victim type's `MiscAudio` sound at the victim's position. Its
-/// drawable's `flashAsSelected` is the client's.
+/// victim type's `MiscAudio` sound at the victim's position, then its
+/// drawable's `flashAsSelected`.
 fn sabotage_feedback(list: &mut ObjectList, other: usize, field: &'static str) {
     let position = list.objects[other].position;
     list.fx_events.push(crate::fx_events::FxEvent::MiscSoundAt {
         field,
         position: Some(position),
         player: None,
+    });
+    list.fx_events.push(crate::fx_events::FxEvent::Flash {
+        object: list.objects[other].id,
+        colour: crate::fx_events::FlashColour::Selection,
     });
 }
 

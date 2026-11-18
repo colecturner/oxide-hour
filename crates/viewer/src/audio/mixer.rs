@@ -322,6 +322,43 @@ impl Mixer {
         });
     }
 
+    /// `MilesAudioManager::processPlayingList`'s cull of quiet 3D sounds:
+    /// a playing positional voice whose effective volume (`getEffectiveVolume`:
+    /// the event's volume and shift, `m_sound3DVolume`, then the
+    /// `MinRange / distance` rolloff, nothing at `MaxRange` or past it),
+    /// divided by `m_soundVolume` when `m_sound3DVolume` is above 0, is
+    /// below `MinSampleVolume` is released. Voices still waiting on their
+    /// delay are requests, not yet in the playing list. A looping ambient
+    /// that is killed this way is retried by its drawable the next frame,
+    /// so it is requested every frame until it is loud enough to stay.
+    pub fn cull_quiet(&mut self, min_volume: f32, sound_3d: f32, sound_2d: f32) {
+        let listener = self.listener.position;
+        let sound_3d = sound_3d.clamp(0.0, 1.0);
+        let divisor = if sound_3d > 0.0 { sound_2d } else { 1.0 };
+        self.voices.retain(|v| {
+            let Some(at) = v.at else {
+                return true;
+            };
+            if v.music || v.delay > 0 {
+                return true;
+            }
+            let d = [
+                listener[0] - at[0],
+                listener[1] - at[1],
+                listener[2] - at[2],
+            ];
+            let distance = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+            let mut volume = v.base * sound_3d;
+            if distance > v.sound.min_distance {
+                volume *= 1.0 / (distance / v.sound.min_distance);
+            }
+            if distance >= v.sound.max_distance {
+                volume = 0.0;
+            }
+            volume / divisor >= min_volume
+        });
+    }
+
     /// Moves the voices that follow an object still alive.
     pub fn follow(&mut self, position_of: &dyn Fn(u32) -> Option<[f32; 3]>) {
         for v in &mut self.voices {
@@ -581,6 +618,30 @@ mod tests {
         // An interrupting voice passes and both play.
         assert_eq!(m.add(voice("Attack", 5, true)), Ok(()));
         assert_eq!(m.voices.len(), 3);
+    }
+
+    #[test]
+    fn quiet_3d_voices_are_released_by_their_effective_volume() {
+        // `processPlayingList`: volume 0.45, 3D volume 0.64, 2D 0.72,
+        // MinRange 100, MaxRange 500: at 400 the effective volume is
+        // 0.45 * 0.64 * (100 / 400) / 0.72 = 0.1, kept at a floor of 0.1
+        // and released at 0.11; a 2D voice is never culled.
+        for (floor, kept) in [(0.09, true), (0.11, false)] {
+            let mut m = Mixer::new(4, 4);
+            let mut s = sound("Quiet", 0, false, 1, 10);
+            s.volume = 0.45;
+            let mut v = Voice::new(s.clone(), Some([400.0, 0.0, 0.0]), 1.0);
+            v.base = 0.45;
+            v.handle = 1;
+            m.add(v).unwrap();
+            let mut flat = Voice::new(s, None, 1.0);
+            flat.base = 0.45;
+            flat.handle = 2;
+            m.add(flat).unwrap();
+            m.cull_quiet(floor, 0.64, 0.72);
+            assert_eq!(m.is_playing(1), kept, "floor {floor}");
+            assert!(m.is_playing(2));
+        }
     }
 
     #[test]

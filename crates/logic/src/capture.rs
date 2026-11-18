@@ -115,6 +115,10 @@ pub(crate) fn update_helper(list: &mut ObjectList, object: usize, now: u32) -> i
     if now >= defector.defection_detection_end {
         clear_undetected_defector(list, object);
         if do_fx {
+            list.fx_events.push(crate::fx_events::FxEvent::Flash {
+                object: id,
+                colour: crate::fx_events::FlashColour::White,
+            });
             list.fx_events.push(crate::fx_events::FxEvent::MiscSound {
                 field: "DefectorTimerDingSound",
                 object: id,
@@ -137,6 +141,10 @@ pub(crate) fn update_helper(list: &mut ObjectList, object: usize, now: u32) -> i
         o.defection_flash_phase += 0.5 * (1.0 - time_left as f32 / DEFECTION_DETECTION_TIME_MAX);
         let this_phase = (o.defection_flash_phase as i32) & 1 != 0;
         if last_phase && !this_phase {
+            list.fx_events.push(crate::fx_events::FxEvent::Flash {
+                object: id,
+                colour: crate::fx_events::FlashColour::Selection,
+            });
             list.fx_events.push(crate::fx_events::FxEvent::MiscSound {
                 field: "DefectorTimerTickSound",
                 object: id,
@@ -236,6 +244,10 @@ pub fn defect_with_detection(
         let id = list.objects[object].id;
         let thing = &ctx.things.templates[list.objects[object].template];
         list.fx_events.object_sound(thing, "VoiceDefect", id);
+        list.fx_events.push(crate::fx_events::FxEvent::Flash {
+            object: id,
+            colour: crate::fx_events::FlashColour::Selection,
+        });
         list.fx_events.push(crate::fx_events::FxEvent::MiscSound {
             field: "DefectorTimerTickSound",
             object: id,

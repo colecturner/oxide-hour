@@ -69,6 +69,21 @@ pub enum HeldSound {
     HelicopterDeathLoop,
 }
 
+/// The colour of a [`FxEvent::Flash`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum FlashColour {
+    /// `flashAsSelected()` with no colour: white, or the object's house
+    /// colour with `SelectionFlashHouseColor`, saturated by
+    /// `SelectionFlashSaturationFactor`.
+    Selection,
+    /// An explicit white (the defector's last flash).
+    White,
+    /// `object`'s indicator colour, saturated by
+    /// `SelectionFlashSaturationFactor` (a building capture flashes in the
+    /// capturer's colour).
+    HouseOf(ObjectId),
+}
+
 /// One call the logic made toward the client.
 #[derive(Debug, Clone, PartialEq)]
 pub enum FxEvent {
@@ -220,6 +235,12 @@ pub enum FxEvent {
     },
     /// `removeAudioEvent` of `holder`'s held sound `slot`.
     HeldSoundStop { holder: ObjectId, slot: HeldSound },
+    /// `Drawable::flashAsSelected` on `object`'s drawable: a four-frame
+    /// tint in `colour`.
+    Flash {
+        object: ObjectId,
+        colour: FlashColour,
+    },
     /// `addAudioEvent` of a `MiscAudio` field's sound (`UnitPromoted`)
     /// following `object`; with `only_for` set, only a local player in
     /// control of the object hears it (a stealthed, undetected object).

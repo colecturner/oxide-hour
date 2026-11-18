@@ -149,6 +149,10 @@ pub struct Tracker {
     /// Whether a frame has been observed: the objects of the first are the
     /// level's own.
     observed: bool,
+    /// Each object's position at the end of the last frame observed, for
+    /// a sound the logic asked for on an object it then destroyed in the
+    /// same frame.
+    last_positions: HashMap<ObjectId, [f32; 3]>,
 }
 
 /// The sound nuggets of an FX list (`SoundFXNugget::doFXObj` with the
@@ -263,6 +267,7 @@ pub fn recorded_sounds(
             | FxEvent::TurretSound { .. }
             | FxEvent::TerrainObjectMoved { .. }
             | FxEvent::ClearedForConstruction { .. }
+            | FxEvent::Flash { .. }
             | FxEvent::Sound { .. } => {}
         }
     }
@@ -291,6 +296,15 @@ fn ambient_for(object: &Object, ctx: &NewObjectContext<'_>) -> Option<Option<Vec
 }
 
 impl Tracker {
+    /// Where a sound the logic asked for on `id` plays: the object's
+    /// position, or for one destroyed since, where it was at the end of
+    /// the last frame observed.
+    fn sound_position(&self, list: &ObjectList, id: ObjectId) -> Option<[f32; 3]> {
+        list.find(id)
+            .map(|i| list.objects[i].position)
+            .or_else(|| self.last_positions.get(&id).copied())
+    }
+
     /// Compares the frame with the last one seen and returns its sounds
     /// (only remembering the state when `audible` is false).
     pub fn observe(
@@ -331,7 +345,11 @@ impl Tracker {
             );
         }
         if audible {
-            let position = |id: ObjectId| list.find(id).map(|i| list.objects[i].position);
+            // A sound asked for on an object that died later in the frame
+            // (a unit that starts to move and is killed) is still
+            // requested: retail's audio update runs before the logic
+            // destroys the object, so it plays where the object was.
+            let position = |id: ObjectId| self.sound_position(list, id);
             recorded_sounds(
                 &list.fx_events.0,
                 ctx.fx_lists,
@@ -558,6 +576,12 @@ impl Tracker {
             .retain(|&id, _| list.find(id).is_some());
         self.bounce_sounds.retain(|&id, _| list.find(id).is_some());
         self.armed.retain(|id, _| seen.contains_key(id));
+        self.last_positions.clear();
+        self.last_positions.extend(
+            list.registered
+                .iter()
+                .map(|&i| (list.objects[i].id, list.objects[i].position)),
+        );
         self.observed = true;
         out
     }
@@ -606,6 +630,31 @@ mod tests {
         recorded_sounds(&events, &store, &|_| None, &mut out);
         let gates: Vec<_> = out.iter().map(|t| t.gate).collect();
         assert_eq!(gates, [FxGate::Obj(42), FxGate::Pos, FxGate::None]);
+    }
+
+    /// A unit that starts to move (`SoundMoveStart`) and dies in the same
+    /// frame is gone from the list, but its sound is still requested where
+    /// it last was.
+    #[test]
+    fn a_sound_on_an_object_destroyed_that_frame_plays_where_it_was() {
+        let list = ObjectList::default();
+        let mut tracker = Tracker::default();
+        tracker.last_positions.insert(5, [1.0, 2.0, 3.0]);
+        let events = [FxEvent::Sound {
+            event: b"HumveeMoveStart".to_vec(),
+            object: Some(5),
+            position: None,
+            player: None,
+        }];
+        let mut out = Vec::new();
+        let position = |id| tracker.sound_position(&list, id);
+        recorded_sounds(&events, &FxListStore::default(), &position, &mut out);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].at, [1.0, 2.0, 3.0]);
+        assert_eq!(out[0].owner, Some(5));
+        let mut out = Vec::new();
+        recorded_sounds(&events, &FxListStore::default(), &|_| None, &mut out);
+        assert!(out.is_empty());
     }
 
     /// A toppling tree's `ToppleFX` (`FX_ToppleTree`: `CrushTree`) and

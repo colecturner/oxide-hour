@@ -788,7 +788,10 @@ fn object_models(
 }
 
 /// The house colour of the object's owner.
-fn house_colour(ctx: &NewObjectContext<'_>, object: &iron_dunes_logic::object::Object) -> [f32; 3] {
+pub(crate) fn house_colour(
+    ctx: &NewObjectContext<'_>,
+    object: &iron_dunes_logic::object::Object,
+) -> [f32; 3] {
     let team = &ctx.teams.teams[object.team];
     let owner = ctx.teams.prototypes[team.prototype].owner;
     let rgb = ctx

@@ -1022,17 +1022,44 @@ impl TintEnvelope {
 /// before the frame's draw: white, or the house colour with
 /// `SelectionFlashHouseColor`, saturated (`saturateRGB`: by the factor,
 /// less half of it), which `W3DScene` adds to the drawable's lights.
+/// The logic's own `flashAsSelected` calls of the frame just run (a
+/// defector's ticks, a captured building's, a sabotaged building) start
+/// first: the drawables update their envelopes in the client update after
+/// that logic update.
 fn selection_flash(
     loaders: &mut Loaders,
     list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
     selected: &[ObjectId],
     drawn: &mut PlayDrawn,
 ) {
+    let (factor, house) = loaders.selection_flash;
+    let saturate = |c: [f32; 3]| c.map(|c| c * factor - factor * 0.5);
+    for event in &list.fx_events.0 {
+        let iron_dunes_logic::fx_events::FxEvent::Flash { object, colour } = *event else {
+            continue;
+        };
+        let Some(index) = list.find(object) else {
+            continue;
+        };
+        use iron_dunes_logic::fx_events::FlashColour;
+        let peak = match colour {
+            FlashColour::White => [1.0; 3],
+            FlashColour::Selection if house => {
+                saturate(crate::watch3d::house_colour(ctx, &list.objects[index]))
+            }
+            FlashColour::Selection => saturate([1.0; 3]),
+            FlashColour::HouseOf(by) => {
+                let by = list.find(by).unwrap_or(index);
+                saturate(crate::watch3d::house_colour(ctx, &list.objects[by]))
+            }
+        };
+        loaders.flashes.entry(object).or_default().play(peak, 0, 4);
+    }
     for envelope in loaders.flashes.values_mut() {
         envelope.update();
     }
     loaders.flashes.retain(|_, e| e.affect || e.state != 0);
-    let (factor, house) = loaders.selection_flash;
     let mut peaks: HashMap<ObjectId, [f32; 3]> = HashMap::new();
     for (m, &owner) in drawn.models.iter().zip(&drawn.owners) {
         peaks.entry(list.objects[owner].id).or_insert(m.house);
@@ -1487,7 +1514,7 @@ fn snapshot(
         });
         selected = client.clone();
     }
-    selection_flash(loaders, list, &selected, &mut drawn);
+    selection_flash(loaders, list, ctx, &selected, &mut drawn);
     let first = selected
         .first()
         .and_then(|&id| list.find(id))

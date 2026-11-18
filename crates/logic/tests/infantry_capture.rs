@@ -675,3 +675,30 @@ fn stock_ranger_times_parse_and_the_hacker_disable_is_admitted() {
         assert_eq!(ability(list, hacker).prep_frames, 0);
     });
 }
+
+#[test]
+fn a_new_capture_keeps_the_capturers_flash_phase() {
+    // `m_captureFlashPhase` is set only by the constructor: a capturer's
+    // next building flashes on from where its last capture left off, so
+    // its ticks come where retail's do.
+    with_game(|list, ctx, human, _computer| {
+        let human_team = ctx.players.players[human].default_team.unwrap();
+        let target_team = neutral_team(ctx);
+        let ranger = spawn(list, ctx, b"Ranger", human_team, [200.0, 200.0, 0.0]);
+        let building = spawn(
+            list,
+            ctx,
+            b"NeutralTechBuilding",
+            target_team,
+            [250.0, 200.0, 0.0],
+        );
+        let module = module_of(list, ranger);
+        match &mut list.objects[ranger].modules[module].state {
+            ModuleState::SpecialAbility(s) => s.capture_flash_phase = 7.25,
+            _ => unreachable!("a special ability"),
+        }
+        do_special_power_at_object(list, ctx, ranger, b"CaptureBuilding", building).unwrap();
+        assert!(ability(list, ranger).active);
+        assert_eq!(ability(list, ranger).capture_flash_phase, 7.25);
+    });
+}
