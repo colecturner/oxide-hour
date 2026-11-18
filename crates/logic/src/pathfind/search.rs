@@ -1764,10 +1764,13 @@ pub(crate) fn patch_path(
         .pathfinder
         .on(LAYER_GROUND, goal_cell[0], goal_cell[1])
         .expect("a cell on the map");
+    // Out of cell infos, patchPath returns at once: the start cell stays on
+    // the open list and keeps its info (`AIPathfind.cpp:10483-10485`), as in
+    // checkPathCost. The port's start alias ends here, so a shifted start
+    // cell left on the list reads its own indexes from now on, where the
+    // original's info keeps the shifted ones.
     if !list.pathfinder.allocate(candidate) {
-        let pf = &mut list.pathfinder;
-        pf.start_alias = None;
-        pf.clean_open_and_closed_lists();
+        list.pathfinder.start_alias = None;
         return Ok(None);
     }
 
@@ -4431,6 +4434,44 @@ End
                 }
             }
             assert_eq!(pf.infos_in_use, full, "no listed info is given back");
+        });
+    }
+
+    /// patchPath out of cell infos for its candidate goal returns with its
+    /// start cell left on the open list, info and all
+    /// (`AIPathfind.cpp:10483-10485`); the port used to clean the lists.
+    #[test]
+    fn a_patch_out_of_cell_infos_leaves_its_start_on_the_open_list() {
+        with_game(|list, ctx| {
+            build_map(list, ctx);
+            let walker = spawn_cell(list, ctx, b"Walker", [3, 5], 0.0);
+            let mut original = Path::default();
+            for cell in [[9, 5], [6, 5], [3, 5]] {
+                original.prepend_node(cell_center(cell), LAYER_GROUND);
+            }
+            let full = super::super::CELL_INFOS_TO_ALLOCATE;
+            let start = list.pathfinder.on(LAYER_GROUND, 3, 5).unwrap();
+            // Room for the start cell's info only, so the candidate goal's fails.
+            let start_has_info = list.pathfinder.c(start).info.is_some();
+            list.pathfinder.infos_in_use = full - usize::from(!start_has_info);
+            let patched = patch_path(
+                list,
+                ctx,
+                walker,
+                surface("GROUND"),
+                false,
+                &original,
+                false,
+            )
+            .unwrap();
+            assert!(patched.is_none());
+            let pf = &mut list.pathfinder;
+            assert_eq!(pf.infos_in_use, full);
+            assert_eq!(pf.open_list, Some(start), "the start cell stays open");
+            pf.release(start);
+            let info = pf.c(start).info.expect("an open cell keeps its info");
+            assert!(info.open);
+            assert_eq!(pf.infos_in_use, full, "the open start's info is kept");
         });
     }
 
