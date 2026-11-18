@@ -79,18 +79,20 @@ corpora, and the crafted ones keep growing to reach code the corpus does not:
    full logic CRC for every frame, and `tools/craft_compare.py` reports the
    port's first divergence. 67 of 67 stock crafted replays in batches 1-10
    match to the end, and so do all 16 in batches 11 and 12 (83 of 83). Batch
-   13 has 6 of the 7 with retail CRCs (s7 first differs at 22333).
+   13 has 6 of 8 (s7 first differs at 22333, s8 at 59941).
 3. **ShockWave replays.** These are played in an isolated ShockWave oracle tree
    (`tools/shockwave_oracle_tree.sh`), so the mod's rules are checked too.
-   42 of the 43 with retail CRCs match to the end: batches 5-15 all match,
-   batch 16 all but b7 (first differs at 19856), and batch 17's first five.
+   52 of 54 match to the end: batches 5-15 and 17 all match, batch 16 all but
+   b7 (first differs at 19856), and batch 18 all but c4 (16202).
 4. **Campaign and General's Challenge maps.** Retail records no single-player
    game, so `tools/mission_oracle.sh` and `iron-dunes-tools mission-crcs` start
    each map with no input on both sides and compare every frame's CRC. Of
    the 16 ShockWave mission maps, all 16 match (the challenge maps and
    Training01 to retail's end, the campaign maps through 3,000 frames and
    MD_USA01 through 10,000). Of the 45 stock mission maps in
-   MapsZH.big, all 45 match through 3,000 frames; longer runs are next.
+   MapsZH.big, all 45 match through 10,000 frames or retail's end. The
+   check takes a difficulty (`--difficulty`) and a General's Challenge
+   general (`--general`); the Hard runs so far match.
 
 The live per-replay table, the next lead for each replay and the running
 agents' deliverables are in the supervisor handoff (`.handoff/HANDOFF.md`,
@@ -954,6 +956,21 @@ The client fades a 3D sound's volume over its range as 1.04 does, so a
 Chinook's ambient loop is requested on retail's frames. The install tests
 count Woodcrest Circle. COMPATIBILITY notes 447-451 record the departures.
 Gate: 3,354 release tests, 136 replays in the sweep, 0 corpus mismatches.
+
+The 2026-11-18 batches c108 and c109 (gated together) brought every stock
+and ShockWave mission map to a match through 10,000 frames: a brownout an
+object's own power brings in its constructor pauses none of its special powers
+(MD_CHI05_Intro's particle cannon), and a computer player's sleeping unit
+ignores hunt, guard, attack, exit, rappel and tunnel-guard orders. A game's
+difficulty now reaches its computer players, and the mission check starts at
+any difficulty or as a General's Challenge. ShockWave crafted is 52 of 54 with
+batches 17 and 18; stock crafted batch 13 is 6 of 8. The client draws
+firestorms (particle systems, FX list and scorch), shows a China command
+center's radar tower, plays no FX for an object on no partition cell, and the
+retail screenshot tool keeps retail's particles at full detail under Wine.
+`tools/ci_local.sh` now locks its target dir after two overlapping runs broke
+a gate. COMPATIBILITY notes 452-459 record the departures. Gate: 3,362
+release tests, 144 replays in the sweep, 0 corpus mismatches.
 
 ## Dependency replacement inventory
 
