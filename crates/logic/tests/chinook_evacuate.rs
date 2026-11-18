@@ -387,6 +387,7 @@ fn a_landed_chinook_takes_off_first_only_when_the_destination_is_farther_than_th
             ai_module(list, chinook),
             [500.0, 200.0, 0.0],
             false,
+            CommandSource::Script,
         )
         .unwrap();
         assert_eq!(
@@ -442,6 +443,7 @@ fn a_landed_chinook_takes_off_first_only_when_the_destination_is_farther_than_th
             ai_module(list, chinook),
             [201.0, 200.0, 0.0],
             false,
+            CommandSource::Script,
         )
         .unwrap();
         assert_eq!(status_of(list, chinook), Some(ChinookFlightStatus::Landed));
@@ -484,6 +486,7 @@ fn a_landed_chinook_takes_off_first_only_when_the_destination_is_farther_than_th
             ai_module(list, chinook),
             [203.0, 200.0, 0.0],
             false,
+            CommandSource::Script,
         )
         .unwrap();
         assert_eq!(status_of(list, chinook), Some(ChinookFlightStatus::Landed));
@@ -902,8 +905,16 @@ fn a_scripted_move_interrupts_a_chinook_evacuation_run() {
             let team = team.unwrap();
             let chinook = reinforcement_chinook(list, ctx, team);
             let module = ai_module(list, chinook);
-            ai_move_to_and_evacuate(list, ctx, chinook, module, [450.0, 250.0, 0.0], false)
-                .unwrap();
+            ai_move_to_and_evacuate(
+                list,
+                ctx,
+                chinook,
+                module,
+                [450.0, 250.0, 0.0],
+                false,
+                CommandSource::Script,
+            )
+            .unwrap();
             assert!(matches!(
                 state_of(list, chinook),
                 AiStateId::MoveAndEvacuate(_)

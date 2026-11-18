@@ -333,8 +333,16 @@ fn an_order_to_a_transport_in_its_reinforcement_run_is_ignored() {
     with_game(Vec::new(), |list, ctx, team| {
         let hauler = spawn(list, ctx, b"Hauler", team, [100.0, 100.0, 0.0]);
         let module = ai_module(list, hauler);
-        ai_move_to_and_evacuate(list, ctx, hauler, module, [400.0, 100.0, 0.0], false)
-            .expect("the reinforcement run starts");
+        ai_move_to_and_evacuate(
+            list,
+            ctx,
+            hauler,
+            module,
+            [400.0, 100.0, 0.0],
+            false,
+            CommandSource::Script,
+        )
+        .expect("the reinforcement run starts");
         assert!(
             matches!(state_of(list, hauler), AiStateId::MoveAndEvacuate(_)),
             "{:?}",
@@ -411,8 +419,16 @@ fn a_hunt_order_to_a_transport_in_its_reinforcement_run_keeps_the_run() {
     with_game(Vec::new(), |list, ctx, team| {
         let hauler = spawn(list, ctx, b"Hauler", team, [100.0, 100.0, 0.0]);
         let module = ai_module(list, hauler);
-        ai_move_to_and_evacuate(list, ctx, hauler, module, [400.0, 100.0, 0.0], false)
-            .expect("the reinforcement run starts");
+        ai_move_to_and_evacuate(
+            list,
+            ctx,
+            hauler,
+            module,
+            [400.0, 100.0, 0.0],
+            false,
+            CommandSource::Script,
+        )
+        .expect("the reinforcement run starts");
         let draws = ctx.random.state();
         iron_dunes_logic::ai::hunt::ai_hunt(list, ctx, hauler, module, CommandSource::Script)
             .expect("the locked transport ignores the hunt");
@@ -427,6 +443,43 @@ fn a_hunt_order_to_a_transport_in_its_reinforcement_run_keeps_the_run() {
             CommandSource::Script
         );
         // `AIHuntState::onEnter` never runs, so neither does its scan draw.
+        assert_eq!(ctx.random.state(), draws);
+    });
+}
+
+/// `aiDoCommand` asks `isAllowedToRespondToAiCommands` first, and the dead
+/// do not listen: a dying transport its team is told to evacuate stays dead
+/// and draws no idle sleep offset (reference/.../AIUpdate.cpp:2596-2632).
+/// Without this a ShockWave Comanche shot down as its team evacuated left
+/// its dead state for a frame in sw15craft a4-irondragon-4v4-long at 4520.
+#[test]
+fn a_dead_transport_ignores_a_move_and_evacuate_order() {
+    with_game(Vec::new(), |list, ctx, team| {
+        let hauler = spawn(list, ctx, b"Hauler", team, [100.0, 100.0, 0.0]);
+        let module = ai_module(list, hauler);
+        {
+            let ModuleState::Ai(ai) = &mut list.objects[hauler].modules[module].state else {
+                unreachable!("an AI module")
+            };
+            ai.is_ai_dead = true;
+        }
+        list.objects[hauler].effectively_dead = true;
+        let draws = ctx.random.state();
+        ai_move_to_and_evacuate(
+            list,
+            ctx,
+            hauler,
+            module,
+            [400.0, 100.0, 0.0],
+            false,
+            CommandSource::Script,
+        )
+        .expect("the dead ignore the order");
+        assert!(
+            !matches!(state_of(list, hauler), AiStateId::MoveAndEvacuate(_)),
+            "{:?}",
+            state_of(list, hauler)
+        );
         assert_eq!(ctx.random.state(), draws);
     });
 }

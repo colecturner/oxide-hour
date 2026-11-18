@@ -311,6 +311,7 @@ pub fn do_create_reinforcements(
                     module,
                     destination,
                     info.transports_exit,
+                    CommandSource::Script,
                 )?;
             }
         } else if list.objects[member].disabled_mask & DISABLED_HELD == 0 {

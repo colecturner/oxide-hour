@@ -389,6 +389,7 @@ fn group_evacuate(
                 module,
                 destination,
                 false,
+                CommandSource::Script,
             )?;
         } else if crate::ai::evacuate::evacuate_command_passes(
             list,

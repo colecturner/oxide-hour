@@ -541,6 +541,7 @@ fn a_repair_order_ends_an_evacuation_run() {
             ai_module(list, chinook),
             [400.0, 200.0, 0.0],
             false,
+            CommandSource::Script,
         )
         .unwrap();
         assert!(matches!(
@@ -586,6 +587,7 @@ fn an_evacuation_command_clears_a_repair_approach() {
             ai_module(list, chinook),
             [400.0, 200.0, 0.0],
             false,
+            CommandSource::Script,
         )
         .unwrap();
         assert!(matches!(
@@ -639,6 +641,7 @@ fn an_evacuation_command_replaces_a_pending_repair() {
             ai_module(list, chinook),
             [400.0, 200.0, 0.0],
             false,
+            CommandSource::Script,
         )
         .unwrap();
         assert!(ai_of(list, chinook).chinook_pending.is_some());

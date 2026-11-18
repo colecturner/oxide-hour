@@ -396,7 +396,16 @@ fn a_flying_chinook_leaves_its_evacuation_leg_to_face() {
             Some(ChinookFlightStatus::Flying)
         );
         let module = ai_module(list, chinook);
-        ai_move_to_and_evacuate(list, ctx, chinook, module, [300.0, 300.0, 0.0], false).unwrap();
+        ai_move_to_and_evacuate(
+            list,
+            ctx,
+            chinook,
+            module,
+            [300.0, 300.0, 0.0],
+            false,
+            CommandSource::Script,
+        )
+        .unwrap();
         assert!(matches!(
             machine_state(list, chinook),
             AiStateId::MoveAndEvacuate(_)

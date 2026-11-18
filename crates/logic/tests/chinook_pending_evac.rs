@@ -264,7 +264,16 @@ fn taking_off_defers_move_and_evacuate() {
             state.clone(),
         );
         let module = ai_module(list, chinook);
-        ai_move_to_and_evacuate(list, ctx, chinook, module, [250.0, 50.0, 0.0], false).unwrap();
+        ai_move_to_and_evacuate(
+            list,
+            ctx,
+            chinook,
+            module,
+            [250.0, 50.0, 0.0],
+            false,
+            CommandSource::Script,
+        )
+        .unwrap();
 
         assert_eq!(
             ai_of(list, chinook).chinook_pending,
@@ -304,7 +313,16 @@ fn landing_and_combat_drop_defer_and_keep_and_exit() {
             landing.clone(),
         );
         let module = ai_module(list, chinook);
-        ai_move_to_and_evacuate(list, ctx, chinook, module, close, true).unwrap();
+        ai_move_to_and_evacuate(
+            list,
+            ctx,
+            chinook,
+            module,
+            close,
+            true,
+            CommandSource::Script,
+        )
+        .unwrap();
 
         assert_eq!(
             ai_of(list, chinook).chinook_pending,
@@ -347,7 +365,16 @@ fn landing_and_combat_drop_defer_and_keep_and_exit() {
             ai.machine.as_mut().unwrap().goal_position = drop_target;
         }
         let module = ai_module(list, chinook);
-        ai_move_to_and_evacuate(list, ctx, chinook, module, close, true).unwrap();
+        ai_move_to_and_evacuate(
+            list,
+            ctx,
+            chinook,
+            module,
+            close,
+            true,
+            CommandSource::Script,
+        )
+        .unwrap();
 
         assert_eq!(
             ai_of(list, chinook).chinook_pending,
@@ -374,7 +401,16 @@ fn resumes_after_flight(status: ChinookFlightStatus, state: AiStateId, expect_ai
         let chinook = chinook_at(list, ctx, [50.0, 50.0, 0.0], status, state);
         let module = ai_module(list, chinook);
         let destination = [250.0, 50.0, 0.0];
-        ai_move_to_and_evacuate(list, ctx, chinook, module, destination, true).unwrap();
+        ai_move_to_and_evacuate(
+            list,
+            ctx,
+            chinook,
+            module,
+            destination,
+            true,
+            CommandSource::Script,
+        )
+        .unwrap();
         assert!(ai_of(list, chinook).chinook_pending.is_some());
         let m = ai_of(list, chinook).machine.as_ref().unwrap();
         assert_eq!(m.goal_path.len(), 2);
@@ -455,7 +491,16 @@ fn short_landed_run_still_enters_at_once() {
         );
         let module = ai_module(list, chinook);
         let destination = [52.0, 50.0, 0.0];
-        ai_move_to_and_evacuate(list, ctx, chinook, module, destination, false).unwrap();
+        ai_move_to_and_evacuate(
+            list,
+            ctx,
+            chinook,
+            module,
+            destination,
+            false,
+            CommandSource::Script,
+        )
+        .unwrap();
 
         assert_eq!(status_of(list, chinook), Some(ChinookFlightStatus::Landed));
         assert!(ai_of(list, chinook).chinook_pending.is_none());
@@ -529,7 +574,16 @@ fn a_second_order_during_evac_landing_does_not_skip_the_evacuation() {
             ai.machine.as_mut().unwrap().goal_position = [20.0, 20.0, 0.0];
         }
         let module = ai_module(list, chinook);
-        ai_move_to_and_evacuate(list, ctx, chinook, module, [250.0, 50.0, 0.0], true).unwrap();
+        ai_move_to_and_evacuate(
+            list,
+            ctx,
+            chinook,
+            module,
+            [250.0, 50.0, 0.0],
+            true,
+            CommandSource::Script,
+        )
+        .unwrap();
 
         {
             let m = ai_of(list, chinook).machine.as_ref().unwrap();
@@ -588,7 +642,16 @@ fn a_second_order_during_takeoff_and_exit_still_heads_off_map() {
             ai.machine.as_mut().unwrap().goal_position = origin;
         }
         let module = ai_module(list, chinook);
-        ai_move_to_and_evacuate(list, ctx, chinook, module, [250.0, 50.0, 0.0], false).unwrap();
+        ai_move_to_and_evacuate(
+            list,
+            ctx,
+            chinook,
+            module,
+            [250.0, 50.0, 0.0],
+            false,
+            CommandSource::Script,
+        )
+        .unwrap();
         assert!(ai_of(list, chinook).chinook_pending.is_some());
 
         let mut headed = false;
@@ -717,7 +780,16 @@ fn a_pending_order_during_a_live_drop_keeps_the_building_target() {
             ai.machine.as_mut().unwrap().goal_position = target;
         }
         let module = ai_module(list, chinook);
-        ai_move_to_and_evacuate(list, ctx, chinook, module, [250.0, 50.0, 0.0], false).unwrap();
+        ai_move_to_and_evacuate(
+            list,
+            ctx,
+            chinook,
+            module,
+            [250.0, 50.0, 0.0],
+            false,
+            CommandSource::Script,
+        )
+        .unwrap();
         {
             let m = ai_of(list, chinook).machine.as_ref().unwrap();
             assert_eq!(m.goal_object, bunker_id);

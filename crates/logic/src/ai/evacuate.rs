@@ -48,9 +48,10 @@ fn dist_sqr(a: [f32; 3], b: [f32; 3]) -> f32 {
 /// for its own state. `goal_path` is otherwise empty during a flight or drop.
 const EVAC_EXIT_PATH_MARKER: [f32; 3] = [f32::MAX; 3];
 
-/// `aiMoveToAndEvacuate` or `aiMoveToAndEvacuateAndExit` as a script gives it,
-/// the private call and the state's `onEnter`. A Chinook takes its own state
-/// machine sequence; anything else keeps `AIMoveAndEvacuateState`.
+/// `aiMoveToAndEvacuate` or `aiMoveToAndEvacuateAndExit` through
+/// `aiDoCommand`, the private call and the state's `onEnter`. A Chinook
+/// takes its own state machine sequence; anything else keeps
+/// `AIMoveAndEvacuateState`.
 pub fn ai_move_to_and_evacuate(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -58,7 +59,14 @@ pub fn ai_move_to_and_evacuate(
     module: usize,
     destination: [f32; 3],
     and_exit: bool,
+    source: CommandSource,
 ) -> io::Result<()> {
+    // Both `aiDoCommand`s (AIUpdate.cpp:2631, ChinookAIUpdate.cpp:1299)
+    // ignore the dead and sleeping first: a dying helicopter in a team
+    // told to evacuate stays in its dead state.
+    if !super::combat_drop::allowed_to_respond_to_ai_commands(list, ctx, object, module, source) {
+        return Ok(());
+    }
     let thing = &ctx.things.templates[list.objects[object].template];
     let chinook = super::ai(list, object, module).chinook.is_some();
     // `ChinookAIUpdate::aiDoCommand` handles this command itself, before the
@@ -558,7 +566,7 @@ pub fn group_evacuate(
                 let mut pos = o.position;
                 let layer = super::highest_layer_for_destination(list, ctx, pos)?;
                 pos[2] = super::layer_height(list, ctx, pos[0], pos[1], layer)?;
-                ai_move_to_and_evacuate(list, ctx, member, module, pos, false)?;
+                ai_move_to_and_evacuate(list, ctx, member, module, pos, false, source)?;
             } else {
                 ai_evacuate(list, ctx, member, module, source)?;
             }
