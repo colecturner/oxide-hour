@@ -9,6 +9,7 @@ use iron_dunes_core::dict::{Dict, DictValue};
 use iron_dunes_core::random::Random;
 use iron_dunes_data::GameData;
 use iron_dunes_formats::ini::LoadType;
+use iron_dunes_logic::ai::chase::is_significantly_above_terrain;
 use iron_dunes_logic::body::BodyGlobals;
 use iron_dunes_logic::frame::update_objects;
 use iron_dunes_logic::minefield::MinefieldGlobals;
@@ -292,5 +293,45 @@ fn a_sneak_attack_tunnel_start_flattens_the_ground_and_marks_its_footprint() {
         assert_eq!(PATHFIND_CELL_SIZE_F, 10.0);
         assert_eq!(list.objects[made].geometry.major_radius, 25.0);
         assert!(!list.objects[made].geometry.is_small);
+    });
+}
+
+// `classifyObjectFootprint` reads `getHeightAboveTerrain`, which caches the
+// height until the object moves (note 284). A structure stamped into the
+// map on its flattened ground keeps that height of 0 when a later
+// `flattenTerrain` lowers the ground under it, so it is never significantly
+// above the terrain, and `findAttackPath` still checks the view to it
+// (`reference/community-AIPathfind.cpp:526`, `:7036`).
+#[test]
+fn a_structure_keeps_the_height_its_footprint_cached_when_the_ground_drops() {
+    with_game(|list, ctx, terrain, own| {
+        let source = spawn(list, ctx, b"SneakAttackOCLSite", own, [300.0, 200.0, 0.0]);
+        let source_id = list.objects[source].id;
+        let mut made = None;
+        for _ in 0..10 {
+            update_objects(list, ctx).expect("the sneak attack OCL is ported");
+            if let Some(object) = list
+                .objects
+                .iter()
+                .position(|o| o.producer == source_id && o.id != source_id)
+            {
+                made = Some(object);
+                break;
+            }
+        }
+        let made = made.expect("the OCL made the tunnel start");
+        assert_eq!(list.objects[made].position, [300.0, 200.0, 6.25]);
+
+        // A neighbour's flatten lowers the column under it to the floor.
+        for y in 17..=23 {
+            terrain.lowered.borrow_mut().insert((30, y), 0);
+        }
+        assert_eq!(terrain.ground_height(300.0, 200.0), 0.0);
+        // The stock GameData.ini gravity: significant is above 0.64.
+        ctx.minefield.gravity = -0.071_111_12;
+        assert!(
+            !is_significantly_above_terrain(list, ctx, made),
+            "the height cached when the footprint was stamped is still 0"
+        );
     });
 }

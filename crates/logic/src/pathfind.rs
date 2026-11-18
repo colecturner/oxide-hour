@@ -1343,6 +1343,16 @@ fn object_footprint(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize
     }
 }
 
+/// `obj->getHeightAboveTerrain()` in `classifyObjectFootprint`: the height
+/// cached until the object moves (note 284), so a structure whose ground a
+/// later `flattenTerrain` lowered keeps the height it was first measured at.
+fn height_above_terrain(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> f32 {
+    crate::ai::height_above_terrain(list, ctx, object).unwrap_or_else(|_| {
+        let [x, y, z] = list.objects[object].position;
+        z - ground_height(ctx.terrain, x, y)
+    })
+}
+
 fn classify_object_footprint(list: &mut ObjectList, ctx: &NewObjectContext<'_>, object: usize) {
     let o = &list.objects[object];
     let thing = &ctx.things.templates[o.template];
@@ -1361,8 +1371,7 @@ fn classify_object_footprint(list: &mut ObjectList, ctx: &NewObjectContext<'_>, 
     if !kind("STRUCTURE") || mobile || o.geometry.is_small {
         return;
     }
-    let [x, y, z] = o.position;
-    if z - ground_height(ctx.terrain, x, y) > PATHFIND_CELL_SIZE_F && !kind("BLAST_CRATER") {
+    if height_above_terrain(list, ctx, object) > PATHFIND_CELL_SIZE_F && !kind("BLAST_CRATER") {
         return;
     }
     list.pathfinder
@@ -1417,11 +1426,10 @@ pub fn remove_object_from_pathfind_map(
     let o = &list.objects[object];
     let thing = &ctx.things.templates[o.template];
     let mobile = !is_kind_of(thing, "IMMOBILE") && o.disabled_mask == 0;
-    let [x, y, z] = o.position;
     if is_kind_of(thing, "STRUCTURE")
         && !mobile
         && !o.geometry.is_small
-        && z - ground_height(ctx.terrain, x, y) <= PATHFIND_CELL_SIZE_F
+        && height_above_terrain(list, ctx, object) <= PATHFIND_CELL_SIZE_F
     {
         let footprint = object_footprint(list, ctx, object);
         list.pathfinder

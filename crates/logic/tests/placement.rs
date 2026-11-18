@@ -1385,16 +1385,21 @@ fn places_the_objects_of_every_map_in_a_local_installation() -> io::Result<()> {
     // fdca5af reclassifies a structure's footprint on each health change,
     // and removing it re-runs the pinched-cell pass, which turns 14 clear
     // cells beside the rubble impassable (`ea-AIPathfind.cpp:4410-4464`).
+    // `classifyObjectFootprint` measures a structure's height on its own
+    // layer (`Object::calculateHeightAboveTerrain`): two
+    // GLAStingerSiteNoHole sites placed on a wall are 1.5 above it, not 34.5
+    // above the ground, so their footprints are classified, which moves
+    // two clear cells to impassable.
     assert_eq!(
         cells.into_iter().collect::<Vec<_>>(),
         [
-            (CellType::Clear, 12_005_207),
+            (CellType::Clear, 12_005_205),
             (CellType::Water, 2_055_372),
             (CellType::Cliff, 3_460_287),
             (CellType::Rubble, 1_877),
             (CellType::Obstacle, 721_367),
             (CellType::BridgeImpassable, 32_676),
-            (CellType::Impassable, 18_903),
+            (CellType::Impassable, 18_905),
         ]
     );
     // The bridges' layers, and the ground cells leading onto them.
