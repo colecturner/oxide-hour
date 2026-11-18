@@ -2,22 +2,37 @@
 # Builds the single-file game: the release viewer for Linux and Windows,
 # each with a content pack of the installation plus a data mod appended.
 #
-#   tools/package.sh [--linux-only] [--check]
+#   tools/package.sh [--linux-only] [--check] [--no-pack]
 #
 # Writes (all under target/, never committable, since a pack holds the
 # game's own assets):
-#   target/packs/<profile>.idpk     the content pack
-#   target/dist/iron-dunes-linux    viewer + pack
-#   target/dist/iron-dunes.exe      viewer.exe + pack (x86_64-pc-windows-gnu)
+#   target/packs/<profile>.idpk                    the content pack
+#   target/dist/iron-dunes-<version>-linux         viewer + pack
+#   target/dist/iron-dunes-<version>-windows.exe   viewer.exe + pack
+#                                                  (x86_64-pc-windows-gnu)
+#   target/dist/SHA256SUMS                         of the files above
+#   target/dist/iron-dunes-linux, iron-dunes.exe   links to the newest pair
+#
+# --no-pack writes iron-dunes-<version>-{linux,windows.exe}-nopack instead:
+# the viewer alone, holding none of the game's files, which finds an owned
+# installation (IRON_DUNES_INSTALL, else the Steam libraries or, on Windows,
+# the retail installer's registry key). Only these can be given to others.
 #
 # A packaged program needs no installation: with no IRON_DUNES_* setting it
 # mounts <program>.idpk beside it if present, else the pack inside it.
 #
+# <version> is the workspace version and the commit (0.1.0+1a2b3c4d, with
+# .dirty for uncommitted changes), or IRON_DUNES_VERSION; the binaries print
+# it for --version. The build is reproducible: paths of the machine are
+# remapped (--remap-path-prefix), so two builds of one commit, from any
+# checkout, are byte for byte the same. See RELEASING.md.
+#
 # Environment:
-#   IRON_DUNES_INSTALL       Zero Hour directory (required)
+#   IRON_DUNES_INSTALL       Zero Hour directory (required unless --no-pack)
 #   IRON_DUNES_BASE_INSTALL  Generals directory (default: none)
 #   IRON_DUNES_MOD_DIR       mod laid over the game (default: assets/shockwave
 #                            when it exists, else the stock game)
+#   IRON_DUNES_VERSION       the version to embed (default: see above)
 #   IRON_DUNES_TOOLCHAIN     directory holding cargo/ and rustup/, as for
 #                            tools/ci_local.sh (optional)
 #   CARGO_TARGET_DIR         default target; Windows builds go to its
@@ -36,14 +51,18 @@ cd "$(dirname "$0")/.."
 ROOT=$PWD
 WINDOWS=1
 CHECK=0
+NOPACK=0
 for arg in "$@"; do
   case $arg in
     --linux-only) WINDOWS=0 ;;
     --check) CHECK=1 ;;
+    --no-pack) NOPACK=1 ;;
     *) echo "unknown option $arg" >&2; exit 2 ;;
   esac
 done
-: "${IRON_DUNES_INSTALL:?set IRON_DUNES_INSTALL to the Zero Hour directory}"
+if [ $NOPACK = 0 ]; then
+  : "${IRON_DUNES_INSTALL:?set IRON_DUNES_INSTALL to the Zero Hour directory}"
+fi
 BASE=${IRON_DUNES_BASE_INSTALL:-}
 if [ -z "${IRON_DUNES_MOD_DIR+x}" ] && [ -d "$ROOT/assets/shockwave" ]; then
   export IRON_DUNES_MOD_DIR=$ROOT/assets/shockwave
@@ -64,8 +83,32 @@ export TMPDIR=${TMPDIR:-$ROOT/target/tmp}
 # Never leave a debug-info build in the package.
 unset CARGO_PROFILE_RELEASE_DEBUG
 
+if [ -z "${IRON_DUNES_VERSION:-}" ]; then
+  workspace=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+  commit=$(git rev-parse --short=8 HEAD)
+  dirty=
+  git diff --quiet HEAD -- || dirty=.dirty
+  IRON_DUNES_VERSION=$workspace+$commit$dirty
+fi
+export IRON_DUNES_VERSION
+VERSION=$IRON_DUNES_VERSION
+echo "== version $VERSION"
+
+# Reproducible builds: the paths of this checkout, the target directory
+# (build scripts' OUT_DIR, which include!() names), the cargo registry and
+# the toolchain are remapped, so panic messages and file!() hold no path of
+# the machine (later prefixes win, so the nested ones come last). The flags
+# go through CARGO_ENCODED_RUSTFLAGS (unit-separated) so paths with spaces
+# survive; RUSTFLAGS would split them. The Windows link also leaves out the
+# PE header's link time (lld's --no-insert-timestamp).
+US=$'\x1f'
+REMAP="--remap-path-prefix=$ROOT=/iron-dunes"
+REMAP+="$US--remap-path-prefix=$CARGO_TARGET_DIR=/target"
+REMAP+="$US--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
+REMAP+="$US--remap-path-prefix=${RUSTUP_HOME:-$HOME/.rustup}=/rustup"
+
 echo "== Linux release build"
-cargo build --release -p iron-dunes-viewer -p iron-dunes-tools
+CARGO_ENCODED_RUSTFLAGS=$REMAP cargo build --release -p iron-dunes-viewer -p iron-dunes-tools
 TOOLS=$CARGO_TARGET_DIR/release/iron-dunes-tools
 if [ $WINDOWS = 1 ]; then
   echo "== Windows release build"
@@ -75,21 +118,37 @@ if [ $WINDOWS = 1 ]; then
     exit 1
   fi
   CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=rust-lld \
-  CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-Clinker-flavor=ld.lld -Clink-self-contained=yes -Cdlltool=$SHIM" \
+  CARGO_ENCODED_RUSTFLAGS="-Clinker-flavor=ld.lld$US-Clink-self-contained=yes$US-Cdlltool=$SHIM$US-Clink-arg=--no-insert-timestamp$US$REMAP" \
     cargo build --release --target x86_64-pc-windows-gnu -p iron-dunes-viewer
 fi
 
-PACK=$PACKS/$PROFILE.idpk
-echo "== content pack $PACK (${IRON_DUNES_MOD_DIR:-stock game})"
-"$TOOLS" pack "$IRON_DUNES_INSTALL" "$PACK.part" ${BASE:+"$BASE"}
-mv "$PACK.part" "$PACK"
-if [ $CHECK = 1 ]; then
-  "$TOOLS" pack-check "$IRON_DUNES_INSTALL" "$PACK" ${BASE:+"$BASE"}
+LINUX_OUT=$DIST/iron-dunes-$VERSION-linux
+WINDOWS_OUT=$DIST/iron-dunes-$VERSION-windows.exe
+VIEWER_LINUX=$CARGO_TARGET_DIR/release/iron-dunes-viewer
+VIEWER_WINDOWS=$CARGO_TARGET_DIR/x86_64-pc-windows-gnu/release/iron-dunes-viewer.exe
+if [ $NOPACK = 1 ]; then
+  echo "== asset-free programs"
+  LINUX_OUT+=-nopack
+  WINDOWS_OUT=$DIST/iron-dunes-$VERSION-windows-nopack.exe
+  cp "$VIEWER_LINUX" "$LINUX_OUT"
+  [ $WINDOWS = 1 ] && cp "$VIEWER_WINDOWS" "$WINDOWS_OUT"
+else
+  PACK=$PACKS/$PROFILE.idpk
+  echo "== content pack $PACK (${IRON_DUNES_MOD_DIR:-stock game})"
+  "$TOOLS" pack "$IRON_DUNES_INSTALL" "$PACK.part" ${BASE:+"$BASE"}
+  mv "$PACK.part" "$PACK"
+  if [ $CHECK = 1 ]; then
+    "$TOOLS" pack-check "$IRON_DUNES_INSTALL" "$PACK" ${BASE:+"$BASE"}
+  fi
+  echo "== packages"
+  "$TOOLS" embed-pack "$VIEWER_LINUX" "$PACK" "$LINUX_OUT"
+  ln -sfn "$(basename "$LINUX_OUT")" "$DIST/iron-dunes-linux"
+  if [ $WINDOWS = 1 ]; then
+    "$TOOLS" embed-pack "$VIEWER_WINDOWS" "$PACK" "$WINDOWS_OUT"
+    ln -sfn "$(basename "$WINDOWS_OUT")" "$DIST/iron-dunes.exe"
+  fi
 fi
-
-echo "== packages"
-"$TOOLS" embed-pack "$CARGO_TARGET_DIR/release/iron-dunes-viewer" "$PACK" "$DIST/iron-dunes-linux"
-if [ $WINDOWS = 1 ]; then
-  "$TOOLS" embed-pack "$CARGO_TARGET_DIR/x86_64-pc-windows-gnu/release/iron-dunes-viewer.exe" "$PACK" "$DIST/iron-dunes.exe"
-fi
+# The checksums of every versioned file in the directory, newest included.
+( cd "$DIST" && find . -maxdepth 1 -type f -name 'iron-dunes-*' -printf '%f\n' | sort \
+    | xargs -r sha256sum > SHA256SUMS )
 ls -l "$DIST"

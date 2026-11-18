@@ -24,6 +24,7 @@ mod generals;
 mod hud;
 mod icons;
 mod input;
+mod install_discovery;
 mod interpolate;
 mod menus;
 mod mod_choice;
@@ -75,8 +76,22 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
+/// The release this program is: `tools/package.sh` sets
+/// `IRON_DUNES_VERSION` for a packaged build, otherwise the workspace version.
+const VERSION: &str = match option_env!("IRON_DUNES_VERSION") {
+    Some(version) => version,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
 const USAGE: &str = "\
 Usage:
+  iron-dunes-viewer --version   prints the release.
+
+  With no IRON_DUNES_INSTALL, a program holding no content pack (or run with
+  --profile stock) looks for Zero Hour in the Steam libraries and, on
+  Windows, the retail installer's registry key; IRON_DUNES_NO_DISCOVERY=1
+  turns the search off.
+
   Every mode takes --profile <stock|mod|shockwave|shockwave+classic> and
   --mod-dir <dir> (or IRON_DUNES_PROFILE and IRON_DUNES_MOD_DIR): the mod's
   archives (.big or .gib) are read in place in retail load order. A mod
@@ -343,6 +358,7 @@ fn parse_context_test(args: &[String]) -> Result<context_test::ContextTestArgs, 
 
 fn parse_args() -> Result<Mode, String> {
     let (args, flagged) = profile_args::strip(std::env::args().skip(1).collect())?;
+    install_discovery::apply_at_startup();
     // The remembered mod choice is for the interactive game, never for
     // replay checks.
     if args.first().is_some_and(|a| a == "play") {
@@ -971,6 +987,13 @@ fn run(args: &Args) -> io::Result<()> {
 }
 
 fn main() -> std::process::ExitCode {
+    if std::env::args()
+        .nth(1)
+        .is_some_and(|a| a == "--version" || a == "-V")
+    {
+        println!("iron-dunes {VERSION}");
+        return std::process::ExitCode::SUCCESS;
+    }
     let result = match parse_args() {
         Ok(Mode::Replay(args)) => run(&args),
         Ok(Mode::Watch(args)) => watch::watch(args),
