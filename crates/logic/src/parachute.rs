@@ -225,7 +225,9 @@ fn position_rider(
     let offset = state(list, object, module).rider_attach_offset;
     let mut pos = [0, 1, 2].map(|k| chute[k] + offset[k]);
     set_position(list, ctx, rider, pos)?;
-    let alt = pos[2] - ground_height(ctx.terrain, pos[0], pos[1]);
+    // `getHeightAboveTerrain`: above the rider's own layer, freshly
+    // computed since `setPosition` dropped the cached altitude.
+    let alt = crate::ai::height_above_terrain(list, ctx, rider)?;
     if alt < 0.0 {
         pos[2] -= alt;
         set_position(list, ctx, rider, pos)?;

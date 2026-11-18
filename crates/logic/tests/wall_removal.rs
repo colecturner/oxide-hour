@@ -47,6 +47,19 @@ Object WallWalker
     DeathTypes = NONE +SPLATTED
   End
 End
+Object WallChute
+  KindOf = PARACHUTE UNATTACKABLE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  Behavior = ParachuteContain ModuleTag_Contain
+    AllowInsideKindOf = INFANTRY
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 6.0
+  GeometryHeight = 4.0
+End
 Object WallSurvivor
   KindOf = INFANTRY
   Geometry = CYLINDER
@@ -379,6 +392,34 @@ fn destroying_a_wall_piece_through_destroy_object_drops_its_walker() {
             };
             assert_eq!(damage_name(state.last_damage_type), "FALLING");
             assert_eq!(state.last_damage_source, survivor_id);
+        },
+    );
+}
+
+/// `ParachuteContain::positionRider` keeps its rider above
+/// `getHeightAboveTerrain`, the height of the rider's own layer: a rider
+/// on the wall layer under a chute below the wall's top is lifted onto the
+/// wall, not just above the ground (MD_USA04_CINE's paradrop ranger over a
+/// bridge at 1162).
+#[test]
+fn a_chute_keeps_its_rider_above_the_riders_own_layer() {
+    with_map(
+        &[
+            ("WallPiece", [50.0, 50.0, 0.0]),
+            ("WallWalker", [50.0, 50.0, 40.0]),
+            ("WallChute", [50.0, 50.0, 30.0]),
+        ],
+        |list, ctx| {
+            let walker = object_at(list, ctx, b"WallWalker", 50.0);
+            let chute = object_at(list, ctx, b"WallChute", 50.0);
+            assert_eq!(list.objects[walker].layer, LAYER_WALL);
+            let module = list.objects[chute]
+                .modules
+                .iter()
+                .position(|m| matches!(m.state, ModuleState::ParachuteContain(_)))
+                .expect("a parachute module");
+            iron_dunes_logic::parachute::add_to_contain(list, ctx, chute, module, walker).unwrap();
+            assert_eq!(list.objects[walker].position, [50.0, 50.0, 40.0]);
         },
     );
 }
