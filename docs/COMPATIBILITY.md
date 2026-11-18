@@ -11455,8 +11455,109 @@ markers draw retail's models.
      draw from `WW3D::Get_Sync_Time()` deltas (33 ms a drawn frame). The
      viewer computes it in f64 from `logic_frame * 33 ms`, so a paused
      game holds the scroll and the phase does not depend on how often a
-     mesh was drawn. Tread scrolling with movement (`updateTreadPositions`)
-     is not drawn yet; treads stay at offset 0.
+     mesh was drawn. Treads scroll with movement as note 446 describes.
+
+438. An exact waypoint path's own move goal stays zero.
+     `AIFollowWaypointPathExactState::onEnter` gives the waypoint to the
+     machine's goal (`getMachine()->setGoalPosition`) but never to its own
+     `AIInternalMoveToState::m_goalPosition`, which keeps the constructor's
+     zero (`AIStateMachine.h:253`, `AIStates.cpp:4287-4330`). Every repath
+     of the state requests that zero (`AIStates.cpp:1607`). A script that
+     deletes a follower takes its path away (`GameLogic::destroyObject`
+     destroys the path), and its update still runs that frame: retail asks
+     for a path to (0, 0, 0), which fails `validMovementPosition` or the
+     quick check and ends in `findClosestPath` (hooked: 4835 and 3372
+     cells for MD_CHI05's deleted CINE_Invaders01 members 340 and 334 at
+     1234), so the pathfinder queue stops after three requests. The port
+     seeded the state with the waypoint. MD_CHI05 and MD_CHI05_Intro 1235
+     -> 3000, MD_USA01 and MD_USA01_CINE 398 -> 3000. Test:
+     `an_exact_path_follower_repaths_to_its_states_zero_goal` (object.rs).
+
+439. A parachute counts its rider, so evacuateTeam empties chutes too.
+     `ParachuteContain` is an `OpenContain`: `getContainCount` is its one
+     rider and `removeAllContained` releases him through
+     `ParachuteContain::onRemoving` (`positionRider`). The port counted no
+     riders in a chute, so `Team::evacuateTeam` (PLAYER_KILL) skipped the
+     chutes in MD_USA04's cargo plane. Retail empties them first (made
+     after the plane, they lead the member list): the rangers land below
+     chutes still at the plane's position, unturned, before
+     `TransportContain::onRemoving` moves the empty chutes to WeaponA01 and
+     the plane's angle (retail hook on onRemoving / Thing::setPosition at
+     1040). MD_USA04 1040 -> 3000. Test:
+     `team_evacuate::a_chute_in_a_plane_drops_its_rider_before_the_plane_drops_the_chute`.
+
+440. A chute keeps its rider above the rider's own layer.
+     `ParachuteContain::positionRider` lifts the rider by
+     `getHeightAboveTerrain` (`ParachuteContain.cpp:593`), the height above
+     `getLayerHeight` of the rider's layer; the port used the ground's
+     height, so MD_USA04_CINE's ranger over a bridge kept sinking (1162 ->
+     3000). Test:
+     `wall_removal::a_chute_keeps_its_rider_above_the_riders_own_layer`.
+
+441. A map's rank level limit is at least 1.
+     `GameLogic::setRankLevelLimit` raises a limit below 1 to 1
+     (`GameLogic.h:230`). MD_ShellMap's script sets 0; retail then caps
+     skill points at rank 1's 0 (hooked addSkillPoints at 296: value 25,
+     level cap 1, point cap 0), where the port left them uncapped (+26).
+     MD_ShellMap 297 -> 3000. Test:
+     `pool_script_actions::a_rank_level_limit_below_one_is_one`.
+
+442. A dying jet circles while its cached height is above the terrain.
+     `Locomotor::maintainCurrentPositionWings` circles a motive object
+     only while `obj->isAboveTerrain()`, and `JetSlowDeathBehavior::update`
+     takes the height on the ground layer from `getHeightAboveTerrain()`.
+     Both read `m_cachedAltitudeAboveTerrain`, which `setLayer` keeps (note
+     284). The port measured both afresh. A MiG whose slow death moved it
+     onto a bridge's layer is still circling on the next frame in retail,
+     so the circling turns it level at its heading before physics rolls it
+     once; the port stopped a frame early and rolled it twice (crafted
+     r7-mountainfox-hard-ffa4 7438 -> 8131). Test:
+     `a_dying_jet_circles_while_its_cached_height_is_above_the_terrain`
+     (jet_slow_death.rs).
+
+443. A parachute's low-altitude damping asks the rider's own layer.
+     The sway damping applies when `rider->getHeightAboveTerrain()` is at
+     most ALTITUDE_DAMP_START (`ParachuteContain.cpp:390`), the rider's
+     cached height above his layer; the port used the ground height. With
+     note 440 this takes r7 from 8131 to a match. Test:
+     parachute_rider_bridge_layer.rs (positionRider on a bridge's layer).
+
+444. A climbing infantryman's probe divides by the root.
+     `moveTowardsPositionClimb` reads the ground one unit toward its goal
+     along the flat way there normalized by an inlined
+     `Coord3D::normalize`: `sqrt(y*y + x*x)`, each part divided by it
+     (0x6057f9-0x60584c in the rng build). The port used
+     `Vector3::Normalize`'s `Inv_Sqrt` product, an ulp off at times; on a
+     cliff that moves the probed ground by thousandths and the climbing
+     speed with it (crafted r6-urban-infantry-2v2 26410 -> match). Test:
+     `the_climb_probe_divides_by_the_square_root` (locomotion.rs unit
+     test).
+
+445. Grid and edge texture mappers run in closed form (departure).
+     Retail's mappers live in the shared mesh model's vertex materials and
+     advance per draw from `WW3D::Get_Sync_Time()` since the prototype was
+     loaded; the port computes them in closed form from `logic_frame * 33
+     ms` (as note 437), so the phase is counted from the game's start, not
+     the prototype's load. Texture infos: retail's address modes and mip
+     switch are state of the shared `TextureClass` read at draw time; the
+     port reads them when a model is uploaded, so a texture info loaded
+     later does not change models already uploaded (no stock or ShockWave
+     texture sets CLAMP_U/V, and NO_LOD only turns mips off, so no game
+     data shows a difference). W3DTEXTURE_TYPE_BUMPMAP's bump format is
+     not made (only `BumpEnvTextureMapperClass` reads it; BUMPENV is not
+     drawn).
+
+446. Tread scrolling runs once per logic frame (departure).
+     Tread scrolling runs once per logic frame while the drawable is in
+     the view's region, where retail's `doDrawModule` runs once per drawn
+     frame (the same at 30 fps, not at other draw rates). In the pivot
+     branch retail's middle (unsuffixed TREADS01-04) treads take
+     `offset_u` uninitialised or left over from the previous tread in the
+     loop; the port leaves them as they were. Retail applies the override
+     only on `DX8MeshRendererClass`'s immediate (unsorted) path and clamps
+     it when the mapper has ClampFix; the port applies it to every tread
+     part and always wraps (no stock tread mapper seen sets ClampFix;
+     sorted treads not checked). `isTimeFrozenDebug` is not modelled.
 
 ## Evidence and limitations
 
