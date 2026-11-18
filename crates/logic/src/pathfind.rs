@@ -1210,8 +1210,10 @@ fn layer_connects_zones(
 
 /// `Pathfinder::processPathfindQueue`: once the zones' frame has come,
 /// they are calculated again, and no paths are found that frame.
-/// Otherwise the logical extent is taken from the terrain's (its active
-/// boundary, the first, in whole cells, less one at the top), and the
+/// Otherwise the logical extent is taken from the terrain's
+/// (`W3DTerrainLogic::getExtent`: the active boundary, which a script's
+/// `MAP_SWITCH_BORDER` may change, in whole cells, less one at the top),
+/// and the
 /// queued units find their paths, from the head, until the searches
 /// have given back `PATHFIND_CELLS_PER_FRAME` cells.
 pub fn process_pathfind_queue(
@@ -1227,12 +1229,8 @@ pub fn process_pathfind_queue(
         pathfinder.calculate_zones();
         return Ok(());
     }
-    let hi = ctx
-        .terrain
-        .and_then(|t| t.height_map.boundaries.first())
-        .map_or([0.0; 2], |&(x, y)| {
-            [x as f32 * MAP_XY_FACTOR, y as f32 * MAP_XY_FACTOR]
-        });
+    let hi = crate::partition::active_extent_hi(list.partition.active_boundary, ctx.terrain);
+    let pathfinder = &mut list.pathfinder;
     pathfinder.logical_extent = [
         [0, 0],
         hi.map(|v| real_to_int_floor(v * INV_PATHFIND_CELL_SIZE_F) - 1),
