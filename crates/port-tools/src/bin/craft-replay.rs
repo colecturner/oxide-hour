@@ -24,7 +24,7 @@
 //!       [--bot easy|normal|hard] [--seed <n>] [--frames <n>]
 //!       [--start-frame <n>] [--human-pos <n>] [--ai-pos <n>]
 //!       [--human-color <n>] [--ai-color <n>] [--name <text>]
-//!       [--map <maps/name>]
+//!       [--map <maps/name>] [--self-destruct <frame>:kill|transfer]
 //!
 //! `--map` replaces the template's map with an installed one: `M=` gets
 //! contents mask 03 (map and preview; the mask only drives file transfer),
@@ -36,6 +36,12 @@
 //! an observer (`PLAYERTEMPLATE_OBSERVER`) who sends nothing, for a game of
 //! computers alone. `--frames` is the last frame; the run
 //! stops a second after the game is decided.
+//!
+//! `--self-destruct` has the bot's player send `MSG_SELF_DESTRUCT` on that
+//! frame and stop playing: `kill` (FALSE) destroys its units, as a surrender
+//! does, and `transfer` (TRUE) hands them to a living ally, as leaving a
+//! game does (`GameLogicDispatch.cpp`'s MSG_SELF_DESTRUCT). The computers
+//! play on until one alliance is left.
 
 use iron_dunes_formats::game_info::{
     parse_ascii_string_to_game_info_with, GameInfoLimits, GameInfoPaths,
@@ -51,6 +57,8 @@ use std::path::PathBuf;
 
 /// `MSG_CLEAR_GAME_DATA`.
 const MSG_CLEAR_GAME_DATA: i32 = 27;
+use iron_dunes_logic::command_list::GameMessage;
+use iron_dunes_logic::dispatch::economy::MSG_SELF_DESTRUCT;
 
 struct Args {
     template: PathBuf,
@@ -73,6 +81,8 @@ struct Args {
     name: String,
     /// A portable map path (`maps/seaside mutiny`) replacing the template's.
     map: Option<String>,
+    /// The bot's player sends `MSG_SELF_DESTRUCT(transfer)` on this frame.
+    self_destruct: Option<(u32, bool)>,
 }
 
 fn difficulty(value: &str) -> Result<i32, String> {
@@ -105,6 +115,7 @@ fn parse() -> Result<Args, String> {
         extra: Vec::new(),
         name: "Bot".into(),
         map: None,
+        self_destruct: None,
     };
     let int = |flag: &str, v: &str| v.parse::<i32>().map_err(|e| format!("{flag}: {e}"));
     let mut i = 0;
@@ -128,6 +139,18 @@ fn parse() -> Result<Args, String> {
             "--ai-color" => a.ai_color = int("--ai-color", &v)?,
             "--name" => a.name = v,
             "--map" => a.map = Some(v),
+            "--self-destruct" => {
+                let (frame, how) = v
+                    .split_once(':')
+                    .ok_or("--self-destruct takes <frame>:kill|transfer")?;
+                let frame = frame.parse().map_err(|e| format!("--self-destruct: {e}"))?;
+                let transfer = match how {
+                    "kill" => false,
+                    "transfer" => true,
+                    _ => return Err("--self-destruct takes <frame>:kill|transfer".into()),
+                };
+                a.self_destruct = Some((frame, transfer));
+            }
             "--human-team" => a.human_team = int("--human-team", &v)?,
             "--ai-team" => a.ai_team = int("--ai-team", &v)?,
             "--extra" => {
@@ -318,6 +341,14 @@ fn craft(args: &Args) -> Result<String, String> {
         }
         if now >= end {
             return Ok(false);
+        }
+        if let Some((at, transfer)) = args.self_destruct {
+            if !observer && now == at && outcome == "undecided" {
+                let mut m = GameMessage::new(MSG_SELF_DESTRUCT, human_player);
+                m.append_boolean_argument(transfer);
+                frame.commands.append(m);
+                outcome = if transfer { "quit" } else { "surrender" };
+            }
         }
         if !observer && now >= args.start_frame && outcome == "undecided" {
             bot.think(frame)?;
