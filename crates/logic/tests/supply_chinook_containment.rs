@@ -530,3 +530,43 @@ fn a_non_chinook_supply_truck_is_unaffected() {
         );
     });
 }
+
+/// `SupplyTruckStateMachine`'s docking conditions leave for wanting on
+/// `ownerAvailableForSupplying`: idle *and* `isAvailableForSupplying`
+/// (reference/ea-SupplyTruckAIUpdate.cpp 432 and 795-812). A Chinook that is
+/// idle after its dock but still carries a rider stays docking; it does not
+/// go on to want, fail and regroup (which draws a `findPositionAround`
+/// angle). Crafted p1-fallenempire-hard-ffa4: Chinook 263 still carrying
+/// object 527 regrouped at 22282 in the port.
+#[test]
+fn an_idle_docking_chinook_with_a_rider_stays_docking() {
+    with_game(|list, ctx, _player, team| {
+        let chinook = spawn(list, ctx, b"Chinook", team, [100.0, 160.0, 0.0]);
+        let rider = spawn(list, ctx, b"Trooper", team, [10.0, 10.0, 0.0]);
+        contain(list, ctx, chinook, rider);
+        partition::update(list, ctx).unwrap();
+        ai_state_mut(list, chinook).supply_truck = Some(SupplyTruckState::Docking);
+        for _ in 0..3 {
+            update_objects(list, ctx).unwrap();
+            assert_eq!(
+                ai_state(list, chinook).supply_truck,
+                Some(SupplyTruckState::Docking),
+                "a Chinook with a rider left the docking state"
+            );
+        }
+    });
+
+    with_game(|list, ctx, _player, team| {
+        let chinook = spawn(list, ctx, b"Chinook", team, [100.0, 160.0, 0.0]);
+        partition::update(list, ctx).unwrap();
+        ai_state_mut(list, chinook).supply_truck = Some(SupplyTruckState::Docking);
+        for _ in 0..3 {
+            update_objects(list, ctx).unwrap();
+        }
+        assert_ne!(
+            ai_state(list, chinook).supply_truck,
+            Some(SupplyTruckState::Docking),
+            "an empty idle Chinook goes on from docking"
+        );
+    });
+}

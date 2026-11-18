@@ -89,6 +89,9 @@ fn check_transitions(
     let ai_state = ai(list, object, module);
     let forced = ai_state.force_wanting;
     let player_commanded = ai_state.last_command_source == CommandSource::Player;
+    // `ownerAvailableForSupplying`: idle and `isAvailableForSupplying`, so
+    // a Chinook still carrying someone stays docking.
+    let available = idle && is_available_for_supplying(list, ctx, object, module);
     let next = match status {
         Status::Success => Some(if state == Regrouping { Wanting } else { Busy }),
         Status::Failure => Some(if state == Wanting { Regrouping } else { Busy }),
@@ -105,8 +108,8 @@ fn check_transitions(
             Wanting => None,
             Regrouping if player_commanded => Some(Busy),
             Regrouping => None,
-            Docking if idle => Some(Wanting),
-            Docking if !docking => Some(Busy),
+            Docking if available => Some(Wanting),
+            Docking if !idle && !docking => Some(Busy),
             Docking => None,
         },
     };
