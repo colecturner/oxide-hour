@@ -353,7 +353,7 @@ struct Memo<V> {
     slots: Vec<Option<(u64, V)>>,
 }
 
-const MEMO_BITS: u32 = 13;
+const MEMO_BITS: u32 = 16;
 
 impl<V: Copy> Memo<V> {
     fn new() -> Self {

@@ -378,6 +378,7 @@ mod tests {
         };
         let weapons = WeaponStore {
             templates: vec![template],
+            ..WeaponStore::default()
         };
         let weapon = Weapon {
             template: 7,

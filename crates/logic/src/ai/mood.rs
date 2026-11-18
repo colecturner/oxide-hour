@@ -1178,12 +1178,15 @@ pub(super) fn is_within_target_pitch(
         (v.geometry.height, 0.0)
     };
     let atan2 = |y: f32, x: f32| iron_dunes_core::fast_math::x87_atan2(y, x);
-    let max_pitch = atan2(v.position[2] + above - z, dxy);
-    let min_pitch = atan2(v.position[2] - below - z, dxy);
     let (lo, hi) = (weapon.min_target_pitch, weapon.max_target_pitch);
-    Ok((min_pitch >= lo && min_pitch <= hi)
-        || (max_pitch >= lo && max_pitch <= hi)
-        || (min_pitch <= lo && max_pitch >= hi))
+    // Both pitches are pure, so the max pitch is only computed when the min
+    // pitch alone does not settle the answer.
+    let min_pitch = atan2(v.position[2] - below - z, dxy);
+    if min_pitch >= lo && min_pitch <= hi {
+        return Ok(true);
+    }
+    let max_pitch = atan2(v.position[2] + above - z, dxy);
+    Ok((max_pitch >= lo && max_pitch <= hi) || (min_pitch <= lo && max_pitch >= hi))
 }
 
 /// `Weapon::getStatus`, read without storing its lazy status update: the

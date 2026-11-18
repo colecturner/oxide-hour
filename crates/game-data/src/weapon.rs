@@ -326,12 +326,36 @@ impl Default for WeaponTemplate {
 #[derive(Debug, Default)]
 pub struct WeaponStore {
     pub templates: Vec<WeaponTemplate>,
+    /// Derived: each key's first template, rebuilt whenever `templates`
+    /// has a different length than when it was built. Templates are only
+    /// appended, so the first match a walk finds stays where it is.
+    pub index: WeaponKeyIndex,
 }
 
+/// [`WeaponStore::index`]: `(templates.len(), key -> first position)`.
+#[derive(Debug, Default)]
+pub struct WeaponKeyIndex(std::sync::RwLock<(usize, std::collections::HashMap<NameKey, usize>)>);
+
 impl WeaponStore {
-    /// `findWeaponTemplatePrivate`.
+    /// `findWeaponTemplatePrivate`: the first template with the key.
     pub fn get(&self, key: NameKey) -> Option<&WeaponTemplate> {
-        self.templates.iter().find(|weapon| weapon.name_key == key)
+        let len = self.templates.len();
+        {
+            let index = self.index.0.read().unwrap_or_else(|e| e.into_inner());
+            if index.0 == len && len != 0 {
+                return index.1.get(&key).map(|&at| &self.templates[at]);
+            }
+        }
+        if len < 16 {
+            return self.templates.iter().find(|weapon| weapon.name_key == key);
+        }
+        let mut index = self.index.0.write().unwrap_or_else(|e| e.into_inner());
+        let mut map = std::collections::HashMap::with_capacity(len);
+        for (at, weapon) in self.templates.iter().enumerate() {
+            map.entry(weapon.name_key).or_insert(at);
+        }
+        *index = (len, map);
+        index.1.get(&key).map(|&at| &self.templates[at])
     }
 
     /// `WeaponStore::findWeaponTemplate` (`INI::parseWeaponTemplate`):

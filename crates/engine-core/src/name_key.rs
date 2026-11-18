@@ -25,6 +25,10 @@ pub struct NameKeyGenerator {
     /// keys are handed out from 1 in steps of one, so this finds the entry
     /// [`Self::key_to_name`] would otherwise search every socket for.
     by_key: Vec<(u32, u32)>,
+    /// Whether `by_key` locates every entry, each key held once: then a key
+    /// it does not locate is held by no entry, and `key_to_name` need not
+    /// walk every socket to say so.
+    complete: bool,
 }
 
 impl Default for NameKeyGenerator {
@@ -57,6 +61,7 @@ impl NameKeyGenerator {
             sockets: vec![Vec::new(); SOCKET_COUNT],
             next_id: 1,
             by_key: Vec::new(),
+            complete: true,
         }
     }
 
@@ -86,12 +91,40 @@ impl NameKeyGenerator {
                 .push((name, key));
         }
         generator.next_id = next_id;
+        generator.index_entries();
         Some(generator)
     }
 
     /// The key the next new name will receive (`m_nextID`).
     pub fn next_id(&self) -> u32 {
         self.next_id
+    }
+
+    /// Rebuild `by_key` for keys 1, 2, ... while each is held, at its first
+    /// entry in socket order (the entry the full walk would find), and
+    /// whether that locates every entry.
+    fn index_entries(&mut self) {
+        let mut first: Vec<Option<(u32, u32)>> = Vec::new();
+        let mut entries = 0usize;
+        let mut unique = true;
+        for (socket, names) in self.sockets.iter().enumerate() {
+            for (index, &(_, key)) in names.iter().enumerate() {
+                entries += 1;
+                let Some(slot) = (key as usize).checked_sub(1) else {
+                    unique = false;
+                    continue;
+                };
+                if first.len() <= slot {
+                    first.resize(slot + 1, None);
+                }
+                match first[slot] {
+                    Some(_) => unique = false,
+                    None => first[slot] = Some((socket as u32, index as u32)),
+                }
+            }
+        }
+        self.by_key = first.iter().map_while(|&at| at).collect();
+        self.complete = unique && self.by_key.len() == entries;
     }
 
     fn lookup_or_insert(&mut self, name: &[u8], lowercase: bool) -> NameKey {
@@ -112,6 +145,8 @@ impl NameKeyGenerator {
         self.next_id = self.next_id.wrapping_add(1);
         if key as usize == self.by_key.len() + 1 {
             self.by_key.push((bucket as u32, socket.len() as u32));
+        } else {
+            self.complete = false;
         }
         socket.push((name.to_vec(), key));
         key
@@ -139,6 +174,9 @@ impl NameKeyGenerator {
             if *held == key {
                 return Some(name.as_slice());
             }
+        }
+        if self.complete {
+            return None;
         }
         self.sockets
             .iter()
@@ -211,5 +249,41 @@ mod key_index_tests {
                 .map(|(name, _)| name.as_slice());
             assert_eq!(keys.key_to_name(key), searched, "key {key}");
         }
+    }
+
+    #[test]
+    fn a_loaded_generator_finds_names_as_searching_every_socket_does() {
+        let search = |keys: &NameKeyGenerator, key: NameKey| {
+            keys.sockets
+                .iter()
+                .flatten()
+                .find(|(_, existing)| *existing == key)
+                .map(|(name, _)| name.to_vec())
+        };
+        let mut keys = NameKeyGenerator::new();
+        for i in 0..3000u32 {
+            keys.name_to_key(format!("Thing{i}").as_bytes());
+        }
+        // A faithful round trip, then entries with a duplicate, a gap and a
+        // key 0, which the index cannot vouch for.
+        let mut entries = keys.entries();
+        let round = NameKeyGenerator::from_entries(entries.clone(), keys.next_id()).unwrap();
+        entries.push((7, b"Dup".to_vec(), 42));
+        entries.push((3, b"Late".to_vec(), 5000));
+        entries.push((9, b"Zero".to_vec(), 0));
+        let odd = NameKeyGenerator::from_entries(entries, keys.next_id()).unwrap();
+        for loaded in [&round, &odd] {
+            for key in 0..5005 {
+                assert_eq!(
+                    loaded.key_to_name(key).map(<[u8]>::to_vec),
+                    search(loaded, key),
+                    "key {key}"
+                );
+            }
+        }
+        let mut grown = round;
+        let key = grown.name_to_key(b"Fresh");
+        assert_eq!(grown.key_to_name(key), Some(&b"Fresh"[..]));
+        assert_eq!(grown.key_to_name(key + 1), None);
     }
 }
