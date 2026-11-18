@@ -31,6 +31,15 @@ pub enum FxCause {
     Topple,
 }
 
+/// The sounds a logic module holds a handle to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum HeldSound {
+    /// `JetAIUpdate::m_afterburnerSound`.
+    Afterburner,
+    /// `DozerAIUpdate::m_buildingSound`.
+    Building,
+}
+
 /// One call the logic made toward the client.
 #[derive(Debug, Clone, PartialEq)]
 pub enum FxEvent {
@@ -160,6 +169,53 @@ pub enum FxEvent {
         object: Option<ObjectId>,
         position: Option<[f32; 3]>,
         player: Option<usize>,
+    },
+    /// `GenericObjectCreationNugget`'s `setBounceSound`: `object`'s
+    /// physics bounces with `event` (`m_bounceSound`, never saved).
+    BounceSound { object: ObjectId, event: Vec<u8> },
+    /// `PhysicsBehavior::update`: `object` was airborne last frame, is not
+    /// now and is not immune to falling damage; `doBounceSound` plays its
+    /// bounce sound, if it has one, following it.
+    Landed { object: ObjectId },
+    /// An `AudioEventRTS` a logic module keeps and stops by its handle
+    /// (`JetAIUpdate::m_afterburnerSound`, `DozerAIUpdate::m_buildingSound`):
+    /// `holder`'s sound `slot` plays `event` following `object`. With
+    /// `unless_playing` it is only requested when the held one does not
+    /// play (`isCurrentlyPlaying`); otherwise the handle is replaced.
+    HeldSoundStart {
+        holder: ObjectId,
+        slot: HeldSound,
+        event: Vec<u8>,
+        object: ObjectId,
+        unless_playing: bool,
+    },
+    /// `removeAudioEvent` of `holder`'s held sound `slot`.
+    HeldSoundStop { holder: ObjectId, slot: HeldSound },
+    /// `addAudioEvent` of a `MiscAudio` field's sound (`UnitPromoted`)
+    /// following `object`; with `only_for` set, only a local player in
+    /// control of the object hears it (a stealthed, undetected object).
+    MiscSound {
+        field: &'static str,
+        object: ObjectId,
+        only_for: Option<usize>,
+    },
+    /// A turret's `friend_turnTowardsAngle` / `friend_turnTowardsPitch`
+    /// turned by its rate this frame (`m_playRotSound` /
+    /// `m_playPitchSound` set). A marker the turret's update folds into
+    /// [`FxEvent::TurretSound`]; the client never sees it.
+    TurretTurned { object: ObjectId, slot: usize },
+    /// `TurretAI::updateTurretAI` ran its state machine: `turned` is
+    /// whether the turret turned this frame, `hold` whether its sound
+    /// flags were kept from the last run (`m_firesWhileTurning` and the
+    /// continuous fire frame still ahead). The flags are then
+    /// `turned || (hold && last run's flags)`; set, the client starts the
+    /// owner's `TurretMoveLoop` unless it plays (`startRotOrPitchSound`),
+    /// clear, it stops it (`stopRotOrPitchSound`).
+    TurretSound {
+        object: ObjectId,
+        slot: usize,
+        turned: bool,
+        hold: bool,
     },
 }
 

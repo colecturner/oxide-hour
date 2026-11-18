@@ -1993,8 +1993,13 @@ pub(crate) fn update(
         list.objects[object].altitude_cache.set(Some(end_height));
     }
     if landed {
+        // `doBounceSound` comes first: the client plays the bounce sound
+        // an object creation list gave the object, if any.
+        let id = list.objects[object].id;
+        list.fx_events
+            .push(crate::fx_events::FxEvent::Landed { object: id });
         // Object::onCollide with the ground: of the collide modules, only a
-        // parachute acts on it. The bounce sound is the client's.
+        // parachute acts on it.
         let o = &list.objects[object];
         let no_collisions = o.status & crate::collide::OBJECT_STATUS_NO_COLLISIONS != 0;
         if is_parachute(list, ctx, object) && o.contained_by.is_none() && !no_collisions {

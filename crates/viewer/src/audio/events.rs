@@ -55,6 +55,34 @@ pub struct FrameSounds {
     /// responses, upgrades) and EVA's speech, with a local player set.
     pub notices: Vec<super::eva::Notice>,
     pub speech: Option<Vec<u8>>,
+    /// `TurretAI::updateTurretAI`'s sound call per turret: its owner's
+    /// `TurretMoveLoop` (`None` without one) to start unless it plays
+    /// (`true`), or to stop (`false`), at the owner's position.
+    pub turret_loops: Vec<TurretLoop>,
+    /// The logic's held sounds, started or stopped, in order.
+    pub held: Vec<Held>,
+    /// `MiscAudio` sounds: the field, the object followed (at its
+    /// position) and the only player to hear it, if any.
+    pub misc: Vec<(&'static str, ObjectId, [f32; 3], Option<usize>)>,
+}
+
+/// A held sound's start (`Some` event, followed object, position and
+/// whether only to start when it does not play) or stop (`None`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Held {
+    pub holder: ObjectId,
+    pub slot: iron_dunes_logic::fx_events::HeldSound,
+    pub start: Option<(Vec<u8>, ObjectId, [f32; 3], bool)>,
+}
+
+/// A turret's `startRotOrPitchSound` (`start`) or `stopRotOrPitchSound`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TurretLoop {
+    pub owner: ObjectId,
+    pub slot: usize,
+    pub event: Option<Vec<u8>>,
+    pub at: [f32; 3],
+    pub start: bool,
 }
 
 /// `SoundAmbient`, `SoundAmbientDamaged`, `SoundAmbientReallyDamaged` and
@@ -70,6 +98,15 @@ pub struct Tracker {
     fired: HashMap<ObjectId, [Option<(u32, u32)>; 3]>,
     /// `FiringTracker::m_frameToStopLoopingSound` per object.
     loop_stop: HashMap<ObjectId, u32>,
+    /// Each turret's `m_playRotSound || m_playPitchSound`.
+    turret_flags: HashMap<(ObjectId, usize), bool>,
+    /// `ActiveBody::m_lastDamageFXDone` and `m_nextDamageFXTime` per
+    /// object, as the effects keep them.
+    damage_fx_throttle: HashMap<ObjectId, (usize, u32)>,
+    /// `PhysicsBehavior::m_bounceSound` per object.
+    bounce_sounds: HashMap<ObjectId, Vec<u8>>,
+    /// Missiles seen armed (`MissileAIUpdate::m_isArmed`).
+    armed: HashMap<ObjectId, ()>,
 }
 
 /// The sound nuggets of an FX list (`SoundFXNugget::doFXObj` with the
@@ -152,10 +189,16 @@ pub fn recorded_sounds(
             | FxEvent::Laser { .. }
             | FxEvent::TransitionParticles { .. }
             | FxEvent::OclParticles { .. }
-            // The damage FX's sounds wait for its throttle, which the
-            // effects keep (not ported).
+            // With its throttle, in `Tracker::observe`.
             | FxEvent::DamageFx { .. }
             | FxEvent::FloatingCash { .. }
+            | FxEvent::TurretTurned { .. }
+            | FxEvent::BounceSound { .. }
+            | FxEvent::HeldSoundStart { .. }
+            | FxEvent::HeldSoundStop { .. }
+            | FxEvent::MiscSound { .. }
+            | FxEvent::Landed { .. }
+            | FxEvent::TurretSound { .. }
             | FxEvent::Sound { .. } => {}
         }
     }
@@ -190,10 +233,31 @@ impl Tracker {
         &mut self,
         list: &ObjectList,
         ctx: &NewObjectContext<'_>,
+        damage_fxs: Option<&iron_dunes_data::damage_fx::DamageFxStore>,
         audible: bool,
     ) -> FrameSounds {
         let now = ctx.frame.saturating_sub(1);
         let mut out = FrameSounds::default();
+        // `ActiveBody::doDamageFX`'s list, played (`doFXObj`) at the
+        // victim with its controlling player.
+        for event in &list.fx_events.0 {
+            let FxEvent::DamageFx { object, .. } = *event else {
+                continue;
+            };
+            let Some(store) = damage_fxs else { break };
+            let fx = crate::effects::damage_fx_list(
+                store,
+                &mut self.damage_fx_throttle,
+                event,
+                ctx.frame,
+            );
+            let (Some(fx), Some(index), true) = (fx, list.find(object), audible) else {
+                continue;
+            };
+            let at = list.objects[index].position;
+            let player = iron_dunes_logic::client::controlling_player(list, ctx, index);
+            fx_sounds(ctx.fx_lists, Some(fx), at, Some(player), &mut out.triggers);
+        }
         if audible {
             let position = |id: ObjectId| list.find(id).map(|i| list.objects[i].position);
             recorded_sounds(
@@ -202,6 +266,97 @@ impl Tracker {
                 &position,
                 &mut out.triggers,
             );
+        }
+        // `setBounceSound` and `doBounceSound`.
+        for event in &list.fx_events.0 {
+            match event {
+                FxEvent::BounceSound { object, event } => {
+                    self.bounce_sounds.insert(*object, event.clone());
+                }
+                FxEvent::HeldSoundStart {
+                    holder,
+                    slot,
+                    event,
+                    object,
+                    unless_playing,
+                } if audible => {
+                    let Some(index) = list.find(*object) else {
+                        continue;
+                    };
+                    let at = list.objects[index].position;
+                    out.held.push(Held {
+                        holder: *holder,
+                        slot: *slot,
+                        start: Some((event.clone(), *object, at, *unless_playing)),
+                    });
+                }
+                FxEvent::HeldSoundStop { holder, slot } if audible => {
+                    out.held.push(Held {
+                        holder: *holder,
+                        slot: *slot,
+                        start: None,
+                    });
+                }
+                FxEvent::MiscSound {
+                    field,
+                    object,
+                    only_for,
+                } if audible => {
+                    if let Some(index) = list.find(*object) {
+                        let at = list.objects[index].position;
+                        out.misc.push((field, *object, at, *only_for));
+                    }
+                }
+                FxEvent::Landed { object } if audible => {
+                    let (Some(event), Some(index)) =
+                        (self.bounce_sounds.get(object), list.find(*object))
+                    else {
+                        continue;
+                    };
+                    out.triggers.push(Trigger {
+                        event: event.clone(),
+                        at: list.objects[index].position,
+                        owner: Some(*object),
+                        player: None,
+                        kind: Kind::OneShot,
+                    });
+                }
+                _ => {}
+            }
+        }
+        // `updateTurretAI`: the flags, cleared unless held, are set by a
+        // turn; set, the loop starts unless it plays, else it stops.
+        for event in &list.fx_events.0 {
+            let FxEvent::TurretSound {
+                object,
+                slot,
+                turned,
+                hold,
+            } = *event
+            else {
+                continue;
+            };
+            let flag = self.turret_flags.entry((object, slot)).or_insert(false);
+            *flag = turned || (hold && *flag);
+            if !audible {
+                continue;
+            }
+            let Some(index) = list.find(object) else {
+                continue;
+            };
+            let o = &list.objects[index];
+            let event = ctx.things.templates[o.template]
+                .per_unit_sounds
+                .get(&b"TurretMoveLoop"[..])
+                .filter(|e| !e.is_empty())
+                .cloned();
+            out.turret_loops.push(TurretLoop {
+                owner: object,
+                slot,
+                event,
+                at: o.position,
+                start: *flag,
+            });
         }
         let mut seen = HashMap::with_capacity(list.registered.len());
         for &index in &list.registered {
@@ -251,6 +406,26 @@ impl Tracker {
                     out.fire_loops_ended.push(object.id);
                 }
             }
+            // `MissileAIUpdate::doIgnitionState` arms the missile and
+            // plays its `IgnitionFX` (`doFXObj`) on it.
+            let armed = object.modules.iter().any(|m| match &m.state {
+                ModuleState::Ai(ai) => ai.missile.as_deref().is_some_and(|m| m.is_armed),
+                _ => false,
+            });
+            if armed && self.armed.insert(object.id, ()).is_none() && audible {
+                let ignition = ctx.things.templates[object.template]
+                    .behavior_modules
+                    .iter()
+                    .find_map(|n| match &ctx.things.module_data[n.data].data {
+                        iron_dunes_data::module::ModuleData::MissileAiUpdate(d) => {
+                            Some(d.ignition_fx)
+                        }
+                        _ => None,
+                    })
+                    .flatten();
+                let player = iron_dunes_logic::client::controlling_player(list, ctx, index);
+                fx_sounds(ctx.fx_lists, ignition, at, Some(player), &mut out.triggers);
+            }
             if audible {
                 if let Some(event) = ambient_for(object, ctx) {
                     out.ambients.push((object.id, event, at));
@@ -265,6 +440,12 @@ impl Tracker {
             .collect();
         self.fired.retain(|id, _| seen.contains_key(id));
         self.loop_stop.retain(|id, _| seen.contains_key(id));
+        self.turret_flags.retain(|(id, _), _| seen.contains_key(id));
+        // The body's throttle goes with the object, contained or not.
+        self.damage_fx_throttle
+            .retain(|&id, _| list.find(id).is_some());
+        self.bounce_sounds.retain(|&id, _| list.find(id).is_some());
+        self.armed.retain(|id, _| seen.contains_key(id));
         out
     }
 }

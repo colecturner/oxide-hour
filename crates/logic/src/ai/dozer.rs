@@ -938,6 +938,22 @@ fn do_build_action(
     }
     if action == DozerAction::MovingToBuildDock && crate::ai::is_idle_now(list, object, module) {
         action = DozerAction::BuildAtDock;
+        // `startBuildingSound` with the site's `UnderConstruction` sound,
+        // following the site; the client keeps the handle.
+        let site = &list.objects[goal];
+        if let Some(event) = ctx.things.templates[site.template]
+            .per_unit_sounds
+            .get(&b"UnderConstruction"[..])
+        {
+            let event = crate::fx_events::FxEvent::HeldSoundStart {
+                holder: list.objects[object].id,
+                slot: crate::fx_events::HeldSound::Building,
+                event: event.clone(),
+                object: site.id,
+                unless_playing: false,
+            };
+            list.fx_events.push(event);
+        }
     }
     dozer_mut(list, object, module).primary = DozerPrimary::Build(action);
     if action == DozerAction::BuildAtDock {
@@ -958,6 +974,13 @@ fn do_build_action(
         list.objects[goal].producer = id;
         list.objects[goal].builder = id;
         if list.objects[goal].construction_percent >= 100.0 {
+            // `finishBuildingSound`, once the status is cleared.
+            let holder = list.objects[object].id;
+            list.fx_events
+                .push(crate::fx_events::FxEvent::HeldSoundStop {
+                    holder,
+                    slot: crate::fx_events::HeldSound::Building,
+                });
             finish_structure(list, ctx, object, module, goal, player)?;
             set_weapon_set_flag(list, ctx, object, WEAPONSET_MINE_CLEARING_DETAIL);
             return Ok(true);

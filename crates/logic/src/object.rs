@@ -1514,6 +1514,24 @@ fn on_veterancy_level_changed(
     }
     let object = &mut list.objects[index];
     body::on_veterancy_level_changed(object, thing, &ctx.body, old, level);
+    // The promotion's `UnitPromoted` sound (with its animation), for a
+    // level gained by an object shown in the GUI; a stealthed, undetected,
+    // undisguised object only for a local player in control of it.
+    // `provideFeedback` is false only for a hijacker's or a bike's level,
+    // which go through `set_veterancy_level` and still sound here.
+    if level > old && !crate::game_logic::is_kind_of(thing, "IGNORED_IN_GUI") {
+        const STEALTHED: u128 = 1 << 16;
+        const DETECTED: u128 = 1 << 17;
+        const DISGUISED: u128 = 1 << 43;
+        let hidden = object.status & STEALTHED != 0 && object.status & (DETECTED | DISGUISED) == 0;
+        let id = object.id;
+        let only_for = hidden.then(|| crate::upgrade::controlling_player(list, ctx, index));
+        list.fx_events.push(crate::fx_events::FxEvent::MiscSound {
+            field: "UnitPromoted",
+            object: id,
+            only_for,
+        });
+    }
     // The original's switch sets or clears each level's flag in order, and
     // every `setWeaponSetFlag`/`clearWeaponSetFlag` reloads the weapon set
     // at once (`reference/ea-Object.cpp:3108-3146`).

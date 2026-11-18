@@ -449,7 +449,14 @@ fn update_turret(
         return Ok(t.sleep_until - now);
     }
     let mut sleep = UPDATE_SLEEP_FOREVER;
-    if t.enabled || t.state == TurretState::Recenter {
+    // The sound flags are cleared unless the turret fires while turning
+    // and its continuous fire frame (set with `m_enableSweepUntil`,
+    // `now + 3` after a shot) is ahead.
+    let hold = t.fires_while_turning && t.enable_sweep_until > now;
+    let active = t.enabled || t.state == TurretState::Recenter;
+    let mark = list.fx_events.0.len();
+    let t = turret(list, object, module, slot);
+    if active {
         let status = if t.machine_sleep_till != 0 && now < t.machine_sleep_till {
             TurretStatus::Sleep(t.machine_sleep_till - now)
         } else {
@@ -467,6 +474,7 @@ fn update_turret(
             }
             status
         };
+        turret_sound(list, object, slot, mark, hold);
         sleep = match status {
             TurretStatus::Sleep(frames) => frames,
             _ => UPDATE_SLEEP_NONE,
@@ -474,6 +482,33 @@ fn update_turret(
     }
     turret(list, object, module, slot).sleep_until = now.wrapping_add(sleep);
     Ok(sleep)
+}
+
+/// `updateTurretAI`'s `startRotOrPitchSound` / `stopRotOrPitchSound`, for
+/// the client: folds this run's turn markers (recorded since `mark`) into
+/// one [`crate::fx_events::FxEvent::TurretSound`].
+fn turret_sound(list: &mut ObjectList, object: usize, slot: usize, mark: usize, hold: bool) {
+    use crate::fx_events::FxEvent;
+    let id = list.objects[object].id;
+    let events = &mut list.fx_events.0;
+    let mark = mark.min(events.len());
+    let turned = events[mark..].iter().any(
+        |e| matches!(e, FxEvent::TurretTurned { object: o, slot: s } if *o == id && *s == slot),
+    );
+    let mut i = mark;
+    while i < events.len() {
+        if matches!(events[i], FxEvent::TurretTurned { .. }) {
+            events.remove(i);
+        } else {
+            i += 1;
+        }
+    }
+    list.fx_events.push(FxEvent::TurretSound {
+        object: id,
+        slot,
+        turned,
+        hold,
+    });
 }
 
 /// A turret state's `StateReturnType`.
@@ -1124,6 +1159,10 @@ fn turn_towards_angle(
         *conditions &= !rotating;
     } else {
         *conditions |= rotating;
+        // `m_playRotSound = true`.
+        let id = list.objects[object].id;
+        list.fx_events
+            .push(crate::fx_events::FxEvent::TurretTurned { object: id, slot });
     }
     turret(list, object, module, slot).angle = angle;
     if angle != original {
@@ -1150,7 +1189,8 @@ fn turn_towards_pitch(
     let rate = data.pitch_rate * rate_modifier;
     let diff = normalize_angle(desired - t.pitch)?;
     let mut actual = t.pitch;
-    if diff.abs() < rate {
+    let turned = diff.abs() >= rate;
+    if !turned {
         actual = desired;
     } else if diff > 0.0 {
         actual += rate;
@@ -1158,7 +1198,14 @@ fn turn_towards_pitch(
         actual -= rate;
     }
     t.pitch = normalize_angle(actual)?;
-    Ok(t.pitch == desired)
+    let pitch = t.pitch;
+    if turned {
+        // `m_playPitchSound = true`.
+        let id = list.objects[object].id;
+        list.fx_events
+            .push(crate::fx_events::FxEvent::TurretTurned { object: id, slot });
+    }
+    Ok(pitch == desired)
 }
 
 /// `TurretAI::friend_checkForIdleMoodTarget`: the AI's mood target becomes

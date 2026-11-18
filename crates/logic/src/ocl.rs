@@ -1128,6 +1128,15 @@ fn do_stuff_to_obj(
             state.extra_bounciness = nugget.extra_bounciness;
             state.extra_friction = nugget.extra_friction;
             state.flags |= ALLOW_BOUNCE;
+            // `setBounceSound`: the physics' `m_bounceSound`, which is not
+            // saved and only the client plays.
+            if !nugget.bounce_sound.is_empty() {
+                let id = list.objects[object].id;
+                list.fx_events.push(crate::fx_events::FxEvent::BounceSound {
+                    object: id,
+                    event: nugget.bounce_sound.clone(),
+                });
+            }
             // If omitted from the INI, based on the intensity.
             let spin = if nugget.spin_rate >= 0.0 {
                 nugget.spin_rate

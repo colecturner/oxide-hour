@@ -3686,6 +3686,9 @@ fn add_to_tunnel(
         tunnels.contained.push(rider);
     }
     remove_obj_from_world(list, ctx, rider)?;
+    // `TunnelContain::onContaining` begins with `OpenContain::onContaining`:
+    // the container's `SoundEnter` (a tunnel's load sounds stay enabled).
+    open_contain_on_containing(list, ctx, container, true);
     set_disabled(list, rider, DISABLED_HELD, ctx);
     let team = list.objects[container].team;
     if let Some(cave) = cave_state_mut(list, container) {
@@ -3706,7 +3709,25 @@ fn add_to_tunnel(
     // `reference/ea-OpenContain.cpp:340-365`).
     handle_partition_cell_maintenance(list, ctx, rider);
     on_contained_by(list, ctx, container, rider, true);
+    // `doLoadSound`, after `onContainedBy`.
+    if let Some(module) = tunnel_contain_module(list, ctx, container) {
+        open_contain_load_sound(list, ctx, container, module, true, true);
+    }
     Ok(())
+}
+
+/// The container's `TunnelContain` or `CaveContain` module.
+fn tunnel_contain_module(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    container: usize,
+) -> Option<usize> {
+    (0..list.objects[container].modules.len()).find(|&module| {
+        matches!(
+            module_data(list, ctx, container, module),
+            Some(ModuleData::TunnelContain(_) | ModuleData::CaveContain(_))
+        )
+    })
 }
 
 /// `OpenContain::addToContain` of a `HealContain`: no transport state, so
@@ -4868,6 +4889,9 @@ fn tunnel_on_removing(
     container: usize,
     object: usize,
 ) -> io::Result<()> {
+    // `OpenContain::onRemoving`: the container's `SoundExit` and the
+    // rider's `SoundFallingFromPlane`.
+    open_contain_on_removing(list, ctx, container, object);
     // Object::clearDisabled acts on a type disabled at all (NEVER is 0).
     if list.objects[object].disabled_till_frame[DISABLED_HELD] != 0 {
         clear_disabled(list, object, DISABLED_HELD, ctx);
@@ -4877,6 +4901,10 @@ fn tunnel_on_removing(
     set_position(list, ctx, object, pos)?;
     let delay = ctx.things.templates[list.objects[object].template].occlusion_delay;
     list.objects[object].safe_occlusion_frame = ctx.frame.wrapping_add(delay);
+    // `doUnloadSound`, which ends `TunnelContain::onRemoving`.
+    if let Some(module) = tunnel_contain_module(list, ctx, container) {
+        open_contain_load_sound(list, ctx, container, module, false, true);
+    }
     let o = &mut list.objects[object];
     o.status &= !(OBJECT_STATUS_MASKED | OBJECT_STATUS_UNSELECTABLE);
     o.contained_by = None;

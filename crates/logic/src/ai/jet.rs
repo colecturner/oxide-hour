@@ -1340,6 +1340,7 @@ pub(super) fn on_exit(
                 }
                 list.objects[object].module_conditions &=
                     !crate::art::condition_bit("JETAFTERBURNER");
+                afterburner_sound(list, ctx, object, false);
             }
             if !needs_runway && landing {
                 let jet = jet_state_mut(list, object, module);
@@ -2124,8 +2125,13 @@ fn update_pause(
         pause.reset_timer = true;
     }
     let (when_takeoff, when_transfer) = (pause.when_takeoff, pause.when_transfer);
-    // `friend_enableAfterburners(true)` once; the sound is the client's.
-    list.objects[object].module_conditions |= crate::art::condition_bit("JETAFTERBURNER");
+    // `friend_enableAfterburners(true)` once (`m_afterburners`, which the
+    // condition being set already stands in for).
+    let bit = crate::art::condition_bit("JETAFTERBURNER");
+    if list.objects[object].module_conditions & bit == 0 {
+        list.objects[object].module_conditions |= bit;
+        afterburner_sound(list, ctx, object, true);
+    }
     if now >= when_transfer {
         if let Some(pp) = get_pp(list, ctx, list.objects[object].producer) {
             transfer_runway_reservation(list, ctx, pp, id)?;
@@ -2273,4 +2279,34 @@ fn update_reload(
     } else {
         Step::Continue
     })
+}
+
+/// `friend_enableAfterburners`'s sound, for the client: on, the template's
+/// `Afterburner` per-unit sound starts unless it plays; off, it stops.
+fn afterburner_sound(list: &mut ObjectList, ctx: &NewObjectContext<'_>, object: usize, on: bool) {
+    use crate::fx_events::{FxEvent, HeldSound};
+    let o = &list.objects[object];
+    let id = o.id;
+    let event = if on {
+        let Some(event) = ctx.things.templates[o.template]
+            .per_unit_sounds
+            .get(&b"Afterburner"[..])
+            .filter(|e| !e.is_empty())
+        else {
+            return;
+        };
+        FxEvent::HeldSoundStart {
+            holder: id,
+            slot: HeldSound::Afterburner,
+            event: event.clone(),
+            object: id,
+            unless_playing: true,
+        }
+    } else {
+        FxEvent::HeldSoundStop {
+            holder: id,
+            slot: HeldSound::Afterburner,
+        }
+    };
+    list.fx_events.push(event);
 }

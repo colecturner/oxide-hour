@@ -313,7 +313,7 @@ impl BodyAutoSystems {
 /// `TheDamageFXStore` from `Data\INI\DamageFX.ini`, keyed as the
 /// logic's data: the names through a copy of its name keys, the lists
 /// through its FX lists.
-fn load_damage_fxs(
+pub(crate) fn load_damage_fxs(
     fs: &mut FileSystem,
     ctx: &NewObjectContext<'_>,
 ) -> iron_dunes_data::damage_fx::DamageFxStore {
@@ -340,6 +340,48 @@ fn load_damage_fxs(
         });
     }
     store
+}
+
+/// `ActiveBody::doDamageFX` on the client: the same type again within its
+/// throttle time plays nothing; else the throttle (`m_lastDamageFXDone`,
+/// `m_nextDamageFXTime`) restarts and `DamageFX::doDamageFX` names the
+/// major or minor list (none for no damage) to play on the victim.
+/// `None` for an event other than [`FxEvent::DamageFx`].
+pub(crate) fn damage_fx_list(
+    store: &iron_dunes_data::damage_fx::DamageFxStore,
+    throttle: &mut HashMap<ObjectId, (usize, u32)>,
+    event: &FxEvent,
+    now: u32,
+) -> Option<iron_dunes_core::name_key::NameKey> {
+    let FxEvent::DamageFx {
+        object,
+        damage_fx,
+        damage_type,
+        amount,
+        source_veterancy,
+        ..
+    } = *event
+    else {
+        return None;
+    };
+    let d = store.damage_fxs.get(&damage_fx)?;
+    let throttle = throttle.entry(object).or_insert((usize::MAX, 0));
+    if throttle.0 == damage_type && throttle.1 > now {
+        return None;
+    }
+    let dfx = d
+        .dfx
+        .get(damage_type)
+        .and_then(|levels| levels.get(source_veterancy.unwrap_or(0)))?;
+    *throttle = (damage_type, now + dfx.throttle_time);
+    if amount == 0.0 {
+        return None;
+    }
+    if amount >= dfx.amount_for_major_fx {
+        dfx.major_fx
+    } else {
+        dfx.minor_fx
+    }
 }
 
 /// `ActiveBody::createParticleSystems`' `MAX_BONES`.
@@ -875,49 +917,11 @@ impl Effects {
                         }
                     }
                 }
-                FxEvent::DamageFx {
-                    object,
-                    damage_fx,
-                    damage_type,
-                    amount,
-                    source_veterancy,
-                    ..
-                } => {
-                    // `ActiveBody::doDamageFX`: the same type again within
-                    // its throttle time plays nothing; else the throttle
-                    // restarts and `DamageFX::doDamageFX` plays the major
-                    // or minor list (none for no damage) on the victim.
-                    let Some(d) = self
-                        .damage_fxs
-                        .as_ref()
-                        .and_then(|store| store.damage_fxs.get(damage_fx))
-                    else {
+                FxEvent::DamageFx { object, .. } => {
+                    let Some(store) = self.damage_fxs.as_ref() else {
                         continue;
                     };
-                    let now = ctx.frame;
-                    let throttle = self
-                        .damage_fx_throttle
-                        .entry(*object)
-                        .or_insert((usize::MAX, 0));
-                    if throttle.0 == *damage_type && throttle.1 > now {
-                        continue;
-                    }
-                    let Some(dfx) = d
-                        .dfx
-                        .get(*damage_type)
-                        .and_then(|levels| levels.get(source_veterancy.unwrap_or(0)))
-                    else {
-                        continue;
-                    };
-                    *throttle = (*damage_type, now + dfx.throttle_time);
-                    if *amount == 0.0 {
-                        continue;
-                    }
-                    let fx = if *amount >= dfx.amount_for_major_fx {
-                        dfx.major_fx
-                    } else {
-                        dfx.minor_fx
-                    };
+                    let fx = damage_fx_list(store, &mut self.damage_fx_throttle, event, ctx.frame);
                     let (Some(fx), Some(index)) = (fx, list.find(*object)) else {
                         continue;
                     };

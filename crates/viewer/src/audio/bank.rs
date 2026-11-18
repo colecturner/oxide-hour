@@ -191,6 +191,12 @@ pub struct Bank {
 }
 
 impl Bank {
+    /// The game's file system, for the client data audio reads besides
+    /// its own INIs (`DamageFX`).
+    pub fn file_system(&mut self) -> &mut FileSystem {
+        &mut self.fs
+    }
+
     /// Loads the audio INIs from `fs`, which the bank keeps for reading
     /// sound files.
     pub fn load(mut fs: FileSystem) -> Self {

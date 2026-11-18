@@ -196,7 +196,13 @@ pub struct AudioEngine {
     next_handle: u64,
     /// `FiringTracker::m_audioHandle` per object.
     fire_loops: HashMap<ObjectId, u64>,
+    /// `TurretAI::m_turretRotOrPitchSound`'s handle per turret.
+    turret_loops: HashMap<(ObjectId, usize), u64>,
+    /// The logic modules' held sound handles.
+    held: HashMap<(ObjectId, iron_dunes_logic::fx_events::HeldSound), u64>,
     ambients: HashMap<ObjectId, Ambient>,
+    /// `TheDamageFXStore`, read on the first frame.
+    damage_fxs: Option<iron_dunes_data::damage_fx::DamageFxStore>,
     music: Option<Music>,
     /// `m_fadingAudio`: the music fading out, its gain and the frames
     /// it has faded.
@@ -243,7 +249,10 @@ impl AudioEngine {
             listener: Listener::default(),
             next_handle: 0,
             fire_loops: HashMap::new(),
+            turret_loops: HashMap::new(),
+            held: HashMap::new(),
             ambients: HashMap::new(),
+            damage_fxs: None,
             music: None,
             fading: Vec::new(),
             local: None,
@@ -675,7 +684,13 @@ impl AudioEngine {
         if std::env::var_os("IRON_DUNES_AUDIO_EVENTS").is_some() {
             self.trace_frame = Some(ctx.frame);
         }
-        let mut sounds = self.tracker.observe(list, ctx, audible);
+        if self.damage_fxs.is_none() {
+            let store = crate::effects::load_damage_fxs(self.bank.file_system(), ctx);
+            self.damage_fxs = Some(store);
+        }
+        let mut sounds = self
+            .tracker
+            .observe(list, ctx, self.damage_fxs.as_ref(), audible);
         if let Some(local) = self.local {
             self.view = Some(filter::View::from_logic(local, list, ctx));
             let misc = &self.bank.events.misc;
@@ -712,6 +727,7 @@ impl AudioEngine {
             .map(|&i| (list.objects[i].id, list.objects[i].position))
             .collect();
         self.with_mixers(|m| m.follow(&|id| positions.get(&id).copied()));
+        let mut started = 0;
         for id in sounds.fire_loops_ended.iter().chain(&sounds.gone) {
             if let Some(handle) = self.fire_loops.remove(id) {
                 self.stop(handle);
@@ -721,8 +737,70 @@ impl AudioEngine {
             if let Some(a) = self.ambients.remove(id) {
                 self.stop(a.handle);
             }
+            let turrets: Vec<_> = self
+                .turret_loops
+                .keys()
+                .filter(|(owner, _)| owner == id)
+                .copied()
+                .collect();
+            for key in turrets {
+                if let Some(handle) = self.turret_loops.remove(&key) {
+                    self.stop(handle);
+                }
+            }
+            // A dead dozer's or jet's module goes with its sound handle;
+            // the sound itself plays on until it ends or its object goes.
+            self.held.retain(|(holder, _), _| holder != id);
         }
-        let mut started = 0;
+        for h in &sounds.held {
+            let key = (h.holder, h.slot);
+            let handle = self.held.get(&key).copied().unwrap_or(0);
+            let playing = handle != 0 && self.is_playing(handle);
+            match &h.start {
+                Some((event, object, at, unless_playing)) => {
+                    if *unless_playing && playing {
+                        continue;
+                    }
+                    let handle = self.play_event_on(event, Some(*at), Some(*object));
+                    self.held.insert(key, handle);
+                }
+                None => {
+                    if playing {
+                        self.stop(handle);
+                    }
+                    self.held.remove(&key);
+                }
+            }
+        }
+        for &(field, object, at, only_for) in &sounds.misc {
+            if only_for.is_some() && self.local.is_some() && only_for != self.local {
+                continue;
+            }
+            let Some(event) = self.bank.events.misc.sound(field).map(<[u8]>::to_vec) else {
+                continue;
+            };
+            if !event.is_empty() && self.play_event_on(&event, Some(at), Some(object)) != 0 {
+                started += 1;
+            }
+        }
+        for t in &sounds.turret_loops {
+            let key = (t.owner, t.slot);
+            let handle = self.turret_loops.get(&key).copied().unwrap_or(0);
+            let playing = handle != 0 && self.is_playing(handle);
+            if t.start {
+                // `startRotOrPitchSound`: unless it plays.
+                if !playing {
+                    if let Some(event) = &t.event {
+                        let handle = self.play_event_on(event, Some(t.at), Some(t.owner));
+                        self.turret_loops.insert(key, handle);
+                    }
+                }
+            } else if playing {
+                // `stopRotOrPitchSound`.
+                self.stop(handle);
+                self.turret_loops.remove(&key);
+            }
+        }
         for t in &sounds.triggers {
             match t.kind {
                 events::Kind::OneShot => {
