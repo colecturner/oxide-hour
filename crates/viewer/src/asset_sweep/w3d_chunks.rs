@@ -22,7 +22,7 @@ use std::collections::BTreeMap;
 
 /// The chunks a file can hold that retail reads and the port drops, by
 /// their parent: `(parent, id, name)`.
-const DROPPED: [(&str, u32, &str); 19] = [
+const DROPPED: [(&str, u32, &str); 18] = [
     ("top", 0x300, "W3D_CHUNK_HMODEL"),
     ("top", 0x400, "W3D_CHUNK_LODMODEL"),
     ("top", 0x420, "W3D_CHUNK_COLLECTION"),
@@ -38,7 +38,6 @@ const DROPPED: [(&str, u32, &str); 19] = [
     ("mesh", 0x25, "W3D_CHUNK_PRELIT_LIGHTMAP_MULTI_PASS"),
     ("mesh", 0x26, "W3D_CHUNK_PRELIT_LIGHTMAP_MULTI_TEXTURE"),
     ("mesh", 0x58, "W3D_CHUNK_DEFORM"),
-    ("texture", 0x33, "W3D_CHUNK_TEXTURE_INFO"),
     ("pass", 0x3c, "W3D_CHUNK_DIG"),
     ("pass", 0x3e, "W3D_CHUNK_SCG"),
     ("stage", 0x4b, "W3D_CHUNK_PER_FACE_TEXCOORD_IDS"),
@@ -69,10 +68,11 @@ const MAPPERS: [&str; 21] = [
     "GRID_WS_ENVIRONMENT",
 ];
 
-/// The stage 0 mappers the drawing makes coordinates with
-/// (`crate::models::Mapping`, and `crate::models::UvScroll`'s linear
-/// offset, which stage 1 has too); the others draw the mesh's own.
-const DRAWN_STAGE0: [u32; 4] = [0, 1, 2, 4];
+/// The mappers the drawing makes coordinates with, at either stage
+/// (`crate::models::Mapping` and `crate::models::StageMapper`: UV, the
+/// two environment mappers, linear offset, grid and edge); the others
+/// draw the mesh's own.
+const DRAWN: [u32; 6] = [0, 1, 2, 4, 7, 17];
 
 /// The chunks under `data`: `(id, contents)`, stopping at one that runs
 /// past the end.
@@ -168,8 +168,7 @@ pub fn sweep(fs: &mut FileSystem) -> std::io::Result<Vec<Finding>> {
     }
     for (&(parent, id), (count, first)) in &seen {
         let drawn = match parent {
-            "stage0 mapper" => DRAWN_STAGE0.contains(&id),
-            "stage1 mapper" => id == 0 || id == 4,
+            "stage0 mapper" | "stage1 mapper" => DRAWN.contains(&id),
             _ => true,
         };
         if !drawn {

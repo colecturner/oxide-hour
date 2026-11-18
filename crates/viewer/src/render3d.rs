@@ -4,7 +4,8 @@
 //! `W3DView` sets it up.
 
 use crate::models::{
-    Blend, House, Mapping, Model, ModelInstance, Rows, TextureData, UvScroll, MODEL_VERTEX_FLOATS,
+    Blend, House, Mapping, Model, ModelInstance, Rows, StageMapper, TextureData, TextureFilter,
+    MODEL_VERTEX_FLOATS,
 };
 use crate::particles::{Shader as ParticleShader, Sprite};
 use crate::terrain3d::{Atlas, Mesh, NoiseTexture, NO_TILE, VERTEX_BYTES};
@@ -315,12 +316,14 @@ struct ModelGlobals {
 };
 struct PartParams {
     // alpha test (1), house mode (0 none, 1 material, 2 texture alpha),
-    // stage 0 mapping (0 uv, 1 environment, 2 cheap environment), decal
+    // stage 0 mapping (0 uv, 1 environment, 2 cheap environment, 3 edge,
+    // 4 edge with UseReflect), decal
     // (1: the texture alone, GRADIENT_DISABLE).
     mode: vec4<f32>,
     // The emissive colour, then 1 for an additive part.
     emissive: vec4<f32>,
-    // The second stage's `DETAILCOLOR_*` and `DETAILALPHA_*` (0: none).
+    // The second stage's `DETAILCOLOR_*` and `DETAILALPHA_*` (0: none),
+    // then its mapping (as mode.z), unused.
     detail: vec4<f32>,
     // Each stage's texture matrix (a linear offset mapper's): the
     // coordinates' scale, then their offset.
@@ -336,6 +339,7 @@ struct PartParams {
 @group(1) @binding(1) var part_sampler: sampler;
 @group(1) @binding(2) var<uniform> part: PartParams;
 @group(1) @binding(3) var detail_texture: texture_2d<f32>;
+@group(1) @binding(4) var detail_sampler: sampler;
 
 struct ModelOut {
     @builtin(position) clip: vec4<f32>,
@@ -351,6 +355,29 @@ struct ModelOut {
     @location(9) @interpolate(flat) sources: u32,
     @location(10) @interpolate(flat) tint: vec3<f32>,
 };
+
+// A stage's coordinates: the mesh's through the stage's texture matrix
+// (`m`: scale, then offset), or the mapper's camera space vector, the
+// reflection vector (D3DTSS_TCI_CAMERASPACEREFLECTIONVECTOR: environment,
+// edge with UseReflect) or the normal (D3DTSS_TCI_CAMERASPACENORMAL).
+// The environment mappers take its x and y scaled by a half and moved by
+// a half; the edge mapper its z (towards the eye) the same way, with v
+// its running offset.
+fn stage_uv(kind: f32, uv: vec2<f32>, m: vec4<f32>, normal: vec3<f32>, world: vec3<f32>) -> vec2<f32> {
+    if (kind < 0.5) {
+        return uv * m.xy + m.zw;
+    }
+    let n = normalize(normal);
+    var d = n;
+    if (kind < 1.5 || kind > 3.5) {
+        d = reflect(normalize(world - g.eye.xyz), n);
+    }
+    if (kind < 2.5) {
+        return vec2<f32>(dot(d, g.right.xyz), dot(d, g.up.xyz)) * 0.5 + vec2<f32>(0.5);
+    }
+    let back = cross(g.right.xyz, g.up.xyz);
+    return vec2<f32>(dot(d, back) * m.x + m.z, m.w);
+}
 
 @vertex
 fn model_vs(
@@ -378,24 +405,12 @@ fn model_vs(
     out.clip = g.view_proj * vec4<f32>(world, 1.0);
     out.colour = colour;
     out.normal = vec3<f32>(dot(r0.xyz, normal), dot(r1.xyz, normal), dot(r2.xyz, normal));
-    out.uv = uv * part.uv0.xy + part.uv0.zw;
-    if (part.mode.z > 0.5) {
-        // The mappers' texture matrix: camera space x and y scaled by a
-        // half and moved by a half, of the reflection vector
-        // (D3DTSS_TCI_CAMERASPACEREFLECTIONVECTOR) or of the normal
-        // (D3DTSS_TCI_CAMERASPACENORMAL).
-        let n = normalize(out.normal);
-        var d = n;
-        if (part.mode.z < 1.5) {
-            d = reflect(normalize(world - g.eye.xyz), n);
-        }
-        out.uv = vec2<f32>(dot(d, g.right.xyz), dot(d, g.up.xyz)) * 0.5 + vec2<f32>(0.5);
-    }
+    out.uv = stage_uv(part.mode.z, uv, part.uv0, out.normal, world);
     out.house = house;
     out.world = world;
     out.opacity = opacity;
     out.heat = heat;
-    out.detail_uv = detail_uv * part.uv1.xy + part.uv1.zw;
+    out.detail_uv = stage_uv(part.detail.z, detail_uv, part.uv1, out.normal, world);
     out.ambient = ambient;
     out.sources = u32(sources + 0.5);
     out.tint = tint;
@@ -456,7 +471,7 @@ fn detail_alpha(f: f32, c: f32, d: f32) -> f32 {
 @fragment
 fn model_fs(v: ModelOut) -> @location(0) vec4<f32> {
     var t = textureSample(part_texture, part_sampler, v.uv);
-    let d = textureSample(detail_texture, part_sampler, v.detail_uv);
+    let d = textureSample(detail_texture, detail_sampler, v.detail_uv);
     // The diffuse and ambient colours (`D3DRS_*MATERIALSOURCE`): a
     // house colour mesh's recoloured materials give the house colour
     // (`Recolor_Vertex_Material`) where the material is the source.
@@ -734,7 +749,7 @@ struct GpuPart {
     /// Its `PartParams`, whose texture matrices a scrolling part
     /// rewrites each draw.
     params: wgpu::Buffer,
-    scroll: [Option<UvScroll>; 2],
+    scroll: [Option<StageMapper>; 2],
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
     index_count: u32,
@@ -845,6 +860,8 @@ pub struct Renderer {
     bone_capacity: u64,
     part_layout: wgpu::BindGroupLayout,
     model_sampler: wgpu::Sampler,
+    /// The models' samplers for textures a texture info filters.
+    model_samplers: std::collections::HashMap<TextureFilter, wgpu::Sampler>,
     white: wgpu::TextureView,
     /// Opaque and alpha-tested, alpha-blended, additive.
     /// Culled, then two-sided.
@@ -1490,6 +1507,12 @@ impl Renderer {
                     },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
             ],
         });
         let model_globals = device.create_buffer(&wgpu::BufferDescriptor {
@@ -2061,6 +2084,7 @@ impl Renderer {
             bone_capacity,
             part_layout,
             model_sampler,
+            model_samplers: std::collections::HashMap::new(),
             white,
             model_pipelines,
             textures: Vec::new(),
@@ -2979,6 +3003,41 @@ impl Renderer {
         self.textures[id] = Some(texture.create_view(&wgpu::TextureViewDescriptor::default()));
     }
 
+    /// The models' sampler for a texture's filter: repeating unless a
+    /// texture info clamps it, and with `W3DTEXTURE_NO_LOD` only the top
+    /// level (mip filter `FILTER_TYPE_NONE`).
+    fn model_sampler(&mut self, filter: TextureFilter) -> wgpu::Sampler {
+        if filter == TextureFilter::default() {
+            return self.model_sampler.clone();
+        }
+        let device = &self.device;
+        self.model_samplers
+            .entry(filter)
+            .or_insert_with(|| {
+                let mode = |clamp| {
+                    if clamp {
+                        wgpu::AddressMode::ClampToEdge
+                    } else {
+                        wgpu::AddressMode::Repeat
+                    }
+                };
+                device.create_sampler(&wgpu::SamplerDescriptor {
+                    label: Some("models (texture info)"),
+                    address_mode_u: mode(filter.clamp_u),
+                    address_mode_v: mode(filter.clamp_v),
+                    mag_filter: wgpu::FilterMode::Linear,
+                    min_filter: wgpu::FilterMode::Linear,
+                    // Anisotropy needs linear filters; the top level alone
+                    // is a level of detail clamped to 0.
+                    mipmap_filter: wgpu::FilterMode::Linear,
+                    lod_max_clamp: if filter.mips { 32.0 } else { 0.0 },
+                    anisotropy_clamp: 8,
+                    ..Default::default()
+                })
+            })
+            .clone()
+    }
+
     /// Uploads a model's parts; its textures go first.
     pub fn add_model(&mut self, id: u32, model: &Model) {
         self.scrolling.retain(|&(m, _)| m != id);
@@ -2994,11 +3053,7 @@ impl Renderer {
                     House::Material => 1.0,
                     House::TextureAlpha => 2.0,
                 },
-                match part.mapping {
-                    Mapping::Uv => 0.0,
-                    Mapping::Environment => 1.0,
-                    Mapping::CheapEnvironment => 2.0,
-                },
+                mapping_code(part.mapping),
                 f32::from(u8::from(part.decal)),
                 part.emissive[0],
                 part.emissive[1],
@@ -3006,7 +3061,7 @@ impl Renderer {
                 f32::from(u8::from(part.blend == Blend::Additive)),
                 part.detail.map_or(0.0, |d| f32::from(d.color)),
                 part.detail.map_or(0.0, |d| f32::from(d.alpha)),
-                0.0,
+                mapping_code(part.detail_mapping),
                 0.0,
             ]
             .into_iter()
@@ -3019,6 +3074,7 @@ impl Renderer {
                 &params,
                 wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             );
+            let [main_sampler, detail_sampler] = part.filters.map(|f| self.model_sampler(f));
             let view = part
                 .texture
                 .and_then(|t| self.textures.get(t as usize))
@@ -3039,7 +3095,7 @@ impl Renderer {
                     },
                     wgpu::BindGroupEntry {
                         binding: 1,
-                        resource: wgpu::BindingResource::Sampler(&self.model_sampler),
+                        resource: wgpu::BindingResource::Sampler(&main_sampler),
                     },
                     wgpu::BindGroupEntry {
                         binding: 2,
@@ -3048,6 +3104,10 @@ impl Renderer {
                     wgpu::BindGroupEntry {
                         binding: 3,
                         resource: wgpu::BindingResource::TextureView(detail_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: wgpu::BindingResource::Sampler(&detail_sampler),
                     },
                 ],
             });
@@ -3706,7 +3766,18 @@ pub fn perspective(horizontal_fov: f32, aspect: f32, near: f32, far: f32) -> [f3
 
 /// A part's two texture matrices (scale, then offset) at `ms` of sync
 /// time: identity for a stage with no linear offset mapper.
-fn uv_matrices(scroll: &[Option<UvScroll>; 2], ms: f64) -> [f32; 8] {
+/// The model shader's code for a stage's coordinate source.
+fn mapping_code(mapping: Mapping) -> f32 {
+    match mapping {
+        Mapping::Uv => 0.0,
+        Mapping::Environment => 1.0,
+        Mapping::CheapEnvironment => 2.0,
+        Mapping::Edge { reflect: false } => 3.0,
+        Mapping::Edge { reflect: true } => 4.0,
+    }
+}
+
+fn uv_matrices(scroll: &[Option<StageMapper>; 2], ms: f64) -> [f32; 8] {
     let [a, b] = scroll.map(|s| s.map_or([1.0, 1.0, 0.0, 0.0], |s| s.at(ms)));
     [a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3]]
 }

@@ -38,6 +38,7 @@ pub const W3D_CHUNK_VERTEX_MAPPER_ARGS1: u32 = 0x2f;
 pub const W3D_CHUNK_TEXTURES: u32 = 0x30;
 pub const W3D_CHUNK_TEXTURE: u32 = 0x31;
 pub const W3D_CHUNK_TEXTURE_NAME: u32 = 0x32;
+pub const W3D_CHUNK_TEXTURE_INFO: u32 = 0x33;
 pub const W3D_CHUNK_MATERIAL_PASS: u32 = 0x38;
 pub const W3D_CHUNK_VERTEX_MATERIAL_IDS: u32 = 0x39;
 pub const W3D_CHUNK_SHADER_IDS: u32 = 0x3a;
@@ -261,6 +262,10 @@ pub struct RenderMesh {
     pub shaders: Vec<Shader>,
     /// Texture file names, as the mesh names them.
     pub textures: Vec<Vec<u8>>,
+    /// Each texture's `W3dTextureInfoStruct::Attributes`
+    /// (`W3DTEXTURE_*`), when it has a `W3D_CHUNK_TEXTURE_INFO`; the
+    /// animation fields after them are read by nothing in WW3D2.
+    pub texture_infos: Vec<Option<u16>>,
     pub passes: Vec<MaterialPass>,
     /// The pre-pass `W3D_CHUNK_TEXCOORDS`, as stored; empty without.
     pub texcoords: Vec<[f32; 2]>,
@@ -364,7 +369,9 @@ fn read_shaders(data: &[u8]) -> io::Result<Vec<Shader>> {
     Ok(out)
 }
 
-fn read_textures(data: &[u8]) -> io::Result<Vec<Vec<u8>>> {
+/// Each texture's name and, as `Load_Texture` reads them, the attributes
+/// of its texture info.
+fn read_textures(data: &[u8]) -> io::Result<Vec<(Vec<u8>, Option<u16>)>> {
     let mut out = Vec::new();
     for chunk in chunks(data) {
         let chunk = chunk?;
@@ -372,13 +379,20 @@ fn read_textures(data: &[u8]) -> io::Result<Vec<Vec<u8>>> {
             continue;
         }
         let mut name = Vec::new();
+        let mut info = None;
         for sub in chunks(chunk.data) {
             let sub = sub?;
-            if sub.id == W3D_CHUNK_TEXTURE_NAME {
-                name = string(sub.data);
+            match sub.id {
+                W3D_CHUNK_TEXTURE_NAME => name = string(sub.data),
+                W3D_CHUNK_TEXTURE_INFO => {
+                    if let Some(a) = sub.data.get(0..2) {
+                        info = Some(u16::from_le_bytes([a[0], a[1]]));
+                    }
+                }
+                _ => {}
             }
         }
-        out.push(name);
+        out.push((name, info));
     }
     Ok(out)
 }
@@ -523,7 +537,10 @@ pub fn read_render_mesh(data: &[u8]) -> io::Result<Option<RenderMesh>> {
                     }
                 }
             }
-            W3D_CHUNK_TEXTURES => mesh.textures = read_textures(chunk.data)?,
+            W3D_CHUNK_TEXTURES => {
+                (mesh.textures, mesh.texture_infos) =
+                    read_textures(chunk.data)?.into_iter().unzip();
+            }
             W3D_CHUNK_MATERIAL_PASS => mesh.passes.push(read_pass(chunk.data)?),
             _ => {}
         }
@@ -928,9 +945,16 @@ mod tests {
         shader[7] = 2;
         shader[12] = 1;
         body.extend(chunk(W3D_CHUNK_SHADERS, &shader, false));
+        // Clamped on U, no LOD; an animation of 4 frames at 15 a second.
+        let mut tex_info = vec![0x0c, 0, 0, 0, 4, 0, 0, 0];
+        tex_info.extend(15f32.to_le_bytes());
         let tex = chunk(
             W3D_CHUNK_TEXTURE,
-            &chunk(W3D_CHUNK_TEXTURE_NAME, b"AVTank.tga\0", false),
+            &[
+                chunk(W3D_CHUNK_TEXTURE_NAME, b"AVTank.tga\0", false),
+                chunk(W3D_CHUNK_TEXTURE_INFO, &tex_info, false),
+            ]
+            .concat(),
             true,
         );
         body.extend(chunk(W3D_CHUNK_TEXTURES, &tex, true));
@@ -975,6 +999,7 @@ mod tests {
         assert_eq!(m.shaders[0].src_blend, 2);
         assert_eq!(m.shaders[0].alpha_test, 1);
         assert_eq!(m.textures, vec![b"AVTank.tga".to_vec()]);
+        assert_eq!(m.texture_infos, vec![Some(0x0c)]);
         let pass = &m.passes[0];
         assert_eq!(pass.vertex_material_for(2), Some(0));
         assert_eq!(pass.shader_for(0), Some(0));

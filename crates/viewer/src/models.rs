@@ -93,16 +93,236 @@ pub enum Mapping {
     Environment,
     /// `ClassicEnvironmentMapperClass`: the camera space normal, so.
     CheapEnvironment,
+    /// `EdgeMapperClass`: u is half the camera space normal's (or with
+    /// `UseReflect`, the reflection vector's) z plus a half, v the
+    /// mapper's running `VOffset` ([`EdgeMapper`]).
+    Edge { reflect: bool },
 }
 
-/// The stage 0 mapper of a vertex material's attributes
-/// (`W3DVERTMAT_STAGE0_MAPPING_MASK`); the mappers not drawn yet keep the
-/// mesh's coordinates.
-pub fn mapping_of(attributes: u32) -> Mapping {
-    match attributes & 0x00FF_0000 {
-        0x0001_0000 => Mapping::Environment,
-        0x0002_0000 => Mapping::CheapEnvironment,
+/// `W3DVERTMAT_STAGE*_MAPPING_EDGE`.
+const MAPPING_EDGE: u32 = 17;
+/// `W3DVERTMAT_STAGE*_MAPPING_GRID`.
+const MAPPING_GRID: u32 = 7;
+
+/// A stage's mapper (`Init_From_Material3`'s switches on
+/// `W3DVERTMAT_STAGE0_MAPPING_MASK` and stage 1's) as far as it picks the
+/// coordinates' source, with the stage's mapper arguments; the mappers
+/// not drawn yet keep the mesh's coordinates.
+pub fn stage_mapping(attributes: u32, args: &[u8], stage: usize) -> Mapping {
+    let shift = if stage == 0 { 16 } else { 8 };
+    match (attributes >> shift) & 0xff {
+        1 => Mapping::Environment,
+        2 => Mapping::CheapEnvironment,
+        MAPPING_EDGE => Mapping::Edge {
+            reflect: ini_bool(args, "UseReflect", false),
+        },
         _ => Mapping::Uv,
+    }
+}
+
+/// A texture stage's animated mapper: the texture matrix it computes
+/// from the sync time.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum StageMapper {
+    Linear(UvScroll),
+    Grid(GridMapper),
+    Edge(EdgeMapper),
+}
+
+impl StageMapper {
+    /// The stage's mapper when it is one that moves with time.
+    pub fn of(attributes: u32, args: &[u8], stage: usize) -> Option<Self> {
+        let shift = if stage == 0 { 16 } else { 8 };
+        match (attributes >> shift) & 0xff {
+            MAPPING_GRID => Some(Self::Grid(GridMapper::of(args))),
+            MAPPING_EDGE => Some(Self::Edge(EdgeMapper::of(args))),
+            _ => UvScroll::of(attributes, args, stage).map(Self::Linear),
+        }
+    }
+
+    /// The texture matrix's scale and offset after `ms` of sync time (an
+    /// edge mapper's: the z scale, 0, the u offset, then v).
+    pub fn at(&self, ms: f64) -> [f32; 4] {
+        match self {
+            Self::Linear(s) => s.at(ms),
+            Self::Grid(g) => g.at(ms),
+            Self::Edge(e) => e.at(ms),
+        }
+    }
+}
+
+/// `GridTextureMapperClass`: a texture of `2^Log2Width` square cells
+/// played as frames, `FPS` a second, by moving the coordinates (the mesh
+/// maps one cell) to the current frame's cell.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GridMapper {
+    /// `MSPerFrame`: `(unsigned int)(1000 / |fps|)`, 1 when still.
+    pub ms_per_frame: u32,
+    /// `Sign`: 1 forwards, -1 backwards, 0 still (`FPS=0`).
+    pub sign: i32,
+    pub log2_width: u32,
+    /// `LastFrame`: `Last`, or every cell when 0.
+    pub last_frame: u32,
+    /// `Offset % LastFrame`, the first frame (counted from the end when
+    /// backwards).
+    pub offset: u32,
+}
+
+impl GridMapper {
+    /// `GridTextureMapperClass(const INIClass &, ...)` and `initialize`.
+    pub fn of(args: &[u8]) -> Self {
+        let fps = ini_value(args, "FPS").map_or(1.0, atof);
+        let log2_width = ini_int(args, "Log2Width", 1) as u32;
+        let width = 1u32.wrapping_shl(log2_width);
+        let mut last_frame = ini_int(args, "Last", 0) as u32;
+        if last_frame == 0 {
+            last_frame = width.wrapping_mul(width);
+        }
+        let offset = (ini_int(args, "Offset", 0) as u32)
+            .checked_rem(last_frame)
+            .unwrap_or(0);
+        let (sign, ms_per_frame) = if fps == 0.0 {
+            (0, 1)
+        } else {
+            (
+                if fps < 0.0 { -1 } else { 1 },
+                ((1000.0 / fps.abs()) as u32).max(1),
+            )
+        };
+        Self {
+            ms_per_frame,
+            sign,
+            log2_width,
+            last_frame,
+            offset,
+        }
+    }
+
+    /// The frame after `ms`: `update_temporal_state` run on from the
+    /// first frame, whole frames of `MSPerFrame` at a time.
+    pub fn frame(&self, ms: f64) -> u32 {
+        let last = i64::from(self.last_frame.max(1));
+        let start = if self.sign >= 0 {
+            i64::from(self.offset)
+        } else {
+            last - 1 - i64::from(self.offset)
+        };
+        let steps = (ms.max(0.0) as u64 / u64::from(self.ms_per_frame)) as i64;
+        (start + steps.wrapping_mul(i64::from(self.sign))).rem_euclid(last) as u32
+    }
+
+    /// `calculate_uv_offset` of the frame: its cell's column and row
+    /// over the grid's width.
+    pub fn at(&self, ms: f64) -> [f32; 4] {
+        let frame = self.frame(ms);
+        let row_mask = !(u32::MAX.wrapping_shl(self.log2_width));
+        let col_mask = row_mask.wrapping_shl(self.log2_width);
+        let x = frame & row_mask;
+        let y = (frame & col_mask).wrapping_shr(self.log2_width);
+        let oo = 1.0 / 1u32.wrapping_shl(self.log2_width) as f32;
+        [1.0, 1.0, x as f32 * oo, y as f32 * oo]
+    }
+}
+
+/// `EdgeMapperClass`'s arguments: `VPerSec` and `VStart` (`UseReflect`
+/// is in [`Mapping::Edge`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EdgeMapper {
+    pub v_per_sec: f32,
+    pub v_start: f32,
+}
+
+impl EdgeMapper {
+    pub fn of(args: &[u8]) -> Self {
+        Self {
+            v_per_sec: ini_value(args, "VPerSec").map_or(0.0, atof),
+            v_start: ini_value(args, "VStart").map_or(0.0, atof),
+        }
+    }
+
+    /// `Calculate_Texture_Matrix`: `VOffset` runs on at `VPerSec` and
+    /// keeps its fraction; u is half of z plus a half.
+    pub fn at(&self, ms: f64) -> [f32; 4] {
+        let v = f64::from(self.v_start) + ms * 0.001 * f64::from(self.v_per_sec);
+        [0.5, 0.0, 0.5, (v - v.floor()) as f32]
+    }
+}
+
+/// How a texture is sampled (`TextureFilterClass`), as the meshes'
+/// `W3D_CHUNK_TEXTURE_INFO` last set it: `Load_Texture` sets the shared
+/// texture's U and V address modes from `W3DTEXTURE_CLAMP_U` and `_V`,
+/// and turns its mip mapping off for `W3DTEXTURE_NO_LOD`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TextureFilter {
+    pub clamp_u: bool,
+    pub clamp_v: bool,
+    /// Mip mapping on (`FILTER_TYPE_DEFAULT`) or off (`FILTER_TYPE_NONE`).
+    pub mips: bool,
+}
+
+impl Default for TextureFilter {
+    fn default() -> Self {
+        Self {
+            clamp_u: false,
+            clamp_v: false,
+            mips: true,
+        }
+    }
+}
+
+/// `W3DTEXTURE_NO_LOD`, `_CLAMP_U`, `_CLAMP_V` and `_MIP_LEVELS_MASK`.
+const W3DTEXTURE_NO_LOD: u16 = 0x0004;
+const W3DTEXTURE_CLAMP_U: u16 = 0x0008;
+const W3DTEXTURE_CLAMP_V: u16 = 0x0010;
+const W3DTEXTURE_MIP_LEVELS_MASK: u16 = 0x00c0;
+
+/// The mip levels `Load_Texture` asks a new texture for: 1 without LOD,
+/// else `W3DTEXTURE_MIP_LEVELS_*` (None: all of them).
+pub fn texture_info_levels(attributes: u16) -> Option<usize> {
+    if attributes & W3DTEXTURE_NO_LOD != 0 {
+        return Some(1);
+    }
+    match attributes & W3DTEXTURE_MIP_LEVELS_MASK {
+        0x0040 => Some(2),
+        0x0080 => Some(3),
+        0x00c0 => Some(4),
+        _ => None,
+    }
+}
+
+/// `INIClass::Get_Bool`: the value's first letter, `Y`, `T` or `1` true
+/// and `N`, `F` or `0` false, else the default.
+fn ini_bool(args: &[u8], key: &str, default: bool) -> bool {
+    match ini_value(args, key)
+        .and_then(|v| v.first())
+        .map(u8::to_ascii_uppercase)
+    {
+        Some(b'Y' | b'T' | b'1') => true,
+        Some(b'N' | b'F' | b'0') => false,
+        _ => default,
+    }
+}
+
+/// `INIClass::Get_Int`: `atoi` of the value, else the default.
+fn ini_int(args: &[u8], key: &str, default: i32) -> i32 {
+    let Some(v) = ini_value(args, key) else {
+        return default;
+    };
+    let (neg, digits) = match v.first() {
+        Some(b'-') => (true, &v[1..]),
+        Some(b'+') => (false, &v[1..]),
+        _ => (false, v),
+    };
+    let n = digits
+        .iter()
+        .take_while(|b| b.is_ascii_digit())
+        .fold(0i32, |n, &b| {
+            n.wrapping_mul(10).wrapping_add(i32::from(b - b'0'))
+        });
+    if neg {
+        n.wrapping_neg()
+    } else {
+        n
     }
 }
 
@@ -319,8 +539,12 @@ pub struct Part {
     pub detail: Option<Detail>,
     /// `W3D_MESH_FLAG_TWO_SIDED`: `Disable_Backface_Culling`.
     pub two_sided: bool,
-    /// Each texture stage's linear offset mapper.
-    pub scroll: [Option<UvScroll>; 2],
+    /// Each texture stage's mapper that moves with time.
+    pub scroll: [Option<StageMapper>; 2],
+    /// The second stage's coordinate source.
+    pub detail_mapping: Mapping,
+    /// How the texture and the detail texture are sampled.
+    pub filters: [TextureFilter; 2],
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -736,6 +960,8 @@ pub struct ModelLibrary {
     texture_count: u32,
     /// Each texture's width and height.
     texture_sizes: HashMap<u32, (u32, u32)>,
+    /// The textures whose filter a texture info set ([`TextureFilter`]).
+    texture_filters: HashMap<u32, TextureFilter>,
     /// Each template's draw modules.
     templates: HashMap<usize, Vec<DrawModule>>,
     pub new_models: Vec<(u32, Model)>,
@@ -828,6 +1054,7 @@ impl ModelLibrary {
             textures: HashMap::new(),
             texture_count: 0,
             texture_sizes: HashMap::new(),
+            texture_filters: HashMap::new(),
             templates: HashMap::new(),
             new_models: Vec::new(),
             new_textures: Vec::new(),
@@ -912,6 +1139,43 @@ impl ModelLibrary {
     /// `.dds` of the name tried before the name itself, as the texture
     /// loader does.
     pub fn texture(&mut self, fs: &mut FileSystem, name: &[u8]) -> Option<u32> {
+        self.texture_with_levels(fs, name, None)
+    }
+
+    /// A texture's sampling, as the texture infos loaded so far left it.
+    pub fn filter(&self, id: u32) -> TextureFilter {
+        self.texture_filters.get(&id).copied().unwrap_or_default()
+    }
+
+    /// `Load_Texture` of a texture with a `W3dTextureInfoStruct`: the
+    /// asset manager's `Get_Texture` with its mip count (which only a
+    /// texture not loaded yet takes), then the filter's address modes and,
+    /// without LOD, no mip mapping. `W3DTEXTURE_TYPE_BUMPMAP`'s format is
+    /// not made: only `BumpEnvTextureMapperClass` reads it.
+    fn apply_texture_info(&mut self, fs: &mut FileSystem, name: &[u8], attributes: u16) {
+        if let Some(id) = self.texture_with_levels(fs, name, texture_info_levels(attributes)) {
+            self.set_texture_filter(id, attributes);
+        }
+    }
+
+    /// The filter part of `Load_Texture` on a loaded texture.
+    fn set_texture_filter(&mut self, id: u32, attributes: u16) {
+        let filter = self.texture_filters.entry(id).or_default();
+        if attributes & W3DTEXTURE_NO_LOD != 0 {
+            filter.mips = false;
+        }
+        filter.clamp_u = attributes & W3DTEXTURE_CLAMP_U != 0;
+        filter.clamp_v = attributes & W3DTEXTURE_CLAMP_V != 0;
+    }
+
+    /// [`Self::texture`], a new texture keeping at most `levels` mip
+    /// levels.
+    fn texture_with_levels(
+        &mut self,
+        fs: &mut FileSystem,
+        name: &[u8],
+        levels: Option<usize>,
+    ) -> Option<u32> {
         let file = name
             .rsplit(|&b| b == b'\\' || b == b'/')
             .next()
@@ -980,7 +1244,11 @@ impl ModelLibrary {
                 TextureData {
                     width: w,
                     height: h,
-                    levels: mip_levels(w, h, image.pixels),
+                    levels: {
+                        let mut all = mip_levels(w, h, image.pixels);
+                        all.truncate(levels.unwrap_or(usize::MAX).max(1));
+                        all
+                    },
                 },
             ));
             id
@@ -1671,6 +1939,13 @@ impl ModelLibrary {
         texture_override: Option<&[u8]>,
         model: &mut Model,
     ) {
+        // `Load_Texture`: each texture with a texture info is asked for
+        // with its mip levels and sets the shared texture's filter.
+        for (name, info) in mesh.textures.iter().zip(&mesh.texture_infos) {
+            if let Some(attributes) = *info {
+                self.apply_texture_info(fs, name, attributes);
+            }
+        }
         let start = model.parts.len();
         if mesh.passes.is_empty() {
             let pass = MaterialPass::default();
@@ -1842,14 +2117,15 @@ impl ModelLibrary {
                 .cloned()
                 .unwrap_or_default();
             let emissive = vm.emissive.map(|c| f32::from(c) / 255.0);
-            let mapping = mapping_of(vm.attributes);
-            let mut scroll = [0, 1].map(|s| UvScroll::of(vm.attributes, &vm.mapper_args[s], s));
+            let mapping = stage_mapping(vm.attributes, &vm.mapper_args[0], 0);
+            let detail_mapping = stage_mapping(vm.attributes, &vm.mapper_args[1], 1);
+            let mut scroll = [0, 1].map(|s| StageMapper::of(vm.attributes, &vm.mapper_args[s], s));
             // A tank's `TREADS` sub-objects carry `W3DTankDraw`'s material
             // override: `DX8MeshRendererClass` sets the stage 0 mapper's
             // offset to the tread's own (moved only as the tank moves, which
             // is not drawn yet, so 0) and lets no time pass for it.
             if mesh.mesh_name.len() >= 6 && mesh.mesh_name[..6].eq_ignore_ascii_case(b"TREADS") {
-                if let Some(s) = scroll[0].as_mut() {
+                if let Some(StageMapper::Linear(s)) = scroll[0].as_mut() {
                     s.per_ms = [0.0; 2];
                     s.start = [0.0; 2];
                 }
@@ -1873,6 +2149,11 @@ impl ModelLibrary {
                 detail,
                 two_sided: mesh.attributes & W3D_MESH_FLAG_TWO_SIDED != 0,
                 scroll,
+                detail_mapping,
+                filters: [
+                    texture.map_or_else(TextureFilter::default, |t| self.filter(t)),
+                    detail.map_or_else(TextureFilter::default, |d| self.filter(d.texture)),
+                ],
             };
             let mut remap: HashMap<u32, u32> = HashMap::new();
             for &t in tris {
@@ -2076,12 +2357,82 @@ mod tests {
 
     #[test]
     fn stage_zero_mappers_come_from_the_vertex_material() {
+        let mapping_of = |a| stage_mapping(a, b"", 0);
         // The Comanche's chrome pass, then its paint pass.
         assert_eq!(mapping_of(0x0001_0000), Mapping::Environment);
         assert_eq!(mapping_of(0), Mapping::Uv);
         assert_eq!(mapping_of(0x0002_0000), Mapping::CheapEnvironment);
         // Stage 1's mapper bits are not stage 0's.
         assert_eq!(mapping_of(0x0100_0000), Mapping::Uv);
+        assert_eq!(mapping_of(0x0000_0100), Mapping::Uv);
+        assert_eq!(stage_mapping(0x0000_0100, b"", 1), Mapping::Environment);
+        // EDGE (17) reads UseReflect from its own stage's arguments.
+        assert_eq!(
+            stage_mapping(0x0000_1100, b"VPerSec=0.5\nUseReflect=TRUE", 1),
+            Mapping::Edge { reflect: true }
+        );
+        assert_eq!(
+            stage_mapping(0x0011_0000, b"UseReflect=no", 0),
+            Mapping::Edge { reflect: false }
+        );
+    }
+
+    #[test]
+    fn a_grid_mapper_steps_through_its_cells() {
+        // exempsphere.w3d's arguments: its "Log1Width" is no key, so the
+        // grid is Log2Width's default 2 x 2, four frames at 30 a second.
+        let args = b"FPS=30; The frames per second \r\nLog1Width=1; So 0=width 1\r\nLast=4\0";
+        let Some(StageMapper::Grid(g)) = StageMapper::of(0x0007_0000, args, 0) else {
+            panic!("a grid mapper");
+        };
+        assert_eq!(
+            (g.ms_per_frame, g.sign, g.log2_width, g.last_frame),
+            (33, 1, 1, 4)
+        );
+        assert_eq!(g.at(0.0), [1.0, 1.0, 0.0, 0.0]);
+        assert_eq!(g.at(32.0), [1.0, 1.0, 0.0, 0.0]);
+        // Frame 1 is the top right cell, 2 the bottom left, then 3 and 0.
+        assert_eq!(g.at(33.0), [1.0, 1.0, 0.5, 0.0]);
+        assert_eq!(g.at(66.0), [1.0, 1.0, 0.0, 0.5]);
+        assert_eq!(g.at(99.0), [1.0, 1.0, 0.5, 0.5]);
+        assert_eq!(g.at(132.0), [1.0, 1.0, 0.0, 0.0]);
+        // Backwards from the last frame less the offset; still at FPS 0.
+        let b = GridMapper::of(b"FPS=-10\nLog2Width=2\nOffset=1");
+        assert_eq!((b.ms_per_frame, b.last_frame, b.frame(0.0)), (100, 16, 14));
+        assert_eq!(b.frame(1500.0), 15);
+        assert_eq!(GridMapper::of(b"FPS=0\nOffset=6").frame(1e6), 2);
+    }
+
+    #[test]
+    fn an_edge_mapper_runs_its_v_offset_on() {
+        let Some(StageMapper::Edge(e)) =
+            StageMapper::of(0x0000_1100, b"VPerSec=0.25\nVStart=0.9", 1)
+        else {
+            panic!("an edge mapper");
+        };
+        let m = e.at(1000.0);
+        assert_eq!(m[..3], [0.5, 0.0, 0.5]);
+        assert!((m[3] - 0.15).abs() < 1e-5, "{m:?}");
+        assert!(StageMapper::of(0x0000_1100, b"", 0).is_none());
+    }
+
+    #[test]
+    fn a_texture_info_sets_mip_levels_and_address_modes() {
+        // NO_LOD: one level, whatever the mip level bits.
+        assert_eq!(texture_info_levels(0x0004 | 0x0080), Some(1));
+        assert_eq!(texture_info_levels(0x0040), Some(2));
+        assert_eq!(texture_info_levels(0x00c0), Some(4));
+        // ALPHA_BITMAP (most of the game's texture infos) changes nothing.
+        assert_eq!(texture_info_levels(0x0020), None);
+        let mut lib = ModelLibrary::default();
+        lib.set_texture_filter(3, 0x0004 | 0x0008);
+        let f = lib.filter(3);
+        assert!(f.clamp_u && !f.clamp_v && !f.mips);
+        // A later info sets the address modes again; mip mapping stays off.
+        lib.set_texture_filter(3, 0x0010);
+        let f = lib.filter(3);
+        assert!(!f.clamp_u && f.clamp_v && !f.mips);
+        assert_eq!(lib.filter(4), TextureFilter::default());
     }
 
     #[test]

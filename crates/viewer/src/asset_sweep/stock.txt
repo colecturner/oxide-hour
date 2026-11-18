@@ -1827,5 +1827,3 @@ psys-bone	retail	Tank_ChinaCommandCenter	NBCONYARDT_ES	smoke02
 psys-bone	retail	Tank_ChinaCommandCenter	NBCONYARDT_ES	smoke03
 road-texture	retail	ConcreteWide	TextureReallyDamaged	CBWBrdgeSt_.tga
 road-texture	retail	StreetHoleCover	Texture	TRStrtHoleCvr.tga
-w3d-chunk	port	Art\W3D\abarfrccmd.w3d	texture	W3D_CHUNK_TEXTURE_INFO in 29 files
-w3d-mapper	port	Art\W3D\exempsphere.w3d	stage0 mapper	GRID in 1 files

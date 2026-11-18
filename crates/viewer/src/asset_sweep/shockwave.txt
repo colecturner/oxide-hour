@@ -2682,6 +2682,3 @@ psys-bone	retail	TreePine4snow2	PTPINE03_S2	aflame01
 psys-bone	retail	TreePine5snow2	PTPINE04_S2	aflame01
 road-texture	retail	ConcreteWide	TextureReallyDamaged	CBWBrdgeSt_.tga
 road-texture	retail	StreetHoleCover	Texture	TRStrtHoleCvr.tga
-w3d-chunk	port	Art\W3D\abarfrccmd.w3d	texture	W3D_CHUNK_TEXTURE_INFO in 38 files
-w3d-mapper	port	Art\W3D\exempsphere.w3d	stage0 mapper	GRID in 1 files
-w3d-mapper	port	Art\W3D\zbairport.w3d	stage1 mapper	EDGE in 6 files
