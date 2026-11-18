@@ -11559,6 +11559,96 @@ markers draw retail's models.
      part and always wraps (no stock tread mapper seen sets ClampFix;
      sorted treads not checked). `isTimeFrozenDebug` is not modelled.
 
+447. A 3D sound's volume follows 1.04's range fade (departure).
+     A 3D sound's effective volume, which the playing-list cull compares
+     with MinSampleVolume, follows 1.04's `getEffectiveVolume`
+     (0x4104b0): with AudioSettings `Use3DSoundRangeVolumeFade` the
+     volume past MinRange is scaled by `1 - ((d - min) / (max -
+     min))^e`, e = `3DSoundRangeVolumeFadeExponent`, not EA's released
+     `min / distance`. The constructor (0x4a389e) sets Yes and 4.0 and
+     no shipped INI changes them. The fade is computed in double (CRT
+     pow) from single inputs; the audible gain keeps Miles' min/distance
+     rolloff. Retail's hooks show ChinookAmbientLoop released by this
+     cull (0.125 -> 0.010 over 1926-1936); the port now matches 30/30
+     requests where it matched 6. Tests: viewer mixer
+     `effective_volume`, game-data audio.
+
+448. A visible payload is fired through any projectile module; braking holds z only for projectiles; a failed enter keeps its goal.
+     (1) `DeliverPayloadAIUpdate`'s DeliveringState asks every behavior
+     module of a visible payload for `getProjectileUpdateInterface()`
+     whatever its KindOf (`ea-DeliverPayloadAIUpdate.cpp:858-872`); the
+     port also required KINDOF_PROJECTILE, so ShockWave's V1FlyingBomb
+     was dropped as a bomb instead of fired, and `buildTransformMatrix`
+     leaves its matrix one ulp short of unit length (z axis 0x3F7FFFFF).
+     (2) `PhysicsBehavior::update` holds a braking object's z only if it
+     is `isKindOf(KINDOF_PROJECTILE)`, and `m_pui` comes from `getPui`,
+     which needs that kind too (`ea-PhysicsUpdate.cpp:673-687`,
+     `:240-252`); a dying V1FlyingBomb fell to the ground (25.0) a frame
+     earlier than the port's 25.49. (3)
+     `AIUpdateInterface::privateEnter` sets the machine's goal object
+     before `AI_ENTER` checks the capacity
+     (`ea-AIStates.cpp:6221-6230`); a full transport fails only
+     `onEnter`, and a temporary `AI_MOVE_TO` kept through `clear()`
+     heads for it (`AIMoveToState::update`, `:2091-2096`). The port kept
+     the enter goal only in its Enter state, so infantry sent to a full
+     Troop Crawler repathed to their old goals. Crafted b1-salvage-bot
+     15820 and b4-stealth-bot-urban 10222 -> match. Tests:
+     `a_delivered_missile_payload_without_the_projectile_kind_is_fired`,
+     `a_braking_missile_without_the_projectile_kind_still_moves_in_z`,
+     `an_enter_that_finds_the_transport_full_keeps_it_as_the_goal_object`.
+
+449. A computer player's sleeping unit ignores a hunt, attack-area or attack-team order.
+     `AIUpdateInterface::aiDoCommand` (AIUpdate.cpp:2626) first asks
+     `isAllowedToRespondToAiCommands` (AIUpdate.cpp:2596): the dead
+     refuse, and so does a unit whose mood matrix has MM_Controller_AI
+     and MM_Mood_Sleep unless the command is
+     AICMD_MOVE_TO_POSITION_EVEN_IF_SLEEPING. `aiHunt`, `aiAttackArea`
+     and `aiAttackTeam` go through it, and the port's refused only the
+     dead. ShockWave Training01's TEAM_HUNT at 894 on a sleeping patrol
+     never starts in retail (a hook on `privateHunt`, 0x5acf10, logs no
+     call); the port entered AIHuntState and drew its scan time. The
+     overriding modules' work before their own gate stays first (assault
+     transport reset, `JetAIUpdate::getProducerLocation`, Chinook
+     `setAirfieldForHealing(INVALID_ID)`, the dozer's
+     ACTIVELY_CONSTRUCTING bit). Training01 first mismatch 894 -> match.
+     Test:
+     `command_button_hunt::a_sleeping_computer_unit_ignores_a_hunt`.
+
+450. A hive's slave given the hive's damage takes the hive's shock wave.
+     `HiveStructureBody::attemptDamage` hands a propagated hit to the
+     slave closest to the shooter with
+     `slave->attemptDamage(damageInfo)`, which is
+     `Object::attemptDamage` (`Object.cpp:1911-1951`): the slave's body
+     takes the damage, then the shock wave pushes the slave with
+     `applyShock`, spins it (`applyRandomRotation`, nothing for a
+     stick-to-ground body) and stuns it. The vector is the one
+     `dealDamageInternal` measured to the hive, and the hive's own
+     `attemptDamage` still applies it to the hive afterwards. The port
+     gave the slave only the body damage, so its physics was never
+     woken. The weapon's damage loop now leaves the shock wave with the
+     damage for the first body it reaches (port-only transient
+     `ObjectList::pending_shockwave`, never saved), and the hive applies
+     it to the slave after the slave's body. ShockWave a4: a nuke's
+     shock wave on a Stinger site at 20923 woke its soldier's physics in
+     retail. Test:
+     `a_hive_slave_given_the_damage_takes_the_hive_shock_wave`
+     (shockwave_source.rs).
+
+451. A turret rider's turn adjustment has a folded +0.0 third column.
+     `Object::getSingleLogicalBonePositionOnTurret` builds
+     `turnAdjustment` from the literal identity, and the inlined
+     `In_Place_Pre_Rotate_Z`'s third column (`c*0 - s*0`, `s*0 + c*0`)
+     is `+0.0` in retail; the generic sums give `-0.0` in the second row
+     when the turret's sine and cosine are both negative. The zero was
+     confirmed against retail's transform log (XF logger): a flat
+     Overlord's propaganda tower had `-0.0` where the port ended its
+     first row in `+0.0`. That the compiler folds the columns to a
+     constant is an inference from this result, not read from the
+     binary. Only the CRC sees it: a4 differed at 32300, 32305 and 32307
+     and matched in between; a4 now matches to the end. Test:
+     `a_turret_turned_past_a_quarter_back_keeps_retail_signed_zeros`
+     (overlord_turret_riders.rs).
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from
