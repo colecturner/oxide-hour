@@ -24,6 +24,7 @@ Usage:
   iron-dunes-tools lan-soak [--peers 2-8] [--computers <n>] [--frames <n>]
                            [--profile lan|vpn|bad|lossy|home-wifi] [--net retail|enhanced]
                            [--slow-peer <p>[:lan|vpn|bad]] [--kill <p>@<frame>] [--rejoin-after <s>]
+                           [--rejoin-replay | --rejoin-bad-snapshot]
                            [--hiccup <p>@<frame>:<ms>] [--display-fps <fps>|auto]
                            [--mod-dir <dir>] [--seed <n>] [--ip-base <n>] [--clock-scale <n>]
                            [--watchdog <s>] [--mesh | --force-mesh | --no-mesh] [--block <from>><to>[@<s>]]
@@ -68,7 +69,10 @@ went (each slot's commands, pacing, the disconnect screen), run-ahead,
 command latency from order to execution, resends, traffic, desyncs and
 recoveries; then one SOAK key=value line. --slow-peer puts one peer behind
 another link both ways. --kill has that peer's process die before that
-frame and rejoin after --rejoin-after seconds (default 3). --hiccup freezes
+frame and rejoin after --rejoin-after seconds (default 3), loading the
+survivor's snapshot; --rejoin-replay re-simulates from the survivor's command
+log instead, and --rejoin-bad-snapshot fails the snapshot's check so the
+rejoiner falls back to re-simulating. --hiccup freezes
 that peer's client for that many milliseconds before that frame.
 --watchdog fails the soak when no peer's frame advances for that many seconds
 (default 30; 0 never).
@@ -592,6 +596,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             std::time::Duration::from_millis(ms.parse()?),
                         ));
                     }
+                    "--rejoin-replay" => soak.rejoin_snapshot = false,
+                    "--rejoin-bad-snapshot" => soak.rejoin_bad_snapshot = true,
                     "--rejoin-after" => {
                         soak.rejoin_after =
                             std::time::Duration::from_secs_f64(rest.next().ok_or(USAGE)?.parse()?)

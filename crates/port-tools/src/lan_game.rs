@@ -116,6 +116,7 @@ use iron_dunes_net::profile::{Capabilities, NetProfile, CAP_MESH, CAP_REJOIN};
 use iron_dunes_net::recovery::{RecoveryConfig, RecoveryEvent};
 use iron_dunes_net::rejoin::{
     RejoinAccept, RejoinClient, RejoinDeny, RejoinRequest, RejoinServer, RejoinServerEvent,
+    SnapshotFallback, SnapshotOffer,
 };
 use iron_dunes_net::transport::TransportMessage;
 
@@ -191,6 +192,13 @@ pub struct LanGameOptions {
     /// `after` past the network's start, the peer at `to` never receives a
     /// game packet from the one at `from`. One way only.
     pub block: Option<(u32, u32, Duration)>,
+    /// A rejoin asks the survivor for a snapshot of its logic and loads it
+    /// ([`iron_dunes_net::rejoin`]); false re-simulates the game from the
+    /// survivor's command log, as protocol version 1 did.
+    pub rejoin_snapshot: bool,
+    /// A test knob: a rejoiner's check of the survivor's snapshot fails
+    /// (as a CRC mismatch), so it falls back to re-simulating.
+    pub rejoin_bad_snapshot: bool,
 }
 
 impl Default for LanGameOptions {
@@ -209,6 +217,8 @@ impl Default for LanGameOptions {
             mesh: false,
             force_mesh: false,
             block: None,
+            rejoin_snapshot: true,
+            rejoin_bad_snapshot: false,
         }
     }
 }
@@ -348,6 +358,35 @@ pub struct LanGameSummary {
     pub net: crate::lan_soak::NetMeasure,
     /// A rejoiner: the frame it came back into lockstep on.
     pub rejoined_at: Option<u32>,
+    /// A rejoiner: how it caught up with that frame.
+    pub rejoin_via: Option<RejoinVia>,
+    /// A rejoiner that loaded a snapshot of this frame: its own CRCs
+    /// ([`LanGameSummary::crc_history`]) start here, and its frames before
+    /// it count as run (the survivor ran them). Its
+    /// [`LanGameSummary::executed`] still lists every command from frame 0
+    /// (the survivor's log).
+    pub snapshot_from: Option<u32>,
+    /// A survivor: each rejoin it served, `(slot, frame, snapshot bytes,
+    /// capture time)` (no bytes: the rejoiner asked for the log only).
+    pub rejoins_served: Vec<(u32, u32, u32, Duration)>,
+}
+
+/// How a rejoiner caught up ([`LanGameSummary::rejoin_via`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RejoinVia {
+    /// It loaded the survivor's snapshot of the rejoin frame.
+    Snapshot {
+        /// The snapshot's size.
+        bytes: u32,
+        /// From asking to holding the last byte (wall time).
+        transfer: Duration,
+        /// Loading it and checking its CRC.
+        load: Duration,
+    },
+    /// It re-simulated from the log, without asking for a snapshot.
+    Replay,
+    /// A snapshot failed its check, so it re-simulated from the log.
+    Fallback(String),
 }
 
 impl LanGameSummary {
@@ -529,20 +568,28 @@ pub fn run_lan_game_with<F>(
 where
     F: FnMut(&mut LanFrame<'_, '_, '_>) -> io::Result<bool>,
 {
-    run_lan_game_inner(paths, start, options, None, on_frame)
+    run_lan_game_inner(paths, start, options, &mut None, on_frame)
 }
+
+/// How long a rejoiner waits for the next bytes of a snapshot before it
+/// takes the survivor for gone and asks the next one.
+pub const SNAPSHOT_STALL: Duration = Duration::from_secs(20);
 
 /// Rejoins the running game `start` describes (the same `LanGameStart` the
 /// dead process had: game, slot, seed): asks each other human's game
-/// address for the command log, re-simulates every frame up to the frozen
-/// one without calling `on_frame`, then plays on as
-/// [`run_lan_game_with`] does. The first callback's events include
-/// `NetEvent::RejoinedGame`.
+/// address in turn for the game, then plays on as [`run_lan_game_with`]
+/// does. With [`LanGameOptions::rejoin_snapshot`] the survivor sends a
+/// snapshot of its logic at the frozen frame, which is loaded and proved by
+/// its CRC; otherwise, or when the snapshot fails a check, every frame up to
+/// the frozen one is re-simulated from the survivor's command log. A
+/// survivor that drops while it sends is given up for the next. Either
+/// way `on_frame` is first called at the frozen frame, and that call's
+/// events include `NetEvent::RejoinedGame`.
 pub fn rejoin_lan_game_with<F>(
     paths: &InstallPaths,
     start: &LanGameStart,
     options: &LanGameOptions,
-    on_frame: F,
+    mut on_frame: F,
 ) -> io::Result<LanGameSummary>
 where
     F: FnMut(&mut LanFrame<'_, '_, '_>) -> io::Result<bool>,
@@ -552,12 +599,14 @@ where
         slot: start.local_slot as u8,
         exe_crc: options.build_checksums.0,
         ini_crc: options.build_checksums.1,
+        snapshot: options.rejoin_snapshot,
     };
     let mut last_error = io::Error::new(io::ErrorKind::NotFound, "no other player to rejoin");
     for (slot, entry) in start.game.slots.iter().enumerate() {
         if slot as i32 == start.local_slot || !entry.is_human() {
             continue;
         }
+        let asked = Instant::now();
         let attempt = RejoinClient::connect(entry.ip, entry.port, Duration::from_secs(3)).and_then(
             |mut client| {
                 let answer = client.request(request, Duration::from_secs(60))?;
@@ -565,14 +614,57 @@ where
             },
         );
         match attempt {
-            Ok((client, Ok(accept))) => {
-                let catch_up = CatchUp {
+            Ok((mut client, Ok(accept))) => {
+                let mut fallback = None;
+                let snapshot = match accept.snapshot {
+                    Some(offer) => {
+                        match client.receive_snapshot(offer, SNAPSHOT_STALL, |_, _| {}) {
+                            Ok(bytes) => Some((offer, bytes)),
+                            // Bad bytes from a survivor that holds the game
+                            // for us: re-simulate with its log.
+                            Err(error) if error.kind() == io::ErrorKind::InvalidData => {
+                                fallback = Some(format!("snapshot transfer: {error}"));
+                                None
+                            }
+                            // The survivor dropped (or its link did): ask the
+                            // next one.
+                            Err(error) => {
+                                eprintln!(
+                                    "rejoin: slot {slot} stopped sending its snapshot: {error}"
+                                );
+                                last_error = error;
+                                continue;
+                            }
+                        }
+                    }
+                    None => None,
+                };
+                let mut catch_up = Some(CatchUp {
                     accept,
                     client,
                     cursor: 0,
                     pending_crcs: Vec::new(),
-                };
-                return run_lan_game_inner(paths, start, options, Some(catch_up), on_frame);
+                    snapshot,
+                    transfer: asked.elapsed(),
+                    loaded: None,
+                    fallback,
+                    restart: false,
+                });
+                let result =
+                    run_lan_game_inner(paths, start, options, &mut catch_up, &mut on_frame);
+                // The snapshot failed its check: start the game over and
+                // re-simulate (on_frame has not been called yet).
+                if let Some(c) = catch_up.as_mut().filter(|c| c.restart) {
+                    eprintln!(
+                        "rejoin: {}; re-simulating from the log",
+                        c.fallback.as_deref().unwrap_or("the snapshot failed")
+                    );
+                    c.restart = false;
+                    c.cursor = 0;
+                    c.pending_crcs.clear();
+                    return run_lan_game_inner(paths, start, options, &mut catch_up, &mut on_frame);
+                }
+                return result;
             }
             Ok((_, Err(reason))) => {
                 last_error = io::Error::new(
@@ -594,6 +686,28 @@ struct CatchUp {
     cursor: usize,
     /// Logic CRCs to send for their listed execution frames on resuming.
     pending_crcs: Vec<(u32, NetMessage)>,
+    /// The survivor's snapshot, until it is loaded.
+    snapshot: Option<(SnapshotOffer, Vec<u8>)>,
+    /// From asking to holding the snapshot (or the log).
+    transfer: Duration,
+    /// The loaded snapshot's size and load time.
+    loaded: Option<(u32, Duration)>,
+    /// Why the snapshot was not played on.
+    fallback: Option<String>,
+    /// The snapshot failed its check after it was loaded: the caller
+    /// starts the game over and re-simulates.
+    restart: bool,
+}
+
+/// `MSG_LOGIC_CRC(crc, FALSE)` from `player`.
+fn logic_crc_message(player: i32, value: u32) -> NetMessage {
+    let mut message = NetMessage::new(MSG_LOGIC_CRC);
+    message.player_index = player;
+    message
+        .arguments
+        .push(ReplayArgument::Integer(value as i32));
+    message.arguments.push(ReplayArgument::Boolean(false));
+    message
 }
 
 /// A rejoin being served on the survivor's side.
@@ -606,7 +720,7 @@ fn run_lan_game_inner<F>(
     paths: &InstallPaths,
     start: &LanGameStart,
     options: &LanGameOptions,
-    mut catch_up: Option<CatchUp>,
+    catch_up: &mut Option<CatchUp>,
     mut on_frame: F,
 ) -> io::Result<LanGameSummary>
 where
@@ -733,6 +847,9 @@ where
             resync_holds: Vec::new(),
             net: crate::lan_soak::NetMeasure::new(),
             rejoined_at: None,
+            rejoin_via: None,
+            snapshot_from: None,
+            rejoins_served: Vec::new(),
         };
         // `"player{slot}"` for every slot, and the opponent: the first
         // other occupied, non-observer slot.
@@ -798,6 +915,9 @@ where
         let mut orders: Vec<NetMessage> = Vec::new();
         let mut local: Vec<NetMessage> = Vec::new();
         let mut defeated = [false; MAX_SLOTS];
+        // `(slot, frame)` of each defeated AI slot's last frame, for a
+        // rejoiner that loads a snapshot.
+        let mut ai_last_frames: Vec<(u8, u32)> = Vec::new();
         let mut player_defeated = started.ctx.players.is_defeated;
         let mut wait_start: Option<Duration> = None;
         // The wait being measured: the last poll's time and cause.
@@ -813,6 +933,72 @@ where
         let mut busy_secs = 1.0f64 / 30.0;
         let mut last_callback = Instant::now();
         loop {
+            // Rejoiner with the survivor's snapshot: load it and prove it
+            // by its CRC. A failed check starts the rejoin over,
+            // re-simulating (`rejoin_lan_game_with`).
+            if let Some(c) = catch_up.as_mut() {
+                if let Some((offer, bytes)) = c.snapshot.take() {
+                    let point = c.accept.point;
+                    let at = Instant::now();
+                    let mut checked = iron_dunes_net::rejoin::load_rejoin_snapshot(
+                        &mut crate::lan_recovery::snapshot_of(started, false),
+                        point.frame,
+                        &bytes,
+                        &offer,
+                    );
+                    if checked.is_ok() && options.rejoin_bad_snapshot {
+                        checked = Err(SnapshotFallback::CrcMismatch {
+                            expected: offer.crc,
+                            loaded: !offer.crc,
+                        });
+                    }
+                    if let Err(why) = checked {
+                        c.fallback = Some(why.to_string());
+                        c.restart = true;
+                        return Err(io::Error::other(format!("rejoin: {why}")));
+                    }
+                    c.loaded = Some((offer.len, at.elapsed()));
+                    // The survivor ran frames 0 to the rejoin point.
+                    summary.frames_run = point.frame;
+                    summary.snapshot_from = Some(point.frame);
+                    summary.executed.extend(c.accept.log.iter().cloned());
+                    with_recorder(&mut recorder, &mut summary.record_error, |r| {
+                        for (frame, message) in &c.accept.log {
+                            r.record(*frame, message)?;
+                        }
+                        r.flush()
+                    });
+                    c.cursor = c.accept.log.len();
+                    player_defeated = started.ctx.players.is_defeated;
+                    for &(slot, frame) in &c.accept.ai_last_frames {
+                        let slot = usize::from(slot);
+                        if slot < MAX_SLOTS {
+                            defeated[slot] = true;
+                            ai_last_frames.push((slot as u8, frame));
+                            network.set_slot_last_frame_in_game(slot, frame);
+                        }
+                    }
+                    // The CRCs the dead process had computed, as the
+                    // re-simulation below would send them (a game in sync
+                    // has the survivor's values).
+                    for &(crc_frame, value) in &c.accept.crcs {
+                        let message = logic_crc_message(human as i32, value);
+                        let listed = c
+                            .accept
+                            .crc_sends
+                            .iter()
+                            .find(|&&(f, _)| f == crc_frame)
+                            .map(|&(_, exec)| exec);
+                        if let Some(exec) = listed {
+                            c.pending_crcs.push((exec, message));
+                            crc_sends.push((crc_frame, exec));
+                        } else if crc_frame + 1 == point.frame {
+                            stream.push(message);
+                            stream_crc_frame = Some(crc_frame);
+                        }
+                    }
+                }
+            }
             // Rejoiner: caught up with the frozen frame, so enter lockstep.
             if catch_up
                 .as_ref()
@@ -825,6 +1011,15 @@ where
                 }
                 c.client.ready()?;
                 summary.rejoined_at = Some(c.accept.point.frame);
+                summary.rejoin_via = Some(match (c.loaded, c.fallback.take()) {
+                    (Some((bytes, load)), _) => RejoinVia::Snapshot {
+                        bytes,
+                        transfer: c.transfer,
+                        load,
+                    },
+                    (None, Some(why)) => RejoinVia::Fallback(why),
+                    (None, None) => RejoinVia::Replay,
+                });
                 events.push(LanGameEvent::Net(NetEvent::RejoinedGame {
                     frame: c.accept.point.frame,
                 }));
@@ -972,6 +1167,11 @@ where
             }
             if let Some(server) = rejoin_server.as_mut() {
                 let seed = start.seed;
+                let mut capture = |frame: u32| {
+                    let mut state = crate::lan_recovery::snapshot_of(started, false);
+                    let bytes = state.logic.capture(frame);
+                    (bytes, state.logic.crc())
+                };
                 serve_rejoin(
                     server,
                     &mut network,
@@ -983,7 +1183,11 @@ where
                         options,
                         executed: &summary.executed,
                         crc_sends: &crc_sends,
+                        crc_history: &summary.crc_history,
+                        ai_last_frames: &ai_last_frames,
                     },
+                    &mut capture,
+                    &mut summary.rejoins_served,
                     &mut events,
                 );
             }
@@ -1249,12 +1453,7 @@ where
                 summary.crc_history.push((logic_frame, value));
                 // `TheMessageStream` hands it to the next client frame
                 // ahead of that frame's input.
-                let mut message = NetMessage::new(MSG_LOGIC_CRC);
-                message.player_index = human as i32;
-                message
-                    .arguments
-                    .push(ReplayArgument::Integer(value as i32));
-                message.arguments.push(ReplayArgument::Boolean(false));
+                let message = logic_crc_message(human as i32, value);
                 match catch_up.as_mut() {
                     // Re-simulating: the dead process sent this CRC. Send it
                     // again where the survivor says it executes, or (the
@@ -1291,6 +1490,7 @@ where
                     if started.ctx.players.is_defeated.get(player) == Some(&true) {
                         defeated[slot] = true;
                         network.set_slot_last_frame_in_game(slot, logic_frame);
+                        ai_last_frames.push((slot as u8, logic_frame));
                     }
                 }
             }
@@ -1490,9 +1690,14 @@ struct RejoinState<'a> {
     options: &'a LanGameOptions,
     executed: &'a [(u32, NetMessage)],
     crc_sends: &'a [(u32, u32)],
+    /// Our logic CRCs by the frame that computed them.
+    crc_history: &'a [(u32, u32)],
+    /// `(slot, frame)` of each defeated AI slot's last frame in game.
+    ai_last_frames: &'a [(u8, u32)],
 }
 
-/// Polls the rejoin service: answers a request with the command log and
+/// Polls the rejoin service: answers a request with the command log (and,
+/// when asked, a snapshot of the logic from `capture`, with its CRC) and
 /// holds the game at the next frame (`Network::begin_rejoin`), and lets
 /// the rejoiner back in when it is ready (`Network::finish_rejoin`).
 fn serve_rejoin(
@@ -1500,6 +1705,8 @@ fn serve_rejoin(
     network: &mut Network,
     serving: &mut Option<Serving>,
     state: RejoinState<'_>,
+    capture: &mut dyn FnMut(u32) -> (Vec<u8>, u32),
+    served: &mut Vec<(u32, u32, u32, Duration)>,
     events: &mut Vec<LanGameEvent>,
 ) {
     for event in server.poll() {
@@ -1526,6 +1733,36 @@ fn serve_rejoin(
                     let _ = server.deny(session, RejoinDeny::BadSlot);
                     continue;
                 };
+                let crc_sends: Vec<(u32, u32)> = state
+                    .crc_sends
+                    .iter()
+                    .copied()
+                    .filter(|&(_, exec)| exec >= point.frame)
+                    .collect();
+                let crcs = state
+                    .crc_history
+                    .iter()
+                    .copied()
+                    .filter(|&(frame, _)| {
+                        frame + 1 == point.frame || crc_sends.iter().any(|&(f, _)| f == frame)
+                    })
+                    .collect();
+                // The logic between frames: the state the rejoiner runs
+                // `point.frame` from.
+                let captured_at = Instant::now();
+                let snapshot = request
+                    .snapshot
+                    .then(|| capture(point.frame))
+                    .filter(|(bytes, _)| !bytes.is_empty());
+                let offer = snapshot
+                    .as_ref()
+                    .map(|(bytes, crc)| SnapshotOffer::of(bytes, *crc));
+                served.push((
+                    slot as u32,
+                    point.frame,
+                    offer.map_or(0, |o| o.len),
+                    captured_at.elapsed(),
+                ));
                 let accept = RejoinAccept {
                     point,
                     log: state
@@ -1534,14 +1771,15 @@ fn serve_rejoin(
                         .filter(|(frame, _)| *frame < point.frame)
                         .cloned()
                         .collect(),
-                    crc_sends: state
-                        .crc_sends
-                        .iter()
-                        .copied()
-                        .filter(|&(_, exec)| exec >= point.frame)
-                        .collect(),
+                    crc_sends,
+                    crcs,
+                    ai_last_frames: state.ai_last_frames.to_vec(),
+                    snapshot: offer,
                 };
-                if server.accept(session, accept).is_ok() {
+                if server
+                    .accept(session, accept, snapshot.map(|(bytes, _)| bytes))
+                    .is_ok()
+                {
                     *serving = Some(Serving {
                         session,
                         slot: slot as u32,
@@ -1554,6 +1792,7 @@ fn serve_rejoin(
                     network.cancel_rejoin();
                 }
             }
+            RejoinServerEvent::SnapshotSent { .. } => {}
             RejoinServerEvent::Ready { session } => {
                 if let Some(s) = serving.take_if(|s| s.session == session) {
                     network.finish_rejoin();
@@ -1789,6 +2028,8 @@ impl Default for SelfTestOptions {
                 mesh: false,
                 force_mesh: false,
                 block: None,
+                rejoin_snapshot: true,
+                rejoin_bad_snapshot: false,
             },
         }
     }

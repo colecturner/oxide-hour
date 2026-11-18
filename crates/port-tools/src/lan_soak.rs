@@ -25,7 +25,9 @@ use iron_dunes_net::profile::{Capabilities, NetProfile};
 use iron_dunes_net::transport::TransportTotals;
 
 use crate::headless::InstallPaths;
-use crate::lan_game::{rejoin_lan_game_with, run_lan_game_with, LanGameSummary, SelfTestOptions};
+use crate::lan_game::{
+    rejoin_lan_game_with, run_lan_game_with, LanGameSummary, RejoinVia, SelfTestOptions,
+};
 
 /// One command's trip from its order to its frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -235,6 +237,12 @@ pub struct SoakOptions {
     /// `(peer, frame, mode)`: that peer leaves the game on that frame and
     /// the others play on.
     pub leave: Option<(usize, u32, crate::lan_game::LeaveMode)>,
+    /// A killed peer rejoins from the survivor's snapshot (false: it
+    /// re-simulates from the log, `--rejoin-replay`).
+    pub rejoin_snapshot: bool,
+    /// The rejoiner's check of the snapshot fails, so it falls back to
+    /// re-simulating (`--rejoin-bad-snapshot`).
+    pub rejoin_bad_snapshot: bool,
 }
 
 impl Default for SoakOptions {
@@ -258,6 +266,8 @@ impl Default for SoakOptions {
             force_mesh: false,
             block: None,
             leave: None,
+            rejoin_snapshot: true,
+            rejoin_bad_snapshot: false,
         }
     }
 }
@@ -290,6 +300,8 @@ impl SoakOptions {
         test.leave = self.leave;
         test.options.force_mesh = self.force_mesh;
         test.options.mesh = self.mesh;
+        test.options.rejoin_snapshot = self.rejoin_snapshot;
+        test.options.rejoin_bad_snapshot = self.rejoin_bad_snapshot;
         if let Some((from, to, after)) = self.block {
             test.options.block = Some((u32::from(ip(from)), u32::from(ip(to)), after));
         }
@@ -756,11 +768,12 @@ fn verdict(soak: &SoakOptions, peers: &[SoakPeer]) -> Vec<String> {
         .flat_map(|p| p.summary.desyncs.iter().map(|d| d.frame))
         .max()
         .map_or(0, |f| f + 1);
-    let crcs = |s: &LanGameSummary, upto: u32| -> Vec<(u32, u32)> {
+    // A rejoiner that loaded a snapshot computed no CRC before it.
+    let crcs = |s: &LanGameSummary, from: u32, upto: u32| -> Vec<(u32, u32)> {
         s.crc_history
             .iter()
             .copied()
-            .filter(|&(f, _)| f >= since && f < upto)
+            .filter(|&(f, _)| f >= since.max(from) && f < upto)
             .collect()
     };
     let commands = |s: &LanGameSummary, upto: u32| -> Vec<_> {
@@ -783,7 +796,12 @@ fn verdict(soak: &SoakOptions, peers: &[SoakPeer]) -> Vec<String> {
                 .min(first.summary.frames_run)
                 .min(left_at(peer.slot))
                 .min(left_at(first.slot));
-            if crcs(&peer.summary, upto) != crcs(&first.summary, upto) {
+            let from = peer
+                .summary
+                .snapshot_from
+                .max(first.summary.snapshot_from)
+                .unwrap_or(0);
+            if crcs(&peer.summary, from, upto) != crcs(&first.summary, from, upto) {
                 problems.push(format!(
                     "peer {}: CRCs differ from peer {}",
                     peer.slot, first.slot
@@ -893,7 +911,10 @@ pub fn report(soak: &SoakOptions, result: &SoakResult) -> String {
             peer_desyncs,
             peer_recovered,
             match peer.killed {
-                Some((at, true)) => format!("  killed at {at}, rejoined"),
+                Some((at, true)) => format!(
+                    "  killed at {at}, rejoined{}",
+                    s.rejoin_via.as_ref().map_or(String::new(), rejoin_via_text)
+                ),
                 Some((at, false)) => format!("  killed at {at}, REJOIN FAILED"),
                 None => String::new(),
             }
@@ -1001,12 +1022,28 @@ pub fn report(soak: &SoakOptions, result: &SoakResult) -> String {
         Some((_, false)) => "failed",
         None => "none",
     };
+    let rejoin_via = result
+        .peers
+        .iter()
+        .find_map(|p| p.summary.rejoin_via.as_ref())
+        .map_or("none", |via| match via {
+            RejoinVia::Snapshot { .. } => "snapshot",
+            RejoinVia::Replay => "replay",
+            RejoinVia::Fallback(_) => "fallback",
+        });
+    let max_stall = result
+        .peers
+        .iter()
+        .flat_map(|p| p.summary.stalls.iter().map(|&(_, d)| d))
+        .max()
+        .unwrap_or_default();
     let _ = writeln!(
         text,
         "SOAK peers={} computers={} link={} profile={:?} seed={} frames={} kill={} ok={} \
          min_fps={:.2} stalls_ms={:.0} p50_cmd_ms={} p95_cmd_ms={} start_max_cmd_ms={} \
          max_run_ahead={} mean_run_ahead={:.1} worst_cmd_wait_s={:.1} desyncs={} \
-         recovered={} rejoin={} resends={} bytes_out={} wall_s={:.1} game_over={}",
+         recovered={} rejoin={} resends={} bytes_out={} wall_s={:.1} game_over={} \
+         rejoin_via={} max_stall_s={:.1}",
         soak.peers,
         soak.computers,
         soak.link.0,
@@ -1038,9 +1075,47 @@ pub fn report(soak: &SoakOptions, result: &SoakResult) -> String {
             .peers
             .first()
             .and_then(|p| p.summary.game_over)
-            .map_or("none".to_owned(), |f| f.to_string())
+            .map_or("none".to_owned(), |f| f.to_string()),
+        rejoin_via,
+        max_stall.as_secs_f64(),
     );
+    for peer in &result.peers {
+        for &(slot, frame, bytes, capture) in &peer.summary.rejoins_served {
+            let _ = writeln!(
+                text,
+                "peer {} served slot {slot}'s rejoin at frame {frame}: {}",
+                peer.slot,
+                if bytes == 0 {
+                    "the log only".to_owned()
+                } else {
+                    format!(
+                        "snapshot {:.1} MB captured in {:.0} ms",
+                        f64::from(bytes) / 1e6,
+                        ms(capture)
+                    )
+                }
+            );
+        }
+    }
     text
+}
+
+/// `" (snapshot 12.3 MB: transfer 0.4 s, load 0.3 s)"` and the like.
+fn rejoin_via_text(via: &RejoinVia) -> String {
+    match via {
+        RejoinVia::Snapshot {
+            bytes,
+            transfer,
+            load,
+        } => format!(
+            " (snapshot {:.1} MB: transfer {:.2} s, load {:.2} s)",
+            f64::from(*bytes) / 1e6,
+            transfer.as_secs_f64(),
+            load.as_secs_f64()
+        ),
+        RejoinVia::Replay => " (re-simulated)".to_owned(),
+        RejoinVia::Fallback(why) => format!(" (re-simulated after: {why})"),
+    }
 }
 
 #[cfg(test)]

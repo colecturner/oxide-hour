@@ -4,9 +4,11 @@
 //! Reconnect with the real logic: two LAN peers play with bots; one
 //! peer's process dies at frame 1200 (its thread drops its network without
 //! a word); a new process for the same slot rejoins through the survivor's
-//! rejoin service, re-simulates from frame 0 and plays on. Both must then
-//! agree on every CRC (including all the re-simulated ones) for 2500 more
-//! frames, under the retail and the enhanced profile.
+//! rejoin service and plays on: from the survivor's snapshot, by
+//! re-simulating from frame 0, or from a snapshot that fails its check and
+//! so falls back to re-simulating. Both must then agree on every CRC (from
+//! the snapshot's frame, or including all the re-simulated ones) for 2500
+//! more frames, under the retail and the enhanced profile.
 
 use std::io;
 use std::net::Ipv4Addr;
@@ -20,8 +22,16 @@ use iron_dunes_tools::bot::{Bot, BotConfig};
 use iron_dunes_tools::headless::InstallPaths;
 use iron_dunes_tools::lan_game::{
     rejoin_lan_game_with, run_lan_game_with, two_player_lan_game, LanGameEvent, LanGameSummary,
-    SelfTestOptions,
+    RejoinVia, SelfTestOptions,
 };
+
+/// How the test's rejoiner catches up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Snapshot,
+    Replay,
+    BadSnapshot,
+}
 
 fn opt_in_install() -> Option<InstallPaths> {
     let Some(game) = std::env::var_os("IRON_DUNES_INSTALL") else {
@@ -88,12 +98,14 @@ fn play(
         .expect("spawn")
 }
 
-fn kill_and_rejoin(paths: &InstallPaths, profile: NetProfile, ips: [Ipv4Addr; 2]) {
-    let test = SelfTestOptions {
+fn kill_and_rejoin(paths: &InstallPaths, profile: NetProfile, ips: [Ipv4Addr; 2], mode: Mode) {
+    let mut test = SelfTestOptions {
         ips,
         profile,
         ..SelfTestOptions::default()
     };
+    test.options.rejoin_snapshot = mode != Mode::Replay;
+    test.options.rejoin_bad_snapshot = mode == Mode::BadSnapshot;
     let raw_ips = ips.map(u32::from);
     let game = two_player_lan_game(&test.map, test.seed, raw_ips, test.port);
     let start = |slot: usize| LanGameStart {
@@ -118,13 +130,24 @@ fn kill_and_rejoin(paths: &InstallPaths, profile: NetProfile, ips: [Ipv4Addr; 2]
     let (b, b_events, _) = rejoined.join().expect("no panic").expect("rejoined");
     let (a, a_events, a_frozen_screen) = survivor.join().expect("no panic").expect("survived");
     eprintln!(
-        "{profile:?}: {} and {} frames in {:.1}s; survivor events {:?}; rejoiner events {:?}",
+        "{profile:?} {mode:?}: {} and {} frames in {:.1}s ({:?}); survivor events {:?}; \
+         rejoiner events {:?}",
         a.frames_run,
         b.frames_run,
         started.elapsed().as_secs_f64(),
+        b.rejoin_via,
         a_events,
         b_events
     );
+    match (mode, &b.rejoin_via) {
+        (Mode::Snapshot, Some(RejoinVia::Snapshot { .. }))
+        | (Mode::Replay, Some(RejoinVia::Replay))
+        | (Mode::BadSnapshot, Some(RejoinVia::Fallback(_))) => {}
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(b.snapshot_from.is_some(), mode == Mode::Snapshot);
+    assert_eq!(a.rejoins_served.len(), 1);
+    assert_eq!(a.rejoins_served[0].2 > 0, mode != Mode::Replay);
     for peer in [&a, &b] {
         assert!(peer.stop.is_none(), "{:?}", peer.stop);
         assert!(peer.desync.is_none(), "{:?}", peer.desync);
@@ -148,8 +171,19 @@ fn kill_and_rejoin(paths: &InstallPaths, profile: NetProfile, ips: [Ipv4Addr; 2]
         frame: point
     }));
     assert!(a_events.contains(&NetEvent::PlayerRejoined { slot: 1 }));
-    // Every CRC, re-simulated and live, agrees: 2000+ frames after.
-    assert_eq!(a.crc_history, b.crc_history, "the peers' CRCs differ");
+    // Every CRC, re-simulated and live, agrees: 2000+ frames after. A
+    // snapshot rejoiner computed none before the snapshot's frame.
+    let from = b.snapshot_from.unwrap_or(0);
+    assert!(from == 0 || from == point, "{from} {point}");
+    let own = |s: &LanGameSummary| -> Vec<(u32, u32)> {
+        s.crc_history
+            .iter()
+            .copied()
+            .filter(|&(f, _)| f >= from)
+            .collect()
+    };
+    assert_eq!(own(&a), own(&b), "the peers' CRCs differ");
+    assert!(b.crc_history.iter().all(|&(f, _)| f >= from));
     let live = a.crc_history.iter().filter(|(f, _)| *f >= point).count();
     assert!(live >= 20, "{live} CRCs after the rejoin");
     // Every CRC exchange after the rejoin compared both players.
@@ -188,10 +222,38 @@ fn a_dead_peer_rejoins_and_stays_in_sync() {
         &paths,
         NetProfile::Retail,
         [Ipv4Addr::new(127, 0, 0, 11), Ipv4Addr::new(127, 0, 0, 12)],
+        Mode::Snapshot,
     );
     kill_and_rejoin(
         &paths,
         NetProfile::Enhanced,
         [Ipv4Addr::new(127, 0, 0, 13), Ipv4Addr::new(127, 0, 0, 14)],
+        Mode::Snapshot,
+    );
+}
+
+#[test]
+fn a_dead_peer_rejoins_by_re_simulating() {
+    let Some(paths) = opt_in_install() else {
+        return;
+    };
+    kill_and_rejoin(
+        &paths,
+        NetProfile::Retail,
+        [Ipv4Addr::new(127, 0, 0, 15), Ipv4Addr::new(127, 0, 0, 16)],
+        Mode::Replay,
+    );
+}
+
+#[test]
+fn a_snapshot_that_fails_its_check_falls_back_to_re_simulating() {
+    let Some(paths) = opt_in_install() else {
+        return;
+    };
+    kill_and_rejoin(
+        &paths,
+        NetProfile::Enhanced,
+        [Ipv4Addr::new(127, 0, 0, 17), Ipv4Addr::new(127, 0, 0, 18)],
+        Mode::BadSnapshot,
     );
 }
