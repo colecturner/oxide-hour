@@ -575,7 +575,7 @@ sx_enum!(AiCommand {
     14 => WanderInPlace {},
     15 => FollowWaypointPathExact { waypoint: a, as_team: b },
     16 => FollowWaypointPathAsTeam { 0: a },
-    17 => AttackObject { victim: a, max_shots: b },
+    17 => AttackObject { victim: a, max_shots: b, force: c },
     18 => MoveAwayFromUnit { 0: a },
     19 => Guard { 0: a, 1: b },
     20 => GuardRetaliate { victim: a, position: b },
@@ -680,6 +680,13 @@ sx_struct!(FlightDeck {
     healing,
     next_heal_frame,
     designated_command,
+    designated_target,
+    designated_position,
+    next_launch_wave_frame,
+    ramp_up_frame,
+    catapult_system_frame,
+    lower_ramp_frame,
+    ramp_up,
 });
 
 sx_enum!(SupplyTruckState {

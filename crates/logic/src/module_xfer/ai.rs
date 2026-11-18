@@ -88,6 +88,8 @@ const LAYER_GROUND: u32 = 1;
 const NO_MAX_SHOTS_LIMIT: i32 = 0x7fff_ffff;
 /// `AICMD_NO_COMMAND`.
 const AICMD_NO_COMMAND: i32 = -1;
+const AICMD_ATTACK_OBJECT: i32 = 11;
+const AICMD_FORCE_ATTACK_OBJECT: i32 = 12;
 /// `DAMAGE_EXPLOSION`, `DAMAGE_UNRESISTABLE`, `DEATH_NORMAL` and
 /// `OBJECT_STATUS_NONE`: a fresh `DamageInfoInput`.
 const DAMAGE_EXPLOSION: u32 = 0;
@@ -1844,10 +1846,18 @@ fn parms(cx: &Cx<'_>, command: Option<&AiCommand>) -> Parms {
                     9
                 }
             }
-            AiCommand::AttackObject { victim, max_shots } => {
+            AiCommand::AttackObject {
+                victim,
+                max_shots,
+                force,
+            } => {
                 obj = *victim;
                 int_value = max_shots.unwrap_or(NO_MAX_SHOTS_LIMIT);
-                11
+                if *force {
+                    AICMD_FORCE_ATTACK_OBJECT
+                } else {
+                    AICMD_ATTACK_OBJECT
+                }
             }
             AiCommand::AttackTeam { team: t, max_shots } => {
                 if let Some(tm) = cx.teams.teams.get(*t) {
@@ -2400,12 +2410,10 @@ fn deliver_payload(x: &mut dyn Xfer, args: &mut ModuleXferArgs<'_, '_>) -> io::R
 /// reads only who holds them; the deck's own fields are read into a
 /// scratch copy, the extras restoring it.
 ///
-/// Not kept by the port, and written as its constructor leaves them:
-/// each healee's `m_healStartFrame` (0), `m_designatedTarget`
-/// (`INVALID_ID`), `m_designatedPosition` (zero) and the runways' launch,
-/// ramp and catapult frames (0). Each runway's flag is
+/// Not kept by the port, and written as its constructor leaves it: each
+/// healee's `m_healStartFrame` (0). Each runway's flag is
 /// `m_rampUp[MAX_RUNWAYS]`, one past the array, padding retail never sets:
-/// written false.
+/// written false, and a load leaves `m_rampUp` as it was.
 fn flight_deck(x: &mut dyn Xfer, args: &mut ModuleXferArgs<'_, '_>) -> io::Result<()> {
     version(x, 1)?;
     interface(x, args)?;
@@ -2457,16 +2465,17 @@ fn flight_deck(x: &mut dyn Xfer, args: &mut ModuleXferArgs<'_, '_>) -> io::Resul
     x.xfer_unsigned_int(&mut deck.next_cleanup_frame)?;
     x.xfer_unsigned_int(&mut deck.started_production_frame)?;
     x.xfer_unsigned_int(&mut deck.next_allowed_production_frame)?;
-    x.xfer_object_id(&mut INVALID_ID.clone())?;
+    x.xfer_object_id(&mut deck.designated_target)?;
     let mut command = parms(&cx, deck.designated_command.as_ref()).cmd;
     x.xfer_int(&mut command)?;
-    coord(x, &mut [0.0; 3])?;
+    coord(x, &mut deck.designated_position)?;
     // MAX_RUNWAYS, then each runway's frames and flag.
     uint(x, 2)?;
-    for _ in 0..2 {
-        for _ in 0..4 {
-            uint(x, 0)?;
-        }
+    for i in 0..2 {
+        x.xfer_unsigned_int(&mut deck.next_launch_wave_frame[i])?;
+        x.xfer_unsigned_int(&mut deck.ramp_up_frame[i])?;
+        x.xfer_unsigned_int(&mut deck.catapult_system_frame[i])?;
+        x.xfer_unsigned_int(&mut deck.lower_ramp_frame[i])?;
         flag(x, false)?;
     }
     Ok(())

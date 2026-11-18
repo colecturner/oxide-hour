@@ -488,6 +488,7 @@ pub fn ai_force_attack_object_with_max_shots(
     let command = AiCommand::AttackObject {
         victim: list.objects[victim].id,
         max_shots: Some(max_shots),
+        force: true,
     };
     if !list.objects[object].effectively_dead
         && super::jet::intercept_command(list, ctx, object, module, command, source)?
@@ -543,6 +544,7 @@ pub fn ai_attack_object_with_max_shots(
     let command = AiCommand::AttackObject {
         victim: list.objects[victim].id,
         max_shots: Some(max_shots),
+        force: false,
     };
     if !list.objects[object].effectively_dead
         && super::jet::intercept_command(list, ctx, object, module, command, source)?
@@ -585,6 +587,7 @@ pub(super) fn attack_object_from(
     let command = AiCommand::AttackObject {
         victim: list.objects[victim].id,
         max_shots: None,
+        force: false,
     };
     if super::jet::intercept_command(list, ctx, object, module, command, source)? {
         return Ok(());

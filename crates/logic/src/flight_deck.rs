@@ -753,9 +753,8 @@ pub(crate) fn on_die(
 /// the parking rule, and a jet reserved for takeoff keeps its space. A
 /// carrier with an empty space and a production queue, not producing and
 /// past its delay, queues a replacement. With no jet it may not attack.
-/// No order to take off has been given (only a player's or script's
-/// command designates one), so no wave is launched and no ramp raised;
-/// the catapult's steam is a particle effect.
+/// Then each runway's launch wave: with takeoff orders, its parked front
+/// jet raises the ramp and, once it is up, gets the deck's order.
 pub(crate) fn update(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -872,12 +871,260 @@ pub(crate) fn update(
     } else {
         o.status |= OBJECT_STATUS_NO_ATTACK;
     }
-    for space in spaces.iter().take(data.num_cols.max(0) as usize) {
-        let jet = live(list, space.object_in_space);
-        if jet.is_some() {
-            is_able_to_give_up_parking_space(list, object, module, jet)?;
+    deck(list, object, module).spaces = spaces;
+    // Is each runway's next wave due? A parked jet in its front space, in
+    // position, on a deck with takeoff orders raises the ramp; once it is
+    // up, the jet gets the order, and the next wave, the catapult's steam
+    // and the ramp's lowering are timed from then.
+    let cols = (data.num_cols.max(0) as usize).min(2);
+    for i in 0..cols {
+        let id = deck_ref(list, object, module)
+            .spaces
+            .get(i)
+            .map_or(INVALID_ID, |s| s.object_in_space);
+        let jet = if id == INVALID_ID {
+            None
+        } else {
+            list.find(id)
+        };
+        if let Some(jet) = jet {
+            if !is_able_to_give_up_parking_space(list, object, module, Some(jet))?
+                && is_in_position_to_takeoff(list, object, module, cols, jet)
+                && has_takeoff_orders(list, object, module)
+                && deck_ref(list, object, module).next_launch_wave_frame[i] <= now
+            {
+                if !deck_ref(list, object, module).ramp_up[i] {
+                    let d = deck(list, object, module);
+                    d.ramp_up[i] = true;
+                    d.ramp_up_frame[i] = now + data.launch_ramp_frames;
+                    d.lower_ramp_frame[i] = crate::update::UPDATE_SLEEP_FOREVER;
+                    set_ramp_condition(list, object, i, true);
+                }
+                let d = deck_ref(list, object, module);
+                if d.ramp_up[i] && d.ramp_up_frame[i] <= now && ai_module(list, jet).is_some() {
+                    propagate_order_to_specific_plane(list, ctx, object, module, jet)?;
+                    let d = deck(list, object, module);
+                    d.next_launch_wave_frame[i] = now + data.launch_wave_frames;
+                    d.catapult_system_frame[i] = now + data.catapult_fire_frames;
+                    d.lower_ramp_frame[i] = now + data.lower_ramp_frames;
+                }
+            }
+        }
+        // The catapult's steam is a particle system, for the client alone.
+        let d = deck(list, object, module);
+        if d.catapult_system_frame[i] <= now
+            && !data.runway_info[i].catapult_particle_system.is_empty()
+        {
+            d.catapult_system_frame[i] = crate::update::UPDATE_SLEEP_FOREVER;
+        }
+        let d = deck(list, object, module);
+        if d.ramp_up[i] && d.lower_ramp_frame[i] <= now {
+            d.ramp_up[i] = false;
+            set_ramp_condition(list, object, i, false);
         }
     }
-    deck(list, object, module).spaces = spaces;
     Ok(UPDATE_SLEEP_NONE)
+}
+
+/// `FlightDeckBehavior::aiDoCommand`: only a command from outside the AI
+/// changes the deck's designated order, and the base class AI is never
+/// extended. A guard position, an attack position, an object attack (forced
+/// or not), an attack move and idle are recorded with their target and
+/// position and passed to every jet that can give up its space; anything
+/// else resets the command alone, leaving the target and position.
+pub(crate) fn ai_do_command(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    command: AiCommand,
+    source: crate::module::CommandSource,
+) -> io::Result<()> {
+    if source == crate::module::CommandSource::Ai {
+        return Ok(());
+    }
+    let recorded = match &command {
+        AiCommand::Guard(crate::module::GuardTarget::Position(p), _)
+        | AiCommand::AttackPosition { pos: p, .. }
+        | AiCommand::AttackMove(p) => Some((INVALID_ID, *p)),
+        AiCommand::AttackObject { victim, .. } => Some((*victim, [0.0; 3])),
+        AiCommand::Idle => Some((INVALID_ID, [0.0; 3])),
+        _ => None,
+    };
+    let d = deck(list, object, module);
+    match recorded {
+        Some((target, position)) => {
+            d.designated_target = target;
+            d.designated_position = position;
+            d.designated_command = Some(command);
+            propagate_orders_to_planes(list, ctx, object, module)
+        }
+        None => {
+            d.designated_command = None;
+            Ok(())
+        }
+    }
+}
+
+/// The ramp of runway `i` opening (`DOOR_2_OPENING` for the first
+/// runway, `DOOR_3_OPENING` for the second) or closing.
+fn set_ramp_condition(list: &mut ObjectList, object: usize, i: usize, opening: bool) {
+    const OPENING: [&str; 2] = ["DOOR_2_OPENING", "DOOR_3_OPENING"];
+    const CLOSING: [&str; 2] = ["DOOR_2_CLOSING", "DOOR_3_CLOSING"];
+    let (clear, set) = if opening {
+        (CLOSING[i], OPENING[i])
+    } else {
+        (OPENING[i], CLOSING[i])
+    };
+    let conditions = &mut list.objects[object].module_conditions;
+    *conditions =
+        (*conditions & !crate::art::condition_bit(clear)) | crate::art::condition_bit(set);
+}
+
+/// `FlightDeckBehavior::propagateOrdersToPlanes`: every jet in a space
+/// that can give it up (one already out) gets the designated order.
+fn propagate_orders_to_planes(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<()> {
+    let count = deck_ref(list, object, module).spaces.len();
+    for i in 0..count {
+        let Some(space) = deck_ref(list, object, module).spaces.get(i) else {
+            break;
+        };
+        let id = space.object_in_space;
+        if id == INVALID_ID {
+            continue;
+        }
+        let Some(jet) = list.find(id) else {
+            continue;
+        };
+        if is_able_to_give_up_parking_space(list, object, module, Some(jet))? {
+            propagate_order_to_specific_plane(list, ctx, object, module, jet)?;
+        }
+    }
+    Ok(())
+}
+
+/// `FlightDeckBehavior::hasTakeoffOrders`: a guard, a position attack or
+/// an attack move always; an object attack while its target exists (else
+/// the order is dropped); idle or none never.
+fn has_takeoff_orders(list: &mut ObjectList, object: usize, module: usize) -> bool {
+    let target = deck_ref(list, object, module).designated_target;
+    let target_exists = target != INVALID_ID && list.find(target).is_some();
+    let d = deck(list, object, module);
+    match d.designated_command {
+        Some(
+            AiCommand::Guard(crate::module::GuardTarget::Position(_), _)
+            | AiCommand::AttackPosition { .. }
+            | AiCommand::AttackMove(_),
+        ) => true,
+        Some(AiCommand::AttackObject { .. }) => {
+            if target_exists {
+                return true;
+            }
+            d.designated_command = None;
+            d.designated_target = INVALID_ID;
+            false
+        }
+        _ => false,
+    }
+}
+
+/// `FlightDeckBehavior::propagateOrderToSpecificPlane`: the jet guards or
+/// attacks the designated position, force-attacks the designated object
+/// (as a player's order), attack-moves, or for idle enters the carrier.
+fn propagate_order_to_specific_plane(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+    jet: usize,
+) -> io::Result<()> {
+    let Some(jet_module) = ai_module(list, jet) else {
+        return Ok(());
+    };
+    let (command, target, position) = {
+        let d = deck_ref(list, object, module);
+        (
+            d.designated_command.clone(),
+            d.designated_target,
+            d.designated_position,
+        )
+    };
+    use crate::module::CommandSource;
+    let unlimited = crate::weapon::NO_MAX_SHOTS_LIMIT;
+    match command {
+        Some(AiCommand::Guard(crate::module::GuardTarget::Position(_), _)) => {
+            crate::ai::guard::ai_guard(
+                list,
+                ctx,
+                jet,
+                jet_module,
+                crate::module::GuardTarget::Position(position),
+                crate::module::GuardMode::Normal,
+                CommandSource::Ai,
+            )
+        }
+        Some(AiCommand::AttackPosition { .. }) => crate::ai::chase::ai_attack_position(
+            list,
+            ctx,
+            jet,
+            jet_module,
+            position,
+            unlimited,
+            CommandSource::Ai,
+        ),
+        Some(AiCommand::AttackObject { .. }) => match list.find(target) {
+            Some(victim) => crate::ai::attack::ai_force_attack_object_with_max_shots(
+                list,
+                ctx,
+                jet,
+                jet_module,
+                victim,
+                unlimited,
+                CommandSource::Player,
+            ),
+            None => Ok(()),
+        },
+        Some(AiCommand::AttackMove(_)) => crate::ai::moving::ai_attack_move_to_position(
+            list,
+            ctx,
+            jet,
+            jet_module,
+            position,
+            CommandSource::Ai,
+        ),
+        Some(AiCommand::Idle) => {
+            crate::ai::moving::ai_enter(list, ctx, jet, jet_module, object, CommandSource::Ai)
+        }
+        _ => Ok(()),
+    }
+}
+
+/// `FlightDeckBehavior::isInPositionToTakeoff`: a jet with an AI in a
+/// front space, within `sqrt(10)` of its prep point, centres measured in
+/// 2D.
+fn is_in_position_to_takeoff(
+    list: &ObjectList,
+    object: usize,
+    module: usize,
+    cols: usize,
+    jet: usize,
+) -> bool {
+    if ai_module(list, jet).is_none() {
+        return false;
+    }
+    let id = list.objects[jet].id;
+    let d = deck_ref(list, object, module);
+    for space in d.spaces.iter().take(cols) {
+        if space.object_in_space == id {
+            let p = list.objects[jet].position;
+            let (dx, dy) = (space.prep[0] - p[0], space.prep[1] - p[1]);
+            return dx * dx + dy * dy < 10.0;
+        }
+    }
+    false
 }

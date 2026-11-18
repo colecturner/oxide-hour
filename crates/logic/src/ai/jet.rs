@@ -19,9 +19,9 @@ use crate::flight_deck;
 use crate::game_logic::is_kind_of;
 use crate::locomotor::{ALLOW_INVALID_POSITION, BIGNUM, PRECISE_Z_POS, ULTRA_ACCURATE};
 use crate::module::{
-    AiCommand, AiStateId, CommandSource, GuardTarget, HeliFlightState, JetFlightState,
-    LocomotorGoalType, ModuleState, PauseBeforeTakeoffState, TaxiMode, TaxiState,
-    LOCOMOTORSET_NORMAL, LOCOMOTORSET_TAXIING,
+    AiCommand, AiStateId, CommandSource, HeliFlightState, JetFlightState, LocomotorGoalType,
+    ModuleState, PauseBeforeTakeoffState, TaxiMode, TaxiState, LOCOMOTORSET_NORMAL,
+    LOCOMOTORSET_TAXIING,
 };
 use crate::object::{
     set_position, NewObjectContext, ObjectId, ObjectList, INVALID_ID, LAYER_GROUND,
@@ -757,21 +757,7 @@ pub(crate) fn intercept_command(
         // AI is never extended. Of the commands the original records, only
         // a guard position, an attack position, an object attack, an
         // attack move and idle keep one; anything else resets it.
-        if source != CommandSource::Ai {
-            let recorded = matches!(
-                &command,
-                AiCommand::Idle
-                    | AiCommand::AttackMove(_)
-                    | AiCommand::AttackObject { .. }
-                    | AiCommand::Guard(GuardTarget::Position(_), _)
-            );
-            let designated = if recorded { Some(command) } else { None };
-            ai_mut(list, object, module)
-                .flight_deck
-                .as_mut()
-                .expect("a flight deck's state")
-                .designated_command = designated;
-        }
+        crate::flight_deck::ai_do_command(list, ctx, object, module, command, source)?;
         return Ok(true);
     }
     if ai(list, object, module).jet.is_none() {
@@ -953,7 +939,22 @@ pub(super) fn do_command(
         AiCommand::AttackArea(area) => {
             super::hunt::ai_attack_area(list, ctx, object, module, area, source)
         }
-        AiCommand::AttackObject { victim, max_shots } => match list.find(victim) {
+        AiCommand::AttackObject {
+            victim,
+            max_shots,
+            force,
+        } => match list.find(victim) {
+            // A stored `AICMD_FORCE_ATTACK_OBJECT` is replayed as one, so a
+            // jet ordered to force-attack keeps `ATTACK_CONTINUED_TARGET_FORCED`.
+            Some(victim) if force => attack::ai_force_attack_object_with_max_shots(
+                list,
+                ctx,
+                object,
+                module,
+                victim,
+                max_shots.unwrap_or(crate::weapon::NO_MAX_SHOTS_LIMIT),
+                source,
+            ),
             Some(victim) => match max_shots {
                 Some(shots) => attack::ai_attack_object_with_max_shots(
                     list, ctx, object, module, victim, shots, source,
@@ -1033,8 +1034,10 @@ pub(crate) fn is_allowed_to_move_away(list: &ObjectList, object: usize, module: 
 }
 
 /// `findSuitableAirfield`: the closest allied airfield built and not sold,
-/// with a parking place. The filter reserves a space at each one it allows
-/// as it searches, so one found further off may keep a space it never uses.
+/// with a parking place, on the same side of the map's edge as the jet.
+/// The parking place filter reserves a space at each one it allows as it
+/// searches, before the map status filter, so one found further off, or
+/// refused for its map status, may keep a space it never uses.
 fn find_suitable_airfield(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -1059,15 +1062,20 @@ fn find_suitable_airfield(
     }
     let mut reserved = Vec::new();
     let pos = list.objects[object].position;
+    let off_map = list.objects[object].off_map;
     let closest = closest_object_to_position(list, pos, HUGE_DIST, |other| {
         if !suitable(list, other) {
             return Ok(false);
         }
+        // `PartitionFilterHasParkingPlace` reserves before the last filter,
+        // `PartitionFilterSameMapStatus`, refuses an airfield on the other
+        // side of the map's edge from the jet.
+        let same_map = list.objects[other].off_map == off_map;
         match get_pp(list, ctx, list.objects[other].id) {
             Some(ParkingPlace::Airfield(a, m)) => {
                 if parking_place::can_reserve_space(list, a, m, id) {
                     reserved.push(ParkingPlace::Airfield(a, m));
-                    Ok(true)
+                    Ok(same_map)
                 } else {
                     Ok(false)
                 }
@@ -1080,7 +1088,7 @@ fn find_suitable_airfield(
                     || flight_deck::has_available_space_for(list, deck, m);
                 if reserved_here {
                     reserved.push(pp);
-                    Ok(true)
+                    Ok(same_map)
                 } else {
                     Ok(false)
                 }
@@ -2237,7 +2245,14 @@ fn update_park_orient(
             scrub_velocity_2d(physics, 0.0);
         }
     }
-    let mut hover = info.parking_space;
+    // A carrier's jet stands on its space's prep point, not the space moved
+    // by its parking offset.
+    let on_deck = list.objects[object].status & crate::death::status_bit("DECK_HEIGHT_OFFSET") != 0;
+    let mut hover = if on_deck {
+        info.runway_prep
+    } else {
+        info.parking_space
+    };
     hover[2] = list.objects[object].position[2];
     set_position(list, ctx, object, hover)?;
     ai_mut(list, object, module).locomotor_goal =

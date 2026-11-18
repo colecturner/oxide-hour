@@ -884,9 +884,12 @@ pub enum AiCommand {
         as_team: bool,
     },
     FollowWaypointPathAsTeam(usize),
+    /// `AICMD_ATTACK_OBJECT`, or `AICMD_FORCE_ATTACK_OBJECT` when
+    /// `force` is set.
     AttackObject {
         victim: crate::object::ObjectId,
         max_shots: Option<i32>,
+        force: bool,
     },
     MoveAwayFromUnit(crate::object::ObjectId),
     Guard(GuardTarget, GuardMode),
@@ -1514,8 +1517,20 @@ pub struct FlightDeck {
     pub healing: Vec<crate::object::ObjectId>,
     pub next_heal_frame: u32,
     /// `m_designatedCommand`: the deck's own order, `None` for
-    /// `AICMD_NO_COMMAND`. Only `IDLE` is read, by the parking rule.
+    /// `AICMD_NO_COMMAND`. Its target and position are kept apart, as
+    /// retail keeps them.
     pub designated_command: Option<AiCommand>,
+    /// `m_designatedTarget`.
+    pub designated_target: crate::object::ObjectId,
+    /// `m_designatedPosition`.
+    pub designated_position: [f32; 3],
+    /// Per runway: `m_nextLaunchWaveFrame`, `m_rampUpFrame`,
+    /// `m_catapultSystemFrame`, `m_lowerRampFrame` and `m_rampUp`.
+    pub next_launch_wave_frame: [u32; 2],
+    pub ramp_up_frame: [u32; 2],
+    pub catapult_system_frame: [u32; 2],
+    pub lower_ramp_frame: [u32; 2],
+    pub ramp_up: [bool; 2],
 }
 
 /// `RailedTransportAIUpdate`'s own state: its waypoint paths (start and
@@ -2422,6 +2437,13 @@ impl Module {
                         healing: Vec::new(),
                         next_heal_frame: UPDATE_SLEEP_FOREVER,
                         designated_command: None,
+                        designated_target: crate::object::INVALID_ID,
+                        designated_position: [0.0; 3],
+                        next_launch_wave_frame: [0; 2],
+                        ramp_up_frame: [0; 2],
+                        catapult_system_frame: [0; 2],
+                        lower_ramp_frame: [0; 2],
+                        ramp_up: [false; 2],
                     });
                 }
                 if let ModuleData::RailedTransportAiUpdate(_) = data {
