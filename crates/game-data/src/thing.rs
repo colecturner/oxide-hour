@@ -671,6 +671,12 @@ pub struct ThingFactory {
     index: HashMap<Vec<u8>, usize>,
     /// Each name's final override (`Overridable::getFinalOverride`).
     final_index: HashMap<Vec<u8>, usize>,
+    /// Derived: `final_of[i]` is `final_index[templates[i].name]`, kept in
+    /// step by the two functions that change `final_index`, so
+    /// [`ThingFactory::resolve`] needs no name hash.
+    final_of: Vec<usize>,
+    /// Derived: the template indices that share each name.
+    members: HashMap<Vec<u8>, Vec<usize>>,
 }
 
 impl Default for ThingFactory {
@@ -681,6 +687,8 @@ impl Default for ThingFactory {
             next_template_id: 1,
             index: HashMap::new(),
             final_index: HashMap::new(),
+            final_of: Vec::new(),
+            members: HashMap::new(),
         }
     }
 }
@@ -708,8 +716,27 @@ impl ThingFactory {
     /// Creation from an index stored before map.ini must resolve it, as
     /// `Object::Object` does (`reference/ea-Object.cpp:236`).
     pub fn resolve(&self, index: usize) -> usize {
-        let name = &self.templates[index].name;
-        self.final_index.get(name).copied().unwrap_or(index)
+        match self.final_of.get(index) {
+            Some(&resolved) => resolved,
+            None => {
+                let name = &self.templates[index].name;
+                self.final_index.get(name).copied().unwrap_or(index)
+            }
+        }
+    }
+
+    /// Makes `index` the final override of `name` in `final_index` and in
+    /// the derived `final_of` of every template with that name.
+    fn set_final(&mut self, name: &[u8], index: usize) {
+        self.final_index.insert(name.to_vec(), index);
+        if self.final_of.len() < self.templates.len() {
+            self.final_of.resize(self.templates.len(), index);
+        }
+        let members = self.members.entry(name.to_vec()).or_default();
+        members.push(index);
+        for &member in members.iter() {
+            self.final_of[member] = index;
+        }
     }
 
     /// `ThingFactory::newTemplate`: a copy of `DefaultThingTemplate` (if
@@ -729,7 +756,7 @@ impl ThingFactory {
         self.templates.push(template);
         let index = self.templates.len() - 1;
         self.index.insert(name.to_vec(), index);
-        self.final_index.insert(name.to_vec(), index);
+        self.set_final(name, index);
         index
     }
 
@@ -747,7 +774,7 @@ impl ThingFactory {
         template.mark_as_override();
         self.templates.push(template);
         let index = self.templates.len() - 1;
-        self.final_index.insert(name.to_vec(), index);
+        self.set_final(name, index);
         index
     }
 }

@@ -419,6 +419,9 @@ fn count_objects_of_types(
         .iter()
         .filter_map(|name| ctx.things.find_index(name))
         .collect();
+    // Whether a template matches depends on the template alone, so each
+    // distinct one is tested once per call: 0 untested, 1 no, 2 yes.
+    let mut matches = vec![0u8; ctx.things.templates.len()];
     player_objects(ctx, player)
         .into_iter()
         .filter(|&object| {
@@ -430,9 +433,18 @@ fn count_objects_of_types(
                 return false;
             }
             let template = object.template;
-            templates
-                .iter()
-                .any(|&t| is_equivalent_to(ctx, template, t))
+            let Some(known) = matches.get_mut(template) else {
+                return templates
+                    .iter()
+                    .any(|&t| is_equivalent_to(ctx, template, t));
+            };
+            if *known == 0 {
+                let equivalent = templates
+                    .iter()
+                    .any(|&t| is_equivalent_to(ctx, template, t));
+                *known = if equivalent { 2 } else { 1 };
+            }
+            *known == 2
         })
         .count() as i32
 }
