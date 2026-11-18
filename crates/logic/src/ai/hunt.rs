@@ -203,7 +203,9 @@ pub fn ai_attack_team(
 /// `AIAttackSquadState::chooseVictim`, at the normal difficulty (the game's
 /// difficulty is not ported, and a player's order never comes here): a
 /// computer player's unit asleep attacks no one, one passive only its last
-/// attacker, any other the closest of the squad with its map status.
+/// attacker, any other the closest living member of the squad with its map
+/// status (`PartitionFilterAcceptOnSquad` also refuses what is effectively
+/// dead, `ea-PartitionManager.cpp:5265-5268`).
 fn choose_victim(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -227,7 +229,7 @@ fn choose_victim(
     let off_map = list.objects[object].off_map;
     crate::partition::closest_object_by_center(list, object, crate::partition::HUGE_DIST, |other| {
         let o = &list.objects[other];
-        Ok(squad.contains(&o.id) && o.off_map == off_map)
+        Ok(squad.contains(&o.id) && !o.effectively_dead && o.off_map == off_map)
     })
 }
 
