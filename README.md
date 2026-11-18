@@ -79,8 +79,9 @@ build so `-replay <map>` starts a single-player game, and
 `iron-dunes-tools mission-crcs <map> <frames>` does the same in the port;
 `tools/craft_compare.py` finds the first frame that differs. Of the 16
 ShockWave mission maps, the 14 with a retail run match: the nine challenge
-maps to retail's end and five campaign maps through 3,000 frames. Of the 45
-stock mission maps in MapsZH.big, all 45 match through 3,000 frames; the rest are being worked through the same way.
+maps to retail's end and five campaign maps through 3,000 frames. All 45
+stock mission maps in MapsZH.big match through 3,000 frames; longer runs are
+next.
 
 Simulation CRCs cannot see drawing bugs, so the client is also compared with
 retail picture by picture: `tools/compare_retail.sh` renders the same replay
