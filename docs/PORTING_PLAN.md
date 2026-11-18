@@ -78,18 +78,22 @@ corpora, and the crafted ones keep growing to reach code the corpus does not:
    `tools/craft_oracle.sh` plays each one in the retail oracle and keeps its
    full logic CRC for every frame, and `tools/craft_compare.py` reports the
    port's first divergence. 67 of 67 stock crafted replays in batches 1-10
-   match to the end; batch 11 has 7 of 8 (p1 first differs at 22283).
+   match to the end; batch 11 has 7 of 8 (p1 first differs at 22283) and
+   batch 12 has 4 of the 7 with retail CRCs (r4 first differs at 15151, r6 at
+   26410 and r8 at 34381).
 3. **ShockWave replays.** These are played in an isolated ShockWave oracle tree
    (`tools/shockwave_oracle_tree.sh`), so the mod's rules are checked too.
-   27 of 30 match to the end (batch 15: a1, a5, a6, a7 and a8 match; a3 and a4
-   first differ later, at 22341 and 20939, and a2 at 18601).
+   29 of 34 match to the end (batch 15: a1, a5, a6, a7 and a8 match; a3 and a4
+   first differ later, at 22341 and 20939, and a2 at 18601; batch 16: b2 and
+   b3 match, b1 first differs at 15820 and b4 at 10222).
 4. **Campaign and General's Challenge maps.** Retail records no single-player
    game, so `tools/mission_oracle.sh` and `iron-dunes-tools mission-crcs` start
-   each map with no input on both sides and compare every frame's CRC. 10 of
+   each map with no input on both sides and compare every frame's CRC. Of
    the 16 ShockWave mission maps, 14 match for their first 300 frames and 10
-   for 3,000 frames or retail's end. Of the 45
-   stock mission maps in MapsZH.big, 18 match for 300 frames and 6 of 11 for
-   3,000; the rest are being worked through.
+   for 3,000 frames or retail's end. Of the 45 stock mission maps in
+   MapsZH.big, 43 match for 300 frames (MD_GLA05 differs at 300 and
+   MD_ShellMap at 297) and 17 of the 28 run so far for 3,000; the rest are
+   being worked through.
 
 The live per-replay table, the next lead for each replay and the running
 agents' deliverables are in the supervisor handoff (`.handoff/HANDOFF.md`,
@@ -897,6 +901,22 @@ ToppleFX and BounceFX in audio-render, watch3d and play (play one logic frame
 late), and crates record their pickup, ExecuteFX and sabotage sounds. COMPATIBILITY
 notes 417-419 record the departures. Gate: 3,308 release tests, 104 replays in
 the sweep, 0 corpus mismatches.
+
+The 2026-11-18 batch (c104) moved stock mission parity from 18 to 43 of 45
+maps matching for 300 frames, and 17 of the 28 maps run for 3,000 frames now
+match. The flight deck keeps designated orders and launches waves, deck jets
+hover at the runway prep, a stored force attack stays one, a permanent
+waypoint reveal reads its name from the right parameter, the local player's
+retaliation post reaches the command list once input is enabled, NAMED_EXIT_ALL
+lands a Chinook first, the pathfinder's extent is the active boundary's, a
+template equals its map.ini override, a squad attack picks only living
+victims, and a Chinook counts a rider deleted on its way in until its
+container prunes it. Stock crafted batch 12 has 4 of the 7 replays with retail
+CRCs matching, and ShockWave batch 16 has 2 of 4 (29 of 34 in all). The client
+releases quiet 3D sounds, keeps dying units' sounds, plays logic-side flashes
+and draws particle systems with no Priority (ShockWave's ERA tank-struck smoke
+and sparks). COMPATIBILITY notes 420-432 record the departures. Gate: 3,324
+release tests, 120 replays in the sweep, 0 corpus mismatches.
 
 ## Dependency replacement inventory
 

@@ -66,9 +66,9 @@ executable is measured against the logic CRCs recorded in a corpus of ten
 (`tools/replay_progress.sh`). Crafted replays written by the port's bot are
 checked frame by frame against the retail executable (`tools/craft_oracle.sh`,
 `tools/craft_compare.py`): 67 of 67 stock ones in batches 1-10 match to the end,
-and 7 of the 8 in batch 11. ShockWave
-replays are checked the same way (`tools/shockwave_oracle_tree.sh`), and 27 of
-30 match.
+7 of the 8 in batch 11 and 4 of the 7 recorded so far in batch 12. ShockWave
+replays are checked the same way (`tools/shockwave_oracle_tree.sh`), and 29 of
+34 match.
 
 Retail records no single-player game, and it plays every replay back as a
 multiplayer session, which turns a mission map into a skirmish. Campaign and
@@ -80,8 +80,8 @@ build so `-replay <map>` starts a single-player game, and
 `tools/craft_compare.py` finds the first frame that differs. Of the 16
 ShockWave mission maps, 14 match retail for their first 300 frames and 10 for
 3,000 frames or retail's end. Of the 45
-stock mission maps in MapsZH.big, 18 match for 300 frames and 6 of 11 for
-3,000; the rest are being worked through the same way.
+stock mission maps in MapsZH.big, 43 match for 300 frames and 17 of the 28
+run so far for 3,000; the rest are being worked through the same way.
 
 Simulation CRCs cannot see drawing bugs, so the client is also compared with
 retail picture by picture: `tools/compare_retail.sh` renders the same replay
