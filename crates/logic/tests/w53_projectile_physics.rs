@@ -5,7 +5,8 @@
 // moved out of it and scrubbed, and a vehicle falling into a structure is
 // destroyed. Freefall is entered by `ParachuteContain::onDie`
 // (`reference/ea-ParachuteContain.cpp:656-670`) and disables the object
-// with `DISABLED_FREEFALL` until it lands.
+// with `DISABLED_FREEFALL` until it lands. A braking object keeps moving
+// in z unless it is KINDOF_PROJECTILE (`:673-687`), whatever its modules.
 use iron_dunes_core::dict::{Dict, DictValue};
 use iron_dunes_core::random::Random;
 use iron_dunes_data::GameData;
@@ -83,6 +84,48 @@ Object Carrier
     Slots = 1
     AllowInsideKindOf = INFANTRY
   End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5
+  GeometryHeight = 10
+End
+Locomotor BombLocomotor
+  Surfaces = AIR
+  Speed = 120
+  Acceleration = 120
+  Braking = 120
+  TurnRate = 90
+  Appearance = THRUST
+End
+Object FlyingBomb
+  KindOf = BALLISTIC_MISSILE AIRCRAFT
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 1
+  End
+  Behavior = MissileAIUpdate ModuleTag_Missile
+    InitialVelocity = 50
+  End
+  Locomotor = SET_NORMAL BombLocomotor
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5
+  GeometryHeight = 10
+End
+Object Shell
+  KindOf = PROJECTILE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 1
+  End
+  Behavior = MissileAIUpdate ModuleTag_Missile
+    InitialVelocity = 50
+  End
+  Locomotor = SET_NORMAL BombLocomotor
   Geometry = CYLINDER
   GeometryMajorRadius = 5
   GeometryHeight = 10
@@ -413,5 +456,28 @@ fn entering_freefall_disables_the_object_until_it_lands() {
             "landing clears `DISABLED_FREEFALL`"
         );
         assert_eq!(list.objects[object].module_conditions & freefall, 0);
+    });
+}
+
+#[test]
+fn a_braking_missile_without_the_projectile_kind_still_moves_in_z() {
+    with_game(|list, ctx| {
+        // ShockWave's V1FlyingBomb is a MissileAIUpdate object of KindOf
+        // BALLISTIC_MISSILE AIRCRAFT: braking, it keeps its x and y but
+        // falls by its z velocity, and only a KINDOF_PROJECTILE stays put.
+        let bomb = spawn(list, ctx, b"FlyingBomb", [100.0, 100.0, 300.0]);
+        let shell = spawn(list, ctx, b"Shell", [200.0, 200.0, 300.0]);
+        for object in [bomb, shell] {
+            list.objects[object].status |= OBJECT_STATUS_BRAKING;
+            physics_state_mut(list, object).vel = [-6.0, -2.0, -3.0];
+        }
+        update_objects(list, ctx).unwrap();
+        let bomb_pos = list.objects[bomb].position;
+        assert_eq!([bomb_pos[0], bomb_pos[1]], [100.0, 100.0]);
+        assert!(
+            bomb_pos[2] < 300.0,
+            "the bomb fell by its z velocity, not held as a projectile: {bomb_pos:?}"
+        );
+        assert_eq!(list.objects[shell].position, [200.0, 200.0, 300.0]);
     });
 }

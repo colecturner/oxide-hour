@@ -1684,12 +1684,18 @@ pub(crate) fn update(
     let Some(ModuleData::PhysicsBehavior(data)) = module_data(list, ctx, object, module) else {
         unreachable!("a physics module");
     };
-    let projectile = o.modules.iter().any(|m| match m.kind {
-        ModuleKind::Behavior(i) => {
-            PROJECTILE_MODULES.contains(&thing.behavior_modules[i].name.as_slice())
-        }
-        ModuleKind::Helper(_) => false,
-    });
+    // A braking object's z is held only for KINDOF_PROJECTILE, and `m_pui`
+    // (`getPui`, which falling damage spares) also needs that kind: a
+    // MissileAIUpdate object without it, such as ShockWave's V1FlyingBomb,
+    // is neither (`ea-PhysicsUpdate.cpp:240-252, 676`).
+    let projectile_kind = is_kind_of(thing, "PROJECTILE");
+    let projectile = projectile_kind
+        && o.modules.iter().any(|m| match m.kind {
+            ModuleKind::Behavior(i) => {
+                PROJECTILE_MODULES.contains(&thing.behavior_modules[i].name.as_slice())
+            }
+            ModuleKind::Helper(_) => false,
+        });
     // `isAboveTerrain` and `isSignificantlyAboveTerrain` read the height
     // `Thing` caches: what it was when last asked since the object moved,
     // even if the terrain under it has been flattened since.
@@ -1793,7 +1799,7 @@ pub(crate) fn update(
             }
             p.vel_mag = INVALID_VEL_MAG;
             let old_z = pos[2];
-            integrate_position(status, projectile, &mut new_pos, p.vel);
+            integrate_position(status, projectile_kind, &mut new_pos, p.vel);
             // Check when to clear the stunned status.
             if p.flags & IS_STUNNED != 0
                 && (p.vel.iter().all(|v| v.abs() < STUN_RELIEF_EPSILON) || !significantly_above)
