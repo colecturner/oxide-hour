@@ -544,9 +544,10 @@ pub(crate) fn update(
                     .get(&key)
                     .expect("a locomotor's template");
                 let altitude_damping = match state(list, object, module).rider {
+                    // `getHeightAboveTerrain`: the rider's cached height
+                    // above its own layer.
                     Some(rider) => {
-                        let [x, y, z] = list.objects[rider].position;
-                        if z - ground_height(ctx.terrain, x, y) <= 20.0 {
+                        if crate::ai::height_above_terrain(list, ctx, rider)? <= 20.0 {
                             d.low_altitude_damping
                         } else {
                             0.0
