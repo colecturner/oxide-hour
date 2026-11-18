@@ -20,6 +20,10 @@ if [ -n "${IRON_DUNES_TOOLCHAIN:-}" ]; then
   export PATH=$IRON_DUNES_TOOLCHAIN/cargo/bin:$PATH
 fi
 export CARGO_TARGET_DIR=$PWD/target/ci TMPDIR=$PWD/target/tmp
+# One run at a time per target dir: a second run's `rm -rf debug` below would
+# delete the first run's dependencies mid-test (the c108 gate failed that way).
+exec 9>"$CARGO_TARGET_DIR.lock"
+flock 9
 export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-6}
 export CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
 
