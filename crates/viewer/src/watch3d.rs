@@ -683,6 +683,7 @@ fn animate_frame(
             & !crate::animate::dead_cleared_conditions(list, index))
             | crate::animate::death_conditions(list, index)
             | crate::animate::power_plant_conditions(list, index)
+            | crate::animate::radar_conditions(list, index)
             | crate::animate::jet_conditions(list, index)
             | crate::animate::supply_conditions(list, ctx, index);
         // A collapse that has ended swaps the drawable's `RUBBLE` for

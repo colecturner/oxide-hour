@@ -324,6 +324,40 @@ pub fn power_plant_conditions(list: &ObjectList, object: usize) -> u128 {
     c
 }
 
+/// The drawable conditions `RadarUpdate` sets, which the port's logic
+/// leaves to the client: `extendRadar` (from a radar upgrade) sets
+/// `RADAR_EXTENDING` as it marks the radar active, and `update`, once the
+/// extension is complete, clears it and sets `RADAR_UPGRADED`
+/// (RadarUpdate.cpp:74-117). A command center's radar dish draws from
+/// them.
+pub fn radar_conditions(list: &ObjectList, object: usize) -> u128 {
+    let mut c = 0;
+    for m in &list.objects[object].modules {
+        if let ModuleState::Radar {
+            radar_active,
+            extend_complete,
+            ..
+        } = m.state
+        {
+            c |= radar_state_conditions(radar_active, extend_complete);
+        }
+    }
+    c
+}
+
+/// One `RadarUpdate`'s conditions: extending from `extendRadar` until the
+/// extension completes, then upgraded.
+fn radar_state_conditions(radar_active: bool, extend_complete: bool) -> u128 {
+    use iron_dunes_logic::art::condition_bit;
+    if extend_complete {
+        condition_bit("RADAR_UPGRADED")
+    } else if radar_active {
+        condition_bit("RADAR_EXTENDING")
+    } else {
+        0
+    }
+}
+
 /// The drawable conditions `JetAIUpdate` sets, which the port's logic
 /// leaves to the client (they change no logic state):
 /// - `JETEXHAUST` while the jet moves with its air locomotor allowed
@@ -1075,6 +1109,24 @@ mod tests {
             s.names.push(name.to_ascii_lowercase());
         }
         s
+    }
+
+    #[test]
+    fn a_radar_extends_after_its_upgrade_then_shows_upgraded() {
+        use iron_dunes_logic::art::condition_bit;
+        // No upgrade: the command center's radar dish module draws nothing.
+        assert_eq!(radar_state_conditions(false, false), 0);
+        // extendRadar: active, extending until its done frame passes.
+        assert_eq!(
+            radar_state_conditions(true, false),
+            condition_bit("RADAR_EXTENDING")
+        );
+        // update: extending cleared, upgraded set.
+        assert_eq!(
+            radar_state_conditions(true, true),
+            condition_bit("RADAR_UPGRADED")
+        );
+        assert_ne!(condition_bit("RADAR_UPGRADED"), 0);
     }
 
     #[test]
