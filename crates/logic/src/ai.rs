@@ -1293,7 +1293,7 @@ pub(crate) fn ai_attack_move_to_position(
 /// that draw also comes before the main idle's
 /// (`reference/ea-AIStates.cpp:3589-3593`, `:4499-4503`,
 /// `reference/ea-StateMachine.cpp:563`).
-fn leave_attack_idle(
+pub(super) fn leave_attack_idle(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
     object: usize,

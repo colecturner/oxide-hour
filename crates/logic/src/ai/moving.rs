@@ -3053,9 +3053,26 @@ pub fn ai_attack_follow_waypoint_path(
         return Ok(());
     }
     clear_for_command(list, ctx, object, module, source)?;
+    // `AIAttackFollowWaypointPathState::onEnter` clears its sub-machine and
+    // sets it to `AI_IDLE` before the base state's `onEnter`
+    // (`reference/community-AIStates.cpp:4451-4457`), so the sub-machine's
+    // idle resets the mood check and draws first.
+    let which = if as_team {
+        super::AttackIdleMachine::FollowTeam
+    } else {
+        super::AttackIdleMachine::FollowIndividuals
+    };
+    super::enter_attack_idle(list, ctx, object, module, which);
     enter_follow_waypoint_path(list, ctx, object, module, waypoint, as_team)?;
     if let AiStateId::FollowWaypointPath(state) = &mut machine(list, object, module).state {
         state.attack_follow = true;
+    } else {
+        // The base `onEnter` failed (an immobile unit, or a last waypoint
+        // no destination can be adjusted to): the machine's failure
+        // transition is `AI_IDLE`, and the attack state's `onExit` sets
+        // its sub-machine to `AI_IDLE` again before the main idle's
+        // `onEnter` (`:4524-4528`), which re-enters and draws once more.
+        super::leave_attack_idle(list, ctx, object, module, which);
     }
     wake_up_now(list, ctx, object, module);
     super::chase::set_max_shot_count(list, object, max_shots);
@@ -3174,13 +3191,10 @@ pub(crate) fn update_follow_waypoint_path(
             AiStateId::FollowWaypointPath(state) if !state.attack_follow
         );
         if moved_on {
-            // `AIAttackFollowWaypointPathState::onEnter` enters its
-            // sub-machine's idle inside the command, before the old update
+            // `AIAttackFollowWaypointPathState::onEnter` entered its
+            // sub-machine's idle inside the command
+            // ([`ai_attack_follow_waypoint_path`]), before the old update
             // goes on, so its draw comes first.
-            let drew = super::attack_idle_machine(list, object, module);
-            if let Some(which) = drew {
-                super::enter_attack_idle(list, ctx, object, module, which);
-            }
             let entered = std::mem::replace(&mut machine(list, object, module).state, old);
             // `AIFollowWaypointPathState::update` changes the machine's state
             // through `aiAttackFollowWaypointPathAsTeam` but keeps running the
@@ -3215,7 +3229,7 @@ pub(crate) fn update_follow_waypoint_path(
                 }
             }
             machine(list, object, module).state = entered;
-            return Ok(drew.is_some());
+            return Ok(true);
         }
     }
     if append {

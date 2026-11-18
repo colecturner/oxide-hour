@@ -454,6 +454,144 @@ fn an_attack_follow_command_sets_the_current_weapon_s_shot_limit() {
     assert_eq!(shots(&list), 3, "the command's limit is set");
 }
 
+/// `AIAttackFollowWaypointPathState::onEnter` puts its sub-machine in idle
+/// before the base `onEnter` (`community-AIStates.cpp:4451-4457`). When the
+/// base fails, the machine's failure transition is `AI_IDLE`, and the
+/// attack state's `onExit` sets the sub-machine to `AI_IDLE` again before
+/// the main idle's `onEnter` (`:4524-4528`): three idle draws, sub, sub,
+/// main. In stock crafted10 o4 at frame 9042 rebel 1860's mood turned its
+/// team waypoint path into an attack-follow one whose last waypoint no
+/// destination could be adjusted to; retail drew three times, the port once.
+#[test]
+fn a_failed_attack_follow_enters_its_sub_machine_s_idle_on_entry_and_exit() {
+    let Game {
+        mut data,
+        mut players,
+        mut teams,
+    } = new_game();
+    let height_map = WorldHeightMap {
+        width: 81,
+        height: 41,
+        data: vec![0; 81 * 41],
+        boundaries: vec![(80, 40)],
+        ..WorldHeightMap::default()
+    };
+    let waypoints = [Waypoint {
+        id: 1,
+        name: Vec::new(),
+        location: [500.0, 200.0, 0.0],
+        path_labels: Default::default(),
+        bi_directional: false,
+        links: Vec::new(),
+    }];
+    let mut terrain = Terrain::new(&height_map, &[], false);
+    terrain.waypoints = &waypoints;
+    let mut list = ObjectList::default();
+    list.partition.init(&data.global_data, Some(&terrain));
+    let mine = players.players[1].default_team;
+    let mut random = Random::new(1);
+    let mut keys = std::mem::take(&mut data.name_keys);
+    let mut ctx = NewObjectContext {
+        things: &data.things,
+        locomotors: &data.locomotors,
+        players: &mut players,
+        teams: &mut teams,
+        name_keys: &mut keys,
+        random: &mut random,
+        enable_repulsors: false,
+        frame: 0,
+        base_regen_health_percent_per_second: 0.0,
+        force_idle_frames: 0,
+        base_value_per_supply_box: 100,
+        max_tunnel_capacity: 10,
+        upgrades: &data.upgrades,
+        commands: &data.commands,
+        ai_data: &data.ai_data,
+        weapons: &data.weapons,
+        ocls: &data.ocls,
+        fx_lists: &data.fx_lists,
+        crates: &data.crates,
+        ranks: &data.ranks,
+        special_powers: &data.special_powers,
+        sciences: &data.sciences,
+        armors: &data.armor,
+        player_templates: &data.player_templates,
+        body: BodyGlobals::new(&data.global_data),
+        minefield: MinefieldGlobals::new(&data.global_data),
+        terrain: Some(&terrain),
+        art: None,
+    };
+    pathfind::new_map(&mut list, &ctx);
+    let rocketeer = data.things.find_index(b"Rocketeer").unwrap();
+    let make = |list: &mut ObjectList, ctx: &mut NewObjectContext<'_>| {
+        let unit = new_object(list, ctx, rocketeer, mine, 0).unwrap();
+        set_position(list, ctx, unit, [100.0, 200.0, 0.0]).unwrap();
+        unit
+    };
+    let offsets = |list: &ObjectList, unit: usize| {
+        let module = pathfind::ai_module(list, unit).unwrap();
+        let ModuleState::Ai(ai) = &list.objects[unit].modules[module].state else {
+            unreachable!("an AI module");
+        };
+        let machine = ai.machine.as_ref().unwrap();
+        (
+            machine.state.clone(),
+            machine.attack_follow_individuals_idle_sleep_offset,
+            machine.idle_initial_sleep_offset,
+        )
+    };
+    let draw = |random: &mut Random| random.inclusive_i32(0, 60) as u16;
+
+    // A unit that can move: the attack state takes, after one draw.
+    let unit = make(&mut list, &mut ctx);
+    let module = pathfind::ai_module(&list, unit).unwrap();
+    let mut expected = ctx.random.clone();
+    let sub = draw(&mut expected);
+    ai_attack_follow_waypoint_path(
+        &mut list,
+        &mut ctx,
+        unit,
+        module,
+        0,
+        false,
+        i32::MAX,
+        CommandSource::Ai,
+    )
+    .unwrap();
+    let (state, sub_offset, _) = offsets(&list, unit);
+    assert!(
+        matches!(&state, AiStateId::FollowWaypointPath(f) if f.attack_follow),
+        "an attack-follow path: {state:?}"
+    );
+    assert_eq!(sub_offset, sub, "the sub-machine's idle drew on entry");
+    assert_eq!(*ctx.random, expected, "one draw");
+
+    // An immobile unit: the base `onEnter` fails.
+    let unit = make(&mut list, &mut ctx);
+    list.objects[unit].status |= status_bit("IMMOBILE");
+    let module = pathfind::ai_module(&list, unit).unwrap();
+    let mut expected = ctx.random.clone();
+    let _entry = draw(&mut expected);
+    let exit = draw(&mut expected);
+    let main = draw(&mut expected);
+    ai_attack_follow_waypoint_path(
+        &mut list,
+        &mut ctx,
+        unit,
+        module,
+        0,
+        false,
+        i32::MAX,
+        CommandSource::Ai,
+    )
+    .unwrap();
+    let (state, sub_offset, main_offset) = offsets(&list, unit);
+    assert_eq!(state, AiStateId::Idle, "the failure transition is idle");
+    assert_eq!(sub_offset, exit, "the sub-machine re-entered idle on exit");
+    assert_eq!(main_offset, main, "the main idle drew last");
+    assert_eq!(*ctx.random, expected, "three draws: sub, sub, main");
+}
+
 /// `AIStateMachine::isInGuardIdleState` asks the current state, and only
 /// `AIGuardState` overrides `isGuardIdle`: a unit retaliating
 /// (`AI_GUARD_RETALIATE`) is never guard-idle, even in its machine's idle
