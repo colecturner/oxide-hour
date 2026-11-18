@@ -47,6 +47,39 @@ Locomotor Wing
   Braking = 300
   TurnRate = 90
 End
+Locomotor DeadWing
+  Surfaces = AIR
+  Appearance = WINGS
+  ZAxisBehavior = NO_Z_MOTIVE_FORCE
+  Speed = 30
+  MinSpeed = 30
+  Acceleration = 300
+  Braking = 300
+  TurnRate = 90
+  CirclingRadius = 50
+  LocomotorWorksWhenDead = Yes
+End
+Object FallingJet
+  KindOf = AIRCRAFT
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 5
+    AerodynamicFriction = 0.0
+  End
+  Behavior = JetAIUpdate ModuleTag_AI
+  End
+  Behavior = JetSlowDeathBehavior ModuleTag_Death
+    RollRate = 0.4
+    FallHowFast = 25%
+    DestructionDelay = 9999999
+  End
+  Locomotor = SET_NORMAL DeadWing
+  Geometry = CYLINDER
+  GeometryMajorRadius = 5.0
+End
 Object Debris
   Body = ActiveBody ModuleTag_Body
     MaxHealth = 1
@@ -676,5 +709,52 @@ fn a_dead_jet_out_of_ammo_in_a_guard_stays_dead() {
         assert!(flags.use_special_return_loco);
         assert!(flags.has_pending_command);
         assert!(!flags.allow_interrupt_for_reload);
+    });
+}
+
+/// The roll about the jet's forward axis its matrix shows.
+fn roll_angle(list: &ObjectList, jet: usize) -> f32 {
+    let r = list.objects[jet].rotation.expect("a rotation");
+    r[2][1].atan2(r[2][2])
+}
+
+#[test]
+fn a_dying_jet_circles_while_its_cached_height_is_above_the_terrain() {
+    // `maintainCurrentPositionWings` asks `isAboveTerrain`, the cached
+    // height, and `JetSlowDeathBehavior::update` asks `getHeightAboveTerrain`
+    // on the ground layer. Each frame the circling turns the jet level at
+    // its heading before physics rolls it once; a layer change keeps the
+    // cache, so on the frame after a jet moves onto a bridge's layer it is
+    // still circling (crafted r7-mountainfox-hard-ffa4 at 7438).
+    with_game(|list, ctx| {
+        let team = some_team(ctx);
+        // Its locomotor works when it is dead, and it keeps its roll rate
+        // (no RollRateDelta).
+        let jet = spawn(list, ctx, b"FallingJet", team, [100.0, 100.0, 500.0]);
+        ctx.frame = 1;
+        attempt_damage(list, ctx, jet, &lethal()).unwrap();
+        // A jet killed in flight is still under its locomotor's force.
+        let physics = physics_module(list, jet);
+        let ModuleState::Physics(p) = &mut list.objects[jet].modules[physics].state else {
+            unreachable!("a physics module")
+        };
+        p.motive_force_expires = u32::MAX;
+        for _ in 0..4 {
+            update_objects(list, ctx).unwrap();
+        }
+        let single = roll_angle(list, jet);
+        update_objects(list, ctx).unwrap();
+        assert_eq!(roll_angle(list, jet), single, "a fresh roll each frame");
+
+        // Below the ground, yet the cached height says it is above.
+        list.objects[jet].position[2] = -5.0;
+        list.objects[jet].altitude_cache.set(Some(50.0));
+        update_objects(list, ctx).unwrap();
+        assert_eq!(roll_angle(list, jet), single, "still circling");
+
+        // Physics put it on the ground and cached that: it no longer
+        // circles, so the roll adds up.
+        update_objects(list, ctx).unwrap();
+        assert_ne!(roll_angle(list, jet), single);
     });
 }

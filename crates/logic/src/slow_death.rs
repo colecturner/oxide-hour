@@ -18,7 +18,6 @@ use crate::object::{
 };
 use crate::physics::{apply_force, physics_module, ALLOW_BOUNCE, ALLOW_TO_FALL};
 use crate::properties::set_disabled;
-use crate::terrain::ground_height;
 use crate::update::UPDATE_SLEEP_NONE;
 use crate::upgrade::module_data;
 use iron_dunes_data::module::{
@@ -985,7 +984,9 @@ pub(crate) fn update_jet(
         let layer = layer_for_destination(list, ctx, pos)?;
         crate::object::set_layer(list, ctx, object, layer)?;
         let height = if layer == LAYER_GROUND {
-            pos[2] - ground_height(ctx.terrain, pos[0], pos[1])
+            // `getHeightAboveTerrain`: the cached height, which a layer
+            // change keeps.
+            crate::ai::height_above_terrain(list, ctx, object)?
         } else {
             let layer_height = crate::ai::layer_height(list, ctx, pos[0], pos[1], layer)?;
             let height = pos[2] - layer_height;

@@ -1837,17 +1837,11 @@ fn maintain_current_position(
             true
         }
         // maintainCurrentPositionWings: a motive object above the terrain
-        // circles its position.
+        // circles its position. `isAboveTerrain` reads the cached height,
+        // which a layer change keeps: a dying jet whose slow death moved it
+        // onto a bridge's layer still circles on the frame after.
         "WINGS" => {
-            let ground = clipped_layer_height(
-                &list.bridges,
-                &list.pathfinder,
-                ctx,
-                pos[0],
-                pos[1],
-                list.objects[object].layer,
-            )?;
-            if motive && pos[2] - ground > 0.0 {
+            if motive && height_above_terrain(list, ctx, object)? > 0.0 {
                 locomotion::circle_over_position(list, ctx, object, module, current, p)?;
             }
             true
