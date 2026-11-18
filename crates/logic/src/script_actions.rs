@@ -1207,14 +1207,17 @@ pub(crate) fn execute_action(
             Ok(())
         }
         action::MAP_REVEAL_PERMANENTLY_AT_WAYPOINT => {
-            let name = &p[0].string;
+            // `doRevealMapAtWaypointPermanent(waypoint, radius, player,
+            // lookName)` (`ScriptActions.cpp:6015, 7435-7437`): the look is
+            // named by the last parameter.
+            let name = &p[3].string;
             let e = engine(list);
             if !e.named_reveals.iter().any(|reveal| reveal.name == *name) {
                 e.named_reveals.push(crate::script_engine::NamedReveal {
                     name: name.clone(),
-                    waypoint: p[1].string.clone(),
-                    radius: p[2].real,
-                    player: p[3].string.clone(),
+                    waypoint: p[0].string.clone(),
+                    radius: p[1].real,
+                    player: p[2].string.clone(),
                 });
             }
             named_reveal(list, ctx, name, true);
@@ -1611,7 +1614,18 @@ pub(crate) fn execute_action(
                         module,
                         LOCOMOTORSET_NORMAL,
                     );
-                    evacuate(list, ctx, transport)?;
+                    // `aiEvacuate(FALSE, CMD_FROM_SCRIPT)` goes through
+                    // `aiDoCommand`: a Chinook in the air lands first and
+                    // keeps the order (`ChinookAIUpdate.cpp:1313-1325`).
+                    if crate::ai::evacuate::evacuate_command_passes(
+                        list,
+                        ctx,
+                        transport,
+                        module,
+                        CommandSource::Script,
+                    )? {
+                        evacuate(list, ctx, transport)?;
+                    }
                 }
             }
             Ok(())
