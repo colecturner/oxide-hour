@@ -67,7 +67,7 @@ executable is measured against the logic CRCs recorded in a corpus of ten
 checked frame by frame against the retail executable (`tools/craft_oracle.sh`,
 `tools/craft_compare.py`): 65 of 67 stock ones match to the end. ShockWave
 replays are checked the same way (`tools/shockwave_oracle_tree.sh`), and 26 of
-29 match.
+30 match.
 
 Retail records no single-player game, and it plays every replay back as a
 multiplayer session, which turns a mission map into a skirmish. Campaign and

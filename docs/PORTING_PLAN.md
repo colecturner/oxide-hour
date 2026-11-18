@@ -80,7 +80,7 @@ corpora, and the crafted ones keep growing to reach code the corpus does not:
    port's first divergence. 65 of 67 stock crafted replays match to the end.
 3. **ShockWave replays.** These are played in an isolated ShockWave oracle tree
    (`tools/shockwave_oracle_tree.sh`), so the mod's rules are checked too.
-   26 of 29 match to the end; new batches are being crafted for content the
+   26 of 30 match to the end; new batches are being crafted for content the
    corpus has not exercised.
 4. **Campaign and General's Challenge maps.** Retail records no single-player
    game, so `tools/mission_oracle.sh` and `iron-dunes-tools mission-crcs` start
