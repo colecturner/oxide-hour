@@ -11787,6 +11787,62 @@ markers draw retail's models.
      orders, which `refuses_command` does for hunt, guard and position
      attack. This completes the audit left open in note 454.
 
+460. A turret rider turns about the last draw module's turret.
+     `Object::getSingleLogicalBonePositionOnTurret` (Object.cpp:6033)
+     takes the turret position from `Drawable::getProjectileLaunchOffset`
+     with a NULL launch transform. Every
+     `W3DModelDraw::getProjectileLaunchOffset` then returns false
+     (W3DModelDraw.cpp:3253-3399), so the drawable asks every draw
+     module, and each one with a best state zeroes `turretRotPos` and
+     sets it from its own state's turret angle bone plus the attach-bone
+     offset (`CACHE_ATTACH_BONE`). The last module's answer stands. The
+     fire-point bone is still the first module's that has it
+     (`Drawable::getPristineBonePositions`). ShockWave's Emperor
+     (`Tank_ChinaTankEmperor`) has a second module,
+     `ModuleTag_ArtArmor01`, whose states name no turret bone, so its
+     `PassengersInTurret` gattling rider turns about the model's origin.
+     The port used the turret bone of the module holding the fire point,
+     (-5.85, 0, 8.31), so once the turret turned the rider sat about 0.2
+     off. Test: `overlord_turret_riders::a_last_draw_module_without_a_
+     turret_bone_turns_riders_about_the_origin`.
+
+461. A path cost out of cell infos leaves its lists.
+     `Pathfinder::checkPathCost` (AIPathfind.cpp 8596-8600) returns
+     `cellCount` when `allocateInfo` fails with the pool nearly empty,
+     without `cleanOpenAndClosedLists()`. The next search starts fresh
+     lists and the orphaned cells keep their infos, so a later
+     `releaseInfo` refuses them (cells still flagged open or closed).
+     The port cleaned the lists there, freed those infos and so ran the
+     pool dry later than retail; crafted sw16craft b7-deathvalley-air-4v4
+     diverged at 19856 over four goal-cell infos of a GLA Terrorist.
+     `check_path_cost` now returns without cleaning. Test:
+     `pathfind::search::tests::a_path_cost_out_of_cell_infos_leaves_its_
+     lists`. Still open: `patch_path` cleans its lists when the
+     candidate goal's `allocateInfo` fails, but `patchPath`
+     (AIPathfind.cpp 10483) just returns NULL with the start cell left
+     on the open list; a fix is in progress. The hierarchical search's
+     allocate-failure cleanups have no counterpart in the source
+     (7560-7662), which ignores the result.
+
+462. A sphere sliced just past its edge touches a box.
+     `z_collideTest_Sphere_Nonsphere` takes the slice of a sphere at a
+     box's bottom (case 2a) or top (2b) with radius `sqrtf(r^2 - d^2)`.
+     When `az + r` rounds to the bottom, d exceeds r and the radius is
+     `fsqrt` of a negative, NaN. Retail compiles
+     `testRotatedPointsAgainstRect`'s `ptx_new <= major` and
+     `pty_new <= minor` as `fcomp; fnstsw; test ah,0x41; je skip`
+     (0x51a52f, 0x51a548): an unordered compare sets C0 and C3, so every
+     point counts as inside and the two collide, with a NaN location.
+     Case 2a's `az < b_bot` (`test ah,0x1; je`) and case 2b's
+     `az - r <= b_top` (`test ah,0x41; je`) pass an unordered compare
+     too; the function's other compares fail on one, as Rust's do. The
+     port names the two patterns `x87_lt_or_unordered` and
+     `x87_le_or_unordered`. Sinking debris 6531 in crafted
+     s7-tournamenta-2v2 (z 7.1249995, radius 1) missed box 14 (bottom
+     8.125) at 22298, so its physics did not wake at 22299 and the
+     sleepy update order differed. Test: `collide::tests::a_sphere_
+     sliced_past_its_edge_touches_a_box_as_retail_compares_nan`.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from
