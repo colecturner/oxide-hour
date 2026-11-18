@@ -665,3 +665,79 @@ fn a_tunnel_guard_shooting_its_aggressor_does_not_refresh_the_nemesis() {
         assert_eq!(stamp(ctx), stamped, "the nemesis was refreshed");
     });
 }
+
+/// `AIAttackState::onExit` ends with `friend_setGoalObject(NULL)`
+/// (`ea-AIStates.cpp:5723`): whichever machine the attack ran in, the AI's
+/// own machine forgets its goal object. A tunnel guard returning to its
+/// tunnel has that tunnel as the goal (`AITNGuard.cpp:594`), which is what
+/// `getEnterTarget` hands `OpenContain::onCollide`. When the return fails
+/// for the system's nemesis, the inner state's attack starts, and an
+/// aggressor sends it on to the aggressor state at once, the inner attack's
+/// exit drops the tunnel: the guard no longer enters it on touch. Crafted
+/// ShockWave a6-dogsofwar-2v2: a quad cannon by its tunnel at 11122 went in
+/// on touch at 11130 and drew its idle scans; retail's kept fighting.
+#[test]
+fn a_tunnel_guard_inner_attack_giving_way_to_an_aggressor_forgets_the_tunnel() {
+    use iron_dunes_logic::body::{attempt_damage, DamageInfo};
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::module::{AiStateId, CommandSource, GuardMode, GuardStage};
+    with_game_chasing(1000, |list, ctx, human, computer| {
+        ctx.players.players[computer]
+            .relations
+            .insert(human, Relationship::Enemies);
+        let ours = ctx.players.players[human].default_team.unwrap();
+        let theirs = ctx.players.players[computer].default_team.unwrap();
+        let tunnel = spawn(list, ctx, b"Tunnel", theirs, [400.0, 400.0, 0.0]);
+        let guard = spawn(list, ctx, b"Walker", theirs, [200.0, 200.0, 0.0]);
+        let aggressor = spawn(list, ctx, b"Bunker", ours, [260.0, 200.0, 0.0]);
+        let module = pathfind::ai_module(list, guard).unwrap();
+        iron_dunes_logic::ai::tunnel_guard::ai_guard_tunnel_network(
+            list,
+            ctx,
+            guard,
+            module,
+            GuardMode::Normal,
+            CommandSource::Script,
+        )
+        .unwrap();
+        update_objects(list, ctx).unwrap();
+        let machine = |list: &ObjectList| {
+            let m = ai_state(list, guard).machine.as_ref().unwrap();
+            let AiStateId::Guard(g) = &m.state else {
+                panic!("not guarding: {:?}", m.state);
+            };
+            (g.stage, m.goal_object)
+        };
+        let tunnel_id = list.objects[tunnel].id;
+        assert_eq!(machine(list), (GuardStage::Return, tunnel_id));
+        // The system's nemesis fails the return to the inner attack; the
+        // aggressor's hit then sends that on to the aggressor state.
+        let id = list.objects[aggressor].id;
+        let tunnels = ctx.players.players[computer]
+            .tunnel_system
+            .as_mut()
+            .unwrap();
+        tunnels.cur_nemesis = id;
+        tunnels.nemesis_timestamp = ctx.frame;
+        let info = DamageInfo {
+            damage_type: 0,
+            death_type: iron_dunes_data::armor::DEATH_NAMES
+                .iter()
+                .position(|n| *n == "NORMAL")
+                .expect("a death type"),
+            source: Some(aggressor),
+            amount: 1.0,
+            kill: false,
+            status_type: 0,
+        };
+        attempt_damage(list, ctx, guard, &info).unwrap();
+        update_objects(list, ctx).unwrap();
+        let (stage, goal) = machine(list);
+        assert_eq!(stage, GuardStage::AttackAggressor);
+        assert_eq!(
+            goal,
+            iron_dunes_logic::object::INVALID_ID,
+            "the tunnel is still the goal"
+        );
+    });
+}

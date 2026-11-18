@@ -2447,5 +2447,12 @@ pub(super) fn exit_attack(
     for slot in 0..2 {
         set_turret_target(list, ctx, object, module, slot, None);
     }
+    // `friend_setGoalObject(NULL)`: the AI's own machine forgets its goal
+    // object, whichever machine the attack ran in. A tunnel guard's inner
+    // attack that gives way to an aggressor thus drops the tunnel the
+    // return stage had set, so the guard no longer enters it on touch.
+    if let Some(machine) = ai_mut(list, object, module).machine.as_mut() {
+        machine.goal_object = INVALID_ID;
+    }
     Ok(())
 }
