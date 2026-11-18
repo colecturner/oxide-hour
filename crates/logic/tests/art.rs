@@ -155,11 +155,28 @@ fn an_animated_state_poses_its_bones_at_its_first_or_last_frame() -> std::io::Re
     anim.extend(channel(1, 4, 6, 1, &[0.0, 0.0, h, h]));
     anim.extend(channel(0, 1, 1, 2, &[5.0, 5.0]));
     let wave = chunk(0x200, true, &anim);
+    // TREE.LOCAL moves it 30 along x from the language's directory, which
+    // is looked in first, and 40 from the plain one.
+    let local = |x: f32| {
+        let mut header = (4u32 << 16 | 1).to_le_bytes().to_vec();
+        header.extend(name("LOCAL", 16));
+        header.extend(name("TREE", 16));
+        header.extend(1u32.to_le_bytes());
+        header.extend(30u32.to_le_bytes());
+        let mut anim = chunk(0x201, false, &header);
+        anim.extend(channel(0, 1, 0, 1, &[x]));
+        chunk(0x200, true, &anim)
+    };
+    let (localized, plain) = (local(30.0), local(40.0));
     let mut art = ArtLibrary::new(move |file| {
         Ok(if file.eq_ignore_ascii_case(b"Art\\W3D\\MODEL.w3d") {
             Some(model.clone())
         } else if file.eq_ignore_ascii_case(b"Art\\W3D\\WAVE.w3d") {
             Some(wave.clone())
+        } else if file.eq_ignore_ascii_case(b"Data\\English\\Art\\W3D\\LOCAL.w3d") {
+            Some(localized.clone())
+        } else if file.eq_ignore_ascii_case(b"Art\\W3D\\LOCAL.w3d") {
+            Some(plain.clone())
         } else {
             None
         })
@@ -179,5 +196,10 @@ fn an_animated_state_poses_its_bones_at_its_first_or_last_frame() -> std::io::Re
     // A missing animation leaves the base pose.
     let base = art.pristine_bones(b"model", 1.0, Some((b"tree.none", false)), names)?;
     assert_eq!(base[0].1.translation(), [1.0, 0.0, 0.0]);
+    // `GameFileClass::Set_Name` tries Data/<language>/Art/W3D first, as
+    // ShockWave's terrorist combat-bike rider's `UITer_Local` animations
+    // need (sw15craft a6-dogsofwar-2v2, a paradropped bike, 7581).
+    let local = art.pristine_bones(b"model", 1.0, Some((b"tree.local", false)), names)?;
+    assert_eq!(local[0].1.translation(), [31.0, 0.0, 0.0]);
     Ok(())
 }

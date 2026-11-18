@@ -391,6 +391,11 @@ fn pose(
 
 /// The `PRISTINE_BONE_POS_IN_FINAL_FRAME` state flag.
 const PRISTINE_BONE_POS_IN_FINAL_FRAME: u32 = 1 << 4;
+/// `W3D_DIR_PATH`.
+const W3D_DIR: &[u8] = b"Art\\W3D\\";
+/// `Data/%s/Art/W3D/` for `GetRegistryLanguage()`, English as for the
+/// client's strings and models.
+const LOCALIZED_W3D_DIR: &[u8] = b"Data\\English\\Art\\W3D\\";
 
 /// `ANIM_CHANNEL_X`, `Y` and `Z`.
 const ANIM_CHANNEL_X: u16 = 0;
@@ -1209,15 +1214,25 @@ impl ArtLibrary {
     /// animations are decoded likewise, the latter sampling its pose
     /// animations' frames at whole numbers.
     fn load_stem(&mut self, stem: &[u8]) -> io::Result<()> {
-        let mut file = b"Art\\W3D\\".to_vec();
+        let mut file = W3D_DIR.to_vec();
         file.extend(stem);
         file.extend(b".w3d");
         let key = file.to_ascii_lowercase();
         if self.tried.insert(key, ()).is_some() {
             return Ok(());
         }
-        let Some(data) = (self.load)(&file)? else {
-            return Ok(());
+        // `GameFileClass::Set_Name` looks in the language's directory
+        // first (W3DFileSystem.cpp:170-188): W3DEnglishZH.big holds the
+        // GLA terrorist's `UITer_Local` animations there and nowhere else.
+        let mut localized = LOCALIZED_W3D_DIR.to_vec();
+        localized.extend(stem);
+        localized.extend(b".w3d");
+        let data = match (self.load)(&localized)? {
+            Some(data) => data,
+            None => match (self.load)(&file)? {
+                Some(data) => data,
+                None => return Ok(()),
+            },
         };
         let parsed = w3d::read(&data)?;
         let mut others = other_animations(&data);
