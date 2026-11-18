@@ -11853,6 +11853,58 @@ markers draw retail's models.
      (combat_drop_airfield.rs, combat_drop_player_target.rs) and the
      product itself by art.rs's `multiply_retail_x87` tests.
 
+463. A turret rider turns about the last draw module's pivot.
+     `Object::getSingleLogicalBonePositionOnTurret` (`Object.cpp:6033`)
+     takes the turret position from
+     `Drawable::getProjectileLaunchOffset` with no launch transform.
+     Every `W3DModelDraw::getProjectileLaunchOffset` then returns false
+     (`W3DModelDraw.cpp:3253-3399`), so the drawable asks every draw
+     module, and each one with a best state zeroes `turretRotPos` and
+     sets it from its own state's turret angle bone plus the attach-bone
+     offset. The last module's answer stands; the fire-point bone itself
+     is still the first module's that has it
+     (`Drawable::getPristineBonePositions`). ShockWave's Emperor
+     (`Tank_ChinaTankEmperor`) has a second module,
+     `ModuleTag_ArtArmor01`, whose NONE state names no turret bone, so
+     its `PassengersInTurret` gattling rider turns about the model's
+     origin. The port used the turret bone of the module holding the
+     fire point, (-5.85, 0, 8.31), so once the turret turned the rider
+     sat about 0.2 off. Checks: sw18craft c4-destruction-quit-3v3 16202
+     now matches (c1-c3 and c5-c8 match); sw15craft
+     a4-irondragon-4v4-long still matches. Test:
+     `overlord_turret_riders::a_last_draw_module_without_a_turret_bone_turns_riders_about_the_origin`.
+464. Power plant rods set the drawable's upgrade conditions.
+     `PowerPlantUpdate::extendRods` sets `POWER_PLANT_UPGRADING`,
+     `update` swaps it for `POWER_PLANT_UPGRADED`, and retracting clears
+     both (`PowerPlantUpdate.cpp:80-120`). The port did not keep these
+     drawable flags. An upgraded Emperor's `ModuleTag_ArtArmor01`
+     therefore fell back to its NONE state, which names no turret bone,
+     and turned its riders about the origin; retail's
+     `POWER_PLANT_UPGRADED` state uses NVEArmor with `Turret =
+     TURRET01`, so the rider turns about that bone. The port now sets
+     and clears both flags in `module_conditions` from
+     `extend_power_plant_rods` and `update_power_plant` (already saved
+     in snapshots). Checked against retail with the transform logger: y1
+     frames 23453-23456 (object 669060, gattling rider of the upgraded
+     Emperor 641583) match the TURRET01 pivot bit for bit; c4 frames
+     16200-16203 (object 74003, rider of the non-upgraded Emperor 34028)
+     match the origin pivot. sw13craft y1-flame-4v4 23454 -> match (all
+     30000 frames); sw18craft c4-destruction-quit-3v3 16202 -> match
+     (all 31013 frames). Test:
+     `overlord_turret_riders::an_upgraded_last_draw_module_turns_riders_about_its_own_turret_bone`.
+465. The map's scorch objects join the one deduplicated mark list.
+     Retail adds a mark for each map object with a scorchType, using its
+     objectRadius and type (`W3DTerrainVisual::load`, EA
+     `W3DTerrainVisual.cpp:691`); the community build adds them as
+     static scorches, which are never evicted. The port follows EA:
+     `art::map_scorches` reads the marks, `place_map_objects` hands them
+     to the client with the road points, and the effects lay them before
+     any scorch the game makes. They go into the one deduplicated list,
+     where the oldest can be evicted, rather than into the oracle's
+     separate static list. With fewer than 500 marks the drawing is the
+     same. Test:
+     `a_scorch_object_lays_its_radius_and_type_and_others_none`.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from
