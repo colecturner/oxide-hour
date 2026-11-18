@@ -11787,26 +11787,7 @@ markers draw retail's models.
      orders, which `refuses_command` does for hunt, guard and position
      attack. This completes the audit left open in note 454.
 
-460. A turret rider turns about the last draw module's turret.
-     `Object::getSingleLogicalBonePositionOnTurret` (Object.cpp:6033)
-     takes the turret position from `Drawable::getProjectileLaunchOffset`
-     with a NULL launch transform. Every
-     `W3DModelDraw::getProjectileLaunchOffset` then returns false
-     (W3DModelDraw.cpp:3253-3399), so the drawable asks every draw
-     module, and each one with a best state zeroes `turretRotPos` and
-     sets it from its own state's turret angle bone plus the attach-bone
-     offset (`CACHE_ATTACH_BONE`). The last module's answer stands. The
-     fire-point bone is still the first module's that has it
-     (`Drawable::getPristineBonePositions`). ShockWave's Emperor
-     (`Tank_ChinaTankEmperor`) has a second module,
-     `ModuleTag_ArtArmor01`, whose states name no turret bone, so its
-     `PassengersInTurret` gattling rider turns about the model's origin.
-     The port used the turret bone of the module holding the fire point,
-     (-5.85, 0, 8.31), so once the turret turned the rider sat about 0.2
-     off. Test: `overlord_turret_riders::a_last_draw_module_without_a_
-     turret_bone_turns_riders_about_the_origin`.
-
-461. A path cost out of cell infos leaves its lists.
+460. A path cost out of cell infos leaves its lists.
      `Pathfinder::checkPathCost` (AIPathfind.cpp 8596-8600) returns
      `cellCount` when `allocateInfo` fails with the pool nearly empty,
      without `cleanOpenAndClosedLists()`. The next search starts fresh
@@ -11824,7 +11805,7 @@ markers draw retail's models.
      allocate-failure cleanups have no counterpart in the source
      (7560-7662), which ignores the result.
 
-462. A sphere sliced just past its edge touches a box.
+461. A sphere sliced just past its edge touches a box.
      `z_collideTest_Sphere_Nonsphere` takes the slice of a sphere at a
      box's bottom (case 2a) or top (2b) with radius `sqrtf(r^2 - d^2)`.
      When `az + r` rounds to the bottom, d exceeds r and the radius is
@@ -11842,6 +11823,35 @@ markers draw retail's models.
      8.125) at 22298, so its physics did not wake at 22299 and the
      sleepy update order differed. Test: `collide::tests::a_sphere_
      sliced_past_its_edge_touches_a_box_as_retail_compares_nan`.
+
+462. A launch offset goes to world space on the x87.
+     `Weapon::calcProjectileLaunchPosition` ends in
+     `Thing::convertBonePosToWorldPos` (0x55cdc0), whose inlined
+     `Matrix3D::mul` keeps each product and sum in a 24-bit x87 register
+     with the extended exponent; only the `FSTP` to a `Real` rounds onto
+     the `f32` denormal grid. The port multiplied in `f32`, so a ground
+     launcher whose Z row has drifted into denormals rounded those
+     products early. Crafted13 s8-twilightflame-4v4: Humvee 6648's
+     missile 56111 at 59940 took 800022F8 in [2][0] where retail has
+     800022F9 (59941 now matches; all of crafted13 matches). The port
+     now uses `Matrix3D::multiply_retail_x87` there, as it already did
+     for a container's fire points and a turret bone. Test:
+     `weapon::normalize_tests::a_launch_offset_through_a_denormal_tilt_
+     rounds_at_the_store`. The other callers of the same function's
+     `worldTransform->mul` branch (`Thing.cpp:341`) now use it too,
+     after checking each retail call site:
+     `Object::getSingleLogicalBonePosition` for parking-place runway and
+     helipad bones (parking_place.rs), the spawn points of
+     `SpawnPointProductionExitUpdate.cpp:163` (spawn.rs) and the
+     Chinook's combat-drop rope ends, `ChinookAIUpdate.cpp:523`
+     (ai/combat_drop.rs). They differ from `f32` only for an object with
+     a denormal tilt. Checks: crafted13 8 of 8 match; crafted5
+     g6-airforce-6ffa, g2-usa-air-3v3 and crafted c4-airforce-v-nuke
+     match, with 104, 145 and 17 parking-bone conversions. None of the
+     three issues a Chinook combat drop and no replay with one was
+     found, so the combat-drop site is covered only by unit tests
+     (combat_drop_airfield.rs, combat_drop_player_target.rs) and the
+     product itself by art.rs's `multiply_retail_x87` tests.
 
 ## Evidence and limitations
 
