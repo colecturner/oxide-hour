@@ -230,8 +230,9 @@ pub const SPEAKER_TYPES: [&str; 6] = [
     "7.1 Surround",
 ];
 
-/// `AudioSettings`. The original allocates it without a constructor, so
-/// the fields a file leaves out are whatever the memory held; zero here.
+/// `AudioSettings`. 1.04's constructor (`AudioManager::AudioManager`) zeroes
+/// the folder strings and sets [`RangeVolumeFade`]; the other fields a file
+/// leaves out are whatever the memory held, zero here.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct AudioSettings {
     pub audio_root: Vec<u8>,
@@ -255,6 +256,8 @@ pub struct AudioSettings {
     pub fade_audio_frames: u32,
     pub max_cache_size: u32,
     pub min_volume: f32,
+    /// `Use3DSoundRangeVolumeFade` and `3DSoundRangeVolumeFadeExponent`.
+    pub range_volume_fade: RangeVolumeFade,
     /// `Preferred3DHW1` to `4`, then `Preferred3DSW`.
     pub preferred_3d_provider: [Vec<u8>; MAX_HW_PROVIDERS + 1],
     pub relative_2d_volume: f32,
@@ -270,6 +273,25 @@ pub struct AudioSettings {
     pub zoom_min_distance: f32,
     pub zoom_max_distance: f32,
     pub zoom_sound_volume_percentage_amount: f32,
+}
+
+/// 1.04's fade of a 3D sound's effective volume between its MinRange and
+/// MaxRange (`MilesAudioManager::getEffectiveVolume`): `1 - ((d - min) /
+/// (max - min))^exponent`. The `AudioSettings` constructor sets it on with
+/// exponent 4, and no shipped AudioSettings.ini changes either field.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RangeVolumeFade {
+    pub enabled: bool,
+    pub exponent: f32,
+}
+
+impl Default for RangeVolumeFade {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            exponent: 4.0,
+        }
+    }
 }
 
 /// `parseSpeakerType`: `INI::parseAsciiString` (one token unless quoted)
@@ -289,10 +311,10 @@ fn unsigned(ini: &mut Ini<'_>) -> IniResult<u32> {
 }
 
 macro_rules! settings {
-    ($(($name:literal, $field:ident $([$index:literal])?, $parse:expr)),* $(,)?) => {
+    ($(($name:literal, $field:ident $(. $sub:ident)? $([$index:literal])?, $parse:expr)),* $(,)?) => {
         &[$(($name, {
             fn parse(ini: &mut Ini<'_>, target: &mut AudioSettings) -> IniResult<()> {
-                target.$field $([$index])? = $parse(ini)?;
+                target.$field $(. $sub)? $([$index])? = $parse(ini)?;
                 Ok(())
             }
             parse
@@ -336,6 +358,16 @@ pub fn parse_audio_settings_definition(
             speaker_type
         ),
         (b"MinSampleVolume", min_volume, percent),
+        (
+            b"Use3DSoundRangeVolumeFade",
+            range_volume_fade.enabled,
+            boolean
+        ),
+        (
+            b"3DSoundRangeVolumeFadeExponent",
+            range_volume_fade.exponent,
+            real
+        ),
         (b"GlobalMinRange", global_min_range, int),
         (b"GlobalMaxRange", global_max_range, int),
         (

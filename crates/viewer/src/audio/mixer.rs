@@ -3,6 +3,7 @@
 //! cap (`Sample2DCount` / `Sample3DCount`). Miles did this in retail.
 
 use super::bank::{next_pick, AudioRandom, Resolved, ST_VOICE};
+use iron_dunes_data::audio::RangeVolumeFade;
 
 /// The output rate: 44100 Hz stereo, 1470 frames per 30 Hz logic frame.
 pub const OUTPUT_RATE: u32 = 44_100;
@@ -49,6 +50,30 @@ pub fn zoom_volume(camera: [f32; 3], microphone: [f32; 3], min: f32, max: f32, a
         }
     }
     zoom
+}
+
+/// 1.04's `MilesAudioManager::getEffectiveVolume` past the event volume and
+/// category: 0 at `max_distance` or beyond; with the range fade on, beyond
+/// `min_distance` the volume is scaled by `1 - ((d - min) / (max - min))^e`,
+/// with the power taken in double as the CRT `pow` does (`0x4104b0`). EA's
+/// released source scales by `min / distance` here instead; 1.04 has no such
+/// factor (what is heard still falls off through Miles, [`spatial`]).
+pub fn effective_volume(
+    volume: f32,
+    distance: f32,
+    min_distance: f32,
+    max_distance: f32,
+    fade: RangeVolumeFade,
+) -> f32 {
+    if distance >= max_distance {
+        return 0.0;
+    }
+    if !fade.enabled || distance <= min_distance {
+        return volume;
+    }
+    let ratio = (distance - min_distance) / (max_distance - min_distance);
+    let kept = 1.0 - f64::from(ratio).powf(f64::from(fade.exponent));
+    (kept * f64::from(volume)) as f32
 }
 
 /// The left and right gains of a sound at `at` heard from `listener`, or
@@ -323,15 +348,21 @@ impl Mixer {
     }
 
     /// `MilesAudioManager::processPlayingList`'s cull of quiet 3D sounds:
-    /// a playing positional voice whose effective volume (`getEffectiveVolume`:
-    /// the event's volume and shift, `m_sound3DVolume`, then the
-    /// `MinRange / distance` rolloff, nothing at `MaxRange` or past it),
-    /// divided by `m_soundVolume` when `m_sound3DVolume` is above 0, is
-    /// below `MinSampleVolume` is released. Voices still waiting on their
-    /// delay are requests, not yet in the playing list. A looping ambient
-    /// that is killed this way is retried by its drawable the next frame,
-    /// so it is requested every frame until it is loud enough to stay.
-    pub fn cull_quiet(&mut self, min_volume: f32, sound_3d: f32, sound_2d: f32) {
+    /// a playing positional voice whose effective volume (1.04's
+    /// `getEffectiveVolume`: the event's volume and shift, `m_sound3DVolume`,
+    /// then the range fade, nothing at `MaxRange` or past it), divided by
+    /// `m_soundVolume` when `m_sound3DVolume` is above 0, is below
+    /// `MinSampleVolume` is released. Voices still waiting on their delay
+    /// are requests, not yet in the playing list. A looping ambient that is
+    /// killed this way is retried by its drawable the next frame, so it is
+    /// requested every frame until it is loud enough to stay.
+    pub fn cull_quiet(
+        &mut self,
+        min_volume: f32,
+        sound_3d: f32,
+        sound_2d: f32,
+        fade: RangeVolumeFade,
+    ) {
         let listener = self.listener.position;
         let sound_3d = sound_3d.clamp(0.0, 1.0);
         let divisor = if sound_3d > 0.0 { sound_2d } else { 1.0 };
@@ -348,13 +379,13 @@ impl Mixer {
                 listener[2] - at[2],
             ];
             let distance = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-            let mut volume = v.base * sound_3d;
-            if distance > v.sound.min_distance {
-                volume *= 1.0 / (distance / v.sound.min_distance);
-            }
-            if distance >= v.sound.max_distance {
-                volume = 0.0;
-            }
+            let volume = effective_volume(
+                v.base * sound_3d,
+                distance,
+                v.sound.min_distance,
+                v.sound.max_distance,
+                fade,
+            );
             volume / divisor >= min_volume
         });
     }
@@ -623,10 +654,11 @@ mod tests {
     #[test]
     fn quiet_3d_voices_are_released_by_their_effective_volume() {
         // `processPlayingList`: volume 0.45, 3D volume 0.64, 2D 0.72,
-        // MinRange 100, MaxRange 500: at 400 the effective volume is
-        // 0.45 * 0.64 * (100 / 400) / 0.72 = 0.1, kept at a floor of 0.1
-        // and released at 0.11; a 2D voice is never culled.
-        for (floor, kept) in [(0.09, true), (0.11, false)] {
+        // MinRange 100, MaxRange 500, 1.04's range fade with exponent 4: at
+        // 400 the effective volume is 0.45 * 0.64 * (1 - 0.75^4) / 0.72 =
+        // 0.2734, kept at a floor of 0.27 and released at 0.28; a 2D voice
+        // is never culled.
+        for (floor, kept) in [(0.27, true), (0.28, false)] {
             let mut m = Mixer::new(4, 4);
             let mut s = sound("Quiet", 0, false, 1, 10);
             s.volume = 0.45;
@@ -638,10 +670,37 @@ mod tests {
             flat.base = 0.45;
             flat.handle = 2;
             m.add(flat).unwrap();
-            m.cull_quiet(floor, 0.64, 0.72);
+            m.cull_quiet(floor, 0.64, 0.72, RangeVolumeFade::default());
             assert_eq!(m.is_playing(1), kept, "floor {floor}");
             assert!(m.is_playing(2));
         }
+    }
+
+    #[test]
+    fn the_range_fade_silences_a_sound_just_inside_its_max_range() {
+        // ChinookAmbientLoop (Volume 45, MinRange 100, MaxRange 600) in
+        // 18-13-02 1926-1937: retail's effective volume over m_soundVolume
+        // falls from 0.395 inside MinRange to MinSampleVolume (0.02) about
+        // 7 short of MaxRange, so the loop is released and its drawable
+        // asks again while it is still in range.
+        let fade = RangeVolumeFade::default();
+        let full = 0.39525;
+        assert_eq!(effective_volume(full, 90.0, 100.0, 600.0, fade), full);
+        let at = |d: f32| effective_volume(full, d, 100.0, 600.0, fade);
+        assert!((at(554.7) - 0.125).abs() < 1e-3, "{}", at(554.7));
+        assert!(
+            at(593.0) > 0.02 && at(594.0) < 0.02,
+            "{} {}",
+            at(593.0),
+            at(594.0)
+        );
+        assert_eq!(at(600.0), 0.0);
+        // Without the fade only MaxRange silences it.
+        let off = RangeVolumeFade {
+            enabled: false,
+            exponent: 4.0,
+        };
+        assert_eq!(effective_volume(full, 599.0, 100.0, 600.0, off), full);
     }
 
     #[test]

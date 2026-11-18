@@ -108,6 +108,23 @@ End
         (settings.fade_audio_frames, settings.min_volume),
         (30, 40.0 * 0.01)
     );
+    // 1.04's constructor fades 3D sounds over their range with exponent 4.
+    assert_eq!(
+        settings.range_volume_fade,
+        iron_dunes_data::audio::RangeVolumeFade {
+            enabled: true,
+            exponent: 4.0
+        }
+    );
+    let faded = "AudioSettings\n  Use3DSoundRangeVolumeFade = No\n  3DSoundRangeVolumeFadeExponent = 2.5\nEnd\n";
+    load(&mut data, faded).unwrap();
+    assert_eq!(
+        data.audio.settings.range_volume_fade,
+        iron_dunes_data::audio::RangeVolumeFade {
+            enabled: false,
+            exponent: 2.5
+        }
+    );
     assert_eq!(
         data.audio.misc.sound("GUIClickSound"),
         Some(&b"GUIClick"[..])
