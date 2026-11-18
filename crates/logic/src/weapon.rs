@@ -2471,6 +2471,15 @@ pub(crate) fn neutron_launch_position(
     calc_projectile_launch_position_for(list, ctx, launcher, wslot, barrel, false)
 }
 
+/// `Thing::convertBonePosToWorldPos` of a launch offset: `Matrix3D::mul`'s
+/// grouping inlined, on the x87, as for a container's fire points. A ground
+/// launcher's Z row drifts into `f32` denormals, and a product there keeps
+/// its 24 bits in the register until the store rounds it once (crafted13
+/// s8: a Humvee's missile at 59940, `800022F9` where `f32` gives `800022F8`).
+fn launch_world(launcher: &Matrix3D, attach: &Matrix3D) -> Matrix3D {
+    Matrix3D::multiply_retail_x87(launcher, attach)
+}
+
 fn calc_projectile_launch_position_for(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -2512,8 +2521,7 @@ fn calc_projectile_launch_position_for(
         attach = Matrix3D::multiply_retail(&turn, &pitch);
         attach.post_mul_retail(&tmp);
     }
-    // `convertBonePosToWorldPos`, with `Matrix3D::mul`'s grouping inlined.
-    let world = Matrix3D::multiply_retail(&object_transform(list, launcher), &attach);
+    let world = launch_world(&object_transform(list, launcher), &attach);
     crate::trace_obj!(
         ctx.frame,
         list.objects[launcher].id,
@@ -2554,5 +2562,74 @@ mod normalize_tests {
         assert_eq!(normalize_z_first(v).map(f32::to_bits), expected);
         let x_first = iron_dunes_core::fast_math::inv_sqrt(f32::from_bits(0x4741_376c));
         assert_ne!(oolen.to_bits(), x_first.to_bits());
+    }
+
+    fn matrix(words: [u32; 12]) -> Matrix3D {
+        let mut m = [[0.0; 4]; 3];
+        for (i, w) in words.iter().enumerate() {
+            m[i / 4][i % 4] = f32::from_bits(*w);
+        }
+        Matrix3D(m)
+    }
+
+    fn words(m: &Matrix3D) -> Vec<u32> {
+        m.0.iter().flatten().map(|v| v.to_bits()).collect()
+    }
+
+    /// Crafted13 s8 at 59940: Humvee 6648's tilt is denormal, and retail's
+    /// missile launch transform takes `800022F9` in [2][0], where `f32`
+    /// arithmetic rounds the denormal products early and gives `800022F8`.
+    #[test]
+    fn a_launch_offset_through_a_denormal_tilt_rounds_at_the_store() {
+        let launcher = matrix([
+            0x3EA3_6E8F,
+            0x3F72_9B9E,
+            0x8000_11B4,
+            0x4442_2956,
+            0xBF72_9B9E,
+            0x3EA3_6E8F,
+            0x8000_24CC,
+            0x44EF_E3CC,
+            0x8000_1E90,
+            0x0000_1E90,
+            0x3F80_0000,
+            0x42C6_C000,
+        ]);
+        let attach = matrix([
+            0x3F7C_D76E,
+            0x3E20_5B9B,
+            0,
+            0x40D8_830E,
+            0xBE20_5B9B,
+            0x3F7C_D76E,
+            0,
+            0xC07B_4A0B,
+            0,
+            0,
+            0x3F80_0000,
+            0x4168_D5E6,
+        ]);
+        let world = launch_world(&launcher, &attach);
+        assert_eq!(
+            words(&world),
+            [
+                0x3E2A_DCA7,
+                0x3F7C_694B,
+                0x8000_11B4,
+                0x4441_C56A,
+                0xBF7C_694B,
+                0x3E2A_DCA7,
+                0x8000_24CC,
+                0x44EE_EE81,
+                0x8000_22F9,
+                0x0000_1966,
+                0x3F80_0000,
+                0x42E3_DABD,
+            ]
+        );
+        assert_eq!(
+            Matrix3D::multiply_retail(&launcher, &attach).0[2][0].to_bits(),
+            0x8000_22F8
+        );
     }
 }
