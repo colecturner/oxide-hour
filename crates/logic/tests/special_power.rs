@@ -39,6 +39,9 @@ End
 SpecialPower LocalPausedPower
   ReloadTime = 3000
 End
+SpecialPower LocalPower
+  ReloadTime = 3000
+End
 SpecialPower SharedSciencePower
   SharedSyncedTimer = Yes
   ReloadTime = 3000
@@ -115,6 +118,35 @@ Object SharedCannon
   Behavior = ParticleUplinkCannonUpdate ModuleTag_Uplink
     SpecialPowerTemplate = SharedPower
     ParticleBeamLaserName = ParticleUplinkCannon_OrbitalLaser
+  End
+  Geometry = BOX
+  GeometryMajorRadius = 10
+  GeometryMinorRadius = 10
+  GeometryHeight = 10
+End
+Object PoweredCannon
+  KindOf = STRUCTURE IMMOBILE POWERED
+  EnergyProduction = -5
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Behavior = SpecialAbility ModuleTag_Power
+    SpecialPowerTemplate = LocalPower
+  End
+  Geometry = BOX
+  GeometryMajorRadius = 10
+  GeometryMinorRadius = 10
+  GeometryHeight = 10
+End
+Object PoweredTower
+  KindOf = STRUCTURE IMMOBILE POWERED
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Behavior = SpecialAbility ModuleTag_Power
+    SpecialPowerTemplate = LocalPower
   End
   Geometry = BOX
   GeometryMajorRadius = 10
@@ -552,5 +584,40 @@ fn a_science_wake_makes_a_shared_power_ready_now() {
         );
         assert_eq!(timer(list, object).available_on_frame, 20);
         assert_eq!(timer(list, object).paused_on_frame, 20);
+    });
+}
+
+/// `DISABLED_UNDERPOWERED`.
+const DISABLED_UNDERPOWERED: u32 = 1 << 6;
+
+#[test]
+fn a_brownout_a_new_object_brings_does_not_pause_its_own_powers() {
+    with_game(|list, ctx, human, _| {
+        ctx.frame = 10;
+        let team = ctx.players.players[human].default_team.unwrap();
+        // A powered tower with no consumption of its own: no brownout yet.
+        let tower = spawn(list, ctx, b"PoweredTower", team, 0);
+        assert_eq!(list.objects[tower].disabled_mask, 0);
+        assert_eq!(timer(list, tower).paused_count, 0);
+        // The cannon's consumption, added as Object::Object joins its team
+        // before any module is made, browns the player out. The tower's
+        // made powers pause; the cannon is disabled with no module to
+        // pause, so its SpecialPowerModule starts unpaused
+        // (ea-Object.cpp:321, ea-SpecialPowerModule.cpp:100-107).
+        let cannon = spawn(list, ctx, b"PoweredCannon", team, 0);
+        assert_eq!(list.objects[tower].disabled_mask, DISABLED_UNDERPOWERED);
+        assert_eq!(timer(list, tower).paused_count, 1);
+        assert_eq!(list.objects[cannon].disabled_mask, DISABLED_UNDERPOWERED);
+        assert_eq!(timer(list, cannon).paused_count, 0);
+        assert_eq!(timer(list, cannon).available_on_frame, 100);
+        // Power returning unpauses only what was paused: the cannon's
+        // ready frame does not move (MD_CHI05_Intro's particle cannons).
+        ctx.frame = 400;
+        iron_dunes_logic::energy::adjust_power(list, ctx, human, 5, true);
+        assert_eq!(list.objects[cannon].disabled_mask, 0);
+        assert_eq!(timer(list, cannon).paused_count, 0);
+        assert_eq!(timer(list, cannon).available_on_frame, 100);
+        assert_eq!(timer(list, tower).paused_count, 0);
+        assert_eq!(timer(list, tower).available_on_frame, 100 + 390);
     });
 }

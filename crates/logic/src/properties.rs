@@ -866,8 +866,14 @@ fn on_disabled_edge(
     becoming_disabled: bool,
 ) -> io::Result<()> {
     // The behavior modules' own `onDisabledEdge`; only `SpyVisionUpdate`
-    // overrides it among the ported modules.
-    for module in 0..list.objects[index].modules.len() {
+    // overrides it among the ported modules. An object still in its
+    // constructor has none (`ObjectList::modules_unmade`).
+    let modules = if list.modules_unmade == Some(index) {
+        0
+    } else {
+        list.objects[index].modules.len()
+    };
+    for module in 0..modules {
         if let Some(ModuleData::SpyVisionUpdate(d)) = module_data(list, ctx, index, module) {
             let d = d.clone();
             crate::module::spy_vision::on_disabled_edge(

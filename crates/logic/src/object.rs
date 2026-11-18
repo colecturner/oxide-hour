@@ -311,6 +311,14 @@ pub struct ObjectList {
     pub cave_trackers: Vec<Option<crate::player::TunnelTracker>>,
     /// `GameLogic::m_controlBarOverrides`, by command set and slot.
     pub control_bar_overrides: std::collections::HashMap<(Vec<u8>, usize), Option<usize>>,
+    /// Port-only, never saved: the object whose `Object::Object` is
+    /// joining its team, before any behavior module is made. Retail's
+    /// constructor calls `setTeam` first (`ea-Object.cpp:321`), so the
+    /// brownout its power brings disables the object while
+    /// `m_behaviors` is still empty: nothing is paused and no module sees
+    /// the edge. [`new_object`] does that power change after making the
+    /// port's modules and names the object here meanwhile.
+    pub modules_unmade: Option<usize>,
     /// `ScriptEngine::m_frameObjectCountChanged`.
     pub frame_object_count_changed: u32,
     /// `m_frameObjectsChangedTriggerAreas`.
@@ -413,6 +421,7 @@ impl Default for ObjectList {
             buildable_overrides: std::collections::HashMap::new(),
             cave_trackers: Vec::new(),
             control_bar_overrides: std::collections::HashMap::new(),
+            modules_unmade: None,
             frame_object_count_changed: 0,
             frame_objects_changed_trigger_areas: 0,
             teams_entered_or_exited: std::collections::BTreeSet::new(),
@@ -1205,9 +1214,14 @@ pub fn new_object(
             _ => {}
         }
     }
-    // becomingTeamMember: note we ignore things under construction.
+    // becomingTeamMember: note we ignore things under construction. The
+    // constructor joins the team before it makes any module, so a
+    // brownout this power brings neither pauses the object's special
+    // powers nor reaches its modules' onDisabledEdge.
     if list.objects[index].status & OBJECT_STATUS_UNDER_CONSTRUCTION == 0 {
+        list.modules_unmade = Some(index);
         crate::energy::adjust_power_for_player(list, ctx, index, owner, true);
+        list.modules_unmade = None;
     }
     partition::register_object(list, index);
     update_upgrade_modules(list, index, ctx)?;

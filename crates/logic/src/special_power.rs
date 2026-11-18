@@ -458,6 +458,10 @@ pub(crate) fn pause_all_special_powers(
     object: usize,
     disabling: bool,
 ) {
+    // `m_behaviors` holds no module yet (`ObjectList::modules_unmade`).
+    if list.modules_unmade == Some(object) {
+        return;
+    }
     let now = ctx.frame;
     let controlling = crate::upgrade::controlling_player(list, ctx, object);
     for module in 0..list.objects[object].modules.len() {
