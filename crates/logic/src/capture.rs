@@ -272,6 +272,17 @@ pub fn set_team(
     object: usize,
     team: usize,
 ) -> io::Result<()> {
+    // "In order to prevent spawning useful units for a player after he dies,
+    // we just assign objects to the neutral player": a team whose controlling
+    // player is not active (an observer, or dead) gives way to the neutral
+    // player's default team (`Object.cpp:830-839`).
+    let owner = ctx.teams.prototypes[ctx.teams.teams[team].prototype].owner;
+    let team = match ctx.players.players.get(owner) {
+        Some(p) if p.observer || p.is_player_dead => {
+            ctx.players.players[0].default_team.unwrap_or(team)
+        }
+        _ => team,
+    };
     let old_team = list.objects[object].team;
     if old_team == team {
         return Ok(());

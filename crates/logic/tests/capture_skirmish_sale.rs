@@ -460,3 +460,23 @@ fn a_skirmish_capture_of_a_non_structure_does_not_start_a_sale() {
         assert_eq!(list.find(id), Some(vehicle));
     });
 }
+
+/// `Object::setTeam` gives an object joining a dead player's team to the
+/// neutral player instead (`Object.cpp:830-839`): scripts recruiting the
+/// sinking wrecks of a defeated computer into a new team leave them neutral.
+#[test]
+fn joining_a_dead_players_team_makes_the_object_neutral() {
+    with_game(|list, ctx, [human, skirmish]| {
+        let vehicle = spawn(list, ctx, b"Vehicle", team(ctx, human), [300.0, 300.0, 0.0]);
+        ctx.players.players[skirmish].is_player_dead = true;
+
+        set_team(list, ctx, vehicle, team(ctx, skirmish)).unwrap();
+
+        let neutral = ctx.players.players[0].default_team.unwrap();
+        assert_eq!(list.objects[vehicle].team, neutral);
+        assert!(ctx.teams.teams[neutral].members.contains(&vehicle));
+        assert!(!ctx.teams.teams[team(ctx, skirmish)]
+            .members
+            .contains(&vehicle));
+    });
+}
