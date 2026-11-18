@@ -234,6 +234,10 @@ pub struct AudioEngine {
     /// before `shouldPlayLocally`), to compare with a hooked retail
     /// build's log (target/tmp/cl30/mkau.sh).
     trace_frame: Option<u32>,
+    /// The FX lists the client itself played since the last frame (the
+    /// tree buffer's `ToppleFX` and `BounceFX`, `FXList::doFXPos`),
+    /// whose sound nuggets the next observed frame plays.
+    client_fx: Vec<(u32, [f32; 3])>,
 }
 
 impl AudioEngine {
@@ -267,6 +271,7 @@ impl AudioEngine {
             not_local: 0,
             shrouded: 0,
             trace_frame: None,
+            client_fx: Vec::new(),
         }
     }
 
@@ -657,6 +662,12 @@ impl AudioEngine {
         self.eva.set_should_play(eva::message(name));
     }
 
+    /// Queues FX lists the client played itself (`FXList::doFXPos` from
+    /// the tree buffer) for the sounds of the next observed frame.
+    pub fn queue_client_fx(&mut self, fx: &[(u32, [f32; 3])]) {
+        self.client_fx.extend_from_slice(fx);
+    }
+
     /// Plays the frame's sounds. Call once per logic frame; with `audible`
     /// false it only keeps up with the state. The number started.
     pub fn observe(
@@ -689,6 +700,10 @@ impl AudioEngine {
         let mut sounds = self
             .tracker
             .observe(list, ctx, self.damage_fxs.as_ref(), audible);
+        let client_fx = std::mem::take(&mut self.client_fx);
+        if audible {
+            events::client_fx_sounds(&client_fx, ctx.fx_lists, &mut sounds.triggers);
+        }
         if let Some(local) = self.local {
             self.view = Some(filter::View::from_logic(local, list, ctx));
             // `FXList::doFXPos` / `doFXObj`: a list the local player

@@ -97,6 +97,14 @@ impl PlayAudio {
         self.engine.eva_should_play(name);
     }
 
+    /// FX lists the client played itself (the tree buffer's), whose sounds
+    /// the next frame plays.
+    pub fn queue_client_fx(&mut self, fx: &[(u32, [f32; 3])]) {
+        if !self.silent {
+            self.engine.queue_client_fx(fx);
+        }
+    }
+
     /// Once per logic frame, after it ran.
     pub fn frame(&mut self, list: &ObjectList, ctx: &NewObjectContext<'_>, _human: usize) {
         if self.silent {

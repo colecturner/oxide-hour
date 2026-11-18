@@ -1148,7 +1148,11 @@ fn run_logic(
             effects.view_region = Some(region);
         }
         let frame = ctx.frame.saturating_sub(1);
+        // The logic's calls toward the tree buffer (`unitMoved`), and the
+        // lists the buffer played: their sounds are this frame's.
+        trees.observe(list, ctx, &mut fs, &mut library);
         if let Some(audio) = &mut audio {
+            audio.queue_client_fx(&trees.fx);
             audio.observe(list, ctx, frame >= args.from);
             if frame >= args.from {
                 audio.end_frame();
@@ -1163,7 +1167,6 @@ fn run_logic(
                 return Ok(false);
             }
             // Trees knocked down before the first frame shown stay down.
-            trees.observe(list, ctx, &mut fs, &mut library);
             trees.fx.clear();
             trees.step(list, ctx, &mut fs, &mut library, effects.local_player);
             due = Instant::now();
@@ -1174,7 +1177,6 @@ fn run_logic(
             let started = Instant::now();
             animate_frame(list, ctx, &mut fs, &mut library, &mut animator);
             looks.update(list, ctx, None);
-            trees.observe(list, ctx, &mut fs, &mut library);
             effects.client_fx.append(&mut trees.fx);
             effects.update(list, ctx, &mut fs, &mut library, &animator);
             trees.step(list, ctx, &mut fs, &mut library, effects.local_player);
@@ -1233,7 +1235,6 @@ fn run_logic(
         looks.update(list, ctx, None);
         times.animate += started.elapsed();
         let started = Instant::now();
-        trees.observe(list, ctx, &mut fs, &mut library);
         effects.client_fx.append(&mut trees.fx);
         effects.update(list, ctx, &mut fs, &mut library, &animator);
         trees.step(list, ctx, &mut fs, &mut library, effects.local_player);
@@ -2102,6 +2103,8 @@ pub(crate) struct PlayScene {
     fog: crate::fog::Fog,
     looks: crate::stealth_look::StealthLooks,
     trees: crate::trees::Trees,
+    /// The tree buffer's lists played since the audio last took them.
+    tree_sounds: Vec<(u32, [f32; 3])>,
 }
 
 impl PlayScene {
@@ -2122,7 +2125,14 @@ impl PlayScene {
             fog: crate::fog::Fog::new(),
             looks: crate::stealth_look::StealthLooks::new(),
             trees: crate::trees::Trees::new(),
+            tree_sounds: Vec::new(),
         }
+    }
+
+    /// The FX lists the tree buffer played (`ToppleFX`, `BounceFX`)
+    /// since last asked, for their sounds.
+    pub(crate) fn take_tree_sounds(&mut self) -> Vec<(u32, [f32; 3])> {
+        std::mem::take(&mut self.tree_sounds)
     }
 
     /// The tactical view's `getAxisAlignedViewRegion`: only the drawables
@@ -2195,6 +2205,7 @@ impl PlayScene {
             .obscured
             .clone_from(&self.fog.obscured);
         self.trees.observe(list, ctx, fs, library);
+        self.tree_sounds.extend_from_slice(&self.trees.fx);
         self.effects.client_fx.append(&mut self.trees.fx);
         self.effects.update(list, ctx, fs, library, &self.animator);
         self.trees

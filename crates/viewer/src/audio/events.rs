@@ -180,6 +180,15 @@ pub fn fx_sounds(
     }
 }
 
+/// The sound nuggets of the FX lists the client played itself at a
+/// position (the tree buffer's `ToppleFX` and `BounceFX`, played with
+/// `FXList::doFXPos` and no object), each with `doFXPos`'s shroud test.
+pub fn client_fx_sounds(fx: &[(u32, [f32; 3])], fx_lists: &FxListStore, out: &mut Vec<Trigger>) {
+    for &(key, at) in fx {
+        fx_sounds(fx_lists, Some(key), at, None, FxGate::Pos, out);
+    }
+}
+
 /// The sounds of the effects the logic recorded this frame. `position`
 /// gives a live object's position, for a sound that follows its object.
 pub fn recorded_sounds(
@@ -597,5 +606,68 @@ mod tests {
         recorded_sounds(&events, &store, &|_| None, &mut out);
         let gates: Vec<_> = out.iter().map(|t| t.gate).collect();
         assert_eq!(gates, [FxGate::Obj(42), FxGate::Pos, FxGate::None]);
+    }
+
+    /// A toppling tree's `ToppleFX` (`FX_ToppleTree`: `CrushTree`) and
+    /// `BounceFX` (`FX_OptTreeBounce`: `TreeBounce` and dust) sound at
+    /// the tree, behind `doFXPos`'s shroud test, for no player; a list
+    /// without a sound nugget or an unknown list sounds nothing.
+    #[test]
+    fn client_played_tree_lists_sound_at_the_tree() {
+        let mut store = FxListStore::default();
+        let sound = |name: &[u8]| {
+            FxNugget::Sound(SoundFx {
+                sound_name: name.to_vec(),
+            })
+        };
+        store.lists.insert(
+            1,
+            FxList {
+                nuggets: vec![sound(b"CrushTree")],
+            },
+        );
+        store.lists.insert(
+            2,
+            FxList {
+                nuggets: vec![sound(b"TreeBounce")],
+            },
+        );
+        store.lists.insert(
+            3,
+            FxList {
+                nuggets: Vec::new(),
+            },
+        );
+        let played = [
+            (1, [10.0, 20.0, 5.0]),
+            (3, [0.0; 3]),
+            (9, [0.0; 3]),
+            (2, [11.0, 21.0, 5.0]),
+        ];
+        let mut out = Vec::new();
+        client_fx_sounds(&played, &store, &mut out);
+        let got: Vec<_> = out
+            .iter()
+            .map(|t| (t.event.clone(), t.at, t.gate, t.player, t.owner))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                (
+                    b"CrushTree".to_vec(),
+                    [10.0, 20.0, 5.0],
+                    FxGate::Pos,
+                    None,
+                    None
+                ),
+                (
+                    b"TreeBounce".to_vec(),
+                    [11.0, 21.0, 5.0],
+                    FxGate::Pos,
+                    None,
+                    None
+                ),
+            ]
+        );
     }
 }

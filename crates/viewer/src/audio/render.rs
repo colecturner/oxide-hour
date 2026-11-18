@@ -73,12 +73,28 @@ pub fn audio_render(args: AudioRenderArgs) -> io::Result<()> {
     let (camera, _) = crate::watch3d::camera_defaults(&mut paths.open_file_system()?);
     let mut home: Option<Option<Listener>> = None;
     let mut per_second = Vec::new();
+    // The terrain's trees, whose toppling plays `ToppleFX` and `BounceFX`
+    // (`W3DTreeBuffer`, client-side).
+    let mut tree_fs = paths.open_file_system()?;
+    if let Some(root) = &options.user_data_root {
+        tree_fs.set_user_data_root(root.clone());
+    }
+    let mut library = crate::models::ModelLibrary::new();
+    let mut trees = crate::trees::Trees::new();
     run_replay_observed(&paths, &args.replay, &options, &mut |list, ctx, _| {
         let frame = ctx.frame.saturating_sub(1);
         if frame > args.until {
             return Ok(false);
         }
         let audible = frame >= args.from;
+        trees.observe(list, ctx, &mut tree_fs, &mut library);
+        engine.queue_client_fx(&trees.fx);
+        trees.fx.clear();
+        // The breeze and the toppling trees, as a drawn frame steps them,
+        // after the frame's sounds.
+        let mut step_trees = |list, ctx: &_| {
+            trees.step(list, ctx, &mut tree_fs, &mut library, local);
+        };
         if home.is_none() && args.at.is_none() && !args.headless {
             // As the game starts: the start building may fall later.
             let view = crate::watch3d::retail_start_view(list, ctx, local_slot, camera, None);
@@ -93,6 +109,7 @@ pub fn audio_render(args: AudioRenderArgs) -> io::Result<()> {
         }
         if !audible {
             engine.observe(list, ctx, false);
+            step_trees(list, ctx);
             return Ok(true);
         }
         let ground_at = |xy: [f32; 2]| {
@@ -147,6 +164,7 @@ pub fn audio_render(args: AudioRenderArgs) -> io::Result<()> {
         let before = engine.started;
         engine.apply(list, &sounds);
         engine.end_frame();
+        step_trees(list, ctx);
         per_second[second].1 += engine.started - before;
         if args.live {
             // Keep the live stream at game speed.
