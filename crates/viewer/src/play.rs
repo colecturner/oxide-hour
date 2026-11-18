@@ -447,6 +447,11 @@ struct Snapshot {
     waypoints: Vec<Vec<Vec3>>,
     /// The selection's rally lines ([`rally_line::rally_line`]).
     rallies: Vec<rally_line::RallyLine>,
+    /// The models drawn with the rally lines (their `SCMNode` nodes and
+    /// `ControlBar::showRallyPoint`'s `RallyPointMarker`) and with the
+    /// waypoint paths (`SCMNode` at each waypoint), with their bones;
+    /// `None` when the node model does not load.
+    path_models: Option<PathModels>,
     /// Defeated players, with their display names.
     defeated: Vec<(usize, String)>,
     /// The middle of a laser being drawn, for the game test's picture.
@@ -1631,6 +1636,19 @@ fn snapshot(
     let home = command_center_view(frame.list, frame.ctx, frame.human);
     let (list, ctx) = (&*frame.list, &*frame.ctx);
     let (waypoints, rallies) = selection_paths(list, ctx, &own);
+    let marker = (selected.len() == 1)
+        .then(|| rallies.first().and_then(|l| l.points.last().copied()))
+        .flatten();
+    let marker_colour = ctx.players.players.get(frame.human).map_or([1.0; 3], |p| {
+        iron_dunes_viewer::player_rgb(p.color).map(|c| f32::from(c) / 255.0)
+    });
+    let path_models = path_models(
+        &mut loaders.library,
+        fs,
+        &waypoints,
+        &rallies,
+        marker.map(|at| (at, marker_colour, ctx.frame)),
+    );
     let hero = hero_of(list, ctx, frame.human);
     let drawables = drawable_list(list, ctx, frame.human);
     let team_views = std::array::from_fn(|team| {
@@ -1730,6 +1748,7 @@ fn snapshot(
         rank_points,
         waypoints,
         rallies,
+        path_models,
         defeated,
         laser: loaders.scene.laser_spot(),
         generals,
@@ -3212,7 +3231,91 @@ fn path_boxes(out: &mut Vec<BoxInstance>, points: &[Vec3], grid: &HeightGrid, no
     }
 }
 
-/// `ControlBar::showRallyPoint`'s marker, drawn as a ring and a post.
+/// The models drawn with the selection's paths: `W3DWaypointBuffer`'s
+/// `SCMNode` ("the little hockey puck") at each rally line node and, in
+/// waypoint mode, at each waypoint after the unit; and
+/// `ControlBar::showRallyPoint`'s `RallyPointMarker` (`SCMRally`, its
+/// animation looping) at the rally point, turned downwind
+/// (`GameData`'s `DownwindAngle`) in the local player's colour.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct PathModels {
+    rally: (Vec<ModelInstance>, Vec<Rows>),
+    waypoint: (Vec<ModelInstance>, Vec<Rows>),
+}
+
+/// `GameData.ini`'s `DownwindAngle`.
+const DOWNWIND_ANGLE: f32 = -0.785;
+
+fn path_models(
+    library: &mut ModelLibrary,
+    fs: &mut FileSystem,
+    waypoints: &[Vec<Vec3>],
+    rallies: &[rally_line::RallyLine],
+    marker: Option<(Vec3, [f32; 3], u32)>,
+) -> Option<PathModels> {
+    let node = library.named_model(fs, b"SCMNode")?;
+    let place = |library: &ModelLibrary,
+                 out: &mut (Vec<ModelInstance>, Vec<Rows>),
+                 model: u32,
+                 at: Vec3,
+                 angle: f32,
+                 house: [f32; 3],
+                 anim: Option<(&iron_dunes_formats::w3d_anim::Animation, f32)>| {
+        let (s, c) = angle.sin_cos();
+        let root: Rows = [
+            [c, -s, 0.0, at[0]],
+            [s, c, 0.0, at[1]],
+            [0.0, 0.0, 1.0, at[2]],
+        ];
+        let bone_base = out.1.len() as u32;
+        library.skeleton(model).pose(&root, anim, &[], &mut out.1);
+        out.0.push(ModelInstance {
+            model,
+            bone_base,
+            house,
+            opacity: 1.0,
+            heat: 0.0,
+            heat_only: false,
+            tint: [0.0; 3],
+        });
+    };
+    let mut models = PathModels::default();
+    for line in rallies {
+        for &p in &line.nodes {
+            place(library, &mut models.rally, node, p, 0.0, [1.0; 3], None);
+        }
+    }
+    for path in waypoints {
+        for &p in path.iter().skip(1) {
+            place(library, &mut models.waypoint, node, p, 0.0, [1.0; 3], None);
+        }
+    }
+    if let Some((at, colour, frame)) = marker {
+        if let Some(model) = library.named_model(fs, b"SCMRally") {
+            let anim = library.animation(fs, b"SCMRally.SCMRally");
+            // A looping animation on the logic's clock.
+            let pose = anim.map(|a| {
+                let a = library.anim(a);
+                let frames = a.num_frames.max(1) as f32;
+                let at = frame as f32 / 30.0 * a.frame_rate;
+                (a, at % frames)
+            });
+            place(
+                library,
+                &mut models.rally,
+                model,
+                at,
+                DOWNWIND_ANGLE,
+                colour,
+                pose,
+            );
+        }
+    }
+    Some(models)
+}
+
+/// `ControlBar::showRallyPoint`'s marker, drawn as a ring and a post
+/// when its model does not load.
 fn rally_marker(out: &mut Vec<BoxInstance>, p: Vec3, grid: &HeightGrid) {
     let ground = grid.at(p[0], p[1]);
     ring(out, [p[0], p[1], ground], 6.0, [0.25, 0.5, 1.0]);
@@ -6557,10 +6660,11 @@ impl App {
         let mut lines = Vec::new();
         // Waypoint mode while Alt is held, else the rally lines; the marker
         // shows for a single selected object (`populateCommand`).
+        let rings = latest.path_models.is_none();
         if self.alt {
             for path in &latest.waypoints {
                 path_boxes(&mut lines, path, &self.grid, false);
-                for p in path.iter().skip(1) {
+                for p in path.iter().skip(1).filter(|_| rings) {
                     ring(
                         &mut boxes,
                         [p[0], p[1], self.grid.at(p[0], p[1])],
@@ -6572,7 +6676,7 @@ impl App {
         } else {
             for line in &latest.rallies {
                 path_boxes(&mut lines, &line.points, &self.grid, false);
-                for p in &line.nodes {
+                for p in line.nodes.iter().filter(|_| rings) {
                     ring(
                         &mut boxes,
                         [p[0], p[1], self.grid.at(p[0], p[1])],
@@ -6581,7 +6685,7 @@ impl App {
                     );
                 }
             }
-            if latest.selected.len() == 1 {
+            if rings && latest.selected.len() == 1 {
                 if let Some(end) = latest.rallies.first().and_then(|l| l.points.last()) {
                     rally_marker(&mut boxes, *end, &self.grid);
                 }
@@ -7902,24 +8006,32 @@ impl ApplicationHandler for App {
                 .map(|a| (a.models.clone(), a.palette.clone()));
             if let (Some(renderer), Some(latest)) = (&mut self.renderer, &self.latest) {
                 let drawn = &latest.drawn;
-                match ghost {
-                    Some((ghost, bones)) if !ghost.is_empty() => {
-                        // The ghost's bones follow the frame's.
-                        let base = drawn.palette.len() as u32;
-                        let mut models = drawn.models.clone();
-                        models.extend(ghost.into_iter().map(|m| ModelInstance {
+                // The path models (waypoint mode's while Alt is held, else
+                // the rally lines'), then the ghost's, after the frame's.
+                let paths = latest
+                    .path_models
+                    .as_ref()
+                    .map(|p| if self.alt { &p.waypoint } else { &p.rally })
+                    .filter(|(m, _)| !m.is_empty());
+                let ghost = ghost.filter(|(m, _)| !m.is_empty());
+                if paths.is_some() || ghost.is_some() {
+                    let mut models = drawn.models.clone();
+                    let mut palette = drawn.palette.clone();
+                    for (extra, bones) in paths.into_iter().chain(ghost.as_ref()) {
+                        let base = palette.len() as u32;
+                        models.extend(extra.iter().map(|m| ModelInstance {
                             bone_base: m.bone_base + base,
-                            ..m
+                            ..*m
                         }));
-                        let mut palette = drawn.palette.clone();
                         palette.extend(bones.iter().copied());
-                        renderer.set_models(&models, &palette);
-                        self.ghost_bones = bones;
                     }
-                    _ => {
-                        renderer.set_models(&drawn.models, &drawn.palette);
-                        self.ghost_bones.clear();
-                    }
+                    renderer.set_models(&models, &palette);
+                } else {
+                    renderer.set_models(&drawn.models, &drawn.palette);
+                }
+                match ghost {
+                    Some((_, bones)) => self.ghost_bones = bones,
+                    None => self.ghost_bones.clear(),
                 }
                 self.interp.snapshot(
                     latest.frame,

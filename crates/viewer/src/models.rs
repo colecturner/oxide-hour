@@ -1339,6 +1339,20 @@ impl ModelLibrary {
         found
     }
 
+    /// A model loaded by its name alone, as `WW3DAssetManager::
+    /// Create_Render_Obj` makes one (`W3DWaypointBuffer`'s `SCMNode`).
+    pub fn named_model(&mut self, fs: &mut FileSystem, name: &[u8]) -> Option<u32> {
+        self.model(
+            fs,
+            &DrawChoice {
+                model_name: name.to_ascii_lowercase(),
+                hide_show: Vec::new(),
+                muzzle_flashes: Vec::new(),
+                texture_override: None,
+            },
+        )
+    }
+
     pub fn anim(&self, id: u32) -> &Animation {
         &self.animations[id as usize]
     }
