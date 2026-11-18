@@ -275,9 +275,13 @@ pub(crate) fn update_temp_weapon_bonus(
 }
 
 /// `PowerPlantUpdate::extendRods`: extending wakes the update after the
-/// module's `RodsExtendTime`; retracting sleeps it forever. The model
-/// conditions are the drawable's. `PowerPlantUpgrade`'s upgrade
-/// implementation and `OverchargeBehavior::enable` call it.
+/// module's `RodsExtendTime` and sets the drawable's
+/// `POWER_PLANT_UPGRADING`; retracting clears it and
+/// `POWER_PLANT_UPGRADED` and sleeps the update forever. The conditions
+/// pick draw states the logic reads bones from (ShockWave's Emperor turns
+/// its riders about its armor art's turret bone once upgraded).
+/// `PowerPlantUpgrade`'s upgrade implementation and
+/// `OverchargeBehavior::enable` call it.
 pub(crate) fn extend_power_plant_rods(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -305,6 +309,13 @@ pub(crate) fn extend_power_plant_rods(
             continue;
         }
         list.objects[object].modules[module].state = ModuleState::PowerPlant { extended: extend };
+        let upgrading = crate::art::condition_bit("POWER_PLANT_UPGRADING");
+        let upgraded = crate::art::condition_bit("POWER_PLANT_UPGRADED");
+        if extend {
+            list.objects[object].module_conditions |= upgrading;
+        } else {
+            list.objects[object].module_conditions &= !(upgrading | upgraded);
+        }
         let template = &ctx.things.templates[list.objects[object].template];
         let phase = list.objects[object].modules[module].update_phase(&template.behavior_modules);
         let at = crate::update::UpdateRef { object, module };
@@ -323,12 +334,16 @@ pub(crate) fn extend_power_plant_rods(
 }
 
 /// `PowerPlantUpdate::update`: the rods' extending condition becomes the
-/// extended one on the drawable; the logic only sets `m_extended` and
-/// sleeps forever.
+/// extended one on the drawable, the rods are marked extended, and the
+/// update sleeps forever.
 pub(crate) fn update_power_plant(list: &mut ObjectList, object: usize, module: usize) -> u32 {
     if let ModuleState::PowerPlant { extended } = &mut list.objects[object].modules[module].state {
         *extended = true;
     }
+    let o = &mut list.objects[object];
+    o.module_conditions = (o.module_conditions
+        & !crate::art::condition_bit("POWER_PLANT_UPGRADING"))
+        | crate::art::condition_bit("POWER_PLANT_UPGRADED");
     UPDATE_SLEEP_FOREVER
 }
 

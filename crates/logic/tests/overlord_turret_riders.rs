@@ -23,6 +23,11 @@ use iron_dunes_map::sides::{SidesInfo, SidesList};
 use std::cell::RefCell;
 
 const OBJECTS: &str = "\
+Upgrade Upgrade_TestArmor
+  Type = OBJECT
+  BuildTime = 0
+  BuildCost = 0
+End
 PlayerTemplate FactionAmerica
   Side = America
   PlayableSide = Yes
@@ -197,6 +202,51 @@ Object CarrierArmored
     DefaultConditionState
       Model = None
     End
+  End
+  Behavior = OverlordContain ModuleTag_Contain
+    Slots = 1
+    AllowInsideKindOf = PORTABLE_STRUCTURE
+    PassengersInTurret = Yes
+  End
+  Behavior = AIUpdateInterface ModuleTag_AI
+    Turret
+      ControlledWeaponSlots = PRIMARY
+      MinIdleScanInterval = 9999999
+      MaxIdleScanInterval = 9999999
+    End
+  End
+  Locomotor = SET_NORMAL Tracks
+  Geometry = CYLINDER
+  GeometryMajorRadius = 12
+  GeometryHeight = 6
+End
+Object CarrierUpgradedArmor
+  KindOf = VEHICLE
+  Scale = 1.0
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 200
+    InitialHealth = 200
+  End
+  Draw = W3DModelDraw ModuleTag_Draw
+    DefaultConditionState
+      Model = OFFSET
+      Turret = TURRET_MAIN
+    End
+  End
+  Draw = W3DModelDraw ModuleTag_Armor
+    DefaultConditionState
+      Model = None
+    End
+    ConditionState = POWER_PLANT_UPGRADED
+      Model = ARMOR
+      Turret = TURRET_MAIN
+    End
+  End
+  Behavior = PowerPlantUpdate ModuleTag_Rods
+    RodsExtendTime = 100
+  End
+  Behavior = PowerPlantUpgrade ModuleTag_ArmorVisual
+    TriggeredBy = Upgrade_TestArmor
   End
   Behavior = OverlordContain ModuleTag_Contain
     Slots = 1
@@ -726,5 +776,72 @@ fn a_last_draw_module_without_a_turret_bone_turns_riders_about_the_origin() {
         assert_eq!(o.contained_by, Some(carrier));
         // (4, 2) off the origin, turned a quarter: (-2, 4).
         assert!(close(o.position, [98.0, 104.0, 10.0]), "{:?}", o.position);
+    });
+}
+
+/// `OFFSET.w3d` as above, and `ARMOR.w3d`, whose `TURRET_MAIN` is at
+/// (-4, 0, 10).
+fn armored_art() -> RefCell<ArtLibrary> {
+    let offset = w3d_model(
+        "OFFSET",
+        &[
+            ("TURRET_MAIN", 0, [4.0, 0.0, 10.0], [0.0, 0.0, 0.0, 1.0]),
+            ("FIREPOINT01", 1, [0.0, 2.0, 0.0], [0.0, 0.0, 0.0, 1.0]),
+        ],
+    );
+    let armor = w3d_model(
+        "ARMOR",
+        &[("TURRET_MAIN", 0, [-4.0, 0.0, 10.0], [0.0, 0.0, 0.0, 1.0])],
+    );
+    let art = RefCell::new(ArtLibrary::new(move |name| {
+        Ok(if name.eq_ignore_ascii_case(b"Art\\W3D\\OFFSET.w3d") {
+            Some(offset.clone())
+        } else if name.eq_ignore_ascii_case(b"Art\\W3D\\ARMOR.w3d") {
+            Some(armor.clone())
+        } else {
+            None
+        })
+    }));
+    art.borrow_mut().standard_public_bones = vec![b"FirePoint".to_vec(), b"TURRET_MAIN".to_vec()];
+    art
+}
+
+/// `PowerPlantUpdate` sets the drawable's `POWER_PLANT_UPGRADED` once its
+/// rods have extended (ShockWave's Emperor shows its armor art so after
+/// `Upgrade_TankLightArmor`). The armor module's state for it names the
+/// turret bone of its own model, and as the last draw module its answer is
+/// the pivot riders turn about (sw13craft y1-flame-4v4 at 23454).
+#[test]
+fn an_upgraded_last_draw_module_turns_riders_about_its_own_turret_bone() {
+    let mut game = Game::new();
+    let art = armored_art();
+    game.run(Some(&art), |list, ctx| {
+        let key = ctx.name_keys.name_to_key(b"Upgrade_TestArmor");
+        let bit = ctx
+            .upgrades
+            .templates
+            .iter()
+            .find(|upgrade| upgrade.name_key == key)
+            .expect("the test upgrade")
+            .mask_bit;
+        ctx.players.players[1].upgrades_completed |= 1 << bit;
+        let (carrier, rider) = enter_one(
+            list,
+            ctx,
+            b"CarrierUpgradedArmor",
+            std::f32::consts::FRAC_PI_2,
+        );
+        assert_eq!(list.objects[rider].contained_by, Some(carrier));
+        let upgraded = iron_dunes_logic::art::condition_bit("POWER_PLANT_UPGRADED");
+        for _ in 0..10 {
+            update_objects(list, ctx).unwrap();
+        }
+        let condition = iron_dunes_logic::art::model_condition(list, ctx, carrier).unwrap();
+        assert_ne!(condition & upgraded, 0);
+        // A move redeploys the rider: (4, 2) off the armor's turret at
+        // (-4, 0) is (8, 2), turned a quarter (-2, 8), back at (-6, 8).
+        set_position(list, ctx, carrier, [100.0, 100.0, 0.0]).unwrap();
+        let o = &list.objects[rider];
+        assert!(close(o.position, [94.0, 108.0, 10.0]), "{:?}", o.position);
     });
 }

@@ -2258,9 +2258,9 @@ pub(crate) fn apply_object_time_and_weather(
 /// (`reactToBodyDamageStateChange`), a transport's `LOADED`
 /// (`TransportContain::onContaining` at its first rider; none leaves yet)
 /// and the conditions the modules set that are kept (an open container's
-/// door and an animation-steered turn). The construction conditions are
-/// derived from the object's status and construction percent because the
-/// port keeps no drawable flags:
+/// door, an animation-steered turn and a `PowerPlantUpdate`'s rods). The
+/// construction conditions are derived from the object's status and
+/// construction percent because the port keeps no drawable flags:
 /// `DozerAIUpdate` and `WorkerAIUpdate` set `AWAITING_CONSTRUCTION` when
 /// they make the site and switch it to `PARTIALLY_CONSTRUCTED` and
 /// `ACTIVELY_BEING_CONSTRUCTED` when they start building (a positive
