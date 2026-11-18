@@ -51,7 +51,7 @@ a retail oracle.
 | 4 — largely done | Movement, pathfinding, combat, economy, construction, upgrades and powers (skirmishes of up to eight players run to victory; every 1.04 corpus replay matches retail to its end) | One complete faction can finish a skirmish with reference scenario outcomes |
 | 5 — in progress | All factions, scripts, AI, campaigns, General's Challenge, UI and audio/video (all factions and the skirmish AI are in; campaign and General's Challenge missions play; the UI and effects are being checked against retail screenshots) | Scenario matrix and visual/event comparisons cover the original game modes |
 | 6 — in progress | Saves, replays, LAN/network behavior and original mod formats (replays done; saves load and save in retail's layout; LAN stages 1-8 done: the mesh opt-in, the ack bitmap not pursued, drawing at the display rate, stage 7 (the mesh) opt-in; the ShockWave mod plays) | Corpus round trips and deterministic replay checks; stock peer interoperability tested separately |
-| 7 — started | Packaging, performance and platform support (single-file Linux and Windows packages from `tools/package.sh`) | Owned-install discovery, no bundled proprietary assets, reproducible builds and regression suite |
+| 7 — started | Packaging, performance and platform support (single-file Linux and Windows packages from `tools/package.sh`, versioned and reproducible; asset-free `--no-pack` programs find an owned install; the Windows package passes its checks under Wine) | Owned-install discovery, no bundled proprietary assets, reproducible builds and regression suite |
 
 Stages may overlap, but a visible demo is not evidence of simulation parity.
 The work is going headless first: Stage 3 comes before the rendering half
@@ -971,6 +971,17 @@ retail screenshot tool keeps retail's particles at full detail under Wine.
 `tools/ci_local.sh` now locks its target dir after two overlapping runs broke
 a gate. COMPATIBILITY notes 452-459 record the departures. Gate: 3,362
 release tests, 144 replays in the sweep, 0 corpus mismatches.
+
+Release lane (stage 7): `tools/package.sh` embeds a version (the workspace
+version and the commit, printed for `--version`) and writes
+`iron-dunes-<version>-{linux,windows.exe}` with `SHA256SUMS`. Two clean
+builds are byte-identical (paths remapped, no PE link time). `--no-pack`
+builds programs that hold no game files: with no `IRON_DUNES_INSTALL` they
+search the Steam libraries and, on Windows, the retail registry key. The
+Windows package under Proton's Wine passes `context-test`, takes headless
+shell and game screenshots, and gives every-frame CRCs identical to the Linux
+build on a 1.04 corpus replay (8,027 frames). RELEASING.md describes cutting a
+release.
 
 ## Dependency replacement inventory
 

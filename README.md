@@ -548,8 +548,14 @@ out of version control like the installation; its archives are named
 below their roots, so it holds no path of the machine that made it.
 `tools/package.sh` does all of this in one go: the release viewer for
 Linux and Windows, the pack of the installation plus `assets/shockwave`,
-and `target/dist/iron-dunes-linux` and `target/dist/iron-dunes.exe`, each
-the viewer with the pack appended. A pack of a mod also holds the stock game
+and `target/dist/iron-dunes-<version>-linux` and `-windows.exe`, each the
+viewer with the pack appended, plus `SHA256SUMS`. (`iron-dunes-linux` and
+`iron-dunes.exe` link to the newest pair.) The version is the workspace
+version and the commit, and the programs print it for `--version`. The
+builds are reproducible. `--no-pack` builds the asset-free programs that may
+be shared: with no `IRON_DUNES_INSTALL` they find an owned installation in
+the Steam libraries or, on Windows, the retail registry key
+(`IRON_DUNES_NO_DISCOVERY=1` turns this off). See [RELEASING.md](RELEASING.md). A pack of a mod also holds the stock game
 as a second view (sharing every payload, so it costs only the archives the mod
 replaces; `IRON_DUNES_PROFILE=packstock:<file>` mounts it). Packs
 written before the stock view existed are rebuilt to offer it.

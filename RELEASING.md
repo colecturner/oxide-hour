@@ -1,0 +1,50 @@
+# Releasing
+
+A release is a pair of single-file programs, one for Linux and one for
+Windows, built by `tools/package.sh` from one commit.
+
+## Cutting a release
+
+1. Start from a clean checkout of the commit you mean to release, with the
+   local gate passed on it (`tools/gates.sh TAG`, see AGENTS.md). Commit any
+   change first: a build from a tree with uncommitted changes gets a
+   `.dirty` version.
+2. If the release changes the version number, edit `version` under
+   `[workspace.package]` in `Cargo.toml` and commit.
+3. Build the asset-free programs, the only ones that may be given to others:
+
+   ```sh
+   tools/package.sh --no-pack
+   ```
+
+   This writes `target/dist/iron-dunes-<version>-linux-nopack`,
+   `target/dist/iron-dunes-<version>-windows-nopack.exe` and
+   `target/dist/SHA256SUMS`. The version is the workspace version and the
+   commit (`0.1.0+3ac07271`), or `IRON_DUNES_VERSION` when set; each program
+   prints it for `--version`. These programs hold none of the game's files.
+   They find an owned Zero Hour 1.04 installation through
+   `IRON_DUNES_INSTALL`, else the Steam libraries (`libraryfolders.vdf`) and,
+   on Windows, the retail installer's registry key.
+4. For your own machines, `tools/package.sh` (no flag, with
+   `IRON_DUNES_INSTALL` set) also packs the installation plus
+   `assets/shockwave` into each program (`iron-dunes-<version>-linux` and
+   `-windows.exe`), so they run with no installation present. **Those hold
+   the game's proprietary assets: never publish or share them.**
+5. Check the programs: `--version`, `context-test` on Linux, and the Windows
+   program under Wine (`tools/windows/wine_env.sh`), with a headless
+   screenshot run and one corpus replay whose CRCs match the Linux build's.
+6. Record the version and the `SHA256SUMS` lines in the release notes.
+
+## Reproducibility
+
+Two builds of one commit give the same bytes. `tools/package.sh` remaps the
+checkout, target directory, cargo and rustup paths
+(`--remap-path-prefix`), and links the Windows program without the PE
+link time (`--no-insert-timestamp`). The content pack is written in a fixed
+order with no timestamps. To check a release, build it again from the same
+commit with the same toolchain and compare with `sha256sum -c SHA256SUMS`.
+A different Rust toolchain or dependency set (`Cargo.lock`) gives
+different bytes.
+
+Tags and GitHub releases are made by hand by the maintainer. The scripts
+never make them.
