@@ -133,6 +133,9 @@ pub struct AiGroups {
     /// `Object::enterGroup` calls `leaveGroup` first
     /// (`reference/ea-Object.cpp:6306-6335`).
     membership: HashMap<ObjectId, u32>,
+    /// Whether `groups` may be out of id order: only once `m_nextGroupID`
+    /// has wrapped. Derived, never saved.
+    unsorted: bool,
 }
 
 impl Default for AiGroups {
@@ -147,6 +150,7 @@ impl Default for AiGroups {
             // is therefore 1.
             next_formation_id: 1,
             membership: HashMap::new(),
+            unsorted: false,
         }
     }
 }
@@ -162,6 +166,7 @@ impl AiGroups {
     /// (`reference/ea-AI.cpp:336-350`).
     pub fn reset(&mut self) {
         self.groups.clear();
+        self.unsorted = false;
         self.next_group_id = 0;
         self.membership.clear();
         self.next_formation_id = NO_FORMATION_ID;
@@ -192,6 +197,9 @@ impl AiGroups {
     pub fn create_group(&mut self) -> u32 {
         self.next_group_id = self.next_group_id.wrapping_add(1);
         let id = self.next_group_id;
+        if self.groups.last().is_some_and(|last| last.id >= id) {
+            self.unsorted = true;
+        }
         self.groups.push(AiGroup::new(id));
         id
     }
@@ -210,11 +218,11 @@ impl AiGroups {
     }
 
     pub fn group(&self, id: u32) -> Option<&AiGroup> {
-        self.groups.iter().find(|group| group.id == id)
+        self.position(id).map(|at| &self.groups[at])
     }
 
     pub fn group_mut(&mut self, id: u32) -> Option<&mut AiGroup> {
-        self.groups.iter_mut().find(|group| group.id == id)
+        self.position(id).map(move |at| &mut self.groups[at])
     }
 
     /// `Object::m_group` as the group's id.
@@ -232,8 +240,14 @@ impl AiGroups {
         }
     }
 
+    /// The group's index in `m_groupList`. `create_group` appends ids that
+    /// only grow, and removal keeps the order, so the list is sorted by id
+    /// and a binary search finds it, unless `m_nextGroupID` has wrapped.
     fn position(&self, id: u32) -> Option<usize> {
-        self.groups.iter().position(|group| group.id == id)
+        if self.unsorted {
+            return self.groups.iter().position(|group| group.id == id);
+        }
+        self.groups.binary_search_by_key(&id, |group| group.id).ok()
     }
 
     /// `AI::destroyGroup`: erase from `m_groupList` and destroy
@@ -2202,9 +2216,29 @@ crate::sx::sx_struct!(AiGroup {
     dirty,
 });
 
-crate::sx::sx_struct!(AiGroups {
-    groups,
-    next_group_id,
-    next_formation_id,
-    membership,
-});
+// Written by hand so the derived `unsorted` stays out of the layout: the
+// same four fields in the same order, and `unsorted` recomputed after a load.
+impl crate::sx::Sx for AiGroups {
+    fn sx(&mut self, x: &mut dyn iron_dunes_core::xfer::Xfer) -> std::io::Result<()> {
+        crate::sx::Sx::sx(&mut self.groups, x)?;
+        crate::sx::Sx::sx(&mut self.next_group_id, x)?;
+        crate::sx::Sx::sx(&mut self.next_formation_id, x)?;
+        crate::sx::Sx::sx(&mut self.membership, x)?;
+        if x.mode() == iron_dunes_core::xfer::XferMode::Load {
+            self.unsorted = self.groups.windows(2).any(|w| w[0].id >= w[1].id);
+        }
+        Ok(())
+    }
+}
+
+impl crate::sx::Blank for AiGroups {
+    fn blank() -> Self {
+        Self {
+            groups: crate::sx::Blank::blank(),
+            next_group_id: crate::sx::Blank::blank(),
+            next_formation_id: crate::sx::Blank::blank(),
+            membership: crate::sx::Blank::blank(),
+            unsorted: false,
+        }
+    }
+}
