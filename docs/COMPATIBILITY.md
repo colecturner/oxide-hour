@@ -10940,6 +10940,118 @@ validation are not ported.
      is off by default. Over a VPN it is better: p95 command latency 400
      to 430 ms against about 530 ms.
 
+392. Mission parity check without replays.
+     Retail records no single-player game: `RecorderClass::updateRecord`
+     skips `MSG_NEW_GAME` when the mode is `GAME_SINGLE_PLAYER`
+     (`reference/ea-Recorder.cpp:487`, "replays have been cut for
+     them"). Playback is a multiplayer session whenever a slot is
+     occupied (`isMultiplayer`, `:1589-1600`), so `startNewGame` always
+     runs `prepareForMP_or_Skirmish`
+     (`reference/ea-GameLogic.cpp:1313-1316`) and a mission map becomes
+     a skirmish. A challenge also needs a current campaign, which
+     playback never has (`ea-ScriptEngine.cpp:5805`,
+     `ea-GameLogic.cpp:2097-2144`). So the check starts the map instead,
+     as the debug-only `-file` does: `GameEngine::init` appends
+     `MSG_NEW_GAME(GAME_SINGLE_PLAYER, DIFFICULTY_NORMAL, 0)` and calls
+     `InitRandom(0)`, with no campaign (community
+     `GameEngine.cpp:693-714`). `tools/mission_oracle.sh` patches a
+     debug oracle build (`tools/mission_oracle/mkmission.py` finds
+     `parseReplay`'s hook by its bytes in the rng and or16 builds) so
+     `-replay <map>` writes `m_initialFile`. With `-ReplayCRCInterval 1`
+     the solo game logs every frame's CRC (community
+     `GameLogic.cpp:3762-3789`). Two retail runs agree for 300 frames.
+     `iron-dunes-tools mission-crcs <map> <frames> [--high-lod]` is the
+     port's side; `IRON_DUNES_MISSION_DUMP=dir:from:until` writes
+     `DebugFrame` dumps, and `IRON_DUNES_CRC_TRANSFORMS=vel` logs
+     physics velocity as `generalszh-or16-vel.exe` does.
+
+393. Fluff is client-only below a High static LOD.
+     Outside a multiplayer session, `startNewGame`'s `forceFluffToProp`
+     is the machine's static LOD below High (or Custom without
+     volumetric shadows). Removable fluff (lamps, benches, drums, signs)
+     then becomes client props, not logic objects
+     (`reference/ea-GameLogic.cpp:1764-1778`, `:1862-1871`). The oracle
+     runs below High: MD_USA01 has 122 fewer logic objects than a
+     High-LOD start. `mission-crcs` defaults to the oracle's LOD, and
+     `--high-lod` keeps the fluff. The campaign runner
+     (`run_campaign_game`) keeps High as before.
+
+394. A campaign start reveals no player.
+     `startNewGame` reveals `ReplayObserver` permanently, then walks the
+     game info's slots (`reference/ea-GameLogic.cpp:1727-1756`). A
+     campaign game has no game info, so its local player starts
+     shrouded. The port's single-player start revealed the local player
+     permanently; now it reveals the observer and, for a challenge, the
+     game info's slot when multiplayer shroud is off.
+
+395. A border switch re-reveals the observer.
+     `doBorderSwitch` undoes `ReplayObserver`'s permanent reveal before
+     `setActiveBoundary` and makes it again after
+     (`reference/ea-ScriptActions.cpp:4929-4960`). The port only
+     switched the boundary, so after MD_USA01's opening switch the
+     observer was shrouded wherever the restore stopped. That was every
+     partition row's digest at frame 1. Test: `fogged_building.rs`
+     `a_map_border_switch_reveals_the_new_map_for_the_observer`. The
+     test harness also kept a fresh name-key generator, so no player
+     name resolved; it now keeps the generator its players were made
+     with.
+
+396. Railroad turn: extended Z rotation and folded identity.
+     `updatePositionTrackDistance` takes `stdAngleDiff(desiredAngle,
+     Get_Z_Rotation())`. `Get_Z_Rotation` returns its `FPATAN` on the
+     x87 stack (`0x8b7140`), so the difference rounds once from the
+     extended angle (`0x6ae804`-`0x6ae810`). This was a 1-ulp sine on
+     MD_USA01's locomotive at frame 2. The inlined `tmp(1)` translations
+     and `In_Place_Pre_Rotate_Z` fold over the identity
+     (`0x6ae81e`-`0x6ae93a`): `tmp[0][1] = 0 - sin`, the z column's tops
+     are literal `+0`, and the back translation adds the y product
+     first. A generic pre-rotation left `-0` there in the second and
+     third quadrants, which reached each car's matrix at frame 3. Test:
+     `railroad.rs` `the_turn_matrix_keeps_retails_positive_zeros`.
+
+397. Single player difficulty bonuses are applied when an object is
+     made.
+     `Object::initObject` calls `setReceivingDifficultyBonus(TRUE)` when
+     the script engine wants difficulty bonuses
+     (`reference/ea-Object.cpp:545-548`). The flag starts FALSE in the
+     constructor (`:220`), so the setter always reaches
+     `Player::friend_applyDifficultyBonusesForObject`
+     (`reference/ea-Player.cpp:3370-3402`). In a single player game that
+     scales the max health by
+     `<Human|AI>SoloPlayerHealthBonus_<difficulty>`, preserving the
+     ratio and skipping a factor of 1. It then sets the controller's
+     `SOLO_<HUMAN|AI>_<EASY|NORMAL|HARD>` weapon bonus condition (bits
+     16-21). The difficulty is the AI's own, or the script engine's
+     global difficulty for a player without an AI. The port used to set
+     the flag without applying anything. Every campaign and challenge
+     map then diverged at frame 1, because retail's AI objects carry
+     `m_weaponBonusCondition 00100000` (SOLO_AI_NORMAL) in the
+     per-object CRC. The port now follows retail's order: the flag
+     starts false, and the setter runs after the upgrade modules and
+     before the battle plan bonuses. The `OBJECT_ALLOW_BONUSES` script
+     action (`doEnableOrDisableObjectDifficultyBonuses`,
+     `reference/ea-ScriptActions.cpp:6363-6374`) uses the same setter on
+     every live object in the original's list order (newest first).
+     Multiplayer and skirmish games are unchanged, because the apply
+     step needs `GAME_SINGLE_PLAYER`. Test:
+     `crates/logic/tests/solo_difficulty_bonus.rs`.
+
+398. A structure built out of thin air counts its energy.
+     `BuildAssistant::buildObjectNow` makes a structure under
+     construction, so `becomingTeamMember` does not count its energy. It
+     then simulates `Player::onStructureConstructionComplete`, which
+     calls `structure->friend_adjustPowerForPlayer(TRUE)`
+     (`reference/ea-Player.cpp:1685`). `Energy::objectEnteringInfluence`
+     does not check construction status, so the energy counts at once,
+     even though the solo AI's build list clears the status only
+     afterwards. The port simulated the completion's footprint, score
+     and AI callback but left out the power. An AI's initially built
+     power plants therefore never counted. ShockWave GC_LaserGeneral's
+     AI read as unpowered at frame 0, and its "If Power is Low" script
+     drew an extra random timer. Test:
+     `an_initially_built_power_plant_counts_its_energy` in
+     `crates/logic/tests/ai_build_list_unit.rs`.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from

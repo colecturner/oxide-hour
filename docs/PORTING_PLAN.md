@@ -77,11 +77,16 @@ corpora, and the crafted ones keep growing to reach code the corpus does not:
    garrisons and crates, long 3v3, 6- and 8-player games.
    `tools/craft_oracle.sh` plays each one in the retail oracle and keeps its
    full logic CRC for every frame, and `tools/craft_compare.py` reports the
-   port's first divergence. 59 of 59 stock crafted replays match to the end.
+   port's first divergence. 65 of 67 stock crafted replays match to the end.
 3. **ShockWave replays.** These are played in an isolated ShockWave oracle tree
    (`tools/shockwave_oracle_tree.sh`), so the mod's rules are checked too.
-   All 22 match to the end; new batches are being crafted for content the
+   26 of 29 match to the end; new batches are being crafted for content the
    corpus has not exercised.
+4. **Campaign and General's Challenge maps.** Retail records no single-player
+   game, so `tools/mission_oracle.sh` and `iron-dunes-tools mission-crcs` start
+   each map with no input on both sides and compare every frame's CRC. 10 of
+   the 16 ShockWave mission maps match for their first 300 frames; the 84
+   stock maps are being worked through.
 
 The live per-replay table, the next lead for each replay and the running
 agents' deliverables are in the supervisor handoff (`.handoff/HANDOFF.md`,
@@ -791,7 +796,7 @@ limitations are the ones listed in `COMPATIBILITY.md` and the handoff below.
 The 2026-11-16/17 wave closed the 1.04 corpus (Golden now matches to its
 end) and both earlier ShockWave leads (w1, w2), and added crafted batches 6,
 7, 8 and 9 for stock and batches 12, 13 and 14 for ShockWave. Its fixes are
-COMPATIBILITY notes 357-391: guard orders that clear a retaliating machine, the AI's two guard
+COMPATIBILITY notes 357-398: guard orders that clear a retaliating machine, the AI's two guard
 target slots, a busy ally that blocks a building site, a state change that
 cancels its update's sleep, an Overlord rider's enclosure check, retail's
 term order in `FROM_CENTER_3D` distances and turret fire points, an enter
@@ -806,7 +811,9 @@ model-condition audit found missing (they choose fire bones and trigger
 redeploys), an airfield's parking spaces rebuilt on load and a spy vision
 upgrade kept across saves, nested area searches that share one
 visited flag, an upgrade button that a busy production queue
-refuses, rider lookups through the rider
+refuses, campaign and challenge starts (difficulty bonuses, the
+starting shroud, an observer re-revealed by a border switch, removable fluff
+below High detail, power from AI buildings made at once), rider lookups through the rider
 index (which also fixed a large slowdown and a snapshot-load bug), and LAN
 stages 3-6 and an opt-in mesh (stage 7) with two
 false-desync fixes on leaving and quitting and a quit the packet router

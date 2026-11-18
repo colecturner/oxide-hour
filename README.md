@@ -65,9 +65,9 @@ executable is measured against the logic CRCs recorded in a corpus of ten
 1.04 replays, and all ten match retail to their end
 (`tools/replay_progress.sh`). Crafted replays written by the port's bot are
 checked frame by frame against the retail executable (`tools/craft_oracle.sh`,
-`tools/craft_compare.py`): 59 of 59 stock ones match to the end. ShockWave
-replays are checked the same way (`tools/shockwave_oracle_tree.sh`), and all 22
-match.
+`tools/craft_compare.py`): 65 of 67 stock ones match to the end. ShockWave
+replays are checked the same way (`tools/shockwave_oracle_tree.sh`), and 26 of
+29 match.
 
 Retail records no single-player game, and it plays every replay back as a
 multiplayer session, which turns a mission map into a skirmish. Campaign and
@@ -76,7 +76,9 @@ start the map as the debug build's `-file` does, with no input, and log the
 logic CRC of every frame. `tools/mission_oracle.sh` patches a debug oracle
 build so `-replay <map>` starts a single-player game, and
 `iron-dunes-tools mission-crcs <map> <frames>` does the same in the port;
-`tools/craft_compare.py` finds the first frame that differs.
+`tools/craft_compare.py` finds the first frame that differs. Of the 16
+ShockWave mission maps, 10 match retail for their first 300 frames; the stock
+missions are being worked through the same way.
 
 Simulation CRCs cannot see drawing bugs, so the client is also compared with
 retail picture by picture: `tools/compare_retail.sh` renders the same replay
