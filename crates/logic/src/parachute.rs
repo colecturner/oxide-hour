@@ -543,17 +543,14 @@ pub(crate) fn update(
                     .templates
                     .get(&key)
                     .expect("a locomotor's template");
-                let altitude_damping = match state(list, object, module).rider {
+                let rider = state(list, object, module).rider;
+                let altitude_damping = match rider {
                     // `getHeightAboveTerrain`: the rider's cached height
                     // above its own layer.
-                    Some(rider) => {
-                        if crate::ai::height_above_terrain(list, ctx, rider)? <= 20.0 {
-                            d.low_altitude_damping
-                        } else {
-                            0.0
-                        }
+                    Some(rider) if crate::ai::height_above_terrain(list, ctx, rider)? <= 20.0 => {
+                        d.low_altitude_damping
                     }
-                    None => 0.0,
+                    _ => 0.0,
                 };
                 let p = state(list, object, module);
                 p.pitch_rate += (-template.pitch_stiffness * p.pitch)

@@ -143,7 +143,12 @@ where
     f(&mut list, &mut ctx, layer);
 }
 
-fn spawn(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, name: &[u8], pos: [f32; 3]) -> usize {
+fn spawn(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    name: &[u8],
+    pos: [f32; 3],
+) -> usize {
     let template = ctx.things.find_index(name).expect("a template");
     let object = new_object(list, ctx, template, None, 0).unwrap();
     set_position(list, ctx, object, pos).unwrap();

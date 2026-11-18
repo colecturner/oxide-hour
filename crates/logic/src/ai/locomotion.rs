@@ -1238,17 +1238,6 @@ pub fn climb_angle_coefficient(rel_angle: f32) -> f32 {
     rel_angle.abs() * (1.0 / quarter_pi)
 }
 
-/// `Locomotor::moveTowardsPositionClimb`: climbing infantry set
-/// `CLIMBING` once the goal is more than a cell above or below them and
-/// clear it once level with it again. While climbing they look at the
-/// ground a step toward the goal: a drop makes them back toward it, with
-/// the desired angle and speed delta inverted, and a slope slows the
-/// climb down. They turn toward the goal at the turn rate and keep a
-/// speed that drops the more they have to turn (none past 45 degrees),
-/// down to the least speed once within braking distance of the goal,
-/// accelerating or braking along their new facing with no more force
-/// than they need.
-#[allow(clippy::too_many_arguments)]
 /// `moveTowardsPositionClimb`'s inlined `Coord3D::normalize` of the flat
 /// way to the goal, as the rng build compiles it (`0x6057f9`-`0x60584c`):
 /// the square root of y² + x², and each part divided by it unless it is
@@ -1261,6 +1250,17 @@ pub(crate) fn climb_probe_direction(dx: f32, dy: f32) -> [f32; 2] {
     [dx / len, dy / len]
 }
 
+/// `Locomotor::moveTowardsPositionClimb`: climbing infantry set
+/// `CLIMBING` once the goal is more than a cell above or below them and
+/// clear it once level with it again. While climbing they look at the
+/// ground a step toward the goal: a drop makes them back toward it, with
+/// the desired angle and speed delta inverted, and a slope slows the
+/// climb down. They turn toward the goal at the turn rate and keep a
+/// speed that drops the more they have to turn (none past 45 degrees),
+/// down to the least speed once within braking distance of the goal,
+/// accelerating or braking along their new facing with no more force
+/// than they need.
+#[allow(clippy::too_many_arguments)]
 fn move_towards_position_climb(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
