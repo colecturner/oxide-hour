@@ -10299,7 +10299,7 @@ validation are not ported.
        frame data 3 s into it instead of 15 s;
      - relays a survivor's unconfirmed commands through a rejoined packet
        router (`finish_rejoin`, as `disconnectPlayer` does when the router
-       leaves);
+       leaves; note 468 has the rejoiner load a snapshot);
      - acks a straight copy to its sender;
      - takes its run-ahead from the third-largest per-second clean round
        trip over 10 s, timed end to end over the relayed path, plus a jitter
@@ -10529,6 +10529,7 @@ validation are not ported.
      rest of its relay mask. The vpn router-kill sweep (8 seeds, two rounds)
      goes from 4/8 runs with a wait of 5 s or more to 0/8; the soak matrix has
      0 desyncs. Retail is unchanged.
+     (Note 468 replaces the rejoiner's replay from frame 0 with a snapshot.)
 372. A turret fire point's transform sums as retail's `Matrix3D::mul`.
      `Object::getSingleLogicalBonePositionOnTurret` builds the bone's logic
      transform with `Matrix3D::mul` (`boneLogicTransform.mul(turnAdjustment,
@@ -11768,8 +11769,9 @@ markers draw retail's models.
      the easy, normal or hard entry (ea-AIPlayer.cpp:195-215); and team
      production conditions, which use the owner's difficulty. Oracle
      tooling: mission_oracle.sh gains IRON_DUNES_MISSION_DIFFICULTY and
-     a stock-build-only IRON_DUNES_CHALLENGE_GENERAL cave, checked by
-     disassembly only; no challenge-context oracle has run. The shell
+     a stock-build-only IRON_DUNES_CHALLENGE_GENERAL cave; its oracle
+     runs since 467, and the eight challenge maps match through 3002 in
+     that context. The shell
      menu's TheChallengeGenerals difficulty and the client FPS argument
      are not modelled.
 
@@ -11904,6 +11906,82 @@ markers draw retail's models.
      separate static list. With fewer than 500 marks the drawing is the
      same. Test:
      `a_scorch_object_lays_its_radius_and_type_and_others_none`.
+
+466. Scorch marks draw into the community build's larger buffers.
+     EA's `updateScorches` fills a buffer of MAX_SCORCH_VERTEX 8194
+     vertices; the community `W3DScorch` (the build the screenshot
+     oracle runs) raises it to 32768 vertices and MAX_SCORCH_INDEX to
+     65535. Its `writeScorchToBuffer` skips a mark with no vertices and
+     stops at the first mark that does not fit whole. At s2 frame 15000
+     the 317 marks need 14906 vertices, so the port with EA's cap
+     dropped the oldest 193 while `addScorch` still kept them; EA 1.04
+     stops drawing a long battle's older marks the same way. The port
+     follows the community build (`decals.rs`: the caps and the
+     whole-mark fit), like the clamped scorch shade already noted. This
+     is client-only: no logic state changes. Blend, texture, UVs, shade
+     and geometry were already the same. s2 salvage-vs-special 15000
+     scores 0.947 -> 0.952. Test: `three_hundred_marks_all_draw`.
+467. A supply center's recount wants the AI's own difficulty's gatherers.
+     `queueSupplyTruck` recounts a full center through the same
+     `AIPlayer::checkForSupplyCenter` as a new building does
+     (`ea-AIPlayer.cpp:195-215, 307`), which reads the AI's
+     `m_difficulty`. The port's recount called a second copy that always
+     took `ResourceGatherersNormal`, so an easy GLA AI (ZH AIData 2, 4
+     and 6) wanted 5 trucks after its first recount instead of 3 and
+     queued another worker. MD_CHI02 at easy: GLA Top Left queued at
+     2690 and its worker 1117 left the Command Center at 2870, where
+     retail made none (2871 -> 3002). A hard AI wanted too few the same
+     way. The copy is gone. Test: `ai_supply_recount.rs`
+     `recount_wants_the_easy_count_of_an_easy_ai`. The oracle's
+     General's Challenge start now runs: `ChallengeLoadScreen::init`
+     opened the mission's Bink movie and crashed a `-headless` run before
+     frame 1, so `mkmission.py` sends it down its no-video-buffer path
+     (`LoadScreen.cpp:956-967`); the movie, portraits and taunt it skips
+     are client-only (the taunt picks with CRT `rand()`).
+468. A rejoining player loads the survivor's snapshot. Retail has no
+     mid-game rejoin: it drops a player whose process died. The port's
+     rejoin (Enhanced profile, `CAP_REJOIN`) used to re-simulate every
+     frame from 0 from the survivor's command log while every other
+     player waited, and that took longer the longer the game ran. Rejoin
+     protocol version 2 (`crates/net/src/rejoin.rs`) sends a snapshot
+     instead:
+     - The survivor that answers the request captures its logic at the
+       frozen rejoin frame with the save code (the SAV1/SAV2 xfer that
+       `replay --save-at` and `--resume-from` use). It offers the
+       snapshot with its length, FNV-1a hash and logic CRC, then sends it
+       in 64 KiB chunks on the rejoin TCP connection.
+     - The survivor never blocks on the transfer. It queues a few chunks
+       ahead of the socket and tops the queue up on each poll, so its
+       game loop keeps servicing lockstep and the disconnect screen.
+       TCP's window is the flow control and its retransmission the loss
+       recovery.
+     - The rejoiner checks the length and hash, loads the snapshot, and
+       compares its logic CRC with the survivor's before it plays on.
+     - The CRCs the dead process had in flight are sent with the
+       survivor's values, which a game in sync shares, at the execution
+       frames the survivor lists.
+     - If a check fails, the rejoiner starts the game again and
+       re-simulates from the log, as version 1 did.
+     - If the survivor drops mid-transfer (the connection breaks, or no
+       byte comes for 20 s), the rejoiner asks the next human.
+     - A request of another protocol version gets `Deny(Version)`, written
+       in that version's header.
+     Lockstep, the command stream and the rejoin point are unchanged; only
+     how the rejoiner reaches that frame's state is new. The others now
+     wait for the relaunch, the capture (11-15 ms), the transfer and the
+     load (20-30 ms each, 4.6-6.9 MB). In the soak, with its 3 s relaunch,
+     the longest stall fell:
+     - from 8.9 s to 3.0 s for 4 peers at frame 18000;
+     - from 46 s (or a watchdog hang) to 2.8 s for ShockWave on the bad
+       link;
+     - from 27 s to 3.1 s for 8 peers at frame 20000.
+     The link simulator impairs only the UDP game traffic, so the soak's
+     lossy and VPN rows test the lockstep around the transfer, not the
+     transfer itself. Unit tests cover a 24 MB stream to a slow reader
+     with no poll blocking, a survivor that drops or stalls
+     mid-transfer, broken chunk streams, and the CRC check with its
+     fallback. Opt-in test `lan_rejoin` covers the snapshot, replay and
+     fallback paths with the real logic.
 
 ## Evidence and limitations
 
