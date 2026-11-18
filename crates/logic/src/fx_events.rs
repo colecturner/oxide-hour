@@ -43,6 +43,9 @@ pub enum FxCause {
     /// `BunkerBusterBehavior::update`'s `CrashThroughBunkerFX` on a missile
     /// killing itself, every `CrashThroughBunkerFXFrequency` frames.
     BunkerBusterCrash,
+    /// `CrateCollide::onCollide`'s `ExecuteFX` on the picker, once the crate
+    /// was used up.
+    CrateExecute,
 }
 
 /// The sounds a logic module holds a handle to.

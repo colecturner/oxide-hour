@@ -22,6 +22,11 @@ use iron_dunes_map::height_map::WorldHeightMap;
 use iron_dunes_map::sides::{SidesInfo, SidesList};
 
 const OBJECTS: &str = "\
+FXList FX_CratePickup
+  Sound
+    Name = CratePickupSound
+  End
+End
 PlayerTemplate FactionAmerica
   Side = America
   PlayableSide = Yes
@@ -87,6 +92,7 @@ Object UnitCrate
     ForbiddenKindOf = PROJECTILE
     UnitCount = 2
     UnitName = AmericaTankCrusader
+    ExecuteFX = FX_CratePickup
   End
   Geometry = BOX
   GeometryMajorRadius = 4
@@ -492,6 +498,127 @@ fn a_salvage_crate_upgrades_a_weapon_salvager_then_promotes_or_pays_it() {
         let money_after = collect_crate(list, ctx, crate_object);
         assert_eq!(list.objects[salvager].veterancy_level, 3);
         assert!((25..=75).contains(&(money_after as i32 - money_before as i32)));
+    });
+}
+
+/// The client's record of a crate pickup: `executeCrateBehavior`'s
+/// `MiscAudio` sound on the picker (`setObjectID`), then
+/// `CrateCollide::onCollide`'s `ExecuteFX` (`doFXObj` on the picker);
+/// a sabotage's `doSabotageFeedbackFX` sound at the victim.
+#[test]
+fn crate_pickups_record_their_sounds_and_execute_fx() {
+    use iron_dunes_logic::fx_events::{FxCause, FxEvent};
+    let misc = |list: &ObjectList| -> Vec<(&'static str, u32)> {
+        list.fx_events
+            .iter()
+            .filter_map(|e| match *e {
+                FxEvent::MiscSound { field, object, .. } => Some((field, object)),
+                _ => None,
+            })
+            .collect()
+    };
+    // A unit crate: CrateFreeUnit on the picker, then its ExecuteFX.
+    with_game(|list, ctx, human, _computer| {
+        let human_team = team(ctx, human);
+        let picker = spawn(
+            list,
+            ctx,
+            b"InfantryPicker",
+            Some(human_team),
+            [100.0, 100.0, 0.0],
+        );
+        let crate_object = spawn(list, ctx, b"UnitCrate", None, [104.0, 100.0, 0.0]);
+        list.fx_events.clear();
+        collect_crate(list, ctx, crate_object);
+        let id = list.objects[picker].id;
+        assert_eq!(misc(list), [("CrateFreeUnit", id)]);
+        let fx = ctx.name_keys.name_to_key(b"FX_CratePickup");
+        let played: Vec<_> = list
+            .fx_events
+            .iter()
+            .filter_map(|e| match *e {
+                FxEvent::Fx {
+                    fx, cause, primary, ..
+                } => Some((fx, cause, primary)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(played, [(fx, FxCause::CrateExecute, Some(id))]);
+        let sound_first = list
+            .fx_events
+            .iter()
+            .position(|e| matches!(e, FxEvent::MiscSound { .. }))
+            < list
+                .fx_events
+                .iter()
+                .position(|e| matches!(e, FxEvent::Fx { .. }));
+        assert!(sound_first);
+    });
+    // A salvage crate: CrateSalvage for each weapon upgrade, CrateMoney for
+    // the money of a salvager that cannot gain a level.
+    with_game(|list, ctx, human, _computer| {
+        let science = ctx.name_keys.name_to_key(b"SCIENCE_GLA");
+        ctx.players.players[human].sciences.push(science);
+        let human_team = team(ctx, human);
+        let salvager = spawn(
+            list,
+            ctx,
+            b"WeaponSalvager",
+            Some(human_team),
+            [100.0, 100.0, 0.0],
+        );
+        list.objects[salvager].veterancy_level = 3;
+        list.objects[salvager].experience = 20;
+        list.fx_events.clear();
+        for _ in 0..3 {
+            let crate_object = spawn(list, ctx, b"SalvageCrate", None, [104.0, 100.0, 0.0]);
+            collect_crate(list, ctx, crate_object);
+        }
+        let id = list.objects[salvager].id;
+        assert_eq!(
+            misc(list),
+            [
+                ("CrateSalvage", id),
+                ("CrateSalvage", id),
+                ("CrateMoney", id)
+            ]
+        );
+    });
+    // A supply center sabotage: MoneyWithdrawSound at the victim.
+    with_game(|list, ctx, human, computer| {
+        let human_team = team(ctx, human);
+        let computer_team = team(ctx, computer);
+        ctx.players.players[computer].money = 500;
+        spawn(
+            list,
+            ctx,
+            b"SaboteurSupplyCenter",
+            Some(human_team),
+            [100.0, 100.0, 0.0],
+        );
+        let target = spawn(
+            list,
+            ctx,
+            b"SupplyCenter",
+            Some(computer_team),
+            [104.0, 100.0, 0.0],
+        );
+        list.fx_events.clear();
+        partition::update(list, ctx).unwrap();
+        let at: Vec<_> = list
+            .fx_events
+            .iter()
+            .filter_map(|e| match e {
+                FxEvent::MiscSoundAt {
+                    field, position, ..
+                } => Some((*field, *position)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            at,
+            [("MoneyWithdrawSound", Some(list.objects[target].position))]
+        );
     });
 }
 

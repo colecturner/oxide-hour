@@ -468,6 +468,51 @@ fn squish_collide(
     Ok(())
 }
 
+/// `CrateCollide::onCollide` once `executeCrateBehavior` used the crate
+/// up: its `ExecuteFX` (`doFXObj` on the picker, as only the picker's
+/// player may see it), then the crate is destroyed.
+fn crate_used_up(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    object: usize,
+    other: usize,
+    data: usize,
+) -> io::Result<()> {
+    let fx = crate_data(&ctx.things.module_data[data].data).and_then(|d| d.execute_fx);
+    crate::fx_events::record_fx_obj(
+        list,
+        ctx,
+        fx,
+        crate::fx_events::FxCause::CrateExecute,
+        other,
+        0,
+    );
+    crate::destroy::destroy_object(list, ctx, object)
+}
+
+/// A crate's pickup sound, a `MiscAudio` field's, on the picker
+/// (`setObjectID`).
+fn crate_sound(list: &mut ObjectList, other: usize, field: &'static str) {
+    let object = list.objects[other].id;
+    list.fx_events.push(crate::fx_events::FxEvent::MiscSound {
+        field,
+        object,
+        only_for: None,
+    });
+}
+
+/// `CrateCollide::doSabotageFeedbackFX` (none for a fake building): the
+/// victim type's `MiscAudio` sound at the victim's position. Its
+/// drawable's `flashAsSelected` is the client's.
+fn sabotage_feedback(list: &mut ObjectList, other: usize, field: &'static str) {
+    let position = list.objects[other].position;
+    list.fx_events.push(crate::fx_events::FxEvent::MiscSoundAt {
+        field,
+        position: Some(position),
+        player: None,
+    });
+}
+
 /// The crate collide part of a crate module's data.
 fn crate_data(data: &ModuleData) -> Option<&CrateCollideModuleData> {
     Some(match data {
@@ -800,8 +845,8 @@ fn execute_hijack_crate(
             return Ok(false);
         }
     }
-    // `TheRadar->tryInfiltrationEvent`, the `EVA_VehicleStolen` event and the
-    // `HijackDriver` audio event are the client's.
+    // `TheRadar->tryInfiltrationEvent` and the `EVA_VehicleStolen` event are
+    // the client's.
     // `Player::getDefaultTeam` returns null in the original, and `setTeam`
     // could take that null team. A null team has no representation here, so it
     // stands in as the neutral player's default team, as `Object`'s
@@ -834,6 +879,13 @@ fn execute_hijack_crate(
             crate::ai::dozer::cancel_every_task(list, ctx, other)?;
         }
     }
+    // `AudioEventRTS hijackEvent( "HijackDriver", obj->getID() )`.
+    list.fx_events.push(crate::fx_events::FxEvent::Sound {
+        event: b"HijackDriver".to_vec(),
+        object: Some(list.objects[object].id),
+        position: None,
+        player: None,
+    });
     let name = list.objects[object].name.clone();
     crate::script_engine::transfer_object_name(list, &name, other);
     let level = list.objects[object]
@@ -1146,16 +1198,21 @@ fn execute_salvage_crate(
     other: usize,
     d: &iron_dunes_data::module::SalvageCrateCollideModuleData,
 ) -> io::Result<bool> {
+    // Each branch's pickup sound on the picker; a level gain's is its
+    // promotion's.
     if salvage_eligible_for_armor_set(list, ctx, other) {
         salvage_do_armor_set(list, other);
+        crate_sound(list, other, "CrateSalvage");
     } else if salvage_eligible_for_weapon_set(list, ctx, other)
         && salvage_test_weapon_chance(ctx, d)
     {
         salvage_do_weapon_set(list, ctx, other);
+        crate_sound(list, other, "CrateSalvage");
     } else if salvage_eligible_for_level(list, ctx, other) && salvage_test_level_chance(ctx, d) {
         crate::object::gain_exp_for_level(list, other, 1, true, ctx)?;
     } else {
         salvage_do_money(list, ctx, other, d);
+        crate_sound(list, other, "CrateMoney");
     }
     Ok(true)
 }
@@ -1195,6 +1252,7 @@ fn execute_unit_crate(
         set_orientation(list, ctx, made, orientation)?;
         set_position(list, ctx, made, spot)?;
     }
+    crate_sound(list, other, "CrateFreeUnit");
     Ok(true)
 }
 
@@ -1213,6 +1271,7 @@ fn execute_sabotage_recharge_crate(
             return Ok(false);
         }
     }
+    sabotage_feedback(list, other, "SabotageResetTimeBuilding");
     let player = controlling_player(list, ctx, other);
     let now = ctx.frame;
     for module in 0..list.objects[other].modules.len() {
@@ -1256,6 +1315,7 @@ fn execute_sabotage_supply_center_crate(
             return Ok(false);
         }
     }
+    sabotage_feedback(list, other, "MoneyWithdrawSound");
     let source_player = controlling_player(list, ctx, object);
     let target_player = controlling_player(list, ctx, other);
     let cash = ctx.players.players[target_player]
@@ -1286,6 +1346,7 @@ fn execute_sabotage_power_plant_crate(
             return Ok(false);
         }
     }
+    sabotage_feedback(list, other, "SabotageShutDownBuilding");
     let player = controlling_player(list, ctx, other);
     let frame = ctx.frame.wrapping_add(d.power_sabotage_frames);
     ctx.players.players[player].set_power_sabotaged_till_frame(frame);
@@ -1310,6 +1371,7 @@ fn execute_sabotage_internet_center_crate(
             return Ok(false);
         }
     }
+    sabotage_feedback(list, other, "SabotageShutDownBuilding");
     let frame = ctx.frame.wrapping_add(d.sabotage_frames);
     // `disableInternetCenterSpyVision` walks every internet center of the
     // target's player and calls `SpyVisionUpdate::setDisabledUntilFrame` on
@@ -1365,6 +1427,7 @@ fn execute_sabotage_military_factory_crate(
             return Ok(false);
         }
     }
+    sabotage_feedback(list, other, "SabotageShutDownBuilding");
     let frame = ctx.frame.wrapping_add(d.sabotage_frames);
     crate::properties::set_disabled_until(list, ctx, other, DISABLED_HACKED, frame)?;
     Ok(true)
@@ -1387,6 +1450,7 @@ fn execute_sabotage_supply_dropzone_crate(
             return Ok(false);
         }
     }
+    sabotage_feedback(list, other, "MoneyWithdrawSound");
     // `OCLUpdate::resetTimer` calls `setNextCreationFrame`: one logic random
     // draw from `MinDelay..=MaxDelay`, and the timer restarts now.
     let nuggets = &ctx.things.templates[list.objects[other].template].behavior_modules;
@@ -1831,7 +1895,7 @@ pub(crate) fn on_collide(
                 execute_hijack_crate(list, ctx, object, other)?
             };
             if used_up {
-                crate::destroy::destroy_object(list, ctx, object)?;
+                crate_used_up(list, ctx, object, other, nuggets[i].data)?;
             }
             continue;
         }
@@ -1849,7 +1913,7 @@ pub(crate) fn on_collide(
                 continue;
             }
             if execute_sabotage_recharge_crate(list, ctx, object, other)? {
-                crate::destroy::destroy_object(list, ctx, object)?;
+                crate_used_up(list, ctx, object, other, nuggets[i].data)?;
             }
             continue;
         }
@@ -1865,7 +1929,7 @@ pub(crate) fn on_collide(
                 &ctx.things.module_data[nuggets[i].data].data,
             ) && execute_sabotage_supply_center_crate(list, ctx, object, other, d)?
             {
-                crate::destroy::destroy_object(list, ctx, object)?;
+                crate_used_up(list, ctx, object, other, nuggets[i].data)?;
             }
             continue;
         }
@@ -1881,7 +1945,7 @@ pub(crate) fn on_collide(
                 &ctx.things.module_data[nuggets[i].data].data,
             ) && execute_sabotage_power_plant_crate(list, ctx, object, other, d)?
             {
-                crate::destroy::destroy_object(list, ctx, object)?;
+                crate_used_up(list, ctx, object, other, nuggets[i].data)?;
             }
             continue;
         }
@@ -1897,7 +1961,7 @@ pub(crate) fn on_collide(
                 &ctx.things.module_data[nuggets[i].data].data,
             ) && execute_sabotage_internet_center_crate(list, ctx, object, other, d)?
             {
-                crate::destroy::destroy_object(list, ctx, object)?;
+                crate_used_up(list, ctx, object, other, nuggets[i].data)?;
             }
             continue;
         }
@@ -1913,7 +1977,7 @@ pub(crate) fn on_collide(
                 &ctx.things.module_data[nuggets[i].data].data,
             ) && execute_sabotage_military_factory_crate(list, ctx, object, other, d)?
             {
-                crate::destroy::destroy_object(list, ctx, object)?;
+                crate_used_up(list, ctx, object, other, nuggets[i].data)?;
             }
             continue;
         }
@@ -1929,7 +1993,7 @@ pub(crate) fn on_collide(
                 &ctx.things.module_data[nuggets[i].data].data,
             ) && execute_sabotage_supply_dropzone_crate(list, ctx, object, other, d)?
             {
-                crate::destroy::destroy_object(list, ctx, object)?;
+                crate_used_up(list, ctx, object, other, nuggets[i].data)?;
             }
             continue;
         }
@@ -1943,7 +2007,7 @@ pub(crate) fn on_collide(
                 &ctx.things.module_data[nuggets[i].data].data,
             ) && execute_sabotage_fake_building_crate(list, ctx, object, other)?
             {
-                crate::destroy::destroy_object(list, ctx, object)?;
+                crate_used_up(list, ctx, object, other, nuggets[i].data)?;
             }
             continue;
         }
@@ -1957,7 +2021,7 @@ pub(crate) fn on_collide(
                 &ctx.things.module_data[nuggets[i].data].data,
             ) && execute_salvage_crate(list, ctx, other, d)?
             {
-                crate::destroy::destroy_object(list, ctx, object)?;
+                crate_used_up(list, ctx, object, other, nuggets[i].data)?;
             }
             continue;
         }
@@ -1971,7 +2035,7 @@ pub(crate) fn on_collide(
                 &ctx.things.module_data[nuggets[i].data].data,
             ) && execute_unit_crate(list, ctx, other, d)?
             {
-                crate::destroy::destroy_object(list, ctx, object)?;
+                crate_used_up(list, ctx, object, other, nuggets[i].data)?;
             }
             continue;
         }
@@ -1986,7 +2050,7 @@ pub(crate) fn on_collide(
                 &ctx.things.module_data[nuggets[i].data].data,
             ) && execute_veterancy_crate(list, ctx, object, other, d)?
             {
-                crate::destroy::destroy_object(list, ctx, object)?;
+                crate_used_up(list, ctx, object, other, nuggets[i].data)?;
             }
             continue;
         }
@@ -2027,7 +2091,9 @@ pub(crate) fn on_collide(
             let p = &mut ctx.players.players[player];
             p.money = p.money.wrapping_add(money);
             p.money_earned = p.money_earned.wrapping_add(money as i32);
-            crate::destroy::destroy_object(list, ctx, object)?;
+            // Its pickup sound on the picker.
+            crate_sound(list, other, "CrateMoney");
+            crate_used_up(list, ctx, object, other, nuggets[i].data)?;
             continue;
         }
         // FireWeaponCollide::onCollide: shouldFireWeapon passes with all
