@@ -349,6 +349,9 @@ pub fn start_game_from_info(
     sides.validate_sides(&mut data.name_keys)?;
 
     teams.reset();
+    // `prepareNewGame`'s `setGlobalDifficulty(diff)` comes before
+    // `startNewGame` makes the players, whose AIs start at it.
+    players.global_difficulty = info.difficulty;
     {
         let force_skirmish_ai = data.active_ai_data().force_skirmish_ai;
         let mut ctx = NewGameContext {

@@ -23,7 +23,7 @@ use crate::death::status_bit;
 use crate::game_logic::is_kind_of;
 use crate::module::{AiCommand, AiStateId, CommandSource, HuntState, IDLE_COUNTDOWN_DELAY};
 use crate::object::{NewObjectContext, ObjectList, INVALID_ID};
-use crate::player::PlayerType;
+use crate::player::{PlayerType, DIFFICULTY_EASY, DIFFICULTY_HARD, DIFFICULTY_NORMAL};
 use crate::upgrade::controlling_player;
 use crate::weapon::WeaponLock;
 use std::io;
@@ -67,9 +67,8 @@ pub(crate) fn team_target_object(
     target
 }
 
-/// `Team::setTeamTargetObject`: only computer players attack in common. The
-/// easy difficulty, where they do not, is never chosen (the game's difficulty
-/// is not ported).
+/// `Team::setTeamTargetObject` (`reference/ea-Team.cpp:1503-1515`): only
+/// computer players attack in common, and not at the easy difficulty.
 pub(crate) fn set_team_target_object(
     list: &ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -82,6 +81,9 @@ pub(crate) fn set_team_target_object(
     };
     let owner = ctx.teams.prototypes[ctx.teams.teams[team].prototype].owner;
     if ctx.players.players[owner].player_type == PlayerType::Computer {
+        if player_difficulty(list, ctx, owner) == DIFFICULTY_EASY {
+            return;
+        }
         ctx.teams.teams[team].common_attack_target = list.objects[target].id;
     }
 }
@@ -232,15 +234,27 @@ pub fn ai_attack_team(
     Ok(())
 }
 
-/// `AIAttackSquadState::chooseVictim`, at the normal difficulty (the game's
-/// difficulty is not ported, and a player's order never comes here): a
-/// computer player's unit asleep attacks no one, one passive only its last
-/// attacker, any other the closest living member of the squad with its map
-/// status (`PartitionFilterAcceptOnSquad` also refuses what is effectively
-/// dead, `ea-PartitionManager.cpp:5265-5268`).
+/// `Player::getPlayerDifficulty`: the AI's own difficulty, else the script
+/// engine's global one.
+fn player_difficulty(list: &ObjectList, ctx: &NewObjectContext<'_>, player: usize) -> i32 {
+    let global = list
+        .scripts
+        .as_ref()
+        .map_or(DIFFICULTY_NORMAL, |e| e.global_difficulty);
+    ctx.players.players[player].get_player_difficulty(global)
+}
+
+/// `AIAttackSquadState::chooseVictim` (`reference/ea-AIStates.cpp:
+/// 5928-6022`): a computer player's unit asleep attacks no one, one passive
+/// only its last attacker. Otherwise the controlling player's difficulty
+/// picks, a player's order and `ChooseVictimAlwaysUsesNormal` overriding it
+/// with hard and normal: easy a random selectable member, normal the closest
+/// living member of the squad with its map status
+/// (`PartitionFilterAcceptOnSquad` also refuses what is effectively dead,
+/// `ea-PartitionManager.cpp:5265-5268`), hard the first selectable one.
 fn choose_victim(
     list: &mut ObjectList,
-    ctx: &NewObjectContext<'_>,
+    ctx: &mut NewObjectContext<'_>,
     object: usize,
     module: usize,
 ) -> io::Result<Option<usize>> {
@@ -258,11 +272,66 @@ fn choose_victim(
             return Ok(list.find(crate::body::last_damage_source(&list.objects[object])));
         }
     }
-    let off_map = list.objects[object].off_map;
-    crate::partition::closest_object_by_center(list, object, crate::partition::HUGE_DIST, |other| {
-        let o = &list.objects[other];
-        Ok(squad.contains(&o.id) && !o.effectively_dead && o.off_map == off_map)
-    })
+    let mut difficulty = player_difficulty(list, ctx, player);
+    if ai(list, object, module).last_command_source == CommandSource::Player {
+        difficulty = DIFFICULTY_HARD;
+    }
+    if list
+        .scripts
+        .as_ref()
+        .is_some_and(|e| e.choose_victim_always_uses_normal)
+    {
+        difficulty = DIFFICULTY_NORMAL;
+    }
+    match difficulty {
+        DIFFICULTY_EASY | DIFFICULTY_HARD => {
+            let live = live_squad_objects(list, ctx, object, module);
+            if difficulty == DIFFICULTY_HARD {
+                return Ok(live.first().copied());
+            }
+            if live.is_empty() {
+                return Ok(None);
+            }
+            let pick = ctx.random.inclusive_i32(0, live.len() as i32 - 1);
+            Ok(Some(live[pick as usize]))
+        }
+        DIFFICULTY_NORMAL => {
+            let off_map = list.objects[object].off_map;
+            crate::partition::closest_object_by_center(
+                list,
+                object,
+                crate::partition::HUGE_DIST,
+                |other| {
+                    let o = &list.objects[other];
+                    Ok(squad.contains(&o.id) && !o.effectively_dead && o.off_map == off_map)
+                },
+            )
+        }
+        _ => Ok(None),
+    }
+}
+
+/// `Squad::getLiveObjects`: the squad's objects that still exist, in its
+/// order, with the ids of the rest erased (`getAllObjects`), less those
+/// that are not selectable.
+fn live_squad_objects(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> Vec<usize> {
+    let mut squad = hunt(list, object, module)
+        .squad
+        .take()
+        .expect("a squad to attack");
+    squad.retain(|&id| list.find(id).is_some());
+    let live = squad
+        .iter()
+        .filter_map(|&id| list.find(id))
+        .filter(|&other| crate::dispatch::selection::is_selectable(list, ctx, other))
+        .collect();
+    hunt(list, object, module).squad = Some(squad);
+    live
 }
 
 fn is_projectile(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> bool {

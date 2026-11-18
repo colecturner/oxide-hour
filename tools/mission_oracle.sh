@@ -15,6 +15,18 @@
 # computes the CRC every REPLAY_CRC_INTERVAL frames inside the
 # -DebugCRCFromFrame window (GameLogic.cpp:3762-3789); the interval is 1.
 #
+# IRON_DUNES_MISSION_DIFFICULTY (easy, normal or hard; default normal)
+# starts the game at that difficulty instead, as the shell's campaign start
+# sends it in MSG_NEW_GAME (MainMenu.cpp:330-342); compare with
+# `mission-crcs --difficulty` at the same one.
+#
+# IRON_DUNES_CHALLENGE_GENERAL=N with IRON_DUNES_CHALLENGE_MISSION=K (stock
+# generalszh-rng.exe only) starts a General's Challenge game instead, as the
+# challenge menu's play button does: general N's challenge campaign is
+# current at its mission K, whose map must be <map>, and the challenge game
+# info's one slot is the general's (ChallengeMenu.cpp:180-197, 661-694).
+# Compare with `mission-crcs --general N`.
+#
 # IRON_DUNES_TRACE_ROOT names the oracle tree (default target/zh-trace-np).
 # IRON_DUNES_MOD_DIR, when set, is the ShockWave oracle tree's game dir
 # (tools/shockwave_oracle_tree.sh). Nothing is written to the installation.
@@ -24,7 +36,7 @@
 # tools/craft_compare.py.
 set -euo pipefail
 if [ $# -lt 3 ]; then
-  sed -n '2,25p' "$0" >&2
+  sed -n '2,33p' "$0" >&2
   exit 2
 fi
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -38,7 +50,20 @@ mkdir -p "$OUT"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 PEXE=generalszh-mission.exe
-python3 -I "$ROOT/tools/mission_oracle/mkmission.py" "$GAME/$SRC" "$GAME/$PEXE" > /dev/null
+case "${IRON_DUNES_MISSION_DIFFICULTY:-normal}" in
+  easy) DIFF=0 ;;
+  normal) DIFF=1 ;;
+  hard) DIFF=2 ;;
+  *)
+    echo "IRON_DUNES_MISSION_DIFFICULTY must be easy, normal or hard" >&2
+    exit 2
+    ;;
+esac
+CHALLENGE=()
+if [ -n "${IRON_DUNES_CHALLENGE_GENERAL:-}" ]; then
+  CHALLENGE=("$IRON_DUNES_CHALLENGE_GENERAL" "${IRON_DUNES_CHALLENGE_MISSION:?IRON_DUNES_CHALLENGE_MISSION is needed with a general}")
+fi
+python3 -I "$ROOT/tools/mission_oracle/mkmission.py" "$GAME/$SRC" "$GAME/$PEXE" "$DIFF" "${CHALLENGE[@]}" > /dev/null
 P="${PROTON:-$HOME/.local/share/Steam/steamapps/common/Proton 11.0}/files"
 export WINEPREFIX=$Z/prefix WINEDEBUG=-all
 export PATH="$P/bin:$PATH" WINEDLLPATH="$P/lib/wine:$P/lib64/wine"
@@ -58,7 +83,7 @@ LIMIT=${IRON_DUNES_ORACLE_TIMEOUT:-3600}
   # 100 frames, so a frame past END also means END has been written.
   reached() {
     grep -aohE 'Appended CRC on frame [0-9]+' DebugLogFile_Instance0*.txt 2>/dev/null |
-      awk '{n = $5 + 0; if (n > m) m = n} END {print m + 0}' || echo 0
+      awk '{n = $5 + 0; if (n > m) m = n} END {print m + 0}' || true
   }
   until [ -n "${IRON_DUNES_ORACLE_DUMP:-}" ] && [ -s "$LAST" ] ||
     { [ -z "${IRON_DUNES_ORACLE_DUMP:-}" ] && [ "$(reached)" -ge "$END" ]; } ||

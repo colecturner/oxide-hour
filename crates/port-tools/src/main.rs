@@ -18,7 +18,7 @@ Usage:
   iron-dunes-tools object-coverage <game dir> [base game dir]
   iron-dunes-tools replay <replay.rep> [--crc-dump <dir>] [--rng-log <file>] [--until <frame>]
       [--save-at <frame>:<file>] [--resume-from <file>]
-  iron-dunes-tools mission-crcs <map path> <frames> [--high-lod]
+  iron-dunes-tools mission-crcs <map path> <frames> [--high-lod] [--difficulty easy|normal|hard] [--general N]
   iron-dunes-tools lan-selftest [frames] [--perturb <peer 0|1> <frame>] [--surrender <peer 0|1> <frame>] [--replays <dir>]
   iron-dunes-tools desync-diff <reportA> <reportB>
   iron-dunes-tools lan-soak [--peers 2-8] [--computers <n>] [--frames <n>]
@@ -40,8 +40,10 @@ vfs-find reports which loose file or archive entry the original would open.
 ini-crc recomputes the INI CRC the engine uses to compare game data.
 object-coverage reports how much of the Object directory the port parses.
 mission-crcs starts a campaign or challenge map as the debug build's -file
-does (single player, normal difficulty, seed 0, no current campaign, no
-input) and prints \"frame CRC\" for frames 1..frames, to compare with
+does (single player, normal difficulty unless --difficulty says otherwise,
+seed 0, no current campaign unless --general N makes challenge general N's
+campaign current at this map's mission, as the challenge menu does, no input)
+and prints \"frame CRC\" for frames 1..frames, to compare with
 tools/mission_oracle.sh through tools/craft_compare.py. Removable map fluff
 is client-only, as at the oracle's static LOD; --high-lod keeps it in the
 logic, as a High static LOD does.
@@ -329,7 +331,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 writeln!(stdout, "stopped\tframe {frame}\t{error}")?;
             }
         }
-        Some("mission-crcs") if (3..=4).contains(&args.len()) => {
+        Some("mission-crcs") if (3..=8).contains(&args.len()) => {
             let frames: u32 = args[2]
                 .to_str()
                 .and_then(|text| text.parse().ok())
@@ -337,14 +339,41 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let map = args[1].to_string_lossy().into_owned();
             // The oracle's static LOD is below High, so removable fluff is
             // client-only; --high-lod keeps it as logic objects.
-            let high_lod = match args.get(3).and_then(|a| a.to_str()) {
-                None => false,
-                Some("--high-lod") => true,
-                Some(_) => return Err(USAGE.into()),
-            };
+            // --difficulty easy|normal|hard is MSG_NEW_GAME's difficulty, as
+            // the oracle's IRON_DUNES_MISSION_DIFFICULTY patches it.
+            let mut high_lod = false;
+            let mut difficulty = None;
+            // --general N is ChallengeMenu's setGeneralCampaign(N), as the
+            // oracle's IRON_DUNES_CHALLENGE_GENERAL patches it in.
+            let mut general = None;
+            let mut rest = args[3..].iter().map(|a| a.to_str());
+            while let Some(arg) = rest.next() {
+                match arg {
+                    Some("--high-lod") => high_lod = true,
+                    Some("--general") => {
+                        general = Some(
+                            rest.next()
+                                .flatten()
+                                .and_then(|text| text.parse::<usize>().ok())
+                                .ok_or(USAGE)?,
+                        );
+                    }
+                    Some("--difficulty") => {
+                        difficulty = Some(match rest.next().flatten() {
+                            Some("easy") => 0,
+                            Some("normal") => 1,
+                            Some("hard") => 2,
+                            _ => return Err(USAGE.into()),
+                        });
+                    }
+                    _ => return Err(USAGE.into()),
+                }
+            }
             let options = iron_dunes_tools::headless::SinglePlayerOptions {
                 crc_interval: Some(1),
                 force_fluff_to_prop: !high_lod,
+                map_file_difficulty: difficulty,
+                map_file_general: general,
             };
             let paths = iron_dunes_tools::headless::InstallPaths::from_env()?;
             iron_dunes_logic::dispatch::misc::reset_crc_info(0);

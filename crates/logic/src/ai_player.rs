@@ -805,9 +805,8 @@ fn build_structure_now(
 
 /// `AIPlayer::checkForSupplyCenter`: a building with a
 /// `SupplyCenterDockUpdate` wants the gatherers its side's `AIData` gives
-/// for the difficulty (the script engine's global one, normal unless
-/// the game chose otherwise, which is not ported), and one more that
-/// comes with it, from none yet (-1).
+/// for the AI's difficulty (`m_difficulty`, `ea-AIPlayer.cpp:195-215`), and
+/// one more that comes with it, from none yet (-1).
 fn check_for_supply_center(
     list: &ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -825,7 +824,19 @@ fn check_for_supply_center(
         return;
     }
     let side = &ctx.players.players[player].side;
-    let desired = ctx.ai_data.side_info(side).map_or(0, |info| info.normal);
+    let difficulty = ctx.players.players[player]
+        .ai
+        .as_ref()
+        .map_or(crate::player::DIFFICULTY_NORMAL, |ai| ai.difficulty);
+    let desired = ctx
+        .ai_data
+        .side_info(side)
+        .map_or(0, |info| match difficulty {
+            crate::player::DIFFICULTY_EASY => info.easy,
+            crate::player::DIFFICULTY_HARD => info.hard,
+            crate::player::DIFFICULTY_NORMAL => info.normal,
+            _ => 0,
+        });
     let info = &mut ctx.players.players[player].build_list[index];
     info.is_supply_building = true;
     info.current_gatherers = -1;

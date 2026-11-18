@@ -94,7 +94,11 @@ fn evaluate_production_condition(
         .template
         .production_condition
         .clone();
-    let difficulty = ctx.players.players[owner].get_player_difficulty();
+    let global = list
+        .scripts
+        .as_ref()
+        .map_or(DIFFICULTY_NORMAL, |e| e.global_difficulty);
+    let difficulty = ctx.players.players[owner].get_player_difficulty(global);
     let script = (!name.is_empty())
         .then(|| find_script_by_name(list, &name))
         .flatten()

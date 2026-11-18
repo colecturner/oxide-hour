@@ -829,13 +829,10 @@ impl Player {
     }
 
     /// `Player::getPlayerDifficulty` (`reference/ea-Player.cpp:1551-1558`):
-    /// the AI's own difficulty, or the script engine's global difficulty for
-    /// a player without one. The port keeps no engine-wide difficulty on
-    /// `Player`, so normal is the fallback its consumers expect.
-    pub fn get_player_difficulty(&self) -> i32 {
-        self.ai
-            .as_ref()
-            .map_or(DIFFICULTY_NORMAL, |ai| ai.difficulty)
+    /// the AI's own difficulty, or the script engine's global difficulty
+    /// (`global`) for a player without one.
+    pub fn get_player_difficulty(&self, global: i32) -> i32 {
+        self.ai.as_ref().map_or(global, |ai| ai.difficulty)
     }
 
     /// `setPlayerType`: a computer player gets a skirmish AI when skirmish
@@ -1336,6 +1333,12 @@ pub struct PlayerList {
     pub local_player_defeated: bool,
     /// `GameLogic::m_isScoringEnabled`: the score keepers count objects.
     pub scoring_enabled: bool,
+    /// `TheScriptEngine->getGlobalDifficulty()` as the players are made:
+    /// `GameLogic::prepareNewGame` sets it from `MSG_NEW_GAME` before
+    /// `startNewGame` makes them (`GameLogicDispatch.cpp:309-319`), and an
+    /// `AIPlayer` starts at it (`ea-AIPlayer.cpp:104`). The script engine's
+    /// own copy is what scripts and later reads use.
+    pub global_difficulty: i32,
 }
 
 impl PlayerList {
@@ -1356,6 +1359,7 @@ impl PlayerList {
             end_frame: 0,
             is_defeated: [false; MAX_PLAYER_COUNT],
             scoring_enabled: true,
+            global_difficulty: DIFFICULTY_NORMAL,
         };
         let empty = name_keys.name_to_key(b"");
         for player in &mut list.players {
@@ -1616,6 +1620,7 @@ impl PlayerList {
         let found = ctx.player_templates.find_index(faction, ctx.name_keys);
         let store = &*ctx.player_templates;
         let template = found.map(|index| (index, store.templates[index].clone()));
+        let global_difficulty = self.global_difficulty;
         let player = &mut self.players[p];
         player.init(template.as_ref().map(|(i, t)| (*i, t)), ctx);
         player.tunnel_system = Some(TunnelTracker::default());
@@ -1643,11 +1648,15 @@ impl PlayerList {
             }
         } else {
             player.set_player_type(PlayerType::Computer, skirmish, ctx.force_skirmish_ai);
+            // The `AIPlayer` constructor's `m_difficulty`: the script
+            // engine's global difficulty (`ea-AIPlayer.cpp:104`).
+            if let Some(ai) = player.ai.as_mut() {
+                ai.difficulty = global_difficulty;
+            }
         }
         // `initFromDict`'s skirmish branch: the slot's `skirmishDifficulty`
-        // becomes the AI's difficulty; without it retail keeps the script
-        // engine's global difficulty, which the port's AI default (normal)
-        // stands in for.
+        // becomes the AI's difficulty; without it the AI keeps the global
+        // one it was made with.
         if let Some(difficulty) = int(dict, key(ctx, "skirmishDifficulty")) {
             if let Some(ai) = player.ai.as_mut() {
                 ai.difficulty = difficulty;
@@ -1799,12 +1808,57 @@ mod tests {
         let player = &players.players[1];
         assert_eq!(player.player_type, PlayerType::Computer);
         assert_eq!(player.ai.as_ref().expect("a skirmish AI").difficulty, 2);
-        assert_eq!(player.get_player_difficulty(), 2);
+        assert_eq!(player.get_player_difficulty(DIFFICULTY_NORMAL), 2);
 
-        // A player without an AI falls back to the normal difficulty.
+        // A player without an AI falls back to the global difficulty.
         assert_eq!(
-            players.players[0].get_player_difficulty(),
-            DIFFICULTY_NORMAL
+            players.players[0].get_player_difficulty(DIFFICULTY_HARD),
+            DIFFICULTY_HARD
+        );
+    }
+
+    /// The `AIPlayer` constructor takes the script engine's global
+    /// difficulty (`reference/ea-AIPlayer.cpp:104`), which `prepareNewGame`
+    /// set from `MSG_NEW_GAME` before the players were made: a campaign
+    /// computer side on a hard game plays hard.
+    #[test]
+    fn a_computer_side_starts_at_the_global_difficulty() {
+        let mut data = GameData::default();
+        data.load_ini(
+            b"PlayerTemplate FactionAmerica\n  Side = America\n  PlayableSide = Yes\nEnd\n",
+            LoadType::Overwrite,
+            None,
+        )
+        .unwrap();
+        let mut keys = std::mem::take(&mut data.name_keys);
+        let name = keys.name_to_key(b"playerName");
+        let faction = keys.name_to_key(b"playerFaction");
+        let mut dict = Dict::default();
+        dict.set(name, DictValue::AsciiString(b"Enemy".to_vec()));
+        dict.set(faction, DictValue::AsciiString(b"FactionAmerica".to_vec()));
+
+        let mut players = PlayerList::new(&mut keys);
+        players.global_difficulty = DIFFICULTY_HARD;
+        let mut game = NewGameContext {
+            name_keys: &mut keys,
+            player_templates: &mut data.player_templates,
+            default_starting_cash: 0,
+            game_info_starting_cash: None,
+            force_skirmish_ai: false,
+            ranks: &data.ranks,
+            network: false,
+            waypoints: &[],
+        };
+        players.init(&mut game);
+        players.init_from_dict(1, &dict, &mut game, None);
+
+        let player = &players.players[1];
+        let ai = player.ai.as_ref().expect("a campaign AI");
+        assert_eq!(ai.kind, AiKind::Campaign);
+        assert_eq!(ai.difficulty, DIFFICULTY_HARD);
+        assert_eq!(
+            player.get_player_difficulty(DIFFICULTY_NORMAL),
+            DIFFICULTY_HARD
         );
     }
 }

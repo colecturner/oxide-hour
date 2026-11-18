@@ -1669,6 +1669,19 @@ pub struct SinglePlayerOptions {
     /// (`reference/ea-GameLogic.cpp:1764-1778`, `:1862-1871`). The default,
     /// false, is the High static LOD a campaign game here has always used.
     pub force_fluff_to_prop: bool,
+    /// A `-file` start's `MSG_NEW_GAME` difficulty (0 easy, 1 normal, 2
+    /// hard). `GameEngine::init` sends `DIFFICULTY_NORMAL`, which None
+    /// keeps; the shell's campaign start sends the chosen one
+    /// (`MainMenu.cpp:330-342`), and `tools/mission_oracle.sh` patches the
+    /// oracle to send it with `IRON_DUNES_MISSION_DIFFICULTY`.
+    pub map_file_difficulty: Option<i32>,
+    /// A `-file` start with ChallengeMenu's `setGeneralCampaign(general)`
+    /// done first (`ChallengeMenu.cpp:180-197`, `:661-694`): the general's
+    /// challenge campaign is current, at the mission whose map this is, and
+    /// the challenge game info's one slot is the general's. The oracle gets
+    /// the same from `tools/mission_oracle.sh`'s
+    /// `IRON_DUNES_CHALLENGE_GENERAL`.
+    pub map_file_general: Option<usize>,
 }
 
 /// How a `GAME_SINGLE_PLAYER` game was started.
@@ -1693,14 +1706,24 @@ where
     let file_game;
     let (game, map_path, is_challenge) = match start {
         SinglePlayerStart::MapFile(map) => {
-            file_game = CampaignGame {
-                campaign: Vec::new(),
-                mission: 0,
-                difficulty: 1,
-                rank_points: 0,
-                general: None,
-            };
-            (&file_game, map.to_ascii_lowercase(), false)
+            let difficulty = options.map_file_difficulty.unwrap_or(1);
+            match options.map_file_general {
+                None => {
+                    file_game = CampaignGame {
+                        campaign: Vec::new(),
+                        mission: 0,
+                        difficulty,
+                        rank_points: 0,
+                        general: None,
+                    };
+                    (&file_game, map.to_ascii_lowercase(), false)
+                }
+                Some(general) => {
+                    file_game = general_campaign_game(&mut data, general, map, difficulty)?;
+                    let (map, challenge) = campaign_mission_map(&mut data, &file_game)?;
+                    (&file_game, map, challenge)
+                }
+            }
         }
         SinglePlayerStart::Campaign(game) => {
             let (map, challenge) = campaign_mission_map(&mut data, game)?;
@@ -1719,6 +1742,47 @@ where
         options,
         on_frame,
     )
+}
+
+/// `setGeneralCampaign(general)` (`ChallengeMenu.cpp:180-197`): the
+/// general's campaign, at the mission that plays `map`.
+fn general_campaign_game(
+    data: &mut GameData,
+    general: usize,
+    map: &[u8],
+    difficulty: i32,
+) -> io::Result<CampaignGame> {
+    let invalid = |message: String| io::Error::new(io::ErrorKind::InvalidData, message);
+    let campaign = data
+        .challenge_generals
+        .position
+        .get(general)
+        .map(|persona| persona.campaign.clone())
+        .filter(|campaign| !campaign.is_empty())
+        .ok_or_else(|| invalid(format!("no challenge general {general}")))?;
+    data.campaigns.set_campaign(&campaign);
+    let mission = data
+        .campaigns
+        .current_campaign()
+        .and_then(|c| {
+            c.missions
+                .iter()
+                .position(|m| m.map_name.eq_ignore_ascii_case(map))
+        })
+        .ok_or_else(|| {
+            invalid(format!(
+                "the campaign {} has no mission on {}",
+                String::from_utf8_lossy(&campaign),
+                String::from_utf8_lossy(map)
+            ))
+        })?;
+    Ok(CampaignGame {
+        campaign,
+        mission,
+        difficulty,
+        rank_points: 0,
+        general: Some(general),
+    })
 }
 
 /// `TheCampaignManager`'s campaign, mission and difficulty for `game`, and
@@ -1865,6 +1929,8 @@ where
     };
 
     let mut players = PlayerList::new(&mut map.name_keys);
+    // `prepareNewGame`'s `setGlobalDifficulty`, before the players are made.
+    players.global_difficulty = game.difficulty;
     let mut teams = TeamFactory::default();
     let mut scripts = {
         let mut ctx = NewGameContext {
