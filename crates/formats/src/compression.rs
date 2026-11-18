@@ -7,8 +7,9 @@
 //! The engine's compressed-file wrapper and the RefPack decoder.
 //!
 //! Stock data compresses only `.map` files: RefPack (`EAR\0`) for Zero Hour,
-//! plus one zlib (`ZL?\0`) map in the base game. Other wrapper types exist in
-//! the engine but are not ported. See docs/COMPATIBILITY.md.
+//! plus one zlib (`ZL?\0`) map in the base game, decoded by
+//! [`crate::inflate`]. Other wrapper types exist in the engine but are not
+//! ported. See docs/COMPATIBILITY.md.
 use std::io;
 
 const MAX_DECODED: u32 = 256 * 1024 * 1024;
@@ -174,6 +175,15 @@ pub fn decompress(data: &[u8]) -> io::Result<Vec<u8>> {
     match detect(data) {
         None => Err(invalid("data has no compression header")),
         Some(Compression::RefPack) => Ok(refpack_decode(&data[8..])?.0),
+        // `z_uncompress` into a buffer of the declared size.
+        Some(Compression::Zlib(_)) => {
+            let declared = declared_size(data).unwrap_or(0);
+            let limit = usize::try_from(declared)
+                .ok()
+                .filter(|&size| size <= MAX_DECODED as usize)
+                .ok_or_else(|| invalid("zlib declared size is out of range"))?;
+            crate::inflate::zlib_decode(&data[8..], limit)
+        }
         Some(other) => Err(io::Error::new(
             io::ErrorKind::Unsupported,
             format!("{other:?} decompression is not ported"),

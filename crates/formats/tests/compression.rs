@@ -2,6 +2,7 @@ use iron_dunes_formats::big::Archive;
 use iron_dunes_formats::compression::{
     declared_size, decompress, detect, read_chunk_file, refpack_decode, Compression,
 };
+use iron_dunes_formats::inflate::{adler32, zlib_decode};
 use iron_dunes_formats::vfs::find_archives;
 use std::io::{self, ErrorKind};
 use std::path::Path;
@@ -114,15 +115,84 @@ fn chunk_files_follow_cached_file_input_stream() {
         assert_eq!(read_chunk_file(kept.clone()).unwrap(), kept);
     }
 
+    // A truncated zlib stream fails like `z_uncompress`, so the bytes are kept.
     let zlib = wrap(b"ZL5\0", 9, &[0x78, 0x9c]);
+    assert_eq!(read_chunk_file(zlib.clone()).unwrap(), zlib);
+    let nox = wrap(b"NOX\0", 9, &[0; 4]);
     assert_eq!(
-        read_chunk_file(zlib).unwrap_err().kind(),
+        read_chunk_file(nox).unwrap_err().kind(),
         ErrorKind::Unsupported
     );
 }
 
+fn zlib_fixtures() -> impl Iterator<Item = (&'static str, Vec<u8>, usize, u64)> {
+    include_str!("fixtures/zlib.txt").lines().map(|row| {
+        let fields: Vec<_> = row.split_whitespace().collect();
+        assert_eq!(fields.len(), 4, "{row}");
+        (
+            fields[0],
+            hex(fields[1]),
+            fields[2].parse().unwrap(),
+            u64::from_str_radix(fields[3], 16).unwrap(),
+        )
+    })
+}
+
+/// Streams made by zlib 1.3 (`zlib.compress`, levels 0-9; the generator is
+/// target/tmp/cl40/mkzlib.py): stored, fixed and dynamic blocks, long runs
+/// and 70,000-byte inputs that reach back across the whole window.
+#[test]
+fn zlib_matches_streams_made_by_zlib() {
+    for (name, stream, size, hash) in zlib_fixtures() {
+        let out = zlib_decode(&stream, size).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(out.len(), size, "{name}");
+        assert_eq!(fnv(&out), hash, "{name}");
+        let wrapped = wrap(b"ZL5\0", size as i32, &stream);
+        assert_eq!(declared_size(&wrapped), Some(size as i32));
+        assert_eq!(decompress(&wrapped).unwrap(), out, "{name}");
+        // `z_uncompress` into a buffer one byte short is an error.
+        if size > 0 {
+            assert!(zlib_decode(&stream, size - 1).is_err(), "{name}");
+        }
+    }
+}
+
+#[test]
+fn malformed_zlib_is_an_error_never_a_panic() {
+    for (name, stream, size, _) in zlib_fixtures() {
+        for end in 0..stream.len().min(400) {
+            assert!(
+                zlib_decode(&stream[..end], size).is_err(),
+                "{name} cut at {end}"
+            );
+        }
+        // Flipping a bit anywhere either fails or decodes to other bytes the
+        // Adler-32 rejects; it never panics or decodes silently wrong.
+        for index in (0..stream.len()).step_by(7) {
+            for bit in [0x01u8, 0x10, 0x80] {
+                let mut bad = stream.clone();
+                bad[index] ^= bit;
+                if let Ok(out) = zlib_decode(&bad, size) {
+                    assert_eq!(adler32(&out).to_be_bytes(), stream[stream.len() - 4..]);
+                }
+            }
+        }
+    }
+    let (_, text, size, _) = zlib_fixtures().find(|f| f.0 == "text-l5").unwrap();
+    let mut bad = text.clone();
+    *bad.last_mut().unwrap() ^= 1;
+    assert!(zlib_decode(&bad, size).is_err(), "Adler-32 mismatch");
+    let mut dictionary = text.clone();
+    dictionary[1] = 0x20 | (31 - (u16::from(dictionary[0]) << 8 | 0x20) % 31) as u8;
+    assert!(zlib_decode(&dictionary, size).is_err(), "preset dictionary");
+    let mut header = text;
+    header[1] ^= 1;
+    assert!(zlib_decode(&header, size).is_err(), "header check");
+    assert_eq!(adler32(b"Wikipedia"), 0x11e6_0398);
+}
+
 /// Opt-in: IRON_DUNES_INSTALL=<Zero Hour dir> [IRON_DUNES_BASE_INSTALL=<Generals dir>].
-/// Decodes every RefPack entry in the installed archives; reads only.
+/// Decodes every RefPack and zlib entry in the installed archives; reads only.
 #[test]
 fn decodes_every_refpack_file_in_a_local_installation() -> io::Result<()> {
     let Some(game) = std::env::var_os("IRON_DUNES_INSTALL") else {
@@ -135,7 +205,7 @@ fn decodes_every_refpack_file_in_a_local_installation() -> io::Result<()> {
     }
     paths.sort();
     paths.dedup();
-    let (mut decoded, mut other) = (0, 0);
+    let (mut decoded, mut zlib, mut other) = (0, 0, 0);
     for path in paths {
         let mut archive = Archive::open(std::fs::File::open(&path)?)?;
         for index in 0..archive.entries().len() {
@@ -154,6 +224,15 @@ fn decodes_every_refpack_file_in_a_local_installation() -> io::Result<()> {
                     assert_eq!(read_chunk_file(data)?, out);
                     decoded += 1;
                 }
+                Some(Compression::Zlib(_)) => {
+                    let declared = declared_size(&data).unwrap();
+                    let out = decompress(&data)
+                        .unwrap_or_else(|e| panic!("{}: {name}: {e}", path.display()));
+                    assert_eq!(out.len() as i32, declared, "{name}");
+                    assert!(out.starts_with(b"CkMp"), "{name} is not a chunk file");
+                    assert_eq!(read_chunk_file(data)?, out);
+                    zlib += 1;
+                }
                 Some(kind) => {
                     eprintln!("not ported: {kind:?} {}: {name}", path.display());
                     other += 1;
@@ -161,7 +240,7 @@ fn decodes_every_refpack_file_in_a_local_installation() -> io::Result<()> {
             }
         }
     }
-    eprintln!("decoded {decoded} RefPack files; {other} in unported formats");
+    eprintln!("decoded {decoded} RefPack and {zlib} zlib files; {other} in unported formats");
     assert!(decoded > 0);
     Ok(())
 }
