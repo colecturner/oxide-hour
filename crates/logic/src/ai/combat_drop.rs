@@ -485,7 +485,8 @@ fn enter_combat_drop(
     let transform = object_transform(list, object);
     let mut ropes = Vec::with_capacity(count);
     for i in 0..count {
-        let drop_start = Matrix3D::multiply_retail(&transform, &ends[i]);
+        // `convertBonePosToWorldPos`'s inlined `mul` (ChinookAIUpdate.cpp:523), on the x87.
+        let drop_start = Matrix3D::multiply_retail_x87(&transform, &ends[i]);
         let rope_pos = transform.transform_vector(starts[i].translation());
         let layer = highest_healthy_layer_for_destination(list, ctx, rope_pos)?;
         let rope_len_max = rope_pos[2]

@@ -100,7 +100,8 @@ fn bone_position_and_angle_for(
     let transform = object_transform(list, object);
     Ok(match bones.first() {
         Some(bone) => {
-            let world = Matrix3D::multiply_retail(&transform, bone);
+            // `Drawable::convertBonePosToWorldPos`'s inlined `mul`, on the x87.
+            let world = Matrix3D::multiply_retail_x87(&transform, bone);
             (world.translation(), world.z_rotation())
         }
         None => (list.objects[object].position, transform.z_rotation()),
