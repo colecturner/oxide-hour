@@ -793,3 +793,26 @@ fn types_without_a_logic_case_pass_and_unported_cases_stop() {
         }
     });
 }
+
+/// `MSG_ENABLE_RETALIATION_MODE` is a network message, so the prologue
+/// makes the sender's selection group even though its case never uses
+/// it: an empty selection's group is destroyed at once, but its id is
+/// spent (`GameLogicDispatch.cpp:364-381`, `:627-639`). A `-file` start
+/// dispatches one from the pre-game player 0 on frame 0, and the spent id
+/// shifts every later script group's.
+#[test]
+fn a_retaliation_message_spends_a_group_id_on_an_empty_selection() {
+    with_game(|list, ctx, _, _| {
+        assert!(!ctx.players.players[0].is_retaliation_mode_enabled());
+        let mut msg = GameMessage::new(
+            iron_dunes_logic::command_list::MSG_ENABLE_RETALIATION_MODE,
+            0,
+        );
+        msg.append_integer_argument(0).append_boolean_argument(true);
+        run(list, ctx, &msg);
+        assert_eq!(list.ai_groups.next_group_id(), 1);
+        assert!(list.ai_groups.is_empty());
+        assert!(ctx.players.players[0].is_retaliation_mode_enabled());
+        assert!(!ctx.players.players[1].is_retaliation_mode_enabled());
+    });
+}

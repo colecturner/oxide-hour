@@ -1532,6 +1532,33 @@ where
     )
 }
 
+/// The `MSG_ENABLE_RETALIATION_MODE` a `-file` start dispatches on frame 0.
+///
+/// `MSG_NEW_GAME` is dispatched by a `GameLogic::update` whose
+/// `AI::update` still runs `PlayerList::update` on the pre-game list. Its
+/// local player, player 0, is on a frame that is a multiple of
+/// `LOGICFRAMES_PER_SECOND` (0), and `TheGlobalData->
+/// m_clientRetaliationModeEnabled` (TRUE by default, `GlobalData.cpp:1084`,
+/// with no `Retaliation` option) differs from its logical mode (FALSE,
+/// `Player.cpp:533`). So it appends `MSG_ENABLE_RETALIATION_MODE(0, TRUE)`
+/// (`Player.cpp:740-756`), which reaches the first in-game frame's command
+/// list as player 0's message. Its dispatch creates and destroys player 0's
+/// empty selection group (`GameLogicDispatch.cpp:364-381`), which uses up
+/// an `AIGroup` id, and turns on the new player 0's logical retaliation.
+/// The oracle shows it: player 0 posts it once before the map's players
+/// exist and it is dispatched on frame 0, while the map's local player's
+/// own posts never reach a solo `-file` game's command list.
+fn pre_game_retaliation_message() -> iron_dunes_logic::command_list::GameMessage {
+    let mut message = iron_dunes_logic::command_list::GameMessage::new(
+        iron_dunes_logic::command_list::MSG_ENABLE_RETALIATION_MODE,
+        0,
+    );
+    message
+        .append_integer_argument(0)
+        .append_boolean_argument(true);
+    message
+}
+
 /// What a single player game's start leaves to the machine or the caller.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SinglePlayerOptions {
@@ -1582,6 +1609,7 @@ where
             (game, map, challenge)
         }
     };
+    let file_start = matches!(start, SinglePlayerStart::MapFile(_));
     run_single_player_map(
         paths,
         fs,
@@ -1589,6 +1617,7 @@ where
         game,
         map_path,
         is_challenge,
+        file_start,
         options,
         on_frame,
     )
@@ -1635,6 +1664,7 @@ fn run_single_player_map<F>(
     game: &CampaignGame,
     map_path: Vec<u8>,
     is_challenge: bool,
+    file_start: bool,
     options: SinglePlayerOptions,
     mut on_frame: F,
 ) -> io::Result<ScenarioSummary>
@@ -1915,6 +1945,9 @@ where
 
     let mut frames_run = 0;
     let mut commands = CommandList::default();
+    if file_start {
+        commands.append(pre_game_retaliation_message());
+    }
     let mut crc = options.crc_interval.map(LogicCrc::new);
     if stop.is_none() {
         loop {
@@ -1966,6 +1999,20 @@ where
 mod tests {
     use super::*;
     use iron_dunes_data::global_data::GlobalData;
+
+    /// The `-file` start's frame-0 message is the pre-game local player 0's
+    /// `MSG_ENABLE_RETALIATION_MODE(0, TRUE)` (`Player.cpp:740-756`).
+    #[test]
+    fn a_file_start_queues_player_zeros_retaliation_message() {
+        use iron_dunes_logic::command_list::{MessageArgument, MSG_ENABLE_RETALIATION_MODE};
+        let msg = pre_game_retaliation_message();
+        assert_eq!(msg.kind, MSG_ENABLE_RETALIATION_MODE);
+        assert_eq!(msg.player, 0);
+        assert!(matches!(
+            msg.arguments[..],
+            [MessageArgument::Integer(0), MessageArgument::Boolean(true)]
+        ));
+    }
     use iron_dunes_logic::partition::CellShroudStatus;
     use iron_dunes_logic::player::MAX_PLAYER_COUNT;
 
