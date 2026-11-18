@@ -1569,7 +1569,8 @@ fn kill_toppled(
 /// left alone. Then
 /// `OpenContain::update` forgets who entered and redeploys the riders if
 /// the drawable's condition changed (`monitorConditionChanges`), then its
-/// door counts down; none wait to enter or exit. It updates every frame. A bike
+/// door counts down, and a dead wanter leaves its enter/exit map (a
+/// Chinook's). It updates every frame. A bike
 /// whose rider has left is killed with `DEATH_TOPPLED` once its scuttle
 /// delay passes.
 pub(crate) fn update_transport(
@@ -1637,6 +1638,14 @@ pub(crate) fn update_transport(
             let c = &mut list.objects[object].module_conditions;
             *c = (*c & !condition_bit("DOOR_1_OPENING")) | condition_bit("DOOR_1_CLOSING");
         }
+    }
+    // `pruneDeadWanters`. Only a Chinook's AI asks
+    // `hasObjectsWantingToEnterOrExit`, so the scan is skipped elsewhere.
+    let chinook = crate::pathfind::ai_module(list, object).is_some_and(|m| {
+        matches!(&list.objects[object].modules[m].state, ModuleState::Ai(state) if state.chinook.is_some())
+    });
+    if chinook {
+        crate::ai::chinook::prune_dead_wanters(list, object);
     }
     Ok(UPDATE_SLEEP_NONE)
 }

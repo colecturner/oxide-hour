@@ -122,6 +122,11 @@ pub struct Object {
     pub ai_modules: AiModules,
     /// The private `EFFECTIVELY_DEAD` status.
     pub effectively_dead: bool,
+    /// Port-only: the goal's `OpenContain::pruneDeadWanters` has dropped
+    /// this dead object from its `m_objectEnterExitInfo`, so its enter or
+    /// exit state no longer counts as wanting to enter or exit. Only an
+    /// effectively dead object is pruned, and it never enters again.
+    pub enter_exit_pruned: bool,
     /// The private `CAPTURED` status (`Object::isCaptured`): set when an
     /// infantry pilot takes a vehicle, and never cleared. It has no effect
     /// on skipping updates.
@@ -881,6 +886,7 @@ pub(crate) fn build_object(
         modules: made,
         body,
         effectively_dead: changes.effectively_dead,
+        enter_exit_pruned: false,
         captured: false,
         defection_detection_end: 0,
         name: Vec::new(),

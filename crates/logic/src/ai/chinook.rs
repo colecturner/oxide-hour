@@ -724,10 +724,10 @@ pub(super) fn exit_flight(
     Ok(())
 }
 
-/// `OpenContain::hasObjectsWantingToEnterOrExit`: anyone in the state of
-/// entering it or leaving it.
-pub(crate) fn has_objects_wanting_to_enter_or_exit(list: &ObjectList, object: usize) -> bool {
-    let id = list.objects[object].id;
+/// Whether `wanter` is in the state of entering or leaving the object `id`:
+/// `AIEnterState` and `AIExitState` add it to the goal's
+/// `m_objectEnterExitInfo` on entry and take it out on exit.
+fn wants_to_enter_or_exit(wanter: &crate::object::Object, id: ObjectId) -> bool {
     let wants = |m: &crate::module::Module| match &m.state {
         ModuleState::Ai(ai) => ai
             .machine
@@ -739,15 +739,39 @@ pub(crate) fn has_objects_wanting_to_enter_or_exit(list: &ObjectList, object: us
             }),
         _ => false,
     };
+    match wanter.ai_modules {
+        crate::object::AiModules::None => false,
+        crate::object::AiModules::One(m) => wants(&wanter.modules[m]),
+        crate::object::AiModules::Several => wanter.modules.iter().any(wants),
+    }
+}
+
+/// `OpenContain::hasObjectsWantingToEnterOrExit`: anyone in the state of
+/// entering it or leaving it that its `pruneDeadWanters` has not dropped.
+pub fn has_objects_wanting_to_enter_or_exit(list: &ObjectList, object: usize) -> bool {
+    let id = list.objects[object].id;
     // A deleted slot has no modules, so only registered objects can match.
     list.registered.iter().any(|&o| {
-        let object = &list.objects[o];
-        match object.ai_modules {
-            crate::object::AiModules::None => false,
-            crate::object::AiModules::One(m) => wants(&object.modules[m]),
-            crate::object::AiModules::Several => object.modules.iter().any(wants),
-        }
+        let wanter = &list.objects[o];
+        !wanter.enter_exit_pruned && wants_to_enter_or_exit(wanter, id)
     })
+}
+
+/// `OpenContain::pruneDeadWanters`, from `OpenContain::update`: a wanter
+/// that is effectively dead leaves the map, even while its enter or exit
+/// state lasts until its own AI update.
+pub fn prune_dead_wanters(list: &mut ObjectList, object: usize) {
+    let id = list.objects[object].id;
+    for i in 0..list.registered.len() {
+        let o = list.registered[i];
+        let wanter = &list.objects[o];
+        if wanter.effectively_dead
+            && !wanter.enter_exit_pruned
+            && wants_to_enter_or_exit(wanter, id)
+        {
+            list.objects[o].enter_exit_pruned = true;
+        }
+    }
 }
 
 /// The passenger attack of `ChinookAIUpdate::update`: a Chinook with a victim

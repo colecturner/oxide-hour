@@ -274,3 +274,64 @@ fn a_rider_leaving_a_landed_chinook_does_not_find_it_idle() {
         );
     });
 }
+
+/// A rider walking to board a landed Chinook keeps it waiting. Once the rider
+/// is effectively dead the container's `OpenContain::update` prunes it
+/// (`pruneDeadWanters`), though its enter state lasts until its own AI update,
+/// and the Chinook stops waiting at once. In a crafted Flash Effect replay
+/// the port kept waiting for a dead Missile Defender and took off a frame late.
+#[test]
+fn a_dead_rider_on_its_way_in_is_pruned_by_the_container_update() {
+    with_game(|list, ctx| {
+        let team = ctx.players.players[1].default_team.unwrap();
+        let airlifter = ctx.things.find_index(b"Airlifter").unwrap();
+        let chinook = new_object(list, ctx, airlifter, Some(team), 0).unwrap();
+        set_position(list, ctx, chinook, [200.0, 200.0, 0.0]).unwrap();
+        let module = ai_module(list, chinook);
+        let ModuleState::Ai(ai) = &mut list.objects[chinook].modules[module].state else {
+            unreachable!()
+        };
+        ai.chinook = Some(ChinookFlightStatus::Landed);
+        ai.machine.as_mut().unwrap().state = AiStateId::Idle;
+        let trooper = ctx.things.find_index(b"Trooper").unwrap();
+        let rider = new_object(list, ctx, trooper, Some(team), 0).unwrap();
+        set_position(list, ctx, rider, [150.0, 200.0, 0.0]).unwrap();
+        let rider_ai = ai_module(list, rider);
+        iron_dunes_logic::ai::moving::ai_enter(
+            list,
+            ctx,
+            rider,
+            rider_ai,
+            chinook,
+            CommandSource::Player,
+        )
+        .unwrap();
+        assert!(
+            matches!(
+                ai_of(list, rider).machine.as_ref().unwrap().state,
+                AiStateId::Enter(_)
+            ),
+            "the rider walks to board"
+        );
+        use iron_dunes_logic::ai::chinook::{
+            has_objects_wanting_to_enter_or_exit as waiting, prune_dead_wanters,
+        };
+        assert!(waiting(list, chinook), "a living rider on its way in waits");
+        prune_dead_wanters(list, chinook);
+        assert!(waiting(list, chinook), "a living rider is not pruned");
+        list.objects[rider].effectively_dead = true;
+        assert!(
+            waiting(list, chinook),
+            "dead, it still counts until the container's update"
+        );
+        prune_dead_wanters(list, chinook);
+        assert!(
+            matches!(
+                ai_of(list, rider).machine.as_ref().unwrap().state,
+                AiStateId::Enter(_)
+            ),
+            "its enter state lasts"
+        );
+        assert!(!waiting(list, chinook), "the update pruned the dead rider");
+    });
+}
