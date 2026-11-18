@@ -65,11 +65,12 @@ pub(crate) fn dump_coord_3d(name: &str, value: [f32; 3], file: &str, line: u32) 
     });
 }
 
-/// One `CRCDEBUG_LOG` line from `Path::computePointOnPath`.
-fn path_log(line: String) {
+/// One `CRCDEBUG_LOG` line from `Path::computePointOnPath`, made only when
+/// a CRC debug log is open.
+fn path_log(line: impl FnOnce() -> String) {
     with_crc_debug(|debug| {
         if let Some(debug) = debug {
-            debug.log(line);
+            debug.log(line());
         }
     });
 }
@@ -96,10 +97,12 @@ pub(crate) fn compute_point_on_path(
     path: &mut Path,
     pos: [f32; 3],
 ) -> io::Result<PointOnPath> {
-    path_log(format!(
-        "Path::computePointOnPath() for {}",
-        debug_describe_object(list, ctx, object)
-    ));
+    path_log(|| {
+        format!(
+            "Path::computePointOnPath() for {}",
+            debug_describe_object(list, ctx, object)
+        )
+    });
     let mut out = PointOnPath {
         layer: LAYER_GROUND,
         ..PointOnPath::default()
@@ -111,7 +114,7 @@ pub(crate) fn compute_point_on_path(
     out.layer = path.nodes[head].layer;
     if path.cpop_valid && path.cpop_countdown > 0 && is_really_close(pos, path.cpop_in) {
         path.cpop_countdown -= 1;
-        path_log("Path::computePointOnPath() end because we're really close".to_string());
+        path_log(|| "Path::computePointOnPath() end because we're really close".to_string());
         return Ok(path.cpop_out);
     }
     path.cpop_countdown = MAX_CPOP;
@@ -202,7 +205,7 @@ pub(crate) fn compute_point_on_path(
         let max_path_error_inv = 1.0 / (3.0 * PATHFIND_CELL_SIZE_F);
         let mut k = (offset_dist * max_path_error_inv).min(1.0);
         let mut got_pos = false;
-        path_log("Path::computePointOnPath() calling isLinePassable() 1".to_string());
+        path_log(|| "Path::computePointOnPath() calling isLinePassable() 1".to_string());
         if is_line_passable(
             list, ctx, object, surfaces, out.layer, pos, next_pos, false, true,
         )? {
@@ -225,7 +228,9 @@ pub(crate) fn compute_point_on_path(
                     let after_pos = at(after);
                     let middle = |a: usize| (next_pos[a] + after_pos[a]) * 0.5;
                     let try_pos = [middle(0), middle(1), next_pos[2]];
-                    path_log("Path::computePointOnPath() calling isLinePassable() 2".to_string());
+                    path_log(|| {
+                        "Path::computePointOnPath() calling isLinePassable() 2".to_string()
+                    });
                     if very_close
                         || is_line_passable(
                             list,
@@ -250,7 +255,7 @@ pub(crate) fn compute_point_on_path(
                 close_pos[1] + try_dist * dir[1],
                 close_pos[2],
             ];
-            path_log("Path::computePointOnPath() calling isLinePassable() 3".to_string());
+            path_log(|| "Path::computePointOnPath() calling isLinePassable() 3".to_string());
             if is_line_passable(
                 list,
                 ctx,
@@ -295,7 +300,7 @@ pub(crate) fn compute_point_on_path(
     path.cpop_in = pos;
     path.cpop_out = out;
     path.cpop_valid = true;
-    path_log("Path::computePointOnPath() end".to_string());
+    path_log(|| "Path::computePointOnPath() end".to_string());
     Ok(out)
 }
 
@@ -319,7 +324,7 @@ mod tests {
             "path.cpp",
             655,
         );
-        path_log("Path::computePointOnPath() end".to_string());
+        path_log(|| "Path::computePointOnPath() end".to_string());
         let debug = take_crc_debug().expect("the sink is installed");
         assert_eq!(
             debug.lines,
