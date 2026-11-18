@@ -114,7 +114,9 @@ retail's behaviour for mixed games. The lockstep command stream and CRCs are
 never changed. `tools/lan_soak_matrix.sh` runs 2-8 peer games over simulated
 LAN, VPN and lossy links with kills, rejoins and hiccups, and every change
 must keep it free of desyncs. All eight stages of the plan are settled. Stages 1-6 are in: fast
-disconnect handling and rejoin, run-ahead from measured round trips, a pacer
+disconnect handling and rejoin (a rejoining peer loads a surviving peer's
+snapshot, with a CRC check and a fallback to replay, so the others wait about
+3 s instead of 9-46 s), run-ahead from measured round trips, a pacer
 that slows only the peer that is ahead, a faster game start, rejoin resends
 after a packet-router kill, a run-ahead floor of 3 frames whose safety
 allowance shrinks with a short round trip (LAN command latency 230 ms ->
@@ -999,6 +1001,12 @@ matches the Linux build's CRCs under wine. Long LAN bot games (2-8 peers,
 lossy links, rejoins) showed no desync. COMPATIBILITY notes 460-462 record the
 departures. Gate: 3,370 release tests, 160 replays in the sweep, 0 corpus
 mismatches.
+
+The 2026-11-18 batch (c113) made LAN rejoin load a survivor's snapshot (note
+468): the rejoiner checks length, hash and logic CRC, falls back to replaying
+the log if a check fails, and the longest stall in the soak fell from 8.9, 27
+and 46 s to about 3 s. It also fixed the supply recount for Easy and Hard AIs
+(note 467) and the client's scorch buffers (note 466).
 
 The 2026-11-18 batch (c112) brought ShockWave crafted to 61 of 62: a turret
 rider with no launch transform turns about the last draw module's turret

@@ -413,8 +413,10 @@ the packet router (an opt-in mesh for three or four players, `lan-soak
 --mesh`: over a VPN about 400 ms instead of 500 ms, but more stalls on a
 lossy link, so it is off by default), slows only the peer
 that is ahead, starts the game faster, shows the
-disconnect screen sooner, lets a player whose viewer died rejoin (survivors
-resend to a rejoined packet router), does not report a false desync when
+disconnect screen sooner, lets a player whose viewer died rejoin (the rejoiner loads a
+surviving peer's snapshot, checked by CRC with a fallback to replaying the
+game, and the others wait about 3 s; survivors resend to a rejoined packet
+router), does not report a false desync when
 a player leaves or quits on a CRC frame, and has the packet router pass a
 quit on, so a player the quitter cannot reach does not wait for it forever.
 [Playing with a friend](#playing-with-a-friend) walks through a game on a
@@ -514,7 +516,9 @@ are saved; `--lan-retail` forces retail for one run.
 In a game, F11 shows a network panel near the top right: each player's ping,
 the run-ahead and frame rate, stalls, resends and traffic. If your viewer
 crashes, start it again within two minutes and press "Rejoin last game" in
-the lobby (Enhanced profile only).
+the lobby (Enhanced profile only). Your viewer loads a surviving player's
+snapshot of the game (checked by CRC; if the check fails it replays the
+game from the start instead), and the other players wait about 3 s.
 
 **Replays and desyncs.** Every LAN game is recorded in the `Replays`
 directory under the same configuration directory: `LastReplay.rep`, plus a
