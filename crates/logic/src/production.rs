@@ -901,10 +901,26 @@ fn finish_unit(
         entry.exit_door = None;
         entry.exit_door_none_needed = false;
         entry.parking_space_reserved = false;
+        // The new unit's `VoiceCreated`, a client-only event.
+        let made_id = list.objects[made].id;
+        let thing = &ctx.things.templates[list.objects[made].template];
+        list.fx_events.object_sound(thing, "VoiceCreated", made_id);
         // `Player::onUnitCreated`'s score.
         crate::score_keeper::add_object_built(list, ctx, player, made);
         on_unit_produced(list, ctx, player, object, made)?;
         on_build_complete(list, made, ctx)?;
+        // The first of a batch also says its per-unit `VoiceCreate`.
+        if state(list, object, module).queue[0].quantity_produced == 0 {
+            let thing = &ctx.things.templates[list.objects[made].template];
+            if let Some(event) = crate::fx_events::per_unit_sound(thing, b"VoiceCreate") {
+                list.fx_events.push(crate::fx_events::FxEvent::Sound {
+                    event: event.to_vec(),
+                    object: Some(made_id),
+                    position: None,
+                    player: None,
+                });
+            }
+        }
         state(list, object, module).queue[0].quantity_produced += 1;
     }
     let entry = state(list, object, module).queue[0];

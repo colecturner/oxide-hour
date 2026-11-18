@@ -1,8 +1,9 @@
 //! `play`'s sound, on fork AU's [`AudioEngine`]: the frame's weapon fire
 //! and deaths as `watch3d` plays them and the human's unit responses. The
-//! engine itself plays the two production cues retail has for the local
-//! player (a structure finished, a unit out of a factory) once the local
-//! player is set; `AudioEngine::built_cues` and `created_cues` count them.
+//! engine itself plays the construction cue retail has for the local
+//! player (a structure finished) once the local player is set;
+//! `AudioEngine::built_cues` counts them. A unit out of a factory says its
+//! voice through the logic's own sound event.
 //!
 //! The engine lives on the logic thread, which can see the objects; the
 //! window asks for responses through a [`VoiceQueue`]. All of it only reads
@@ -181,14 +182,13 @@ impl PlayAudio {
             return;
         }
         eprintln!(
-            "audio: {} sounds started, {} refused; {} responses, {} of {} interface sounds, {} construction and {} unit cues",
+            "audio: {} sounds started, {} refused; {} responses, {} of {} interface sounds, {} construction cues",
             self.engine.started,
             self.engine.refused,
             self.counts.voices,
             self.counts.ui,
             self.counts.ui_asked,
-            self.engine.built_cues,
-            self.engine.created_cues
+            self.engine.built_cues
         );
         audio::finish_for_watch(self.engine);
     }

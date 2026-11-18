@@ -471,6 +471,16 @@ pub(crate) fn update(
         clear_and_set_conditions(list, object, "FREEFALL", "PARACHUTING");
         if let Some(rider) = rider {
             clear_and_set_conditions(list, rider, "FREEFALL", "PARACHUTING");
+            // `m_parachuteOpenSound` on the rider, a client-only event.
+            if !d.parachute_open_sound.is_empty() {
+                let id = list.objects[rider].id;
+                list.fx_events.push(crate::fx_events::FxEvent::Sound {
+                    event: d.parachute_open_sound.clone(),
+                    object: Some(id),
+                    position: None,
+                    player: None,
+                });
+            }
         }
         if let Some(ai) = ai {
             let target = if let Some(landing) = landing {

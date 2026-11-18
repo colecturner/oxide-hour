@@ -93,19 +93,15 @@ fn subdual_damage_extras(xfer: &mut dyn Xfer, args: &mut ModuleXferArgs<'_, '_>)
 }
 
 /// `ObjectDefectionHelper::xfer` version 1: the detection timer's start
-/// and end, then the client's flash phase and FX flag. The port keeps the
-/// end on the object; the start, which only the flashing reads, is written
-/// as 0.
+/// and end, then the flash phase and FX flag, all kept on the object.
 fn defection(xfer: &mut dyn Xfer, args: &mut ModuleXferArgs<'_, '_>) -> io::Result<()> {
     version(xfer, 1)?;
     object_helper(xfer, args)?;
-    let mut start = 0;
-    xfer.xfer_unsigned_int(&mut start)?;
-    xfer.xfer_unsigned_int(&mut args.object().defection_detection_end)?;
-    let mut flash_phase = 0.0;
-    xfer.xfer_real(&mut flash_phase)?;
-    let mut do_fx = false;
-    xfer.xfer_bool(&mut do_fx)
+    let object = args.object();
+    xfer.xfer_unsigned_int(&mut object.defection_detection_start)?;
+    xfer.xfer_unsigned_int(&mut object.defection_detection_end)?;
+    xfer.xfer_real(&mut object.defection_flash_phase)?;
+    xfer.xfer_bool(&mut object.defection_do_fx)
 }
 
 /// `TempWeaponBonusHelper::xfer` version 1: `m_currentBonus` (an enum)

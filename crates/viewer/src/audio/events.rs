@@ -64,7 +64,17 @@ pub struct FrameSounds {
     /// `MiscAudio` sounds: the field, the object followed (at its
     /// position) and the only player to hear it, if any.
     pub misc: Vec<(&'static str, ObjectId, [f32; 3], Option<usize>)>,
+    /// Stealth detectors' IR pings: the event, the detector, its position
+    /// and, while it is stealthed, its owner (the only player to hear it).
+    pub pings: Vec<OwnedSound>,
+    /// Sounds made only for the local player in control of their object:
+    /// the event, the object, its position and its controlling player.
+    pub controlled: Vec<(Vec<u8>, ObjectId, [f32; 3], usize)>,
 }
+
+/// An event following an object, at its position, with a player it is
+/// restricted to.
+pub type OwnedSound = (Vec<u8>, ObjectId, [f32; 3], Option<usize>);
 
 /// A held sound's start (`Some` event, followed object, position and
 /// whether only to start when it does not play) or stop (`None`).
@@ -197,6 +207,8 @@ pub fn recorded_sounds(
             | FxEvent::HeldSoundStart { .. }
             | FxEvent::HeldSoundStop { .. }
             | FxEvent::MiscSound { .. }
+            | FxEvent::DetectorPing { .. }
+            | FxEvent::ControlledSound { .. }
             | FxEvent::Landed { .. }
             | FxEvent::TurretSound { .. }
             | FxEvent::Sound { .. } => {}
@@ -305,6 +317,28 @@ impl Tracker {
                     if let Some(index) = list.find(*object) {
                         let at = list.objects[index].position;
                         out.misc.push((field, *object, at, *only_for));
+                    }
+                }
+                FxEvent::DetectorPing {
+                    object,
+                    event,
+                    stealthed_owner,
+                } if audible => {
+                    if let Some(index) = list.find(*object) {
+                        let at = list.objects[index].position;
+                        out.pings
+                            .push((event.clone(), *object, at, *stealthed_owner));
+                    }
+                }
+                FxEvent::ControlledSound {
+                    event,
+                    object,
+                    controller,
+                } if audible => {
+                    if let Some(index) = list.find(*object) {
+                        let at = list.objects[index].position;
+                        out.controlled
+                            .push((event.clone(), *object, at, *controller));
                     }
                 }
                 FxEvent::Landed { object } if audible => {

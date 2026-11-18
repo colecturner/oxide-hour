@@ -13,9 +13,9 @@
 //! repeats its trigger, holding the countdown until the power recharges when
 //! the data asks it to. A targetless remote trigger blows the charges already
 //! placed without revealing a saboteur that loses stealth on triggering.
-//! Sounds, the laser drawables, the capture's flashing and the disable
-//! particle systems themselves are the client's; their offset still draws
-//! from the logic stream.
+//! The laser drawables, the capture's flashing and the disable particle
+//! systems themselves are the client's, and its sounds client-only events;
+//! the particles' offset still draws from the logic stream.
 
 use crate::art::condition_bit;
 use crate::module::{CommandSource, ModuleState};
@@ -135,6 +135,9 @@ pub struct SpecialAbility {
     pub do_disable_fx_particles: bool,
     /// `m_specialObjectIDList`: the objects this ability made, in order.
     pub special_object_ids: Vec<ObjectId>,
+    /// `m_captureFlashPhase`: a building capture's flash counter. Saved, but
+    /// only its wraps reach anyone: each plays the defector tick.
+    pub capture_flash_phase: f32,
 }
 
 impl Default for SpecialAbility {
@@ -152,6 +155,7 @@ impl Default for SpecialAbility {
             within_start_ability_range: false,
             do_disable_fx_particles: true,
             special_object_ids: Vec::new(),
+            capture_flash_phase: 0.0,
         }
     }
 }
@@ -217,6 +221,13 @@ fn end_preparation(
     module: usize,
     data: &SpecialAbilityUpdateModuleData,
 ) -> io::Result<()> {
+    // `removeAudioEvent` of the preparation's loop.
+    let holder = list.objects[object].id;
+    list.fx_events
+        .push(crate::fx_events::FxEvent::HeldSoundStop {
+            holder,
+            slot: crate::fx_events::HeldSound::SpecialAbilityPrep,
+        });
     match power_type(ctx, data) {
         Some(
             MISSILE_DEFENDER
@@ -523,7 +534,8 @@ fn need_to_unpack(s: &SpecialAbility, data: &SpecialAbilityUpdateModuleData) -> 
 }
 
 /// `startPacking` and `startUnpacking`: a varied time, the animation's
-/// condition, and the AI kept busy.
+/// condition and sound, the AI kept busy, and for a successful packing the
+/// unit's completion voice.
 fn start_pack_animation(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -531,6 +543,7 @@ fn start_pack_animation(
     module: usize,
     data: &SpecialAbilityUpdateModuleData,
     packing: bool,
+    success: bool,
 ) -> io::Result<()> {
     let factor = data.pack_unpack_variation_factor;
     let variation = ctx.random.real_f32(1.0 - factor, 1.0 + factor);
@@ -548,10 +561,47 @@ fn start_pack_animation(
     s.anim_frames = (time as f32 * variation) as u32;
     clear_conditions(list, object, clear);
     list.objects[object].module_conditions |= condition_bit(name);
+    let id = list.objects[object].id;
+    let sound = if packing {
+        &data.pack_sound
+    } else {
+        &data.unpack_sound
+    };
+    push_sound(list, sound, id);
     if let Some(ai) = ai_module(list, object) {
         crate::ai::moving::ai_busy(list, ctx, object, ai, CommandSource::Ai)?;
     }
+    // `startPacking(TRUE)`: the unit says it is done.
+    if packing && success {
+        let per_unit: Option<&[u8]> = match power_type(ctx, data) {
+            Some(BLACKLOTUS_CAPTURE) => Some(b"VoiceCaptureBuildingComplete"),
+            Some(BLACKLOTUS_DISABLE_VEHICLE) => Some(b"VoiceDisableVehicleComplete"),
+            Some(BLACKLOTUS_STEAL_CASH) => Some(b"VoiceStealCashComplete"),
+            _ => None,
+        };
+        let thing = &ctx.things.templates[list.objects[object].template];
+        match per_unit {
+            Some(name) => {
+                let event = crate::fx_events::per_unit_sound(thing, name).unwrap_or(&[]);
+                let event = event.to_vec();
+                push_sound(list, &event, id);
+            }
+            None => list.fx_events.object_sound(thing, "VoiceTaskComplete", id),
+        }
+    }
     Ok(())
+}
+
+/// `addAudioEvent` of a module's sound following `object`.
+fn push_sound(list: &mut ObjectList, sound: &[u8], object: ObjectId) {
+    if !sound.is_empty() {
+        list.fx_events.push(crate::fx_events::FxEvent::Sound {
+            event: sound.to_vec(),
+            object: Some(object),
+            position: None,
+            player: None,
+        });
+    }
 }
 
 /// The distance to the target, if it has one or a position: `None` means no
@@ -704,6 +754,26 @@ fn continue_preparation(
     if crate::contain::relationship(list, ctx, object, target) == Relationship::Allies {
         return Ok(false);
     }
+    // `m_doCaptureFX`: the target flashes faster as the preparation runs out
+    // (`SpecialAbilityUpdate.cpp:1210-1240`); each fall out of a flashy phase
+    // flashes it in the capturer's colour, which is the client's, and plays
+    // the defector tick on it.
+    if data.do_capture_fx {
+        let target_id = list.objects[target].id;
+        let s = state(list, object, module);
+        let last_phase = (s.capture_flash_phase as i32) & 1 != 0;
+        let denominator = data.preparation_frames.max(1) as f32;
+        let increment = 1.0 - s.prep_frames as f32 / denominator;
+        s.capture_flash_phase += increment / 3.0;
+        let this_phase = (s.capture_flash_phase as i32) & 1 != 0;
+        if last_phase && !this_phase {
+            list.fx_events.push(crate::fx_events::FxEvent::MiscSound {
+                field: "DefectorTimerTickSound",
+                object: target_id,
+                only_for: None,
+            });
+        }
+    }
     // Only infantry capture resets here; Black Lotus resets when its
     // preparation starts and again in `triggerAbilityEffect`.
     if kind == Some(INFANTRY_CAPTURE) {
@@ -807,6 +877,18 @@ fn start_preparation(
         crate::ai_player::ai_idle_from(list, ctx, object, CommandSource::Ai)?;
     }
     list.objects[object].status |= crate::death::status_bit("USING_ABILITY");
+    // The preparation's loop, its handle replacing the last.
+    if !data.prep_sound_loop.is_empty() {
+        let id = list.objects[object].id;
+        list.fx_events
+            .push(crate::fx_events::FxEvent::HeldSoundStart {
+                holder: id,
+                slot: crate::fx_events::HeldSound::SpecialAbilityPrep,
+                event: data.prep_sound_loop.clone(),
+                object: id,
+                unless_playing: false,
+            });
+    }
     Ok(())
 }
 
@@ -923,6 +1005,8 @@ fn trigger_ability_effect(
         let player = crate::upgrade::controlling_player(list, ctx, object);
         crate::special_power::add_skill_points(list, ctx, player, data.award_xp_for_triggering)?;
     }
+    let id = list.objects[object].id;
+    push_sound(list, &data.trigger_sound, id);
     let kind = power_type(ctx, data);
     let target = state(list, object, module).target;
     // `okToLoseStealth`: blowing up charges already placed is not a trigger
@@ -1206,9 +1290,10 @@ fn after_trigger(
     object: usize,
     module: usize,
     data: &SpecialAbilityUpdateModuleData,
+    success: bool,
 ) -> io::Result<()> {
     if need_to_pack(state(list, object, module), data) {
-        start_pack_animation(list, ctx, object, module, data, true)
+        start_pack_animation(list, ctx, object, module, data, true, success)
     } else {
         finish_ability(list, ctx, object, module, data)
     }
@@ -1342,12 +1427,12 @@ pub(crate) fn update(
             } else {
                 end_preparation(list, ctx, object, module, data)?;
                 list.objects[object].status &= !crate::death::status_bit("USING_ABILITY");
-                after_trigger(list, ctx, object, module, data)?;
+                after_trigger(list, ctx, object, module, data, true)?;
             }
         } else if !continue_preparation(list, ctx, object, module, data)? {
             end_preparation(list, ctx, object, module, data)?;
             list.objects[object].status &= !crate::death::status_bit("USING_ABILITY");
-            after_trigger(list, ctx, object, module, data)?;
+            after_trigger(list, ctx, object, module, data, false)?;
         }
     } else if is_within_start_ability_range(list, ctx, object, module, data)? {
         state(list, object, module).within_start_ability_range = true;
@@ -1356,7 +1441,7 @@ pub(crate) fn update(
             return Ok(calc_sleep_time(list, object, module, data));
         }
         if need_to_unpack(state(list, object, module), data) {
-            start_pack_animation(list, ctx, object, module, data, false)?;
+            start_pack_animation(list, ctx, object, module, data, false, false)?;
             return Ok(calc_sleep_time(list, object, module, data));
         }
         if state(list, object, module).packing == PackingState::Unpacked {
@@ -1373,7 +1458,7 @@ pub(crate) fn update(
                 }
                 end_preparation(list, ctx, object, module, data)?;
                 list.objects[object].status &= !crate::death::status_bit("USING_ABILITY");
-                after_trigger(list, ctx, object, module, data)?;
+                after_trigger(list, ctx, object, module, data, true)?;
             }
         }
     } else if crate::ai::is_idle_now(list, object, ai) {

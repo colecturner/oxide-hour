@@ -59,10 +59,16 @@ fn defection_helper(list: &ObjectList, object: usize) -> Option<usize> {
 
 /// `ObjectDefectionHelper::startDefectionTimer`: the helper runs every
 /// frame from the next one until its absolute end frame, in the Normal
-/// phase. Called with no undetected defector, it merely sleeps forever, as
-/// the original does. Its `m_defectionDetectionStart` and the flashing
-/// state drive only the client's laser and audio, which are not ported.
-fn start_defection_timer(list: &mut ObjectList, object: usize, now: u32, num_frames: u32) {
+/// phase, its flash phase restarting and `with_fx` saying whether it
+/// flashes and ticks. Called with no undetected defector, it merely sleeps
+/// forever, as the original does.
+fn start_defection_timer(
+    list: &mut ObjectList,
+    object: usize,
+    now: u32,
+    num_frames: u32,
+    with_fx: bool,
+) {
     let Some(module) = defection_helper(list, object) else {
         return;
     };
@@ -78,7 +84,11 @@ fn start_defection_timer(list: &mut ObjectList, object: usize, now: u32, num_fra
         );
         return;
     }
-    list.objects[object].defection_detection_end = now.wrapping_add(num_frames);
+    let o = &mut list.objects[object];
+    o.defection_detection_start = now;
+    o.defection_detection_end = now.wrapping_add(num_frames);
+    o.defection_flash_phase = 0.0;
+    o.defection_do_fx = with_fx;
     list.sleepy_updates.set_wake_frame(
         &mut list.objects,
         at,
@@ -92,20 +102,47 @@ fn start_defection_timer(list: &mut ObjectList, object: usize, now: u32, num_fra
 /// sleeps forever; once its absolute end frame has come, or the object is
 /// effectively dead or firing a weapon, it clears the status and sleeps
 /// forever; otherwise it keeps the defector hidden and wakes next frame.
-/// The original's white flash, defector sounds and flash phase are the
-/// drawable's and the audio system's, so they are not ported. This runs as
-/// a Normal-phase sleepy module, not after the whole update loop.
+/// With its FX, the end dings and the flash phase's wraps tick
+/// (`ObjectDefectionHelper.cpp:62-104`); the flashes are the client's. This
+/// runs as a Normal-phase sleepy module, not after the whole update loop.
 pub(crate) fn update_helper(list: &mut ObjectList, object: usize, now: u32) -> io::Result<u32> {
     if !is_undetected_defector(list, object) {
         return Ok(UPDATE_SLEEP_FOREVER);
     }
     let defector = &list.objects[object];
-    if now >= defector.defection_detection_end
-        || defector.effectively_dead
+    let id = defector.id;
+    let do_fx = defector.defection_do_fx;
+    if now >= defector.defection_detection_end {
+        clear_undetected_defector(list, object);
+        if do_fx {
+            list.fx_events.push(crate::fx_events::FxEvent::MiscSound {
+                field: "DefectorTimerDingSound",
+                object: id,
+                only_for: None,
+            });
+        }
+        return Ok(UPDATE_SLEEP_FOREVER);
+    }
+    if defector.effectively_dead
         || defector.status & crate::death::status_bit("IS_FIRING_WEAPON") != 0
     {
         clear_undetected_defector(list, object);
         return Ok(UPDATE_SLEEP_FOREVER);
+    }
+    if do_fx {
+        const DEFECTION_DETECTION_TIME_MAX: f32 = 300.0;
+        let o = &mut list.objects[object];
+        let last_phase = (o.defection_flash_phase as i32) & 1 != 0;
+        let time_left = o.defection_detection_end.wrapping_sub(now);
+        o.defection_flash_phase += 0.5 * (1.0 - time_left as f32 / DEFECTION_DETECTION_TIME_MAX);
+        let this_phase = (o.defection_flash_phase as i32) & 1 != 0;
+        if last_phase && !this_phase {
+            list.fx_events.push(crate::fx_events::FxEvent::MiscSound {
+                field: "DefectorTimerTickSound",
+                object: id,
+                only_for: None,
+            });
+        }
     }
     Ok(UPDATE_SLEEP_NONE)
 }
@@ -129,8 +166,7 @@ pub(crate) fn defect(
 /// from enemies exactly as an undetected defector is hidden, for the
 /// requested number of frames, without changing its team. The helper's
 /// Normal-phase update clears the status at the absolute end frame, as it
-/// does for `Object::defect`. The `WITHOUT_DEFECTOR_FX` argument only
-/// suppresses the client's flashing, which is not ported.
+/// does for `Object::defect`, without the defector FX.
 pub(crate) fn go_invulnerable(list: &mut ObjectList, object: usize, now: u32, time: u32) {
     let status = list.objects[object].status;
     list.objects[object].status = if time > 0 {
@@ -138,7 +174,8 @@ pub(crate) fn go_invulnerable(list: &mut ObjectList, object: usize, now: u32, ti
     } else {
         status & !UNDETECTED_DEFECTOR
     };
-    start_defection_timer(list, object, now, time);
+    // `WITHOUT_DEFECTOR_FX`: no flashing, ticking or ding.
+    start_defection_timer(list, object, now, time, false);
 }
 
 /// `Object::defect`. The detection time is the `ObjectDefectionHelper`'s
@@ -181,7 +218,7 @@ pub fn defect_with_detection(
     // `ObjectDefectionHelper::startDefectionTimer`, whose wake frame is the
     // next frame in the Normal phase. The helper lives on the object, so it
     // keeps running after whatever made it defect is gone.
-    start_defection_timer(list, object, ctx.frame, detection_time);
+    start_defection_timer(list, object, ctx.frame, detection_time, true);
 
     // Switch.
     set_team(list, ctx, object, team)?;
@@ -192,6 +229,18 @@ pub fn defect_with_detection(
     handle_partition_cell_maintenance(list, ctx, object);
     if crate::pathfind::ai_module(list, object).is_some() {
         crate::ai_player::ai_idle_from(list, ctx, object, crate::module::CommandSource::Ai)?;
+    }
+    // Its defect voice, then the first of the defector flashes with its tick
+    // (`Object.cpp:6398-6410`).
+    {
+        let id = list.objects[object].id;
+        let thing = &ctx.things.templates[list.objects[object].template];
+        list.fx_events.object_sound(thing, "VoiceDefect", id);
+        list.fx_events.push(crate::fx_events::FxEvent::MiscSound {
+            field: "DefectorTimerTickSound",
+            object: id,
+            only_for: None,
+        });
     }
     kick_out_contained_on_capture(list, ctx, object)?;
 

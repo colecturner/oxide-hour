@@ -53,6 +53,8 @@ pub enum HeldSound {
     BattlePlanIdle,
     /// `JetSlowDeathBehavior::m_deathLoopSound`.
     JetDeathLoop,
+    /// `SpecialAbilityUpdate::m_prepSoundLoop`.
+    SpecialAbilityPrep,
 }
 
 /// One call the logic made toward the client.
@@ -214,6 +216,23 @@ pub enum FxEvent {
         object: ObjectId,
         only_for: Option<usize>,
     },
+    /// `addAudioEvent` of `event` following `object`, made only when
+    /// `object.isLocallyControlled()`: heard only by a local player who is
+    /// `controller`.
+    ControlledSound {
+        event: Vec<u8>,
+        object: ObjectId,
+        controller: usize,
+    },
+    /// `StealthDetectorUpdate::update`'s IR ping `event` on its detector
+    /// `object`: the local player hears it only while the detector is not
+    /// shrouded for them and, when the detector is stealthed
+    /// (`stealthed_owner` its controlling player), only as its owner.
+    DetectorPing {
+        object: ObjectId,
+        event: Vec<u8>,
+        stealthed_owner: Option<usize>,
+    },
     /// A turret's `friend_turnTowardsAngle` / `friend_turnTowardsPitch`
     /// turned by its rate this frame (`m_playRotSound` /
     /// `m_playPitchSound` set). A marker the turret's update folds into
@@ -240,6 +259,16 @@ pub enum FxEvent {
 pub fn template_sound<'a>(thing: &'a ThingTemplate, field: &str) -> Option<&'a [u8]> {
     let index = AUDIO_FIELD_NAMES.iter().position(|&f| f == field)?;
     thing.audio[index].as_deref().filter(|e| !e.is_empty())
+}
+
+/// `ThingTemplate::getPerUnitSound`: the template's `PerUnitSounds`
+/// entry `name`, or `None` for a missing or empty one.
+pub fn per_unit_sound<'a>(thing: &'a ThingTemplate, name: &[u8]) -> Option<&'a [u8]> {
+    thing
+        .per_unit_sounds
+        .get(name)
+        .map(Vec::as_slice)
+        .filter(|e| !e.is_empty())
 }
 
 /// The frame's events. Not game state: it never compares unequal, so

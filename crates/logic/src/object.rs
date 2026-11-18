@@ -136,6 +136,12 @@ pub struct Object {
     /// there is no timer. The helper's own sleepy schedule, not this field,
     /// drives the update; the field records when its timer ends.
     pub defection_detection_end: u32,
+    /// `ObjectDefectionHelper`'s `m_defectionDetectionStart`,
+    /// `m_defectionDetectionFlashPhase` and `m_doDefectorFX`: saved, and the
+    /// phase's wraps play the defector tick.
+    pub defection_detection_start: u32,
+    pub defection_flash_phase: f32,
+    pub defection_do_fx: bool,
     /// `m_name`, the name scripts know the object by.
     pub name: Vec<u8>,
     /// `m_scriptStatus`, `ObjectScriptStatusBit`s.
@@ -889,6 +895,9 @@ pub(crate) fn build_object(
         enter_exit_pruned: false,
         captured: false,
         defection_detection_end: 0,
+        defection_detection_start: 0,
+        defection_flash_phase: 0.0,
+        defection_do_fx: false,
         name: Vec::new(),
         script_status: 0,
         contained_by: None,
@@ -1423,7 +1432,8 @@ fn set_veterancy_level_with_feedback(
     Ok(())
 }
 
-/// `ExperienceTracker::setMinVeterancyLevel`: only ever raises the level.
+/// `ExperienceTracker::setMinVeterancyLevel`: only ever raises the level,
+/// quietly.
 fn set_min_veterancy_level(
     list: &mut ObjectList,
     index: usize,
@@ -1432,7 +1442,10 @@ fn set_min_veterancy_level(
 ) -> io::Result<()> {
     let old = list.objects[index].veterancy_level;
     if old < level {
-        change_veterancy_level(list, index, level, true, ctx)?;
+        // The source gives feedback, but the retail oracle requests no
+        // `UnitPromoted` for this level gained as the object is made
+        // (`VeterancyGainCreate::onCreate`), so it stays quiet.
+        change_veterancy_level(list, index, level, false, ctx)?;
     }
     Ok(())
 }

@@ -36,8 +36,8 @@ pub(super) fn lookup(class: &[u8]) -> Option<ModuleXfer> {
 
 /// `SpecialAbilityUpdate::xfer` version 1 (`SpecialAbilityUpdate.cpp:2011`).
 /// `m_locationCount` is only ever reset to 0; `m_specialObjectEntries`
-/// counts the special objects; `m_captureFlashPhase` is the client's
-/// (the constructor's 0).
+/// counts the special objects; `m_captureFlashPhase` is the capture's
+/// flash counter.
 fn special_ability(xfer: &mut dyn Xfer, args: &mut ModuleXferArgs<'_, '_>) -> io::Result<()> {
     use crate::special_ability::PackingState as P;
     version(xfer, 1)?;
@@ -65,7 +65,7 @@ fn special_ability(xfer: &mut dyn Xfer, args: &mut ModuleXferArgs<'_, '_>) -> io
     xfer.xfer_bool(&mut s.facing_complete)?;
     xfer.xfer_bool(&mut s.within_start_ability_range)?;
     xfer.xfer_bool(&mut s.do_disable_fx_particles)?;
-    unkept_real(xfer, 0.0)
+    xfer.xfer_real(&mut s.capture_flash_phase)
 }
 
 /// `ParticleUplinkCannonUpdate::xfer` version 3

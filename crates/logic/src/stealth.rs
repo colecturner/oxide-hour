@@ -232,6 +232,14 @@ pub(crate) fn update(
     } else {
         *stealth_allowed_frame = now.wrapping_add(stealth_delay);
     }
+    // Stealthing, or unstealthing of its own will, plays `SoundStealthOn`
+    // for all to hear.
+    let id = list.objects[object].id;
+    let was_stealthed = list.objects[object].status & OBJECT_STATUS_STEALTHED != 0;
+    if allowed != was_stealthed {
+        let thing = &ctx.things.templates[list.objects[object].template];
+        list.fx_events.object_sound(thing, "SoundStealthOn", id);
+    }
     set_stealth_status(list, ctx, object, OBJECT_STATUS_STEALTHED, allowed);
     let ModuleState::Stealth {
         detection_expires_frame,
@@ -242,6 +250,23 @@ pub(crate) fn update(
     };
     let detected = detection_expires_frame > now;
     let was_detected = list.objects[object].status & OBJECT_STATUS_DETECTED != 0;
+    // First detected, `SoundStealthOff`; no longer detected,
+    // `SoundStealthOn`, but only for a local player controlling it.
+    if detected && !was_detected {
+        let thing = &ctx.things.templates[list.objects[object].template];
+        list.fx_events.object_sound(thing, "SoundStealthOff", id);
+    } else if !detected && was_detected {
+        let thing = &ctx.things.templates[list.objects[object].template];
+        if let Some(event) = crate::fx_events::template_sound(thing, "SoundStealthOn") {
+            let controller = controlling_player(list, ctx, object);
+            list.fx_events
+                .push(crate::fx_events::FxEvent::ControlledSound {
+                    event: event.to_vec(),
+                    object: id,
+                    controller,
+                });
+        }
+    }
     set_stealth_status(list, ctx, object, OBJECT_STATUS_DETECTED, detected);
     let contained_by = list.objects[object].contained_by;
     if detected != was_detected {
@@ -587,7 +612,8 @@ fn allowed_to_stealth(
 /// when it is. A living one with stealth is detected until just after the
 /// next look; otherwise, the garrison's riders with stealth, of other
 /// players and not allies, a frame longer. Its pings, particle effects and
-/// feedback are the client's. It sleeps its rate.
+/// feedback are the client's, its ping a client-only event. It sleeps its
+/// rate.
 pub(crate) fn update_detector(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -621,6 +647,7 @@ pub(crate) fn update_detector(
     };
     let [x, y, _] = o.position;
     let mine = controlling_player(list, ctx, object);
+    let mut found_someone = false;
     let slots: Vec<usize> = list.slots().collect();
     for other in slots {
         if !list.partition.data.get(other).is_some_and(Option::is_some) {
@@ -653,6 +680,7 @@ pub(crate) fn update_detector(
             continue;
         }
         if let Some((module, stealth)) = stealth_of(list, ctx, other) {
+            found_someone = true;
             mark_as_detected(list, ctx, other, module, stealth, data.update_rate + 1)?;
         } else if is_garrisonable(list, ctx, other) {
             let riders = list.riders_of(other);
@@ -660,6 +688,7 @@ pub(crate) fn update_detector(
                 let Some((module, stealth)) = stealth_of(list, ctx, rider) else {
                     continue;
                 };
+                found_someone = true;
                 if controlling_player(list, ctx, rider) != mine
                     && relationship(list, ctx, object, rider) != Relationship::Allies
                 {
@@ -667,6 +696,24 @@ pub(crate) fn update_detector(
                 }
             }
         }
+    }
+    // The IR ping, louder when it found someone, for a local player who can
+    // see the detector (`StealthDetectorUpdate.cpp:358-411`); its particle
+    // systems are the client's.
+    let ping = if found_someone {
+        &data.loud_ping_sound
+    } else {
+        &data.ping_sound
+    };
+    if !ping.is_empty() {
+        let o = &list.objects[object];
+        let stealthed_owner = (o.status & OBJECT_STATUS_STEALTHED != 0).then_some(mine);
+        list.fx_events
+            .push(crate::fx_events::FxEvent::DetectorPing {
+                object: o.id,
+                event: ping.clone(),
+                stealthed_owner,
+            });
     }
     Ok(data.update_rate)
 }

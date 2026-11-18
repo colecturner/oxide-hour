@@ -824,7 +824,7 @@ pub(crate) fn update_helicopter(
                 let blade = crate::art::object_transform(list, object).transform_vector(blade);
                 crate::ocl::create_at(list, ctx, d.ocl_blade, object, blade, None, None)?;
                 if d.ocl_eject_pilot.is_some() && list.objects[object].veterancy_level > 0 {
-                    crate::ocl::create(list, ctx, d.ocl_eject_pilot, object, None, 0)?;
+                    crate::death::eject_pilot(list, ctx, d.ocl_eject_pilot, object, None)?;
                 }
             }
         }

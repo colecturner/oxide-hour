@@ -218,10 +218,9 @@ pub struct AudioEngine {
     volumes: Option<Volumes>,
     /// EVA speeches started.
     pub speeches: usize,
-    /// The local player's cues started: finished buildings
-    /// (`VoiceTaskComplete`) and new units (`VoiceCreated`).
+    /// The local player's cues started for finished buildings
+    /// (`VoiceTaskComplete`).
     pub built_cues: usize,
-    pub created_cues: usize,
     /// Sounds started and refused (by range, limit or channels), and those
     /// not for the local player or culled by the shroud.
     pub started: usize,
@@ -263,7 +262,6 @@ impl AudioEngine {
             volumes: None,
             speeches: 0,
             built_cues: 0,
-            created_cues: 0,
             started: 0,
             refused: 0,
             not_local: 0,
@@ -783,6 +781,29 @@ impl AudioEngine {
                 started += 1;
             }
         }
+        // `StealthDetectorUpdate`'s ping: only for a local player the
+        // detector is not shrouded for (its cell, standing in for
+        // `getShroudedStatus <= OBJECTSHROUD_PARTIAL_CLEAR`) and, while it
+        // is stealthed, who owns it.
+        for (event, object, at, stealthed_owner) in &sounds.pings {
+            if self.local.is_some()
+                && ((stealthed_owner.is_some() && *stealthed_owner != self.local)
+                    || !self.is_clear(*at))
+            {
+                continue;
+            }
+            if self.play_event_on(event, Some(*at), Some(*object)) != 0 {
+                started += 1;
+            }
+        }
+        // `isLocallyControlled`: an observer controls nothing.
+        for (event, object, at, controller) in &sounds.controlled {
+            if self.local == Some(*controller)
+                && self.play_event_on(event, Some(*at), Some(*object)) != 0
+            {
+                started += 1;
+            }
+        }
         for t in &sounds.turret_loops {
             let key = (t.owner, t.slot);
             let handle = self.turret_loops.get(&key).copied().unwrap_or(0);
@@ -830,7 +851,6 @@ impl AudioEngine {
             if self.play_owned(&n.event, at, n.owner, n.player) != 0 {
                 match n.cue {
                     eva::Cue::Built => self.built_cues += 1,
-                    eva::Cue::Created => self.created_cues += 1,
                     eva::Cue::Radar | eva::Cue::Upgrade => {}
                 }
             }

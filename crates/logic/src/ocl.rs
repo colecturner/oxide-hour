@@ -13,8 +13,8 @@ use crate::build_assistant::ANY_Z_DELTA;
 use crate::game_logic::is_kind_of;
 use crate::module::{ModuleKind, ModuleState};
 use crate::object::{
-    new_object, set_orientation, set_position, set_transform_matrix, set_veterancy_level,
-    NewObjectContext, ObjectList, INVALID_ID, LAYER_GROUND, OBJECT_STATUS_UNDER_CONSTRUCTION,
+    new_object, set_orientation, set_position, set_transform_matrix, NewObjectContext, ObjectList,
+    INVALID_ID, LAYER_GROUND, OBJECT_STATUS_UNDER_CONSTRUCTION,
 };
 use crate::partition::{real_to_int, real_to_int_ceil, real_to_int_floor};
 use crate::pathfind::{add_object_to_pathfind_map, ai_module, maximum_pathfind_extent, CellType};
@@ -1027,8 +1027,11 @@ fn do_stuff_to_obj(
     crate::spawn::enslave(list, ctx, object, source)?;
     let thing = &ctx.things.templates[list.objects[object].template];
     if nugget.inherits_veterancy && thing.is_trainable {
+        // EA's `setVeterancyLevel(v)` asks for feedback, but the retail
+        // oracle requests no `UnitPromoted` for the new object (the
+        // community build passes FALSE too).
         let level = list.objects[source].veterancy_level;
-        set_veterancy_level(list, object, level, ctx)?;
+        crate::object::set_veterancy_level_quietly(list, object, level, ctx)?;
     }
     if nugget.invulnerable_time > 0 {
         // `Object::goInvulnerable`: the same private defector status and

@@ -1297,14 +1297,14 @@ pub(crate) fn on_die(
             crate::contain::heal_on_die(list, ctx, object, d, info)?;
         }
         if let Some(ModuleData::EjectPilotDie(d)) = module_data(list, ctx, object, module) {
-            // EjectPilotDie::onDie: the voices are the client's.
+            // EjectPilotDie::onDie.
             if is_die_applicable(list, object, &d.die.die_mux, info) {
                 let ocl = if crate::ai::chase::is_significantly_above_terrain(list, ctx, object) {
                     d.ocl_in_air
                 } else {
                     d.ocl_on_ground
                 };
-                crate::ocl::create(list, ctx, ocl, object, info.source, 0)?;
+                eject_pilot(list, ctx, ocl, object, info.source)?;
             }
         }
         if let Some(ModuleData::SpecialPowerCompletionDie(d)) =
@@ -2018,5 +2018,38 @@ fn crush_die(
         crush != Crush::BackEnd,
         crush != Crush::FrontEnd,
     );
+    Ok(())
+}
+
+/// `EjectPilotDie::ejectPilot`: with an OCL, it is made, then the dying
+/// object's `VoiceEject` (for its player) and `SoundEject` play at its
+/// position, client-only events.
+pub(crate) fn eject_pilot(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    ocl: Option<iron_dunes_core::name_key::NameKey>,
+    object: usize,
+    source: Option<usize>,
+) -> io::Result<()> {
+    if ocl.is_none() {
+        return Ok(());
+    }
+    crate::ocl::create(list, ctx, ocl, object, source, 0)?;
+    let position = list.objects[object].position;
+    let player = crate::upgrade::controlling_player(list, ctx, object);
+    let thing = &ctx.things.templates[list.objects[object].template];
+    for (name, player) in [
+        (&b"VoiceEject"[..], Some(player)),
+        (&b"SoundEject"[..], None),
+    ] {
+        if let Some(event) = crate::fx_events::per_unit_sound(thing, name) {
+            list.fx_events.push(crate::fx_events::FxEvent::Sound {
+                event: event.to_vec(),
+                object: None,
+                position: Some(position),
+                player,
+            });
+        }
+    }
     Ok(())
 }

@@ -18,7 +18,8 @@
 //!   victory structure, `BASEUNDERATTACK` (own) or `ALLYUNDERATTACK`;
 //! - `ProductionUpdate::update`: a locally viewed upgrade completed plays
 //!   its `ResearchCompleteSound`, else `UPGRADECOMPLETE`, then its
-//!   `UnitSpecificSound`; a unit leaving its factory says `VoiceCreated`;
+//!   `UnitSpecificSound` (a unit leaving its factory says `VoiceCreated`
+//!   through the logic's own sound event);
 //! - `DozerAIUpdate`: a building finished by a locally viewed dozer makes
 //!   the dozer say `VoiceTaskComplete`;
 //! - `Player::setRankLevel`: the local player's rank changing
@@ -222,8 +223,6 @@ pub enum Cue {
     Radar,
     /// A dozer's `VoiceTaskComplete` for a finished building.
     Built,
-    /// A new unit's `VoiceCreated` or per-unit `VoiceCreate`.
-    Created,
     /// An upgrade's `ResearchCompleteSound` or `UnitSpecificSound`.
     Upgrade,
 }
@@ -335,9 +334,7 @@ struct Seen {
     /// `m_lastDamageInfo`'s source id.
     damage_source: ObjectId,
     under_construction: bool,
-    /// The units and upgrades in its production queue.
-    /// Each with whether none of its batch has been produced yet.
-    queue_units: Vec<(usize, bool)>,
+    /// The upgrades in its production queue.
     queue_upgrades: Vec<usize>,
 }
 
@@ -399,20 +396,14 @@ fn active_body(object: &Object) -> Option<&iron_dunes_logic::body::ActiveBody> {
     })
 }
 
-fn queue(object: &Object) -> (Vec<(usize, bool)>, Vec<usize>) {
-    let mut units = Vec::new();
+fn queue(object: &Object) -> Vec<usize> {
     let mut upgrades = Vec::new();
     for m in &object.modules {
         if let ModuleState::Production(p) = &m.state {
-            for e in &p.queue {
-                match e.upgrade {
-                    Some(u) => upgrades.push(u),
-                    None => units.push((e.unit, e.quantity_produced == 0)),
-                }
-            }
+            upgrades.extend(p.queue.iter().filter_map(|e| e.upgrade));
         }
     }
-    (units, upgrades)
+    upgrades
 }
 
 fn damage_type(name: &str) -> usize {
@@ -471,7 +462,7 @@ impl Watch {
             let template = &ctx.things.templates[object.template];
             let player = controlling_player(ctx, object.team);
             let body = active_body(object);
-            let (units, upgrades) = queue(object);
+            let upgrades = queue(object);
             let now_seen = Seen {
                 slot,
                 player,
@@ -480,7 +471,6 @@ impl Watch {
                 damage_stamp: body.map_or(u32::MAX, |b| b.last_damage_timestamp),
                 damage_source: body.map_or(INVALID_ID, |b| b.last_damage_source),
                 under_construction: object.status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0,
-                queue_units: units,
                 queue_upgrades: upgrades,
             };
             if let Some(before) = previous.get(&object.id) {
@@ -557,34 +547,6 @@ impl Watch {
                         out.push(Notice {
                             cue: Cue::Upgrade,
                             event: upgrade.unit_specific_sound.clone(),
-                            owner: Some(object.id),
-                            player: None,
-                        });
-                    }
-                }
-            } else if !first {
-                // A new unit from a factory that was building one.
-                let factory = list
-                    .find(object.producer)
-                    .and_then(|f| previous.get(&list.objects[f].id));
-                let entry = factory.and_then(|f| {
-                    f.queue_units
-                        .iter()
-                        .find(|(unit, _)| *unit == object.template)
-                });
-                if let Some(&(_, first_of_batch)) = entry {
-                    // `getVoiceCreated()`, then for the first of a batch
-                    // (`getProductionQuantity() ==
-                    // getProductionQuantityRemaining()`) the per-unit
-                    // `VoiceCreate`, both on the new object.
-                    let per_unit = template
-                        .per_unit_sounds
-                        .get(&b"VoiceCreate"[..])
-                        .filter(|_| first_of_batch);
-                    for event in [template.audio[7].as_ref(), per_unit].into_iter().flatten() {
-                        out.push(Notice {
-                            cue: Cue::Created,
-                            event: event.clone(),
                             owner: Some(object.id),
                             player: None,
                         });
