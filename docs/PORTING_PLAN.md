@@ -77,7 +77,8 @@ corpora, and the crafted ones keep growing to reach code the corpus does not:
    garrisons and crates, long 3v3, 6- and 8-player games.
    `tools/craft_oracle.sh` plays each one in the retail oracle and keeps its
    full logic CRC for every frame, and `tools/craft_compare.py` reports the
-   port's first divergence. 65 of 67 stock crafted replays match to the end.
+   port's first divergence. 67 of 67 stock crafted replays match to the end
+   (batch 10 is complete; batch 11 is crafted and its oracle runs are pending).
 3. **ShockWave replays.** These are played in an isolated ShockWave oracle tree
    (`tools/shockwave_oracle_tree.sh`), so the mod's rules are checked too.
    26 of 30 match to the end; new batches are being crafted for content the
@@ -85,8 +86,9 @@ corpora, and the crafted ones keep growing to reach code the corpus does not:
 4. **Campaign and General's Challenge maps.** Retail records no single-player
    game, so `tools/mission_oracle.sh` and `iron-dunes-tools mission-crcs` start
    each map with no input on both sides and compare every frame's CRC. 10 of
-   the 16 ShockWave mission maps match for their first 300 frames; the 84
-   stock maps are being worked through.
+   the 16 ShockWave mission maps match for their first 300 frames. Of the 45
+   stock mission maps in MapsZH.big, 18 match for 300 frames and 6 of 11 for
+   3,000; the rest are being worked through.
 
 The live per-replay table, the next lead for each replay and the running
 agents' deliverables are in the supervisor handoff (`.handoff/HANDOFF.md`,
@@ -843,6 +845,25 @@ the audio settings, the community `syncNameKeyID` names, the function
 lexicon and the module factory. Decide separately whether zlib
 (one base-game map, `ZL5`) is worth a dependency-free inflate. Keep assets outside
 version control; never write into the install.
+
+The 2026-11-17/18 batch (c101) completed the stock crafted set at 67 of 67
+(crafted batch 10 now matches: a failed attack-follow path enters its
+sub-machine's idle on entry and exit, and a Chinook's transport update prunes
+dead wanters, which a save keeps). Crafted batch 11's eight stock replays are
+written; their oracle runs are pending. ShockWave crafted replays stay at 26 of 30.
+Stock mission parity went from 0 to 18 of 45 maps matching for 300 frames
+(6 of 11 through 3,000) after a map's Locomotor and Science overrides were
+read in place and a landmark bridge's corners were summed in 1.04's order;
+MD_USA01 now first differs at frame 181 (it was 4), MD_GLA01 matches through
+300 frames and MD_USA03_END and MD_USA03_END1 load. Replays run faster again
+(rider lookups through the rider index, AI groups found by binary search and
+indexed name, weapon and pitch lookups; the worst late ShockWave window fell
+from about 120-140 CPU seconds to 53 per 1,600 frames, with every-frame CRC
+streams byte-identical). The client's audio reaches retail's request counts for
+defector ticks, detector pings, stealth, ejecting pilots, parachutes,
+production voices, special-ability sounds and promotions in ShockWave a7; the
+listener and range culling of ambient loops is the main open audio gap.
+COMPATIBILITY notes 399-404 record the departures.
 
 ## Dependency replacement inventory
 
