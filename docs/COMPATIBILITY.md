@@ -11404,6 +11404,60 @@ markers draw retail's models.
      priority refuses. Six ShockWave templates lack the line (ERA tank-struck
      smoke and sparks among them); no stock template does.
 
+433. A docking supply truck wants again only when it is available for
+     supplying.
+     `SupplyTruckStateMachine` leaves docking for wanting on
+     `ownerAvailableForSupplying` (idle and `isAvailableForSupplying`) and
+     for busy on `ownerNotDockingOrIdle` (neither idle nor in AI_DOCK;
+     `ea-SupplyTruckAIUpdate.cpp:432`, `795-812`). The port moved on idle
+     alone, so a Chinook idle after its dock but still carrying a rider
+     wanted, failed and regrouped, drawing a `findPositionAround` angle
+     (crafted p1-fallenempire-hard-ffa4 22283 -> match). Test:
+     `supply_chinook_containment::an_idle_docking_chinook_with_a_rider_stays_docking`.
+
+434. A player's attack move clips its goal into the map.
+     `AIUpdateInterface::privateAttackMoveToPosition` sets its goal through
+     `setGoalPositionClipped`, which keeps a player's goal half a partition
+     cell inside the map. The port set it unclipped, so an attack move
+     ordered off the map edge adjusted the units' goals from the first
+     pathfind row (crafted r4-bitterwinter-long-1v1 15151 -> match). Test:
+     `player_move_clip::a_player_attack_move_is_clipped_inside_the_map`.
+
+435. The logic reads the newest map.ini AIData override.
+     `AI::newOverride` makes each map.ini AIData block a copy of the link
+     ahead of it, parsed over, at the head of `m_aiData`, so every
+     `TheAI->getAiData()` read after the map loads sees the map's values.
+     The port parsed the overrides only for the logic CRC and gave the
+     logic the AIData.ini block. MD_CHI02's map.ini gives its GLA side
+     gatherers 2/4/6 and skill sets led by SCIENCE_MarauderTank, so the AI
+     can build "BG01 Base Defenders 02" (MD_CHI02 2170 -> 3000). The CRC
+     still writes the chain newest first, ending with the loaded block,
+     which the frame hook, snapshots and section CRCs take as `ai_base`.
+     Test: `campaign_game::a_map_ini_ai_data_block_is_the_ai_data_the_logic_reads`.
+
+436. A structure's footprint reads its cached height above its own layer.
+     `Pathfinder::classifyObjectFootprint` (`AIPathfind.cpp:526`) skips a
+     structure "up in the air" by `getHeightAboveTerrain()`, which is
+     `Object::calculateHeightAboveTerrain` (height above `getLayerHeight`
+     on the object's own layer), cached in `m_cachedAltitudeAboveTerrain`
+     until the object moves (note 284). The port measured z less the
+     ground afresh, so the cache was never filled and a structure on a
+     wall layer was measured against the ground. Add and remove now read
+     `ai::height_above_terrain`. ShockWave crafted a3 (sw15craft): Stinger
+     site 522, stamped at 1132, kept height 0 when a neighbour's
+     `flattenTerrain` lowered the ground by 3.6 at 2112, so at 22341
+     `findAttackPath` (`AIPathfind.cpp:7036`) checked the view (616
+     cells) where the port skipped it (a3-defcon-ffa6 22341 -> match).
+     Test: `gla_sneak_attack_ocl_structure::a_structure_keeps_the_height_its_footprint_cached_when_the_ground_drops`.
+
+437. Linear offset texture mappers scroll in closed form (departure).
+     Retail's `LinearOffsetTextureMapperClass` accumulates the offset per
+     draw from `WW3D::Get_Sync_Time()` deltas (33 ms a drawn frame). The
+     viewer computes it in f64 from `logic_frame * 33 ms`, so a paused
+     game holds the scroll and the phase does not depend on how often a
+     mesh was drawn. Tread scrolling with movement (`updateTreadPositions`)
+     is not drawn yet; treads stay at offset 0.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from
