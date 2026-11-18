@@ -2638,13 +2638,26 @@ pub(crate) fn exit_state_to_clear(
         // neither state's `onExit` runs. A command checks the lock before
         // it clears the machine (see [`locked_into_reinforcement_run`]).
         AiStateId::MoveAndEvacuate(_) | AiStateId::MoveAndDelete(_) => Ok(()),
+        // `StateMachine::clear` runs only `onExit`: `AIInternalMoveToState::
+        // onExit` ends the move (and the repulsor flight's clears
+        // `MODELCONDITION_PANICKING`, which the port derives from the
+        // state); the machine does not enter AI_IDLE, so no idle sleep
+        // offset is drawn (`reference/ea-AIStates.cpp:2336-2344`,
+        // `:4334-4345`, `:4738-4741`, `ea-StateMachine.cpp:351-370`). A
+        // panicking civilian killed on GC_DemolitionGeneral's frame 207 drew
+        // one.
         AiStateId::WanderInPlace(_) | AiStateId::MoveAwayFromRepulsors(_) => {
-            exit_move_to_idle(list, ctx, object, module);
+            ending_move(state);
+            state.machine.as_mut().expect("a machine").state = AiStateId::Idle;
             Ok(())
         }
         AiStateId::FollowWaypointExact(_) => {
             super::wander::exit_follow_exact(list, ctx, object, module);
-            enter_idle(list, ctx, object, module);
+            ai_mut(list, object, module)
+                .machine
+                .as_mut()
+                .expect("a machine")
+                .state = AiStateId::Idle;
             Ok(())
         }
         AiStateId::Enter(_) => {
