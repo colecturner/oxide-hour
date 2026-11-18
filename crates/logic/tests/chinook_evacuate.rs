@@ -22,6 +22,8 @@ use iron_dunes_logic::team::{CreateUnitsInfo, TeamFactory};
 use iron_dunes_logic::terrain::Terrain;
 use iron_dunes_logic::{partition, pathfind};
 use iron_dunes_map::height_map::WorldHeightMap;
+use iron_dunes_map::script::{Condition, Parameter, Script, ScriptAction, ScriptList};
+use iron_dunes_map::script_templates::{action, condition, parameter};
 use iron_dunes_map::sides::{SidesInfo, SidesList};
 use iron_dunes_map::terrain_logic::Waypoint;
 
@@ -568,6 +570,102 @@ fn a_chinook_not_landed_lands_before_it_evacuates() {
         assert!(out, "the kept evacuate empties the Chinook once landed");
         assert_eq!(status_of(list, chinook), Some(ChinookFlightStatus::Landed));
         assert!(ai_of(list, chinook).chinook_pending.is_none());
+    });
+}
+
+/// Runs `actions` once, as an unconditional script of the local player.
+fn install_script(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    actions: Vec<ScriptAction>,
+) {
+    let scripts = ScriptList {
+        scripts: vec![Script {
+            name: b"Evacuate".to_vec(),
+            comment: Vec::new(),
+            condition_comment: Vec::new(),
+            action_comment: Vec::new(),
+            is_active: true,
+            is_one_shot: true,
+            easy: true,
+            normal: true,
+            hard: true,
+            is_subroutine: false,
+            delay_evaluation_seconds: 0,
+            or_conditions: vec![vec![Condition {
+                condition_type: condition::CONDITION_TRUE,
+                parameters: Vec::new(),
+            }]],
+            actions,
+            false_actions: Vec::new(),
+        }],
+        groups: Vec::new(),
+    };
+    let side = ctx.players.local;
+    let mut sides: Vec<Option<&ScriptList>> = vec![None; side + 1];
+    sides[side] = Some(&scripts);
+    list.scripts = Some(iron_dunes_logic::script_engine::new_map(
+        &*ctx.teams,
+        &mut *ctx.name_keys,
+        &mut *ctx.random,
+        &sides,
+    ));
+}
+
+/// `doNamedExitAll` calls `aiEvacuate(FALSE, CMD_FROM_SCRIPT)`, which goes
+/// through `ChinookAIUpdate::aiDoCommand`: a Chinook not landed lands first
+/// and keeps the order (`ChinookAIUpdate.cpp:1313-1325`). The port used to
+/// empty it where it was; MD_USAMINI diverged at frame 544.
+#[test]
+fn named_exit_all_lands_a_chinook_not_landed_before_it_evacuates() {
+    with_game(Vec::new(), None, |list, ctx, _| {
+        let chinook = grounded_chinook(list, ctx, ChinookFlightStatus::Flying);
+        list.objects[chinook].name = b"Lifter".to_vec();
+        let team = ctx.players.players[1].default_team.unwrap();
+        let trooper = ctx.things.find_index(b"Trooper").unwrap();
+        let rider = new_object(list, ctx, trooper, Some(team), 0).unwrap();
+        set_position(list, ctx, rider, [200.0, 200.0, 0.0]).unwrap();
+        iron_dunes_logic::contain::add_to_transport(list, ctx, chinook, rider).unwrap();
+
+        install_script(
+            list,
+            ctx,
+            vec![ScriptAction {
+                action_type: action::NAMED_EXIT_ALL,
+                parameters: vec![Parameter {
+                    parameter_type: parameter::UNIT,
+                    initialized: true,
+                    int: 0,
+                    real: 0.0,
+                    string: b"Lifter".to_vec(),
+                    coord: [0.0; 3],
+                    object_status: 0,
+                }],
+            }],
+        );
+        update_objects(list, ctx).unwrap();
+        assert_eq!(status_of(list, chinook), Some(ChinookFlightStatus::Landing));
+        assert_eq!(
+            ai_of(list, chinook).chinook_pending,
+            Some((
+                iron_dunes_logic::module::AiCommand::Evacuate,
+                CommandSource::Script
+            ))
+        );
+        assert_eq!(
+            list.objects[rider].contained_by,
+            Some(chinook),
+            "nobody leaves before the landing"
+        );
+        let mut out = false;
+        for _ in 0..600 {
+            frame(list, ctx);
+            if list.objects[rider].contained_by.is_none() {
+                out = true;
+                break;
+            }
+        }
+        assert!(out, "the kept evacuate empties the Chinook once landed");
     });
 }
 
