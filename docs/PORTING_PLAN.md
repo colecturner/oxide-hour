@@ -77,16 +77,18 @@ corpora, and the crafted ones keep growing to reach code the corpus does not:
    garrisons and crates, long 3v3, 6- and 8-player games.
    `tools/craft_oracle.sh` plays each one in the retail oracle and keeps its
    full logic CRC for every frame, and `tools/craft_compare.py` reports the
-   port's first divergence. 67 of 67 stock crafted replays match to the end
-   (batch 10 is complete; batch 11 is crafted and its oracle runs are pending).
+   port's first divergence. 67 of 67 stock crafted replays in batches 1-10
+   match to the end; batch 11 has 6 of 8 (p1 first differs at 8927, p3 at
+   27013).
 3. **ShockWave replays.** These are played in an isolated ShockWave oracle tree
    (`tools/shockwave_oracle_tree.sh`), so the mod's rules are checked too.
-   26 of 30 match to the end; new batches are being crafted for content the
-   corpus has not exercised.
+   26 of 30 match to the end (batch 15: a1, a5, a7 and a8 match; a3, a4 and a6
+   first differ later, at 22341, 20939 and 11131, and a2 at 18601).
 4. **Campaign and General's Challenge maps.** Retail records no single-player
    game, so `tools/mission_oracle.sh` and `iron-dunes-tools mission-crcs` start
    each map with no input on both sides and compare every frame's CRC. 10 of
-   the 16 ShockWave mission maps match for their first 300 frames. Of the 45
+   the 16 ShockWave mission maps, 14 match for their first 300 frames and 10
+   for 3,000 frames or retail's end. Of the 45
    stock mission maps in MapsZH.big, 18 match for 300 frames and 6 of 11 for
    3,000; the rest are being worked through.
 
@@ -864,6 +866,25 @@ defector ticks, detector pings, stealth, ejecting pilots, parachutes,
 production voices, special-ability sounds and promotions in ShockWave a7; the
 listener and range culling of ambient loops is the main open audio gap.
 COMPATIBILITY notes 399-404 record the departures.
+
+The 2026-11-18 batch (c102) read a script's 257th and later counters and flags
+as slot 0, made a dead transport ignore move-and-evacuate, loaded W3D files
+from Data/English/Art/W3D first, and dispatched the pre-game retaliation
+message of a `-file` mission start; a cleared wander, repulsor flight or exact
+path now runs only its exit, a changed current locomotor has its group
+recompute its speed, and HAS_FINISHED_SPEECH and HAS_FINISHED_AUDIO wait for
+the event's length. ShockWave crafted stays at 26 of 30: batch 15's a3, a4
+and a6 first differ later (6412 to 22341, 4521 to 20939, 7581 to 11131), and
+a1, a5, a7 and a8 match. Stock crafted batch 11 has 6 of 8 matching. ShockWave
+missions: 14 of 16 match through 300 frames, and 10 through 3,000 frames or
+retail's end (GC_Stealth, GC_DemolitionGeneral and GC_LaserGeneral now
+match); MD_USA02 first differs at 402, MD_GLA03 at 679, MD_GLAMINI at 766,
+MD_USAMINI at 544 and Training01 at 164. The client's audio listener is
+now documented (the oracle hears from the origin), helicopter crash,
+disable, radar and stealth sounds reach it, crushers topple trees, a bunker
+buster plays its crash-through FX, and rally and waypoint nodes draw
+retail's models. COMPATIBILITY notes 405-416 record the departures. Gate:
+3,303 release tests, 109 replays in the sweep, 0 corpus mismatches.
 
 ## Dependency replacement inventory
 

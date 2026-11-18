@@ -65,7 +65,8 @@ executable is measured against the logic CRCs recorded in a corpus of ten
 1.04 replays, and all ten match retail to their end
 (`tools/replay_progress.sh`). Crafted replays written by the port's bot are
 checked frame by frame against the retail executable (`tools/craft_oracle.sh`,
-`tools/craft_compare.py`): 67 of 67 stock ones match to the end. ShockWave
+`tools/craft_compare.py`): 67 of 67 stock ones in batches 1-10 match to the end,
+and 6 of the 8 in batch 11. ShockWave
 replays are checked the same way (`tools/shockwave_oracle_tree.sh`), and 26 of
 30 match.
 
@@ -77,7 +78,8 @@ logic CRC of every frame. `tools/mission_oracle.sh` patches a debug oracle
 build so `-replay <map>` starts a single-player game, and
 `iron-dunes-tools mission-crcs <map> <frames>` does the same in the port;
 `tools/craft_compare.py` finds the first frame that differs. Of the 16
-ShockWave mission maps, 10 match retail for their first 300 frames. Of the 45
+ShockWave mission maps, 14 match retail for their first 300 frames and 10 for
+3,000 frames or retail's end. Of the 45
 stock mission maps in MapsZH.big, 18 match for 300 frames and 6 of 11 for
 3,000; the rest are being worked through the same way.
 
@@ -321,12 +323,15 @@ that make no random draws, so CRCs are unchanged. Against retail's
 `addAudioEvent` log, 1.04 replay 18-13-02 (frames 9800-10400) matches for
 turret loops, impacts, debris, garrisons, veterancy, powers, battle plans,
 jets, placement and the Spectre, and ShockWave a7 (frames 3000-14900) is
-within three requests for nearly every one-shot event (defector ticks,
-detector pings, stealth, ejecting pilots, parachutes, production voices,
-special abilities and promotions). The ambient and looped sounds still differ
-from retail's, which re-requests them whenever its listener range or shroud
-refuses the request; the viewer's listener and range culling do not model
-that yet.
+within 20 requests in total over frames 3000-14983 (defector ticks, detector
+pings, stealth, ejecting pilots, parachutes, production voices, special
+abilities, promotions, helicopter crashes and disable and radar feedback).
+The retail oracle runs `-headless`, so its listener stays at the world
+origin; `audio-render --headless` hears from there to compare, and the
+default listener is retail's replay start camera. The client also topples
+trees under crushers, plays a bunker buster's CrashThroughBunkerFX, and
+draws rally and waypoint nodes with retail's SCMNode and RallyPointMarker
+models.
 
 The logic runs at retail's 30 frames a second while the window redraws at
 the display's refresh rate, and between logic frames every model's bones
