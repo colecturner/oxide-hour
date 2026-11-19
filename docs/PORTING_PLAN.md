@@ -1234,6 +1234,21 @@ tests pass (3,498 debug), the 10 corpus replays are unchanged, the matrix has 62
 runs without a stop plus the known Hovercraft map error. The crafted sweep (184
 replays) is identical to c126.
 
+c128 (CL65, PERF12; notes 507, 508): the client draws a disguised object (a
+bomb truck disguised as a dozer, say) as its disguise, as retail's
+`changeVisualDisguise` does, in the disguise's player's colour for an active
+enemy viewer and in its own colour for everyone else; the control bar's
+tooltip repopulates on more of the logic's `markUIDirty` calls (addScience,
+onCapture, the local player's upgrades, a destroyed special-power object). Two
+new render-vs-logic checks and a scripted disguise run cover it. PERF12: angle
+differences and rotation products take a decided f64 path when it rounds as the
+series does, and the sleepy loop no longer allocates module names; results are
+identical (every-frame CRCs of the 10 corpus replays and 8 ShockWave runs
+unchanged), the 1.04 corpus takes about 0.92x the user time. Gate: 3,518
+release tests pass (3,503 debug), the 10 corpus replays are unchanged, the
+matrix has 62 runs without a stop plus the known Hovercraft map error. The
+crafted sweep (184 replays) is identical to c127.
+
 ## Dependency replacement inventory
 
 EA's README identifies missing historical SDKs, including DirectX, Miles, Bink,
