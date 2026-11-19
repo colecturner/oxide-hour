@@ -714,6 +714,30 @@ pub(crate) fn place_mines(
     let Some(mine) = ctx.things.find_index(name) else {
         return Ok(());
     };
+    place_generated_mines(list, object, module, mine, data, ctx)?;
+    // `FXList::doFXObj(d->m_genFX, obj)` once the mines are down.
+    crate::fx_events::record_fx_obj(
+        list,
+        ctx,
+        data.gen_fx,
+        crate::fx_events::FxCause::MinefieldGenerated,
+        object,
+        0,
+    );
+    Ok(())
+}
+
+/// `placeMines`' placement: a smart border's rings out to the distance, or
+/// a plain field's border or footprint.
+fn place_generated_mines(
+    list: &mut ObjectList,
+    object: usize,
+    module: usize,
+    mine: usize,
+    data: &GenerateMinefieldBehaviorModuleData,
+    ctx: &mut NewObjectContext<'_>,
+) -> io::Result<()> {
+    let state = generate(list, object, module);
     let target = if state.has_target {
         state.target
     } else {

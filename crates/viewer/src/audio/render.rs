@@ -81,6 +81,11 @@ pub fn audio_render(args: AudioRenderArgs) -> io::Result<()> {
     }
     let mut library = crate::models::ModelLibrary::new();
     let mut trees = crate::trees::Trees::new();
+    let mut debris = crate::debris::DebrisDraws::new();
+    // The region the retail camera draws (`getAxisAlignedViewRegion` of
+    // `tools/retail_screenshots.sh`'s 1024 by 768 window, the control bar
+    // showing), once the start view is known.
+    let mut drawn_region: Option<[f32; 4]> = None;
     run_replay_observed(&paths, &args.replay, &options, &mut |list, ctx, _| {
         let frame = ctx.frame.saturating_sub(1);
         if frame > args.until {
@@ -88,6 +93,20 @@ pub fn audio_render(args: AudioRenderArgs) -> io::Result<()> {
         }
         let audible = frame >= args.from;
         trees.observe(list, ctx, &mut tree_fs, &mut library);
+        // `W3DDebrisDraw`'s `FXFinal`s, played as a drawable is drawn:
+        // retail's `-headless` draws nothing; windowed, the drawables in
+        // the retail camera's region are drawn (every one before it is
+        // known, or with `--at`).
+        if !args.headless {
+            debris.draw(
+                list,
+                ctx,
+                &mut tree_fs,
+                &mut library,
+                drawn_region,
+                &mut trees.fx,
+            );
+        }
         engine.queue_client_fx(&trees.fx);
         trees.fx.clear();
         // The breeze and the toppling trees, as a drawn frame steps them,
@@ -104,6 +123,16 @@ pub fn audio_render(args: AudioRenderArgs) -> io::Result<()> {
                 let back = v.height / camera.pitch.to_radians().tan();
                 let eye = [x, y - back, v.ground + v.height];
                 eprintln!("audio: listener at the retail camera over {x:.1},{y:.1}");
+                drawn_region = Some(
+                    crate::picking::View {
+                        eye,
+                        target: pivot,
+                        hfov: 50f32.to_radians(),
+                        width: 1024.0,
+                        height: (768.0f32 * 0.8).floor(),
+                    }
+                    .axis_aligned_region(),
+                );
                 camera_listener(pivot, eye, &engine.bank.events.settings)
             }));
         }

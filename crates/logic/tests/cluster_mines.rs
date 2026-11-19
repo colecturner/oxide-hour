@@ -82,6 +82,11 @@ Object DeliveryPlane
   Geometry = CYLINDER
   GeometryMajorRadius = 1
 End
+FXList TestMinesLaid
+  Sound
+    Name = TestMinesLaidSound
+  End
+End
 Object ClusterMinesBomb
   KindOf = INFANTRY
   TransportSlotCount = 1
@@ -97,6 +102,7 @@ Object ClusterMinesBomb
     SmartBorderSkipInterior = No
     AlwaysCircular = Yes
     RandomJitter = 0
+    GenerationFX = TestMinesLaid
   End
   Geometry = CYLINDER
   GeometryMajorRadius = 2
@@ -387,6 +393,25 @@ fn cluster_mines_take_the_delivery_move_to_position() {
         let [x, y, _] = list.objects[bomb].position;
         set_position(list, ctx, bomb, [x, y, 60.0]).unwrap();
         attempt_damage(list, ctx, bomb, &kill_info()).unwrap();
+        // `placeMines` ends with `FXList::doFXObj(m_genFX, obj)`.
+        let bomb_id = list.objects[bomb].id;
+        let laid: Vec<_> = list
+            .fx_events
+            .iter()
+            .filter_map(|e| match e {
+                iron_dunes_logic::fx_events::FxEvent::Fx {
+                    cause: iron_dunes_logic::fx_events::FxCause::MinefieldGenerated,
+                    primary,
+                    ..
+                } => Some(*primary),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            laid,
+            vec![Some(bomb_id)],
+            "the field's GenerationFX, once, on the bomb"
+        );
 
         let mine_template = ctx.things.find_index(b"TestMine").expect("the mine");
         let mines: Vec<usize> = list

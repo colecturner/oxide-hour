@@ -260,6 +260,7 @@ pub fn recorded_sounds(
             | FxEvent::HeldSoundStop { .. }
             | FxEvent::MiscSound { .. }
             | FxEvent::MiscSoundAt { .. }
+            | FxEvent::PathfindingFailover { .. }
             | FxEvent::StealthRevealed { .. }
             | FxEvent::SuperweaponLaunched { .. }
             | FxEvent::DetectorPing { .. }

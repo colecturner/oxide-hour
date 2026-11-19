@@ -526,8 +526,7 @@ struct SuperweaponSeen {
     launched: bool,
     /// Its ignition (`m_isArmed`).
     armed: bool,
-    /// `NeutronMissileSlowDeathBehavior`'s activation and its scorch.
-    blast: bool,
+    /// `NeutronMissileSlowDeathBehavior`'s scorch.
     blast_scorch: bool,
     /// `MissileLauncherBuildingUpdate`'s door state when last seen.
     door: Option<DoorState>,
@@ -2392,9 +2391,9 @@ impl Tracer {
 /// - `NeutronMissileUpdate::doLaunch`: `LaunchFX` on the object the first
 ///   pass, then `IgnitionFX` and the firing weapon's `ProjectileExhaust`
 ///   (for the launcher's veterancy) attached as it arms;
-/// - `NeutronMissileSlowDeathBehavior::update`: its `FXList` at the ground
-///   under the missile as the blasts start counting, and `doBlast`'s one
-///   `SCORCH_1` of `ScorchMarkSize` at the missile once a blast hurts;
+/// - `NeutronMissileSlowDeathBehavior`: `doBlast`'s one `SCORCH_1` of
+///   `ScorchMarkSize` at the missile once a blast hurts (its activation's
+///   `FXList` is the logic's [`FxEvent::Fx`]);
 /// - `MissileLauncherBuildingUpdate::switchToState`: each door state's FX
 ///   at the building;
 /// - `JetSlowDeathBehavior`: `FXInitialDeath` as the slow death begins,
@@ -2444,15 +2443,8 @@ fn superweapon_effects(
                 }
             }
             (ModuleState::SlowDeath(s), ModuleData::NeutronMissileSlowDeath(d)) => {
+                // The activation's `FXList` is the logic's event.
                 let n = &s.neutron_missile;
-                if n.activation_frame != 0 && !seen.blast {
-                    seen.blast = true;
-                    let [x, y, _] = o.position;
-                    let ground = ctx.terrain.map_or(0.0, |t| t.ground_height(x, y));
-                    if d.fx_list.is_some() {
-                        queued.push((d.fx_list, [x, y, ground], None, None, None));
-                    }
-                }
                 if n.scorch_placed && !seen.blast_scorch {
                     seen.blast_scorch = true;
                     scorches.add(o.position, d.scorch_size, 0);

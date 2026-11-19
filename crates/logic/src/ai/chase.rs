@@ -79,6 +79,17 @@ fn guard_retaliating(list: &ObjectList, object: usize, module: usize) -> bool {
         .is_some_and(|machine| matches!(&machine.state, AiStateId::Guard(state) if state.retaliate))
 }
 
+/// `Thing::isAboveTerrain`: the height above its layer is positive. A
+/// degenerate bridge plane falls back to the ground, as
+/// [`is_significantly_above_terrain`] does.
+pub fn is_above_terrain(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> bool {
+    let height = crate::ai::height_above_terrain(list, ctx, object).unwrap_or_else(|_| {
+        let [x, y, z] = list.objects[object].position;
+        z - ground_height(ctx.terrain, x, y)
+    });
+    height > 0.0
+}
+
 /// `Thing::isSignificantlyAboveTerrain`.
 pub fn is_significantly_above_terrain(
     list: &ObjectList,

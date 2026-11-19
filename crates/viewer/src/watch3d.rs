@@ -1093,6 +1093,8 @@ fn run_logic(
     };
     let mut looks = crate::stealth_look::StealthLooks::new();
     let mut trees = crate::trees::Trees::new();
+    // The debris draws' `FXFinal`s, played with the trees' lists.
+    let mut debris = crate::debris::DebrisDraws::new();
     let mut textures = VisualTextures::default();
     let mut spare = DrawnFrame::default();
     let flare = library.texture(&mut fs, b"EXLnzFlar2.tga");
@@ -1262,6 +1264,14 @@ fn run_logic(
         // The logic's calls toward the tree buffer (`unitMoved`), and the
         // lists the buffer played: their sounds are this frame's.
         trees.observe(list, ctx, &mut fs, &mut library);
+        debris.draw(
+            list,
+            ctx,
+            &mut fs,
+            &mut library,
+            effects.view_region,
+            &mut trees.fx,
+        );
         // The trucks' powerslide sounds from the last draw.
         let truck_sounds = std::mem::take(&mut effects.truck_sounds);
         if let Some(audio) = &mut audio {
@@ -2256,6 +2266,7 @@ pub(crate) struct PlayScene {
     fog: crate::fog::Fog,
     looks: crate::stealth_look::StealthLooks,
     trees: crate::trees::Trees,
+    debris: crate::debris::DebrisDraws,
     /// The tree buffer's lists played since the audio last took them.
     tree_sounds: Vec<(u32, [f32; 3])>,
 }
@@ -2278,6 +2289,7 @@ impl PlayScene {
             fog: crate::fog::Fog::new(),
             looks: crate::stealth_look::StealthLooks::new(),
             trees: crate::trees::Trees::new(),
+            debris: crate::debris::DebrisDraws::new(),
             tree_sounds: Vec::new(),
         }
     }
@@ -2363,6 +2375,14 @@ impl PlayScene {
             .obscured
             .clone_from(&self.fog.obscured);
         self.trees.observe(list, ctx, fs, library);
+        self.debris.draw(
+            list,
+            ctx,
+            fs,
+            library,
+            self.effects.view_region,
+            &mut self.trees.fx,
+        );
         self.tree_sounds.extend_from_slice(&self.trees.fx);
         self.effects.client_fx.append(&mut self.trees.fx);
         self.effects.update(list, ctx, fs, library, &self.animator);

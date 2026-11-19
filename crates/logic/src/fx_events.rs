@@ -52,6 +52,12 @@ pub enum FxCause {
     /// `CrateCollide::onCollide`'s `ExecuteFX` on the picker, once the crate
     /// was used up.
     CrateExecute,
+    /// `GenerateMinefieldBehavior::placeMines`' `GenerationFX` on the
+    /// object, after its mines are placed.
+    MinefieldGenerated,
+    /// `NeutronMissileSlowDeathBehavior::update`'s `FXList` on the ground
+    /// below the missile, as the slow death activates.
+    NeutronMissileActivation,
 }
 
 /// The sounds a logic module holds a handle to.
@@ -266,6 +272,10 @@ pub enum FxEvent {
         position: Option<[f32; 3]>,
         player: Option<usize>,
     },
+    /// Community `Pathfinder::forceCleanCells`' `TheInGameUI->message`:
+    /// the switch to the crash-fixed pathfinding at `frame`, shown to
+    /// every player.
+    PathfindingFailover { frame: u32 },
     /// `addAudioEvent` of `event` following `object`, made only when
     /// `object.isLocallyControlled()`: heard only by a local player who is
     /// `controller`.

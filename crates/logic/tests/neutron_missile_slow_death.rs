@@ -88,6 +88,11 @@ Object TestToppleTarget
   GeometryMajorRadius = 5
   GeometryHeight = 10
 End
+FXList TestNukeGround
+  Sound
+    Name = TestNukeSound
+  End
+End
 Object TestNeutronMissile
   KindOf = PROJECTILE
   Body = ActiveBody ModuleTag_Body
@@ -97,6 +102,7 @@ Object TestNeutronMissile
   Behavior = NeutronMissileSlowDeathBehavior ModuleTag_Death
     DestructionDelay = 3501
     ScorchMarkSize = 320
+    FXList = TestNukeGround
 ",
     );
     for i in 0..6 {
@@ -389,6 +395,33 @@ fn six_blasts_damage_and_the_missile_is_destroyed_at_the_destruction_delay() {
         assert_eq!(health(&list.objects[target]), initial_health - total_damage);
         assert_eq!(total_damage, 5000.0);
         assert!(list.find(missile_id).is_none());
+    });
+}
+
+#[test]
+fn the_activation_plays_its_fx_list_once_on_the_ground_below_the_missile() {
+    with_game(None, |list, ctx| {
+        let missile = spawn(list, ctx, b"TestNeutronMissile", [100.0, 100.0, 40.0]);
+        ctx.frame = 1;
+        attempt_damage(list, ctx, missile, &lethal()).unwrap();
+        let mut played = Vec::new();
+        for _ in 0..5 {
+            update_objects(list, ctx).expect("the neutron missile update is ported");
+            for e in list.fx_events.iter() {
+                if let iron_dunes_logic::fx_events::FxEvent::Fx {
+                    cause: iron_dunes_logic::fx_events::FxCause::NeutronMissileActivation,
+                    position,
+                    primary,
+                    ..
+                } = e
+                {
+                    played.push((*position, *primary));
+                }
+            }
+        }
+        // `doFXPos` at the missile's x, y and the ground's height (the
+        // test map is flat at 0), with no object.
+        assert_eq!(played, vec![([100.0, 100.0, 0.0], None)]);
     });
 }
 

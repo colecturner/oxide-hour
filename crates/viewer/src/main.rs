@@ -15,6 +15,7 @@ mod controlbar;
 mod crash;
 mod credits;
 mod cursor;
+mod debris;
 mod decals;
 mod diplomacy;
 mod effects;

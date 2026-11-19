@@ -1209,6 +1209,8 @@ fn announce_pathfinding_failover(list: &mut ObjectList, frame: u32) {
     eprintln!(
         "A pathfinding crash was prevented at frame {frame}, now switching to the crash fixed pathfinding."
     );
+    list.fx_events
+        .push(crate::fx_events::FxEvent::PathfindingFailover { frame });
     list.fx_events.push(crate::fx_events::FxEvent::MiscSoundAt {
         field: "AllCheerSound",
         position: None,

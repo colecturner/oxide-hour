@@ -104,7 +104,7 @@ pub struct Play {
 
 impl Play {
     /// `Is_Animation_Complete`.
-    fn complete(&self) -> bool {
+    pub(crate) fn complete(&self) -> bool {
         match self.mode {
             ANIM_MODE_ONCE => self.frame == self.frames as f32 - 1.0,
             ANIM_MODE_ONCE_BACKWARDS => self.frame == 0.0,

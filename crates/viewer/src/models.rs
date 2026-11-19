@@ -1761,6 +1761,42 @@ impl ModelLibrary {
         &self.animations[id as usize]
     }
 
+    /// `Create_Render_Obj` of `name`: whether it makes an HLod (rather
+    /// than a mesh or a box), or `None` when it makes nothing.
+    pub(crate) fn render_object_is_hlod(
+        &mut self,
+        fs: &mut FileSystem,
+        name: &[u8],
+    ) -> Option<bool> {
+        let key = upper(name);
+        let known = |l: &Self| {
+            l.hlods.contains_key(&key) || l.meshes.contains_key(&key) || l.boxes.contains_key(&key)
+        };
+        if !known(self) {
+            let stem = name.split(|&b| b == b'.').next().unwrap_or(name);
+            self.load_file(fs, stem);
+        }
+        if self.hlods.contains_key(&key) {
+            Some(true)
+        } else {
+            known(self).then_some(false)
+        }
+    }
+
+    /// A test animation of `frames` frames at `frame_rate`; its id.
+    #[cfg(test)]
+    pub(crate) fn add_test_animation(&mut self, frames: u32, frame_rate: f32) -> u32 {
+        self.animations.push(Animation {
+            name: Vec::new(),
+            hierarchy_name: Vec::new(),
+            num_frames: frames,
+            frame_rate,
+            raw: true,
+            pivots: Vec::new(),
+        });
+        self.animations.len() as u32 - 1
+    }
+
     fn model(&mut self, fs: &mut FileSystem, choice: &DrawChoice) -> Option<u32> {
         let mut key = upper(&choice.model_name);
         for (name, hide) in &choice.hide_show {

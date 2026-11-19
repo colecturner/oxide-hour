@@ -464,6 +464,10 @@ struct Snapshot {
     /// finished this frame, for `DOZER:ConstructionComplete` and the
     /// radar's `RADAR_EVENT_CONSTRUCTION`.
     built: Vec<(String, [f32; 2])>,
+    /// The structures any player finished this frame
+    /// (`Player::onStructureConstructionComplete`, which marks the control
+    /// bar dirty whoever's they are).
+    constructions_completed: u32,
     /// The human's message-line messages this frame, in order: finished
     /// upgrades (`ProductionUpdate`'s `UPGRADE:UpgradeComplete`) and the
     /// radar's attack notes (`Radar::tryUnderAttackEvent`).
@@ -1787,6 +1791,7 @@ fn snapshot(
     // locally controlled dozer is told (`TheInGameUI->message`).
     let mut built = Vec::new();
     let mut building = HashSet::new();
+    let mut constructions_completed = 0;
     for &i in &list.registered {
         let o = &list.objects[i];
         if o.status & OBJECT_STATUS_DESTROYED != 0 {
@@ -1794,7 +1799,12 @@ fn snapshot(
         }
         if o.status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0 {
             building.insert(o.id);
-        } else if loaders.building.contains(&o.id)
+            continue;
+        }
+        if loaders.building.contains(&o.id) {
+            constructions_completed += 1;
+        }
+        if loaders.building.contains(&o.id)
             && list
                 .find(o.builder)
                 .is_some_and(|d| owner(ctx, &list.objects[d]) == frame.human)
@@ -1876,6 +1886,7 @@ fn snapshot(
         laser: loaders.scene.laser_spot(),
         generals,
         built,
+        constructions_completed,
         messages: Vec::new(),
         diplomacy: diplomacy_rows(ctx, names, &loaders.slots, &loaders.text),
         events: Vec::new(),
@@ -2301,6 +2312,7 @@ fn publish(shared: &Shared, loaders: &mut Loaders, mut shot: Snapshot) {
         shot.camera = shot.camera.or(old.camera);
         old.built.append(&mut shot.built);
         shot.built = old.built;
+        shot.constructions_completed += old.constructions_completed;
         old.messages.append(&mut shot.messages);
         shot.messages = old.messages;
         old.radar.append(&mut shot.radar);
@@ -3488,6 +3500,24 @@ const MESSAGE_DELAY_MS: u32 = 75_000;
 
 /// `MAX_UI_MESSAGES`.
 const MAX_UI_MESSAGES: usize = 6;
+/// Community `Pathfinder::forceCleanCells`' label and the text it
+/// substitutes when the game text has none.
+const PATHFINDING_FAILOVER_LABEL: &str = "GUI:PathfindingCrashPrevented";
+const PATHFINDING_FAILOVER_TEXT: &str =
+    "A pathfinding crash was prevented at frame %u, now switching to the crash fixed pathfinding.";
+
+/// `FETCH_OR_SUBSTITUTE_FORMAT` of the failover's label, its `%u` the
+/// frame.
+fn failover_message(text: Option<&GameText>, frame: u32) -> String {
+    let format = text
+        .map(|t| t.fetch(PATHFINDING_FAILOVER_LABEL.as_bytes()))
+        .filter(|(_, found)| *found)
+        .map_or_else(
+            || PATHFINDING_FAILOVER_TEXT.to_owned(),
+            |(text, _)| String::from_utf16_lossy(&text),
+        );
+    format.replacen("%u", &frame.to_string(), 1)
+}
 
 /// A message's alpha `age` frames on (`InGameUI::update`): the timeout is
 /// `MessageDelayMS / LOGICFRAMES_PER_SECOND / 1000` in integers, 2 frames
@@ -4044,6 +4074,9 @@ struct App {
     tooltip_clock: Instant,
     /// What the bar showed last frame, standing for `markUIDirty`.
     tooltip_ui: u64,
+    /// The logic's own `markUIDirty` calls seen so far (any player's
+    /// finished structure).
+    ui_marks: u32,
     /// The game's `TheTransitionHandler` (from the control bar's load),
     /// for `ControlBarArrow`, and its 30-a-second clock.
     transitions: Option<crate::transitions::Handler>,
@@ -4467,7 +4500,7 @@ impl App {
         [w as f32, h.max(1) as f32]
     }
 
-    /// `InGameUI::message`: the label's string from the CSF, `%s` and
+    /// `InGameUI::message` of a label: the label's string from the CSF, `%s` and
     /// `%ls` filled in turn, as the newest line; the colours alternate
     /// (`MessageColor1`, `MessageColor2`).
     fn say(&mut self, label: &str, args: &[&str]) {
@@ -4485,6 +4518,11 @@ impl App {
                 text.replace_range(at..at + len, a);
             }
         }
+        self.say_text(text);
+    }
+
+    /// `InGameUI::message` of text already made: the newest line.
+    fn say_text(&mut self, text: String) {
         let (one, two) = ([1.0, 1.0, 1.0], [180.0 / 255.0, 180.0 / 255.0, 1.0]);
         let colour = match self.messages.first() {
             Some(m) if m.colour == one => two,
@@ -5352,16 +5390,19 @@ impl App {
 
     /// Whether the bar's contents changed since last frame, standing for
     /// `markUIDirty` (selection, rank, purchase points, the selected
-    /// object's command set and group, its upgrade cameos), so
-    /// `repopulateBuildTooltipLayout` runs.
+    /// object's command set and group, its upgrade cameos, and the logic's
+    /// own marks counted in `marks`), so `repopulateBuildTooltipLayout`
+    /// runs.
     fn tooltip_ui_dirty(
         last: &mut u64,
+        marks: u32,
         selected: &[ObjectId],
         bar: Option<&controlbar::Bar>,
         generals: Option<&generals::Generals>,
     ) -> bool {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
+        marks.hash(&mut h);
         selected.hash(&mut h);
         // `onPlayerRankChanged`, `onPlayerSciencePurchasePointsChanged`.
         generals.map(|g| (g.rank, g.points)).hash(&mut h);
@@ -7503,6 +7544,7 @@ impl App {
             let replay = *lock(&self.shared.replay_playback);
             let dirty = Self::tooltip_ui_dirty(
                 &mut self.tooltip_ui,
+                self.ui_marks,
                 &latest.selected,
                 Some(bar),
                 latest.generals.as_ref(),
@@ -7520,6 +7562,7 @@ impl App {
         } else {
             let dirty = Self::tooltip_ui_dirty(
                 &mut self.tooltip_ui,
+                self.ui_marks,
                 &latest.selected,
                 None,
                 latest.generals.as_ref(),
@@ -8404,6 +8447,9 @@ impl ApplicationHandler for App {
         if let Some(mut latest) = latest {
             let events = std::mem::take(&mut latest.events);
             let built = std::mem::take(&mut latest.built);
+            self.ui_marks = self
+                .ui_marks
+                .wrapping_add(std::mem::take(&mut latest.constructions_completed));
             let messages = std::mem::take(&mut latest.messages);
             let radar = std::mem::take(&mut latest.radar);
             let script = std::mem::take(&mut latest.script);
@@ -8426,6 +8472,13 @@ impl ApplicationHandler for App {
                         self.say("UPGRADE:UpgradeComplete", &[&name]);
                     }
                     crate::audio::eva::UiNote::Label(label) => self.say(label, &[]),
+                    // Community `Pathfinder::forceCleanCells`:
+                    // `FETCH_OR_SUBSTITUTE_FORMAT` of the label, with the
+                    // frame for its `%u`.
+                    crate::audio::eva::UiNote::PathfindingFailover(frame) => {
+                        let text = failover_message(self.text.as_ref(), frame);
+                        self.say_text(text);
+                    }
                 }
             }
             for (kind, at) in radar {
@@ -9302,6 +9355,7 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         tooltip_wait: controlbar::TooltipWait::default(),
         tooltip_clock: Instant::now(),
         tooltip_ui: 0,
+        ui_marks: 0,
         transitions: None,
         transition_clock: None,
         diplomacy: diplomacy::Ui::default(),
@@ -9560,5 +9614,16 @@ mod tactical_view_tests {
         // the screen's.
         let ndc = project(&vp, [500.0, 400.0, 20.0]).expect("on screen");
         assert!(((1.0 - ndc[1]) / 2.0 * h - 307.0).abs() < 0.05, "{ndc:?}");
+    }
+}
+
+#[cfg(test)]
+mod failover_message_tests {
+    #[test]
+    fn without_the_label_the_substitute_text_takes_the_frame() {
+        assert_eq!(
+            super::failover_message(None, 29129),
+            "A pathfinding crash was prevented at frame 29129, now switching to the crash fixed pathfinding."
+        );
     }
 }

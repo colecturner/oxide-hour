@@ -365,6 +365,24 @@ pub enum UiNote {
     Upgrade(Vec<u8>),
     /// A fixed label (`Radar::tryUnderAttackEvent`'s `RADAR:...`).
     Label(&'static str),
+    /// The community build's switch to its crash-fixed pathfinding at a
+    /// frame (`GUI:PathfindingCrashPrevented`).
+    PathfindingFailover(u32),
+}
+
+/// The community `Pathfinder::forceCleanCells` messages among a frame's
+/// events: every player is told.
+fn failover_notes<'a>(
+    events: impl Iterator<Item = &'a iron_dunes_logic::fx_events::FxEvent>,
+) -> Vec<UiNote> {
+    events
+        .filter_map(|e| match *e {
+            iron_dunes_logic::fx_events::FxEvent::PathfindingFailover { frame } => {
+                Some(UiNote::PathfindingFailover(frame))
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 /// `SpecialPowerModule::aboutToDoSpecialPower`'s EVA: a particle cannon,
@@ -635,6 +653,7 @@ impl Watch {
         self.objects = seen;
         self.stealth_revealed(list, ctx, local, eva, misc, &mut out);
         superweapon_launched(list, ctx, local, eva);
+        self.messages.extend(failover_notes(list.fx_events.iter()));
         out
     }
 
@@ -880,6 +899,21 @@ mod tests {
             ..local(false)
         };
         assert_eq!(eva.update(5, Some(china), false), Some(Vec::new()));
+    }
+
+    #[test]
+    fn a_pathfinding_failover_is_told_with_its_frame() {
+        use iron_dunes_logic::fx_events::FxEvent;
+        let events = [
+            FxEvent::MiscSoundAt {
+                field: "AllCheerSound",
+                position: None,
+                player: None,
+            },
+            FxEvent::PathfindingFailover { frame: 29129 },
+        ];
+        let notes = failover_notes(events.iter());
+        assert_eq!(notes, vec![UiNote::PathfindingFailover(29129)]);
     }
 
     #[test]

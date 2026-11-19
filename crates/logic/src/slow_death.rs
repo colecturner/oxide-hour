@@ -686,8 +686,19 @@ pub(crate) fn update_neutron_missile(
     let now = ctx.frame;
     let mut neutron = state.neutron_missile;
     if neutron.activation_frame == 0 {
-        // The ground FX is the client's.
         neutron.activation_frame = now;
+        // `FXList::doFXPos(m_fxList, &pos)` on the ground below the
+        // missile.
+        let [x, y, _] = list.objects[object].position;
+        let ground = crate::terrain::ground_height(ctx.terrain, x, y);
+        crate::fx_events::record_fx_pos(
+            list,
+            d.fx_list,
+            crate::fx_events::FxCause::NeutronMissileActivation,
+            [x, y, ground],
+            0.0,
+            0,
+        );
     }
     let since_activation = now.wrapping_sub(neutron.activation_frame);
     for (index, blast) in d.blast_info.iter().enumerate() {
