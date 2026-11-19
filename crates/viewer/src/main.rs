@@ -54,6 +54,7 @@ mod script_ui;
 mod select_rules;
 mod setup;
 mod shadow;
+mod snow;
 mod stealth_look;
 mod streak_line;
 mod superweapons;

@@ -298,6 +298,8 @@ struct PlayMap {
     shake: crate::view_fx::ShakeSettings,
     /// The map's roads, a decal per road type in drawing order.
     roads: Vec<crate::render3d::Decal>,
+    /// The map's snow or rain, if it has any.
+    snow: Option<crate::snow::Snow>,
 }
 
 /// One object as picking, the rings and the health bars see it.
@@ -860,6 +862,13 @@ fn build_map(
         water,
         standing_water,
         lights: play_lights(map, fs),
+        snow: {
+            let (base, weather) = crate::snow::load_settings(fs, Some(frame.map_name));
+            crate::snow::Snow::new(&base, &weather).map(|mut snow| {
+                snow.texture = library.texture(fs, &snow.texture_name().to_vec());
+                snow
+            })
+        },
         camera,
         start,
         ground: ctx
@@ -3820,6 +3829,9 @@ struct App {
     renderer: Option<Renderer>,
     hud: Option<Arc<Hud>>,
     camera: Option<Camera>,
+    /// The map's snow or rain, and the frame's particles with it added.
+    snow: Option<crate::snow::Snow>,
+    snow_sprites: Vec<crate::particles::Sprite>,
     defaults: [f32; 5],
     grid: HeightGrid,
     latest: Option<Snapshot>,
@@ -7984,6 +7996,7 @@ impl ApplicationHandler for App {
             self.shake = crate::view_fx::ViewShake::new(map.shake);
             self.grid = map.grid;
             self.extent = map.extent;
+            self.snow = map.snow;
             if let Some(hud) = &self.hud {
                 hud.add_texture(radar::TEXTURE, &map.radar);
             }
@@ -8030,6 +8043,7 @@ impl ApplicationHandler for App {
             // The view this frame is drawn with, for the logic thread's
             // client effects.
             *lock(&self.shared.view_region) = self.view().map(|v| v.axis_aligned_region());
+            let snow_view = self.snow.as_ref().and(self.view());
             // The ghost's models join the frame's while placing.
             let ghost = self
                 .placement_answer()
@@ -8071,7 +8085,23 @@ impl ApplicationHandler for App {
                     Instant::now(),
                 );
                 self.blended_last = false;
-                renderer.set_sprites(&drawn.sprites);
+                match (&self.snow, snow_view) {
+                    (Some(snow), Some(view)) => {
+                        // `W3DSnowManager::render`, after the particles.
+                        let tan_y = (view.hfov / 2.0).tan() / (view.width / view.height.max(1.0));
+                        self.snow_sprites.clear();
+                        self.snow_sprites.extend_from_slice(&drawn.sprites);
+                        snow.flakes(
+                            latest.frame,
+                            view.eye,
+                            view.height,
+                            tan_y,
+                            &mut self.snow_sprites,
+                        );
+                        renderer.set_sprites(&self.snow_sprites);
+                    }
+                    _ => renderer.set_sprites(&drawn.sprites),
+                }
                 renderer.set_ribbons(&drawn.ribbons);
                 renderer.set_decals(&drawn.decals, &drawn.streaks);
                 renderer.step_water();
@@ -8808,6 +8838,8 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         renderer: None,
         hud: None,
         camera: None,
+        snow: None,
+        snow_sprites: Vec::new(),
         defaults: [37.5, 0.0, 120.0, 310.0, 232.0],
         grid: HeightGrid::default(),
         latest: None,

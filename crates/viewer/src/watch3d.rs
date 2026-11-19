@@ -113,6 +113,8 @@ struct MapData {
     anims: Arc<crate::anim2d::Library>,
     veterancy: [Option<crate::icons::Icon>; 3],
     hud_textures: Vec<(u32, crate::hud::HudTexture)>,
+    /// The map's snow or rain, if it has any.
+    snow: Option<crate::snow::Snow>,
 }
 
 struct Control {
@@ -631,6 +633,17 @@ fn water_triangles(map: &WorldHeightMap, ctx: &NewObjectContext<'_>) -> Vec<[f32
     out
 }
 
+/// `IRON_DUNES_DRAWN_DUMP=FRAME`: the logic frame whose drawn objects
+/// are listed on stderr ("Drawn F id template x y z models N opacity O").
+fn drawn_dump_frame() -> Option<u32> {
+    static FRAME: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+    *FRAME.get_or_init(|| {
+        std::env::var("IRON_DUNES_DRAWN_DUMP")
+            .ok()
+            .and_then(|v| v.parse().ok())
+    })
+}
+
 fn kind_bit(name: &str) -> u128 {
     1 << KIND_OF_NAMES
         .iter()
@@ -895,6 +908,20 @@ fn drawables(
                 m.heat = heat;
                 m.heat_only = heat_only;
             }
+            if drawn_dump_frame() == Some(ctx.frame) {
+                let p = object.position;
+                eprintln!(
+                    "Drawn {} {} {} {:.1} {:.1} {:.1} models {} opacity {}",
+                    ctx.frame,
+                    object.id,
+                    String::from_utf8_lossy(&template.name),
+                    p[0],
+                    p[1],
+                    p[2],
+                    models.len() - first,
+                    opacity
+                );
+            }
             owners.resize(models.len(), index);
             continue;
         }
@@ -971,6 +998,17 @@ fn run_logic(
         fs.set_user_data_root(root.clone());
     }
     let (camera, client) = camera_defaults(&mut fs);
+    // The replay's map, for its map.ini's weather.
+    let real_map = std::fs::read(&args.replay)
+        .ok()
+        .and_then(|bytes| iron_dunes_formats::replay::parse_replay_header(&bytes).ok())
+        .and_then(|header| header.game_info)
+        .and_then(|info| {
+            iron_dunes_formats::vfs::portable_map_path_to_real_map_path(
+                &info.map,
+                iron_dunes_formats::vfs::USER_MAP_DIR,
+            )
+        });
     let mut audio = crate::audio::start_for_watch(&paths, args.audio, args.audio_wav.clone());
     eprintln!(
         "camera: pitch {} yaw {} height {}..{}",
@@ -1146,6 +1184,13 @@ fn run_logic(
                 // screen's height while the control bar shows.
                 view_height: if args.retail_view { 0.8 } else { 1.0 },
                 lights: object_lights(map, &client.infantry_light_scale),
+                snow: {
+                    let (base, map) = crate::snow::load_settings(&mut fs, real_map.as_deref());
+                    crate::snow::Snow::new(&base, &map).map(|mut snow| {
+                        snow.texture = library.texture(&mut fs, &snow.texture_name().to_vec());
+                        snow
+                    })
+                },
                 roads,
                 anims: anims.clone(),
                 veterancy: veterancy.clone(),
@@ -1455,6 +1500,19 @@ impl Camera {
         mul(&viewport, &mul(&proj, &view))
     }
 
+    /// The tactical view's viewport height in pixels for a `width` by
+    /// `height` window, and the tangent of its half vertical field of
+    /// view.
+    fn viewport_rows(&self, width: u32, height: u32) -> (f32, f32) {
+        let window = height.max(1) as f32;
+        let rows = if self.view_height < 1.0 {
+            (window * self.view_height).floor().max(1.0)
+        } else {
+            window
+        };
+        (rows, 25f32.to_radians().tan() / (width as f32 / rows))
+    }
+
     /// `W3DView::getAxisAlignedViewRegion` for a `width` by `height`
     /// window: the box around the points the tactical view's four
     /// corners look at on the plane z = 0
@@ -1533,6 +1591,9 @@ struct App {
     labels: Vec<WorldLabel>,
     marks: Vec<IconMark>,
     icon_art: IconArt,
+    snow: Option<crate::snow::Snow>,
+    /// The frame's particles with the snow added.
+    sprites: Vec<Sprite>,
 }
 
 /// The keys that move the camera while held.
@@ -1812,12 +1873,33 @@ impl ApplicationHandler for App {
             }
             self.icon_art.library = map.anims;
             self.icon_art.veterancy = map.veterancy;
+            self.snow = map.snow;
         }
         let mut changed = false;
         if let (Some(mut drawn), Some(renderer)) = (latest, &mut self.renderer) {
             renderer.set_boxes(&drawn.boxes);
             renderer.set_models(&drawn.models, &drawn.palette);
-            renderer.set_sprites(&drawn.sprites);
+            match (&self.snow, &self.camera) {
+                (Some(snow), Some(camera)) => {
+                    // `W3DSnowManager::render`, after the particles.
+                    self.sprites.clear();
+                    self.sprites.extend_from_slice(&drawn.sprites);
+                    let [w, h] = self.window.as_ref().map_or([1024, 768], |w| {
+                        let s = w.inner_size();
+                        [s.width, s.height]
+                    });
+                    let (rows, tan_y) = camera.viewport_rows(w, h);
+                    snow.flakes(
+                        drawn.frame,
+                        camera.eye(camera.ground),
+                        rows,
+                        tan_y,
+                        &mut self.sprites,
+                    );
+                    renderer.set_sprites(&self.sprites);
+                }
+                _ => renderer.set_sprites(&drawn.sprites),
+            }
             renderer.set_ribbons(&drawn.ribbons);
             renderer.set_decals(&drawn.decals, &drawn.streaks);
             renderer.set_shadows(&drawn.casters);
@@ -1988,6 +2070,8 @@ pub fn watch3d(args: Watch3dArgs) -> io::Result<()> {
         labels: Vec::new(),
         marks: Vec::new(),
         icon_art: IconArt::default(),
+        snow: None,
+        sprites: Vec::new(),
         recorder: record.map(Recorder::new),
     };
     event_loop.run_app(&mut app).map_err(other)?;
