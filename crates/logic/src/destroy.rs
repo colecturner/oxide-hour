@@ -242,7 +242,14 @@ pub fn process_destroy_list(
         list.leave_ai_group(object);
         let o = &mut list.objects[object];
         o.id = INVALID_ID;
-        o.modules.clear();
+        // `delete obj`: the slot stays (index order is iteration order),
+        // but what the object owned goes back to the allocator. A cleared
+        // vector would keep its buffer for the rest of the game, and a
+        // long game deletes hundreds of thousands of projectiles, decals
+        // and debris (memory grew without bound in a 66-minute 8-player
+        // ShockWave game).
+        o.modules = Vec::new();
+        o.debris = None;
         o.ai_modules = crate::object::AiModules::None;
         o.disabled_mask = 0;
         list.note_slot_emptied(object);

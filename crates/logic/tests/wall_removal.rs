@@ -371,6 +371,9 @@ fn destroying_a_wall_piece_through_destroy_object_drops_its_walker() {
             // The piece itself is gone and its layer's cells stay, all
             // impassable with no pieces left.
             assert!(!list.is_live(piece));
+            // Its empty slot holds no module buffer: a long game deletes
+            // hundreds of thousands of objects.
+            assert_eq!(list.objects[walker].modules.capacity(), 0);
             let layer = &list.pathfinder.layers[LAYER_WALL as usize];
             assert!(layer.size[0] > 0);
             assert!(layer.cells.iter().all(|c| c.kind != CellType::Clear));
