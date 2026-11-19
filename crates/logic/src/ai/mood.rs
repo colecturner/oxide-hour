@@ -1271,21 +1271,24 @@ fn estimate_weapon_template_damage(
         let burned = DEATH_NAMES[weapon.death_type] == "BURNED";
         return Ok(if burned { 1.0 } else { 0.0 });
     }
-    let riders = contained(list, ctx, victim);
-    if kind_of!(thing, "STRUCTURE")
-        && damage == "SNIPER"
-        && riders.as_ref().is_some_and(|riders| riders.is_empty())
-    {
-        return Ok(0.0);
-    }
-    if (damage == "SURRENDER" || weapon.allow_attack_garrisoned_bldgs)
-        && riders.as_ref().is_some_and(|riders| !riders.is_empty())
-        && is_garrisonable(list, ctx, victim)
-        && !is_immune_to_clear_building_attacks(list, ctx, victim)
-    {
-        // A nonzero value so surrender and clear-building weapons can
-        // target an occupied garrison, however little they would do.
-        return Ok(1.0);
+    // The victim's riders matter only to these two tests, so the contain
+    // module is looked up only when one of them can pass.
+    let structure_sniper = kind_of!(thing, "STRUCTURE") && damage == "SNIPER";
+    let clears_garrisons = damage == "SURRENDER" || weapon.allow_attack_garrisoned_bldgs;
+    if structure_sniper || clears_garrisons {
+        let riders = contained(list, ctx, victim);
+        if structure_sniper && riders.is_some_and(|riders| riders.is_empty()) {
+            return Ok(0.0);
+        }
+        if clears_garrisons
+            && riders.is_some_and(|riders| !riders.is_empty())
+            && is_garrisonable(list, ctx, victim)
+            && !is_immune_to_clear_building_attacks(list, ctx, victim)
+        {
+            // A nonzero value so surrender and clear-building weapons can
+            // target an occupied garrison, however little they would do.
+            return Ok(1.0);
+        }
     }
     if damage == "DISARM" {
         let target =
