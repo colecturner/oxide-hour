@@ -16,8 +16,8 @@ use super::layer::LAYER_INVALID;
 use super::path::Path;
 use super::zone::ZONE_BLOCK_SIZE;
 use super::{
-    ai_module, radius_and_center, valid_surfaces_for_cell_type, CellFlags, CellType, PathfindCell,
-    Pathfinder, INV_PATHFIND_CELL_SIZE_F, PATHFIND_CELL_SIZE_F,
+    ai_module, radius_and_center, valid_surfaces_for_cell_type, CellFlags, CellType, Link,
+    PathfindCell, Pathfinder, INV_PATHFIND_CELL_SIZE_F, PATHFIND_CELL_SIZE_F,
 };
 use crate::ai::attack::{
     attack_distance_to_position, goal_pos_within_attack_range_to_position,
@@ -277,9 +277,9 @@ impl Pathfinder {
     fn start_pathfind(&mut self, at: usize, goal: Option<usize>) {
         let total = goal.map_or(0, |goal| self.cost_to_goal(at, goal));
         let info = self.info_mut(at);
-        info.next_open = None;
-        info.prev_open = None;
-        info.path_parent = None;
+        info.next_open = Link::NONE;
+        info.prev_open = Link::NONE;
+        info.path_parent = Link::NONE;
         info.cost_so_far = 0;
         info.total_cost = total as u16;
         info.open = true;
@@ -300,20 +300,20 @@ impl Pathfinder {
         #[cfg(debug_assertions)]
         assert_eq!(after, self.walk_open_list(cost), "the open list's runs");
         let next = match after {
-            Some(last) => self.info(last).next_open,
+            Some(last) => self.info(last).next_open.get(),
             None => self.open_list,
         };
         match after {
-            Some(last) => self.info_mut(last).next_open = Some(at),
+            Some(last) => self.info_mut(last).next_open = Link::to(at),
             None => self.open_list = Some(at),
         }
         if let Some(next) = next {
-            self.info_mut(next).prev_open = Some(at);
+            self.info_mut(next).prev_open = Link::to(at);
         }
         self.open_runs.insert(at, cost);
         let info = self.info_mut(at);
-        info.prev_open = after;
-        info.next_open = next;
+        info.prev_open = Link::from(after);
+        info.next_open = Link::from(next);
         info.open = true;
         info.closed = false;
     }
@@ -328,7 +328,7 @@ impl Pathfinder {
                 break;
             }
             last = Some(ci);
-            c = self.info(ci).next_open;
+            c = self.info(ci).next_open.get();
         }
         last
     }
@@ -344,26 +344,26 @@ impl Pathfinder {
 
     /// Unlinks a cell from the open or closed list, returning the list.
     fn unlink(&mut self, at: usize, list: Option<usize>) -> Option<usize> {
-        let (prev, next) = (self.info(at).prev_open, self.info(at).next_open);
+        let (prev, next) = (self.info(at).prev_open.get(), self.info(at).next_open.get());
         if let Some(n) = next {
-            self.info_mut(n).prev_open = prev;
+            self.info_mut(n).prev_open = Link::from(prev);
         }
         let list = match prev {
             Some(p) => {
-                self.info_mut(p).next_open = next;
+                self.info_mut(p).next_open = Link::from(next);
                 list
             }
             None => next,
         };
         let info = self.info_mut(at);
-        info.next_open = None;
-        info.prev_open = None;
+        info.next_open = Link::NONE;
+        info.prev_open = Link::NONE;
         list
     }
 
     /// `removeFromOpenList`.
     fn remove_from_open_list(&mut self, at: usize) {
-        let prev = self.info(at).prev_open;
+        let prev = self.info(at).prev_open.get();
         self.open_runs.remove(at, prev);
         self.open_list = self.unlink(at, self.open_list);
         self.info_mut(at).open = false;
@@ -383,10 +383,10 @@ impl Pathfinder {
         let list = self.closed_list;
         let info = self.info_mut(at);
         info.closed = true;
-        info.prev_open = None;
-        info.next_open = list;
+        info.prev_open = Link::NONE;
+        info.next_open = Link::from(list);
         if let Some(head) = list {
-            self.info_mut(head).prev_open = Some(at);
+            self.info_mut(head).prev_open = Link::to(at);
         }
         self.closed_list = Some(at);
     }
@@ -398,9 +398,9 @@ impl Pathfinder {
         while let Some(at) = list {
             count += 1;
             let info = self.info_mut(at);
-            list = info.next_open;
-            info.next_open = None;
-            info.prev_open = None;
+            list = info.next_open.get();
+            info.next_open = Link::NONE;
+            info.prev_open = Link::NONE;
             info.open = false;
             info.closed = false;
             self.release(at);
@@ -458,7 +458,7 @@ impl Pathfinder {
             cost += COST_DIAGONAL;
         }
         let mut turns = 0;
-        if let Some(prev) = self.info(parent).path_parent {
+        if let Some(prev) = self.info(parent).path_parent.get() {
             let [qx, qy] = self.xy(prev);
             let dir = [qx - px, qy - py];
             if dir != prev_dir {
@@ -477,7 +477,7 @@ impl Pathfinder {
 
     /// `setParentCell` and `setParentCellHierarchical`.
     fn set_parent(&mut self, at: usize, parent: usize) {
-        self.info_mut(at).path_parent = Some(parent);
+        self.info_mut(at).path_parent = Link::to(parent);
     }
 }
 
@@ -2099,13 +2099,13 @@ fn strip_blocked_end(
         } else {
             use_large_radius = false;
         }
-        cur = pf.c(at).info.and_then(|i| i.path_parent);
+        cur = pf.c(at).info.and_then(|i| i.path_parent.get());
     }
     last_blocked.map_or(parent, |blocked| {
         list.pathfinder
             .c(blocked)
             .info
-            .and_then(|i| i.path_parent)
+            .and_then(|i| i.path_parent.get())
             .unwrap_or(blocked)
     })
 }
@@ -2511,9 +2511,14 @@ fn prepend_cells(
     center: bool,
 ) -> io::Result<()> {
     let pf = &list.pathfinder;
-    let goal_null = pf.c(goal).info.and_then(|i| i.path_parent).is_none();
+    let goal_null = pf.c(goal).info.and_then(|i| i.path_parent.get()).is_none();
     let (mut cell, mut prev): (usize, Option<usize>) = (goal, None);
-    while let Some(parent) = list.pathfinder.c(cell).info.and_then(|i| i.path_parent) {
+    while let Some(parent) = list
+        .pathfinder
+        .c(cell)
+        .info
+        .and_then(|i| i.path_parent.get())
+    {
         let pf = &mut list.pathfinder;
         let [x, y] = pf.xy(cell);
         let layer = pf.layer_of(cell);
@@ -2551,7 +2556,7 @@ fn prepend_cells(
             path.blocked_by_ally = true;
         }
         if let Some(p) = prev {
-            pf.info_mut(p).path_parent = None;
+            pf.info_mut(p).path_parent = Link::NONE;
         }
         prev = Some(cell);
         cell = parent;
@@ -3183,7 +3188,7 @@ fn build_actual_path(
     blocked: bool,
 ) -> io::Result<Path> {
     let pf = &list.pathfinder;
-    if let Some(parent) = pf.c(goal).info.and_then(|i| i.path_parent) {
+    if let Some(parent) = pf.c(goal).info.and_then(|i| i.path_parent.get()) {
         if pf.c(goal).pinched && !pf.c(parent).pinched {
             goal = parent;
         }
@@ -4341,7 +4346,7 @@ End
                     pf.release(cell);
                     let info = pf.c(cell).info.expect("a listed cell keeps its info");
                     assert_eq!((info.open, info.closed), (on_open, !on_open));
-                    at = info.next_open;
+                    at = info.next_open.get();
                 }
             }
             assert_eq!(pf.infos_in_use, full, "no listed info is given back");

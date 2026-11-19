@@ -66,6 +66,63 @@ pub enum CellType {
     Impassable = 6,
 }
 
+/// A cell link of [`CellInfo`]'s lists and path: the linked cell's index,
+/// or none. Port-only representation of an `Option<usize>` in four bytes
+/// (a saved index is 32 bits anyway), which keeps the map's cells smaller
+/// for the searches that walk them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Link(u32);
+
+impl Default for Link {
+    fn default() -> Self {
+        Self::NONE
+    }
+}
+
+impl Link {
+    pub const NONE: Self = Self(u32::MAX);
+
+    /// A map has far fewer cells than 32 bits count.
+    #[inline]
+    pub fn to(at: usize) -> Self {
+        debug_assert!(at < u32::MAX as usize, "cell index {at}");
+        Self(at as u32)
+    }
+
+    #[inline]
+    pub fn get(self) -> Option<usize> {
+        (self.0 != u32::MAX).then_some(self.0 as usize)
+    }
+
+    #[inline]
+    pub fn is_some(self) -> bool {
+        self.0 != u32::MAX
+    }
+}
+
+impl From<Option<usize>> for Link {
+    #[inline]
+    fn from(at: Option<usize>) -> Self {
+        at.map_or(Self::NONE, Self::to)
+    }
+}
+
+/// Saved as the `Option<usize>` it stands for.
+impl crate::sx::Sx for Link {
+    fn sx(&mut self, x: &mut dyn iron_dunes_core::xfer::Xfer) -> std::io::Result<()> {
+        let mut at = self.get();
+        crate::sx::Sx::sx(&mut at, x)?;
+        *self = Self::from(at);
+        Ok(())
+    }
+}
+
+impl crate::sx::Blank for Link {
+    fn blank() -> Self {
+        Self::NONE
+    }
+}
+
 /// `PathfindCellInfo`: an obstacle's, the units' goals and positions,
 /// and a search's lists and costs. The lists and the path's parent link
 /// cells by their index in the map.
@@ -78,9 +135,9 @@ pub struct CellInfo {
     pub goal_unit: ObjectId,
     pub pos_unit: ObjectId,
     pub goal_aircraft: ObjectId,
-    pub next_open: Option<usize>,
-    pub prev_open: Option<usize>,
-    pub path_parent: Option<usize>,
+    pub next_open: Link,
+    pub prev_open: Link,
+    pub path_parent: Link,
     /// `m_costSoFar` and `m_totalCost` are `UnsignedShort`: a search's
     /// costs are summed wide but stored wrapped to 16 bits, so a cell
     /// past 65535 sorts to the front of the open list.
@@ -1873,4 +1930,42 @@ pub(crate) fn goal_position(
 
 fn unsupported(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::Unsupported, message.to_owned())
+}
+
+#[cfg(test)]
+mod link_tests {
+    use super::Link;
+    use crate::sx::Sx;
+    use iron_dunes_core::xfer::{XferLoad, XferSave};
+    use std::io::Cursor;
+
+    fn saved<T: Sx>(mut value: T) -> Vec<u8> {
+        let mut x = XferSave::new(Cursor::new(Vec::new()));
+        value.sx(&mut x).expect("saved");
+        x.into_inner().into_inner()
+    }
+
+    /// A link saves as the `Option<usize>` it stands for and loads back.
+    #[test]
+    fn a_link_saves_as_its_option_and_loads_back() {
+        for at in [
+            None,
+            Some(0),
+            Some(1),
+            Some(123_456),
+            Some(u32::MAX as usize - 1),
+        ] {
+            let link = Link::from(at);
+            assert_eq!(link.get(), at);
+            assert_eq!(link.is_some(), at.is_some());
+            let bytes = saved(link);
+            assert_eq!(bytes, saved(at));
+            let mut loaded = Link::NONE;
+            loaded
+                .sx(&mut XferLoad::new(Cursor::new(bytes)))
+                .expect("loaded");
+            assert_eq!(loaded, link);
+        }
+        assert_eq!(std::mem::size_of::<Link>(), 4);
+    }
 }
