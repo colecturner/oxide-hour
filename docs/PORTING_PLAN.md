@@ -1209,6 +1209,16 @@ the 10 corpus replays are unchanged, the matrix has 62 runs without a stop plus
 the known Hovercraft map error. The crafted sweep (184 replays) differs from c124
 only in sw21craft f3 (34028 -> match).
 
+c126 (KAIJU4; note 504, Stage 3): Tectonyx, the port-only secret unit, breathes
+for three seconds in three widening stages (pulse, surge, finale) that chain
+through the historic-damage bonus into the mini nuke, rises out of the ground
+before it can act (91 held frames, with retail's dirt and rubble effects), and
+keeps fighting with Rangers beside the tanks (its breath is now the primary
+weapon). Its content is version 2, so its LAN capability moves from bit 4 to
+bit 5 and bit 4 stays unused. Gate: 3,511 release tests pass, the 10 corpus
+replays are unchanged, the matrix has 62 runs without a stop plus the known
+Hovercraft map error. The crafted sweep (184 replays) is identical to c125.
+
 ## Dependency replacement inventory
 
 EA's README identifies missing historical SDKs, including DirectX, Miles, Bink,
