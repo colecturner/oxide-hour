@@ -206,3 +206,88 @@ fn the_game_plays_only_what_every_peer_shares() {
         assert!(!start.capabilities.has(CAP_MESH));
     }
 }
+
+/// A retail 1.04 joiner: its `MSG_REQUEST_JOIN` carries retail's own build
+/// and content checksums and no capability block, as the retail exe sends
+/// (the bytes this sends raw, through the same transport framing).
+#[test]
+fn a_port_host_takes_a_retail_joiner_and_starts_retail() {
+    use iron_dunes_net::lan::message::{Accept, GameToJoin, LanMessage, LanMessageType};
+    use iron_dunes_net::transport::Transport;
+
+    let port = port(6);
+    let host_ip = loopback(41);
+    let retail_ip = loopback(42);
+    let mut host = lobby(41, "Ann", port);
+    let mut events = Vec::new();
+    let mut now = 1000u32;
+    host.open_lobby(now).expect("bind loopback lobby");
+    host.request_game_create(&[], false, now);
+    let mut retail = Transport::new();
+    retail.init(retail_ip, port).expect("bind the retail peer");
+
+    let retail_message = |kind| {
+        let mut msg = LanMessage::new(kind);
+        for (i, c) in "Retail".encode_utf16().enumerate() {
+            msg.name[i] = c;
+        }
+        msg
+    };
+    let mut join = retail_message(LanMessageType::RequestJoin);
+    join.set_game_to_join(&GameToJoin {
+        game_ip: host_ip,
+        // Retail 1.04's checksums, never the port's.
+        exe_crc: 0xDA2B_4B18,
+        ini_crc: 0xFEAA_E3F3,
+        serial: [0; 23],
+    });
+    retail.queue_send(host_ip, port, &join.to_bytes());
+    let mut step = |host: &mut LanApi, retail: &mut Transport, now: &mut u32| {
+        *now += 250;
+        retail.update();
+        retail.take_incoming();
+        events.extend(host.update(*now));
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        events.clone()
+    };
+    for _ in 0..400 {
+        if host.my_game().is_some_and(|g| g.slot(1).is_human()) {
+            break;
+        }
+        step(&mut host, &mut retail, &mut now);
+    }
+    let game = host.my_game().expect("hosting");
+    assert!(game.slot(1).is_human(), "the retail joiner was refused");
+    assert!(game.lan_slots[1].crcs_match);
+    assert_eq!(game.lan_slots[1].capabilities, 0);
+
+    let mut accept = retail_message(LanMessageType::SetAccept);
+    let mut game_name = [0u16; 17];
+    for (i, c) in "Ann".encode_utf16().enumerate() {
+        game_name[i] = c;
+    }
+    accept.set_accept(&Accept {
+        game_name,
+        is_accepted: true,
+    });
+    retail.queue_send(host_ip, port, &accept.to_bytes());
+    for _ in 0..400 {
+        if host.my_game().is_some_and(|g| g.slot(1).is_accepted) {
+            break;
+        }
+        step(&mut host, &mut retail, &mut now);
+    }
+    assert!(host.my_game().unwrap().slot(1).is_accepted);
+    host.start_pressed(now);
+    let mut start = None;
+    for _ in 0..400 {
+        let seen = step(&mut host, &mut retail, &mut now);
+        start = game_start(&seen);
+        if start.is_some() {
+            break;
+        }
+    }
+    let start = start.expect("the host starts with its retail joiner");
+    assert_eq!(start.net_profile, NetProfile::Retail);
+    assert_eq!(start.capabilities, Capabilities::default());
+}

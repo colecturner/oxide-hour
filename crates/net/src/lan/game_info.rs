@@ -354,7 +354,8 @@ pub struct LanSlotExtra {
     /// `m_lastHeard`.
     pub last_heard: u32,
     /// Not in retail: true when this slot's player joined with the host's
-    /// exe and ini CRCs (always true for the host's own slot). The host's
+    /// exe and ini CRCs (always true for the host's own slot and for a
+    /// retail joiner, which advertises no capabilities). The host's
     /// start check refuses a game with any human slot where this is false.
     pub crcs_match: bool,
     /// Not in retail: the capability flags (`crate::profile`) this slot's

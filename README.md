@@ -398,8 +398,12 @@ The `iron-dunes-net` crate ports retail's LAN stack (the 0xFADE-obfuscated UDP
 packets, the lobby, lockstep with run-ahead and the logic CRC exchange) and
 the viewer's Multiplayer, then Network, then LAN lobby menus drive it. Two
 players on one network each run the viewer; the lobby listens on UDP 8086, so
-allow it through the firewall. The host refuses a joiner whose build or
-INI checksum differs. A logic CRC mismatch shows "DESYNC DETECTED AT FRAME N"
+allow it through the firewall. The host refuses an Iron Dunes joiner whose
+build or INI checksum differs; a retail 1.04 joiner, whose checksums are
+retail's own, is let in, as a retail host would. Mixed games with the retail
+oracle are tested headless in both directions by `tools/lan_retail_mixed.sh`
+(see [docs/TESTING.md](docs/TESTING.md) for a two-machine game with the
+retail exe). A logic CRC mismatch shows "DESYNC DETECTED AT FRAME N"
 on both peers. Under retail's profile the game keeps running, as in retail;
 under the Enhanced profile the peers resynchronise: the game pauses behind a
 "Resyncing..." banner while the host's logic snapshot is sent to the others

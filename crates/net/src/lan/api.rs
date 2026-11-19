@@ -42,7 +42,10 @@
 //!   where the commented block sits) and denies with `RET_CRC_MISMATCH`; and
 //!   `start_pressed` refuses to start while any human slot did not join with
 //!   matching checksums ([`SystemMessage::ChecksumMismatch`]). Retail has no
-//!   start check at all. Clear the flag for retail behaviour. A port host's
+//!   start check at all. Clear the flag for retail behaviour. A joiner whose
+//!   request carries no capability block is a retail peer and skips both
+//!   checks: its checksums are retail's, never the port's, and the game it
+//!   joins plays the Retail profile, as between retail peers. A port host's
 //!   `RET_CRC_MISMATCH` deny also carries its own checksums in the union's
 //!   unused tail ([`CHECKSUM_OFFSET`]), from which the joiner reports
 //!   whether the build or the content differs
@@ -1694,10 +1697,15 @@ impl LanApi {
                 self.deny(&mut reply, ReturnType::GameStarted, sender, unset_name);
             } else {
                 let mut can_join = true;
-                let crcs_match =
-                    join.ini_crc == self.config.ini_crc && join.exe_crc == self.config.exe_crc;
+                // A joiner without a capability block is a retail peer: its
+                // checksums are retail's own and never equal ours, and its
+                // game plays the Retail profile, which needs no check.
+                let retail_joiner = read_capabilities(msg).is_none();
+                let crcs_match = retail_joiner
+                    || (join.ini_crc == self.config.ini_crc && join.exe_crc == self.config.exe_crc);
                 // The CRC check retail 1.04 ships commented out
-                // (`LANAPIhandlers.cpp:238-249`), enabled by `check_crcs`.
+                // (`LANAPIhandlers.cpp:238-249`), enabled by `check_crcs`
+                // between port peers.
                 if self.config.check_crcs && !crcs_match {
                     self.deny(&mut reply, ReturnType::CrcMismatch, sender, unset_name);
                     can_join = false;

@@ -138,9 +138,15 @@ the default without a flag: the host starts with the capabilities every human
 advertised (all Iron Dunes players: Enhanced; any retail player: retail's
 profile, which stays for that case and for the `/profile retail` override),
 and a different Iron Dunes build is refused at join by the build checksum,
-which covers the network crate. `lan_capabilities` tests two- and three-player
-lobbies started with no flags, a retail-like player among three, and an older
-build without the mesh.
+which covers the network crate (a retail joiner, which advertises nothing,
+skips that check; note 484). `lan_capabilities` tests two- and three-player
+lobbies started with no flags, a retail-like player among three, a raw retail
+join request, and an older build without the mesh. Mixed games with the
+retail oracle (the GeneralsGameCode vc6 build retail replays verify against)
+are tested end to end, headless, by `tools/lan_retail_mixed.sh`: retail
+hosting with the port joining, and the port hosting with retail joining, each
+played about 3,100 frames with the port's bot issuing commands; all 31 CRC
+frames agree on both sides, and retail's recording has no desync.
 Stage 8's client half, drawing at the display's rate, is in: the window
 redraws at the refresh rate and blends the posed models' bones between the
 last two logic frames (`crates/viewer/src/interpolate.rs`), at most one
@@ -1076,6 +1082,18 @@ back PERF5's cost: frames run about 1% faster than before PERF5 and memory
 is about 442 MB, with no observable change. The shell's scripted clicks now go
 down and come up four passes later as retail's do, and the credits wait for
 the main menu's shutdown transition (credits screen 0.888 to 0.929 SSIM).
+
+The first end-to-end mixed games with retail (LAN6) ran the retail
+oracle and the port on a private two-host network, headless
+(`tools/lan_retail_mixed.sh`). Retail hosting with the port joining already
+worked: the port chose the Retail profile, and the 31 CRC frames of a
+3,125-frame game agreed on both sides. A port host refused a retail joiner
+with retail's "mismatch" join failure, since its build checksum check took
+retail's checksums for a different Iron Dunes build. A joiner without a
+capability block now skips that check, and the reverse game played 3,131
+frames with all 31 CRC frames agreeing. The Steam Game.dat cannot run without
+Steam, so the oracle stands in for it; docs/TESTING.md has the two-machine
+recipe for the real exe.
 
 ## Dependency replacement inventory
 

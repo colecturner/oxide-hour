@@ -40,6 +40,27 @@ the build you are given; what is left is what only people notice.
   in a game shows the network panel (pings, stalls, resends).
 - **ShockWave:** the mod button on the main menu, or `--profile shockwave`.
 
+## A mixed game with retail Zero Hour
+
+Iron Dunes plays LAN games with the retail game (1.04, as Steam ships it).
+This is tested automatically against a build with retail's simulation, but
+not yet against the retail exe itself, which needs Steam running. To try it:
+
+1. Machine A runs retail Zero Hour, machine B Iron Dunes, on one network,
+   with UDP 8086 and 8088 open on both (as for an Iron Dunes game).
+2. **Iron Dunes hosts:** B creates a game in Network's LAN lobby. A should
+   see it, join, and pick a side; B's console prints the join. Both accept
+   and B starts. B's console says `lan: starting with the Retail profile,
+   capabilities 0x0`.
+3. Play at least ten minutes, both players building and fighting, then one
+   player quits (Menu > Quit or surrender). Neither side should show a
+   mismatch, "DESYNC DETECTED" or a disconnect screen while both play.
+4. **Retail hosts:** the same with A creating the game and B joining.
+5. Report as below with both players' replays: retail's are in
+   `Documents\Command and Conquer Generals Zero Hour Data\Replays`
+   (`LastReplay.rep`). A retail "Game has detected a mismatch" join failure
+   from an Iron Dunes host is a bug.
+
 ## What to report
 
 For each problem: what you did, what you expected, what happened, and

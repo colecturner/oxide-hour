@@ -35,12 +35,16 @@
 #                then go on through the game, so a script can open the
 #                in-game screens (the General's powers, diplomacy, the
 #                quit and options menus) and shoot them, paused or not
+#   STOP_FILE    run until this file exists (then STOP_GRACE seconds more,
+#                default 30) rather than until the last shot, and copy the
+#                newest replay to <out dir>/retail.rep: a LAN peer for
+#                tools/lan_retail_mixed.sh
 #
 # Output: <out dir>/retail-NAME.png. Nothing is written to the
 # installation.
 set -euo pipefail
 if [ $# -lt 2 ]; then
-  sed -n '2,33p' "$0" >&2
+  sed -n '2,44p' "$0" >&2
   exit 2
 fi
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -230,7 +234,8 @@ exe_cpu() {
   t=0
   last_cpu=-1
   still=0
-  until [ "$(ls "$U/Screenshots/" 2>/dev/null | grep -c '^sshot_.*\.png$')" -ge "$NSHOTS" ]; do
+  until if [ -n "${STOP_FILE:-}" ]; then [ -e "$STOP_FILE" ]; else
+    [ "$(ls "$U/Screenshots/" 2>/dev/null | grep -c '^sshot_.*\.png$')" -ge "$NSHOTS" ]; fi; do
     if [ $t -ge "$LIMIT" ]; then
       echo "timeout after ${t}s" >&2
       break
@@ -251,7 +256,7 @@ exe_cpu() {
     fi
     last_cpu=$cpu
   done
-  sleep 5
+  sleep "$([ -n "${STOP_FILE:-}" ] && echo "${STOP_GRACE:-30}" || echo 5)"
   wineserver -k
 ) &
 WATCH=$!
@@ -268,4 +273,8 @@ for i in "${!SHOTS[@]}"; do
   [ "$i" -lt ${#NAMES[@]} ] || break
   mv "$U/Screenshots/${SHOTS[$i]}" "$OUT/retail-${NAMES[$i]}.png"
 done
+if [ -n "${STOP_FILE:-}" ]; then
+  REP=$(ls -t "$U/Replays/"*.rep 2>/dev/null | head -n 1 || true)
+  [ -z "$REP" ] || cp "$REP" "$OUT/retail.rep"
+fi
 ls "$OUT"/retail-*.png 2>/dev/null
