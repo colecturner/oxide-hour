@@ -1081,7 +1081,7 @@ impl Animator {
 pub fn turret_captures(
     info: &ModelConditionInfo,
     skeleton: &Skeleton,
-    ctx: &NewObjectContext<'_>,
+    name_keys: &iron_dunes_core::name_key::NameKeyGenerator,
     angles: [(f32, f32); 2],
     out: &mut Vec<(usize, Rows)>,
 ) {
@@ -1091,7 +1091,7 @@ pub fn turret_captures(
             if key == invalid {
                 return None;
             }
-            let name = ctx.name_keys.key_to_name(key)?;
+            let name = name_keys.key_to_name(key)?;
             skeleton.bone(name).filter(|&b| b > 0)
         };
         if let Some(b) = bone(t.angle_key) {

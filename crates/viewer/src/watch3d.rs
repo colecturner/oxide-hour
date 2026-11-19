@@ -650,15 +650,19 @@ fn water_triangles(map: &WorldHeightMap, ctx: &NewObjectContext<'_>) -> Vec<[f32
     out
 }
 
-/// `IRON_DUNES_DRAWN_DUMP=FRAME`: the logic frame whose drawn objects
-/// are listed on stderr ("Drawn F id template x y z models N opacity O").
-fn drawn_dump_frame() -> Option<u32> {
-    static FRAME: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
-    *FRAME.get_or_init(|| {
-        std::env::var("IRON_DUNES_DRAWN_DUMP")
-            .ok()
-            .and_then(|v| v.parse().ok())
-    })
+/// `IRON_DUNES_DRAWN_DUMP=FRAME` or `FIRST-LAST`: the logic frames whose
+/// drawn objects are listed on stderr ("Drawn F id template x y z models
+/// N opacity O angle A turrets T0 T1 rotation R condition C [module model
+/// frame]...").
+fn drawn_dump(frame: u32) -> bool {
+    static RANGE: std::sync::OnceLock<Option<(u32, u32)>> = std::sync::OnceLock::new();
+    RANGE
+        .get_or_init(|| {
+            let v = std::env::var("IRON_DUNES_DRAWN_DUMP").ok()?;
+            let (a, b) = v.split_once('-').unwrap_or((&v, &v));
+            Some((a.parse().ok()?, b.parse().ok()?))
+        })
+        .is_some_and(|(a, b)| (a..=b).contains(&frame))
 }
 
 fn kind_bit(name: &str) -> u128 {
@@ -786,7 +790,13 @@ fn object_models(
         }
         captures.clear();
         if let Some(info) = info {
-            turret_captures(info, library.skeleton(model), ctx, angles, captures);
+            turret_captures(
+                info,
+                library.skeleton(model),
+                ctx.name_keys,
+                angles,
+                captures,
+            );
         }
         let bone_base = palette.len() as u32;
         let played = m.play.map(|play| (library.anim(play.anim), play.frame));
@@ -925,10 +935,23 @@ fn drawables(
                 m.heat = heat;
                 m.heat_only = heat_only;
             }
-            if drawn_dump_frame() == Some(ctx.frame) {
+            if drawn_dump(ctx.frame) {
                 let p = object.position;
+                let turrets = crate::animate::turret_angles(list, index);
+                let mut states = String::new();
+                if let Some(anim) = animator.object(object.id) {
+                    for (module, m) in anim.modules.iter().enumerate() {
+                        let model = m
+                            .state
+                            .and_then(|s| library.state_info(object.template, module, s))
+                            .map(|i| String::from_utf8_lossy(&i.model_name).into_owned());
+                        let frame = m.play.map(|p| (p.frame, p.frames));
+                        states.push_str(&format!(" [{module} {model:?} {frame:?}]"));
+                    }
+                }
                 eprintln!(
-                    "Drawn {} {} {} {:.1} {:.1} {:.1} models {} opacity {}",
+                    "Drawn {} {} {} {:.1} {:.1} {:.1} models {} opacity {} angle {:.3} \
+                     turrets {:.3} {:.3} rotation {} condition {:x}{}",
                     ctx.frame,
                     object.id,
                     String::from_utf8_lossy(&template.name),
@@ -936,7 +959,16 @@ fn drawables(
                     p[1],
                     p[2],
                     models.len() - first,
-                    opacity
+                    opacity,
+                    object.orientation,
+                    turrets[0].0,
+                    turrets[1].0,
+                    object.rotation.is_some(),
+                    animator
+                        .object(object.id)
+                        .and_then(|a| a.condition())
+                        .unwrap_or(0),
+                    states
                 );
             }
             owners.resize(models.len(), index);

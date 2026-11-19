@@ -43,7 +43,7 @@ use crate::particles::{parse_templates, Attach, ParticleSystems};
 use iron_dunes_data::fields::RandomVariable;
 use iron_dunes_data::fx_list::{FxNugget, ParticleSystemFx};
 use iron_dunes_data::module::{
-    LaserUpdateModuleData, ModuleData, ParticleUplinkCannonUpdateModuleData,
+    LaserUpdateModuleData, ModelConditionInfo, ModuleData, ParticleUplinkCannonUpdateModuleData,
     TransitionDamageFxModuleData, TreadData, W3DLaserDrawModuleData,
 };
 use iron_dunes_data::thing::KIND_OF_NAMES;
@@ -161,23 +161,57 @@ pub fn model_root(
 }
 
 /// The bones of the model the object's `module` shows, posed as it is
-/// drawn now, under `root`.
+/// drawn now, under `root`: its animation's frame and its turret bones
+/// turned to the logic's turret angles, the controlled bones
+/// `handleClientTurretPositioning` leaves on the render object, which
+/// `Get_Bone_Transform` then includes.
+#[allow(clippy::too_many_arguments)]
 fn pose_module(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
     library: &ModelLibrary,
     animator: &Animator,
-    id: ObjectId,
+    index: usize,
     module: usize,
     root: &Rows,
     out: &mut Vec<Rows>,
 ) -> Option<u32> {
-    let m = animator.object(id)?.modules.get(module)?;
+    let o = &list.objects[index];
+    let m = animator.object(o.id)?.modules.get(module)?;
     let Shown::Model(model) = m.shown else {
         return None;
     };
-    out.clear();
     let played = m.play.map(|play| (library.anim(play.anim), play.frame));
-    library.skeleton(model).pose(root, played, &[], out);
+    pose_with_turrets(
+        library.skeleton(model),
+        m.state
+            .and_then(|s| library.state_info(o.template, module, s)),
+        ctx.name_keys,
+        crate::animate::turret_angles(list, index),
+        root,
+        played,
+        out,
+    );
     Some(model)
+}
+
+/// A skeleton posed under `root` at an animation's frame with the state's
+/// turret bones turned to `angles`, as the draw poses it.
+fn pose_with_turrets(
+    skeleton: &crate::models::Skeleton,
+    info: Option<&ModelConditionInfo>,
+    name_keys: &iron_dunes_core::name_key::NameKeyGenerator,
+    angles: [(f32, f32); 2],
+    root: &Rows,
+    played: Option<(&iron_dunes_formats::w3d_anim::Animation, f32)>,
+    out: &mut Vec<Rows>,
+) {
+    out.clear();
+    let mut captures = Vec::new();
+    if let Some(info) = info {
+        crate::animate::turret_captures(info, skeleton, name_keys, angles, &mut captures);
+    }
+    skeleton.pose(root, played, &captures, out);
 }
 
 /// Divides a transform's rotation by `scale`.
@@ -871,7 +905,9 @@ impl Effects {
             };
             let root = model_root(list, ctx, library, index, module, state);
             let mut bones = std::mem::take(&mut self.bones);
-            pose_module(library, animator, o.id, module, &root, &mut bones);
+            pose_module(
+                list, ctx, library, animator, index, module, &root, &mut bones,
+            );
             let at = bones.get(bone).map(|m| {
                 let m = unscaled(*m, asset_scale(ctx, o.template));
                 ([m[0][3], m[1][3], m[2][3]], Some(m))
@@ -1971,7 +2007,9 @@ impl Effects {
             };
             let root = model_root(list, ctx, library, index, module, state);
             let mut bones = std::mem::take(&mut self.bones);
-            pose_module(library, animator, o.id, module, &root, &mut bones);
+            pose_module(
+                list, ctx, library, animator, index, module, &root, &mut bones,
+            );
             if let Some(m) = bones.get(bone) {
                 laser.start = [m[0][3], m[1][3], m[2][3]];
             }
@@ -2013,7 +2051,9 @@ impl Effects {
         let s = asset_scale(ctx, o.template);
         let root: Rows = [[s, 0.0, 0.0, 0.0], [0.0, s, 0.0, 0.0], [0.0, 0.0, s, 0.0]];
         let mut bones = std::mem::take(&mut self.bones);
-        let model = pose_module(library, animator, o.id, module, &root, &mut bones);
+        let model = pose_module(
+            list, ctx, library, animator, index, module, &root, &mut bones,
+        );
         let mut systems = Vec::new();
         for b in &info.particle_sys_bones {
             let Some(template) = self.particles.find(&b.particle_system) else {
@@ -3459,7 +3499,9 @@ impl Effects {
             let bone = library.skeleton(model).bone(name)?;
             let root = model_root(list, ctx, library, index, module, state);
             let mut bones = std::mem::take(&mut self.bones);
-            pose_module(library, animator, o.id, module, &root, &mut bones);
+            pose_module(
+                list, ctx, library, animator, index, module, &root, &mut bones,
+            );
             let at = bones.get(bone).map(|m| [m[0][3], m[1][3], m[2][3]]);
             self.bones = bones;
             return at;
@@ -3596,5 +3638,53 @@ mod tread_tests {
         v.draw(&t, false, motion(1, 4.0, true, turned));
         assert_eq!(v.offsets, [0.75; 3]);
         assert_eq!(v.last_direction, [1.0, 0.0]);
+    }
+}
+
+#[cfg(test)]
+mod pose_tests {
+    use super::*;
+    use crate::models::Skeleton;
+
+    /// A tank whose muzzle bone hangs off its turret: a weapon's fire list
+    /// plays at the muzzle with the turret turned to the logic's angle
+    /// (the controlled bone `Get_Bone_Transform` includes), not at the
+    /// muzzle of the unturned model, ahead of the hull.
+    #[test]
+    fn a_muzzle_on_a_turret_follows_the_turrets_angle() {
+        let translate = |x: f32, y: f32, z: f32| -> Rows {
+            [[1.0, 0.0, 0.0, x], [0.0, 1.0, 0.0, y], [0.0, 0.0, 1.0, z]]
+        };
+        let skeleton = Skeleton {
+            parents: vec![None, Some(0), Some(1)],
+            base: vec![
+                translate(0.0, 0.0, 0.0),
+                translate(0.0, 0.0, 10.0),
+                translate(20.0, 0.0, 0.0),
+            ],
+            names: vec![b"root".to_vec(), b"turret".to_vec(), b"muzzle".to_vec()],
+        };
+        let mut name_keys = iron_dunes_core::name_key::NameKeyGenerator::default();
+        let mut info = ModelConditionInfo::default();
+        info.turrets[0].angle_key = name_keys.name_to_key(b"turret");
+        let root = translate(100.0, 50.0, 0.0);
+        let angles = [(std::f32::consts::FRAC_PI_2, 0.0), (0.0, 0.0)];
+        let mut bones = Vec::new();
+        pose_with_turrets(
+            &skeleton,
+            Some(&info),
+            &name_keys,
+            angles,
+            &root,
+            None,
+            &mut bones,
+        );
+        let at = [bones[2][0][3], bones[2][1][3], bones[2][2][3]];
+        assert!((at[0] - 100.0).abs() < 1e-4, "{at:?}");
+        assert!((at[1] - 70.0).abs() < 1e-4, "{at:?}");
+        assert!((at[2] - 10.0).abs() < 1e-4, "{at:?}");
+        // Without a turret state the muzzle stays ahead of the hull.
+        pose_with_turrets(&skeleton, None, &name_keys, angles, &root, None, &mut bones);
+        assert!((bones[2][0][3] - 120.0).abs() < 1e-4);
     }
 }
