@@ -168,7 +168,9 @@ pub fn sell_object(
 
     // Destroy this structure's mines now. The original walks its object
     // list newest first because structures keep no list of their mines.
-    let mines: Vec<usize> = (0..list.objects.len())
+    let mines: Vec<usize> = list
+        .slot_list()
+        .into_iter()
         .rev()
         .filter(|&mine| {
             let o = &list.objects[mine];

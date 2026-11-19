@@ -285,7 +285,11 @@ fn an_upgraded_minefield_rings_after_the_partition_updates() {
         assert_eq!(list.objects.len(), 1 + 7);
         assert_eq!(
             generate(list, layer).mine_list,
-            list.objects[1..].iter().map(|o| o.id).collect::<Vec<_>>()
+            list.objects
+                .iter()
+                .skip(1)
+                .map(|o| o.id)
+                .collect::<Vec<_>>()
         );
     });
 }

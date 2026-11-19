@@ -336,8 +336,10 @@ fn a_nonempty_initial_roster_naming_no_template_is_bad_data() {
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
         // No rider was made: only the failed garrison itself is left.
         assert_eq!(list.objects.len(), before + 1);
-        assert!(!list.objects[before..]
+        assert!(!list
+            .objects
             .iter()
+            .skip(before)
             .any(|o| o.template == infantry));
     });
 }

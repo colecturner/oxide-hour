@@ -269,7 +269,7 @@ pub type HistoricDamage = std::collections::VecDeque<(u32, [f32; 3])>;
 pub struct ObjectList {
     /// `m_nextObjID`.
     pub next_id: ObjectId,
-    pub objects: Vec<Object>,
+    pub objects: crate::object_slots::ObjectSlots,
     lookup: BTreeMap<ObjectId, usize>,
     /// The objects in the order `registerObject` lists them: the
     /// original's list is this reversed, as each joins its front.
@@ -405,7 +405,7 @@ impl Default for ObjectList {
     fn default() -> Self {
         Self {
             next_id: 1,
-            objects: Vec::new(),
+            objects: crate::object_slots::ObjectSlots::default(),
             lookup: BTreeMap::new(),
             registered: Vec::new(),
             slots_in_use: Vec::new(),
@@ -532,6 +532,11 @@ impl ObjectList {
             .copied()
             .take_while(move |&slot| slot < known)
             .chain(known..len)
+    }
+
+    /// [`ObjectList::slots`], collected: for a walk that changes the list.
+    pub fn slot_list(&self) -> Vec<usize> {
+        self.slots().collect()
     }
 
     /// Account for the slots pushed since the last call.

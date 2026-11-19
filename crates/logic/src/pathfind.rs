@@ -1454,7 +1454,9 @@ fn remove_wall_piece_from_pathfind_map(
     // `isPointOnWall(&curID, 1, ...)`: the removed piece alone decides who
     // was standing on it, not the pieces still in the wall list.
     let piece = layer::WallPiece::new(&list.objects[object]);
-    let victims: Vec<usize> = (0..list.objects.len())
+    let victims: Vec<usize> = list
+        .slot_list()
+        .into_iter()
         .rev()
         .filter(|&other| {
             list.is_live(other)

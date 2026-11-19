@@ -513,7 +513,7 @@ fn allowed_to_stealth(
         let delay = data.black_market_check_frames as i32 + ctx.random.inclusive_i32(0, 10);
         *next_black_market_check_frame = next_black_market_check_frame.wrapping_add(delay as u32);
         let player = controlling_player(list, ctx, object);
-        let black_market = (0..list.objects.len()).any(|i| {
+        let black_market = list.slots().any(|i| {
             let other = &list.objects[i];
             kind_of!(&ctx.things.templates[other.template], "FS_BLACK_MARKET")
                 && list.is_live(i)

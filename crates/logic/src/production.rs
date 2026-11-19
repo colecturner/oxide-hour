@@ -422,7 +422,7 @@ fn existing_build_facility(
     let prerequisite = ctx.things.templates[unit].prerequisites.first()?;
     prerequisite.units.iter().find_map(|name| {
         let facility = ctx.things.find_index(name)?;
-        (0..list.objects.len())
+        list.slots()
             .any(|i| {
                 list.is_live(i)
                     && controlling_player(list, ctx, i) == player

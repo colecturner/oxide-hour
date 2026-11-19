@@ -322,7 +322,7 @@ fn update_damage_state(
     if state == BODY_RUBBLE {
         change_bridge_state(list, ctx, at, false)?;
         list.bridges[at].damage_state_changed = true;
-        for other in (0..list.objects.len()).rev() {
+        for other in list.slot_list().into_iter().rev() {
             if list.objects[other].layer == layer
                 && crate::ai::moving::object_interacts_with_bridge_layer(list, other, layer, false)?
             {

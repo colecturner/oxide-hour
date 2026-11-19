@@ -260,7 +260,7 @@ pub fn defect_with_detection(
 
     // Defect any mines that are owned by this structure, right now. The
     // original's list is newest first, which is this list reversed.
-    for mine in (0..list.objects.len()).rev() {
+    for mine in list.slot_list().into_iter().rev() {
         // `TheGameLogic->getFirstObject()` walks live objects only. A
         // destroyed slot keeps its old producer and team until reused.
         if !list.is_live(mine) {

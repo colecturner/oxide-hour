@@ -1172,7 +1172,9 @@ pub(crate) fn set_active_boundary(
     let fogged = snapshot(&list.partition, CellShroudStatus::Fogged);
     list.partition.active_boundary = new_boundary as usize;
     // Newest first, as the original walks them.
-    let objects: Vec<usize> = (0..list.objects.len())
+    let objects: Vec<usize> = list
+        .slot_list()
+        .into_iter()
         .rev()
         .filter(|&o| list.objects[o].id != crate::object::INVALID_ID)
         .collect();

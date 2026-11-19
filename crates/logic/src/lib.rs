@@ -80,6 +80,7 @@ pub mod module;
 pub mod module_xfer;
 pub mod network_start;
 pub mod object;
+pub mod object_slots;
 pub mod object_xfer;
 pub mod ocl;
 pub mod parachute;

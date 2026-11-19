@@ -919,19 +919,11 @@ fn transfer_combat_bike_weapon_timer(
     if source_index == target_index {
         return;
     }
-    let (source_slot, target_slot) = if source_index < target_index {
-        let (low, high) = list.objects.split_at_mut(target_index);
-        (
-            low[source_index].weapon_set.weapons[SECONDARY_WEAPON].as_mut(),
-            high[0].weapon_set.weapons[SECONDARY_WEAPON].as_mut(),
-        )
-    } else {
-        let (low, high) = list.objects.split_at_mut(source_index);
-        (
-            high[0].weapon_set.weapons[SECONDARY_WEAPON].as_mut(),
-            low[target_index].weapon_set.weapons[SECONDARY_WEAPON].as_mut(),
-        )
-    };
+    let (source_object, target_object) = list.objects.pair_mut(source_index, target_index);
+    let (source_slot, target_slot) = (
+        source_object.weapon_set.weapons[SECONDARY_WEAPON].as_mut(),
+        target_object.weapon_set.weapons[SECONDARY_WEAPON].as_mut(),
+    );
     let (Some(source), Some(target)) = (source_slot, target_slot) else {
         return;
     };

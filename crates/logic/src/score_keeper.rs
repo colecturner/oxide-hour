@@ -288,7 +288,7 @@ pub(crate) fn add_object_destroyed(
 /// 259-263), and it builds nothing else.
 pub(crate) fn is_rebuild_worker(list: &ObjectList, builder: usize) -> bool {
     let id = list.objects[builder].id;
-    list.objects.iter().any(|o| {
+    list.slots().map(|slot| &list.objects[slot]).any(|o| {
         o.modules.iter().any(
             |m| matches!(&m.state, crate::module::ModuleState::RebuildHole(h) if h.worker_id == id),
         )

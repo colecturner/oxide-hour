@@ -201,7 +201,7 @@ fn prepare_for_object_load(
     neutral: usize,
 ) -> io::Result<()> {
     let removed = removed_slot(list, ctx, neutral)?;
-    list.objects = vec![removed; len];
+    list.objects = crate::object_slots::ObjectSlots::removed(len, removed);
     list.reset_slots();
     list.lookup_mut().clear();
     list.registered.clear();
@@ -234,7 +234,7 @@ pub(crate) fn make_loaded_object(
     neutral: usize,
 ) -> io::Result<()> {
     let built = build_object(list, ctx, template, id, neutral, 0, true)?;
-    list.objects[slot] = built.object;
+    list.objects.put(slot, built.object);
     list.lookup_mut().insert(id, slot);
     on_object_created(
         list,

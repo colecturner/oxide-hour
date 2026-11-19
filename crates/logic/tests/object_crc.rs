@@ -141,7 +141,7 @@ fn make_object(game: &mut Game) -> Object {
     };
     let index = new_object(&mut list, &mut ctx, template, Some(neutral), 0).unwrap();
     data.name_keys = keys;
-    list.objects.remove(index)
+    list.objects[index].clone()
 }
 
 fn template<'a>(weapons: &'a WeaponStore, name: &[u8]) -> &'a WeaponTemplate {

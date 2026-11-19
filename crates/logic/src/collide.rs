@@ -1404,7 +1404,9 @@ fn execute_sabotage_internet_center_crate(
     // target's player and calls `SpyVisionUpdate::setDisabledUntilFrame` on
     // each of its updates, before the target itself is disabled.
     let target_player = controlling_player(list, ctx, other);
-    let centers: Vec<usize> = (0..list.objects.len())
+    let centers: Vec<usize> = list
+        .slot_list()
+        .into_iter()
         .rev()
         .filter(|&center| {
             kind_of!(

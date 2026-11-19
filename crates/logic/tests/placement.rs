@@ -686,8 +686,9 @@ End
     place_map_objects(&mut objects, &mut list, &mut ctx, options).unwrap();
     ctx.frame = 5;
     let healths = |list: &ObjectList| -> Vec<f32> {
-        list.objects[..5]
+        list.objects
             .iter()
+            .take(5)
             .map(iron_dunes_logic::body::health)
             .collect()
     };

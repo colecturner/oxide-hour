@@ -5,7 +5,6 @@
 // See LICENSE.md.
 //! Update module scheduling: wake frames and `GameLogic`'s sleepy update
 //! heap.
-use crate::object::Object;
 
 /// `UPDATE_SLEEP_NONE`: wake as soon as possible, the next frame.
 pub const UPDATE_SLEEP_NONE: u32 = 1;
@@ -81,7 +80,7 @@ pub struct UpdateRef {
     pub module: usize,
 }
 
-fn schedule(objects: &mut [Object], at: UpdateRef) -> &mut UpdateSchedule {
+fn schedule(objects: &mut crate::object_slots::ObjectSlots, at: UpdateRef) -> &mut UpdateSchedule {
     objects[at.object].modules[at.module]
         .update
         .as_mut()
@@ -102,7 +101,7 @@ pub struct SleepyUpdates {
 impl SleepyUpdates {
     /// `pushSleepyUpdate`: appends the module and moves it up past every
     /// parent of lower priority.
-    pub fn push(&mut self, objects: &mut [Object], at: UpdateRef) {
+    pub fn push(&mut self, objects: &mut crate::object_slots::ObjectSlots, at: UpdateRef) {
         self.heap.push(at);
         let i = self.heap.len() - 1;
         schedule(objects, at).index_in_logic = i as i32;
@@ -116,7 +115,7 @@ impl SleepyUpdates {
     /// module's own.
     pub fn set_wake_frame(
         &mut self,
-        objects: &mut [Object],
+        objects: &mut crate::object_slots::ObjectSlots,
         at: UpdateRef,
         now: u32,
         delay: u32,
@@ -147,7 +146,7 @@ impl SleepyUpdates {
 
     /// `eraseSleepyUpdate`: the final module takes the place of the one
     /// erased, and the heap rebalances from there.
-    pub fn erase(&mut self, objects: &mut [Object], at: UpdateRef) {
+    pub fn erase(&mut self, objects: &mut crate::object_slots::ObjectSlots, at: UpdateRef) {
         let i = schedule(objects, at).index_in_logic as usize;
         schedule(objects, at).index_in_logic = -1;
         let last = self.heap.pop().expect("a listed module");
@@ -159,7 +158,7 @@ impl SleepyUpdates {
     }
 
     /// `rebalanceSleepyUpdate`: up, then down.
-    pub fn rebalance(&mut self, objects: &mut [Object], i: usize) {
+    pub fn rebalance(&mut self, objects: &mut crate::object_slots::ObjectSlots, i: usize) {
         let i = self.rebalance_parent(objects, i);
         self.rebalance_child(objects, i);
     }
@@ -167,10 +166,15 @@ impl SleepyUpdates {
     /// `rebalanceChildSleepyUpdate`: moves a module down past its children
     /// while the higher priority child (the first, on a tie) is of higher
     /// priority.
-    fn rebalance_child(&mut self, objects: &mut [Object], mut i: usize) -> usize {
+    fn rebalance_child(
+        &mut self,
+        objects: &mut crate::object_slots::ObjectSlots,
+        mut i: usize,
+    ) -> usize {
         let len = self.heap.len();
-        let priority =
-            |objects: &mut [Object], at: UpdateRef| schedule(objects, at).next_call_frame_and_phase;
+        let priority = |objects: &mut crate::object_slots::ObjectSlots, at: UpdateRef| {
+            schedule(objects, at).next_call_frame_and_phase
+        };
         let mut child = 2 * i + 1;
         while child < len {
             if child + 1 < len
@@ -193,7 +197,11 @@ impl SleepyUpdates {
     }
 
     /// `rebalanceParentSleepyUpdate`.
-    fn rebalance_parent(&mut self, objects: &mut [Object], mut i: usize) -> usize {
+    fn rebalance_parent(
+        &mut self,
+        objects: &mut crate::object_slots::ObjectSlots,
+        mut i: usize,
+    ) -> usize {
         while i > 0 {
             // The original's ((i + 1) >> 1) - 1.
             let parent = (i - 1) / 2;

@@ -370,7 +370,9 @@ fn dam_on_die(
     if !is_die_applicable(list, object, &d.die_mux, info) {
         return Ok(());
     }
-    let waveguides: Vec<usize> = (0..list.objects.len())
+    let waveguides: Vec<usize> = list
+        .slot_list()
+        .into_iter()
         // The original prepends: its object list is newest first.
         .rev()
         .filter(|&other| {

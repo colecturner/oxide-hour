@@ -503,7 +503,7 @@ pub(crate) fn find_supply_center(
     });
     loop {
         let mut best: Option<(usize, f32)> = None;
-        for object in (0..list.objects.len()).rev() {
+        for object in list.slot_list().into_iter().rev() {
             let thing = &ctx.things.templates[list.objects[object].template];
             if !kind_of!(thing, "STRUCTURE") || !kind_of!(thing, "SUPPLY_SOURCE") {
                 continue;
@@ -710,7 +710,7 @@ fn new_map_for(
         0
     } else {
         let mut factories = 0;
-        for object in (0..list.objects.len()).rev() {
+        for object in list.slot_list().into_iter().rev() {
             if controlling_player(list, ctx, object) != player || !produces(list, ctx, object) {
                 continue;
             }

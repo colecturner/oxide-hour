@@ -273,7 +273,7 @@ fn requires(
         let mut own: Vec<i32> = units
             .iter()
             .map(|&unit| {
-                (0..list.objects.len())
+                list.slots()
                     .filter(|&i| {
                         list.is_live(i)
                             && list.objects[i].status & OBJECT_STATUS_UNDER_CONSTRUCTION == 0

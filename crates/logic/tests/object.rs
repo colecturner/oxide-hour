@@ -4792,7 +4792,7 @@ fn a_minefield_rings_its_object_once_upgraded() {
     let inc = 2.0 * pi / 9.0;
     // FieldMine's bounding radius (30) times the retail-parsed 10% jitter.
     let mine_jitter = 30.0 * (10.0 * 0.01);
-    let mines: Vec<_> = list.objects[1..].iter().collect();
+    let mines: Vec<_> = list.objects.iter().skip(1).collect();
     assert_eq!(mines.len(), 9);
     let mut angle = 0.0f32;
     for made in &mines {

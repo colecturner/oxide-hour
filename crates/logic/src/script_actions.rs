@@ -280,7 +280,7 @@ fn order_passengers_out(
 ) -> io::Result<()> {
     let id = list.objects[container].id;
     crate::contain::order_all_passengers_to_exit(list, ctx, container, false)?;
-    for rider in 0..list.objects.len() {
+    for rider in list.slot_list() {
         if list.objects[rider].contained_by != Some(container) {
             continue;
         }
@@ -2433,7 +2433,7 @@ pub(crate) fn execute_action(
             Ok(())
         }
         action::DELETE_ALL_UNMANNED => {
-            for object in 0..list.objects.len() {
+            for object in list.slot_list() {
                 if list.is_live(object)
                     && list.objects[object].disabled_mask & (1 << DISABLED_UNMANNED) != 0
                 {
@@ -3392,7 +3392,7 @@ pub(crate) fn execute_action(
             // its bonuses on or off; they only apply in a single player
             // game.
             let enable = p[0].int != 0;
-            for object in (0..list.objects.len()).rev() {
+            for object in list.slot_list().into_iter().rev() {
                 if list.is_live(object) {
                     crate::object::set_receiving_difficulty_bonus(list, ctx, object, enable)?;
                 }

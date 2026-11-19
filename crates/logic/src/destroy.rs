@@ -189,14 +189,31 @@ pub fn process_destroy_list(
     while next < list.objects_to_destroy.len() {
         let object = list.objects_to_destroy[next];
         next += 1;
-        let updates: Vec<UpdateRef> = list
-            .sleepy_updates
-            .heap
+        // The object's modules in the heap, in heap order: each listed
+        // module knows its place there (`m_indexInLogic`), so the heap
+        // need not be walked for them.
+        let mut updates: Vec<(i32, UpdateRef)> = list.objects[object]
+            .modules
             .iter()
-            .filter(|at| at.object == object)
-            .copied()
+            .enumerate()
+            .filter_map(|(module, m)| {
+                let index = m.update.as_ref()?.index_in_logic;
+                (index >= 0).then_some((index, UpdateRef { object, module }))
+            })
             .collect();
-        for &at in updates.iter().rev() {
+        updates.sort_unstable_by_key(|&(index, _)| index);
+        debug_assert!(updates
+            .iter()
+            .all(|&(index, at)| list.sleepy_updates.heap[index as usize] == at));
+        debug_assert_eq!(
+            updates.len(),
+            list.sleepy_updates
+                .heap
+                .iter()
+                .filter(|at| at.object == object)
+                .count()
+        );
+        for &(_, at) in updates.iter().rev() {
             list.sleepy_updates.erase(&mut list.objects, at);
         }
         crate::ai::chinook::keep_deleted_wanter(list, object);
@@ -252,6 +269,7 @@ pub fn process_destroy_list(
         o.debris = None;
         o.ai_modules = crate::object::AiModules::None;
         o.disabled_mask = 0;
+        list.objects.release(object);
         list.note_slot_emptied(object);
     }
     list.objects_to_destroy.clear();
