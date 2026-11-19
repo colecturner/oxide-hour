@@ -332,6 +332,9 @@ pub struct PartitionManager {
     /// `m_radiusVec`: by radius, the cell offsets whose objects could be
     /// that many cells away (`FASTER_GCO` is defined).
     pub radius_vec: Vec<Vec<[i32; 2]>>,
+    /// Port-only, derived with [`PartitionManager::radius_vec`]: where each
+    /// offset comes in the searches' order. Never saved.
+    pub offset_order: OffsetOrder,
     /// While `TheContactList` is being processed, the objects whose data
     /// left the manager; `removeSpecificPartitionData` drops their
     /// remaining contacts.
@@ -389,14 +392,33 @@ impl GcoFlags {
     fn visit(&self, object: usize) -> bool {
         let flag = self.iter_flag.get();
         let mut done = self.done.borrow_mut();
-        if done.len() <= object {
-            done.resize(object + 1, 0);
-        }
-        if done[object] == flag {
+        let Some(slot) = done.get_mut(object) else {
+            drop(done);
+            self.grow(object + 1);
+            return self.visit(object);
+        };
+        if *slot == flag {
             return false;
         }
-        done[object] = flag;
+        *slot = flag;
         true
+    }
+
+    /// Room for the flags of `len` objects, each new one 0 (an object
+    /// never met). A search makes room for every object at its start, so
+    /// its [`GcoFlags::visit`]s never grow the flags.
+    fn cover(&self, len: usize) {
+        if self.done.borrow().len() < len {
+            self.grow(len);
+        }
+    }
+
+    #[cold]
+    fn grow(&self, len: usize) {
+        let mut done = self.done.borrow_mut();
+        if done.len() < len {
+            done.resize(len, 0);
+        }
     }
 
     /// A new `PartitionData`'s `m_doneFlag` of 0.
@@ -431,6 +453,7 @@ impl Default for PartitionManager {
             unlook_persist_duration: 0,
             max_gco_radius: 0,
             radius_vec: Vec::new(),
+            offset_order: OffsetOrder::default(),
             contact_list_removed: None,
             gco_flags: GcoFlags::default(),
         }
@@ -550,6 +573,7 @@ impl PartitionManager {
                 }
             }
         }
+        self.offset_order = OffsetOrder::new([cx, cy], &radius_vec);
         self.radius_vec = radius_vec;
     }
 
@@ -1816,41 +1840,6 @@ pub(crate) fn boundary_distance_2d(
     (dist_sqr < max_dist_sqr, dist_sqr)
 }
 
-/// `distCalcProc_BoundaryAndBoundary_3D`: the squared distance between
-/// the objects' bounding spheres (each centered its `getZDeltaToCenterPosition`
-/// above its position), 0 if they overlap, and whether it is below the
-/// limit.
-pub(crate) fn boundary_distance_3d(
-    list: &ObjectList,
-    a: usize,
-    b: usize,
-    max_dist_sqr: f32,
-) -> (bool, f32) {
-    let (oa, ob) = (&list.objects[a], &list.objects[b]);
-    let z_delta = |o: &crate::object::Object| {
-        if GEOMETRY_NAMES[o.geometry.geometry_type] == "SPHERE" {
-            0.0
-        } else {
-            o.geometry.height * 0.5
-        }
-    };
-    let dx = ob.position[0] - oa.position[0];
-    let dy = ob.position[1] - oa.position[1];
-    let dz = (ob.position[2] + z_delta(ob)) - (oa.position[2] + z_delta(oa));
-    let actual = dx * dx + dy * dy + dz * dz;
-    let total = bounding_sphere_radius(&oa.geometry) + bounding_sphere_radius(&ob.geometry);
-    let mut dist_sqr = actual;
-    if total > 0.0 {
-        let shrunken = actual.sqrt() - total;
-        dist_sqr = if shrunken <= 0.0 {
-            0.0
-        } else {
-            shrunken * shrunken
-        };
-    }
-    (dist_sqr < max_dist_sqr, dist_sqr)
-}
-
 /// `distCalcProc_BoundaryAndBoundary_3D` from a position, which has no
 /// geometry.
 /// `getGoalDistanceSquared` with `distCalcProc_BoundaryAndBoundary_2D`: the
@@ -2010,66 +1999,339 @@ fn closest_objects_from(
     if pm.radius_vec.is_empty() {
         return Ok(found);
     }
+    pm.gco_flags.cover(list.objects.len());
+    let measure = Measure::new(list, object, pos, dc);
     let (center_x, center_y) = pm.world_to_cell(pos[0], pos[1]);
-    let mut closest_dist_sqr = max_dist * max_dist;
     let mut max_radius = pm.max_gco_radius;
     if max_dist < HUGE_DIST {
         max_radius = max_radius.min(pm.world_to_cell_dist(max_dist));
     }
-    let mut limit = max_radius;
-    let mut radius = 0;
-    while radius <= limit {
-        for &[x, y] in &pm.radius_vec[radius as usize] {
-            let Some(cell) = pm.cell_at(center_x + x, center_y + y) else {
-                continue;
+    let mut scan = Scan {
+        found: &mut found,
+        closest_dist_sqr: max_dist * max_dist,
+        limit: max_radius,
+        all,
+    };
+    if pm.offset_order.fits(pm) {
+        // The occupied cells, radius band by radius band, in the order
+        // the offsets below would reach them.
+        // A search for the closest goes out a band at a time, as it may
+        // stop at the first radius with a find.
+        let (mut scratch, mut cells) = (Vec::new(), Vec::new());
+        let mut low = 0;
+        'bands: while low <= scan.limit {
+            let high = if all {
+                scan.limit
+            } else {
+                (low * 2 + 3).min(scan.limit)
             };
-            if !pm.may_be_occupied(cell) {
-                continue;
+            pm.offset_order.occupied_cells(
+                pm,
+                [center_x, center_y],
+                [low, high],
+                &mut scratch,
+                &mut cells,
+            );
+            for &(radius, cell) in &cells {
+                if radius > scan.limit {
+                    break 'bands;
+                }
+                scan.cell(list, object, cell as usize, radius, &measure, &mut allow)?;
             }
-            for &other in pm.cells[cell].cois.iter().rev() {
-                if Some(other) == object || !pm.gco_flags.visit(other) {
-                    continue;
-                }
-                let (within, dist_sqr) = match (dc, object) {
-                    (DistanceCalc::BoundingSphere2d, Some(object)) => {
-                        boundary_distance_2d(list, object, other, closest_dist_sqr)
-                    }
-                    (DistanceCalc::BoundingSphere3d, Some(object)) => {
-                        boundary_distance_3d(list, object, other, closest_dist_sqr)
-                    }
-                    (DistanceCalc::Center2d, _) => {
-                        let o = list.objects[other].position;
-                        let (dx, dy) = (o[0] - pos[0], o[1] - pos[1]);
-                        let dist_sqr = dx * dx + dy * dy;
-                        (dist_sqr < closest_dist_sqr, dist_sqr)
-                    }
-                    (DistanceCalc::Center3d, _) => {
-                        let o = list.objects[other].position;
-                        let dist_sqr = center_distance_sqr_3d_between(pos, o);
-                        (dist_sqr < closest_dist_sqr, dist_sqr)
-                    }
-                    (DistanceCalc::BoundingSphere3d, None) => {
-                        boundary_distance_3d_from(list, pos, other, closest_dist_sqr)
-                    }
-                    (DistanceCalc::BoundingSphere2d, None) => {
-                        boundary_distance_2d_from(list, pos, other, closest_dist_sqr)
-                    }
-                };
-                if !within || !allow(other)? {
-                    continue;
-                }
-                if !all {
-                    if found.is_empty() {
-                        limit = radius;
-                    }
-                    closest_dist_sqr = dist_sqr;
-                }
-                found.push(other);
-            }
+            low = high + 1;
         }
-        radius += 1;
+    } else {
+        let mut radius = 0;
+        while radius <= scan.limit {
+            for &[x, y] in &pm.radius_vec[radius as usize] {
+                let Some(cell) = pm.cell_at(center_x + x, center_y + y) else {
+                    continue;
+                };
+                if pm.may_be_occupied(cell) {
+                    scan.cell(list, object, cell, radius, &measure, &mut allow)?;
+                }
+            }
+            radius += 1;
+        }
     }
     Ok(found)
+}
+
+/// What a search has found so far, and how far it still looks.
+struct Scan<'a> {
+    found: &'a mut Vec<usize>,
+    /// The best distance so far, at first the range's.
+    closest_dist_sqr: f32,
+    /// The last radius searched: once one is found, its own.
+    limit: i32,
+    all: bool,
+}
+
+impl Scan<'_> {
+    /// One cell's objects, front first, each object once: one within
+    /// range the filters allow is taken.
+    fn cell(
+        &mut self,
+        list: &ObjectList,
+        object: Option<usize>,
+        cell: usize,
+        radius: i32,
+        measure: &Measure,
+        allow: &mut impl FnMut(usize) -> io::Result<bool>,
+    ) -> io::Result<()> {
+        let pm = &list.partition;
+        for &other in pm.cells[cell].cois.iter().rev() {
+            if Some(other) == object || !pm.gco_flags.visit(other) {
+                continue;
+            }
+            let dist_sqr = measure.dist_sqr(&list.objects[other]);
+            // Not `>=`: a NaN distance is not within range.
+            let within = dist_sqr < self.closest_dist_sqr;
+            if !within || !allow(other)? {
+                continue;
+            }
+            if !self.all {
+                if self.found.is_empty() {
+                    self.limit = radius;
+                }
+                self.closest_dist_sqr = dist_sqr;
+            }
+            self.found.push(other);
+        }
+        Ok(())
+    }
+}
+
+/// Port-only: the radius of each offset of [`PartitionManager::radius_vec`].
+/// A search reads the offsets radius by radius, and each radius's row by
+/// row, x rising: [`PartitionManager::calc_radius_vec`] files them so. A
+/// search can then visit only the occupied cells, read off the occupancy
+/// bits row by row and put in that same order, instead of walking every
+/// offset: the cells it passes over are empty or off the grid, where the
+/// walk finds nothing.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct OffsetOrder {
+    /// The cell grid the table is for.
+    dims: [i32; 2],
+    /// By offset, at `(x + dims[0] - 1) + (y + dims[1] - 1) * (2 * dims[0] - 1)`:
+    /// its radius, `u16::MAX` for one no radius lists.
+    radius: Vec<u16>,
+    /// By radius, the farthest along either axis an offset of that radius
+    /// or a smaller one reaches.
+    reach: Vec<i32>,
+}
+
+impl OffsetOrder {
+    fn new(dims: [i32; 2], radius_vec: &[Vec<[i32; 2]>]) -> Self {
+        let width = (2 * dims[0] - 1).max(0);
+        let size = (width * (2 * dims[1] - 1).max(0)) as usize;
+        if radius_vec.len() >= usize::from(u16::MAX) {
+            return Self::default();
+        }
+        let mut radius = vec![u16::MAX; size];
+        let mut reach = Vec::with_capacity(radius_vec.len());
+        let mut farthest = 0;
+        let mut last = None;
+        for (r, offsets) in radius_vec.iter().enumerate() {
+            for &[x, y] in offsets {
+                let at = (x + dims[0] - 1) + (y + dims[1] - 1) * width;
+                // Within a radius the offsets come row by row, x rising,
+                // which is the order of their table places.
+                debug_assert!(last.is_none_or(|(lr, la)| lr < r || la < at));
+                last = Some((r, at));
+                radius[at as usize] = r as u16;
+                farthest = farthest.max(x.abs()).max(y.abs());
+            }
+            reach.push(farthest);
+        }
+        Self {
+            dims,
+            radius,
+            reach,
+        }
+    }
+
+    /// Whether the table is for the manager's grid and offsets.
+    fn fits(&self, pm: &PartitionManager) -> bool {
+        self.dims == pm.cell_count
+            && !self.reach.is_empty()
+            && self.reach.len() == pm.radius_vec.len()
+            && pm.occupied.len() == pm.cells.len().div_ceil(64)
+    }
+
+    /// Into `cells`, in the search's order: each occupied cell whose offset
+    /// from `center` has a radius from `low` to `high`, with its radius.
+    /// `scratch` holds them on the way, row by row.
+    fn occupied_cells(
+        &self,
+        pm: &PartitionManager,
+        center: [i32; 2],
+        [low, high]: [i32; 2],
+        scratch: &mut Vec<(u16, u32)>,
+        cells: &mut Vec<(i32, u32)>,
+    ) {
+        scratch.clear();
+        cells.clear();
+        let [count_x, count_y] = self.dims;
+        let reach = self.reach[high as usize];
+        let (x0, x1) = (
+            (center[0] - reach).max(0),
+            (center[0] + reach).min(count_x - 1),
+        );
+        let (y0, y1) = (
+            (center[1] - reach).max(0),
+            (center[1] + reach).min(count_y - 1),
+        );
+        if x0 > x1 || y0 > y1 {
+            return;
+        }
+        let width = 2 * count_x - 1;
+        let (low16, high16) = (low as u16, high as u16);
+        for y in y0..=y1 {
+            let oy = y - center[1] + count_y - 1;
+            if oy < 0 || oy >= 2 * count_y - 1 {
+                continue;
+            }
+            let row = (y * count_x) as usize;
+            let (first, last) = (row + x0 as usize, row + x1 as usize);
+            for word in first / 64..=last / 64 {
+                let mut bits = pm.occupied[word];
+                if word == first / 64 {
+                    bits &= u64::MAX << (first % 64);
+                }
+                if word == last / 64 {
+                    bits &= u64::MAX >> (63 - last % 64);
+                }
+                while bits != 0 {
+                    let cell = word * 64 + bits.trailing_zeros() as usize;
+                    bits &= bits - 1;
+                    let ox = (cell - row) as i32 - center[0] + count_x - 1;
+                    if ox < 0 || ox >= width {
+                        continue;
+                    }
+                    let radius = self.radius[(ox + oy * width) as usize];
+                    if radius != u16::MAX && (low16..=high16).contains(&radius) {
+                        scratch.push((radius, cell as u32));
+                    }
+                }
+            }
+        }
+        // Read row by row, each radius's cells are already in order: a
+        // stable counting sort by radius gives the search's.
+        let span = usize::from(high16 - low16) + 1;
+        let mut starts = vec![0usize; span + 1];
+        for &(radius, _) in scratch.iter() {
+            starts[usize::from(radius - low16) + 1] += 1;
+        }
+        for i in 1..=span {
+            starts[i] += starts[i - 1];
+        }
+        cells.resize(scratch.len(), (0, 0));
+        for &(radius, cell) in scratch.iter() {
+            let slot = &mut starts[usize::from(radius - low16)];
+            cells[*slot] = (i32::from(radius), cell);
+            *slot += 1;
+        }
+    }
+}
+
+/// A search's distance measure, with what it needs of the searcher worked
+/// out once (the filters only read the list, so its position and geometry
+/// do not change during the search). The sums are the same, in the same
+/// order, as [`boundary_distance_2d`], [`boundary_distance_2d_from`],
+/// [`boundary_distance_3d_from`], the center distances and
+/// `distCalcProc_BoundaryAndBoundary_3D`: the squared distance between
+/// the bounding spheres, each centered its `getZDeltaToCenterPosition`
+/// above its position, 0 if they overlap.
+enum Measure {
+    /// `pos`, and the searcher's bounding circle radius, or none from a
+    /// position.
+    Boundary2d {
+        pos: [f32; 3],
+        own: Option<f32>,
+    },
+    /// `pos` with the searcher's center height (`pos[2]` from a
+    /// position), and its bounding sphere radius, or none.
+    Boundary3d {
+        pos: [f32; 3],
+        center_z: f32,
+        own: Option<f32>,
+    },
+    Center2d {
+        pos: [f32; 3],
+    },
+    Center3d {
+        pos: [f32; 3],
+    },
+}
+
+/// `getZDeltaToCenterPosition`: the height of a geometry's center above
+/// its position.
+fn center_lift(geometry: &iron_dunes_data::thing::GeometryInfo) -> f32 {
+    if GEOMETRY_NAMES[geometry.geometry_type] == "SPHERE" {
+        0.0
+    } else {
+        geometry.height * 0.5
+    }
+}
+
+/// The boundary distances' shrinking of a center distance by the radii:
+/// 0 when the shapes meet.
+fn shrink(actual: f32, total: f32) -> f32 {
+    if total > 0.0 {
+        let shrunken = actual.sqrt() - total;
+        if shrunken <= 0.0 {
+            0.0
+        } else {
+            shrunken * shrunken
+        }
+    } else {
+        actual
+    }
+}
+
+impl Measure {
+    fn new(list: &ObjectList, object: Option<usize>, pos: [f32; 3], dc: DistanceCalc) -> Self {
+        let own = object.map(|o| &list.objects[o].geometry);
+        match dc {
+            DistanceCalc::BoundingSphere2d => Measure::Boundary2d {
+                pos,
+                own: own.map(bounding_circle_radius),
+            },
+            DistanceCalc::BoundingSphere3d => Measure::Boundary3d {
+                pos,
+                center_z: own.map_or(pos[2], |g| pos[2] + center_lift(g)),
+                own: own.map(bounding_sphere_radius),
+            },
+            DistanceCalc::Center2d => Measure::Center2d { pos },
+            DistanceCalc::Center3d => Measure::Center3d { pos },
+        }
+    }
+
+    #[inline]
+    fn dist_sqr(&self, other: &crate::object::Object) -> f32 {
+        let o = other.position;
+        match *self {
+            Measure::Boundary2d { pos, own } => {
+                let (dx, dy) = (o[0] - pos[0], o[1] - pos[1]);
+                let actual = dx * dx + dy * dy;
+                let theirs = bounding_circle_radius(&other.geometry);
+                shrink(actual, own.map_or(theirs, |own| own + theirs))
+            }
+            Measure::Boundary3d { pos, center_z, own } => {
+                let (dx, dy) = (o[0] - pos[0], o[1] - pos[1]);
+                let dz = (o[2] + center_lift(&other.geometry)) - center_z;
+                let actual = dx * dx + dy * dy + dz * dz;
+                let theirs = bounding_sphere_radius(&other.geometry);
+                shrink(actual, own.map_or(theirs, |own| own + theirs))
+            }
+            Measure::Center2d { pos } => {
+                let (dx, dy) = (o[0] - pos[0], o[1] - pos[1]);
+                dx * dx + dy * dy
+            }
+            Measure::Center3d { pos } => center_distance_sqr_3d_between(pos, o),
+        }
+    }
 }
 
 /// `getClosestObject` from an object, measured `FROM_BOUNDINGSPHERE_2D`.
@@ -2321,6 +2583,109 @@ pub(crate) fn objects_in_range_of_position_3d(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A grid of `dims` cells of size 10, each occupied with odds of one in
+    /// `sparse`, from a little generator seeded with `seed`.
+    fn order_grid(dims: [i32; 2], sparse: u32, seed: u32) -> PartitionManager {
+        let mut pm = PartitionManager {
+            cell_size: 10.0,
+            cell_size_inv: 0.1,
+            cell_count: dims,
+            cells: vec![PartitionCell::new(0.0, 0.0); (dims[0] * dims[1]) as usize],
+            ..PartitionManager::default()
+        };
+        let mut state = seed;
+        for (i, cell) in pm.cells.iter_mut().enumerate() {
+            state = state.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            if (state >> 16).is_multiple_of(sparse) {
+                cell.cois.push(i);
+            }
+        }
+        pm.rebuild_occupied();
+        pm.calc_radius_vec();
+        pm
+    }
+
+    /// The occupied cells the offsets' walk reaches out to `limit`, with
+    /// their radii, in its order.
+    fn walked(pm: &PartitionManager, center: [i32; 2], limit: i32) -> Vec<(i32, u32)> {
+        let mut out = Vec::new();
+        for radius in 0..=limit {
+            for &[x, y] in &pm.radius_vec[radius as usize] {
+                if let Some(cell) = pm.cell_at(center[0] + x, center[1] + y) {
+                    if pm.may_be_occupied(cell) {
+                        out.push((radius, cell as u32));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The same from [`OffsetOrder`], a band at a time as a search for the
+    /// closest reads them, or all at once.
+    fn ordered(
+        pm: &PartitionManager,
+        center: [i32; 2],
+        limit: i32,
+        banded: bool,
+    ) -> Vec<(i32, u32)> {
+        let (mut scratch, mut cells, mut out) = (Vec::new(), Vec::new(), Vec::new());
+        let mut low = 0;
+        while low <= limit {
+            let high = if banded {
+                (low * 2 + 3).min(limit)
+            } else {
+                limit
+            };
+            pm.offset_order
+                .occupied_cells(pm, center, [low, high], &mut scratch, &mut cells);
+            out.extend_from_slice(&cells);
+            low = high + 1;
+        }
+        out
+    }
+
+    #[test]
+    fn the_occupied_cells_come_in_the_offsets_walk_order() {
+        for (dims, sparse, seed) in [
+            ([37, 23], 3, 1),
+            ([37, 23], 40, 2),
+            ([70, 5], 2, 3),
+            ([5, 70], 7, 4),
+            ([1, 1], 1, 5),
+            ([130, 97], 25, 6),
+            ([64, 64], 1, 7),
+        ] {
+            let pm = order_grid(dims, sparse, seed);
+            assert!(pm.offset_order.fits(&pm));
+            let [cx, cy] = dims;
+            for center in [
+                [0, 0],
+                [cx / 2, cy / 2],
+                [cx - 1, cy - 1],
+                [cx / 3, cy - 1],
+                [-3, cy / 2],
+                [cx + 4, -2],
+                [cx / 2, cy + 1],
+            ] {
+                for limit in [-1, 0, 1, 2, 3, 4, 7, 12, 30, pm.max_gco_radius] {
+                    let limit = limit.min(pm.max_gco_radius);
+                    let walk = walked(&pm, center, limit);
+                    assert_eq!(
+                        ordered(&pm, center, limit, true),
+                        walk,
+                        "{dims:?} {center:?} {limit}"
+                    );
+                    assert_eq!(
+                        ordered(&pm, center, limit, false),
+                        walk,
+                        "{dims:?} {center:?} {limit}"
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn center_distance_3d_sums_the_squares_z_first() {
