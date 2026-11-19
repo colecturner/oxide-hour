@@ -116,7 +116,7 @@ LAN, VPN and lossy links with kills, rejoins and hiccups, and every change
 must keep it free of desyncs. All eight stages of the plan are settled. Stages 1-6 are in: fast
 disconnect handling and rejoin (a rejoining peer loads a surviving peer's
 snapshot, with a CRC check and a fallback to replay, so the others wait about
-3 s instead of 9-46 s), run-ahead from measured round trips, a pacer
+3 s instead of 9-46 s; the survivors agree the rejoin point, snapshots are sent compressed (4-7 MB going as 0.3-0.55 MB), and rejoin stalls in long games fell from 20-113 s to about 6-9 s on a VPN and 17-21 s on the lossy 256 kbit/s link; a router-death rejoin desync is fixed (0 of 60 in the harness, from 12-34 of 60)), run-ahead from measured round trips, a pacer
 that slows only the peer that is ahead, a faster game start, rejoin resends
 after a packet-router kill, a run-ahead floor of 3 frames whose safety
 allowance shrinks with a short round trip (LAN command latency 230 ms ->
@@ -1043,6 +1043,22 @@ fix; slot reuse or boxing the cold fields is being worked on and needs a
 parity sweep. Still open from the survey: big additive explosion cores are
 dimmer than retail's, white sticks at a building under construction (n2) and
 the Scorpion's muzzle flash orientation (m3).
+
+The 2026-11-18 batch (c115) halved the memory of long ShockWave games
+(PERF5's block-slot object list: 910 MB to 450 MB at frame 20000, every CRC
+bit-identical), and posed the fire effects, lasers and bone particles of
+turreted units at the turret's angle, so the glow sits at the muzzle (CL54;
+screenshot comparison now renders SHOT_LAG = 1 frame early, note 477). The
+client's load screen (stage-driven progress, waits for the resolved game),
+score screen reveal, WindowTransitions styles, map select (user maps,
+previews, 0.862 to 0.951) and SkirmishStats.ini honors came in (CL55-CL56;
+notes 478-481), with the load screen scored 0.147 to 0.758. LAN rejoin got
+three fixes (LAN3, LAN4; notes 476, 482, 483): the survivor holds a rejoin
+until it is stuck on no count of the dead process, the survivors agree the
+rejoin point (the router-death rejoin desync is gone: 0 of 60 in the harness,
+from 12-34 of 60), and snapshots are sent DEFLATE-compressed under protocol v3
+(4-7 MB as 0.3-0.55 MB). Rejoin stalls in long games are about 6-9 s on a VPN
+and 17-21 s on the lossy 256 kbit/s link, down from 20-113 s.
 
 ## Dependency replacement inventory
 

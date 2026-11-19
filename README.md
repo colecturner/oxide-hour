@@ -421,7 +421,7 @@ lossy link, so it is off by default), slows only the peer
 that is ahead, starts the game faster, shows the
 disconnect screen sooner, lets a player whose viewer died rejoin (the rejoiner loads a
 surviving peer's snapshot, checked by CRC with a fallback to replaying the
-game, and the others wait about 3 s; survivors resend to a rejoined packet
+game, and the others wait about 3 s; the survivors agree the rejoin point, snapshots are sent compressed (4-7 MB going as 0.3-0.55 MB), and rejoin stalls in long games fell from 20-113 s to about 6-9 s on a VPN and 17-21 s on the lossy 256 kbit/s link; a router-death rejoin desync is fixed (0 of 60 in the harness, from 12-34 of 60); survivors resend to a rejoined packet
 router), does not report a false desync when
 a player leaves or quits on a CRC frame, and has the packet router pass a
 quit on, so a player the quitter cannot reach does not wait for it forever.
