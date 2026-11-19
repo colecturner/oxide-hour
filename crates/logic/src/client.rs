@@ -28,6 +28,19 @@ pub fn controlling_player(list: &ObjectList, ctx: &NewObjectContext<'_>, object:
     crate::upgrade::controlling_player(list, ctx, object)
 }
 
+/// `ContainModuleInterface::getApparentControllingPlayer(observing)`: a
+/// garrison's apparent controller (its pre-rider team's player while all
+/// its riders are undetected stealth garrisoners and `observing` is not an
+/// ally), `None` for an object that is no garrison.
+pub fn apparent_controlling_player(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    observing: usize,
+) -> Option<usize> {
+    crate::command_button::apparent_controlling_player(list, ctx, object, observing)
+}
+
 /// `BuildAssistant::isPossibleToMakeUnit`: a button of the builder's set
 /// makes the thing and the player can build it (prerequisites, limits).
 pub fn is_possible_to_make_unit(

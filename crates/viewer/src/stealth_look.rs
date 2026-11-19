@@ -146,7 +146,7 @@ impl StealthLooks {
             for m in &o.modules {
                 let ModuleState::Stealth {
                     enabled,
-                    disguised,
+                    disguise_as_template,
                     disguise_transition_frames,
                     transitioning_to_disguise,
                     ..
@@ -190,8 +190,13 @@ impl StealthLooks {
                     set_effective(d, 0.5 + d.phase.sin() * 0.5, None);
                     d.phase += 0.2;
                 }
-                let new = look(list, ctx, index, data, *disguised, player);
-                set_look(d, new, data, *disguised);
+                // `isDisguised`: a template to look like, set from the
+                // start of the transition in and cleared at the start of
+                // the reveal (not `m_disguised`, which flips at their
+                // halfway points).
+                let disguised = disguise_as_template.is_some();
+                let new = look(list, ctx, index, data, disguised, player);
+                set_look(d, new, data, disguised);
                 // `StealthDetectorUpdate::update`'s `markAsDetected`.
                 let ModuleState::Stealth {
                     detection_expires_frame,

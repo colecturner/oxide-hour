@@ -837,7 +837,7 @@ fn team_relationship_to_default_team(
 /// its current controller from players it is not allied with and shows the
 /// team it had before its first rider instead. `OpenContain`, every other
 /// container, returns null.
-fn apparent_controlling_player(
+pub(crate) fn apparent_controlling_player(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,

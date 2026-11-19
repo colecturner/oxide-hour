@@ -367,9 +367,25 @@ fn upgrade_cameos(
     images: &mut ImageLoader,
     fs: &mut FileSystem,
 ) -> [Option<(ImageRef, bool)>; 5] {
+    let template = list.objects[object].template;
+    let player = Some(client::controlling_player(list, ctx, object));
+    upgrade_cameos_as(list, ctx, object, template, player, images, fs)
+}
+
+/// [`upgrade_cameos`] with `setPortraitByObject`'s `thing` and `player`,
+/// which a disguised enemy swaps for its disguise's (`player` is `None`
+/// for a disguise as no player).
+fn upgrade_cameos_as(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    template: usize,
+    player: Option<usize>,
+    images: &mut ImageLoader,
+    fs: &mut FileSystem,
+) -> [Option<(ImageRef, bool)>; 5] {
     let o = &list.objects[object];
-    let player = client::controlling_player(list, ctx, object);
-    let names = &ctx.things.templates[o.template].upgrade_cameos;
+    let names = &ctx.things.templates[template].upgrade_cameos;
     std::array::from_fn(|i| {
         let name = &names[i];
         if name.is_empty() {
@@ -384,10 +400,8 @@ fn upgrade_cameos(
         let image = images.find(fs, &u.button_image_name)?;
         let mask = 1 << u.mask_bit;
         let has = o.upgrades_completed & mask != 0
-            || ctx
-                .players
-                .players
-                .get(player)
+            || player
+                .and_then(|p| ctx.players.players.get(p))
                 .is_some_and(|p| p.upgrades_completed & mask != 0);
         Some((image, has))
     })
@@ -415,23 +429,98 @@ pub fn observer_portrait(
     images: &mut ImageLoader,
     fs: &mut FileSystem,
 ) -> Option<Portrait> {
+    portrait_by_object(list, ctx, selected, None, images, fs)
+}
+
+/// `setPortraitByObject` for the one selected object as `viewer` sees it
+/// (`None` for an observer, to whom no stealthed object is an enemy).
+fn portrait_by_object(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    selected: &[ObjectId],
+    viewer: Option<usize>,
+    images: &mut ImageLoader,
+    fs: &mut FileSystem,
+) -> Option<Portrait> {
     let [id] = selected else {
         return None;
     };
     let object = list.find(*id)?;
-    let thing = &ctx.things.templates[list.objects[object].template];
     let show_when_controlled = 1
         << iron_dunes_data::thing::KIND_OF_NAMES
             .iter()
             .position(|k| *k == "SHOW_PORTRAIT_WHEN_CONTROLLED")
             .expect("a KindOf name");
-    if thing.kind_of & show_when_controlled != 0 {
+    let mut template = list.objects[object].template;
+    if ctx.things.templates[template].kind_of & show_when_controlled != 0 {
         return None;
     }
+    let mut player = Some(client::controlling_player(list, ctx, object));
+    // An enemy disguised unit swaps portraits.
+    if let Some((drawn, disguised_player)) =
+        viewer.and_then(|v| disguised_enemy(list, ctx, object, v))
+    {
+        template = drawn;
+        if ctx.things.templates[template].kind_of & show_when_controlled != 0 {
+            // A bomb truck disguised as a civilian vehicle would show its
+            // terrorist.
+            return None;
+        }
+        if let Some(p) = disguised_player {
+            // The disguise's player's upgrades too.
+            player = p;
+        }
+    }
     Some(Portrait {
-        image: images.find(fs, &thing.select_portrait),
+        image: images.find(fs, &ctx.things.templates[template].select_portrait),
         overlay: veterancy_overlay(list.objects[object].veterancy_level, images, fs),
-        upgrade_cameos: upgrade_cameos(list, ctx, object, images, fs),
+        upgrade_cameos: upgrade_cameos_as(list, ctx, object, template, player, images, fs),
+    })
+}
+
+/// `getStealthLook() == STEALTHLOOK_DISGUISED_ENEMY` for `viewer`: the
+/// drawable's template (`draw->getTemplate()`), and, when the stealth is
+/// disguised, the disguise's player (`getNthPlayer(m_disguiseAsPlayerIndex)`,
+/// `None` inside for an index of no player).
+fn disguised_enemy(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    viewer: usize,
+) -> Option<(usize, Option<Option<usize>>)> {
+    use iron_dunes_logic::module::{ModuleKind, ModuleState};
+    let o = &list.objects[object];
+    let template = &ctx.things.templates[o.template];
+    o.modules.iter().find_map(|m| {
+        let ModuleState::Stealth {
+            enabled: true,
+            disguise_as_template,
+            disguise_as_player_index,
+            drawable_template,
+            ..
+        } = &m.state
+        else {
+            return None;
+        };
+        let ModuleKind::Behavior(i) = m.kind else {
+            return None;
+        };
+        let ModuleData::StealthUpdate(data) =
+            &ctx.things.module_data[template.behavior_modules[i].data].data
+        else {
+            return None;
+        };
+        // `isDisguised`: it has a template to look like.
+        let disguised = disguise_as_template.is_some();
+        let look = crate::stealth_look::look(list, ctx, object, data, disguised, Some(viewer));
+        (look == crate::stealth_look::Look::DisguisedEnemy).then(|| {
+            let player = disguised.then(|| {
+                usize::try_from(*disguise_as_player_index)
+                    .ok()
+                    .filter(|&p| p < ctx.players.players.len())
+            });
+            (drawable_template.unwrap_or(o.template), player)
+        })
     })
 }
 
@@ -452,7 +541,7 @@ pub fn uncontrolled_portrait(
     if client_action::is_controlled_by(list, ctx, front, player) {
         return None;
     }
-    observer_portrait(list, ctx, &selected[..1], images, fs)
+    portrait_by_object(list, ctx, &selected[..1], Some(player), images, fs)
 }
 
 /// `UnitUpgrade1` to `5` over the right HUD (`W3DGadgetPushButtonImageDraw`
@@ -2452,5 +2541,232 @@ mod tests {
         let a = layout(&bar(3, 0, false), 1280.0, 800.0);
         let b = layout(&bar(3, 0, true), 1280.0, 800.0);
         assert!(a.panel[2] < b.panel[2]);
+    }
+}
+
+#[cfg(test)]
+mod disguise_tests {
+    //! `setPortraitByObject`'s disguised-enemy swap: an enemy of a
+    //! disguised bomb truck sees its disguise's template and player; its
+    //! owner and its allies see the truck itself.
+    use super::disguised_enemy;
+    use iron_dunes_core::dict::{Dict, DictValue};
+    use iron_dunes_core::random::Random;
+    use iron_dunes_data::GameData;
+    use iron_dunes_formats::ini::LoadType;
+    use iron_dunes_logic::body::BodyGlobals;
+    use iron_dunes_logic::frame::update_objects;
+    use iron_dunes_logic::minefield::MinefieldGlobals;
+    use iron_dunes_logic::object::{new_object, set_position, NewObjectContext, ObjectList};
+    use iron_dunes_logic::pathfind;
+    use iron_dunes_logic::player::{NewGameContext, PlayerList, Relationship};
+    use iron_dunes_logic::stealth;
+    use iron_dunes_logic::team::TeamFactory;
+    use iron_dunes_logic::terrain::Terrain;
+    use iron_dunes_map::height_map::WorldHeightMap;
+    use iron_dunes_map::sides::{SidesInfo, SidesList};
+
+    const OBJECTS: &str = "\
+PlayerTemplate FactionAmerica
+  Side = America
+  PlayableSide = Yes
+End
+Object BombTruck
+  KindOf = VEHICLE DISGUISER
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  Behavior = StealthUpdate ModuleTag_Stealth
+    InnateStealth = Yes
+    StealthDelay = 0
+    DisguisesAsTeam = Yes
+    DisguiseTransitionTime = 100
+    DisguiseRevealTransitionTime = 1000
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 8.0
+End
+Object LookModel
+  KindOf = VEHICLE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100.0
+    InitialHealth = 100.0
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 8.0
+End
+";
+
+    fn relate(ctx: &mut NewObjectContext<'_>, a: usize, b: usize, r: Relationship) {
+        ctx.players.players[a].relations.insert(b, r);
+        ctx.players.players[b].relations.insert(a, r);
+    }
+
+    fn spawn(
+        list: &mut ObjectList,
+        ctx: &mut NewObjectContext<'_>,
+        name: &[u8],
+        player: usize,
+        pos: [f32; 3],
+    ) -> usize {
+        let template = ctx.things.find_index(name).unwrap();
+        let team = ctx.players.players[player].default_team.unwrap();
+        let object = new_object(list, ctx, template, Some(team), 0).unwrap();
+        set_position(list, ctx, object, pos).unwrap();
+        object
+    }
+
+    #[test]
+    fn an_enemys_disguised_truck_shows_its_disguise_and_the_disguises_player() {
+        let mut data = GameData::default();
+        data.init_upgrade_center();
+        data.load_ini(OBJECTS.as_bytes(), LoadType::Overwrite, None)
+            .unwrap();
+        let mut keys = std::mem::take(&mut data.name_keys);
+        let mut sides = SidesList::default();
+        for (name, human) in [
+            ("", false),
+            ("Truck", false),
+            ("Seen", true),
+            ("Model", false),
+        ] {
+            let mut dict = Dict::default();
+            let mut put = |key: &[u8], value| dict.set(keys.name_to_key(key), value);
+            put(b"playerName", DictValue::AsciiString(name.into()));
+            put(b"playerIsHuman", DictValue::Bool(human));
+            put(
+                b"playerFaction",
+                DictValue::AsciiString("FactionAmerica".into()),
+            );
+            sides.sides.push(SidesInfo {
+                dict,
+                ..SidesInfo::default()
+            });
+        }
+        sides.validate_sides(&mut keys).unwrap();
+        let mut players = PlayerList::new(&mut keys);
+        let mut teams = TeamFactory::default();
+        let mut game = NewGameContext {
+            name_keys: &mut keys,
+            player_templates: &mut data.player_templates,
+            default_starting_cash: 0,
+            game_info_starting_cash: None,
+            force_skirmish_ai: false,
+            ranks: &data.ranks,
+            network: false,
+            waypoints: &[],
+        };
+        players.new_game(&mut teams, &mut sides, &mut game).unwrap();
+        let index = |name: &[u8]| players.players.iter().position(|p| p.name == name).unwrap();
+        let (owner, seen, model_player) = (index(b"Truck"), index(b"Seen"), index(b"Model"));
+        let height_map = WorldHeightMap {
+            width: 41,
+            height: 41,
+            data: vec![0; 41 * 41],
+            boundaries: vec![(40, 40)],
+            ..WorldHeightMap::default()
+        };
+        let terrain = Terrain::new(&height_map, &[], false);
+        let mut list = ObjectList::default();
+        list.partition.init(&data.global_data, Some(&terrain));
+        let mut random = Random::new(1);
+        let mut keys = std::mem::take(&mut data.name_keys);
+        let mut ctx = NewObjectContext {
+            things: &data.things,
+            locomotors: &data.locomotors,
+            players: &mut players,
+            teams: &mut teams,
+            name_keys: &mut keys,
+            random: &mut random,
+            enable_repulsors: false,
+            frame: 0,
+            base_regen_health_percent_per_second: 0.0,
+            force_idle_frames: 0,
+            base_value_per_supply_box: 100,
+            max_tunnel_capacity: 10,
+            upgrades: &data.upgrades,
+            commands: &data.commands,
+            ai_data: &data.ai_data,
+            weapons: &data.weapons,
+            ocls: &data.ocls,
+            fx_lists: &data.fx_lists,
+            crates: &data.crates,
+            ranks: &data.ranks,
+            special_powers: &data.special_powers,
+            sciences: &data.sciences,
+            armors: &data.armor,
+            player_templates: &data.player_templates,
+            body: BodyGlobals::new(&data.global_data),
+            minefield: MinefieldGlobals::new(&data.global_data),
+            terrain: Some(&terrain),
+            art: None,
+        };
+        pathfind::new_map(&mut list, &ctx);
+        relate(&mut ctx, owner, seen, Relationship::Enemies);
+        relate(&mut ctx, owner, model_player, Relationship::Allies);
+        let truck = spawn(
+            &mut list,
+            &mut ctx,
+            b"BombTruck",
+            owner,
+            [100.0, 100.0, 0.0],
+        );
+        let model = spawn(
+            &mut list,
+            &mut ctx,
+            b"LookModel",
+            model_player,
+            [300.0, 300.0, 0.0],
+        );
+        let model_template = list.objects[model].template;
+
+        assert_eq!(
+            disguised_enemy(&list, &ctx, truck, seen),
+            None,
+            "an undisguised truck is the truck"
+        );
+        stealth::disguise_as_object(&mut list, &ctx, truck, Some(model)).unwrap();
+        for _ in 0..4 {
+            update_objects(&mut list, &mut ctx).unwrap();
+        }
+
+        assert_eq!(
+            disguised_enemy(&list, &ctx, truck, seen),
+            Some((model_template, Some(Some(model_player)))),
+            "the enemy sees the disguise and its player's upgrades"
+        );
+        assert_eq!(
+            disguised_enemy(&list, &ctx, truck, model_player),
+            None,
+            "an ally of the truck sees the truck"
+        );
+        assert_eq!(
+            disguised_enemy(&list, &ctx, truck, owner),
+            None,
+            "the owner sees the truck"
+        );
+
+        // `createMouseoverHint`: the same swap names and colours the
+        // tooltip, unless the human is an observer.
+        let tip = |viewer| crate::play::tip_identity(&list, &ctx, truck, viewer);
+        let truck_template = list.objects[truck].template;
+        assert_eq!(
+            tip(seen),
+            (model_template, Some(model_player), Some(model_player)),
+            "an enemy's tooltip is the disguise's, in its player's colour"
+        );
+        assert_eq!(
+            tip(model_player),
+            (truck_template, Some(owner), Some(owner)),
+            "an ally's tooltip is the truck's"
+        );
+        assert_eq!(tip(owner), (truck_template, Some(owner), Some(owner)));
+        ctx.players.players[seen].observer = true;
+        assert_eq!(
+            crate::play::tip_identity(&list, &ctx, truck, seen),
+            (truck_template, Some(owner), Some(owner)),
+            "an observer, as in a replay, sees the truck"
+        );
     }
 }

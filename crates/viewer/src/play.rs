@@ -691,7 +691,11 @@ const DISABLED_HELD: u32 = 1 << 3;
 /// remaining money (`TOOLTIP:SupplyWarehouse`) and, the skirmish being a
 /// multiplayer game (`RecorderClass::isMultiplayer`), a playable side's
 /// player name; shown only where the human's shroud is clear at the
-/// object's cell, and never for an `OBJECT:Prop`.
+/// object's cell, and never for an `OBJECT:Prop`. The player is a
+/// garrison's apparent controller for the human, else the controller. A
+/// disguised `DISGUISER` whose player is not allied with the human shows
+/// an active human (not an observer, so not a replay's observer) its
+/// disguise's name, player and colour.
 fn object_tip(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -700,12 +704,15 @@ fn object_tip(
     text: &generals::Text,
     names: &[String],
 ) -> Option<mouse_tip::ObjectTip> {
-    let o = &list.objects[list.find(id)?];
-    let thing = &ctx.things.templates[o.template];
+    let index = list.find(id)?;
+    let o = &list.objects[index];
+    let own = &ctx.things.templates[o.template];
+    let (thing, who, colour_of) = tip_identity(list, ctx, index, human);
+    let thing = &ctx.things.templates[thing];
     let display = text.fetch_raw(&thing.display_name);
     let mut str = display.clone().unwrap_or_else(|| {
         let mut label = b"ThingTemplate:".to_vec();
-        label.extend_from_slice(&thing.name);
+        label.extend_from_slice(&own.name);
         text.fetch_raw(&label).unwrap_or_default()
     });
     let boxes = o.modules.iter().find_map(|m| match &m.state {
@@ -718,7 +725,7 @@ fn object_tip(
             str.push_str(&format.replacen("%d", &value.to_string(), 1));
         }
     }
-    let who = owner(ctx, o);
+    let who = who?;
     let player = ctx.players.players.get(who)?;
     let playable = player
         .template
@@ -741,12 +748,63 @@ fn object_tip(
     if !clear || (display.is_some() && display == prop) {
         return None;
     }
-    // `RGBColor::setFromInt` of the player's colour.
-    let c = player.color;
+    let c = colour_of
+        .and_then(|p| ctx.players.players.get(p))
+        .map_or(0, |p| p.color);
     Some(mouse_tip::ObjectTip {
         id,
         text: tooltip,
         colour: [(c >> 16) as u8, (c >> 8) as u8, c as u8],
+    })
+}
+
+/// [`object_tip`]'s template, player and colour's player for `human`:
+/// the player is a garrison's apparent controller for the human, else the
+/// controller, and the colour the controller's indicator colour, a
+/// garrison taking its apparent controller's. A disguised `DISGUISER`
+/// whose player is not allied with the human's default team shows an
+/// active human (not an observer, so not a replay's observer) its
+/// disguise's template, player (`getNthPlayer`, none for an index of no
+/// player) and that player's colour.
+pub(crate) fn tip_identity(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    index: usize,
+    human: usize,
+) -> (usize, Option<usize>, Option<usize>) {
+    let o = &list.objects[index];
+    let apparent = iron_dunes_logic::client::apparent_controlling_player(list, ctx, index, human);
+    let player = apparent.unwrap_or_else(|| owner(ctx, o));
+    if ctx.things.templates[o.template].kind_of & kind_bit("DISGUISER") != 0 {
+        if let Some((template, disguise_player)) = disguise(o) {
+            let client = ctx.players.players.get(human);
+            let relation = client
+                .and_then(|c| c.default_team)
+                .map_or(Relationship::Neutral, |t| {
+                    ctx.players.players[player].get_relationship(ctx.teams, t)
+                });
+            let active = client.is_some_and(|c| !c.observer && !c.is_player_dead);
+            if relation != Relationship::Allies && active {
+                let disguise_player = usize::try_from(disguise_player)
+                    .ok()
+                    .filter(|&p| p < ctx.players.players.len());
+                return (template, disguise_player, disguise_player);
+            }
+        }
+    }
+    (o.template, Some(player), Some(player))
+}
+
+/// `StealthUpdate::isDisguised`'s template to look like and
+/// `getDisguisedPlayerIndex`, for an object with a disguise.
+fn disguise(o: &Object) -> Option<(usize, i32)> {
+    o.modules.iter().find_map(|m| match m.state {
+        ModuleState::Stealth {
+            disguise_as_template: Some(template),
+            disguise_as_player_index,
+            ..
+        } => Some((template, disguise_as_player_index)),
+        _ => None,
     })
 }
 
