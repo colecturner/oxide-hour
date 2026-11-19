@@ -12191,6 +12191,46 @@ markers draw retail's models.
      unchanged. The rejoin protocol is version 3; another version is
      refused as before. Port-only behaviour.
 
+484. Truck powerslide sound is client-side only.
+     W3DTruckDraw adds TruckPowerslideSound as m_isPowersliding turns on
+     (motive, not above terrain, PowerslideSpray made, turning) and
+     removes it as it turns off; a hidden drawable keeps its state. It
+     runs in the viewer and `watch3d`, from the drawn state, so
+     `audio-render`, which runs no effects or view, never asks for it
+     (RocketBuggyPowerslide 28 vs 0 in a windowed ShockWave c6 run). No
+     game state is touched.
+485. Turret continuous-fire frame is a saved field.
+     TurretAI's m_continuousFireExpirationFrame starts at -1, becomes
+     now + 3 with each shot, and holds the turning sound. The port read
+     m_enableSweepUntil for the hold and wrote a constant 0 in
+     TurretAI::xfer. It is now a real field
+     (`Turret::continuous_fire_expiration`), written in retail's slot,
+     and the port extras carry it. Saves change; CRCs and replay results
+     do not. An earlier save of this build no longer loads, as with any
+     layout change.
+486. Truck landing counts airborne draws only.
+     calcPhysicsXformWheels and calcPhysicsXformMotorcycle keep
+     m_framesAirborne per drawable. The port keeps only that counter and
+     m_framesAirborneCounter, once per draw of a drawable in the view
+     and not hidden, for a FOUR_WHEELS or MOTORCYCLE locomotor with a
+     suspension; suspension, pitch and roll are not modelled. As
+     W3DTruckDraw::doDrawModule does, a landing after more than 3 draws
+     triggers the dirt dust (size min(1 + framesAirborne/16, 2) times
+     SIZE_CAP) and plays TruckLandingSound once. Draws per logic frame
+     follow the port's effects update, so the count may differ from
+     retail's. Unchecked against the oracle (`audio-render` runs no
+     effects).
+487. Scripted shell clicks go down and up four passes apart.
+     A `--shell-script` click goes down at its pass and up
+     CLICK_UP_PASSES (4) later, as retail's screenshot script sends it,
+     and a push button acts on the up. Score-screen and in-game menu
+     clicks are unchanged. buttonCredits keeps the main menu up while
+     its MainMenuDefaultMenu reverse runs and starts CreditsMenuInit
+     when the transitions finish, taking no clicks meanwhile. Retail's
+     credits text still runs 4 passes behind, probably from its pass
+     counter advancing during the loads; this affects only the shot
+     harness. Client only.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from
