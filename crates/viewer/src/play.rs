@@ -529,10 +529,86 @@ struct Status {
     grace_done: bool,
     /// The last logic frame the window recorded (`--record`).
     recorded: Option<u32>,
-    /// The start's last `updateLoadProgress` and its resolved game, for
-    /// the load screen (`load_progress`), taken by the window.
-    load_progress: Option<i32>,
-    load_resolved: Option<iron_dunes_formats::game_info::GameInfo>,
+    /// The start's `LoadScreen::init` and `updateLoadProgress` calls in
+    /// retail's order, for the load screen, taken by the window.
+    load: LoadQueue,
+}
+
+/// A shell script's click's up, this many passes after its down, as
+/// `tools/retail_shell_screenshots.sh` gives retail's.
+const CLICK_UP_PASSES: u32 = 4;
+/// The pass after a scripted start's click whose redraw first shows the
+/// load screen: the up's pass and one more go on in the shell, and the
+/// next draws black (retail's `retail-p306` shell, `p307` black, `p308`
+/// the load screen for a click at 300).
+const LOAD_FIRST_UPDATE: u32 = CLICK_UP_PASSES + 4;
+
+/// [`App::script_load_pass`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ScriptLoad {
+    Shell,
+    Black,
+    Update,
+}
+
+/// One of the load screen's updates.
+#[derive(Debug, Clone)]
+enum LoadUpdate {
+    /// `LoadScreen::init` with the resolved game.
+    Resolved(Box<iron_dunes_formats::game_info::GameInfo>),
+    /// `LoadScreen::update(percent)`.
+    Progress(i32),
+}
+
+/// The load screen's updates in retail's order. The port's start reports
+/// the particle and map loads before it resolves the random sides, which
+/// retail's `startNewGame` resolves first (`ea-GameLogic.cpp:1252-1299`),
+/// and it has no `LOAD_PROGRESS_START`: those come after the resolve,
+/// as retail's `init` and `updateLoadProgress(LOAD_PROGRESS_START)` go.
+#[derive(Debug, Default)]
+struct LoadQueue {
+    events: std::collections::VecDeque<LoadUpdate>,
+    resolved: bool,
+    early: Vec<i32>,
+}
+
+impl LoadQueue {
+    fn push(&mut self, event: iron_dunes_tools::load_progress::LoadEvent<'_>) {
+        use iron_dunes_tools::load_progress::{stage, LoadEvent};
+        match event {
+            LoadEvent::Progress(p) if p == stage::POST_PARTICLE_INI_LOAD => {
+                // A new start.
+                self.resolved = false;
+                self.early.clear();
+                self.early.push(p);
+            }
+            LoadEvent::Progress(p) if !self.resolved => self.early.push(p),
+            LoadEvent::Progress(p) => self.events.push_back(LoadUpdate::Progress(p)),
+            LoadEvent::Resolved(game) => {
+                self.resolved = true;
+                self.events
+                    .push_back(LoadUpdate::Resolved(Box::new(game.clone())));
+                self.events.push_back(LoadUpdate::Progress(stage::START));
+                for p in self.early.drain(..) {
+                    self.events.push_back(LoadUpdate::Progress(p));
+                }
+            }
+        }
+    }
+
+    /// The next update a load screen draw shows: `init` comes with its
+    /// first `update`.
+    fn pop(&mut self) -> Vec<LoadUpdate> {
+        let mut out = Vec::new();
+        while let Some(e) = self.events.pop_front() {
+            let resolved = matches!(e, LoadUpdate::Resolved(_));
+            out.push(e);
+            if !resolved {
+                break;
+            }
+        }
+        out
+    }
 }
 
 struct Shared {
@@ -3838,6 +3914,10 @@ struct App {
     /// and the picture the next shell redraw saves.
     shell_script: Vec<(u32, ShellStep)>,
     shell_pass: u32,
+    /// The shell pass a scripted start was clicked on, and whether this
+    /// pass's redraw takes the load screen's next update.
+    load_start_pass: Option<u32>,
+    load_take: bool,
     /// `--game-script`'s steps still to come, and the redraws since the
     /// next one's frame was reached.
     game_script: Vec<GameStep>,
@@ -4555,7 +4635,23 @@ impl App {
         if self.shell_script.is_empty() || !(in_shell || on_score) {
             return;
         }
+        let starting = self.setup.as_ref().is_some_and(|s| s.starting);
+        if !starting {
+            self.load_start_pass = None;
+        } else if self.load_start_pass.is_none() {
+            self.load_start_pass = Some(self.shell_pass);
+        }
+        // During the load a pass is one of the load screen's updates: none
+        // has come yet, so the pass waits.
+        if let Some(start) = self.load_start_pass {
+            if self.shell_pass + 1 >= start + LOAD_FIRST_UPDATE
+                && lock(&self.shared.status).load.events.is_empty()
+            {
+                return;
+            }
+        }
         self.shell_pass += 1;
+        self.load_take = self.script_load_pass() == Some(ScriptLoad::Update);
         while self
             .shell_script
             .first()
@@ -4612,6 +4708,24 @@ impl App {
                 }
             }
         }
+    }
+
+    /// What a shell script's redraw shows while its start loads, or
+    /// `None` outside one. Retail's start goes on for the mouse-up's pass
+    /// and one more (the click's up comes `CLICK_UP_PASSES` after its
+    /// down), draws black once, then shows each `LoadScreen::update` on
+    /// a pass of its own (`ea-LoadScreen.cpp:164-172`); a shot shows the
+    /// frame the pass before it drew.
+    fn script_load_pass(&self) -> Option<ScriptLoad> {
+        let start = self.load_start_pass?;
+        let pass = self.shell_pass;
+        Some(if pass < start + LOAD_FIRST_UPDATE - 1 {
+            ScriptLoad::Shell
+        } else if pass == start + LOAD_FIRST_UPDATE - 1 {
+            ScriptLoad::Black
+        } else {
+            ScriptLoad::Update
+        })
     }
 
     /// A left click on the score screen at the cursor: its OK goes back to
@@ -7381,11 +7495,33 @@ impl App {
     /// The setup screen, alone in the window. A scripted run saves it as
     /// `<screenshot>-setup.png` and starts with its defaults.
     fn draw_setup(&mut self) -> io::Result<()> {
+        let load_pass = self.script_load_pass();
+        let load_take = std::mem::take(&mut self.load_take);
         let (Some(renderer), Some(hud), Some(setup)) =
             (&mut self.renderer, self.hud.clone(), &mut self.setup)
         else {
             return Ok(());
         };
+        // The load screen's updates first, so the textures they bring are
+        // added for this draw.
+        {
+            let mut status = lock(&self.shared.status);
+            // A shell script's load screen draws one update a pass, as
+            // retail's `LoadScreen::update` services the OS and draws
+            // ([`Self::script_load_pass`]); else all that came.
+            let updates = match load_pass {
+                Some(ScriptLoad::Update) if load_take => status.load.pop(),
+                Some(_) => Vec::new(),
+                None => status.load.events.drain(..).collect(),
+            };
+            drop(status);
+            for update in updates {
+                match update {
+                    LoadUpdate::Resolved(game) => setup.resolve_load_screen(&game),
+                    LoadUpdate::Progress(percent) => setup.set_load_progress(percent),
+                }
+            }
+        }
         for (id, texture) in setup
             .take_hud_textures()
             .into_iter()
@@ -7417,18 +7553,12 @@ impl App {
         let mut frame = HudFrame::new(w as f32, h as f32, hud.srgb());
         let menus_up = self.menus.is_open();
         let cursor = if menus_up { [-1.0, -1.0] } else { self.cursor };
-        {
-            let mut status = lock(&self.shared.status);
-            let (resolved, progress) = (status.load_resolved.take(), status.load_progress.take());
-            drop(status);
-            if let Some(game) = resolved {
-                setup.resolve_load_screen(&game);
-            }
-            if let Some(percent) = progress {
-                setup.set_load_progress(percent);
-            }
-        }
         setup.draw(&mut frame, w as f32, h as f32, cursor);
+        if load_pass == Some(ScriptLoad::Black) {
+            // `startNewGame` hides the shell and draws with
+            // `m_loadScreenRender` before the load screen's first update.
+            frame.rect(0.0, 0.0, w as f32, h as f32, [0.0, 0.0, 0.0, 1.0]);
+        }
         lock(&self.shared.shell_sounds).append(&mut setup.sounds);
         // The LAN lobby polls each shell tick, and keeps the shell drawing.
         if let Some(crate::setup::Action::Start(choice)) = setup.lan_tick() {
@@ -8014,9 +8144,12 @@ impl ApplicationHandler for App {
     fn user_event(&mut self, event_loop: &ActiveEventLoop, (): ()) {
         let (map, latest, finished, new_textures, new_models, new_hud_textures) = {
             let mut status = lock(&self.shared.status);
+            // A shell script's load screen shows every update before the
+            // game comes up.
+            let hold = self.load_start_pass.is_some() && !status.load.events.is_empty();
             (
-                status.map.take(),
-                status.latest.take(),
+                if hold { None } else { status.map.take() },
+                if hold { None } else { status.latest.take() },
                 status.finished.clone(),
                 std::mem::take(&mut status.new_textures),
                 std::mem::take(&mut status.new_models),
@@ -8724,8 +8857,9 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
                         use iron_dunes_tools::load_progress::LoadEvent;
                         let mut status = lock(&shared.status);
                         match event {
-                            LoadEvent::Progress(p) => status.load_progress = Some(p),
-                            LoadEvent::Resolved(game) => status.load_resolved = Some(game.clone()),
+                            LoadEvent::Progress(_) | LoadEvent::Resolved(_) => {
+                                status.load.push(event)
+                            }
                         }
                         drop(status);
                         let _ = proxy.send_event(());
@@ -8967,6 +9101,8 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         setup_shot: 0,
         shell_script,
         shell_pass: 0,
+        load_start_pass: None,
+        load_take: false,
         game_script,
         game_redraws: 0,
         shell_capture: None,
@@ -9059,6 +9195,50 @@ mod hud_push_tests {
         assert_eq!(steps[0].redraws, 2);
         let steps = parse_game_script("13620 look 258 1230.5").unwrap();
         assert_eq!(steps[0].step, ShellStep::Look(258.0, 1230.5));
+    }
+}
+
+#[cfg(test)]
+mod load_queue_tests {
+    use super::{LoadQueue, LoadUpdate};
+    use iron_dunes_formats::game_info::GameInfo;
+    use iron_dunes_tools::load_progress::{stage, LoadEvent};
+
+    fn shown(q: &mut LoadQueue) -> Vec<String> {
+        let mut out = Vec::new();
+        loop {
+            let draw = q.pop();
+            if draw.is_empty() {
+                return out;
+            }
+            out.push(
+                draw.iter()
+                    .map(|u| match u {
+                        LoadUpdate::Resolved(_) => "init".to_owned(),
+                        LoadUpdate::Progress(p) => p.to_string(),
+                    })
+                    .collect::<Vec<_>>()
+                    .join("+"),
+            );
+        }
+    }
+
+    #[test]
+    fn the_load_screen_inits_and_starts_before_the_map_loads_it_reports() {
+        let game = GameInfo::default();
+        let mut q = LoadQueue::default();
+        q.push(LoadEvent::Progress(stage::POST_PARTICLE_INI_LOAD));
+        q.push(LoadEvent::Progress(stage::POST_LOAD_MAP));
+        assert!(q.events.is_empty(), "nothing shows before the resolve");
+        q.push(LoadEvent::Resolved(&game));
+        q.push(LoadEvent::Progress(stage::SIDE_POPULATION));
+        // `init` comes with `update(LOAD_PROGRESS_START)`, then each update
+        // is a draw of its own.
+        assert_eq!(shown(&mut q), ["init+0", "1", "2", "3"]);
+        // The next start begins afresh.
+        q.push(LoadEvent::Progress(stage::POST_PARTICLE_INI_LOAD));
+        q.push(LoadEvent::Resolved(&game));
+        assert_eq!(shown(&mut q), ["init+0", "1"]);
     }
 }
 
