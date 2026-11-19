@@ -139,7 +139,7 @@ advertised (all Iron Dunes players: Enhanced; any retail player: retail's
 profile, which stays for that case and for the `/profile retail` override),
 and a different Iron Dunes build is refused at join by the build checksum,
 which covers the network crate (a retail joiner, which advertises nothing,
-skips that check; note 484). `lan_capabilities` tests two- and three-player
+skips that check; note 491). `lan_capabilities` tests two- and three-player
 lobbies started with no flags, a retail-like player among three, a raw retail
 join request, and an older build without the mesh. Mixed games with the
 retail oracle (the GeneralsGameCode vc6 build retail replays verify against)

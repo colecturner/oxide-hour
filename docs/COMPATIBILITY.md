@@ -11982,7 +11982,8 @@ markers draw retail's models.
      mid-transfer, broken chunk streams, and the CRC check with its
      fallback. Opt-in test `lan_rejoin` covers the snapshot, replay and
      fallback paths with the real logic.
-     See also notes 476, 482 and 483 (rejoin hold, agreed point, compression).
+     See also notes 476, 482 and 483 (rejoin hold, agreed point, compression)
+     and note 488 (the choice between snapshot and log).
 
 469. Infantry are lit by the time of day's infantry scale.
      RTS3DScene::updateFixedLightEnvironments lights KINDOF_INFANTRY
@@ -12230,6 +12231,45 @@ markers draw retail's models.
      credits text still runs 4 passes behind, probably from its pass
      counter advancing during the loads; this affects only the shot
      harness. Client only.
+
+488. A rejoiner picks snapshot or log by measured times.
+     Port-only (rejoin is not in retail). Rejoin protocol 4: the accept
+     carries the survivor's logic time for the frames before the rejoin
+     point (`RejoinAccept::logic_ms`, summed around each
+     `update_network_frame`; a rejoiner that loads a snapshot takes the
+     survivor's value over). The snapshot arrives on a thread while the
+     rejoiner loads its map, its progress counted in bytes. Once the map
+     is loaded, `choose_rejoin_path` decides every 20 ms: load a snapshot
+     that is in; re-simulate from the log when that (the survivor's time
+     x 1.25) is under 0.25 s, or sooner than the rest of the transfer at
+     its rate since it began, or after 3 s with nothing received;
+     otherwise wait. Nothing is re-simulated before the choice. This
+     replaces LAN4's single judgment 2 s into the transfer against a fixed
+     500 frames/s, which kept early-game rejoins on slow links waiting on
+     a snapshot. A survivor that stops sending is still given up for the
+     next one. See also note 468.
+489. Unbuildable build buttons are hidden by the viewer.
+     Retail's getCommandAvailability returns COMMAND_HIDDEN for
+     UNIT_BUILD and DOZER_CONSTRUCT when getBuildable is No, or
+     Only_By_AI for a non-computer player (ControlBarCommand.cpp:1144,
+     1200), so the USA barracks does not show AmericaInfantryBiohazardTech.
+     The port tests this in viewer/controlbar.rs, not in the logic's
+     client_action::command_availability. Retail tests it inside its
+     switch, after the gates that restrict an object that is disabled,
+     moving with MUST_BE_STOPPED, NEED_UPGRADE, NOT_QUEUEABLE or
+     single-use; here the button is hidden in those cases too. Client
+     only; the logic-side diff is kept for a later change.
+490. A command button without a ButtonImage draws only its border.
+     Retail keeps the previous enabled image there, which may be a stale
+     image from the last context. The port shows no image. Client only.
+491. A port host takes a retail joiner.
+     A join request without a capability block is a retail peer's: it
+     skips the build/content checksum deny (`check_crcs`, which retail
+     1.04 ships commented out) and counts as matched for the start
+     check, so a port host no longer refuses retail players with
+     RET_CRC_MISMATCH. Port joiners are still checked. Verified headless
+     against the retail oracle both ways (about 3,100 frames, 31/31 CRC
+     frames agreeing on both sides, no desync in retail's recording).
 
 ## Evidence and limitations
 
