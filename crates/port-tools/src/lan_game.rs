@@ -375,9 +375,10 @@ pub struct LanGameSummary {
     /// [`LanGameSummary::executed`] still lists every command from frame 0
     /// (the survivor's log).
     pub snapshot_from: Option<u32>,
-    /// A survivor: each rejoin it served, `(slot, frame, snapshot bytes,
-    /// capture time)` (no bytes: the rejoiner asked for the log only).
-    pub rejoins_served: Vec<(u32, u32, u32, Duration)>,
+    /// A survivor: each rejoin it served, `(slot, frame, snapshot bytes
+    /// sent, state bytes, capture and packing time)` (no bytes: the
+    /// rejoiner asked for the log only).
+    pub rejoins_served: Vec<(u32, u32, u32, u32, Duration)>,
 }
 
 /// How a rejoiner caught up ([`LanGameSummary::rejoin_via`]).
@@ -1801,7 +1802,7 @@ fn serve_rejoin(
     service: &mut RejoinService,
     state: RejoinState<'_>,
     capture: &mut dyn FnMut(u32) -> (Vec<u8>, u32),
-    served: &mut Vec<(u32, u32, u32, Duration)>,
+    served: &mut Vec<(u32, u32, u32, u32, Duration)>,
     events: &mut Vec<LanGameEvent>,
 ) {
     let RejoinService { serving, held } = service;
@@ -1838,6 +1839,7 @@ fn serve_rejoin(
                 if let Some(reason) = deny {
                     if held.as_ref().is_some_and(|h| h.session == session) {
                         *held = None;
+                        network.cancel_rejoin_request();
                     }
                     let _ = server.deny(session, reason);
                     continue;
@@ -1851,6 +1853,7 @@ fn serve_rejoin(
                         .map_or_else(Instant::now, |h| h.since);
                     if since.elapsed() >= REJOIN_SETTLE_LIMIT {
                         *held = None;
+                        network.cancel_rejoin_request();
                         let _ = server.deny(session, RejoinDeny::BadSlot);
                     } else {
                         *held = Some(HeldRequest {
@@ -1883,17 +1886,18 @@ fn serve_rejoin(
                 // The logic between frames: the state the rejoiner runs
                 // `point.frame` from.
                 let captured_at = Instant::now();
+                // Not in retail: the state goes compressed.
                 let snapshot = request
                     .snapshot
                     .then(|| capture(point.frame))
-                    .filter(|(bytes, _)| !bytes.is_empty());
-                let offer = snapshot
-                    .as_ref()
-                    .map(|(bytes, crc)| SnapshotOffer::of(bytes, *crc));
+                    .filter(|(bytes, _)| !bytes.is_empty())
+                    .map(|(bytes, crc)| SnapshotOffer::pack(&bytes, crc));
+                let offer = snapshot.as_ref().map(|(offer, _)| *offer);
                 served.push((
                     slot as u32,
                     point.frame,
                     offer.map_or(0, |o| o.len),
+                    offer.map_or(0, |o| o.raw_len),
                     captured_at.elapsed(),
                 ));
                 let accept = RejoinAccept {
@@ -1910,7 +1914,7 @@ fn serve_rejoin(
                     snapshot: offer,
                 };
                 if server
-                    .accept(session, accept, snapshot.map(|(bytes, _)| bytes))
+                    .accept(session, accept, snapshot.map(|(_, bytes)| bytes))
                     .is_ok()
                 {
                     *serving = Some(Serving {
@@ -1935,6 +1939,7 @@ fn serve_rejoin(
             RejoinServerEvent::Closed { session } => {
                 if held.as_ref().is_some_and(|h| h.session == session) {
                     *held = None;
+                    network.cancel_rejoin_request();
                 }
                 if let Some(s) = serving.take_if(|s| s.session == session) {
                     network.cancel_rejoin();

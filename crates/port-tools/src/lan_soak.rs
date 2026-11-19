@@ -1137,7 +1137,7 @@ pub fn report(soak: &SoakOptions, result: &SoakResult) -> String {
         max_stall.as_secs_f64(),
     );
     for peer in &result.peers {
-        for &(slot, frame, bytes, capture) in &peer.summary.rejoins_served {
+        for &(slot, frame, bytes, state, capture) in &peer.summary.rejoins_served {
             let _ = writeln!(
                 text,
                 "peer {} served slot {slot}'s rejoin at frame {frame}: {}",
@@ -1146,8 +1146,9 @@ pub fn report(soak: &SoakOptions, result: &SoakResult) -> String {
                     "the log only".to_owned()
                 } else {
                     format!(
-                        "snapshot {:.1} MB captured in {:.0} ms",
+                        "snapshot {:.2} MB sent ({:.1} MB state) captured and packed in {:.0} ms",
                         f64::from(bytes) / 1e6,
+                        f64::from(state) / 1e6,
                         ms(capture)
                     )
                 }

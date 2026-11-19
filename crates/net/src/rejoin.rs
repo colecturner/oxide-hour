@@ -110,7 +110,7 @@ use crate::recovery::{state_hash, StateSnapshot};
 /// The first bytes of every rejoin message.
 pub const REJOIN_MAGIC: [u8; 4] = *b"IDRJ";
 /// The protocol version.
-pub const REJOIN_VERSION: u16 = 2;
+pub const REJOIN_VERSION: u16 = 3;
 /// The largest message accepted (a long game's command log fits).
 pub const MAX_REJOIN_MESSAGE: usize = 64 << 20;
 /// Snapshot bytes per [`RejoinMessage::Chunk`].
@@ -138,28 +138,88 @@ pub struct RejoinRequest {
 /// [`RejoinRequest`]'s flags: send a snapshot.
 const REQUEST_SNAPSHOT: u8 = 1;
 
+/// [`SnapshotOffer::encoding`]: the state's bytes as they are.
+pub const SNAPSHOT_RAW: u8 = 0;
+/// [`SnapshotOffer::encoding`]: a zlib stream of the state's bytes
+/// (`iron_dunes_formats::deflate`).
+pub const SNAPSHOT_ZLIB: u8 = 1;
+
 /// The snapshot a survivor sends after its [`RejoinAccept`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SnapshotOffer {
-    /// The state's length in bytes.
+    /// The length in bytes of what is sent (the encoded state).
     pub len: u32,
     /// The number of [`RejoinMessage::Chunk`]s ([`chunk_count`]).
     pub chunks: u32,
-    /// [`state_hash`] of the bytes.
+    /// [`state_hash`] of the state's bytes (decoded).
     pub hash: u64,
     /// The survivor's logic CRC of the state (`GameLogic::getCRC`).
     pub crc: u32,
+    /// The state's length in bytes (decoded).
+    pub raw_len: u32,
+    /// How the sent bytes encode the state: [`SNAPSHOT_RAW`] or
+    /// [`SNAPSHOT_ZLIB`].
+    pub encoding: u8,
 }
 
 impl SnapshotOffer {
-    /// The offer of `bytes`, whose logic CRC is `crc`.
+    /// The offer of `bytes` sent as they are, whose logic CRC is `crc`.
     pub fn of(bytes: &[u8], crc: u32) -> SnapshotOffer {
         SnapshotOffer {
             len: bytes.len() as u32,
             chunks: chunk_count(bytes.len() as u32),
             hash: state_hash(bytes),
             crc,
+            raw_len: bytes.len() as u32,
+            encoding: SNAPSHOT_RAW,
         }
+    }
+
+    /// The offer of `state` compressed (not in retail: a rejoin snapshot
+    /// is 3.5-7 MB, minutes on a slow link), with the bytes to send. When
+    /// compression does not shrink it, the state goes as it is.
+    pub fn pack(state: &[u8], crc: u32) -> (SnapshotOffer, Vec<u8>) {
+        let packed = iron_dunes_formats::deflate::zlib_encode(state);
+        if packed.len() >= state.len() {
+            return (SnapshotOffer::of(state, crc), state.to_vec());
+        }
+        let offer = SnapshotOffer {
+            len: packed.len() as u32,
+            chunks: chunk_count(packed.len() as u32),
+            hash: state_hash(state),
+            crc,
+            raw_len: state.len() as u32,
+            encoding: SNAPSHOT_ZLIB,
+        };
+        (offer, packed)
+    }
+
+    /// The state from the sent bytes: decoded, of the offered length and
+    /// hash.
+    pub fn unpack(&self, sent: &[u8]) -> io::Result<Vec<u8>> {
+        if sent.len() != self.len as usize {
+            return Err(invalid(&format!(
+                "snapshot is {} bytes, {} offered",
+                sent.len(),
+                self.len
+            )));
+        }
+        let state = match self.encoding {
+            SNAPSHOT_RAW => sent.to_vec(),
+            SNAPSHOT_ZLIB => iron_dunes_formats::inflate::zlib_decode(sent, self.raw_len as usize)?,
+            other => return Err(invalid(&format!("snapshot encoding {other}"))),
+        };
+        if state.len() != self.raw_len as usize {
+            return Err(invalid(&format!(
+                "snapshot state is {} bytes, {} offered",
+                state.len(),
+                self.raw_len
+            )));
+        }
+        if state_hash(&state) != self.hash {
+            return Err(invalid("snapshot hash mismatch"));
+        }
+        Ok(state)
     }
 }
 
@@ -406,6 +466,8 @@ impl RejoinMessage {
                         put_u32(&mut out, offer.chunks);
                         out.extend_from_slice(&offer.hash.to_le_bytes());
                         put_u32(&mut out, offer.crc);
+                        put_u32(&mut out, offer.raw_len);
+                        out.push(offer.encoding);
                     }
                     None => out.push(0),
                 }
@@ -476,11 +538,14 @@ impl RejoinMessage {
                         let chunks = c.u32()?;
                         let hash = c.bytes(8)?;
                         let hash = u64::from_le_bytes(hash.try_into().expect("8 bytes"));
+                        let crc = c.u32()?;
                         Some(SnapshotOffer {
                             len,
                             chunks,
                             hash,
-                            crc: c.u32()?,
+                            crc,
+                            raw_len: c.u32()?,
+                            encoding: c.u8()?,
                         })
                     }
                 };
@@ -571,7 +636,13 @@ impl SnapshotReceiver {
     /// Expects the snapshot `offer` describes; refuses an offer that is
     /// too large or inconsistent.
     pub fn new(offer: SnapshotOffer) -> io::Result<SnapshotReceiver> {
-        if offer.len == 0 || offer.len > MAX_SNAPSHOT || offer.chunks != chunk_count(offer.len) {
+        if offer.len == 0
+            || offer.len > MAX_SNAPSHOT
+            || offer.raw_len == 0
+            || offer.raw_len > MAX_SNAPSHOT
+            || offer.encoding > SNAPSHOT_ZLIB
+            || offer.chunks != chunk_count(offer.len)
+        {
             return Err(invalid("bad snapshot offer"));
         }
         Ok(SnapshotReceiver {
@@ -611,15 +682,13 @@ impl SnapshotReceiver {
         self.next == self.offer.chunks
     }
 
-    /// The snapshot, once complete and matching the offer's hash.
+    /// The snapshot's state, once complete, decoded and matching the
+    /// offer's length and hash.
     pub fn finish(self) -> io::Result<Vec<u8>> {
         if !self.is_complete() {
             return Err(invalid("snapshot incomplete"));
         }
-        if state_hash(&self.bytes) != self.offer.hash {
-            return Err(invalid("snapshot hash mismatch"));
-        }
-        Ok(self.bytes)
+        self.offer.unpack(&self.bytes)
     }
 }
 
@@ -658,11 +727,11 @@ pub fn load_rejoin_snapshot(
     bytes: &[u8],
     offer: &SnapshotOffer,
 ) -> Result<(), SnapshotFallback> {
-    if bytes.len() != offer.len as usize {
+    if bytes.len() != offer.raw_len as usize {
         return Err(SnapshotFallback::Transfer(format!(
             "{} bytes, {} offered",
             bytes.len(),
-            offer.len
+            offer.raw_len
         )));
     }
     if state_hash(bytes) != offer.hash {
@@ -1227,6 +1296,70 @@ mod tests {
         ] {
             assert!(SnapshotReceiver::new(bad).is_err());
         }
+    }
+
+    /// A save-like state: records of small counters and a little noise.
+    fn save_like(records: usize, seed: u32) -> Vec<u8> {
+        let noise = state_bytes(records, seed);
+        let mut out = Vec::with_capacity(records * 16);
+        for (i, n) in noise.iter().enumerate() {
+            out.extend_from_slice(&(i as u32 / 5).to_le_bytes());
+            out.extend_from_slice(&(f32::from(*n & 7) * 0.5).to_le_bytes());
+            out.extend_from_slice(&[*n & 1, 0, 0, 0, 0xff, 0xff, 0, 0]);
+        }
+        out
+    }
+
+    #[test]
+    fn a_packed_snapshot_is_smaller_and_unpacks_to_the_state() {
+        let state = save_like(200_000, 4);
+        let (offer, sent) = SnapshotOffer::pack(&state, 77);
+        assert_eq!(offer.encoding, SNAPSHOT_ZLIB);
+        assert_eq!(offer.raw_len as usize, state.len());
+        assert_eq!(offer.len as usize, sent.len());
+        assert!(
+            sent.len() * 3 < state.len(),
+            "{} of {}",
+            sent.len(),
+            state.len()
+        );
+        // Through the chunks and the wire format.
+        let message = RejoinMessage::Accept(RejoinAccept {
+            snapshot: Some(offer),
+            ..accept_for(900, None)
+        });
+        let RejoinMessage::Accept(a) = RejoinMessage::decode(&message.encode()).unwrap() else {
+            panic!("not an accept");
+        };
+        assert_eq!(a.snapshot, Some(offer));
+        let mut rx = SnapshotReceiver::new(offer).unwrap();
+        for index in 0..offer.chunks {
+            rx.push(index, snapshot_chunk(&sent, index)).unwrap();
+        }
+        let unpacked = rx.finish().unwrap();
+        assert_eq!(unpacked, state);
+        // The CRC check holds on the decoded state.
+        let offer = SnapshotOffer {
+            crc: state_hash(&state) as u32,
+            ..offer
+        };
+        let mut loaded = fake(false, 0);
+        assert_eq!(
+            load_rejoin_snapshot(&mut loaded, 900, &unpacked, &offer),
+            Ok(())
+        );
+        assert_eq!(loaded.bytes, state);
+        // A damaged stream does not decode to a state.
+        let mut broken = sent.clone();
+        let at = broken.len() / 2;
+        broken[at] ^= 0x40;
+        assert!(offer.unpack(&broken).is_err());
+        // Noise does not shrink, so it goes as it is.
+        let noise = state_bytes(50_000, 8);
+        let (offer, sent) = SnapshotOffer::pack(&noise, 1);
+        assert_eq!(offer.encoding, SNAPSHOT_RAW);
+        assert_eq!(sent, noise);
+        assert_eq!(offer.unpack(&sent).unwrap(), noise);
     }
 
     /// A logic state: its bytes are the state, its CRC a function of them.

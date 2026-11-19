@@ -63,6 +63,7 @@ use crate::profile::{
     enhanced_run_ahead, NetProfile, RunAheadHold, ENHANCED_DISCONNECT_NOTIFY_PERCENT,
     ENHANCED_DISCONNECT_TIME_PERCENT, ENHANCED_MIN_RUN_AHEAD, ENHANCED_RUN_AHEAD_ROUNDS,
 };
+use crate::rejoin_cut::{CutGate, CutPacket, CutServe, CUT_RESEND_MS, GATE_LIMIT_MS};
 use crate::transport::{Transport, TransportMessage};
 
 /// A slot value retail stores as `UnsignedInt` -1 ("no slot").
@@ -266,6 +267,16 @@ pub struct ConnectionCore {
     /// Port addition: the latest frame [`ConnectionCore::process_frame_tick`]
     /// sent our command count for.
     last_frame_ticked: u32,
+    /// Port addition ([`crate::rejoin_cut`]): the cut we serve, from the
+    /// first probe until every survivor acked it.
+    cut_serve: Option<CutServe>,
+    /// Port addition ([`crate::rejoin_cut`]): our game is held for a cut.
+    cut_gate: Option<CutGate>,
+    /// Port addition: the epoch of the last cut we applied (we ack it again
+    /// when the server resends it).
+    cut_applied: Option<u32>,
+    /// Port addition: the next cut epoch's counter.
+    cut_epochs: u32,
 }
 
 /// `DisconnectStateType`.
@@ -360,6 +371,10 @@ impl ConnectionCore {
             rejoined_from: 0,
             router_announce: None,
             side_incoming: Vec::new(),
+            cut_serve: None,
+            cut_gate: None,
+            cut_applied: None,
+            cut_epochs: 0,
             deferred_leave: [None; MAX_SLOTS],
             last_frame_ticked: 0,
         }
@@ -413,15 +428,269 @@ impl ConnectionCore {
         if slot as usize >= MAX_SLOTS || slot == self.local_slot {
             return;
         }
+        self.forget_frames_from(slot, from);
+        if let Some(connection) = self.connection_mut(slot) {
+            connection.clear_queue();
+        }
+        self.rejoining |= bit(slot);
+        // The cut is in force: our own hold is no longer needed; the
+        // survivors' acks are still collected.
+        if self.cut_gate.is_some_and(|g| g.slot == slot) {
+            self.cut_gate = None;
+        }
+        if let Some(serve) = self.cut_serve.as_mut().filter(|c| c.slot == slot) {
+            serve.served = true;
+        }
+    }
+
+    /// Port addition: forgets everything `slot` sent for frames `from`
+    /// onwards.
+    fn forget_frames_from(&mut self, slot: u32, from: u32) {
         if let Some(data) = self.frame_data_mut(slot) {
             for frame in from..from + MAX_FRAMES_AHEAD {
                 data.reset_frame(frame, false);
             }
         }
-        if let Some(connection) = self.connection_mut(slot) {
-            connection.clear_queue();
+    }
+
+    /// Port addition ([`crate::rejoin_cut`]), serving survivor: the other
+    /// survivors a cut of `slot` must hear from.
+    fn cut_survivors(&self, slot: u32) -> u8 {
+        (0..MAX_SLOTS as u32)
+            .filter(|&s| s != slot && s != self.local_slot && self.live_connection(s))
+            .fold(0, |mask, s| mask | bit(s))
+    }
+
+    /// Port addition ([`crate::rejoin_cut`]), serving survivor: whether
+    /// `next_frame` is the agreed rejoin point of `slot`. The first call
+    /// holds our game and probes the other survivors; later calls see
+    /// their answers, send the cut, and say yes once we reach it. With no
+    /// other survivor the point is `next_frame` at once.
+    pub fn rejoin_cut_settled(&mut self, slot: u32, next_frame: u32) -> bool {
+        let survivors = self.cut_survivors(slot);
+        let live = self
+            .cut_serve
+            .as_ref()
+            .is_some_and(|c| c.slot == slot && !c.served);
+        if !live {
+            if survivors == 0 {
+                return true;
+            }
+            self.cut_epochs = self.cut_epochs.wrapping_add(1);
+            let epoch = (self.local_slot << 28) ^ (self.now << 8) ^ self.cut_epochs;
+            self.cut_serve = Some(CutServe::new(epoch, slot, next_frame, survivors));
+            self.cut_gate = Some(CutGate {
+                epoch,
+                slot,
+                server: self.local_slot,
+                frame: next_frame,
+                since: self.now,
+            });
+            self.send_cut_packets();
+            return false;
         }
-        self.rejoining |= bit(slot);
+        let local = self.local_slot;
+        let now = self.now;
+        let Some(serve) = self.cut_serve.as_mut() else {
+            return true;
+        };
+        // A survivor that left has no say.
+        serve.waiting &= survivors;
+        serve.unacked &= survivors;
+        if serve.cut.is_none() {
+            let Some(point) = serve.point() else {
+                return false;
+            };
+            serve.cut = Some(point);
+            serve.unacked = survivors;
+            serve.last_send = None;
+            let epoch = serve.epoch;
+            self.forget_frames_from(slot, point);
+            self.cut_gate = Some(CutGate {
+                epoch,
+                slot,
+                server: local,
+                frame: point,
+                since: now,
+            });
+            self.send_cut_packets();
+        }
+        self.cut_serve.as_ref().and_then(|c| c.cut) == Some(next_frame)
+    }
+
+    /// Port addition ([`crate::rejoin_cut`]): the agreed point of the cut
+    /// being served, once there is one.
+    pub fn rejoin_cut_point(&self, slot: u32) -> Option<u32> {
+        self.cut_serve
+            .as_ref()
+            .filter(|c| c.slot == slot && !c.served)
+            .and_then(|c| c.cut)
+    }
+
+    /// Port addition ([`crate::rejoin_cut`]), serving survivor: gives up the
+    /// cut of a rejoin that will not happen and lets everyone play on.
+    pub fn cancel_rejoin_cut(&mut self) {
+        if let Some(serve) = self.cut_serve.take() {
+            if !serve.served {
+                let release = CutPacket::Release {
+                    epoch: serve.epoch,
+                    slot: serve.slot as u8,
+                }
+                .encode();
+                for s in 0..MAX_SLOTS as u32 {
+                    if s != serve.slot && s != self.local_slot {
+                        self.queue_side_packet(s, &release);
+                    }
+                }
+            }
+        }
+        self.cut_gate = None;
+    }
+
+    /// Port addition ([`crate::rejoin_cut`]): our game is held at `frame`.
+    pub fn rejoin_gate_blocks(&self, frame: u32) -> bool {
+        self.cut_gate.is_some_and(|g| frame >= g.frame)
+    }
+
+    /// Port addition ([`crate::rejoin_cut`]): resends the probes and cuts
+    /// nobody answered, and gives up a hold whose cut never came.
+    fn cut_tick(&mut self) {
+        let now = self.now;
+        if let Some(g) = self.cut_gate {
+            if g.server != self.local_slot && now.wrapping_sub(g.since) > GATE_LIMIT_MS {
+                self.cut_gate = None;
+            }
+        }
+        let due = self.cut_serve.as_ref().is_some_and(|c| {
+            (c.waiting != 0 || c.unacked != 0)
+                && c.last_send
+                    .is_none_or(|t| now.wrapping_sub(t) >= CUT_RESEND_MS)
+        });
+        if due {
+            self.send_cut_packets();
+        }
+        if self
+            .cut_serve
+            .as_ref()
+            .is_some_and(|c| c.served && c.unacked == 0)
+        {
+            self.cut_serve = None;
+        }
+    }
+
+    /// Port addition: sends the served cut's probes or cuts to whoever has
+    /// not answered.
+    fn send_cut_packets(&mut self) {
+        let now = self.now;
+        let Some(serve) = self.cut_serve.as_mut() else {
+            return;
+        };
+        serve.last_send = Some(now);
+        let (mask, packet) = match serve.cut {
+            None => (
+                serve.waiting,
+                CutPacket::Probe {
+                    epoch: serve.epoch,
+                    slot: serve.slot as u8,
+                },
+            ),
+            Some(frame) => (
+                serve.unacked,
+                CutPacket::Cut {
+                    epoch: serve.epoch,
+                    slot: serve.slot as u8,
+                    frame,
+                },
+            ),
+        };
+        let bytes = packet.encode();
+        for s in 0..MAX_SLOTS as u32 {
+            if mask & bit(s) != 0 {
+                self.queue_side_packet(s, &bytes);
+            }
+        }
+    }
+
+    /// Port addition ([`crate::rejoin_cut`]): a cut packet from `from`.
+    fn process_cut_packet(&mut self, from: u32, data: &[u8]) {
+        let Some(packet) = CutPacket::decode(data) else {
+            return;
+        };
+        let epoch = packet.epoch();
+        let slot = u32::from(packet.slot());
+        match packet {
+            CutPacket::Probe { .. } => {
+                if slot == self.local_slot || self.cut_applied == Some(epoch) {
+                    return;
+                }
+                let frame = match self.cut_gate {
+                    Some(g) if g.epoch == epoch => g.frame,
+                    _ => {
+                        // Hold the frame we run next: nothing from it on
+                        // runs until the cut.
+                        let frame = self.logic_frame;
+                        self.cut_gate = Some(CutGate {
+                            epoch,
+                            slot,
+                            server: from,
+                            frame,
+                            since: self.now,
+                        });
+                        frame
+                    }
+                };
+                let reply = CutPacket::Reply {
+                    epoch,
+                    slot: slot as u8,
+                    next_frame: frame,
+                };
+                self.queue_side_packet(from, &reply.encode());
+            }
+            CutPacket::Reply { next_frame, .. } => {
+                if let Some(serve) = self
+                    .cut_serve
+                    .as_mut()
+                    .filter(|c| c.epoch == epoch && c.cut.is_none())
+                {
+                    if (from as usize) < MAX_SLOTS && serve.waiting & bit(from) != 0 {
+                        serve.replies[from as usize] = Some(next_frame);
+                        serve.waiting &= !bit(from);
+                    }
+                }
+            }
+            CutPacket::Cut { frame, .. } => {
+                if slot == self.local_slot {
+                    return;
+                }
+                if self.cut_applied != Some(epoch) {
+                    if !self.cut_gate.is_some_and(|g| g.epoch == epoch) {
+                        // We never held for this cut (its probe never
+                        // reached us), so it was not computed with us.
+                        return;
+                    }
+                    self.forget_frames_from(slot, frame);
+                    self.cut_gate = None;
+                    self.cut_applied = Some(epoch);
+                }
+                let ack = CutPacket::CutAck {
+                    epoch,
+                    slot: slot as u8,
+                };
+                self.queue_side_packet(from, &ack.encode());
+            }
+            CutPacket::CutAck { .. } => {
+                if let Some(serve) = self.cut_serve.as_mut().filter(|c| c.epoch == epoch) {
+                    if (from as usize) < MAX_SLOTS {
+                        serve.unacked &= !bit(from);
+                    }
+                }
+            }
+            CutPacket::Release { .. } => {
+                if self.cut_gate.is_some_and(|g| g.epoch == epoch) {
+                    self.cut_gate = None;
+                }
+            }
+        }
     }
 
     /// Rejoin, survivor side: sends `slot` every other player's commands
@@ -3189,6 +3458,7 @@ impl ConnectionManager {
         self.core.do_keep_alive();
         self.core.do_router_announce();
         self.core.hedge_direct_commands();
+        self.core.cut_tick();
 
         let core = &mut self.core;
         let now = core.now;
@@ -3223,6 +3493,20 @@ impl ConnectionManager {
         };
         if let Some(filter) = self.core.incoming_filter.as_mut() {
             incoming = filter(incoming);
+        }
+        // Port addition: rejoin cut packets ([`crate::rejoin_cut`]).
+        let mut cut_packets = Vec::new();
+        incoming.retain(|message| {
+            if !crate::rejoin_cut::is_cut_packet(&message.data) {
+                return true;
+            }
+            if let Some(slot) = self.core.slot_of_address(message.addr, message.port) {
+                cut_packets.push((slot, message.data.clone()));
+            }
+            false
+        });
+        for (slot, data) in cut_packets {
+            self.core.process_cut_packet(slot, &data);
         }
         // Port addition: desync-recovery packets go aside, unparsed; only
         // peers that negotiated `CAP_RECOVERY` send them.
@@ -3362,6 +3646,10 @@ impl ConnectionManager {
     /// testing.
     pub fn all_commands_ready(&mut self, frame: u32, just_testing: bool) -> bool {
         let mut retval = self.core.all_commands_ready(frame, just_testing);
+        // Port addition: a rejoin cut holds the game ([`crate::rejoin_cut`]).
+        if retval && !just_testing && self.core.rejoin_gate_blocks(frame) {
+            retval = false;
+        }
         if retval && !just_testing {
             let logic_frame = self.core.logic_frame;
             self.disconnect

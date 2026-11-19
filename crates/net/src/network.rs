@@ -769,9 +769,26 @@ impl Network {
     /// Rejoin, survivor side: `next_frame` cannot be the rejoin point yet
     /// ([`crate::connection_manager::ConnectionManager::rejoin_point_settled`]):
     /// we route the dead process's commands and still hold its count for
-    /// that frame, so the others may run it with what it sent.
-    pub fn rejoin_pending(&self, slot: u32, next_frame: u32) -> bool {
-        !self.conn_mgr.rejoin_point_settled(slot, next_frame)
+    /// that frame, so the others may run it with what it sent; or the
+    /// other survivors have not agreed `next_frame` as the point yet
+    /// ([`crate::rejoin_cut`]: the first call holds the game and asks them,
+    /// so call this on every update while the request waits).
+    pub fn rejoin_pending(&mut self, slot: u32, next_frame: u32) -> bool {
+        if !self.conn_mgr.rejoin_point_settled(slot, next_frame) {
+            return true;
+        }
+        !self
+            .conn_mgr
+            .core_mut()
+            .rejoin_cut_settled(slot, next_frame)
+    }
+
+    /// Rejoin, survivor side: gives up a request that never reached its
+    /// point ([`Network::rejoin_pending`]), so the other survivors play on.
+    pub fn cancel_rejoin_request(&mut self) {
+        if self.rejoin.is_none() {
+            self.conn_mgr.core_mut().cancel_rejoin_cut();
+        }
     }
 
     /// Rejoin, survivor side: the rejoiner has caught up and listens; send

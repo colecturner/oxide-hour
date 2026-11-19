@@ -3,6 +3,7 @@ pub mod audio;
 pub mod big;
 pub mod chunk;
 pub mod compression;
+pub mod deflate;
 pub mod game_info;
 pub mod inflate;
 pub mod ini;

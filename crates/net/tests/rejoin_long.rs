@@ -39,7 +39,14 @@ struct Peer {
 }
 
 impl Peer {
-    fn new(slot: usize, port: u16, peers: usize, clock: &LinkClock, spec: LinkSpec) -> (Self, u16) {
+    fn new(
+        slot: usize,
+        port: u16,
+        peers: usize,
+        clock: &LinkClock,
+        spec: LinkSpec,
+        mesh: bool,
+    ) -> (Self, u16) {
         let mut transport = Transport::new();
         transport.init(LOCALHOST, port).expect("bind loopback");
         let port = transport.local_port().expect("bound port");
@@ -48,6 +55,7 @@ impl Peer {
             NetProfile::Enhanced,
         );
         net.set_local_address(LOCALHOST, port);
+        net.set_mesh(mesh);
         net.attach_transport(transport);
         net.set_record_sent(true);
         for s in 0..peers {
@@ -161,6 +169,8 @@ struct Case {
     after_ms: u64,
     /// [`Peer::starve`] for every process.
     starve: u64,
+    /// Every peer plays the mesh.
+    mesh: bool,
 }
 
 /// Runs `case`; the frames each peer reached.
@@ -171,7 +181,7 @@ fn run(case: &Case) -> Vec<u32> {
     let mut peers: Vec<Option<Peer>> = Vec::new();
     let mut ports = Vec::new();
     for slot in 0..case.peers {
-        let (mut peer, port) = Peer::new(slot, 0, case.peers, &clock, case.spec);
+        let (mut peer, port) = Peer::new(slot, 0, case.peers, &clock, case.spec, case.mesh);
         peer.starve = case.starve;
         peers.push(Some(peer));
         ports.push(port);
@@ -226,7 +236,14 @@ fn run(case: &Case) -> Vec<u32> {
     let log = peers[server].as_ref().unwrap().executed.clone();
     // The new process binds its address now; it reads nothing until it
     // has caught up.
-    let (mut r, _) = Peer::new(case.dead, ports[case.dead], case.peers, &clock, case.spec);
+    let (mut r, _) = Peer::new(
+        case.dead,
+        ports[case.dead],
+        case.peers,
+        &clock,
+        case.spec,
+        case.mesh,
+    );
     r.net.parse_user_list(&info, case.dead);
     r.starve = case.starve;
     let resume_at = t + case.freeze_ms;
@@ -315,6 +332,7 @@ fn explore() {
         spec,
         after_ms: env("REJOIN_LONG_AFTER_MS", 60_000),
         starve: env("REJOIN_LONG_STARVE", 0),
+        mesh: env("REJOIN_LONG_MESH", 0) != 0,
     };
     let frames = run(&case);
     let min = *frames.iter().min().unwrap();
@@ -348,6 +366,7 @@ fn a_loaded_survivor_holds_the_rejoin_until_the_dead_frames_end() {
             spec: LinkSpec::BAD,
             after_ms: 60_000,
             starve: 2000,
+            mesh: false,
         });
         let min = *frames.iter().min().unwrap();
         let max = *frames.iter().max().unwrap();
@@ -355,4 +374,68 @@ fn a_loaded_survivor_holds_the_rejoin_until_the_dead_frames_end() {
         assert!(max - min < 200, "{frames:?}");
         assert!(min > die_at as u32 / 100, "{frames:?}");
     }
+}
+
+/// Runs `cases` of `(dead, die_at, freeze_ms)` on four loaded peers over
+/// the bad link, and checks everyone moved on together a minute later.
+fn loaded_rejoins(cases: &[(usize, u64, u64)], mesh: bool) {
+    for &(dead, die_at, freeze_ms) in cases {
+        let frames = run(&Case {
+            peers: 4,
+            dead,
+            die_at,
+            relaunch_ms: 3_000,
+            freeze_ms,
+            spec: LinkSpec::BAD,
+            after_ms: 60_000,
+            starve: 2000,
+            mesh,
+        });
+        let min = *frames.iter().min().unwrap();
+        let max = *frames.iter().max().unwrap();
+        assert!(max - min < 200, "{frames:?}");
+        assert!(min > die_at as u32 / 100, "{frames:?}");
+    }
+}
+
+/// The packet router sent its own commands to each survivor directly, so
+/// when it dies they hold different amounts of them, and one may already
+/// have run a frame past the server's next with them. The server agrees
+/// the point with every survivor first (`rejoin_cut`): each holds its next
+/// frame, the point is the latest, and all forget what the dead process
+/// sent from there on. Before, the rejoiner ran its own (empty) commands
+/// for frames the others ran with the dead router's: most of these broke.
+#[test]
+fn a_dead_router_rejoins_at_a_point_every_survivor_agreed() {
+    loaded_rejoins(
+        &[
+            (0, 300_000, 5_000),
+            (0, 330_000, 41_000),
+            (0, 360_000, 17_000),
+            (0, 420_000, 53_000),
+            (0, 480_000, 29_000),
+            (0, 570_000, 41_000),
+            (0, 630_000, 5_000),
+            (0, 690_000, 46_000),
+        ],
+        false,
+    );
+}
+
+/// In the mesh every peer sends its commands to every other directly, so
+/// any peer's death leaves the survivors holding different amounts of its
+/// commands: the same agreement applies.
+#[test]
+fn a_dead_mesh_peer_rejoins_at_a_point_every_survivor_agreed() {
+    loaded_rejoins(
+        &[
+            (0, 330_000, 17_000),
+            (1, 360_000, 41_000),
+            (2, 480_000, 5_000),
+            (3, 570_000, 29_000),
+            (2, 630_000, 53_000),
+            (1, 690_000, 5_000),
+        ],
+        true,
+    );
 }

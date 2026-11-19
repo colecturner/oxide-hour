@@ -21,5 +21,6 @@ pub mod packet;
 pub mod profile;
 pub mod recovery;
 pub mod rejoin;
+pub mod rejoin_cut;
 pub mod stats;
 pub mod transport;
