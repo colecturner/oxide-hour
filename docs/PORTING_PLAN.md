@@ -83,8 +83,8 @@ corpora, and the crafted ones keep growing to reach code the corpus does not:
    replays match retail.
 3. **ShockWave replays.** These are played in an isolated ShockWave oracle tree
    (`tools/shockwave_oracle_tree.sh`), so the mod's rules are checked too.
-   61 of 62 match to the end: batches 5-15 and 17-19 all match, and batch 16
-   all but b7 (first differs at 21541).
+   All 62 in batches 5-19 match to the end. Batch 20 (8 replays) has 7
+   matching to the end and e3 matching to frame 34743 of 40471.
 4. **Campaign and General's Challenge maps.** Retail records no single-player
    game, so `tools/mission_oracle.sh` and `iron-dunes-tools mission-crcs` start
    each map with no input on both sides and compare every frame's CRC. Of
@@ -1134,6 +1134,16 @@ crash-fixed pathfinder fallback (`s_useFixedPathfinding`) is not ported
 yet but is in progress. Stock crafted batch 15 adds 8 replays, all matching
 retail: every stock general against a new 1v1 opponent, and a 90,000-frame
 Tank v Laser game (107 of 107).
+
+c120 (pathfinder failover and stealth detectors; notes 496-497): the
+pathfinder now switches to the community build's crash-fixed pathfinding
+where retail would dereference a cell without an info, as the oracle does,
+and does not panic where both would crash. The world snapshot chunk is
+version 3; older saves load but may lose per-cell obstacle bits. ShockWave
+b7 now matches to its end (35000), so batches 5-19 are 62 of 62. A stealth
+detector now finds objects through the partition's cells, so one registered
+this frame waits for the next look. ShockWave crafted batch 20 (8 replays)
+has 7 matching to the end, and e3 matches to frame 34743.
 
 ## Dependency replacement inventory
 

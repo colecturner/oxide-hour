@@ -70,8 +70,9 @@ checked frame by frame against the retail executable (`tools/craft_oracle.sh`,
 `tools/craft_compare.py`): 67 of 67 stock ones in batches 1-10 match to the end,
 and so do all the stock ones in batches 11 and 12 (83 of 83), and so do all 16 in
 batches 13 and 14: 99 of 99, and all 8 in batch 15: 107 of 107. ShockWave
-replays are checked the same way (`tools/shockwave_oracle_tree.sh`), and 61 of
-62 match.
+replays are checked the same way (`tools/shockwave_oracle_tree.sh`), and all
+62 in batches 5-19 match to the end. Batch 20 (8 more) matches in 7, and
+the eighth (e3) matches to frame 34743.
 
 Retail records no single-player game, and it plays every replay back as a
 multiplayer session, which turns a mission map into a skirmish. Campaign and
