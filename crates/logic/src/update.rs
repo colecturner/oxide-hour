@@ -80,6 +80,7 @@ pub struct UpdateRef {
     pub module: usize,
 }
 
+#[inline]
 fn schedule(objects: &mut crate::object_slots::ObjectSlots, at: UpdateRef) -> &mut UpdateSchedule {
     objects[at.object].modules[at.module]
         .update

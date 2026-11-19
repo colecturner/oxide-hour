@@ -184,11 +184,12 @@ fn a_chunk_whose_objects_are_all_gone_is_freed() {
         destroy(list, ctx, 128..150);
         assert!(list.objects.holds(149));
         assert_eq!(list.objects[149].id, INVALID_ID);
-        // Writing to a freed slot gives it its own removed object back.
-        list.objects[5].script_status = 7;
-        assert!(list.objects.holds(5));
-        assert_eq!(list.objects[5].script_status, 7);
-        assert_eq!(list.objects[6].id, INVALID_ID);
+        // A write to a freed slot changes nothing a read sees: retail has
+        // no object there to write to.
+        let status = list.objects[6].script_status;
+        list.objects[5].script_status = status ^ 7;
+        assert!(!list.objects.holds(5));
+        assert_eq!(list.objects[5].script_status, status);
         assert!(!list.is_live(5));
     });
 }
