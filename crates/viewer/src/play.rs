@@ -537,11 +537,12 @@ struct Status {
 /// A shell script's click's up, this many passes after its down, as
 /// `tools/retail_shell_screenshots.sh` gives retail's.
 const CLICK_UP_PASSES: u32 = 4;
-/// The pass after a scripted start's click whose redraw first shows the
-/// load screen: the up's pass and one more go on in the shell, and the
-/// next draws black (retail's `retail-p306` shell, `p307` black, `p308`
-/// the load screen for a click at 300).
-const LOAD_FIRST_UPDATE: u32 = CLICK_UP_PASSES + 4;
+/// The pass after a scripted start's click's up (the start begins there)
+/// whose redraw first shows the load screen: the up's pass and one more
+/// go on in the shell, and the next draws black (retail's `retail-p306`
+/// shell, `p307` black, `p308` the load screen for a click at 300, its
+/// up at 304).
+const LOAD_FIRST_UPDATE: u32 = 4;
 
 /// [`App::script_load_pass`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -4692,9 +4693,15 @@ impl App {
                         let event = self.menus.click(self.cursor, w as f32, h as f32);
                         self.menu_event(event, event_loop);
                         self.menus.release();
-                    } else if let Some(setup) = &mut self.setup {
-                        let action = setup.click(self.cursor, w as f32, h as f32);
-                        self.setup_action(action, event_loop);
+                    } else if self.setup.is_some() {
+                        // Retail's script clicks go down here and up
+                        // `CLICK_UP_PASSES` later, and a push button acts
+                        // on the up (`GBM_SELECTED`).
+                        self.track_buttons();
+                        self.setup_button(true, event_loop);
+                        let up = self.shell_pass + CLICK_UP_PASSES;
+                        let at = self.shell_script.partition_point(|(p, _)| *p <= up);
+                        self.shell_script.insert(at, (up, ShellStep::Up(x, y)));
                     }
                 }
                 ShellStep::Shot(name) => {

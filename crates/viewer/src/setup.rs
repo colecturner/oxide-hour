@@ -436,6 +436,10 @@ pub struct Setup {
         iron_dunes_data::language::GlobalLanguage,
     )>,
     credits: Option<crate::credits::CreditsRoll>,
+    /// `buttonCredits` pushed `CreditsMenu.wnd`: the main menu's
+    /// shutdown waits for its `MainMenuDefaultMenu` reverse to finish
+    /// (`MainMenuUpdate`'s `shutdownComplete`) before `CreditsMenuInit`.
+    credits_pending: bool,
 }
 
 /// `MainMenuInit`'s hidden windows: the drop-downs but the main one,
@@ -872,6 +876,7 @@ impl Setup {
             replay_menu: None,
             credits_data,
             credits: None,
+            credits_pending: false,
         };
         setup.init_main();
         setup.init_options();
@@ -1251,7 +1256,6 @@ impl Setup {
             "WinFactionChinaMedium" => ("China", "China"),
             _ => ("Training", "Training"),
         };
-        let credits = self.screen == Screen::Credits;
         let returning = was.is_none() && now.is_some() && self.main_shown;
         self.main_shown |= now.is_some();
         let t = &mut self.transitions;
@@ -1293,10 +1297,6 @@ impl Setup {
             // comes up.
             (Some(DropDown::LoadReplay), None) => {
                 t.reverse("MainMenuLoadReplayMenuBackTransition");
-            }
-            // `buttonCredits`.
-            (Some(DropDown::Main), None) if credits => {
-                t.reverse("MainMenuDefaultMenu");
             }
             (Some(DropDown::Multi), Some(DropDown::Main)) => {
                 t.remove("MainMenuMultiPlayerMenu", false);
@@ -2053,7 +2053,8 @@ impl Setup {
     /// gadget's `GBM_SELECTED`, `GCM_SELECTED` or `GSM_SLIDER_TRACK` as the
     /// menus' system callbacks take them.
     pub fn click(&mut self, p: [f32; 2], w: f32, h: f32) -> Option<Action> {
-        if self.starting {
+        // `dontAllowTransitions`: nothing more while the credits push.
+        if self.starting || self.credits_pending {
             return None;
         }
         if self.message.take().is_some() {
@@ -2212,7 +2213,12 @@ impl Setup {
                 None
             }
             (Screen::Main { .. }, "ButtonCredits") => {
-                self.open_credits();
+                // `TheShell->push`: `MainMenuShutdown` reverses the
+                // drop-down, and the push completes once that is done.
+                if !self.credits_pending {
+                    self.credits_pending = true;
+                    self.transitions.reverse("MainMenuDefaultMenu");
+                }
                 None
             }
             (Screen::LoadReplay, "ButtonLoadReplayBack") => {
@@ -2975,6 +2981,13 @@ impl Setup {
                 frame.text((w - tw) / 2.0, h * 0.06, scale, &line, [1.0, 1.0, 1.0, 0.8]);
             }
             return;
+        }
+        // `MainMenuUpdate`: the shutdown completes once the transitions
+        // are done, and the shell pushes the credits.
+        if self.credits_pending && self.transitions.is_finished() {
+            self.credits_pending = false;
+            self.open_credits();
+            self.sync();
         }
         // `CreditsMenuUpdate`: the credits move a shell update at a time
         // over black (`showShellMap(FALSE)`), and pop back when done.
