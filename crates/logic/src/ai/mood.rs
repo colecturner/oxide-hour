@@ -959,7 +959,7 @@ fn able_to_use_weapon_against_as(
     }
     if let Some(riders) = contained(list, ctx, source) {
         if !riders.is_empty() && is_passenger_allowed_to_fire(list, ctx, source, None)? {
-            for rider in riders {
+            for &rider in riders {
                 if is_able_to_attack(list, ctx, rider)? {
                     let result = able_to_use_weapon_against(list, ctx, rider, victim)?;
                     if result != CanAttack::InvalidShot {
@@ -1065,7 +1065,7 @@ fn able_to_use_weapon_against_position(
     }
     if let Some(riders) = contained(list, ctx, source) {
         if !riders.is_empty() && is_passenger_allowed_to_fire(list, ctx, source, None)? {
-            for rider in riders {
+            for &rider in riders {
                 if is_able_to_attack(list, ctx, rider)? {
                     let result = able_to_use_weapon_against_position(list, ctx, rider, pos)?;
                     if result != CanAttack::InvalidShot {
@@ -1372,14 +1372,18 @@ fn allow_building(
 /// The riders in the object's contain module, if it has one: transports,
 /// garrisons and overlords hold them (a garrison's own state wraps its
 /// `OpenContain`).
-fn contained(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> Option<Vec<usize>> {
+fn contained<'a>(
+    list: &'a ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> Option<&'a [usize]> {
     let o = &list.objects[object];
     let nuggets = &ctx.things.templates[o.template].behavior_modules;
     o.modules.iter().find_map(|m| match m.kind {
         ModuleKind::Behavior(i) if nuggets[i].name.ends_with(b"Contain") => match &m.state {
-            ModuleState::Overlord(c) | ModuleState::Transport(c) => Some(c.contained.clone()),
-            ModuleState::Garrison(state) => Some(state.contain.contained.clone()),
-            _ => Some(Vec::new()),
+            ModuleState::Overlord(c) | ModuleState::Transport(c) => Some(c.contained.as_slice()),
+            ModuleState::Garrison(state) => Some(state.contain.contained.as_slice()),
+            _ => Some(&[][..]),
         },
         _ => None,
     })
