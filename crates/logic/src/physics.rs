@@ -1911,6 +1911,16 @@ pub(crate) fn update(
     // that is upside down, off the map, or on a cliff or in water it has
     // no locomotor for is killed.
     let bounce_matrix = bounce_righted.unwrap_or(previous_rotation);
+    if let Some(r) = bounce_righted {
+        // `handleBounce`'s `setAngles` sets the object's own matrix, at the
+        // position it had (`getPosition`), before the destruction test. So a
+        // stunned object killed there dies upside down where it was, and its
+        // die modules (a `CreateObjectDie`'s LIKE_EXISTING object) copy
+        // that matrix. The update's final write below replaces it either way.
+        list.objects[object].rotation = Some(r);
+        let angle = iron_dunes_core::fast_math::x87_atan2(r[1][0], r[0][0]);
+        set_transform(list, ctx, object, pos, angle)?;
+    }
     if bounced
         && physics(list, ctx, object).is_some_and(|p| p.flags & IS_STUNNED != 0)
         && stunned_unit_illegal(list, ctx, object, &bounce_matrix)?

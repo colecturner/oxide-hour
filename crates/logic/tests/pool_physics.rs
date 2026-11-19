@@ -44,6 +44,38 @@ Object Bouncer
     MinFallHeightForDamage = 10000
   End
 End
+ObjectCreationList OCL_Marker
+  CreateObject
+    ObjectNames = Marker
+    Disposition = LIKE_EXISTING
+  End
+End
+Object Dropper
+  KindOf = VEHICLE
+  Geometry = SPHERE
+  GeometryMajorRadius = 5
+  GeometryMinorRadius = 5
+  GeometryHeight = 5
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Behavior = PhysicsBehavior ModuleTag_Physics
+    Mass = 1
+    AllowBouncing = Yes
+    MinFallHeightForDamage = 10000
+  End
+  Behavior = CreateObjectDie ModuleTag_Die
+    CreationList = OCL_Marker
+  End
+End
+Object Marker
+  KindOf = IMMOBILE UNATTACKABLE
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+End
 ";
 
 /// An upside-down rotation: roll a half turn about x.
@@ -283,6 +315,45 @@ fn a_stunned_object_whose_z_axis_is_exactly_zero_is_killed_by_the_bounce() {
         // The z axis of zero is not above zero, so `handleBounce` rolls it
         // upside down before `testStunnedUnitForDestruction`.
         assert!(list.objects[object].effectively_dead);
+    });
+}
+
+#[test]
+fn a_stunned_object_killed_by_its_bounce_dies_rolled_upside_down_where_it_was() {
+    with_game(|list, ctx| {
+        let template = ctx.things.find_index(b"Dropper").expect("a template");
+        // Owned, so the creation list has a player's team to create on.
+        let team = ctx.players.players[1].default_team;
+        let object = new_object(list, ctx, template, team, 0).unwrap();
+        set_position(list, ctx, object, [100.0, 100.0, 20.0]).unwrap();
+        update_objects(list, ctx).unwrap();
+        // Pitched up a quarter turn: the x axis points up and the z axis
+        // lies flat, so `handleBounce` rolls it upside down at its yaw.
+        list.objects[object].rotation = Some([[0.0, 0.0, 1.0], [0.0, -1.0, 0.0], [1.0, 0.0, 0.0]]);
+        physics::set_stunned(list, ctx, object, true);
+        fall(list, object, -30.0);
+
+        update_objects(list, ctx).unwrap();
+
+        assert!(list.objects[object].effectively_dead);
+        // `setAngles` set the dying object's own matrix before
+        // `testStunnedUnitForDestruction`, so its `CreateObjectDie`'s
+        // LIKE_EXISTING object copies the upside-down matrix, at the
+        // position the object had before this update moved it.
+        let marker = ctx.things.find_index(b"Marker").expect("a template");
+        let mut created = None;
+        for _ in 0..3 {
+            created = list.objects.iter().position(|o| o.template == marker);
+            if created.is_some() {
+                break;
+            }
+            update_objects(list, ctx).unwrap();
+        }
+        let created = &list.objects[created.expect("the die module's object")];
+        let rotation = created.rotation.expect("a whole rotation");
+        assert_eq!(rotation[0][0], 1.0);
+        assert_eq!(rotation[2][2], -1.0);
+        assert_eq!(created.position, [100.0, 100.0, 20.0]);
     });
 }
 
