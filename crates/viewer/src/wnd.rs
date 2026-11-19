@@ -75,6 +75,8 @@ pub struct Window {
     /// entry's, each enabled, disabled and hilite.
     pub combo_button: [Vec<Draw>; 3],
     pub combo_edit: [Vec<Draw>; 3],
+    /// `COMBOBOXLISTBOX*DRAWDATA`: its drop-down list box's.
+    pub combo_list: [Vec<Draw>; 3],
     /// `COMBOBOXDATA`'s `MAXDISPLAY`.
     pub max_display: usize,
     /// `SLIDERDATA`'s `MINVALUE` and `MAXVALUE`.
@@ -306,6 +308,16 @@ pub fn parse(text: &str) -> Vec<Window> {
             ] {
                 if let Some(d) = rest.strip_prefix(&format!("{key}DRAWDATA =")) {
                     w.combo_button[k] = draw_data(d);
+                }
+            }
+        } else if let Some(rest) = s.strip_prefix("COMBOBOXLISTBOX") {
+            for (key, k) in [
+                ("ENABLED", ENABLED),
+                ("DISABLED", DISABLED),
+                ("HILITE", HILITE),
+            ] {
+                if let Some(d) = rest.strip_prefix(&format!("{key}DRAWDATA =")) {
+                    w.combo_list[k] = draw_data(d);
                 }
             }
         } else if let Some(rest) = s.strip_prefix("COMBOBOXEDITBOX") {
@@ -667,19 +679,54 @@ impl Layout {
         )
     }
 
-    /// The open combo box's list rows: the first shown and the rectangle of
-    /// each.
-    pub fn drop_rows(&self, width: f32, height: f32) -> Vec<(usize, [f32; 4])> {
-        let Some(i) = self.open else {
-            return Vec::new();
-        };
-        let [x, y, w, h] = self.rect(i, width, height);
+    /// The open combo box's drop-down list as a layout of its one list
+    /// box, in screen pixels. `gogoGadgetComboBox` makes it a one-line
+    /// scroll list box without `WIN_STATUS_IMAGE`, its draw data the
+    /// `COMBOBOXLISTBOX` ones; `GadgetComboBoxInput` shows it under the
+    /// box, the box's width and `winFontHeight * n + 2n + 4` high for the
+    /// `n` entries shown (at most `MAXDISPLAY`, the scroll bar shown only
+    /// past it).
+    pub fn drop_list(&self, width: f32, height: f32) -> Option<Layout> {
+        let i = self.open?;
+        let w = &self.windows[i];
         let s = &self.state[i];
-        let shown = self.windows[i].max_display.min(s.items.len());
-        let first = s.scroll.min(s.items.len().saturating_sub(shown));
-        (0..shown)
-            .map(|k| (first + k, [x, y + h * (k + 1) as f32, w, h]))
-            .collect()
+        let [x, y, cw, ch] = self.rect(i, width, height);
+        let n = s.items.len().min(w.max_display) as i32;
+        let list_height = self.font_height(i, width) * n + 2 * n + 4;
+        let (x, y) = (x as i32, (y + ch) as i32);
+        let window = Window {
+            name: format!("{}:ListBox", w.name),
+            kind: "SCROLLLISTBOX".into(),
+            rect: [x, y, x + cw as i32, y + list_height],
+            resolution: [width as i32, height as i32],
+            enabled: w.enabled,
+            one_line: true,
+            text_colors: w.text_colors,
+            font_size: w.font_size,
+            header_template: w.header_template.clone(),
+            font_adjusted: w.font_adjusted,
+            font_generals: w.font_generals,
+            draw: w.combo_list.clone(),
+            scroll_bar: s.items.len() > w.max_display,
+            list_buttons: w.list_buttons.clone(),
+            thumb: w.thumb.clone(),
+            ..Window::default()
+        };
+        let state = State {
+            items: s.items.clone(),
+            selected: s.selected,
+            scroll: s.scroll,
+            disabled: s.disabled,
+            ..State::default()
+        };
+        Some(Layout {
+            windows: vec![window],
+            images: self.images.clone(),
+            labels: vec![String::new()],
+            state: vec![state],
+            open: None,
+            pressed: None,
+        })
     }
 
     /// The topmost shown, enabled control under `p`, and for a list box the
@@ -687,11 +734,9 @@ impl Layout {
     pub fn hit(&self, p: [f32; 2], width: f32, height: f32) -> Option<(usize, Option<usize>)> {
         let inside =
             |r: [f32; 4]| p[0] >= r[0] && p[0] < r[0] + r[2] && p[1] >= r[1] && p[1] < r[1] + r[3];
-        if let Some(open) = self.open {
-            for (item, r) in self.drop_rows(width, height) {
-                if inside(r) {
-                    return Some((open, Some(item)));
-                }
+        if let (Some(open), Some(list)) = (self.open, self.drop_list(width, height)) {
+            if inside(list.rect(0, width, height)) {
+                return Some((open, list.hit(p, width, height).and_then(|(_, row)| row)));
             }
         }
         for i in (0..self.windows.len()).rev() {
@@ -1396,31 +1441,9 @@ impl Layout {
                 frame.image(picture, r[0], r[1], r[2], r[3], [1.0; 4]);
             }
         }
-        // The open combo box's list over everything.
-        if let Some(open) = self.open {
-            let w = &self.windows[open];
-            let s = &self.state[open];
-            let hover_row = self
-                .hit(cursor, width, height)
-                .and_then(|(i, row)| (i == open).then_some(row).flatten());
-            for (item, r) in self.drop_rows(width, height) {
-                let fill = if hover_row == Some(item) {
-                    w.draw[HILITE].first().map_or([0, 128, 0, 255], |d| d.color)
-                } else {
-                    [0, 0, 0, 230]
-                };
-                frame.rect(r[0], r[1], r[2], r[3], rgba(fill));
-                frame.frame(
-                    r[0],
-                    r[1],
-                    r[2],
-                    r[3],
-                    1.0,
-                    rgba(w.draw[ENABLED].first().map_or([255; 4], |d| d.border)),
-                );
-                let (t, c) = &s.items[item];
-                self.text(frame, open, r, t, *c, false, width);
-            }
+        // The open combo box's list over everything (`WIN_STATUS_ABOVE`).
+        if let Some(list) = self.drop_list(width, height) {
+            list.draw(frame, width, height, cursor);
         }
     }
 }

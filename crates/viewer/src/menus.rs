@@ -77,6 +77,40 @@ const OPTIONS_SHELL_ONLY: [&str; 5] = [
     "ButtonFirewallRefresh",
 ];
 
+/// `OptionsMenu.wnd`'s detail combo box and the advanced display options
+/// its Custom entry shows (`showAdvancedOptions`).
+const DETAIL_COMBO: &str = "ComboBoxDetail";
+const ADVANCED_WINDOW: &str = "WinAdvancedDisplayOptions";
+
+/// The detail combo's entries (`HIGHDETAIL` to `CUSTOMDETAIL`) and the
+/// `StaticGameLODNames` entry each stands for (`saveOptions`).
+const DETAIL_LEVELS: [&str; 4] = ["High", "Medium", "Low", "Custom"];
+const CUSTOM_DETAIL: usize = 3;
+/// The level `GameLODManager::findStaticLODLevel` finds: this port draws
+/// at High.
+const IDEAL_DETAIL: usize = 0;
+
+/// The advanced options' check boxes, the `Options.ini` key `saveOptions`
+/// writes for each in the custom detail, and whether the key holds the
+/// box's opposite (`DynamicLOD` for "no dynamic LOD").
+const ADVANCED_CHECKS: [(&str, &str, bool); 10] = [
+    ("Check3DShadows", "UseShadowVolumes", false),
+    ("Check2DShadows", "UseShadowDecals", false),
+    ("CheckCloudShadows", "UseCloudMap", false),
+    ("CheckGroundLighting", "UseLightMap", false),
+    ("CheckSmoothWater", "ShowSoftWaterEdge", false),
+    ("CheckExtraAnimations", "ExtraAnimations", false),
+    ("CheckNoDynamicLOD", "DynamicLOD", true),
+    ("CheckHeatEffects", "HeatEffects", false),
+    ("CheckBehindBuilding", "BuildingOcclusion", false),
+    ("CheckShowProps", "ShowTrees", false),
+];
+/// "Unlock FPS": shown and toggled, never written (`saveOptions` leaves
+/// `FPSLimit` out).
+const UNLOCK_FPS: &str = "CheckUnlockFPS";
+const TEXTURE_SLIDER: &str = "LowResSlider";
+const PARTICLE_SLIDER: &str = "ParticleCapSlider";
+
 /// The firewall port override's entry: `OptionsMenu.wnd` gives it
 /// `NUMERICALONLY` and a `MAXLEN` of 16, the terminator's place among them.
 const FIREWALL_ENTRY: &str = "TextEntryFirewallPortOverride";
@@ -217,6 +251,34 @@ impl Defaults {
             }
         }
         Self::of(&data)
+    }
+}
+
+/// `GameLODManager::init`: `GameLOD.ini`'s static levels.
+fn load_lod(fs: &mut FileSystem) -> Vec<iron_dunes_data::game_lod::StaticGameLodInfo> {
+    let mut data = GameData::default();
+    let mut bytes = Vec::new();
+    if matches!(fs.copy(b"Data\\INI\\GameLOD.ini", &mut bytes), Ok(Some(_))) {
+        let _ = data.load_ini(&bytes, LoadType::Overwrite, None);
+    }
+    data.game_lod.static_info.to_vec()
+}
+
+/// The detail entry (`HIGHDETAIL` .. `CUSTOMDETAIL`) of a
+/// `StaticGameLOD` preference; the ideal level without one.
+fn detail_entry(p: &Prefs) -> usize {
+    p.get("StaticGameLOD")
+        .and_then(|v| DETAIL_LEVELS.iter().position(|l| l.eq_ignore_ascii_case(v)))
+        .unwrap_or(IDEAL_DETAIL)
+}
+
+/// The static level (`StaticGameLODNames` index) of a detail entry.
+fn static_level(entry: usize) -> usize {
+    match entry {
+        0 => 2,
+        1 => 1,
+        2 => 0,
+        _ => 3,
     }
 }
 
@@ -398,6 +460,12 @@ pub struct Menus {
     firewall_entry: Option<String>,
     /// The settings in force.
     pub settings: Settings,
+    /// `GameLOD.ini`'s static levels (`StaticGameLODNames` order).
+    lod: Vec<iron_dunes_data::game_lod::StaticGameLodInfo>,
+    /// The detail entry the options opened with (`getStaticLODLevel`), and
+    /// whether they opened in a game.
+    detail_at_open: usize,
+    options_in_game: bool,
     /// The screen the menus were last drawn on: the display mode the game
     /// runs in, which the options' resolution box shows.
     screen: std::cell::Cell<[f32; 2]>,
@@ -412,7 +480,7 @@ impl Menus {
             .and_then(|p| std::fs::read(p).ok())
             .map(|bytes| Prefs::parse(&String::from_utf8_lossy(&bytes)))
             .unwrap_or_default();
-        let (images, text, layouts, defaults) = match fs {
+        let (images, text, layouts, defaults, lod) = match fs {
             Some(fs) => {
                 let mut images = ImageLoader::new(fs).numbered_from(MENU_TEXTURES);
                 let text = Text::load(fs);
@@ -426,13 +494,14 @@ impl Menus {
                     load(b"Window\\Menus\\QuitNoSave.wnd"),
                 ];
                 let defaults = Defaults::load(fs);
-                (Some(images), Some(text), layouts, defaults)
+                (Some(images), Some(text), layouts, defaults, load_lod(fs))
             }
             None => (
                 None,
                 None,
                 [None, None, None, None, None, None],
                 Defaults::of(&GameData::default()),
+                GameData::default().game_lod.static_info.to_vec(),
             ),
         };
         let [quit_menu, options, message_box, quit_message_box, save_load, no_save_quit] = layouts;
@@ -460,6 +529,9 @@ impl Menus {
             path,
             defaults,
             settings,
+            lod,
+            detail_at_open: IDEAL_DETAIL,
+            options_in_game: false,
             screen: std::cell::Cell::new([0.0, 0.0]),
         };
         menus.init_quit_menu();
@@ -728,12 +800,7 @@ impl Menus {
             .iter()
             .map(|l| self.fetch(l))
             .collect();
-        let detail = match p.get("StaticGameLOD").map(|v| v.to_ascii_lowercase()) {
-            Some(v) if v == "low" => 2,
-            Some(v) if v == "medium" => 1,
-            Some(v) if v == "custom" => 3,
-            _ => 0,
-        };
+        let detail = detail_entry(p);
         let checks = [
             ("CheckAlternateMouse", yes("UseAlternateMouse", false)),
             ("Retaliation", yes("Retaliation", true)),
@@ -827,7 +894,102 @@ impl Menus {
             s.text = Some(format!("Iron Dunes {}", env!("CARGO_PKG_VERSION")));
         }
         o.open = None;
+        self.detail_at_open = detail;
+        self.options_in_game = in_game;
+        self.init_advanced(detail);
         self.options_open = true;
+    }
+
+    /// `OptionsMenuInit`'s advanced display options, from `GlobalData` as
+    /// `applyStaticLODLevel` left it: the level's `GameLOD.ini` preset, or
+    /// for the custom level the `OptionPreferences` getters (each falling
+    /// back on the High preset, the `GlobalData` this port starts with).
+    /// The panel is hidden (`winHide(TRUE)`).
+    fn init_advanced(&mut self, detail: usize) {
+        let level = static_level(detail);
+        let high = self.lod.get(2).cloned().unwrap_or_default();
+        let custom = level == 3;
+        let preset = if custom {
+            high.clone()
+        } else {
+            self.lod.get(level).cloned().unwrap_or_default()
+        };
+        let p = &self.prefs;
+        let pref = |key: &str, preset: bool| -> bool {
+            if !custom {
+                return preset;
+            }
+            p.get(key)
+                .map_or(preset, |v| v.eq_ignore_ascii_case("yes"))
+        };
+        // `getRecommendedTextureReduction` for a preset level; the
+        // custom level's `TextureReduction` (unknown: none).
+        let reduction = if custom {
+            p.get("TextureReduction").map_or(0, atoi).clamp(0, 2)
+        } else {
+            self.lod
+                .get(static_level(IDEAL_DETAIL))
+                .map_or(0, |l| l.texture_reduction)
+        };
+        let particles = if custom {
+            p.get("MaxParticleCount")
+                .map_or(high.max_particle_count, atoi)
+        } else {
+            preset.max_particle_count
+        };
+        // `m_enableBehindBuildingMarkers` is not a level's: the preference,
+        // else `GlobalData`'s true.
+        let occlusion = p
+            .get("BuildingOcclusion")
+            .is_none_or(|v| v.eq_ignore_ascii_case("yes"));
+        let checks = [
+            pref("UseShadowVolumes", preset.use_shadow_volumes),
+            pref("UseShadowDecals", preset.use_shadow_decals),
+            pref("UseCloudMap", preset.use_cloud_map),
+            pref("UseLightMap", preset.use_light_map),
+            pref("ShowSoftWaterEdge", preset.show_soft_water_edge),
+            pref("ExtraAnimations", preset.use_buildup_scaffolds),
+            !pref("DynamicLOD", preset.enable_dynamic_lod),
+            pref("HeatEffects", preset.use_heat_effects),
+            occlusion,
+            // `requestedTrees`: `m_memPassed` for a preset level.
+            pref("ShowTrees", true),
+        ];
+        let unlock = !preset.use_fps_limit;
+        let Some(o) = &mut self.options else { return };
+        for ((name, _, _), checked) in ADVANCED_CHECKS.iter().zip(checks) {
+            if let Some(s) = o.state_of(name) {
+                s.checked = checked;
+            }
+        }
+        if let Some(s) = o.state_of(UNLOCK_FPS) {
+            s.checked = unlock;
+        }
+        if let Some(s) = o.state_of(TEXTURE_SLIDER) {
+            s.value = 2 - reduction;
+        }
+        if let Some(s) = o.state_of(PARTICLE_SLIDER) {
+            s.value = particles;
+        }
+        o.hide(ADVANCED_WINDOW, true);
+    }
+
+    /// The detail combo's entry picked.
+    fn detail(&self) -> usize {
+        self.options
+            .as_ref()
+            .and_then(|o| o.find(DETAIL_COMBO).and_then(|i| o.state[i].selected))
+            .unwrap_or(self.detail_at_open)
+    }
+
+    /// A combo box entry chosen (`GCM_SELECTED`): the detail combo's
+    /// Custom shows the advanced options.
+    fn combo_selected(&mut self, name: &str) {
+        if name == DETAIL_COMBO && self.detail() == CUSTOM_DETAIL {
+            if let Some(o) = &mut self.options {
+                o.hide(ADVANCED_WINDOW, false);
+            }
+        }
     }
 
     /// `DestroyOptionsLayout`.
@@ -864,10 +1026,17 @@ impl Menus {
             .unwrap_or(0)
     }
 
-    /// `setDefaults` for the sliders.
+    /// `setDefaults` for the sliders, and in the shell the detail
+    /// (`findStaticLODLevel`).
     fn set_defaults(&mut self) {
         let d = self.defaults;
+        let in_game = self.options_in_game;
         let Some(o) = &mut self.options else { return };
+        if !in_game {
+            if let Some(s) = o.state_of(DETAIL_COMBO) {
+                s.selected = Some(IDEAL_DETAIL);
+            }
+        }
         for (name, value) in [
             ("SliderScrollSpeed", (d.scroll * 100.0) as i32),
             ("SliderMusicVolume", (d.music * 100.0) as i32),
@@ -914,6 +1083,7 @@ impl Menus {
             }
         }
         self.firewall_entry = None;
+        self.save_detail();
         if let Some(path) = &self.path {
             let written = path
                 .parent()
@@ -925,6 +1095,37 @@ impl Menus {
             }
         }
         self.settings
+    }
+
+    /// `saveOptions`' custom detail settings and its LOD: the advanced
+    /// options are written only for the custom level, and `StaticGameLOD`
+    /// only when the level changed (`setStaticLODLevel`). This port draws
+    /// at its own detail whatever is picked.
+    fn save_detail(&mut self) {
+        let detail = self.detail();
+        let Some(o) = &self.options else { return };
+        let checked = |name: &str| o.find(name).is_some_and(|i| o.state[i].checked);
+        let value = |name: &str| o.find(name).map(|i| o.state[i].value);
+        let mut writes: Vec<(&str, String)> = Vec::new();
+        if detail == CUSTOM_DETAIL {
+            if let Some(v) = value(TEXTURE_SLIDER) {
+                writes.push(("TextureReduction", (2 - v).to_string()));
+            }
+            for (name, key, inverted) in ADVANCED_CHECKS {
+                let on = checked(name) != inverted;
+                writes.push((key, if on { "yes" } else { "no" }.to_owned()));
+            }
+            if let Some(v) = value(PARTICLE_SLIDER) {
+                writes.push(("MaxParticleCount", v.to_string()));
+            }
+        }
+        if detail != self.detail_at_open && detail < DETAIL_LEVELS.len() {
+            writes.push(("StaticGameLOD", DETAIL_LEVELS[detail].to_owned()));
+        }
+        for (key, v) in writes {
+            self.prefs.set(key, v);
+        }
+        self.detail_at_open = detail;
     }
 
     /// Whether a left click at `p` goes down on a push button of the
@@ -1006,8 +1207,28 @@ impl Menus {
             &popup.layout
         } else if self.options_open {
             let o = self.options.as_mut()?;
-            o.open = None;
-            let (i, _) = o.hit(p, w, h)?;
+            let hit = o.hit(p, w, h);
+            let open = o.open.take();
+            let (i, row) = hit?;
+            // A combo box opens and closes its list; a row of it chooses
+            // (`GadgetComboBoxInput`, `GCM_SELECTED`).
+            if o.windows[i].kind == "COMBOBOX" {
+                match (open, row) {
+                    (Some(was), Some(item)) if was == i => {
+                        o.state[i].selected = Some(item);
+                        let name = o.windows[i].name.clone();
+                        self.combo_selected(&name);
+                    }
+                    (Some(was), _) if was == i => {}
+                    _ => {
+                        let selected = o.state[i].selected.unwrap_or(0);
+                        let shown = o.windows[i].max_display;
+                        o.state[i].scroll = selected.saturating_sub(shown.saturating_sub(1));
+                        o.open = Some(i);
+                    }
+                }
+                return None;
+            }
             if o.windows[i].kind == "HORZSLIDER" {
                 o.state[i].value = o.slider_value_at(i, p[0], w, h);
                 self.dragging = Some(i);
@@ -1145,6 +1366,31 @@ impl Menus {
                 self.set_defaults();
                 None
             }
+            // `acceptAdvancedOptions`.
+            "ButtonAdvanceAccept" => {
+                if let Some(o) = &mut self.options {
+                    o.hide(ADVANCED_WINDOW, true);
+                }
+                None
+            }
+            // `cancelAdvancedOptions`: the detail goes back to the level
+            // in force.
+            "ButtonAdvanceBack" => {
+                let at_open = self.detail_at_open;
+                if let Some(o) = &mut self.options {
+                    if let Some(s) = o.state_of(DETAIL_COMBO) {
+                        s.selected = Some(at_open);
+                    }
+                    o.hide(ADVANCED_WINDOW, true);
+                }
+                None
+            }
+            _ if name == UNLOCK_FPS || ADVANCED_CHECKS.iter().any(|(n, _, _)| *n == name) => {
+                if let Some(s) = self.options.as_mut().and_then(|o| o.state_of(name)) {
+                    s.checked = !s.checked;
+                }
+                None
+            }
             // `GadgetCheckBox`'s click toggles it.
             _ if OPTIONS_CHECKS.iter().any(|(n, _)| *n == name) => {
                 if let Some(s) = self.options.as_mut().and_then(|o| o.state_of(name)) {
@@ -1267,6 +1513,82 @@ mod tests {
         assert!(m.confirm_replay(false));
         assert_eq!(m.escape(false), Some(Event::ReplayAnswer(false)));
         assert!(!m.is_open());
+    }
+
+    /// An options layout of the detail combo, the hidden advanced panel
+    /// holding the 3D shadows box and its back button, and Accept.
+    fn detail_options() -> Layout {
+        use crate::wnd::{State, Window};
+        let window = |name: &str, kind: &str, rect: [i32; 4], parent: Option<usize>| Window {
+            name: name.into(),
+            kind: kind.into(),
+            parent,
+            rect,
+            resolution: [800, 600],
+            enabled: true,
+            max_display: 4,
+            ..Window::default()
+        };
+        let mut l = Layout::default();
+        l.windows = vec![
+            window(DETAIL_COMBO, "COMBOBOX", [100, 100, 300, 120], None),
+            Window {
+                hidden: true,
+                ..window(ADVANCED_WINDOW, "USER", [400, 100, 700, 500], None)
+            },
+            window("Check3DShadows", "CHECKBOX", [420, 120, 600, 140], Some(1)),
+            window("ButtonAdvanceBack", "PUSHBUTTON", [420, 400, 600, 430], Some(1)),
+            window("ButtonAccept", "PUSHBUTTON", [100, 500, 300, 530], None),
+        ];
+        l.state = vec![State::default(); l.windows.len()];
+        l
+    }
+
+    #[test]
+    fn the_detail_combo_drops_its_list_and_custom_shows_the_advanced_options() {
+        let mut m = Menus::new(None);
+        m.prefs = Prefs::default();
+        m.path = None;
+        m.options = Some(detail_options());
+        m.open_options_for(None, false);
+        let (w, h) = (800.0, 600.0);
+        let o = |m: &Menus| m.options.clone().unwrap();
+        // A point on the dropped list's row `item`.
+        let row = |m: &Menus, item: usize| -> [f32; 2] {
+            let l = o(m);
+            (100..300)
+                .map(|y| [150.0, y as f32])
+                .find(|&p| l.hit(p, w, h) == Some((0, Some(item))))
+                .expect("the row is shown")
+        };
+        assert_eq!(o(&m).state[0].selected, Some(0), "High without a preference");
+        assert!(!o(&m).visible(1), "the advanced panel starts hidden");
+        // A click on the box drops its list (`GadgetComboBoxInput`).
+        m.click([150.0, 110.0], w, h);
+        assert_eq!(o(&m).open, Some(0));
+        // The fourth row, Custom, chooses and shows the advanced options.
+        m.click(row(&m, CUSTOM_DETAIL), w, h);
+        assert_eq!(o(&m).open, None);
+        assert_eq!(o(&m).state[0].selected, Some(CUSTOM_DETAIL));
+        assert!(o(&m).visible(2), "showAdvancedOptions");
+        // The High preset's 3D shadows, toggled off.
+        let shadows = o(&m).state[2].checked;
+        m.click([450.0, 130.0], w, h);
+        assert_eq!(o(&m).state[2].checked, !shadows);
+        // Accept writes the custom settings and the new level.
+        m.press("ButtonAccept");
+        assert_eq!(m.prefs.get("StaticGameLOD"), Some("Custom"));
+        let want = if shadows { "no" } else { "yes" };
+        assert_eq!(m.prefs.get("UseShadowVolumes"), Some(want));
+        // Reopened at Custom; the advanced panel's back puts the detail
+        // back at the level in force.
+        m.open_options_for(None, false);
+        assert_eq!(o(&m).state[0].selected, Some(CUSTOM_DETAIL));
+        assert_eq!(o(&m).state[2].checked, !shadows, "the preference");
+        m.click([150.0, 110.0], w, h);
+        m.click(row(&m, 0), w, h);
+        assert_eq!(o(&m).state[0].selected, Some(0));
+        assert!(!o(&m).visible(2), "High shows no advanced options");
     }
 
     fn defaults() -> Defaults {
