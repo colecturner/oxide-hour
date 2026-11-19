@@ -1660,7 +1660,12 @@ fn snapshot(
                 })
                 .unwrap_or_default();
             crate::chrome::Chrome::load(fs, &mut loaders.images, &loaders.text, &side, &shortcuts)
-                .map(Arc::new)
+                .map(|mut c| {
+                    if let Some(h) = &mut c.help_popup {
+                        h.resolve(ctx.commands);
+                    }
+                    Arc::new(c)
+                })
         })
         .clone();
     let placement = query.map(|q| placement::answer(q, list, ctx, fs, &mut loaders.library));
@@ -5339,6 +5344,36 @@ impl App {
         }
     }
 
+    /// `populateBuildTooltipLayout` for the bar's own window under the
+    /// cursor ([`controlbar::CHROME_TOOLTIPS`]): its command button's
+    /// labels, or the generic window's, `PowerWindow`'s description
+    /// formatted with the production and consumption.
+    fn chrome_tooltip(
+        &self,
+        chrome: &crate::chrome::Chrome,
+        popup: &controlbar::HelpPopup,
+        power: (i32, i32),
+        sw: f32,
+        sh: f32,
+    ) -> Option<controlbar::Tooltip> {
+        let [cx, cy] = self.cursor;
+        let (window, ..) = controlbar::CHROME_TOOLTIPS.iter().find(|(name, _)| {
+            chrome
+                .rect(name, sw, sh)
+                .is_some_and(|[x, y, w, h]| cx >= x && cx < x + w && cy >= y && cy < y + h)
+        })?;
+        let (name, description) = popup.labels_of(window)?;
+        let mut description = self.csf(description).unwrap_or_default();
+        if *window == "PowerWindow" {
+            description = power::description(&description, power);
+        }
+        Some(controlbar::Tooltip {
+            name: self.csf(name).unwrap_or_default(),
+            description,
+            ..Default::default()
+        })
+    }
+
     /// `populateBuildTooltipLayout` for a button with a `TextLabel`.
     fn tooltip(&self, b: &controlbar::Button) -> Option<controlbar::Tooltip> {
         let name = self.csf(&b.text_label)?;
@@ -7375,7 +7410,9 @@ impl App {
             // The `PowerWindow` tooltip: `CONTROLBAR:Power` and its
             // description, formatted with the production and consumption.
             let c = self.cursor;
-            if c[0] >= x && c[0] < x + w && c[1] >= y - 2.0 && c[1] < y + h + 2.0 {
+            // With the bar's chrome, the build tooltip layout shows it.
+            let inside = c[0] >= x && c[0] < x + w && c[1] >= y - 2.0 && c[1] < y + h + 2.0;
+            if inside && chrome.is_none() {
                 let description = power::description(&power_format, latest.power);
                 controlbar::draw_text_tip(
                     &mut frame,
@@ -7386,12 +7423,34 @@ impl App {
                 );
             }
         }
-        // `commandButtonTooltip`: the hovered button's popup.
+        // `commandButtonTooltip`: the hovered button's popup, else the
+        // bar's own windows' (`ControlBar::init`'s), in the build tooltip
+        // layout when the bar has one.
         if let Some(bar) = latest.bar.as_ref().filter(|_| bar_shown) {
-            if let Some(Hit::Button(i)) = controlbar::hit(&self.layout, self.cursor) {
-                if let Some(tip) = bar.buttons.get(i).and_then(|b| self.tooltip(b)) {
-                    controlbar::draw_tooltip(&mut frame, &self.layout, i, &tip, screen_wh[0]);
+            let popup = chrome.as_deref().and_then(|c| c.help_popup.as_ref());
+            let button = match controlbar::hit(&self.layout, self.cursor) {
+                Some(Hit::Button(i)) => bar
+                    .buttons
+                    .get(i)
+                    .and_then(|b| self.tooltip(b))
+                    .map(|tip| (i, tip)),
+                _ => None,
+            };
+            let chrome_tip = || {
+                let (c, p) = chrome.as_deref().zip(popup)?;
+                hovering
+                    .then(|| self.chrome_tooltip(c, p, latest.power, sw, sh))
+                    .flatten()
+            };
+            if let Some((i, tip)) = button {
+                match popup {
+                    Some(p) => p.draw(&mut frame, &tip, sw, sh, bar_dy as f32),
+                    None => {
+                        controlbar::draw_tooltip(&mut frame, &self.layout, i, &tip, screen_wh[0])
+                    }
                 }
+            } else if let (Some(p), Some(tip)) = (popup, chrome_tip()) {
+                p.draw(&mut frame, &tip, sw, sh, bar_dy as f32);
             }
         }
         if let Some(window) = chrome.as_deref().and_then(|c| c.diplomacy.as_ref()) {

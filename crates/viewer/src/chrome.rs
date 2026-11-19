@@ -258,6 +258,9 @@ pub struct Chrome {
     /// `ToggleButtonUpOn`, `UpIn` and `UpPushed`: `setUpDownImages`'
     /// `ButtonLarge` images while the bar is down.
     toggle_up: [Option<ImageRef>; 3],
+    /// `ControlBarPopupDescription.wnd`, the build tooltip layout
+    /// (`m_buildToolTipLayout`), with its draw's images.
+    pub help_popup: Option<crate::controlbar::HelpPopup>,
     /// How far `ControlBarParent` (`m_contextParent[CP_MASTER]`, the one
     /// top window of `ControlBar.wnd`) is below its default position,
     /// in pixels: `setLowControlBarConfig` moves it, and every window of
@@ -302,6 +305,15 @@ impl Chrome {
         let layout = wnd::Layout::load(fs, images, text, b"Window\\ControlBar.wnd")?;
         let exp_points = wnd::Layout::load(fs, images, text, b"Window\\GeneralsExpPoints.wnd");
         let diplomacy = wnd::Layout::load(fs, images, text, b"Window\\Diplomacy.wnd");
+        let help_popup =
+            wnd::Layout::load(fs, images, text, b"Window\\ControlBarPopupDescription.wnd").map(
+                |layout| crate::controlbar::HelpPopup {
+                    layout,
+                    images: [&b"Helpbox-top"[..], b"Helpbox-middle", b"Helpbox-bottom"]
+                        .map(|name| images.find_sized(fs, name)),
+                    labels: Vec::new(),
+                },
+            );
         let shortcuts = (!shortcut_window.is_empty())
             .then(|| {
                 let mut name = b"Window\\".to_vec();
@@ -447,6 +459,7 @@ impl Chrome {
             transitions: crate::setup::transitions_from(fs, images),
             diplomacy,
             toggle_up,
+            help_popup,
             master_dy: MasterOffset::default(),
         })
     }

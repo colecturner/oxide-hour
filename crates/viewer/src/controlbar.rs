@@ -1924,6 +1924,166 @@ pub fn draw_tooltip(
     }
 }
 
+/// The windows `ControlBar::init` gives `commandButtonTooltip`, each with
+/// the `CommandButton` `setControlCommand` gives it, or `None` for a
+/// generic window `populateBuildTooltipLayout` names by hand.
+pub const CHROME_TOOLTIPS: [(&str, Option<&str>); 9] = [
+    ("PopupCommunicator", Some("NonCommand_Communicator")),
+    ("ButtonOptions", Some("NonCommand_Options")),
+    ("ButtonIdleWorker", Some("NonCommand_IdleWorker")),
+    ("ButtonPlaceBeacon", Some("NonCommand_Beacon")),
+    ("ButtonGeneral", Some("NonCommand_GeneralsExperience")),
+    ("ButtonLarge", Some("NonCommand_UpDown")),
+    ("PowerWindow", None),
+    ("MoneyDisplay", None),
+    ("GeneralsExp", None),
+];
+
+/// The build tooltip layout, `ControlBarPopupDescription.wnd`, drawn as
+/// `populateBuildTooltipLayout` fills it and `W3DCommandBarHelpPopupDraw`
+/// draws its parent.
+#[derive(Debug, Clone)]
+pub struct HelpPopup {
+    pub layout: crate::wnd::Layout,
+    /// `Helpbox-top`, `Helpbox-middle` and `Helpbox-bottom`, with their
+    /// sizes.
+    pub images: [Option<(ImageRef, [f32; 2])>; 3],
+    /// Each [`CHROME_TOOLTIPS`] window's `TextLabel` and `DescriptLabel`:
+    /// its command button's, else the fixed `CONTROLBAR:` ones.
+    pub labels: Vec<(&'static str, Vec<u8>, Vec<u8>)>,
+}
+
+/// The parent's least height, in screen pixels.
+const HELP_POPUP_MIN_HEIGHT: f32 = 102.0;
+
+/// `populateBuildTooltipLayout`'s `diffSize`: the description's wrapped
+/// text height less its window's, raised so the parent (`parent` high) is
+/// at least [`HELP_POPUP_MIN_HEIGHT`].
+fn help_popup_growth(parent: f32, description: f32, text: f32) -> f32 {
+    let diff = text - description;
+    if parent + diff < HELP_POPUP_MIN_HEIGHT {
+        HELP_POPUP_MIN_HEIGHT - parent
+    } else {
+        diff
+    }
+}
+
+impl HelpPopup {
+    /// Fills [`HelpPopup::labels`] from the command buttons.
+    pub fn resolve(&mut self, commands: &iron_dunes_data::command::CommandButtons) {
+        self.labels = CHROME_TOOLTIPS
+            .iter()
+            .filter_map(|&(window, button)| {
+                let (name, description) = match button {
+                    Some(b) => {
+                        let b = &commands.buttons[commands.find_button(b.as_bytes())?];
+                        (b.text_label.clone(), b.description_label.clone())
+                    }
+                    None => {
+                        let key = match window {
+                            "PowerWindow" => "Power",
+                            "MoneyDisplay" => "Money",
+                            _ => "GeneralsExp",
+                        };
+                        (
+                            format!("CONTROLBAR:{key}").into_bytes(),
+                            format!("CONTROLBAR:{key}Description").into_bytes(),
+                        )
+                    }
+                };
+                Some((window, name, description))
+            })
+            .collect();
+    }
+
+    /// The labels of chrome window `window`, if it has a tooltip.
+    pub fn labels_of(&self, window: &str) -> Option<(&[u8], &[u8])> {
+        self.labels
+            .iter()
+            .find(|(w, _, _)| *w == window)
+            .map(|(_, n, d)| (n.as_slice(), d.as_slice()))
+    }
+
+    /// `populateBuildTooltipLayout` and the draw: the name in
+    /// `StaticTextName`, the cost in `StaticTextCost` (hidden without one),
+    /// the description in `StaticTextDescription`; the description window
+    /// grows by its wrapped text's height less its own, the parent by the
+    /// same but to at least 102 pixels, and the parent moves up by it, so
+    /// the popup's bottom stays put; `dy` is the bar's offset from its
+    /// default place (`BackgroundMarker`'s).
+    pub fn draw(&self, frame: &mut HudFrame, tip: &Tooltip, width: f32, height: f32, dy: f32) {
+        let mut layout = self.layout.clone();
+        let find = |n: &str| layout.find(n);
+        let (Some(parent), Some(name), Some(cost), Some(desc)) = (
+            find("Parent"),
+            find("StaticTextName"),
+            find("StaticTextCost"),
+            find("StaticTextDescription"),
+        ) else {
+            return;
+        };
+        let cost_text = match (&tip.cost, &tip.time) {
+            (Some(c), Some(t)) => Some(format!("{c}  {t}")),
+            (c, t) => c.clone().or_else(|| t.clone()),
+        };
+        layout.state[name].text = Some(tip.name.replacen('&', "", 1));
+        layout.state[cost].hidden = Some(cost_text.is_none());
+        layout.state[cost].text = cost_text;
+        layout.state[desc].text = Some(tip.description.clone());
+        let d = layout.rect(desc, width, height);
+        let p = layout.rect(parent, width, height);
+        let lines = if tip.description.is_empty() {
+            0
+        } else {
+            wrap(
+                &tip.description,
+                layout.text_scale(desc, width),
+                d[2] - 14.0,
+            )
+            .len()
+        };
+        let text_height = (layout.font_height(desc, width) as usize * lines) as f32;
+        let diff = help_popup_growth(p[3], d[3], text_height);
+        layout.state[desc].screen_size = Some([d[2] as i32, (d[3] + diff) as i32]);
+        layout.windows[parent].see_thru = true;
+        let mark = frame.mark();
+        self.draw_parent(frame, [p[0], p[1], p[2], p[3] + diff]);
+        layout.draw(frame, width, height, [-1.0, -1.0]);
+        frame.shift_since(mark, dy - diff);
+    }
+
+    /// `W3DCommandBarHelpPopupDraw`: `Helpbox-middle` repeated down from
+    /// under `Helpbox-top`, the last piece cut at `Helpbox-bottom`, then
+    /// the bottom and the top; with no room between them, the bottom at
+    /// the foot and the top on it.
+    fn draw_parent(&self, frame: &mut HudFrame, [x, y, w, h]: [f32; 4]) {
+        let [Some((top, ts)), Some((middle, ms)), Some((bottom, bs))] = &self.images else {
+            return;
+        };
+        let white = [1.0; 4];
+        let centre = h - ts[1] - bs[1];
+        if centre <= 0.0 {
+            frame.image(bottom, x, y + h - bs[1], w, bs[1], white);
+            frame.image(top, x, y + h - bs[1] - ts[1], w, ts[1], white);
+            return;
+        }
+        let pieces = (centre / ms[1]).floor() as i32;
+        let mut at = y + ts[1];
+        for _ in 0..pieces {
+            frame.image(middle, x, at, w, ms[1], white);
+            at += ms[1];
+        }
+        let rest = y + h - bs[1] - at;
+        if rest > 0.0 {
+            let mut cut = *middle;
+            cut.hi[1] = cut.lo[1] + (cut.hi[1] - cut.lo[1]) * rest / ms[1];
+            frame.image(&cut, x, at, w, rest, white);
+        }
+        frame.image(bottom, x, y + h - bs[1], w, bs[1], white);
+        frame.image(top, x, y, w, ts[1], white);
+    }
+}
+
 /// The height of the money strip along the top.
 pub const RESOURCE_HEIGHT: f32 = 24.0;
 
@@ -1976,6 +2136,15 @@ pub fn draw_text_tip(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_help_popup_grows_to_its_text_and_keeps_its_least_height() {
+        // 1024x768: the parent 77 pixels high, the description 25. One
+        // line of 15 pixels leaves it at 102; six lines take 90.
+        assert_eq!(help_popup_growth(77.0, 25.0, 15.0), 25.0);
+        assert_eq!(help_popup_growth(77.0, 25.0, 90.0), 65.0);
+        assert_eq!(help_popup_growth(77.0, 25.0, 0.0), 25.0);
+    }
+
     use super::*;
 
     fn bar(buttons: usize, queue: usize, factory: bool) -> Bar {
