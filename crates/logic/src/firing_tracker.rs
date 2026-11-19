@@ -228,6 +228,11 @@ fn speed_up(
     // `CONTINUOUS_FIRE_FAST ATTACKING` state over `RUBBLE` (z3-sw-bot-2v2).
     let (fast, mean, slow) = model_condition_bits();
     let set = if condition & CONTINUOUS_FIRE_MEAN != 0 {
+        // The per-unit `VoiceRapidFire`, following the unit.
+        let thing = &ctx.things.templates[list.objects[object].template];
+        let id = list.objects[object].id;
+        list.fx_events
+            .object_per_unit_sound(thing, b"VoiceRapidFire", id);
         set_weapon_bonus_condition(list, ctx, object, CONTINUOUS_FIRE_FAST, true)?;
         set_weapon_bonus_condition(list, ctx, object, CONTINUOUS_FIRE_MEAN, false)?;
         fast

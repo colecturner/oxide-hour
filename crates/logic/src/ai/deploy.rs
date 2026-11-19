@@ -150,6 +150,15 @@ fn set_my_state(
                     set_current_turret_enabled(list, ctx, object, module, false);
                 }
             }
+            // The per-unit `Deploy` or `Undeploy` sound, following the unit.
+            let name: &[u8] = if stage == DeployStage::Deploy {
+                b"Deploy"
+            } else {
+                b"Undeploy"
+            };
+            let thing = &ctx.things.templates[list.objects[object].template];
+            let id = list.objects[object].id;
+            list.fx_events.object_per_unit_sound(thing, name, id);
         }
         DeployStage::ReadyToMove => {
             state.deploy_frame = 0;

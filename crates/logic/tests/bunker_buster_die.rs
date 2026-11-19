@@ -136,6 +136,7 @@ Object BusterShockwaveOnly
   End
   Behavior = BunkerBusterBehavior ModuleTag_Buster
     ShockwaveWeaponTemplate = ShockwaveWeapon
+    DetonationFX = FX_Crash
   End
   Locomotor = SET_NORMAL Legs
   Geometry = SPHERE
@@ -911,10 +912,26 @@ fn a_victimless_shockwave_fires_at_the_buster() {
         let far = spawn(list, ctx, b"Witness", computer_team, [20.0, 20.0, 0.0]);
         run_frames(list, ctx);
 
+        list.fx_events.clear();
         attempt_damage(list, ctx, buster, &lethal("NORMAL")).unwrap();
 
         assert_eq!(health(&list.objects[near]), 90.0);
         assert_eq!(health(&list.objects[far]), 100.0);
+        // `doFXObj(detonationFX, objectForFX)`: with no victim, on the buster.
+        let id = list.objects[buster].id;
+        let detonations: Vec<_> = list
+            .fx_events
+            .iter()
+            .filter_map(|e| match e {
+                iron_dunes_logic::fx_events::FxEvent::Fx {
+                    cause: iron_dunes_logic::fx_events::FxCause::BunkerBusterDetonation,
+                    primary,
+                    ..
+                } => Some(*primary),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(detonations, vec![Some(id)]);
     });
 }
 

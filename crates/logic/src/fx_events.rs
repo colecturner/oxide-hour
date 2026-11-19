@@ -43,6 +43,12 @@ pub enum FxCause {
     /// `BunkerBusterBehavior::update`'s `CrashThroughBunkerFX` on a missile
     /// killing itself, every `CrashThroughBunkerFXFrequency` frames.
     BunkerBusterCrash,
+    /// `MissileLauncherBuildingUpdate::switchToState`'s door FX
+    /// (`DoorOpeningFX` .. `DoorClosedFX`) at the building's position.
+    MissileLauncherDoor,
+    /// `BunkerBusterBehavior::onDie`'s `DetonationFX`, on the victim (or
+    /// the missile when it aimed at no object).
+    BunkerBusterDetonation,
     /// `CrateCollide::onCollide`'s `ExecuteFX` on the picker, once the crate
     /// was used up.
     CrateExecute,
@@ -67,6 +73,8 @@ pub enum HeldSound {
     SpecialAbilityPrep,
     /// `HelicopterSlowDeathBehavior::m_deathSound` (`SoundDeathLoop`).
     HelicopterDeathLoop,
+    /// `MissileLauncherBuildingUpdate::m_openIdleAudio` (`DoorOpenIdleAudio`).
+    MissileLauncherOpenIdle,
 }
 
 /// The colour of a [`FxEvent::Flash`].
@@ -275,6 +283,18 @@ pub enum FxEvent {
         event: Vec<u8>,
         stealthed_owner: Option<usize>,
     },
+    /// `SpecialPowerModule::aboutToDoSpecialPower`: a special power of
+    /// `power_type` (a [`SPECIAL_POWER_NAMES`] index) triggered by an
+    /// object of `team`, controlled by `player`. The client raises the
+    /// superweapon-launched EVA message for its local player (own, ally
+    /// or enemy).
+    ///
+    /// [`SPECIAL_POWER_NAMES`]: iron_dunes_data::special_power::SPECIAL_POWER_NAMES
+    SuperweaponLaunched {
+        power_type: usize,
+        player: usize,
+        team: usize,
+    },
     /// `StealthDetectorUpdate::update` found `target`, a stealthed
     /// non-ally of `detector_player`'s detector, not yet detected: the
     /// detecting and the revealed player's clients give their feedback
@@ -393,6 +413,19 @@ impl FxEvents {
     /// (`setObjectID`), when the field names one.
     pub fn object_sound(&mut self, thing: &ThingTemplate, field: &str, object: ObjectId) {
         if let Some(event) = template_sound(thing, field) {
+            self.push(FxEvent::Sound {
+                event: event.to_vec(),
+                object: Some(object),
+                position: None,
+                player: None,
+            });
+        }
+    }
+
+    /// `addAudioEvent` of `thing`'s per-unit sound `name`
+    /// (`getPerUnitSound`) following `object`, when the template has one.
+    pub fn object_per_unit_sound(&mut self, thing: &ThingTemplate, name: &[u8], object: ObjectId) {
+        if let Some(event) = per_unit_sound(thing, name) {
             self.push(FxEvent::Sound {
                 event: event.to_vec(),
                 object: Some(object),

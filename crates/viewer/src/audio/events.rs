@@ -261,6 +261,7 @@ pub fn recorded_sounds(
             | FxEvent::MiscSound { .. }
             | FxEvent::MiscSoundAt { .. }
             | FxEvent::StealthRevealed { .. }
+            | FxEvent::SuperweaponLaunched { .. }
             | FxEvent::DetectorPing { .. }
             | FxEvent::ControlledSound { .. }
             | FxEvent::Landed { .. }

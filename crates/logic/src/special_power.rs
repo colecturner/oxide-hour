@@ -1003,14 +1003,16 @@ fn initiate_intent_to_do_special_power(
                     // `DoorWaitOpenTime` alone; `switchToState` reads the
                     // ready frame only for the opening and closing states,
                     // so this placeholder is never read.
-                    switch_door(
+                    if switch_door(
                         state,
                         &mut o.module_conditions,
                         DoorState::WaitingToClose,
                         d,
                         0,
                         now,
-                    );
+                    ) {
+                        door_feedback(list, object, d, DoorState::WaitingToClose);
+                    }
                     true
                 }
             }
@@ -2455,7 +2457,14 @@ pub(crate) fn mark_triggered_at(
             .triggered_special_powers
             .push((player, power.to_vec(), id));
     }
-    // `aboutToDoSpecialPower`'s sounds (the EVA lines are the client's):
+    // `aboutToDoSpecialPower`'s EVA lines, which the client raises.
+    list.fx_events
+        .push(crate::fx_events::FxEvent::SuperweaponLaunched {
+            power_type: template.power_type,
+            player,
+            team: list.objects[object].team,
+        });
+    // Then its sounds:
     // the template's `InitiateSound` following the object, and with a
     // location its `InitiateAtLocationSound` there, for the controlling
     // player.
@@ -2756,7 +2765,9 @@ pub struct MissileLauncherState {
 
 /// `switchToState`: the door's `DOOR_1_*` model conditions are cleared and
 /// set (they pick the launch bone `NeutronMissileUpdate::doLaunch` finds);
-/// its effects, sounds and animation length are the client's. An opening
+/// its FX and idle sound reach the client through [`door_feedback`] (the
+/// animation length is the client's). It reports whether the door changed.
+/// An opening
 /// door times out a frame before the power is ready, and a closing door
 /// within half the time to it. Waiting to close follows
 /// `initiate_intent_to_do_special_power`, and closing follows that wait.
@@ -2767,9 +2778,9 @@ fn switch_door(
     data: &MissileLauncherBuildingUpdateModuleData,
     ready_frame: u32,
     now: u32,
-) {
+) -> bool {
     if state.door_state == dst {
-        return;
+        return false;
     }
     let door = |name| crate::art::condition_bit(name);
     let all = door("DOOR_1_WAITING_TO_CLOSE")
@@ -2813,6 +2824,44 @@ fn switch_door(
     }
     state.door_state = dst;
     *conditions = (*conditions & !all) | set;
+    true
+}
+
+/// `switchToState`'s client side for a door that changed to `dst`: the
+/// state's FX at the building, and the open idle sound started as the door
+/// opens fully (unless it plays) and stopped in every other state.
+fn door_feedback(
+    list: &mut ObjectList,
+    object: usize,
+    data: &MissileLauncherBuildingUpdateModuleData,
+    dst: DoorState,
+) {
+    use crate::fx_events::{FxCause, FxEvent, HeldSound};
+    let fx = match dst {
+        DoorState::Closed => data.closed_fx,
+        DoorState::Opening => data.opening_fx,
+        DoorState::Open => data.open_fx,
+        DoorState::WaitingToClose => data.waiting_to_close_fx,
+        DoorState::Closing => data.closing_fx,
+    };
+    let position = list.objects[object].position;
+    crate::fx_events::record_fx_pos(list, fx, FxCause::MissileLauncherDoor, position, 0.0, 0);
+    let id = list.objects[object].id;
+    let slot = HeldSound::MissileLauncherOpenIdle;
+    if dst == DoorState::Open {
+        if !data.open_idle_audio.is_empty() {
+            list.fx_events.push(FxEvent::HeldSoundStart {
+                holder: id,
+                slot,
+                event: data.open_idle_audio.clone(),
+                object: id,
+                unless_playing: true,
+            });
+        }
+    } else {
+        list.fx_events
+            .push(FxEvent::HeldSoundStop { holder: id, slot });
+    }
 }
 
 /// `MissileLauncherBuildingUpdate::update`, every frame: nothing under
@@ -2836,6 +2885,7 @@ pub(crate) fn update_missile_launcher(
     };
     let mut state = state.clone();
     let mut conditions = o.module_conditions;
+    let mut changes = Vec::new();
     if state.special_power_module.is_none() {
         let wanted = data
             .special_power
@@ -2862,27 +2912,37 @@ pub(crate) fn update_missile_launcher(
         let when_to_start_opening = ready_frame.saturating_sub(data.door_open_time);
         if state.timeout_frame != 0 && now > state.timeout_frame {
             let dst = state.timeout_state;
-            switch_door(&mut state, &mut conditions, dst, data, ready_frame, now);
+            if switch_door(&mut state, &mut conditions, dst, data, ready_frame, now) {
+                changes.push(dst);
+            }
         }
         if state.door_state != DoorState::Open && timer.is_ready(power, Some(&mut *player), now)? {
-            switch_door(
+            if switch_door(
                 &mut state,
                 &mut conditions,
                 DoorState::Open,
                 data,
                 ready_frame,
                 now,
-            );
-        } else if state.door_state == DoorState::Closed && now >= when_to_start_opening {
-            switch_door(
+            ) {
+                changes.push(DoorState::Open);
+            }
+        } else if state.door_state == DoorState::Closed
+            && now >= when_to_start_opening
+            && switch_door(
                 &mut state,
                 &mut conditions,
                 DoorState::Opening,
                 data,
                 ready_frame,
                 now,
-            );
+            )
+        {
+            changes.push(DoorState::Opening);
         }
+    }
+    for dst in changes {
+        door_feedback(list, object, data, dst);
     }
     let o = &mut list.objects[object];
     o.module_conditions = conditions;

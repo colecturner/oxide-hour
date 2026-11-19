@@ -507,26 +507,43 @@ pub(crate) fn action_delay(
     }
 }
 
-/// `gainOneBox`, unless full. The announcement that a source ran out is
-/// only a voice, so its search for the next warehouse is not repeated.
+/// `gainOneBox`, unless full. Taking a source's last box announces it
+/// (`SuppliesDepletedVoice`) when no warehouse is near; that search only
+/// decides the voice.
 fn gain_one_box(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
     docker: usize,
     docker_ai: usize,
-) -> bool {
-    let max = match module_data(list, ctx, docker, docker_ai) {
-        Some(ModuleData::SupplyTruckAiUpdate(d)) => d.max_boxes,
-        Some(ModuleData::WorkerAiUpdate(d)) => d.max_boxes,
-        Some(ModuleData::ChinookAiUpdate(d)) => d.supply.max_boxes,
-        _ => 0,
+    remaining_stock: i32,
+) -> io::Result<bool> {
+    let (max, voice) = match module_data(list, ctx, docker, docker_ai) {
+        Some(ModuleData::SupplyTruckAiUpdate(d)) => (d.max_boxes, &d.supplies_depleted_voice),
+        Some(ModuleData::WorkerAiUpdate(d)) => (d.max_boxes, &d.supplies_depleted_voice),
+        Some(ModuleData::ChinookAiUpdate(d)) => {
+            (d.supply.max_boxes, &d.supply.supplies_depleted_voice)
+        }
+        _ => return Ok(false),
     };
+    let voice = voice.clone();
     let state = ai_mut(list, docker, docker_ai);
     if state.number_boxes >= max {
-        return false;
+        return Ok(false);
     }
     state.number_boxes += 1;
-    true
+    if remaining_stock == 0
+        && !voice.is_empty()
+        && crate::ai::supply::supplies_depleted_far(list, ctx, docker, docker_ai)?
+    {
+        let id = list.objects[docker].id;
+        list.fx_events.push(crate::fx_events::FxEvent::Sound {
+            event: voice,
+            object: Some(id),
+            position: None,
+            player: None,
+        });
+    }
+    Ok(true)
 }
 
 /// `SupplyWarehouseDockUpdate::action`'s failure twitch:
@@ -569,7 +586,8 @@ fn warehouse_action(
         return Ok(false);
     }
     dock_mut(list, object, module).boxes_stored -= 1;
-    if gain_one_box(list, ctx, docker, docker_ai) {
+    let remaining = dock(list, object, module).boxes_stored;
+    if gain_one_box(list, ctx, docker, docker_ai, remaining)? {
         if dock(list, object, module).boxes_stored == 0 && delete_when_empty {
             destroy_object(list, ctx, object)?;
             return Ok(false);

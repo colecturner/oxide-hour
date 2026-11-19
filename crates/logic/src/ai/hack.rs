@@ -80,6 +80,13 @@ fn clear_condition(list: &mut ObjectList, object: usize, condition: u128) {
     list.objects[object].module_conditions &= !condition;
 }
 
+/// `addAudioEvent` of the hacker's per-unit sound `name` following it.
+fn per_unit_sound(list: &mut ObjectList, ctx: &NewObjectContext<'_>, object: usize, name: &[u8]) {
+    let thing = &ctx.things.templates[list.objects[object].template];
+    let id = list.objects[object].id;
+    list.fx_events.object_per_unit_sound(thing, name, id);
+}
+
 /// `UnpackingState::onEnter`: clear the other stances, be unpacking, then
 /// draw the duration's variation.
 pub(super) fn enter_unpacking(
@@ -92,6 +99,7 @@ pub(super) fn enter_unpacking(
     let firing_a = crate::art::condition_bit("FIRING_A");
     let unpacking = crate::art::condition_bit("UNPACKING");
     clear_and_set(list, object, packing | firing_a | unpacking, unpacking);
+    per_unit_sound(list, ctx, object, b"UnitUnpack");
     let factor = variation_factor(ctx, list, object, module);
     let variation = ctx.random.real_f32(1.0 - factor, 1.0 + factor);
     let frames_remaining = frames(unpack_time(list, ctx, object, module), variation);
@@ -121,6 +129,7 @@ pub(super) fn enter_packing(
     let firing_a = crate::art::condition_bit("FIRING_A");
     let packing = crate::art::condition_bit("PACKING");
     clear_and_set(list, object, firing_a, packing);
+    per_unit_sound(list, ctx, object, b"UnitPack");
     let factor = variation_factor(ctx, list, object, module);
     let variation = ctx.random.real_f32(1.0 - factor, 1.0 + factor);
     let frames_remaining = frames(pack_time(list, ctx, object, module), variation);
@@ -410,6 +419,7 @@ pub(super) fn update_state(
                     only_for,
                     jitter,
                 });
+            per_unit_sound(list, ctx, object, b"UnitCashPing");
             // Reset the timer and start a new cycle.
             let delay = cash_update_delay(list, ctx, object, module);
             set_timer(list, object, module, HackTimer::Hacking(delay));

@@ -635,6 +635,15 @@ fn bunker_buster_on_die(
             }
         }
     }
+    // `FXList::doFXObj(detonationFX, objectForFX)`, on the building.
+    crate::fx_events::record_fx_obj(
+        list,
+        ctx,
+        data.detonation_fx,
+        crate::fx_events::FxCause::BunkerBusterDetonation,
+        object_for_fx,
+        0,
+    );
     if let Some(key) = data.shockwave_weapon {
         let weapons = ctx.weapons;
         let template = weapons.get(key).expect("a weapon's template");

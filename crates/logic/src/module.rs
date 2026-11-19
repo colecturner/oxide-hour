@@ -1632,6 +1632,9 @@ pub struct Turret {
     pub positive_sweep: bool,
     /// `m_enableSweepUntil`.
     pub enable_sweep_until: u32,
+    /// `m_continuousFireExpirationFrame`: -1 (never) until the first shot,
+    /// then `now + 3` with each; the turning sound holds while it is ahead.
+    pub continuous_fire_expiration: u32,
     /// `m_didFire`.
     pub did_fire: bool,
 }
@@ -1694,6 +1697,7 @@ impl Turret {
             victim_team: None,
             positive_sweep: true,
             enable_sweep_until: 0,
+            continuous_fire_expiration: u32::MAX,
             did_fire: false,
         })
     }

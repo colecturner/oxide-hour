@@ -46,6 +46,11 @@ Locomotor Legs
 End
 Object ChinaInfantryHacker
   KindOf = INFANTRY MONEY_HACKER
+  UnitSpecificSounds
+    UnitPack = HackerPack
+    UnitUnpack = HackerUnpack
+    UnitCashPing = HackerCashPing
+  End
   IsTrainable = Yes
   ExperienceRequired = 0 100 200 400
   TransportSlotCount = 1
@@ -358,6 +363,48 @@ fn unpack_then_cash_normal_delay() {
         run(list, ctx, 60);
         run(list, ctx, 1);
         assert_eq!(ctx.players.players[player].money, 10);
+    });
+}
+
+/// `UnpackingState::onEnter` and each cash cycle say the hacker's
+/// per-unit `UnitUnpack` and `UnitCashPing`, following it.
+#[test]
+fn unpacking_and_each_cash_cycle_sound_their_per_unit_sounds() {
+    use iron_dunes_logic::fx_events::FxEvent;
+    with_game(&no_factor_objects(), |list, ctx, team, button| {
+        let hacker = spawn(list, ctx, b"ChinaInfantryHacker", team, [100.0, 100.0, 0.0]);
+        run(list, ctx, 1);
+        let id = list.objects[hacker].id;
+        let mut sounds: Vec<Vec<u8>> = Vec::new();
+        let mut take = |list: &mut ObjectList| {
+            for e in list.fx_events.drain() {
+                if let FxEvent::Sound {
+                    event,
+                    object: Some(o),
+                    ..
+                } = e
+                {
+                    if o == id && event.starts_with(b"Hacker") {
+                        sounds.push(event);
+                    }
+                }
+            }
+        };
+        list.fx_events.clear();
+        do_command_button(list, ctx, hacker, button, CommandSource::Player).unwrap();
+        take(list);
+        for _ in 0..(220 + 61 + 61) {
+            run(list, ctx, 1);
+            take(list);
+        }
+        assert_eq!(
+            sounds,
+            vec![
+                b"HackerUnpack".to_vec(),
+                b"HackerCashPing".to_vec(),
+                b"HackerCashPing".to_vec()
+            ]
+        );
     });
 }
 

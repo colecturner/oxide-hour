@@ -1401,8 +1401,7 @@ fn locomotor_set(
 
 /// `TurretAI::xfer` version 2 (`TurretAI.cpp:343`). Its machine's `xfer`
 /// is only a version (`TurretAI.cpp:156`): the turret's state is not in
-/// retail's layout. The continuous fire frame and the sound flags are not
-/// kept (0 and false).
+/// retail's layout. The sound flags are not kept (false).
 fn turret(x: &mut dyn Xfer, t: &mut Turret) -> io::Result<()> {
     let v = version(x, 2)?;
     version(x, 1)?;
@@ -1417,7 +1416,7 @@ fn turret(x: &mut dyn Xfer, t: &mut Turret) -> io::Result<()> {
     let target = user(x, target)?;
     t.has_target = target != 0;
     t.target_is_position = target == 2;
-    uint(x, 0)?;
+    x.xfer_unsigned_int(&mut t.continuous_fire_expiration)?;
     flag(x, false)?;
     flag(x, false)?;
     x.xfer_bool(&mut t.positive_sweep)?;

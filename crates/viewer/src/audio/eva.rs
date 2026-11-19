@@ -367,6 +367,54 @@ pub enum UiNote {
     Label(&'static str),
 }
 
+/// `SpecialPowerModule::aboutToDoSpecialPower`'s EVA: a particle cannon,
+/// neutron missile, scud storm, GPS scrambler or sneak attack launched,
+/// as the local player's own, an ally's (any non-enemy) or an enemy's.
+fn superweapon_launched(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    local: usize,
+    eva: &mut Eva,
+) {
+    use iron_dunes_data::special_power::SPECIAL_POWER_NAMES;
+    for event in list.fx_events.iter() {
+        let iron_dunes_logic::fx_events::FxEvent::SuperweaponLaunched {
+            power_type,
+            player,
+            team,
+        } = *event
+        else {
+            continue;
+        };
+        let kind = match SPECIAL_POWER_NAMES.get(power_type).copied() {
+            Some(
+                "SPECIAL_PARTICLE_UPLINK_CANNON"
+                | "SUPW_SPECIAL_PARTICLE_UPLINK_CANNON"
+                | "LAZR_SPECIAL_PARTICLE_UPLINK_CANNON",
+            ) => "PARTICLECANNON",
+            Some(
+                "SPECIAL_NEUTRON_MISSILE"
+                | "NUKE_SPECIAL_NEUTRON_MISSILE"
+                | "SUPW_SPECIAL_NEUTRON_MISSILE",
+            ) => "NUKE",
+            Some("SPECIAL_SCUD_STORM") => "SCUDSTORM",
+            Some("SPECIAL_GPS_SCRAMBLER" | "SLTH_SPECIAL_GPS_SCRAMBLER") => "GPS_SCRAMBLER",
+            Some("SPECIAL_SNEAK_ATTACK") => "SNEAK_ATTACK",
+            _ => continue,
+        };
+        let whose = if player == local {
+            "OWN"
+        } else if ctx.players.players[local].get_relationship(ctx.teams, team)
+            != Relationship::Enemies
+        {
+            "ALLY"
+        } else {
+            "ENEMY"
+        };
+        eva.set_should_play(message(&format!("SUPERWEAPONLAUNCHED_{whose}_{kind}")));
+    }
+}
+
 fn kind(template: &ThingTemplate, name: &str) -> bool {
     let bit = KIND_OF_NAMES
         .iter()
@@ -586,6 +634,7 @@ impl Watch {
         }
         self.objects = seen;
         self.stealth_revealed(list, ctx, local, eva, misc, &mut out);
+        superweapon_launched(list, ctx, local, eva);
         out
     }
 

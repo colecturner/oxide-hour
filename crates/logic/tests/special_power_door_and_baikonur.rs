@@ -45,6 +45,8 @@ SpecialPower SuperweaponLaunchBaikonurRocket
 End
 ObjectCreationList SUPERWEAPON_Nothing
 End
+FXList FX_DoorLaunch
+End
 Object ChinaNuclearMissileLauncher
   KindOf = STRUCTURE IMMOBILE
   Body = ActiveBody ModuleTag_Body
@@ -61,6 +63,8 @@ Object ChinaNuclearMissileLauncher
     DoorOpenTime = 8000
     DoorWaitOpenTime = 2000
     DoorCloseTime = 8000
+    DoorWaitingToCloseFX = FX_DoorLaunch
+    DoorOpenIdleAudio = BuildingNeutronMissileHiss
   End
   Geometry = BOX
   GeometryMajorRadius = 10
@@ -557,6 +561,59 @@ fn a_fired_missile_launcher_waits_then_closes_its_open_door() {
             }
         }
         panic!("the door never closed");
+    });
+}
+
+/// `switchToState`'s FX and idle sound, and `aboutToDoSpecialPower`'s
+/// superweapon-launched EVA, reach the client as events.
+#[test]
+fn a_launcher_door_plays_its_fx_and_idle_sound_and_the_launch_tells_eva() {
+    use iron_dunes_logic::fx_events::{FxCause, FxEvent, HeldSound};
+    with_game(|list, ctx, player| {
+        ctx.frame = 5;
+        let pad = spawn_for(
+            list,
+            ctx,
+            player,
+            b"ChinaNuclearMissileLauncher",
+            [100.0, 100.0, 0.0],
+        );
+        let id = list.objects[pad].id;
+        timer_mut(list, pad).available_on_frame = ctx.frame;
+        list.fx_events.clear();
+        update_objects(list, ctx).unwrap();
+        assert!(list.fx_events.iter().any(|e| matches!(e,
+            FxEvent::HeldSoundStart { holder, slot: HeldSound::MissileLauncherOpenIdle, event, unless_playing: true, .. }
+                if *holder == id && event.as_slice() == b"BuildingNeutronMissileHiss")));
+
+        list.fx_events.clear();
+        do_special_power_at_location(
+            list,
+            ctx,
+            pad,
+            b"SuperweaponNeutronMissile",
+            [400.0, 400.0, 0.0],
+        )
+        .unwrap();
+        let neutron = iron_dunes_data::special_power::SPECIAL_POWER_NAMES
+            .iter()
+            .position(|n| *n == "SPECIAL_NEUTRON_MISSILE")
+            .unwrap();
+        let events: Vec<_> = list.fx_events.iter().cloned().collect();
+        assert!(events.iter().any(|e| matches!(e,
+            FxEvent::SuperweaponLaunched { power_type, player: p, .. }
+                if *power_type == neutron && *p == player)));
+        assert!(events.iter().any(|e| matches!(
+            e,
+            FxEvent::Fx {
+                cause: FxCause::MissileLauncherDoor,
+                primary: None,
+                ..
+            }
+        )));
+        assert!(events.iter().any(|e| matches!(e,
+            FxEvent::HeldSoundStop { holder, slot: HeldSound::MissileLauncherOpenIdle }
+                if *holder == id)));
     });
 }
 

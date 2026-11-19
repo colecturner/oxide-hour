@@ -410,6 +410,40 @@ fn find_best_supply_warehouse(
     best_of(list, ctx, object, module, &ids, Some(max_distance))
 }
 
+/// `gainOneBox`'s announcement that the warehouse just emptied: whether
+/// `findBestSupplyWarehouse` finds none, or one farther than a quarter of
+/// the scan distance. Only a voice hangs on it, so the gone objects stay
+/// in the player's list here (the next real search drops them).
+pub(crate) fn supplies_depleted_far(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    module: usize,
+) -> io::Result<bool> {
+    let is_warehouse = |d: &ModuleData| matches!(d, ModuleData::SupplyWarehouseDockUpdate(_));
+    let best = match preferred_dock(list, ctx, object, module, is_warehouse)? {
+        Some(dock) => Some(dock),
+        None => {
+            let scan = warehouse_scan_distance(list, ctx, object, module);
+            let player = controlling_player(list, ctx, object);
+            let ids: Vec<ObjectId> = ctx.players.players[player]
+                .supply_warehouses
+                .iter()
+                .copied()
+                .filter(|&id| list.find(id).is_some())
+                .collect();
+            best_of(list, ctx, object, module, &ids, Some(scan * scan))?
+        }
+    };
+    let Some(best) = best else {
+        return Ok(true);
+    };
+    let (a, b) = (list.objects[object].position, list.objects[best].position);
+    let delta = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    let length = (delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]).sqrt();
+    Ok(length > warehouse_scan_distance(list, ctx, object, module) / 4.0)
+}
+
 /// The dock override of `findBestSupplyWarehouse` and `findBestSupplyCenter`:
 /// the dock a player chose, if it has the right module and can be reached.
 fn preferred_dock(

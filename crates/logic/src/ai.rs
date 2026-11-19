@@ -449,9 +449,9 @@ fn update_turret(
     }
     let mut sleep = UPDATE_SLEEP_FOREVER;
     // The sound flags are cleared unless the turret fires while turning
-    // and its continuous fire frame (set with `m_enableSweepUntil`,
-    // `now + 3` after a shot) is ahead.
-    let hold = t.fires_while_turning && t.enable_sweep_until > now;
+    // and its continuous fire frame (-1 until the first shot, then
+    // `now + 3` after each) is ahead.
+    let hold = t.fires_while_turning && t.continuous_fire_expiration > now;
     let active = t.enabled || t.state == TurretState::Recenter;
     let mark = list.fx_events.0.len();
     let t = turret(list, object, module, slot);
@@ -470,6 +470,7 @@ fn update_turret(
             let t = turret(list, object, module, slot);
             if t.did_fire {
                 t.enable_sweep_until = now + 3;
+                t.continuous_fire_expiration = now + 3;
             }
             status
         };

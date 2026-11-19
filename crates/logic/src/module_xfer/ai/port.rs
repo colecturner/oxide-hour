@@ -154,6 +154,7 @@ sx_struct!(Turret {
     victim_team,
     positive_sweep,
     enable_sweep_until,
+    continuous_fire_expiration,
     did_fire,
 });
 
