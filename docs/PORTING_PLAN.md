@@ -1184,6 +1184,18 @@ runs without a stop plus the known Hovercraft map error. The crafted sweep
 (184 replays) improves e3, f3 and f7 as above and has no earlier first
 mismatch anywhere.
 
+c124 (PERF11, NP20): f32 sines, cosines and arctangents are evaluated in f64
+first and the x87 series runs only where the f64 value is within 2^-36 of an
+f32 rounding boundary (under 1 angle in 100), `X87SinCosExt` products are
+decided the same way, and a supply search asks a truck's availability once
+(PERF11: every-frame CRC streams identical on 26 replays; Golden took 0.84x
+and babai 0.70x of the previous time, measured on a loaded machine,
+target/tmp/forkPERF11-results.md). NP20: an attack path for a position checks
+the view of that position, not the machine's goal (a restoration of the
+source's behaviour, added to the attack-path note): Normal MD_ShellMap's first
+mismatch moves from 25490 to 27014, and 40 of 41 Normal missions to 30000 now
+match (34 stock, 6 ShockWave). Gate: 3,497 release tests pass (3,483 debug), the 10 corpus replays are unchanged, the matrix has 62 runs without a stop plus the known Hovercraft map error. The crafted sweep (184 replays) is identical to the c123 results.
+
 ## Dependency replacement inventory
 
 EA's README identifies missing historical SDKs, including DirectX, Miles, Bink,
