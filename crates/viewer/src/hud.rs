@@ -303,6 +303,17 @@ impl HudFrame {
             .collect()
     }
 
+    /// Each vertex's clip x, for tests.
+    #[cfg(test)]
+    pub fn vertex_xs(&self) -> Vec<f32> {
+        self.vertices
+            .as_chunks::<FLOATS_PER_VERTEX>()
+            .0
+            .iter()
+            .map(|v| v[0])
+            .collect()
+    }
+
     /// Each vertex's colour, for tests.
     #[cfg(test)]
     pub fn vertex_colours(&self) -> Vec<[f32; 4]> {
@@ -465,8 +476,14 @@ impl HudFrame {
     /// The width of `text` at `scale` pixels per font pixel: capitals
     /// `7 * scale` high in the system font, else the 5x7 cells.
     pub fn text_width(text: &str, scale: f32) -> f32 {
-        match crate::font::atlas() {
-            Some(atlas) => atlas.width(text, 7.0 * scale),
+        Self::text_width_styled(text, scale, false)
+    }
+
+    /// [`Self::text_width`] in a bold font's face when `bold`
+    /// ([`crate::font::bold_atlas`]).
+    pub fn text_width_styled(text: &str, scale: f32, bold: bool) -> f32 {
+        match crate::font::atlas_for(bold) {
+            Some((atlas, _)) => atlas.width(text, 7.0 * scale),
             None => Self::bitmap_text_width(text, scale),
         }
     }
@@ -499,7 +516,22 @@ impl HudFrame {
         text: &str,
         colour: [f32; 4],
     ) {
-        if let Some(atlas) = crate::font::atlas() {
+        self.text_styled(x, y, scale, squeeze, false, text, colour);
+    }
+
+    /// [`Self::text_squeezed`] in a bold font's face when `bold`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn text_styled(
+        &mut self,
+        x: f32,
+        y: f32,
+        scale: f32,
+        squeeze: f32,
+        bold: bool,
+        text: &str,
+        colour: [f32; 4],
+    ) {
+        if let Some((atlas, texture)) = crate::font::atlas_for(bold) {
             let Some((face, s)) = atlas.face_for(7.0 * scale) else {
                 return;
             };
@@ -519,7 +551,7 @@ impl HudFrame {
                 if g.rect[2] > 0 {
                     let [gx, gy, gw, gh] = g.rect.map(|v| v as f32);
                     self.screen_quad(
-                        crate::font::FONT_TEXTURE,
+                        texture,
                         [
                             (pen + g.offset[0] * s * squeeze).round(),
                             baseline + g.offset[1] * s,
@@ -709,6 +741,16 @@ impl Hud {
         if let Some(atlas) = crate::font::atlas() {
             hud.add_texture(
                 crate::font::FONT_TEXTURE,
+                &HudTexture {
+                    width: atlas.width,
+                    height: atlas.height,
+                    rgba: atlas.rgba.clone(),
+                },
+            );
+        }
+        if let Some(atlas) = crate::font::bold_atlas() {
+            hud.add_texture(
+                crate::font::BOLD_FONT_TEXTURE,
                 &HudTexture {
                     width: atlas.width,
                     height: atlas.height,

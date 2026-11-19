@@ -9,10 +9,13 @@
 # summary.txt.
 #
 # Environment: VIEWER (default $CARGO_TARGET_DIR/release/iron-dunes-viewer)
-# and SIZE (default the retail shots' size).
+# and SIZE (default the retail shots' size). SKIRMISH_INI: a Skirmish.ini
+# copied into the config dir (IRON_DUNES_CONFIG_DIR, which must then be
+# set) before the run, as tools/retail_shell_screenshots.sh copies it into
+# retail's profile.
 set -euo pipefail
 if [ $# -ne 2 ]; then
-  sed -n '2,13p' "$0" >&2
+  sed -n '2,17p' "$0" >&2
   exit 2
 fi
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -20,6 +23,11 @@ SCRIPT=$(realpath "$1")
 OUT=$(realpath -m "$2")
 VIEWER=${VIEWER:-${CARGO_TARGET_DIR:-$ROOT/target}/release/iron-dunes-viewer}
 mkdir -p "$OUT"
+if [ -n "${SKIRMISH_INI:-}" ]; then
+  : "${IRON_DUNES_CONFIG_DIR:?SKIRMISH_INI needs IRON_DUNES_CONFIG_DIR}"
+  mkdir -p "$IRON_DUNES_CONFIG_DIR"
+  tr -d '\r' < "$SKIRMISH_INI" > "$IRON_DUNES_CONFIG_DIR/Skirmish.ini"
+fi
 mapfile -t NAMES < <(sed 's/#.*//' "$SCRIPT" | awk '$2 == "shot" { print $3 }')
 first=$OUT/retail-${NAMES[0]}.png
 SIZE=${SIZE:-$( [ -f "$first" ] && magick identify -format '%wx%h' "$first" || echo 1024x768)}

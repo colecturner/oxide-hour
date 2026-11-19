@@ -72,6 +72,12 @@ pub struct Window {
     pub font_adjusted: bool,
     /// The font is "Generals": `Create_GDI_Font`'s narrowed Arial.
     pub font_generals: bool,
+    /// `FONT`'s (or the header template's) `BOLD`: the font's bold face
+    /// (`Create_GDI_Font`'s `FW_BOLD`).
+    pub font_bold: bool,
+    /// `WRAP_CENTERED`: a static text's wrapped lines are each centred
+    /// (`setWordWrapCentered`); without it they start at the block's left.
+    pub wrap_centered: bool,
     /// `STATICTEXTDATA`'s `CENTERED`.
     pub centered: bool,
     /// `ENABLEDDRAWDATA`, `DISABLEDDRAWDATA` and `HILITEDRAWDATA`.
@@ -245,6 +251,7 @@ pub fn parse(text: &str) -> Vec<Window> {
             w.check_like = flags.contains(&"CHECK_LIKE");
             w.one_line = flags.contains(&"ONE_LINE");
             w.hotkey_text = flags.contains(&"HOTKEY_TEXT");
+            w.wrap_centered = flags.contains(&"WRAP_CENTERED");
         } else if let Some(v) = s.strip_prefix("NAME =") {
             let name = quoted(v);
             w.name = name
@@ -304,6 +311,7 @@ pub fn parse(text: &str) -> Vec<Window> {
         } else if let Some(v) = s.strip_prefix("FONT =") {
             w.font_size = numbers_after(s, "SIZE:").first().copied().unwrap_or(0);
             w.font_generals = quoted(v) == "Generals";
+            w.font_bold = numbers_after(s, "BOLD:").first().copied().unwrap_or(0) != 0;
         } else if let Some(d) = s.strip_prefix("ENABLEDDRAWDATA =") {
             w.draw[ENABLED] = draw_data(d);
         } else if let Some(d) = s.strip_prefix("DISABLEDDRAWDATA =") {
@@ -618,7 +626,12 @@ fn rgba(c: [u8; 4]) -> [f32; 4] {
 /// `line` broken at spaces into lines no wider than `room` at `scale`; a
 /// word wider than that stands alone.
 fn wrap(line: &str, scale: f32, room: f32) -> Vec<String> {
-    if HudFrame::text_width(line, scale) <= room {
+    wrap_styled(line, scale, false, room)
+}
+
+/// [`wrap`] measured in a bold font's face when `bold`.
+fn wrap_styled(line: &str, scale: f32, bold: bool, room: f32) -> Vec<String> {
+    if HudFrame::text_width_styled(line, scale, bold) <= room {
         return vec![line.to_owned()];
     }
     let mut lines = Vec::new();
@@ -629,7 +642,7 @@ fn wrap(line: &str, scale: f32, room: f32) -> Vec<String> {
         } else {
             format!("{current} {word}")
         };
-        if !current.is_empty() && HudFrame::text_width(&candidate, scale) > room {
+        if !current.is_empty() && HudFrame::text_width_styled(&candidate, scale, bold) > room {
             lines.push(std::mem::replace(&mut current, word.to_owned()));
         } else {
             current = candidate;
@@ -710,6 +723,7 @@ impl Layout {
                 w.font_size = t.point;
                 w.font_adjusted = true;
                 w.font_generals = t.font_name == b"Generals";
+                w.font_bold = t.bold;
             }
         }
         let mut found = HashMap::new();
@@ -934,6 +948,7 @@ impl Layout {
             header_template: w.header_template.clone(),
             font_adjusted: w.font_adjusted,
             font_generals: w.font_generals,
+            font_bold: w.font_bold,
             draw: w.combo_list.clone(),
             scroll_bar: s.items.len() > w.max_display,
             list_buttons: w.list_buttons.clone(),
@@ -1497,9 +1512,10 @@ impl Layout {
             }
             _ => (std::borrow::Cow::Borrowed(text), None),
         };
+        let bold = self.windows[i].font_bold;
         let lines: Vec<String> = text
             .split('\n')
-            .flat_map(|line| wrap(line, scale, room / squeeze))
+            .flat_map(|line| wrap_styled(line, scale, bold, room / squeeze))
             .collect();
         // Each line's byte offset in `text`, to find the hotkey's line.
         let mut starts = Vec::with_capacity(lines.len());
@@ -1509,24 +1525,51 @@ impl Layout {
             starts.push(at);
             from = at + line.len();
         }
-        let step = 10.0 * scale;
+        let mut step = 10.0 * scale;
         let block = 7.0 * scale + step * (lines.len() - 1) as f32;
         let mut y = r[1] + (r[3] - block) / 2.0;
+        // A wrapped static text is one `Render2DSentence`: its lines a
+        // font height apart (`Cursor.Y += char_height`, GDI's `tmHeight`),
+        // the block `getSize` high and centred in whole pixels
+        // (`drawStaticTextText`'s `size.y / 2 - textHeight / 2`), each
+        // line's capitals the face's ascent less its capital height below
+        // its cell's top.
+        if self.windows[i].kind == "STATICTEXT" && lines.len() > 1 {
+            if let Some((face, _)) =
+                crate::font::atlas_for(bold).and_then(|(a, _)| a.face_for(7.0 * scale))
+            {
+                let height = self.font_height(i, width);
+                let total = height * lines.len() as i32;
+                let top = r[1].round() as i32 + r[3].round() as i32 / 2 - total / 2;
+                step = height as f32;
+                y = top as f32 + face.ascent - face.cap;
+            }
+        }
+        let width_of = |line: &str| HudFrame::text_width_styled(line, scale, bold) * squeeze;
+        // `drawStaticTextText`: a centred static text centres the block
+        // (`getSize`'s widest line); its lines start at the block's left
+        // unless `WRAP_CENTERED` centres each (`setWordWrapCentered`).
+        let block_left =
+            (self.windows[i].kind == "STATICTEXT" && centred && !self.windows[i].wrap_centered)
+                .then(|| {
+                    let widest = lines.iter().map(|l| width_of(l)).fold(0.0, f32::max);
+                    r[0] + (r[2] - widest) / 2.0
+                });
         for (k, line) in lines.iter().enumerate() {
-            let tw = HudFrame::text_width_squeezed(line, scale, squeeze);
-            let x = if centred {
-                r[0] + (r[2] - tw) / 2.0
-            } else {
-                r[0] + 7.0
+            let tw = width_of(line);
+            let x = match block_left {
+                Some(x) => x,
+                None if centred => r[0] + (r[2] - tw) / 2.0,
+                None => r[0] + 7.0,
             };
-            frame.text_squeezed(x, y, scale, squeeze, line, rgba(colour));
+            frame.text_styled(x, y, scale, squeeze, bold, line, rgba(colour));
             if let Some(at) = hotkey {
                 let start = starts[k];
                 if (start..start + line.len()).contains(&at) {
                     let before = &line[..at - start];
                     let c: String = line[at - start..].chars().take(1).collect();
-                    let hx = x + HudFrame::text_width_squeezed(before, scale, squeeze);
-                    frame.text_squeezed(hx, y, scale, squeeze, &c, HOTKEY_TEXT_COLOUR);
+                    let hx = x + width_of(before);
+                    frame.text_styled(hx, y, scale, squeeze, bold, &c, HOTKEY_TEXT_COLOUR);
                     hotkey = None;
                 }
             }
@@ -1997,6 +2040,65 @@ END
         let plain = parse(SCRIPT);
         assert!(!plain[1].hotkey_text);
         assert_eq!(plain[1].tooltip_delay, -1);
+    }
+
+    #[test]
+    fn a_fonts_bold_and_wrap_centred_status_are_read() {
+        let script = SCRIPT
+            .replace(
+                "STATUS = ENABLED+HIDDEN+IMAGE;",
+                "STATUS = ENABLED+WRAP_CENTERED;",
+            )
+            .replace(
+                "TEXT = \"GUI:Go\";",
+                "TEXT = \"GUI:Go\";\n    FONT = NAME: \"Arial\", SIZE: 10, BOLD: 1;",
+            );
+        let w = parse(&script);
+        assert!(w[1].font_bold && w[1].wrap_centered);
+        let plain = parse(&SCRIPT.replace(
+            "TEXT = \"GUI:Go\";",
+            "TEXT = \"GUI:Go\";\n    FONT = NAME: \"Arial\", SIZE: 10, BOLD: 0;",
+        ));
+        assert!(!plain[1].font_bold && !plain[1].wrap_centered);
+    }
+
+    #[test]
+    fn a_centred_static_texts_lines_start_at_the_blocks_left_unless_wrap_centred() {
+        // `drawStaticTextText` centres the block by its widest line; only
+        // `setWordWrapCentered` centres each line.
+        let starts = |wrap_centered: bool| {
+            let mut l = button_layout();
+            l.windows[1].kind = "STATICTEXT".into();
+            l.windows[1].draw = Default::default();
+            l.windows[1].centered = true;
+            l.windows[1].wrap_centered = wrap_centered;
+            l.windows[1].rect = [100, 50, 500, 250];
+            l.windows[1].font_size = 10;
+            l.windows[1].text_colors = [[255, 255, 255, 255]; 3];
+            l.state[1].text = Some("MOAB\nCountermeasures".into());
+            let mut frame = HudFrame::new(800.0, 600.0, false);
+            l.draw(&mut frame, 800.0, 600.0, [-1.0, -1.0]);
+            let (xs, ys) = (frame.vertex_xs(), frame.vertex_ys());
+            let top = ys.iter().copied().fold(f32::MIN, f32::max);
+            // Clip y grows upwards: the first line's glyphs are the
+            // highest; the rest are the second line's.
+            let mut first = f32::MAX;
+            let mut second = f32::MAX;
+            for (x, y) in xs.iter().zip(&ys) {
+                // Within 4 pixels of the top, else a line lower.
+                if (top - y).abs() < 4.0 / 300.0 {
+                    first = first.min(*x);
+                } else if top - y > 8.0 / 300.0 {
+                    second = second.min(*x);
+                }
+            }
+            // In screen pixels.
+            ((first + 1.0) * 400.0, (second + 1.0) * 400.0)
+        };
+        let (a, b) = starts(false);
+        assert!((a - b).abs() <= 3.0, "block-left lines at {a} and {b}");
+        let (a, b) = starts(true);
+        assert!(a - b > 20.0, "centred lines at {a} and {b}");
     }
 
     #[test]

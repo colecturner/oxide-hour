@@ -39,12 +39,17 @@
 #                default 30) rather than until the last shot, and copy the
 #                newest replay to <out dir>/retail.rep: a LAN peer for
 #                tools/lan_retail_mixed.sh
+#   SKIRMISH_INI a Skirmish.ini to start the profile with (the skirmish
+#                menu's map, side, colour and start position), so the run
+#                and tools/compare_shell.sh's (same variable) start from
+#                the same preferences rather than whatever an earlier run
+#                left behind
 #
 # Output: <out dir>/retail-NAME.png. Nothing is written to the
 # installation.
 set -euo pipefail
 if [ $# -lt 2 ]; then
-  sed -n '2,44p' "$0" >&2
+  sed -n '2,49p' "$0" >&2
   exit 2
 fi
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -208,6 +213,9 @@ for f in Options.ini Options_Instance02.ini; do
   sed -i -E '/^(Ideal)?StaticGameLOD|^DynamicLOD/d' "$U/$f"
   printf 'StaticGameLOD = %s\r\nIdealStaticGameLOD = %s\r\nDynamicLOD = no\r\n' "$LOD" "$LOD" >> "$U/$f"
 done
+if [ -n "${SKIRMISH_INI:-}" ]; then
+  sed 's/\r*$/\r/' "$SKIRMISH_INI" > "$U/Skirmish.ini"
+fi
 rm -f "$U/Replays/perframe/"*.rep "$U/Screenshots/"sshot_*.png
 EXTRA=()
 if [ -n "${REPLAY:-}" ]; then

@@ -226,12 +226,17 @@ fn colour_components(c: iron_dunes_data::color::Color) -> [u8; 4] {
 
 /// `DisplayString::getSize`: the glyphs' whole advances across and the
 /// font's height (`Create_GDI_Font`: `-MulDiv(points, 96, 72)` pixels per
-/// em) down. A bold font is drawn as the regular one struck twice a pixel
-/// apart, so each glyph is a pixel wider.
+/// em) down, in the bold face for a bold font ([`crate::font::bold_atlas`]).
+/// Without a bold face the regular one is struck twice a pixel apart, so
+/// each glyph is a pixel wider.
 fn string_size(text: &str, points: u32, bold: bool) -> (i32, i32) {
     let em = ((points * 96 + 36) / 72) as f32;
-    let extra = if bold { text.chars().count() as i32 } else { 0 };
-    match crate::font::atlas().and_then(|a| a.face_at(em)) {
+    let extra = if bold && !has_bold_face() {
+        text.chars().count() as i32
+    } else {
+        0
+    };
+    match crate::font::atlas_for(bold).and_then(|(a, _)| a.face_at(em)) {
         Some(face) => (
             crate::world_text::cell_width(face, text) as i32 + extra,
             face.height as i32,
@@ -243,19 +248,28 @@ fn string_size(text: &str, points: u32, bold: bool) -> (i32, i32) {
     }
 }
 
+/// A bold face to draw bold credits in.
+fn has_bold_face() -> bool {
+    crate::font::bold_atlas().is_some()
+}
+
 /// `DisplayString::draw(x, y, colour, black, 1, 1)`: the shadow first; a
-/// bold font a second stroke a pixel right.
+/// bold font in its bold face, else a second stroke a pixel right.
 fn draw_string(frame: &mut HudFrame, text: &str, line: &Shown, x: i32, fg: [f32; 4]) {
     if text.is_empty() || fg[3] <= 0.0 {
         return;
     }
     let em = ((line.points * 96 + 36) / 72) as f32;
     let shadow = [0.0, 0.0, 0.0, fg[3]];
-    let strokes: &[f32] = if line.bold { &[0.0, 1.0] } else { &[0.0] };
+    let strokes: &[f32] = if line.bold && !has_bold_face() {
+        &[0.0, 1.0]
+    } else {
+        &[0.0]
+    };
     let (x, y) = (x as f32, line.y as f32);
-    match crate::font::atlas().and_then(|a| Some((a, a.face_at(em)?))) {
-        Some((atlas, face)) => {
-            let font = (atlas, crate::font::FONT_TEXTURE);
+    match crate::font::atlas_for(line.bold).and_then(|(a, t)| Some((a, t, a.face_at(em)?))) {
+        Some((atlas, texture, face)) => {
+            let font = (atlas, texture);
             // Glyph by glyph, a bold one a pixel wider.
             let spacing = strokes.len() as f32 - 1.0;
             for (offset, colour) in [(1.0, shadow), (0.0, fg)] {

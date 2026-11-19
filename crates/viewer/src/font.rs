@@ -148,6 +148,7 @@ fn charset() -> impl Iterator<Item = char> {
 fn system_font(family: &str) -> Option<String> {
     let file = match family {
         "Arial" => "arial.ttf",
+        "Arial:bold" => "arialbd.ttf",
         "Times New Roman" => "times.ttf",
         _ => "segoeui.ttf",
     };
@@ -308,6 +309,29 @@ pub fn serif_atlas() -> Option<&'static Atlas> {
     ATLAS
         .get_or_init(|| load(&["Times New Roman", "serif"]))
         .as_ref()
+}
+
+/// The texture id of [`bold_atlas`].
+pub const BOLD_FONT_TEXTURE: u32 = 0xFFFF_0003;
+
+/// A bold font's atlas (`Create_GDI_Font` with `FW_BOLD`): fontconfig's
+/// bold Arial (Liberation Sans Bold where the Microsoft face is missing;
+/// `arialbd.ttf` on Windows), made at first use. GDI picks the family's
+/// bold face, which is drawn wider than the regular one, not the regular
+/// one struck twice.
+pub fn bold_atlas() -> Option<&'static Atlas> {
+    static ATLAS: OnceLock<Option<Atlas>> = OnceLock::new();
+    ATLAS
+        .get_or_init(|| load(&["Arial:bold", "sans-serif:bold"]))
+        .as_ref()
+}
+
+/// [`bold_atlas`] for a bold font, else [`atlas`], with its texture id.
+pub fn atlas_for(bold: bool) -> Option<(&'static Atlas, u32)> {
+    match bold.then(bold_atlas).flatten() {
+        Some(a) => Some((a, BOLD_FONT_TEXTURE)),
+        None => atlas().map(|a| (a, FONT_TEXTURE)),
+    }
 }
 
 /// The first family's system font, as an atlas.
