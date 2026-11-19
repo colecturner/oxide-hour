@@ -126,11 +126,19 @@ impl Setup {
         if let Some(map) = get("Map") {
             let map = iron_dunes_data::map_cache::quoted_printable_to_ascii(map.as_bytes());
             let map = String::from_utf8_lossy(&map).trim().to_owned();
-            if let Some(k) = self
-                .maps
-                .iter()
-                .position(|m| m.file.eq_ignore_ascii_case(&map))
-            {
+            // Retail keeps a user map by its real path
+            // (`<user data>\maps\<dir>\<leaf>.map`), the port by its
+            // `UserData\Maps` one; `isValidMap(map, TRUE)` wants a
+            // multiplayer map.
+            let real = map.to_ascii_lowercase().replace('/', "\\");
+            let user = "UserData".len();
+            if let Some(k) = self.maps.iter().position(|m| {
+                m.multiplayer
+                    && (m.file.eq_ignore_ascii_case(&map)
+                        || (!m.official
+                            && m.file.len() > user
+                            && real.ends_with(&m.file[user..].to_ascii_lowercase())))
+            }) {
                 self.map = k;
                 self.map_before = k;
             }

@@ -1585,6 +1585,7 @@ impl Setup {
                 }
                 self.map_before = self.map;
                 self.screen = Screen::Lan(LanScreen::MapSelect);
+                self.open_map_list();
                 return None;
             }
             (LanScreen::GameOptions, "CheckboxLimitSuperweapons") => {
@@ -1603,9 +1604,15 @@ impl Setup {
             }
             (LanScreen::MapSelect, "ListboxMap") => {
                 // `GLM_SELECTED`: the preview follows the selection.
-                if let Some(k) = row.filter(|&k| k < self.maps.len()) {
-                    self.map = k;
-                }
+                self.map_row_selected(row);
+                return None;
+            }
+            (LanScreen::MapSelect, "RadioButtonSystemMaps") => {
+                self.show_map_dir(false);
+                return None;
+            }
+            (LanScreen::MapSelect, "RadioButtonUserMaps") => {
+                self.show_map_dir(true);
                 return None;
             }
             (LanScreen::MapSelect, "ButtonOK") => self.lan_accept_map(),
@@ -1950,6 +1957,7 @@ impl Setup {
                 lo: [0.0, 0.0],
                 hi: [1.0, 1.0],
             });
+        let map_preview = self.map_preview(map.as_ref());
         // `PopulateColorComboBox` against the game's slots.
         let saved = std::mem::replace(&mut self.slots, slots.clone());
         let colours: Vec<_> = (0..MAX_SLOTS).map(|i| self.colour_items(i)).collect();
@@ -2062,6 +2070,7 @@ impl Setup {
         }
         if let Some(s) = o.state_of("MapWindow") {
             s.picture = preview;
+            s.map_preview = Some(map_preview.clone());
         }
         if let Some(s) = o.state_of("ButtonStart") {
             s.text = Some(start_text);

@@ -280,6 +280,8 @@ struct UserMapScan {
     height: i32,
     map_name: Option<Vec<u8>>,
     waypoints: Vec<(Vec<u8>, Coord3D)>,
+    /// The other objects: their template names and locations.
+    objects: Vec<(Vec<u8>, Coord3D)>,
     name_keys: NameKeyGenerator,
 }
 
@@ -360,7 +362,7 @@ fn parse_object(
     }
     file.read_real()?;
     file.read_int()?;
-    file.read_ascii_string()?;
+    let template = file.read_ascii_string()?;
     let dict = if info.version >= K_OBJECTS_VERSION_2 {
         file.read_dict(&mut scan.name_keys)?
     } else {
@@ -368,6 +370,14 @@ fn parse_object(
     };
     let id_key = scan.name_keys.name_to_key(b"waypointID");
     if !matches!(dict.get(id_key), Some(DictValue::Int(_))) {
+        scan.objects.push((
+            template.to_vec(),
+            Coord3D {
+                x: location[0],
+                y: location[1],
+                z: location[2],
+            },
+        ));
         return Ok(true);
     }
     let name_key = scan.name_keys.name_to_key(b"waypointName");
@@ -451,11 +461,28 @@ fn file_timestamp(path: &Path) -> io::Result<(u32, u32)> {
 /// `numPlayers` comes from the map's start waypoints. Returns `false` when
 /// the cache already had a matching, CRC-checked entry. The display name is
 /// the `mapName` lookup tag; map string files are not ported.
+/// What a map object's template is to the map preview: a tech building
+/// (`KINDOF_TECH_BUILDING`) or a supply source shown on it
+/// (`KINDOF_SUPPLY_SOURCE_ON_PREVIEW`).
+pub type PreviewKinds<'a> = &'a dyn Fn(&[u8]) -> (bool, bool);
+
+/// [`PreviewKinds`] from the loaded templates, as `MapObject`'s
+/// `getThingTemplate` finds them.
+pub fn preview_kinds(things: &crate::thing::ThingFactory) -> impl Fn(&[u8]) -> (bool, bool) + '_ {
+    let tech = crate::thing::kind_of_bit("TECH_BUILDING");
+    let supply = crate::thing::kind_of_bit("SUPPLY_SOURCE_ON_PREVIEW");
+    move |name| match things.find(name) {
+        Some(t) => (t.kind_of & tech != 0, t.kind_of & supply != 0),
+        None => (false, false),
+    }
+}
+
 fn add_user_map(
     cache: &mut MapCache,
     logical: &[u8],
     display_path: &[u8],
     path: &Path,
+    kinds: PreviewKinds<'_>,
 ) -> io::Result<bool> {
     let metadata = std::fs::metadata(path)?;
     let file_size = metadata.len() as u32;
@@ -492,6 +519,16 @@ fn add_user_map(
         }
     }
     num_players = num_players.max(1);
+    // `MapFileHandling`'s objects: the tech buildings and the supply
+    // sources the preview marks, in the map's order.
+    let (mut tech_positions, mut supply_positions) = (Vec::new(), Vec::new());
+    for (template, at) in &scan.objects {
+        match kinds(template) {
+            (true, _) => tech_positions.push(*at),
+            (false, true) => supply_positions.push(*at),
+            _ => {}
+        }
+    }
     let display_name = match &scan.map_name {
         Some(tag) => DisplayName::Lookup(tag.clone()),
         None => {
@@ -523,8 +560,8 @@ fn add_user_map(
         crc,
         timestamp,
         waypoints,
-        supply_positions: Vec::new(),
-        tech_positions: Vec::new(),
+        supply_positions,
+        tech_positions,
         file_name: logical.to_vec(),
     };
     cache.insert(logical.to_vec(), data);
@@ -536,6 +573,16 @@ fn add_user_map(
 /// `<dir>\<leaf>\<leaf>.map`, and add each by its lowercased real path.
 /// Returns how many entries were added or refreshed.
 pub fn scan_user_maps(user_data_root: &Path, cache: &mut MapCache) -> io::Result<usize> {
+    scan_user_maps_with(user_data_root, cache, &|_| (false, false))
+}
+
+/// [`scan_user_maps`] with the templates that place the preview's tech
+/// and supply icons.
+pub fn scan_user_maps_with(
+    user_data_root: &Path,
+    cache: &mut MapCache,
+    kinds: PreviewKinds<'_>,
+) -> io::Result<usize> {
     let root = user_data_root.join("Maps");
     if !root.is_dir() {
         return Ok(0);
@@ -564,7 +611,7 @@ pub fn scan_user_maps(user_data_root: &Path, cache: &mut MapCache) -> io::Result
         logical.push(b'\\');
         logical.extend_from_slice(&lower);
         logical.make_ascii_lowercase();
-        if add_user_map(cache, &logical, &relative, &path)? {
+        if add_user_map(cache, &logical, &relative, &path, kinds)? {
             added += 1;
         }
     }

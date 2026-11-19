@@ -1232,6 +1232,8 @@ pub fn start_game<R>(
     let mut game_info = game_info.clone();
     let mut fs = paths.open_file_system()?;
     let mut data = load_game_data(&mut fs)?;
+    use crate::load_progress::{stage, update as progress};
+    progress(stage::POST_PARTICLE_INI_LOAD);
     let mut map_cache_bytes = Vec::new();
     if fs
         .copy(b"Maps\\MapCache.ini", &mut map_cache_bytes)?
@@ -1242,6 +1244,18 @@ pub fn start_game<R>(
     }
     let real_map = game_info.map.to_ascii_lowercase();
     let map_name = String::from_utf8_lossy(&real_map).into_owned();
+    // A map of the user data's `Maps` (`TheMapCache->getUserMapDir()`):
+    // its files and its cache entry come from there (`loadUserMaps`).
+    let user_dir = iron_dunes_formats::vfs::USER_MAP_DIR;
+    if real_map
+        .get(..user_dir.len())
+        .is_some_and(|m| m.eq_ignore_ascii_case(user_dir))
+    {
+        if let Some(root) = crate::lan_replay::user_data_dir() {
+            iron_dunes_data::map_cache::scan_user_maps(&root, &mut data.map_cache)?;
+            fs.set_user_data_root(root);
+        }
+    }
     // `GameLogic::loadMapINI` runs before the map is loaded.
     iron_dunes_logic::map_ini::load_map_ini(&mut fs, &mut data, &real_map)
         .map_err(|error| invalid(format!("{map_name}: {error}")))?;
@@ -1271,6 +1285,7 @@ pub fn start_game<R>(
     map.load(&bytes)
         .map_err(|error| invalid(format!("{map_name}: {error}")))?;
     let mut logic = TerrainLogic::load_map(&mut map, &bytes, None)?;
+    progress(stage::POST_LOAD_MAP);
     data.name_keys = std::mem::take(&mut map.name_keys);
 
     // `MapMetaData::m_numPlayers` and its start waypoints; a map outside
@@ -1307,6 +1322,25 @@ pub fn start_game<R>(
             mode,
         )?
     };
+    crate::load_progress::resolved(&game_info);
+    for (i, _) in game_info
+        .slots
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| s.is_occupied())
+    {
+        progress(stage::SIDE_POPULATION + i as i32);
+    }
+    for done in [
+        stage::POST_SIDE_LIST_INIT,
+        stage::POST_PLAYER_LIST_RESET,
+        stage::POST_SCRIPT_ENGINE_NEW_MAP,
+        stage::POST_VICTORY_CONDITION_SETUP,
+        stage::POST_VICTORY_CONDITION_SET_VICTORY_CONDITION,
+        stage::POST_GHOST_OBJECT_MANAGER_RESET,
+    ] {
+        progress(done);
+    }
 
     let height_map = WorldHeightMap::load(&bytes, 1)?;
     let mut weather = data.global_data.weather;
@@ -1318,6 +1352,7 @@ pub fn start_game<R>(
         time_of_day = lighting.time_of_day as usize;
     }
     logic.new_map(&height_map);
+    progress(stage::POST_TERRAIN_LOGIC_NEW_MAP);
     let art = std::cell::RefCell::new(ArtLibrary::new(move |name| {
         let mut out = Vec::new();
         Ok(fs.copy(name, &mut out)?.map(|_| out))
@@ -1336,6 +1371,7 @@ pub fn start_game<R>(
     );
     terrain.enable_water_grid(&data.global_data, map_name.as_bytes());
     terrain.load_bridges(&map.objects, &data.roads, &mut art.borrow_mut())?;
+    progress(stage::POST_BRIDGE_LOAD);
     terrain.terrain_types = Some(&data.terrain);
     terrain.waypoints = &logic.waypoints;
 
@@ -1359,6 +1395,7 @@ pub fn start_game<R>(
     list.superweapon_restriction = game_info.superweapon_restriction;
     list.max_beacons_per_player = data.multiplayer.max_beacons_per_player;
     list.partition.init(&data.global_data, Some(&terrain));
+    progress(stage::POST_PATHFINDER_NEW_MAP);
     // `startNewGame`'s shroud (`reference/ea-GameLogic.cpp:1727-1756`).
     let mut shroud_slots = Vec::new();
     for slot in 0..MAX_SLOTS {
@@ -1433,6 +1470,7 @@ pub fn start_game<R>(
 
     // Each occupied slot's starting buildings and units, an observer's
     // aside (`reference/ea-GameLogic.cpp:1935-2010`).
+    let mut progress_count = stage::LOOP_INITIAL_NETWORK_BUILDINGS;
     for slot in 0..MAX_SLOTS {
         let s = &game_info.slots[slot];
         if !s.is_occupied() || s.player_template == PLAYERTEMPLATE_OBSERVER {
@@ -1444,7 +1482,10 @@ pub fn start_game<R>(
         if let Some(start) = NetworkStartSlot::from_player(&ctx, slot, player) {
             place_network_buildings_for_player(&mut list, &mut ctx, &logic.waypoints, start)?;
         }
+        progress(progress_count);
+        progress_count += 1;
     }
+    progress(stage::POST_INITIAL_NETWORK_BUILDINGS);
 
     let stop = partition::update(&mut list, &mut ctx)
         .and_then(|()| ai_player::new_map(&mut list, &mut ctx))

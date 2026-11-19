@@ -372,6 +372,204 @@ pub struct State {
     pub value: i32,
     /// A list box's rows of images, drawn in place of its text items.
     pub image_rows: Vec<ImageRow>,
+    /// `W3DDrawMapPreview`'s map (`winSetUserData(mmd)`): the picture
+    /// keeps the map's shape, and the supply and tech icons go over it.
+    pub map_preview: Option<MapPreview>,
+}
+
+/// What `W3DDrawMapPreview` reads of a map's `MapMetaData`: its extent's
+/// low and high x and y (none without a map), its supply and tech
+/// positions, and the images it draws: `Cash`, `TecBuilding` and
+/// `drawSkinnyBorder`'s [`SKINNY_BORDER`].
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MapPreview {
+    pub extent: Option<[f32; 4]>,
+    pub supply: Vec<[f32; 2]>,
+    pub tech: Vec<[f32; 2]>,
+    pub cash: Option<ImageRef>,
+    pub tech_image: Option<ImageRef>,
+    pub border: [Option<ImageRef>; 8],
+}
+
+/// `drawSkinnyBorder`'s images: top, bottom, left, right, then the upper
+/// left, upper right, lower left and lower right corners.
+pub const SKINNY_BORDER: [&str; 8] = [
+    "FrameT",
+    "FrameB",
+    "FrameL",
+    "FrameR",
+    "FrameCornerUL",
+    "FrameCornerUR",
+    "FrameCornerLL",
+    "FrameCornerLR",
+];
+
+/// `drawSkinnyBorder(x, y, width, height)`: five pixel pieces two pixels
+/// outside the rectangle, a half piece (or one moved back to keep the
+/// art's two pixel repeat) where a whole one does not fit, then the
+/// corners over the ends.
+fn draw_skinny_border(
+    frame: &mut HudFrame,
+    images: &[Option<ImageRef>; 8],
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+) {
+    const LINE: i32 = 5;
+    const SIZE: i32 = 5;
+    const HALF: i32 = SIZE / 2;
+    let mut draw = |k: usize, x0: i32, y0: i32, x1: i32, y1: i32| {
+        if let Some(image) = &images[k] {
+            frame.image(
+                image,
+                x0 as f32,
+                y0 as f32,
+                (x1 - x0) as f32,
+                (y1 - y0) as f32,
+                [1.0; 4],
+            );
+        }
+    };
+    let (max_x, max_y) = (x + width, y + height);
+    // Horizontal.
+    let (ty, by) = (y - 2, max_y - 5);
+    let x2 = max_x - (5 + LINE);
+    let mut at = x + 3;
+    while at <= x2 {
+        draw(0, at, ty, at + SIZE, ty + SIZE);
+        draw(1, at, by, at + SIZE, by + SIZE);
+        at += LINE;
+    }
+    let x2 = max_x - 5;
+    if x2 - at >= LINE / 2 {
+        draw(0, at, ty, at + HALF, ty + SIZE);
+        draw(1, at, by, at + HALF, by + SIZE);
+        at += LINE / 2;
+    }
+    if at < x2 {
+        at -= LINE / 2 - (((x2 - at) + 1) & !1);
+        draw(0, at, ty, at + HALF, ty + SIZE);
+        draw(1, at, by, at + HALF, by + SIZE);
+    }
+    // Vertical.
+    let (lx, rx) = (x - 2, max_x - 5);
+    let y2 = max_y - (5 + LINE);
+    let mut at = y + 3;
+    while at <= y2 {
+        draw(2, lx, at, lx + SIZE, at + SIZE);
+        draw(3, rx, at, rx + SIZE, at + SIZE);
+        at += LINE;
+    }
+    let y2 = max_y - 5;
+    if y2 - at >= LINE / 2 {
+        draw(2, lx, at, lx + SIZE, at + HALF);
+        draw(3, rx, at, rx + SIZE, at + HALF);
+        at += LINE / 2;
+    }
+    if at < y2 {
+        at -= LINE / 2 - (((y2 - at) + 1) & !1);
+        draw(2, lx, at, lx + SIZE, at + HALF);
+        draw(3, rx, at, rx + SIZE, at + HALF);
+    }
+    // Corners.
+    draw(4, x - 2, y - 2, x + 3, y + 3);
+    draw(5, max_x - 5, y - 2, max_x, y + 3);
+    draw(6, x - 2, max_y - 5, x + 3, max_y);
+    draw(7, max_x - 5, max_y - 5, max_x, max_y);
+}
+
+/// `SUPPLY_TECH_SIZE`: the icons' size in screen pixels.
+const SUPPLY_TECH_SIZE: i32 = 15;
+
+/// `findDrawPositions`: the part of the `width` by `height` window at
+/// (`x`, `y`) that a map of `extent` fills without being stretched, as its
+/// upper left and lower right corners.
+pub fn find_draw_positions(
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    extent: [f32; 4],
+) -> ([i32; 2], [i32; 2]) {
+    let (ew, eh) = (extent[2] - extent[0], extent[3] - extent[1]);
+    let (ratio_w, ratio_h) = (ew / width as f32, eh / height as f32);
+    let (ul, lr) = if ratio_w >= ratio_h {
+        let uly = ((height as f32 - eh / ratio_w) / 2.0) as i32;
+        ([0, uly], [(ew / ratio_w) as i32, height - uly])
+    } else {
+        let ulx = ((width as f32 - ew / ratio_h) / 2.0) as i32;
+        ([ulx, 0], [width - ulx, (eh / ratio_h) as i32])
+    };
+    ([ul[0] + x, ul[1] + y], [lr[0] + x, lr[1] + y])
+}
+
+/// `W3DDrawMapPreview` with a map: black bars where the map does not
+/// reach, edged in grey, the picture in the rest (grey without one), then
+/// `positionAdditionalImages`' tech and supply icons.
+fn draw_map_preview(
+    frame: &mut HudFrame,
+    r: [f32; 4],
+    picture: Option<&ImageRef>,
+    mp: &MapPreview,
+) {
+    let (px, py, width, height) = (r[0] as i32, r[1] as i32, r[2] as i32, r[3] as i32);
+    let Some(extent) = mp.extent.filter(|_| width > 0 && height > 0) else {
+        return;
+    };
+    let (ul, lr) = find_draw_positions(px, py, width, height, extent);
+    let fill = [0.0, 0.0, 0.0, 1.0];
+    let line = [50.0 / 255.0, 50.0 / 255.0, 50.0 / 255.0, 1.0];
+    let mut rect = |x: i32, y: i32, w: i32, h: i32, c: [f32; 4]| {
+        if w > 0 && h > 0 {
+            frame.rect(x as f32, y as f32, w as f32, h as f32, c);
+        }
+    };
+    let (ew, eh) = (extent[2] - extent[0], extent[3] - extent[1]);
+    if ew / width as f32 >= eh / height as f32 {
+        rect(px, py, width, ul[1] - py - 1, fill);
+        rect(px, lr[1] + 1, width, py + height - lr[1] - 1, fill);
+        rect(px, ul[1], width, 1, line);
+        rect(px, lr[1] + 1, width, 1, line);
+    } else {
+        rect(px, py, ul[0] - px - 1, height, fill);
+        rect(lr[0] + 1, py, width - (lr[0] - px) - 1, height, fill);
+        rect(ul[0], py, 1, height, line);
+        rect(lr[0] + 1, py, 1, height, line);
+    }
+    match picture {
+        Some(p) => frame.image(
+            p,
+            ul[0] as f32,
+            ul[1] as f32,
+            (lr[0] - ul[0]) as f32,
+            (lr[1] - ul[1]) as f32,
+            [1.0; 4],
+        ),
+        None => rect(ul[0], ul[1], lr[0] - ul[0], lr[1] - ul[1], line),
+    }
+    // `positionAdditionalImages`: from the window's corner, in the part
+    // the map fills; each list was built by `push_front`, so it draws in
+    // reverse.
+    let (small_w, small_h) = ((lr[0] - ul[0]) as f32, (lr[1] - ul[1]) as f32);
+    let (ox, oy) = (ul[0] - px, ul[1] - py);
+    for (image, spots) in [(&mp.tech_image, &mp.tech), (&mp.cash, &mp.supply)] {
+        let Some(image) = image else { continue };
+        for p in spots.iter().rev() {
+            let fx = (p[0] - extent[0]) / ew;
+            let fy = (p[1] - extent[1]) / eh;
+            let x = (fx * small_w - (SUPPLY_TECH_SIZE / 2) as f32 + ox as f32) as i32;
+            let y = ((1.0 - fy) * small_h - (SUPPLY_TECH_SIZE / 2) as f32 + oy as f32) as i32;
+            frame.image(
+                image,
+                (px + x) as f32,
+                (py + y) as f32,
+                SUPPLY_TECH_SIZE as f32,
+                SUPPLY_TECH_SIZE as f32,
+                [1.0; 4],
+            );
+        }
+    }
 }
 
 /// A loaded layout: its windows, their images and labels, and their state.
@@ -1312,7 +1510,7 @@ impl Layout {
             let r = self.rect(i, width, height);
             let which = if !self.enabled(i) {
                 DISABLED
-            } else if hover == Some(i) || (w.kind == "RADIOBUTTON" && s.checked) {
+            } else if hover == Some(i) {
                 HILITE
             } else {
                 ENABLED
@@ -1351,9 +1549,22 @@ impl Layout {
                     );
                 }
                 "RADIOBUTTON" => {
-                    // Image 5 is the middle: three pieces (0, 6, 5), else
-                    // the one image.
-                    if !(w.image_status && self.three(frame, list, [0, 6, 5], r)) {
+                    // `W3DGadgetRadioButtonImageDraw`: the left end, the
+                    // repeated middle and the right end, entries 0, 1 and 2
+                    // of the state's list; a selected button (whatever the
+                    // mouse) takes the hilite list's 3, 4 and 5. The text
+                    // keeps the state's colour (`drawRadioButtonText`).
+                    let (pieces, idx) = if s.checked && which != DISABLED {
+                        let hilite = if w.draw[HILITE].is_empty() {
+                            list
+                        } else {
+                            &w.draw[HILITE]
+                        };
+                        (hilite, [3, 5, 4])
+                    } else {
+                        (list, [0, 2, 1])
+                    };
+                    if !(w.image_status && self.three(frame, pieces, idx, r)) {
                         self.plain(frame, list.first(), w.image_status, r);
                     }
                     self.text(
@@ -1524,12 +1735,19 @@ impl Layout {
                 "HORZSLIDER" if w.image_status => {
                     self.slider(frame, i, which == HILITE, r, width);
                 }
+                // `W3DDrawMapPreview` with a map draws in place of the
+                // window's own draw.
+                _ if s.map_preview.as_ref().is_some_and(|m| m.extent.is_some()) => {}
                 _ => match (&s.enabled_image, w.image_status) {
                     (Some(image), true) => frame.image(image, r[0], r[1], r[2], r[3], [1.0; 4]),
                     _ => self.plain(frame, list.first(), w.image_status, r),
                 },
             }
-            if let Some(picture) = &s.picture {
+            if let Some(mp) = &s.map_preview {
+                draw_map_preview(frame, r, s.picture.as_ref(), mp);
+                let [x, y, w, h] = r.map(|v| v as i32);
+                draw_skinny_border(frame, &mp.border, x - 1, y - 1, w + 2, h + 2);
+            } else if let Some(picture) = &s.picture {
                 frame.image(picture, r[0], r[1], r[2], r[3], [1.0; 4]);
             }
         }
@@ -1543,6 +1761,16 @@ impl Layout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_map_preview_keeps_the_maps_shape() {
+        // A tall map in a square window: bars at the sides.
+        let (ul, lr) = find_draw_positions(10, 20, 128, 128, [0.0, 0.0, 2000.0, 2800.0]);
+        assert_eq!((ul, lr), ([28, 20], [120, 148]));
+        // A wide one: bars above and below.
+        let (ul, lr) = find_draw_positions(0, 0, 100, 100, [0.0, 0.0, 1000.0, 500.0]);
+        assert_eq!((ul, lr), ([0, 25], [100, 75]));
+    }
 
     const SCRIPT: &str = "WINDOW
   WINDOWTYPE = USER;

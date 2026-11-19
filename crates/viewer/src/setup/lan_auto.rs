@@ -725,7 +725,17 @@ impl Setup {
             eprintln!("lan-auto: ButtonSelectMap missed; opening the map select");
             self.lan_click(LanScreen::GameOptions, "ButtonSelectMap", None);
         }
-        self.lan_click(LanScreen::MapSelect, "ListboxMap", Some(k));
+        // The map's directory's list, then its row.
+        if self.maps[k].official == self.user_maps {
+            let radio = if self.maps[k].official {
+                "RadioButtonSystemMaps"
+            } else {
+                "RadioButtonUserMaps"
+            };
+            self.lan_click(LanScreen::MapSelect, radio, None);
+        }
+        let row = self.map_rows().iter().position(|&m| m == k);
+        self.lan_click(LanScreen::MapSelect, "ListboxMap", row);
         eprintln!("lan-auto: map select -> {}", self.maps[k].file);
         self.press("ButtonOK");
         if self.screen == Screen::Lan(LanScreen::MapSelect) {

@@ -43,7 +43,7 @@ use crate::campaign::Campaigns;
 use crate::controlbar::ImageLoader;
 use crate::generals::Text;
 use crate::hud::{HudFrame, HudTexture, ImageRef};
-use crate::wnd::Layout;
+use crate::wnd::{Layout, MapPreview, SKINNY_BORDER};
 use iron_dunes_data::game_text::GameText;
 use iron_dunes_data::GameData;
 use iron_dunes_formats::game_info::{
@@ -82,6 +82,15 @@ pub struct MapEntry {
     pub extent: [f32; 4],
     /// `Player_<n>_Start` for each of the map's players, when it has one.
     pub starts: Vec<Option<[f32; 2]>>,
+    /// `m_isOfficial`: a map of the game's own `Maps` directory, not the
+    /// user data's.
+    pub official: bool,
+    /// `m_isMultiplayer`.
+    pub multiplayer: bool,
+    /// `m_supplyPositions` and `m_techPositions`: where the preview
+    /// marks the supply sources and tech buildings.
+    pub supply: Vec<[f32; 2]>,
+    pub tech: Vec<[f32; 2]>,
 }
 
 /// What the player chose: the game and `reallyDoStart`'s frame limit.
@@ -242,6 +251,24 @@ const TELETYPE_SKIP: usize = 2;
 /// The shell's updates a second, for the bio's typing.
 const SHELL_UPDATES_PER_SECOND: f32 = 30.0;
 
+/// What `W3DDrawMapPreview` draws for `map`: its extent and supply and
+/// tech positions (`positionAdditionalImages`), and the images it uses.
+fn map_preview(
+    fs: &mut FileSystem,
+    images: &mut ImageLoader,
+    map: Option<&MapEntry>,
+) -> MapPreview {
+    let mut find = |n: &str| images.find(fs, n.as_bytes());
+    MapPreview {
+        extent: map.map(|m| m.extent),
+        supply: map.map(|m| m.supply.clone()).unwrap_or_default(),
+        tech: map.map(|m| m.tech.clone()).unwrap_or_default(),
+        cash: find("Cash"),
+        tech_image: find("TecBuilding"),
+        border: SKINNY_BORDER.map(&mut find),
+    }
+}
+
 /// The difficulty drop-down's faction pictures, one shown for the side.
 const DIFFICULTY_FACTIONS: [&str; 4] = [
     "WinFactionUSMedium",
@@ -310,6 +337,9 @@ pub struct Setup {
     pub screen: Screen,
     /// The map before the map list opened, for its cancel.
     map_before: usize,
+    /// The map list shows the user data's maps (`RadioButtonUserMaps`),
+    /// not the game's.
+    user_maps: bool,
     /// Started: the screen says the map is loading.
     pub starting: bool,
     /// A message box's text, over the screen until clicked.
@@ -369,6 +399,15 @@ pub struct Setup {
     /// A single player game's load screen, while its map loads, and the
     /// movie it would have played.
     load_screen: Option<(Layout, String)>,
+    /// The load screen's progress bar for the local player
+    /// (`LoadScreen::update`), and for `MultiPlayerLoadScreen` the local
+    /// slot whose resolved game rebuilds it.
+    load_bar: Option<String>,
+    load_local: Option<usize>,
+    /// `MultiplayerSettings`' `ShowRandomPlayerTemplate` and
+    /// `ShowRandomColor`: another player's random side and colour stay
+    /// hidden on the load screen.
+    show_random: (bool, bool),
     /// While the first skirmish load's title shows: when its progress bar
     /// comes up.
     title_until: Option<std::time::Instant>,
@@ -562,8 +601,28 @@ impl Setup {
                     let _ = data.load_ini(&bytes, LoadType::Overwrite, None);
                 }
             }
+            // `MapCache::updateCache`: the user data's maps join the
+            // game's (`loadUserMaps`); the shell reads them from there.
+            if let Some(root) = iron_dunes_tools::lan_replay::user_data_dir() {
+                // `MapFileHandling` marks the objects whose templates are
+                // tech buildings or preview supply sources.
+                let kinds = iron_dunes_data::map_cache::preview_kinds(&data.things);
+                let _ = iron_dunes_data::map_cache::scan_user_maps_with(
+                    &root,
+                    &mut data.map_cache,
+                    &kinds,
+                );
+                fs.set_user_data_root(root);
+            }
             for (key, meta) in &data.map_cache {
-                if !meta.is_multiplayer || meta.num_players < 2 {
+                // The game's own maps list only as multiplayer maps; a user
+                // map's list shows its other maps too (`populateMapListbox`
+                // with `isMultiplayer` FALSE, then TRUE).
+                let dir = iron_dunes_formats::vfs::USER_MAP_DIR;
+                let user = key
+                    .get(..dir.len())
+                    .is_some_and(|k| k.eq_ignore_ascii_case(dir));
+                if !user && (!meta.is_multiplayer || meta.num_players < 2) {
                     continue;
                 }
                 let label = match text {
@@ -589,6 +648,10 @@ impl Setup {
                     players: meta.num_players,
                     extent: [lo.x, lo.y, hi.x, hi.y],
                     starts,
+                    official: !user,
+                    multiplayer: meta.is_multiplayer,
+                    supply: meta.supply_positions.iter().map(|p| [p.x, p.y]).collect(),
+                    tech: meta.tech_positions.iter().map(|p| [p.x, p.y]).collect(),
                 });
             }
         }
@@ -642,6 +705,7 @@ impl Setup {
             })
             .collect();
         let mp = &data.multiplayer;
+        let show_random = (mp.show_random_player_template, mp.show_random_color);
         let colour_names = mp
             .colors
             .iter()
@@ -753,6 +817,7 @@ impl Setup {
             seed: fixed_seed.unwrap_or_else(tick_count),
             screen: Screen::Main { single: false },
             map_before: selected,
+            user_maps: false,
             starting: false,
             message: None,
             fs,
@@ -783,6 +848,9 @@ impl Setup {
             intro_audio: None,
             sounds: Vec::new(),
             load_screen: None,
+            load_bar: None,
+            load_local: None,
+            show_random,
             title_until: None,
             templates,
             lan: lan_shell::LanShell::default(),
@@ -995,6 +1063,7 @@ impl Setup {
     /// `updateMapStartSpots` and `updateSkirmishGameOptions`).
     fn sync(&mut self) {
         let map = self.maps.get(self.map).cloned();
+        let map_preview = self.map_preview(map.as_ref());
         let preview = self.preview.and_then(|(_, size)| size).map(|_| ImageRef {
             texture: PREVIEW_TEXTURE,
             lo: [0.0, 0.0],
@@ -1012,12 +1081,13 @@ impl Setup {
         let (cash, limited, speed) = (self.cash_choice, self.superweapons_limited, self.game_speed);
         let speed_default = speed == self.default_fps;
         let slots = self.slots.clone();
-        let labels: Vec<(String, [u8; 4])> = self
-            .maps
+        let rows = self.map_rows();
+        let labels: Vec<(String, [u8; 4])> = rows
             .iter()
-            .map(|m| (m.label.clone(), [255, 255, 255, 255]))
+            .map(|&k| (self.maps[k].label.clone(), [255, 255, 255, 255]))
             .collect();
-        let selected = self.map;
+        let selected = rows.iter().position(|&k| k == self.map);
+        let user_maps = self.user_maps;
         if let Some(o) = &mut self.options {
             for (i, slot) in slots.iter().enumerate() {
                 // `EnableAcceptControls`: the local slot's and a computer's
@@ -1064,6 +1134,7 @@ impl Setup {
             }
             if let Some(s) = o.state_of("MapWindow") {
                 s.picture = preview;
+                s.map_preview = Some(map_preview.clone());
             }
             Self::position_start_spots(o, map.as_ref(), "MapWindow");
             // `updateMapStartSpots`: a slot's number on its start spot.
@@ -1097,16 +1168,17 @@ impl Setup {
                     .into_iter()
                     .map(|(t, c)| (format!("{}{t}", "\t".repeat(pad)), c))
                     .collect();
-                s.selected = Some(selected);
+                s.selected = selected;
             }
             if let Some(s) = m.state_of("RadioButtonSystemMaps") {
-                s.checked = true;
+                s.checked = !user_maps;
             }
             if let Some(s) = m.state_of("RadioButtonUserMaps") {
-                s.disabled = true;
+                s.checked = user_maps;
             }
             if let Some(s) = m.state_of("WinMapPreview") {
                 s.picture = preview;
+                s.map_preview = Some(map_preview.clone());
             }
             Self::position_start_spots(m, map.as_ref(), "WinMapPreview");
         }
@@ -1418,6 +1490,8 @@ impl Setup {
     /// finished movie), with the movie's name.
     pub fn campaign_load_screen(&mut self, game: &CampaignGame) {
         self.load_screen = None;
+        self.load_bar = None;
+        self.load_local = None;
         let Some(campaign) = self.campaigns.campaign(game).cloned() else {
             return;
         };
@@ -1622,6 +1696,8 @@ impl Setup {
         self.starting = false;
         self.message = None;
         self.load_screen = None;
+        self.load_bar = None;
+        self.load_local = None;
         self.title_until = None;
         self.screen = Screen::Main { single: false };
         self.campaign.clear();
@@ -1638,6 +1714,15 @@ impl Setup {
         .flatten()
         {
             layout.open = None;
+        }
+    }
+
+    /// What `W3DDrawMapPreview` draws for `map` (`positionStartSpots`'
+    /// `winSetUserData` and `positionAdditionalImages`).
+    pub(crate) fn map_preview(&mut self, map: Option<&MapEntry>) -> MapPreview {
+        match (&mut self.fs, &mut self.images) {
+            (Some(fs), Some(images)) => map_preview(fs, images, map),
+            _ => MapPreview::default(),
         }
     }
 
@@ -2113,6 +2198,7 @@ impl Setup {
             (Screen::Options, "ButtonSelectMap") => {
                 self.map_before = self.map;
                 self.screen = Screen::MapSelect;
+                self.open_map_list();
                 None
             }
             (Screen::Options, "ButtonStart") => {
@@ -2130,9 +2216,15 @@ impl Setup {
                 None
             }
             (Screen::MapSelect, "ListboxMap") => {
-                if let Some(k) = row.filter(|&k| k < self.maps.len()) {
-                    self.map = k;
-                }
+                self.map_row_selected(row);
+                None
+            }
+            (Screen::MapSelect, "RadioButtonSystemMaps") => {
+                self.show_map_dir(false);
+                None
+            }
+            (Screen::MapSelect, "RadioButtonUserMaps") => {
+                self.show_map_dir(true);
                 None
             }
             (Screen::MapSelect, "ButtonOK") => {
@@ -2177,6 +2269,93 @@ impl Setup {
             }
         }
         self.sync();
+    }
+
+    /// `populateMapListboxNoReset`'s rows for one directory: the maps by
+    /// player count, then by display name without case; of the maps with
+    /// one name and count (a set of names) the last by file; then those
+    /// of the directory (`Maps\` or the user data's) with `multiplayer`
+    /// and a name, but for the two broken Generals maps patch 1.03 hides.
+    fn map_rows_of(&self, official: bool, multiplayer: bool) -> Vec<usize> {
+        let mut rows: Vec<usize> = (0..self.maps.len()).collect();
+        let key = |k: usize| {
+            let m = &self.maps[k];
+            (m.players, m.label.to_lowercase())
+        };
+        rows.sort_by(|&a, &b| {
+            key(a)
+                .cmp(&key(b))
+                .then_with(|| self.maps[a].file.cmp(&self.maps[b].file))
+        });
+        let mut kept: Vec<usize> = Vec::with_capacity(rows.len());
+        for k in rows {
+            if kept.last().is_some_and(|&last| key(last) == key(k)) {
+                kept.pop();
+            }
+            kept.push(k);
+        }
+        kept.retain(|&k| {
+            let m = &self.maps[k];
+            let file = m.file.to_ascii_lowercase();
+            m.official == official
+                && m.multiplayer == multiplayer
+                && !m.label.is_empty()
+                && file != "maps\\armored fury\\armored fury.map"
+                && file != "maps\\scorched earth\\scorched earth.map"
+        });
+        kept
+    }
+
+    /// The map list's rows, as `SkirmishMapSelectMenuInit` fills it: the
+    /// game's multiplayer maps, or the user data's maps (its other maps
+    /// first, then its multiplayer ones).
+    fn map_rows(&self) -> Vec<usize> {
+        if self.user_maps {
+            let mut rows = self.map_rows_of(false, false);
+            rows.extend(self.map_rows_of(false, true));
+            rows
+        } else {
+            self.map_rows_of(true, true)
+        }
+    }
+
+    /// `populateMapListbox` selecting the game's map: its row, else the
+    /// first (`selectionIndex` starts at 0, "always select *something*").
+    /// The user list's second pass sets the selection again, so a map of
+    /// its first pass loses it to row 0.
+    fn select_map_row(&mut self) {
+        let wanted = self.map_before;
+        let last_pass = if self.user_maps {
+            self.map_rows_of(false, true)
+        } else {
+            self.map_rows_of(true, true)
+        };
+        let rows = self.map_rows();
+        self.map = if last_pass.contains(&wanted) {
+            wanted
+        } else {
+            rows.first().copied().unwrap_or(wanted)
+        };
+    }
+
+    /// `SkirmishMapSelectMenuInit`: the list of the game's map's directory
+    /// (`m_isOfficial`).
+    fn open_map_list(&mut self) {
+        self.user_maps = self.maps.get(self.map_before).is_some_and(|m| !m.official);
+        self.select_map_row();
+    }
+
+    /// `GBM_SELECTED` on `RadioButtonSystemMaps` or `RadioButtonUserMaps`.
+    fn show_map_dir(&mut self, user: bool) {
+        self.user_maps = user;
+        self.select_map_row();
+    }
+
+    /// `GLM_SELECTED`: the preview follows the row's map.
+    fn map_row_selected(&mut self, row: Option<usize>) {
+        if let Some(k) = row.and_then(|r| self.map_rows().get(r).copied()) {
+            self.map = k;
+        }
     }
 
     /// The map list's OK: the map is chosen and every start spot cleared.
@@ -2311,17 +2490,32 @@ impl Setup {
         Some(Action::Start(Box::new(choice)))
     }
 
-    /// `MultiPlayerLoadScreen::init`: `MultiplayerLoadScreen.wnd` for a
-    /// skirmish or LAN game. A random side shows as the observer's (the
-    /// logic resolves it after this screen is up; retail has it resolved). The local player's general (`TheChallengeGenerals`' portrait
-    /// and bio name, else the faction's logo and display name) and its
-    /// features; then each occupied slot in turn on the next row, its name,
-    /// side and team in its house colour, its progress bar at 0 drawn in
-    /// the colour's `LoadingBar_ProgressCenter<n>` (an AI's hidden); the
-    /// rows past them hidden. The map preview and its start spots are not
-    /// shown, and the bars stay at 0 (no progress is reported).
-    pub fn multiplayer_load_screen(&mut self, game: &GameInfo, local_slot: usize) {
+    /// A skirmish or LAN game starts: its `MultiPlayerLoadScreen` waits
+    /// for the logic thread to resolve the random sides, colours and start
+    /// spots ([`Self::resolve_load_screen`]), as retail's `startNewGame`
+    /// does before `LoadScreen::init`; the shell stays up until then.
+    pub fn multiplayer_load_screen(&mut self, _game: &GameInfo, local_slot: usize) {
         self.load_screen = None;
+        self.load_bar = None;
+        self.load_local = Some(local_slot);
+    }
+
+    /// `MultiPlayerLoadScreen::init`: `MultiplayerLoadScreen.wnd` for a
+    /// skirmish or LAN game. The local player's general
+    /// (`TheChallengeGenerals`' portrait and bio name, else the faction's
+    /// logo and display name) and its features; then each occupied slot in
+    /// turn on the next row, its name, side and team in its house colour,
+    /// its progress bar drawn in the colour's
+    /// `LoadingBar_ProgressCenter<n>` (an AI's hidden); the rows past them
+    /// hidden; the map preview with its start spots and supply and tech
+    /// icons. `resolved` once `startNewGame` has saved each slot's
+    /// original choices and resolved the random ones, so the slots show as
+    /// `getApparentPlayerTemplateDisplayName` and `getApparentColor` show
+    /// them.
+    fn multiplayer_load_screen_as(&mut self, game: &GameInfo, local_slot: usize, resolved: bool) {
+        self.load_screen = None;
+        self.load_bar = None;
+        self.load_local = None;
         let (Some(fs), Some(images), Some(text)) = (&mut self.fs, &mut self.images, &self.text)
         else {
             return;
@@ -2379,15 +2573,25 @@ impl Setup {
             }
         }
         let mut row = 0;
-        for slot in (0..MAX_SLOTS).filter_map(|i| game.slot(i)) {
+        let mut local_row = None;
+        for (index, slot) in (0..MAX_SLOTS).filter_map(|i| game.slot(i).map(|s| (i, s))) {
             if !slot.is_occupied() {
                 continue;
             }
-            let colour = usize::try_from(slot.color)
+            if index == local_slot {
+                local_row = Some(row);
+            }
+            let ally = local_ally(game, index, local_slot);
+            let colour_index = match resolved {
+                true if slot.orig_player_template == PLAYERTEMPLATE_MIN => -1,
+                true if self.show_random.1 && !ally => slot.orig_color,
+                _ => slot.color,
+            };
+            let colour = usize::try_from(colour_index)
                 .ok()
                 .and_then(|c| self.colour_names.get(c))
                 .map(|(_, rgba)| *rgba);
-            let bar = format!("LoadingBar_ProgressCenter{}", slot.color);
+            let bar = format!("LoadingBar_ProgressCenter{colour_index}");
             let house = images
                 .find_sized(fs, bar.as_bytes())
                 .map(|i| (bar.clone(), i))
@@ -2403,11 +2607,19 @@ impl Setup {
             if slot.is_ai() {
                 layout.hide(&progress, true);
             }
+            let hidden_random = resolved
+                && self.show_random.0
+                && slot.orig_player_template == PLAYERTEMPLATE_RANDOM
+                && !ally;
+            let observer = if resolved {
+                slot.orig_player_template == PLAYERTEMPLATE_MIN
+            } else {
+                slot.player_template == PLAYERTEMPLATE_MIN
+            };
             let side = match template(slot.player_template) {
+                _ if hidden_random => text.fetch_shown(b"GUI:Random"),
+                _ if observer => text.fetch_shown(b"GUI:Observer"),
                 Some(t) => t.display.clone(),
-                None if slot.player_template == PLAYERTEMPLATE_MIN => {
-                    text.fetch_shown(b"GUI:Observer")
-                }
                 None => text.fetch_shown(b"GUI:Random"),
             };
             let team = text.fetch_shown(format!("Team:{}", slot.team_number + 1).as_bytes());
@@ -2455,11 +2667,46 @@ impl Setup {
         });
         if map.is_some() {
             if let Some(s) = layout.state_of("WinMapPreview") {
+                s.map_preview = Some(map_preview(fs, images, map.as_ref()));
                 s.picture = preview;
             }
         }
         Self::position_start_spots(&mut layout, map.as_ref(), "WinMapPreview");
         self.load_screen = Some((layout, String::new()));
+        self.load_bar = local_row.map(|r| format!("ProgressLoad{r}"));
+        self.load_local = Some(local_slot);
+    }
+
+    /// `LoadScreen::update(percent)`: the local player's bar
+    /// (`processProgress` for `MultiPlayerLoadScreen`, `m_progressBar` for
+    /// the shell's). Past 100 is the wait for the other players.
+    pub fn set_load_progress(&mut self, percent: i32) {
+        if !(0..=100).contains(&percent) {
+            return;
+        }
+        let (Some((layout, _)), Some(bar)) = (&mut self.load_screen, &self.load_bar) else {
+            return;
+        };
+        if let Some(s) = layout.state_of(bar) {
+            s.value = percent;
+        }
+    }
+
+    /// The game as `startNewGame` resolved it before `LoadScreen::init`
+    /// (random sides, colours and start spots): `MultiPlayerLoadScreen`'s
+    /// rows again, its progress kept.
+    pub fn resolve_load_screen(&mut self, game: &GameInfo) {
+        let Some(local) = self.load_local else {
+            return;
+        };
+        let value = self.load_screen.as_mut().and_then(|(layout, _)| {
+            let bar = self.load_bar.as_deref()?;
+            layout.state_of(bar).map(|s| s.value)
+        });
+        self.multiplayer_load_screen_as(game, local, true);
+        if let Some(value) = value {
+            self.set_load_progress(value);
+        }
     }
 
     /// `ShellGameLoadScreen::init`: `ShellGameLoadScreen.wnd`, its progress
@@ -2471,6 +2718,8 @@ impl Setup {
         use std::sync::atomic::{AtomicBool, Ordering};
         static FIRST_LOAD: AtomicBool = AtomicBool::new(true);
         self.load_screen = None;
+        self.load_bar = Some("ProgressLoad".to_owned());
+        self.load_local = None;
         let (Some(fs), Some(images), Some(text)) = (&mut self.fs, &mut self.images, &self.text)
         else {
             return;
@@ -2584,14 +2833,18 @@ impl Setup {
 
     /// The arrow keys move the map list's selection.
     pub fn step(&mut self, d: i32, h: f32) {
-        if self.in_map_select() && !self.maps.is_empty() {
-            self.map = (self.map as i32 + d).clamp(0, self.maps.len() as i32 - 1) as usize;
+        let rows = self.map_rows();
+        if self.in_map_select() && !rows.is_empty() {
+            let at = rows.iter().position(|&k| k == self.map).unwrap_or(0) as i32;
+            self.map = rows[(at + d).clamp(0, rows.len() as i32 - 1) as usize];
             self.scroll_to_map(h);
         }
     }
 
     fn scroll_to_map(&mut self, h: f32) {
-        let map = self.map;
+        let Some(map) = self.map_rows().iter().position(|&k| k == self.map) else {
+            return;
+        };
         let Some(m) = &mut self.map_select else {
             return;
         };
@@ -2895,6 +3148,17 @@ fn general_buttons(
         .collect()
 }
 
+/// `isSlotLocalAlly`: the local slot, a slot on its team, or any slot
+/// when the local player observes.
+fn local_ally(game: &GameInfo, index: usize, local: usize) -> bool {
+    let (Some(slot), Some(us)) = (game.slot(index), game.slot(local)) else {
+        return false;
+    };
+    index == local
+        || (slot.team_number == us.team_number && slot.team_number >= 0)
+        || us.orig_player_template == PLAYERTEMPLATE_MIN
+}
+
 fn folder_name(file: &str) -> String {
     file.rsplit(['\\', '/']).nth(1).unwrap_or(file).to_owned()
 }
@@ -2913,10 +3177,86 @@ pub(crate) mod tests {
                 players: 2,
                 extent: [0.0, 0.0, 1000.0, 500.0],
                 starts: vec![Some([100.0, 250.0]), Some([900.0, 250.0])],
+                official: true,
+                multiplayer: true,
+                supply: Vec::new(),
+                tech: Vec::new(),
             })
             .collect();
         s.colour_names = vec![("Gold".into(), [255; 4]), ("Red".into(), [255; 4])];
         s
+    }
+
+    #[test]
+    fn the_map_list_orders_by_players_then_name_and_splits_user_maps() {
+        let mut s = setup();
+        let entry = |file: &str, label: &str, players, official, multiplayer| MapEntry {
+            file: file.into(),
+            label: label.into(),
+            players,
+            extent: [0.0, 0.0, 1000.0, 500.0],
+            starts: Vec::new(),
+            official,
+            multiplayer,
+            supply: Vec::new(),
+            tech: Vec::new(),
+        };
+        s.maps = vec![
+            entry(r"maps\zulu\zulu.map", "Zulu", 2, true, true),
+            entry(r"maps\big\big.map", "Big", 4, true, true),
+            entry(r"maps\alpha\alpha.map", "alpha", 2, true, true),
+            entry(r"maps\solo\solo.map", "Solo", 1, true, false),
+            entry(
+                r"maps\scorched earth\scorched earth.map",
+                "Scorched",
+                2,
+                true,
+                true,
+            ),
+            entry(r"userdata\maps\b\b.map", "Mine", 2, false, true),
+            entry(r"userdata\maps\a\a.map", "Mine", 2, false, true),
+            entry(r"userdata\maps\one\one.map", "One", 1, false, false),
+        ];
+        let labels = |s: &Setup| -> Vec<String> {
+            s.map_rows()
+                .iter()
+                .map(|&k| s.maps[k].file.clone())
+                .collect()
+        };
+        s.user_maps = false;
+        assert_eq!(
+            labels(&s),
+            [
+                r"maps\alpha\alpha.map",
+                r"maps\zulu\zulu.map",
+                r"maps\big\big.map"
+            ]
+        );
+        // The user list: its other maps, then its multiplayer ones, a
+        // repeated name keeping the last file.
+        s.user_maps = true;
+        assert_eq!(
+            labels(&s),
+            [r"userdata\maps\one\one.map", r"userdata\maps\b\b.map"]
+        );
+    }
+
+    #[test]
+    fn a_load_screen_ally_is_us_our_team_or_anyone_when_we_observe() {
+        let mut game = GameInfo::default();
+        for (i, team) in [(0, 1), (1, 1), (2, -1), (3, 2)] {
+            if let Some(slot) = game.slot_mut(i) {
+                slot.team_number = team;
+            }
+        }
+        assert!(local_ally(&game, 0, 0));
+        assert!(local_ally(&game, 1, 0));
+        assert!(!local_ally(&game, 2, 0));
+        assert!(!local_ally(&game, 3, 0));
+        if let Some(us) = game.slot_mut(0) {
+            us.orig_player_template = PLAYERTEMPLATE_MIN;
+        }
+        assert!(local_ally(&game, 3, 0));
     }
 
     #[test]

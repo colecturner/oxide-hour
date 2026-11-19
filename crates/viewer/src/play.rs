@@ -529,6 +529,10 @@ struct Status {
     grace_done: bool,
     /// The last logic frame the window recorded (`--record`).
     recorded: Option<u32>,
+    /// The start's last `updateLoadProgress` and its resolved game, for
+    /// the load screen (`load_progress`), taken by the window.
+    load_progress: Option<i32>,
+    load_resolved: Option<iron_dunes_formats::game_info::GameInfo>,
 }
 
 struct Shared {
@@ -2514,6 +2518,11 @@ fn resolved_game(
 fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io::Result<String> {
     let paths = InstallPaths::from_env()?;
     let mut fs = paths.open_file_system()?;
+    // A user map's own files (`map.ini`, textures) resolve from the user
+    // data's `Maps`.
+    if let Some(root) = iron_dunes_tools::lan_replay::user_data_dir() {
+        fs.set_user_data_root(root);
+    }
     let camera = play_camera_defaults(&mut fs);
     let options = SkirmishOptions {
         scenario: ScenarioOptions {
@@ -2689,6 +2698,15 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
             }
             let started = Instant::now();
             let map = build_map(frame, &mut fs, &mut loaders.library, camera);
+            {
+                use iron_dunes_tools::load_progress::{stage, update};
+                // The terrain and the models it needs are the preload; the
+                // start camera comes with them.
+                update(stage::POST_PRELOAD_ASSETS);
+                update(stage::POST_STARTING_CAMERA);
+                update(stage::POST_STARTING_CAMERA_2);
+                update(stage::END);
+            }
             // The camera the window starts the map with.
             let start = script_ui::ViewPose {
                 target: map.start,
@@ -7399,6 +7417,17 @@ impl App {
         let mut frame = HudFrame::new(w as f32, h as f32, hud.srgb());
         let menus_up = self.menus.is_open();
         let cursor = if menus_up { [-1.0, -1.0] } else { self.cursor };
+        {
+            let mut status = lock(&self.shared.status);
+            let (resolved, progress) = (status.load_resolved.take(), status.load_progress.take());
+            drop(status);
+            if let Some(game) = resolved {
+                setup.resolve_load_screen(&game);
+            }
+            if let Some(percent) = progress {
+                setup.set_load_progress(percent);
+            }
+        }
         setup.draw(&mut frame, w as f32, h as f32, cursor);
         lock(&self.shared.shell_sounds).append(&mut setup.sounds);
         // The LAN lobby polls each shell tick, and keeps the shell drawing.
@@ -8686,6 +8715,22 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
                     shared: shared.clone(),
                     proxy: proxy.clone(),
                 };
+                // The starts on this thread tell the load screen how far
+                // they are.
+                {
+                    let shared = shared.clone();
+                    let proxy = proxy.clone();
+                    iron_dunes_tools::load_progress::set_listener(Some(Box::new(move |event| {
+                        use iron_dunes_tools::load_progress::LoadEvent;
+                        let mut status = lock(&shared.status);
+                        match event {
+                            LoadEvent::Progress(p) => status.load_progress = Some(p),
+                            LoadEvent::Resolved(game) => status.load_resolved = Some(game.clone()),
+                        }
+                        drop(status);
+                        let _ = proxy.send_event(());
+                    })));
+                }
                 let mut args = args;
                 if !args.setup {
                     // The quit menu's restart plays the command line's game
