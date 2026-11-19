@@ -15,6 +15,7 @@ use crate::script_engine::{compare, player_named, team_named, unit_named, Condit
 use crate::upgrade::{affected_by_upgrade, controlling_player, module_data, template_mask};
 use iron_dunes_map::script::{Condition, Parameter};
 use iron_dunes_map::script_templates::{condition, CONDITION_TEMPLATES};
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::io;
 use std::rc::Rc;
@@ -342,16 +343,15 @@ fn skirmish_command_button_ready(
 }
 
 /// `objectTypesFromParam`: the list by that name, else the name alone.
-fn object_types(list: &ObjectList, name: &[u8]) -> Vec<Vec<u8>> {
+fn object_types<'a>(list: &'a ObjectList, name: &[u8]) -> Cow<'a, [Vec<u8>]> {
     if name.is_empty() {
-        return Vec::new();
+        return Cow::Borrowed(&[]);
     }
     let engine = list.scripts.as_ref().expect("the script engine");
-    engine
-        .object_type_lists
-        .get(name)
-        .cloned()
-        .unwrap_or_else(|| vec![name.to_vec()])
+    match engine.object_type_lists.get(name) {
+        Some(types) => Cow::Borrowed(types.as_slice()),
+        None => Cow::Owned(vec![name.to_vec()]),
+    }
 }
 
 /// The player's objects: every member of every team of every prototype.
@@ -363,6 +363,26 @@ pub(crate) fn player_objects(ctx: &NewObjectContext<'_>, player: usize) -> Vec<u
         }
     }
     objects
+}
+
+/// How many of [`player_objects`] pass the test, visited in the same
+/// order without collecting them.
+fn count_player_objects(
+    ctx: &NewObjectContext<'_>,
+    player: usize,
+    mut test: impl FnMut(usize) -> bool,
+) -> usize {
+    let mut count = 0;
+    for &proto in &ctx.players.players[player].team_prototypes {
+        for &team in &ctx.teams.prototypes[proto].instances {
+            for &object in &ctx.teams.teams[team].members {
+                if test(object) {
+                    count += 1;
+                }
+            }
+        }
+    }
+    count
 }
 
 /// `Player::getRelationship(const Team*)`: the player's override for the
@@ -419,34 +439,68 @@ fn count_objects_of_types(
         .iter()
         .filter_map(|name| ctx.things.find_index(name))
         .collect();
-    // Whether a template matches depends on the template alone, so each
-    // distinct one is tested once per call: 0 untested, 1 no, 2 yes.
-    let mut matches = vec![0u8; ctx.things.templates.len()];
-    player_objects(ctx, player)
-        .into_iter()
-        .filter(|&object| {
-            let object = &list.objects[object];
-            if ignore_dead && object.effectively_dead {
-                return false;
-            }
-            if object.status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0 {
-                return false;
-            }
-            let template = object.template;
-            let Some(known) = matches.get_mut(template) else {
-                return templates
-                    .iter()
-                    .any(|&t| is_equivalent_to(ctx, template, t));
-            };
-            if *known == 0 {
+    // Whether a template matches depends on the templates alone, so each
+    // answer is worked out once and kept for later calls with the same list.
+    let mut cache = list.script_type_matches.0.borrow_mut();
+    let things = std::ptr::from_ref(ctx.things) as usize;
+    if cache.things != things {
+        cache.lists.clear();
+        cache.things = things;
+    }
+    if !cache.lists.contains_key(&templates) {
+        let unknown = vec![MATCH_UNKNOWN; ctx.things.templates.len()];
+        cache.lists.insert(templates.clone(), unknown);
+    }
+    let table = cache.lists.get_mut(&templates).expect("the list's answers");
+    count_player_objects(ctx, player, |object| {
+        let object = &list.objects[object];
+        if ignore_dead && object.effectively_dead {
+            return false;
+        }
+        if object.status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0 {
+            return false;
+        }
+        let template = object.template;
+        match table.get(template).copied() {
+            Some(MATCH_YES) => true,
+            Some(MATCH_NO) => false,
+            known => {
                 let equivalent = templates
                     .iter()
                     .any(|&t| is_equivalent_to(ctx, template, t));
-                *known = if equivalent { 2 } else { 1 };
+                if known.is_some() {
+                    table[template] = if equivalent { MATCH_YES } else { MATCH_NO };
+                }
+                equivalent
             }
-            *known == 2
-        })
-        .count() as i32
+        }
+    }) as i32
+}
+
+const MATCH_UNKNOWN: u8 = 0;
+const MATCH_NO: u8 = 1;
+const MATCH_YES: u8 = 2;
+
+/// Port-only, derived: for each list of templates a script counts, whether
+/// each template counts as one of them ([`is_equivalent_to`] any), learned
+/// as objects are counted. The answers depend on the thing factory alone,
+/// whose address keys them. Never saved, and two lists compare equal
+/// whatever it holds.
+#[derive(Debug, Clone, Default)]
+pub struct TypeMatches(std::cell::RefCell<TypeMatchTable>);
+
+#[derive(Debug, Clone, Default)]
+struct TypeMatchTable {
+    /// The address of the thing factory the answers are for.
+    things: usize,
+    /// Each list's answer for every template: unknown, no or yes.
+    lists: std::collections::HashMap<Vec<usize>, Vec<u8>>,
+}
+
+impl PartialEq for TypeMatches {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
 }
 
 /// `Team::hasAnyObjects`: living, and neither a projectile, inert nor a mine.

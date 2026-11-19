@@ -134,6 +134,13 @@ fn script(name: &[u8], condition_type: i32, parameters: Vec<Parameter>) -> Scrip
 /// complete, and runs the two object-count conditions through the real
 /// per-frame script engine.
 fn run_object_count(status: u128) -> (Option<bool>, Option<bool>) {
+    run_object_count_finishing(status, false)
+}
+
+/// As [`run_object_count`], and with `finish` the structure then completes
+/// and the scripts run again: the counts read its status afresh, whatever
+/// the first frames learned of its template.
+fn run_object_count_finishing(status: u128, finish: bool) -> (Option<bool>, Option<bool>) {
     let Game {
         mut data,
         mut players,
@@ -206,6 +213,17 @@ fn run_object_count(status: u128) -> (Option<bool>, Option<bool>) {
     for _ in 0..2 {
         update_objects(&mut list, &mut ctx).unwrap();
     }
+    if finish {
+        assert_eq!(list.scripts.as_ref().unwrap().flag(b"HasPower"), None);
+        // Completion changes the script engine's object count, as
+        // `Player::onStructureConstructionComplete` tells it.
+        list.objects[object].status &= !status;
+        ctx.frame += 1;
+        list.frame_object_count_changed = ctx.frame;
+        for _ in 0..2 {
+            update_objects(&mut list, &mut ctx).unwrap();
+        }
+    }
     let engine = list.scripts.as_ref().unwrap();
     (engine.flag(b"HasPower"), engine.flag(b"BuiltPower"))
 }
@@ -223,4 +241,14 @@ fn an_unfinished_structure_is_not_counted() {
 #[test]
 fn a_complete_structure_is_counted() {
     assert_eq!(run_object_count(0), (Some(true), Some(true)));
+}
+
+#[test]
+fn a_structure_counts_once_it_is_finished() {
+    // The answer for its template, learned while it was unfinished, does
+    // not stop a later count from seeing it complete.
+    assert_eq!(
+        run_object_count_finishing(OBJECT_STATUS_UNDER_CONSTRUCTION, true),
+        (Some(true), Some(true))
+    );
 }

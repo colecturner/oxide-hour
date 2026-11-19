@@ -398,6 +398,9 @@ pub struct ObjectList {
     /// damage loop for one `attemptDamage` and taken by the first body it
     /// reaches; never saved and `None` between calls.
     pub pending_shockwave: Option<crate::physics::Shockwave>,
+    /// Port-only, derived: which templates count as each script type
+    /// list's ([`crate::script_conditions::TypeMatches`]). Never saved.
+    pub script_type_matches: crate::script_conditions::TypeMatches,
 }
 
 impl Default for ObjectList {
@@ -444,6 +447,7 @@ impl Default for ObjectList {
             selections: Selections::new(),
             transition_depth: 0,
             pending_shockwave: None,
+            script_type_matches: Default::default(),
         }
     }
 }
