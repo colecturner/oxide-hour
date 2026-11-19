@@ -109,6 +109,128 @@ pub struct ScoreScreen {
     /// The game was a replay's: `initReplayMultiPlayer` also hides the
     /// academy's tactical analysis, and `ButtonSaveReplay` is hidden.
     pub replay: bool,
+    /// `WindowTransitions.ini`'s `ScoreScreenShow`: each window's short
+    /// name, style and frame delay.
+    pub reveal: Vec<(String, usize, i32)>,
+}
+
+/// `TransitionStyleNames`' `COUNTUP`, `TEXTONFRAME` and `SCORESCALEUP`.
+const COUNT_UP: usize = 7;
+const TEXT_ON_FRAME: usize = 9;
+const SCORE_SCALE_UP: usize = 13;
+/// `SCORESCALEUPTRANSITION_END` and `COUNTUPTRANSITION_END`.
+const SCORE_SCALE_UP_END: i32 = 6;
+const COUNT_UP_END: i32 = 30;
+
+/// What `ScoreScreenShow` makes of a window at the group's frame `f`
+/// (`TransitionGroup::update` moves it by one a window manager update,
+/// the first making 1).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Revealed {
+    /// As without the group.
+    Shown,
+    /// Hidden by its transition.
+    Hidden,
+    /// `ScoreScaleUpTransition::draw`'s image grown to this step.
+    Growing(i32),
+    /// `CountUpTransition`'s count so far.
+    Count(i32),
+}
+
+/// `CountUpTransition::init`'s step and frame length for a count to `value`.
+fn count_up_steps(value: i32) -> (i32, i32) {
+    if value < COUNT_UP_END {
+        (1, value.min(COUNT_UP_END))
+    } else if value / 100 < COUNT_UP_END {
+        (100, (value / 100).min(COUNT_UP_END))
+    } else {
+        (1000, (value / 1000).min(COUNT_UP_END))
+    }
+}
+
+/// The window `style` with `delay` at the group's frame `f`. A window
+/// updates only while `f` lies in `[delay, delay + length]`, and keeps
+/// its last state after; `init` ran its `update(START)` backwards, which
+/// hid it. `text` is the static text a `COUNTUP` counts to.
+pub fn revealed(style: usize, delay: i32, f: i32, text: &str) -> Revealed {
+    let local = f - delay;
+    match style {
+        // `TextOnFrameTransition`: shown by `update(END)`, one frame on.
+        TEXT_ON_FRAME => {
+            if local >= 1 {
+                Revealed::Shown
+            } else {
+                Revealed::Hidden
+            }
+        }
+        // `ScoreScaleUpTransition`: hidden and drawn growing from the
+        // window's centre on frames 1-5, shown at the end.
+        SCORE_SCALE_UP => match local {
+            l if l >= SCORE_SCALE_UP_END => Revealed::Shown,
+            l if l >= 1 => Revealed::Growing(l),
+            _ => Revealed::Hidden,
+        },
+        // `CountUpTransition`: `atoi` of the text; shown from frame 1
+        // counting by its step, the full text at its length (at once for
+        // a length of 0).
+        COUNT_UP => {
+            let value = parse_leading_int(text);
+            let (step, length) = count_up_steps(value);
+            if local < 0 || (local == 0 && length > 0) {
+                Revealed::Hidden
+            } else if local >= length {
+                Revealed::Shown
+            } else {
+                Revealed::Count((local * step).min(value))
+            }
+        }
+        _ => Revealed::Shown,
+    }
+}
+
+/// `atoi`.
+fn parse_leading_int(text: &str) -> i32 {
+    let t = text.trim_start();
+    let (sign, digits) = match t.strip_prefix('-') {
+        Some(rest) => (-1i64, rest),
+        None => (1, t.strip_prefix('+').unwrap_or(t)),
+    };
+    let mut v: i64 = 0;
+    for c in digits.chars() {
+        let Some(d) = c.to_digit(10) else { break };
+        v = (v * 10 + i64::from(d)).min(i64::from(i32::MAX) + 1);
+    }
+    (sign * v).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+}
+
+/// `ScoreScreenShow`'s windows, from `WindowTransitions.ini` as the shell
+/// reads it.
+fn load_reveal(fs: &mut FileSystem) -> Vec<(String, usize, i32)> {
+    let mut bytes = Vec::new();
+    let name: &[u8] = b"Data\\INI\\WindowTransitions.ini";
+    if !(crate::setup::steam_patch_copy(fs, name, &mut bytes)
+        || matches!(fs.copy(name, &mut bytes), Ok(Some(_))))
+    {
+        return Vec::new();
+    }
+    let mut data = iron_dunes_data::GameData::default();
+    let _ = data.load_ini(&bytes, iron_dunes_formats::ini::LoadType::Overwrite, None);
+    data.window_transitions
+        .iter()
+        .find(|g| g.name.eq_ignore_ascii_case(b"ScoreScreenShow"))
+        .map(|g| {
+            g.windows
+                .iter()
+                .filter_map(|w| {
+                    let full = String::from_utf8_lossy(&w.win_name);
+                    let (layout, name) = full.split_once(':')?;
+                    layout
+                        .eq_ignore_ascii_case("ScoreScreen.wnd")
+                        .then(|| (name.to_owned(), w.style, w.frame_delay))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 impl ScoreScreen {
@@ -158,10 +280,12 @@ impl ScoreScreen {
             })
             .collect();
         let backdrop = images.find(fs, b"MutiPlayer_ScoreScreen");
+        let reveal = load_reveal(fs);
         (!windows.is_empty()).then_some(Self {
             windows,
             backdrop,
             replay: false,
+            reveal,
         })
     }
 }
@@ -313,7 +437,10 @@ pub fn button_at<'a>(
 }
 
 /// The score screen over the whole display; a single player game's
-/// `ButtonContinue` reads `continue_label`.
+/// `ButtonContinue` reads `continue_label`. `reveal` is the frame
+/// `ScoreScreenShow` has reached (`None` once it no longer runs, or for
+/// a campaign's screen, which a challenge does not reveal).
+#[allow(clippy::too_many_arguments)]
 pub fn draw(
     frame: &mut HudFrame,
     screen: &ScoreScreen,
@@ -321,6 +448,7 @@ pub fn draw(
     width: f32,
     height: f32,
     continue_label: Option<&str>,
+    reveal: Option<i32>,
 ) {
     let ordered = order(rows.to_vec());
     for win in &screen.windows {
@@ -367,6 +495,42 @@ pub fn draw(
                 }
             }
         }
+        let transition = reveal.and_then(|f| {
+            screen
+                .reveal
+                .iter()
+                .find(|(n, _, _)| n.eq_ignore_ascii_case(name))
+                .map(|(_, style, delay)| revealed(*style, *delay, f, shown.text))
+        });
+        let counted;
+        match transition {
+            Some(Revealed::Hidden) => continue,
+            Some(Revealed::Growing(step)) => {
+                // `ScoreScaleUpTransition::draw`: the enabled image from
+                // the centre, `size / END` more each step.
+                if let Some(image) = win.images.first().cloned().flatten().map(|i| i.0) {
+                    let (sx, sy) = (r[2] - r[0], r[3] - r[1]);
+                    let (cx, cy) = (r[0] + sx / 2, r[1] + sy / 2);
+                    let (ix, iy) = (sx / SCORE_SCALE_UP_END, sy / SCORE_SCALE_UP_END);
+                    let x = cx - (ix * step) / 2;
+                    let y = cy - (iy * step) / 2;
+                    frame.image(
+                        &image,
+                        x as f32,
+                        y as f32,
+                        (ix * step) as f32,
+                        (iy * step) as f32,
+                        [1.0; 4],
+                    );
+                }
+                continue;
+            }
+            Some(Revealed::Count(v)) => {
+                counted = v.to_string();
+                shown.text = &counted;
+            }
+            Some(Revealed::Shown) | None => {}
+        }
         if name == "ParentScoreScreen" {
             if let Some(backdrop) = screen.backdrop {
                 frame.image(
@@ -412,6 +576,33 @@ mod tests {
             values: [0; 7],
             side_icon: None,
         }
+    }
+
+    #[test]
+    fn score_screen_show_reveals_the_columns_as_its_transitions_do() {
+        use super::{revealed, Revealed, COUNT_UP, SCORE_SCALE_UP, TEXT_ON_FRAME};
+        // A header with delay 16 shows at frame 17.
+        assert_eq!(revealed(TEXT_ON_FRAME, 16, 16, ""), Revealed::Hidden);
+        assert_eq!(revealed(TEXT_ON_FRAME, 16, 17, ""), Revealed::Shown);
+        // A cameo grows on frames 1-5 after its delay.
+        assert_eq!(revealed(SCORE_SCALE_UP, 8, 8, ""), Revealed::Hidden);
+        assert_eq!(revealed(SCORE_SCALE_UP, 8, 11, ""), Revealed::Growing(3));
+        assert_eq!(revealed(SCORE_SCALE_UP, 8, 14, ""), Revealed::Shown);
+        // 45 counts in hundreds over 0 frames: shown whole at its delay,
+        // as retail's frame-16 shot has the Bot's 45 and not Hard Army's 102,
+        // which takes one frame more.
+        assert_eq!(revealed(COUNT_UP, 16, 16, "45"), Revealed::Shown);
+        assert_eq!(revealed(COUNT_UP, 16, 16, "102"), Revealed::Hidden);
+        assert_eq!(revealed(COUNT_UP, 16, 17, "102"), Revealed::Shown);
+        // 21 counts by ones.
+        assert_eq!(revealed(COUNT_UP, 24, 24, "21"), Revealed::Hidden);
+        assert_eq!(revealed(COUNT_UP, 24, 30, "21"), Revealed::Count(6));
+        assert_eq!(revealed(COUNT_UP, 24, 45, "21"), Revealed::Shown);
+        // 22380 counts in thousands.
+        assert_eq!(revealed(COUNT_UP, 48, 50, "22380"), Revealed::Count(2000));
+        assert_eq!(revealed(COUNT_UP, 48, 70, "22380"), Revealed::Shown);
+        // A zero is shown at once.
+        assert_eq!(revealed(COUNT_UP, 32, 32, "0"), Revealed::Shown);
     }
 
     #[test]

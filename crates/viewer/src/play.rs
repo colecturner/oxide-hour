@@ -3923,6 +3923,9 @@ struct App {
     game_script: Vec<GameStep>,
     game_redraws: u32,
     shell_capture: Option<PathBuf>,
+    /// `ScoreScreenShow`'s frame and its clock, while the score screen is
+    /// up.
+    score_reveal: Option<(i32, Option<(Instant, f32)>)>,
     /// `--debug-kill-enemy` under the shell has come back for a second
     /// game, as a player leaving the score screen does.
     replayed: bool,
@@ -7425,8 +7428,26 @@ impl App {
             .draw_letterbox(&mut frame, screen_wh[0], screen_wh[1]);
         let score_shown =
             (latest.outcome.is_some() || latest.exited) && lock(&self.shared.status).grace_done;
+        if !score_shown {
+            self.score_reveal = None;
+        }
         if let (true, Some(screen)) = (score_shown, latest.score_screen.as_deref()) {
             let label = self.continue_label();
+            // `ScoreScreenShow` moves a window manager update at a time:
+            // each draw of a script's run, else 30 a second.
+            let per_draw = self.scripted();
+            let (f, clock) = self.score_reveal.get_or_insert((0, None));
+            if per_draw {
+                *f += 1;
+            } else {
+                let now = Instant::now();
+                let (at, owed) = clock.unwrap_or((now, 1.0));
+                let owed = owed + (now - at).as_secs_f32() * 30.0;
+                let steps = owed.floor().min(4.0);
+                *clock = Some((now, owed - steps));
+                *f += steps as i32;
+            }
+            let reveal = *f;
             score::draw(
                 &mut frame,
                 screen,
@@ -7434,6 +7455,7 @@ impl App {
                 screen_wh[0],
                 screen_wh[1],
                 label.as_deref(),
+                Some(reveal),
             );
         } else if let Some(outcome) = latest.outcome {
             endgame::draw(
@@ -9106,6 +9128,7 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         game_script,
         game_redraws: 0,
         shell_capture: None,
+        score_reveal: None,
         replayed: false,
         views: [None; 8],
         recorder: record.map(crate::watch3d::Recorder::new),
