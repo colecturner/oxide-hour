@@ -735,6 +735,12 @@ pub fn collapse_hidden_bones(
     }
 }
 
+/// `hideAllHeadlights`'s test of a sub-object: `strstr(Get_Name(),
+/// "HEADLIGHT")` on its full name, case-sensitive.
+fn is_headlight(full_name: &[u8]) -> bool {
+    full_name.windows(9).any(|w| w == b"HEADLIGHT")
+}
+
 /// What a template's draw modules show for a given condition.
 #[derive(Debug, Clone, PartialEq)]
 struct DrawChoice {
@@ -745,6 +751,10 @@ struct DrawChoice {
     /// (see [`model_muzzle_flashes`]).
     muzzle_flashes: Vec<Vec<u8>>,
     texture_override: Option<Vec<u8>>,
+    /// `W3DModelDraw::hideAllHeadlights`: a model draw hides every
+    /// sub-object whose name has `HEADLIGHT` in it unless the drawable is
+    /// at `NIGHT`. Other draws' render objects keep theirs.
+    hide_headlights: bool,
 }
 
 /// The lowercase muzzle flash names a render object of `model` hides and
@@ -1012,7 +1022,7 @@ pub struct ModelLibrary {
     /// The model each (template, module, state) shows.
     /// Keyed by the drawable's upgrade sub-object overrides too
     /// (`m_subObjectVec`, see [`ModelLibrary::state_model_with`]).
-    state_models: HashMap<(usize, usize, StateRef, SubObjectOverrides), Shown>,
+    state_models: HashMap<(usize, usize, StateRef, SubObjectOverrides, bool), Shown>,
     /// What the models built so far could not resolve.
     pub unresolved: Unresolved,
     /// Textures are only looked for, not decoded (the model sweep).
@@ -1479,14 +1489,17 @@ impl ModelLibrary {
         module: usize,
         state: StateRef,
     ) -> Shown {
-        self.state_model_with(fs, things, template, module, state, &[])
+        self.state_model_with(fs, things, template, module, state, &[], false)
     }
 
     /// [`Self::state_model`] for a drawable whose `m_subObjectVec` holds
     /// `overrides` (lowercase sub-object names and whether each is hidden,
     /// as `SubObjectsUpgrade` sets them with `showSubObject`):
     /// `doHideShowSubObjs` hides and shows the state's sub-objects, then
-    /// `updateSubObjects` applies the overrides over them.
+    /// `updateSubObjects` applies the overrides over them. A model draw's
+    /// headlights show only at `night` (`hideAllHeadlights`, which
+    /// `setModelState` runs after them).
+    #[allow(clippy::too_many_arguments)]
     pub fn state_model_with(
         &mut self,
         fs: &mut FileSystem,
@@ -1495,8 +1508,9 @@ impl ModelLibrary {
         module: usize,
         state: StateRef,
         overrides: &[(Vec<u8>, bool)],
+        night: bool,
     ) -> Shown {
-        let key = (template, module, state, overrides.to_vec());
+        let key = (template, module, state, overrides.to_vec(), night);
         if let Some(shown) = self.state_models.get(&key) {
             return *shown;
         }
@@ -1521,6 +1535,7 @@ impl ModelLibrary {
                         .collect(),
                     muzzle_flashes: model_muzzle_flashes(d, &s.model_name),
                     texture_override: None,
+                    hide_headlights: !night,
                 })
             }
             Some(DrawModule::Fixed { .. }) if matches!(state, StateRef::Debris(_)) => {
@@ -1532,6 +1547,7 @@ impl ModelLibrary {
                     hide_show: Vec::new(),
                     muzzle_flashes: Vec::new(),
                     texture_override: None,
+                    hide_headlights: false,
                 })
             }
             Some(DrawModule::Fixed { model, texture }) => {
@@ -1540,6 +1556,7 @@ impl ModelLibrary {
                     hide_show: Vec::new(),
                     muzzle_flashes: Vec::new(),
                     texture_override: texture.clone(),
+                    hide_headlights: false,
                 })
             }
             None => None,
@@ -1753,6 +1770,7 @@ impl ModelLibrary {
                 hide_show: Vec::new(),
                 muzzle_flashes: Vec::new(),
                 texture_override: None,
+                hide_headlights: false,
             },
         )
     }
@@ -1806,6 +1824,9 @@ impl ModelLibrary {
         for name in &choice.muzzle_flashes {
             key.push(b'~');
             key.extend_from_slice(name);
+        }
+        if choice.hide_headlights {
+            key.extend_from_slice(b"!H");
         }
         if let Some(t) = &choice.texture_override {
             key.push(b'#');
@@ -1975,6 +1996,12 @@ impl ModelLibrary {
                 if named(name) || sub_bone.is_some_and(|b| skeleton.below(bone, b)) {
                     hidden = hide;
                 }
+            }
+            // `hideAllHeadlights`: `strstr(Get_Name(), "HEADLIGHT")`, case
+            // and all, on the sub-object's full name, after the state's
+            // hides; it hides them by day and shows them at night.
+            if is_headlight(&mesh.name) {
+                hidden = choice.hide_headlights;
             }
             if hidden && !muzzle {
                 continue;
@@ -2675,5 +2702,15 @@ mod tests {
         assert_eq!(library.weapon_bone(1, b"turretfx", 2), Some(2));
         assert_eq!(library.weapon_bone(1, b"muzzle", 1), Some(3));
         assert_eq!(library.weapon_bone(1, b"fx", 4), None);
+    }
+
+    /// `hideAllHeadlights` finds a headlight by `strstr`, so only an
+    /// upper-case `HEADLIGHT` anywhere in the full name counts.
+    #[test]
+    fn headlights_are_named_in_upper_case() {
+        assert!(is_headlight(b"CVSUPPLYTK.HEADLIGHT01"));
+        assert!(is_headlight(b"HEADLIGHTS"));
+        assert!(!is_headlight(b"NVDEVA_U2.headlight01"));
+        assert!(!is_headlight(b"CVSUPPLYTK.HEADLITE"));
     }
 }

@@ -610,6 +610,9 @@ struct Env<'a, 'b> {
     rng: &'a mut u64,
     /// The drawable's `m_subObjectVec` ([`upgrade_sub_objects`]).
     sub_objects: &'a [(Vec<u8>, bool)],
+    /// Its condition has `NIGHT`: its headlights show
+    /// (`replaceModelConditionState`'s `m_hideHeadlights`).
+    night: bool,
 }
 
 impl Env<'_, '_> {
@@ -685,6 +688,7 @@ impl ModuleAnim {
             env.module,
             state,
             &overrides,
+            env.night,
         );
     }
 
@@ -736,6 +740,7 @@ impl ModuleAnim {
                 env.module,
                 state,
                 &overrides,
+                env.night,
             );
         }
     }
@@ -790,6 +795,7 @@ impl ModuleAnim {
             env.module,
             new,
             &overrides,
+            env.night,
         );
         if model_changed || shown != self.shown {
             // A new render object, in its base pose.
@@ -1013,6 +1019,7 @@ impl Animator {
         if subs_changed {
             entry.sub_objects = sub_objects;
         }
+        let night = condition & iron_dunes_logic::art::condition_bit("NIGHT") != 0;
         for (module, m) in entry.modules.iter_mut().enumerate() {
             let mut env = Env {
                 fs,
@@ -1022,6 +1029,7 @@ impl Animator {
                 module,
                 rng: &mut self.rng,
                 sub_objects: &entry.sub_objects,
+                night,
             };
             if subs_changed && !changed {
                 m.update_sub_objects(&mut env);
