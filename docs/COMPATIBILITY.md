@@ -12287,6 +12287,34 @@ markers draw retail's models.
      port marks nothing dirty in that window, so it shows no popup. The
      retail trigger is unidentified. Client only.
 
+494. An open list joined to a stale search is walked, not indexed.
+     The port places cells on the open list from an index of cost runs,
+     not by the retail walk of putOnSortedOpenList
+     (AIPathfind.cpp:1511-1559). A search that runs out of cell infos
+     leaves its cells linked (note 460), and a later search can remove
+     such a cell from the open list, joining its list to the old chain.
+     The index then described only the new search's cells, so cells were
+     placed where the retail walk never reaches. The port now marks the
+     runs stale when a cell leaves the list without having been put on
+     it since the last clear, and uses the original walk until the next
+     clear. The oracle is the community build. sw16craft b7: first
+     mismatch moves from frame 21525 to 21541.
+
+495. Cell infos are a pool; the open list walk is the community build's.
+     Retail draws PathfindCellInfos from a fixed pool (s_infoArray,
+     s_firstFree; AIPathfind.cpp:1105-1197) and its lists hold pointers
+     to infos. The port linked cells by map index, so a stale link to a
+     cell whose info had gone panicked in unlink; sw16craft b7 ended
+     after frame 23069. The port now models the pool, LIFO free list and
+     slot reuse, saved with the snapshot. The oracle is the community
+     build, whose forwardInsertionSortRetailCompatible stops after 5000
+     cells, clears m_nextOpen when the next info's cell has no info, and
+     ends on a null m_cell. Its putOnClosedList skips a closed head with
+     no info. The port does all of these. The community crash-fixed
+     pathfinder fallback (forceCleanCells, s_useFixedPathfinding) is not
+     ported yet; it is in progress. The b7 first mismatch stays at frame
+     21541, but the port no longer panics at 23069.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from
