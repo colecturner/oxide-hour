@@ -339,11 +339,11 @@ fn other(error: impl std::fmt::Display) -> io::Error {
 pub(crate) struct ClientData {
     /// `ClearAlpha`, `FogAlpha` and `ShroudAlpha`.
     shroud_levels: [u8; 3],
-    particle_scale: f32,
+    pub(crate) particle_scale: f32,
     /// `SelectionFlashSaturationFactor` and `SelectionFlashHouseColor`.
     selection_flash: (f32, bool),
     /// The automatic body fire and smoke systems.
-    body_auto: crate::effects::BodyAutoSystems,
+    pub(crate) body_auto: crate::effects::BodyAutoSystems,
     /// `InfantryLight<time>Scale`, by time of day (index 0 unused).
     infantry_light_scale: [f32; 5],
 }
@@ -703,7 +703,7 @@ fn object_lights(map: &WorldHeightMap, infantry_light_scale: &[f32; 5]) -> Objec
 }
 
 /// Runs one logic frame of every drawn object's animation.
-fn animate_frame(
+pub(crate) fn animate_frame(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     fs: &mut FileSystem,

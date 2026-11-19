@@ -86,6 +86,11 @@ pub fn audio_render(args: AudioRenderArgs) -> io::Result<()> {
     // `tools/retail_screenshots.sh`'s 1024 by 768 window, the control bar
     // showing), once the start view is known.
     let mut drawn_region: Option<[f32; 4]> = None;
+    // `W3DTruckDraw::doDrawModule`'s powerslide and landing sounds come
+    // from the client's draws, windowed only: the drawables animate and
+    // the effects run, from a second before the first frame heard, as the
+    // watch window starts them.
+    let mut draws = (!args.headless).then(|| TruckDraws::new(&mut tree_fs));
     run_replay_observed(&paths, &args.replay, &options, &mut |list, ctx, _| {
         let frame = ctx.frame.saturating_sub(1);
         if frame > args.until {
@@ -139,6 +144,10 @@ pub fn audio_render(args: AudioRenderArgs) -> io::Result<()> {
         if !audible {
             engine.observe(list, ctx, false);
             step_trees(list, ctx);
+            if let Some(d) = draws.as_mut().filter(|_| frame + 30 >= args.from) {
+                d.step(list, ctx, &mut tree_fs, &mut library, local, drawn_region);
+                d.effects.truck_sounds.clear();
+            }
             return Ok(true);
         }
         let ground_at = |xy: [f32; 2]| {
@@ -169,6 +178,11 @@ pub fn audio_render(args: AudioRenderArgs) -> io::Result<()> {
             placed = true;
         }
         let sounds = engine.observe_sounds(list, ctx, true);
+        // The last draw's truck sounds, before this frame's (as the watch
+        // window plays them).
+        if let Some(d) = &mut draws {
+            engine.truck_sounds(&std::mem::take(&mut d.effects.truck_sounds));
+        }
         let triggers = &sounds.triggers;
         if args.at.is_none() && !args.headless && !matches!(home, Some(Some(_))) {
             // Follow the action: jump to the latest sound when none of this
@@ -194,6 +208,9 @@ pub fn audio_render(args: AudioRenderArgs) -> io::Result<()> {
         engine.apply(list, &sounds);
         engine.end_frame();
         step_trees(list, ctx);
+        if let Some(d) = &mut draws {
+            d.step(list, ctx, &mut tree_fs, &mut library, local, drawn_region);
+        }
         per_second[second].1 += engine.started - before;
         if args.live {
             // Keep the live stream at game speed.
@@ -233,4 +250,53 @@ pub fn audio_render(args: AudioRenderArgs) -> io::Result<()> {
         samples.len() as f32 / 2.0 / super::mixer::OUTPUT_RATE as f32
     );
     Ok(())
+}
+
+/// The client draws `audio-render` runs for the trucks' sounds: the
+/// drawables' animation (which gives a truck its draw modules) and the
+/// effects, whose truck draws keep the airborne and powerslide state.
+struct TruckDraws {
+    animator: crate::animate::Animator,
+    effects: crate::effects::Effects,
+    fog: crate::fog::Fog,
+}
+
+impl TruckDraws {
+    fn new(fs: &mut iron_dunes_formats::vfs::FileSystem) -> Self {
+        let (_, client) = crate::watch3d::camera_defaults(fs);
+        let mut effects = crate::effects::Effects::new(fs);
+        effects.particles.particle_scale = client.particle_scale;
+        effects.body_auto = Some(client.body_auto.clone());
+        // `MaxParticleCount` of the high `StaticGameLOD`.
+        effects.particles.max_particles = 3000;
+        Self {
+            animator: crate::animate::Animator::new(),
+            effects,
+            fog: crate::fog::Fog::new(),
+        }
+    }
+
+    /// One drawn frame, of the drawables in `region` (every one when
+    /// `None`), shrouded for `local` when there is one.
+    fn step(
+        &mut self,
+        list: &iron_dunes_logic::object::ObjectList,
+        ctx: &iron_dunes_logic::object::NewObjectContext<'_>,
+        fs: &mut iron_dunes_formats::vfs::FileSystem,
+        library: &mut crate::models::ModelLibrary,
+        local: Option<usize>,
+        region: Option<[f32; 4]>,
+    ) {
+        self.effects.view_region = region;
+        self.effects.local_player = local;
+        if let Some(local) = local {
+            self.fog.update(list, ctx, local, ctx.frame);
+            self.effects
+                .particles
+                .obscured
+                .clone_from(&self.fog.obscured);
+        }
+        crate::watch3d::animate_frame(list, ctx, fs, library, &mut self.animator);
+        self.effects.update(list, ctx, fs, library, &self.animator);
+    }
 }
