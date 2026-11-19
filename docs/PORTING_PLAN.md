@@ -1221,6 +1221,19 @@ bit 5 and bit 4 stays unused. Gate: 3,511 release tests pass, the 10 corpus
 replays are unchanged, the matrix has 62 runs without a stop plus the known
 Hovercraft map error. The crafted sweep (184 replays) is identical to c125.
 
+c127 (SW45, NP22; note 506): every bone that `Thing::convertBonePosToWorldPos`
+puts in the world (garrison stations and fire points, exit and rope bones,
+dock, BoneFX and TransitionDamageFX positions, helicopter blades, delivered
+payloads, helipad and flight-deck bones) now sums in that function's own order,
+as the parachute did in c125; only a tilted object can differ, so no replay
+moves (sticky bomb and wave guide use other transforms and are unverified).
+NP22: on Normal all 45 stock and 7 ShockWave missions (52) match retail to the
+mission's end or to frame 60,000, including the 7 General's Challenge maps that
+had no oracle; Hard and Easy through 3,000 stay 45 of 45. Gate: 3,512 release
+tests pass (3,498 debug), the 10 corpus replays are unchanged, the matrix has 62
+runs without a stop plus the known Hovercraft map error. The crafted sweep (184
+replays) is identical to c126.
+
 ## Dependency replacement inventory
 
 EA's README identifies missing historical SDKs, including DirectX, Miles, Bink,
