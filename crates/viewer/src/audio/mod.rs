@@ -198,6 +198,8 @@ pub struct AudioEngine {
     fire_loops: HashMap<ObjectId, u64>,
     /// `TurretAI::m_turretRotOrPitchSound`'s handle per turret.
     turret_loops: HashMap<(ObjectId, usize), u64>,
+    /// `W3DTruckDraw::m_powerslideSound`'s handle per truck draw.
+    truck_loops: HashMap<(ObjectId, usize), u64>,
     /// The logic modules' held sound handles.
     held: HashMap<(ObjectId, iron_dunes_logic::fx_events::HeldSound), u64>,
     ambients: HashMap<ObjectId, Ambient>,
@@ -253,6 +255,7 @@ impl AudioEngine {
             next_handle: 0,
             fire_loops: HashMap::new(),
             turret_loops: HashMap::new(),
+            truck_loops: HashMap::new(),
             held: HashMap::new(),
             ambients: HashMap::new(),
             damage_fxs: None,
@@ -668,6 +671,26 @@ impl AudioEngine {
         self.client_fx.extend_from_slice(fx);
     }
 
+    /// The drawn trucks' powerslide sounds: `W3DTruckDraw::doDrawModule`
+    /// adds `m_powerslideSound` as a slide starts (keeping its handle)
+    /// and removes that handle as it ends.
+    pub fn truck_sounds(&mut self, sounds: &[crate::effects::TruckSound]) {
+        for s in sounds {
+            let key = (s.owner, s.module);
+            if s.start {
+                let handle = match &s.event {
+                    Some(e) => self.play_event_on(e, Some(s.at), Some(s.owner)),
+                    None => 0,
+                };
+                if let Some(old) = self.truck_loops.insert(key, handle) {
+                    self.stop(old);
+                }
+            } else if let Some(handle) = self.truck_loops.remove(&key) {
+                self.stop(handle);
+            }
+        }
+    }
+
     /// Plays the frame's sounds. Call once per logic frame; with `audible`
     /// false it only keeps up with the state. The number started.
     pub fn observe(
@@ -774,6 +797,17 @@ impl AudioEngine {
                 .collect();
             for key in turrets {
                 if let Some(handle) = self.turret_loops.remove(&key) {
+                    self.stop(handle);
+                }
+            }
+            let trucks: Vec<_> = self
+                .truck_loops
+                .keys()
+                .filter(|(owner, _)| owner == id)
+                .copied()
+                .collect();
+            for key in trucks {
+                if let Some(handle) = self.truck_loops.remove(&key) {
                     self.stop(handle);
                 }
             }
@@ -1220,6 +1254,35 @@ mod tests {
         assert!(engine.fading.is_empty());
         assert_eq!(engine.music_status(), Some((b"Game_Silent".to_vec(), 0)));
         assert_eq!(engine.finish().unwrap(), None);
+    }
+
+    /// A truck's powerslide sound plays from the slide's start, under
+    /// its handle, until the slide ends (`W3DTruckDraw::doDrawModule`).
+    #[test]
+    fn truck_powerslide_sound() {
+        use crate::effects::TruckSound;
+        let Ok(paths) = iron_dunes_tools::headless::InstallPaths::from_env() else {
+            return;
+        };
+        let Some(mut engine) = start_silent(&paths) else {
+            return;
+        };
+        let owner: ObjectId = 7;
+        let at = engine.listener.position;
+        let slide = |start| TruckSound {
+            owner,
+            module: 0,
+            event: Some(b"RocketBuggyPowerslide".to_vec()),
+            at,
+            start,
+        };
+        engine.truck_sounds(&[slide(true)]);
+        let handle = engine.truck_loops[&(owner, 0)];
+        assert_ne!(handle, 0);
+        assert!(engine.is_playing(handle));
+        engine.truck_sounds(&[slide(false)]);
+        assert!(engine.truck_loops.is_empty());
+        assert!(!engine.is_playing(handle));
     }
 
     #[test]

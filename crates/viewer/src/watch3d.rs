@@ -1262,8 +1262,11 @@ fn run_logic(
         // The logic's calls toward the tree buffer (`unitMoved`), and the
         // lists the buffer played: their sounds are this frame's.
         trees.observe(list, ctx, &mut fs, &mut library);
+        // The trucks' powerslide sounds from the last draw.
+        let truck_sounds = std::mem::take(&mut effects.truck_sounds);
         if let Some(audio) = &mut audio {
             audio.queue_client_fx(&trees.fx);
+            audio.truck_sounds(&truck_sounds);
             audio.observe(list, ctx, frame >= args.from);
             if frame >= args.from {
                 audio.end_frame();
@@ -2283,6 +2286,11 @@ impl PlayScene {
     /// since last asked, for their sounds.
     pub(crate) fn take_tree_sounds(&mut self) -> Vec<(u32, [f32; 3])> {
         std::mem::take(&mut self.tree_sounds)
+    }
+
+    /// The truck draws' powerslide sounds since last asked.
+    pub(crate) fn take_truck_sounds(&mut self) -> Vec<crate::effects::TruckSound> {
+        std::mem::take(&mut self.effects.truck_sounds)
     }
 
     /// The tactical view's `getAxisAlignedViewRegion`: only the drawables

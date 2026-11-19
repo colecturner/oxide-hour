@@ -105,6 +105,13 @@ impl PlayAudio {
         }
     }
 
+    /// The drawn trucks' powerslide sounds.
+    pub fn truck_sounds(&mut self, sounds: &[crate::effects::TruckSound]) {
+        if !self.silent {
+            self.engine.truck_sounds(sounds);
+        }
+    }
+
     /// Once per logic frame, after it ran.
     pub fn frame(&mut self, list: &ObjectList, ctx: &NewObjectContext<'_>, _human: usize) {
         if self.silent {

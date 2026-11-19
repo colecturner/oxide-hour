@@ -257,11 +257,27 @@ struct Tracked {
     /// Whether the drawable was fully obscured by the shroud last frame
     /// (`setFullyObscuredByShroud`'s comparison).
     tires_obscured: bool,
+    /// The truck draw modules powersliding when last drawn
+    /// (`W3DTruckDraw::m_isPowersliding`).
+    powersliding: Vec<usize>,
     /// A missile's exhaust (`MissileAIUpdate::m_exhaustID`), and whether
     /// it was made, since it is made once at ignition.
     exhaust: (Option<u32>, bool),
     /// The superweapons' own client calls already made for this object.
     superweapon: SuperweaponSeen,
+}
+
+/// `W3DTruckDraw`'s `m_powerslideSound`: started as a drawn truck starts
+/// to powerslide, removed as it stops.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TruckSound {
+    pub owner: ObjectId,
+    /// The draw module.
+    pub module: usize,
+    /// The template's `TruckPowerslideSound`, when it has one.
+    pub event: Option<Vec<u8>>,
+    pub at: [f32; 3],
+    pub start: bool,
 }
 
 /// A tank draw's tread offsets: `customUVOffset.X` of its left, right and
@@ -600,6 +616,9 @@ pub struct Effects {
     /// Lists the client plays itself at a place (`FXList::doFXPos`), such
     /// as a toppling tree's: played with the next update's.
     pub client_fx: Vec<(NameKey, [f32; 3])>,
+    /// The truck draws' powerslide sounds started and stopped this
+    /// frame, for the audio engine.
+    pub truck_sounds: Vec<TruckSound>,
 }
 
 impl Effects {
@@ -644,6 +663,7 @@ impl Effects {
             damage_fxs: None,
             damage_fx_throttle: HashMap::new(),
             client_fx: Vec::new(),
+            truck_sounds: Vec::new(),
         }
     }
 
@@ -1136,6 +1156,7 @@ impl Effects {
                 tread_uv: Vec::new(),
                 tires: Vec::new(),
                 tires_obscured: false,
+                powersliding: Vec::new(),
                 exhaust: (None, false),
                 superweapon: SuperweaponSeen::default(),
             });
@@ -1539,6 +1560,7 @@ impl Effects {
                         }
                     }
                     let [dust, dirt, slide] = *systems;
+                    let mut powersliding = false;
                     if motive && !hidden {
                         for id in [dust, dirt].into_iter().flatten() {
                             self.particles.set_stopped(id, false);
@@ -1559,12 +1581,36 @@ impl Effects {
                         if let Some(id) = slide {
                             self.particles.set_stopped(id, p.turning == 0);
                         }
+                        powersliding = slide.is_some() && p.turning != 0;
                     } else {
                         // `enableEmitters(false)`, as `setHidden(true)`
                         // also calls.
                         for id in [dust, dirt, slide].into_iter().flatten() {
                             self.particles.set_stopped(id, true);
                         }
+                    }
+                    // The powerslide sound starts as the slide starts and
+                    // is removed as it ends. A hidden drawable is not
+                    // drawn, so it keeps its state.
+                    let was = entry.powersliding.contains(&module);
+                    if !hidden && was != powersliding {
+                        if powersliding {
+                            entry.powersliding.push(module);
+                        } else {
+                            entry.powersliding.retain(|&m| m != module);
+                        }
+                        let event = ctx.things.templates[o.template]
+                            .per_unit_sounds
+                            .get(&b"TruckPowerslideSound"[..])
+                            .filter(|e| !e.is_empty())
+                            .cloned();
+                        self.truck_sounds.push(TruckSound {
+                            owner: o.id,
+                            module,
+                            event,
+                            at: o.position,
+                            start: powersliding,
+                        });
                     }
                 }
             }

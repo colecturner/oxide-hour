@@ -3077,6 +3077,7 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
                 audio.eva_should_play(name);
             }
             audio.queue_client_fx(&loaders.scene.take_tree_sounds());
+            audio.truck_sounds(&loaders.scene.take_truck_sounds());
             audio.frame(frame.list, frame.ctx, frame.human);
             if let Some(v) = &view {
                 v.borrow_mut().music = audio.music_status();
