@@ -1095,6 +1095,20 @@ frames with all 31 CRC frames agreeing. The Steam Game.dat cannot run without
 Steam, so the oracle stands in for it; docs/TESTING.md has the two-machine
 recipe for the real exe.
 
+c117 (LAN5, PERF7, PERF8, in-game HUD; notes 488-491): LAN5 lets a rejoiner
+download the snapshot while its map loads and choose between the snapshot and
+re-simulating the log by measured times (rejoin protocol 4). Early-game
+rejoins on lossy links now stall 3.6-4.2 s, down from LAN4's 8.9-11.7 s; long
+games keep LAN4's times (35 of 35 soak rows ok, no desyncs). PERF7 (the line
+walk's cell memo, the sleepy heap's priority copies, interface bits for
+contain and collide modules) and PERF8 (target scans visit only the occupied
+cells, in the radius offsets' order) together run about 7-12% fewer cycles on
+ShockWave 8-player, with CRCs, saves and save/resume round trips bit-identical.
+The in-game HUD survey scored 12 shots at 0.994-1.000 HUD SSIM, ShockWave 1.000
+with the classic-cameo profile, and fixed unbuildable build buttons (now hidden),
+the missing veterancy chevron on the portrait, radar indicator colours and the
+CONTROLBARARROW transition.
+
 ## Dependency replacement inventory
 
 EA's README identifies missing historical SDKs, including DirectX, Miles, Bink,
