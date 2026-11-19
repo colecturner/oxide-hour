@@ -21,6 +21,8 @@
 //!   (a disguised one's is its disguise's, `changeVisualDisguise`), and a
 //!   disguised one is drawn in the house colour its tooltip gives the
 //!   local player (the disguise's player's to an active enemy).
+//! - No model draw shows its `HEADLIGHT` sub-objects unless its condition
+//!   has `NIGHT` (`W3DModelDraw::hideAllHeadlights`).
 //!
 //! `iron-dunes-viewer draw-check` runs them over a replay as one of its
 //! players; the release tests run them over scripted skirmishes.
@@ -85,6 +87,8 @@ pub(super) struct Coverage {
     pub deleted_after_drawn: u32,
     /// Disguised objects drawn as their disguise.
     pub disguised_drawn: u32,
+    /// Models drawn with their headlights (only at night).
+    pub headlights_drawn: u32,
 }
 
 impl Coverage {
@@ -100,6 +104,7 @@ impl Coverage {
         self.dying += o.dying;
         self.deleted_after_drawn += o.deleted_after_drawn;
         self.disguised_drawn += o.disguised_drawn;
+        self.headlights_drawn += o.headlights_drawn;
     }
 }
 
@@ -360,6 +365,32 @@ impl Checker {
                         format!("drawn {:?}, tooltip {:?}", m.house, expected),
                     );
                 }
+            }
+        }
+        // `hideAllHeadlights`: a model draw shows its `HEADLIGHT`
+        // sub-objects only while its condition has `NIGHT`.
+        let night = condition_bit("NIGHT");
+        for (i, &index) in snap.drawn.owners.iter().enumerate() {
+            let model = snap.drawn.models[i].model;
+            if !loaders.library.draws_headlights(model) {
+                continue;
+            }
+            self.cover.headlights_drawn += 1;
+            let o = &list.objects[index];
+            let condition = loaders
+                .scene
+                .animator()
+                .object(o.id)
+                .and_then(|a| a.condition())
+                .unwrap_or(0);
+            if condition & night == 0 {
+                self.fail(
+                    now,
+                    o.id,
+                    name(o.template),
+                    "headlights drawn by day",
+                    format!("condition {condition:#x}"),
+                );
             }
         }
         // What a click picks and the radar shows: the same objects drawn.

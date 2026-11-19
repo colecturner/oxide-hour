@@ -52,7 +52,7 @@ use iron_dunes_formats::w3d_anim::{read_animations, Animation};
 use iron_dunes_formats::w3d_render::{
     read_model_file, EmitterDef, MaterialPass, RenderBox, RenderMesh, Shader, VertexMaterial,
 };
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// How a part's pixels reach the screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -1007,6 +1007,9 @@ pub struct ModelLibrary {
     /// (`MODEL.MESH`), lowercase mesh name and bone, for
     /// `RenderObjClass::Get_Sub_Object_By_Name`.
     sub_objects: Vec<SubObjects>,
+    /// The models that draw a `HEADLIGHT` sub-object
+    /// ([`Self::draws_headlights`]).
+    headlights: HashSet<u32>,
     textures: HashMap<Vec<u8>, Option<u32>>,
     texture_count: u32,
     /// Each texture's width and height.
@@ -1102,6 +1105,7 @@ impl ModelLibrary {
             skeletons: Vec::new(),
             muzzles: Vec::new(),
             sub_objects: Vec::new(),
+            headlights: HashSet::new(),
             textures: HashMap::new(),
             texture_count: 0,
             texture_sizes: HashMap::new(),
@@ -1592,6 +1596,11 @@ impl ModelLibrary {
         self.shadows.get(model as usize).map_or(&[], Vec::as_slice)
     }
 
+    /// The model draws a sub-object `hideAllHeadlights` would hide by day.
+    pub fn draws_headlights(&self, model: u32) -> bool {
+        self.headlights.contains(&model)
+    }
+
     pub fn bounds(&self, model: u32) -> ([f32; 3], [f32; 3]) {
         self.bounds
             .get(model as usize)
@@ -1836,7 +1845,7 @@ impl ModelLibrary {
             return *id;
         }
         let built = self.build(fs, choice);
-        let id = built.map(|(mut model, skeleton, muzzles, subs)| {
+        let id = built.map(|(mut model, skeleton, muzzles, subs, headlights)| {
             let id = self.skeletons.len() as u32;
             let bounds = self.object_box(&choice.model_name, &skeleton);
             self.bounds.push(bounds);
@@ -1847,6 +1856,9 @@ impl ModelLibrary {
             self.muzzles.push(muzzles);
             self.sub_objects.resize_with(id as usize, Vec::new);
             self.sub_objects.push(subs);
+            if headlights {
+                self.headlights.insert(id);
+            }
             self.new_models.push((id, model));
             id
         });
@@ -1938,7 +1950,7 @@ impl ModelLibrary {
         &mut self,
         fs: &mut FileSystem,
         choice: &DrawChoice,
-    ) -> Option<(Model, Skeleton, Vec<(usize, Vec<u8>)>, SubObjects)> {
+    ) -> Option<(Model, Skeleton, Vec<(usize, Vec<u8>)>, SubObjects, bool)> {
         let (skeleton, meshes, named_subs) = self.model_meshes(fs, &choice.model_name)?;
         // `doHideShowSubObjs`: each HideSubObject or ShowSubObject (and
         // each upgrade's, `updateSubObjects`) sets the named sub-object and,
@@ -1969,7 +1981,7 @@ impl ModelLibrary {
         // (`handleClientRecoil`). They are baked on their bones, and the
         // draw collapses a bone whose flash is hidden.
         let mut shown = Vec::new();
-        let mut solid_bones = std::collections::HashSet::new();
+        let mut solid_bones = HashSet::new();
         for (mesh_key, bone) in meshes {
             let mesh = self.meshes.get(&mesh_key)?.clone();
             let own = mesh.mesh_name.to_ascii_lowercase();
@@ -2011,6 +2023,7 @@ impl ModelLibrary {
             }
             shown.push((mesh, bone, muzzle, own));
         }
+        let headlights = shown.iter().any(|(mesh, ..)| is_headlight(&mesh.name));
         let mut muzzles: Vec<(usize, Vec<u8>)> = Vec::new();
         for (mesh, bone, muzzle, own) in shown {
             if muzzle {
@@ -2039,7 +2052,7 @@ impl ModelLibrary {
         // A render object whose meshes are all hidden, or an HLod with
         // none (ShockWave's AVConstDoz_B, which only carries bones and an
         // animation), exists and draws nothing.
-        Some((model, skeleton, muzzles, subs))
+        Some((model, skeleton, muzzles, subs, headlights))
     }
 
     /// Each of the mesh's material passes, in order, split by texture and
@@ -2712,5 +2725,50 @@ mod tests {
         assert!(is_headlight(b"HEADLIGHTS"));
         assert!(!is_headlight(b"NVDEVA_U2.headlight01"));
         assert!(!is_headlight(b"CVSUPPLYTK.HEADLITE"));
+    }
+
+    /// A China supply truck's model draw shows its headlight cones only
+    /// at night (`replaceModelConditionState`'s `m_hideHeadlights`).
+    #[test]
+    #[cfg_attr(debug_assertions, ignore = "loads the game data")]
+    fn a_supply_trucks_headlights_show_only_at_night() {
+        let Ok(paths) = iron_dunes_tools::headless::InstallPaths::from_env() else {
+            eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
+            return;
+        };
+        let mut fs = FileSystem::open(&paths.game, paths.base.as_deref()).expect("the game");
+        let data = iron_dunes_tools::headless::load_game_data(&mut fs).expect("the game data");
+        let truck = data
+            .things
+            .templates
+            .iter()
+            .position(|t| t.name == b"ChinaVehicleSupplyTruck")
+            .expect("the supply truck");
+        let mut library = ModelLibrary::new();
+        let modules = library.module_count(&data.things, truck);
+        let mut lit = [0, 0];
+        for module in 0..modules {
+            let states = library
+                .module_data(truck, module)
+                .map_or(0, |d| d.condition_states.len());
+            for state in 0..states {
+                for (night, count) in [false, true].into_iter().zip(&mut lit) {
+                    let shown = library.state_model_with(
+                        &mut fs,
+                        &data.things,
+                        truck,
+                        module,
+                        StateRef::State(state),
+                        &[],
+                        night,
+                    );
+                    if let Shown::Model(model) = shown {
+                        *count += usize::from(library.draws_headlights(model));
+                    }
+                }
+            }
+        }
+        assert_eq!(lit[0], 0, "headlights drawn by day");
+        assert!(lit[1] > 0, "no headlights at night");
     }
 }
