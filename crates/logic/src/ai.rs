@@ -2599,7 +2599,7 @@ pub(crate) fn update_assault_transport(
     let o = &list.objects[object];
     let nuggets = &ctx.things.templates[o.template].behavior_modules;
     let has_contain = o.modules.iter().any(|m| match m.kind {
-        ModuleKind::Behavior(i) => nuggets[i].name.ends_with(b"Contain"),
+        ModuleKind::Behavior(i) => nuggets[i].is_contain(),
         _ => false,
     });
     if has_contain {
@@ -2795,7 +2795,7 @@ fn has_contain(ctx: &NewObjectContext<'_>, object: &crate::object::Object) -> bo
     ctx.things.templates[object.template]
         .behavior_modules
         .iter()
-        .any(|m| m.name.ends_with(b"Contain"))
+        .any(|m| m.is_contain())
 }
 
 /// The object's `GarrisonContain` state, if its contain module is one.

@@ -443,7 +443,7 @@ fn kick_out_contained_on_capture(
         .modules
         .iter()
         .position(|m| match m.kind {
-            ModuleKind::Behavior(i) => nuggets[i].name.ends_with(b"Contain"),
+            ModuleKind::Behavior(i) => nuggets[i].is_contain(),
             _ => false,
         })
     else {

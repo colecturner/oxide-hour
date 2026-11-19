@@ -1420,7 +1420,7 @@ pub(crate) fn rider_list(
     // rides it, and callers (`AI::findClosestEnemy`'s priority loop among
     // them) skip it rather than scan the object list.
     let Some(module) = o.modules.iter().find(|m| match m.kind {
-        ModuleKind::Behavior(i) => nuggets[i].name.ends_with(b"Contain"),
+        ModuleKind::Behavior(i) => nuggets[i].is_contain(),
         _ => false,
     }) else {
         return Vec::new();

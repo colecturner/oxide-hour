@@ -528,7 +528,7 @@ fn contained_riders(list: &ObjectList, ctx: &NewObjectContext<'_>, container: us
     let o = &list.objects[container];
     let nuggets = &ctx.things.templates[o.template].behavior_modules;
     if let Some(module) = o.modules.iter().find(|m| match m.kind {
-        ModuleKind::Behavior(i) => nuggets[i].name.ends_with(b"Contain"),
+        ModuleKind::Behavior(i) => nuggets[i].is_contain(),
         _ => false,
     }) {
         match &module.state {

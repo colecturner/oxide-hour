@@ -631,10 +631,7 @@ fn contain_exit(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) ->
         let ModuleKind::Behavior(i) = m.kind else {
             return None;
         };
-        nuggets[i]
-            .name
-            .ends_with(b"Contain")
-            .then_some(Exit::Contain(module))
+        nuggets[i].is_contain().then_some(Exit::Contain(module))
     })
 }
 

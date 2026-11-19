@@ -534,7 +534,7 @@ fn contain_data<'a>(
     let o = &list.objects[object];
     let nuggets = &things.templates[o.template].behavior_modules;
     o.modules.iter().rev().find_map(|m| match m.kind {
-        ModuleKind::Behavior(i) if nuggets[i].name.ends_with(b"Contain") => {
+        ModuleKind::Behavior(i) if nuggets[i].is_contain() => {
             Some(&things.module_data[nuggets[i].data].data)
         }
         _ => None,

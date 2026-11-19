@@ -1380,7 +1380,7 @@ fn contained<'a>(
     let o = &list.objects[object];
     let nuggets = &ctx.things.templates[o.template].behavior_modules;
     o.modules.iter().find_map(|m| match m.kind {
-        ModuleKind::Behavior(i) if nuggets[i].name.ends_with(b"Contain") => match &m.state {
+        ModuleKind::Behavior(i) if nuggets[i].is_contain() => match &m.state {
             ModuleState::Overlord(c) | ModuleState::Transport(c) => Some(c.contained.as_slice()),
             ModuleState::Garrison(state) => Some(state.contain.contained.as_slice()),
             _ => Some(&[][..]),

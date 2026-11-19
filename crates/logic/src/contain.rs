@@ -349,7 +349,7 @@ pub(crate) fn contain_module_data<'a>(
     let o = &list.objects[object];
     let nuggets = &things.templates[o.template].behavior_modules;
     o.modules.iter().find_map(|m| match m.kind {
-        ModuleKind::Behavior(i) if nuggets[i].name.ends_with(b"Contain") => {
+        ModuleKind::Behavior(i) if nuggets[i].is_contain() => {
             Some(&things.module_data[nuggets[i].data].data)
         }
         _ => None,
@@ -1940,9 +1940,9 @@ pub(crate) fn contain_module_index(
 ) -> Option<usize> {
     let o = &list.objects[object];
     let nuggets = &ctx.things.templates[o.template].behavior_modules;
-    o.modules.iter().position(
-        |m| matches!(m.kind, ModuleKind::Behavior(i) if nuggets[i].name.ends_with(b"Contain")),
-    )
+    o.modules
+        .iter()
+        .position(|m| matches!(m.kind, ModuleKind::Behavior(i) if nuggets[i].is_contain()))
 }
 
 /// `OpenContain::m_rallyPoint` when `m_rallyPointExists`: the point
@@ -2913,7 +2913,7 @@ pub(crate) fn has_contain(list: &ObjectList, ctx: &NewObjectContext<'_>, object:
     let o = &list.objects[object];
     let nuggets = &ctx.things.templates[o.template].behavior_modules;
     o.modules.iter().any(|m| match m.kind {
-        ModuleKind::Behavior(i) => nuggets[i].name.ends_with(b"Contain"),
+        ModuleKind::Behavior(i) => nuggets[i].is_contain(),
         _ => false,
     })
 }
@@ -3324,7 +3324,7 @@ fn enterable<'a>(
         let ModuleKind::Behavior(i) = m.kind else {
             continue;
         };
-        if nuggets[i].name.ends_with(b"Contain") {
+        if nuggets[i].is_contain() {
             return Ok(module_data(list, ctx, container, module).map(|data| (module, data)));
         }
     }
@@ -3597,9 +3597,11 @@ fn on_collide_riders(
 ) -> Vec<usize> {
     let o = &list.objects[container];
     let nuggets = &ctx.things.templates[o.template].behavior_modules;
-    let Some(module) = o.modules.iter().position(
-        |m| matches!(m.kind, ModuleKind::Behavior(i) if nuggets[i].name.ends_with(b"Contain")),
-    ) else {
+    let Some(module) = o
+        .modules
+        .iter()
+        .position(|m| matches!(m.kind, ModuleKind::Behavior(i) if nuggets[i].is_contain()))
+    else {
         return Vec::new();
     };
     match &o.modules[module].state {

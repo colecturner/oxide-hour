@@ -502,7 +502,7 @@ fn contain_module(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) 
         let crate::module::ModuleKind::Behavior(i) = m.kind else {
             return None;
         };
-        nuggets[i].name.ends_with(b"Contain").then_some(module)
+        nuggets[i].is_contain().then_some(module)
     })
 }
 

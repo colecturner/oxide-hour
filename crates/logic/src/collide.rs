@@ -17,7 +17,9 @@ use crate::object::{
 use crate::player::{PlayerType, Relationship};
 use crate::terrain::ground_height;
 use crate::upgrade::controlling_player;
-use iron_dunes_data::module::{CrateCollideModuleData, HijackerUpdateModuleData, ModuleData};
+use iron_dunes_data::module::{
+    CrateCollideModuleData, HijackerUpdateModuleData, ModuleData, MODULEINTERFACE_COLLIDE,
+};
 use iron_dunes_data::science::SCIENCE_INVALID;
 use iron_dunes_data::thing::{ARMOR_SET_NAMES, WEAPON_SET_NAMES};
 use iron_dunes_data::weapon::WeaponTemplate;
@@ -1848,17 +1850,25 @@ pub(crate) fn on_collide(
         let ModuleKind::Behavior(i) = list.objects[object].modules[module].kind else {
             continue;
         };
-        let name = nuggets[i].name.as_slice();
-        if !is_collide_module(name) {
+        // The interface bit is the name's test for every registered
+        // behavior, read without the name.
+        let collide = nuggets[i].interfaces & MODULEINTERFACE_COLLIDE != 0;
+        debug_assert_eq!(
+            collide,
+            is_collide_module(&nuggets[i].name),
+            "a collide's interface"
+        );
+        if !collide {
             continue;
         }
+        let name = nuggets[i].name.as_slice();
         if list.objects[object].status & OBJECT_STATUS_NO_COLLISIONS != 0 {
             break;
         }
         // OpenContain::onCollide takes in only an AI object trying to
         // enter, and scripts send units only into what has a contain; a
         // parachute minds only the ground.
-        if name.ends_with(b"Contain") {
+        if nuggets[i].is_contain() {
             crate::contain::on_collide(list, ctx, object, other)?;
             continue;
         }
@@ -2229,5 +2239,22 @@ mod tests {
         let mut cinfo = CollideLocAndNormal::default();
         assert!(collide_test(&debris, &building, &mut cinfo));
         assert!(cinfo.loc[0].is_nan() && cinfo.loc[1].is_nan());
+    }
+
+    /// `on_collide` reads the collide interface bit for the module's name:
+    /// they agree for every registered behavior.
+    #[test]
+    fn a_behavior_collides_by_its_interface_exactly_when_its_name_says_so() {
+        use iron_dunes_data::module::{ModuleType, MODULES};
+        for module in MODULES {
+            if module.module_type == ModuleType::Behavior {
+                assert_eq!(
+                    module.interfaces & MODULEINTERFACE_COLLIDE != 0,
+                    is_collide_module(module.name.as_bytes()),
+                    "{}",
+                    module.name
+                );
+            }
+        }
     }
 }

@@ -1561,3 +1561,25 @@ fn stealth_update_field(
     }
     Ok(true)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// [`crate::thing::ModuleNugget::is_contain`] reads the interface bit
+    /// for the name's `Contain` ending: they agree for every behavior.
+    #[test]
+    fn a_behavior_is_a_contain_by_its_interface_exactly_when_its_name_ends_in_contain() {
+        for module in MODULES {
+            if module.module_type != ModuleType::Behavior {
+                continue;
+            }
+            assert_eq!(
+                module.interfaces & MODULEINTERFACE_CONTAIN != 0,
+                module.name.ends_with("Contain"),
+                "{}",
+                module.name
+            );
+        }
+    }
+}

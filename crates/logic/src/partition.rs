@@ -1639,7 +1639,7 @@ pub fn is_garrisonable(list: &ObjectList, ctx: &NewObjectContext<'_>, object: us
     let o = &list.objects[object];
     let nuggets = &ctx.things.templates[o.template].behavior_modules;
     let contain = o.modules.iter().find_map(|m| match m.kind {
-        ModuleKind::Behavior(i) if nuggets[i].name.ends_with(b"Contain") => Some((m, i)),
+        ModuleKind::Behavior(i) if nuggets[i].is_contain() => Some((m, i)),
         _ => None,
     });
     let Some((module, i)) = contain else {

@@ -14,6 +14,7 @@ use crate::fields::{
 use crate::hash::FastHashMap;
 use crate::module::{
     data_parser, find_module, ModuleData, ModuleRefs, ModuleType, MODULEINTERFACE_BODY,
+    MODULEINTERFACE_CONTAIN,
 };
 use crate::ocl::WEAPON_SLOT_NAMES;
 use crate::player_template::VETERANCY_NAMES;
@@ -363,6 +364,23 @@ pub struct ModuleNugget {
     pub copied_from_default: bool,
     pub inheritable: bool,
     pub overrideable_by_like_kind: bool,
+}
+
+impl ModuleNugget {
+    /// Whether the module is a contain (`getContain`'s modules): every
+    /// behavior registered with `MODULEINTERFACE_CONTAIN` is one whose class
+    /// name ends in `Contain`, and no other is, so the bit answers without
+    /// reading the name.
+    #[inline]
+    pub fn is_contain(&self) -> bool {
+        let contain = self.interfaces & MODULEINTERFACE_CONTAIN != 0;
+        debug_assert_eq!(
+            contain,
+            self.name.ends_with(b"Contain"),
+            "a contain's interface"
+        );
+        contain
+    }
 }
 
 /// One module data block read, with its tag's name key: the factory's
