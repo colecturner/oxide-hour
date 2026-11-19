@@ -572,10 +572,18 @@ fn reclassifying_a_bridge_layer_releases_its_cells_infos() {
         let before = list.pathfinder.infos_in_use;
         let seed = |list: &mut ObjectList| {
             let pathfinder = &mut list.pathfinder;
+            // The layer's first cell follows the ground's and the layers
+            // before it in the search's indexes.
+            let at = pathfinder.cells.len()
+                + pathfinder.layers[..layer_id as usize]
+                    .iter()
+                    .map(|l| l.cells.len())
+                    .sum::<usize>();
+            let info = pathfinder.pool.take(at).expect("a free info");
             let layer = &mut pathfinder.layers[layer_id as usize];
             layer.cells[0].info = Some(CellInfo {
                 goal_unit: id,
-                ..CellInfo::default()
+                ..info
             });
             layer.cells[0].flags = CellFlags::UnitGoal;
             pathfinder.infos_in_use += 1;

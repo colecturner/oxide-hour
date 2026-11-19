@@ -38,7 +38,7 @@ use crate::object_xfer::{invalid, listed, version};
 use crate::partition::{DirtyStatus, PartitionData};
 use crate::pathfind::layer::PathfindLayer;
 use crate::pathfind::zone::{ZoneBlock, ZoneManager};
-use crate::pathfind::{CellFlags, CellInfo, CellType, PathfindCell, Pathfinder};
+use crate::pathfind::{CellFlags, CellInfo, CellType, InfoPool, PathfindCell, Pathfinder};
 use crate::player::Relationship;
 use crate::sx::{sx_enum, sx_struct, Blank, Sx};
 use crate::team::Team;
@@ -308,6 +308,7 @@ sx_enum!(CellFlags {
 });
 
 sx_struct!(CellInfo {
+    slot,
     obstacle,
     obstacle_is_fence,
     obstacle_is_transparent,
@@ -322,6 +323,13 @@ sx_struct!(CellInfo {
     open,
     closed,
     blocked_by_ally,
+});
+
+sx_struct!(InfoPool {
+    cell,
+    free,
+    released,
+    first_free,
 });
 
 sx_struct!(PathfindCell {
@@ -378,6 +386,7 @@ sx_struct!(Pathfinder {
     map_ready,
     unknown,
     infos_in_use,
+    pool,
     zones,
     logical_extent,
     queue,

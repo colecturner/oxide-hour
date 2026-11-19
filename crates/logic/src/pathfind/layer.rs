@@ -559,8 +559,9 @@ impl Pathfinder {
         // `PathfindCell::reset`, which `classifyLayerMapCell` calls first,
         // releases the old cell's info unconditionally before the new
         // classification replaces it (`reference/ea-AIPathfind.cpp:1214-1229`).
-        if layer.cells[at].info.take().is_some() {
+        if let Some(info) = layer.cells[at].info.take() {
             self.infos_in_use -= 1;
+            self.pool.give_back(info);
         }
         layer.cells[at] = cell;
         Ok(())

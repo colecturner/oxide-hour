@@ -49,6 +49,70 @@ pub(crate) const INV_PATHFIND_CELL_SIZE_F: f32 = 0.1;
 /// obstacle cells hold one of.
 pub const CELL_INFOS_TO_ALLOCATE: usize = 30_000;
 
+/// `s_infoArray` and `s_firstFree`: which cell each pooled
+/// `PathfindCellInfo` belongs to, and the free ones. A cell's live info is
+/// kept in the cell; a free slot keeps what its info held when it was
+/// released (`releaseACellInfo` changes nothing but the free list's link,
+/// `m_pathParent`), since a stale link may still reach it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct InfoPool {
+    /// `m_cell` of each slot: the cell that last took it.
+    pub cell: Vec<Link>,
+    /// `m_isFree` of each slot.
+    pub free: Vec<bool>,
+    /// A free slot's info as it was released.
+    pub released: Vec<CellInfo>,
+    /// `s_firstFree`.
+    pub first_free: Link,
+}
+
+impl InfoPool {
+    /// `allocateCellInfos`: every slot free, each linking the next.
+    fn ready(&mut self) {
+        if !self.cell.is_empty() {
+            return;
+        }
+        let n = CELL_INFOS_TO_ALLOCATE;
+        self.cell = vec![Link::NONE; n];
+        self.free = vec![true; n];
+        self.released = (0..n)
+            .map(|i| CellInfo {
+                slot: i as u16,
+                path_parent: if i + 1 < n {
+                    Link::to(i + 1)
+                } else {
+                    Link::NONE
+                },
+                ..CellInfo::default()
+            })
+            .collect();
+        self.first_free = Link::to(0);
+    }
+
+    /// `getACellInfo`: the first free slot, for `cell`.
+    pub fn take(&mut self, cell: usize) -> Option<CellInfo> {
+        self.ready();
+        let slot = self.first_free.get()?;
+        self.first_free = self.released[slot].path_parent;
+        self.free[slot] = false;
+        self.cell[slot] = Link::to(cell);
+        Some(CellInfo {
+            slot: slot as u16,
+            ..CellInfo::default()
+        })
+    }
+
+    /// `releaseACellInfo`: the slot heads the free list, keeping the
+    /// rest of what it held.
+    fn give_back(&mut self, mut info: CellInfo) {
+        let slot = usize::from(info.slot);
+        info.path_parent = self.first_free;
+        self.released[slot] = info;
+        self.free[slot] = true;
+        self.first_free = Link::to(slot);
+    }
+}
+
 /// `BODY_RUBBLE`.
 const BODY_RUBBLE: u8 = 3;
 
@@ -125,9 +189,13 @@ impl crate::sx::Blank for Link {
 
 /// `PathfindCellInfo`: an obstacle's, the units' goals and positions,
 /// and a search's lists and costs. The lists and the path's parent link
-/// cells by their index in the map.
+/// infos by their slot in the pool ([`InfoPool`]), as the original's
+/// `PathfindCellInfo` pointers do, so a link left behind by a search that
+/// ran out of infos reaches whatever the slot holds now.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CellInfo {
+    /// The info's slot in the pool (`this - s_infoArray`).
+    pub slot: u16,
     pub obstacle: ObjectId,
     pub obstacle_is_fence: bool,
     /// `CAN_SEE_THROUGH_STRUCTURE`.
@@ -242,6 +310,8 @@ pub struct OpenRuns {
     stale: bool,
     /// How many costs have cells on the list.
     costs: usize,
+    /// How many cells are on the list.
+    len: usize,
 }
 
 const NO_CELL: u32 = u32::MAX;
@@ -263,6 +333,7 @@ impl OpenRuns {
     pub(crate) fn clear(&mut self) {
         self.clears = self.clears.wrapping_add(1);
         self.stale = false;
+        self.len = 0;
         if self.costs == 0 {
             return;
         }
@@ -304,6 +375,21 @@ impl OpenRuns {
         self.stale
     }
 
+    /// The cells on the list, while the runs describe it.
+    pub(crate) fn len(&self) -> usize {
+        self.len
+    }
+
+    /// Whether `at` went on the list since the last clear.
+    pub(crate) fn current(&self, at: usize) -> bool {
+        self.epoch.get(at) == Some(&self.clears.wrapping_add(1))
+    }
+
+    /// The runs no longer describe the list.
+    pub(crate) fn mark_stale(&mut self) {
+        self.stale = true;
+    }
+
     /// `at` is now the last cell costing `cost`.
     pub(crate) fn insert(&mut self, at: usize, cost: u16) {
         if self.last.is_empty() {
@@ -316,6 +402,7 @@ impl OpenRuns {
         }
         self.key[at] = cost;
         self.epoch[at] = self.clears.wrapping_add(1);
+        self.len += 1;
         let k = usize::from(cost);
         self.last[k] = at as u32;
         let bit = 1 << (k % 64);
@@ -334,6 +421,7 @@ impl OpenRuns {
             self.stale = true;
             return;
         }
+        self.len -= 1;
         let cost = self.key[at];
         let k = usize::from(cost);
         if self.last.get(k) != Some(&(at as u32)) {
@@ -363,6 +451,8 @@ pub struct Pathfinder {
     pub unknown: Option<String>,
     /// The cell infos in use.
     pub infos_in_use: usize,
+    /// `PathfindCellInfo`'s pool.
+    pub pool: InfoPool,
     /// `m_zoneManager`.
     pub zones: ZoneManager,
     /// `m_logicalExtent`'s low and high cells, which each update of the
@@ -513,12 +603,32 @@ impl Pathfinder {
         if self.get_on(on, x, y).info.is_some() {
             return true;
         }
+        // The pool is empty exactly when every info is in use; tests set
+        // the count to stand for a nearly empty pool.
         if self.infos_in_use == CELL_INFOS_TO_ALLOCATE {
             return false;
         }
+        let cell = self.unified(on, x, y);
+        let Some(info) = self.pool.take(cell) else {
+            return false;
+        };
         self.infos_in_use += 1;
-        self.get_on(on, x, y).info = Some(CellInfo::default());
+        self.get_on(on, x, y).info = Some(info);
         true
+    }
+
+    /// The search's index of the cell at a place of a layer that
+    /// [`Self::cell_layer`] found.
+    fn unified(&self, on: u8, x: i32, y: i32) -> usize {
+        if on == LAYER_GROUND {
+            return self.at(x, y);
+        }
+        let before: usize = self.layers[..on as usize]
+            .iter()
+            .map(|l| l.cells.len())
+            .sum();
+        let layer = &self.layers[on as usize];
+        self.cells.len() + before + layer.at(x - layer.origin[0], y - layer.origin[1])
     }
 
     /// `releaseInfo`: not while the cell is an obstacle, holds units or
@@ -539,8 +649,9 @@ impl Pathfinder {
         {
             return;
         }
-        if cell.info.take().is_some() {
+        if let Some(info) = cell.info.take() {
             self.infos_in_use -= 1;
+            self.pool.give_back(info);
         }
     }
 
