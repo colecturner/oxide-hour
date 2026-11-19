@@ -842,7 +842,8 @@ pub(crate) fn update_helicopter(
                 let blade = bones
                     .first()
                     .map_or(list.objects[object].position, |b| b.translation());
-                let blade = crate::art::object_transform(list, object).transform_vector(blade);
+                let blade =
+                    crate::art::object_transform(list, object).bone_pos_to_world_retail(blade);
                 let cause = crate::fx_events::FxCause::HelicopterSlowDeath;
                 crate::fx_events::record_fx_pos(list, d.fx_blade, cause, blade, 0.0, 0);
                 crate::ocl::create_at(list, ctx, d.ocl_blade, object, blade, None, None)?;

@@ -1738,7 +1738,7 @@ pub(crate) fn single_logical_bone_position(
     match bones.first() {
         Some(bone) => {
             let transform = object_transform(list, object);
-            Ok(transform.transform_vector(bone.translation()))
+            Ok(transform.bone_pos_to_world_retail(bone.translation()))
         }
         None => Ok(list.objects[object].position),
     }
@@ -4146,7 +4146,7 @@ fn load_station_garrison_points(
         .iter()
         .map(|bone| {
             (
-                transform.transform_vector(bone.translation()),
+                transform.bone_pos_to_world_retail(bone.translation()),
                 crate::object::INVALID_ID,
             )
         })
@@ -4652,7 +4652,7 @@ fn remove_from_contain_via_iterator(
             let bones = pristine_bone_transforms(list, ctx, container, &d.exit_bone, 0, 1)?;
             if let Some(bone) = bones.first() {
                 let transform = object_transform(list, container);
-                let world = transform.transform_vector(bone.translation());
+                let world = transform.bone_pos_to_world_retail(bone.translation());
                 set_position(list, ctx, rider, world)?;
             }
         }
@@ -5004,7 +5004,7 @@ fn load_garrison_points(
         )?;
         let mut points = vec![center; MAX_GARRISON_POINTS];
         for (point, bone) in points.iter_mut().zip(bones.iter()) {
-            *point = transform.transform_vector(bone.translation());
+            *point = transform.bone_pos_to_world_retail(bone.translation());
         }
         positions[index] = points;
     }

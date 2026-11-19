@@ -99,9 +99,14 @@ fn bone_position_and_angle_for(
     let transform = object_transform(list, object);
     Ok(match bones.first() {
         Some(bone) => {
-            // `Drawable::convertBonePosToWorldPos`'s inlined `mul`, on the x87.
+            // `Drawable::convertBonePosToWorldPos(position, transform,
+            // position, transform)`: the transform is its inlined `mul`, on
+            // the x87; the position is its point branch, which pushes the
+            // bone's pristine position through the drawable's transform in
+            // that function's own summation order.
             let world = Matrix3D::multiply_retail_x87(&transform, bone);
-            (world.translation(), world.z_rotation())
+            let position = transform.bone_pos_to_world_retail(bone.translation());
+            (position, world.z_rotation())
         }
         None => (list.objects[object].position, transform.z_rotation()),
     })
@@ -361,7 +366,7 @@ fn helipark_position(
     let bones = crate::art::pristine_bone_transforms(list, ctx, object, b"HeliPark01", 0, 1)?;
     Ok(bones
         .first()
-        .map(|bone| object_transform(list, object).transform_vector(bone.translation())))
+        .map(|bone| object_transform(list, object).bone_pos_to_world_retail(bone.translation())))
 }
 
 /// `getExitPosition`: the helipad's creation point, `HeliPark01` in the

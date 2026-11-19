@@ -7,7 +7,7 @@ use iron_dunes_core::random::Random;
 use iron_dunes_data::GameData;
 use iron_dunes_formats::ini::LoadType;
 use iron_dunes_logic::ai_player::new_map;
-use iron_dunes_logic::art::ArtLibrary;
+use iron_dunes_logic::art::{ArtLibrary, Matrix3D};
 use iron_dunes_logic::body::BodyGlobals;
 use iron_dunes_logic::frame::update_objects;
 use iron_dunes_logic::minefield::MinefieldGlobals;
@@ -370,6 +370,50 @@ fn exit_positions_are_the_helipark_bone_in_the_world() {
         close(no_offset);
         // The original ignores the offset argument.
         assert_eq!(no_offset, shifted);
+    });
+}
+
+/// `getSingleLogicalBonePosition("HeliPark01", &pos, &mtx)` takes the
+/// position from `Thing::convertBonePosToWorldPos`'s point branch, whose
+/// inlined `Transform_Vector` sums each row in its own order (0x55cb5e in
+/// the rng build), not from the translation of its matrix product. On an
+/// upright airfield one of each row's products is zero and the orders
+/// agree; tilted (here the swaying chute matrix of
+/// f3-fallenempiregen-base-2v2 frame 34027) they differ.
+#[test]
+fn a_tilted_helipads_bone_reaches_the_world_in_convert_bone_pos_order() {
+    let f = f32::from_bits;
+    let bone = [f(0xBF43B230), f(0xBE3AC8BC), f(0xBE3AE9B0)];
+    let w3d = w3d_model("AIRFIELD", &[("HELIPARK01", bone, [0.0, 0.0, 0.0, 1.0])]);
+    let art = RefCell::new(ArtLibrary::new(move |name| {
+        Ok(name
+            .eq_ignore_ascii_case(b"Art\\W3D\\AIRFIELD.w3d")
+            .then(|| w3d.clone()))
+    }));
+    let rows = [
+        [0x3F7E78FF, 0xBB813FA8, 0x3DDF3C5A, 0x449DB73E],
+        [0xBC02C895, 0x3F7E791B, 0x3DDEC040, 0x3F6917FC],
+        [0xBDDEC868, 0xBDDF3436, 0x3F7CF25E, 0x42F75CAC],
+    ];
+    let transform = Matrix3D(rows.map(|r| r.map(f)));
+    with_game(Some(&art), |list, ctx, team| {
+        let position = [0, 1, 2].map(|i| transform.0[i][3]);
+        let airfield = spawn(list, ctx, b"Airfield", team, position);
+        list.objects[airfield].rotation = Some([0, 1, 2].map(|i| {
+            let r = transform.0[i];
+            [r[0], r[1], r[2]]
+        }));
+        let module = parking_module(list, airfield);
+        let got = get_exit_position(list, ctx, airfield, module)
+            .unwrap()
+            .unwrap();
+        let retail = transform.bone_pos_to_world_retail(bone);
+        assert_eq!(got.map(f32::to_bits), retail.map(f32::to_bits));
+        // The plain left-to-right order lands elsewhere.
+        assert_ne!(
+            transform.transform_vector(bone).map(f32::to_bits),
+            retail.map(f32::to_bits)
+        );
     });
 }
 

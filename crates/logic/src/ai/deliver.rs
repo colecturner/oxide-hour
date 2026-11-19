@@ -919,7 +919,7 @@ fn visible_payload_position(
     let bones = pristine_bone_transforms(list, ctx, owner, bone_name, delivered as usize + 1, 1)
         .unwrap_or_default();
     bones.first().map_or(position, |bone| {
-        object_transform(list, owner).transform_vector(bone.translation())
+        object_transform(list, owner).bone_pos_to_world_retail(bone.translation())
     })
 }
 

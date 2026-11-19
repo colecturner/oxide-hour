@@ -780,7 +780,7 @@ fn mob_nexus_on_removing(
         let bones = crate::art::pristine_bone_transforms(list, ctx, container, &d.exit_bone, 0, 1)?;
         if let Some(bone) = bones.first() {
             let transform = crate::art::object_transform(list, container);
-            let world = transform.transform_vector(bone.translation());
+            let world = transform.bone_pos_to_world_retail(bone.translation());
             crate::object::set_position(list, ctx, rider, world)?;
         }
     }
@@ -908,7 +908,7 @@ fn transport_on_removing_for_kill(
         let bones = crate::art::pristine_bone_transforms(list, ctx, container, &d.exit_bone, 0, 1)?;
         if let Some(bone) = bones.first() {
             let transform = crate::art::object_transform(list, container);
-            let world = transform.transform_vector(bone.translation());
+            let world = transform.bone_pos_to_world_retail(bone.translation());
             crate::object::set_position(list, ctx, rider, world)?;
         }
     }
