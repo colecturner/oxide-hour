@@ -1130,8 +1130,8 @@ that stale open-list links can reach, with the community build's insertion
 and closed-list guards. ShockWave b7 now first differs at 21541 (was
 21525), and the port no longer panics at frame 23069 in it: a panic that
 players could have hit in long ShockWave games. The community build's
-crash-fixed pathfinder fallback (`s_useFixedPathfinding`) is not ported
-yet but is in progress. Stock crafted batch 15 adds 8 replays, all matching
+crash-fixed pathfinder fallback (`s_useFixedPathfinding`) is ported
+(c120). Stock crafted batch 15 adds 8 replays, all matching
 retail: every stock general against a new 1v1 opponent, and a 90,000-frame
 Tank v Laser game (107 of 107).
 
@@ -1144,6 +1144,17 @@ b7 now matches to its end (35000), so batches 5-19 are 62 of 62. A stealth
 detector now finds objects through the partition's cells, so one registered
 this frame waits for the next look. ShockWave crafted batch 20 (8 replays)
 has 7 matching to the end, and e3 matches to frame 34743.
+
+c121 (pathfinder speed and audio gaps; note 498): the pathfinder's line walk
+remembers each ground cell's verdict for a search and the info pool reads its
+free list's next link early. A late 8-player ShockWave game (frames 20000 to
+21000) runs about 7% faster, bit-identical (every-frame CRCs and saves
+unchanged); a stock 8-player window is neutral. Debris draws now play their
+FXFinal on landing (ShockWave TechnicalBodyfall 11/11 against retail),
+minefields play their generation FX and neutron missiles their activation FX
+as logic events (ExplosionClusterMine, ExplosionNeutron now match). The
+pathfinder failover message shows in game, and the control bar is dirtied when
+any player's building completes.
 
 ## Dependency replacement inventory
 
