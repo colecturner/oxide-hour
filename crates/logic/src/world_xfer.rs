@@ -331,6 +331,7 @@ sx_struct!(InfoPool {
     free,
     released,
     first_free,
+    next_free,
 });
 
 sx_struct!(PathfindCell {
@@ -479,6 +480,16 @@ impl Sx for crate::pathfind::OpenRuns {
     }
 }
 impl Blank for crate::pathfind::OpenRuns {
+    fn blank() -> Self {
+        Self::default()
+    }
+}
+impl Sx for crate::pathfind::NextFree {
+    fn sx(&mut self, _: &mut dyn Xfer) -> io::Result<()> {
+        Ok(())
+    }
+}
+impl Blank for crate::pathfind::NextFree {
     fn blank() -> Self {
         Self::default()
     }

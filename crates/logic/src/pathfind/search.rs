@@ -66,10 +66,40 @@ const DELTA: [[i32; 2]; 8] = [
 /// list; each ground cell holds its answer and the generation it was given
 /// in ([`super::MovementSlot`]), beside what the search reads of the cell
 /// anyway. Derived data, so two pathfinders compare equal whatever it holds.
+///
+/// The same generation also keeps each ground cell's line-walk verdict
+/// ([`examine_cell_on_line`]'s checks that depend only on the cell, the
+/// searcher and the pathfinder's settings), valid while those settings
+/// stay as they were when the generation's first verdict was given.
 #[derive(Clone, Default)]
 pub struct MovementMemo {
     generation: u32,
+    /// What this generation's line verdicts were given under.
+    line_key: Option<LineKey>,
+    /// The key changed within the generation: no verdict is used again.
+    line_mixed: bool,
+    /// Counts changes to the zone blocks' passable marks, which the
+    /// verdicts read.
+    passable_epoch: u32,
 }
+
+/// The searcher's and pathfinder's settings a line verdict reads.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct LineKey {
+    surfaces: u32,
+    crusher: bool,
+    is_human: bool,
+    ignore_obstacle: ObjectId,
+    fixed: bool,
+    passable_epoch: u32,
+}
+
+/// [`super::MovementSlot::line`]: no verdict in this generation.
+pub(crate) const LINE_UNKNOWN: u8 = 0;
+/// The cell passes the line walk's checks.
+const LINE_PASS: u8 = 1;
+/// The cell stops the line walk.
+const LINE_STOP: u8 = 2;
 
 impl PartialEq for MovementMemo {
     fn eq(&self, _: &Self) -> bool {
@@ -87,12 +117,34 @@ impl MovementMemo {
     /// Forget the last search's answers: true when the generations ran
     /// out and the cells' stamps must be cleared.
     fn next_search(&mut self) -> bool {
+        self.line_key = None;
+        self.line_mixed = false;
         self.generation = self.generation.wrapping_add(1);
         if self.generation == 0 {
             self.generation = 1;
             return true;
         }
         false
+    }
+
+    /// Whether this generation's line verdicts were given under `key`
+    /// (the first asked sets it); a different key ends their use for the
+    /// rest of the generation.
+    fn line_usable(&mut self, key: LineKey) -> bool {
+        if self.line_mixed || self.generation == 0 {
+            return false;
+        }
+        match self.line_key {
+            None => {
+                self.line_key = Some(key);
+                true
+            }
+            Some(k) if k == key => true,
+            Some(_) => {
+                self.line_mixed = true;
+                false
+            }
+        }
     }
 }
 
@@ -312,6 +364,7 @@ impl Pathfinder {
 
     /// `PathfindZoneManager::setPassable`.
     fn set_passable(&mut self, x: i32, y: i32, passable: bool) {
+        self.movement_memo.passable_epoch = self.movement_memo.passable_epoch.wrapping_add(1);
         let zones = &mut self.zones;
         let [bx, by] = [x / ZONE_BLOCK_SIZE, y / ZONE_BLOCK_SIZE];
         if bx < 0 || bx >= zones.block_extent[0] || by < 0 || by >= zones.block_extent[1] {
@@ -322,6 +375,7 @@ impl Pathfinder {
 
     /// `clearPassableFlags` and `setAllPassable`.
     fn set_all_passable(&mut self, passable: bool) {
+        self.movement_memo.passable_epoch = self.movement_memo.passable_epoch.wrapping_add(1);
         for block in &mut self.zones.blocks {
             block.not_passable = !passable;
         }
@@ -974,6 +1028,7 @@ fn search_check_for_movement(
     list.pathfinder.cells[at].movement = super::MovementSlot {
         stamp: generation,
         passes,
+        line: LINE_UNKNOWN,
         movement: *out,
     };
     passes
@@ -3571,45 +3626,82 @@ fn examine_cell_on_line(
     };
     let pf = &list.pathfinder;
     let on = |c: [i32; 2]| pf.on(layer, c[0], c[1]).expect("a cell on the line");
-    let (from, at) = match known {
+    let (from, at, ground) = match known {
         Some((Some(prev), at)) => {
             debug_assert_eq!((prev, at), (on(from), on(to)), "the walk's cells");
-            (prev, at)
+            (prev, at, layer == LAYER_GROUND)
         }
-        _ => (on(from), on(to)),
+        _ => (on(from), on(to), false),
     };
-    if !valid_movement_cell(
-        pf.c(at),
-        pf.ignore_obstacle,
-        s.crusher,
-        s.surfaces,
-        pf.failover.use_fixed,
-    ) {
-        return 1;
-    }
-    if pf.layer_of(at) == LAYER_GROUND && !pf.is_passable(to[0], to[1]) {
-        return 1;
-    }
-    let on_list = pf.on_list(at);
-    if pf.c(at).pinched {
-        return 1;
-    }
-    if s.is_human {
-        let [lo, hi] = pf.logical_extent;
-        if to[0] < lo[0] || to[1] < lo[1] || to[0] > hi[0] || to[1] > hi[1] {
-            return 1;
+    // On the ground, both of the walk's cells are ground cells, so the
+    // checks below that read nothing of the line before the cell are
+    // answered once a search ([`MovementMemo`]).
+    let memo = ground && {
+        let key = LineKey {
+            surfaces: s.surfaces,
+            crusher: s.crusher,
+            is_human: s.is_human,
+            ignore_obstacle: pf.ignore_obstacle,
+            fixed: pf.failover.use_fixed,
+            passable_epoch: pf.movement_memo.passable_epoch,
+        };
+        list.pathfinder.movement_memo.line_usable(key)
+    };
+    let slot = memo.then(|| list.pathfinder.cells[at].movement);
+    let known_verdict = slot
+        .filter(|slot| slot.stamp == list.pathfinder.movement_memo.generation)
+        .map(|slot| slot.line)
+        .filter(|&line| line != LINE_UNKNOWN);
+    let passes = match known_verdict {
+        Some(line) => {
+            #[cfg(debug_assertions)]
+            assert_eq!(
+                cell_passes_line(list, ctx, s, from, at, to).0,
+                line == LINE_PASS,
+                "a search's line verdict"
+            );
+            line == LINE_PASS
         }
-    }
-    let mut info = Movement::default();
-    let from_layer = pf.layer_of(from);
-    if !search_check_for_movement(list, ctx, s, from_layer, to, &mut info) || info.enemy_fixed {
+        None => {
+            let (passes, asked_movement) = cell_passes_line(list, ctx, s, from, at, to);
+            if memo && asked_movement {
+                list.pathfinder.cells[at].movement.line =
+                    if passes { LINE_PASS } else { LINE_STOP };
+            }
+            passes
+        }
+    };
+    if !passes {
         return 1;
     }
     let pf = &mut list.pathfinder;
-    let new_cost = (f32::from(pf.info(from).cost_so_far) + 0.5 * COST_ORTHOGONAL as f32) as u32;
-    if pf.c(at).kind == CellType::Cliff || info.ally_fixed_count != 0 {
-        return 1;
+    // Most of a walk's cells are already on a list at no more than this
+    // step's cost: what follows only clears the cell's blocked-by-ally
+    // mark (its info is there to allocate, and a ground cell that is not
+    // the start's alias is at its own place). The same, read directly.
+    if ground && pf.start_alias.is_none_or(|(alias, _)| alias != at) {
+        let from_cost = pf.cells[from]
+            .info
+            .as_ref()
+            .expect("a cell's info")
+            .cost_so_far;
+        let new_cost = (f32::from(from_cost) + 0.5 * COST_ORTHOGONAL as f32) as u32;
+        let fixed = pf.failover.use_fixed;
+        let PathfindCell { info, own, .. } = &mut pf.cells[at];
+        if let Some(info) = info
+            .as_mut()
+            .filter(|i| (i.open || i.closed) && u32::from(i.cost_so_far) <= new_cost)
+        {
+            if fixed {
+                own.set_blocked_by_ally(false);
+            } else {
+                info.blocked_by_ally = false;
+            }
+            return 0;
+        }
     }
+    let on_list = pf.on_list(at);
+    let new_cost = (f32::from(pf.info(from).cost_so_far) + 0.5 * COST_ORTHOGONAL as f32) as u32;
     let at_xy = pf.xy_at(at, to);
     if !pf.allocate_xy(at, at_xy) {
         return 1;
@@ -3630,6 +3722,52 @@ fn examine_cell_on_line(
     }
     pf.put_on_sorted_open_list(at);
     0
+}
+
+/// `examineCellsCallback`'s checks of a line's cell that change nothing
+/// of the search, in its order: the unit can move onto it, its block is
+/// passable (on the ground), it is not pinched, a human's unit stays in
+/// the logical extent, the cells around it let the unit pass with no
+/// enemy it cannot crush, and it is no cliff with no ally standing fixed
+/// there. Also whether the cells around it were asked
+/// ([`search_check_for_movement`], which remembers its answer).
+fn cell_passes_line(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    s: &Searcher,
+    from: usize,
+    at: usize,
+    to: [i32; 2],
+) -> (bool, bool) {
+    let pf = &list.pathfinder;
+    if !valid_movement_cell(
+        pf.c(at),
+        pf.ignore_obstacle,
+        s.crusher,
+        s.surfaces,
+        pf.failover.use_fixed,
+    ) {
+        return (false, false);
+    }
+    if pf.layer_of(at) == LAYER_GROUND && !pf.is_passable(to[0], to[1]) {
+        return (false, false);
+    }
+    if pf.c(at).pinched {
+        return (false, false);
+    }
+    if s.is_human {
+        let [lo, hi] = pf.logical_extent;
+        if to[0] < lo[0] || to[1] < lo[1] || to[0] > hi[0] || to[1] > hi[1] {
+            return (false, false);
+        }
+    }
+    let mut info = Movement::default();
+    let from_layer = pf.layer_of(from);
+    if !search_check_for_movement(list, ctx, s, from_layer, to, &mut info) || info.enemy_fixed {
+        return (false, true);
+    }
+    let passes = list.pathfinder.c(at).kind != CellType::Cliff && info.ally_fixed_count == 0;
+    (passes, true)
 }
 
 /// `Pathfinder::buildActualPath`: a pinched goal reached from a cell
@@ -4723,6 +4861,66 @@ End
             assert_eq!(pf.info(to).cost_so_far, 65_535);
             assert_eq!(pf.info(to).total_cost, (65_535u32 + 70) as u16);
             assert_eq!(pf.open_list, Some(to));
+        });
+    }
+
+    /// A line walk's step from one ground cell to the next, as
+    /// `examine_neighboring_cells` makes it.
+    fn line_step(
+        list: &mut ObjectList,
+        ctx: &NewObjectContext<'_>,
+        s: &Searcher,
+        cells: [usize; 2],
+        places: [[i32; 2]; 2],
+    ) -> i32 {
+        let known = Some((Some(cells[0]), cells[1]));
+        examine_cell_on_line(
+            list,
+            ctx,
+            s,
+            LAYER_GROUND,
+            Some(places[0]),
+            places[1],
+            [10, 5],
+            known,
+        )
+    }
+
+    /// A search remembers each ground cell's line verdict: a cell already
+    /// on the open list at no more than the step's cost only loses its
+    /// blocked-by-ally mark. The verdict holds only while the blocks'
+    /// passable marks stay as they were: a block marked impassable stops
+    /// the next walk at its cell.
+    #[test]
+    fn a_line_verdict_lasts_while_the_blocks_stay_passable() {
+        with_game(|list, ctx| {
+            build_map(list, ctx);
+            let object = spawn_cell(list, ctx, b"Victim", [2, 5], 0.0);
+            let pf = &mut list.pathfinder;
+            pf.set_all_passable(true);
+            let (from, to) = (pf.index(2, 5).unwrap(), pf.index(3, 5).unwrap());
+            assert!(pf.allocate(from));
+            pf.open_with(from);
+            let s = Searcher {
+                object,
+                ignore: INVALID_ID,
+                surfaces: surface!("GROUND"),
+                crusher: false,
+                is_human: false,
+                radius: 0,
+                center: true,
+                infantry: is_infantry(list, ctx, object),
+            };
+            let step = [[2, 5], [3, 5]];
+            assert_eq!(line_step(list, ctx, &s, [from, to], step), 0);
+            let pf = &mut list.pathfinder;
+            assert_eq!(pf.cells[to].movement.line, LINE_PASS);
+            assert!(pf.info(to).open);
+            pf.set_blocked_by_ally(to, true);
+            assert_eq!(line_step(list, ctx, &s, [from, to], step), 0);
+            assert!(!list.pathfinder.is_blocked_by_ally(to));
+            list.pathfinder.set_passable(3, 5, false);
+            assert_eq!(line_step(list, ctx, &s, [from, to], step), 1);
         });
     }
 

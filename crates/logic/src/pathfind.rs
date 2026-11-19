@@ -64,6 +64,27 @@ pub struct InfoPool {
     pub released: Vec<CellInfo>,
     /// `s_firstFree`.
     pub first_free: Link,
+    /// The free list's link after its head, read ahead of the next take.
+    pub next_free: NextFree,
+}
+
+/// A free slot and the link its released info holds (`m_pathParent`,
+/// the free list's next), read one take early so the next take need not
+/// wait on the pool's memory. Derived: never saved, and two pools compare
+/// equal whatever it holds.
+#[derive(Clone, Copy, Default)]
+pub struct NextFree(Option<(u32, Link)>);
+
+impl PartialEq for NextFree {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl std::fmt::Debug for NextFree {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("NextFree")
+    }
 }
 
 impl InfoPool {
@@ -93,7 +114,16 @@ impl InfoPool {
     pub fn take(&mut self, cell: usize) -> Option<CellInfo> {
         self.ready();
         let slot = self.first_free.get()?;
-        self.first_free = self.released[slot].path_parent;
+        let next = match self.next_free.0 {
+            Some((s, next)) if s as usize == slot => next,
+            _ => self.released[slot].path_parent,
+        };
+        debug_assert_eq!(
+            next, self.released[slot].path_parent,
+            "the free list's next"
+        );
+        self.first_free = next;
+        self.next_free.0 = next.get().map(|n| (n as u32, self.released[n].path_parent));
         self.free[slot] = false;
         self.cell[slot] = Link::to(cell);
         Some(CellInfo {
@@ -107,6 +137,7 @@ impl InfoPool {
     fn give_back(&mut self, mut info: CellInfo) {
         let slot = usize::from(info.slot);
         info.path_parent = self.first_free;
+        self.next_free.0 = Some((slot as u32, info.path_parent));
         self.released[slot] = info;
         self.free[slot] = true;
         self.first_free = Link::to(slot);
@@ -257,6 +288,9 @@ pub struct PathfindCell {
 pub(crate) struct MovementSlot {
     pub(crate) stamp: u32,
     pub(crate) passes: bool,
+    /// The search's line-walk verdict for the cell, given in the same
+    /// generation (see [`search::LINE_UNKNOWN`]).
+    pub(crate) line: u8,
     pub(crate) movement: search::Movement,
 }
 
@@ -2294,5 +2328,24 @@ mod link_tests {
     #[test]
     fn a_cell_and_its_movement_answer_take_64_bytes() {
         assert_eq!(std::mem::size_of::<super::PathfindCell>(), 64);
+    }
+
+    /// `getACellInfo` takes the free list's head, and `releaseACellInfo`
+    /// puts a slot back at its head, whatever the pool read ahead of the
+    /// next take.
+    #[test]
+    fn the_pool_takes_the_last_released_slot_first() {
+        let mut pool = super::InfoPool::default();
+        let a = pool.take(10).expect("a slot");
+        let b = pool.take(11).expect("a slot");
+        let c = pool.take(12).expect("a slot");
+        assert_eq!((a.slot, b.slot, c.slot), (0, 1, 2));
+        pool.give_back(a);
+        pool.give_back(c);
+        assert_eq!(pool.take(13).expect("a slot").slot, 2);
+        assert_eq!(pool.take(14).expect("a slot").slot, 0);
+        assert_eq!(pool.take(15).expect("a slot").slot, 3);
+        assert_eq!(pool.cell[3], super::Link::to(15));
+        assert!(!pool.free[0] && !pool.free[2] && pool.free[4]);
     }
 }
