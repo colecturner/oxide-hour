@@ -243,6 +243,12 @@ pub struct SoakOptions {
     /// The rejoiner's check of the snapshot fails, so it falls back to
     /// re-simulating (`--rejoin-bad-snapshot`).
     pub rejoin_bad_snapshot: bool,
+    /// The rejoiner waits this long once caught up (`--rejoin-hold`), as a
+    /// slow re-simulation would.
+    pub rejoin_hold: Duration,
+    /// The rejoin's TCP connection to the first survivor asked stalls once
+    /// (`--rejoin-stall <s>[@<bytes>]`).
+    pub rejoin_tcp_stall: Option<iron_dunes_net::link_sim::TcpStall>,
 }
 
 impl Default for SoakOptions {
@@ -268,6 +274,8 @@ impl Default for SoakOptions {
             leave: None,
             rejoin_snapshot: true,
             rejoin_bad_snapshot: false,
+            rejoin_hold: Duration::ZERO,
+            rejoin_tcp_stall: None,
         }
     }
 }
@@ -302,6 +310,8 @@ impl SoakOptions {
         test.options.mesh = self.mesh;
         test.options.rejoin_snapshot = self.rejoin_snapshot;
         test.options.rejoin_bad_snapshot = self.rejoin_bad_snapshot;
+        test.options.rejoin_hold = self.rejoin_hold;
+        test.options.rejoin_tcp_stall = self.rejoin_tcp_stall;
         if let Some((from, to, after)) = self.block {
             test.options.block = Some((u32::from(ip(from)), u32::from(ip(to)), after));
         }
@@ -359,12 +369,15 @@ pub fn run_soak(paths: &InstallPaths, soak: &SoakOptions) -> io::Result<SoakResu
     let progress: Arc<Vec<AtomicU32>> =
         Arc::new((0..ips.len()).map(|_| AtomicU32::new(0)).collect());
     let hung = Arc::new(AtomicBool::new(false));
+    // A rejoiner re-simulating the game before it calls back; the
+    // watchdog waits for it (up to its own limit).
+    let catching_up = Arc::new(AtomicBool::new(false));
     // Each peer's game over for good (stopped, or killed and not back),
     // so the peers holding at the last frame stop waiting for it.
     let done: Arc<Vec<AtomicBool>> =
         Arc::new((0..ips.len()).map(|_| AtomicBool::new(false)).collect());
     if let Some(limit) = soak.watchdog {
-        spawn_watchdog(limit, ips.len(), &finished, &progress, &hung)?;
+        spawn_watchdog(limit, ips.len(), &finished, &progress, &hung, &catching_up)?;
     }
     let handles: Vec<_> = (0..ips.len())
         .map(|slot| {
@@ -376,6 +389,7 @@ pub fn run_soak(paths: &InstallPaths, soak: &SoakOptions) -> io::Result<SoakResu
                 frame: Arc::clone(&progress),
                 done: Arc::clone(&done),
                 hung: Arc::clone(&hung),
+                catching_up: Arc::clone(&catching_up),
             };
             let kill_at = soak.kill.filter(|&(s, _)| s == slot).map(|(_, f)| f);
             let hiccup = soak
@@ -419,6 +433,7 @@ pub fn run_soak(paths: &InstallPaths, soak: &SoakOptions) -> io::Result<SoakResu
                             let options = options.clone();
                             let frames = test.frames;
                             let watch = watch.clone();
+                            watch.catching_up.store(true, Ordering::SeqCst);
                             let rejoined = std::thread::Builder::new()
                                 .name(format!("soak-peer-{slot}-rejoin"))
                                 .stack_size(64 << 20)
@@ -499,6 +514,9 @@ struct Watch {
     /// Each peer's game over for good.
     done: Arc<Vec<AtomicBool>>,
     hung: Arc<AtomicBool>,
+    /// A rejoiner has not called back yet: it is fetching the snapshot or
+    /// re-simulating, and calls back once it is in lockstep.
+    catching_up: Arc<AtomicBool>,
 }
 
 impl Watch {
@@ -511,20 +529,28 @@ impl Watch {
     }
 }
 
+/// How many times the watchdog's limit a rejoiner may take to catch up.
+const CATCH_UP_LIMIT_FACTOR: u32 = 10;
+
 /// Fails the soak when no peer's frame moves for `limit`: it prints every
 /// peer's frame, makes every peer's next frame callback end its game with
 /// [`HUNG`], and ends the process if they are still stuck 15 s later (a
-/// peer spinning inside the network code never calls back).
+/// peer spinning inside the network code never calls back). While a
+/// rejoiner catches up (`catching_up`) its frame is not reported, and a
+/// long game's re-simulation can take minutes under load, so the limit is
+/// then [`CATCH_UP_LIMIT_FACTOR`] times longer.
 fn spawn_watchdog(
     limit: Duration,
     peers: usize,
     finished: &Arc<AtomicUsize>,
     progress: &Arc<Vec<AtomicU32>>,
     hung: &Arc<AtomicBool>,
+    catching_up: &Arc<AtomicBool>,
 ) -> io::Result<()> {
     let finished = Arc::clone(finished);
     let progress = Arc::clone(progress);
     let hung = Arc::clone(hung);
+    let catching_up = Arc::clone(catching_up);
     std::thread::Builder::new()
         .name("soak-watchdog".to_owned())
         .spawn(move || {
@@ -538,10 +564,21 @@ fn spawn_watchdog(
                 if now != last {
                     last = now;
                     since = Instant::now();
-                } else if since.elapsed() >= limit {
+                } else if since.elapsed()
+                    >= if catching_up.load(Ordering::SeqCst) {
+                        limit * CATCH_UP_LIMIT_FACTOR
+                    } else {
+                        limit
+                    }
+                {
                     eprintln!(
-                        "SOAK HUNG: no peer advanced for {:.0} s; frames {last:?}",
-                        limit.as_secs_f64()
+                        "SOAK HUNG: no peer advanced for {:.0} s; frames {last:?}{}",
+                        since.elapsed().as_secs_f64(),
+                        if catching_up.load(Ordering::SeqCst) {
+                            " (a rejoiner still catching up)"
+                        } else {
+                            ""
+                        }
                     );
                     hung.store(true, Ordering::SeqCst);
                     let grace = Instant::now();
@@ -640,14 +677,34 @@ fn play(
             }
         }
         if watch.hung.load(Ordering::SeqCst) {
+            // What this peer waits for, for the report.
+            let at = frame.live.ctx.frame;
+            let cm = frame.network.connection_manager();
+            eprintln!(
+                "SOAK HUNG peer {slot}{} at frame {at}: {:?}, frame data {}; next {}; queues {:?}",
+                if rejoin { " (rejoined)" } else { "" },
+                frame.network.wait_cause(),
+                cm.frame_status(at),
+                cm.frame_status(at + 1),
+                cm.queue_summaries()
+            );
             return Err(io::Error::other(HUNG));
         }
         if frame.idle {
             return Ok(true);
         }
+        if rejoin {
+            watch.catching_up.store(false, Ordering::SeqCst);
+        }
         let now = frame.live.ctx.frame;
         watch.frame[slot as usize].store(now, Ordering::SeqCst);
         if kill_at == Some(now) {
+            if trace_events {
+                eprintln!(
+                    "killed peer {slot} at frame {now}: last command id {}",
+                    frame.network.connection_manager().core().last_command_id()
+                );
+            }
             return Err(io::Error::other(KILLED));
         }
         if let Some((at, length)) = hiccup.filter(|&(at, _)| at == now) {
@@ -1149,6 +1206,7 @@ mod tests {
             frame: Arc::new(frames.iter().map(|&f| AtomicU32::new(f)).collect()),
             done: Arc::new(done.iter().map(|&d| AtomicBool::new(d)).collect()),
             hung: Arc::new(AtomicBool::new(false)),
+            catching_up: Arc::new(AtomicBool::new(false)),
         }
     }
 

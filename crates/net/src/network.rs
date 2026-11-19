@@ -741,13 +741,10 @@ impl Network {
     /// process sent for `next_frame` onwards is forgotten, so we cannot
     /// pass that frame until the rejoiner supplies it; the rejoiner
     /// re-simulates every frame before it. `None` unless we are in game
-    /// and `slot` is a connected remote player.
+    /// and `slot` is a connected remote player, and not yet while
+    /// [`Network::rejoin_pending`] (ask again on a later update).
     pub fn begin_rejoin(&mut self, slot: u32, next_frame: u32) -> Option<RejoinPoint> {
-        if self.local_status != NetLocalStatus::Ingame
-            || slot == self.local_player_id()
-            || !self.conn_mgr.core().is_player_connected(slot)
-            || self.rejoin.is_some()
-        {
+        if !self.can_begin_rejoin(slot) || self.rejoin_pending(slot, next_frame) {
             return None;
         }
         self.conn_mgr.core_mut().begin_rejoin(slot, next_frame);
@@ -757,6 +754,24 @@ impl Network {
             run_ahead: self.run_ahead(),
             frame_rate: self.frame_rate(),
         })
+    }
+
+    /// Rejoin, survivor side: whether [`Network::begin_rejoin`] can serve
+    /// `slot` at all (in game, `slot` a connected remote player, no rejoin
+    /// in progress).
+    pub fn can_begin_rejoin(&self, slot: u32) -> bool {
+        self.local_status == NetLocalStatus::Ingame
+            && slot != self.local_player_id()
+            && self.conn_mgr.core().is_player_connected(slot)
+            && self.rejoin.is_none()
+    }
+
+    /// Rejoin, survivor side: `next_frame` cannot be the rejoin point yet
+    /// ([`crate::connection_manager::ConnectionManager::rejoin_point_settled`]):
+    /// we route the dead process's commands and still hold its count for
+    /// that frame, so the others may run it with what it sent.
+    pub fn rejoin_pending(&self, slot: u32, next_frame: u32) -> bool {
+        !self.conn_mgr.rejoin_point_settled(slot, next_frame)
     }
 
     /// Rejoin, survivor side: the rejoiner has caught up and listens; send
@@ -790,6 +805,7 @@ impl Network {
     /// commands the dead process had sent for those frames first.
     pub fn resume_at(&mut self, point: RejoinPoint) {
         self.conn_mgr.core_mut().reinit_frame_data();
+        self.conn_mgr.core_mut().set_rejoined_from(point.frame);
         self.process_run_ahead_command(point.run_ahead as i32, point.frame_rate as i32);
         self.conn_mgr
             .set_last_execution_frame(point.frame as i32 + point.run_ahead as i32 - 1);

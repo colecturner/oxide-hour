@@ -24,7 +24,11 @@
 //!   the same time ([`Network::begin_rejoin`](crate::network::Network::begin_rejoin))
 //!   it forgets whatever the dead process had sent for the frozen frame
 //!   and later, so nobody can execute those frames until the new process
-//!   supplies them.
+//!   supplies them. A survivor that routes the dead process's commands
+//!   holds the request while it still has the dead process's count for its
+//!   next frame (it is stuck on someone else, and the others it relayed
+//!   those frames to could run them with the dead process's commands):
+//!   [`Network::rejoin_pending`](crate::network::Network::rejoin_pending).
 //! - **The snapshot follows in chunks** ([`RejoinMessage::Chunk`], up to
 //!   [`SNAPSHOT_CHUNK`] bytes each) on the same connection. The survivor
 //!   never blocks on it: it queues at most a few chunks ahead of what the
@@ -36,9 +40,11 @@
 //! - **The rejoiner loads or re-simulates.** With a snapshot it checks the
 //!   bytes' length and hash, loads them and compares its logic CRC with the
 //!   survivor's ([`load_rejoin_snapshot`]); only a state that proves equal
-//!   is played on. If any check fails it falls back: it starts the game
-//!   again and re-simulates frames 0 to the rejoin point from the log as
-//!   fast as it can, without the network, as version 1 did. Either way it
+//!   is played on. A transfer that would take longer than re-simulating
+//!   (a slow link) is given up for the log. If any check fails it falls
+//!   back: it starts the game again and re-simulates frames 0 to the
+//!   rejoin point from the log as fast as it can, without the network, as
+//!   version 1 did. Either way it
 //!   then enters lockstep at the rejoin point
 //!   ([`Network::resume_at`](crate::network::Network::resume_at)),
 //!   resends the CRCs in flight (re-simulated, its own values; from a
@@ -58,11 +64,17 @@
 //!
 //! **The survivor dropping.** A transfer that breaks (the connection closes
 //! or stalls for the caller's timeout) fails on the rejoiner before it has
-//! started its game, and it asks the next human instead. A snapshot that
+//! started its game, and it asks the next human instead (and goes round
+//! the survivors a second time: with two humans, the one it asked first
+//! still holds the game, and the stall may have passed). A snapshot that
 //! arrived whole but fails a check comes from a live survivor holding the
 //! game for us, so the rejoiner re-simulates with that survivor's log.
 //!
-//! Limits: one rejoin at a time; the command log is every executed
+//! Limits: one rejoin at a time; a dead packet router (or a dead peer in
+//! the mesh) sent to each survivor directly, so one survivor may have run
+//! its frames past the point another chose: such a rejoin can desync on a
+//! loaded machine or a lossy link (see the rejoin notes in
+//! `docs/COMPATIBILITY.md`); the command log is every executed
 //! command, so it grows with the game (a few hundred kilobytes for an hour
 //! of play); with more than two humans the survivor that answers must be
 //! the one the rejoiner reaches first.
@@ -744,6 +756,23 @@ impl RejoinClient {
         stall: Duration,
         mut progress: impl FnMut(u32, u32),
     ) -> io::Result<Vec<u8>> {
+        self.receive_snapshot_unless(offer, stall, |done, total| {
+            progress(done, total);
+            true
+        })
+        .map(|bytes| bytes.expect("never given up"))
+    }
+
+    /// [`RejoinClient::receive_snapshot`], giving up (`Ok(None)`) when
+    /// `go_on` says so after a chunk: the rest stays unread, the
+    /// connection open (a [`RejoinMessage::Ready`] still goes on it), and
+    /// the survivor's queue of chunks simply never drains.
+    pub fn receive_snapshot_unless(
+        &mut self,
+        offer: SnapshotOffer,
+        stall: Duration,
+        mut go_on: impl FnMut(u32, u32) -> bool,
+    ) -> io::Result<Option<Vec<u8>>> {
         let mut receiver = SnapshotReceiver::new(offer)?;
         while !receiver.is_complete() {
             match self.next_message(stall)? {
@@ -757,9 +786,11 @@ impl RejoinClient {
                 _ => return Err(invalid("unexpected message during the snapshot")),
             }
             let (done, total) = receiver.progress();
-            progress(done, total);
+            if !go_on(done, total) && !receiver.is_complete() {
+                return Ok(None);
+            }
         }
-        receiver.finish()
+        receiver.finish().map(Some)
     }
 
     /// Tells the survivor we are in lockstep.

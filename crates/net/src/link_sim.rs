@@ -14,9 +14,17 @@
 //! The link reads time from a caller-supplied clock in milliseconds (the
 //! same clock the caller hands `Network::update`), so it works on a fake
 //! clock as well as on a real one. Not used in play.
+//!
+//! [`TcpLinkProxy`] carries a TCP connection (the rejoin's snapshot stream)
+//! over the same kind of path: TCP turns loss and outages into delay and
+//! stalls ([`TcpShaper`]).
 
 use std::collections::HashMap;
+use std::io::{self, Read, Write};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use crate::connection_manager::IncomingFilter;
 use crate::transport::TransportMessage;
@@ -293,6 +301,261 @@ pub fn link_filter_by_source(
     })
 }
 
+// ---------------------------------------------------------------------------
+// TCP: the rejoin's snapshot stream.
+
+/// The segment size the TCP model cuts a stream into (an Ethernet MSS).
+pub const TCP_MSS: usize = 1448;
+/// TCP and IP header bytes on every segment.
+const TCP_HEADER: u64 = 40;
+/// Linux's least retransmission timeout, milliseconds.
+const TCP_MIN_RTO_MS: u64 = 200;
+/// The longest retransmission timeout, milliseconds.
+const TCP_MAX_RTO_MS: u64 = 60_000;
+
+/// A one-off stall of a TCP stream ([`TcpShaper`]): the segment that
+/// carries byte `after_bytes` (and everything behind it) arrives
+/// `length_ms` late, as after a long outage or the retransmission backoff
+/// of a path that died and came back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TcpStall {
+    pub after_bytes: u64,
+    pub length_ms: u64,
+}
+
+/// One direction of a TCP stream over a [`LinkSpec`] path. TCP turns the
+/// path's impairments into time, not damage: the bytes arrive whole and in
+/// order, but
+/// - each segment is serialised at the path's bandwidth, or at the rate
+///   TCP's congestion control sustains under its loss (Mathis et al.,
+///   `MSS / RTT * 1.22 / sqrt(p)`), whichever is lower;
+/// - a lost segment arrives a retransmission timeout late (two round
+///   trips, at least [`TCP_MIN_RTO_MS`], doubling while it is
+///   lost again), and everything behind it waits (head-of-line blocking);
+/// - a segment sent into an outage or burst goes again a timeout after it
+///   is over;
+/// - jitter delays segments without reordering them; duplicates and
+///   reordering are the stack's business and cost nothing here.
+///
+/// The model is per stream: it does not share the path's bandwidth with
+/// the UDP game traffic. Times are milliseconds on the caller's clock.
+#[derive(Clone, Debug)]
+pub struct TcpShaper {
+    spec: LinkSpec,
+    rng: u64,
+    bursts: Option<BurstSchedule>,
+    /// Bytes per millisecond the stream is held to (0: no cap).
+    rate: f64,
+    rto_ms: u64,
+    busy_until: f64,
+    last_arrival: u64,
+    sent_bytes: u64,
+    stall: Option<TcpStall>,
+}
+
+impl TcpShaper {
+    pub fn new(spec: LinkSpec, seed: u64, stall: Option<TcpStall>) -> TcpShaper {
+        let seed = (seed ^ 0x7c9a_51d3_0e2b_4f61) | 1;
+        let rtt = 2.0 * (spec.delay_ms as f64 + spec.jitter_ms as f64 / 2.0);
+        let link = f64::from(spec.bandwidth_kbps) / 8.0;
+        let mathis = if spec.loss_permille > 0 {
+            let p = f64::from(spec.loss_permille) / 1000.0;
+            TCP_MSS as f64 / rtt.max(1.0) * 1.22 / p.sqrt()
+        } else {
+            0.0
+        };
+        let rate = match (link > 0.0, mathis > 0.0) {
+            (true, true) => link.min(mathis),
+            (true, false) => link,
+            (false, true) => mathis,
+            (false, false) => 0.0,
+        };
+        TcpShaper {
+            spec,
+            rng: seed,
+            bursts: spec.bursts.map(|b| BurstSchedule::new(b, seed)),
+            rate,
+            rto_ms: TCP_MIN_RTO_MS.max(2 * rtt as u64),
+            busy_until: 0.0,
+            last_arrival: 0,
+            sent_bytes: 0,
+            stall,
+        }
+    }
+
+    /// The bytes per millisecond the stream is held to (0: no cap).
+    pub fn rate(&self) -> f64 {
+        self.rate
+    }
+
+    /// Whether the path is down at `t` (an outage or a burst).
+    fn down(&mut self, t: u64) -> bool {
+        if let Some((period, len)) = self.spec.outage {
+            if period > 0 && t % period < len {
+                return true;
+            }
+        }
+        self.bursts.as_mut().is_some_and(|b| b.active(t))
+    }
+
+    /// When a segment of `len` bytes handed to the stream at `now` arrives.
+    /// Calls come in stream order, with `now` not going backwards.
+    pub fn arrival(&mut self, now: u64, len: usize) -> u64 {
+        let mut sent = now as f64;
+        if self.rate > 0.0 {
+            let start = self.busy_until.max(sent);
+            self.busy_until = start + (len as u64 + TCP_HEADER) as f64 / self.rate;
+            sent = self.busy_until;
+        }
+        let mut sent = sent.ceil() as u64;
+        // Sent into an outage: it goes again a timeout after it ends.
+        if self.down(sent) {
+            while self.down(sent) {
+                sent += 10;
+            }
+            sent += self.rto_ms;
+            // Nothing behind it went out meanwhile.
+            self.busy_until = self.busy_until.max(sent as f64);
+        }
+        // Lost on the way: a timeout later, doubling while lost again.
+        let mut rto = self.rto_ms;
+        while (xorshift(&mut self.rng) % 1000) < u64::from(self.spec.loss_permille) {
+            sent += rto;
+            rto = (rto * 2).min(TCP_MAX_RTO_MS);
+        }
+        let jitter = if self.spec.jitter_ms > 0 {
+            xorshift(&mut self.rng) % (self.spec.jitter_ms + 1)
+        } else {
+            0
+        };
+        let mut arrival = (sent + self.spec.delay_ms + jitter).max(self.last_arrival);
+        let before = self.sent_bytes;
+        self.sent_bytes += len as u64;
+        if let Some(stall) = self.stall {
+            if before <= stall.after_bytes && stall.after_bytes < self.sent_bytes {
+                arrival += stall.length_ms;
+                self.busy_until = self.busy_until.max((sent + stall.length_ms) as f64);
+                self.stall = None;
+            }
+        }
+        self.last_arrival = arrival;
+        arrival
+    }
+}
+
+/// A TCP proxy that carries every connection made to it on to `target`
+/// over a simulated path ([`TcpShaper`], both directions). For tests and
+/// soaks; not used in play. Each accepted connection is relayed by its own
+/// threads until either end closes; dropping the proxy stops accepting.
+pub struct TcpLinkProxy {
+    addr: SocketAddr,
+    stop: Arc<AtomicBool>,
+}
+
+impl TcpLinkProxy {
+    /// Listens on `listen` (port 0: any) and relays to `target`. The first
+    /// connection's `target`-to-client direction gets `stall`.
+    pub fn spawn(
+        listen: SocketAddr,
+        target: SocketAddr,
+        spec: LinkSpec,
+        seed: u64,
+        stall: Option<TcpStall>,
+    ) -> io::Result<TcpLinkProxy> {
+        let listener = TcpListener::bind(listen)?;
+        listener.set_nonblocking(true)?;
+        let addr = listener.local_addr()?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopping = Arc::clone(&stop);
+        std::thread::Builder::new()
+            .name("tcp-link-proxy".to_owned())
+            .spawn(move || {
+                let mut stall = stall;
+                let mut n = 0u64;
+                while !stopping.load(Ordering::SeqCst) {
+                    match listener.accept() {
+                        Ok((client, _)) => {
+                            n += 1;
+                            let _ = client.set_nonblocking(false);
+                            let Ok(server) = TcpStream::connect(target) else {
+                                continue;
+                            };
+                            let _ = client.set_nodelay(true);
+                            let _ = server.set_nodelay(true);
+                            let seed = seed.wrapping_add(n.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+                            let down = TcpShaper::new(spec, seed, stall.take());
+                            let up = TcpShaper::new(spec, seed ^ 0x5555, None);
+                            let clones = client
+                                .try_clone()
+                                .and_then(|c| Ok((c, server.try_clone()?)));
+                            if let Ok((client2, server2)) = clones {
+                                tcp_pipe(server, client, down);
+                                tcp_pipe(client2, server2, up);
+                            }
+                        }
+                        Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                            std::thread::sleep(Duration::from_millis(5));
+                        }
+                        Err(_) => break,
+                    }
+                }
+            })?;
+        Ok(TcpLinkProxy { addr, stop })
+    }
+
+    /// Where to connect.
+    pub fn local_addr(&self) -> SocketAddr {
+        self.addr
+    }
+}
+
+impl Drop for TcpLinkProxy {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+    }
+}
+
+/// Relays `from` to `to` through `shaper`: a reader thread stamps each
+/// segment with its arrival time and a writer thread delivers it then.
+/// End of stream (or an error) on the reading side shuts the writing side
+/// down once what was read has been delivered.
+fn tcp_pipe(mut from: TcpStream, mut to: TcpStream, mut shaper: TcpShaper) {
+    let (tx, rx) = std::sync::mpsc::channel::<(Instant, Vec<u8>)>();
+    let epoch = Instant::now();
+    let _ = std::thread::Builder::new()
+        .name("tcp-link-read".to_owned())
+        .spawn(move || {
+            let mut buf = vec![0u8; 64 * 1024];
+            loop {
+                let n = match from.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => n,
+                };
+                let now = epoch.elapsed().as_millis() as u64;
+                for segment in buf[..n].chunks(TCP_MSS) {
+                    let at = epoch + Duration::from_millis(shaper.arrival(now, segment.len()));
+                    if tx.send((at, segment.to_vec())).is_err() {
+                        return;
+                    }
+                }
+            }
+        });
+    let _ = std::thread::Builder::new()
+        .name("tcp-link-write".to_owned())
+        .spawn(move || {
+            for (at, segment) in rx {
+                let now = Instant::now();
+                if at > now {
+                    std::thread::sleep(at - now);
+                }
+                if to.write_all(&segment).is_err() {
+                    break;
+                }
+            }
+            let _ = to.shutdown(Shutdown::Write);
+        });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -505,5 +768,122 @@ mod tests {
             kept
         };
         assert_eq!(survivors(false), survivors(true));
+    }
+
+    #[test]
+    fn tcp_on_a_clean_path_is_its_delay_in_order() {
+        let mut shaper = TcpShaper::new(LinkSpec::clean(40), 1, None);
+        assert_eq!(shaper.rate(), 0.0);
+        for t in 0..100 {
+            assert_eq!(shaper.arrival(t, TCP_MSS), t + 40);
+        }
+    }
+
+    #[test]
+    fn tcp_is_throttled_to_the_bandwidth() {
+        // 256 kbit/s is 32 bytes a millisecond: 100 full segments with
+        // their headers take 100 * 1488 / 32 = 4650 ms.
+        let spec = LinkSpec {
+            bandwidth_kbps: 256,
+            ..LinkSpec::clean(75)
+        };
+        let mut shaper = TcpShaper::new(spec, 1, None);
+        let last = (0..100).map(|_| shaper.arrival(0, TCP_MSS)).last().unwrap();
+        assert_eq!(last, 4650 + 75);
+    }
+
+    #[test]
+    fn tcp_turns_loss_into_late_in_order_segments() {
+        let spec = LinkSpec {
+            loss_permille: 40,
+            jitter_ms: 60,
+            ..LinkSpec::clean(75)
+        };
+        let mut shaper = TcpShaper::new(spec, 9, None);
+        // A round trip of 2 * (75 + 30) ms: a 420 ms timeout (two round
+        // trips).
+        assert_eq!(shaper.rto_ms, 420);
+        // Mathis at 4 % loss: 1448 / 210 * 1.22 / 0.2 bytes a ms.
+        assert!((shaper.rate() - 1448.0 / 210.0 * 6.1).abs() < 1e-9);
+        let arrivals: Vec<u64> = (0..2000).map(|t| shaper.arrival(t, 100)).collect();
+        assert!(arrivals.windows(2).all(|w| w[0] <= w[1]), "reordered");
+        // Some segments wait out a retransmission, and hold the ones
+        // behind them.
+        let late = arrivals
+            .iter()
+            .enumerate()
+            .filter(|&(t, &at)| at >= t as u64 + 75 + 420)
+            .count();
+        assert!(late > 40, "{late}");
+    }
+
+    #[test]
+    fn tcp_sent_into_a_burst_goes_again_after_it() {
+        let spec = LinkSpec {
+            bursts: Some(WIFI),
+            ..LinkSpec::clean(10)
+        };
+        let mut schedule = BurstSchedule::new(WIFI, (5 ^ 0x7c9a_51d3_0e2b_4f61) | 1);
+        let start = (0..).find(|&t| schedule.active(t)).unwrap();
+        let mut shaper = TcpShaper::new(spec, 5, None);
+        let at = shaper.arrival(start, 100);
+        assert!(
+            at >= start + WIFI.length_ms + TCP_MIN_RTO_MS + 10,
+            "{start} {at}"
+        );
+        assert_eq!(shaper.arrival(start - 1, 100), at, "in order");
+    }
+
+    #[test]
+    fn a_tcp_stall_holds_the_stream_once() {
+        let stall = TcpStall {
+            after_bytes: 5000,
+            length_ms: 20_000,
+        };
+        let mut shaper = TcpShaper::new(LinkSpec::clean(10), 1, Some(stall));
+        let arrivals: Vec<u64> = (0..10).map(|t| shaper.arrival(t, 1000)).collect();
+        assert_eq!(&arrivals[..5], &[10, 11, 12, 13, 14]);
+        // The segment holding byte 5000 and the ones behind it.
+        assert_eq!(arrivals[5], 20_015);
+        assert!(arrivals[5..].iter().all(|&at| at == 20_015));
+        assert_eq!(shaper.arrival(30_000, 1000), 30_010);
+    }
+
+    #[test]
+    fn the_tcp_proxy_delivers_every_byte_late() {
+        use std::io::{Read, Write};
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let target = server.local_addr().unwrap();
+        let data: Vec<u8> = (0..300_000u32).map(|i| (i * 7 % 251) as u8).collect();
+        let sent = data.clone();
+        let serving = std::thread::spawn(move || {
+            let (mut stream, _) = server.accept().unwrap();
+            let mut hello = [0u8; 5];
+            stream.read_exact(&mut hello).unwrap();
+            assert_eq!(&hello, b"hello");
+            stream.write_all(&sent).unwrap();
+        });
+        // 2400 kbit/s: 300 bytes a ms, so about a second for 300 kB.
+        let spec = LinkSpec {
+            bandwidth_kbps: 2400,
+            ..LinkSpec::clean(30)
+        };
+        let stall = TcpStall {
+            after_bytes: 100_000,
+            length_ms: 500,
+        };
+        let proxy =
+            TcpLinkProxy::spawn("127.0.0.1:0".parse().unwrap(), target, spec, 3, Some(stall))
+                .unwrap();
+        let started = Instant::now();
+        let mut client = TcpStream::connect(proxy.local_addr()).unwrap();
+        client.write_all(b"hello").unwrap();
+        let mut got = Vec::new();
+        client.read_to_end(&mut got).unwrap();
+        let took = started.elapsed();
+        serving.join().unwrap();
+        assert_eq!(got, data);
+        assert!(took >= Duration::from_millis(1500), "{took:?}");
+        assert!(took < Duration::from_secs(10), "{took:?}");
     }
 }

@@ -24,7 +24,8 @@ Usage:
   iron-dunes-tools lan-soak [--peers 2-8] [--computers <n>] [--frames <n>]
                            [--profile lan|vpn|bad|lossy|home-wifi] [--net retail|enhanced]
                            [--slow-peer <p>[:lan|vpn|bad]] [--kill <p>@<frame>] [--rejoin-after <s>]
-                           [--rejoin-replay | --rejoin-bad-snapshot]
+                           [--rejoin-replay | --rejoin-bad-snapshot] [--rejoin-hold <s>]
+                           [--rejoin-stall <s>[@<bytes>]]
                            [--hiccup <p>@<frame>:<ms>] [--display-fps <fps>|auto]
                            [--mod-dir <dir>] [--seed <n>] [--ip-base <n>] [--clock-scale <n>]
                            [--watchdog <s>] [--mesh | --force-mesh | --no-mesh] [--block <from>><to>[@<s>]]
@@ -72,7 +73,12 @@ another link both ways. --kill has that peer's process die before that
 frame and rejoin after --rejoin-after seconds (default 3), loading the
 survivor's snapshot; --rejoin-replay re-simulates from the survivor's command
 log instead, and --rejoin-bad-snapshot fails the snapshot's check so the
-rejoiner falls back to re-simulating. --hiccup freezes
+rejoiner falls back to re-simulating. The rejoin's TCP connection crosses
+the simulated link too (delayed, throttled, and stalled by its loss and
+dropouts); --rejoin-stall also stalls the first survivor's stream for that many
+seconds once that many bytes (default 1000000) are through, and
+--rejoin-hold has the caught-up rejoiner wait that long before it plays on
+(as a slow re-simulation does). --hiccup freezes
 that peer's client for that many milliseconds before that frame.
 --watchdog fails the soak when no peer's frame advances for that many seconds
 (default 30; 0 never).
@@ -598,6 +604,18 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     "--rejoin-replay" => soak.rejoin_snapshot = false,
                     "--rejoin-bad-snapshot" => soak.rejoin_bad_snapshot = true,
+                    "--rejoin-stall" => {
+                        let value = rest.next().ok_or(USAGE)?;
+                        let (secs, bytes) = value.split_once('@').unwrap_or((value, "1000000"));
+                        soak.rejoin_tcp_stall = Some(iron_dunes_net::link_sim::TcpStall {
+                            after_bytes: bytes.parse()?,
+                            length_ms: (secs.parse::<f64>()? * 1000.0) as u64,
+                        });
+                    }
+                    "--rejoin-hold" => {
+                        soak.rejoin_hold =
+                            std::time::Duration::from_secs_f64(rest.next().ok_or(USAGE)?.parse()?)
+                    }
                     "--rejoin-after" => {
                         soak.rejoin_after =
                             std::time::Duration::from_secs_f64(rest.next().ok_or(USAGE)?.parse()?)

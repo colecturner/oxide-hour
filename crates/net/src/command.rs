@@ -298,6 +298,11 @@ impl CommandIdGenerator {
         Self { command_id: 64000 }
     }
 
+    /// The last ID handed out.
+    pub fn last_id(&self) -> u16 {
+        self.command_id
+    }
+
     /// `GenerateNextCommandID`.
     pub fn next_id(&mut self) -> u16 {
         self.command_id = self.command_id.wrapping_add(1);

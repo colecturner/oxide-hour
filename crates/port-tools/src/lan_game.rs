@@ -91,7 +91,7 @@
 //! sends through the network like any order.
 
 use std::io;
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, SocketAddr};
 use std::time::{Duration, Instant};
 
 use iron_dunes_formats::game_info::{GameInfo, GameSlot, SlotState, MAX_SLOTS, NET_CRC_INTERVAL};
@@ -108,7 +108,7 @@ use iron_dunes_net::command::{GameMessage as NetMessage, NetLocalStatus};
 use iron_dunes_net::connection_manager::NetEvent;
 use iron_dunes_net::frame_metrics::NetworkTiming;
 use iron_dunes_net::lan::api::LanGameStart;
-use iron_dunes_net::link_sim::{link_filter_by_source, LinkSpec};
+use iron_dunes_net::link_sim::{link_filter_by_source, LinkSpec, TcpLinkProxy, TcpStall};
 use iron_dunes_net::network::{
     is_transfer_command, Network, MSG_CLEAR_GAME_DATA, MSG_FRAME_TICK, MSG_LOGIC_CRC,
 };
@@ -199,6 +199,13 @@ pub struct LanGameOptions {
     /// A test knob: a rejoiner's check of the survivor's snapshot fails
     /// (as a CRC mismatch), so it falls back to re-simulating.
     pub rejoin_bad_snapshot: bool,
+    /// A test knob: a rejoiner that has caught up waits this long before it
+    /// enters lockstep, as a slow re-simulation would keep the survivors
+    /// frozen.
+    pub rejoin_hold: Duration,
+    /// A test knob: the rejoin connection to the first survivor asked
+    /// stalls once ([`TcpStall`]; it needs [`LanGameOptions::link`]).
+    pub rejoin_tcp_stall: Option<TcpStall>,
 }
 
 impl Default for LanGameOptions {
@@ -219,6 +226,8 @@ impl Default for LanGameOptions {
             block: None,
             rejoin_snapshot: true,
             rejoin_bad_snapshot: false,
+            rejoin_hold: Duration::ZERO,
+            rejoin_tcp_stall: None,
         }
     }
 }
@@ -575,14 +584,27 @@ where
 /// takes the survivor for gone and asks the next one.
 pub const SNAPSHOT_STALL: Duration = Duration::from_secs(20);
 
+/// A cautious rate for re-simulating from the log, frames a second (an
+/// idle machine does several thousand, a loaded one about 450): a
+/// snapshot whose transfer would take longer than re-simulating at this
+/// rate is given up for the log ([`SNAPSHOT_JUDGED_AFTER`] into it). Over a
+/// slow link (256 kbit/s moves 5 MB in nearly three minutes, during which
+/// every survivor is held) that is the sooner way back.
+pub const REJOIN_REPLAY_FPS: f64 = 500.0;
+
+/// How long a snapshot transfer runs before its rate is judged.
+pub const SNAPSHOT_JUDGED_AFTER: Duration = Duration::from_secs(2);
+
 /// Rejoins the running game `start` describes (the same `LanGameStart` the
 /// dead process had: game, slot, seed): asks each other human's game
 /// address in turn for the game, then plays on as [`run_lan_game_with`]
 /// does. With [`LanGameOptions::rejoin_snapshot`] the survivor sends a
 /// snapshot of its logic at the frozen frame, which is loaded and proved by
 /// its CRC; otherwise, or when the snapshot fails a check, every frame up to
-/// the frozen one is re-simulated from the survivor's command log. A
-/// survivor that drops while it sends is given up for the next. Either
+/// the frozen one is re-simulated from the survivor's command log, as it
+/// is when the transfer would take longer than that
+/// ([`REJOIN_REPLAY_FPS`]). A survivor that drops while it sends is given
+/// up for the next (twice round the survivors). Either
 /// way `on_frame` is first called at the frozen frame, and that call's
 /// events include `NetEvent::RejoinedGame`.
 pub fn rejoin_lan_game_with<F>(
@@ -602,24 +624,76 @@ where
         snapshot: options.rejoin_snapshot,
     };
     let mut last_error = io::Error::new(io::ErrorKind::NotFound, "no other player to rejoin");
-    for (slot, entry) in start.game.slots.iter().enumerate() {
-        if slot as i32 == start.local_slot || !entry.is_human() {
-            continue;
-        }
+    let mut stall = options.rejoin_tcp_stall;
+    // Twice round: with two humans there is no next survivor to ask after a
+    // transfer that stalled, and the one we asked still holds the game.
+    let survivors = start
+        .game
+        .slots
+        .iter()
+        .enumerate()
+        .filter(|&(slot, entry)| slot as i32 != start.local_slot && entry.is_human());
+    for (slot, entry) in survivors.clone().chain(survivors) {
         let asked = Instant::now();
-        let attempt = RejoinClient::connect(entry.ip, entry.port, Duration::from_secs(3)).and_then(
-            |mut client| {
+        // Soaks: the rejoin's TCP crosses the simulated link as the game's
+        // UDP does (`link_sim::TcpShaper`), through a proxy of our own.
+        let proxy = match options.link {
+            Some(spec) => {
+                let spec = match options.slow_peer {
+                    Some((addr, slow)) if addr == start.local_ip || addr == entry.ip => slow,
+                    _ => spec,
+                };
+                let listen = SocketAddr::from((Ipv4Addr::from(start.local_ip), 0));
+                let target = SocketAddr::from((Ipv4Addr::from(entry.ip), entry.port));
+                let seed = 0x7cb0_0000 + slot as u64 + (options.link_seed << 8);
+                Some(TcpLinkProxy::spawn(
+                    listen,
+                    target,
+                    spec,
+                    seed,
+                    stall.take(),
+                )?)
+            }
+            None => None,
+        };
+        let (ip, port) = match proxy.as_ref().map(TcpLinkProxy::local_addr) {
+            Some(SocketAddr::V4(addr)) => (u32::from(*addr.ip()), addr.port()),
+            _ => (entry.ip, entry.port),
+        };
+        let attempt =
+            RejoinClient::connect(ip, port, Duration::from_secs(3)).and_then(|mut client| {
                 let answer = client.request(request, Duration::from_secs(60))?;
                 Ok((client, answer))
-            },
-        );
+            });
         match attempt {
             Ok((mut client, Ok(accept))) => {
                 let mut fallback = None;
                 let snapshot = match accept.snapshot {
                     Some(offer) => {
-                        match client.receive_snapshot(offer, SNAPSHOT_STALL, |_, _| {}) {
-                            Ok(bytes) => Some((offer, bytes)),
+                        // A slow link: re-simulating would be sooner.
+                        let receiving = Instant::now();
+                        let replay = accept.point.frame as f64 / REJOIN_REPLAY_FPS;
+                        let mut projected = 0.0;
+                        let received =
+                            client.receive_snapshot_unless(offer, SNAPSHOT_STALL, |done, total| {
+                                let elapsed = receiving.elapsed();
+                                if elapsed < SNAPSHOT_JUDGED_AFTER || done == 0 {
+                                    return true;
+                                }
+                                let per_chunk = elapsed.as_secs_f64() / f64::from(done);
+                                projected = per_chunk * f64::from(total - done);
+                                projected <= replay
+                            });
+                        match received {
+                            Ok(Some(bytes)) => Some((offer, bytes)),
+                            Ok(None) => {
+                                fallback = Some(format!(
+                                    "snapshot transfer: {projected:.0} s more, re-simulating \
+                                     {} frames is sooner",
+                                    accept.point.frame
+                                ));
+                                None
+                            }
                             // Bad bytes from a survivor that holds the game
                             // for us: re-simulate with its log.
                             Err(error) if error.kind() == io::ErrorKind::InvalidData => {
@@ -715,6 +789,26 @@ struct Serving {
     session: u32,
     slot: u32,
 }
+
+/// The survivor's side of the rejoins: the one being served, and a request
+/// held until its point settles.
+#[derive(Default)]
+struct RejoinService {
+    serving: Option<Serving>,
+    held: Option<HeldRequest>,
+}
+
+/// A rejoin request held until its point is settled
+/// (`Network::rejoin_pending`).
+struct HeldRequest {
+    session: u32,
+    request: RejoinRequest,
+    since: Instant,
+}
+
+/// How long a survivor holds a rejoin request whose point is not settled
+/// before it refuses it. The rejoiner waits 60 s for the answer.
+const REJOIN_SETTLE_LIMIT: Duration = Duration::from_secs(45);
 
 fn run_lan_game_inner<F>(
     paths: &InstallPaths,
@@ -814,7 +908,7 @@ where
             ..RecoveryConfig::default()
         },
     );
-    let mut serving: Option<Serving> = None;
+    let mut service = RejoinService::default();
     // (crc frame, execution frame) of every logic CRC we sent.
     let mut crc_sends: Vec<(u32, u32)> = Vec::new();
     let mut stream_crc_frame: Option<u32> = None;
@@ -1005,6 +1099,7 @@ where
                 .is_some_and(|c| started.ctx.frame >= c.accept.point.frame)
             {
                 let mut c = catch_up.take().expect("checked");
+                std::thread::sleep(options.rejoin_hold);
                 network.resume_at(c.accept.point);
                 for (frame, message) in c.pending_crcs.drain(..) {
                     network.send_at_frame(&message, frame);
@@ -1175,7 +1270,7 @@ where
                 serve_rejoin(
                     server,
                     &mut network,
-                    &mut serving,
+                    &mut service,
                     RejoinState {
                         next_frame: logic_frame,
                         seed,
@@ -1703,13 +1798,26 @@ struct RejoinState<'a> {
 fn serve_rejoin(
     server: &mut RejoinServer,
     network: &mut Network,
-    serving: &mut Option<Serving>,
+    service: &mut RejoinService,
     state: RejoinState<'_>,
     capture: &mut dyn FnMut(u32) -> (Vec<u8>, u32),
     served: &mut Vec<(u32, u32, u32, Duration)>,
     events: &mut Vec<LanGameEvent>,
 ) {
-    for event in server.poll() {
+    let RejoinService { serving, held } = service;
+    let mut events_in = server.poll();
+    // A held request goes first, until its point settles.
+    if let Some(h) = held.take() {
+        events_in.insert(
+            0,
+            RejoinServerEvent::Request {
+                session: h.session,
+                request: h.request,
+            },
+        );
+        *held = Some(h);
+    }
+    for event in events_in {
         match event {
             RejoinServerEvent::Request { session, request } => {
                 let slot = usize::from(request.slot);
@@ -1718,17 +1826,42 @@ fn serve_rejoin(
                 } else if (request.exe_crc, request.ini_crc) != state.options.build_checksums {
                     Some(RejoinDeny::CrcMismatch)
                 } else if serving.is_some()
+                    || held.as_ref().is_some_and(|h| h.session != session)
                     || slot >= MAX_SLOTS
                     || !state.game.slots[slot].is_human()
+                    || !network.can_begin_rejoin(slot as u32)
                 {
                     Some(RejoinDeny::BadSlot)
                 } else {
                     None
                 };
                 if let Some(reason) = deny {
+                    if held.as_ref().is_some_and(|h| h.session == session) {
+                        *held = None;
+                    }
                     let _ = server.deny(session, reason);
                     continue;
                 }
+                // Not in retail: hold the request until no survivor can
+                // have run the frame with the dead process's commands.
+                if network.rejoin_pending(slot as u32, state.next_frame) {
+                    let since = held
+                        .as_ref()
+                        .filter(|h| h.session == session)
+                        .map_or_else(Instant::now, |h| h.since);
+                    if since.elapsed() >= REJOIN_SETTLE_LIMIT {
+                        *held = None;
+                        let _ = server.deny(session, RejoinDeny::BadSlot);
+                    } else {
+                        *held = Some(HeldRequest {
+                            session,
+                            request,
+                            since,
+                        });
+                    }
+                    continue;
+                }
+                *held = None;
                 let Some(point) = network.begin_rejoin(slot as u32, state.next_frame) else {
                     let _ = server.deny(session, RejoinDeny::BadSlot);
                     continue;
@@ -1800,6 +1933,9 @@ fn serve_rejoin(
                 }
             }
             RejoinServerEvent::Closed { session } => {
+                if held.as_ref().is_some_and(|h| h.session == session) {
+                    *held = None;
+                }
                 if let Some(s) = serving.take_if(|s| s.session == session) {
                     network.cancel_rejoin();
                     events.push(LanGameEvent::Net(NetEvent::RejoinFailed { slot: s.slot }));
@@ -2030,6 +2166,8 @@ impl Default for SelfTestOptions {
                 block: None,
                 rejoin_snapshot: true,
                 rejoin_bad_snapshot: false,
+                rejoin_hold: Duration::ZERO,
+                rejoin_tcp_stall: None,
             },
         }
     }

@@ -248,6 +248,9 @@ pub struct ConnectionCore {
     /// ([`crate::rejoin`]); the disconnect manager keeps them from timing
     /// out while they catch up.
     rejoining: u8,
+    /// Port addition: a rejoined process's first frame
+    /// ([`ConnectionCore::set_rejoined_from`]); 0 otherwise.
+    rejoined_from: u32,
     /// Port addition ([`ConnectionCore::announce_rejoined_router`]): a
     /// rejoined packet router's next announcement time and the time it
     /// stops announcing.
@@ -354,6 +357,7 @@ impl ConnectionCore {
             waiting_for: None,
             profile: NetProfile::Retail,
             rejoining: 0,
+            rejoined_from: 0,
             router_announce: None,
             side_incoming: Vec::new(),
             deferred_leave: [None; MAX_SLOTS],
@@ -534,6 +538,18 @@ impl ConnectionCore {
         }
     }
 
+    /// Rejoin, rejoiner side: our first live frame. We never had the
+    /// commands of the frames before it (we re-simulated them from a log,
+    /// or loaded a snapshot of their result), so a player behind who asks
+    /// us for them (`FrameResendRequest`, or the disconnect screen's frame
+    /// exchange, [`ConnectionCore::send_frame_data_to_player`]) must not
+    /// get our empty frame data as if it were the game's: it would execute
+    /// those frames without the commands and desync. The survivors, who
+    /// have them, answer instead.
+    pub fn set_rejoined_from(&mut self, frame: u32) {
+        self.rejoined_from = frame;
+    }
+
     /// Rejoin, rejoiner side: every slot's frame data back to its initial
     /// state (announced counts unknown), so nothing from the start-up
     /// `zeroFrames` lands on a live frame.
@@ -594,6 +610,11 @@ impl ConnectionCore {
 
     fn next_id(&mut self) -> u16 {
         self.ids.next_id()
+    }
+
+    /// The last command ID we handed out.
+    pub fn last_command_id(&self) -> u16 {
+        self.ids.last_id()
     }
 
     /// A message from the local player with a fresh ID when its type
@@ -2234,8 +2255,11 @@ impl ConnectionCore {
     /// `sendSingleFrameToPlayer`: other players' commands and counts for
     /// one frame. The age check is unsigned, so before frame
     /// `FRAMES_TO_KEEP` it wraps and nothing is sent, as in retail.
+    ///
+    /// Port addition: a rejoined process sends nothing for the frames
+    /// before its rejoin point ([`ConnectionCore::set_rejoined_from`]).
     pub fn send_single_frame_to_player(&mut self, player_id: u32, frame: u32) {
-        if self.logic_frame.wrapping_sub(FRAMES_TO_KEEP) > frame {
+        if self.logic_frame.wrapping_sub(FRAMES_TO_KEEP) > frame || frame < self.rejoined_from {
             return;
         }
         let relay = bit(player_id);
@@ -2965,6 +2989,33 @@ impl ConnectionManager {
         &self.core
     }
 
+    /// Rejoin, survivor side ([`crate::rejoin`]): whether `next_frame` can
+    /// be the rejoin point of dead `slot`. Not in retail. The rejoiner
+    /// replaces everything the dead process sent for that frame and later,
+    /// so no survivor may hold, and later run, any of those frames with
+    /// what the dead process sent. When the dead process sent through the
+    /// packet router, every other survivor has at most what the router
+    /// relayed; so with us as that router, the point is settled once we
+    /// hold no command count of `slot` for `next_frame` (we are stuck on
+    /// the dead process, not on someone else while its later frames are in;
+    /// a loaded machine or a lossy link makes that common). A dead packet
+    /// router, or the mesh, sent to each player directly, and the others
+    /// cannot run on without the router's relays anyway: that point is
+    /// taken as it is (see the rejoin note in `docs/COMPATIBILITY.md`).
+    pub fn rejoin_point_settled(&self, slot: u32, next_frame: u32) -> bool {
+        let core = &self.core;
+        // The dead process routed (now, or as the first router: the
+        // others may have moved on to the next one).
+        let routed = slot == core.packet_router_slot || slot == core.packet_router_fallback[0];
+        if core.mesh || routed || core.local_slot != core.packet_router_slot {
+            return true;
+        }
+        core.frame_data
+            .get(slot as usize)
+            .and_then(Option::as_ref)
+            .is_some_and(|data| data.frame_command_count(next_frame) == u32::MAX)
+    }
+
     /// A diagnostic: each slot's queued (unacked) command count, `None`
     /// without a connection, and the relayed-commands list's length.
     pub fn queue_lengths(&self) -> ([Option<usize>; MAX_SLOTS], usize) {
@@ -3003,6 +3054,37 @@ impl ConnectionManager {
                 .join(", ");
         }
         out
+    }
+
+    /// A diagnostic: each slot's frame data for `frame`, as
+    /// `slot:announced/received [type/id ...]` (`?` when not announced).
+    pub fn frame_status(&self, frame: u32) -> String {
+        let mut out = Vec::new();
+        for (slot, data) in self.core.frame_data.iter().enumerate() {
+            let Some(data) = data else {
+                continue;
+            };
+            let count = data.frame_command_count(frame);
+            let commands: Vec<String> = data
+                .frame_command_list(frame)
+                .map(|list| {
+                    list.iter()
+                        .map(|n| format!("{:?}/{}", n.command.command_type(), n.command.id))
+                        .collect()
+                })
+                .unwrap_or_default();
+            out.push(format!(
+                "{slot}:{}/{} [{}]",
+                if count == u32::MAX {
+                    "?".to_owned()
+                } else {
+                    count.to_string()
+                },
+                data.command_count(frame),
+                commands.join(" ")
+            ));
+        }
+        out.join(", ")
     }
 
     /// Mutable access to the shared state.
@@ -4163,6 +4245,37 @@ mod tests {
                 assert_eq!(queued(&sender, 1), 0);
             }
         }
+    }
+
+    #[test]
+    fn a_rejoiner_never_serves_frames_from_before_its_rejoin_point() {
+        // Slot 1 rejoined at frame 200 and is now at 210; slot 2, behind at
+        // frame 190, asks for the frames it lacks (a resend request, or
+        // the disconnect screen's frame exchange).
+        let mut rejoiner = ConnectionManager::new(NetworkTiming::RETAIL);
+        rejoiner.core.parse_user_list(&game_info(&[0, 1, 2]), 1);
+        rejoiner.core.set_profile(NetProfile::Enhanced);
+        rejoiner.core.reinit_frame_data();
+        rejoiner.core.set_rejoined_from(200);
+        rejoiner.core.logic_frame = 210;
+        let queued = |cm: &ConnectionManager| -> Vec<u32> {
+            cm.core.connections[2]
+                .as_ref()
+                .unwrap()
+                .queue()
+                .iter()
+                .map(|node| node.command.execution_frame)
+                .collect()
+        };
+        rejoiner.core.send_frame_data_to_player(2, 190);
+        let frames = queued(&rejoiner);
+        // Frame infos for slots 0 and 1 of frames 200..210 only: frames
+        // 190..199 would go out as empty, and slot 2 would run them so.
+        assert_eq!(frames.len(), 2 * 10, "{frames:?}");
+        assert!(
+            frames.iter().all(|&f| (200..210).contains(&f)),
+            "{frames:?}"
+        );
     }
 
     #[test]
