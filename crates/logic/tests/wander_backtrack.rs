@@ -247,3 +247,46 @@ fn a_junction_can_choose_the_link_back_to_the_waypoint_just_left() {
         "the forward link to wp2 is chosen over some seeds: {choices:?}"
     );
 }
+
+#[test]
+fn a_wander_that_moves_on_after_a_temporary_move_keeps_moving() {
+    // A temporary `AI_MOVE_TO` that ends calls `friend_endingMove`, and the
+    // wander's next leg calls `computePath`, whose `friend_startingMove`
+    // clears the completed move again: the unit keeps following its old
+    // path that frame while the new one is queued, rather than
+    // `AIUpdateInterface::update` destroying it (`ea-AIStates.cpp:1606-1615`,
+    // `ea-AIUpdate.cpp:1042-1066`; retail MD_USA04's panicking terrorists at
+    // frame 20212).
+    let waypoints = [
+        waypoint(1, [160.0, 200.0, 0.0], vec![1]),
+        waypoint(2, [220.0, 200.0, 0.0], vec![0]),
+    ];
+    with_game(7, &waypoints, |list, ctx| {
+        let unit = wandering_unit(list, ctx, [100.0, 200.0, 0.0], 0);
+        update_objects(list, ctx).unwrap();
+        let module = ai_module(list, unit);
+        // Not idle, so an AI move to the waypoint is a temporary state.
+        iron_dunes_logic::ai::moving::ai_move_to_position(
+            list,
+            ctx,
+            unit,
+            module,
+            [150.0, 200.0, 0.0],
+            CommandSource::Ai,
+        )
+        .unwrap();
+        let mut moved_on = false;
+        for _ in 0..600 {
+            let before = list.objects[unit].position;
+            update_objects(list, ctx).unwrap();
+            let (at, _) = wander_state(list, unit).expect("a wander state");
+            if at != 0 {
+                moved_on = true;
+                let after = list.objects[unit].position;
+                assert_ne!(before, after, "the unit moves on its old path");
+                break;
+            }
+        }
+        assert!(moved_on, "the wander moves on to the next waypoint");
+    });
+}

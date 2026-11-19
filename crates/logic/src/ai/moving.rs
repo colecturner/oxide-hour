@@ -1407,7 +1407,7 @@ fn update_moving_conditions(list: &mut ObjectList, object: usize, module: usize)
 }
 
 /// `AIUpdateInterface::friend_startingMove`.
-fn starting_move(ai: &mut crate::module::AiState) {
+pub(super) fn starting_move(ai: &mut crate::module::AiState) {
     ai.movement_complete = false;
     ai.is_moving = true;
     ai.blocked_frames = 0;

@@ -1027,8 +1027,11 @@ fn a_scripted_move_interrupts_a_chinook_evacuation_run() {
 
 #[test]
 fn a_scripted_move_interrupts_a_chinook_heading_off_the_map() {
-    // `ChinookHeadOffMapState` does not lock the machine either: its
-    // `onExit` clears `RIDER8` and the command takes over.
+    // `ChinookHeadOffMapState` does not lock the machine either, and the
+    // command takes over. Its `onExit()` takes no `StateExitType`, so the
+    // clear never runs it and `RIDER8` stays set, which keeps the new move
+    // from adjusting its destination (retail MD_USA02's IDLE_ALL_UNITS stops
+    // the Chinooks parked off the map where they are).
     let waypoints = vec![
         waypoint(1, b"Start", -50.0, 100.0),
         waypoint(2, b"Rally", 300.0, 100.0),
@@ -1068,7 +1071,7 @@ fn a_scripted_move_interrupts_a_chinook_heading_off_the_map() {
             )
             .unwrap();
             assert!(matches!(state_of(list, chinook), AiStateId::MoveTo(_)));
-            assert_eq!(list.objects[chinook].status & rider8, 0);
+            assert_eq!(list.objects[chinook].status & rider8, rider8);
             for _ in 0..120 {
                 frame(list, ctx);
             }

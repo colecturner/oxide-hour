@@ -360,31 +360,21 @@ pub(super) fn enter_chinook_head_off_map(
 /// machine. The locking `AIMoveAndEvacuateState`/`AIMoveAndDeleteState` are
 /// other transports' and are not touched.
 pub(super) fn end_chinook_leg_for_command(list: &mut ObjectList, object: usize, module: usize) {
-    enum Leg {
-        Evac,
-        HeadOff,
-    }
-    let leg = match super::ai(list, object, module)
-        .machine
-        .as_ref()
-        .map(|m| &m.state)
-    {
-        Some(AiStateId::MoveAndEvacuate(_)) => Some(Leg::Evac),
-        Some(AiStateId::MoveAndDelete(_)) => Some(Leg::HeadOff),
-        _ => None,
-    };
-    let Some(leg) = leg else {
+    if !matches!(
+        super::ai(list, object, module)
+            .machine
+            .as_ref()
+            .map(|m| &m.state),
+        Some(AiStateId::MoveAndEvacuate(_) | AiStateId::MoveAndDelete(_))
+    ) {
         return;
-    };
-    if matches!(leg, Leg::HeadOff) {
-        list.objects[object].status &= !OBJECT_STATUS_RIDER8;
     }
+    // `ChinookHeadOffMapState::onExit()` takes no `StateExitType`, so it
+    // does not override `State::onExit` and the clear never runs it: the
+    // head-off leg's `RIDER8` (which keeps the next move from adjusting its
+    // destination) and its locomotor's leave to stand off the map stay
+    // (`ea-ChinookAIUpdate.cpp:185-189`, `ea-StateMachine.h:153`).
     let state = ai_mut(list, object, module);
-    if matches!(leg, Leg::HeadOff) {
-        if let Some(current) = state.current_locomotor {
-            state.locomotor_set.locomotors[current].flags &= !ALLOW_INVALID_POSITION;
-        }
-    }
     // `AIInternalMoveToState::onExit` ends either leg's move.
     ending_move(state);
     let m = state.machine.as_mut().expect("a machine");

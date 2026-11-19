@@ -256,7 +256,12 @@ pub(super) fn update_wander(
     state.move_to.adjusts_destination = adjusts;
     state.move_to.waiting_for_path = true;
     let adjusts = get_adjusts_destination(list, object, module, adjusts);
-    request_path(list, ctx, object, module, goal, adjusts)
+    // `AIInternalMoveToState::computePath`: the request, then
+    // `friend_startingMove`, so a move a temporary state's exit just ended
+    // is no longer complete and the unit keeps its path until the new one.
+    request_path(list, ctx, object, module, goal, adjusts)?;
+    super::moving::starting_move(ai_mut(list, object, module));
+    Ok(())
 }
 
 /// `aiWanderInPlace`, through `aiDoCommand`, then `privateWanderInPlace` and
