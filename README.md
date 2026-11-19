@@ -259,6 +259,10 @@ exits.
 against one computer player on a stock map, with the same environment
 variables as above. `play --list-maps` prints every stock map and marks the
 recommended 1v1 ones.
+The program run with no command at all (a double-click in a file manager or
+Explorer) is `play`. A crash writes a report to `crashes/` in the
+configuration directory and prints its path; [docs/TESTING.md](docs/TESTING.md)
+is the checklist for playtesters.
 `play` with no arguments opens a setup screen first, where the map, the
 sides and the difficulty are chosen. It starts from retail's skirmish
 defaults (Random armies, an Easy computer, the other slots open and the
@@ -558,8 +562,11 @@ viewer with the pack appended, plus `SHA256SUMS`. (`iron-dunes-linux` and
 version and the commit, and the programs print it for `--version`. The
 builds are reproducible. `--no-pack` builds the asset-free programs that may
 be shared: with no `IRON_DUNES_INSTALL` they find an owned installation in
-the Steam libraries or, on Windows, the retail registry key
-(`IRON_DUNES_NO_DISCOVERY=1` turns this off). See [RELEASING.md](RELEASING.md). A pack of a mod also holds the stock game
+the Steam libraries, on Windows the retail registry key, or the retail
+installer's default folder (also in Wine and Lutris prefixes on Linux),
+and when they find none the window says where they looked
+(`IRON_DUNES_NO_DISCOVERY=1` turns this off). `play` warns on the console
+when the stock game's data is not 1.04's (its INI CRC checkpoints). See [RELEASING.md](RELEASING.md). A pack of a mod also holds the stock game
 as a second view (sharing every payload, so it costs only the archives the mod
 replaces; `IRON_DUNES_PROFILE=packstock:<file>` mounts it). Packs
 written before the stock view existed are rebuilt to offer it.

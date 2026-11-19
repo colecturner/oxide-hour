@@ -8,6 +8,14 @@
 //!    Zero Hour`. The Steam layout's Generals files sit in its `ZH_Generals`.
 //! 2. On Windows, the registry's `InstallPath` that the retail (EA) installer
 //!    writes for Zero Hour, and for Generals as the base game.
+//! 3. The retail installer's default folders (`EA Games/Command & Conquer
+//!    Generals Zero Hour` under Program Files), on Windows and in the usual
+//!    Wine and Lutris prefixes on Linux.
+//!
+//! Every place looked in is remembered ([`searched`]), so a failed search
+//! says where it looked, on the console and in the window
+//! ([`missing_game_lines`]). The game (`play`) also checks the stock
+//! game's data against retail Zero Hour 1.04's ([`version_warning`]).
 //!
 //! A directory counts as Zero Hour when it holds `INIZH.big`, and as
 //! Generals when it holds `INI.big` (any case). `IRON_DUNES_NO_DISCOVERY`
@@ -15,6 +23,75 @@
 //! tests and tools never search, so they keep reading only the environment.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+
+/// What the startup search looked at, for the message when it fails.
+static SEARCHED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Set when the startup search ran and found nothing.
+static NOT_FOUND: AtomicBool = AtomicBool::new(false);
+
+fn note_searched(place: String) {
+    if let Ok(mut list) = SEARCHED.lock() {
+        if !list.contains(&place) {
+            list.push(place);
+        }
+    }
+}
+
+/// The places the search looked in, in order.
+pub fn searched() -> Vec<String> {
+    SEARCHED.lock().map(|l| l.clone()).unwrap_or_default()
+}
+
+/// Whether the startup search ran and found no installation.
+pub fn search_failed() -> bool {
+    NOT_FOUND.load(Ordering::Relaxed)
+}
+
+/// What the window shows when the game's files cannot be read: why, and
+/// what to do, a line an entry.
+pub fn missing_game_lines() -> Vec<String> {
+    missing_game_lines_for(
+        search_failed(),
+        &searched(),
+        std::env::var_os("IRON_DUNES_INSTALL").map(PathBuf::from),
+    )
+}
+
+/// [`missing_game_lines`] for a search outcome and the named install.
+pub fn missing_game_lines_for(
+    not_found: bool,
+    places: &[String],
+    install: Option<PathBuf>,
+) -> Vec<String> {
+    let mut lines = Vec::new();
+    if not_found {
+        lines.push("ZERO HOUR 1.04 WAS NOT FOUND".to_owned());
+        lines.push(String::new());
+        lines.push("Iron Dunes plays from your own copy of the game.".to_owned());
+        lines.push("Install Command & Conquer Generals Zero Hour (Steam, or the".to_owned());
+        lines.push("retail or EA release patched to 1.04), or set IRON_DUNES_INSTALL".to_owned());
+        lines.push("to the folder that holds INIZH.big, then start again.".to_owned());
+        if !places.is_empty() {
+            lines.push(String::new());
+            lines.push("Looked in:".to_owned());
+            lines.extend(places.iter().take(12).map(|p| format!("  {p}")));
+        }
+    } else {
+        lines.push("THE GAME'S MENU FILES COULD NOT BE READ".to_owned());
+        lines.push(String::new());
+        match install {
+            Some(dir) => {
+                lines.push(format!("IRON_DUNES_INSTALL is {}.", dir.display()));
+                lines.push("Check that it is Zero Hour's folder (it holds INIZH.big).".to_owned());
+            }
+            None => lines.push("Set IRON_DUNES_INSTALL to Zero Hour's folder.".to_owned()),
+        }
+    }
+    lines
+}
 
 /// Steam's folder name for the game.
 const STEAM_DIR: &str = "Command & Conquer Generals - Zero Hour";
@@ -112,6 +189,7 @@ pub fn steam_libraries(roots: &[PathBuf]) -> Vec<PathBuf> {
 pub fn find_in_steam(libraries: &[PathBuf]) -> Option<Found> {
     libraries.iter().find_map(|library| {
         let game = library.join("steamapps").join("common").join(STEAM_DIR);
+        note_searched(game.display().to_string());
         is_zero_hour(&game).then(|| {
             let base = game.join("ZH_Generals");
             Found {
@@ -198,16 +276,129 @@ fn find_in_registry() -> Option<Found> {
     })
 }
 
+/// The retail installer's folder names under its `EA Games` directory.
+const RETAIL_ZH_DIR: &str = "Command & Conquer Generals Zero Hour";
+const RETAIL_GENERALS_DIR: &str = "Command & Conquer Generals";
+
+/// The Program Files directories that may hold the retail installer's
+/// `EA Games`: Windows' own, and on Linux those of `WINEPREFIX`, `~/.wine`
+/// and Lutris's prefixes under `~/Games`.
+fn program_files_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    #[cfg(windows)]
+    for var in ["ProgramFiles(x86)", "ProgramFiles"] {
+        if let Some(dir) = std::env::var_os(var) {
+            dirs.push(PathBuf::from(dir));
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let mut prefixes = Vec::new();
+        if let Some(prefix) = std::env::var_os("WINEPREFIX").filter(|p| !p.is_empty()) {
+            prefixes.push(PathBuf::from(prefix));
+        }
+        if let Some(home) = std::env::var_os("HOME") {
+            let home = PathBuf::from(home);
+            prefixes.push(home.join(".wine"));
+            if let Ok(games) = std::fs::read_dir(home.join("Games")) {
+                let mut found: Vec<PathBuf> = games
+                    .flatten()
+                    .map(|e| e.path())
+                    .filter(|p| p.join("drive_c").is_dir())
+                    .collect();
+                found.sort();
+                prefixes.extend(found);
+            }
+        }
+        for prefix in prefixes {
+            for pf in ["Program Files (x86)", "Program Files"] {
+                dirs.push(prefix.join("drive_c").join(pf));
+            }
+        }
+    }
+    dirs
+}
+
+/// Zero Hour in the retail installer's default folder under the first of
+/// `program_files` that has it, with Generals beside it as the base game.
+pub fn find_in_default_folders(program_files: &[PathBuf]) -> Option<Found> {
+    program_files.iter().find_map(|pf| {
+        let ea = pf.join("EA Games");
+        let game = ea.join(RETAIL_ZH_DIR);
+        note_searched(game.display().to_string());
+        is_zero_hour(&game).then(|| {
+            let base = ea.join(RETAIL_GENERALS_DIR);
+            Found {
+                base: is_generals(&base).then_some(base),
+                via: format!("the retail installer's folder in {}", pf.display()),
+                game,
+            }
+        })
+    })
+}
+
 /// Search every place this platform keeps the game.
 pub fn discover() -> Option<Found> {
     if let Some(found) = find_in_steam(&steam_libraries(&steam_roots())) {
         return Some(found);
     }
     #[cfg(windows)]
-    if let Some(found) = find_in_registry() {
-        return Some(found);
+    {
+        note_searched("the retail installer's registry keys".to_owned());
+        if let Some(found) = find_in_registry() {
+            return Some(found);
+        }
     }
-    None
+    find_in_default_folders(&program_files_dirs())
+}
+
+/// Retail Zero Hour 1.04's INI CRC checkpoints, as the community tree's
+/// GameEngine.cpp hard-codes them (RETAIL_COMPATIBLE_CRC): after GameData,
+/// Water and Weather, and after the Object directory.
+pub const RETAIL_104_INI_CHECKPOINTS: (u32, u32) = (0xA1E7_F8E6, 0x6209_AF6E);
+
+/// The warning for an installation whose game data is not retail Zero
+/// Hour 1.04's, or `None` when its INI CRC checkpoints match (or the data
+/// can't be read, which the game reports itself). Only for the stock game:
+/// a mod's INI files change the CRC by design.
+pub fn version_warning(game: &Path, base: Option<&Path>) -> Option<String> {
+    let mut fs = iron_dunes_formats::vfs::FileSystem::open(game, base).ok()?;
+    let crc = iron_dunes_formats::ini::engine_ini_crc(&mut fs).ok()?;
+    version_warning_for((crc.after_weather, crc.after_objects), game)
+}
+
+/// [`version_warning`]'s rule for computed checkpoints.
+pub fn version_warning_for(checkpoints: (u32, u32), game: &Path) -> Option<String> {
+    (checkpoints != RETAIL_104_INI_CHECKPOINTS).then(|| {
+        format!(
+            "install: warning: the game data at {} is not retail Zero Hour 1.04's \
+             (INI CRC checkpoints {:08X} {:08X}, 1.04 has {:08X} {:08X}); patch the game \
+             to 1.04, or games with other players and retail replays will not match",
+            game.display(),
+            checkpoints.0,
+            checkpoints.1,
+            RETAIL_104_INI_CHECKPOINTS.0,
+            RETAIL_104_INI_CHECKPOINTS.1
+        )
+    })
+}
+
+/// For the game (`play`) only: warn on the console when the stock
+/// profile's installation is not 1.04's. About 50 ms.
+pub fn warn_on_wrong_version() {
+    let profile = std::env::var("IRON_DUNES_PROFILE")
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if env_set("IRON_DUNES_MOD_DIR") || !matches!(profile.as_str(), "" | "stock" | "zh") {
+        return;
+    }
+    let Some(game) = std::env::var_os("IRON_DUNES_INSTALL").filter(|g| !g.is_empty()) else {
+        return;
+    };
+    let base = std::env::var_os("IRON_DUNES_BASE_INSTALL").filter(|b| !b.is_empty());
+    if let Some(warning) = version_warning(Path::new(&game), base.as_deref().map(Path::new)) {
+        eprintln!("{warning}");
+    }
 }
 
 /// Whether the run needs an installation the environment does not name:
@@ -276,15 +467,16 @@ pub fn apply_at_startup() {
                 std::env::set_var("IRON_DUNES_BASE_INSTALL", base);
             }
         }
-        None => eprintln!(
-            "install: no Zero Hour 1.04 installation found in the Steam libraries{}; \
-             set IRON_DUNES_INSTALL to its directory",
-            if cfg!(windows) {
-                " or the registry"
-            } else {
-                ""
+        None => {
+            NOT_FOUND.store(true, Ordering::Relaxed);
+            eprintln!(
+                "install: no Zero Hour 1.04 installation found; set IRON_DUNES_INSTALL to the \
+                 folder that holds INIZH.big. Looked in:"
+            );
+            for place in searched() {
+                eprintln!("  {place}");
             }
-        ),
+        }
     }
 }
 
@@ -350,6 +542,47 @@ mod tests {
         std::fs::remove_file(game.join("IniZH.BIG")).unwrap();
         assert_eq!(find_in_steam(&steam_libraries(&[steam])), None);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_retail_installer_folder_in_a_wine_prefix_is_found_with_generals_beside_it() {
+        let root = scratch("retail");
+        let pf = root.join("drive_c/Program Files (x86)");
+        let game = pf.join("EA Games").join(RETAIL_ZH_DIR);
+        let base = pf.join("EA Games").join(RETAIL_GENERALS_DIR);
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::create_dir_all(&base).unwrap();
+        std::fs::write(game.join("INIZH.big"), b"").unwrap();
+        std::fs::write(base.join("ini.BIG"), b"").unwrap();
+        let empty = root.join("drive_c/Program Files");
+        let found = find_in_default_folders(&[empty.clone(), pf.clone()]).unwrap();
+        assert_eq!(found.game, game);
+        assert_eq!(found.base, Some(base));
+        let looked = empty.join("EA Games").join(RETAIL_ZH_DIR);
+        assert!(searched().contains(&looked.display().to_string()));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn only_retail_104_checkpoints_pass_the_version_check() {
+        let game = Path::new("/games/zh");
+        assert_eq!(version_warning_for(RETAIL_104_INI_CHECKPOINTS, game), None);
+        let warning = version_warning_for((0x1234_5678, 0x6209_AF6E), game).unwrap();
+        assert!(warning.contains("not retail Zero Hour 1.04's"), "{warning}");
+        assert!(warning.contains("12345678"), "{warning}");
+    }
+
+    #[test]
+    fn a_failed_search_says_what_to_do_and_where_it_looked() {
+        let places = vec!["/a/steamapps/common/x".to_owned()];
+        let lines = missing_game_lines_for(true, &places, None);
+        assert_eq!(lines[0], "ZERO HOUR 1.04 WAS NOT FOUND");
+        assert!(lines.iter().any(|l| l.contains("IRON_DUNES_INSTALL")));
+        assert_eq!(lines.last().unwrap(), "  /a/steamapps/common/x");
+        let named = missing_game_lines_for(false, &[], Some(PathBuf::from("/x")));
+        assert!(named
+            .iter()
+            .any(|l| l.contains("IRON_DUNES_INSTALL is /x.")));
     }
 
     #[test]

@@ -2498,13 +2498,17 @@ impl Setup {
             }
             Some(layout) => layout.draw(frame, w, h, cursor),
             None => {
-                frame.text(
-                    40.0,
-                    40.0,
-                    2.0,
-                    "THE SHELL LAYOUTS ARE MISSING",
-                    [1.0, 0.3, 0.3, 1.0],
-                );
+                // No shell layouts: the game's files were not found or
+                // not read. Say why and what to do.
+                let lines = crate::install_discovery::missing_game_lines();
+                for (k, line) in lines.iter().enumerate() {
+                    let (scale, colour) = if k == 0 {
+                        (2.0, [1.0, 0.3, 0.3, 1.0])
+                    } else {
+                        (1.5, [1.0, 1.0, 1.0, 1.0])
+                    };
+                    frame.text(40.0, 40.0 + 24.0 * k as f32, scale, line, colour);
+                }
             }
         }
         let banner = if self.starting {

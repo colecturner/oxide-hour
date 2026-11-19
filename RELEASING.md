@@ -23,8 +23,11 @@ Windows, built by `tools/package.sh` from one commit.
    commit (`0.1.0+3ac07271`), or `IRON_DUNES_VERSION` when set; each program
    prints it for `--version`. These programs hold none of the game's files.
    They find an owned Zero Hour 1.04 installation through
-   `IRON_DUNES_INSTALL`, else the Steam libraries (`libraryfolders.vdf`) and,
-   on Windows, the retail installer's registry key.
+   `IRON_DUNES_INSTALL`, else the Steam libraries (`libraryfolders.vdf`),
+   on Windows the retail installer's registry key, and the retail
+   installer's default folder (`EA Games` under Program Files, on Linux in
+   `WINEPREFIX`, `~/.wine` and Lutris's `~/Games` prefixes). With none
+   found, the window says where they looked.
 4. For your own machines, `tools/package.sh` (no flag, with
    `IRON_DUNES_INSTALL` set) also packs the installation plus
    `assets/shockwave` into each program (`iron-dunes-<version>-linux` and
@@ -33,7 +36,24 @@ Windows, built by `tools/package.sh` from one commit.
 5. Check the programs: `--version`, `context-test` on Linux, and the Windows
    program under Wine (`tools/windows/wine_env.sh`), with a headless
    screenshot run and one corpus replay whose CRCs match the Linux build's.
+   `IRON_DUNES_TEST_CRASH=1` must write a crash report (`crashes/` in the
+   configuration directory: `~/.config/iron-dunes`, or `%APPDATA%\iron-dunes`
+   on Windows) and print its path.
 6. Record the version and the `SHA256SUMS` lines in the release notes.
+7. Give playtesters [docs/TESTING.md](docs/TESTING.md): installing, what to
+   try, what to report and where the logs and crash reports are.
+
+## Soak checks
+
+Before a build goes to playtesters, the client is run for long games
+headlessly (`tools/headless_display.sh`, nothing on the desktop):
+`play --replay <long replay> --replay-observer --speed 8` on a 120,000-frame
+(66-minute) 8-player observer replay from `craft-replay --faction observer`,
+stock and ShockWave, sampling the process's RSS and the GPU memory in
+`/proc/<pid>/fdinfo`; and a `--shell-script`/`--game-script` chain of
+skirmishes on different maps, each saved, loaded, quit to its score screen
+and left for the next from the main menu. A run passes with no panic, memory
+that levels off, and every game reaching its end.
 
 ## Reproducibility
 

@@ -3721,7 +3721,11 @@ struct PanicGuard {
 impl Drop for PanicGuard {
     fn drop(&mut self) {
         if std::thread::panicking() {
-            lock(&self.shared.status).finished = Some("error: the logic thread panicked".into());
+            let report = crate::crash::last_report()
+                .map(|p| format!("; crash report: {}", p.display()))
+                .unwrap_or_default();
+            lock(&self.shared.status).finished =
+                Some(format!("error: the logic thread panicked{report}"));
             let _ = self.proxy.send_event(());
         }
     }
@@ -4556,6 +4560,10 @@ impl App {
                         self.setup_button(pressed, event_loop);
                     }
                 }
+                ShellStep::Click(x, y) if on_score && !self.menus.is_open() => {
+                    self.cursor = [x, y];
+                    self.score_click(event_loop);
+                }
                 ShellStep::Click(x, y) => {
                     self.cursor = [x, y];
                     let Some((w, h)) = size else { continue };
@@ -4585,6 +4593,32 @@ impl App {
                     lock(&self.shared.control).quit = true;
                 }
             }
+        }
+    }
+
+    /// A left click on the score screen at the cursor: its OK goes back to
+    /// the shell, its continue to the next mission. The window's click
+    /// and a shell script's both come here.
+    fn score_click(&mut self, event_loop: &ActiveEventLoop) {
+        let size = self.renderer.as_ref().map(|r| r.size());
+        let label = self.continue_label();
+        let pressed = match (&self.latest, size) {
+            (Some(latest), Some((w, h))) => latest.score_screen.as_deref().and_then(|s| {
+                score::button_at(s, self.cursor, w as f32, h as f32, label.as_deref())
+                    .map(str::to_owned)
+            }),
+            _ => None,
+        };
+        match pressed.as_deref() {
+            Some("ButtonOk") => {
+                self.ui_sound("GUIClick");
+                self.leave_score_screen(event_loop);
+            }
+            Some("ButtonContinue") => {
+                self.ui_sound("GUIClick");
+                self.continue_campaign();
+            }
+            _ => {}
         }
     }
 
@@ -8346,28 +8380,7 @@ impl ApplicationHandler for App {
                 state: ElementState::Pressed,
                 button: MouseButton::Left,
                 ..
-            } if self.score_shown() && !self.scripted() => {
-                let size = self.renderer.as_ref().map(|r| r.size());
-                let label = self.continue_label();
-                let pressed = match (&self.latest, size) {
-                    (Some(latest), Some((w, h))) => latest.score_screen.as_deref().and_then(|s| {
-                        score::button_at(s, self.cursor, w as f32, h as f32, label.as_deref())
-                            .map(str::to_owned)
-                    }),
-                    _ => None,
-                };
-                match pressed.as_deref() {
-                    Some("ButtonOk") => {
-                        self.ui_sound("GUIClick");
-                        self.leave_score_screen(event_loop);
-                    }
-                    Some("ButtonContinue") => {
-                        self.ui_sound("GUIClick");
-                        self.continue_campaign();
-                    }
-                    _ => {}
-                }
-            }
+            } if self.score_shown() && !self.scripted() => self.score_click(event_loop),
             WindowEvent::MouseWheel { delta, .. }
                 if self.setup.is_some() && self.camera.is_none() =>
             {

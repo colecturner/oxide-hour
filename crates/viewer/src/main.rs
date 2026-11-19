@@ -12,6 +12,7 @@ mod chrome;
 mod context;
 mod context_test;
 mod controlbar;
+mod crash;
 mod credits;
 mod cursor;
 mod decals;
@@ -86,7 +87,14 @@ const VERSION: &str = match option_env!("IRON_DUNES_VERSION") {
 
 const USAGE: &str = "\
 Usage:
-  iron-dunes-viewer --version   prints the release.
+  iron-dunes-viewer             with no command, the game (as `play`).
+  iron-dunes-viewer --version   prints the release; --help prints this.
+
+  A crash writes a report (the release, the build, the panic and its
+  backtrace) to crashes/ in the configuration directory
+  ($XDG_CONFIG_HOME/iron-dunes or ~/.config/iron-dunes; on Windows
+  %APPDATA%\\iron-dunes; IRON_DUNES_CONFIG_DIR overrides it) and says where;
+  IRON_DUNES_TEST_CRASH=1 crashes on purpose to check it.
 
   With no IRON_DUNES_INSTALL, a program holding no content pack (or run with
   --profile stock) looks for Zero Hour in the Steam libraries and, on
@@ -358,12 +366,18 @@ fn parse_context_test(args: &[String]) -> Result<context_test::ContextTestArgs, 
 }
 
 fn parse_args() -> Result<Mode, String> {
-    let (args, flagged) = profile_args::strip(std::env::args().skip(1).collect())?;
+    let (mut args, flagged) = profile_args::strip(std::env::args().skip(1).collect())?;
+    // No command, as when the program is started from a file manager or
+    // Explorer: the game, from its setup screen.
+    if args.is_empty() {
+        args.push("play".to_owned());
+    }
     install_discovery::apply_at_startup();
     // The remembered mod choice is for the interactive game, never for
     // replay checks.
     if args.first().is_some_and(|a| a == "play") {
         mod_choice::apply_at_startup(flagged);
+        install_discovery::warn_on_wrong_version();
     }
     match args.first().map(String::as_str) {
         Some("replay") if args.len() >= 2 => parse_replay(&args).map(Mode::Replay),
@@ -988,12 +1002,39 @@ fn run(args: &Args) -> io::Result<()> {
 }
 
 fn main() -> std::process::ExitCode {
-    if std::env::args()
-        .nth(1)
+    crash::install(VERSION);
+    let first = std::env::args().nth(1);
+    if first
+        .as_deref()
         .is_some_and(|a| a == "--version" || a == "-V")
     {
         println!("iron-dunes {VERSION}");
         return std::process::ExitCode::SUCCESS;
+    }
+    if first
+        .as_deref()
+        .is_some_and(|a| matches!(a, "--help" | "-h" | "help"))
+    {
+        println!("{USAGE}");
+        return std::process::ExitCode::SUCCESS;
+    }
+    // A panic on this thread has written its report already (the hook);
+    // the console is then kept open as for any failure.
+    let code = std::panic::catch_unwind(run_main).unwrap_or(Err(101));
+    match code {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(code) => {
+            crash::pause_if_own_console();
+            std::process::ExitCode::from(code)
+        }
+    }
+}
+
+/// The program's run: `Err` holds the exit status of a failure.
+fn run_main() -> Result<(), u8> {
+    // A check of the crash report, for testers and the release checks.
+    if std::env::var_os("IRON_DUNES_TEST_CRASH").is_some_and(|v| v == "1") {
+        panic!("IRON_DUNES_TEST_CRASH=1: a deliberate crash to check the crash report");
     }
     let result = match parse_args() {
         Ok(Mode::Replay(args)) => run(&args),
@@ -1011,14 +1052,11 @@ fn main() -> std::process::ExitCode {
         Ok(Mode::AssetSweep(out)) => asset_sweep::run(out.as_deref()),
         Err(message) => {
             eprintln!("{message}");
-            return std::process::ExitCode::from(2);
+            return Err(2);
         }
     };
-    match result {
-        Ok(()) => std::process::ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("error: {error}");
-            std::process::ExitCode::FAILURE
-        }
-    }
+    result.map_err(|error| {
+        eprintln!("error: {error}");
+        1
+    })
 }
