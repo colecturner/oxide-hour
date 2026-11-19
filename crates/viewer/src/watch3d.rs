@@ -342,6 +342,8 @@ pub(crate) struct ClientData {
     selection_flash: (f32, bool),
     /// The automatic body fire and smoke systems.
     body_auto: crate::effects::BodyAutoSystems,
+    /// `InfantryLight<time>Scale`, by time of day (index 0 unused).
+    infantry_light_scale: [f32; 5],
 }
 
 /// `GameData`'s camera fields from `Data\INI\Default\GameData.ini` and
@@ -369,6 +371,7 @@ pub(crate) fn camera_defaults(fs: &mut FileSystem) -> (CameraDefaults, ClientDat
             g.selection_flash_house_color,
         ),
         body_auto: crate::effects::BodyAutoSystems::of(g),
+        infantry_light_scale: g.infantry_light_scale,
     };
     if !loaded || g.camera_pitch <= 0.0 || g.max_camera_height <= 0.0 {
         let camera = CameraDefaults {
@@ -383,6 +386,7 @@ pub(crate) fn camera_defaults(fs: &mut FileSystem) -> (CameraDefaults, ClientDat
             particle_scale: 1.0,
             selection_flash: (0.5, false),
             body_auto: crate::effects::BodyAutoSystems::of(g),
+            infantry_light_scale: [0.0, 1.5, 1.5, 1.5, 1.5],
         };
         return (camera, client);
     }
@@ -636,8 +640,9 @@ fn kind_bit(name: &str) -> u128 {
 
 /// The map's object lights (`TerrainObjectsLighting` at its time of day),
 /// as `W3DScene` sets them: towards each light, its diffuse, and the first
-/// light's ambient.
-fn object_lights(map: &WorldHeightMap) -> ObjectLights {
+/// light's ambient; and `InfantryLight<time>Scale` at that time of day,
+/// which `updateFixedLightEnvironments` scales infantry's lights by.
+fn object_lights(map: &WorldHeightMap, infantry_light_scale: &[f32; 5]) -> ObjectLights {
     let Some(lighting) = &map.lighting else {
         return ObjectLights::default();
     };
@@ -659,6 +664,7 @@ fn object_lights(map: &WorldHeightMap) -> ObjectLights {
         ambient: lights[0].ambient,
         lights: [0, 1, 2].map(|i| (toward(lights[i].light_pos), lights[i].diffuse)),
         shadow: [16, 8, 0].map(|b| ((shadow >> b) & 0xff) as f32 / 255.0),
+        infantry_scale: infantry_light_scale[time + 1],
     }
 }
 
@@ -783,6 +789,7 @@ fn object_models(
             heat: 0.0,
             heat_only: false,
             tint: [0.0; 3],
+            infantry: ctx.things.templates[object.template].kind_of & kind_bit("INFANTRY") != 0,
             // A tank draw's treads keep offset 0 until it is first drawn.
             treads: effects.tread_offsets(object.id, module, model).or_else(|| {
                 library
@@ -1138,7 +1145,7 @@ fn run_logic(
                 // `ShowControlBar`: the tactical view stops at 80% of the
                 // screen's height while the control bar shows.
                 view_height: if args.retail_view { 0.8 } else { 1.0 },
-                lights: object_lights(map),
+                lights: object_lights(map, &client.infantry_light_scale),
                 roads,
                 anims: anims.clone(),
                 veterancy: veterancy.clone(),
@@ -2077,8 +2084,8 @@ pub(crate) fn play_standing_water(
     )
 }
 
-pub(crate) fn play_lights(map: &WorldHeightMap) -> ObjectLights {
-    object_lights(map)
+pub(crate) fn play_lights(map: &WorldHeightMap, fs: &mut FileSystem) -> ObjectLights {
+    object_lights(map, &camera_defaults(fs).1.infantry_light_scale)
 }
 
 /// What a frame draws: boxes, posed models, particles and a player's shroud.
@@ -2381,5 +2388,37 @@ mod view_region_tests {
         assert!((back[0] + back[2] - 2000.0).abs() < 0.1);
         // ... and the far side is now at low y.
         assert!(2000.0 - back[1] > back[3] - 2000.0);
+    }
+}
+
+#[cfg(test)]
+mod infantry_light_tests {
+    use super::*;
+    use iron_dunes_map::height_map::{GlobalLighting, TerrainLighting};
+
+    /// `updateFixedLightEnvironments` scales infantry's lights by
+    /// `m_infantryLightScale[m_timeOfDay]`: the map's time of day picks
+    /// the scale (retail's GameData.ini: 100 by day, 200 by evening and
+    /// night, so infantry take each light's diffuse capped at 1).
+    #[test]
+    fn infantry_lights_take_the_scale_of_the_maps_time_of_day() {
+        let light = TerrainLighting {
+            ambient: [0.1; 3],
+            diffuse: [0.2; 3],
+            light_pos: [0.0, 0.0, -1.0],
+        };
+        let scales = [0.0, 100.0, 110.0, 200.0, 210.0];
+        for (time_of_day, want) in [(1, 100.0), (2, 110.0), (3, 200.0), (4, 210.0)] {
+            let map = WorldHeightMap {
+                lighting: Some(GlobalLighting {
+                    time_of_day,
+                    terrain_lighting: [[light; 3]; 4],
+                    terrain_objects_lighting: [[light; 3]; 4],
+                    shadow_color: None,
+                }),
+                ..WorldHeightMap::default()
+            };
+            assert_eq!(object_lights(&map, &scales).infantry_scale, want);
+        }
     }
 }

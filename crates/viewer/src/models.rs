@@ -620,6 +620,9 @@ pub struct ModelInstance {
     /// tread's stage 0 mapper offset and lets no time pass for it. `None`
     /// for a draw that keeps its mappers (no `TreadAnimationRate`).
     pub treads: Option<[f32; 3]>,
+    /// A KINDOF_INFANTRY drawable: `RTS3DScene::Customized_Render` lights
+    /// it with `m_infantryLight` in place of the global lights.
+    pub infantry: bool,
 }
 
 /// A model's hierarchy (`HTreeClass`): each pivot's parent, its base

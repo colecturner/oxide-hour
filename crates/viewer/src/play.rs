@@ -859,7 +859,7 @@ fn build_map(
         atlas,
         water,
         standing_water,
-        lights: play_lights(map),
+        lights: play_lights(map, fs),
         camera,
         start,
         ground: ctx
@@ -3306,6 +3306,7 @@ fn path_models(
             heat_only: false,
             tint: [0.0; 3],
             treads: None,
+            infantry: false,
         });
     };
     let mut models = PathModels::default();

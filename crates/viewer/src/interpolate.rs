@@ -370,6 +370,7 @@ mod tests {
             heat_only: false,
             tint: [0.0; 3],
             treads: None,
+            infantry: false,
         }
     }
 
