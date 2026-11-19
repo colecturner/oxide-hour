@@ -12970,6 +12970,50 @@ markers draw retail's models.
      - Tests: `decided_arctangent_differences_round_as_the_series_does`,
        `decided_rotation_products_match_the_series`, `helper_names_are_their_debug_names`.
 
+509. Ambient loops waiting out their delay hold no 3D channel; damage FX sounds for a victim destroyed that frame.
+     Patch: forkAU5.patch (80ea3248).
+
+     - `MilesAudioManager::startNextLoop` re-requests a loop whose next delay is over a
+       logic frame, and the first delay of an `addAudioEvent` waits in `m_audioRequests`
+       too. A request holds no sample: `SoundManager::canPlayNow` counts
+       `m_numPlaying3DSamples` and `killLowestPrioritySoundImmediately` takes only playing
+       sounds. When the delay ends, `processRequestList`'s `checkForSample` asks
+       `canPlayNow` again: a free sample, a lower-priority sound to take one from, or the
+       request is dropped. The port's mixer counted a waiting voice as a channel and a
+       victim, so map ambients with `Delay` filled the 3D cap and every other drawable's
+       ambient was refused each frame. A waiting voice now holds no channel, is not
+       taken and is not range-culled. The `Limit` re-check at the delay's end is not
+       modelled.
+     - `ActiveBody::attemptDamage` calls `doDamageFX` after `onDie`, so a victim killed by
+       the blow still plays its `DamageFX` list. `FxEvent::DamageFx` now records the
+       victim's position and controlling player when the damage is dealt.
+     - Known small departure: the shroud test for a structure's damage FX runs at the end
+       of the frame in the port and when the damage is dealt in retail, so a structure
+       revealed in that frame plays one BuildingDamage early (stock t7 deathvalley:
+       134 against 135). The visual DamageFx path in effects.rs has the same
+       destroyed-victim gap.
+     - Client record only; no CRC, RNG or save change. Audio request differences against
+       retail (stock t7 20000-22000 windowed): 357 to 19; ShockWave c6 headless 28 to 15.
+     - Tests: `a_delayed_loop_holds_no_channel_while_it_waits`,
+       `damage_fx_on_a_victim_destroyed_that_frame_still_sounds`.
+
+510. Propaganda pulse FX each scan; ground-aligned particles at retail size.
+     Patch: forkCL66.patch (d9f2e948).
+
+     - `PropagandaTowerBehavior::doScan` plays `PulseFX` on the tower (`UpgradedPulseFX`
+       once the player or object has the upgrade) through `FXList::doFXObj`
+       (PropagandaTowerBehavior.cpp:395-481), after the contained-in-a-container
+       early-outs and before the targets are listed. The port never played it. The logic
+       records `FxEvent::Fx` with `FxCause::PropagandaPulse`; the client applies the
+       `doFX` stealth rule. No CRC moves (crafted10 oracles still match).
+     - A ground-aligned (`IsGroundAligned`) particle quad has its corners at the point
+       plus or minus the turned X and Y axes times the size (pointgr.cpp:1205-1235), twice
+       a billboard's reach (+-0.5 times the size, pointgr.cpp:1452-1474). The port drew
+       them at billboard size. The shader now doubles the reach and mirrors U for them.
+       Not modelled: retail's byte-quantised particle angle (sub-degree).
+     - Retail screenshot SSIM: o8 11700 0.889 to 0.913, o8 11200 0.904 to 0.899, o3 12300
+       0.886 to 0.888. Test: `each_scan_plays_the_pulse_and_the_upgraded_one_after_the_upgrade`.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from
