@@ -11800,10 +11800,10 @@ markers draw retail's models.
      diverged at 19856 over four goal-cell infos of a GLA Terrorist.
      `check_path_cost` now returns without cleaning. Test:
      `pathfind::search::tests::a_path_cost_out_of_cell_infos_leaves_its_
-     lists`. Still open: `patch_path` cleans its lists when the
-     candidate goal's `allocateInfo` fails, but `patchPath`
-     (AIPathfind.cpp 10483) just returns NULL with the start cell left
-     on the open list; a fix is in progress. The hierarchical search's
+     lists`. `patch_path`'s own case (a candidate goal whose `allocateInfo`
+     fails, where `patchPath` returns NULL with the start cell left on
+     the open list) was fixed afterwards in c2db6d53 and follows retail.
+     The hierarchical search's
      allocate-failure cleanups have no counterpart in the source
      (7560-7662), which ignores the result.
 
@@ -12253,12 +12253,13 @@ markers draw retail's models.
      UNIT_BUILD and DOZER_CONSTRUCT when getBuildable is No, or
      Only_By_AI for a non-computer player (ControlBarCommand.cpp:1144,
      1200), so the USA barracks does not show AmericaInfantryBiohazardTech.
-     The port tests this in viewer/controlbar.rs, not in the logic's
-     client_action::command_availability. Retail tests it inside its
+     The logic's client_action::command_availability makes this test
+     (the template with its script buildable override), so the viewer
+     hides the button exactly as retail does. Retail tests it inside its
      switch, after the gates that restrict an object that is disabled,
      moving with MUST_BE_STOPPED, NEED_UPGRADE, NOT_QUEUEABLE or
-     single-use; here the button is hidden in those cases too. Client
-     only; the logic-side diff is kept for a later change.
+     single-use; the port tests it first, so the button is hidden in
+     those cases too.
 490. A command button without a ButtonImage draws only its border.
      Retail keeps the previous enabled image there, which may be a stale
      image from the last context. The port shows no image. Client only.
@@ -12270,6 +12271,21 @@ markers draw retail's models.
      RET_CRC_MISMATCH. Port joiners are still checked. Verified headless
      against the retail oracle both ways (about 3,100 frames, 31/31 CRC
      frames agreeing on both sides, no desync in retail's recording).
+
+492. A replay push-button tooltip follows a stand-in for markUIDirty.
+     Retail's commandButtonTooltip returns early for a push button in a
+     replay (isInReplayGame), but ControlBar::update runs
+     repopulateBuildTooltipLayout when the UI is dirty, and that ends in
+     hide(FALSE) without a replay test, so the popup can still appear.
+     The port has no markUIDirty; it repopulates when the selection, the
+     rank or purchase points, or the selected bar's buttons, group or
+     upgrade cameos change. Retail's other triggers (destroying a local
+     special-power object, a beacon, a selected object's rally point or
+     promotion, ShowControlBar) are not tracked. Client only.
+493. The Communicator tooltip is missing in a replay's diplomacy screen.
+     Retail shows it there, from the repopulate path of note 492; the
+     port marks nothing dirty in that window, so it shows no popup. The
+     retail trigger is unidentified. Client only.
 
 ## Evidence and limitations
 
