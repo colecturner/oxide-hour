@@ -12311,9 +12311,108 @@ markers draw retail's models.
      cells, clears m_nextOpen when the next info's cell has no info, and
      ends on a null m_cell. Its putOnClosedList skips a closed head with
      no info. The port does all of these. The community crash-fixed
-     pathfinder fallback (forceCleanCells, s_useFixedPathfinding) is not
-     ported yet; it is in progress. The b7 first mismatch stays at frame
-     21541, but the port no longer panics at 23069.
+     pathfinder fallback (forceCleanCells, s_useFixedPathfinding) is
+     note 496's. The b7 first mismatch stays at frame 21541, but the
+     port no longer panics at 23069.
+
+496. The pathfinder takes the community's crash-fixed pathfinding.
+     The oracle (the GeneralsGameCode vc6 rng build) is built with
+     `RETAIL_COMPATIBLE_PATHFINDING` and `RETAIL_COMPATIBLE_PATHFINDING_ALLOCATION`
+     (community `GameDefines.h:138-143`). It runs retail's pathfinding until a
+     search reaches a state where retail would dereference a cell without a
+     `PathfindCellInfo`. Then it sets `s_useFixedPathfinding` for the rest of the
+     map, runs `Pathfinder::forceCleanCells` (community `AIPathfind.cpp:116-145`),
+     prints "A pathfinding crash was prevented at frame N, now switching to the
+     crash fixed pathfinding.", shows it in game and plays `AllCheerSound`.
+     `Pathfinder::reset` clears the flags. Neither flag is saved or CRC'd.
+
+     The detection points:
+     - `releaseOpenList`/`releaseClosedList` reach a listed cell without an info.
+       They set `s_forceCleanCells` and return, and `cleanOpenAndClosedLists`
+       cleans once the list is let go (community `PathfindCell.cpp:686-740`,
+       `AIPathfind.cpp:1105-1135`).
+     - `checkPathCost` finds an open-list head without an info before an
+       insertion (`AIPathfind.cpp:4808-4818`).
+     - `prependCells` reaches a start without an info through a dangling parent.
+       It ends the path at the cell before (`AIPathfind.cpp:5311-5339`).
+     - The hierarchical search runs out of infos for a bridge's end cells
+       (`AIPathfind.cpp:3860-4024`).
+
+     The cleanup takes every info but the pool's last off its lists
+     (`forceCleanPathFindCellInfos` stops at `CELL_INFOS_TO_ALLOCATE - 1`) and
+     empties both lists. Then each ground cell, row by row (y outer), clears an
+     obstacle that got no info (`isObstructionInvalid`) and gives back its info
+     if it can. The release order sets the free list's order.
+
+     In fixed mode:
+     - `startPathfind` leaves the start off the open list, and the search puts
+       it there with `putOnSortedOpenList`.
+     - The insertion sorts have no 5000-cell cap and cut no links.
+       `forwardInsertionSort` and `reverseInsertionSort` place a cell after the
+       last that costs no more. The port keeps its cost runs and does not keep
+       `m_tail`.
+     - `releaseInfo` clears `m_pathParent` first.
+     - Every search cleans its lists before giving back the start's and the
+       goal's infos.
+     - Obstacles and `m_blockedByAlly` are read from the cell itself (community
+       `PathfindCell.cpp:100-480, 800-860`), and `setTypeAsObstacle` takes no
+       info.
+
+     The cell always keeps its own obstacle, even with the retail pathfinding.
+     The port keeps that copy in `PathfindCell::own`, as bytes so the cell stays
+     64 bytes (`Movement::ally_fixed_count` is 16 bits for room). Two retail-mode
+     details of the community build are also ported:
+     - `releaseOpenList` clears only `m_open` and `releaseClosedList` only
+       `m_closed`. The port cleared both, so a cell on both lists gave back its
+       info early.
+     - `costSoFar` counts no turn when the parent's parent has no info
+       (`PathfindCell.cpp:913-920`).
+
+     Port-only behaviour. Where both builds would crash, the port does not panic:
+     - A search's open-list head without an info switches (or, already switched,
+       drops the list) and ends the search.
+     - An insertion into a list whose head has no info takes the list as empty.
+     - A release walk that is already switched stops at a cell without an info.
+
+     The world chunk is version 3. It adds the two flags and each cell's own
+     obstacle and blocked bit, ground cells first, then the layers'. A version 2
+     save takes its cells' obstacles from their infos, so an obstacle that got no
+     info is lost.
+
+     sw16craft b7-deathvalley-air-4v4 used to diverge at frame 21541. The
+     release-flag fix accounts for that; restoring the old clear-both makes
+     21541 return. Its next stop was a panic in `put_on_closed_list` at 29974.
+     Now b7 switches at frame 29129, the oracle's frame, and matches every frame
+     to the end (35000/35000). The game window does not show the message yet:
+     the frame's end prints it to stderr and raises the cheer sound
+     (`FxEvent::MiscSoundAt`).
+
+497. A stealth detector searches the partition's cells.
+     `StealthDetectorUpdate::update` finds stealthed candidates with
+     `iterateObjectsInRange(self, range, FROM_CENTER_2D)`
+     (`reference/community-StealthDetectorUpdate.cpp:184-206`), which walks the
+     partition cells. `PartitionManager::registerObject` only attaches the data and
+     marks it dirty (`reference/ea-PartitionManager.cpp:2838-2865, 2236-2269`). The
+     object's cells are found in `PartitionManager::update`, which runs after the
+     objects update. So an object registered during a frame is invisible to a
+     detector due that frame. That covers a new object, or a hijacker that
+     `HijackerUpdate` puts back when its vehicle dies (`HijackerUpdate.cpp:110-111`).
+
+     Before this fix the port swept every registered object by slot and measured the
+     distance directly. In ShockWave crafted e3 (fortress avalanche, observer, 4v3),
+     a GLA Stinger Soldier (a detector in ShockWave) found a `Slth_GLAInfantryHijacker`
+     at 25439, in the frame its hijacked vehicle died. The reveal's
+     `OrderIdleEnemiesToAttackMeUponReveal` woke the idle Stinger, and its next mood
+     check drew an extra random offset (`AIUpdate.cpp:4630`) at 25441.
+
+     Retail hooks (wakeUpAndAttemptToTarget at 0x5adba0, markAsDetected at 0x6b4e80,
+     setWakeupIfInRange at 0x6b4de0) confirmed that retail neither detects nor wakes
+     there. The detector now uses `partition::objects_in_range` (`Center2d`), which
+     also gives retail's `ITER_FASTEST` order. Test:
+     `crates/logic/tests/stealth_detector_cells.rs`.
+
+     Effect: e3's first mismatch moved from 25442 to 34743 (of 40471). The other
+     seven sw20craft replays still match to their ends.
 
 ## Evidence and limitations
 
