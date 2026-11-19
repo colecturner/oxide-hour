@@ -83,8 +83,8 @@ corpora, and the crafted ones keep growing to reach code the corpus does not:
    replays match retail.
 3. **ShockWave replays.** These are played in an isolated ShockWave oracle tree
    (`tools/shockwave_oracle_tree.sh`), so the mod's rules are checked too.
-   All 62 in batches 5-19 match to the end. Batch 20 (8 replays) has 7
-   matching to the end and e3 matching to frame 34743 of 40471.
+   All 70 in batches 5-20 match to the end. Batch 21 (8 replays) has 7
+   matching to the end and f3 matching to frame 34028 of 60000.
 4. **Campaign and General's Challenge maps.** Retail records no single-player
    game, so `tools/mission_oracle.sh` and `iron-dunes-tools mission-crcs` start
    each map with no input on both sides and compare every frame's CRC. Of
@@ -1170,6 +1170,19 @@ tests pass, the 10 corpus replays are unchanged, the matrix has 62 runs
 without a stop plus the known Hovercraft map error. The crafted sweep adds
 ShockWave batch 21 f5, f6 and f8 matching to the end and f7 first differing
 at 4387; no earlier first mismatch anywhere.
+
+c123 (ShockWave batch 20 e3, batch 21 f3 and f7; notes 502-504): a stunned
+object killed by its bounce dies with the matrix handleBounce rolled it to
+(ShockWave batch 20 e3 now matches to its end, so batch 20 is 8 of 8). A
+slope-sticking object over a wall stands on the wall, and a collision asks a
+landed Chinook's idleness as of now: f3's first mismatch moves from 10578 to
+34028 and f7 matches to its end (batch 21 is 7 of 8). A port-only secret
+unit, Tectonyx, comes to a game on thirty quick clicks at one spot (note 504,
+a deliberate departure; replays without a summon are unchanged). Gate: 3,492
+release tests pass, the 10 corpus replays are unchanged, the matrix has 62
+runs without a stop plus the known Hovercraft map error. The crafted sweep
+(184 replays) improves e3, f3 and f7 as above and has no earlier first
+mismatch anywhere.
 
 ## Dependency replacement inventory
 
