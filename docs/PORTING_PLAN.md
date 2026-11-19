@@ -1060,6 +1060,23 @@ from 12-34 of 60), and snapshots are sent DEFLATE-compressed under protocol v3
 (4-7 MB as 0.3-0.55 MB). Rejoin stalls in long games are about 6-9 s on a VPN
 and 17-21 s on the lossy 256 kbit/s link, down from 20-113 s.
 
+c116 (audio parity, PERF6, shell timing; notes 484-487): audio parity came in
+four windows. Sound-request differences against retail's `addAudioEvent` log
+fell from 1208 to 371 on a stock 8-player game and from 4112 to 2739 on a
+corpus window (most of the rest is a headless-listener artifact:
+MigAmbientLoop, plus map ambients started at `--from`). The sounds added are
+the truck powerslide and landing sounds, the hacker's per-unit pack, unpack
+and cash-ping sounds, the nuke cannon's deploy and undeploy, rapid-fire and
+supplies-depleted voices, the bunker buster's detonation FX, the missile
+silo's door FX and audio, and the superweapon-launched EVA lines; the
+turret's continuous-fire frame is now a saved field in retail's slot (saves
+change, CRCs do not). PERF6 (FNV hashing, a flat ID table, in-place rider
+scans, 48-byte path cells and the sleepy heap's single priority read) won
+back PERF5's cost: frames run about 1% faster than before PERF5 and memory
+is about 442 MB, with no observable change. The shell's scripted clicks now go
+down and come up four passes later as retail's do, and the credits wait for
+the main menu's shutdown transition (credits screen 0.888 to 0.929 SSIM).
+
 ## Dependency replacement inventory
 
 EA's README identifies missing historical SDKs, including DirectX, Miles, Bink,
