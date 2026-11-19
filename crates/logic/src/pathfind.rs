@@ -218,6 +218,13 @@ impl PathfindCell {
 /// the last cell of the greatest cost not above its own, which this finds
 /// without the walk. Derived data, so two pathfinders compare equal
 /// whatever it holds.
+///
+/// The runs describe the list only while it holds just the cells put on
+/// it since the last clear. A search that ran out of cell infos leaves
+/// its lists' cells flagged and linked, and removing such a cell from a
+/// later search's open list joins its old neighbours to that list, as
+/// `removeFromOpenList` does; from then until the next clear the list's
+/// place for a cell is found by the original's walk.
 #[derive(Clone, Default)]
 pub struct OpenRuns {
     /// Each cost's last cell (`NO_CELL` for none), by cost.
@@ -226,6 +233,13 @@ pub struct OpenRuns {
     present: Vec<u64>,
     /// The cost each cell went on the list at, by cell.
     key: Vec<u16>,
+    /// The clear each cell last went on the list after, by cell.
+    epoch: Vec<u32>,
+    /// The clears so far.
+    clears: u32,
+    /// Some cell left the list that was not put on it since the last
+    /// clear, so the runs no longer describe it.
+    stale: bool,
     /// How many costs have cells on the list.
     costs: usize,
 }
@@ -247,6 +261,8 @@ impl std::fmt::Debug for OpenRuns {
 impl OpenRuns {
     /// No cells on the list.
     pub(crate) fn clear(&mut self) {
+        self.clears = self.clears.wrapping_add(1);
+        self.stale = false;
         if self.costs == 0 {
             return;
         }
@@ -283,6 +299,11 @@ impl OpenRuns {
         }
     }
 
+    /// Whether the runs no longer describe the list (see the type).
+    pub(crate) fn stale(&self) -> bool {
+        self.stale
+    }
+
     /// `at` is now the last cell costing `cost`.
     pub(crate) fn insert(&mut self, at: usize, cost: u16) {
         if self.last.is_empty() {
@@ -291,8 +312,10 @@ impl OpenRuns {
         }
         if self.key.len() <= at {
             self.key.resize(at + 1, 0);
+            self.epoch.resize(at + 1, 0);
         }
         self.key[at] = cost;
+        self.epoch[at] = self.clears.wrapping_add(1);
         let k = usize::from(cost);
         self.last[k] = at as u32;
         let bit = 1 << (k % 64);
@@ -304,9 +327,14 @@ impl OpenRuns {
 
     /// `at` leaves the list, `prev` the cell before it there.
     pub(crate) fn remove(&mut self, at: usize, prev: Option<usize>) {
-        let Some(&cost) = self.key.get(at) else {
+        if self.stale {
             return;
-        };
+        }
+        if self.epoch.get(at) != Some(&self.clears.wrapping_add(1)) {
+            self.stale = true;
+            return;
+        }
+        let cost = self.key[at];
         let k = usize::from(cost);
         if self.last.get(k) != Some(&(at as u32)) {
             return;

@@ -316,6 +316,7 @@ impl Pathfinder {
                 self.open_runs.clear();
                 None
             }
+            Some(_) if self.open_runs.stale() => self.walk_open_list(cost),
             Some(_) => self.open_runs.after(cost),
         };
         #[cfg(debug_assertions)]
@@ -341,7 +342,6 @@ impl Pathfinder {
 
     /// The cell before the first on the open list that costs more than
     /// `cost` (the original's walk), none for the head.
-    #[cfg(debug_assertions)]
     fn walk_open_list(&self, cost: u16) -> Option<usize> {
         let (mut c, mut last) = (self.open_list, None);
         while let Some(ci) = c {
@@ -4472,6 +4472,54 @@ End
             let info = pf.c(start).info.expect("an open cell keeps its info");
             assert!(info.open);
             assert_eq!(pf.infos_in_use, full, "the open start's info is kept");
+        });
+    }
+
+    /// A search out of cell infos leaves its lists' cells flagged and
+    /// linked. When a later search takes such a cell off its open list,
+    /// `removeFromOpenList` makes the old cell's neighbour the list's head
+    /// (`AIPathfind.cpp:1564-1580`), and `putOnSortedOpenList` walks that
+    /// list from then on (`AIPathfind.cpp:1511-1559`). The port's cost
+    /// runs still described the new search's cells and put cells after
+    /// them instead.
+    #[test]
+    fn an_open_list_joined_to_a_stale_list_is_walked() {
+        with_game(|list, ctx| {
+            build_map(list, ctx);
+            let pf = &mut list.pathfinder;
+            let cell = |pf: &Pathfinder, x| pf.on(LAYER_GROUND, x, 5).unwrap();
+            let [old1, old2, new1, new2, new3] = [1, 2, 3, 4, 5].map(|x| cell(pf, x));
+            let cost = |pf: &mut Pathfinder, at, total| {
+                assert!(pf.allocate(at));
+                pf.info_mut(at).total_cost = total;
+            };
+            // A search abandoned with old1 (30) then old2 (40) still open.
+            cost(pf, old1, 30);
+            pf.open_with(old1);
+            pf.info_mut(old1).open = true;
+            cost(pf, old2, 40);
+            pf.put_on_sorted_open_list(old2);
+            pf.open_list = None;
+            // The next search: new1 (10) and new2 (20).
+            cost(pf, new1, 10);
+            pf.open_with(new1);
+            pf.info_mut(new1).open = true;
+            cost(pf, new2, 20);
+            pf.put_on_sorted_open_list(new2);
+            // old1 is reached again: off the list, which is now old2's.
+            pf.remove_from_open_list(old1);
+            assert_eq!(pf.open_list, Some(old2));
+            pf.info_mut(old1).total_cost = 30;
+            pf.put_on_sorted_open_list(old1);
+            cost(pf, new3, 35);
+            pf.put_on_sorted_open_list(new3);
+            let mut order = Vec::new();
+            let mut at = pf.open_list;
+            while let Some(c) = at {
+                order.push(c);
+                at = pf.info(c).next_open.get();
+            }
+            assert_eq!(order, [old1, new3, old2]);
         });
     }
 
