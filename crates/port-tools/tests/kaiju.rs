@@ -178,8 +178,8 @@ fn a_summon_is_deterministic_and_stays_in_its_game() -> io::Result<()> {
     Ok(())
 }
 
-/// When [`order_breath`] runs.
-const BREATH: u32 = SUMMON + 30;
+/// When [`order_breath`] runs: once the unit has come up out of the ground.
+const BREATH: u32 = SUMMON + iron_dunes_logic::kaiju::EMERGE_FRAMES + 10;
 
 /// An enemy Crusader 170 east of the Tectonyx, inside the breath's range
 /// and outside the stomp's, and the human's order to attack it. Its id.
@@ -321,13 +321,16 @@ fn a_snapshot_around_a_summon_loads_into_a_game_without_one() -> io::Result<()> 
     let Some(paths) = opt_in_install() else {
         return Ok(());
     };
-    // The last two with a breath ordered: mid wind-up, and with its beam
-    // alive (frames 355-378).
+    // Mid-emergence, after it, and with a breath ordered: mid wind-up,
+    // between the pulses with two beams alive, and with the finale's beam
+    // alive and the nuke's shell in flight.
     for (at, breath) in [
         (SUMMON, false),
+        (SUMMON + 40, false),
         (SUMMON + 200, false),
         (BREATH + 10, true),
-        (BREATH + 40, true),
+        (BREATH + 70, true),
+        (BREATH + 95, true),
     ] {
         let end = at + 600;
         let (straight, save, snapshot) = straight_run(&paths, at, end, breath)?;
@@ -350,36 +353,41 @@ fn a_snapshot_around_a_summon_loads_into_a_game_without_one() -> io::Result<()> 
     Ok(())
 }
 
-/// The breath: a tank in range, ordered attacked, draws the wind-up
-/// (`PREATTACK_B`, 800 ms), then a beam object for 24 frames (its
-/// `LifetimeUpdate`'s whole life), whose hit sends the mini nuke's shell,
-/// which leaves the retail radiation field where the tank was; twice the
-/// same.
+/// The breath: a tank 170 away, ordered attacked, draws one wind-up
+/// (`PREATTACK_A`, 800 ms, once per clip), then three pulses a second apart,
+/// each a beam that lives 30 frames (its `LifetimeUpdate`'s whole life). The
+/// second pulse's historic bonus fires the surge, a wider beam for the same
+/// 30 frames, and through the relay's delayed damage (a second at 170 a
+/// second) the finale with the third pulse, whose own bonus sends the mini
+/// nuke's shell, which leaves the retail radiation field where the tank was.
+/// Twice the same.
 #[test]
-fn the_breath_winds_up_then_beams_for_its_lifetime() -> io::Result<()> {
+fn the_breath_builds_for_three_pulses_then_the_finale_sends_the_nuke() -> io::Result<()> {
     use iron_dunes_logic::body::health;
     use std::collections::BTreeMap;
     let Some(paths) = opt_in_install() else {
         return Ok(());
     };
-    const BEAM: &[u8] = b"IronDunes_TectonyxBreathBeam";
+    const STAGES: [&[u8]; 3] = [
+        b"IronDunes_TectonyxBreathBeam",
+        b"IronDunes_TectonyxBreathSurgeBeam",
+        b"IronDunes_TectonyxBreathFinaleBeam",
+    ];
     const SHELL: &[u8] = b"IronDunes_TectonyxNukeShell";
-    let preattack = iron_dunes_logic::art::condition_bit("PREATTACK_B");
+    let preattack = iron_dunes_logic::art::condition_bit("PREATTACK_A");
     let mut runs = Vec::new();
     for _ in 0..2 {
         let mut crcs = Vec::new();
         let mut tank = None;
-        // Each beam's id: its first and last frame, and the tank's health
-        // just before its first.
-        let mut beams: BTreeMap<u32, (u32, u32, f32)> = BTreeMap::new();
-        let mut last_health = 0.0;
+        // Each beam's id: its first and last frame and its stage.
+        let mut beams: BTreeMap<u32, (u32, u32, usize)> = BTreeMap::new();
+        let mut healths = Vec::new();
         let mut preattack_frames = Vec::new();
-        // The frames a nuke shell flew, and the first radiation field's
-        // frame and distance from the tank's last position.
         let mut shells = Vec::new();
         let mut field: Option<(u32, f32)> = None;
         let mut tank_at = [0.0f32; 3];
-        let summary = run_skirmish(&paths, &options(SUMMON + 400), |frame| {
+        let end = BREATH + 200;
+        let summary = run_skirmish(&paths, &options(end), |frame| {
             let now = frame.ctx.frame;
             if now == SUMMON {
                 assert!(summon_kaiju(frame, KaijuGame::Skirmish));
@@ -392,62 +400,266 @@ fn the_breath_winds_up_then_beams_for_its_lifetime() -> io::Result<()> {
                     preattack_frames.push(now);
                 }
             }
-            if let Some(beam) = frame.ctx.things.find_index(BEAM) {
-                let tank_health = tank
-                    .and_then(|id| frame.list.find(id))
-                    .map_or(0.0, |i| health(&frame.list.objects[i]));
-                for &i in &frame.list.registered {
-                    let o = &frame.list.objects[i];
-                    if o.template == beam {
-                        let e = beams.entry(o.id).or_insert((now, now, last_health));
-                        e.1 = now;
-                    }
+            let things = &frame.ctx.things;
+            let stages = STAGES.map(|name| things.find_index(name));
+            let shell = things.find_index(SHELL);
+            let radiation = things.find_index(b"RadiationFieldMedium");
+            if let Some(p) = tank.and_then(|id| frame.list.find(id)) {
+                tank_at = frame.list.objects[p].position;
+                healths.push((now, health(&frame.list.objects[p])));
+            }
+            for &i in &frame.list.registered {
+                let o = &frame.list.objects[i];
+                let t = Some(o.template);
+                if let Some(stage) = stages.iter().position(|&s| s.is_some() && s == t) {
+                    let e = beams.entry(o.id).or_insert((now, now, stage));
+                    e.1 = now;
                 }
-                last_health = tank_health;
-                if let Some(p) = tank.and_then(|id| frame.list.find(id)) {
-                    tank_at = frame.list.objects[p].position;
+                if t == shell {
+                    shells.push(now);
                 }
-                let shell = frame.ctx.things.find_index(SHELL);
-                let radiation = frame.ctx.things.find_index(b"RadiationFieldMedium");
-                for &i in &frame.list.registered {
-                    let o = &frame.list.objects[i];
-                    if Some(o.template) == shell {
-                        shells.push(now);
-                    }
-                    if Some(o.template) == radiation && field.is_none() {
-                        let d = (o.position[0] - tank_at[0]).hypot(o.position[1] - tank_at[1]);
-                        field = Some((now, d));
-                    }
+                if t == radiation && field.is_none() {
+                    let d = (o.position[0] - tank_at[0]).hypot(o.position[1] - tank_at[1]);
+                    field = Some((now, d));
                 }
             }
             crcs.push(crc(frame.list, frame.ctx));
-            Ok(now < SUMMON + 400)
+            Ok(now < end)
         })?;
         assert!(summary.stop.is_none(), "{:?}", summary.stop);
-        assert!(!beams.is_empty());
-        let first_beam = beams.values().next().unwrap().0;
-        assert!(
-            shells.first().is_some_and(|&f| f == first_beam),
-            "{shells:?}"
+        let stage = |k: usize| -> Vec<(u32, u32)> {
+            beams
+                .values()
+                .filter(|b| b.2 == k)
+                .map(|b| (b.0, b.1 - b.0 + 1))
+                .collect()
+        };
+        let pulses = stage(0);
+        assert!(pulses.len() >= 3, "{beams:?}");
+        let first = pulses[0].0;
+        // Three pulses a second apart, each beam 30 frames.
+        assert_eq!(
+            pulses[..3],
+            [(first, 30), (first + 30, 30), (first + 60, 30)],
+            "{beams:?}"
         );
-        let (at, d) = field.expect("the nuke's radiation field");
-        assert!(at > first_beam && at <= first_beam + 30, "field at {at}");
-        assert!(d < 20.0, "field {d} from the tank");
-        for (id, &(first, last, before)) in &beams {
-            if last < SUMMON + 400 {
-                assert_eq!(last - first + 1, 24, "beam {id}: {first}-{last}");
-            }
-            // Wound up for the 24 frames before it.
-            for f in first - 24..first {
-                assert!(
-                    preattack_frames.contains(&f),
-                    "beam {id}: no wind-up on {f}"
-                );
-            }
-            assert!(before > 0.0, "beam {id}");
+        // One wind-up, the 24 frames before the first pulse, none between.
+        for f in first - 24..first {
+            assert!(preattack_frames.contains(&f), "no wind-up on {f}");
         }
-        runs.push((crcs, beams, shells, field.map(|(f, _)| f)));
+        assert!(!preattack_frames
+            .iter()
+            .any(|&f| f >= first && f < first + 90));
+        // The surge with the second pulse, the finale with the third.
+        assert_eq!(stage(1).first(), Some(&(first + 30, 30)), "{beams:?}");
+        assert_eq!(stage(2).first(), Some(&(first + 60, 30)), "{beams:?}");
+        // The tank loses health on the first two pulses.
+        let at = |f: u32| healths.iter().find(|h| h.0 == f).map(|h| h.1);
+        assert!(at(first) < at(first - 1), "{healths:?}");
+        assert!(at(first + 30) < at(first), "{healths:?}");
+        // The nuke's shell leaves with the finale and lands as it fades.
+        assert_eq!(shells.first(), Some(&(first + 60)), "{shells:?}");
+        let (fat, d) = field.expect("the nuke's radiation field");
+        assert!(fat > first + 80 && fat <= first + 95, "field at {fat}");
+        assert!(d < 20.0, "field {d} from the tank");
+        runs.push((crcs, beams, shells, fat));
     }
     assert_eq!(runs[0], runs[1]);
+    Ok(())
+}
+
+/// A summoned Tectonyx comes up out of the ground for the 91 frames of its
+/// emergence: held, unselectable, masked and drawn coming up (`USER_1`),
+/// unhurt by an enemy Crusader beside it, which it leaves alone; then it is
+/// itself again and finds the Crusader.
+#[test]
+fn a_tectonyx_comes_up_out_of_the_ground_before_it_can_act() -> io::Result<()> {
+    use iron_dunes_logic::body::health;
+    use iron_dunes_logic::kaiju::EMERGE_FRAMES;
+    let Some(paths) = opt_in_install() else {
+        return Ok(());
+    };
+    let user_1 = iron_dunes_logic::art::condition_bit("USER_1");
+    const UNSELECTABLE_MASKED: u128 = (1 << 4) | (1 << 22);
+    let held = 1u32 << iron_dunes_data::module::DISABLED_HELD;
+    let mut states = Vec::new();
+    let mut crusader = None;
+    let mut crusader_health = Vec::new();
+    let end = SUMMON + EMERGE_FRAMES + 120;
+    let summary = run_skirmish(&paths, &options(end), |frame| {
+        let now = frame.ctx.frame;
+        if now == SUMMON {
+            assert!(summon_kaiju(frame, KaijuGame::Skirmish));
+        }
+        if now == SUMMON + 5 {
+            crusader = Some(enemy_crusader(frame, 120.0)?);
+        }
+        if let Some(&(_, kj)) = tectonyxes(frame).first() {
+            let o = &frame.list.objects[kj];
+            states.push((
+                now,
+                o.module_conditions & user_1 != 0,
+                o.status & UNSELECTABLE_MASKED == UNSELECTABLE_MASKED,
+                o.disabled_mask & held != 0,
+                health(o),
+            ));
+        }
+        if let Some(i) = crusader.and_then(|id| frame.list.find(id)) {
+            crusader_health.push((now, health(&frame.list.objects[i])));
+        }
+        Ok(now < end)
+    })?;
+    assert!(summary.stop.is_none(), "{:?}", summary.stop);
+    let made = states.first().map(|s| s.0).expect("a Tectonyx");
+    for &(now, rising, masked, is_held, hp) in &states {
+        let emerging = now < made + EMERGE_FRAMES;
+        assert_eq!(
+            (rising, masked, is_held),
+            (emerging, emerging, emerging),
+            "frame {now} (made {made})"
+        );
+        if emerging {
+            assert_eq!(hp, 12000.0, "frame {now}: hurt while coming up");
+        }
+    }
+    let full = crusader_health.first().map(|h| h.1).expect("the Crusader");
+    let hurt = crusader_health.iter().find(|h| h.1 < full).map(|h| h.0);
+    assert!(
+        hurt.is_some_and(|f| f >= made + EMERGE_FRAMES),
+        "{crusader_health:?}"
+    );
+    Ok(())
+}
+
+/// An enemy Crusader `dist` east of the human's Tectonyx, with no order.
+fn enemy_crusader(frame: &mut LiveFrame<'_, '_>, dist: f32) -> io::Result<ObjectId> {
+    use iron_dunes_logic::object::{new_object, set_position};
+    let (_, kj) = tectonyxes(frame)[0];
+    let p = frame.list.objects[kj].position;
+    let template = frame
+        .ctx
+        .things
+        .find_index(b"AmericaTankCrusader")
+        .expect("a Crusader");
+    let team = frame.ctx.players.players[frame.computer].default_team;
+    let index = new_object(frame.list, frame.ctx, template, team, 0)?;
+    set_position(frame.list, frame.ctx, index, [p[0] + dist, p[1], p[2]])?;
+    Ok(frame.list.objects[index].id)
+}
+
+/// An idle Tectonyx finds an idle enemy Crusader inside its breath's range
+/// by itself (`AutoAcquireEnemiesWhenIdle`) and kills it, and the
+/// Crusader's shell hurts it: 60 ARMOR_PIERCING through the armor's DEFAULT
+/// 30% is 18.
+#[test]
+fn an_idle_tectonyx_acquires_a_crusader_and_takes_its_fire() -> io::Result<()> {
+    use iron_dunes_logic::body::health;
+    let Some(paths) = opt_in_install() else {
+        return Ok(());
+    };
+    let place = SUMMON + iron_dunes_logic::kaiju::EMERGE_FRAMES + 30;
+    let end = place + 300;
+    let mut kj_health = Vec::new();
+    let mut crusader = None;
+    let mut crusader_dead = None;
+    let summary = run_skirmish(&paths, &options(end), |frame| {
+        let now = frame.ctx.frame;
+        if now == SUMMON {
+            assert!(summon_kaiju(frame, KaijuGame::Skirmish));
+        }
+        if now == place {
+            crusader = Some(enemy_crusader(frame, 200.0)?);
+        }
+        if let Some(&(_, kj)) = tectonyxes(frame).first() {
+            kj_health.push(health(&frame.list.objects[kj]));
+        }
+        if let Some(id) = crusader {
+            let gone = frame
+                .list
+                .find(id)
+                .is_none_or(|i| health(&frame.list.objects[i]) <= 0.0);
+            if gone && crusader_dead.is_none() {
+                crusader_dead = Some(now);
+            }
+        }
+        Ok(now < end)
+    })?;
+    assert!(summary.stop.is_none(), "{:?}", summary.stop);
+    assert!(crusader_dead.is_some(), "the idle Tectonyx never killed it");
+    let losses: Vec<f32> = kj_health
+        .windows(2)
+        .map(|w| w[0] - w[1])
+        .filter(|&d| d > 0.0)
+        .collect();
+    assert!(losses.contains(&18.0), "{losses:?}");
+    Ok(())
+}
+
+/// Rangers beside the tanks do not stall it: ordered on one Crusader, the
+/// Tectonyx kills it, then finds the rest by itself and breathes on them,
+/// clip after clip. The stomp was once preferred against infantry (and is
+/// still the breath's equal in damage on a Ranger): chosen for a Ranger out
+/// of its 40, the idle Tectonyx never closed and never fired again.
+#[test]
+fn a_tectonyx_keeps_fighting_with_rangers_beside_the_tanks() -> io::Result<()> {
+    use iron_dunes_logic::object::{new_object, set_position};
+    let Some(paths) = opt_in_install() else {
+        return Ok(());
+    };
+    // The recorded fight's enemies, from the Tectonyx.
+    const ENEMIES: [(&[u8], f32, f32); 10] = [
+        (b"AmericaTankCrusader", 110.0, 43.0),
+        (b"AmericaTankCrusader", 145.0, 105.0),
+        (b"AmericaTankCrusader", 160.0, -15.0),
+        (b"AmericaTankPaladin", 190.0, 60.0),
+        (b"AmericaTankCrusader", 220.0, 125.0),
+        (b"AmericaInfantryRanger", 55.0, 135.0),
+        (b"AmericaInfantryRanger", 67.0, 147.0),
+        (b"AmericaInfantryRanger", 79.0, 133.0),
+        (b"AmericaInfantryRanger", 63.0, 121.0),
+        (b"AmericaInfantryRanger", 75.0, 115.0),
+    ];
+    let place = SUMMON + iron_dunes_logic::kaiju::EMERGE_FRAMES + 10;
+    let end = place + 900;
+    let mut pulses = std::collections::BTreeSet::new();
+    let summary = run_skirmish(&paths, &options(end), |frame| {
+        let now = frame.ctx.frame;
+        if now == SUMMON {
+            assert!(summon_kaiju(frame, KaijuGame::Skirmish));
+        }
+        if now == place {
+            use iron_dunes_logic::command_list::GameMessage;
+            use iron_dunes_logic::dispatch::selection::MSG_CREATE_SELECTED_GROUP;
+            let (_, kj) = tectonyxes(frame)[0];
+            let p = frame.list.objects[kj].position;
+            let team = frame.ctx.players.players[frame.computer].default_team;
+            let mut first = None;
+            for (name, dx, dy) in ENEMIES {
+                let t = frame.ctx.things.find_index(name).expect("a template");
+                let i = new_object(frame.list, frame.ctx, t, team, 0)?;
+                set_position(frame.list, frame.ctx, i, [p[0] + dx, p[1] + dy, p[2]])?;
+                first.get_or_insert(frame.list.objects[i].id);
+            }
+            let human = frame.human as i32;
+            let mut select = GameMessage::new(MSG_CREATE_SELECTED_GROUP, human);
+            select.append_boolean_argument(true);
+            select.append_object_id_argument(frame.list.objects[kj].id);
+            frame.commands.append(select);
+            let mut attack = GameMessage::new(1059, human);
+            attack.append_object_id_argument(first.expect("placed"));
+            frame.commands.append(attack);
+        }
+        if let Some(beam) = frame.ctx.things.find_index(b"IronDunes_TectonyxBreathBeam") {
+            for &i in &frame.list.registered {
+                if frame.list.objects[i].template == beam {
+                    pulses.insert(frame.list.objects[i].id);
+                }
+            }
+        }
+        Ok(now < end)
+    })?;
+    assert!(summary.stop.is_none(), "{:?}", summary.stop);
+    // A clip of three every 8.5 s: at least two more after the ordered one.
+    assert!(pulses.len() >= 9, "{} pulses", pulses.len());
     Ok(())
 }

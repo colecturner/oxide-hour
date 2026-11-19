@@ -43,8 +43,37 @@ pub const TEMPLATE: &[u8] = b"IronDunes_Tectonyx";
 /// builds would simulate different units.
 pub const CONTENT: &[u8] = include_bytes!("../assets/kaiju/Tectonyx.ini");
 
-/// The effect at the summon's spot. Retail's; the client draws it.
-const SUMMON_FX: &[u8] = b"FX_DaisyCutterExplode";
+/// The effects of the unit bursting out of the ground, retail's, drawn by
+/// the client: at the summon, the artillery barrage's burst of dirt and
+/// debris (with its subtle shake), the war factory's death shake (NORMAL)
+/// and the dam's rubble rumble (a sound only); as the body heaves out, the
+/// barrage's burst again around it ([`HEAVES`]).
+const SUMMON_FX: &[&[u8]] = &[
+    b"FX_ArtilleryBarrage",
+    b"FX_AmericaWarFactoryDeathStart",
+    b"FX_DamRubble",
+];
+const HEAVE_FX: &[u8] = b"FX_ArtilleryBarrage";
+/// Each heave's frame of the emergence and place, from the unit, so the
+/// ground breaks up all round its body while it rises.
+const HEAVES: &[(u32, [f32; 2])] = &[
+    (8, [30.0, 0.0]),
+    (16, [-25.0, 20.0]),
+    (24, [-10.0, -30.0]),
+    (32, [25.0, 25.0]),
+    (42, [-30.0, -5.0]),
+    (52, [10.0, 30.0]),
+    (62, [20.0, -25.0]),
+];
+
+/// How long the unit takes to come up: `IDTectonyx_EMER`'s 91 frames at
+/// 30 fps. Until then it is held (`DISABLED_HELD`, which ends by itself),
+/// unselectable and masked (as `Object::onContainedBy` makes a rider in
+/// an enclosing container: no one can target it), and its draw plays the
+/// emergence (`USER_1`). [`update`] lifts the rest when the hold ends.
+pub const EMERGE_FRAMES: u32 = 91;
+/// `OBJECT_STATUS_UNSELECTABLE` and `OBJECT_STATUS_MASKED`.
+const EMERGING_STATUS: u128 = (1 << 4) | (1 << 22);
 
 /// How far from the clicked spot the unit may appear.
 const SEARCH_RADIUS: f32 = 200.0;
@@ -301,7 +330,24 @@ pub fn dispatch_summon(
     set_position(list, ctx, object, pos)?;
     list.objects[object].producer = INVALID_ID;
     list.kaiju.summoned |= bit;
-    let fx = ctx.name_keys.name_to_key(SUMMON_FX);
+    list.objects[object].status |= EMERGING_STATUS;
+    list.objects[object].module_conditions |= crate::art::condition_bit("USER_1");
+    let until = ctx.frame + EMERGE_FRAMES;
+    crate::properties::set_disabled_until(
+        list,
+        ctx,
+        object,
+        iron_dunes_data::module::DISABLED_HELD,
+        until,
+    )?;
+    for name in SUMMON_FX {
+        record_fx(list, ctx, name, pos);
+    }
+    Ok(())
+}
+
+fn record_fx(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>, name: &[u8], pos: [f32; 3]) {
+    let fx = ctx.name_keys.name_to_key(name);
     crate::fx_events::record_fx_pos(
         list,
         Some(fx),
@@ -310,5 +356,43 @@ pub fn dispatch_summon(
         0.0,
         0,
     );
-    Ok(())
+}
+
+/// Not in retail, run each frame after the commands in a game that asked
+/// for the content: each Tectonyx still coming up plays its heaves, and is
+/// selectable, targetable and drawn as itself again once its hold has ended. It reads only the objects' own saved state
+/// (`USER_1` and the hold's end frame), so a save or a rejoin taken mid-way
+/// carries on the same.
+pub fn update(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) {
+    if !list.kaiju.attempted {
+        return;
+    }
+    let Some(template) = ctx.things.find_index(TEMPLATE) else {
+        return;
+    };
+    let emerging = crate::art::condition_bit("USER_1");
+    let held = iron_dunes_data::module::DISABLED_HELD;
+    let now = ctx.frame;
+    let rising: Vec<usize> = list
+        .registered
+        .iter()
+        .copied()
+        .filter(|&i| {
+            let o = &list.objects[i];
+            o.template == template && o.module_conditions & emerging != 0
+        })
+        .collect();
+    for i in rising {
+        let until = list.objects[i].disabled_till_frame[held];
+        let into = now.wrapping_sub(until.wrapping_sub(EMERGE_FRAMES));
+        for &(_, [dx, dy]) in HEAVES.iter().filter(|h| h.0 == into) {
+            let p = list.objects[i].position;
+            record_fx(list, ctx, HEAVE_FX, [p[0] + dx, p[1] + dy, p[2]]);
+        }
+        if now >= until {
+            let o = &mut list.objects[i];
+            o.module_conditions &= !emerging;
+            o.status &= !EMERGING_STATUS;
+        }
+    }
 }

@@ -119,9 +119,10 @@ fn the_builtin_animations_play_on_the_model() {
         ("IDLA", 61),
         ("WLKA", 49),
         ("CHGA", 25),
-        ("ATKA", 37),
+        ("ATKA", 111),
         ("ATKB", 41),
         ("DIEA", 81),
+        ("EMER", 91),
     ] {
         let file = format!("Art\\W3D\\IDTectonyx_{suffix}.w3d");
         let anims = read_animations(&read(&mut fs, file.as_bytes()).unwrap());
@@ -138,11 +139,15 @@ fn the_builtin_animations_play_on_the_model() {
         read_animations(&read(&mut empty_game(), file.as_bytes()).unwrap()).remove(0)
     };
     let (charge, breath) = (anim("CHGA"), anim("ATKA"));
+    // To float noise: a channel constant over the wind-up's 25 frames is
+    // written as its one value, and a rotation within about 1e-8 of none as
+    // none.
     for pivot in 0..charge.pivots.len() {
-        assert_eq!(
-            charge.sample(pivot, 24.0),
-            breath.sample(pivot, 0.0),
-            "pivot {pivot}"
+        let ((ct, cq), (bt, bq)) = (charge.sample(pivot, 24.0), breath.sample(pivot, 0.0));
+        let close = |a: &[f32], b: &[f32]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-5);
+        assert!(
+            close(&ct, &bt) && close(&cq, &bq),
+            "pivot {pivot}: {ct:?} {cq:?} against {bt:?} {bq:?}"
         );
     }
 }

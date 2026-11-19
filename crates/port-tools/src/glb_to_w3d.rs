@@ -1036,8 +1036,8 @@ type Track = (Vec<f64>, Vec<Vec<f64>>, String);
 
 /// Actions split in two, at a frame (of 30 a second, from the first
 /// key), the first part's suffix: the breath's wind-up, its jaw opening
-/// by frame 24, is its own animation (`PREATTACK_B`, 800 ms), so the
-/// beam (`FIRING_B`) comes out of an open mouth.
+/// by frame 24, is its own animation (`PREATTACK_A`, 800 ms), so the
+/// beam (`FIRING_A`) comes out of an open mouth.
 pub const SPLITS: &[(&str, usize, &str)] = &[("Attack_Breath", 24, "CHGA")];
 
 /// The W3D animation suffix for a Blender action.

@@ -25,6 +25,7 @@ pub static BUILTIN: &[(&[u8], &[u8])] = &[
     kaiju!("Art\\W3D", "IDTectonyx_ATKA.w3d"),
     kaiju!("Art\\W3D", "IDTectonyx_ATKB.w3d"),
     kaiju!("Art\\W3D", "IDTectonyx_DIEA.w3d"),
+    kaiju!("Art\\W3D", "IDTectonyx_EMER.w3d"),
     kaiju!("Art\\Textures", "IDTectonyx_D.tga"),
     kaiju!("Art\\Textures", "IDTectonyx_E.tga"),
     kaiju!("Art\\Textures", "IDTectonyx_DH.tga"),
