@@ -87,18 +87,22 @@
 //! and snapshot offer, and the chunk message. Both ends of a rejoin run the
 //! same build (the request's checksums must match), so a survivor answers
 //! a request of another version only with [`RejoinDeny::Version`], encoded
-//! in that version's header so the asker can read it.
+//! in that version's header so the asker can read it. Version 3 sends the
+//! snapshot compressed (the offer's raw length and encoding); version 4
+//! adds the accept's logic milliseconds, what re-simulating would cost.
 //!
 //! | kind | name    | body |
 //! |------|---------|------|
 //! | 1    | Request | `i32` game id, `u8` slot, `u32` exe CRC, `u32` INI CRC, `u8` flags (bit 0: send a snapshot) |
-//! | 2    | Accept  | `u32` frame, run-ahead, frame rate; CRC sends; CRC values; AI last frames; `u8` has snapshot (then `u32` length, `u32` chunks, `u64` hash, `u32` CRC); the log |
+//! | 2    | Accept  | `u32` frame, run-ahead, frame rate; CRC sends; CRC values; AI last frames; `u32` logic ms; `u8` has snapshot (then `u32` length, `u32` chunks, `u64` hash, `u32` CRC); the log |
 //! | 3    | Deny    | `u8` reason |
 //! | 4    | Ready   | |
 //! | 5    | Chunk   | `u32` index, then the chunk's bytes to the end of the message |
 
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 use iron_dunes_formats::replay::ReplayArgument;
@@ -110,7 +114,7 @@ use crate::recovery::{state_hash, StateSnapshot};
 /// The first bytes of every rejoin message.
 pub const REJOIN_MAGIC: [u8; 4] = *b"IDRJ";
 /// The protocol version.
-pub const REJOIN_VERSION: u16 = 3;
+pub const REJOIN_VERSION: u16 = 4;
 /// The largest message accepted (a long game's command log fits).
 pub const MAX_REJOIN_MESSAGE: usize = 64 << 20;
 /// Snapshot bytes per [`RejoinMessage::Chunk`].
@@ -255,6 +259,11 @@ pub struct RejoinAccept {
     /// `(slot, frame)`: each AI slot defeated before `point.frame`, with
     /// its last frame in game (`VictoryConditions::update`).
     pub ai_last_frames: Vec<(u8, u32)>,
+    /// The survivor's logic time for frames 0 to `point.frame`, in
+    /// milliseconds: about what re-simulating from `log` costs, against
+    /// which a rejoiner weighs the snapshot's transfer
+    /// ([`choose_rejoin_path`]).
+    pub logic_ms: u32,
     /// The snapshot that follows, when asked for and captured.
     pub snapshot: Option<SnapshotOffer>,
 }
@@ -459,6 +468,7 @@ impl RejoinMessage {
                     out.push(slot);
                     put_u32(&mut out, frame);
                 }
+                put_u32(&mut out, a.logic_ms);
                 match a.snapshot {
                     Some(offer) => {
                         out.push(1);
@@ -531,6 +541,7 @@ impl RejoinMessage {
                 for _ in 0..count {
                     ai_last_frames.push((c.u8()?, c.u32()?));
                 }
+                let logic_ms = c.u32()?;
                 let snapshot = match c.u8()? {
                     0 => None,
                     _ => {
@@ -567,6 +578,7 @@ impl RejoinMessage {
                     crc_sends,
                     crcs,
                     ai_last_frames,
+                    logic_ms,
                     snapshot,
                 })
             }
@@ -758,6 +770,8 @@ fn socket(ip: u32, port: u16) -> SocketAddr {
 pub struct RejoinClient {
     stream: TcpStream,
     buf: Vec<u8>,
+    /// Counts every byte read, when set ([`RejoinClient::count_bytes`]).
+    counter: Option<Arc<AtomicU64>>,
 }
 
 impl RejoinClient {
@@ -768,6 +782,7 @@ impl RejoinClient {
         Ok(RejoinClient {
             stream,
             buf: Vec::new(),
+            counter: None,
         })
     }
 
@@ -797,8 +812,17 @@ impl RejoinClient {
                     "the survivor closed the rejoin connection",
                 ));
             }
+            if let Some(counter) = &self.counter {
+                counter.fetch_add(n as u64, Ordering::Relaxed);
+            }
             self.buf.extend_from_slice(&chunk[..n]);
         }
+    }
+
+    /// Adds every byte read from now on to `counter`: a snapshot's
+    /// progress finer than its chunks, for another thread.
+    pub fn count_bytes(&mut self, counter: Arc<AtomicU64>) {
+        self.counter = Some(counter);
     }
 
     /// Sends the request and waits up to `timeout` for the answer.
@@ -865,6 +889,105 @@ impl RejoinClient {
     /// Tells the survivor we are in lockstep.
     pub fn ready(&mut self) -> io::Result<()> {
         write_message(&mut self.stream, &RejoinMessage::Ready)
+    }
+
+    /// A second handle on the connection that only sends
+    /// [`RejoinMessage::Ready`], for a rejoiner whose snapshot arrives on
+    /// another thread (and may still be arriving when it is in lockstep).
+    pub fn ready_handle(&self) -> io::Result<RejoinReadyHandle> {
+        Ok(RejoinReadyHandle {
+            stream: self.stream.try_clone()?,
+        })
+    }
+}
+
+/// [`RejoinClient::ready_handle`].
+pub struct RejoinReadyHandle {
+    stream: TcpStream,
+}
+
+impl RejoinReadyHandle {
+    /// Tells the survivor we are in lockstep.
+    pub fn ready(&mut self) -> io::Result<()> {
+        write_message(&mut self.stream, &RejoinMessage::Ready)
+    }
+}
+
+/// Not in retail: a rejoiner's snapshot transfer so far, for
+/// [`choose_rejoin_path`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TransferProgress {
+    /// Bytes received.
+    pub done: u64,
+    /// Bytes offered ([`SnapshotOffer::len`]).
+    pub total: u64,
+    /// Since the transfer began (the accept arrived).
+    pub elapsed: Duration,
+    /// Every byte is in.
+    pub complete: bool,
+}
+
+/// What a rejoiner whose snapshot is arriving does next.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum RejoinPath {
+    /// The snapshot is in: load it.
+    Load,
+    /// Not known yet: look again shortly.
+    Wait,
+    /// Re-simulating is sooner than the rest of the transfer, `rest`
+    /// seconds by its rate so far (infinite with nothing received).
+    Resimulate { rest: f64 },
+}
+
+/// How long a transfer runs before its rate is trusted.
+pub const TRANSFER_JUDGED_AFTER: Duration = Duration::from_millis(500);
+
+/// A re-simulation shorter than this is not worth waiting on a transfer
+/// for.
+pub const RESIMULATE_ANYWAY: Duration = Duration::from_millis(250);
+
+/// A transfer that has brought nothing at all this long after it began
+/// loses to the log however long re-simulating takes; before that, it
+/// loses only to a re-simulation no longer than this.
+pub const NOTHING_RECEIVED_LIMIT: Duration = Duration::from_secs(3);
+
+/// Not in retail: snapshot or re-simulation, for a rejoiner whose map is
+/// loaded and whose snapshot is still arriving. `resimulate` is the
+/// estimated re-simulation (the survivor's [`RejoinAccept::logic_ms`] with
+/// a margin). Re-simulating wins once the rest of the transfer, at its rate
+/// since it began (connection latency and stalls included), would take
+/// longer; the transfer is judged again on each call, so a link that
+/// stalls later still loses to the log. Nothing has been re-simulated yet,
+/// so the time already spent waiting does not count against either. With
+/// nothing received yet there is no rate: see [`NOTHING_RECEIVED_LIMIT`].
+pub fn choose_rejoin_path(progress: TransferProgress, resimulate: Duration) -> RejoinPath {
+    if progress.complete {
+        return RejoinPath::Load;
+    }
+    let rest = if progress.done == 0 {
+        f64::INFINITY
+    } else {
+        let rate = progress.done as f64 / progress.elapsed.as_secs_f64().max(1e-3);
+        progress.total.saturating_sub(progress.done) as f64 / rate
+    };
+    if resimulate < RESIMULATE_ANYWAY {
+        return RejoinPath::Resimulate { rest };
+    }
+    if progress.elapsed < TRANSFER_JUDGED_AFTER {
+        return RejoinPath::Wait;
+    }
+    if progress.done == 0 {
+        return if resimulate <= NOTHING_RECEIVED_LIMIT || progress.elapsed >= NOTHING_RECEIVED_LIMIT
+        {
+            RejoinPath::Resimulate { rest }
+        } else {
+            RejoinPath::Wait
+        };
+    }
+    if rest > resimulate.as_secs_f64() {
+        RejoinPath::Resimulate { rest }
+    } else {
+        RejoinPath::Wait
     }
 }
 
@@ -1169,6 +1292,7 @@ mod tests {
                 crc_sends: vec![(1400, 1511)],
                 crcs: vec![(1400, 0x1234_5678), (1499, 0x9abc_def0)],
                 ai_last_frames: vec![(3, 1200), (5, 1490)],
+                logic_ms: 2345,
                 snapshot: Some(SnapshotOffer::of(&snapshot, 0x0bad_cafe)),
             }),
             RejoinMessage::Accept(RejoinAccept {
@@ -1181,6 +1305,7 @@ mod tests {
                 crc_sends: Vec::new(),
                 crcs: Vec::new(),
                 ai_last_frames: Vec::new(),
+                logic_ms: 0,
                 snapshot: None,
             }),
             RejoinMessage::Deny(RejoinDeny::CrcMismatch),
@@ -1448,6 +1573,112 @@ mod tests {
         }
     }
 
+    fn progress(done: u64, total: u64, ms: u64) -> TransferProgress {
+        TransferProgress {
+            done,
+            total,
+            elapsed: Duration::from_millis(ms),
+            complete: false,
+        }
+    }
+
+    #[test]
+    fn a_short_resimulation_does_not_wait_for_a_transfer() {
+        // Early in a game the log is sooner than any transfer.
+        let quick = Duration::from_millis(200);
+        assert!(matches!(
+            choose_rejoin_path(progress(0, 170_000, 0), quick),
+            RejoinPath::Resimulate { .. }
+        ));
+        // Unless the snapshot is already in.
+        let done = TransferProgress {
+            complete: true,
+            ..progress(170_000, 170_000, 50)
+        };
+        assert_eq!(choose_rejoin_path(done, quick), RejoinPath::Load);
+    }
+
+    #[test]
+    fn a_transfer_is_judged_by_its_rate_since_it_began() {
+        let resim = Duration::from_secs(3);
+        // Too early to tell.
+        assert_eq!(
+            choose_rejoin_path(progress(0, 500_000, 100), resim),
+            RejoinPath::Wait
+        );
+        // A LAN: 300 KB in 0.6 s, 0.4 s to go.
+        assert_eq!(
+            choose_rejoin_path(progress(300_000, 500_000, 600), resim),
+            RejoinPath::Wait
+        );
+        // The bad link: 64 KB in 2.3 s, 10 s to go.
+        let RejoinPath::Resimulate { rest } =
+            choose_rejoin_path(progress(65_536, 330_000, 2300), resim)
+        else {
+            panic!("a slow transfer should lose to the log");
+        };
+        assert!((rest - 9.28).abs() < 0.05, "{rest}");
+        // Nothing received after the window: the log.
+        assert!(matches!(
+            choose_rejoin_path(progress(0, 330_000, 800), resim),
+            RejoinPath::Resimulate { rest } if rest.is_infinite()
+        ));
+    }
+
+    #[test]
+    fn a_long_game_waits_for_a_slow_snapshot() {
+        // 20000 frames of an 8-player game: 40 s of logic.
+        let resim = Duration::from_secs(40);
+        // Nothing yet: latency, not a rate. Until nothing comes for long.
+        assert_eq!(
+            choose_rejoin_path(progress(0, 550_000, 800), resim),
+            RejoinPath::Wait
+        );
+        assert!(matches!(
+            choose_rejoin_path(progress(0, 550_000, 3500), resim),
+            RejoinPath::Resimulate { .. }
+        ));
+        assert_eq!(
+            choose_rejoin_path(progress(131_072, 550_000, 4000), resim),
+            RejoinPath::Wait
+        );
+        // A transfer that stalls later loses: 128 KB in 60 s.
+        assert!(matches!(
+            choose_rejoin_path(progress(131_072, 550_000, 60_000), resim),
+            RejoinPath::Resimulate { .. }
+        ));
+    }
+
+    #[test]
+    fn a_ready_handle_reaches_the_survivor_while_a_thread_reads() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let client = RejoinClient::connect(0x7f00_0001, port, Duration::from_secs(3)).unwrap();
+        let (mut survivor, _) = listener.accept().unwrap();
+        let mut ready = client.ready_handle().unwrap();
+        // The client reads on another thread.
+        let reader = std::thread::spawn(move || {
+            let mut client = client;
+            client.next_message(Duration::from_millis(300)).is_err()
+        });
+        ready.ready().unwrap();
+        survivor
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        let mut buf = Vec::new();
+        let message = loop {
+            if let Some(message) = take_message(&mut buf).unwrap() {
+                break message;
+            }
+            let mut chunk = [0u8; 64];
+            let n = survivor.read(&mut chunk).unwrap();
+            assert!(n > 0);
+            buf.extend_from_slice(&chunk[..n]);
+        };
+        assert_eq!(message, RejoinMessage::Ready);
+        assert!(reader.join().unwrap(), "nothing was sent to the reader");
+    }
+
     fn accept_for(frame: u32, snapshot: Option<&[u8]>) -> RejoinAccept {
         RejoinAccept {
             point: RejoinPoint {
@@ -1459,6 +1690,7 @@ mod tests {
             crc_sends: vec![(frame - 100, frame + 5)],
             crcs: vec![(frame - 100, 77), (frame - 1, 78)],
             ai_last_frames: vec![(4, 10)],
+            logic_ms: frame / 4,
             snapshot: snapshot.map(|b| SnapshotOffer::of(b, 99)),
         }
     }

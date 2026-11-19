@@ -92,6 +92,8 @@
 
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
 use iron_dunes_formats::game_info::{GameInfo, GameSlot, SlotState, MAX_SLOTS, NET_CRC_INTERVAL};
@@ -115,8 +117,9 @@ use iron_dunes_net::network::{
 use iron_dunes_net::profile::{Capabilities, NetProfile, CAP_MESH, CAP_REJOIN};
 use iron_dunes_net::recovery::{RecoveryConfig, RecoveryEvent};
 use iron_dunes_net::rejoin::{
-    RejoinAccept, RejoinClient, RejoinDeny, RejoinRequest, RejoinServer, RejoinServerEvent,
-    SnapshotFallback, SnapshotOffer,
+    choose_rejoin_path, RejoinAccept, RejoinClient, RejoinDeny, RejoinPath, RejoinReadyHandle,
+    RejoinRequest, RejoinServer, RejoinServerEvent, SnapshotFallback, SnapshotOffer,
+    TransferProgress,
 };
 use iron_dunes_net::transport::TransportMessage;
 
@@ -585,16 +588,14 @@ where
 /// takes the survivor for gone and asks the next one.
 pub const SNAPSHOT_STALL: Duration = Duration::from_secs(20);
 
-/// A cautious rate for re-simulating from the log, frames a second (an
-/// idle machine does several thousand, a loaded one about 450): a
-/// snapshot whose transfer would take longer than re-simulating at this
-/// rate is given up for the log ([`SNAPSHOT_JUDGED_AFTER`] into it). Over a
-/// slow link (256 kbit/s moves 5 MB in nearly three minutes, during which
-/// every survivor is held) that is the sooner way back.
-pub const REJOIN_REPLAY_FPS: f64 = 500.0;
+/// The margin on the survivor's logic time ([`RejoinAccept::logic_ms`])
+/// as an estimate of our re-simulation: the same frames on another
+/// machine, or this one busier.
+pub const RESIMULATE_MARGIN: f64 = 1.25;
 
-/// How long a snapshot transfer runs before its rate is judged.
-pub const SNAPSHOT_JUDGED_AFTER: Duration = Duration::from_secs(2);
+/// How often a rejoiner whose map is loaded looks at its snapshot transfer
+/// again ([`choose_rejoin_path`]).
+const TRANSFER_POLL: Duration = Duration::from_millis(20);
 
 /// Rejoins the running game `start` describes (the same `LanGameStart` the
 /// dead process had: game, slot, seed): asks each other human's game
@@ -602,9 +603,11 @@ pub const SNAPSHOT_JUDGED_AFTER: Duration = Duration::from_secs(2);
 /// does. With [`LanGameOptions::rejoin_snapshot`] the survivor sends a
 /// snapshot of its logic at the frozen frame, which is loaded and proved by
 /// its CRC; otherwise, or when the snapshot fails a check, every frame up to
-/// the frozen one is re-simulated from the survivor's command log, as it
-/// is when the transfer would take longer than that
-/// ([`REJOIN_REPLAY_FPS`]). A survivor that drops while it sends is given
+/// the frozen one is re-simulated from the survivor's command log. The
+/// snapshot arrives on a thread while the map loads; once it is loaded the
+/// rejoiner re-simulates instead when that is sooner than the rest of the
+/// transfer ([`choose_rejoin_path`], the survivor's logic time with
+/// [`RESIMULATE_MARGIN`]). A survivor that drops while it sends is given
 /// up for the next (twice round the survivors). Either
 /// way `on_frame` is first called at the frozen frame, and that call's
 /// events include `NetEvent::RejoinedGame`.
@@ -667,66 +670,42 @@ where
                 Ok((client, answer))
             });
         match attempt {
-            Ok((mut client, Ok(accept))) => {
-                let mut fallback = None;
-                let snapshot = match accept.snapshot {
-                    Some(offer) => {
-                        // A slow link: re-simulating would be sooner.
-                        let receiving = Instant::now();
-                        let replay = accept.point.frame as f64 / REJOIN_REPLAY_FPS;
-                        let mut projected = 0.0;
-                        let received =
-                            client.receive_snapshot_unless(offer, SNAPSHOT_STALL, |done, total| {
-                                let elapsed = receiving.elapsed();
-                                if elapsed < SNAPSHOT_JUDGED_AFTER || done == 0 {
-                                    return true;
-                                }
-                                let per_chunk = elapsed.as_secs_f64() / f64::from(done);
-                                projected = per_chunk * f64::from(total - done);
-                                projected <= replay
-                            });
-                        match received {
-                            Ok(Some(bytes)) => Some((offer, bytes)),
-                            Ok(None) => {
-                                fallback = Some(format!(
-                                    "snapshot transfer: {projected:.0} s more, re-simulating \
-                                     {} frames is sooner",
-                                    accept.point.frame
-                                ));
-                                None
-                            }
-                            // Bad bytes from a survivor that holds the game
-                            // for us: re-simulate with its log.
-                            Err(error) if error.kind() == io::ErrorKind::InvalidData => {
-                                fallback = Some(format!("snapshot transfer: {error}"));
-                                None
-                            }
-                            // The survivor dropped (or its link did): ask the
-                            // next one.
-                            Err(error) => {
-                                eprintln!(
-                                    "rejoin: slot {slot} stopped sending its snapshot: {error}"
-                                );
-                                last_error = error;
-                                continue;
-                            }
-                        }
+            Ok((client, Ok(accept))) => {
+                let ready = match client.ready_handle() {
+                    Ok(ready) => ready,
+                    Err(error) => {
+                        last_error = error;
+                        continue;
                     }
-                    None => None,
                 };
+                // The snapshot arrives on its own thread while the map
+                // loads; the game loop then decides (`settle_snapshot`).
+                let download = accept
+                    .snapshot
+                    .map(|offer| SnapshotDownload::spawn(client, offer));
                 let mut catch_up = Some(CatchUp {
                     accept,
-                    client,
+                    ready,
+                    download,
+                    asked,
                     cursor: 0,
                     pending_crcs: Vec::new(),
-                    snapshot,
-                    transfer: asked.elapsed(),
+                    snapshot: None,
+                    transfer: Duration::ZERO,
                     loaded: None,
-                    fallback,
+                    fallback: None,
                     restart: false,
+                    next_survivor: None,
                 });
                 let result =
                     run_lan_game_inner(paths, start, options, &mut catch_up, &mut on_frame);
+                // The survivor dropped while it sent the snapshot (or its
+                // link did): ask the next one.
+                if let Some(error) = catch_up.as_mut().and_then(|c| c.next_survivor.take()) {
+                    eprintln!("rejoin: slot {slot} stopped sending its snapshot: {error}");
+                    last_error = error;
+                    continue;
+                }
                 // The snapshot failed its check: start the game over and
                 // re-simulate (on_frame has not been called yet).
                 if let Some(c) = catch_up.as_mut().filter(|c| c.restart) {
@@ -753,10 +732,110 @@ where
     Err(last_error)
 }
 
+/// A snapshot arriving on its own thread.
+struct SnapshotDownload {
+    offer: SnapshotOffer,
+    began: Instant,
+    /// Bytes received (the chunks' framing included).
+    bytes: Arc<AtomicU64>,
+    give_up: Arc<AtomicBool>,
+    /// The transfer's end and when it came.
+    done: mpsc::Receiver<(io::Result<Option<Vec<u8>>>, Instant)>,
+}
+
+impl SnapshotDownload {
+    fn spawn(mut client: RejoinClient, offer: SnapshotOffer) -> SnapshotDownload {
+        let bytes = Arc::new(AtomicU64::new(0));
+        client.count_bytes(bytes.clone());
+        let give_up = Arc::new(AtomicBool::new(false));
+        let (send, done) = mpsc::channel();
+        let g = give_up.clone();
+        std::thread::spawn(move || {
+            let result = client
+                .receive_snapshot_unless(offer, SNAPSHOT_STALL, |_, _| !g.load(Ordering::Relaxed));
+            let _ = send.send((result, Instant::now()));
+        });
+        SnapshotDownload {
+            offer,
+            began: Instant::now(),
+            bytes,
+            give_up,
+            done,
+        }
+    }
+
+    fn progress(&self) -> TransferProgress {
+        let total = u64::from(self.offer.len);
+        TransferProgress {
+            done: self.bytes.load(Ordering::Relaxed).min(total),
+            total,
+            elapsed: self.began.elapsed(),
+            complete: false,
+        }
+    }
+}
+
+/// The rejoiner's map is loaded: waits for its snapshot while that is
+/// sooner than re-simulating (`choose_rejoin_path`), then takes it, or
+/// gives it up for the log. `Err` when the survivor stopped sending (the
+/// caller asks the next one).
+fn settle_snapshot(c: &mut CatchUp) -> Result<(), io::Error> {
+    let Some(download) = c.download.take() else {
+        return Ok(());
+    };
+    let resimulate =
+        Duration::from_secs_f64(f64::from(c.accept.logic_ms) / 1000.0 * RESIMULATE_MARGIN);
+    loop {
+        match download.done.try_recv() {
+            Ok((Ok(Some(bytes)), at)) => {
+                c.transfer = at - c.asked;
+                c.snapshot = Some((download.offer, bytes));
+                return Ok(());
+            }
+            Ok((Ok(None), _)) => {
+                c.fallback
+                    .get_or_insert_with(|| "snapshot transfer given up".to_owned());
+                return Ok(());
+            }
+            // Bad bytes from a survivor that holds the game for us:
+            // re-simulate with its log.
+            Ok((Err(error), _)) if error.kind() == io::ErrorKind::InvalidData => {
+                c.fallback = Some(format!("snapshot transfer: {error}"));
+                return Ok(());
+            }
+            Ok((Err(error), _)) => return Err(error),
+            Err(mpsc::TryRecvError::Disconnected) => {
+                return Err(io::Error::other("the snapshot thread ended"))
+            }
+            Err(mpsc::TryRecvError::Empty) => {}
+        }
+        match choose_rejoin_path(download.progress(), resimulate) {
+            RejoinPath::Load | RejoinPath::Wait => std::thread::sleep(TRANSFER_POLL),
+            RejoinPath::Resimulate { rest } => {
+                // The thread stops after its next chunk; the survivor's
+                // queue of chunks simply never drains.
+                download.give_up.store(true, Ordering::Relaxed);
+                c.fallback = Some(format!(
+                    "snapshot transfer: {rest:.1} s more, re-simulating {} frames \
+                     (about {:.1} s) is sooner",
+                    c.accept.point.frame,
+                    resimulate.as_secs_f64()
+                ));
+                return Ok(());
+            }
+        }
+    }
+}
+
 /// A rejoin in progress on the rejoiner's side.
 struct CatchUp {
     accept: RejoinAccept,
-    client: RejoinClient,
+    /// Sends `Ready` on the rejoin connection.
+    ready: RejoinReadyHandle,
+    /// The snapshot still arriving, until the map is loaded.
+    download: Option<SnapshotDownload>,
+    /// When we asked the survivor.
+    asked: Instant,
     /// The next log entry to execute.
     cursor: usize,
     /// Logic CRCs to send for their listed execution frames on resuming.
@@ -772,6 +851,8 @@ struct CatchUp {
     /// The snapshot failed its check after it was loaded: the caller
     /// starts the game over and re-simulates.
     restart: bool,
+    /// The survivor stopped sending the snapshot: the caller asks the next.
+    next_survivor: Option<io::Error>,
 }
 
 /// `MSG_LOGIC_CRC(crc, FALSE)` from `player`.
@@ -1026,12 +1107,21 @@ where
         let mut quit = false;
         // The smoothed busy time of a client frame plus logic frame.
         let mut busy_secs = 1.0f64 / 30.0;
+        // Not in retail: the logic's time for every frame run (or, after a
+        // snapshot, the survivor's for the frames before it), a rejoiner's
+        // estimate of re-simulating them (`RejoinAccept::logic_ms`).
+        let mut logic_secs = 0.0f64;
         let mut last_callback = Instant::now();
         loop {
             // Rejoiner with the survivor's snapshot: load it and prove it
             // by its CRC. A failed check starts the rejoin over,
             // re-simulating (`rejoin_lan_game_with`).
             if let Some(c) = catch_up.as_mut() {
+                if let Err(error) = settle_snapshot(c) {
+                    let message = format!("rejoin: {error}");
+                    c.next_survivor = Some(error);
+                    return Err(io::Error::other(message));
+                }
                 if let Some((offer, bytes)) = c.snapshot.take() {
                     let point = c.accept.point;
                     let at = Instant::now();
@@ -1053,6 +1143,7 @@ where
                         return Err(io::Error::other(format!("rejoin: {why}")));
                     }
                     c.loaded = Some((offer.len, at.elapsed()));
+                    logic_secs = f64::from(c.accept.logic_ms) / 1000.0;
                     // The survivor ran frames 0 to the rejoin point.
                     summary.frames_run = point.frame;
                     summary.snapshot_from = Some(point.frame);
@@ -1105,7 +1196,7 @@ where
                 for (frame, message) in c.pending_crcs.drain(..) {
                     network.send_at_frame(&message, frame);
                 }
-                c.client.ready()?;
+                c.ready.ready()?;
                 summary.rejoined_at = Some(c.accept.point.frame);
                 summary.rejoin_via = Some(match (c.loaded, c.fallback.take()) {
                     (Some((bytes, load)), _) => RejoinVia::Snapshot {
@@ -1281,6 +1372,7 @@ where
                         crc_sends: &crc_sends,
                         crc_history: &summary.crc_history,
                         ai_last_frames: &ai_last_frames,
+                        logic_ms: (logic_secs * 1000.0).min(f64::from(u32::MAX)) as u32,
                     },
                     &mut capture,
                     &mut summary.rejoins_served,
@@ -1501,7 +1593,9 @@ where
                 debug.partition_cells = true;
                 set_crc_debug(Some(debug));
             }
+            let logic_at = Instant::now();
             let result = update_network_frame(started.list, started.ctx, &mut hooks, &mut net_crc);
+            logic_secs += logic_at.elapsed().as_secs_f64();
             if quiet {
                 net_crc.saw_crc_mismatch = network.saw_crc_mismatch();
             }
@@ -1790,6 +1884,8 @@ struct RejoinState<'a> {
     crc_history: &'a [(u32, u32)],
     /// `(slot, frame)` of each defeated AI slot's last frame in game.
     ai_last_frames: &'a [(u8, u32)],
+    /// Our logic's time so far ([`RejoinAccept::logic_ms`]).
+    logic_ms: u32,
 }
 
 /// Polls the rejoin service: answers a request with the command log (and,
@@ -1911,6 +2007,7 @@ fn serve_rejoin(
                     crc_sends,
                     crcs,
                     ai_last_frames: state.ai_last_frames.to_vec(),
+                    logic_ms: state.logic_ms,
                     snapshot: offer,
                 };
                 if server
