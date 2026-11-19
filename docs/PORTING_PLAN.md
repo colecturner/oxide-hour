@@ -83,7 +83,7 @@ corpora, and the crafted ones keep growing to reach code the corpus does not:
    replays match retail.
 3. **ShockWave replays.** These are played in an isolated ShockWave oracle tree
    (`tools/shockwave_oracle_tree.sh`), so the mod's rules are checked too.
-   All 78 in batches 5-21 match to the end.
+   All 87 in batches 5-22 match to the end.
 4. **Campaign and General's Challenge maps.** Retail records no single-player
    game, so `tools/mission_oracle.sh` and `iron-dunes-tools mission-crcs` start
    each map with no input on both sides and compare every frame's CRC. Of
@@ -1248,6 +1248,21 @@ unchanged), the 1.04 corpus takes about 0.92x the user time. Gate: 3,518
 release tests pass (3,503 debug), the 10 corpus replays are unchanged, the
 matrix has 62 runs without a stop plus the known Hovercraft map error. The
 crafted sweep (184 replays) is identical to c127.
+
+c129 (AU5, CL66, SW46; notes 509, 510): a looping ambient waiting out its delay
+holds no 3D channel (retail's request list), so map ambients no longer fill the
+sample cap and refuse every other drawable's ambient; a damage FX list sounds for
+a victim destroyed in the same frame. Stock t7 deathvalley windowed audio
+requests differ from retail by 19 (was 357), ShockWave c6 headless 15 (was 28);
+one BuildingDamage is still a frame early (shroud tested at frame end). Client
+visual sweep: propaganda towers play their pulse rings each scan (logged as an FX
+event, no CRC change) and ground-aligned particles (poison and radiation puddles,
+shockwave rings) draw at retail's size. ShockWave batch 22 (8 hilly maps) matches
+retail 8 of 8 with no change needed, so 87 ShockWave crafted replays in batches
+5-22 match. Gate: 3,521 release tests pass (3,506 debug), the 10 corpus replays
+are unchanged, the matrix has 62 runs without a stop plus the known Hovercraft
+map error. The crafted sweep (192 replays) has 8 new sw22craft entries, all
+matching.
 
 ## Dependency replacement inventory
 

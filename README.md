@@ -71,7 +71,7 @@ checked frame by frame against the retail executable (`tools/craft_oracle.sh`,
 and so do all the stock ones in batches 11 and 12 (83 of 83), and so do all 16 in
 batches 13 and 14: 99 of 99, and all 8 in batch 15: 107 of 107. ShockWave
 replays are checked the same way (`tools/shockwave_oracle_tree.sh`), and all
-78 in batches 5-21 match to the end.
+87 in batches 5-22 match to the end.
 
 Retail records no single-player game, and it plays every replay back as a
 multiplayer session, which turns a mission map into a skirmish. Campaign and
