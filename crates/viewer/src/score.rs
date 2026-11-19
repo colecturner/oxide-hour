@@ -227,15 +227,34 @@ fn draw_text(
 /// the centre stretched between, then its label.
 fn draw_button(frame: &mut HudFrame, win: &Window, r: [i32; 4], width: f32) {
     let [x0, y0, x1, y1] = r.map(|v| v as f32);
-    let (bh, white) = (y1 - y0, [1.0; 4]);
+    let (bw, bh, white) = (x1 - x0, y1 - y0, [1.0; 4]);
     let size = |i: usize| win.images.get(i).cloned().flatten();
-    if let (Some((left, ls)), Some((right, rs))) = (size(0), size(1)) {
-        let lw = ls[0] * bh / ls[1].max(1.0);
-        let rw = rs[0] * bh / rs[1].max(1.0);
-        frame.image(&left, x0, y0, lw, bh, white);
-        frame.image(&right, x1 - rw, y0, rw, bh, white);
-        if let Some((centre, _)) = size(2) {
-            frame.image(&centre, x0 + lw, y0, (x1 - rw) - (x0 + lw), bh, white);
+    // `W3DGadgetPushButtonImageDraw`: with `IMAGE` and a middle image
+    // (entry 5), the left end (0) and right end (6) at their own widths
+    // and the middle repeated whole between them, the last piece clipped;
+    // ends that meet split the button in half.
+    let three = match (w_image(win), size(0), size(6), size(5)) {
+        (true, Some(l), Some(rt), Some(c)) => Some((l, rt, c)),
+        _ => None,
+    };
+    if let Some(((left, ls), (right, rs), (centre, cs))) = three {
+        let left_end = x0 + ls[0];
+        let right_start = x0 + bw - rs[0];
+        if right_start - left_end <= 0.0 {
+            frame.image(&left, x0, y0, bw / 2.0, bh, white);
+            frame.image(&right, x0 + bw / 2.0, y0, bw / 2.0, bh, white);
+        } else {
+            frame.image(&left, x0, y0, ls[0], bh, white);
+            frame.image(&right, right_start, y0, rs[0], bh, white);
+            let piece = cs[0].max(1.0);
+            let mut at = left_end;
+            while at < right_start {
+                let pw = piece.min(right_start - at);
+                let mut part = centre;
+                part.hi[0] = part.lo[0] + (centre.hi[0] - centre.lo[0]) * pw / piece;
+                frame.image(&part, at, y0, pw, bh, white);
+                at += pw;
+            }
         }
     } else {
         draw_window(frame, &win.wnd, size(0).map(|i| i.0).as_ref(), r);
@@ -250,6 +269,11 @@ fn draw_button(frame: &mut HudFrame, win: &Window, r: [i32; 4], width: f32) {
         win.wnd.text_color,
         win.text_scale(width),
     );
+}
+
+/// `WIN_STATUS_IMAGE`.
+fn w_image(win: &Window) -> bool {
+    win.wnd.image_status
 }
 
 /// Whether a single player screen shows the window: `finishSinglePlayerInit`

@@ -98,6 +98,8 @@ pub struct WndWindow {
     pub font_size: i32,
     /// Every `ENABLEDDRAWDATA` image, `None` for `NoImage`.
     pub images: Vec<Option<Vec<u8>>>,
+    /// `DRAWCALLBACK = "W3DNoDraw"`: the window draws nothing of its own.
+    pub no_draw: bool,
 }
 
 /// The numbers after `key:` in a statement.
@@ -154,6 +156,7 @@ pub fn parse_wnd(text: &str) -> Vec<WndWindow> {
                     centered: false,
                     font_size: 0,
                     images: Vec::new(),
+                    no_draw: false,
                 });
                 continue;
             }
@@ -196,6 +199,8 @@ pub fn parse_wnd(text: &str) -> Vec<WndWindow> {
             w.hidden = flags.contains(&"HIDDEN");
         } else if let Some(v) = s.strip_prefix("NAME =") {
             w.name = quoted(v);
+        } else if let Some(v) = s.strip_prefix("DRAWCALLBACK =") {
+            w.no_draw = quoted(v) == "W3DNoDraw";
         } else if let Some(v) = s.strip_prefix("WINDOWTYPE =") {
             w.kind = v.trim().trim_end_matches(';').trim().to_string();
         } else if let Some(v) = s.strip_prefix("TEXT =") {
@@ -275,6 +280,9 @@ pub(crate) fn draw_window(
     image: Option<&ImageRef>,
     r: [i32; 4],
 ) {
+    if w.no_draw {
+        return;
+    }
     let [x0, y0, x1, y1] = r.map(|v| v as f32);
     let (cw, ch) = (x1 - x0, y1 - y0);
     if w.image_status {
@@ -342,6 +350,18 @@ pub fn draw(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_no_draw_window_draws_nothing_of_its_own() {
+        let w = parse_wnd(
+            "WINDOW\n  NAME = \"ScoreScreen.wnd:GadgetParent\";\n  STATUS = ENABLED;\n  \
+             DRAWCALLBACK = \"W3DNoDraw\";\n  ENABLEDDRAWDATA = IMAGE: NoImage, COLOR: 0 0 0 0, \
+             BORDERCOLOR: 1 0 124 255;\nEND\nWINDOW\n  DRAWCALLBACK = \"[None]\";\nEND\n",
+        );
+        assert!(w[0].no_draw, "W3DNoDraw");
+        assert_eq!(w[0].border, [1, 0, 124, 255]);
+        assert!(!w[1].no_draw);
+    }
 
     const VICTORIOUS: &str = r#"FILE_VERSION = 2;
 STARTLAYOUTBLOCK
