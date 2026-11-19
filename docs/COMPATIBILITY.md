@@ -12385,7 +12385,7 @@ markers draw retail's models.
      Now b7 switches at frame 29129, the oracle's frame, and matches every frame
      to the end (35000/35000). The game window does not show the message yet:
      the frame's end prints it to stderr and raises the cheer sound
-     (`FxEvent::MiscSoundAt`).
+     (`FxEvent::MiscSoundAt`). Note 498 now shows it in game.
 
 497. A stealth detector searches the partition's cells.
      `StealthDetectorUpdate::update` finds stealthed candidates with
@@ -12413,6 +12413,45 @@ markers draw retail's models.
 
      Effect: e3's first mismatch moved from 25442 to 34743 (of 40471). The other
      seven sw20craft replays still match to their ends.
+
+498. Debris plays FXFinal, minefields and neutron missiles play their FX, and the
+     pathfinder failover shows in game.
+     Patch 21a623fb on 50bcaf99: every-frame CRCs match on crafted14 t1-t8 and
+     sw19craft d1-d8. The logic changes add only FX events, which are not CRC'd.
+
+     - `W3DDebrisDraw::doDrawModule` (EA W3DDebrisDraw.cpp:213-259), in the new
+       `crates/viewer/src/debris.rs`. The states are INITIAL (ONCE), FLYING (LOOP)
+       and FINAL (ONCE, or MANUAL for `STOP`). A debris moves to FINAL once it is
+       not `isAboveTerrain` and `m_frames > 3`. It otherwise steps to the next
+       state as `isAnimationComplete` reports: a ONCE animation on its last frame,
+       or always for a render object that is not an HLod. Entering FINAL with a
+       final animation plays `FXFinal` with `doFXPos` at the drawable; a missing
+       final animation plays none. A newly set animation does not advance on the
+       draw that sets it. Debris is drawn only in the view region, so
+       `audio-render --headless` draws none (retail `-headless` draws nothing).
+       Windowed, it draws the retail camera's `getAxisAlignedViewRegion` for
+       `tools/retail_screenshots.sh`'s 1024x768 window with the control bar showing.
+     - `GenerateMinefieldBehavior::placeMines` ends with
+       `FXList::doFXObj(m_genFX, obj)` (GenerateMinefieldBehavior.cpp:455). The port
+       did not play it. It is now `FxCause::MinefieldGenerated`.
+     - `NeutronMissileSlowDeathBehavior::update` plays
+       `doFXPos(m_fxList, ground below missile)` at activation. It is now a logic
+       `FxEvent::Fx` (`FxCause::NeutronMissileActivation`), so the audio engine
+       hears it. The client's state-driven copy is removed and the scorch stays.
+     - Community `Pathfinder::forceCleanCells` shows its `TheInGameUI->message`. A
+       new `FxEvent::PathfindingFailover { frame }` becomes a `UiNote` shown with
+       `GUI:PathfindingCrashPrevented`; without that label it uses the community
+       substitute text, with `%u` set to the frame. This replaces note 496's
+       stderr-only print.
+     - `Player::onStructureConstructionComplete` marks the control bar dirty for any
+       player's structure. The port's tooltip-repopulate stand-in counts those
+       completions.
+
+     Audio against the retail AU oracle (port frame = retail + 1; totals exclude
+     the Amb_*/MigAmbientLoop listener artifacts): ShockWave c6 12000-14000,
+     windowed, TechnicalBodyfall 11/0 to 11/11, all on retail's frame; stock t7
+     20000-22000 ExplosionClusterMine 1/0 to 1/1; 1.04 c0031 20000-22000,
+     headless, ExplosionNeutron 1/0 to 1/1.
 
 ## Evidence and limitations
 
