@@ -1735,7 +1735,10 @@ pub fn set_layer(
 /// on the layer nearest the position, tilted to its normal, its x axis
 /// still pointing at the angle (`makeAlignToNormalMatrix`). A bridge of
 /// that layer under the point gives its plane's normal and, if above the
-/// ground, its height, and any layer but the ground is a little raised.
+/// ground, its height. On the walls' layer, a point on a wall takes the
+/// walls' height and keeps the ground's normal, as `getLayerHeight`
+/// returns the wall height after the height map has filled the normal.
+/// Any layer but the ground is a little raised.
 fn align_on_terrain(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -1745,7 +1748,12 @@ fn align_on_terrain(
     let layer = layer_for_destination(list, ctx, pos)?;
     let mut height = ground_height(ctx.terrain, pos[0], pos[1]);
     let mut z = ground_normal(ctx.terrain, pos[0], pos[1]);
-    if layer != LAYER_GROUND {
+    if layer == LAYER_WALL {
+        if list.pathfinder.is_point_on_wall(pos[0], pos[1]) {
+            height = list.pathfinder.wall_height;
+        }
+        height += 2.5;
+    } else if layer != LAYER_GROUND {
         if let Some(bridge) = list
             .bridges
             .iter()

@@ -407,3 +407,27 @@ fn underwater_and_cliff_candidates_place_nothing() {
         });
     }
 }
+
+/// `TerrainLogic::alignOnTerrain` for an object that sticks to the slope,
+/// set above a wall nearer the walls' height than the ground: the wall layer
+/// gives the walls' height (`W3DTerrainLogic::getLayerHeight` returns it once
+/// the height map has filled in the normal), raised by 2.5 as any layer but
+/// the ground is. ShockWave's bunker buster effect object is created this way
+/// where its missile bursts above a wall (sw21craft f3 at 10578).
+#[test]
+fn a_slope_sticking_object_over_a_wall_stands_on_the_wall() {
+    with_game(Ground::Flat, 40.0, |list, ctx| {
+        let wall = new_object(list, ctx, template(ctx, b"TestWall"), None, 0).unwrap();
+        set_position(list, ctx, wall, [100.0, 100.0, 0.0]).unwrap();
+        let wall_id = list.objects[wall].id;
+        list.pathfinder.add_wall_piece(wall_id);
+        pathfind::new_map(list, ctx);
+
+        let mine = new_object(list, ctx, template(ctx, b"TestMine"), None, 0).unwrap();
+        set_position(list, ctx, mine, [100.0, 100.0, 45.0]).unwrap();
+        assert_eq!(list.objects[mine].position[2], 42.5);
+        // Nearer the ground, it stays on the ground.
+        set_position(list, ctx, mine, [100.0, 100.0, 5.0]).unwrap();
+        assert_eq!(list.objects[mine].position[2], 0.0);
+    });
+}

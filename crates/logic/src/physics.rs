@@ -812,12 +812,11 @@ fn process_collision(
     if list.objects[object].status & OBJECT_STATUS_IS_USING_ABILITY != 0 {
         return Ok(false);
     }
+    // `isIdle` is asked as of now: a landed Chinook whose last rider got in
+    // during this frame is idle again (`ChinookAIUpdate::isIdle`).
     for (unit, mut safe) in [(object, a), (other, b)] {
         let module = ai_module(list, unit).expect("an AI module");
-        let ModuleState::Ai(state) = &list.objects[unit].modules[module].state else {
-            unreachable!("an AI module");
-        };
-        if !state.is_idle() {
+        if !crate::ai::is_idle_now(list, unit, module) {
             continue;
         }
         adjust_to_possible_destination(list, ctx, unit, &mut safe)?;
