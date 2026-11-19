@@ -489,6 +489,23 @@ pub(crate) fn retail_start_view(
     })
 }
 
+/// The eye's height above the pivot of `--retail-view`. With the
+/// screenshot oracle's logged pivot (`--at X,Y,Z`), its camera's: the
+/// oracle is a GeneralsGameCode build whose `getCameraOffsetZ` is
+/// `m_pos.z + MaxCameraHeight` and whose `setZoomToDefault` zooms to `getMaxZoom`,
+/// `(m_pos.z + m_maxHeightAboveGround)` over that offset, so the eye
+/// stands `MaxCameraHeight` above the pivot it re-grounds on
+/// `getHeightAroundPos`. Without one, retail 1.04's (`view.height`): the
+/// pivot stays at the start's ground level (at most 120) and the eye at
+/// the highest nearby sample plus `MaxCameraHeight`. The two differ only
+/// where that level is capped (ShockWave's Urban maps start at 156.25).
+fn oracle_view_height(pivot: Option<f32>, view: &RetailView, camera: CameraDefaults) -> f32 {
+    match pivot {
+        Some(_) => camera.max_height,
+        None => view.height,
+    }
+}
+
 /// The first human player, else player 1.
 fn default_player(ctx: &NewObjectContext<'_>) -> usize {
     ctx.players
@@ -1168,9 +1185,8 @@ fn run_logic(
                     view.target[0], view.target[1], view.ground, view.height
                 );
                 start_xy = view.target;
-                // The eye stays the same height above the pivot.
                 ground = args.pivot.unwrap_or(view.ground);
-                height = Some(view.height);
+                height = Some(oracle_view_height(args.pivot, &view, camera));
             }
             let map_data = MapData {
                 mesh,
@@ -2504,5 +2520,32 @@ mod infantry_light_tests {
             };
             assert_eq!(object_lights(&map, &scales).infantry_scale, want);
         }
+    }
+}
+
+#[cfg(test)]
+mod oracle_view_tests {
+    use super::*;
+
+    /// ShockWave's Urban start (wy3, wb4): ground 156.25, capped at 120
+    /// for retail 1.04's pivot. The screenshot oracle logs the pivot it
+    /// re-grounded at 156.25 and stands its eye MaxCameraHeight (390)
+    /// above it, where 1.04's eye stands 426.25 above its 120 pivot.
+    #[test]
+    fn the_oracles_eye_stands_max_camera_height_above_its_logged_pivot() {
+        let camera = CameraDefaults {
+            pitch: 37.5,
+            yaw: 0.0,
+            min_height: 150.0,
+            max_height: 390.0,
+            height: 232.0,
+        };
+        let view = RetailView {
+            target: [2681.4, 469.5],
+            ground: 120.0,
+            height: 156.25 + 390.0 - 120.0,
+        };
+        assert_eq!(oracle_view_height(Some(156.25), &view, camera), 390.0);
+        assert_eq!(oracle_view_height(None, &view, camera), 426.25);
     }
 }
