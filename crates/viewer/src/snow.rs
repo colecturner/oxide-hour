@@ -176,7 +176,12 @@ impl Snow {
     pub fn flakes(&self, frame: u32, eye: [f32; 3], rows: f32, tan_y: f32, out: &mut Vec<Sprite>) {
         let s = &self.setting;
         let spacing = self.emitter_spacing;
-        if !(spacing > 0.0) || !(self.full_time_period > 0.0) || s.snow_box_dimensions <= 0.0 {
+        if spacing.is_nan()
+            || spacing <= 0.0
+            || self.full_time_period.is_nan()
+            || self.full_time_period <= 0.0
+            || s.snow_box_dimensions <= 0.0
+        {
             return;
         }
         // `update`: the time, wrapped at the full period.

@@ -865,7 +865,7 @@ fn build_map(
         snow: {
             let (base, weather) = crate::snow::load_settings(fs, Some(frame.map_name));
             crate::snow::Snow::new(&base, &weather).map(|mut snow| {
-                snow.texture = library.texture(fs, &snow.texture_name().to_vec());
+                snow.texture = library.texture(fs, snow.texture_name());
                 snow
             })
         },

@@ -1187,7 +1187,7 @@ fn run_logic(
                 snow: {
                     let (base, map) = crate::snow::load_settings(&mut fs, real_map.as_deref());
                     crate::snow::Snow::new(&base, &map).map(|mut snow| {
-                        snow.texture = library.texture(&mut fs, &snow.texture_name().to_vec());
+                        snow.texture = library.texture(&mut fs, snow.texture_name());
                         snow
                     })
                 },
