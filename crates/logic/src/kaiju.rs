@@ -38,7 +38,7 @@ pub const MSG_IRONDUNES_SUMMON_KAIJU: i32 = 1990;
 /// The unit's template name.
 pub const TEMPLATE: &[u8] = b"IronDunes_Tectonyx";
 
-/// The unit's definitions. Content version 1: any change of a stat, a
+/// The unit's definitions. Content version 2: any change of a stat, a
 /// name or a bone the logic reads needs a new LAN capability bit, or two
 /// builds would simulate different units.
 pub const CONTENT: &[u8] = include_bytes!("../assets/kaiju/Tectonyx.ini");

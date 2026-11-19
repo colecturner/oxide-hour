@@ -391,11 +391,12 @@ pub fn mesh_suits(humans: usize) -> bool {
     MESH_HUMANS.contains(&humans)
 }
 /// Capability bit: the peer can play the port's secret unit, content
-/// version 1 (`iron_dunes_logic::kaiju`). A game offers its summon only
+/// version 2 (`iron_dunes_logic::kaiju`). A game offers its summon only
 /// when every human advertised it, so a retail peer, or a port build with
 /// other unit stats, never sees one. Any later change to what the logic
-/// reads of the unit takes a new bit.
-pub const CAP_KAIJU: u32 = 1 << 4;
+/// reads of the unit takes a new bit. Bit 4 was content version 1 (c123) and
+/// stays unused.
+pub const CAP_KAIJU: u32 = 1 << 5;
 
 /// Every capability this build has.
 pub const LOCAL_CAPABILITIES: u32 =
