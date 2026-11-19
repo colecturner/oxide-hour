@@ -11983,6 +11983,94 @@ markers draw retail's models.
      fallback. Opt-in test `lan_rejoin` covers the snapshot, replay and
      fallback paths with the real logic.
 
+469. Infantry are lit by the time of day's infantry scale.
+     RTS3DScene::updateFixedLightEnvironments lights KINDOF_INFANTRY
+     objects with the global lights, each light's diffuse multiplied by
+     InfantryLight<Morning..Night>Scale for the map's time of day and
+     capped at 1 (Cap_Absolute_To). The global ambient is 0, as
+     setTimeOfDay sets it, and the tint is added after the cap. The
+     fallback scale is 1.5. The script override
+     (SET_INFANTRY_LIGHTING_OVERRIDE) is not ported. Infantry no longer
+     draw too dark at night and on snow (k6 0.919 -> 0.928).
+470. Weather draws snow and rain in the client.
+     The settings come from Weather.ini, then only the Weather blocks of
+     the map's map.ini (INI_LOAD_CREATE_OVERRIDES). The flakes follow
+     W3DSnowManager::render's grid, ceiling, wrap and sine sway
+     (crates/viewer/src/snow.rs); their point-sprite size is
+     SnowPointSize times viewport height over distance, clamped to the
+     minimum and maximum, with the alpha shader, white. Departures: the
+     starting-heights table uses the MSVC rand() from seed 1, drawn for
+     the base settings and then the map's, because retail's position in
+     the shared rand() sequence is not reproducible; the clock runs at
+     33 ms per logic frame instead of WW3D frame time; the flakes are
+     camera-facing squares sorted with the translucent particles, where
+     retail draws point sprites after doParticles; SHOW_WEATHER (script
+     toggle) is not ported. Client only.
+471. Shell window transitions follow retail's integer arithmetic.
+     WindowTransitions WINFADE (2), WINSCALEUP (3), MAINMENUSCALEUP (4),
+     MAINMENUMEDIUMSCALEUP (10) and MAINMENUSMALLSCALEDOWN (11) are
+     ported (fade alpha 25*ds; scale-up from the centre with inc =
+     size/6; the grow-marker move and grow), with the main-menu hover
+     emblems, the campaign click's
+     setGroup/remove/winHide/reverse/setGroup order and
+     MainMenuDefaultMenuLogoFade after a doPop back to the main menu.
+     Departure (a model, not observable): retail's winHide from a
+     transition stays on the window; the port re-applies hides every
+     frame from the handler, so the lasting styles keep the latest
+     stamped hide per window, including direct hide_window calls, and
+     reset_windows (MainMenuInit) drops them back to the script's
+     hiding. populateMapListbox puts the name of a multi-column list in
+     the last column (column 0 is the star).
+472. Skirmish.ini stores the skirmish setup beside Options.ini.
+     SkirmishPreferences is read when the menu opens (play's non-flag
+     path only) and written by Back and Start: UserName, Color,
+     PlayerTemplate, Map, StartingCash, SuperweaponRestrict, SlotList
+     and FPS, keeping other keys. Departure: Map is written as the
+     port's MapCache path rather than retail's absolute lower-case path;
+     both read back case-insensitively as a path the cache has. Tests
+     never touch the file.
+473. Options combo, score screen and load screens follow retail.
+     The options detail combo has EA 1.04's four entries (High, Medium,
+     Low, Custom); the community-built screenshot oracle's fifth entry,
+     Very High with a scroll bar, is not followed. The GameLOD presets
+     and advanced options apply and persist to Options.ini as
+     OptionsMenu::saveOptions writes them, but the renderer does not yet
+     change its draw detail with them, and Custom falls back to the High
+     preset for anything not set. The score screen's parent is W3DNoDraw
+     and its push buttons use entries 0, 6 and 5; the ScoreScreenShow
+     transition group (TEXTONFRAME, SCORESCALEUP, COUNTUP) is not
+     ported, so the columns appear settled at once. Load screens follow
+     GameLogic::getLoadScreen: skirmish and LAN get
+     MultiPlayerLoadScreen, shell replays get ShellGameLoadScreen (title
+     and legal text for 3 s on the first load). Departures: no load
+     progress is reported, so the bars stay at 0; a random side shows
+     the observer, where retail has it resolved before the screen; the
+     map preview fills the window instead of keeping the map's aspect.
+474. The harness camera stands MaxCameraHeight above the pivot.
+     Harness only. `watch3d --retail-view --at X,Y,Z` models the
+     screenshot oracle, a GeneralsGameCode build, in which
+     getCameraOffsetZ is m_pos.z + MaxCameraHeight and setZoomToDefault
+     zooms to getMaxZoom: the eye stands MaxCameraHeight above the
+     logged pivot. Retail 1.04 keeps its pivot at the start's ground
+     level, at most 120, with the eye at the highest nearby terrain
+     sample plus MaxCameraHeight above zero. The two differ only on
+     starts above 120 (ShockWave's Urban maps, 156.25): wy3 0.278 ->
+     0.953 and wb4 0.260 -> 0.904. Without Z the 1.04 camera is kept. No
+     game camera changes.
+475. The bare program plays; crashes leave a report.
+     Port-only client behaviour. Run with no arguments, the program
+     starts the game (it used to print its usage; --help and --version
+     still work). Install discovery checks Steam, then the Windows
+     registry, then the retail EA Games folders, and on Linux the
+     drive_c Program Files folders of WINEPREFIX, ~/.wine and Lutris
+     prefixes, and with none found the window lists the places it
+     looked. A stock install whose INI CRC checkpoints are not 1.04's
+     gets a warning; the check is skipped with a mod. A panic hook
+     writes <config dir>/crashes/crash-<secs>-<pid>.txt with the
+     version, platform, command line, IRON_DUNES_* settings, location,
+     message and backtrace. None of this touches the simulation.
+     docs/TESTING.md is the tester checklist.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from
