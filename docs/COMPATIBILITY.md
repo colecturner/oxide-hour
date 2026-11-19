@@ -12282,7 +12282,7 @@ markers draw retail's models.
      upgrade cameos change. Retail's other triggers (destroying a local
      special-power object, a beacon, a selected object's rally point or
      promotion, ShowControlBar) are not tracked. Client only.
-493. The Communicator tooltip is missing in a replay's diplomacy screen.
+493. The replay diplomacy shot lacks the Communicator tooltip.
      Retail shows it there, from the repopulate path of note 492; the
      port marks nothing dirty in that window, so it shows no popup. The
      retail trigger is unidentified. Client only.

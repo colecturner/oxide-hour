@@ -1109,6 +1109,18 @@ with the classic-cameo profile, and fixed unbuildable build buttons (now hidden)
 the missing veterancy chevron on the portrait, radar indicator colours and the
 CONTROLBARARROW transition.
 
+c118 (patchPath, build buttons, tooltips, PERF9; notes 492-493): a patch
+that runs out of cell infos now leaves its start cell open, as retail's
+`patchPath` does (the open item in note 460 is closed). The logic's
+`command_availability` hides build buttons by the exact getBuildable test,
+replacing the viewer approximation of note 489. Tooltips are
+ControlBarPopupDescription.wnd as populateBuildTooltipLayout fills it, with
+the TOOLTIPDELAY wait, the hotkey colour, no build time and the replay rule
+for push buttons, and the bar's own windows have theirs. The in-game HUD
+now scores 0.998-1.000 against retail on the base, powers, diplomacy,
+tooltip and quit screens. PERF9 is about 5% faster on both 8-player cases
+and bit-identical (target/tmp/forkPERF9-results.md).
+
 ## Dependency replacement inventory
 
 EA's README identifies missing historical SDKs, including DirectX, Miles, Bink,
