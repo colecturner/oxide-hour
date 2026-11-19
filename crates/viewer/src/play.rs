@@ -464,10 +464,11 @@ struct Snapshot {
     /// finished this frame, for `DOZER:ConstructionComplete` and the
     /// radar's `RADAR_EVENT_CONSTRUCTION`.
     built: Vec<(String, [f32; 2])>,
-    /// The structures any player finished this frame
-    /// (`Player::onStructureConstructionComplete`, which marks the control
-    /// bar dirty whoever's they are).
-    constructions_completed: u32,
+    /// The logic's selection-independent `markUIDirty` calls this frame
+    /// ([`crate::ui_marks`]): any player's finished structure or new
+    /// science, a capture, the local player's upgrades, a destroyed local
+    /// special-power object.
+    ui_marks: u32,
     /// The human's message-line messages this frame, in order: finished
     /// upgrades (`ProductionUpdate`'s `UPGRADE:UpgradeComplete`) and the
     /// radar's attack notes (`Radar::tryUnderAttackEvent`).
@@ -1085,6 +1086,8 @@ struct Loaders {
     slots: Vec<iron_dunes_formats::game_info::GameSlot>,
     /// The structures under construction last frame.
     building: HashSet<ObjectId>,
+    /// Last frame's state for the logic's `markUIDirty` calls.
+    ui_watch: crate::ui_marks::UiMarkWatch,
     /// The local player when the snapshot shows another's view (the
     /// player observer), else none.
     local_player: Option<usize>,
@@ -1853,10 +1856,21 @@ fn snapshot(
     let mut built = Vec::new();
     let mut building = HashSet::new();
     let mut constructions_completed = 0;
+    let mut owners = HashMap::new();
+    let mut powers = HashSet::new();
     for &i in &list.registered {
         let o = &list.objects[i];
         if o.status & OBJECT_STATUS_DESTROYED != 0 {
             continue;
+        }
+        let who = owner(ctx, o);
+        owners.insert(o.id, who);
+        if who == frame.human
+            && o.modules
+                .iter()
+                .any(|m| matches!(m.state, ModuleState::SpecialPower(_)))
+        {
+            powers.insert(o.id);
         }
         if o.status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0 {
             building.insert(o.id);
@@ -1882,6 +1896,19 @@ fn snapshot(
         }
     }
     loaders.building = building;
+    let local = ctx.players.players.get(frame.human);
+    let ui_marks = loaders.ui_watch.marks(crate::ui_marks::UiState {
+        sciences: ctx
+            .players
+            .players
+            .iter()
+            .map(|p| p.sciences.len())
+            .collect(),
+        owners,
+        upgrades: local.map_or((0, 0), |p| (p.upgrades_in_progress, p.upgrades_completed)),
+        powers,
+        constructions_completed,
+    });
     // `VictoryConditions::update` tells a defeat only when it comes after
     // frame 1 (`getFrame() > 1`); this frame's state is the update of the
     // frame before it. A defeat already there when the client first looks
@@ -1947,7 +1974,7 @@ fn snapshot(
         laser: loaders.scene.laser_spot(),
         generals,
         built,
-        constructions_completed,
+        ui_marks,
         messages: Vec::new(),
         diplomacy: diplomacy_rows(ctx, names, &loaders.slots, &loaders.text),
         events: Vec::new(),
@@ -2373,7 +2400,7 @@ fn publish(shared: &Shared, loaders: &mut Loaders, mut shot: Snapshot) {
         shot.camera = shot.camera.or(old.camera);
         old.built.append(&mut shot.built);
         shot.built = old.built;
-        shot.constructions_completed += old.constructions_completed;
+        shot.ui_marks += old.ui_marks;
         old.messages.append(&mut shot.messages);
         shot.messages = old.messages;
         old.radar.append(&mut shot.radar);
@@ -2738,6 +2765,7 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
         radar_overlay: None,
         slots: Vec::new(),
         building: HashSet::new(),
+        ui_watch: Default::default(),
         local_player: None,
         observer: crate::observer::Builder::new(),
         chrome_observer: false,
@@ -8547,7 +8575,7 @@ impl ApplicationHandler for App {
             let built = std::mem::take(&mut latest.built);
             self.ui_marks = self
                 .ui_marks
-                .wrapping_add(std::mem::take(&mut latest.constructions_completed));
+                .wrapping_add(std::mem::take(&mut latest.ui_marks));
             let messages = std::mem::take(&mut latest.messages);
             let radar = std::mem::take(&mut latest.radar);
             let script = std::mem::take(&mut latest.script);

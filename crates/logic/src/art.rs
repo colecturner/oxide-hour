@@ -1719,7 +1719,7 @@ pub fn model_draw_data(data: &ModuleData) -> Option<&W3DModelDrawModuleData> {
 /// Everything asked of the drawable (its bones, barrels and launch points)
 /// is that template's art, with the object's own condition flags, which the
 /// new drawable is given.
-pub(crate) fn drawable_template(list: &ObjectList, object: usize) -> usize {
+pub fn drawable_template(list: &ObjectList, object: usize) -> usize {
     let o = &list.objects[object];
     o.modules
         .iter()

@@ -235,3 +235,69 @@ fn two_computer_players_are_drawn_only_as_the_first_one_sees_them() {
         "a check had nothing to check: {c:?}"
     );
 }
+
+/// A computer's bomb truck disguises itself as the human's dozer beside
+/// the human's command center; the human sees the dozer's draw modules in
+/// the human's own colour (`changeVisualDisguise`).
+#[test]
+#[cfg_attr(debug_assertions, ignore = "the release suite plays the scripted run")]
+fn an_enemys_disguised_bomb_truck_is_drawn_as_its_disguise_in_its_colour() {
+    use iron_dunes_logic::object::{new_object, set_position};
+    let Ok(paths) = InstallPaths::from_env() else {
+        eprintln!("skipped: set IRON_DUNES_INSTALL to a Zero Hour 1.04 directory");
+        return;
+    };
+    let mut fs = FileSystem::open(&paths.game, paths.base.as_deref()).expect("the game");
+    let mut loaders = loaders(&mut fs);
+    let options = SkirmishOptions {
+        scenario: ScenarioOptions {
+            seed: 11,
+            ..ScenarioOptions::default()
+        },
+        human: Seat {
+            faction: "FactionAmerica".into(),
+            difficulty: None,
+        },
+        computer: Seat {
+            faction: "FactionGLA".into(),
+            difficulty: Some(0),
+        },
+    };
+    let mut check = Checker::default();
+    let mut truck = None;
+    run_skirmish(&paths, &options, |frame| {
+        let now = frame.ctx.frame;
+        let snap = snapshot(frame, &mut fs, &mut loaders, None, None, false);
+        check.frame(frame, &snap, &loaders);
+        if now == SECOND {
+            let (list, ctx) = (&mut *frame.list, &mut *frame.ctx);
+            let dozer = list.registered.iter().copied().find(|&i| {
+                let o = &list.objects[i];
+                owner(ctx, o) == frame.human
+                    && ctx.things.templates[o.template].kind_of & kind_bit("DOZER") != 0
+            });
+            let dozer = dozer.expect("the human's dozer");
+            let at = list.objects[dozer].position;
+            let template = ctx
+                .things
+                .find_index(b"GLAVehicleBombTruck")
+                .expect("a bomb truck");
+            let team = ctx.players.players[frame.computer].default_team;
+            let t = new_object(list, ctx, template, team, 0).expect("the truck");
+            set_position(list, ctx, t, [at[0] + 30.0, at[1] + 30.0, at[2]]).expect("placed");
+            iron_dunes_logic::stealth::disguise_as_object(list, ctx, t, Some(dozer))
+                .expect("disguised");
+            truck = Some(list.objects[t].id);
+        }
+        Ok(now < 8 * SECOND && check.failures.is_empty())
+    })
+    .expect("the skirmish");
+    eprintln!("render check: {:?}", check.cover);
+    assert!(truck.is_some(), "the truck was made");
+    assert!(check.failures.is_empty(), "{:#?}", check.failures);
+    assert!(
+        check.cover.disguised_drawn > 0,
+        "the disguise was never drawn: {:?}",
+        check.cover
+    );
+}

@@ -758,12 +758,13 @@ fn object_models(
     let Some(anim) = animator.object(object.id) else {
         return false;
     };
+    let drawn = crate::animate::drawn_template(list, index);
     let angles = turret_angles(list, index);
     for (module, m) in anim.modules.iter().enumerate() {
         // `W3DScienceModelDraw::doDrawModule`: hidden from an active local
         // player without the science (an observer sees it).
         if let (Some(science), Some(p)) = (
-            library.required_science(object.template, module),
+            library.required_science(drawn, module),
             effects
                 .local_player
                 .and_then(|p| ctx.players.players.get(p)),
@@ -779,7 +780,7 @@ fn object_models(
             continue;
         };
         let Some(state) = m.state else { continue };
-        let info = library.state_info(object.template, module, state);
+        let info = library.state_info(drawn, module, state);
         let mut rows = model_root(list, ctx, library, index, module, state);
         // A collapsing structure's instance matrix.
         if let Some(off) = effects.collapse_offsets.get(&object.id) {
@@ -817,7 +818,7 @@ fn object_models(
             library,
             model,
             info,
-            library.module_data(object.template, module),
+            library.module_data(drawn, module),
             object,
             ctx,
         );
@@ -833,7 +834,7 @@ fn object_models(
             // A tank draw's treads keep offset 0 until it is first drawn.
             treads: effects.tread_offsets(object.id, module, model).or_else(|| {
                 library
-                    .tread_draw(object.template, module)
+                    .tread_draw(drawn, module)
                     .filter(|(t, _)| t.animation_rate != 0.0)
                     .map(|_| [0.0; 3])
             }),
@@ -855,6 +856,53 @@ pub(crate) fn house_colour(
         .get(owner)
         .map_or([150, 150, 150], |p| player_rgb(p.color));
     rgb.map(|c| f32::from(c) / 255.0)
+}
+
+/// The house colour a disguised object's drawable shows `viewer`
+/// (`StealthUpdate::changeVisualDisguise`): to an active viewer whose
+/// default team its controller is not allied with, the disguise's
+/// player's colour; otherwise, and with no viewer, its own
+/// ([`house_colour`]).
+pub(crate) fn drawn_house_colour(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    index: usize,
+    viewer: Option<usize>,
+) -> [f32; 3] {
+    use iron_dunes_logic::module::ModuleState;
+    use iron_dunes_logic::player::Relationship;
+    let object = &list.objects[index];
+    let own = house_colour(ctx, object);
+    let disguise = object.modules.iter().find_map(|m| match m.state {
+        ModuleState::Stealth {
+            drawable_template: Some(_),
+            disguise_as_player_index,
+            ..
+        } => Some(disguise_as_player_index),
+        _ => None,
+    });
+    let (Some(disguise), Some(client)) =
+        (disguise, viewer.and_then(|v| ctx.players.players.get(v)))
+    else {
+        return own;
+    };
+    let team = &ctx.teams.teams[object.team];
+    let controller = ctx.teams.prototypes[team.prototype].owner;
+    let allied = client.default_team.is_some_and(|t| {
+        ctx.players
+            .players
+            .get(controller)
+            .is_some_and(|p| p.get_relationship(ctx.teams, t) == Relationship::Allies)
+    });
+    // `isPlayerActive`.
+    let active = !client.observer && !client.is_player_dead;
+    match usize::try_from(disguise)
+        .ok()
+        .and_then(|d| ctx.players.players.get(d))
+    {
+        Some(p) if !allied && active => player_rgb(p.color).map(|c| f32::from(c) / 255.0),
+        _ => own,
+    }
 }
 
 /// Every drawn object into `out`: its models where they load, a small
@@ -914,7 +962,7 @@ fn drawables(
         } else {
             g.height
         };
-        let mut colour = house_colour(ctx, object);
+        let mut colour = drawn_house_colour(list, ctx, index, effects.local_player);
         let first = models.len();
         if object_models(
             list,
@@ -943,7 +991,13 @@ fn drawables(
                     for (module, m) in anim.modules.iter().enumerate() {
                         let model = m
                             .state
-                            .and_then(|s| library.state_info(object.template, module, s))
+                            .and_then(|s| {
+                                library.state_info(
+                                    crate::animate::drawn_template(list, index),
+                                    module,
+                                    s,
+                                )
+                            })
                             .map(|i| String::from_utf8_lossy(&i.model_name).into_owned());
                         let frame = m.play.map(|p| (p.frame, p.frames));
                         states.push_str(&format!(" [{module} {model:?} {frame:?}]"));
@@ -2355,7 +2409,7 @@ impl PlayScene {
         for index in snaps {
             models.clear();
             palette.clear();
-            let colour = house_colour(ctx, &list.objects[index]);
+            let colour = drawn_house_colour(list, ctx, index, Some(local_player));
             object_models(
                 list,
                 ctx,

@@ -17,6 +17,10 @@
 //!   fogs) and does not change while it stands.
 //! - An object in `AIDeadState` is drawn in a `DYING` state (or a
 //!   transition into one) by each draw module that has a matching one.
+//! - Every drawn object runs the draw modules of its drawable's template
+//!   (a disguised one's is its disguise's, `changeVisualDisguise`), and a
+//!   disguised one is drawn in the house colour its tooltip gives the
+//!   local player (the disguise's player's to an active enemy).
 //!
 //! `iron-dunes-viewer draw-check` runs them over a replay as one of its
 //! players; the release tests run them over scripted skirmishes.
@@ -79,6 +83,8 @@ pub(super) struct Coverage {
     pub ghost_snapshots: u32,
     pub dying: u32,
     pub deleted_after_drawn: u32,
+    /// Disguised objects drawn as their disguise.
+    pub disguised_drawn: u32,
 }
 
 impl Coverage {
@@ -93,6 +99,7 @@ impl Coverage {
         self.ghost_snapshots += o.ghost_snapshots;
         self.dying += o.dying;
         self.deleted_after_drawn += o.deleted_after_drawn;
+        self.disguised_drawn += o.disguised_drawn;
     }
 }
 
@@ -315,6 +322,46 @@ impl Checker {
         });
         self.cover.deleted_after_drawn += deleted;
         self.drawn_before.extend(drawn.iter().copied());
+        // A disguised drawable: its disguise's draw modules, in the colour
+        // the tooltip names (`createMouseoverHint`, an independent
+        // reading of the same swap).
+        let mut owners: Vec<_> = by_owner.keys().copied().collect();
+        owners.sort_unstable();
+        for id in owners {
+            let Some(index) = list.find(id) else { continue };
+            let o = &list.objects[index];
+            let want = crate::animate::drawn_template(list, index);
+            if let Some(anim) = loaders.scene.animator().object(id) {
+                if anim.template() != want {
+                    self.fail(
+                        now,
+                        id,
+                        name(o.template),
+                        "drawn with another template's draw modules",
+                        format!("drawn {}, drawable {}", name(anim.template()), name(want)),
+                    );
+                }
+            }
+            if want == o.template {
+                continue;
+            }
+            self.cover.disguised_drawn += 1;
+            let (_, _, colour_player) = crate::play::tip_identity(list, ctx, index, frame.human);
+            let expected = colour_player
+                .and_then(|p| ctx.players.players.get(p))
+                .map(|p| iron_dunes_viewer::player_rgb(p.color).map(|c| f32::from(c) / 255.0));
+            if let Some(expected) = expected {
+                if let Some(m) = by_owner[&id].iter().find(|m| m.house != expected) {
+                    self.fail(
+                        now,
+                        id,
+                        name(o.template),
+                        "disguise drawn in another house colour",
+                        format!("drawn {:?}, tooltip {:?}", m.house, expected),
+                    );
+                }
+            }
+        }
         // What a click picks and the radar shows: the same objects drawn.
         let picked: HashSet<ObjectId> = snap.objects.iter().map(|p| p.id).collect();
         for &id in &drawn {
@@ -482,7 +529,10 @@ impl Checker {
                 continue;
             }
             for (module, m) in anim.modules.iter().enumerate() {
-                let Some(d) = loaders.library.module_data(o.template, module) else {
+                let Some(d) = loaders
+                    .library
+                    .module_data(crate::animate::drawn_template(list, index), module)
+                else {
                     continue;
                 };
                 let bits = condition & !d.ignore_condition_states;
@@ -626,6 +676,7 @@ pub(super) fn loaders(fs: &mut FileSystem) -> Loaders {
         radar_overlay: None,
         slots: Vec::new(),
         building: Default::default(),
+        ui_watch: Default::default(),
         local_player: None,
         observer: crate::observer::Builder::new(),
         chrome_observer: false,

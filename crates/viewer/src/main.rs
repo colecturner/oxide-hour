@@ -64,6 +64,7 @@ mod superweapons;
 mod terrain3d;
 mod transitions;
 mod trees;
+mod ui_marks;
 mod view_fx;
 mod visuals;
 mod w3d_particles;

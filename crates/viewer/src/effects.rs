@@ -143,7 +143,7 @@ pub fn model_root(
 ) -> Rows {
     let o = &list.objects[object];
     let mut rows = object_rows(list, object);
-    let info = library.state_info(o.template, module, state);
+    let info = library.state_info(crate::animate::drawn_template(list, object), module, state);
     if info.is_some_and(|i| i.flags & CONSTRUCTION_HEIGHT != 0) && o.construction_percent >= 0.0 {
         let h = max_height_above_position(&o.geometry);
         let dz = -h + h * o.construction_percent / 100.0;
@@ -184,8 +184,9 @@ fn pose_module(
     let played = m.play.map(|play| (library.anim(play.anim), play.frame));
     pose_with_turrets(
         library.skeleton(model),
-        m.state
-            .and_then(|s| library.state_info(o.template, module, s)),
+        m.state.and_then(|s| {
+            library.state_info(crate::animate::drawn_template(list, index), module, s)
+        }),
         ctx.name_keys,
         crate::animate::turret_angles(list, index),
         root,
@@ -921,7 +922,9 @@ impl Effects {
             let (Shown::Model(model), Some(state)) = (m.shown, m.state) else {
                 continue;
             };
-            let Some(info) = library.state_info(o.template, module, state) else {
+            let Some(info) =
+                library.state_info(crate::animate::drawn_template(list, index), module, state)
+            else {
                 continue;
             };
             let name = &info.weapon_fire_fx_bone[slot];
@@ -1143,7 +1146,7 @@ impl Effects {
                 continue;
             }
             let rows = object_rows(list, index);
-            let template = o.template;
+            let template = crate::animate::drawn_template(list, index);
             let entry = self.tracked.entry(o.id).or_insert_with(|| Tracked {
                 template,
                 rows,
@@ -2134,7 +2137,9 @@ impl Effects {
             self.particles.destroy(s);
         }
         let Some(state) = m.state else { return };
-        let Some(info) = library.state_info(o.template, module, state) else {
+        let Some(info) =
+            library.state_info(crate::animate::drawn_template(list, index), module, state)
+        else {
             return;
         };
         if info.particle_sys_bones.is_empty() {

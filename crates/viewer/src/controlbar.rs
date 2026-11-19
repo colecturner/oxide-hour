@@ -2762,7 +2762,28 @@ End
             "an ally's tooltip is the truck's"
         );
         assert_eq!(tip(owner), (truck_template, Some(owner), Some(owner)));
+
+        // `changeVisualDisguise`: everyone's drawable is the disguise's,
+        // and an enemy's is in the disguise's player's colour.
+        assert_eq!(crate::animate::drawn_template(&list, truck), model_template);
+        ctx.players.players[owner].color = 0xff00_00ff;
+        ctx.players.players[model_player].color = 0xff00_ff00;
+        let colour = |viewer| crate::watch3d::drawn_house_colour(&list, &ctx, truck, viewer);
+        let (blue, green) = ([0.0, 0.0, 1.0], [0.0, 1.0, 0.0]);
+        assert_eq!(
+            colour(Some(seen)),
+            green,
+            "an enemy sees the disguise's colour"
+        );
+        assert_eq!(colour(Some(model_player)), blue, "an ally sees the truck's");
+        assert_eq!(colour(Some(owner)), blue);
+        assert_eq!(colour(None), blue);
         ctx.players.players[seen].observer = true;
+        assert_eq!(
+            crate::watch3d::drawn_house_colour(&list, &ctx, truck, Some(seen)),
+            blue,
+            "an observer sees the truck's colour"
+        );
         assert_eq!(
             crate::play::tip_identity(&list, &ctx, truck, seen),
             (truck_template, Some(owner), Some(owner)),

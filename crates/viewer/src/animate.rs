@@ -203,6 +203,11 @@ pub struct ObjectAnim {
 }
 
 impl ObjectAnim {
+    /// The template whose draw modules it runs.
+    pub fn template(&self) -> usize {
+        self.template
+    }
+
     /// The condition its states were last picked for.
     pub fn condition(&self) -> Option<u128> {
         self.condition
@@ -964,19 +969,22 @@ impl Animator {
         condition: u128,
     ) {
         let o = &list.objects[object];
+        // A disguised object's drawable is its disguise's
+        // (`StealthUpdate::changeVisualDisguise` makes a new one).
+        let template = drawn_template(list, object);
         let (tick, frame_ms) = (self.tick, self.frame_ms);
-        let count = lib.module_count(ctx.things, o.template);
+        let count = lib.module_count(ctx.things, template);
         let entry = self.objects.entry(o.id).or_insert_with(|| ObjectAnim {
-            template: o.template,
+            template,
             condition: None,
             seen: tick,
             selling: false,
             sub_objects: Vec::new(),
             modules: Vec::new(),
         });
-        if entry.template != o.template || entry.modules.len() != count {
+        if entry.template != template || entry.modules.len() != count {
             *entry = ObjectAnim {
-                template: o.template,
+                template,
                 condition: None,
                 seen: tick,
                 selling: false,
@@ -1010,7 +1018,7 @@ impl Animator {
                 fs,
                 lib,
                 ctx,
-                template: o.template,
+                template,
                 module,
                 rng: &mut self.rng,
                 sub_objects: &entry.sub_objects,
@@ -1023,12 +1031,12 @@ impl Animator {
             // plays its transition from there (a war factory's scaffold
             // rising out of the ground).
             if m.state.is_none() && debris.is_none() {
-                if let Some(empty) = env.lib.best_state(o.template, module, 0) {
+                if let Some(empty) = env.lib.best_state(template, module, 0) {
                     m.set_model_state(&mut env, empty);
                 }
             }
             if changed {
-                let best = match env.lib.best_state(o.template, module, condition) {
+                let best = match env.lib.best_state(template, module, condition) {
                     Some(StateRef::Fixed) if debris.is_some() => debris,
                     best => best,
                 };
@@ -1040,9 +1048,9 @@ impl Animator {
                 m.set_animation_loop_duration(SELL_LOOP_DURATION_FRAMES);
             }
             if let (Some((max, current)), Some(prefix)) =
-                (supply, env.lib.supply_bone_prefix(o.template, module))
+                (supply, env.lib.supply_bone_prefix(template, module))
             {
-                let public = env.lib.module_data(o.template, module).is_some_and(|d| {
+                let public = env.lib.module_data(template, module).is_some_and(|d| {
                     d.extra_public_bones
                         .iter()
                         .any(|b| b.eq_ignore_ascii_case(prefix))
@@ -1101,6 +1109,13 @@ pub fn turret_captures(
             out.push((b, rotate_y(-(pitch + t.art_pitch))));
         }
     }
+}
+
+/// The template of the object's drawable, whose draw modules the client
+/// runs: its own, or while it is disguised its disguise's
+/// ([`iron_dunes_logic::art::drawable_template`]).
+pub fn drawn_template(list: &ObjectList, object: usize) -> usize {
+    iron_dunes_logic::art::drawable_template(list, object)
 }
 
 #[cfg(test)]
