@@ -215,9 +215,10 @@ fn position_rider(
     // chute still holds him: `onRemoving` runs after the rider has left the
     // contain list, so a released rider keeps the offset of the last update.
     if state(list, object, module).rider == Some(rider) {
-        let para = object_transform(list, object).transform_vector(para_bone);
+        // `convertBonePosToWorldPos`, in its own summation order.
+        let para = object_transform(list, object).bone_pos_to_world_retail(para_bone);
         let them = list.objects[rider].position;
-        let theirs = object_transform(list, rider).transform_vector(rider_bone);
+        let theirs = object_transform(list, rider).bone_pos_to_world_retail(rider_bone);
         let offset = [0, 1, 2].map(|k| (para[k] - chute[k]) - (theirs[k] - them[k]));
         state(list, object, module).rider_attach_offset = offset;
     }

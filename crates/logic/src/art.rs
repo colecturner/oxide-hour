@@ -159,6 +159,22 @@ impl Matrix3D {
         [0, 1, 2].map(|i| m[i][0] * v[0] + m[i][1] * v[1] + m[i][2] * v[2] + m[i][3])
     }
 
+    /// `Thing::convertBonePosToWorldPos`'s point (0x55cb5e in the rng
+    /// build), its `Transform_Vector` inlined in its own order: row 0 adds
+    /// the z and y products before the x, row 1 the x and z before the y,
+    /// row 2 the x and y before the z; the translation comes last. The x87
+    /// rounds each step to a `Real` (24-bit precision control).
+    pub fn bone_pos_to_world_retail(&self, v: [f32; 3]) -> [f32; 3] {
+        let m = &self.0;
+        let k = |i: usize| [m[i][0] * v[0], m[i][1] * v[1], m[i][2] * v[2]];
+        let [r0, r1, r2] = [k(0), k(1), k(2)];
+        [
+            (r0[2] + r0[1]) + r0[0] + m[0][3],
+            (r1[0] + r1[2]) + r1[1] + m[1][3],
+            (r2[0] + r2[1]) + r2[2] + m[2][3],
+        ]
+    }
+
     /// `Build_Matrix3D` of a quaternion, x, y, z, w; no translation.
     pub fn from_quaternion(q: [f32; 4]) -> Self {
         Self([
@@ -2599,5 +2615,25 @@ mod tests {
             marks,
             [([10.0, 20.0, 0.0], 30.0, 2), ([10.0, 20.0, 0.0], 0.0, 0)]
         );
+    }
+
+    /// f3-fallenempiregen-base-2v2 frame 34027: a swaying ShockBombParachute
+    /// puts its PARA_ATTCH bone in the world through
+    /// `convertBonePosToWorldPos`, whose summation order retail logged as
+    /// the attach offset BF477000 BE47C048; the plain order is 4 ulps off
+    /// in y, and put the ShockParaBomb rider 1 ulp off at frame 34028.
+    #[test]
+    fn bone_pos_to_world_sums_in_convert_bone_pos_order() {
+        let chute = matrix([
+            [0x3F7E78FF, 0xBB813FA8, 0x3DDF3C5A, 0x449DB73E],
+            [0xBC02C895, 0x3F7E791B, 0x3DDEC040, 0x3F6917FC],
+            [0xBDDEC868, 0xBDDF3436, 0x3F7CF25E, 0x42F75CAC],
+        ]);
+        let bone = [f(0xBF43B230), f(0xBE3AC8BC), f(0xBE3AE9B0)];
+        let world = chute.bone_pos_to_world_retail(bone);
+        let offset = [0, 1].map(|k| (world[k] - chute.0[k][3]).to_bits());
+        assert_eq!(offset, [0xBF477000, 0xBE47C048]);
+        let plain = chute.transform_vector(bone);
+        assert_eq!((plain[1] - chute.0[1][3]).to_bits(), 0xBE47C04C);
     }
 }
