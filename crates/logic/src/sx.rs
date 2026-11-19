@@ -266,10 +266,11 @@ impl<K, V> Blank for std::collections::BTreeMap<K, V> {
 }
 
 /// A hash map in its keys' order: its own order is no part of the game.
-impl<K, V> Sx for std::collections::HashMap<K, V>
+impl<K, V, S> Sx for std::collections::HashMap<K, V, S>
 where
     K: Sx + Blank + Ord + std::hash::Hash,
     V: Sx + Blank,
+    S: std::hash::BuildHasher + Default,
 {
     fn sx(&mut self, x: &mut dyn Xfer) -> io::Result<()> {
         let mut v: Vec<(K, V)> = std::mem::take(self).into_iter().collect();
@@ -280,7 +281,7 @@ where
     }
 }
 
-impl<K, V> Blank for std::collections::HashMap<K, V> {
+impl<K, V, S: Default> Blank for std::collections::HashMap<K, V, S> {
     fn blank() -> Self {
         Default::default()
     }

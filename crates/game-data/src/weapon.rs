@@ -334,7 +334,7 @@ pub struct WeaponStore {
 
 /// [`WeaponStore::index`]: `(templates.len(), key -> first position)`.
 #[derive(Debug, Default)]
-pub struct WeaponKeyIndex(std::sync::RwLock<(usize, std::collections::HashMap<NameKey, usize>)>);
+pub struct WeaponKeyIndex(std::sync::RwLock<(usize, crate::hash::FastHashMap<NameKey, usize>)>);
 
 impl WeaponStore {
     /// `findWeaponTemplatePrivate`: the first template with the key.
@@ -350,7 +350,7 @@ impl WeaponStore {
             return self.templates.iter().find(|weapon| weapon.name_key == key);
         }
         let mut index = self.index.0.write().unwrap_or_else(|e| e.into_inner());
-        let mut map = std::collections::HashMap::with_capacity(len);
+        let mut map = crate::hash::FastHashMap::with_capacity_and_hasher(len, Default::default());
         for (at, weapon) in self.templates.iter().enumerate() {
             map.entry(weapon.name_key).or_insert(at);
         }

@@ -32,7 +32,7 @@ use iron_dunes_data::thing::GEOMETRY_NAMES;
 use iron_dunes_formats::ini::XferCrc;
 use iron_dunes_map::map_object::MAP_XY_FACTOR;
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::VecDeque;
 use std::io;
 
 /// `PlayerMaskType` and `PLAYERMASK_ALL`.
@@ -1286,7 +1286,8 @@ pub fn update(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> io::Resu
 #[derive(Debug, Default)]
 struct ContactList {
     contacts: Vec<(usize, usize)>,
-    seen: BTreeSet<(usize, usize)>,
+    /// Only asked whether a pair is in it; the order is `contacts`'.
+    seen: iron_dunes_data::hash::FastHashSet<(usize, usize)>,
 }
 
 impl ContactList {

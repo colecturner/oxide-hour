@@ -37,6 +37,7 @@ pub mod fx_list;
 pub mod game_lod;
 pub mod game_text;
 pub mod global_data;
+pub mod hash;
 pub mod image;
 pub mod language;
 pub mod locomotor;

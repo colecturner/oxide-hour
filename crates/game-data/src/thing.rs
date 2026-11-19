@@ -11,6 +11,7 @@ use crate::color::{parse_color_int, Color};
 use crate::fields::{
     invalid, parse_angle_real, parse_bit_flags, parse_bit_string32, parse_duration_unsigned_int,
 };
+use crate::hash::FastHashMap;
 use crate::module::{
     data_parser, find_module, ModuleData, ModuleRefs, ModuleType, MODULEINTERFACE_BODY,
 };
@@ -23,7 +24,7 @@ use iron_dunes_core::name_key::{NameKey, NAMEKEY_INVALID};
 use iron_dunes_formats::ini::{
     scan_bool, scan_int, scan_real, FieldParser, Ini, IniErrorKind, IniResult, LoadType, SEPS,
 };
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 /// `KindOfMaskType::s_bitNameList`.
 pub const KIND_OF_NAMES: [&str; 116] = [
@@ -668,15 +669,15 @@ pub struct ThingFactory {
     pub module_data: Vec<ModuleDataEntry>,
     pub next_template_id: u16,
     /// `m_templateHashMap`: each name's master template.
-    index: HashMap<Vec<u8>, usize>,
+    index: FastHashMap<Vec<u8>, usize>,
     /// Each name's final override (`Overridable::getFinalOverride`).
-    final_index: HashMap<Vec<u8>, usize>,
+    final_index: FastHashMap<Vec<u8>, usize>,
     /// Derived: `final_of[i]` is `final_index[templates[i].name]`, kept in
     /// step by the two functions that change `final_index`, so
     /// [`ThingFactory::resolve`] needs no name hash.
     final_of: Vec<usize>,
     /// Derived: the template indices that share each name.
-    members: HashMap<Vec<u8>, Vec<usize>>,
+    members: FastHashMap<Vec<u8>, Vec<usize>>,
 }
 
 impl Default for ThingFactory {
@@ -685,10 +686,10 @@ impl Default for ThingFactory {
             templates: Vec::new(),
             module_data: Vec::new(),
             next_template_id: 1,
-            index: HashMap::new(),
-            final_index: HashMap::new(),
+            index: FastHashMap::default(),
+            final_index: FastHashMap::default(),
             final_of: Vec::new(),
-            members: HashMap::new(),
+            members: FastHashMap::default(),
         }
     }
 }

@@ -25,7 +25,6 @@ use crate::physics::is_doing_ground_movement;
 use crate::player::PlayerType;
 use crate::upgrade::controlling_player;
 use iron_dunes_data::locomotor::LOCO_MOVES_MIDDLE;
-use std::collections::HashMap;
 use std::io;
 
 /// `DISABLED_HELD`.
@@ -132,7 +131,7 @@ pub struct AiGroups {
     /// `Object::m_group`, by object id. An object is in at most one group, as
     /// `Object::enterGroup` calls `leaveGroup` first
     /// (`reference/ea-Object.cpp:6306-6335`).
-    membership: HashMap<ObjectId, u32>,
+    membership: iron_dunes_data::hash::FastHashMap<ObjectId, u32>,
     /// Whether `groups` may be out of id order: only once `m_nextGroupID`
     /// has wrapped. Derived, never saved.
     unsorted: bool,
@@ -149,7 +148,7 @@ impl Default for AiGroups {
             // `AI::reset` consumed `NO_FORMATION_ID`; the first formation
             // is therefore 1.
             next_formation_id: 1,
-            membership: HashMap::new(),
+            membership: Default::default(),
             unsorted: false,
         }
     }
