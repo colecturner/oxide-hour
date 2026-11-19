@@ -25,6 +25,11 @@
 # (the oracle's logged pivot, X,Y,Z) is used in its place.
 # ORACLE_CLOCK=0 animates by retail's clock (33 ms a frame) in place of
 # the oracle's (33.3; watch3d --oracle-clock, the default here).
+# SHOT_LAG (default 1): the port renders FRAME minus this. Retail's shot
+# of FRAME copies the back buffer when GameLogic::update logs that frame's
+# CRC, before the update runs, so it holds the frame drawn after the
+# previous update (a survey of 32 scenes scored best at 1: 13 scenes,
+# against 12 at 0, with n2's construction animation and f1 gaining most).
 # Each frame plays the replay from its start; effects warm up for two
 # seconds before the frame. The viewer draws on a private headless display
 # (tools/headless_display.sh; HEADLESS=0 uses the desktop).
@@ -35,7 +40,7 @@ if [ "${1:-}" = --play ]; then
   shift
 fi
 if [ $# -lt 3 ]; then
-  sed -n '2,26p' "$0" >&2
+  sed -n '2,35p' "$0" >&2
   exit 2
 fi
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -52,14 +57,15 @@ for f in "$@"; do
     continue
   fi
   size=$(magick identify -format '%wx%h' "$R")
-  from=$((f > 60 ? f - 60 : 0))
+  g=$((f > ${SHOT_LAG:-1} ? f - ${SHOT_LAG:-1} : f))
+  from=$((g > 60 ? g - 60 : 0))
   if [ $PLAY = 1 ]; then
     run=("$VIEWER" play --replay "$REP" --no-audio --no-music --speed 16 --size "$size"
       --screenshot-after "$f" --screenshot "$OUT/port-$f.png")
     [ "${SELECT_CLIENT:-0}" = 1 ] && run+=(--replay-selects)
   else
     run=("$VIEWER" watch3d "$REP" --from "$from" --retail-view --size "$size"
-      --screenshot-after "$f" --screenshot "$OUT/port-$f.png")
+      --screenshot-after "$g" --screenshot "$OUT/port-$f.png")
     # The oracle's own pivot at the shot (retail_screenshots.sh's
     # retail-<frame>.look) beats AT's radar-cell estimate: the oracle
     # re-pivots on the ground at the look point.
