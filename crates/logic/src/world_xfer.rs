@@ -485,6 +485,7 @@ pub(crate) fn xfer_world(
                 .expect("an update module");
             u.index_in_logic = i as i32;
         }
+        list.sleepy_updates.refresh_all(&mut list.objects);
     }
 
     // The partition manager's objects: each cell's in its order, each

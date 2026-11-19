@@ -97,6 +97,12 @@ pub struct SleepyUpdates {
     /// `m_curUpdateModule`: the module whose `update` the sleepy loop is
     /// running, if any.
     pub current: Option<UpdateRef>,
+    /// Each listed module's `m_nextCallFrameAndPhase`, by its place in the
+    /// heap, so the heap compares priorities without reading the modules.
+    /// A listed module's priority changes only before the heap rebalances
+    /// it ([`Self::rebalance`], [`Self::set_wake_frame`]), which takes the
+    /// copy afresh.
+    priorities: Vec<u32>,
 }
 
 impl SleepyUpdates {
@@ -105,8 +111,32 @@ impl SleepyUpdates {
     pub fn push(&mut self, objects: &mut crate::object_slots::ObjectSlots, at: UpdateRef) {
         self.heap.push(at);
         let i = self.heap.len() - 1;
-        schedule(objects, at).index_in_logic = i as i32;
+        let update = schedule(objects, at);
+        update.index_in_logic = i as i32;
+        self.priorities.push(update.next_call_frame_and_phase);
         self.rebalance_parent(objects, i);
+    }
+
+    /// The heap's copies of its modules' priorities taken afresh (after a
+    /// load sets the heap and the modules).
+    pub fn refresh_all(&mut self, objects: &mut crate::object_slots::ObjectSlots) {
+        self.priorities = self
+            .heap
+            .iter()
+            .map(|&at| schedule(objects, at).next_call_frame_and_phase)
+            .collect();
+    }
+
+    /// The listed module at `i`'s priority, as its module holds it.
+    #[inline]
+    fn priority(&self, objects: &mut crate::object_slots::ObjectSlots, i: usize) -> u32 {
+        let p = self.priorities[i];
+        debug_assert_eq!(
+            p,
+            schedule(objects, self.heap[i]).next_call_frame_and_phase,
+            "the heap's copy of a priority"
+        );
+        p
     }
 
     /// `setWakeFrame` (`friend_awakenUpdateModule`): ignored for the module
@@ -141,6 +171,7 @@ impl SleepyUpdates {
             return;
         }
         update.set_next_call_frame(when, phase);
+        self.priorities[index as usize] = update.next_call_frame_and_phase;
         let i = self.rebalance_parent(objects, index as usize);
         self.rebalance_child(objects, i);
     }
@@ -151,15 +182,19 @@ impl SleepyUpdates {
         let i = schedule(objects, at).index_in_logic as usize;
         schedule(objects, at).index_in_logic = -1;
         let last = self.heap.pop().expect("a listed module");
+        let last_priority = self.priorities.pop().expect("a listed module's priority");
         if i < self.heap.len() {
             self.heap[i] = last;
+            self.priorities[i] = last_priority;
             schedule(objects, last).index_in_logic = i as i32;
             self.rebalance(objects, i);
         }
     }
 
-    /// `rebalanceSleepyUpdate`: up, then down.
+    /// `rebalanceSleepyUpdate`: up, then down. The module at `i` is the
+    /// one whose priority changed, so the heap takes its copy afresh.
     pub fn rebalance(&mut self, objects: &mut crate::object_slots::ObjectSlots, i: usize) {
+        self.priorities[i] = schedule(objects, self.heap[i]).next_call_frame_and_phase;
         let i = self.rebalance_parent(objects, i);
         self.rebalance_child(objects, i);
     }
@@ -173,28 +208,27 @@ impl SleepyUpdates {
         mut i: usize,
     ) -> usize {
         let len = self.heap.len();
-        let priority = |objects: &mut crate::object_slots::ObjectSlots, at: UpdateRef| {
-            schedule(objects, at).next_call_frame_and_phase
-        };
         // The module moving down is the one at `i` throughout, and nothing
         // here changes its priority, so it is read once; its index is the
         // last one it is swapped to.
         let moving = self.heap[i];
-        let moving_priority = priority(objects, moving);
+        let moving_priority = self.priority(objects, i);
         let start = i;
         let mut child = 2 * i + 1;
         while child < len {
-            if child + 1 < len
-                && priority(objects, self.heap[child]) > priority(objects, self.heap[child + 1])
+            if child + 1 < len && self.priority(objects, child) > self.priority(objects, child + 1)
             {
                 child += 1;
             }
             let a = self.heap[child];
-            if moving_priority <= priority(objects, a) {
+            let pa = self.priority(objects, child);
+            if moving_priority <= pa {
                 break;
             }
             self.heap[i] = a;
             self.heap[child] = moving;
+            self.priorities[i] = pa;
+            self.priorities[child] = moving_priority;
             schedule(objects, a).index_in_logic = i as i32;
             i = child;
             child = 2 * i + 1;
@@ -213,19 +247,21 @@ impl SleepyUpdates {
     ) -> usize {
         // As in `rebalance_child`, the moving module is read once.
         let moving = self.heap[i];
-        let moving_priority = schedule(objects, moving).next_call_frame_and_phase;
+        let moving_priority = self.priority(objects, i);
         let start = i;
         while i > 0 {
             // The original's ((i + 1) >> 1) - 1.
             let parent = (i - 1) / 2;
             let a = self.heap[parent];
             // isLowerPriority(parent, i): a higher value is lower priority.
-            let pa = schedule(objects, a).next_call_frame_and_phase;
+            let pa = self.priority(objects, parent);
             if pa <= moving_priority {
                 break;
             }
             self.heap[i] = a;
             self.heap[parent] = moving;
+            self.priorities[i] = pa;
+            self.priorities[parent] = moving_priority;
             schedule(objects, a).index_in_logic = i as i32;
             i = parent;
         }
