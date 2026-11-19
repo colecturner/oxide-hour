@@ -55,6 +55,12 @@ pub struct Window {
     pub check_like: bool,
     /// `ONE_LINE`: a list box's entries never word-wrap.
     pub one_line: bool,
+    /// `HOTKEY_TEXT`: a static text draws the character after its first
+    /// `&` in `HotKeyTextColor` over the text, the `&` left out
+    /// (`W3DStaticText`'s `setUseHotkey`).
+    pub hotkey_text: bool,
+    /// `TOOLTIPDELAY`, in milliseconds (`WinInstanceData` starts it at -1).
+    pub tooltip_delay: i32,
     /// `TEXT`: a string label (or the text itself).
     pub text: String,
     /// `TEXTCOLOR`'s `ENABLED`, `DISABLED` and `HILITE` colours.
@@ -192,6 +198,7 @@ pub fn parse(text: &str) -> Vec<Window> {
                     resolution: [800, 600],
                     text_colors: [UNDEFINED; 3],
                     max_display: 5,
+                    tooltip_delay: -1,
                     ..Window::default()
                 });
                 continue;
@@ -237,6 +244,7 @@ pub fn parse(text: &str) -> Vec<Window> {
             w.on_mouse_down = flags.contains(&"ON_MOUSE_DOWN");
             w.check_like = flags.contains(&"CHECK_LIKE");
             w.one_line = flags.contains(&"ONE_LINE");
+            w.hotkey_text = flags.contains(&"HOTKEY_TEXT");
         } else if let Some(v) = s.strip_prefix("NAME =") {
             let name = quoted(v);
             w.name = name
@@ -291,6 +299,8 @@ pub fn parse(text: &str) -> Vec<Window> {
             }
         } else if let Some(v) = s.strip_prefix("HEADERTEMPLATE =") {
             w.header_template = quoted(v);
+        } else if let Some(v) = s.strip_prefix("TOOLTIPDELAY =") {
+            w.tooltip_delay = v.trim().trim_end_matches(';').trim().parse().unwrap_or(-1);
         } else if let Some(v) = s.strip_prefix("FONT =") {
             w.font_size = numbers_after(s, "SIZE:").first().copied().unwrap_or(0);
             w.font_generals = quoted(v) == "Generals";
@@ -596,6 +606,10 @@ fn label(text: &Text, raw: &str) -> String {
         raw.to_string()
     }
 }
+
+/// `GlobalData::m_hotKeyTextColor`: GameData.ini sets no `HotKeyTextColor`,
+/// so its default, yellow (`GameMakeColor(255, 255, 0, 255)`).
+pub const HOTKEY_TEXT_COLOUR: [f32; 4] = [1.0, 1.0, 0.0, 1.0];
 
 fn rgba(c: [u8; 4]) -> [f32; 4] {
     c.map(|v| f32::from(v) / 255.0)
@@ -1472,14 +1486,33 @@ impl Layout {
             ("STATICTEXT", false) => r[2] - 14.0,
             _ => f32::INFINITY,
         };
+        // `HOTKEY_TEXT`: the sentence is built without its first `&`, and
+        // the character after it is drawn again in the hotkey colour.
+        let (text, mut hotkey) = match text.find('&') {
+            Some(at) if self.windows[i].hotkey_text && at + 1 < text.len() => {
+                let mut plain = String::with_capacity(text.len());
+                plain.push_str(&text[..at]);
+                plain.push_str(&text[at + 1..]);
+                (std::borrow::Cow::Owned(plain), Some(at))
+            }
+            _ => (std::borrow::Cow::Borrowed(text), None),
+        };
         let lines: Vec<String> = text
             .split('\n')
             .flat_map(|line| wrap(line, scale, room / squeeze))
             .collect();
+        // Each line's byte offset in `text`, to find the hotkey's line.
+        let mut starts = Vec::with_capacity(lines.len());
+        let mut from = 0;
+        for line in &lines {
+            let at = text[from..].find(line.as_str()).map_or(from, |k| from + k);
+            starts.push(at);
+            from = at + line.len();
+        }
         let step = 10.0 * scale;
         let block = 7.0 * scale + step * (lines.len() - 1) as f32;
         let mut y = r[1] + (r[3] - block) / 2.0;
-        for line in &lines {
+        for (k, line) in lines.iter().enumerate() {
             let tw = HudFrame::text_width_squeezed(line, scale, squeeze);
             let x = if centred {
                 r[0] + (r[2] - tw) / 2.0
@@ -1487,6 +1520,16 @@ impl Layout {
                 r[0] + 7.0
             };
             frame.text_squeezed(x, y, scale, squeeze, line, rgba(colour));
+            if let Some(at) = hotkey {
+                let start = starts[k];
+                if (start..start + line.len()).contains(&at) {
+                    let before = &line[..at - start];
+                    let c: String = line[at - start..].chars().take(1).collect();
+                    let hx = x + HudFrame::text_width_squeezed(before, scale, squeeze);
+                    frame.text_squeezed(hx, y, scale, squeeze, &c, HOTKEY_TEXT_COLOUR);
+                    hotkey = None;
+                }
+            }
             y += step;
         }
     }
@@ -1939,6 +1982,43 @@ END
         let w = parse(&script);
         assert!(w[1].on_mouse_down && w[1].check_like);
         assert!(!parse(SCRIPT)[1].on_mouse_down);
+    }
+
+    #[test]
+    fn hotkey_text_and_the_tooltip_delay_are_read() {
+        let script = SCRIPT.replace(
+            "STATUS = ENABLED+HIDDEN+IMAGE;",
+            "STATUS = ENABLED+WRAP_CENTERED+HOTKEY_TEXT;\n  TOOLTIPDELAY = 100;",
+        );
+        let w = parse(&script);
+        assert!(w[1].hotkey_text);
+        assert_eq!(w[1].tooltip_delay, 100);
+        // `WinInstanceData`'s -1 when the script names none.
+        let plain = parse(SCRIPT);
+        assert!(!plain[1].hotkey_text);
+        assert_eq!(plain[1].tooltip_delay, -1);
+    }
+
+    #[test]
+    fn a_hotkey_static_text_draws_its_hotkey_in_the_hotkey_colour() {
+        let yellow = |hotkey: bool| {
+            let mut l = button_layout();
+            l.windows[1].kind = "STATICTEXT".into();
+            l.windows[1].draw = Default::default();
+            l.windows[1].text_colors = [[255, 255, 255, 255]; 3];
+            l.windows[1].hotkey_text = hotkey;
+            l.state[1].text = Some("&Dozer".into());
+            let mut frame = HudFrame::new(800.0, 600.0, false);
+            l.draw(&mut frame, 800.0, 600.0, [-1.0, -1.0]);
+            frame
+                .vertex_colours()
+                .iter()
+                .filter(|c| **c == HOTKEY_TEXT_COLOUR)
+                .count()
+        };
+        // One glyph's six vertices, over the text drawn without its `&`.
+        assert_eq!(yellow(true), 6);
+        assert_eq!(yellow(false), 0);
     }
 
     #[test]

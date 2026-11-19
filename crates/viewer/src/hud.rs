@@ -303,6 +303,17 @@ impl HudFrame {
             .collect()
     }
 
+    /// Each vertex's colour, for tests.
+    #[cfg(test)]
+    pub fn vertex_colours(&self) -> Vec<[f32; 4]> {
+        self.vertices
+            .as_chunks::<FLOATS_PER_VERTEX>()
+            .0
+            .iter()
+            .map(|v| [v[6], v[7], v[8], v[9]])
+            .collect()
+    }
+
     /// The blend the quads after it take.
     pub fn set_blend(&mut self, blend: Blend) {
         self.blend = blend;

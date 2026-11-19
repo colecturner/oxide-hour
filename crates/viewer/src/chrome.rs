@@ -478,6 +478,13 @@ impl Chrome {
         ]
     }
 
+    /// The named window's `TOOLTIPDELAY` (`getTooltipDelay`), in
+    /// milliseconds.
+    pub fn tooltip_delay(&self, name: &str) -> Option<i32> {
+        let i = self.layout.find(name)?;
+        Some(self.layout.windows[i].tooltip_delay)
+    }
+
     /// The named window's screen rectangle: where the scheme put it, else
     /// the script's (scaled from its creation resolution).
     pub fn rect(&self, name: &str, w: f32, h: f32) -> Option<Rect> {

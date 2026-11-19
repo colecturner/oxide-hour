@@ -4038,6 +4038,12 @@ struct App {
     context_log: Vec<context::Event>,
     /// The general's window and shortcut bar (`generals.rs`).
     generals: generals::Ui,
+    /// The build tooltip's wait (`showBuildTooltipLayout`), on a
+    /// millisecond clock standing for `timeGetTime`.
+    tooltip_wait: controlbar::TooltipWait,
+    tooltip_clock: Instant,
+    /// What the bar showed last frame, standing for `markUIDirty`.
+    tooltip_ui: u64,
     /// The game's `TheTransitionHandler` (from the control bar's load),
     /// for `ControlBarArrow`, and its 30-a-second clock.
     transitions: Option<crate::transitions::Handler>,
@@ -5344,6 +5350,37 @@ impl App {
         }
     }
 
+    /// Whether the bar's contents changed since last frame, standing for
+    /// `markUIDirty` (selection, rank, purchase points, the selected
+    /// object's command set and group, its upgrade cameos), so
+    /// `repopulateBuildTooltipLayout` runs.
+    fn tooltip_ui_dirty(
+        last: &mut u64,
+        selected: &[ObjectId],
+        bar: Option<&controlbar::Bar>,
+        generals: Option<&generals::Generals>,
+    ) -> bool {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        selected.hash(&mut h);
+        // `onPlayerRankChanged`, `onPlayerSciencePurchasePointsChanged`.
+        generals.map(|g| (g.rank, g.points)).hash(&mut h);
+        if let Some(bar) = bar {
+            bar.object.hash(&mut h);
+            for b in &bar.buttons {
+                (&b.label, b.enabled).hash(&mut h);
+            }
+            for g in &bar.group {
+                g.count.hash(&mut h);
+            }
+            for c in bar.upgrade_cameos.iter().flatten() {
+                c.1.hash(&mut h);
+            }
+        }
+        let key = h.finish();
+        std::mem::replace(last, key) != key
+    }
+
     /// `populateBuildTooltipLayout` for the bar's own window under the
     /// cursor ([`controlbar::CHROME_TOOLTIPS`]): its command button's
     /// labels, or the generic window's, `PowerWindow`'s description
@@ -5355,7 +5392,7 @@ impl App {
         power: (i32, i32),
         sw: f32,
         sh: f32,
-    ) -> Option<controlbar::Tooltip> {
+    ) -> Option<(&'static str, controlbar::Tooltip)> {
         let [cx, cy] = self.cursor;
         let (window, ..) = controlbar::CHROME_TOOLTIPS.iter().find(|(name, _)| {
             chrome
@@ -5367,11 +5404,14 @@ impl App {
         if *window == "PowerWindow" {
             description = power::description(&description, power);
         }
-        Some(controlbar::Tooltip {
-            name: self.csf(name).unwrap_or_default(),
-            description,
-            ..Default::default()
-        })
+        Some((
+            window,
+            controlbar::Tooltip {
+                name: self.csf(name).unwrap_or_default(),
+                description,
+                ..Default::default()
+            },
+        ))
     }
 
     /// `populateBuildTooltipLayout` for a button with a `TextLabel`.
@@ -5381,13 +5421,6 @@ impl App {
             self.csf(b"TOOLTIP:Cost")
                 .unwrap_or_else(|| "Cost: %d".into())
                 .replacen("%d", &b.cost.to_string(), 1)
-        });
-        let time = (b.build_time > 0.0).then(|| {
-            if b.build_time.fract() == 0.0 {
-                format!("Build time: {:.0}s", b.build_time)
-            } else {
-                format!("Build time: {:.1}s", b.build_time)
-            }
         });
         let mut description = self.csf(&b.description_label).unwrap_or_default();
         // `getRequiresList` of each prerequisite, joined with ", ", as
@@ -5428,7 +5461,6 @@ impl App {
         Some(controlbar::Tooltip {
             name,
             cost,
-            time,
             description,
         })
     }
@@ -7442,16 +7474,58 @@ impl App {
                     .then(|| self.chrome_tooltip(c, p, latest.power, sw, sh))
                     .flatten()
             };
-            if let Some((i, tip)) = button {
-                match popup {
-                    Some(p) => p.draw(&mut frame, &tip, sw, sh, bar_dy as f32),
-                    None => {
+            // `showBuildTooltipLayout`'s wait, by the window's
+            // `TOOLTIPDELAY` (the command buttons' 1, the money's and
+            // power's 100, the others' -1).
+            let delay = |name: &str, fallback: i32| {
+                chrome
+                    .as_deref()
+                    .and_then(|c| c.tooltip_delay(name))
+                    .unwrap_or(fallback)
+            };
+            let (under, tip) = match button {
+                Some((i, tip)) => (
+                    Some((
+                        controlbar::TipWindow::Button(i),
+                        delay(&format!("ButtonCommand{:02}", i + 1), 1),
+                    )),
+                    Some((Some(i), tip)),
+                ),
+                None => match popup.and(chrome_tip()) {
+                    Some((name, tip)) => (
+                        Some((controlbar::TipWindow::Chrome(name), delay(name, -1))),
+                        Some((None, tip)),
+                    ),
+                    None => (None, None),
+                },
+            };
+            let under = under.map(|(w, d)| (w, d, controlbar::is_push_button(w)));
+            let replay = *lock(&self.shared.replay_playback);
+            let dirty = Self::tooltip_ui_dirty(
+                &mut self.tooltip_ui,
+                &latest.selected,
+                Some(bar),
+                latest.generals.as_ref(),
+            );
+            let now = self.tooltip_clock.elapsed().as_millis() as u32;
+            if self.tooltip_wait.frame(under, replay, dirty, now) {
+                match (tip, popup) {
+                    (Some((_, tip)), Some(p)) => p.draw(&mut frame, &tip, sw, sh, bar_dy as f32),
+                    (Some((Some(i), tip)), None) => {
                         controlbar::draw_tooltip(&mut frame, &self.layout, i, &tip, screen_wh[0])
                     }
+                    _ => {}
                 }
-            } else if let (Some(p), Some(tip)) = (popup, chrome_tip()) {
-                p.draw(&mut frame, &tip, sw, sh, bar_dy as f32);
             }
+        } else {
+            let dirty = Self::tooltip_ui_dirty(
+                &mut self.tooltip_ui,
+                &latest.selected,
+                None,
+                latest.generals.as_ref(),
+            );
+            let now = self.tooltip_clock.elapsed().as_millis() as u32;
+            self.tooltip_wait.frame(None, false, dirty, now);
         }
         if let Some(window) = chrome.as_deref().and_then(|c| c.diplomacy.as_ref()) {
             let multiplayer = !latest.diplomacy.is_empty();
@@ -9225,6 +9299,9 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         alt: false,
         context_log: Vec::new(),
         generals: generals::Ui::default(),
+        tooltip_wait: controlbar::TooltipWait::default(),
+        tooltip_clock: Instant::now(),
+        tooltip_ui: 0,
         transitions: None,
         transition_clock: None,
         diplomacy: diplomacy::Ui::default(),

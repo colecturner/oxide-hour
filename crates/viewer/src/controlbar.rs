@@ -194,8 +194,6 @@ pub struct Button {
     /// `calculateVeterancyOverlayForThing` for anything built), drawn over
     /// the whole button after its image.
     pub overlay: Option<ImageRef>,
-    /// The thing's or upgrade's `BuildTime` in seconds, 0 for others.
-    pub build_time: f32,
     /// A thing button's unmet prerequisites, one list per
     /// `ProductionPrerequisite` (`getRequiresList`), empty lists left out.
     pub requires: Vec<Vec<Require>>,
@@ -739,7 +737,6 @@ pub fn build_bar(
             cursors: Default::default(),
             text_label: Vec::new(),
             description_label: Vec::new(),
-            build_time: 0.0,
             requires: Vec::new(),
             overlay: None,
             empty_exit: false,
@@ -1034,7 +1031,6 @@ fn make_button(
     let mut cost = 0;
     let mut economy = false;
     let mut view_angle = 0.0;
-    let mut build_time = 0.0;
     let mut needs = Vec::new();
     let mut empty_exit = false;
     let label_of =
@@ -1053,7 +1049,6 @@ fn make_button(
                     || is_kind(ctx, thing, "FS_POWER")
                     || is_kind(ctx, thing, "FS_SUPPLY_CENTER");
                 view_angle = t.placement_view_angle;
-                build_time = t.build_time;
                 let label = short_name(&t.name);
                 needs = requires(list, ctx, player, thing);
                 let template_id = t.template_id;
@@ -1084,7 +1079,6 @@ fn make_button(
                     .rposition(|u| u.name_key == key)?;
                 let u = &ctx.upgrades.templates[upgrade];
                 cost = u.cost;
-                build_time = u.build_time;
                 (Action::Upgrade { key }, short_name(&u.name))
             }
             "SELL" => (Action::Sell, "SELL".into()),
@@ -1174,7 +1168,6 @@ fn make_button(
         ),
         text_label: button.text_label.clone(),
         description_label: button.description_label.clone(),
-        build_time,
         requires: needs,
         overlay,
         empty_exit,
@@ -1835,21 +1828,19 @@ pub fn hotkey_of(text: &str) -> Option<char> {
 
 /// The build tooltip (`ControlBar::populateBuildTooltipLayout`): the
 /// button's name (`TextLabel`, its hotkey drawn in `HotKeyTextColor`), the
-/// cost (`TOOLTIP:Cost`) when the thing or upgrade costs anything, the
-/// build time, and the description (`DescriptLabel`).
+/// cost (`TOOLTIP:Cost`) when the thing or upgrade costs anything, and the
+/// description (`DescriptLabel`). Retail shows no build time.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Tooltip {
     /// The CSF name, `&` and all.
     pub name: String,
     pub cost: Option<String>,
-    pub time: Option<String>,
     pub description: String,
 }
 
 /// `ControlBarPopupDescription.wnd`'s width (224 at 800x600).
 const TOOLTIP_WIDTH: f32 = 280.0;
-/// `GlobalData::m_hotKeyTextColor`'s default, yellow.
-const HOTKEY_TEXT_COLOUR: [f32; 4] = [1.0, 1.0, 0.0, 1.0];
+use crate::wnd::HOTKEY_TEXT_COLOUR;
 
 /// Breaks `text` at its line ends and then between words to fit `width`.
 pub(crate) fn wrap(text: &str, scale: f32, width: f32) -> Vec<String> {
@@ -1893,7 +1884,7 @@ pub fn draw_tooltip(
     let line = 13.0;
     let inner = TOOLTIP_WIDTH - 10.0;
     let lines = wrap(&tip.description, scale, inner);
-    let extra = usize::from(tip.cost.is_some()) + usize::from(tip.time.is_some());
+    let extra = usize::from(tip.cost.is_some());
     let h = 8.0 + line * (1 + extra + lines.len()) as f32 + 4.0;
     let x = bx.min(width - TOOLTIP_WIDTH - 4.0).max(4.0);
     let y = (layout.panel[1] - h - 6.0).max(4.0);
@@ -1914,13 +1905,120 @@ pub fn draw_tooltip(
         }
     }
     ty += line;
-    for text in tip.cost.iter().chain(&tip.time) {
+    if let Some(text) = &tip.cost {
         frame.text(x + 5.0, ty, scale, text, [1.0, 0.9, 0.35, 1.0]);
         ty += line;
     }
     for l in &lines {
         frame.text(x + 5.0, ty, scale, l, [0.9, 0.92, 0.95, 1.0]);
         ty += line;
+    }
+}
+
+/// A window whose tooltip is the build tooltip layout: a command button
+/// by index, or one of [`CHROME_TOOLTIPS`] by name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TipWindow {
+    Button(usize),
+    Chrome(&'static str),
+}
+
+/// `showBuildTooltipLayout`'s wait and `ControlBar::update`'s hide.
+///
+/// Each frame the window under the cursor (if any) is shown its tooltip
+/// (`commandButtonTooltip`), then the bar updates. A new window only
+/// starts the wait (`prevWindow`, `beginWaitTime`); a later frame over it
+/// shows the layout once `beginWaitTime + TOOLTIPDELAY < timeGetTime()`,
+/// the sum unsigned, so the default delay of -1 passes at once. Moving to
+/// another window while the layout shows only hides it, and its own wait
+/// starts the frame after. A frame with no tooltip window under the
+/// cursor leaves `m_showBuildToolTipLayout` false, so the update hides the
+/// layout (`deleteBuildTooltipLayout`, `prevWindow` cleared). The slide-in
+/// (`useAnimation`) is off in retail, so the layout appears whole.
+///
+/// A push button in a replay passes its wait but returns before the
+/// layout shows (`isInReplayGame`). Its `prevWindow` stays, though, and
+/// the update's `repopulateBuildTooltipLayout` (when the UI is dirty)
+/// fills and shows the layout for a push button `prevWindow` with no such
+/// test, so a replay shows a hovered button's tooltip once the bar
+/// re-evaluates (retail's Communicator popup over its diplomacy screen).
+#[derive(Debug, Clone, Default)]
+pub struct TooltipWait {
+    prev: Option<TipWindow>,
+    begin: u32,
+    initialized: bool,
+    shown: bool,
+    show_flag: bool,
+    /// Whether `prev` is a `GWS_PUSH_BUTTON`.
+    prev_push: bool,
+}
+
+/// Whether a bar window of [`CHROME_TOOLTIPS`] is a `PUSHBUTTON` in
+/// ControlBar.wnd (the money's a static text, the power bar and rank a
+/// user window).
+pub fn is_push_button(window: TipWindow) -> bool {
+    match window {
+        TipWindow::Button(_) => true,
+        TipWindow::Chrome(name) => !matches!(name, "MoneyDisplay" | "PowerWindow" | "GeneralsExp"),
+    }
+}
+
+impl TooltipWait {
+    /// One frame with `under` (the window, its `TOOLTIPDELAY` and whether
+    /// it is a push button) under the cursor at `now` milliseconds, in a
+    /// replay or not, with the UI dirty or not; whether the layout shows
+    /// after it.
+    pub fn frame(
+        &mut self,
+        under: Option<(TipWindow, i32, bool)>,
+        replay: bool,
+        dirty: bool,
+        now: u32,
+    ) -> bool {
+        if let Some((window, delay, push)) = under {
+            self.show(window, delay, push && replay, now);
+        }
+        if self.shown {
+            if !self.show_flag {
+                self.shown = false;
+                self.prev = None;
+            }
+            self.show_flag = false;
+        }
+        // `repopulateBuildTooltipLayout`: only a push button's.
+        if dirty && self.prev_push {
+            self.shown = true;
+        }
+        self.shown
+    }
+
+    fn show(&mut self, window: TipWindow, delay: i32, refused: bool, now: u32) {
+        let mut passed = false;
+        if self.prev == Some(window) {
+            self.show_flag = true;
+            // `beginWaitTime + getTooltipDelay() < timeGetTime()`, unsigned.
+            if !self.initialized && self.begin.wrapping_add(delay as u32) < now {
+                passed = true;
+            }
+            if !passed {
+                return;
+            }
+        } else if self.shown {
+            self.shown = false;
+            self.prev = None;
+            return;
+        }
+        if !passed {
+            self.prev = Some(window);
+            self.prev_push = is_push_button(window);
+            self.begin = now;
+            self.initialized = false;
+            return;
+        }
+        self.initialized = true;
+        if !refused {
+            self.shown = true;
+        }
     }
 }
 
@@ -2022,11 +2120,10 @@ impl HelpPopup {
         ) else {
             return;
         };
-        let cost_text = match (&tip.cost, &tip.time) {
-            (Some(c), Some(t)) => Some(format!("{c}  {t}")),
-            (c, t) => c.clone().or_else(|| t.clone()),
-        };
-        layout.state[name].text = Some(tip.name.replacen('&', "", 1));
+        // `StaticTextName` is `HOTKEY_TEXT`: the layout draws the `&`'s
+        // character in the hotkey colour.
+        let cost_text = tip.cost.clone();
+        layout.state[name].text = Some(tip.name.clone());
         layout.state[cost].hidden = Some(cost_text.is_none());
         layout.state[cost].text = cost_text;
         layout.state[desc].text = Some(tip.description.clone());
@@ -2162,7 +2259,6 @@ mod tests {
             cursors: Default::default(),
             text_label: Vec::new(),
             description_label: Vec::new(),
-            build_time: 0.0,
             requires: Vec::new(),
             overlay: None,
             empty_exit: false,
@@ -2216,6 +2312,56 @@ mod tests {
         assert_eq!(hotkey_of("&Attack Move"), Some('a'));
         assert_eq!(hotkey_of("Sell"), None);
         assert_eq!(hotkey_of("End&"), None);
+    }
+
+    #[test]
+    fn the_tooltip_shows_the_frame_after_its_wait_and_hides_on_leaving() {
+        let a = Some((TipWindow::Button(0), 1, true));
+        let b = Some((TipWindow::Chrome("MoneyDisplay"), 100, false));
+        let mut w = TooltipWait::default();
+        let mut f = |under, now| w.frame(under, false, false, now);
+        // The first frame over a button only starts its wait.
+        assert!(!f(a, 1000));
+        // 1000 + 1 < 1001 fails; a millisecond later it passes.
+        assert!(!f(a, 1001));
+        assert!(f(a, 1002));
+        assert!(f(a, 5000));
+        // Another window hides it, then waits its own 100 ms.
+        assert!(!f(b, 5001));
+        assert!(!f(b, 5002));
+        assert!(!f(b, 5102));
+        assert!(f(b, 5103));
+        // Off every tooltip window, the update hides it.
+        assert!(!f(None, 5104));
+        assert!(!f(b, 5105));
+    }
+
+    #[test]
+    fn a_replay_shows_a_push_buttons_tooltip_only_when_the_ui_is_dirty() {
+        let a = Some((TipWindow::Button(2), 1, true));
+        let money = Some((TipWindow::Chrome("MoneyDisplay"), -1, false));
+        let mut w = TooltipWait::default();
+        assert!(!w.frame(a, true, false, 0));
+        assert!(!w.frame(a, true, false, 10));
+        assert!(!w.frame(a, true, false, 20));
+        // `repopulateBuildTooltipLayout` shows it, and hovering keeps it.
+        assert!(w.frame(a, true, true, 30));
+        assert!(w.frame(a, true, false, 40));
+        assert!(!w.frame(None, true, false, 50));
+        // A static text is no push button: shown as in a game.
+        assert!(!w.frame(money, true, false, 60));
+        assert!(w.frame(money, true, false, 61));
+        let mut w = TooltipWait::default();
+        assert!(!w.frame(money, true, false, 0));
+        assert!(!w.frame(None, true, true, 1));
+    }
+
+    #[test]
+    fn a_default_delay_of_minus_one_passes_on_the_next_frame() {
+        let c = Some((TipWindow::Chrome("PopupCommunicator"), -1, true));
+        let mut w = TooltipWait::default();
+        assert!(!w.frame(c, false, false, 7));
+        assert!(w.frame(c, false, false, 7));
     }
 
     #[test]
