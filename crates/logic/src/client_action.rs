@@ -1057,6 +1057,24 @@ fn rappeller_count(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize)
         .count()
 }
 
+/// `getCommandAvailability`'s test of a build command's template: hidden
+/// when `getBuildable` (the template's status, or the script's override
+/// of it) is `BSTATUS_NO`, or `BSTATUS_ONLY_BY_AI` for a player that is
+/// not a computer. AmericaInfantryBiohazardTech, which the barracks' set
+/// names, is `Buildable = No`.
+fn build_hidden(list: &ObjectList, ctx: &NewObjectContext<'_>, player: usize, t: usize) -> bool {
+    let buildable = list
+        .buildable_overrides
+        .get(&t)
+        .copied()
+        .unwrap_or(ctx.things.templates[t].buildable);
+    match iron_dunes_data::thing::BUILDABLE_STATUS_NAMES.get(usize::from(buildable)) {
+        Some(&"No") => true,
+        Some(&"Only_By_AI") => ctx.players.players[player].player_type != PlayerType::Computer,
+        _ => false,
+    }
+}
+
 /// `getCommandAvailability` with its `forceDisabledEvaluation`.
 fn availability(
     list: &ObjectList,
@@ -1137,6 +1155,11 @@ fn availability(
     let has_science = |p: &crate::player::Player| b.science.iter().all(|&s| p.has_science(s));
     match kind_name {
         "DOZER_CONSTRUCT" => {
+            if b.thing_template
+                .is_some_and(|t| build_hidden(list, ctx, player, t))
+            {
+                return Availability::Hidden;
+            }
             if !kind(list, ctx, object, "DOZER") {
                 return Availability::Restricted;
             }
@@ -1168,6 +1191,9 @@ fn availability(
             let Some(t) = b.thing_template else {
                 return Availability::Restricted;
             };
+            if build_hidden(list, ctx, player, t) {
+                return Availability::Hidden;
+            }
             if queue_maxed
                 || !crate::client::is_possible_to_make_unit(list, ctx, object, t)
                 || money < i64::from(crate::client::cost_to_build(ctx, player, t))

@@ -788,10 +788,7 @@ pub fn build_bar(
         }
         let availability = client_action::command_availability(list, ctx, object, b);
         let availability = switch_weapon(list, ctx, object, &[object], player, b, availability);
-        if availability == Availability::Hidden
-            || lacks_science(ctx, player, b)
-            || build_hidden(list, ctx, player, b)
-        {
+        if availability == Availability::Hidden || lacks_science(ctx, player, b) {
             continue;
         }
         let made = if GUI_COMMAND_NAMES[ctx.commands.buttons[b].command] == "EXIT_CONTAINER" {
@@ -1222,40 +1219,6 @@ fn veterancy_overlay(
     images.find(fs, name)
 }
 
-/// `getCommandAvailability`'s `COMMAND_HIDDEN` for a `UNIT_BUILD` or
-/// `DOZER_CONSTRUCT` button whose template's `getBuildable` (its
-/// `Buildable`, or a script's override) is `No`, or `Only_By_AI` for a
-/// player not a computer: the barracks' AmericaInfantryBiohazardTech is
-/// `Buildable = No`. (Retail tests it in its switch, after the gates
-/// that restrict a disabled, moving or single-use object; this hides it
-/// in their cases too.)
-fn build_hidden(list: &ObjectList, ctx: &NewObjectContext<'_>, player: usize, b: usize) -> bool {
-    let button = &ctx.commands.buttons[b];
-    if !matches!(
-        GUI_COMMAND_NAMES[button.command],
-        "UNIT_BUILD" | "DOZER_CONSTRUCT"
-    ) {
-        return false;
-    }
-    let Some(t) = button.thing_template else {
-        return false;
-    };
-    let buildable = list
-        .buildable_overrides
-        .get(&t)
-        .copied()
-        .unwrap_or(ctx.things.templates[t].buildable);
-    match iron_dunes_data::thing::BUILDABLE_STATUS_NAMES.get(usize::from(buildable)) {
-        Some(&"No") => true,
-        Some(&"Only_By_AI") => ctx
-            .players
-            .players
-            .get(player)
-            .is_none_or(|p| p.player_type != iron_dunes_logic::player::PlayerType::Computer),
-        _ => false,
-    }
-}
-
 /// `populateCommand`: a `NEED_SPECIAL_POWER_SCIENCE` button (other than a
 /// science purchase or an upgrade) whose power needs a science the player
 /// lacks is hidden, as it can never be had.
@@ -1370,10 +1333,7 @@ pub fn build_multi_bar(
         .enumerate()
         .filter_map(|(slot, b)| Some((slot, b?)))
     {
-        if ctx.commands.buttons[b].options & script_only != 0
-            || lacks_science(ctx, player, b)
-            || build_hidden(list, ctx, player, b)
-        {
+        if ctx.commands.buttons[b].options & script_only != 0 || lacks_science(ctx, player, b) {
             continue;
         }
         let mut hidden = false;

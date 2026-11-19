@@ -12,6 +12,7 @@ use iron_dunes_core::random::Random;
 use iron_dunes_data::GameData;
 use iron_dunes_formats::ini::LoadType;
 use iron_dunes_logic::body::BodyGlobals;
+use iron_dunes_logic::client_action::{command_availability, Availability};
 use iron_dunes_logic::command_button::do_command_button;
 use iron_dunes_logic::frame::update_objects;
 use iron_dunes_logic::minefield::MinefieldGlobals;
@@ -267,6 +268,65 @@ End
 Object UpgradeUnaffected
   KindOf = STRUCTURE IMMOBILE
   CommandSet = UpgradeSet
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Behavior = ProductionUpdate ModuleTag_Production
+    MaxQueueEntries = 9
+  End
+  Geometry = BOX
+  GeometryMajorRadius = 10
+  GeometryMinorRadius = 10
+  GeometryHeight = 10
+End
+Object NeverBuilt
+  KindOf = INFANTRY
+  Buildable = No
+  BuildCost = 50
+  BuildTime = 10.0
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 4
+  GeometryHeight = 8
+End
+Object BuiltByAi
+  KindOf = INFANTRY
+  Buildable = Only_By_AI
+  BuildCost = 50
+  BuildTime = 10.0
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 100
+    InitialHealth = 100
+  End
+  Geometry = CYLINDER
+  GeometryMajorRadius = 4
+  GeometryHeight = 8
+End
+CommandButton Command_NeverBuilt
+  Command = UNIT_BUILD
+  Object = NeverBuilt
+End
+CommandButton Command_BuiltByAi
+  Command = UNIT_BUILD
+  Object = BuiltByAi
+End
+CommandButton Command_ConstructNeverBuilt
+  Command = DOZER_CONSTRUCT
+  Object = NeverBuilt
+End
+CommandSet BarracksSet
+  1 = Command_Recruit
+  2 = Command_NeverBuilt
+  3 = Command_BuiltByAi
+  4 = Command_ConstructNeverBuilt
+End
+Object Barracks
+  KindOf = STRUCTURE IMMOBILE
+  CommandSet = BarracksSet
   Body = ActiveBody ModuleTag_Body
     MaxHealth = 100
     InitialHealth = 100
@@ -711,6 +771,31 @@ fn a_different_unported_script_action_still_stops_by_name() {
         assert_eq!(
             error.to_string(),
             "the script action PLAYER_DISABLE_FACTORIES is not ported"
+        );
+    });
+}
+
+/// `getCommandAvailability` hides a `UNIT_BUILD` or `DOZER_CONSTRUCT`
+/// button whose template is `Buildable = No`, or `Only_By_AI` for a human
+/// player (`ControlBarCommand.cpp:1143, 1199`): the USA barracks' set
+/// names the unbuildable AmericaInfantryBiohazardTech. A buildable unit
+/// stays a plain button, and the hidden construct button outranks the
+/// non-dozer's restriction.
+#[test]
+fn an_unbuildable_template_hides_its_build_button() {
+    with_game(script_list(Vec::new()), |list, ctx, player, team| {
+        ctx.players.players[player].money = 1000;
+        let barracks = spawn(list, ctx, team, b"Barracks", [100.0, 100.0, 0.0]);
+        let mut availability = |name: &[u8]| {
+            let button = ctx.commands.find_button(name).expect("a button");
+            command_availability(list, ctx, barracks, button)
+        };
+        assert_eq!(availability(b"Command_Recruit"), Availability::Available);
+        assert_eq!(availability(b"Command_NeverBuilt"), Availability::Hidden);
+        assert_eq!(availability(b"Command_BuiltByAi"), Availability::Hidden);
+        assert_eq!(
+            availability(b"Command_ConstructNeverBuilt"),
+            Availability::Hidden
         );
     });
 }
