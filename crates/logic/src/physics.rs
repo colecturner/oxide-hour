@@ -24,7 +24,7 @@ use crate::pathfind::destination::{
 };
 use crate::update::{UpdateRef, UPDATE_SLEEP_FOREVER, UPDATE_SLEEP_NONE};
 use crate::upgrade::module_data;
-use iron_dunes_core::fast_math::{x87_round_to_f32, x87_sin_cos_dd, X87Dd};
+use iron_dunes_core::fast_math::{x87_round_to_f32, x87_sin_cos_dd, X87Dd, X87SinCosExt};
 use iron_dunes_data::module::{ModuleData, PhysicsBehaviorModuleData};
 use iron_dunes_data::thing::{GeometryInfo, GEOMETRY_NAMES};
 use iron_dunes_data::weapon::WeaponTemplate;
@@ -1543,14 +1543,32 @@ pub(crate) fn x87_round_to_reg24(hi: f64, lo: f64) -> f64 {
 /// matrix element: each product and the sum are rounded to 24 bits in a
 /// register and only the store (`FSTP` to a `Real`) rounds to `f32`,
 /// which matters only when a product falls below `f32::MIN_POSITIVE`.
-fn x87_rotate_element(c: X87Dd, a: f32, s: X87Dd, b: f32, minus: bool) -> f32 {
-    let first = c.mul(X87Dd::from_f64(f64::from(a)));
-    let first = x87_round_to_reg24(first.hi, first.lo);
-    let second = s.mul(X87Dd::from_f64(f64::from(b)));
-    let second = x87_round_to_reg24(second.hi, second.lo);
+/// `a` is multiplied by the angle's extended cosine (its sine when
+/// `c_is_sin`) and `b` by the other, each by [`rotate_product`].
+fn x87_rotate_element(trig: &X87SinCosExt, c_is_sin: bool, a: f32, b: f32, minus: bool) -> f32 {
+    let first = rotate_product(trig, c_is_sin, a);
+    let second = rotate_product(trig, !c_is_sin, b);
     let second = if minus { -second } else { second };
     let sum = X87Dd::from_f64(first).add(X87Dd::from_f64(second));
     x87_round_to_reg24(sum.hi, sum.lo) as f32
+}
+
+/// The extended sine (or cosine) times `value`, rounded to 24 bits in a
+/// register. Where the rounding is decided without the series and the
+/// product is well inside the normal `f32` range, the register's 24-bit
+/// rounding is the `f32` one; otherwise the series' product is rounded.
+fn rotate_product(trig: &X87SinCosExt, sin: bool, value: f32) -> f64 {
+    let decided = if sin {
+        trig.decided_mul_sin(value)
+    } else {
+        trig.decided_mul_cos(value)
+    };
+    if let Some(product) = decided.filter(|p| p.abs() >= 2.0 * f32::MIN_POSITIVE) {
+        return f64::from(product);
+    }
+    let (s, c) = trig.extended();
+    let product = (if sin { s } else { c }).mul(X87Dd::from_f64(f64::from(value)));
+    x87_round_to_reg24(product.hi, product.lo)
 }
 
 fn rotate_sin_cos(theta: f32) -> (X87Dd, X87Dd) {
@@ -1559,29 +1577,29 @@ fn rotate_sin_cos(theta: f32) -> (X87Dd, X87Dd) {
 }
 
 fn rotate_x(m: &mut [[f32; 3]; 3], theta: f32) {
-    let (s, c) = rotate_sin_cos(theta);
+    let trig = X87SinCosExt::new(theta);
     for row in m {
         let (t1, t2) = (row[1], row[2]);
-        row[1] = x87_rotate_element(c, t1, s, t2, false);
-        row[2] = x87_rotate_element(c, t2, s, t1, true);
+        row[1] = x87_rotate_element(&trig, false, t1, t2, false);
+        row[2] = x87_rotate_element(&trig, false, t2, t1, true);
     }
 }
 
 fn rotate_y(m: &mut [[f32; 3]; 3], theta: f32) {
-    let (s, c) = rotate_sin_cos(theta);
+    let trig = X87SinCosExt::new(theta);
     for row in m {
         let (t1, t2) = (row[0], row[2]);
-        row[0] = x87_rotate_element(c, t1, s, t2, true);
-        row[2] = x87_rotate_element(s, t1, c, t2, false);
+        row[0] = x87_rotate_element(&trig, false, t1, t2, true);
+        row[2] = x87_rotate_element(&trig, true, t1, t2, false);
     }
 }
 
 fn rotate_z(m: &mut [[f32; 3]; 3], theta: f32) {
-    let (s, c) = rotate_sin_cos(theta);
+    let trig = X87SinCosExt::new(theta);
     for row in m {
         let (t1, t2) = (row[0], row[1]);
-        row[0] = x87_rotate_element(c, t1, s, t2, false);
-        row[1] = x87_rotate_element(c, t2, s, t1, true);
+        row[0] = x87_rotate_element(&trig, false, t1, t2, false);
+        row[1] = x87_rotate_element(&trig, false, t2, t1, true);
     }
 }
 
@@ -2273,6 +2291,95 @@ mod tests {
 
     fn bits(m: &[[f32; 3]; 3]) -> [[u32; 3]; 3] {
         m.map(|row| row.map(f32::to_bits))
+    }
+
+    /// The rotations as they were before their products could be decided
+    /// without the series: every product of the extended sine or cosine.
+    fn rotate_series(m: &mut [[f32; 3]; 3], theta: f32, axis: usize) {
+        let element = |c: X87Dd, a: f32, s: X87Dd, b: f32, minus: bool| {
+            let first = c.mul(X87Dd::from_f64(f64::from(a)));
+            let first = x87_round_to_reg24(first.hi, first.lo);
+            let second = s.mul(X87Dd::from_f64(f64::from(b)));
+            let second = x87_round_to_reg24(second.hi, second.lo);
+            let second = if minus { -second } else { second };
+            let sum = X87Dd::from_f64(first).add(X87Dd::from_f64(second));
+            x87_round_to_reg24(sum.hi, sum.lo) as f32
+        };
+        let (s, c) = rotate_sin_cos(theta);
+        for row in m {
+            match axis {
+                0 => {
+                    let (t1, t2) = (row[1], row[2]);
+                    row[1] = element(c, t1, s, t2, false);
+                    row[2] = element(c, t2, s, t1, true);
+                }
+                1 => {
+                    let (t1, t2) = (row[0], row[2]);
+                    row[0] = element(c, t1, s, t2, true);
+                    row[2] = element(s, t1, c, t2, false);
+                }
+                _ => {
+                    let (t1, t2) = (row[0], row[1]);
+                    row[0] = element(c, t1, s, t2, false);
+                    row[1] = element(c, t2, s, t1, true);
+                }
+            }
+        }
+    }
+
+    /// Decided products leave every rotated element as the series gives
+    /// it: game-sized angles and entries, tiny ones near the bottom of the
+    /// `f32` range, signed zeros and random bit patterns.
+    #[test]
+    fn decided_rotation_products_match_the_series() {
+        let mut state = 0x2545_f491_4f6c_dd1du64;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        let f = f32::from_bits;
+        let specials = [
+            0.0,
+            -0.0,
+            1.0,
+            -1.0,
+            f(0x0080_0000),
+            f(0x0100_0001),
+            f(0x8000_0001),
+        ];
+        for i in 0..200_000u32 {
+            let r = next();
+            let theta = match i % 4 {
+                0 => ((r % 2_000_000) as f32 - 1_000_000.0) * 0.000_006_3,
+                1 => f(r as u32),
+                2 => f(0x0236_C421 ^ (r as u32 & 0xffff)),
+                _ => ((r % 4000) as f32 - 2000.0) * 0.001_57,
+            };
+            if !theta.is_finite() {
+                continue;
+            }
+            let mut entry = || {
+                let r = next();
+                match r % 5 {
+                    0 => specials[(r >> 8) as usize % specials.len()],
+                    1 => f((r >> 16) as u32 & 0x87ff_ffff),
+                    2 => ((r >> 8) % 20_001) as f32 / 10_000.0 - 1.0,
+                    _ => ((r >> 8) % 2_000_001) as f32 / 1_000_000.0 - 1.0,
+                }
+            };
+            let m: [[f32; 3]; 3] = [
+                [entry(), entry(), entry()],
+                [entry(), entry(), entry()],
+                [entry(), entry(), entry()],
+            ];
+            let axis = (i / 4 % 3) as usize;
+            let (mut got, mut want) = (m, m);
+            [rotate_x, rotate_y, rotate_z][axis](&mut got, theta);
+            rotate_series(&mut want, theta, axis);
+            assert_eq!(bits(&got), bits(&want), "axis {axis} theta {theta:e} {m:?}");
+        }
     }
 
     /// Replay e4-tank-2v2's scorpion 3095 at frame 15424: `Rotate_Y(+0)`

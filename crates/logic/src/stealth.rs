@@ -411,7 +411,24 @@ fn wake_enemies_in_range(list: &mut ObjectList, ctx: &NewObjectContext<'_>, vict
     let owner = controlling_player(list, ctx, victim);
     let at = list.objects[victim].position;
     let now = ctx.frame;
-    let slots: Vec<usize> = list.slots().collect();
+    // Each player's relationship to the owner, looked up once: nothing
+    // below changes one.
+    let enemy_of_owner: Vec<bool> = ctx
+        .players
+        .players
+        .iter()
+        .map(|p| p.relations.get(&owner) == Some(&Relationship::Enemies))
+        .collect();
+    // [`ObjectList::slots`], read in place rather than collected: the walk
+    // changes only the objects' AI states, not which slots are in use.
+    let len = list.objects.len();
+    let known = list.slots_known.min(len);
+    let slots = list
+        .slots_in_use
+        .iter()
+        .copied()
+        .take_while(|&slot| slot < known)
+        .chain(known..len);
     for i in slots {
         if !list.is_live(i) {
             continue;
@@ -433,7 +450,7 @@ fn wake_enemies_in_range(list: &mut ObjectList, ctx: &NewObjectContext<'_>, vict
             continue;
         }
         let player = controlling_player(list, ctx, i);
-        if ctx.players.players[player].relations.get(&owner) != Some(&Relationship::Enemies) {
+        if !enemy_of_owner[player] {
             continue;
         }
         let ModuleState::Ai(ai) = &mut list.objects[i].modules[ai].state else {

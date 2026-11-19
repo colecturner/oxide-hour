@@ -49,13 +49,38 @@ fn unsupported(message: String) -> io::Error {
 
 /// The module's name, as its template gives it, or the helper's.
 fn module_name(list: &ObjectList, ctx: &NewObjectContext<'_>, at: UpdateRef) -> String {
+    module_name_in(list, ctx.things, at).into_owned()
+}
+
+/// [`module_name`] borrowed from the templates where it can be (every
+/// module the sleepy loop updates asks), without allocating.
+fn module_name_in<'a>(
+    list: &ObjectList,
+    things: &'a iron_dunes_data::thing::ThingFactory,
+    at: UpdateRef,
+) -> std::borrow::Cow<'a, str> {
     let object = &list.objects[at.object];
     match object.modules[at.module].kind {
         ModuleKind::Behavior(i) => {
-            let nuggets = &ctx.things.templates[object.template].behavior_modules;
-            String::from_utf8_lossy(&nuggets[i].name).into_owned()
+            let nuggets = &things.templates[object.template].behavior_modules;
+            String::from_utf8_lossy(&nuggets[i].name)
         }
-        ModuleKind::Helper(helper) => format!("{helper:?} helper"),
+        ModuleKind::Helper(helper) => std::borrow::Cow::Borrowed(helper_name(helper)),
+    }
+}
+
+/// A helper's name for [`module_name`]: `format!("{helper:?} helper")`.
+fn helper_name(helper: crate::module::Helper) -> &'static str {
+    use crate::module::Helper;
+    match helper {
+        Helper::SpecialModelCondition => "SpecialModelCondition helper",
+        Helper::StatusDamage => "StatusDamage helper",
+        Helper::SubdualDamage => "SubdualDamage helper",
+        Helper::Repulsor => "Repulsor helper",
+        Helper::Defection => "Defection helper",
+        Helper::WeaponStatus => "WeaponStatus helper",
+        Helper::FiringTracker => "FiringTracker helper",
+        Helper::TempWeaponBonus => "TempWeaponBonus helper",
     }
 }
 
@@ -121,7 +146,8 @@ fn update_module(
     ctx: &mut NewObjectContext<'_>,
 ) -> io::Result<u32> {
     let data = module_data(list, ctx, at.object, at.module);
-    match module_name(list, ctx, at).as_str() {
+    let things = ctx.things;
+    match &*module_name_in(list, things, at) {
         // TransportAIUpdate only adds orders for its passengers.
         "AIUpdateInterface" | "TransportAIUpdate" => {
             return ai::update(list, ctx, at.object, at.module)
@@ -1226,4 +1252,27 @@ fn announce_pathfinding_failover(list: &mut ObjectList, frame: u32) {
 /// callers keep this entry point.
 pub fn update_objects(list: &mut ObjectList, ctx: &mut NewObjectContext<'_>) -> io::Result<()> {
     update_frame(list, ctx, None)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::module::Helper;
+
+    /// The helpers' names are their `Debug` names, as `module_name` gave
+    /// them when it formatted them.
+    #[test]
+    fn helper_names_are_their_debug_names() {
+        for helper in [
+            Helper::SpecialModelCondition,
+            Helper::StatusDamage,
+            Helper::SubdualDamage,
+            Helper::Repulsor,
+            Helper::Defection,
+            Helper::WeaponStatus,
+            Helper::FiringTracker,
+            Helper::TempWeaponBonus,
+        ] {
+            assert_eq!(super::helper_name(helper), format!("{helper:?} helper"));
+        }
+    }
 }

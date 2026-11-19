@@ -341,6 +341,17 @@ pub fn x87_atan2(y: f32, x: f32) -> f32 {
 /// `atan2(y, x) - angle` as the x87 `FSUB` sees it: the extended atan2
 /// minus the `f32` angle, rounded once to `f32`.
 pub fn x87_atan2_diff(y: f32, x: f32, angle: f32) -> f32 {
+    // Decided without the series where the `f64` difference is far from a
+    // rounding boundary: the arctangent is within 2^-48 of the series (its
+    // 64-bit rounding adds 2^-64) and the subtraction rounds by 2^-53 of
+    // the difference, so the margin is taken of both, absolutely, which a
+    // difference that cancels needs.
+    if let Some(atan) = atan2_approx(y, x) {
+        let diff = atan - f64::from(angle);
+        if let Some(value) = decided_within(diff, (atan.abs() + diff.abs()) * APPROX_MARGIN) {
+            return value;
+        }
+    }
     // `FPATAN` rounds to its 64-bit significand first; precision control
     // then makes the following `FSUB` round the exact difference directly
     // to `Real` (24 bits).
@@ -565,22 +576,34 @@ impl X87SinCosExt {
         values
     }
 
+    /// The extended sine and cosine, [`x87_sin_cos_ext`] of the angle.
+    pub fn extended(&self) -> (X87Dd, X87Dd) {
+        self.exact()
+    }
+
+    /// `x87_mul_ext(value, x87_sin_cos_ext(angle).0)` where its rounding
+    /// is decided without the series, a normal `f32`; else `None`.
+    pub fn decided_mul_sin(&self, value: f32) -> Option<f32> {
+        decided_f32(f64::from(value) * self.approx?.0)
+    }
+
+    /// As [`Self::decided_mul_sin`], for the cosine.
+    pub fn decided_mul_cos(&self, value: f32) -> Option<f32> {
+        decided_f32(f64::from(value) * self.approx?.1)
+    }
+
     /// `x87_mul_ext(value, x87_sin_cos_ext(angle).0)`.
     pub fn mul_sin(&self, value: f32) -> f32 {
-        if let Some((sin, _)) = self.approx {
-            if let Some(product) = decided_f32(f64::from(value) * sin) {
-                return product;
-            }
+        if let Some(product) = self.decided_mul_sin(value) {
+            return product;
         }
         x87_mul_ext(value, self.exact().0)
     }
 
     /// `x87_mul_ext(value, x87_sin_cos_ext(angle).1)`.
     pub fn mul_cos(&self, value: f32) -> f32 {
-        if let Some((_, cos)) = self.approx {
-            if let Some(product) = decided_f32(f64::from(value) * cos) {
-                return product;
-            }
+        if let Some(product) = self.decided_mul_cos(value) {
+            return product;
         }
         x87_mul_ext(value, self.exact().1)
     }
@@ -717,6 +740,14 @@ const APPROX_MARGIN: f64 = 1.0 / 68_719_476_736.0; // 2^-36
 fn decided_f32(approx: f64) -> Option<f32> {
     let low = (approx * (1.0 - APPROX_MARGIN)) as f32;
     let high = (approx * (1.0 + APPROX_MARGIN)) as f32;
+    (low.to_bits() == high.to_bits() && low.is_normal()).then_some(low)
+}
+
+/// The `f32` that every value within `error` of `approx` rounds to, or
+/// `None` if they do not all round alike (or round to zero or infinity).
+fn decided_within(approx: f64, error: f64) -> Option<f32> {
+    let low = (approx - error) as f32;
+    let high = (approx + error) as f32;
     (low.to_bits() == high.to_bits() && low.is_normal()).then_some(low)
 }
 
@@ -1100,6 +1131,45 @@ mod approx_tests {
         // Random bit patterns give many ratios whose arctangent is below
         // the normal `f32` range, which the series rounds.
         assert!(decided * 10 > total * 9, "{decided} of {total} decided");
+    }
+
+    /// `x87_atan2_diff`, decided or not, is the series' arctangent at its
+    /// 64-bit rounding minus the angle, rounded once: for angles that
+    /// cancel it to a few bits, random ones and zeros.
+    #[test]
+    fn decided_arctangent_differences_round_as_the_series_does() {
+        let values = angles();
+        let same = |x: f32, y: f32| x.to_bits() == y.to_bits() || (x.is_nan() && y.is_nan());
+        let (mut decided, mut total) = (0usize, 0usize);
+        for (i, &y) in values.iter().enumerate().step_by(2) {
+            let x = values[(i * 7919 + 3) % values.len()];
+            let atan = atan2_dd(y, x).round_to_x87();
+            let near = atan.hi as f32;
+            for angle in [
+                near,
+                f32::from_bits(near.to_bits() ^ 1),
+                f32::from_bits(near.to_bits().wrapping_add(37)),
+                f32::from_bits(near.to_bits().wrapping_sub(4096)),
+                values[(i * 104_729 + 11) % values.len()],
+                0.0,
+                -0.0,
+            ] {
+                let diff = atan.sub(X87Dd::from_f64(f64::from(angle)));
+                let want = x87_round_to_f32(diff.hi, diff.lo);
+                let got = x87_atan2_diff(y, x, angle);
+                assert!(same(got, want), "atan2 {y} {x} - {angle}: {got} {want}");
+                if let Some(a) = atan2_approx(y, x) {
+                    total += 1;
+                    let d = a - f64::from(angle);
+                    if decided_within(d, (a.abs() + d.abs()) * APPROX_MARGIN).is_some() {
+                        decided += 1;
+                    }
+                }
+            }
+        }
+        // Four of the seven angles cancel to a few bits, which the series
+        // rounds; the others are nearly all decided.
+        assert!(decided * 5 > total * 2, "{decided} of {total} decided");
     }
 
     /// The lazy extended products are [`x87_mul_ext`] of the extended

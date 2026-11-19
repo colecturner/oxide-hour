@@ -564,14 +564,11 @@ fn rotate_obj_around_loco_pivot(
 /// to `Real`, then the add rounds again (precision control 24). The
 /// oracle's logged `cos`/`sin` are the stored `Real` values, so using
 /// them here reproduces neither the desired point nor the transform.
+/// The products are `x87_mul_ext(1000, ...)` of the extended values,
+/// decided without the series where they can be.
 pub fn towards_angle_desired(goal_angle: f32, pos: [f32; 2]) -> [f32; 2] {
-    use iron_dunes_core::fast_math::{x87_round_to_f32, X87Dd};
-    let (sin, cos) = iron_dunes_core::fast_math::x87_sin_cos_dd(goal_angle);
-    let scaled = |value: X87Dd| {
-        let product = value.round_to_x87().mul(X87Dd::from_f64(1000.0));
-        x87_round_to_f32(product.hi, product.lo)
-    };
-    [pos[0] + scaled(cos), pos[1] + scaled(sin)]
+    let trig = iron_dunes_core::fast_math::X87SinCosExt::new(goal_angle);
+    [pos[0] + trig.mul_cos(1000.0), pos[1] + trig.mul_sin(1000.0)]
 }
 
 /// `Locomotor::locoUpdate_moveTowardsAngle`: with no physics, nothing. With
@@ -1656,17 +1653,11 @@ pub(crate) fn circle_over_position(
     } else {
         atan2_diff(dy, dx, -aim_dir)
     };
+    // `x87_mul_ext(turn_radius, ...)` of the extended cosine and sine.
+    let trig = iron_dunes_core::fast_math::X87SinCosExt::new(angle);
     let desired = [
-        maintain[0]
-            + iron_dunes_core::fast_math::x87_mul_ext(
-                turn_radius,
-                iron_dunes_core::fast_math::x87_sin_cos_ext(angle).1,
-            ),
-        maintain[1]
-            + iron_dunes_core::fast_math::x87_mul_ext(
-                turn_radius,
-                iron_dunes_core::fast_math::x87_sin_cos_ext(angle).0,
-            ),
+        maintain[0] + trig.mul_cos(turn_radius),
+        maintain[1] + trig.mul_sin(turn_radius),
         maintain[2],
     ];
     let min_speed = loco.min_speed;
