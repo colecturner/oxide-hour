@@ -83,8 +83,7 @@ corpora, and the crafted ones keep growing to reach code the corpus does not:
    replays match retail.
 3. **ShockWave replays.** These are played in an isolated ShockWave oracle tree
    (`tools/shockwave_oracle_tree.sh`), so the mod's rules are checked too.
-   All 70 in batches 5-20 match to the end. Batch 21 (8 replays) has 7
-   matching to the end and f3 matching to frame 34028 of 60000.
+   All 78 in batches 5-21 match to the end.
 4. **Campaign and General's Challenge maps.** Retail records no single-player
    game, so `tools/mission_oracle.sh` and `iron-dunes-tools mission-crcs` start
    each map with no input on both sides and compare every frame's CRC. Of
@@ -1192,9 +1191,23 @@ decided the same way, and a supply search asks a truck's availability once
 and babai 0.70x of the previous time, measured on a loaded machine,
 target/tmp/forkPERF11-results.md). NP20: an attack path for a position checks
 the view of that position, not the machine's goal (a restoration of the
-source's behaviour, added to the attack-path note): Normal MD_ShellMap's first
-mismatch moves from 25490 to 27014, and 40 of 41 Normal missions to 30000 now
-match (34 stock, 6 ShockWave). Gate: 3,497 release tests pass (3,483 debug), the 10 corpus replays are unchanged, the matrix has 62 runs without a stop plus the known Hovercraft map error. The crafted sweep (184 replays) is identical to the c123 results.
+source's behaviour, added to the attack-path note). Correction: Normal
+MD_ShellMap's mismatch at 27014 had already been fixed by SW44 in c123, so on
+c124 all 40 Normal missions with an oracle match through 30000 (34 stock, 6
+ShockWave); the 7 Normal maps without an oracle (General's Challenge maps)
+now have oracles and match to their end. Gate: 3,497 release tests pass (3,483 debug), the 10 corpus replays are unchanged, the matrix has 62 runs without a stop plus the known Hovercraft map error. The crafted sweep (184 replays) is identical to the c123 results.
+
+c125 (SW44b, KAIJU3; notes 504 and 505): a parachute puts its chute and rider
+bones in the world in `Thing::convertBonePosToWorldPos`'s own summation order
+(Transform_Vector inlined with a different add order, each step rounded to f32),
+so ShockWave batch 21 f3 matches to its end and batch 21 is 8 of 8 (batches 5-21:
+78 of 78). Tectonyx, the port-only secret unit, gets its own model and
+textures (11 new files, built into the program through the VFS overlay,
+never touching retail names) and an atomic breath: a laser weapon with an 800 ms
+wind-up that ends in a mini nuke. Gate: 3,508 release tests pass (3,494 debug),
+the 10 corpus replays are unchanged, the matrix has 62 runs without a stop plus
+the known Hovercraft map error. The crafted sweep (184 replays) differs from c124
+only in sw21craft f3 (34028 -> match).
 
 ## Dependency replacement inventory
 
