@@ -12919,6 +12919,57 @@ markers draw retail's models.
        without the fix). No replay moves: the crafted sweep (184) and the 10 corpus
        replays are identical.
 
+507. A disguised object is drawn as its disguise, in the colour an enemy sees.
+     Patch: forkCL65.patch (ae879849).
+
+     - `StealthUpdate::changeVisualDisguise` swaps a disguised object's drawable for one
+       made of the disguise's template, for every viewer. The port's client ran the draw
+       modules of the object's own template, so an enemy's bomb truck disguised as a
+       dozer still drew as a bomb truck. The logic already tracked the swap
+       (`art::drawable_template`, now `pub`; visibility only). The animator, model draw,
+       tread and tire tracks and FX bones follow that template.
+     - The new drawable's indicator colour (StealthUpdate.cpp:1015-1031) depends on the
+       viewer: an active viewer (`isPlayerActive`) whose default team is not allied with
+       the object's controller sees the disguise's player's colour; everyone else,
+       observers included, sees the object's own colour (`watch3d::drawn_house_colour`).
+       Night indicator colours are not modelled (`night_color == color`).
+     - Control bar `markUIDirty` sources (`crate::ui_marks`) now also fire the tooltip
+       repopulate on any player's `addScience` (Player.cpp:2576), `Object::onCapture`
+       (Object.cpp:4559), the local player's `addUpgrade`/`removeUpgrade`
+       (Player.cpp:3075/3141, queued ones too) and `GameLogic::destroyObject` of a local
+       special-power object (GameLogic.cpp:4002).
+     - Render-vs-logic checks (draw_checks): every drawn object runs its drawable
+       template's draw modules; a disguised object is drawn in the house colour its
+       tooltip names. Scripted run
+       `an_enemys_disguised_bomb_truck_is_drawn_as_its_disguise_in_its_colour` (180
+       disguised frames; fails without either fix). Coverage field `disguised_drawn`.
+     - Matches retail, no departure. Client only: no replay or CRC moves.
+     - Diplo Communicator popup: the port's timeline marks the UI dirty at logic frames
+       5971, 6068, 6181 and 6221, and retail's hover began earlier and caught 6068. A
+       script click at 6055+2 and shot at 6085+2 shows the popup (diplo SSIM 0.901 to
+       0.952). Suggested: move cl64/menu/port.script to those frames.
+
+508. Decided f64 fast paths for angle differences and rotation products.
+     Patch: forkPERF12.patch (2b10e87a).
+
+     - `x87_atan2_diff` first evaluates `atan2_approx(y, x) - angle` in f64 and returns
+       that f32 when every value within `(|atan| + |diff|) * 2^-36` rounds to the same
+       normal f32; otherwise the double-double series runs as before (cancelling cases
+       still take it). Rotate_X/Y/Z products and `towards_angle_desired` /
+       `circle_over_position` use `decided_mul_sin/cos` and `mul_sin/cos` the same way
+       (a decided product of magnitude at least 2*MIN_POSITIVE equals the f32; else the
+       series product rounds to reg24 as before). The sum step is unchanged.
+     - `update_module` borrows module names (`Cow`) instead of allocating per update.
+       `wake_enemies_in_range` looks each player's relationship up once and walks slots
+       in place (order-free field stores).
+     - Identical results, no departure; no platform libm, no operation-order change in
+       any kept value. Every-frame CRC streams of the 10 corpus replays and ShockWave
+       sw20craft e1-e8 are md5-identical to c127.
+     - Timing (user seconds): 1.04 corpus 560.8 to 518.1 (0.92x; Golden 0.90, babai
+       0.91, Emkill 0.91); ShockWave sw20craft about 0.99x (noise).
+     - Tests: `decided_arctangent_differences_round_as_the_series_does`,
+       `decided_rotation_products_match_the_series`, `helper_names_are_their_debug_names`.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from
