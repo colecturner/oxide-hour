@@ -7327,6 +7327,22 @@ validation are not ported.
      the status to clear now expects it kept. 18-13-02's first recorded mismatch
      moves from 10100 to 12200; the other replays are unchanged.
 
+     The same rule holds for a command that clears the leg: it leaves the
+     status set and the locomotor's allow-invalid-position flag on, so
+     `AIInternalMoveToState::onEnter` skips `adjustDestination`
+     (`reference/community-AIStates.cpp:1667`). In MD_USA02 the
+     `IDLE_ALL_UNITS` of the `Lose_END_Start_` script sent four Chinooks parked
+     off the map to an adjusted on-map point in the port; retail stops them
+     where they are. Stock MD_USA02 (was 15595) and ShockWave MD_USA02 (was
+     15568) now match to retail's end. Separately, `AIWanderState::update`
+     moves on through `AIInternalMoveToState::computePath`, which calls
+     `friend_startingMove` after `requestPath`
+     (`reference/community-AIStates.cpp:1606-1615`). The port's wander and
+     panic leg only requested the path, so after a temporary `AI_MOVE_TO` the
+     old path was destroyed that frame (`reference/ea-AIUpdate.cpp:1042-1066`)
+     and the unit stood still. MD_USA04's panicking terrorist 3503 diverged at
+     20213; it now matches to 30002.
+
 192. `Object` overrides `Thing::calculateHeightAboveTerrain` and measures
      from its own layer: `pos->z - TheTerrainLogic->getLayerHeight(x, y,
      m_layer)` (`community-Object.cpp:2860-2866`). So
@@ -12452,6 +12468,116 @@ markers draw retail's models.
      windowed, TechnicalBodyfall 11/0 to 11/11, all on retail's frame; stock t7
      20000-22000 ExplosionClusterMine 1/0 to 1/1; 1.04 c0031 20000-22000,
      headless, ExplosionNeutron 1/0 to 1/1.
+
+499. Shell text draws bold fonts in the bold face and centres a static text's block.
+     - A font with `BOLD: 1` (a WND `FONT` or its header template's `Bold`) is
+       drawn in the system's bold Arial face (fontconfig's `Arial:bold`, which is
+       Liberation Sans Bold on Linux; `arialbd.ttf` on Windows), as
+       `FontCharsClass::Create_GDI_Font` asks GDI for `FW_BOLD`. This applies to WND
+       text and the credits. Before, WND text ignored bold and the credits struck
+       the regular face twice a pixel apart. The double stroke is kept only where
+       no bold face is installed. The superweapon timers still use the double
+       stroke, because this lane covered the shell only.
+     - `drawStaticTextText`: a centred static text centres its block by the widest
+       line (`getSize`), and its lines start at the block's left. Only a window
+       with `WRAP_CENTERED` (`setWordWrapCentered`) centres each line. A wrapped
+       static text's lines are one font height apart (`Render2DSentence`'s
+       `Cursor.Y += char_height`, GDI's `tmHeight`), and the block is centred in
+       whole pixels (`size.y / 2 - textHeight / 2`). Before, the port centred
+       each line and spaced the lines 10/7 of the capital height apart.
+     - Harness: `tools/retail_shell_screenshots.sh` and `tools/compare_shell.sh`
+       take `SKIRMISH_INI`, so both runs start from the same skirmish
+       preferences. The old 0.758 load-screen score compared a different map and
+       a randomly drawn general (retail's profile kept a user map from an
+       earlier run, and Random is seeded from the wall clock).
+     - Scores (SSIM, same preferences for both builds): skirmish load screen
+       0.964 -> 0.994. Credits r120-r240 0.995/0.969/0.957/0.943/0.926/0.900 ->
+       0.997/0.974/0.962/0.947/0.928/0.905. Survey A: load 0.984 -> 0.991,
+       loadreplay 0.980 -> 0.984, credits 0.936 -> 0.940; the other 12 screens are
+       unchanged.
+
+500. A disguised enemy's portrait and tooltip show its disguise, and a garrison's tooltip its apparent controller.
+     - `ControlBar::setPortraitByObject`: a selected object whose drawable's
+       stealth look is `STEALTHLOOK_DISGUISED_ENEMY` shows its drawable's
+       template's `SelectPortrait` and upgrade cameos. A disguised one
+       (`isDisguised`) takes its player upgrades from the disguise's player
+       (`getNthPlayer(getDisguisedPlayerIndex())`, none for an index of no
+       player). A disguise whose template is `SHOW_PORTRAIT_WHEN_CONTROLLED`
+       (a bomb truck as a civilian car) shows no portrait. The observer's
+       portrait never swaps, because observers are allies of everyone. Before,
+       the port always showed the real unit.
+     - `InGameUI::createMouseoverHint`: the tooltip's player is a garrison's
+       `getApparentControllingPlayer(localPlayer)`, else the controller. A
+       disguised `DISGUISER` whose player is not allied with the local player's
+       default team, seen by an active local player, is named as its disguise
+       (`ThingTemplate:<real name>` stays the fallback label). It shows the
+       disguise's player name and colour, and no tooltip when that index has no
+       player. A replay's observer is never active, so it sees the truth. The
+       colour is otherwise the controller's indicator colour, or a garrison's
+       apparent controller's colour. Before, the port named and coloured every
+       object by its real template and controller.
+     - Stealth looks (`calcStealthedStatusForPlayer`, `Drawable::setStealthLook`)
+       read `isDisguised` (`m_disguiseAsTemplate != NULL`), not `m_disguised`.
+       These differ during the first half of each transition: the template is
+       set when a disguise starts and cleared when a reveal starts, while
+       `m_disguised` flips at the halfway points.
+     - Not ported: `Object::m_indicatorColor` (a custom indicator colour). The
+       port has no such field, so the tooltip always uses the player's colour.
+     - Checks: `controlbar::disguise_tests` (enemy, ally, owner, observer),
+       viewer release tests 374/374, workspace clippy, fmt, stock
+       `context-test` (30 steps passed). There is no retail screenshot comparison,
+       because getting a hover tooltip over a disguised truck in the oracle needs
+       desktop input.
+
+501. The radar hears each hit as attemptDamage deals it, and audio-render runs the client's draws.
+     Patch: forkQB.patch (2 commits on 833db461: 9a84e832, 623269af).
+
+     - RedGuard voice (`RedGuardVoiceBaseAttack`, stock crafted t7, 1/0 -> 1/1).
+       It is China's `BaseUnderAttack` EVA line (Eva.ini SideSounds), not a unit
+       voice. `Object::attemptDamage` ends with `Radar::tryUnderAttackEvent`
+       (ea-Object.cpp:1870-1877). Its test is actual damage that is not
+       `DAMAGE_PENALTY` or `DAMAGE_HEALING`, from a source whose player mask is
+       not the object's, on the local player's object with radar data.
+       `tryEvent`'s precedence-mangled distance makes the 10 s suppression
+       map-wide, so the first hit of a frame decides the branch. The port's
+       client found hits by diffing health between frames in object-list order.
+       At t7 20646 a China dozer came before the hit victory structure, which
+       retail dealt first. The logic now pushes `FxEvent::UnderAttack` (object,
+       template, team, player, position) in damage order, from
+       `attempt_damage_reporting`, so the undead and hive paths are covered. The
+       client keeps the local-player and radar tests. FX events are not CRC'd.
+       Windowed t7 20000-22000 now has `RadarNotifyStructureUnderAttack` and
+       `RedGuardVoiceBaseAttack` on retail's frames (EVA speech keeps its usual
+       offset). The unit-lost line moves from 20651 to 20694, against retail's
+       20705; the speech length comes from the client random pick of the four
+       `iredba*` files. Test:
+       `jet_slow_death::damage_dealt_is_noted_for_the_radar_in_the_order_dealt`.
+     - TruckLanding (harness, no play change). CL59 ported `TruckLandingSound`
+       in the effects code, but `audio-render` ran no client draws, so neither it
+       nor the powerslide could be checked. Windowed, `audio-render` now animates
+       the drawables and runs `Effects` for the retail camera's region, with the
+       local player's shroud. It starts a second before `--from`, as watch3d
+       does, and plays the last draw's truck sounds before the frame's own.
+       `--headless` is unchanged. ShockWave crafted c6 12000-14000 (player 2):
+       `RocketBuggyLand` 4/0 -> 4/4 and `RocketBuggyPowerslide` 28/0 -> 28/28,
+       with the same object ids on retail's frames + 1. No other count changed
+       (16 starred rows against CL64's 18). c6 audio-render takes 16 s.
+     - Starburst (m3 7900): no port bug found. The flashes are
+       `FX_DamageTankStruckSmallArms`'s `TankStruckSparks` (`EXSpark02`, 3 per
+       burst, a 5-frame life), from `TankDamageFX` on the small-arms hit at 7899.
+       Retail's particle dump (`PARTICLES=2 PPOS=6`, target/tmp/qb/m3r/
+       particles.txt) shows three sparks at colour 0.6, sizes 8.1/13.0/12.3,
+       z 87.0/93.7/97.6. The port's frame (watch3d 7899 = Pos 7900) shows three
+       at colour 0.6, sizes 10.3/7.5/10.5, z 86.6/91.2/86.7. Age, count, colour
+       and the size and position ranges agree. Only the GameClientRandom draws
+       differ: retail's two high sparks clear the turret, and the port's sit
+       inside it. That is the same client-random gap CL49 parked.
+
+     Checks: every-frame CRCs match on crafted14 t1-t8 and ShockWave sw17craft c6,
+     Golden 1766. Viewer release tests 373+9, logic release tests all pass,
+     workspace clippy -D warnings and fmt are clean.
+     Rerun: target/tmp/qb/au.sh (audio), shot.sh (compare_retail), rep.sh
+     retail runs used a reflink copy of target/zh-shots, since deleted.
 
 ## Evidence and limitations
 
