@@ -79,11 +79,12 @@ corpora, and the crafted ones keep growing to reach code the corpus does not:
    full logic CRC for every frame, and `tools/craft_compare.py` reports the
    port's first divergence. 67 of 67 stock crafted replays in batches 1-10
    match to the end, and so do all 16 in batches 11 and 12 (83 of 83). Batches
-   13 and 14 match too: 99 of 99 stock crafted replays match retail.
+   13 and 14 match too, and so do the 8 in batch 15: 107 of 107 stock crafted
+   replays match retail.
 3. **ShockWave replays.** These are played in an isolated ShockWave oracle tree
    (`tools/shockwave_oracle_tree.sh`), so the mod's rules are checked too.
    61 of 62 match to the end: batches 5-15 and 17-19 all match, and batch 16
-   all but b7 (first differs at 21525).
+   all but b7 (first differs at 21541).
 4. **Campaign and General's Challenge maps.** Retail records no single-player
    game, so `tools/mission_oracle.sh` and `iron-dunes-tools mission-crcs` start
    each map with no input on both sides and compare every frame's CRC. Of
@@ -1120,6 +1121,19 @@ for push buttons, and the bar's own windows have theirs. The in-game HUD
 now scores 0.998-1.000 against retail on the base, powers, diplomacy,
 tooltip and quit screens. PERF9 is about 5% faster on both 8-player cases
 and bit-identical (target/tmp/forkPERF9-results.md).
+
+c119 (pathfinder: stale open lists and the cell info pool; notes 494-495):
+two fixes to how a search that runs out of cell infos affects the next one.
+An open list joined to an abandoned search's cells is now walked as
+`putOnSortedOpenList` walks it, and cell infos now come from a fixed pool
+that stale open-list links can reach, with the community build's insertion
+and closed-list guards. ShockWave b7 now first differs at 21541 (was
+21525), and the port no longer panics at frame 23069 in it: a panic that
+players could have hit in long ShockWave games. The community build's
+crash-fixed pathfinder fallback (`s_useFixedPathfinding`) is not ported
+yet but is in progress. Stock crafted batch 15 adds 8 replays, all matching
+retail: every stock general against a new 1v1 opponent, and a 90,000-frame
+Tank v Laser game (107 of 107).
 
 ## Dependency replacement inventory
 

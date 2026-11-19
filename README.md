@@ -69,7 +69,7 @@ executable is measured against the logic CRCs recorded in a corpus of ten
 checked frame by frame against the retail executable (`tools/craft_oracle.sh`,
 `tools/craft_compare.py`): 67 of 67 stock ones in batches 1-10 match to the end,
 and so do all the stock ones in batches 11 and 12 (83 of 83), and so do all 16 in
-batches 13 and 14: 99 of 99. ShockWave
+batches 13 and 14: 99 of 99, and all 8 in batch 15: 107 of 107. ShockWave
 replays are checked the same way (`tools/shockwave_oracle_tree.sh`), and 61 of
 62 match.
 
