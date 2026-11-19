@@ -202,6 +202,71 @@ pub struct GameData {
     pub window_transitions: Vec<window_transition::TransitionGroup>,
 }
 
+/// The stores [`load_unit_ini`] adds to, and the ones its object modules
+/// look names up in. Built from disjoint fields, so a driver can lend them
+/// while other parts of its `GameData` stay borrowed.
+pub struct UnitIniParts<'s> {
+    pub things: &'s mut thing::ThingFactory,
+    pub weapons: &'s mut weapon::WeaponStore,
+    pub locomotors: &'s mut locomotor::LocomotorStore,
+    pub armor: &'s mut armor::ArmorStore,
+    pub name_keys: &'s mut NameKeyGenerator,
+    pub fx_lists: &'s fx_list::FxListStore,
+    pub ocls: &'s ocl::ObjectCreationListStore,
+    pub special_powers: &'s special_power::SpecialPowerStore,
+    pub damage_fxs: &'s damage_fx::DamageFxStore,
+    pub sciences: &'s science::ScienceStore,
+}
+
+/// Not in retail: [`GameData::load_ini`] for a unit's own file, with only
+/// `Object`, `Weapon`, `Locomotor` and `Armor` blocks, read as startup
+/// reads them (`INI_LOAD_OVERWRITE`: new definitions, not overrides). Its
+/// names must be new ones. Any other block is an
+/// error, so the file can add nothing the stores outside `parts` would
+/// need. Blocks read before an error stay added, as `INI::load` leaves
+/// them.
+pub fn load_unit_ini(data: &[u8], parts: UnitIniParts<'_>) -> IniResult<()> {
+    let UnitIniParts {
+        things,
+        weapons,
+        locomotors,
+        armor,
+        name_keys,
+        fx_lists,
+        ocls,
+        special_powers,
+        damage_fxs,
+        sciences,
+    } = parts;
+    let mut ini = Ini::new(data, LoadType::Overwrite, None);
+    ini.parse_blocks(|block, ini| match block {
+        b"Armor" => armor::parse_definition(ini, armor, name_keys),
+        b"Locomotor" => locomotor::parse_definition(ini, locomotors, name_keys),
+        b"Weapon" => weapon::parse_definition(ini, weapons, fx_lists, name_keys),
+        b"Object" => {
+            let mut refs = module::ModuleRefs {
+                fx_lists,
+                weapons,
+                ocls,
+                special_powers,
+                armor,
+                damage_fxs,
+                locomotors,
+                sciences,
+                name_keys,
+            };
+            thing::parse_definition(ini, things, &mut refs, false)
+        }
+        other => Err(ini.error(
+            IniErrorKind::NotPorted,
+            format!(
+                "a unit file has no {} block",
+                String::from_utf8_lossy(other)
+            ),
+        )),
+    })
+}
+
 impl GameData {
     /// `UpgradeCenter::init`, which `GameEngine::init` runs just before
     /// loading the upgrade files.

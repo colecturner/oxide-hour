@@ -72,6 +72,11 @@ pub fn dispatch(
     ctx: &mut NewObjectContext<'_>,
     msg: &Message,
 ) -> io::Result<()> {
+    // Not in retail: the port's secret unit, outside the dispatcher's
+    // prologue and epilogue, so a summon touches no selection group.
+    if msg.kind == crate::kaiju::MSG_IRONDUNES_SUMMON_KAIJU {
+        return crate::kaiju::dispatch_summon(list, ctx, msg);
+    }
     let mut group = selection::prologue(list, ctx, msg)?;
     let handled = selection::handle(list, ctx, msg, &mut group)?
         || orders::handle(list, ctx, msg, &mut group)?

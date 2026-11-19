@@ -841,6 +841,7 @@ fn a_skirmish_loads_into_another_game() -> io::Result<()> {
                         waypoints: frame.waypoints,
                         ai_overrides: &[],
                         ai_base: None,
+                        kaiju: None,
                     };
                     let crc_before = live.crc();
                     let mut bad = saved.bytes.clone();

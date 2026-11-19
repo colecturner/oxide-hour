@@ -384,6 +384,7 @@ fn snapshot_of<'s, 'c>(
     waypoints: &'s [iron_dunes_map::terrain_logic::Waypoint],
     ai_overrides: &'s [iron_dunes_data::ai_data::AiData],
     ai_base: &'s iron_dunes_data::ai_data::AiData,
+    kaiju: &'c iron_dunes_logic::kaiju::KaijuCell<'c>,
 ) -> crate::logic_snapshot::LogicSnapshot<'s, 'c> {
     crate::logic_snapshot::LogicSnapshot {
         list,
@@ -392,6 +393,7 @@ fn snapshot_of<'s, 'c>(
         waypoints,
         ai_overrides,
         ai_base: Some(ai_base),
+        kaiju: Some(kaiju),
     }
 }
 
@@ -683,6 +685,10 @@ pub fn run_replay_file(
     iron_dunes_logic::script_engine::set_logical_audio(&mut list, &data.audio);
     crate::audio_length::set_audio_lengths(&mut list, paths, &data.audio);
 
+    // The secret unit's stores, if a summon asks for them
+    // (`iron_dunes_logic::kaiju`); made before the context, which borrows
+    // them from then on.
+    let kaiju_cell = iron_dunes_logic::kaiju::KaijuCell::new(&data.damage_fxs);
     let mut ctx = NewObjectContext {
         things: &data.things,
         locomotors: &data.locomotors,
@@ -805,6 +811,7 @@ pub fn run_replay_file(
     if let Some(path) = &round_trip.load {
         let bytes = std::fs::read(path)?;
         let mut campaign = crate::save_game::CampaignBlock::default();
+        iron_dunes_logic::kaiju::prepare_snapshot(Some(&kaiju_cell), &mut ctx, &bytes)?;
         let report = iron_dunes_logic::snapshot::load(
             &mut iron_dunes_logic::snapshot::GameState {
                 list: &mut list,
@@ -904,6 +911,7 @@ pub fn run_replay_file(
                     &logic.waypoints,
                     &data.ai_data_overrides,
                     &data.ai_data,
+                    &kaiju_cell,
                 )
                 .capture(*frame);
                 if bytes.is_empty() {
@@ -922,6 +930,7 @@ pub fn run_replay_file(
                 &logic.waypoints,
                 &data.ai_data_overrides,
                 &data.ai_data,
+                &kaiju_cell,
             );
             let bytes = snapshot.capture(frame);
             if bytes.is_empty() {
@@ -944,6 +953,7 @@ pub fn run_replay_file(
                     map_file: &map_bytes,
                     triggers: &map.polygon_triggers.triggers,
                     waypoints: &logic.waypoints,
+                    kaiju: Some(&kaiju_cell),
                 };
                 (seat.hook)(&mut frame)?
             };
@@ -982,6 +992,15 @@ pub fn run_replay_file(
             debug.partition_cells = true;
             set_crc_debug(Some(debug));
         }
+        // The secret unit's content, before the frame whose commands
+        // first summon it.
+        iron_dunes_logic::kaiju::before_frame(
+            &kaiju_cell,
+            &mut list,
+            &mut ctx,
+            &command_list,
+            Some(&scheduled),
+        );
         let crc = Some(&mut crc_hook);
         let mut hooks = FrameHooks {
             commands: Some(&mut command_list),

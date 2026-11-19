@@ -323,7 +323,7 @@ impl Default for WeaponTemplate {
 }
 
 /// `WeaponStore`: templates in definition order.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct WeaponStore {
     pub templates: Vec<WeaponTemplate>,
     /// Derived: each key's first template, rebuilt whenever `templates`
@@ -335,6 +335,14 @@ pub struct WeaponStore {
 /// [`WeaponStore::index`]: `(templates.len(), key -> first position)`.
 #[derive(Debug, Default)]
 pub struct WeaponKeyIndex(std::sync::RwLock<(usize, crate::hash::FastHashMap<NameKey, usize>)>);
+
+/// A copy starts empty and is rebuilt on its first lookup (its length
+/// differs from the store's).
+impl Clone for WeaponKeyIndex {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
 
 impl WeaponStore {
     /// `findWeaponTemplatePrivate`: the first template with the key.

@@ -7,6 +7,7 @@ pub mod bot;
 pub mod client_map;
 pub mod desync_report;
 pub mod headless;
+pub mod kaiju;
 pub mod lan_doctor;
 pub mod lan_game;
 pub mod lan_recovery;

@@ -1794,3 +1794,29 @@ impl Bot {
         Ok(())
     }
 }
+
+/// Not in retail: the human seat summons the port's secret unit 150 units
+/// east of its first command center, when [`crate::kaiju::kaiju_armed`]
+/// allows it in `game`. Returns whether the message went.
+pub fn summon_kaiju(frame: &mut LiveFrame<'_, '_>, game: crate::kaiju::KaijuGame) -> bool {
+    if !crate::kaiju::kaiju_armed(game) {
+        return false;
+    }
+    let player = frame.human;
+    let (list, ctx) = (&*frame.list, &*frame.ctx);
+    let centre = list.registered.iter().copied().find(|&i| {
+        let o = &list.objects[i];
+        !o.effectively_dead
+            && owner(ctx, list, i) == player
+            && ctx.things.templates[o.template].kind_of & kind_bit("COMMANDCENTER") != 0
+    });
+    let Some(centre) = centre else {
+        return false;
+    };
+    let at = list.objects[centre].position;
+    frame.commands.append(crate::kaiju::summon_message(
+        player,
+        [at[0] + 150.0, at[1], at[2]],
+    ));
+    true
+}

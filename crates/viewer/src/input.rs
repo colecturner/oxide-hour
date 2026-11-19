@@ -69,6 +69,58 @@ impl DoubleClick {
     }
 }
 
+/// Not in retail: the clicks that summon the port's secret unit
+/// (`iron_dunes_logic::kaiju`). This many left clicks on bare ground...
+pub const SUMMON_CLICKS: u32 = 30;
+/// ...each this close (world units, on the ground plane) to the run's
+/// first click...
+pub const SUMMON_RADIUS: f32 = 12.0;
+/// ...and each at most this long after the one before.
+pub const SUMMON_GAP_SECONDS: f64 = 1.0;
+
+/// The run of clicks toward a summon. Any click that does not count
+/// ([`SummonClicks::reset`]) starts it again.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct SummonClicks {
+    /// The run's first click and its count so far.
+    anchor: Option<[f32; 3]>,
+    count: u32,
+    last: f64,
+}
+
+impl SummonClicks {
+    /// A left click at time `t` (seconds) on the ground at `at`, which
+    /// picked no object. Returns the spot to summon at when it completes
+    /// the run, which then starts again.
+    pub fn ground_click(&mut self, t: f64, at: [f32; 3]) -> Option<[f32; 3]> {
+        let near = |a: [f32; 3]| ((a[0] - at[0]).powi(2) + (a[1] - at[1]).powi(2)).sqrt();
+        match self.anchor {
+            Some(anchor)
+                if t - self.last <= SUMMON_GAP_SECONDS && near(anchor) <= SUMMON_RADIUS =>
+            {
+                self.count += 1;
+            }
+            _ => {
+                self.anchor = Some(at);
+                self.count = 1;
+            }
+        }
+        self.last = t;
+        if self.count < SUMMON_CLICKS {
+            return None;
+        }
+        let anchor = self.anchor;
+        self.reset();
+        anchor
+    }
+
+    /// A click on an object, a right click, a drag, a control bar or radar
+    /// click, or a mode: the run ends.
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+}
+
 /// One drawable of `TheGameClient`'s list as the cycling keys see it; the
 /// list is prepended, so the first is the newest.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -266,6 +318,56 @@ mod tests {
         assert_eq!(edge_scroll([799.0, 0.0], size, true), [1.0, 1.0]);
         assert_eq!(edge_scroll([400.0, 599.0], size, true), [0.0, -1.0]);
         assert_eq!(edge_scroll([0.0, 0.0], size, false), [0.0, 0.0]);
+    }
+
+    #[test]
+    fn thirty_quick_clicks_on_one_spot_summon() {
+        let mut clicks = SummonClicks::default();
+        let mut t = 10.0;
+        for _ in 0..SUMMON_CLICKS - 1 {
+            assert_eq!(clicks.ground_click(t, [100.0, 100.0, 5.0]), None);
+            t += 0.2;
+        }
+        // The spot is the run's first click, though the last strays a bit.
+        assert_eq!(
+            clicks.ground_click(t, [108.0, 104.0, 5.0]),
+            Some([100.0, 100.0, 5.0])
+        );
+        // The run starts again.
+        assert_eq!(clicks.ground_click(t + 0.1, [100.0, 100.0, 5.0]), None);
+    }
+
+    #[test]
+    fn a_slow_far_or_interrupted_click_starts_the_run_again() {
+        let run = |clicks: &mut SummonClicks, from: u32, t: &mut f64| {
+            let mut got = None;
+            for _ in from..SUMMON_CLICKS {
+                got = clicks.ground_click(*t, [0.0, 0.0, 0.0]);
+                *t += 0.5;
+            }
+            got
+        };
+        // A gap just over a second.
+        let mut clicks = SummonClicks::default();
+        let mut t = 0.0;
+        assert_eq!(run(&mut clicks, 1, &mut t), None);
+        t += 0.51;
+        assert_eq!(run(&mut clicks, 1, &mut t), None);
+        assert!(run(&mut clicks, 29, &mut t).is_some());
+        // A click 12.1 units off.
+        let mut clicks = SummonClicks::default();
+        let mut t = 0.0;
+        assert_eq!(run(&mut clicks, 2, &mut t), None);
+        assert_eq!(clicks.ground_click(t, [12.1, 0.0, 0.0]), None);
+        t += 0.5;
+        assert_eq!(run(&mut clicks, 1, &mut t), None);
+        assert!(run(&mut clicks, 29, &mut t).is_some());
+        // A click on an object.
+        let mut clicks = SummonClicks::default();
+        let mut t = 0.0;
+        assert_eq!(run(&mut clicks, 1, &mut t), None);
+        clicks.reset();
+        assert_eq!(clicks.ground_click(t, [0.0, 0.0, 0.0]), None);
     }
 
     #[test]

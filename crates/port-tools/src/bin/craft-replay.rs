@@ -25,6 +25,7 @@
 //!       [--start-frame <n>] [--human-pos <n>] [--ai-pos <n>]
 //!       [--human-color <n>] [--ai-color <n>] [--name <text>]
 //!       [--map <maps/name>] [--self-destruct <frame>:kill|transfer]
+//!       [--kaiju <frame>]
 //!
 //! `--map` replaces the template's map with an installed one: `M=` gets
 //! contents mask 03 (map and preview; the mask only drives file transfer),
@@ -42,6 +43,10 @@
 //! does, and `transfer` (TRUE) hands them to a living ally, as leaving a
 //! game does (`GameLogicDispatch.cpp`'s MSG_SELF_DESTRUCT). The computers
 //! play on until one alliance is left.
+//!
+//! Not in retail: `--kaiju` has the bot's player summon the port's secret
+//! unit on that frame (`iron_dunes_tools::bot::summon_kaiju`). Such a
+//! replay plays only in this port.
 
 use iron_dunes_formats::game_info::{
     parse_ascii_string_to_game_info_with, GameInfoLimits, GameInfoPaths,
@@ -83,6 +88,8 @@ struct Args {
     map: Option<String>,
     /// The bot's player sends `MSG_SELF_DESTRUCT(transfer)` on this frame.
     self_destruct: Option<(u32, bool)>,
+    /// Not in retail: `--kaiju FRAME`, the bot summons the secret unit.
+    kaiju: Option<u32>,
 }
 
 fn difficulty(value: &str) -> Result<i32, String> {
@@ -116,6 +123,7 @@ fn parse() -> Result<Args, String> {
         name: "Bot".into(),
         map: None,
         self_destruct: None,
+        kaiju: None,
     };
     let int = |flag: &str, v: &str| v.parse::<i32>().map_err(|e| format!("{flag}: {e}"));
     let mut i = 0;
@@ -151,6 +159,7 @@ fn parse() -> Result<Args, String> {
                 };
                 a.self_destruct = Some((frame, transfer));
             }
+            "--kaiju" => a.kaiju = Some(v.parse().map_err(|e| format!("--kaiju: {e}"))?),
             "--human-team" => a.human_team = int("--human-team", &v)?,
             "--ai-team" => a.ai_team = int("--ai-team", &v)?,
             "--extra" => {
@@ -348,6 +357,12 @@ fn craft(args: &Args) -> Result<String, String> {
                 m.append_boolean_argument(transfer);
                 frame.commands.append(m);
                 outcome = if transfer { "quit" } else { "surrender" };
+            }
+        }
+        if !observer && args.kaiju == Some(now) && outcome == "undecided" {
+            let game = iron_dunes_tools::kaiju::KaijuGame::Skirmish;
+            if !iron_dunes_tools::bot::summon_kaiju(frame, game) {
+                eprintln!("craft: frame {now}, no command center to summon by");
             }
         }
         if !observer && now >= args.start_frame && outcome == "undecided" {

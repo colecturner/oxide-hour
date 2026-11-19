@@ -222,13 +222,19 @@ fn sim_source_hash(manifest_dir: &Path, root: &Path) -> u64 {
         files_below(&src, &root, &mut files);
         // A directory reruns the script when any file below it changes.
         watch(&src);
+        // The files a crate embeds (the secret unit's definitions).
+        let assets = dir.join("assets");
+        if assets.is_dir() {
+            files_below(&assets, &root, &mut files);
+            watch(&assets);
+        }
     }
     files.sort();
     files.dedup_by(|a, b| a.0 == b.0);
     let mut hash = Fnv::new();
     for (name, path) in &files {
         let mut bytes = std::fs::read(path).unwrap_or_default();
-        if name.ends_with(".rs") || name.ends_with(".toml") {
+        if name.ends_with(".rs") || name.ends_with(".toml") || name.ends_with(".ini") {
             bytes = strip_cr(&bytes);
         }
         hash.field(name.as_bytes());

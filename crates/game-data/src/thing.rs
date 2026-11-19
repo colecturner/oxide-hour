@@ -681,7 +681,7 @@ impl ThingTemplate {
 /// the end of that chain, as object creation does
 /// (`reference/ea-Object.cpp:236`), while `m_templateHashMap` keeps naming
 /// the master for `newOverride` (`reference/ea-ThingFactory.cpp:169-196`).
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct ThingFactory {
     pub templates: Vec<ThingTemplate>,
     pub module_data: Vec<ModuleDataEntry>,

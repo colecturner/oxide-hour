@@ -100,6 +100,7 @@ pub fn snapshot_of<'s, 'c>(
             waypoints: started.waypoints,
             ai_overrides: started.ai_overrides,
             ai_base: Some(started.ai_base),
+            kaiju: Some(started.kaiju),
         },
         fail_restore,
     }

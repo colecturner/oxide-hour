@@ -1232,6 +1232,7 @@ where
                         map_file: started.map_file,
                         triggers: started.triggers,
                         waypoints: started.waypoints,
+                        kaiju: Some(started.kaiju),
                     };
                     let mut frame = LanFrame {
                         idle: false,
@@ -1328,6 +1329,7 @@ where
                             map_file: started.map_file,
                             triggers: started.triggers,
                             waypoints: started.waypoints,
+                            kaiju: Some(started.kaiju),
                             commands: &mut commands,
                             human,
                             computer,
@@ -1445,6 +1447,7 @@ where
                                 map_file: started.map_file,
                                 triggers: started.triggers,
                                 waypoints: started.waypoints,
+                                kaiju: Some(started.kaiju),
                                 commands: &mut commands,
                                 human,
                                 computer,
@@ -1575,6 +1578,15 @@ where
                 first_frame_at = Some(now());
             }
             let end_timer_before = started.list.scripts.as_ref().map(|s| s.end_game_timer);
+            // The secret unit's content, before the frame whose commands
+            // first summon it (`iron_dunes_logic::kaiju`).
+            iron_dunes_logic::kaiju::before_frame(
+                started.kaiju,
+                started.list,
+                started.ctx,
+                &commands,
+                None,
+            );
             let mut crc = LogicCrc::new(interval);
             let mut hooks = FrameHooks {
                 commands: Some(&mut commands),

@@ -567,7 +567,9 @@ pub fn logic_blocks(
 /// the saved frame next.
 pub fn load_logic(frame: &mut LiveFrame<'_, '_>, save: &SaveGame) -> io::Result<LoadReport> {
     let mut campaign = CampaignBlock::default();
-    let report = snapshot::load_blocks(
+    let bytes = snapshot::frame_blocks(&save.logic)?;
+    iron_dunes_logic::kaiju::prepare_snapshot(frame.kaiju, frame.ctx, &bytes)?;
+    let report = snapshot::load(
         &mut LogicState {
             list: frame.list,
             ctx: frame.ctx,
@@ -576,7 +578,7 @@ pub fn load_logic(frame: &mut LiveFrame<'_, '_>, save: &SaveGame) -> io::Result<
             campaign: &mut campaign,
             rank_points_to_add: 0,
         },
-        &save.logic,
+        &bytes,
     )?;
     if !report.missing.is_empty() {
         eprintln!(

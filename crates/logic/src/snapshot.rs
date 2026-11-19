@@ -65,7 +65,19 @@ fn xfer_logic_extras(
     list: &mut ObjectList,
     teams: &mut crate::team::TeamFactory,
 ) -> io::Result<()> {
-    crate::object_xfer::version(xfer, 1)?;
+    // Version 2 only in a game that loaded the secret unit's content, so
+    // every other game's block is as before.
+    let current = if xfer.mode() == XferMode::Load || list.kaiju.attempted {
+        2
+    } else {
+        1
+    };
+    let version = crate::object_xfer::version(xfer, current)?;
+    if version >= 2 {
+        xfer_kaiju(xfer, &mut list.kaiju)?;
+    } else if xfer.mode() == XferMode::Load {
+        list.kaiju = crate::kaiju::KaijuState::default();
+    }
     xfer.xfer_bool(&mut list.partition.updated_since_last_reset)?;
     let mut made: Vec<u32> = list
         .team_generic_script_attempted
@@ -112,6 +124,40 @@ fn xfer_logic_extras(
         }
     }
     Ok(())
+}
+
+/// Version 2 of the logic block starts with the secret unit's state
+/// ([`crate::kaiju::KaijuState`]): whether its content was asked for, and
+/// which players have summoned.
+fn xfer_kaiju(xfer: &mut dyn Xfer, state: &mut crate::kaiju::KaijuState) -> io::Result<()> {
+    xfer.xfer_bool(&mut state.attempted)?;
+    xfer.xfer_unsigned_int(&mut state.summoned)
+}
+
+/// Whether the game that took the snapshot had loaded the secret unit's
+/// content: its logic block's version 2 flag, read before the snapshot is
+/// loaded so the content can be added first ([`crate::kaiju`]).
+pub fn kaiju_attempted(bytes: &[u8]) -> io::Result<bool> {
+    let mut xfer = XferLoad::new(Cursor::new(bytes));
+    loop {
+        let mut name = Vec::new();
+        xfer.xfer_ascii_string(&mut name)?;
+        if name == EOF_BLOCK {
+            return Ok(false);
+        }
+        let size = xfer.begin_block()?;
+        if name == LOGIC_BLOCK {
+            let version = crate::object_xfer::version(&mut xfer, 2)?;
+            if version < 2 {
+                return Ok(false);
+            }
+            let mut state = crate::kaiju::KaijuState::default();
+            xfer_kaiju(&mut xfer, &mut state)?;
+            return Ok(state.attempted);
+        }
+        xfer.skip(size)?;
+        xfer.end_block()?;
+    }
 }
 
 /// The game a snapshot is taken of or loaded into.
@@ -242,6 +288,12 @@ pub fn load_blocks(
     state: &mut GameState<'_, '_>,
     blocks: &[(Vec<u8>, Vec<u8>)],
 ) -> io::Result<LoadReport> {
+    load(state, &frame_blocks(blocks)?)
+}
+
+/// Blocks as [`save_blocks`] gave them, framed again as [`save`] writes
+/// them.
+pub fn frame_blocks(blocks: &[(Vec<u8>, Vec<u8>)]) -> io::Result<Vec<u8>> {
     let mut xfer = XferSave::new(Cursor::new(Vec::new()));
     for (name, payload) in blocks {
         xfer.xfer_ascii_string(&mut name.clone())?;
@@ -250,7 +302,7 @@ pub fn load_blocks(
         xfer.end_block()?;
     }
     xfer.xfer_ascii_string(&mut EOF_BLOCK.to_vec())?;
-    load(state, &xfer.into_inner().into_inner())
+    Ok(xfer.into_inner().into_inner())
 }
 
 /// Loads a snapshot [`save`] made into the game, then runs the load's

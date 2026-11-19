@@ -18,6 +18,8 @@ use iron_dunes_data::thing::{ThingTemplate, AUDIO_FIELD_NAMES};
 pub enum FxCause {
     /// `FXListDie::onDie`'s `DeathFX`.
     FxListDie,
+    /// Not in retail: the port's secret unit arrives ([`crate::kaiju`]).
+    KaijuSummon,
     /// `InstantDeathBehavior::onDie`'s pick among its `FX`.
     InstantDeath,
     /// `SlowDeathBehavior::doPhaseStuff` for an `SDPHASE_*` index

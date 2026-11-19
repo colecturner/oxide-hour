@@ -29,6 +29,9 @@ pub struct LogicSnapshot<'s, 'c> {
     pub ai_overrides: &'s [AiData],
     /// The loaded `AIData` behind the overrides (`None`: `ctx.ai_data`).
     pub ai_base: Option<&'s AiData>,
+    /// The game's secret unit content, which a snapshot of a game that
+    /// loaded it needs (`iron_dunes_logic::kaiju`); `None` refuses one.
+    pub kaiju: Option<&'c iron_dunes_logic::kaiju::KaijuCell<'c>>,
 }
 
 fn with_state<R>(
@@ -80,6 +83,7 @@ impl LogicSnapshot<'_, '_> {
     /// error the logic is put back as it was.
     pub fn restore(&mut self, frame: u32, bytes: &[u8]) -> io::Result<()> {
         let backup = with_state(self, snapshot::save)?;
+        iron_dunes_logic::kaiju::prepare_snapshot(self.kaiju, self.ctx, bytes)?;
         let result = with_state(self, |state| snapshot::load(state, bytes)).and_then(|_| {
             if self.ctx.frame == frame {
                 Ok(())

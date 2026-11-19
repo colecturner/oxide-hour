@@ -81,6 +81,33 @@ impl Slab {
 /// names oldest first, and the next key), then the team factory's teams,
 /// each prototype's teams and the actions on create. A load clears the
 /// game for the saved objects ([`prepare_for_object_load`]).
+/// The name key table of a snapshot's slab (its first block), read before
+/// the snapshot is loaded: the keys the game that saved had given every
+/// name.
+pub(crate) fn peek_name_table(bytes: &[u8]) -> io::Result<NameKeyGenerator> {
+    use iron_dunes_core::xfer::XferLoad;
+    let mut xfer = XferLoad::new(std::io::Cursor::new(bytes));
+    let mut name = Vec::new();
+    xfer.xfer_ascii_string(&mut name)?;
+    if name != SLAB_BLOCK {
+        return Err(invalid("a snapshot that does not start with its slab"));
+    }
+    xfer.begin_block()?;
+    version(&mut xfer, 1)?;
+    let mut next_id: ObjectId = 0;
+    xfer.xfer_object_id(&mut next_id)?;
+    let mut len = 0usize;
+    len.sx(&mut xfer)?;
+    let mut slots: Vec<(usize, ObjectId)> = Vec::new();
+    slots.sx(&mut xfer)?;
+    let mut names: Vec<(u32, Vec<u8>, u32)> = Vec::new();
+    names.sx(&mut xfer)?;
+    let mut next_name = 0u32;
+    next_name.sx(&mut xfer)?;
+    NameKeyGenerator::from_entries(names, next_name)
+        .ok_or_else(|| invalid("a name key bucket out of range"))
+}
+
 pub(crate) fn xfer_slab(
     xfer: &mut dyn Xfer,
     list: &mut ObjectList,

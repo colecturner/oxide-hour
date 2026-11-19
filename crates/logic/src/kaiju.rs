@@ -1,0 +1,314 @@
+// Copyright 2025 Electronic Arts Inc.; original (c) 2001-2003 Electronic Arts Inc.
+// Modified Rust implementation, 2026. GPL v3 or later with additional terms.
+// See LICENSE.md.
+//! Not in retail: Tectonyx, the port's secret unit. A player summons it
+//! with [`MSG_IRONDUNES_SUMMON_KAIJU`], a game message retail does not
+//! have. The client sends it only in a game every player runs on the
+//! port; the logic honours it wherever it appears, so the command stream
+//! alone records the summon for replays, rejoins and saves.
+//!
+//! A game without a summon is unchanged: the unit's templates
+//! ([`CONTENT`]: one object, its weapons, locomotor and armor) do not
+//! exist in it. They are added the first time a frame's command list holds
+//! a summon, before that frame runs ([`ensure_content`], which every
+//! driver calls), even when the summon is then ignored. The stores are
+//! copied with the new definitions after every other, and the context
+//! borrows the copies from that game's [`KaijuCell`] from then on; the
+//! game data the game was started from is never changed. Whether the
+//! content was asked for travels in the port's logic block, and a load
+//! adds it before the objects are made ([`ensure_content_for_snapshot`]).
+use crate::command_list::{CommandList, MessageArgument, ScheduledCommand};
+use crate::object::{new_object, set_position, NewObjectContext, ObjectList, INVALID_ID};
+use iron_dunes_core::name_key::NameKeyGenerator;
+use iron_dunes_data::armor::ArmorStore;
+use iron_dunes_data::damage_fx::DamageFxStore;
+use iron_dunes_data::locomotor::LocomotorStore;
+use iron_dunes_data::thing::ThingFactory;
+use iron_dunes_data::weapon::WeaponStore;
+use std::cell::OnceCell;
+use std::collections::VecDeque;
+use std::io;
+
+/// The summon's message type, inside the network range (1001..1998) so it
+/// is sent, recorded and culled from playback input as any order. Retail
+/// numbers its orders up to 1098 and its debug messages from
+/// `MSG_BEGIN_DEBUG_NETWORK_MESSAGES` (1900); nothing uses 1990.
+pub const MSG_IRONDUNES_SUMMON_KAIJU: i32 = 1990;
+
+/// The unit's template name.
+pub const TEMPLATE: &[u8] = b"IronDunes_Tectonyx";
+
+/// The unit's definitions. Content version 1: any change of a stat, a
+/// name or a bone the logic reads needs a new LAN capability bit, or two
+/// builds would simulate different units.
+pub const CONTENT: &[u8] = include_bytes!("../assets/kaiju/Tectonyx.ini");
+
+/// The effect at the summon's spot. Retail's; the client draws it.
+const SUMMON_FX: &[u8] = b"FX_DaisyCutterExplode";
+
+/// How far from the clicked spot the unit may appear.
+const SEARCH_RADIUS: f32 = 200.0;
+
+/// The unit's part of the game state.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct KaijuState {
+    /// A frame's commands held a summon, so [`CONTENT`] was loaded (or
+    /// its load was tried: a failed load is the same on every peer).
+    pub attempted: bool,
+    /// One bit per player index: that player has summoned.
+    pub summoned: u32,
+}
+
+/// The stores with [`CONTENT`] added.
+#[derive(Debug)]
+pub struct KaijuContent {
+    pub things: ThingFactory,
+    pub weapons: WeaponStore,
+    pub locomotors: LocomotorStore,
+    pub armors: ArmorStore,
+    /// Where the content's load stopped, if it did. The definitions read
+    /// before the error stay.
+    pub error: Option<String>,
+}
+
+/// One game's copy of the stores with the unit, made at most once. A
+/// driver makes it before its [`NewObjectContext`], so the context can
+/// borrow from it for the rest of the game.
+pub struct KaijuCell<'d> {
+    content: OnceCell<KaijuContent>,
+    /// The damage effects the object's modules look up (not in the
+    /// context).
+    damage_fxs: &'d DamageFxStore,
+}
+
+impl<'d> KaijuCell<'d> {
+    pub fn new(damage_fxs: &'d DamageFxStore) -> Self {
+        Self {
+            content: OnceCell::new(),
+            damage_fxs,
+        }
+    }
+
+    /// The content, once a summon or a load asked for it.
+    pub fn content(&self) -> Option<&KaijuContent> {
+        self.content.get()
+    }
+}
+
+/// Whether the command list the next [`crate::frame::update_frame`]
+/// dispatches holds a summon: `commands` as they stand, and the
+/// `scheduled` records it appends for `frame`
+/// ([`crate::command_list::append_frame_commands`]).
+pub fn frame_has_summon(
+    commands: &CommandList,
+    scheduled: Option<&VecDeque<ScheduledCommand>>,
+    frame: u32,
+) -> bool {
+    commands
+        .iter()
+        .any(|m| m.kind == MSG_IRONDUNES_SUMMON_KAIJU)
+        || scheduled.is_some_and(|queue| {
+            queue
+                .iter()
+                .take_while(|c| c.frame == frame)
+                .any(|c| c.message.kind == MSG_IRONDUNES_SUMMON_KAIJU)
+        })
+}
+
+/// The driver's step before each frame: when the frame's commands hold a
+/// summon and the game has not loaded the content yet, load it and lend
+/// it to the context. Returns whether it loaded now.
+pub fn before_frame<'c>(
+    cell: &'c KaijuCell<'_>,
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'c>,
+    commands: &CommandList,
+    scheduled: Option<&VecDeque<ScheduledCommand>>,
+) -> bool {
+    if list.kaiju.attempted || !frame_has_summon(commands, scheduled, ctx.frame) {
+        return false;
+    }
+    ensure_content(cell, list, ctx);
+    true
+}
+
+/// Loads the content (with the game's own name keys) and lends it to the
+/// context, and notes that it was asked for.
+pub fn ensure_content<'c>(
+    cell: &'c KaijuCell<'_>,
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'c>,
+) {
+    list.kaiju.attempted = true;
+    let base = ctx_stores(ctx);
+    let content = cell.content.get_or_init(|| load(cell, base, ctx.name_keys));
+    install(content, ctx);
+}
+
+/// A snapshot's part of [`ensure_content`], before it is loaded into the
+/// game: when the game that saved had asked for the content, load it here
+/// with that game's name key table (the slab's, which the load restores
+/// at its end), so the content's keys are the ones the saved state uses.
+/// A game that already has the content keeps its own copy.
+pub fn ensure_content_for_snapshot<'c>(
+    cell: &'c KaijuCell<'_>,
+    ctx: &mut NewObjectContext<'c>,
+    bytes: &[u8],
+) -> io::Result<bool> {
+    if !crate::snapshot::kaiju_attempted(bytes)? {
+        return Ok(false);
+    }
+    if let Some(content) = cell.content.get() {
+        install(content, ctx);
+        return Ok(true);
+    }
+    let mut keys = crate::world_xfer::peek_name_table(bytes)?;
+    let base = ctx_stores(ctx);
+    let content = cell.content.get_or_init(|| load(cell, base, &mut keys));
+    install(content, ctx);
+    Ok(true)
+}
+
+/// [`ensure_content_for_snapshot`] for a driver that may have no cell: a
+/// snapshot that needs the content and a game without a cell is an error.
+pub fn prepare_snapshot<'c>(
+    cell: Option<&'c KaijuCell<'_>>,
+    ctx: &mut NewObjectContext<'c>,
+    bytes: &[u8],
+) -> io::Result<()> {
+    match cell {
+        Some(cell) => ensure_content_for_snapshot(cell, ctx, bytes).map(drop),
+        None if crate::snapshot::kaiju_attempted(bytes)? => Err(io::Error::other(
+            "the snapshot's game loaded the secret unit, which this game cannot",
+        )),
+        None => Ok(()),
+    }
+}
+
+/// The stores the content is added to, as the context has them.
+struct BaseStores<'a> {
+    things: &'a ThingFactory,
+    weapons: &'a WeaponStore,
+    locomotors: &'a LocomotorStore,
+    armors: &'a ArmorStore,
+    fx_lists: &'a iron_dunes_data::fx_list::FxListStore,
+    ocls: &'a iron_dunes_data::ocl::ObjectCreationListStore,
+    special_powers: &'a iron_dunes_data::special_power::SpecialPowerStore,
+    sciences: &'a iron_dunes_data::science::ScienceStore,
+}
+
+fn ctx_stores<'a>(ctx: &NewObjectContext<'a>) -> BaseStores<'a> {
+    BaseStores {
+        things: ctx.things,
+        weapons: ctx.weapons,
+        locomotors: ctx.locomotors,
+        armors: ctx.armors,
+        fx_lists: ctx.fx_lists,
+        ocls: ctx.ocls,
+        special_powers: ctx.special_powers,
+        sciences: ctx.sciences,
+    }
+}
+
+fn load(cell: &KaijuCell<'_>, base: BaseStores<'_>, keys: &mut NameKeyGenerator) -> KaijuContent {
+    let mut content = KaijuContent {
+        things: base.things.clone(),
+        weapons: base.weapons.clone(),
+        locomotors: base.locomotors.clone(),
+        armors: base.armors.clone(),
+        error: None,
+    };
+    let parts = iron_dunes_data::UnitIniParts {
+        things: &mut content.things,
+        weapons: &mut content.weapons,
+        locomotors: &mut content.locomotors,
+        armor: &mut content.armors,
+        name_keys: keys,
+        fx_lists: base.fx_lists,
+        ocls: base.ocls,
+        special_powers: base.special_powers,
+        damage_fxs: cell.damage_fxs,
+        sciences: base.sciences,
+    };
+    if let Err(error) = iron_dunes_data::load_unit_ini(CONTENT, parts) {
+        eprintln!("kaiju: the unit's content stopped loading: {error}");
+        content.error = Some(error.to_string());
+    }
+    content
+}
+
+fn install<'c>(content: &'c KaijuContent, ctx: &mut NewObjectContext<'c>) {
+    ctx.things = &content.things;
+    ctx.weapons = &content.weapons;
+    ctx.locomotors = &content.locomotors;
+    ctx.armors = &content.armors;
+}
+
+/// The summon's dispatch: one unit per player per game, for a living,
+/// non-observer human player whose game loaded the content, near the
+/// message's location.
+pub fn dispatch_summon(
+    list: &mut ObjectList,
+    ctx: &mut NewObjectContext<'_>,
+    msg: &crate::command_list::GameMessage,
+) -> io::Result<()> {
+    if !list.kaiju.attempted {
+        return Err(io::Error::other(
+            "a summon arrived before its frame loaded the unit's content \
+             (the driver must call kaiju::before_frame)",
+        ));
+    }
+    let Ok(player) = usize::try_from(msg.player) else {
+        return Ok(());
+    };
+    if player >= ctx.players.player_count || player >= 32 {
+        return Ok(());
+    }
+    let bit = 1u32 << player;
+    if list.kaiju.summoned & bit != 0 {
+        return Ok(());
+    }
+    {
+        let p = &ctx.players.players[player];
+        if p.observer || p.is_player_dead || p.ai.is_some() {
+            return Ok(());
+        }
+    }
+    if crate::dispatch::economy::has_single_player_been_defeated(list, ctx, player) {
+        return Ok(());
+    }
+    let Some(MessageArgument::Location(mut pos)) = msg.arguments.first().cloned() else {
+        return Ok(());
+    };
+    let Some(template) = ctx.things.find_index(TEMPLATE) else {
+        // The content did not load (on every peer alike): nothing comes.
+        return Ok(());
+    };
+    let hi = crate::partition::active_extent_hi(list.partition.active_boundary, ctx.terrain);
+    if pos[0] < 0.0 || pos[1] < 0.0 || pos[0] > hi[0] || pos[1] > hi[1] {
+        pos = crate::ocl::find_closest_edge_point(list, ctx, pos);
+    }
+    if let Some(found) =
+        crate::build_assistant::find_position_around_from_angle(list, ctx, pos, SEARCH_RADIUS, 0.0)?
+    {
+        pos = found;
+    }
+    if let Some(terrain) = ctx.terrain {
+        pos[2] = terrain.ground_height(pos[0], pos[1]);
+    }
+    let team = ctx.players.players[player].default_team;
+    let object = new_object(list, ctx, template, team, 0)?;
+    set_position(list, ctx, object, pos)?;
+    list.objects[object].producer = INVALID_ID;
+    list.kaiju.summoned |= bit;
+    let fx = ctx.name_keys.name_to_key(SUMMON_FX);
+    crate::fx_events::record_fx_pos(
+        list,
+        Some(fx),
+        crate::fx_events::FxCause::KaijuSummon,
+        pos,
+        0.0,
+        0,
+    );
+    Ok(())
+}

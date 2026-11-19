@@ -719,6 +719,9 @@ pub struct LiveFrame<'f, 'c> {
     pub triggers: &'f [PolygonTrigger],
     /// The map's waypoints, which the team factory's snapshot names.
     pub waypoints: &'f [Waypoint],
+    /// The game's secret unit content, which loading a save of a game that
+    /// summoned it needs (`iron_dunes_logic::kaiju`).
+    pub kaiju: Option<&'c iron_dunes_logic::kaiju::KaijuCell<'c>>,
 }
 
 /// [`run_scenario`]'s setup with each seat's faction and difficulty, then
@@ -966,6 +969,9 @@ where
         use_trees: data.global_data.use_trees,
         force_fluff_to_prop: false,
     };
+    // The secret unit's stores, if a summon asks for them
+    // (`iron_dunes_logic::kaiju`).
+    let kaiju_cell = iron_dunes_logic::kaiju::KaijuCell::new(&data.damage_fxs);
     let mut ctx = NewObjectContext {
         things: &data.things,
         locomotors: &data.locomotors,
@@ -1054,11 +1060,19 @@ where
                 map_file: &bytes,
                 triggers: &map.polygon_triggers.triggers,
                 waypoints: &logic.waypoints,
+                kaiju: Some(&kaiju_cell),
             })?;
             if !go {
                 break;
             }
             frames_run += 1;
+            iron_dunes_logic::kaiju::before_frame(
+                &kaiju_cell,
+                &mut list,
+                &mut ctx,
+                &commands,
+                None,
+            );
             let mut hooks = FrameHooks {
                 commands: Some(&mut commands),
                 scheduled: None,
@@ -1136,11 +1150,19 @@ where
                         map_file: started.map_file,
                         triggers: started.triggers,
                         waypoints: started.waypoints,
+                        kaiju: Some(started.kaiju),
                     })?;
                     if !go {
                         break;
                     }
                     frames_run += 1;
+                    iron_dunes_logic::kaiju::before_frame(
+                        started.kaiju,
+                        started.list,
+                        started.ctx,
+                        &commands,
+                        None,
+                    );
                     let mut hooks = FrameHooks {
                         commands: Some(&mut commands),
                         scheduled: None,
@@ -1172,6 +1194,9 @@ where
 pub struct StartedGame<'f, 'c> {
     pub list: &'f mut ObjectList,
     pub ctx: &'f mut NewObjectContext<'c>,
+    /// The game's secret unit content, which the driver hands
+    /// `iron_dunes_logic::kaiju::before_frame` before every frame.
+    pub kaiju: &'c iron_dunes_logic::kaiju::KaijuCell<'c>,
     pub height_map: &'f WorldHeightMap,
     pub ai_overrides: &'f [iron_dunes_data::ai_data::AiData],
     /// The loaded `AIData` the overrides were parsed over.
@@ -1419,6 +1444,9 @@ pub fn start_game<R>(
     iron_dunes_logic::script_engine::set_logical_audio(&mut list, &data.audio);
     crate::audio_length::set_audio_lengths(&mut list, paths, &data.audio);
 
+    // The secret unit's stores, if a summon asks for them
+    // (`iron_dunes_logic::kaiju`).
+    let kaiju_cell = iron_dunes_logic::kaiju::KaijuCell::new(&data.damage_fxs);
     let mut ctx = NewObjectContext {
         things: &data.things,
         locomotors: &data.locomotors,
@@ -1500,6 +1528,7 @@ pub fn start_game<R>(
     drive(&mut StartedGame {
         list: &mut list,
         ctx: &mut ctx,
+        kaiju: &kaiju_cell,
         height_map: &height_map,
         ai_overrides: &data.ai_data_overrides,
         ai_base: &data.ai_data,
@@ -2080,6 +2109,9 @@ where
     list.scripts = Some(scripts);
     iron_dunes_logic::script_engine::set_logical_audio(&mut list, &data.audio);
     crate::audio_length::set_audio_lengths(&mut list, paths, &data.audio);
+    // The secret unit's stores, if a summon asks for them
+    // (`iron_dunes_logic::kaiju`).
+    let kaiju_cell = iron_dunes_logic::kaiju::KaijuCell::new(&data.damage_fxs);
     let mut ctx = NewObjectContext {
         things: &data.things,
         locomotors: &data.locomotors,
@@ -2184,11 +2216,19 @@ where
                 map_file: &bytes,
                 triggers: &map.polygon_triggers.triggers,
                 waypoints: &logic.waypoints,
+                kaiju: Some(&kaiju_cell),
             })?;
             if !go {
                 break;
             }
             frames_run += 1;
+            iron_dunes_logic::kaiju::before_frame(
+                &kaiju_cell,
+                &mut list,
+                &mut ctx,
+                &commands,
+                None,
+            );
             let mut hooks = FrameHooks {
                 commands: Some(&mut commands),
                 scheduled: None,

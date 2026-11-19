@@ -621,6 +621,9 @@ struct Shared {
     status: Mutex<Status>,
     /// Messages for the next frame's command list, oldest first.
     orders: Mutex<Vec<GameMessage>>,
+    /// Not in retail: whether this game offers the secret unit's summon
+    /// (`iron_dunes_tools::kaiju::kaiju_armed`), set as the game starts.
+    kaiju_armed: Mutex<bool>,
     /// The human's player index, once the game is set up.
     human: Mutex<Option<usize>>,
     /// The player observer's player: the one whose view the snapshot
@@ -3261,6 +3264,21 @@ fn run_logic(args: &PlayArgs, shared: &Shared, proxy: &EventLoopProxy<()>) -> io
         }
         Ok(true)
     };
+    {
+        use iron_dunes_tools::kaiju::{kaiju_armed, KaijuGame};
+        let game = match (
+            &args.replay,
+            &args.campaign,
+            &args.skirmish,
+            args.lan.as_deref(),
+        ) {
+            (Some(_), _, _, _) => KaijuGame::Replay,
+            (None, None, Some(_), Some(start)) => KaijuGame::Lan(start.capabilities),
+            (None, Some(_), _, _) => KaijuGame::Campaign,
+            _ => KaijuGame::Skirmish,
+        };
+        *lock(&shared.kaiju_armed) = kaiju_armed(game);
+    }
     let summary = match (&args.replay, &args.campaign, &args.skirmish) {
         (Some(path), _, _) => run_replay_seat(&paths, path, &mut on_frame),
         (None, None, Some(_)) if args.lan.is_some() => {
@@ -4097,6 +4115,8 @@ struct App {
     /// off the map at a rate set by the redraws' real time.
     capture_run: bool,
     double_click: DoubleClick,
+    /// Not in retail: the clicks toward the secret unit's summon.
+    summon_clicks: crate::input::SummonClicks,
     started: Instant,
     /// The playable area in world units, for the radar.
     extent: [f32; 2],
@@ -5039,6 +5059,9 @@ impl App {
     }
 
     fn left_click(&mut self, px: [f32; 2]) {
+        if self.gui_command.is_some() || self.attack_armed {
+            self.summon_clicks.reset();
+        }
         if self.gui_command.is_some() {
             // The target of the button's mode; the logic's answer ends the
             // mode when the command went.
@@ -5072,6 +5095,19 @@ impl App {
         });
         let double_pick = picked.and_then(|p| p.0);
         let t = self.started.elapsed().as_secs_f64();
+        // Not in retail: thirty quick clicks on one spot of bare ground
+        // summon the secret unit there, in a game that offers it; the
+        // last click does nothing else.
+        if picked.is_some() || !*lock(&self.shared.kaiju_armed) {
+            self.summon_clicks.reset();
+        } else if let Some(at) = self.ground(px) {
+            if let Some(spot) = self.summon_clicks.ground_click(t, at) {
+                if let Some(human) = *lock(&self.shared.human) {
+                    self.send(iron_dunes_tools::kaiju::summon_message(human, spot));
+                    return;
+                }
+            }
+        }
         let double = self
             .double_click
             .click(t, px, double_pick.map(|(id, _)| id));
@@ -6332,6 +6368,7 @@ impl App {
         // `GWM_LEFT_UP`: the held button comes up, and one that acts as it
         // comes up does when the mouse is still on it.
         if let Some(push) = self.hud_pushed.take() {
+            self.summon_clicks.reset();
             if push.clicks_on_release() && self.hud_push_at(self.cursor) == Some(push) {
                 match push {
                     HudPush::Chrome(name) => self.chrome_action(name),
@@ -6342,6 +6379,7 @@ impl App {
             return;
         }
         if self.placement.as_ref().is_some_and(|p| p.anchor.is_some()) {
+            self.summon_clicks.reset();
             self.place();
             return;
         }
@@ -6350,12 +6388,14 @@ impl App {
             if (start[0] - end[0]).abs() + (start[1] - end[1]).abs() <= 6.0 {
                 self.left_click(end);
             } else {
+                self.summon_clicks.reset();
                 self.box_select(start, end);
             }
         }
     }
 
     fn right_down(&mut self) {
+        self.summon_clicks.reset();
         if self.placement.take().is_some() || self.ended.is_some() {
             return;
         }
@@ -9024,6 +9064,7 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         }),
         status: Mutex::new(Status::default()),
         orders: Mutex::new(Vec::new()),
+        kaiju_armed: Mutex::new(false),
         human: Mutex::new(None),
         observed: Mutex::new(None),
         placement: Mutex::new(None),
@@ -9388,6 +9429,7 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         cursor_inside: false,
         capture_run,
         double_click: DoubleClick::default(),
+        summon_clicks: crate::input::SummonClicks::default(),
         started: Instant::now(),
         extent: [1.0, 1.0],
         radar_panel: None,

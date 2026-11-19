@@ -250,7 +250,7 @@ impl LocomotorTemplate {
 }
 
 /// `LocomotorStore`, keyed by the name key of the template's name.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct LocomotorStore {
     pub templates: BTreeMap<NameKey, LocomotorTemplate>,
 }

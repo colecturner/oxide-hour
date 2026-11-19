@@ -401,6 +401,9 @@ pub struct ObjectList {
     /// Port-only, derived: which templates count as each script type
     /// list's ([`crate::script_conditions::TypeMatches`]). Never saved.
     pub script_type_matches: crate::script_conditions::TypeMatches,
+    /// Not in retail: the port's secret unit's game state
+    /// ([`crate::kaiju`]); its default in every game without a summon.
+    pub kaiju: crate::kaiju::KaijuState,
 }
 
 impl Default for ObjectList {
@@ -448,6 +451,7 @@ impl Default for ObjectList {
             transition_depth: 0,
             pending_shockwave: None,
             script_type_matches: Default::default(),
+            kaiju: Default::default(),
         }
     }
 }

@@ -97,7 +97,7 @@ impl Default for ArmorTemplate {
 }
 
 /// `ArmorStore`, keyed by the name key of the armor's name.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct ArmorStore {
     pub templates: BTreeMap<NameKey, ArmorTemplate>,
 }
