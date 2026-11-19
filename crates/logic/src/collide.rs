@@ -131,13 +131,13 @@ fn diff_2d(a: &[f32; 3], b: &[f32; 3]) -> [f32; 3] {
 /// cosine as a `Real` but multiplies the sine straight off the x87 stack,
 /// unrounded, and adds two of the corners in its own order.
 fn rect_to_four_points(a: &CollideInfo) -> [[f32; 2]; 4] {
-    use iron_dunes_core::fast_math::{x87_cos, x87_mul_ext, x87_sin_cos_ext};
+    use iron_dunes_core::fast_math::{x87_cos, X87SinCosExt};
     let c = x87_cos(a.angle);
-    let (s, _) = x87_sin_cos_ext(a.angle);
+    let s = X87SinCosExt::new(a.angle);
     let exc = a.geom.major_radius * c;
     let eyc = a.geom.minor_radius * c;
-    let exs = x87_mul_ext(a.geom.major_radius, s);
-    let eys = x87_mul_ext(a.geom.minor_radius, s);
+    let exs = s.mul_sin(a.geom.major_radius);
+    let eys = s.mul_sin(a.geom.minor_radius);
     let [x, y, _] = a.position;
     [
         [x - exc - eys, eyc + y - exs],
@@ -164,8 +164,8 @@ fn test_rotated_points_against_rect(
     // Retail (`0x51a460`) stores the cosine as a `Real` but keeps the
     // sine on the x87 stack, unrounded, for both products.
     let c = iron_dunes_core::fast_math::x87_cos(-a.angle);
-    let (s, _) = iron_dunes_core::fast_math::x87_sin_cos_ext(-a.angle);
-    let mul_s = |v: f32| iron_dunes_core::fast_math::x87_mul_ext(v, s);
+    let s = iron_dunes_core::fast_math::X87SinCosExt::new(-a.angle);
+    let mul_s = |v: f32| s.mul_sin(v);
     for pt in pts {
         let x = pt[0] - a.position[0];
         let y = pt[1] - a.position[1];

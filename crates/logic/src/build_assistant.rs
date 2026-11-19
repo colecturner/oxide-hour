@@ -765,15 +765,10 @@ fn try_position(
         relationship_object,
         ..
     } = options;
+    let trig = iron_dunes_core::fast_math::X87SinCosExt::new(angle);
     let (x, y) = (
-        iron_dunes_core::fast_math::x87_mul_ext(
-            dist,
-            iron_dunes_core::fast_math::x87_sin_cos_ext(angle).1,
-        ) + center[0],
-        iron_dunes_core::fast_math::x87_mul_ext(
-            dist,
-            iron_dunes_core::fast_math::x87_sin_cos_ext(angle).0,
-        ) + center[1],
+        trig.mul_cos(dist) + center[0],
+        trig.mul_sin(dist) + center[1],
     );
     let pos = [x, y, ground_height(ctx.terrain, x, y)];
     if (pos[2] - center[2]).abs() > max_z_delta {

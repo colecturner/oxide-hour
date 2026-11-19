@@ -331,6 +331,9 @@ pub fn x87_round_to_f32(hi: f64, lo: f64) -> f32 {
 /// x87 `FPATAN` for `f32` operands: the correctly rounded extended
 /// 64-bit result, then one round to `f32`.
 pub fn x87_atan2(y: f32, x: f32) -> f32 {
+    if let Some(value) = atan2_approx(y, x).and_then(decided_f32) {
+        return value;
+    }
     let value = x87_atan2_dd(y, x).round_to_x87();
     x87_round_to_f32(value.hi, value.lo)
 }
@@ -476,21 +479,48 @@ const TERM_NEGLIGIBLE: f64 = 1.0 / 72_057_594_037_927_936.0;
 /// x87 `FSIN`/`FCOS`: correctly rounded extended 64-bit results, then one
 /// round to `f32` each.
 pub fn x87_sin(angle: f32) -> f32 {
-    let (sin, _) = sin_cos_dd(angle);
-    x87_round_to_f32(sin.hi, sin.lo)
+    sin_cos_rounded(
+        angle,
+        |(sin, _)| x87_round_to_f32(sin.hi, sin.lo),
+        |(sin, _)| decided_f32(sin),
+    )
 }
 
 pub fn x87_cos(angle: f32) -> f32 {
-    let (_, cos) = sin_cos_dd(angle);
-    x87_round_to_f32(cos.hi, cos.lo)
+    sin_cos_rounded(
+        angle,
+        |(_, cos)| x87_round_to_f32(cos.hi, cos.lo),
+        |(_, cos)| decided_f32(cos),
+    )
 }
 
 pub fn x87_sin_cos(angle: f32) -> (f32, f32) {
-    let (sin, cos) = sin_cos_dd(angle);
-    (
-        x87_round_to_f32(sin.hi, sin.lo),
-        x87_round_to_f32(cos.hi, cos.lo),
+    sin_cos_rounded(
+        angle,
+        |(sin, cos)| {
+            (
+                x87_round_to_f32(sin.hi, sin.lo),
+                x87_round_to_f32(cos.hi, cos.lo),
+            )
+        },
+        |(sin, cos)| Some((decided_f32(sin)?, decided_f32(cos)?)),
     )
+}
+
+/// An `f32` result of [`sin_cos_dd`]: `decide` on the [`sin_cos_approx`]
+/// values, which answers only where the rounding is certain, else `exact`
+/// on the series (remembered or not). Both give the series' rounding. The
+/// memo is not asked first: a miss in its 3 MB costs about what the `f64`
+/// evaluation does.
+fn sin_cos_rounded<T>(
+    angle: f32,
+    exact: impl Fn((X87Dd, X87Dd)) -> T,
+    decide: impl FnOnce((f64, f64)) -> Option<T>,
+) -> T {
+    if let Some(value) = sin_cos_approx(angle).and_then(decide) {
+        return value;
+    }
+    exact(sin_cos_dd(angle))
 }
 
 pub fn x87_sin_cos_dd(angle: f32) -> (X87Dd, X87Dd) {
@@ -504,6 +534,56 @@ pub fn x87_sin_cos_dd(angle: f32) -> (X87Dd, X87Dd) {
 pub fn x87_sin_cos_ext(angle: f32) -> (X87Dd, X87Dd) {
     let (sin, cos) = sin_cos_dd(angle);
     (sin.round_to_x87(), cos.round_to_x87())
+}
+
+/// [`x87_sin_cos_ext`] for a caller that only multiplies the values by
+/// `Real`s with [`x87_mul_ext`]: each product without the series wherever
+/// its rounding is decided (see [`decided_f32`]). The extended value is
+/// within 2^-64 of the series', the `f64` product adds 2^-53, so the
+/// approximation's error stays far inside the margin.
+pub struct X87SinCosExt {
+    angle: f32,
+    approx: Option<(f64, f64)>,
+    exact: std::cell::Cell<Option<(X87Dd, X87Dd)>>,
+}
+
+impl X87SinCosExt {
+    pub fn new(angle: f32) -> Self {
+        Self {
+            angle,
+            approx: sin_cos_approx(angle),
+            exact: std::cell::Cell::new(None),
+        }
+    }
+
+    fn exact(&self) -> (X87Dd, X87Dd) {
+        if let Some(values) = self.exact.get() {
+            return values;
+        }
+        let values = x87_sin_cos_ext(self.angle);
+        self.exact.set(Some(values));
+        values
+    }
+
+    /// `x87_mul_ext(value, x87_sin_cos_ext(angle).0)`.
+    pub fn mul_sin(&self, value: f32) -> f32 {
+        if let Some((sin, _)) = self.approx {
+            if let Some(product) = decided_f32(f64::from(value) * sin) {
+                return product;
+            }
+        }
+        x87_mul_ext(value, self.exact().0)
+    }
+
+    /// `x87_mul_ext(value, x87_sin_cos_ext(angle).1)`.
+    pub fn mul_cos(&self, value: f32) -> f32 {
+        if let Some((_, cos)) = self.approx {
+            if let Some(product) = decided_f32(f64::from(value) * cos) {
+                return product;
+            }
+        }
+        x87_mul_ext(value, self.exact().1)
+    }
 }
 
 /// `FMUL` of an extended stack value by a `Real`, with precision control
@@ -614,6 +694,149 @@ pub fn x87_asin(value: f32) -> f32 {
 pub fn x87_hypot(x: f32, y: f32) -> f32 {
     (x * x + y * y).sqrt()
 }
+
+// Rounding without the series.
+//
+// Most callers want the `f32` the x87 stores, and the double-double
+// series give a value within about 2^-100 of the true result. A plain
+// `f64` evaluation lands within 2^-48 of it (the bounds below), so
+// wherever every value within `APPROX_MARGIN` of that evaluation rounds to
+// the same `f32`, so does the series' value, and the series need not run.
+// Near a rounding boundary (about one call in two thousand) the callers
+// fall back to the series. Only `+ - * /` are used, which IEEE rounds the
+// same on every host.
+
+/// The relative distance, far above the 2^-48 error of the `f64`
+/// evaluations, that a value must keep from every `f32` rounding boundary
+/// for its rounding to be decided without the series.
+const APPROX_MARGIN: f64 = 1.0 / 68_719_476_736.0; // 2^-36
+
+/// The `f32` that every value within [`APPROX_MARGIN`] of `approx` rounds
+/// to, or `None` if they do not all round alike (or round to zero or
+/// infinity). Rounding is monotonic, so the two ends decide.
+fn decided_f32(approx: f64) -> Option<f32> {
+    let low = (approx * (1.0 - APPROX_MARGIN)) as f32;
+    let high = (approx * (1.0 + APPROX_MARGIN)) as f32;
+    (low.to_bits() == high.to_bits() && low.is_normal()).then_some(low)
+}
+
+/// `sin` and `cos` of `angle` in `f64`, within 2^-48 (relative) of the
+/// series: the same double-double reduction as [`sin_cos_of`], then
+/// Taylor polynomials on `|r| <= pi/4` whose truncation is below 2^-62.
+/// The reduced argument's low word, dropped here, is below 2^-53 of it.
+/// `None` for angles outside `2^-60 ..= 2^20` in magnitude (and NaN).
+fn sin_cos_approx(angle: f32) -> Option<(f64, f64)> {
+    let x = f64::from(angle);
+    if !(x.abs() >= 1.0 / 1_152_921_504_606_846_976.0 && x.abs() <= 1_048_576.0) {
+        return None;
+    }
+    let n = (x / std::f64::consts::FRAC_PI_2).round_ties_even() as i64;
+    let r = X87Dd::from_f64(x).sub(X87Dd::from_f64(n as f64).mul(X87_PI_2));
+    let r = r.hi;
+    if r == 0.0 {
+        return None;
+    }
+    let r2 = r * r;
+    // sin r = r (1 - r^2/3! + r^4/5! - ... + r^16/17!).
+    let mut p = SIN_TAYLOR[SIN_TAYLOR.len() - 1];
+    for &c in SIN_TAYLOR.iter().rev().skip(1) {
+        p = p * r2 + c;
+    }
+    let sin = r * p;
+    // cos r = 1 - r^2/2! + r^4/4! - ... + r^18/18!.
+    let mut cos = COS_TAYLOR[COS_TAYLOR.len() - 1];
+    for &c in COS_TAYLOR.iter().rev().skip(1) {
+        cos = cos * r2 + c;
+    }
+    Some(match n.rem_euclid(4) {
+        0 => (sin, cos),
+        1 => (cos, -sin),
+        2 => (-sin, -cos),
+        _ => (-cos, sin),
+    })
+}
+
+/// `(-1)^k / (2k+1)!`, `k = 0..=8`.
+const SIN_TAYLOR: [f64; 9] = [
+    1.0,
+    -1.0 / 6.0,
+    1.0 / 120.0,
+    -1.0 / 5_040.0,
+    1.0 / 362_880.0,
+    -1.0 / 39_916_800.0,
+    1.0 / 6_227_020_800.0,
+    -1.0 / 1_307_674_368_000.0,
+    1.0 / 355_687_428_096_000.0,
+];
+
+/// `(-1)^k / (2k)!`, `k = 0..=9`.
+const COS_TAYLOR: [f64; 10] = [
+    1.0,
+    -1.0 / 2.0,
+    1.0 / 24.0,
+    -1.0 / 720.0,
+    1.0 / 40_320.0,
+    -1.0 / 3_628_800.0,
+    1.0 / 479_001_600.0,
+    -1.0 / 87_178_291_200.0,
+    1.0 / 20_922_789_888_000.0,
+    -1.0 / 6_402_373_705_728_000.0,
+];
+
+/// `atan2(y, x)` in `f64`, within 2^-48 (relative) of [`atan2_dd`]: the
+/// same octant reductions in `f64`, then the arctangent series on
+/// `|z| <= tan(pi/8)` (plus rounding) to `z^45`, whose truncation is below
+/// 2^-60. No result is near zero but by a small ratio, whose error stays
+/// relative. `None` for a zero, infinite or NaN operand.
+fn atan2_approx(y: f32, x: f32) -> Option<f64> {
+    let (y, x) = (f64::from(y), f64::from(x));
+    if !(y.is_finite() && x.is_finite()) || y == 0.0 || x == 0.0 {
+        return None;
+    }
+    let t = y.abs() / x.abs();
+    let (t, flip) = if t > 1.0 { (1.0 / t, true) } else { (t, false) };
+    let mut value = if t > 0.414_213_562_373_095_03 {
+        std::f64::consts::FRAC_PI_4 + atan_approx_series((t - 1.0) / (t + 1.0))
+    } else {
+        atan_approx_series(t)
+    };
+    if flip {
+        value = std::f64::consts::FRAC_PI_2 - value;
+    }
+    Some(if x > 0.0 {
+        if y < 0.0 {
+            -value
+        } else {
+            value
+        }
+    } else if y > 0.0 {
+        std::f64::consts::PI - value
+    } else {
+        value - std::f64::consts::PI
+    })
+}
+
+/// `atan z = z (1 - z^2/3 + z^4/5 - ... - z^44/45)` for `|z| <= 0.415`.
+fn atan_approx_series(z: f64) -> f64 {
+    let z2 = z * z;
+    let mut p = ATAN_TAYLOR[ATAN_TAYLOR.len() - 1];
+    for &c in ATAN_TAYLOR.iter().rev().skip(1) {
+        p = p * z2 + c;
+    }
+    z * p
+}
+
+/// `(-1)^k / (2k+1)`, `k = 0..=22`.
+const ATAN_TAYLOR: [f64; 23] = {
+    let mut c = [0.0; 23];
+    let mut k = 0;
+    while k < 23 {
+        let v = 1.0 / (2 * k + 1) as f64;
+        c[k] = if k & 1 == 1 { -v } else { v };
+        k += 1;
+    }
+    c
+};
 
 const X87_PI: X87Dd = X87Dd {
     hi: std::f64::consts::PI,
@@ -770,5 +993,152 @@ mod memo_tests {
                 assert!(same(atan2_dd(y, x), x87_atan2_dd(y, x)), "atan2 {y} {x}");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod approx_tests {
+    use super::*;
+
+    /// A deterministic spread of `f32` bit patterns over every exponent.
+    fn spread(n: usize, seed: u64) -> Vec<f32> {
+        let mut state = seed;
+        (0..n)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                f32::from_bits(state as u32)
+            })
+            .collect()
+    }
+
+    fn angles() -> Vec<f32> {
+        let n = std::env::var("IRON_DUNES_SERIES_SAMPLES")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(300_000);
+        let mut values = spread(n, 0x9e37_79b9_7f4a_7c15);
+        // Game angles: orientations within a few turns, densely, and every
+        // bit pattern around pi/4.
+        values.extend((-400_000..400_000).map(|i| i as f32 * 0.000_031_4));
+        values.extend((0..200_000).map(|i| f32::from_bits(0x3f49_0fdb - 100_000 + i)));
+        values.extend([
+            0.0,
+            -0.0,
+            f32::MIN_POSITIVE,
+            1e-30,
+            std::f32::consts::FRAC_PI_2,
+            -std::f32::consts::FRAC_PI_2,
+            std::f32::consts::PI,
+            1_048_576.0,
+            1_048_577.0,
+            f32::INFINITY,
+            f32::NAN,
+        ]);
+        values
+    }
+
+    /// 2^-48, the error bound the margin is built on.
+    const BOUND: f64 = 1.0 / 281_474_976_710_656.0;
+
+    fn rel(approx: f64, exact: X87Dd) -> f64 {
+        ((approx - exact.hi) - exact.lo).abs() / exact.hi.abs()
+    }
+
+    /// Wherever the `f64` evaluation decides the rounding, it is the
+    /// series' rounding, and its error stays inside the bound.
+    #[test]
+    fn decided_sines_and_cosines_round_as_the_series_does() {
+        let (mut decided, mut total) = (0usize, 0usize);
+        for a in angles() {
+            let exact = sin_cos_of(X87Dd::from_f64(f64::from(a)));
+            let want = (
+                x87_round_to_f32(exact.0.hi, exact.0.lo).to_bits(),
+                x87_round_to_f32(exact.1.hi, exact.1.lo).to_bits(),
+            );
+            let got = x87_sin_cos(a);
+            assert_eq!((got.0.to_bits(), got.1.to_bits()), want, "sin/cos {a}");
+            assert_eq!(x87_sin(a).to_bits(), want.0, "sin {a}");
+            assert_eq!(x87_cos(a).to_bits(), want.1, "cos {a}");
+            if let Some((s, c)) = sin_cos_approx(a) {
+                total += 1;
+                assert!(rel(s, exact.0) < BOUND, "sin error {a}");
+                assert!(rel(c, exact.1) < BOUND, "cos error {a}");
+                if let (Some(ds), Some(dc)) = (decided_f32(s), decided_f32(c)) {
+                    decided += 1;
+                    assert_eq!((ds.to_bits(), dc.to_bits()), want, "decided {a}");
+                }
+            }
+        }
+        assert!(decided * 100 > total * 99, "{decided} of {total} decided");
+    }
+
+    #[test]
+    fn decided_arctangents_round_as_the_series_does() {
+        let values = angles();
+        let (mut decided, mut total) = (0usize, 0usize);
+        for (i, &y) in values.iter().enumerate() {
+            for x in [
+                values[(i * 7919 + 3) % values.len()],
+                values[(i * 104_729 + 11) % values.len()],
+            ] {
+                let exact = atan2_dd(y, x);
+                let rounded = exact.round_to_x87();
+                let want = x87_round_to_f32(rounded.hi, rounded.lo).to_bits();
+                assert_eq!(x87_atan2(y, x).to_bits(), want, "atan2 {y} {x}");
+                if let Some(v) = atan2_approx(y, x) {
+                    total += 1;
+                    assert!(rel(v, exact) < BOUND, "error {y} {x}");
+                    if let Some(d) = decided_f32(v) {
+                        decided += 1;
+                        assert_eq!(d.to_bits(), want, "decided {y} {x}");
+                    }
+                }
+            }
+        }
+        // Random bit patterns give many ratios whose arctangent is below
+        // the normal `f32` range, which the series rounds.
+        assert!(decided * 10 > total * 9, "{decided} of {total} decided");
+    }
+
+    /// The lazy extended products are [`x87_mul_ext`] of the extended
+    /// sine and cosine, decided or not, on a memo hit or not.
+    #[test]
+    fn extended_products_match_the_series() {
+        let values = angles();
+        for (i, &a) in values.iter().enumerate().step_by(3) {
+            let (sin, cos) = sin_cos_of(X87Dd::from_f64(f64::from(a)));
+            let (sin, cos) = (sin.round_to_x87(), cos.round_to_x87());
+            let lazy = X87SinCosExt::new(a);
+            // NaN payloads are the compiler's to choose (it may swap the
+            // operands of a product), so a NaN need only stay a NaN.
+            let same = |x: f32, y: f32| x.to_bits() == y.to_bits() || (x.is_nan() && y.is_nan());
+            for v in [values[(i * 31 + 7) % values.len()], 1.0, -37.5, 0.0, 1e-30] {
+                let (ls, es) = (lazy.mul_sin(v), x87_mul_ext(v, sin));
+                assert!(same(ls, es), "sin {a} * {v}: {ls} {es}");
+                let (lc, ec) = (lazy.mul_cos(v), x87_mul_ext(v, cos));
+                assert!(same(lc, ec), "cos {a} * {v}: {lc} {ec}");
+            }
+            if i % 2 == 0 {
+                // Remember it, so the next look at this angle is a hit.
+                let _ = sin_cos_dd(a);
+                let held = X87SinCosExt::new(a);
+                assert_eq!(held.mul_sin(3.0).to_bits(), x87_mul_ext(3.0, sin).to_bits());
+            }
+        }
+    }
+
+    /// A value a hair from a rounding boundary is left to the series.
+    #[test]
+    fn a_value_near_a_rounding_boundary_is_not_decided() {
+        let one = 1.0f64;
+        let half_ulp = f64::from(f32::EPSILON) / 2.0;
+        assert_eq!(decided_f32(one), Some(1.0));
+        assert_eq!(decided_f32(one + half_ulp), None);
+        assert_eq!(decided_f32(one + half_ulp * (1.0 + 1e-9)), None);
+        assert_eq!(decided_f32(one + half_ulp * 1.5), Some(1.0 + f32::EPSILON));
+        assert_eq!(decided_f32(0.0), None);
+        assert_eq!(decided_f32(f64::NAN), None);
     }
 }

@@ -276,12 +276,18 @@ fn find_closest_by_kind_of(
 /// not the dead, under construction or sold; a warehouse with boxes, and
 /// not an enemy's; a center of the same player, for a truck with boxes.
 /// A human player's truck also shuns what is shrouded.
+///
+/// `available` holds the truck's [`is_available_for_supplying`] once a
+/// call has asked it: a search over many docks asks it of the same truck
+/// in the same unchanged world each time, and a Chinook's answer scans
+/// every object.
 fn can_transfer_supplies_at(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
     module: usize,
     dest: usize,
+    available: &mut Option<bool>,
 ) -> io::Result<bool> {
     let (o, d) = (&list.objects[object], &list.objects[dest]);
     if d.effectively_dead
@@ -308,7 +314,7 @@ fn can_transfer_supplies_at(
     {
         return Ok(false);
     }
-    if !is_available_for_supplying(list, ctx, object, module) {
+    if !*available.get_or_insert_with(|| is_available_for_supplying(list, ctx, object, module)) {
         return Ok(false);
     }
     let player = controlling_player(list, ctx, object);
@@ -358,8 +364,9 @@ fn relative_cost(
     object: usize,
     module: usize,
     dest: usize,
+    available: &mut Option<bool>,
 ) -> io::Result<Option<f32>> {
-    if !can_transfer_supplies_at(list, ctx, object, module, dest)? {
+    if !can_transfer_supplies_at(list, ctx, object, module, dest, available)? {
         return Ok(None);
     }
     let dock_at = dock_module(list, dest).expect("a dock");
@@ -458,7 +465,7 @@ fn preferred_dock(
     };
     let has_module = (0..list.objects[dock].modules.len())
         .any(|m| module_data(list, ctx, dock, m).is_some_and(&is_kind));
-    if has_module && relative_cost(list, ctx, object, module, dock)?.is_some() {
+    if has_module && relative_cost(list, ctx, object, module, dock, &mut None)?.is_some() {
         return Ok(Some(dock));
     }
     Ok(None)
@@ -494,9 +501,12 @@ fn best_of(
     max_distance: Option<f32>,
 ) -> io::Result<Option<usize>> {
     let mut best: Option<(usize, f32)> = None;
+    // Nothing changes during the search, so the truck's availability is
+    // asked once.
+    let mut available = None;
     for &id in ids {
         let dest = list.find(id).expect("a live id");
-        let Some(cost) = relative_cost(list, ctx, object, module, dest)? else {
+        let Some(cost) = relative_cost(list, ctx, object, module, dest, &mut available)? else {
             continue;
         };
         if best.is_none_or(|(_, b)| cost < b) && max_distance.is_none_or(|max| cost < max) {
