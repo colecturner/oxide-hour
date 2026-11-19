@@ -260,6 +260,12 @@ struct Tracked {
     /// The truck draw modules powersliding when last drawn
     /// (`W3DTruckDraw::m_isPowersliding`).
     powersliding: Vec<usize>,
+    /// `DrawableLocoInfo::m_wheelInfo`'s `m_framesAirborneCounter` and
+    /// `m_framesAirborne`, kept by `calcPhysicsXformWheels` (and the
+    /// motorcycle's) at each draw of a drawable on a suspended wheel
+    /// locomotor: the airborne draws so far, and on the draw that lands,
+    /// how many there were.
+    airborne: (u32, u32),
     /// A missile's exhaust (`MissileAIUpdate::m_exhaustID`), and whether
     /// it was made, since it is made once at ignition.
     exhaust: (Option<u32>, bool),
@@ -268,9 +274,12 @@ struct Tracked {
 }
 
 /// `W3DTruckDraw`'s `m_powerslideSound`: started as a drawn truck starts
-/// to powerslide, removed as it stops.
+/// to powerslide, removed as it stops; or its `m_landingSound`, played
+/// once as it lands.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TruckSound {
+    /// `m_landingSound` (played, not kept) rather than the powerslide.
+    pub landing: bool,
     pub owner: ObjectId,
     /// The draw module.
     pub module: usize,
@@ -1157,6 +1166,7 @@ impl Effects {
                 tires: Vec::new(),
                 tires_obscured: false,
                 powersliding: Vec::new(),
+                airborne: (0, 0),
                 exhaust: (None, false),
                 superweapon: SuperweaponSeen::default(),
             });
@@ -1528,6 +1538,18 @@ impl Effects {
                     // Decelerating, actually.
                     accelerating = false;
                 }
+                // `Drawable::draw`'s `applyPhysicsXform` before the draw
+                // modules: `calcPhysicsXformWheels` (or the motorcycle's)
+                // counts the airborne draws of a drawable whose current
+                // locomotor has a suspension, and on the draw that lands
+                // holds the count for that one draw.
+                if in_view && !hidden && suspended_wheels(o, ctx) {
+                    let airborne = iron_dunes_logic::ai::chase::is_significantly_above_terrain(
+                        list, ctx, index,
+                    );
+                    wheels_airborne_draw(&mut entry.airborne, airborne);
+                }
+                let frames_airborne = entry.airborne.1;
                 // `doDrawModule` again: not run out of the view.
                 for module in (0..anim.modules.len()).filter(|_| in_view) {
                     let Some(t) = library.tire_data(template, module) else {
@@ -1570,10 +1592,34 @@ impl Effects {
                             speed = speed.min(SIZE_CAP);
                             self.particles.set_size_multiplier(id, speed);
                         }
-                        // (A landing after more than 3 frames airborne,
-                        // from the drawable's wheel physics, is not
-                        // tracked.)
                         if let Some(id) = dirt {
+                            if frames_airborne > 3 {
+                                // A landing: a burst of dust (`1 +
+                                // m_framesAirborne/16`, integer division,
+                                // capped at 2) and `m_landingSound`.
+                                let factor = (1 + frames_airborne / 16) as f32;
+                                let factor = factor.min(2.0);
+                                if let Some(dust) = dust {
+                                    self.particles.set_size_multiplier(dust, factor * SIZE_CAP);
+                                    self.particles.trigger(dust);
+                                }
+                                let event = ctx.things.templates[o.template]
+                                    .per_unit_sounds
+                                    .get(&b"TruckLandingSound"[..])
+                                    .filter(|e| !e.is_empty())
+                                    .cloned();
+                                self.truck_sounds.push(TruckSound {
+                                    landing: true,
+                                    owner: o.id,
+                                    module,
+                                    event,
+                                    at: o.position,
+                                    start: true,
+                                });
+                            }
+                            // The landing's branch skips this stop, but
+                            // `doDrawModule` makes the same test again
+                            // just after.
                             if !accelerating || speed > 2.0 {
                                 self.particles.set_stopped(id, true);
                             }
@@ -1605,6 +1651,7 @@ impl Effects {
                             .filter(|e| !e.is_empty())
                             .cloned();
                         self.truck_sounds.push(TruckSound {
+                            landing: false,
                             owner: o.id,
                             module,
                             event,
@@ -3732,5 +3779,65 @@ mod pose_tests {
         // Without a turret state the muzzle stays ahead of the hull.
         pose_with_turrets(&skeleton, None, &name_keys, angles, &root, None, &mut bones);
         assert!((bones[2][0][3] - 120.0).abs() < 1e-4);
+    }
+}
+
+/// One draw of `calcPhysicsXformWheels`' airborne count: `state` is
+/// (`m_framesAirborneCounter`, `m_framesAirborne`). An airborne draw
+/// counts and clears the landing; a grounded one takes the count as the
+/// landing's (0 after the first grounded draw).
+fn wheels_airborne_draw(state: &mut (u32, u32), airborne: bool) {
+    let (counter, frames) = state;
+    if airborne {
+        *frames = 0;
+        *counter += 1;
+    } else {
+        *frames = std::mem::take(counter);
+    }
+}
+
+/// `locomotor->hasSuspension()` for the current locomotor of an object
+/// whose appearance `calcPhysicsXform` gives the wheels' physics
+/// (`LOCO_WHEELS_FOUR`, `LOCO_MOTORCYCLE`).
+fn suspended_wheels(o: &iron_dunes_logic::object::Object, ctx: &NewObjectContext<'_>) -> bool {
+    use iron_dunes_data::locomotor::APPEARANCE_NAMES;
+    let Some(ai) = o.modules.iter().rev().find_map(|m| match &m.state {
+        ModuleState::Ai(ai) => Some(ai),
+        _ => None,
+    }) else {
+        return false;
+    };
+    let Some(locomotor) = ai
+        .current_locomotor
+        .and_then(|i| ai.locomotor_set.locomotors.get(i))
+    else {
+        return false;
+    };
+    let Some(t) = ctx.locomotors.templates.get(&locomotor.template) else {
+        return false;
+    };
+    matches!(
+        APPEARANCE_NAMES.get(t.appearance).copied(),
+        Some("FOUR_WHEELS" | "MOTORCYCLE")
+    ) && t.has_suspension
+}
+
+#[cfg(test)]
+mod wheel_tests {
+    use super::wheels_airborne_draw;
+
+    /// A truck lands with the count of its airborne draws for that one
+    /// draw, which the next grounded draw clears.
+    #[test]
+    fn a_landing_holds_its_airborne_draws_for_one_draw() {
+        let mut state = (0, 0);
+        for _ in 0..5 {
+            wheels_airborne_draw(&mut state, true);
+            assert_eq!(state.1, 0);
+        }
+        wheels_airborne_draw(&mut state, false);
+        assert_eq!(state, (0, 5));
+        wheels_airborne_draw(&mut state, false);
+        assert_eq!(state, (0, 0));
     }
 }

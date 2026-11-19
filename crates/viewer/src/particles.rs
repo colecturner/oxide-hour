@@ -1047,6 +1047,15 @@ impl ParticleSystems {
         }
     }
 
+    /// `trigger`: the next update bursts (`m_burstDelayLeft` and
+    /// `m_delayLeft` to 0).
+    pub fn trigger(&mut self, id: u32) {
+        if let Some(s) = self.systems.get_mut(&id) {
+            s.burst_delay_left = 0;
+            s.delay_left = 0;
+        }
+    }
+
     /// `setSizeMultiplier`.
     pub fn set_size_multiplier(&mut self, id: u32, coeff: f32) {
         if let Some(s) = self.systems.get_mut(&id) {

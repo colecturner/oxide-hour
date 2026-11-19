@@ -671,11 +671,19 @@ impl AudioEngine {
         self.client_fx.extend_from_slice(fx);
     }
 
-    /// The drawn trucks' powerslide sounds: `W3DTruckDraw::doDrawModule`
-    /// adds `m_powerslideSound` as a slide starts (keeping its handle)
-    /// and removes that handle as it ends.
+    /// The drawn trucks' powerslide and landing sounds:
+    /// `W3DTruckDraw::doDrawModule` adds `m_powerslideSound` as a slide
+    /// starts (keeping its handle) and removes that handle as it ends, and
+    /// adds `m_landingSound` as it lands.
     pub fn truck_sounds(&mut self, sounds: &[crate::effects::TruckSound]) {
         for s in sounds {
+            // `m_landingSound`: played once, its handle not kept.
+            if s.landing {
+                if let Some(e) = &s.event {
+                    self.play_event_on(e, Some(s.at), Some(s.owner));
+                }
+                continue;
+            }
             let key = (s.owner, s.module);
             if s.start {
                 let handle = match &s.event {
@@ -1270,6 +1278,7 @@ mod tests {
         let owner: ObjectId = 7;
         let at = engine.listener.position;
         let slide = |start| TruckSound {
+            landing: false,
             owner,
             module: 0,
             event: Some(b"RocketBuggyPowerslide".to_vec()),
@@ -1283,6 +1292,16 @@ mod tests {
         engine.truck_sounds(&[slide(false)]);
         assert!(engine.truck_loops.is_empty());
         assert!(!engine.is_playing(handle));
+        // A landing plays its sound once and keeps no handle.
+        let count = |e: &AudioEngine| e.started + e.refused + e.not_local + e.shrouded;
+        let before = count(&engine);
+        engine.truck_sounds(&[TruckSound {
+            landing: true,
+            event: Some(b"RocketBuggyLand".to_vec()),
+            ..slide(true)
+        }]);
+        assert!(engine.truck_loops.is_empty());
+        assert_eq!(count(&engine), before + 1);
     }
 
     #[test]
