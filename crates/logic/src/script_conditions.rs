@@ -354,6 +354,31 @@ fn object_types<'a>(list: &'a ObjectList, name: &[u8]) -> Cow<'a, [Vec<u8>]> {
     }
 }
 
+/// The template index of each of [`object_types`]'s names that exists, in
+/// order, without building the list of names.
+fn for_each_type_template(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    name: &[u8],
+    mut f: impl FnMut(usize),
+) {
+    if name.is_empty() {
+        return;
+    }
+    let engine = list.scripts.as_ref().expect("the script engine");
+    match engine.object_type_lists.get(name) {
+        Some(types) => types
+            .iter()
+            .filter_map(|t| ctx.things.find_index(t))
+            .for_each(&mut f),
+        None => {
+            if let Some(template) = ctx.things.find_index(name) {
+                f(template);
+            }
+        }
+    }
+}
+
 /// The player's objects: every member of every team of every prototype.
 pub(crate) fn player_objects(ctx: &NewObjectContext<'_>, player: usize) -> Vec<usize> {
     let mut objects = Vec::new();
@@ -432,13 +457,31 @@ fn count_objects_of_types(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     player: usize,
-    types: &[Vec<u8>],
+    name: &[u8],
     ignore_dead: bool,
 ) -> i32 {
-    let templates: Vec<usize> = types
-        .iter()
-        .filter_map(|name| ctx.things.find_index(name))
-        .collect();
+    // The templates of [`object_types`]'s names that exist, in order, kept
+    // on the stack for the usual short list: this runs for every counting
+    // condition every frame.
+    let mut inline = [0usize; 16];
+    let mut spilled = Vec::new();
+    let mut count = 0;
+    for_each_type_template(list, ctx, name, |template| {
+        if count < inline.len() {
+            inline[count] = template;
+        } else {
+            if spilled.is_empty() {
+                spilled.extend_from_slice(&inline);
+            }
+            spilled.push(template);
+        }
+        count += 1;
+    });
+    let templates: &[usize] = if count <= inline.len() {
+        &inline[..count]
+    } else {
+        &spilled
+    };
     // Whether a template matches depends on the templates alone, so each
     // answer is worked out once and kept for later calls with the same list.
     let mut cache = list.script_type_matches.0.borrow_mut();
@@ -447,11 +490,11 @@ fn count_objects_of_types(
         cache.lists.clear();
         cache.things = things;
     }
-    if !cache.lists.contains_key(&templates) {
+    if !cache.lists.contains_key(templates) {
         let unknown = vec![MATCH_UNKNOWN; ctx.things.templates.len()];
-        cache.lists.insert(templates.clone(), unknown);
+        cache.lists.insert(templates.to_vec(), unknown);
     }
-    let table = cache.lists.get_mut(&templates).expect("the list's answers");
+    let table = cache.lists.get_mut(templates).expect("the list's answers");
     count_player_objects(ctx, player, |object| {
         let object = &list.objects[object];
         if ignore_dead && object.effectively_dead {
@@ -1114,8 +1157,7 @@ pub(crate) fn evaluate_condition(
             if ctx.things.find_index(&p[0].string).is_none() {
                 return Ok(false);
             }
-            let types = object_types(list, &p[0].string);
-            let answer = count_objects_of_types(list, ctx, player, &types, false) != 0;
+            let answer = count_objects_of_types(list, ctx, player, &p[0].string, false) != 0;
             store_answer(list, c, answer, count_frame);
             answer
         }
@@ -1329,8 +1371,7 @@ pub(crate) fn evaluate_condition(
             let Some(player) = player_from_param(list, ctx, &p[0]) else {
                 return Ok(false);
             };
-            let types = object_types(list, &p[3].string);
-            let count = count_objects_of_types(list, ctx, player, &types, false);
+            let count = count_objects_of_types(list, ctx, player, &p[3].string, false);
             let answer = compare(p[1].int, count, p[2].int);
             store_answer(list, c, answer, count_frame);
             answer
@@ -1369,14 +1410,12 @@ pub(crate) fn evaluate_condition(
             let Some(player) = player_from_param(list, ctx, &p[0]) else {
                 return Ok(false);
             };
-            let types = object_types(list, &p[1].string);
-            let templates = types
-                .iter()
-                .filter(|name| ctx.things.find_index(name).is_some());
-            if templates.count() == 0 {
+            let mut templates = 0;
+            for_each_type_template(list, ctx, &p[1].string, |_| templates += 1);
+            if templates == 0 {
                 return Ok(false);
             }
-            let count = count_objects_of_types(list, ctx, player, &types, true);
+            let count = count_objects_of_types(list, ctx, player, &p[1].string, true);
             // getObjectCount: an inactive player pretends to have none.
             let active = !ctx.players.players[player].is_player_dead;
             let key = (player, p[1].string.clone());
