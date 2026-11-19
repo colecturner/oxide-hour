@@ -423,3 +423,56 @@ fn a_non_ground_attacker_does_not_check_the_position_view() {
         assert!(matches!(machine(list, flyer).state, AiStateId::Attack(_)));
     });
 }
+
+/// `AIUpdateInterface::computeAttackPath` with no victim object checks the
+/// view of the position it was asked to attack (`*victimPos`,
+/// `reference/community-AIUpdate.cpp:1851-1858`), not the machine's goal
+/// position. A queued attack path whose victim has since died is such a
+/// call, and the unit's machine may be hunting another goal by then. In
+/// MD_ShellMap a ranger's attack path for a dead combat bike was in range
+/// and in view, so retail destroyed its path and went back to approaching
+/// its new victim. The port looked at the machine's goal position, judged
+/// the view blocked and searched a path, so the ranger set off a frame
+/// early (25490).
+#[test]
+fn a_position_attack_path_checks_the_view_of_its_own_position() {
+    with_game(|list, ctx, own| {
+        let shooter = spawn(list, ctx, b"Shooter", own, [10.0 * CELL, 30.0 * CELL, 0.0]);
+        let blocker = spawn(
+            list,
+            ctx,
+            b"TallBlocker",
+            own,
+            [25.0 * CELL, 30.0 * CELL, 0.0],
+        );
+        pathfind::new_map(list, ctx);
+        partition::update(list, ctx).unwrap();
+        assert_blocker_marks_the_line(list, blocker);
+        // The requested position is 200 away along a clear line; the
+        // machine's goal is behind the blocker.
+        let clear = [10.0 * CELL, 50.0 * CELL, 0.0];
+        let module = ai_module(list, shooter);
+        match &mut list.objects[shooter].modules[module].state {
+            ModuleState::Ai(ai) => {
+                ai.machine.as_mut().expect("a machine").goal_position =
+                    [40.0 * CELL, 30.0 * CELL, 0.0];
+                ai.waiting_for_path = true;
+                ai.is_attack_path = true;
+                ai.requested_victim = iron_dunes_logic::object::INVALID_ID;
+                ai.requested_destination = clear;
+            }
+            _ => unreachable!("an AI module"),
+        }
+        let shooter_id = list.objects[shooter].id;
+        list.pathfinder.queue.push(shooter_id);
+        pathfind::process_pathfind_queue(list, ctx, ctx.frame).unwrap();
+
+        let ai = ai_state(list, shooter);
+        assert!(
+            ai.path.is_none(),
+            "a position in range and in view needs no path: {:?}",
+            ai.path.as_ref().map(|p| p.nodes.len())
+        );
+        assert!(ai.is_attack_path, "computeAttackPath answered TRUE");
+    });
+}

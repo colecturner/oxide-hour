@@ -316,19 +316,21 @@ fn is_within_attack_range_at(
 }
 
 /// `Pathfinder::isAttackViewBlockedByObstacle` with no victim object: whether
-/// the unit's view of a position is blocked. The original only checks it for
-/// a unit doing ground movement, from where it stands to the machine's goal
-/// position.
+/// the unit's view of `position` is blocked. The original only checks it for
+/// a unit doing ground movement, from where it stands. The approach state
+/// asks about its goal position (`m_goalPosition`, the machine's);
+/// `computeAttackPath` about the position it was asked to attack
+/// (`*victimPos`, `reference/community-AIUpdate.cpp:1851-1858`).
 fn position_view_blocked(
     list: &ObjectList,
     ctx: &NewObjectContext<'_>,
     object: usize,
     module: usize,
+    position: [f32; 3],
 ) -> io::Result<bool> {
     if !is_doing_ground_movement(list, ctx, object, ai(list, object, module))? {
         return Ok(false);
     }
-    let position = machine_goal_position(list, object, module);
     is_attack_view_blocked_at_position(list, ctx, object, list.objects[object].position, position)
 }
 
@@ -883,7 +885,7 @@ fn approach_update_internal(
         if stop_if_in_range {
             if let Some(weapon) = current_template(list, ctx, object) {
                 if is_within_attack_range_at(list, ctx, object, position, weapon)?
-                    && !position_view_blocked(list, ctx, object, module)?
+                    && !position_view_blocked(list, ctx, object, module, position)?
                 {
                     return Ok(Step::Success);
                 }
@@ -1320,7 +1322,7 @@ pub(super) fn compute_attack_path(
             return Ok(true);
         }
     } else if is_within_attack_range_at(list, ctx, object, destination, weapon)?
-        && !position_view_blocked(list, ctx, object, module)?
+        && !position_view_blocked(list, ctx, object, module, destination)?
     {
         destroy_path(list, object, module);
         return Ok(true);
