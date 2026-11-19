@@ -184,10 +184,13 @@ fn spawn(
 }
 
 fn chinook_status(list: &ObjectList, object: usize) -> Option<ChinookFlightStatus> {
-    list.objects[object].modules.iter().find_map(|m| match &m.state {
-        ModuleState::Ai(ai) => ai.chinook,
-        _ => None,
-    })
+    list.objects[object]
+        .modules
+        .iter()
+        .find_map(|m| match &m.state {
+            ModuleState::Ai(ai) => ai.chinook,
+            _ => None,
+        })
 }
 
 #[test]
@@ -207,6 +210,9 @@ fn a_landed_chinook_nobody_still_wants_is_idle_when_a_unit_lands_on_it() {
         partition::update(list, ctx).unwrap();
         // Both are idle and on top of each other: each is sent to a free
         // spot, and the Chinook takes off for its order.
-        assert_eq!(chinook_status(list, bird), Some(ChinookFlightStatus::TakingOff));
+        assert_eq!(
+            chinook_status(list, bird),
+            Some(ChinookFlightStatus::TakingOff)
+        );
     });
 }
