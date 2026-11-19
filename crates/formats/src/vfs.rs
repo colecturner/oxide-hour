@@ -15,7 +15,9 @@ use std::fs::File;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+mod builtin;
 mod pack;
+pub use builtin::BUILTIN;
 pub use pack::{
     find_pack_start, pack_has_stock_view, pack_tail, PackStats, PACK_MAGIC, PACK_TAIL_MAGIC,
     PACK_VERSION,
@@ -708,6 +710,9 @@ pub enum Source {
     },
     /// A loose file stored in a content pack, by its index in the pack.
     PackedLoose(usize),
+    /// Not in retail: one of the port's own files carried in the program
+    /// ([`BUILTIN`]), by its index there.
+    Builtin(usize),
 }
 
 /// Where a mounted archive's payloads live.
@@ -941,6 +946,11 @@ impl FileSystem {
     /// Windows path; everything else keeps the game directory then archive
     /// order.
     pub fn resolve(&self, name: &[u8]) -> io::Result<Option<Source>> {
+        // Not in retail: the port's own files have names no game file uses,
+        // so finding them first shadows nothing.
+        if let Some(i) = builtin::find(name) {
+            return Ok(Some(Source::Builtin(i)));
+        }
         if let Some(root) = &self.user_data_root {
             let end = name.iter().position(|&b| b == 0).unwrap_or(name.len());
             let name = &name[..end];
@@ -1113,6 +1123,11 @@ impl FileSystem {
                     .as_mut()
                     .expect("a packed source comes from a pack");
                 pack.copy_loose(loose, output)?
+            }
+            Some(Source::Builtin(i)) => {
+                let bytes = BUILTIN[i].1;
+                output.write_all(bytes)?;
+                bytes.len() as u64
             }
         }))
     }

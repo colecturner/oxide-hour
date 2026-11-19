@@ -653,7 +653,9 @@ impl FileSystem {
                     *at += copied;
                     (copied, offset)
                 }
-                Source::Archive { .. } => unreachable!("loose sources only"),
+                Source::Archive { .. } | Source::Builtin(_) => {
+                    unreachable!("loose sources only")
+                }
             };
             put_bytes(&mut index, &name)?;
             index.extend_from_slice(&copied.to_le_bytes());

@@ -6,6 +6,7 @@ pub mod audio_length;
 pub mod bot;
 pub mod client_map;
 pub mod desync_report;
+pub mod glb_to_w3d;
 pub mod headless;
 pub mod kaiju;
 pub mod lan_doctor;

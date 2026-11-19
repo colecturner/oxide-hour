@@ -35,6 +35,7 @@ Usage:
   iron-dunes-tools pack <game dir> <out.idpk> [base game dir]
   iron-dunes-tools pack-check <game dir> <pack.idpk> [base game dir]
   iron-dunes-tools embed-pack <program> <pack.idpk> <out program>
+  iron-dunes-tools glb-to-w3d <model.glb> <out dir> [name] [scale] [max texture side]
   (IRON_DUNES_INSTALL names the game; --until is inclusive)
 
 big-read and vfs-read write raw stored bytes to stdout; redirect them to a file.
@@ -101,7 +102,12 @@ install) as one content pack; IRON_DUNES_PACK=<file> or
 IRON_DUNES_PROFILE=pack:<file> then runs every tool from it alone.
 pack-check proves each name reads the same bytes from both. embed-pack
 appends a pack to a program, which then mounts it at startup unless
-<program>.idpk sits beside it.";
+<program>.idpk sits beside it.
+glb-to-w3d converts the port's own Blender-made secret unit (binary glTF,
+one skin) into W3D: <name>.w3d (hierarchy, HLod, skin meshes),
+<name>_<ANIM>.w3d per action and Targa textures (default name IDTectonyx,
+3.3 units a metre, textures halved to at most 1024). Its output is
+committed; nothing converts at build or run time.";
 
 fn open_vfs(args: &[std::ffi::OsString], base: usize) -> std::io::Result<FileSystem> {
     let base = args.get(base).map(std::path::Path::new);
@@ -162,6 +168,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 None => return Err("Not found".into()),
                 Some(Source::Loose(path)) => writeln!(stdout, "loose\t{}", path.display())?,
                 Some(Source::PackedLoose(index)) => writeln!(stdout, "packed loose\t{index}")?,
+                Some(Source::Builtin(index)) => writeln!(stdout, "built in\t{index}")?,
                 Some(Source::Archive { archive, entry }) => {
                     let path = system.archives().nth(archive).unwrap();
                     let record = system.archive_entry(archive, entry).unwrap();
@@ -210,6 +217,25 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 std::path::Path::new(&args[3]),
             )?;
             writeln!(stdout, "embed-pack\tpack at {start}")?;
+        }
+        Some("glb-to-w3d") if (3..=6).contains(&args.len()) => {
+            let name = args.get(3).and_then(|s| s.to_str()).unwrap_or("IDTectonyx");
+            let scale = match args.get(4).and_then(|s| s.to_str()) {
+                Some(s) => s.parse().map_err(|e| format!("scale: {e}"))?,
+                None => 3.3,
+            };
+            let max = match args.get(5).and_then(|s| s.to_str()) {
+                Some(s) => s.parse().map_err(|e| format!("max texture: {e}"))?,
+                None => 1024,
+            };
+            let report = iron_dunes_tools::glb_to_w3d::run(
+                std::path::Path::new(&args[1]),
+                std::path::Path::new(&args[2]),
+                name,
+                scale,
+                max,
+            )?;
+            write!(stdout, "{report}")?;
         }
         Some("vfs-read") if (3..=4).contains(&args.len()) => {
             let mut system = open_vfs(&args, 3)?;
