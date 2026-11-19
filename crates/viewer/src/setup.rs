@@ -406,6 +406,10 @@ pub struct Setup {
     /// slot whose resolved game rebuilds it.
     load_bar: Option<String>,
     load_local: Option<usize>,
+    /// The skirmish started from the options screen and its local slot,
+    /// as its start resolved it, for its record
+    /// ([`Self::record_skirmish`]).
+    stats_game: Option<(GameInfo, usize)>,
     /// `MultiplayerSettings`' `ShowRandomPlayerTemplate` and
     /// `ShowRandomColor`: another player's random side and colour stay
     /// hidden on the load screen.
@@ -478,6 +482,8 @@ struct LoadTemplate {
     name: Vec<u8>,
     display: String,
     features: Vec<u8>,
+    /// `getSide`, which `SkirmishStats.ini`'s `LastHouse` keeps.
+    side: String,
 }
 
 /// `ShellGameLoadScreen::init`'s hold on the title screen, `3000` ms.
@@ -696,6 +702,7 @@ impl Setup {
                     name,
                     display,
                     features: t.general_features.clone(),
+                    side: String::from_utf8_lossy(&t.side).into_owned(),
                 }
             })
             .collect();
@@ -853,6 +860,7 @@ impl Setup {
             load_screen: None,
             load_bar: None,
             load_local: None,
+            stats_game: None,
             show_random,
             title_until: None,
             templates,
@@ -922,10 +930,25 @@ impl Setup {
         let cash_data: Vec<i32> = self.cash.iter().map(|&c| c as i32).collect();
         let name = self.user_name.clone();
         let speed = self.game_speed;
+        // `populateSkirmishBattleHonors`, from `SkirmishStats.ini`.
+        let stats = crate::skirmish_stats::Stats::load();
+        let official: Vec<(String, i32)> = self
+            .maps
+            .iter()
+            .filter(|m| m.official && m.multiplayer)
+            .map(|m| (m.file.clone(), m.players))
+            .collect();
+        let cells = stats.honor_cells(&official);
         let honors = match (&mut self.fs, &mut self.images) {
-            (Some(fs), Some(images)) => battle_honor_rows(|n| images.find(fs, n.as_bytes())),
+            (Some(fs), Some(images)) => battle_honor_rows(cells, |n| images.find(fs, n.as_bytes())),
             _ => Vec::new(),
         };
+        let values = [
+            ("LossesValue", stats.losses()),
+            ("WinsValue", stats.wins()),
+            ("StreakValue", stats.win_streak()),
+            ("BestStreakValue", stats.best_win_streak()),
+        ];
         let Some(o) = &mut self.options else { return };
         for slot in 0..MAX_SLOTS {
             if let Some(s) = o.state_of(&format!("ComboBoxPlayer{slot}")) {
@@ -951,9 +974,9 @@ impl Setup {
         if let Some(s) = o.state_of("TextEntryPlayerName") {
             s.text = Some(name);
         }
-        for honor in ["LossesValue", "WinsValue", "StreakValue", "BestStreakValue"] {
+        for (honor, value) in values {
             if let Some(s) = o.state_of(&format!("StaticText{honor}")) {
-                s.text = Some("0".to_owned());
+                s.text = Some(value.to_string());
             }
         }
         if let Some(s) = o.state_of("SliderGameSpeed") {
@@ -2720,9 +2743,30 @@ impl Setup {
             layout.state_of(bar).map(|s| s.value)
         });
         self.multiplayer_load_screen_as(game, local, true);
+        self.stats_game = (self.screen == Screen::Options).then(|| (game.clone(), local));
         if let Some(value) = value {
             self.set_load_progress(value);
         }
+    }
+
+    /// `populatePlayerInfo`'s skirmish record, once a skirmish the
+    /// options screen started ends in victory or defeat after `frame`
+    /// logic frames: `SkirmishStats.ini` read, counted and written, and
+    /// the options' honors shown again.
+    pub fn record_skirmish(&mut self, victory: bool, frame: u32) {
+        let Some((game, local)) = self.stats_game.take() else {
+            return;
+        };
+        let side = game
+            .slot(local)
+            .and_then(|s| usize::try_from(s.player_template).ok())
+            .and_then(|i| self.templates.get(i))
+            .map(|t| t.side.clone())
+            .unwrap_or_default();
+        let mut stats = crate::skirmish_stats::Stats::load();
+        stats.record(&game, local, victory, frame, &side);
+        stats.write();
+        self.init_options();
     }
 
     /// `ShellGameLoadScreen::init`: `ShellGameLoadScreen.wnd`, its progress
@@ -3074,50 +3118,38 @@ fn money(format: &str, amount: u32) -> String {
     }
 }
 
-/// `populateSkirmishBattleHonors`' list of medals. The port keeps no
-/// `SkirmishStats.ini`, so every honor is the unearned one: its lowest
-/// medal drawn in `InsertBattleHonor`'s disabled grey, a spacer row (an
+/// `populateSkirmishBattleHonors`' list of medals: each earned one in
+/// white, else in `InsertBattleHonor`'s disabled grey, a spacer row (an
 /// empty 10 by 10 image) above each row of six.
-fn battle_honor_rows(mut find: impl FnMut(&str) -> Option<ImageRef>) -> Vec<crate::wnd::ImageRow> {
+fn battle_honor_rows(
+    cells: [[(&'static str, bool); 6]; 2],
+    mut find: impl FnMut(&str) -> Option<ImageRef>,
+) -> Vec<crate::wnd::ImageRow> {
     const DISABLED: [u8; 4] = [80, 80, 80, 255];
     let spacer = || crate::wnd::ImageRow {
         cells: vec![(0, None, [10, 10], [255; 4])],
         scaled: false,
     };
-    let medals =
-        |names: [&str; 6], find: &mut dyn FnMut(&str) -> Option<ImageRef>| crate::wnd::ImageRow {
-            cells: names
+    let medals = |row: [(&'static str, bool); 6],
+                  find: &mut dyn FnMut(&str) -> Option<ImageRef>| {
+        crate::wnd::ImageRow {
+            cells: row
                 .iter()
                 .enumerate()
-                .map(|(column, n)| (column, find(n), [40, 41], DISABLED))
+                .map(|(column, (n, earned))| {
+                    let tint = if *earned { [255; 4] } else { DISABLED };
+                    (column, find(n), [40, 41], tint)
+                })
                 .collect(),
             scaled: true,
-        };
+        }
+    };
+    let [first, second] = cells;
     vec![
         spacer(),
-        medals(
-            [
-                "ChinaCampaign_B",
-                "GLACampaign_B",
-                "USACampaign_B",
-                "Challenge_Bronz",
-                "HonorAirWing",
-                "HonorBattleTank",
-            ],
-            &mut find,
-        ),
+        medals(first, &mut find),
         spacer(),
-        medals(
-            [
-                "Endurance_B",
-                "Apocalypse",
-                "HonorBlitz10",
-                "HonorStreak_B",
-                "Domination_100",
-                "Ultimate",
-            ],
-            &mut find,
-        ),
+        medals(second, &mut find),
     ]
 }
 

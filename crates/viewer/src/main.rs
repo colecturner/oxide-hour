@@ -55,6 +55,7 @@ mod script_ui;
 mod select_rules;
 mod setup;
 mod shadow;
+mod skirmish_stats;
 mod snow;
 mod stealth_look;
 mod streak_line;

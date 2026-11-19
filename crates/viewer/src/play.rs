@@ -8360,6 +8360,11 @@ impl ApplicationHandler for App {
             let outcome = self.latest.as_ref().and_then(|l| l.outcome);
             if let (Some(outcome), None) = (outcome, self.ended) {
                 self.ended = Some(outcome);
+                // `populatePlayerInfo`'s skirmish record.
+                let frame = self.latest.as_ref().map_or(0, |l| l.frame);
+                if let Some(setup) = &mut self.setup {
+                    setup.record_skirmish(outcome == Outcome::Victory, frame);
+                }
                 self.placement = None;
                 self.attack_armed = false;
                 eprintln!("the game is over: {}", outcome.label());
