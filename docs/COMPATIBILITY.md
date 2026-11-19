@@ -12748,6 +12748,99 @@ markers draw retail's models.
          distance and on an object click.
        - The 1.04 corpus is unchanged, 10/10.
 
+     Stage 2 (forkKAIJU3, daa3815a): Tectonyx's own model, the built-in art overlay
+     and the atomic breath. Port-only, with no retail counterpart.
+     - Tectonyx art is built in. `iron_dunes_formats::vfs` resolves a fixed list of
+       game paths (`Art\W3D\IDTectonyx*.w3d`, `Art\Textures\IDTectonyx_{D,E,DH}.tga`,
+       case- and separator-blind) to bytes compiled into the program
+       (`vfs/builtin.rs`, `Source::Builtin`) before any loose file or archive. The
+       list is registered unconditionally for the logic and the viewer. Every name
+       starts `IDTect`, so no retail or mod file can be shadowed, and nothing lists
+       the files, so directory walks are unchanged. `build.rs` hashes
+       `crates/logic/assets/**` into the sim identity, so all peers have the same
+       bytes. The beam's own texture `IDTectBeam.tga` (64x256, a gaussian falloff
+       with faint streaks, `tools/kaiju_beam_texture.py`) is built in the same way;
+       no retail texture is copied.
+     - The 11 files under `crates/logic/assets/kaiju/` (3,081,168 bytes) are
+       committed, never converted at build or run time: `IDTectonyx.w3d`, the
+       anims `_IDLA`, `_WLKA`, `_ATKA`, `_ATKB`, `_CHGA`, `_DIEA`, the textures
+       `_D`, `_E`, `_DH` and `IDTectBeam.tga`. `iron-dunes-tools glb-to-w3d <glb>
+       <out> [name=IDTectonyx] [scale=3.3] [max=1024]` writes them from the
+       original `assets/kaiju/tectonyx.glb` (an HTree from the armature, an HLod of
+       single-bone skin meshes HOUSECOLOR, SKIN and GLOW with the emissive as an
+       additive second pass, uncompressed 30 fps anims, 24-bit RLE TGAs).
+       Attack_Breath is split at frame 24 into `_CHGA` (the 800 ms wind-up) and
+       `_ATKA`.
+     - Draw block: idle `_IDLA`; MOVING `_WLKA 56` (distance-covered, so the stride
+       follows Speed 12); FIRING_A and BETWEEN_A `_ATKB` (stomp); PREATTACK_B
+       `_CHGA`; FIRING_B and BETWEEN_B `_ATKA`; DYING `_DIEA`.
+     - Breath (`IronDunes_TectonyxBreath`), changing logic content before release,
+       so CAP_KAIJU stays at v1: a laser weapon (`LaserName =
+       IronDunes_TectonyxBreathBeam`, `LaserBoneName = MouthFX01`), 600
+       PARTICLE_BEAM, radius 10, every 5000 ms, range 220, `PreAttackDelay = 800`
+       (24 frames, `PER_SHOT`). It was 350 FLAME, radius 25.
+       - `PreferredAgainst = PRIMARY INFANTRY` and `SECONDARY VEHICLE` keep
+         `chooseBestWeaponForTarget` from treating the pre-attacking breath as not
+         ready and firing the stomp out of range (retail does the same for a
+         two-weapon unit with a pre-attack secondary). The port's isKindOfMulti
+         needs all bits, so the secondary lists VEHICLE only.
+       - Mini-nuke finisher: `HistoricBonusCount = 1`, `HistoricBonusRadius = 1`,
+         `HistoricBonusTime = 1000`, `HistoricBonusWeapon = IronDunes_TectonyxNuke`
+         (the firestorm mechanism of `processHistoricDamage`). The nuke weapon
+         throws `IronDunes_TectonyxNukeShell`, the Nuke Cannon shell with no model
+         and a straight DumbProjectile path at WeaponSpeed 220, because FireFX and
+         FireOCL play at the firer. It detonates with `WeaponFX_NukeCannon` and
+         `OCL_RadiationFieldMedium`: 500 EXPLOSION to radius 50 and 150 to radius
+         80, `RadiusDamageAffects = ENEMIES NEUTRALS`.
+       - The beam object is made at the firer (`Weapon::createLaser`),
+         LifetimeUpdate 800 ms (24 frames), retail modules (DestroyDie,
+         W3DLaserDraw, LaserUpdate). Three additive beams 4 to 10 wide, R90 G230
+         B255 out to R26 G108 B255, `Tile`, ScrollRate -1, TilingScalar 0.15.
+         Two retail FX are dropped (WeaponFX_EMPPulseImpact's lens flares and
+         ParticleCannonUplink_HitFlare), which washed the screen white; FireFX is
+         `FX_AmericaWarFactoryDeathStart`.
+       - Seen, not fixed: a summoned Tectonyx did not auto-acquire an enemy placed
+         120-170 away in 370 frames, so the test and the fight order the attack;
+         the crystal tips render white (texture-side).
+     - Tests: `crates/port-tools/tests/glb_to_w3d.rs` (synthetic skinned glb),
+       `crates/formats/tests/vfs_builtin.rs` (the overlay resolves in any case and
+       separator, nothing else resolves, nothing lists, the model and the anims
+       parse), and `kaiju.rs::the_breath_winds_up_then_beams_for_its_lifetime`
+       (every beam lives 24 frames, preceded by 24 PREATTACK_B frames, the shell
+       launches on the first beam's frame, a radiation field appears, two runs are
+       CRC-identical; the snapshot test also covers mid wind-up and a live beam).
+       All 10 1.04 corpus replays are unchanged.
+     - Not done: a sustained (multi-pulse) breath, and an emergence animation
+       (`IDTectonyx_EMER.w3d`, the inactive mechanism, dirt and rubble FX).
+
+505. A parachute puts its bones in the world in `Thing::convertBonePosToWorldPos`'s summation order.
+     Patch: forkSW44b.patch (7e6f046a).
+
+     - `Thing::convertBonePosToWorldPos` (rng build 0x55ca20, worldPos branch at
+       0x55cb5e) inlines `Transform_Vector` in its own order: row 0 is
+       (z*m02 + y*m01) + x*m00 + t, row 1 is (x*m10 + z*m12) + y*m11 + t, row 2 is
+       (x*m20 + y*m21) + z*m22 + t, each step rounded to a Real by the x87 under
+       24-bit precision control. The port summed left to right.
+     - `Matrix3D::bone_pos_to_world_retail` models it, and
+       `ParachuteContain::updateOffsetsFromBones` (parachute.rs `position_rider`)
+       uses it for both the chute's bone and the rider's bone. The stored
+       `m_riderAttachOffset` after frame 34027 was BF477000 BE47C048 in retail and
+       BF477000 BE47C04C in the port; ShockParaBomb 429317 (rider of
+       ShockBombParachute 429318) then differed in y by one ulp (3F3727EA vs
+       3F3727E9). Test `art::tests::bone_pos_to_world_sums_in_convert_bone_pos_order`.
+     - Same order as retail, no departure. Other port sites that model
+       `convertBonePosToWorldPos(bone, NULL, &worldPos, NULL)` still use
+       `transform_vector` and are candidates (no replay has caught one): death.rs
+       and contain.rs exit bones, parking_place.rs HeliPark01, contain.rs fire
+       points, bonefx.rs, ai/deliver.rs, dock.rs. Check each first: some are
+       `Drawable::` or `transformPoint` calls compiled differently.
+
+     Batch 21: f3-fallenempiregen-base-2v2 34028 -> matches to its end (60000),
+     so batch 21 is 8/8.
+
+     Progress-log line: ShockWave batch 21 is 8 of 8 (f3: a parachute's bones in
+     convertBonePosToWorldPos's summation order).
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from
