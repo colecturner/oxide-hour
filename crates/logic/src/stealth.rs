@@ -350,15 +350,37 @@ fn stealth_owner(
         .unwrap_or(object))
 }
 
-/// `Object::getStealth`: the object's `StealthUpdate` module and data.
+/// `Object::getStealth`: the object's `StealthUpdate` module and data. The
+/// constructor sets `m_stealth` for each behavior module that has one, in
+/// module order, and only a debug assertion objects to a second
+/// (`Object.cpp:430-435`), so an object with two (the Stealth General's
+/// rebels) answers with its last. Each module still updates on its own and
+/// sets or clears `DETECTED` from its own expiry, so detecting the first
+/// one would be undone by the second in the same frame.
 pub(crate) fn stealth_of<'a>(
     list: &ObjectList,
     ctx: &NewObjectContext<'a>,
     object: usize,
 ) -> Option<(usize, &'a StealthUpdateModuleData)> {
-    (0..list.objects[object].modules.len()).find_map(|m| match module_data(list, ctx, object, m) {
-        Some(ModuleData::StealthUpdate(d)) => Some((m, d)),
+    let module = stealth_module(list, ctx, object)?;
+    match module_data(list, ctx, object, module) {
+        Some(ModuleData::StealthUpdate(d)) => Some((module, d)),
         _ => None,
+    }
+}
+
+/// The module index of `Object::getStealth` ([`stealth_of`]): the last
+/// `StealthUpdate` module.
+pub(crate) fn stealth_module(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+) -> Option<usize> {
+    (0..list.objects[object].modules.len()).rev().find(|&m| {
+        matches!(
+            module_data(list, ctx, object, m),
+            Some(ModuleData::StealthUpdate(_))
+        )
     })
 }
 
@@ -871,14 +893,18 @@ pub fn disguise_as_object(
         return Ok(());
     };
     let looks = target.map(|t| {
-        let theirs = list.objects[t].modules.iter().find_map(|m| match m.state {
-            ModuleState::Stealth {
-                disguise_as_template: Some(template),
-                disguise_as_player_index,
-                ..
-            } => Some((template, disguise_as_player_index)),
-            _ => None,
-        });
+        let theirs = list.objects[t]
+            .modules
+            .iter()
+            .rev()
+            .find_map(|m| match m.state {
+                ModuleState::Stealth {
+                    disguise_as_template: Some(template),
+                    disguise_as_player_index,
+                    ..
+                } => Some((template, disguise_as_player_index)),
+                _ => None,
+            });
         theirs.unwrap_or_else(|| {
             (
                 list.objects[t].template,

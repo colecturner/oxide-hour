@@ -1723,6 +1723,7 @@ pub fn drawable_template(list: &ObjectList, object: usize) -> usize {
     let o = &list.objects[object];
     o.modules
         .iter()
+        .rev()
         .find_map(|m| match m.state {
             ModuleState::Stealth {
                 drawable_template, ..

@@ -124,12 +124,7 @@ pub(crate) fn update_grant_stealth(
         if thing.kind_of & data.kind_of == 0 {
             continue;
         }
-        let Some(stealth_module) = (0..list.objects[other].modules.len()).find(|&m| {
-            matches!(
-                module_data(list, ctx, other, m),
-                Some(ModuleData::StealthUpdate(_))
-            )
-        }) else {
+        let Some(stealth_module) = crate::stealth::stealth_module(list, ctx, other) else {
             continue;
         };
         stealth::receive_grant(list, ctx, other, stealth_module, true, 0)?;

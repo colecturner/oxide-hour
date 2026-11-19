@@ -1123,13 +1123,7 @@ fn exit_supply_center(
     // its own stealth (a GPS scrambler's, say) should take precedence.
     let frames = d.grant_temporary_stealth_frames;
     if frames > 0 && list.objects[object].status & OBJECT_STATUS_STEALTHED != 0 {
-        let stealth = (0..list.objects[made].modules.len()).find(|&m| {
-            matches!(
-                module_data(list, ctx, made, m),
-                Some(ModuleData::StealthUpdate(_))
-            )
-        });
-        if let Some(stealth) = stealth {
+        if let Some(stealth) = crate::stealth::stealth_module(list, ctx, made) {
             let temporary = matches!(
                 list.objects[made].modules[stealth].state,
                 ModuleState::Stealth { frames_granted, .. } if frames_granted > 0
@@ -1474,7 +1468,7 @@ pub(crate) fn enslave(
                 // slave's own `StealthUpdate` true, with no frames. A slave
                 // without one takes nothing and continues.
                 if list.objects[slaver].status & OBJECT_STATUS_STEALTHED != 0 {
-                    if let Some(stealth) = stealth_module(list, ctx, slave) {
+                    if let Some(stealth) = crate::stealth::stealth_module(list, ctx, slave) {
                         crate::stealth::receive_grant(list, ctx, slave, stealth, true, 0)?;
                     }
                 }
@@ -1493,16 +1487,6 @@ pub(crate) fn enslave(
         }
     }
     Ok(())
-}
-
-/// `Object::getStealth`: the object's first `StealthUpdate` module.
-fn stealth_module(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> Option<usize> {
-    (0..list.objects[object].modules.len()).find(|&module| {
-        matches!(
-            module_data(list, ctx, object, module),
-            Some(ModuleData::StealthUpdate(_))
-        )
-    })
 }
 
 /// `SpawnBehavior::shouldTryToSpawn`.

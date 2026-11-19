@@ -1926,17 +1926,10 @@ pub fn group_get_healed(
     Ok(())
 }
 
-/// `groupIdle`'s stealth delay: `Object::getStealth` and
-/// `StealthUpdate::getStealthDelay` for the first stealth module.
+/// `groupIdle`'s stealth delay: `Object::getStealth` (the last stealth
+/// module, [`crate::stealth::stealth_of`]) and `StealthUpdate::getStealthDelay`.
 fn stealth_delay(list: &ObjectList, ctx: &NewObjectContext<'_>, object: usize) -> Option<u32> {
-    (0..list.objects[object].modules.len()).find_map(|module| {
-        match crate::upgrade::module_data(list, ctx, object, module) {
-            Some(iron_dunes_data::module::ModuleData::StealthUpdate(data)) => {
-                Some(data.stealth_delay)
-            }
-            _ => None,
-        }
-    })
+    crate::stealth::stealth_of(list, ctx, object).map(|(_, data)| data.stealth_delay)
 }
 
 /// The combat-stealth mood delay of `groupIdle` (`AIGroup.cpp:2064-2087`)

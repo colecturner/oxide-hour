@@ -873,17 +873,19 @@ fn disguised_player_is_enemy(
     source: usize,
     victim: usize,
 ) -> bool {
-    let Some((template, index)) = list.objects[victim]
-        .modules
-        .iter()
-        .find_map(|m| match m.state {
-            ModuleState::Stealth {
-                disguise_as_template,
-                disguise_as_player_index,
-                ..
-            } => Some((disguise_as_template, disguise_as_player_index)),
-            _ => None,
-        })
+    let Some((template, index)) =
+        list.objects[victim]
+            .modules
+            .iter()
+            .rev()
+            .find_map(|m| match m.state {
+                ModuleState::Stealth {
+                    disguise_as_template,
+                    disguise_as_player_index,
+                    ..
+                } => Some((disguise_as_template, disguise_as_player_index)),
+                _ => None,
+            })
     else {
         return true;
     };

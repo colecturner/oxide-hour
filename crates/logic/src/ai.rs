@@ -2970,7 +2970,7 @@ fn stealthed_and_undetected(
             return Ok(true);
         }
         if o.status & OBJECT_STATUS_DISGUISED != 0 {
-            let disguise = o.modules.iter().find_map(|m| match &m.state {
+            let disguise = o.modules.iter().rev().find_map(|m| match &m.state {
                 ModuleState::Stealth {
                     disguise_as_template,
                     disguise_as_player_index,
