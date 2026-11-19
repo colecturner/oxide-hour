@@ -94,7 +94,7 @@ use iron_dunes_tools::headless::{
     run_campaign_game, run_skirmish_game, run_skirmish_with, CampaignGame, GameSetup, InstallPaths,
     LiveFrame, ScenarioOptions, Seat, SkirmishGame, SkirmishOptions,
 };
-use iron_dunes_viewer::{player_rgb, Image, MAP_XY_FACTOR};
+use iron_dunes_viewer::{Image, MAP_XY_FACTOR};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::io;
@@ -1342,11 +1342,12 @@ fn snapshot(
         } else {
             g.height * 0.5
         };
-        let rgb = ctx
-            .players
-            .players
-            .get(who)
-            .map_or([150, 150, 150], |p| player_rgb(p.color));
+        // `getIndicatorColor`: the controlling player's colour as it is
+        // (a white civilian player stays white on the radar), else black.
+        let rgb = ctx.players.players.get(who).map_or([0, 0, 0], |p| {
+            let c = p.color;
+            [(c >> 16) as u8, (c >> 8) as u8, c as u8]
+        });
         let on_radar = radar::object_visible(list, index, frame.human, kind & always_visible != 0);
         // `Radar::addObject` takes what `Object::getRadarPriority` puts on
         // the radar; `renderObjectList` skips the fogged and shrouded, a
@@ -4032,6 +4033,10 @@ struct App {
     context_log: Vec<context::Event>,
     /// The general's window and shortcut bar (`generals.rs`).
     generals: generals::Ui,
+    /// The game's `TheTransitionHandler` (from the control bar's load),
+    /// for `ControlBarArrow`, and its 30-a-second clock.
+    transitions: Option<crate::transitions::Handler>,
+    transition_clock: Option<(Instant, f32)>,
     /// The player list (`diplomacy.rs`).
     diplomacy: diplomacy::Ui,
     /// The observer's control bar (`observer.rs`).
@@ -7250,7 +7255,11 @@ impl App {
                 Some(b) => b.portrait.as_ref(),
                 None => observed.and_then(|p| p.image.as_ref()),
             };
-            chrome.draw_right_hud(&mut frame, sw, sh, selected && !queued, portrait);
+            let overlay = match &latest.bar {
+                Some(b) => b.portrait_overlay.as_ref(),
+                None => observed.and_then(|p| p.overlay.as_ref()),
+            };
+            chrome.draw_right_hud(&mut frame, sw, sh, selected && !queued, portrait, overlay);
             let cameos = match &latest.bar {
                 Some(b) => Some(&b.upgrade_cameos),
                 None => observed.map(|p| &p.upgrade_cameos),
@@ -7279,6 +7288,18 @@ impl App {
                 .generals
                 .as_ref()
                 .is_some_and(|g| self.generals.star.update(g.rank, g.points, latest.frame));
+            // `onPlayerRankChanged` and `onPlayerSciencePurchasePointsChanged`:
+            // `setGroup("ControlBarArrow")` while the input is enabled.
+            let handler = self
+                .transitions
+                .get_or_insert_with(|| chrome.transitions.clone());
+            handler.arrow = chrome.arrow_source(sw, sh);
+            if std::mem::take(&mut self.generals.star.arrow)
+                && self.script_ui.input_enabled
+                && latest.observer.is_none()
+            {
+                handler.set_group("ControlBarArrow", false);
+            }
             // `GadgetButtonSetHiliteImage`: the button shows
             // `GeneralButtonHightlited` while the mouse is over it, and
             // `GeneralButtonPushed` while it is held.
@@ -7434,6 +7455,26 @@ impl App {
             .draw_popup(&mut frame, screen_wh[0], screen_wh[1]);
         self.script_ui
             .draw_letterbox(&mut frame, screen_wh[0], screen_wh[1]);
+        // `TheTransitionHandler`: updated with the window manager, each
+        // draw of a script's run, else 30 a second; drawn over the
+        // windows.
+        let per_draw = self.scripted();
+        if let Some(h) = self.transitions.as_mut() {
+            let steps = if per_draw {
+                1
+            } else {
+                let now = Instant::now();
+                let (at, owed) = self.transition_clock.unwrap_or((now, 0.0));
+                let owed = owed + (now - at).as_secs_f32() * 30.0;
+                let steps = owed.floor().min(4.0);
+                self.transition_clock = Some((now, (owed - steps).min(1.0)));
+                steps as usize
+            };
+            for _ in 0..steps {
+                h.update();
+            }
+            h.draw_arrows(&mut frame);
+        }
         let score_shown =
             (latest.outcome.is_some() || latest.exited) && lock(&self.shared.status).grace_done;
         if !score_shown {
@@ -9125,6 +9166,8 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         alt: false,
         context_log: Vec::new(),
         generals: generals::Ui::default(),
+        transitions: None,
+        transition_clock: None,
         diplomacy: diplomacy::Ui::default(),
         observer: observer::Ui::new(args_observe_player),
         radar_events: Vec::new(),

@@ -347,6 +347,10 @@ pub struct Bar {
     pub group: Vec<GroupEntry>,
     /// `setPortraitByObject`: the template's `SelectPortrait`.
     pub portrait: Option<ImageRef>,
+    /// `setPortraitByObject`'s `GadgetButtonDrawOverlayImage`: the
+    /// object's veterancy chevron (`calculateVeterancyOverlayForObject`)
+    /// over the portrait.
+    pub portrait_overlay: Option<ImageRef>,
     /// `setPortraitByObject`'s `UnitUpgrade1` to `5`: each upgrade cameo's
     /// `ButtonImage`, and whether the object or its player has it.
     pub upgrade_cameos: [Option<(ImageRef, bool)>; 5],
@@ -396,6 +400,8 @@ fn upgrade_cameos(
 #[derive(Debug, Clone)]
 pub struct Portrait {
     pub image: Option<ImageRef>,
+    /// The object's veterancy chevron over the portrait.
+    pub overlay: Option<ImageRef>,
     pub upgrade_cameos: [Option<(ImageRef, bool)>; 5],
 }
 
@@ -426,6 +432,7 @@ pub fn observer_portrait(
     }
     Some(Portrait {
         image: images.find(fs, &thing.select_portrait),
+        overlay: veterancy_overlay(list.objects[object].veterancy_level, images, fs),
         upgrade_cameos: upgrade_cameos(list, ctx, object, images, fs),
     })
 }
@@ -781,7 +788,10 @@ pub fn build_bar(
         }
         let availability = client_action::command_availability(list, ctx, object, b);
         let availability = switch_weapon(list, ctx, object, &[object], player, b, availability);
-        if availability == Availability::Hidden || lacks_science(ctx, player, b) {
+        if availability == Availability::Hidden
+            || lacks_science(ctx, player, b)
+            || build_hidden(list, ctx, player, b)
+        {
             continue;
         }
         let made = if GUI_COMMAND_NAMES[ctx.commands.buttons[b].command] == "EXIT_CONTAINER" {
@@ -865,9 +875,11 @@ pub fn build_bar(
         }
     }
     let portrait = images.find(fs, &ctx.things.templates[template].select_portrait);
+    let portrait_overlay = veterancy_overlay(o.veterancy_level, images, fs);
     let upgrade_cameos = upgrade_cameos(list, ctx, object, images, fs);
     Bar {
         portrait,
+        portrait_overlay,
         upgrade_cameos,
         ocl_timer: ocl,
         object: o.id,
@@ -1210,6 +1222,40 @@ fn veterancy_overlay(
     images.find(fs, name)
 }
 
+/// `getCommandAvailability`'s `COMMAND_HIDDEN` for a `UNIT_BUILD` or
+/// `DOZER_CONSTRUCT` button whose template's `getBuildable` (its
+/// `Buildable`, or a script's override) is `No`, or `Only_By_AI` for a
+/// player not a computer: the barracks' AmericaInfantryBiohazardTech is
+/// `Buildable = No`. (Retail tests it in its switch, after the gates
+/// that restrict a disabled, moving or single-use object; this hides it
+/// in their cases too.)
+fn build_hidden(list: &ObjectList, ctx: &NewObjectContext<'_>, player: usize, b: usize) -> bool {
+    let button = &ctx.commands.buttons[b];
+    if !matches!(
+        GUI_COMMAND_NAMES[button.command],
+        "UNIT_BUILD" | "DOZER_CONSTRUCT"
+    ) {
+        return false;
+    }
+    let Some(t) = button.thing_template else {
+        return false;
+    };
+    let buildable = list
+        .buildable_overrides
+        .get(&t)
+        .copied()
+        .unwrap_or(ctx.things.templates[t].buildable);
+    match iron_dunes_data::thing::BUILDABLE_STATUS_NAMES.get(usize::from(buildable)) {
+        Some(&"No") => true,
+        Some(&"Only_By_AI") => ctx
+            .players
+            .players
+            .get(player)
+            .is_none_or(|p| p.player_type != iron_dunes_logic::player::PlayerType::Computer),
+        _ => false,
+    }
+}
+
 /// `populateCommand`: a `NEED_SPECIAL_POWER_SCIENCE` button (other than a
 /// science purchase or an upgrade) whose power needs a science the player
 /// lacks is hidden, as it can never be had.
@@ -1324,7 +1370,10 @@ pub fn build_multi_bar(
         .enumerate()
         .filter_map(|(slot, b)| Some((slot, b?)))
     {
-        if ctx.commands.buttons[b].options & script_only != 0 || lacks_science(ctx, player, b) {
+        if ctx.commands.buttons[b].options & script_only != 0
+            || lacks_science(ctx, player, b)
+            || build_hidden(list, ctx, player, b)
+        {
             continue;
         }
         let mut hidden = false;
@@ -1375,9 +1424,11 @@ pub fn build_multi_bar(
         fs,
         &ctx.things.templates[list.objects[first].template].select_portrait,
     );
+    let portrait_overlay = veterancy_overlay(list.objects[first].veterancy_level, images, fs);
     let upgrade_cameos = upgrade_cameos(list, ctx, first, images, fs);
     Some(Bar {
         portrait,
+        portrait_overlay,
         upgrade_cameos,
         ocl_timer: None,
         object: list.objects[first].id,
@@ -1571,7 +1622,10 @@ pub fn draw_in(
         match image {
             Some(image) if grey => frame.image_grayscale(image, bx, by, bw, bh),
             Some(image) => frame.image(image, bx, by, bw, bh, tint),
-            None => frame.text(bx + 2.0, by + 2.0, 1.0, &fit(&button.label, 9), [0.9; 4]),
+            // `setControlCommand` sets no text on a command button (its
+            // label becomes the tooltip) and an image only from
+            // `ButtonImage`: one without shows only its border.
+            None => {}
         }
         // `W3DGadgetPushButtonImageDraw`: the overlay over the button,
         // then the clock.
@@ -2001,6 +2055,7 @@ mod tests {
             next_production_id: 2,
             group: Vec::new(),
             portrait: None,
+            portrait_overlay: None,
             upgrade_cameos: Default::default(),
             ocl_timer: None,
         }

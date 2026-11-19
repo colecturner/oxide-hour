@@ -183,6 +183,14 @@ fn load_transitions(
     let (Some(fs), Some(images)) = (fs.as_mut(), images.as_mut()) else {
         return crate::transitions::Handler::default();
     };
+    transitions_from(fs, images)
+}
+
+/// `TheTransitionHandler->load` from `fs`.
+pub(crate) fn transitions_from(
+    fs: &mut FileSystem,
+    images: &mut ImageLoader,
+) -> crate::transitions::Handler {
     let mut data = GameData::default();
     let mut bytes = Vec::new();
     let name: &[u8] = b"Data\\INI\\WindowTransitions.ini";

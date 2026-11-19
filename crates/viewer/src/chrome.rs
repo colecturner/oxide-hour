@@ -231,6 +231,10 @@ pub struct Chrome {
     /// `W3DCommandBarGenExpDraw`'s `GenExpBarBottom1`, `GenExpBar1` and
     /// `GenExpBarTop1`, with their sizes.
     gen_exp: [Option<(ImageRef, [f32; 2])>; 3],
+    /// The scheme's `GenArrow` (`ControlBar::getArrowImage`) and its size.
+    gen_arrow: Option<(ImageRef, [f32; 2])>,
+    /// `TheTransitionHandler` as loaded, for the game's own copy.
+    pub transitions: crate::transitions::Handler,
     /// The player template's `SpecialPowerShortcutWinName` layout.
     shortcuts: Option<wnd::Layout>,
     /// `Cameo_push`: `W3DGadgetPushButtonImageDraw`'s overlay on a
@@ -409,6 +413,7 @@ impl Chrome {
         ]
         .map(|key| image(value(key)));
         let power_purchase = images.find_sized(fs, value("PowerPurchaseImage").as_bytes());
+        let gen_arrow = images.find_sized(fs, value("GenArrow").as_bytes());
         let gen_exp = [&b"GenExpBarBottom1"[..], b"GenExpBar1", b"GenExpBarTop1"]
             .map(|name| images.find_sized(fs, name));
         let mut image = |name: &str| images.find(fs, name.as_bytes());
@@ -438,6 +443,8 @@ impl Chrome {
             cameo_hilited,
             exp_points,
             power_purchase,
+            gen_arrow,
+            transitions: crate::setup::transitions_from(fs, images),
             diplomacy,
             toggle_up,
             master_dy: MasterOffset::default(),
@@ -644,6 +651,17 @@ impl Chrome {
     /// top upwards. That rectangle is upside down, and `Render2DClass`'s
     /// default shader culls the reversed quad, so the top end shows only
     /// when the bar is too short for a centre piece.
+    /// What `ControlBarArrowTransition::init` reads: the arrow image and
+    /// `ButtonGeneral`'s screen rectangle.
+    pub fn arrow_source(&self, w: f32, h: f32) -> Option<crate::transitions::ArrowSource> {
+        let (image, image_size) = self.gen_arrow?;
+        Some(crate::transitions::ArrowSource {
+            image,
+            image_size,
+            button: self.rect("ButtonGeneral", w, h)?,
+        })
+    }
+
     pub fn draw_gen_exp(&self, frame: &mut HudFrame, w: f32, h: f32, progress: i32) {
         if progress <= 0 {
             return;
@@ -721,6 +739,7 @@ impl Chrome {
         h: f32,
         selected: bool,
         portrait: Option<&ImageRef>,
+        overlay: Option<&ImageRef>,
     ) {
         if !selected {
             if let (Some(image), Some([x, y, rw, rh])) =
@@ -750,8 +769,15 @@ impl Chrome {
                 frame.line([lx, y], [lx, y + rh], 1.0, c);
             }
         }
-        if let (Some(image), Some([x, y, rw, rh])) = (portrait, self.rect("CameoWindow", w, h)) {
-            frame.image(image, x, y, rw, rh, [1.0; 4]);
+        if let Some([x, y, rw, rh]) = self.rect("CameoWindow", w, h) {
+            if let Some(image) = portrait {
+                frame.image(image, x, y, rw, rh, [1.0; 4]);
+            }
+            // `W3DGadgetPushButtonImageDrawOne`: the overlay image over
+            // the whole window, after its image.
+            if let Some(image) = overlay {
+                frame.image(image, x, y, rw, rh, [1.0; 4]);
+            }
         }
     }
 

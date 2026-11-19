@@ -36,6 +36,7 @@ const SCREEN_FADE: usize = 6;
 const FULL_FADE: usize = 8;
 const MAIN_MENU_MEDIUM_SCALE_UP: usize = 10;
 const MAIN_MENU_SMALL_SCALE_DOWN: usize = 11;
+const CONTROL_BAR_ARROW: usize = 12;
 const REVERSE_SOUND: usize = 14;
 
 /// The styles whose `winHide`s outlast their group.
@@ -123,6 +124,69 @@ const TYPE_TEXT_END: i32 = 30;
 const SCREEN_FADE_END: i32 = 30;
 const FULL_FADE_END: i32 = 10;
 
+/// `CONTROLBARARROWTRANSITION_BEGIN_FADE` and `_END`.
+const ARROW_BEGIN_FADE: i32 = 16;
+const ARROW_END: i32 = 22;
+
+/// What `ControlBarArrowTransition::init` reads: the scheme's `GenArrow`
+/// (`ControlBar::getArrowImage`) with its size, and
+/// `ControlBar.wnd:ButtonGeneral`'s screen rectangle.
+#[derive(Debug, Clone)]
+pub struct ArrowSource {
+    pub image: ImageRef,
+    pub image_size: [f32; 2],
+    pub button: [f32; 4],
+}
+
+/// `ControlBarArrowTransition`'s `m_pos`, `m_incrementPos.y` and
+/// `m_size`, whole pixels as retail's `ICoord2D`s.
+#[derive(Debug, Clone)]
+struct ArrowPlace {
+    image: ImageRef,
+    pos: [i32; 2],
+    increment_y: i32,
+    size: [i32; 2],
+}
+
+impl ArrowPlace {
+    /// `init`: the arrow starts with all but 20 pixels above the screen,
+    /// centred over the button, and moves a sixteenth of the button's
+    /// height from the screen's top each frame.
+    fn new(a: &ArrowSource) -> ArrowPlace {
+        let percent = 1.0f32 / ARROW_BEGIN_FADE as f32;
+        let [x, y, w, _] = a.button.map(|v| v as i32);
+        let size = a.image_size.map(|v| v as i32);
+        ArrowPlace {
+            image: a.image,
+            pos: [(x + w / 2) - size[0] / 2, -size[1] + 20],
+            increment_y: (y as f32 * percent) as i32,
+            size,
+        }
+    }
+
+    /// `ControlBarArrowTransition::draw`: down the screen to frame 15,
+    /// then held there fading out.
+    fn draw(&self, frame: &mut HudFrame, state: i32) {
+        if state < 0 {
+            return;
+        }
+        let [x, y] = self.pos;
+        let [w, h] = self.size.map(|v| v as f32);
+        if state < ARROW_BEGIN_FADE {
+            let at = y + self.increment_y * state;
+            frame.image(&self.image, x as f32, at as f32, w, h, [1.0; 4]);
+        } else {
+            let fade = 1.0f32 / (ARROW_END - ARROW_BEGIN_FADE) as f32;
+            let alpha =
+                (((1.0 - fade * (state - ARROW_BEGIN_FADE) as f32) * 255.0) as i32).min(255);
+            let at = y + self.increment_y * (ARROW_BEGIN_FADE - 1);
+            let mut white = black(alpha);
+            white[..3].copy_from_slice(&[1.0; 3]);
+            frame.image(&self.image, x as f32, at as f32, w, h, white);
+        }
+    }
+}
+
 /// A `Transition`'s state.
 #[derive(Debug, Clone, Default)]
 struct Transition {
@@ -134,6 +198,8 @@ struct Transition {
     forward: bool,
     finished: bool,
     draw_state: i32,
+    /// `ControlBarArrowTransition`'s placing, from its `init`.
+    arrow: Option<ArrowPlace>,
     /// The last `winHide` it gave its window, and when.
     hidden: Option<bool>,
     hidden_at: u64,
@@ -150,7 +216,7 @@ impl Transition {
 
     /// `init`: the window hides (`update(START)` backwards), unless the
     /// style keeps its hands off.
-    fn init(&mut self, sounds: &mut Vec<&'static str>) {
+    fn init(&mut self, sounds: &mut Vec<&'static str>, arrow: Option<&ArrowSource>) {
         self.draw_state = -1;
         self.hidden = None;
         self.grow_hidden = None;
@@ -170,6 +236,18 @@ impl Transition {
                 self.finished = false;
                 self.forward = true;
             }
+            CONTROL_BAR_ARROW => {
+                self.forward = false;
+                self.update(0, sounds);
+                self.finished = false;
+                self.forward = true;
+                // Without the arrow image or the general's button it
+                // ends as it starts.
+                self.arrow = arrow.map(ArrowPlace::new);
+                if self.arrow.is_none() {
+                    self.finished = true;
+                }
+            }
             _ => {
                 // `ReverseSoundTransition::init`; the unported styles end
                 // as they start.
@@ -188,7 +266,13 @@ impl Transition {
         }
         if !matches!(
             self.style,
-            FLASH | BUTTON_FLASH | REVERSE_SOUND | TYPE_TEXT | SCREEN_FADE | FULL_FADE
+            FLASH
+                | BUTTON_FLASH
+                | REVERSE_SOUND
+                | TYPE_TEXT
+                | SCREEN_FADE
+                | FULL_FADE
+                | CONTROL_BAR_ARROW
         ) && !lasting(self.style)
         {
             self.finished = true;
@@ -203,6 +287,7 @@ impl Transition {
             TYPE_TEXT => self.update(TYPE_TEXT_END, sounds),
             SCREEN_FADE => self.update(SCREEN_FADE_END, sounds),
             FULL_FADE => self.update(FULL_FADE_END, sounds),
+            CONTROL_BAR_ARROW => self.update(ARROW_END, sounds),
             REVERSE_SOUND if !self.finished => self.update(self.length(), sounds),
             _ => {}
         }
@@ -237,6 +322,14 @@ impl Transition {
                 self.draw_state = frame;
             }
             FULL_FADE => self.update_full_fade(frame),
+            CONTROL_BAR_ARROW => {
+                // `ControlBarArrowTransition::update`: finished at either
+                // end, the frame always drawn.
+                if frame == 0 || frame == ARROW_END {
+                    self.finished = true;
+                }
+                self.draw_state = frame;
+            }
             REVERSE_SOUND => {
                 // `REVERSESOUNDTRANSITION_FIRESOUND` falls into `_END`.
                 if frame == 0 && !self.forward {
@@ -479,11 +572,11 @@ struct Group {
 }
 
 impl Group {
-    fn init(&mut self, sounds: &mut Vec<&'static str>) {
+    fn init(&mut self, sounds: &mut Vec<&'static str>, arrow: Option<&ArrowSource>) {
         self.frame = 0;
         self.direction = 1;
         for w in &mut self.windows {
-            w.transition.init(sounds);
+            w.transition.init(sounds, arrow);
         }
     }
 
@@ -551,6 +644,9 @@ pub struct Handler {
     /// layout, grow window, source window and its draw state (`DISABLED`
     /// for `MAINMENUSCALEUP`, `ENABLED` for `MAINMENUSMALLSCALEDOWN`).
     grow_images: Vec<(String, String, String, usize)>,
+    /// What `ControlBarArrowTransition::init` reads, when there is a
+    /// control bar.
+    pub arrow: Option<ArrowSource>,
 }
 
 impl Handler {
@@ -599,8 +695,9 @@ impl Handler {
         grow_images: &mut Vec<(String, String, String, usize)>,
         g: usize,
         sounds: &mut Vec<&'static str>,
+        arrow: Option<&ArrowSource>,
     ) {
-        groups[g].init(sounds);
+        groups[g].init(sounds, arrow);
         for w in &groups[g].windows {
             let which = match w.transition.style {
                 MAIN_MENU_SCALE_UP => crate::wnd::DISABLED,
@@ -681,7 +778,13 @@ impl Handler {
                 self.groups[c].skip(sounds);
                 self.current = found;
                 if let Some(g) = found {
-                    Self::init_group(&mut self.groups, &mut self.grow_images, g, sounds);
+                    Self::init_group(
+                        &mut self.groups,
+                        &mut self.grow_images,
+                        g,
+                        sounds,
+                        self.arrow.as_ref(),
+                    );
                 }
                 return;
             }
@@ -692,13 +795,25 @@ impl Handler {
             }
             self.pending = found;
             if let Some(g) = found {
-                Self::init_group(&mut self.groups, &mut self.grow_images, g, sounds);
+                Self::init_group(
+                    &mut self.groups,
+                    &mut self.grow_images,
+                    g,
+                    sounds,
+                    self.arrow.as_ref(),
+                );
             }
             return;
         }
         self.current = found;
         if let Some(g) = found {
-            Self::init_group(&mut self.groups, &mut self.grow_images, g, sounds);
+            Self::init_group(
+                &mut self.groups,
+                &mut self.grow_images,
+                g,
+                sounds,
+                self.arrow.as_ref(),
+            );
         }
     }
 
@@ -724,7 +839,13 @@ impl Handler {
         }
         self.current = g;
         if let Some(g) = g {
-            Self::init_group(&mut self.groups, &mut self.grow_images, g, sounds);
+            Self::init_group(
+                &mut self.groups,
+                &mut self.grow_images,
+                g,
+                sounds,
+                self.arrow.as_ref(),
+            );
             let group = &mut self.groups[g];
             group.skip(sounds);
             group.reverse();
@@ -855,6 +976,13 @@ impl Handler {
         {
             for w in &self.groups[g].windows {
                 let t = &w.transition;
+                if t.style == CONTROL_BAR_ARROW {
+                    // Drawn on the screen, not its window.
+                    if let Some(a) = &t.arrow {
+                        a.draw(frame, t.draw_state);
+                    }
+                    continue;
+                }
                 if t.style == SCREEN_FADE {
                     // `ScreenFadeTransition::draw`: the whole display,
                     // whichever window it names (`FadeWholeScreen` none);
@@ -881,6 +1009,21 @@ impl Handler {
                         self.draw_button_flash(frame, &w.transition, layout, i, r, sw, sh)
                     }
                     _ => {}
+                }
+            }
+        }
+    }
+
+    /// `draw` in a game, where the only transition is the control bar's
+    /// arrow, drawn on the screen and not in a window.
+    pub fn draw_arrows(&self, frame: &mut HudFrame) {
+        for g in [self.draw_group, self.secondary_draw_group]
+            .into_iter()
+            .flatten()
+        {
+            for w in &self.groups[g].windows {
+                if let Some(a) = &w.transition.arrow {
+                    a.draw(frame, w.transition.draw_state);
                 }
             }
         }
@@ -1211,5 +1354,57 @@ END
         let mut l = emblem_layout();
         h.apply_hides("MainMenu.wnd", &mut l);
         assert_eq!(l.state[i].hidden, None);
+    }
+
+    #[test]
+    fn the_control_bar_arrow_drops_to_the_general_button_and_fades() {
+        let groups = vec![TransitionGroup {
+            name: b"ControlBarArrow".to_vec(),
+            fire_once: true,
+            windows: vec![TransitionWindow {
+                win_name: b"ControlBar.wnd:ButtonGeneral".to_vec(),
+                style: CONTROL_BAR_ARROW,
+                frame_delay: 0,
+            }],
+        }];
+        let mut h = Handler::new(&groups);
+        // No arrow image: the transition ends as it starts.
+        h.set_group("ControlBarArrow", false);
+        assert!(h.is_finished());
+        h.update();
+        assert!(h.current.is_none());
+        let image = ImageRef {
+            texture: 1,
+            lo: [0.0; 2],
+            hi: [1.0; 2],
+        };
+        h.arrow = Some(ArrowSource {
+            image,
+            image_size: [48.0, 61.0],
+            button: [913.0, 552.0, 75.0, 37.0],
+        });
+        h.set_group("ControlBarArrow", false);
+        let t = &h.groups[0].windows[0].transition;
+        let a = t.arrow.as_ref().unwrap();
+        // Centred on the button (913 + 37 - 24), 41 pixels above the
+        // screen, 552 / 16 = 34.5 truncated a frame.
+        assert_eq!(a.pos, [926, -41]);
+        assert_eq!(a.increment_y, 34);
+        assert_eq!(t.draw_state, 0);
+        assert!(!h.is_finished());
+        for frame in 1..=22 {
+            h.update();
+            assert_eq!(h.groups[0].windows[0].transition.draw_state, frame);
+        }
+        // Fire once: finished at 22, dropped, drawn one more update as the
+        // secondary group.
+        assert!(h.current.is_none());
+        assert_eq!(h.draw_group, Some(0));
+        h.update();
+        assert_eq!(h.secondary_draw_group, Some(0));
+        h.update();
+        assert_eq!((h.draw_group, h.secondary_draw_group), (None, None));
+        let mut frame = HudFrame::new(1024.0, 768.0, false);
+        h.draw_arrows(&mut frame);
     }
 }

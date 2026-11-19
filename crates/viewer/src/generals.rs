@@ -1115,6 +1115,9 @@ pub struct StarFlash {
     last_flashed_at: i32,
     /// The rank and points last seen, to raise the change events.
     seen: Option<(i32, i32)>,
+    /// The change events' `setGroup("ControlBarArrow")`, owed: raised
+    /// when the points are not below the value last flashed at.
+    pub arrow: bool,
 }
 
 impl Default for StarFlash {
@@ -1123,6 +1126,7 @@ impl Default for StarFlash {
             flash: true,
             last_flashed_at: -1,
             seen: None,
+            arrow: false,
         }
     }
 }
@@ -1136,6 +1140,10 @@ impl StarFlash {
     /// that image now.
     pub fn update(&mut self, rank: i32, points: i32, frame: u32) -> bool {
         if self.seen.is_some_and(|seen| seen != (rank, points)) {
+            // `!(m_lastFlashedAtPointValue > points)`.
+            if self.last_flashed_at <= points {
+                self.arrow = true;
+            }
             self.flash = true;
         }
         self.seen = Some((rank, points));
