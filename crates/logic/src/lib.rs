@@ -71,6 +71,7 @@ pub mod game_logic;
 pub mod game_logic_xfer;
 pub mod heal;
 pub mod horde;
+pub mod id_lookup;
 mod leaflet;
 pub mod locomotor;
 pub mod logic_crc;

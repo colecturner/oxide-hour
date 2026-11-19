@@ -270,7 +270,7 @@ pub struct ObjectList {
     /// `m_nextObjID`.
     pub next_id: ObjectId,
     pub objects: crate::object_slots::ObjectSlots,
-    lookup: BTreeMap<ObjectId, usize>,
+    lookup: crate::id_lookup::IdLookup,
     /// The objects in the order `registerObject` lists them: the
     /// original's list is this reversed, as each joins its front.
     pub registered: Vec<usize>,
@@ -406,7 +406,7 @@ impl Default for ObjectList {
         Self {
             next_id: 1,
             objects: crate::object_slots::ObjectSlots::default(),
-            lookup: BTreeMap::new(),
+            lookup: crate::id_lookup::IdLookup::default(),
             registered: Vec::new(),
             slots_in_use: Vec::new(),
             slots_known: 0,
@@ -481,7 +481,7 @@ impl RiderIndex {
 
 impl ObjectList {
     /// The id-to-slot index, for the snapshot's fresh-load path.
-    pub(crate) fn lookup_mut(&mut self) -> &mut BTreeMap<ObjectId, usize> {
+    pub(crate) fn lookup_mut(&mut self) -> &mut crate::id_lookup::IdLookup {
         &mut self.lookup
     }
 
@@ -515,7 +515,7 @@ impl ObjectList {
 
     /// `findObjectByID`, as an index into `objects`.
     pub fn find(&self, id: ObjectId) -> Option<usize> {
-        self.lookup.get(&id).copied()
+        self.lookup.get(id)
     }
 
     /// Whether the object has not been removed, its slot staying behind
@@ -576,7 +576,7 @@ impl ObjectList {
 
     /// `removeObjectFromLookupTable`.
     pub(crate) fn remove_from_lookup(&mut self, object: usize) {
-        self.lookup.remove(&self.objects[object].id);
+        self.lookup.remove(self.objects[object].id);
     }
 
     /// The objects in the order the original's list holds them: `registered`
