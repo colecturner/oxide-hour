@@ -626,13 +626,20 @@ fn sprite_vs(
     let c = corners[corner];
     let s = sin(angle);
     let k = cos(angle);
-    let r = vec2<f32>(c.x * k - c.y * s, c.x * s + c.y * k) * size;
-    let right = select(g.right.xyz, vec3<f32>(1.0, 0.0, 0.0), ground > 0.5);
-    let up = select(g.up.xyz, vec3<f32>(0.0, 1.0, 0.0), ground > 0.5);
+    // `PointGroupClass::Update_Arrays`: a billboard's corners are its
+    // orientation table's (+-0.5 times the size); a ground-aligned one's are
+    // the point plus or minus the turned X and Y axes times the whole size,
+    // twice as wide, with the quad's UVs in its corner order (+X+Y first).
+    let ground_aligned = ground > 0.5;
+    let reach = select(1.0, 2.0, ground_aligned);
+    let r = vec2<f32>(c.x * k - c.y * s, c.x * s + c.y * k) * size * reach;
+    let right = select(g.right.xyz, vec3<f32>(1.0, 0.0, 0.0), ground_aligned);
+    let up = select(g.up.xyz, vec3<f32>(0.0, 1.0, 0.0), ground_aligned);
     let world = position + right * r.x + up * r.y;
     var out: SpriteOut;
     out.clip = g.view_proj * vec4<f32>(world, 1.0);
-    out.uv = cell.xy + vec2<f32>(c.x + 0.5, 0.5 - c.y) * cell.zw;
+    let u = select(c.x + 0.5, 0.5 - c.x, ground_aligned);
+    out.uv = cell.xy + vec2<f32>(u, 0.5 - c.y) * cell.zw;
     out.colour = colour;
     out.world = world;
     return out;

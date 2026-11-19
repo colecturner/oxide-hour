@@ -60,6 +60,11 @@ pub enum FxCause {
     /// `NeutronMissileSlowDeathBehavior::update`'s `FXList` on the ground
     /// below the missile, as the slow death activates.
     NeutronMissileActivation,
+    /// `PropagandaTowerBehavior::doScan`'s `PulseFX` (or `UpgradedPulseFX`)
+    /// on the tower, each scan. The client skips it for another player's
+    /// tower that is stealthed and undetected, or rides a stealthed,
+    /// undetected Overlord.
+    PropagandaPulse,
 }
 
 /// The sounds a logic module holds a handle to.

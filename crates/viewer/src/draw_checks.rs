@@ -683,6 +683,76 @@ pub(super) fn loaders(fs: &mut FileSystem) -> Loaders {
     }
 }
 
+/// `IRON_DUNES_SCENE_FIND=STEP` (a debug aid for picking screenshot
+/// scenes): every STEP frames, prints on stderr the busiest 400-unit
+/// squares of the map, counting dying, firing, stealthed, garrisoned,
+/// damaged and airborne objects, as `S frame x y score dying firing
+/// stealth garrison damaged air templates...`.
+fn scene_find(frame: &LiveFrame<'_, '_>) {
+    use iron_dunes_logic::death::status_bit;
+    let (list, ctx) = (&*frame.list, &*frame.ctx);
+    let firing = status_bit("IS_FIRING_WEAPON");
+    let stealthed = status_bit("STEALTHED");
+    let air = kind_bit("AIRCRAFT");
+    let dying = condition_bit("DYING");
+    let (garrisoned, damaged, really) = (
+        condition_bit("GARRISONED"),
+        condition_bit("DAMAGED"),
+        condition_bit("REALLYDAMAGED"),
+    );
+    const CELL: f32 = 400.0;
+    let mut cells: HashMap<(i32, i32), ([u32; 6], Vec<usize>)> = HashMap::new();
+    for &index in &list.registered {
+        let o = &list.objects[index];
+        if o.status & OBJECT_STATUS_DESTROYED != 0 || o.contained_by.is_some() {
+            continue;
+        }
+        let thing = &ctx.things.templates[o.template];
+        let c = iron_dunes_logic::art::model_condition(list, ctx, index).unwrap_or(0);
+        let flags = [
+            crate::animate::death_conditions(list, index) & dying != 0,
+            o.status & firing != 0,
+            o.status & stealthed != 0,
+            c & garrisoned != 0,
+            c & (damaged | really) != 0,
+            thing.kind_of & air != 0,
+        ];
+        if !flags.iter().any(|&f| f) {
+            continue;
+        }
+        let key = (
+            (o.position[0] / CELL).floor() as i32,
+            (o.position[1] / CELL).floor() as i32,
+        );
+        let e = cells.entry(key).or_default();
+        for (n, f) in e.0.iter_mut().zip(flags) {
+            *n += u32::from(f);
+        }
+        e.1.push(o.template);
+    }
+    let score = |c: &[u32; 6]| 3 * c[0] + c[1] + 2 * c[2] + 2 * c[3] + c[4] + c[5];
+    let mut ranked: Vec<_> = cells.into_iter().collect();
+    ranked.sort_by_key(|(k, (c, _))| (std::cmp::Reverse(score(c)), *k));
+    for ((x, y), (c, templates)) in ranked.into_iter().take(3) {
+        let mut names: Vec<String> = templates
+            .iter()
+            .map(|&t| String::from_utf8_lossy(&ctx.things.templates[t].name).into_owned())
+            .collect();
+        names.sort();
+        names.dedup();
+        names.truncate(8);
+        eprintln!(
+            "S {} {} {} {} {:?} {}",
+            ctx.frame,
+            (x as f32 + 0.5) * CELL,
+            (y as f32 + 0.5) * CELL,
+            score(&c),
+            c,
+            names.join(",")
+        );
+    }
+}
+
 /// `draw-check`: plays `replay` headless as the player of `slot` (the
 /// recording's local one by default) through frame `until` (its end by
 /// default), printing each object's first violation of each rule. Returns
@@ -706,8 +776,17 @@ pub(crate) fn run(
     let mut check = Checker::default();
     let mut printed = 0;
     let mut last = 0;
+    let scene_step = std::env::var("IRON_DUNES_SCENE_FIND")
+        .ok()
+        .and_then(|v| v.parse::<u32>().ok())
+        .filter(|&s| s > 0);
     let mut on_frame = |frame: &mut LiveFrame<'_, '_>| {
         last = frame.ctx.frame;
+        if let Some(step) = scene_step {
+            if frame.ctx.frame.is_multiple_of(step) {
+                scene_find(frame);
+            }
+        }
         let snap = snapshot(frame, &mut fs, &mut loaders, None, None, false);
         check.frame(frame, &snap, &loaders);
         for v in &check.failures[printed..] {

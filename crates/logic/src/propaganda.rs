@@ -112,8 +112,9 @@ pub(crate) fn update(
 /// does not scan. Otherwise its allies in range of its position (from
 /// center, in 2D), alive, on or off the map as it is and not
 /// structures, itself only if it affects itself, are the new list; those
-/// on the old list but not the new lose its effect. Its pulse effects
-/// (the upgraded one once it has the upgrade) are the client's.
+/// on the old list but not the new lose its effect. Each scan plays its
+/// pulse effect (`FXList::doFXObj`, the upgraded one once it has the
+/// upgrade) for the client.
 fn do_scan(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -131,6 +132,36 @@ fn do_scan(
             return Ok(());
         }
     }
+    // "The act of scanning is when we play our effect": the upgraded
+    // pulse once the player (or, for an object upgrade, the tower) has the
+    // upgrade. Whether a stealthed tower or Overlord hides it from the
+    // local player is the client's.
+    let upgraded = ctx
+        .upgrades
+        .find(&data.upgrade_required, ctx.name_keys)
+        .is_some_and(|u| {
+            let mask = template_mask(u);
+            if u.upgrade_type == iron_dunes_data::upgrade::UPGRADE_TYPE_OBJECT {
+                list.objects[object].upgrades_completed & mask != 0
+            } else {
+                let player = controlling_player(list, ctx, object);
+                ctx.players.players[player].upgrades_completed & mask != 0
+            }
+        });
+    let pulse = if upgraded {
+        data.upgraded_pulse_fx
+    } else {
+        data.pulse_fx
+    };
+    crate::fx_events::record_fx_obj(
+        list,
+        ctx,
+        pulse,
+        crate::fx_events::FxCause::PropagandaPulse,
+        object,
+        0,
+    );
+    let o = &list.objects[object];
     let ctx_ref: &NewObjectContext<'_> = ctx;
     let found = objects_in_range_of_position(list, o.position, data.scan_radius, |other| {
         let them = &list.objects[other];

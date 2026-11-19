@@ -52,6 +52,10 @@ End
 Upgrade Upgrade_Prop
   Type = PLAYER
 End
+FXList FX_Pulse
+End
+FXList FX_PulseUpgraded
+End
 Object Propaganda
   KindOf = STRUCTURE IMMOBILE
   Body = ActiveBody ModuleTag_Body
@@ -61,7 +65,9 @@ Object Propaganda
   Behavior = PropagandaTowerBehavior ModuleTag_Prop
     Radius = 100
     DelayBetweenUpdates = 0
+    PulseFX = FX_Pulse
     UpgradeRequired = Upgrade_Prop
+    UpgradedPulseFX = FX_PulseUpgraded
   End
   Geometry = CYLINDER
   GeometryMajorRadius = 5
@@ -307,5 +313,69 @@ fn sorted_ties_keep_reverse_discovery_order() {
             "the last discovered of an exact-distance tie is nearest"
         );
         assert_ne!(chosen, Some(list.objects[first].id));
+    });
+}
+
+type Pulse = (
+    iron_dunes_core::name_key::NameKey,
+    Option<iron_dunes_logic::object::ObjectId>,
+);
+
+/// The tower pulses of the last frame (`FxCause::PropagandaPulse`).
+fn pulses(list: &ObjectList) -> Vec<Pulse> {
+    list.fx_events
+        .iter()
+        .filter_map(|e| match e {
+            iron_dunes_logic::fx_events::FxEvent::Fx {
+                fx,
+                cause: iron_dunes_logic::fx_events::FxCause::PropagandaPulse,
+                primary,
+                ..
+            } => Some((*fx, *primary)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// `doScan` plays `PulseFX` on the tower each scan ("The act of scanning
+/// is when we play our effect"), and `UpgradedPulseFX` once its player has
+/// the upgrade (`PropagandaTowerBehavior.cpp:476-481`).
+#[test]
+fn each_scan_plays_the_pulse_and_the_upgraded_one_after_the_upgrade() {
+    with_game(|list, ctx, team| {
+        let tower = spawn(list, ctx, b"Propaganda", team, [100.0, 100.0, 0.0]);
+        partition::update(list, ctx).unwrap();
+        let id = list.objects[tower].id;
+        let plain = ctx.name_keys.name_to_key(b"FX_Pulse");
+        let upgraded = ctx.name_keys.name_to_key(b"FX_PulseUpgraded");
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            step(list, ctx);
+            seen.extend(pulses(list));
+        }
+        assert!(!seen.is_empty(), "a scan plays the pulse");
+        assert!(seen.iter().all(|&p| p == (plain, Some(id))), "{seen:?}");
+        let upgrade = ctx
+            .upgrades
+            .find(b"Upgrade_Prop", ctx.name_keys)
+            .expect("the upgrade");
+        let mask = iron_dunes_logic::upgrade::template_mask(upgrade);
+        let owner = ctx
+            .players
+            .players
+            .iter()
+            .position(|p| p.default_team == Some(team))
+            .expect("the team's player");
+        ctx.players.players[owner].upgrades_completed |= mask;
+        let mut after = Vec::new();
+        for _ in 0..3 {
+            step(list, ctx);
+            after.extend(pulses(list));
+        }
+        assert!(!after.is_empty(), "a scan plays the upgraded pulse");
+        assert!(
+            after.iter().all(|&p| p == (upgraded, Some(id))),
+            "{after:?}"
+        );
     });
 }

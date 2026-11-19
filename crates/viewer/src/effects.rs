@@ -1041,6 +1041,7 @@ impl Effects {
                 } => {}
                 FxEvent::Fx {
                     fx,
+                    cause,
                     position,
                     orientation,
                     primary,
@@ -1050,6 +1051,11 @@ impl Effects {
                         queued.push((Some(*fx), *position, None, None, None));
                         continue;
                     };
+                    if *cause == iron_dunes_logic::fx_events::FxCause::PropagandaPulse
+                        && self.propaganda_pulse_hidden(list, ctx, id)
+                    {
+                        continue;
+                    }
                     match list.find(id) {
                         Some(index) => {
                             let alive = list.objects[index].status & OBJECT_STATUS_DESTROYED == 0;
@@ -1094,6 +1100,30 @@ impl Effects {
                 _ => {}
             }
         }
+    }
+
+    /// `PropagandaTowerBehavior::doScan`'s `doFX`: another player's tower
+    /// plays no pulse while it, or the Overlord it rides, is stealthed and
+    /// undetected ("so they don't give up their position").
+    fn propaganda_pulse_hidden(
+        &self,
+        list: &ObjectList,
+        ctx: &NewObjectContext<'_>,
+        tower: ObjectId,
+    ) -> bool {
+        let Some(index) = list.find(tower) else {
+            return false;
+        };
+        let o = &list.objects[index];
+        if self.local_player == Some(owner(ctx, o)) {
+            return false;
+        }
+        let hidden = |status: u128| {
+            status & OBJECT_STATUS_STEALTHED != 0 && status & OBJECT_STATUS_DETECTED == 0
+        };
+        o.contained_by
+            .is_some_and(|c| hidden(list.objects[c].status))
+            || hidden(o.status)
     }
 
     /// One logic frame: plays what it calls for, then steps the particles.
