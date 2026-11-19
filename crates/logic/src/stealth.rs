@@ -644,37 +644,41 @@ pub(crate) fn update_detector(
     } else {
         o.vision_range
     };
-    let [x, y, _] = o.position;
     let mine = controlling_player(list, ctx, object);
     let mut found_someone = false;
-    let slots: Vec<usize> = list.slots().collect();
-    for other in slots {
-        if !list.partition.data.get(other).is_some_and(Option::is_some) {
-            continue;
-        }
+    // `iterateObjectsInRange(self, range, FROM_CENTER_2D)` searches the
+    // partition's cells, so an object registered again this frame (a
+    // hijacker whose vehicle has just died) is not found until the
+    // partition's next update has put it in them.
+    let off_map = o.off_map;
+    let found = crate::partition::objects_in_range(
+        list,
+        object,
+        range,
+        crate::partition::DistanceCalc::Center2d,
+        |other| {
+            let them = &list.objects[other];
+            let stealthy = them.status & OBJECT_STATUS_STEALTHED != 0
+                || (is_garrisonable(list, ctx, other)
+                    && list.riders_of(other).into_iter().any(|r| {
+                        kind_of!(
+                            &ctx.things.templates[list.objects[r].template],
+                            "STEALTH_GARRISON"
+                        )
+                    }));
+            if !stealthy || relationship(list, ctx, object, other) == Relationship::Allies {
+                return Ok(false);
+            }
+            let kind_of = ctx.things.templates[them.template].kind_of;
+            Ok(
+                kind_of & data.extra_detect_kind_of == data.extra_detect_kind_of
+                    && kind_of & data.extra_detect_kind_of_not == 0
+                    && them.off_map == off_map,
+            )
+        },
+    )?;
+    for other in found {
         let them = &list.objects[other];
-        let [ox, oy, _] = them.position;
-        if (ox - x) * (ox - x) + (oy - y) * (oy - y) > range * range {
-            continue;
-        }
-        let stealthy = them.status & OBJECT_STATUS_STEALTHED != 0
-            || (is_garrisonable(list, ctx, other)
-                && list.riders_of(other).into_iter().any(|r| {
-                    kind_of!(
-                        &ctx.things.templates[list.objects[r].template],
-                        "STEALTH_GARRISON"
-                    )
-                }));
-        if !stealthy || relationship(list, ctx, object, other) == Relationship::Allies {
-            continue;
-        }
-        let kind_of = ctx.things.templates[them.template].kind_of;
-        if kind_of & data.extra_detect_kind_of != data.extra_detect_kind_of
-            || kind_of & data.extra_detect_kind_of_not != 0
-            || them.off_map != list.objects[object].off_map
-        {
-            continue;
-        }
         if them.effectively_dead {
             continue;
         }
