@@ -63,12 +63,12 @@ const DELTA: [[i32; 2]; 8] = [
 /// search they cannot change, since it moves no unit and marks no cell's
 /// units, and the examined cells and the lines to the goal ask of the same
 /// cells many times over. A new generation starts with each search's open
-/// list. Derived data, so two pathfinders compare equal whatever it holds.
+/// list; each ground cell holds its answer and the generation it was given
+/// in ([`super::MovementSlot`]), beside what the search reads of the cell
+/// anyway. Derived data, so two pathfinders compare equal whatever it holds.
 #[derive(Clone, Default)]
 pub struct MovementMemo {
     generation: u32,
-    stamps: Vec<u32>,
-    answers: Vec<(bool, Movement)>,
 }
 
 impl PartialEq for MovementMemo {
@@ -84,19 +84,21 @@ impl std::fmt::Debug for MovementMemo {
 }
 
 impl MovementMemo {
-    /// Forget the last search's answers.
-    fn next_search(&mut self) {
+    /// Forget the last search's answers: true when the generations ran
+    /// out and the cells' stamps must be cleared.
+    fn next_search(&mut self) -> bool {
         self.generation = self.generation.wrapping_add(1);
         if self.generation == 0 {
-            self.stamps.fill(0);
             self.generation = 1;
+            return true;
         }
+        false
     }
 }
 
 /// `TCheckMovementInfo`'s output.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
-struct Movement {
+pub(crate) struct Movement {
     ally_fixed_count: i32,
     enemy_fixed: bool,
     ally_moving: bool,
@@ -200,6 +202,20 @@ impl Pathfinder {
         [(at / column) as i32, (at % column) as i32]
     }
 
+    /// [`Self::xy`] of a cell the caller found at `known` (by
+    /// [`Self::on`]), without dividing its index back: the place itself,
+    /// unless the cell is the start's alias.
+    #[inline]
+    fn xy_at(&self, at: usize, known: [i32; 2]) -> [i32; 2] {
+        if let Some((alias, xy)) = self.start_alias {
+            if alias == at {
+                return xy;
+            }
+        }
+        debug_assert_eq!(known, self.xy(at), "a cell's known place");
+        known
+    }
+
     /// The index of a cell on the map.
     fn index(&self, x: i32, y: i32) -> Option<usize> {
         self.cell(x, y).map(|_| self.at(x, y))
@@ -219,7 +235,12 @@ impl Pathfinder {
     }
 
     fn allocate(&mut self, at: usize) -> bool {
-        let [x, y] = self.xy(at);
+        let xy = self.xy(at);
+        self.allocate_xy(at, xy)
+    }
+
+    /// [`Self::allocate`] of a cell whose [`Self::xy`] is `xy`.
+    fn allocate_xy(&mut self, at: usize, [x, y]: [i32; 2]) -> bool {
         self.allocate_info_on(self.layer_of(at), x, y)
     }
 
@@ -335,7 +356,11 @@ impl Pathfinder {
 
     /// A search's open list of just `at`.
     fn open_with(&mut self, at: usize) {
-        self.movement_memo.next_search();
+        if self.movement_memo.next_search() {
+            for cell in &mut self.cells {
+                cell.movement.stamp = 0;
+            }
+        }
         self.open_runs.clear();
         self.open_list = Some(at);
         let cost = self.info(at).total_cost;
@@ -425,13 +450,7 @@ impl Pathfinder {
     /// `costToGoal`: ten a cell along the longer axis, five along the
     /// shorter.
     fn cost_to_goal(&self, at: usize, goal: usize) -> u32 {
-        let ([x, y], [gx, gy]) = (self.xy(at), self.xy(goal));
-        let (dx, dy) = ((x - gx).unsigned_abs(), (y - gy).unsigned_abs());
-        if dx > dy {
-            COST_ORTHOGONAL * dx + (COST_ORTHOGONAL * dy) / 2
-        } else {
-            COST_ORTHOGONAL * dy + (COST_ORTHOGONAL * dx) / 2
-        }
+        cost_to_goal_xy(self.xy(at), self.xy(goal))
     }
 
     /// `costToHierGoal`: ten a cell in a straight line, rounded.
@@ -446,7 +465,20 @@ impl Pathfinder {
     /// into a pinched cell, and more for each turn from the parent's own
     /// step.
     fn cost_so_far(&self, at: usize, parent: usize) -> u32 {
-        let ([x, y], [px, py]) = (self.xy(at), self.xy(parent));
+        let prev = self.info(parent).path_parent.get().map(|p| self.xy(p));
+        self.cost_so_far_xy(at, self.xy(at), parent, self.xy(parent), prev)
+    }
+
+    /// [`Self::cost_so_far`] with the [`Self::xy`] of the cell, of its
+    /// parent and of the parent's own parent (if it has one) known.
+    fn cost_so_far_xy(
+        &self,
+        at: usize,
+        [x, y]: [i32; 2],
+        parent: usize,
+        [px, py]: [i32; 2],
+        prev: Option<[i32; 2]>,
+    ) -> u32 {
         let prev_dir = [px - x, py - y];
         let parent_cost = u32::from(self.info(parent).cost_so_far);
         let mut cost = if prev_dir[0] == 0 || prev_dir[1] == 0 {
@@ -458,8 +490,7 @@ impl Pathfinder {
             cost += COST_DIAGONAL;
         }
         let mut turns = 0;
-        if let Some(prev) = self.info(parent).path_parent.get() {
-            let [qx, qy] = self.xy(prev);
+        if let Some([qx, qy]) = prev {
             let dir = [qx - px, qy - py];
             if dir != prev_dir {
                 let dot = dir[0] * prev_dir[0] + dir[1] * prev_dir[1];
@@ -478,6 +509,18 @@ impl Pathfinder {
     /// `setParentCell` and `setParentCellHierarchical`.
     fn set_parent(&mut self, at: usize, parent: usize) {
         self.info_mut(at).path_parent = Link::to(parent);
+    }
+}
+
+/// `costToGoal` between two cells' places: ten a cell along the longer
+/// axis, five along the shorter.
+#[inline]
+fn cost_to_goal_xy([x, y]: [i32; 2], [gx, gy]: [i32; 2]) -> u32 {
+    let (dx, dy) = ((x - gx).unsigned_abs(), (y - gy).unsigned_abs());
+    if dx > dy {
+        COST_ORTHOGONAL * dx + (COST_ORTHOGONAL * dy) / 2
+    } else {
+        COST_ORTHOGONAL * dy + (COST_ORTHOGONAL * dx) / 2
     }
 }
 
@@ -616,9 +659,10 @@ fn search_check_for_movement(
         (LAYER_GROUND, Some(at)) if list.pathfinder.movement_memo.generation != 0 => at,
         _ => return check_for_movement(list, ctx, s, layer, cell, false, out),
     };
-    let memo = &list.pathfinder.movement_memo;
-    if memo.stamps.get(at) == Some(&memo.generation) {
-        let (passes, movement) = memo.answers[at];
+    let generation = list.pathfinder.movement_memo.generation;
+    let slot = list.pathfinder.cells[at].movement;
+    if slot.stamp == generation {
+        let (passes, movement) = (slot.passes, slot.movement);
         #[cfg(debug_assertions)]
         {
             let mut fresh = Movement::default();
@@ -633,15 +677,11 @@ fn search_check_for_movement(
         return passes;
     }
     let passes = check_for_movement(list, ctx, s, layer, cell, false, out);
-    if list.pathfinder.movement_memo.stamps.len() <= at {
-        let cells = list.pathfinder.cells.len().max(at + 1);
-        let memo = &mut list.pathfinder.movement_memo;
-        memo.stamps.resize(cells, 0);
-        memo.answers.resize(cells, (false, Movement::default()));
-    }
-    let memo = &mut list.pathfinder.movement_memo;
-    memo.stamps[at] = memo.generation;
-    memo.answers[at] = (passes, *out);
+    list.pathfinder.cells[at].movement = super::MovementSlot {
+        stamp: generation,
+        passes,
+        movement: *out,
+    };
     passes
 }
 
@@ -1191,6 +1231,10 @@ struct LineWalk {
     passes: i32,
     from: Option<[i32; 2]>,
     step: LineStep,
+    /// The search handles [`Pathfinder::on`] gave the last place returned
+    /// and the one before it (on the walk's layer).
+    cell: usize,
+    prev_cell: Option<usize>,
 }
 
 impl LineWalk {
@@ -1225,7 +1269,16 @@ impl LineWalk {
             passes: numpixels + 1,
             from: None,
             step: LineStep::Top,
+            cell: 0,
+            prev_cell: None,
         }
+    }
+
+    /// The place found at `cell` is the next returned.
+    fn found(&mut self, cell: usize) -> Option<(Option<[i32; 2]>, [i32; 2])> {
+        self.prev_cell = self.from.map(|_| self.cell);
+        self.cell = cell;
+        Some((self.from, self.at))
     }
 
     /// The next place on `layer`, and the one before it.
@@ -1238,12 +1291,12 @@ impl LineWalk {
                         continue;
                     }
                     let [x, y] = self.at;
-                    if pathfinder.on(layer, x, y).is_none() {
+                    let Some(cell) = pathfinder.on(layer, x, y) else {
                         self.step = LineStep::Done;
                         continue;
-                    }
+                    };
                     self.step = LineStep::First;
-                    return Some((self.from, self.at));
+                    return self.found(cell);
                 }
                 LineStep::First => {
                     self.step = LineStep::Last;
@@ -1253,11 +1306,11 @@ impl LineWalk {
                         self.from = Some(self.at);
                         self.at = [self.at[0] + self.inc1[0], self.at[1] + self.inc1[1]];
                         let [x, y] = self.at;
-                        if pathfinder.on(layer, x, y).is_none() {
+                        let Some(cell) = pathfinder.on(layer, x, y) else {
                             self.step = LineStep::Done;
                             continue;
-                        }
-                        return Some((self.from, self.at));
+                        };
+                        return self.found(cell);
                     }
                 }
                 LineStep::Last => {
@@ -2951,7 +3004,10 @@ fn examine_neighboring_cells(
         // callback would, the search's lists changing as it goes.
         let mut line = LineWalk::new(from, to);
         while let Some((prev, cell)) = line.next(&list.pathfinder, LAYER_GROUND) {
-            if examine_cell_on_line(list, ctx, s, parent_layer, prev, cell, goal) != 0 {
+            // The walk's handles are the parent layer's when that is the
+            // ground's.
+            let known = (parent_layer == LAYER_GROUND).then_some((line.prev_cell, line.cell));
+            if examine_cell_on_line(list, ctx, s, parent_layer, prev, cell, to, known) != 0 {
                 break;
             }
         }
@@ -2960,6 +3016,13 @@ fn examine_neighboring_cells(
     let mut neighbor_flags = [false; 8];
     const ADJACENT: [usize; 5] = [0, 1, 2, 3, 0];
     let [px, py] = list.pathfinder.xy(parent);
+    // What `costSoFar` and `costToGoal` read of the parent and the goal,
+    // which the neighbors do not change.
+    let parent_prev = {
+        let pf = &list.pathfinder;
+        pf.info(parent).path_parent.get().map(|p| pf.xy(p))
+    };
+    let goal_xy = goal.map(|goal| list.pathfinder.xy(goal));
     for (i, delta) in DELTA.iter().enumerate() {
         neighbor_flags[i] = false;
         let coord = [px + delta[0], py + delta[1]];
@@ -3028,13 +3091,14 @@ fn examine_neighboring_cells(
         if movement_valid && !pf.c(new).pinched {
             pf.is_tunneling = false;
         }
+        let new_xy = pf.xy_at(new, coord);
         if pf.c(new).info.is_none() {
-            if !pf.allocate(new) {
+            if !pf.allocate_xy(new, new_xy) {
                 return Ok(cell_count);
             }
             cell_count += 1;
         }
-        let mut new_cost = pf.cost_so_far(new, parent);
+        let mut new_cost = pf.cost_so_far_xy(new, new_xy, parent, [px, py], parent_prev);
         if info.ally_moving && dx < 10 && dy < 10 {
             new_cost += 3 * COST_DIAGONAL;
         }
@@ -3060,11 +3124,10 @@ fn examine_neighboring_cells(
             }
             new_cost += 3 * COST_DIAGONAL;
         }
-        let mut cost_remaining = goal.map_or(0, |goal| pf.cost_to_goal(new, goal));
-        if let (Some(goal), true) = (goal, attack_distance != 0) {
+        let mut cost_remaining = goal_xy.map_or(0, |goal_xy| cost_to_goal_xy(new_xy, goal_xy));
+        if let (Some([gx, gy]), true) = (goal_xy, attack_distance != 0) {
             // Near enough to shoot costs nothing more, and an ally's goal
             // is worth going around.
-            let [gx, gy] = pf.xy(goal);
             let (dx, dy) = (coord[0] - gx, coord[1] - gy);
             let cost = (COST_ORTHOGONAL as f32 * ((dx * dx + dy * dy) as f32).sqrt()) as i32;
             cost_remaining = (cost - attack_distance / 2).max(0) as u32;
@@ -3108,6 +3171,7 @@ fn examine_neighboring_cells(
 /// the goal, after the first, is opened as a step from the one before
 /// it (at half a step's cost) if the unit can stand and pass there; a
 /// cell already on a list keeps a cheaper way. Non-zero stops the line.
+#[allow(clippy::too_many_arguments)]
 fn examine_cell_on_line(
     list: &mut ObjectList,
     ctx: &NewObjectContext<'_>,
@@ -3115,7 +3179,8 @@ fn examine_cell_on_line(
     layer: u8,
     from: Option<[i32; 2]>,
     to: [i32; 2],
-    goal: usize,
+    goal_xy: [i32; 2],
+    known: Option<(Option<usize>, usize)>,
 ) -> i32 {
     if list.pathfinder.is_tunneling {
         return 1;
@@ -3125,7 +3190,13 @@ fn examine_cell_on_line(
     };
     let pf = &list.pathfinder;
     let on = |c: [i32; 2]| pf.on(layer, c[0], c[1]).expect("a cell on the line");
-    let (from, at) = (on(from), on(to));
+    let (from, at) = match known {
+        Some((Some(prev), at)) => {
+            debug_assert_eq!((prev, at), (on(from), on(to)), "the walk's cells");
+            (prev, at)
+        }
+        _ => (on(from), on(to)),
+    };
     if !valid_movement_cell(pf.c(at), pf.ignore_obstacle, s.crusher, s.surfaces) {
         return 1;
     }
@@ -3152,11 +3223,12 @@ fn examine_cell_on_line(
     if pf.c(at).kind == CellType::Cliff || info.ally_fixed_count != 0 {
         return 1;
     }
-    if !pf.allocate(at) {
+    let at_xy = pf.xy_at(at, to);
+    if !pf.allocate_xy(at, at_xy) {
         return 1;
     }
     pf.info_mut(at).blocked_by_ally = false;
-    let cost_remaining = pf.cost_to_goal(at, goal);
+    let cost_remaining = cost_to_goal_xy(at_xy, goal_xy);
     if on_list && u32::from(pf.info(at).cost_so_far) <= new_cost {
         return 0;
     }
@@ -4201,7 +4273,16 @@ End
                 center: true,
                 infantry: is_infantry(list, ctx, object),
             };
-            let ret = examine_cell_on_line(list, ctx, &s, LAYER_GROUND, Some([2, 5]), [3, 5], goal);
+            let ret = examine_cell_on_line(
+                list,
+                ctx,
+                &s,
+                LAYER_GROUND,
+                Some([2, 5]),
+                [3, 5],
+                [10, 5],
+                None,
+            );
             assert_eq!(ret, 0);
             let pf = &list.pathfinder;
             // 65530 + 5 for the half step, then 70 to the goal.

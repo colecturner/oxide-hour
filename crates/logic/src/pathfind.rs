@@ -175,6 +175,33 @@ pub struct PathfindCell {
     pub connect_layer: u8,
     /// The cell's info, from the pool.
     pub info: Option<CellInfo>,
+    /// A search's `checkForMovement` answer for the cell (ground cells
+    /// only; see [`search::MovementMemo`]).
+    pub(crate) movement: MovementSlot,
+}
+
+/// A ground cell's remembered `checkForMovement` answer and the search
+/// generation it was given in (0 for none). Derived data of one search:
+/// never saved, and two cells compare equal whatever it holds.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct MovementSlot {
+    pub(crate) stamp: u32,
+    pub(crate) passes: bool,
+    pub(crate) movement: search::Movement,
+}
+
+impl PartialEq for MovementSlot {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for MovementSlot {}
+
+impl std::fmt::Debug for MovementSlot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("MovementSlot")
+    }
 }
 
 impl PathfindCell {
@@ -1967,5 +1994,12 @@ mod link_tests {
             assert_eq!(loaded, link);
         }
         assert_eq!(std::mem::size_of::<Link>(), 4);
+    }
+
+    /// A cell keeps its search's movement answer in 64 bytes, so a
+    /// search reads both from the same place.
+    #[test]
+    fn a_cell_and_its_movement_answer_take_64_bytes() {
+        assert_eq!(std::mem::size_of::<super::PathfindCell>(), 64);
     }
 }

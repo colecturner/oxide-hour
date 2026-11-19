@@ -332,6 +332,7 @@ sx_struct!(PathfindCell {
     zone,
     connect_layer,
     info,
+    movement,
 });
 
 sx_struct!(ZoneBlock {
@@ -404,6 +405,16 @@ impl Sx for crate::pathfind::OpenRuns {
     }
 }
 impl Blank for crate::pathfind::OpenRuns {
+    fn blank() -> Self {
+        Self::default()
+    }
+}
+impl Sx for crate::pathfind::MovementSlot {
+    fn sx(&mut self, _: &mut dyn Xfer) -> io::Result<()> {
+        Ok(())
+    }
+}
+impl Blank for crate::pathfind::MovementSlot {
     fn blank() -> Self {
         Self::default()
     }
