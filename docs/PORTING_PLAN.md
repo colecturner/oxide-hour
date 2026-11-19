@@ -51,7 +51,7 @@ a retail oracle.
 | 4 — largely done | Movement, pathfinding, combat, economy, construction, upgrades and powers (skirmishes of up to eight players run to victory; every 1.04 corpus replay matches retail to its end) | One complete faction can finish a skirmish with reference scenario outcomes |
 | 5 — in progress | All factions, scripts, AI, campaigns, General's Challenge, UI and audio/video (all factions and the skirmish AI are in; campaign and General's Challenge missions play; the UI and effects are being checked against retail screenshots) | Scenario matrix and visual/event comparisons cover the original game modes |
 | 6 — in progress | Saves, replays, LAN/network behavior and original mod formats (replays done; saves load and save in retail's layout; LAN stages 1-8 done: the mesh opt-in, the ack bitmap not pursued, drawing at the display rate, stage 7 (the mesh) opt-in; the ShockWave mod plays) | Corpus round trips and deterministic replay checks; stock peer interoperability tested separately |
-| 7 — started | Packaging, performance and platform support (single-file Linux and Windows packages from `tools/package.sh`, versioned and reproducible; asset-free `--no-pack` programs find an owned install; the Windows package passes its checks under Wine) | Owned-install discovery, no bundled proprietary assets, reproducible builds and regression suite |
+| 7 — started | Packaging, performance and platform support (single-file Linux and Windows packages from `tools/package.sh`, versioned and reproducible; asset-free `--no-pack` programs find an owned install; the bare program plays, a missing install is explained and a crash writes a report; the Windows package passes its checks under Wine) | Owned-install discovery, no bundled proprietary assets, reproducible builds and regression suite |
 
 Stages may overlap, but a visible demo is not evidence of simulation parity.
 The work is going headless first: Stage 3 comes before the rendering half
@@ -1017,6 +1017,32 @@ keeps matching). The map's scorch objects now lay their marks, and the LAN
 soak accepts a game that ended in an agreed victory. COMPATIBILITY notes
 463-465 record the departures. Gate: 3,376 release tests, 160 replays in the
 sweep, 0 corpus mismatches.
+
+The 2026-11-18 batch (c114) was a client and release batch. A 32-scene retail
+screenshot survey (22 stock, 10 ShockWave; SSIM with the HUD masked) scored
+most scenes at or above 0.92. Infantry are now lit by the global lights
+scaled by InfantryLight<time>Scale (note 469), and snow and rain fall on maps
+whose map.ini enables weather (note 470). The two ShockWave scenes far below
+the rest (wy3 0.278, wb4 0.260) were the screenshot harness's start camera:
+with the oracle's logged pivot the eye stands MaxCameraHeight above it, and
+they now score 0.953 and 0.904 (note 474). A 20-screen shell survey scored
+most screens 0.98-0.996 and led to the main-menu transitions, Skirmish.ini,
+the options detail combo, the score screen and the load screens (notes
+471-473). The first run is now the game: the bare program plays, a missing
+install says where it looked, a panic writes a crash report, and
+docs/TESTING.md is the playtester checklist (note 475). A deleted object's
+slot gives its modules and debris back to the allocator, which cut a
+ShockWave 20,000-frame logic run's peak memory from 1,476 to 896 MB without
+changing any CRC. The long client soak ran a stock 8-player observer game for
+66.7 game-minutes (119,991 frames) with no panic and memory levelling at
+about 870 MB, and six skirmishes saved, loaded and exited back to the main
+menu without build-up. ShockWave memory growth remains: dead object slots are
+never reused (458,623 slots at frame 20,000 with 1,952 live, 1,008 bytes
+each), and a ShockWave observer game grew to 6 GB in 35 minutes before the
+fix; slot reuse or boxing the cold fields is being worked on and needs a
+parity sweep. Still open from the survey: big additive explosion cores are
+dimmer than retail's, white sticks at a building under construction (n2) and
+the Scorpion's muzzle flash orientation (m3).
 
 ## Dependency replacement inventory
 

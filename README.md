@@ -50,7 +50,9 @@ Hour installation you own.
   "not ported" error rather than guessing.
 - **Client:** `iron-dunes-viewer` watches replays in 2D and 3D (W3D models,
   particles, shroud and audio), plays skirmishes and campaign missions, and
-  draws the shell menus.
+  draws the shell menus. Started with no arguments it plays the game, and it
+  writes a crash report if it panics; [docs/TESTING.md](docs/TESTING.md) is
+  the playtester checklist.
 - **Networking:** the `iron-dunes-net` crate ports retail's LAN stack, with
   lockstep and CRC checks.
 
