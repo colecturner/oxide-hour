@@ -12662,8 +12662,8 @@ markers draw retail's models.
      - Who may send it: the client sends it only when
        `iron_dunes_tools::kaiju::kaiju_armed` allows. That is a skirmish, or a
        LAN game whose shared capabilities (the host's `MSG_GAME_START`
-       announcement, ANDed with our own) include `CAP_KAIJU` (bit 4, content
-       version 1). A retail peer advertises no capabilities, so its presence
+       announcement, ANDed with our own) include `CAP_KAIJU` (bit 5, content
+       version 2). A retail peer advertises no capabilities, so its presence
        turns the summon off for the whole game. Campaigns, the General's
        Challenge and replays never offer it.
      - What the logic does: it gives each human player one unit per game. The
@@ -12812,6 +12812,58 @@ markers draw retail's models.
        All 10 1.04 corpus replays are unchanged.
      - Not done: a sustained (multi-pulse) breath, and an emergence animation
        (`IDTectonyx_EMER.w3d`, the inactive mechanism, dirt and rubble FX).
+
+     Stage 3 (forkKAIJU4, a4d2d1fd): sustained breath, emergence, combat fixes. Port-only,
+     with no retail counterpart; the corpus is unchanged.
+     - Content version 2: the stats changed again (breath, stomp, turn rate, new weapons and
+       objects), so `CAP_KAIJU` moved from bit 4 (content version 1, c123) to bit 5. Bit 4
+       stays unused, so a build with version 1 content never plays a game with version 2.
+     - Combat bug fixed: with Rangers near the tanks, the Tectonyx killed its ordered target,
+       then stood idle while the tanks shot it. `chooseBestWeaponForTarget` picked the stomp
+       (range 40) for the nearest enemy, a Ranger about 130 away, because the stomp was
+       PreferredAgainst INFANTRY and won the primary-slot tie (both weapons come to 300 or
+       more on HumanArmor), and an acquired target is not closed on. The breath is now
+       PRIMARY and PreferredAgainst VEHICLE; the stomp is SECONDARY, preferred against
+       nothing, at 150 CRUSH. Not a bug: a Crusader's shell does 18 (60 ARMOR_PIERCING at
+       30% against 12000 HP).
+     - Sustained breath (retail mechanisms only): `ClipSize 3`, `DelayBetweenShots 1000`,
+       `ClipReloadTime 5700`, `PreAttackDelay 800` `PER_CLIP`, 200 PARTICLE_BEAM per pulse.
+       Three stages, each a laser from MouthFX01 with its own beam object and
+       LifetimeUpdate 1000 ms: pulse (inner 3, outer 8), surge (1.6x) and finale (2.5x).
+       They chain through `WeaponTemplate::processHistoricDamage`: the breath's bonus
+       (count 2, 1.5 s, radius 80) fires the surge on pulse 2, the surge's fires a relay
+       (no laser, no projectile, WeaponSpeed 170, so its damage arrives through
+       `fireWeaponTemplate`'s delayed damage), the relay's fires the finale, and the
+       finale's fires the mini nuke. A bonus weapon must be defined before the weapon that
+       uses it, as the bonus is looked up by name. The shell now flies at 170 (was 220).
+       Relative to the first pulse at frame F: pulses at F, F+30, F+60; surge from F+30;
+       finale from F+60; the shell leaves at F+60 and its field appears by F+95. The relay
+       and shell take distance/170 each, so the finale and boom shift with range. Cycle
+       about 8.5 s; damage 3 x 200 + 50, plus the nuke's 500/150. No PunchThroughScalar.
+     - Draw: every ConditionState started as a copy of the default one, including its
+       `WaitForStateToFinishIfPossible = TRANS_Breath` (`parseConditionState`), so CHGA
+       waited behind ATKA and ATKA restarted on each pulse. Every non-default state now
+       waits for `TRANS_None`, a key no state has. A new ATTACKING state (IDLA) stops
+       ATTACKING+RELOADING best matching the `MOVING ATTACKING` alias, which played the
+       walk on the spot, and more specific aliases were added. TurnRate 40 to 90, since
+       retail sets BETWEEN_FIRING_SHOTS while the weapon aims. If the target dies mid-clip,
+       the next pulse restarts ATKA, as the retail state logic does. `_CHGA` is 25 frames
+       and `_ATKA` 111; `_EMER` is new (91 frames) and added to the built-in VFS.
+     - Emergence: on summon the unit gets `DISABLED_HELD` for `kaiju::EMERGE_FRAMES = 91`
+       (`setDisabledUntil`, which ends by itself), `OBJECT_STATUS_UNSELECTABLE |
+       OBJECT_STATUS_MASKED` (as `Object::onContainedBy` gives an enclosed rider) and
+       USER_1, which plays EMER once. `kaiju::update` runs after the command list, only in
+       games that asked for the content, reads only saved object state, and clears these
+       when the hold ends. Effects are retail's, by name, with no RNG: FX_ArtilleryBarrage
+       (dirt, debris, SUBTLE shake), FX_AmericaWarFactoryDeathStart (NORMAL shake),
+       FX_DamRubble (sound), and seven more barrage bursts at fixed offsets on rise frames
+       8-62. FX_StructureCollapse* and the summon's FX_DaisyCutterExplode are dropped.
+     - Tests: `a_tectonyx_keeps_fighting_with_rangers_beside_the_tanks` (at least 9 pulses
+       in 30 s, 3 before), `an_idle_tectonyx_acquires_a_crusader_and_takes_its_fire`,
+       `a_tectonyx_comes_up_out_of_the_ground_before_it_can_act` (held, masked and USER_1
+       for exactly 91 frames, unhurt; a nearby Crusader is hurt only afterwards), and
+       snapshot tests at summon+40 and mid-breath. The vfs_builtin split check compares
+       within 1e-5. All 10 1.04 corpus replays are unchanged.
 
 505. A parachute puts its bones in the world in `Thing::convertBonePosToWorldPos`'s summation order.
      Patch: forkSW44b.patch (7e6f046a).
