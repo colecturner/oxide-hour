@@ -31,6 +31,9 @@ const BUTTON_FLASH: usize = 1;
 const WIN_FADE: usize = 2;
 const WIN_SCALE_UP: usize = 3;
 const MAIN_MENU_SCALE_UP: usize = 4;
+const TYPE_TEXT: usize = 5;
+const SCREEN_FADE: usize = 6;
+const FULL_FADE: usize = 8;
 const MAIN_MENU_MEDIUM_SCALE_UP: usize = 10;
 const MAIN_MENU_SMALL_SCALE_DOWN: usize = 11;
 const REVERSE_SOUND: usize = 14;
@@ -114,10 +117,20 @@ const FRAME_LENGTHS: [i32; 15] = [
     2,           // REVERSESOUND
 ];
 
+/// `TEXTTYPETRANSITION_END`, `SCREENFADETRANSITION_END`,
+/// `FULLFADETRANSITION_END`.
+const TYPE_TEXT_END: i32 = 30;
+const SCREEN_FADE_END: i32 = 30;
+const FULL_FADE_END: i32 = 10;
+
 /// A `Transition`'s state.
 #[derive(Debug, Clone, Default)]
 struct Transition {
     style: usize,
+    /// `TextTypeTransition::init`'s `m_frameLength`, the text's length up
+    /// to `TEXTTYPETRANSITION_END`, once its window is known
+    /// ([`Handler::prime`]).
+    frame_length: Option<i32>,
     forward: bool,
     finished: bool,
     draw_state: i32,
@@ -131,7 +144,8 @@ struct Transition {
 
 impl Transition {
     fn length(&self) -> i32 {
-        FRAME_LENGTHS.get(self.style).copied().unwrap_or(0)
+        self.frame_length
+            .unwrap_or_else(|| FRAME_LENGTHS.get(self.style).copied().unwrap_or(0))
     }
 
     /// `init`: the window hides (`update(START)` backwards), unless the
@@ -147,7 +161,10 @@ impl Transition {
             | WIN_SCALE_UP
             | MAIN_MENU_SCALE_UP
             | MAIN_MENU_MEDIUM_SCALE_UP
-            | MAIN_MENU_SMALL_SCALE_DOWN => {
+            | MAIN_MENU_SMALL_SCALE_DOWN
+            | TYPE_TEXT
+            | SCREEN_FADE
+            | FULL_FADE => {
                 self.forward = false;
                 self.update(0, sounds);
                 self.finished = false;
@@ -169,7 +186,11 @@ impl Transition {
             self.hide(true);
             self.hide_grow(true);
         }
-        if !matches!(self.style, FLASH | BUTTON_FLASH | REVERSE_SOUND) && !lasting(self.style) {
+        if !matches!(
+            self.style,
+            FLASH | BUTTON_FLASH | REVERSE_SOUND | TYPE_TEXT | SCREEN_FADE | FULL_FADE
+        ) && !lasting(self.style)
+        {
             self.finished = true;
         }
     }
@@ -178,6 +199,10 @@ impl Transition {
         match self.style {
             FLASH | BUTTON_FLASH => self.update(self.length(), sounds),
             s if lasting(s) => self.update(self.length(), sounds),
+            // `update(END)`.
+            TYPE_TEXT => self.update(TYPE_TEXT_END, sounds),
+            SCREEN_FADE => self.update(SCREEN_FADE_END, sounds),
+            FULL_FADE => self.update(FULL_FADE_END, sounds),
             REVERSE_SOUND if !self.finished => self.update(self.length(), sounds),
             _ => {}
         }
@@ -202,6 +227,16 @@ impl Transition {
             MAIN_MENU_MEDIUM_SCALE_UP | MAIN_MENU_SMALL_SCALE_DOWN => {
                 self.update_medium_or_small(frame, sounds)
             }
+            TYPE_TEXT => self.update_type_text(frame, sounds),
+            SCREEN_FADE => {
+                // `ScreenFadeTransition::update`: finished at either end,
+                // the frame always drawn.
+                if frame == 0 || frame == SCREEN_FADE_END {
+                    self.finished = true;
+                }
+                self.draw_state = frame;
+            }
+            FULL_FADE => self.update_full_fade(frame),
             REVERSE_SOUND => {
                 // `REVERSESOUNDTRANSITION_FIRESOUND` falls into `_END`.
                 if frame == 0 && !self.forward {
@@ -216,6 +251,49 @@ impl Transition {
             }
             _ => {}
         }
+    }
+
+    /// `TextTypeTransition::update`: hidden while its text types out a
+    /// letter a frame (forwards; backwards it loses one), shown from its
+    /// length on. With a text shorter than `TEXTTYPETRANSITION_END` the
+    /// window's span ends before `END`, so forwards it never finishes,
+    /// as retail's does not.
+    fn update_type_text(&mut self, frame: i32, sounds: &mut Vec<&'static str>) {
+        self.draw_state = -1;
+        let length = self.length();
+        if frame == 0 && !self.forward {
+            self.hide(true);
+            self.finished = true;
+        }
+        if frame == TYPE_TEXT_END && self.forward {
+            self.hide(false);
+            self.finished = true;
+        }
+        if frame >= length {
+            self.hide(false);
+        }
+        if frame > 0 && frame < length {
+            self.hide(true);
+            self.draw_state = frame;
+            sounds.push("GUITypeText");
+        }
+    }
+
+    /// `FullFadeTransition::update`: the window shows (forwards) or hides
+    /// (backwards) halfway.
+    fn update_full_fade(&mut self, frame: i32) {
+        if frame == 0 && !self.forward {
+            self.hide(true);
+            self.finished = true;
+        }
+        if frame == FULL_FADE_END && self.forward {
+            self.hide(false);
+            self.finished = true;
+        }
+        if frame == FULL_FADE_END / 2 {
+            self.hide(!self.forward);
+        }
+        self.draw_state = frame;
     }
 
     /// `FadeTransition::update` and `ScaleUpTransition::update`: hidden
@@ -684,6 +762,25 @@ impl Handler {
         std::mem::take(&mut self.sounds)
     }
 
+    /// `TextTypeTransition::init`'s frame length, from its window's text
+    /// in `layout`, for the type-text windows not yet measured.
+    pub fn prime(&mut self, layout_name: &str, layout: &Layout) {
+        for g in &mut self.groups {
+            for w in &mut g.windows {
+                if w.transition.style != TYPE_TEXT
+                    || w.transition.frame_length.is_some()
+                    || !w.layout.eq_ignore_ascii_case(layout_name)
+                {
+                    continue;
+                }
+                if let Some(i) = layout.find(&w.name) {
+                    let length = layout.label(i).chars().count() as i32;
+                    w.transition.frame_length = Some(length.min(TYPE_TEXT_END));
+                }
+            }
+        }
+    }
+
     /// The `winHide`s of the running groups on `layout_name`'s windows,
     /// pending first and current over it: what the windows show while
     /// the transitions own them.
@@ -757,6 +854,16 @@ impl Handler {
             .flatten()
         {
             for w in &self.groups[g].windows {
+                let t = &w.transition;
+                if t.style == SCREEN_FADE {
+                    // `ScreenFadeTransition::draw`: the whole display,
+                    // whichever window it names (`FadeWholeScreen` none);
+                    // `m_percent * 255 * m_drawState`, at most 255.
+                    let percent = 1.0f32 / (SCREEN_FADE_END - 1) as f32;
+                    let alpha = ((percent * 255.0 * t.draw_state as f32) as i32).min(255);
+                    frame.rect(0.0, 0.0, sw, sh, black(alpha));
+                    continue;
+                }
                 if !w.layout.eq_ignore_ascii_case(layout_name) {
                     continue;
                 }
@@ -764,7 +871,11 @@ impl Handler {
                     continue;
                 };
                 let r = layout.rect(i, sw, sh);
-                match w.transition.style {
+                match t.style {
+                    TYPE_TEXT if t.draw_state > 0 && t.draw_state < t.length() => {
+                        layout.draw_typed(frame, i, sw, sh, t.draw_state as usize)
+                    }
+                    FULL_FADE => draw_full_fade(frame, t.draw_state, r),
                     FLASH => draw_flash(frame, w.transition.draw_state, r),
                     BUTTON_FLASH => {
                         self.draw_button_flash(frame, &w.transition, layout, i, r, sw, sh)
@@ -839,6 +950,29 @@ impl Handler {
     }
 }
 
+/// `GameMakeColor(0, 0, 0, alpha)`: the alpha is the colour's top byte.
+fn black(alpha: i32) -> [f32; 4] {
+    [0.0, 0.0, 0.0, (alpha & 0xff) as f32 / 255.0]
+}
+
+/// `FullFadeTransition::draw`: black over the window, darkest halfway,
+/// and a blue outline at the same alpha.
+fn draw_full_fade(frame: &mut HudFrame, state: i32, [x, y, w, h]: [f32; 4]) {
+    let percent = 1.0f32 / (FULL_FADE_END / 2) as f32;
+    let steps = if state > FULL_FADE_END / 2 {
+        FULL_FADE_END - state
+    } else {
+        state
+    };
+    let alpha = ((percent * 255.0 * steps as f32) as i32).min(255);
+    frame.rect(x, y, w, h, black(alpha));
+    let mut blue = black(alpha);
+    blue[0] = 60.0 / 255.0;
+    blue[1] = 60.0 / 255.0;
+    blue[2] = 180.0 / 255.0;
+    frame.frame(x, y, w, h, 1.0, blue);
+}
+
 /// `FlashTransition::draw`: an outline and a fill a pixel in from the
 /// sides and the top, the full height down.
 fn draw_flash(frame: &mut HudFrame, state: i32, [x, y, w, h]: [f32; 4]) {
@@ -896,6 +1030,56 @@ mod tests {
 
     fn hidden(h: &Handler, g: usize, w: usize) -> Option<bool> {
         h.groups[g].windows[w].transition.hidden
+    }
+
+    #[test]
+    fn a_typed_text_and_a_full_fade_run_as_retail_s() {
+        let window = |name: &str, style| TransitionWindow {
+            win_name: format!("MainMenu.wnd:{name}").into_bytes(),
+            style,
+            frame_delay: 0,
+        };
+        let groups = vec![
+            TransitionGroup {
+                name: b"Type".to_vec(),
+                fire_once: false,
+                windows: vec![window("StaticTextSelectDifficulty", TYPE_TEXT)],
+            },
+            TransitionGroup {
+                name: b"Fade".to_vec(),
+                fire_once: true,
+                windows: vec![window("GadgetParent", FULL_FADE)],
+            },
+        ];
+        let mut h = Handler::new(&groups);
+        // A five-letter text: four frames typing, hidden, then shown; its
+        // span ends before `END`, so it never finishes forwards.
+        h.groups[0].windows[0].transition.frame_length = Some(5);
+        h.set_group("Type", false);
+        assert_eq!(hidden(&h, 0, 0), Some(true));
+        for frame in 1..5 {
+            h.update();
+            assert_eq!(hidden(&h, 0, 0), Some(true));
+            assert_eq!(h.groups[0].windows[0].transition.draw_state, frame);
+        }
+        h.update();
+        assert_eq!(hidden(&h, 0, 0), Some(false));
+        for _ in 0..40 {
+            h.update();
+        }
+        assert!(!h.is_finished());
+        // The full fade shows its window halfway and ends at ten.
+        h.set_group("Fade", true);
+        for _ in 0..4 {
+            h.update();
+        }
+        assert_eq!(hidden(&h, 1, 0), Some(true));
+        h.update();
+        assert_eq!(hidden(&h, 1, 0), Some(false));
+        for _ in 0..5 {
+            h.update();
+        }
+        assert!(h.is_finished());
     }
 
     #[test]

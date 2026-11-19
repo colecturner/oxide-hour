@@ -1491,6 +1491,50 @@ impl Layout {
         }
     }
 
+    /// Window `i`'s text: as set, else its label.
+    pub fn label(&self, i: usize) -> &str {
+        self.state[i].text.as_deref().unwrap_or(&self.labels[i])
+    }
+
+    /// `drawTypeText`: the first `chars` characters of static text `i`'s
+    /// label where its whole label would stand (centred or 7 in, by the
+    /// whole text's size), in its enabled colour, hidden or not.
+    pub fn draw_typed(
+        &self,
+        frame: &mut HudFrame,
+        i: usize,
+        width: f32,
+        height: f32,
+        chars: usize,
+    ) {
+        let w = &self.windows[i];
+        let s = &self.state[i];
+        let full = s.text.as_deref().unwrap_or(&self.labels[i]);
+        if full.is_empty() {
+            return;
+        }
+        let colour = s.text_color.unwrap_or(w.text_colors[ENABLED]);
+        if colour[3] == 0 {
+            return;
+        }
+        let r = self.rect(i, width, height);
+        let scale = self.text_scale(i, width);
+        let squeeze = if w.font_generals {
+            crate::font::atlas().map_or(1.0, |a| a.generals_squeeze())
+        } else {
+            1.0
+        };
+        let tw = HudFrame::text_width_squeezed(full, scale, squeeze);
+        let x = if w.centered {
+            r[0] + (r[2] - tw) / 2.0
+        } else {
+            r[0] + 7.0
+        };
+        let y = r[1] + (r[3] - 7.0 * scale) / 2.0;
+        let partial: String = full.chars().take(chars).collect();
+        frame.text_squeezed(x, y, scale, squeeze, &partial, rgba(colour));
+    }
+
     /// Everything shown, `cursor` hiliting the control under it.
     /// `PushButtonImageDrawThree`: a push button's enabled left, right and
     /// middle images over its rectangle, without its text, hidden or not.

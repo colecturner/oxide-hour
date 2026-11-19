@@ -204,7 +204,7 @@ fn load_transitions(
 /// a stock archive's from the same directory: a mod's file still wins, and
 /// without a patch archive holding `name` nothing changes. Only the menus
 /// read through this, never anything the simulation loads.
-fn steam_patch_copy(fs: &mut FileSystem, name: &[u8], out: &mut Vec<u8>) -> bool {
+pub(crate) fn steam_patch_copy(fs: &mut FileSystem, name: &[u8], out: &mut Vec<u8>) -> bool {
     let Ok(Some(Source::Archive {
         archive: winner, ..
     })) = fs.resolve(name)
@@ -368,6 +368,8 @@ pub struct Setup {
     /// Step the transitions once a draw (a scripted run's redraws), not
     /// by the clock.
     pub transitions_per_draw: bool,
+    /// `FirstTimeRunningTheGame`'s fade in has run.
+    faded_in: bool,
     options: Option<Layout>,
     map_select: Option<Layout>,
     user_name: String,
@@ -832,6 +834,7 @@ impl Setup {
             show_logo: None,
             transition_clock: None,
             transitions_per_draw: false,
+            faded_in: false,
             options,
             map_select,
             user_name,
@@ -1298,8 +1301,17 @@ impl Setup {
                 );
             }
             // The main menu comes up (`MainMenuFade` and `MainMenuDefault
-            // Menu` once the mouse moves; the fade is not ported).
-            (_, Some(DropDown::Main)) => t.set_group("MainMenuDefaultMenu", false),
+            // Menu` once the mouse moves; `MainMenuFade` is not ported).
+            // The first time, `MainMenuInit` fades the display in from
+            // black (`reverse("FadeWholeScreen")`), which the menu's
+            // group waits behind.
+            (_, Some(DropDown::Main)) => {
+                if !returning && !self.faded_in {
+                    self.faded_in = true;
+                    t.reverse("FadeWholeScreen");
+                }
+                t.set_group("MainMenuDefaultMenu", false)
+            }
             _ => {}
         }
     }
@@ -1317,6 +1329,10 @@ impl Setup {
             self.transition_clock = Some((now, (owed - steps).min(1.0)));
             steps as usize
         };
+        // `TextTypeTransition::init` measures its text.
+        if let Some(main) = &self.main {
+            self.transitions.prime("MainMenu.wnd", main);
+        }
         for _ in 0..steps {
             self.transitions.update();
             // `MainMenuUpdate`: an emblem that waited grows once the
