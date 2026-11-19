@@ -11982,6 +11982,7 @@ markers draw retail's models.
      mid-transfer, broken chunk streams, and the CRC check with its
      fallback. Opt-in test `lan_rejoin` covers the snapshot, replay and
      fallback paths with the real logic.
+     See also notes 476, 482 and 483 (rejoin hold, agreed point, compression).
 
 469. Infantry are lit by the time of day's infantry scale.
      RTS3DScene::updateFixedLightEnvironments lights KINDOF_INFANTRY
@@ -12070,6 +12071,125 @@ markers draw retail's models.
      version, platform, command line, IRON_DUNES_* settings, location,
      message and backtrace. None of this touches the simulation.
      docs/TESTING.md is the tester checklist.
+
+476. A survivor holds a rejoin until it is stuck on the dead process.
+     The survivor that serves a rejoin forgets what the dead process
+     sent for its next frame and later, and the new process supplies
+     those frames. When that survivor routes the dead process's
+     commands, it may be stuck on another player while it already holds,
+     and has relayed to the others, the dead process's counts for those
+     frames. The others then run them with the dead process's commands
+     while the server and the rejoiner run the new process's. That is a
+     desync, or a stall that never ends, and on a loaded machine or
+     lossy link it is common. The survivor now holds the request
+     (`Network::rejoin_pending`) until it holds no count of the dead
+     slot for its next frame: usually at once, at most 3 s in the
+     harness. It refuses the request after 45 s; the rejoiner waits 60
+     s. The snapshot and replay paths both start from that point.
+     - A rejoined process sends nothing for frames before its rejoin
+       point when a player behind asks (`FrameResendRequest`, or the
+       disconnect screen's frame exchange). Before, it sent empty frame
+       data the asker would run.
+     - The rejoiner gives up a snapshot transfer for the log when the
+       measured rate says re-simulating at 500 frames/s would be sooner.
+     - After a stalled transfer, the rejoiner goes round the survivors a
+       second time.
+     Port-only behaviour (retail has no rejoin).
+477. Harness: the screenshot comparison renders one frame early.
+     Harness only. tools/compare_retail.sh renders the port at the
+     retail shot's frame minus SHOT_LAG (default 1), because the
+     screenshot oracle copies its back buffer when it logs the frame's
+     CRC, before that frame's update runs. The output keeps the name
+     port-FRAME.png. The --play path is unchanged. Mean score gain over
+     the 32 scenes: +0.004.
+478. Load screen progress is reported by stage; it waits for the game.
+     GameLogic::startNewGame reports LOAD_PROGRESS stages through
+     iron_dunes_tools::load_progress, a thread-local listener only the
+     client sets. START..PATHFINDER (0-21), the network-buildings loop
+     (81..90) and the client's PRELOAD/CAMERA/CAMERA2/END (91-93, 100)
+     are covered. Retail also adds 1 to the object loop for every 500 ms
+     of wall time, up to 80; the port does not, so the bar jumps from 21
+     to 81. A campaign's SinglePlayerLoadScreen gets no progress, and
+     LAN peers' progress is not sent, so their bars stay at 0. Retail
+     builds the MultiPlayerLoadScreen after populateRandomSideAndColor
+     and populateRandomStartPosition; the port's logic runs on its own
+     thread, so the shell stays drawn until the thread reports the
+     resolved GameInfo, then builds the screen with the apparent sides
+     and colours. Under retail's observer apparent-colour quirk, the
+     port shows no colour.
+479. The map list: user maps, and preview icons per window.
+     The list dedupes on (player count, display name) and the last file
+     key wins. User maps are scanned from the .map files; the user
+     data's MapCache.ini is not read. KINDOF_TECH_BUILDING and
+     KINDOF_SUPPLY_SOURCE_ON_PREVIEW objects come from the loaded
+     ThingFactory, as MapFileHandling's getThingTemplate does.
+     TheSupplyAndTechImageLocations is one global in retail, filled by
+     whichever positionStartSpots ran last; the port gives each preview
+     window its own map's positions.
+480. Load, score and transition screens in the shell.
+     Load screen: retail runs LoadScreen::init, then
+     LOAD_PROGRESS_START, then the loads. The port's headless start
+     reports PARTICLE and LOAD_MAP before Resolved, so the viewer's
+     LoadQueue keeps those events and replays them after Resolved and
+     START. In a shell script each pass draws one load update; after a
+     click at P the shell shows through P+6, P+7 is black, and the start
+     is held until the queue drains. Outside scripts every queued update
+     applies on each draw. The port reports fewer updates than retail's
+     20.
+     Score screen: ScoreScreenShow (WindowTransitions.ini: TEXTONFRAME
+     headers, SCORESCALEUP cameos, COUNTUP values) steps once per draw
+     in a script and 30 a second otherwise. It also runs on challenge
+     and campaign screens; retail's use there is unchecked.
+     Transitions: TYPETEXT, SCREENFADE and FULLFADE follow
+     GameWindowTransitionsStyles.cpp. drawTypeText is approximated: the
+     partial text sits where the whole label would, with no word wrap.
+     The first main menu fades in from black; MainMenuFade and
+     CONTROLBARARROW are not ported. Difficulty typing runs about 7
+     frames ahead of retail.
+481. SkirmishStats.ini is written at the options screen.
+     SkirmishStats.ini sits beside Options.ini in UserPreferences format
+     with SkirmishBattleHonors' keys (Wins, Losses, WinStreak,
+     BestWinStreak, Honors bits, `<map>_<2|3|4>` endurance, LastHouse,
+     LoyalGames; campaign and challenge keys are read only). Retail
+     records in the score screen's populatePlayerInfo; the port records
+     when an options-screen skirmish first shows an outcome. Not set:
+     the SCUD/PPC/Nuke, Apocalypse, BattleTank and AirWing honors (the
+     client has no ScoreKeeper per-template or per-kind counts) and the
+     sandbox and still-active-player skip. The map list's endurance
+     stars are not drawn: a text list box has no image cells.
+482. The survivors agree the rejoin point.
+     A dead packet router (or, in the mesh, any dead peer) sent its own
+     commands to each survivor directly, so the survivors hold different
+     amounts of them, and one may already have run a frame past the
+     serving survivor's next frame with them. The point was the server's
+     next frame, so the rejoiner ran its own commands for frames the
+     others ran with the dead process's: a desync, in 9 of 60 router-
+     death rejoins in the fake-clock harness without load and 34 of 60
+     with it. The server now agrees the point first (`rejoin_cut`). It
+     holds its game at its next frame and probes each other survivor;
+     each holds at its own next frame and answers with it. The point is
+     the latest frame answered. Some survivor has run every frame before
+     it, so the disconnect screen's frame exchange brings those frames
+     to the rest, and nobody has run the point itself. The server sends
+     the point; each survivor forgets what the dead process sent for it
+     and later, plays on, and acks. The server serves the rejoin once it
+     reaches the point. The packets are unacknowledged datagrams on the
+     game socket, outside retail's command stream (0xFF 'I' 'D' 'C',
+     version 1), resent every 200 ms until answered. A request the
+     server gives up releases the others; a hold whose point never comes
+     lifts after 60 s. Harness: 0 of 60 in every sweep. Port-only
+     behaviour.
+483. Rejoin snapshots go compressed (protocol v3).
+     A 3.5-7 MB snapshot took 30-55 s at 1 Mbit/s and 110-190 s at 256
+     kbit/s, with every survivor waiting. The survivor now sends it as a
+     zlib stream from the port's own DEFLATE encoder
+     (`formats::deflate`; the existing decoder reads it): LZ77 over a 32
+     KiB window, dynamic Huffman blocks. A 3.6 MB state sends as 0.17
+     MB, about 20 times smaller, packed in under 30 ms. The offer names
+     the encoding and the state's length; the hash and the logic CRC are
+     checked on the decoded state, so the fallback to re-simulating is
+     unchanged. The rejoin protocol is version 3; another version is
+     refused as before. Port-only behaviour.
 
 ## Evidence and limitations
 
