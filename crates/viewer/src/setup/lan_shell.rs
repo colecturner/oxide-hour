@@ -1482,6 +1482,7 @@ impl Setup {
         self.lan_save_game_settings(true);
         self.lan.api = None;
         self.starting = true;
+        self.multiplayer_load_screen(&start.game, start.local_slot.max(0) as usize);
         let choice = Choice {
             game: SkirmishGame {
                 game_info: start.game.clone(),

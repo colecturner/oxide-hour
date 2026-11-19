@@ -919,8 +919,7 @@ impl Menus {
             if !custom {
                 return preset;
             }
-            p.get(key)
-                .map_or(preset, |v| v.eq_ignore_ascii_case("yes"))
+            p.get(key).map_or(preset, |v| v.eq_ignore_ascii_case("yes"))
         };
         // `getRecommendedTextureReduction` for a preset level; the
         // custom level's `TextureReduction` (unknown: none).
@@ -1537,7 +1536,12 @@ mod tests {
                 ..window(ADVANCED_WINDOW, "USER", [400, 100, 700, 500], None)
             },
             window("Check3DShadows", "CHECKBOX", [420, 120, 600, 140], Some(1)),
-            window("ButtonAdvanceBack", "PUSHBUTTON", [420, 400, 600, 430], Some(1)),
+            window(
+                "ButtonAdvanceBack",
+                "PUSHBUTTON",
+                [420, 400, 600, 430],
+                Some(1),
+            ),
             window("ButtonAccept", "PUSHBUTTON", [100, 500, 300, 530], None),
         ];
         l.state = vec![State::default(); l.windows.len()];
@@ -1561,7 +1565,11 @@ mod tests {
                 .find(|&p| l.hit(p, w, h) == Some((0, Some(item))))
                 .expect("the row is shown")
         };
-        assert_eq!(o(&m).state[0].selected, Some(0), "High without a preference");
+        assert_eq!(
+            o(&m).state[0].selected,
+            Some(0),
+            "High without a preference"
+        );
         assert!(!o(&m).visible(1), "the advanced panel starts hidden");
         // A click on the box drops its list (`GadgetComboBoxInput`).
         m.click([150.0, 110.0], w, h);

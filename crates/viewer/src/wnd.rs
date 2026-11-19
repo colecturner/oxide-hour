@@ -613,6 +613,22 @@ impl Layout {
         Some(copy)
     }
 
+    /// `winSetEnabledImage(k, image)` on the named window: its enabled
+    /// draw data's entry `k` shows the image `image_name`.
+    pub fn set_enabled_image(
+        &mut self,
+        name: &str,
+        k: usize,
+        image_name: &str,
+        image: (ImageRef, [f32; 2]),
+    ) {
+        let Some(i) = self.find(name) else { return };
+        if let Some(d) = self.windows[i].draw[ENABLED].get_mut(k) {
+            d.image = Some(image_name.to_owned());
+            self.images.insert(image_name.to_owned(), image);
+        }
+    }
+
     pub fn hide(&mut self, name: &str, hidden: bool) {
         if let Some(s) = self.state_of(name) {
             s.hidden = Some(hidden);
@@ -1096,6 +1112,79 @@ impl Layout {
         self.plain(frame, entry, w.image_status, r);
     }
 
+    /// `W3DGadgetProgressBarImageDraw` at `progress` percent: the back's
+    /// centre (entry 2) repeated whole between its left (0) and right (1)
+    /// ends and once more clipped up to the right end, the ends over it;
+    /// then 10 in and 5 down, `(width - 20) * progress / 100` of whole bar
+    /// centres (6) and after them the bar's right image (5) for each
+    /// centre's width left, the empty "grey pieces". Nothing without the
+    /// back's three images and the bar's right.
+    fn progress_bar(&self, frame: &mut HudFrame, list: &[Draw], r: [f32; 4], progress: i32) {
+        let image = |k: usize| self.image(list.get(k));
+        let (
+            Some((back_left, ls)),
+            Some((back_right, rs)),
+            Some((back_centre, cs)),
+            Some(bar_right),
+        ) = (image(0), image(1), image(2), image(5))
+        else {
+            return;
+        };
+        let white = [1.0; 4];
+        let (ox, oy, sx, sy) = (r[0] as i32, r[1] as i32, r[2] as i32, r[3] as i32);
+        let left_end = ox + ls[0] as i32;
+        let right_start = ox + sx - rs[0] as i32;
+        let cw = cs[0] as i32;
+        let mut x = left_end;
+        if cw > 0 {
+            for _ in 0..(right_start - left_end) / cw {
+                frame.image(
+                    &back_centre,
+                    x as f32,
+                    oy as f32,
+                    cw as f32,
+                    sy as f32,
+                    white,
+                );
+                x += cw;
+            }
+            let rest = (right_start - x).min(cw);
+            if rest > 0 {
+                let mut part = back_centre;
+                part.hi[0] =
+                    part.lo[0] + (back_centre.hi[0] - back_centre.lo[0]) * rest as f32 / cw as f32;
+                frame.image(&part, x as f32, oy as f32, rest as f32, sy as f32, white);
+            }
+        }
+        frame.image(&back_left, ox as f32, oy as f32, ls[0], sy as f32, white);
+        frame.image(
+            &back_right,
+            right_start as f32,
+            oy as f32,
+            rs[0],
+            sy as f32,
+            white,
+        );
+        let Some((bar_centre, bcs)) = image(6) else {
+            return;
+        };
+        let bw = bcs[0] as i32;
+        if bw <= 0 {
+            return;
+        }
+        let pieces = ((sx - 20) * progress.clamp(0, 100) / 100) / bw;
+        let (mut x, y, h) = (ox + 10, (oy + 5) as f32, (sy - 10) as f32);
+        for _ in 0..pieces {
+            frame.image(&bar_centre, x as f32, y, bw as f32, h, white);
+            x += bw;
+        }
+        let (bar_right, brs) = bar_right;
+        for _ in 0..((sx - 20) / bw - pieces) {
+            frame.image(&bar_right, x as f32, y, brs[0], h, white);
+            x += brs[0] as i32;
+        }
+    }
+
     /// A slider's value from a click at `x` across its rectangle.
     pub fn slider_value_at(&self, i: usize, x: f32, width: f32, height: f32) -> i32 {
         let [lo, hi] = self.windows[i].slider;
@@ -1428,6 +1517,9 @@ impl Layout {
                             cx += cw;
                         }
                     }
+                }
+                "PROGRESSBAR" if w.image_status => {
+                    self.progress_bar(frame, list, r, s.value);
                 }
                 "HORZSLIDER" if w.image_status => {
                     self.slider(frame, i, which == HILITE, r, width);
