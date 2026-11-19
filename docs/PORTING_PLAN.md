@@ -89,8 +89,10 @@ corpora, and the crafted ones keep growing to reach code the corpus does not:
    each map with no input on both sides and compare every frame's CRC. Of
    the 16 ShockWave mission maps, all 16 match (the challenge maps and
    Training01 to retail's end, the campaign maps through 3,000 frames and
-   MD_USA01 through 10,000). Of the 45 stock mission maps in
-   MapsZH.big, all 45 match through 10,000 frames or retail's end. The
+   MD_USA01 through 10,000). On Normal, all 45 stock mission maps in
+   MapsZH.big and 7 ShockWave maps (52 missions in all) match to the
+   mission's end or to frame 60,000; on Hard and Easy all 45 stock maps
+   match through 3,000 frames. The
    check takes a difficulty (`--difficulty`) and a General's Challenge
    general (`--general`); the Hard runs so far match.
 

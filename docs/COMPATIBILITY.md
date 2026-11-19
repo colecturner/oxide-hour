@@ -12893,6 +12893,32 @@ markers draw retail's models.
      Progress-log line: ShockWave batch 21 is 8 of 8 (f3: a parachute's bones in
      convertBonePosToWorldPos's summation order).
 
+506. Every `convertBonePosToWorldPos` point site sums in that function's own order.
+     Patch: forkSW45.patch.
+
+     - Retail's `Thing::convertBonePosToWorldPos` is one out-of-line function (rng build
+       0x55ca20, 29 call sites) and `Drawable` inherits it, so every caller's point goes
+       through the order of note 505: row 0 (z*m02 + y*m01) + x*m00 + t, row 1
+       (x*m10 + z*m12) + y*m11 + t, row 2 (x*m20 + y*m21) + z*m22 + t.
+       `getSingleLogicalBonePosition` takes its position from that point branch on the
+       pristine position, not from the product's translation.
+     - Changed to `bone_pos_to_world_retail`: OpenContain single and multi logical bones
+       (garrison stations and fire points, exit paths, TransportContain and MobNexus exit
+       bones), dock approach, enter, dock and exit positions, BoneFX and TransitionDamageFX
+       OCL positions, the helicopter slow-death blade, DeliverPayload's visible payload,
+       the Chinook rope start, and parking-place, flight-deck and HeliPark01 positions.
+       Matrix-only sites (turret fire points, SpawnPoint exits, weapon launch offsets, the
+       Chinook drop matrix) are unchanged.
+     - Only a tilted transform can differ (an upright one has at most two non-zero products
+       per row, which add exactly in any order), which is why no replay caught these.
+       Sticky bomb's perimeter offset and the wave guide's `transformPoint` are different
+       inlined transforms, not checked in the binary, and remain candidates if a tilted
+       case ever diverges.
+     - Same order as retail, no departure. Test
+       `a_tilted_helipads_bone_reaches_the_world_in_convert_bone_pos_order` (1 ulp in y
+       without the fix). No replay moves: the crafted sweep (184) and the 10 corpus
+       replays are identical.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from

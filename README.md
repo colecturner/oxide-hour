@@ -83,9 +83,10 @@ build so `-replay <map>` starts a single-player game, and
 `tools/craft_compare.py` finds the first frame that differs. Of the 16
 ShockWave mission maps, all 16 match: the challenge maps and Training01 to
 retail's end, the campaign maps through 3,000 frames and MD_USA01 through
-10,000. All 45
-stock mission maps in MapsZH.big match through 10,000 frames or retail's end,
-and the mission check can now start them at any difficulty or as a General's
+10,000. On Normal, all 45
+stock mission maps in MapsZH.big and 7 ShockWave maps (52 missions in all)
+match to the mission's end or to frame 60,000; on Hard and Easy all 45 stock
+maps match through 3,000 frames. The mission check can now start them at any difficulty or as a General's
 Challenge.
 
 Simulation CRCs cannot see drawing bugs, so the client is also compared with
