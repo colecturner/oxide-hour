@@ -1536,6 +1536,7 @@ fn attempt_damage_out(
     }
     record_damage_fx(
         list,
+        ctx,
         object,
         damage_fx,
         info.damage_type,
@@ -1961,7 +1962,7 @@ pub fn attempt_healing(
     let amount = adjust_damage(thing, ctx.armors, body.armor_set_flags, healing, amount);
     let damage_fx = find_armor_template_set(thing, body.armor_set_flags).and_then(|s| s.damage_fx);
     if amount <= 0.0 {
-        record_damage_fx(list, object, damage_fx, healing, 0.0, source);
+        record_damage_fx(list, ctx, object, damage_fx, healing, 0.0, source);
         return Ok(());
     }
     let old_state = body.damage_state;
@@ -2011,7 +2012,7 @@ pub fn attempt_healing(
         let new_state = damage_state(list, object);
         on_body_damage_state_change(list, ctx, object, old_state, new_state, source)?;
     }
-    record_damage_fx(list, object, damage_fx, healing, amount, source);
+    record_damage_fx(list, ctx, object, damage_fx, healing, amount, source);
     Ok(())
 }
 
@@ -2021,6 +2022,7 @@ pub fn attempt_healing(
 /// list played are the client's; the logic never reads the record.
 fn record_damage_fx(
     list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
     object: usize,
     damage_fx: Option<iron_dunes_core::name_key::NameKey>,
     damage_type: usize,
@@ -2037,6 +2039,8 @@ fn record_damage_fx(
         amount,
         source: source.map(|s| list.objects[s].id),
         source_veterancy: source.map(|s| list.objects[s].veterancy_level),
+        position: list.objects[object].position,
+        player: crate::upgrade::controlling_player(list, ctx, object),
     };
     list.fx_events.push(event);
 }

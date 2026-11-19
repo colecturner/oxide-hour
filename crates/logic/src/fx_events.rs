@@ -206,6 +206,11 @@ pub enum FxEvent {
         amount: f32,
         source: Option<ObjectId>,
         source_veterancy: Option<usize>,
+        /// The victim's position and controlling player as the list is
+        /// played (`doFXObj`), for a victim the logic destroys later in
+        /// the same frame.
+        position: [f32; 3],
+        player: usize,
     },
     /// `InGameUI::addFloatingText` of `GUI:AddCash` with `amount` at
     /// `position`, in `color` (a `Color`, ARGB). `only_for`: the source is

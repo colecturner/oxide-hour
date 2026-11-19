@@ -155,6 +155,46 @@ pub struct Tracker {
     last_positions: HashMap<ObjectId, [f32; 3]>,
 }
 
+/// `ActiveBody::doDamageFX`'s list, played (`doFXObj`) at the victim with
+/// its controlling player, behind the body's throttle. A victim the logic
+/// destroyed later in the frame still plays it: retail's `doDamageFX` runs
+/// before the end-of-frame destroy, at the victim's position and for its
+/// player then, so both come from the record; the shroud test of a victim
+/// gone from the list is its cell's.
+#[allow(clippy::too_many_arguments)]
+fn damage_fx_sounds(
+    events: &[FxEvent],
+    store: &iron_dunes_data::damage_fx::DamageFxStore,
+    throttle: &mut HashMap<ObjectId, (usize, u32)>,
+    frame: u32,
+    fx_lists: &FxListStore,
+    present: &dyn Fn(ObjectId) -> bool,
+    audible: bool,
+    out: &mut Vec<Trigger>,
+) {
+    for event in events {
+        let FxEvent::DamageFx {
+            object,
+            position,
+            player,
+            ..
+        } = *event
+        else {
+            continue;
+        };
+        let fx = crate::effects::damage_fx_list(store, throttle, event, frame);
+        let (Some(fx), true) = (fx, audible) else {
+            continue;
+        };
+        let gate = if present(object) {
+            FxGate::Obj(object)
+        } else {
+            FxGate::Pos
+        };
+        fx_sounds(fx_lists, Some(fx), position, Some(player), gate, out);
+    }
+}
+
 /// The sound nuggets of an FX list (`SoundFXNugget::doFXObj` with the
 /// primary's `player`, `doFXPos` with none) at a position.
 pub fn fx_sounds(
@@ -319,31 +359,15 @@ impl Tracker {
     ) -> FrameSounds {
         let now = ctx.frame.saturating_sub(1);
         let mut out = FrameSounds::default();
-        // `ActiveBody::doDamageFX`'s list, played (`doFXObj`) at the
-        // victim with its controlling player.
-        for event in &list.fx_events.0 {
-            let FxEvent::DamageFx { object, .. } = *event else {
-                continue;
-            };
-            let Some(store) = damage_fxs else { break };
-            let fx = crate::effects::damage_fx_list(
+        if let Some(store) = damage_fxs {
+            damage_fx_sounds(
+                &list.fx_events.0,
                 store,
                 &mut self.damage_fx_throttle,
-                event,
                 ctx.frame,
-            );
-            let (Some(fx), Some(index), true) = (fx, list.find(object), audible) else {
-                continue;
-            };
-            let at = list.objects[index].position;
-            let player = iron_dunes_logic::client::controlling_player(list, ctx, index);
-            let gate = FxGate::Obj(object);
-            fx_sounds(
                 ctx.fx_lists,
-                Some(fx),
-                at,
-                Some(player),
-                gate,
+                &|id| list.find(id).is_some(),
+                audible,
                 &mut out.triggers,
             );
         }
@@ -633,6 +657,77 @@ mod tests {
         recorded_sounds(&events, &store, &|_| None, &mut out);
         let gates: Vec<_> = out.iter().map(|t| t.gate).collect();
         assert_eq!(gates, [FxGate::Obj(42), FxGate::Pos, FxGate::None]);
+    }
+
+    /// `doDamageFX` on a victim the logic destroyed later in the frame
+    /// (a combat bike killed by the blow) still requests its list's sound,
+    /// at the victim's recorded position for its recorded player, behind
+    /// its cell's shroud test; a victim still there keeps its own test.
+    #[test]
+    fn damage_fx_on_a_victim_destroyed_that_frame_still_sounds() {
+        use iron_dunes_data::damage_fx::{DamageFx, DamageFxStore, Dfx};
+        let mut lists = FxListStore::default();
+        lists.lists.insert(
+            7,
+            FxList {
+                nuggets: vec![FxNugget::Sound(SoundFx {
+                    sound_name: b"VehicleImpactLight".to_vec(),
+                })],
+            },
+        );
+        let mut damage = DamageFx::default();
+        damage.dfx[0][0] = Dfx {
+            amount_for_major_fx: 1.0,
+            major_fx: Some(7),
+            minor_fx: Some(7),
+            throttle_time: 10,
+        };
+        let mut store = DamageFxStore::default();
+        store.damage_fxs.insert(3, damage);
+        let hit = |object| FxEvent::DamageFx {
+            object,
+            damage_fx: 3,
+            damage_type: 0,
+            amount: 5.0,
+            source: None,
+            source_veterancy: None,
+            position: [10.0, 20.0, 1.0],
+            player: 4,
+        };
+        let events = [hit(5), hit(6)];
+        let mut throttle = HashMap::new();
+        let mut out = Vec::new();
+        damage_fx_sounds(
+            &events,
+            &store,
+            &mut throttle,
+            100,
+            &lists,
+            &|id| id == 6,
+            true,
+            &mut out,
+        );
+        let got: Vec<_> = out.iter().map(|t| (t.at, t.player, t.gate)).collect();
+        assert_eq!(
+            got,
+            [
+                ([10.0, 20.0, 1.0], Some(4), FxGate::Pos),
+                ([10.0, 20.0, 1.0], Some(4), FxGate::Obj(6)),
+            ]
+        );
+        // Within the throttle the same type plays nothing.
+        let mut again = Vec::new();
+        damage_fx_sounds(
+            &events[1..],
+            &store,
+            &mut throttle,
+            105,
+            &lists,
+            &|_| true,
+            true,
+            &mut again,
+        );
+        assert!(again.is_empty());
     }
 
     /// A unit that starts to move (`SoundMoveStart`) and dies in the same

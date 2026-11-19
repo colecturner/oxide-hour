@@ -179,6 +179,12 @@ impl Voice {
         self.at.is_some()
     }
 
+    /// Whether it holds a sample channel: sounding, not music, not waiting
+    /// on its delay in the request list.
+    fn holds_sample(&self) -> bool {
+        !self.music && self.delay == 0
+    }
+
     /// `MilesAudioManager::notifyOfAudioCompletion` at the end of a
     /// portion. A looping event treats a finished attack as a finished
     /// sound (`PP_Attack` becomes `PP_Sound`), then `decreaseLoopCount` and
@@ -298,9 +304,13 @@ impl Mixer {
                 self.voices.remove(oldest);
             }
         }
+        // Only a sounding voice holds a sample: one waiting on its delay is
+        // a request (`m_audioRequests`), which `canPlayNow`'s
+        // `m_numPlaying3DSamples` does not count and
+        // `killLowestPrioritySoundImmediately` cannot take.
         let positional = voice.positional();
         let cap = if positional { self.max_3d } else { self.max_2d };
-        let channel = |v: &Voice| !v.music && v.positional() == positional;
+        let channel = |v: &Voice| v.holds_sample() && v.positional() == positional;
         let used = self.voices.iter().filter(|v| channel(v)).count();
         if !voice.music && used >= cap {
             let victim = (0..self.voices.len())
@@ -308,6 +318,9 @@ impl Mixer {
                 .filter(|&i| self.voices[i].sound.priority < voice.sound.priority)
                 .min_by_key(|&i| (self.voices[i].sound.priority, self.voices[i].serial));
             match victim {
+                // A delayed request passes `isPlayingLowerPriority` now and
+                // takes its sample when its delay ends.
+                Some(_) if voice.delay > 0 => {}
                 Some(i) => {
                     self.voices.remove(i);
                 }
@@ -407,19 +420,68 @@ impl Mixer {
     pub fn mix(&mut self, out: &mut [f32]) {
         let frames = out.len() / 2;
         let listener = self.listener;
-        self.voices.retain_mut(|v| {
-            let (left, right) = match v.at {
-                // `MilesAudioManager::processPlayingList` kills 3D sounds
-                // that fall out of range.
-                // `m_sound3DVolume` is the zoom times the system 3D volume
-                // (in the voice's gain), clamped to 1, which it never
-                // reaches with the INI's 80%.
-                Some(at) => {
-                    match spatial(&listener, at, v.sound.min_distance, v.sound.max_distance) {
-                        Some((l, r)) => (l * listener.zoom, r * listener.zoom),
-                        None => return false,
-                    }
+        let (max_2d, max_3d) = (self.max_2d, self.max_3d);
+        // The samples held as the chunk starts, and who holds them, for a
+        // delayed request that takes one as its wait ends.
+        let holders: Vec<(u64, usize, bool)> = self
+            .voices
+            .iter()
+            .filter(|v| v.holds_sample())
+            .map(|v| (v.serial, v.sound.priority, v.positional()))
+            .collect();
+        let mut held = [
+            holders.iter().filter(|h| !h.2).count(),
+            holders.iter().filter(|h| h.2).count(),
+        ];
+        let mut killed: Vec<u64> = Vec::new();
+        // `processRequestList` for a request whose delay has run out:
+        // `checkForSample`'s `canPlayNow` (still in range, a free sample
+        // or a lower-priority sound to take it from) before it plays.
+        let mut take_sample = |v: &Voice, in_range: bool, held: &mut [usize; 2]| -> bool {
+            if v.music {
+                return true;
+            }
+            if !in_range {
+                return false;
+            }
+            let positional = v.positional();
+            let cap = if positional { max_3d } else { max_2d };
+            let slot = usize::from(positional);
+            if held[slot] < cap {
+                held[slot] += 1;
+                return true;
+            }
+            // `killLowestPrioritySoundImmediately`: the lowest-priority,
+            // oldest sound below this one gives up its sample.
+            let victim = holders
+                .iter()
+                .filter(|h| h.2 == positional && h.1 < v.sound.priority && h.0 != v.serial)
+                .filter(|h| !killed.contains(&h.0))
+                .min_by_key(|h| (h.1, h.0));
+            match victim {
+                Some(h) => {
+                    killed.push(h.0);
+                    true
                 }
+                None => false,
+            }
+        };
+        self.voices.retain_mut(|v| {
+            let gains =
+                v.at.map(|at| spatial(&listener, at, v.sound.min_distance, v.sound.max_distance));
+            // `MilesAudioManager::processPlayingList` kills 3D sounds that
+            // fall out of range; a request waiting on its delay is not in
+            // the playing list.
+            if v.delay == 0 && matches!(gains, Some(None)) {
+                return false;
+            }
+            let in_range = !matches!(gains, Some(None));
+            // `m_sound3DVolume` is the zoom times the system 3D volume (in
+            // the voice's gain), clamped to 1, which it never reaches with
+            // the INI's 80%.
+            let (left, right) = match gains {
+                Some(Some((l, r))) => (l * listener.zoom, r * listener.zoom),
+                Some(None) => (0.0, 0.0),
                 None => (1.0, 1.0),
             };
             let (left, right) = (left * v.gain, right * v.gain);
@@ -428,6 +490,9 @@ impl Mixer {
                 let skip = v.delay.min(frames);
                 v.delay -= skip;
                 f = skip;
+                if v.delay == 0 && !take_sample(v, in_range, &mut held) {
+                    return false;
+                }
             }
             while f < frames {
                 let Some(pcm) = v.sound.portions.get(v.portion) else {
@@ -467,14 +532,26 @@ impl Mixer {
                 if v.position as usize >= len {
                     v.next_portion();
                     if v.delay > 0 {
+                        // `startNextLoop` with a delay: the sample is
+                        // released and the event re-requested.
+                        if !v.music {
+                            let slot = usize::from(v.positional());
+                            held[slot] = held[slot].saturating_sub(1);
+                        }
                         let skip = v.delay.min(frames - f);
                         v.delay -= skip;
                         f += skip;
+                        if v.delay == 0 && !take_sample(v, in_range, &mut held) {
+                            return false;
+                        }
                     }
                 }
             }
             v.portion < v.sound.portions.len()
         });
+        if !killed.is_empty() {
+            self.voices.retain(|v| !killed.contains(&v.serial));
+        }
     }
 
     /// Mixes `frames` frames to saturated 16-bit samples.
@@ -751,6 +828,58 @@ mod tests {
         // Inside MinRange the pan softens toward the centre.
         let (a, b) = spatial(&l, [50.0, 0.0, 0.0], 100.0, 500.0).unwrap();
         assert!(a > 0.5 && b == 1.0, "{a} {b}");
+    }
+
+    /// A loop waiting on its delay is a request, not a playing sample
+    /// (`MilesAudioManager::startNextLoop` re-requests it, and
+    /// `canPlayNow` counts only `m_numPlaying3DSamples`): it leaves its
+    /// channel to others while it waits, and when the wait ends
+    /// `checkForSample` gives it a free sample, takes one from a
+    /// lower-priority sound, or drops it.
+    #[test]
+    fn a_delayed_loop_holds_no_channel_while_it_waits() {
+        let f = FRAMES_PER_LOGIC_FRAME;
+        let looped = |name: &str, priority: usize| {
+            let mut s = sound(name, 0, false, priority, 0);
+            s.portions = vec![pcm(100, 1)];
+            s.choices = vec![Some(pcm(100, 1))];
+            s.looping = true;
+            s.loop_count = 0;
+            s.delay_ms = 3.0 * 1000.0 / 30.0 + 1.0;
+            s.delay_range = (s.delay_ms, s.delay_ms);
+            s
+        };
+        let mut m = Mixer::new(1, 1);
+        // Waiting on its first delay, the ambient holds no sample: a
+        // one-shot of the same priority still starts.
+        m.add(Voice::new(looped("Ambient", 1), Some([0.0; 3]), 1.0))
+            .unwrap();
+        assert_eq!(
+            m.add(Voice::new(
+                sound("Shot", 0, false, 1, 4 * f),
+                Some([0.0; 3]),
+                1.0
+            )),
+            Ok(())
+        );
+        // Its delay ends while the shot plays: no sample, no lower
+        // priority to take from, so it is dropped.
+        m.render(3 * f + 1);
+        let names: Vec<&[u8]> = m.voices.iter().map(|v| &v.sound.event[..]).collect();
+        assert_eq!(names, [&b"Shot"[..]]);
+        // A higher-priority loop takes the sample from a lower one.
+        let mut m = Mixer::new(1, 1);
+        m.add(Voice::new(looped("Ambient", 3), Some([0.0; 3]), 1.0))
+            .unwrap();
+        m.add(Voice::new(
+            sound("Shot", 0, false, 1, 4 * f),
+            Some([0.0; 3]),
+            1.0,
+        ))
+        .unwrap();
+        m.render(3 * f + 1);
+        let names: Vec<&[u8]> = m.voices.iter().map(|v| &v.sound.event[..]).collect();
+        assert_eq!(names, [&b"Ambient"[..]]);
     }
 
     #[test]
