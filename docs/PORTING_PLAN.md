@@ -1156,6 +1156,21 @@ as logic events (ExplosionClusterMine, ExplosionNeutron now match). The
 pathfinder failover message shows in game, and the control bar is dirtied when
 any player's building completes.
 
+c122 (MD_USA02 and client audio/UI; notes 191, 499-501): a command that clears
+a Chinook's head-off-map leg keeps its RIDER8 status, and a wander's next leg
+starts its move. Stock and ShockWave MD_USA02 now match to retail's end (were
+15595 and 15568), and MD_USA04 matches to 30002. Counting conditions resolve
+their templates without building a list per call. Shell text draws bold
+fonts bold and centres static text by block (load screen SSIM 0.964 to
+0.994), disguised enemies show their disguise in portrait and tooltip, and
+the radar hears each hit in damage order (stock t7 RedGuardVoiceBaseAttack
+1/1). audio-render now runs the client draws windowed (ShockWave c6
+RocketBuggyLand 4/4, RocketBuggyPowerslide 28/28). Gate: 3,482 release
+tests pass, the 10 corpus replays are unchanged, the matrix has 62 runs
+without a stop plus the known Hovercraft map error. The crafted sweep adds
+ShockWave batch 21 f5, f6 and f8 matching to the end and f7 first differing
+at 4387; no earlier first mismatch anywhere.
+
 ## Dependency replacement inventory
 
 EA's README identifies missing historical SDKs, including DirectX, Miles, Bink,
