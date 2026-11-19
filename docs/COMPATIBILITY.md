@@ -12579,6 +12579,175 @@ markers draw retail's models.
      Rerun: target/tmp/qb/au.sh (audio), shot.sh (compare_retail), rep.sh
      retail runs used a reflink copy of target/zh-shots, since deleted.
 
+502. A stunned object killed by its bounce dies upside down where it was.
+     Patch: forkSW43.patch (fc134274).
+
+     - `PhysicsBehavior::handleBounce` rights a falling object with `setAngles(yaw,
+       0, roll)`. The roll is 0 when its z axis points up and PI when it does not.
+       `setAngles` writes the object's own matrix at the position the object still
+       has (`getPosition`), and this happens before `testStunnedUnitForDestruction`
+       (`reference/ea-PhysicsUpdate.cpp:528-540`). A stunned object killed by that
+       test therefore dies with the rolled matrix, and its die modules read that
+       matrix. One example is a `CreateObjectDie` whose creation list uses
+       `LIKE_EXISTING`, such as ShockWave's
+       `OCL_InfantryEmergingFromTransportInvulnerability` on the Overlord, Technical,
+       Battle Bus and Humvee. The port kept the righted matrix in a local, so the
+       killed object still had last frame's tilted matrix. The update's final
+       `setTransformMatrix` overwrites the matrix either way, so only the die
+       modules see the difference.
+     - ShockWave batch 20 e3 (fortress [gen], observer 4v3): a ShockWave Overlord
+       (889232) was thrown nearly on its end and was still stunned when it hit the
+       ground. Its `InfantryEmergingFromTransportInvulnerabilityObject` (913571) now
+       copies retail's rolled matrix (the oracle's XF hook logs
+       `3F4EFA8A 3F16A6C0 335CF645 ...`). The first mismatch at 34743 is gone: e3
+       now matches the oracle to its end, so ShockWave batch 20 is 8/8.
+     - Test: `a_stunned_object_killed_by_its_bounce_dies_rolled_upside_down_where_it_was`
+       (crates/logic/tests/pool_physics.rs).
+
+503. Slope-sticking objects stand on a wall they are over, and a collision asks a landed Chinook's idleness as of now.
+     Patch: forkSW44.patch (2ca5357b).
+
+     - `TerrainLogic::alignOnTerrain` (via `Thing::setPosition`/`setOrientation`
+       of a `STICK_TO_TERRAIN_SLOPE` object) on `LAYER_WALL`: a point on a wall
+       takes the pathfinder's wall height and keeps the ground's normal, because
+       `W3DTerrainLogic::getLayerHeight` fills the normal from the height map and
+       then returns `getWallHeight()` for the wall layer; the 2.5 raise for a
+       non-ground layer follows. The port only looked for a bridge of that layer
+       and kept the ground height. ShockWave's `BunkerBusterExplosionEffectObject`
+       (`OCL_BunkerBusterExplosionEffectObject`, `LIKE_EXISTING`), made where a
+       stealth jet missile burst above a GLA wall, stood at 22.5 instead of
+       retail's 45.5 (wall height 43). Test
+       `a_slope_sticking_object_over_a_wall_stands_on_the_wall` (minefield_placement.rs).
+     - `AIUpdateInterface::processCollision`, two idle units on top of each other:
+       each `isIdle()` is asked at the collision, so `ChinookAIUpdate::isIdle`
+       checks its container's wanters live. The port read the idleness cached by
+       the Chinook's own update (`chinook_waiting`), so a landed Little Bird whose
+       missile defender boarded after the bird's update stayed on its pad; retail
+       moved it from `PartitionManager::update`'s collision pass and it took off
+       that frame (found with a Locomotor-ctor stack hook in the rng build:
+       aiMoveToPosition(CMD_FROM_AI) from processCollision). Test
+       `a_landed_chinook_nobody_still_wants_is_idle_when_a_unit_lands_on_it`
+       (chinook_collision_idle.rs).
+
+     Batch 21 (target/tmp/sw21craft, ShockWave, 8 replays), first mismatches:
+     - f1, f2, f4, f5, f6, f8: match to the end (at the base; not yet rerun with
+       this patch — the supervisor's sweep covers it).
+     - f3-fallenempiregen-base-2v2: 10578 -> 34028 (of 60000). Random draws agree
+       through 34031. The retail per-frame dump keeps only its last 64000 lines, so
+       its object section is lost; a transform-logging oracle run is the next step
+       (follow-up forkSW44b).
+     - f7-mountainfoxgen-ffa4: 4387 -> matches to its end (55000).
+     Batch 21: 7/8 (was 6/8).
+
+     Progress-log line: ShockWave batch 21 (8 replays) has 7 matching; f3 moves from
+     10578 to 34028 (slope-sticking objects over walls), f7 matches (a landed
+     Chinook's idleness in collisions is asked as of now).
+
+504. Port-only secret unit: Tectonyx (a deliberate departure with no retail counterpart).
+     Patch: forkKAIJU.patch (e6dbb169).
+
+     - What: a deliberate departure with no retail counterpart. Thirty quick left
+       clicks on one spot of bare ground summon Tectonyx, an original kaiju-like
+       super-unit (placeholder model: the Overlord's `NVOvrlrd` at `Scale = 2.0`).
+       The rule: each click within 12 world units of the run's first and at most
+       1.0 s after the previous one. Clicking an object, right-clicking,
+       drag-selecting, a control-bar or radar click, or entering a mode resets
+       the run (`viewer::input::SummonClicks`).
+     - Message: `MSG_IRONDUNES_SUMMON_KAIJU = 1990`, carrying one location. It
+       sits inside the network range, so it is transferred, recorded and culled
+       from playback input like any order. Upstream uses 1900-1903 for debug
+       messages (`MessageStream.h:608-615`), and nothing uses 1990. The logic
+       dispatches it before the dispatcher's prologue, so it touches no
+       selection group.
+     - Who may send it: the client sends it only when
+       `iron_dunes_tools::kaiju::kaiju_armed` allows. That is a skirmish, or a
+       LAN game whose shared capabilities (the host's `MSG_GAME_START`
+       announcement, ANDed with our own) include `CAP_KAIJU` (bit 4, content
+       version 1). A retail peer advertises no capabilities, so its presence
+       turns the summon off for the whole game. Campaigns, the General's
+       Challenge and replays never offer it.
+     - What the logic does: it gives each human player one unit per game. The
+       unit appears at the nearest free spot (`findPositionAround` from angle 0,
+       radius 200, no random draw) to the clicked point, clamped to the map like
+       a beacon. It belongs to the sender's default team. The message is
+       ignored for an AI, observer, dead or defeated sender, and for a repeat.
+       Making the object draws from the logic random stream, as any
+       `newObject` does. The arrival effect (`FX_DaisyCutterExplode`) is a
+       client FX event and draws nothing.
+     - Content: `crates/logic/assets/kaiju/Tectonyx.ini` holds only Object,
+       Weapon, Locomotor and Armor blocks (`iron_dunes_data::load_unit_ini`,
+       read as startup reads them).
+       - Its own: 12000 HP, a slow locomotor (Speed 12), CrusherLevel 3, and an
+         armor with these damage percentages: DEFAULT 30%, CRUSH 10%, FLAME 20%,
+         RADIATION 10%.
+       - Two instant weapons, with no projectile and no laser, so no model bone
+         reaches the logic: Stomp (220 CRUSH in a radius of 40, range 40) and
+         Breath (350 FLAME in a radius of 25, range 220).
+       - Every name it uses is the game's own (FX, the model, voices, images).
+         It loads cleanly in stock and in ShockWave.
+     - Parity: a game without a summon is unchanged. No template is added, and
+       the logic block stays at version 1 byte for byte. The content is loaded
+       only when a frame's command list holds a summon, before that frame runs,
+       even if the summon is then ignored. Every driver calls
+       `iron_dunes_logic::kaiju::before_frame`: the replay driver and its live
+       seat, the three headless loops, the skirmish and LAN `start_game`
+       closures, and the LAN frame loop.
+       - The stores the context borrows (things, weapons, locomotors, armors)
+         are cloned with the new definitions appended after every other. The
+         context then borrows the clones from that game's `KaijuCell`, which is
+         made before the context.
+       - The `GameData` the game started from is never changed, so nothing
+         carries into the next game. This replaces the advisor's suggestion of
+         dropping the context and calling `GameData::load_ini`, which would mean
+         restructuring `start_game`'s closure-driven LAN driver.
+       - A summon that reaches dispatch before its frame loaded the content is a
+         hard error.
+       - The flag records that the load was attempted. A content load that
+         stops part way keeps the definitions it read, and the summon is then a
+         no-op on every peer alike.
+     - Snapshots: the port's `CHUNK_IronDunesLogic` goes to version 2 only in a
+       game that attempted the load. Version 2 first holds the attempted flag
+       and the per-player summoned bits.
+       - `snapshot::kaiju_attempted` peeks at that block before a load.
+       - `kaiju::ensure_content_for_snapshot` then loads the content with the
+         saving game's name key table, taken from the slab (`peek_name_table`).
+         So the unit's keys match the state the load restores and the table it
+         restores at its end, even when the loading game drew other keys mid
+         game, as a rejoiner or a fresh game does.
+       - This covers save loads (`save_game::load_logic`), LAN rejoin and desync
+         recovery (`LogicSnapshot::restore`, which now carries the game's cell),
+         and the replay round-trip diagnostics.
+       - Name-key-ordered maps in the sim (`TeamFactory::by_name`, the players'
+         `production_*` maps, the armor, locomotor, FX and OCL stores) gain no
+         entries from the content that any iteration walks. Neither the logic
+         CRC nor xfer writes name key values.
+     - Replays: a retail replay never holds 1990 and plays as before. A port
+       replay with a summon does not play in retail. `craft-replay --kaiju
+       FRAME` crafts one (`bot::summon_kaiju`, 150 units east of the bot's
+       command center).
+     - Identity: `build.rs` hashes `crates/*/assets/**` into the sim identity,
+       with CRLF as LF for .ini files. So two builds with different unit
+       content refuse each other in the lobby, besides the capability bit.
+     - Not done in this stage:
+       - the glb->W3D converter and the original Blender model;
+       - the in-memory VFS overlay that serves the model;
+       - a headless screenshot of the unit.
+       The placeholder uses only retail art, so the overlay has nothing to
+       serve yet.
+     - Tests:
+       - `crates/port-tools/tests/kaiju.rs` checks the gating, one unit per
+         sender, and that the content never loads without a summon. It checks
+         determinism across two runs, and that the next game in the process
+         starts clean.
+       - The same file checks a save and a running-game snapshot (the rejoin
+         and resync path). Each is taken on the summon's frame before its
+         message arrives, and again 200 frames after the summon. Each is loaded
+         into a game that never summoned, and the CRCs are identical for every
+         frame up to 600 frames on, in stock and in ShockWave.
+       - `viewer::input` checks the 30-click rule, with resets on a gap, on
+         distance and on an object click.
+       - The 1.04 corpus is unchanged, 10/10.
+
 ## Evidence and limitations
 
 The committed fixtures contain 2,656 complete integer transitions from
