@@ -176,6 +176,12 @@ impl SleepyUpdates {
         let priority = |objects: &mut crate::object_slots::ObjectSlots, at: UpdateRef| {
             schedule(objects, at).next_call_frame_and_phase
         };
+        // The module moving down is the one at `i` throughout, and nothing
+        // here changes its priority, so it is read once; its index is the
+        // last one it is swapped to.
+        let moving = self.heap[i];
+        let moving_priority = priority(objects, moving);
+        let start = i;
         let mut child = 2 * i + 1;
         while child < len {
             if child + 1 < len
@@ -183,16 +189,18 @@ impl SleepyUpdates {
             {
                 child += 1;
             }
-            let (a, b) = (self.heap[child], self.heap[i]);
-            if priority(objects, b) <= priority(objects, a) {
+            let a = self.heap[child];
+            if moving_priority <= priority(objects, a) {
                 break;
             }
             self.heap[i] = a;
-            self.heap[child] = b;
+            self.heap[child] = moving;
             schedule(objects, a).index_in_logic = i as i32;
-            schedule(objects, b).index_in_logic = child as i32;
             i = child;
             child = 2 * i + 1;
+        }
+        if i != start {
+            schedule(objects, moving).index_in_logic = i as i32;
         }
         i
     }
@@ -203,20 +211,26 @@ impl SleepyUpdates {
         objects: &mut crate::object_slots::ObjectSlots,
         mut i: usize,
     ) -> usize {
+        // As in `rebalance_child`, the moving module is read once.
+        let moving = self.heap[i];
+        let moving_priority = schedule(objects, moving).next_call_frame_and_phase;
+        let start = i;
         while i > 0 {
             // The original's ((i + 1) >> 1) - 1.
             let parent = (i - 1) / 2;
-            let (a, b) = (self.heap[parent], self.heap[i]);
+            let a = self.heap[parent];
             // isLowerPriority(parent, i): a higher value is lower priority.
             let pa = schedule(objects, a).next_call_frame_and_phase;
-            if pa <= schedule(objects, b).next_call_frame_and_phase {
+            if pa <= moving_priority {
                 break;
             }
             self.heap[i] = a;
-            self.heap[parent] = b;
+            self.heap[parent] = moving;
             schedule(objects, a).index_in_logic = i as i32;
-            schedule(objects, b).index_in_logic = parent as i32;
             i = parent;
+        }
+        if i != start {
+            schedule(objects, moving).index_in_logic = i as i32;
         }
         i
     }
