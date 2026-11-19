@@ -352,6 +352,18 @@ pub enum FxEvent {
         radius: f32,
         crusher_level: u8,
     },
+    /// `Object::attemptDamage`'s call of `Radar::tryUnderAttackEvent`,
+    /// before its local-player and radar tests: `object` (of `template`,
+    /// on `team`, controlled by `player`) at `position` took actual
+    /// damage, neither penalty nor healing, from a source not its
+    /// controlling player's. In the order the damage was dealt.
+    UnderAttack {
+        object: ObjectId,
+        template: usize,
+        team: usize,
+        player: usize,
+        position: [f32; 3],
+    },
     /// `BuildAssistant::clearRemovableForConstruction`'s
     /// `removeTreesAndPropsForConstruction`: the terrain's trees on the
     /// site of a structure with `geometry` at `position` turned `angle`

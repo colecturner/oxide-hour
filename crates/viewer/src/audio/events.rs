@@ -269,6 +269,7 @@ pub fn recorded_sounds(
             | FxEvent::TurretSound { .. }
             | FxEvent::TerrainObjectMoved { .. }
             | FxEvent::ClearedForConstruction { .. }
+            | FxEvent::UnderAttack { .. }
             | FxEvent::Flash { .. }
             | FxEvent::Sound { .. } => {}
         }

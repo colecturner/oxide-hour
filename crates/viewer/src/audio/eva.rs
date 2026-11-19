@@ -336,8 +336,6 @@ struct Seen {
     slot: usize,
     player: usize,
     dead: bool,
-    health: Option<f32>,
-    damage_stamp: u32,
     /// `m_lastDamageInfo`'s source id.
     damage_source: ObjectId,
     under_construction: bool,
@@ -479,13 +477,6 @@ fn queue(object: &Object) -> Vec<usize> {
     upgrades
 }
 
-fn damage_type(name: &str) -> usize {
-    iron_dunes_data::armor::DAMAGE_TYPE_NAMES
-        .iter()
-        .position(|&n| n == name)
-        .expect("a damage type")
-}
-
 impl Watch {
     /// The radar events created since the last call, oldest first.
     pub fn take_radar_events(&mut self) -> Vec<(RadarEvent, [f32; 2])> {
@@ -527,7 +518,26 @@ impl Watch {
             eva.set_should_play(message("GENERALLEVELUP"));
         }
         self.ranks = ranks;
-        let (healing, penalty) = (damage_type("HEALING"), damage_type("PENALTY"));
+        // `attemptDamage`'s under-attack events, in the order dealt: the
+        // radar's suppression lets the first of a frame's hits through.
+        for event in list.fx_events.iter() {
+            let iron_dunes_logic::fx_events::FxEvent::UnderAttack {
+                template,
+                team,
+                player,
+                position,
+                ..
+            } = *event
+            else {
+                continue;
+            };
+            let template = &ctx.things.templates[template];
+            if player == local && on_radar(template, ctx) {
+                self.under_attack(
+                    template, team, position, player, local, ctx, eva, misc, &mut out,
+                );
+            }
+        }
         let previous = std::mem::take(&mut self.objects);
         let mut seen: HashMap<ObjectId, Seen> = HashMap::with_capacity(list.registered.len());
         for &slot in &list.registered {
@@ -540,29 +550,11 @@ impl Watch {
                 slot,
                 player,
                 dead: object.effectively_dead,
-                health: body.map(|b| b.current_health),
-                damage_stamp: body.map_or(u32::MAX, |b| b.last_damage_timestamp),
                 damage_source: body.map_or(INVALID_ID, |b| b.last_damage_source),
                 under_construction: object.status & OBJECT_STATUS_UNDER_CONSTRUCTION != 0,
                 queue_upgrades: upgrades,
             };
             if let Some(before) = previous.get(&object.id) {
-                // `attemptDamage`: actual damage this frame.
-                if let (Some(b), Some(was), Some(is)) = (body, before.health, now_seen.health) {
-                    let hit = b.last_damage_timestamp != before.damage_stamp && is < was;
-                    let source_ok = b.last_damage_source_player != Some(player);
-                    if hit
-                        && b.last_damage_type != healing
-                        && b.last_damage_type != penalty
-                        && source_ok
-                        && player == local
-                        && on_radar(template, ctx)
-                    {
-                        self.under_attack(
-                            object, template, player, local, ctx, eva, misc, &mut out,
-                        );
-                    }
-                }
                 if !before.dead && now_seen.dead {
                     let self_inflicted = now_seen.damage_source == object.id;
                     self.lost(object, template, player, local, self_inflicted, now, eva);
@@ -761,8 +753,9 @@ impl Watch {
     #[allow(clippy::too_many_arguments)]
     fn under_attack(
         &mut self,
-        object: &Object,
         template: &ThingTemplate,
+        team: usize,
+        position: [f32; 3],
         player: usize,
         local: usize,
         ctx: &NewObjectContext<'_>,
@@ -771,10 +764,7 @@ impl Watch {
         out: &mut Vec<Notice>,
     ) {
         let now = ctx.frame.saturating_sub(1);
-        if !self
-            .radar
-            .try_event(RadarEvent::UnderAttack, object.position, now)
-        {
+        if !self.radar.try_event(RadarEvent::UnderAttack, position, now) {
             return;
         }
         let sound = |field: &str| misc.sound(field).map(<[u8]>::to_vec).unwrap_or_default();
@@ -791,7 +781,7 @@ impl Watch {
         } else if kind(template, "STRUCTURE") && kind(template, "MP_COUNT_FOR_VICTORY") {
             if player == local {
                 eva.set_should_play(message("BASEUNDERATTACK"));
-            } else if ctx.players.players[local].get_relationship(ctx.teams, object.team)
+            } else if ctx.players.players[local].get_relationship(ctx.teams, team)
                 == Relationship::Allies
             {
                 eva.set_should_play(message("ALLYUNDERATTACK"));

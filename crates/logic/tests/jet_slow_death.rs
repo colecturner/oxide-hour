@@ -640,6 +640,57 @@ fn damage_to_a_body_with_damage_fx_is_recorded_for_the_client() {
     });
 }
 
+/// `Object::attemptDamage` ends in `Radar::tryUnderAttackEvent`: each hit
+/// that dealt damage, other than healing, from no source of the object's
+/// own player, is noted in the order dealt (the radar's suppression lets
+/// only the first of a frame's hits through, so in stock crafted t7 the
+/// structure hit before a dozer gave China's `BASEUNDERATTACK`).
+#[test]
+fn damage_dealt_is_noted_for_the_radar_in_the_order_dealt() {
+    use iron_dunes_data::armor::DAMAGE_TYPE_NAMES;
+    use iron_dunes_logic::fx_events::FxEvent;
+    with_game(|list, ctx| {
+        let team = some_team(ctx);
+        let bunker = spawn(list, ctx, b"Bunker", team, [100.0, 100.0, 0.0]);
+        let tree = spawn(list, ctx, b"Tree", team, [200.0, 100.0, 0.0]);
+        let own = spawn(list, ctx, b"Tree", team, [300.0, 100.0, 0.0]);
+        ctx.frame = 1;
+        let hit = DamageInfo {
+            amount: 10.0,
+            ..lethal()
+        };
+        attempt_damage(list, ctx, tree, &hit).unwrap();
+        attempt_damage(list, ctx, bunker, &hit).unwrap();
+        // Healing and a hit from the object's own player are not attacks.
+        let healing = DAMAGE_TYPE_NAMES
+            .iter()
+            .position(|&n| n == "HEALING")
+            .unwrap();
+        let heal = DamageInfo {
+            damage_type: healing,
+            ..hit
+        };
+        attempt_damage(list, ctx, bunker, &heal).unwrap();
+        let friendly = DamageInfo {
+            source: Some(own),
+            ..hit
+        };
+        attempt_damage(list, ctx, tree, &friendly).unwrap();
+        let noted: Vec<_> = list
+            .fx_events
+            .iter()
+            .filter_map(|e| match e {
+                FxEvent::UnderAttack {
+                    object, position, ..
+                } => Some((*object, *position)),
+                _ => None,
+            })
+            .collect();
+        let at = |i: usize| (list.objects[i].id, list.objects[i].position);
+        assert_eq!(noted, vec![at(tree), at(bunker)]);
+    });
+}
+
 #[test]
 fn a_jet_death_does_not_report_unsupported() {
     with_game(|list, ctx| {

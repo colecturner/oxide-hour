@@ -1043,7 +1043,9 @@ pub(crate) fn attempt_damage_reporting(
             .then_some((module, state.current_health))
     });
     let Some((module, health)) = undead else {
-        return attempt_damage_out(list, ctx, object, info);
+        let out = attempt_damage_out(list, ctx, object, info)?;
+        note_under_attack(list, ctx, object, info, out);
+        return Ok(out);
     };
     let clamped = DamageInfo {
         damage_type: info.damage_type,
@@ -1055,7 +1057,44 @@ pub(crate) fn attempt_damage_reporting(
     };
     let out = attempt_damage_out(list, ctx, object, &clamped)?;
     start_second_life(list, ctx, object, module, &clamped, out)?;
+    note_under_attack(list, ctx, object, &clamped, out);
     Ok(out)
+}
+
+/// The end of `Object::attemptDamage`: actual damage other than penalty or
+/// healing, from a source not of the object's controlling player
+/// (`m_sourcePlayerMask`), goes to `Radar::tryUnderAttackEvent` when the
+/// object is the local player's and on the radar. Those two tests are the
+/// client's; the event keeps the order the damage was dealt in, which
+/// decides which of a frame's hits the radar's suppression lets through.
+fn note_under_attack(
+    list: &mut ObjectList,
+    ctx: &NewObjectContext<'_>,
+    object: usize,
+    info: &DamageInfo,
+    out: crate::slow_death::DamageOut,
+) {
+    let type_name = DAMAGE_TYPE_NAMES[info.damage_type];
+    let attacked = out.dealt > 0.0 && type_name != "PENALTY" && type_name != "HEALING";
+    if !attacked {
+        return;
+    }
+    let player = crate::upgrade::controlling_player(list, ctx, object);
+    if info
+        .source
+        .is_some_and(|s| crate::upgrade::controlling_player(list, ctx, s) == player)
+    {
+        return;
+    }
+    let o = &list.objects[object];
+    let event = crate::fx_events::FxEvent::UnderAttack {
+        object: o.id,
+        template: o.template,
+        team: o.team,
+        player,
+        position: o.position,
+    };
+    list.fx_events.push(event);
 }
 
 /// `UndeadBody::startSecondLife`: fully healed to its second life's
