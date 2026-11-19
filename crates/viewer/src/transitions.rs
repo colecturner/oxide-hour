@@ -7,9 +7,18 @@
 //! `TheTransitionHandler`: `WindowTransitions.ini`'s groups of window
 //! transitions, stepped once a window manager update and drawn over the
 //! windows. The flash styles the shell's menus open and close with
-//! (`FLASH`, `BUTTONFLASH`) and `REVERSESOUND` are ported; the other
-//! styles keep their frame lengths, so a group's timing holds, but hide
-//! and draw nothing.
+//! (`FLASH`, `BUTTONFLASH`), `REVERSESOUND`, the main menu's emblem and
+//! logo styles (`WINFADE`, `WINSCALEUP`, `MAINMENUSCALEUP`,
+//! `MAINMENUMEDIUMSCALEUP`, `MAINMENUSMALLSCALEDOWN`) are ported; the
+//! other styles keep their frame lengths, so a group's timing holds, but
+//! hide and draw nothing.
+//!
+//! The flashes' `winHide`s hold while their group runs, over the hiding
+//! the menus' callbacks give (which set the same windows' end states).
+//! The emblem and logo styles own windows no callback shows, so their
+//! `winHide`s last, as retail's do, until the next one: the latest of
+//! theirs (and of [`Handler::hide_window`]'s) since the last
+//! [`Handler::reset_windows`] wins.
 
 use iron_dunes_data::window_transition::TransitionGroup;
 
@@ -19,7 +28,42 @@ use crate::wnd::Layout;
 /// `TransitionStyleNames`' indices.
 const FLASH: usize = 0;
 const BUTTON_FLASH: usize = 1;
+const WIN_FADE: usize = 2;
+const WIN_SCALE_UP: usize = 3;
+const MAIN_MENU_SCALE_UP: usize = 4;
+const MAIN_MENU_MEDIUM_SCALE_UP: usize = 10;
+const MAIN_MENU_SMALL_SCALE_DOWN: usize = 11;
 const REVERSE_SOUND: usize = 14;
+
+/// The styles whose `winHide`s outlast their group.
+fn lasting(style: usize) -> bool {
+    matches!(
+        style,
+        WIN_FADE
+            | WIN_SCALE_UP
+            | MAIN_MENU_SCALE_UP
+            | MAIN_MENU_MEDIUM_SCALE_UP
+            | MAIN_MENU_SMALL_SCALE_DOWN
+    )
+}
+
+/// The order of the lasting `winHide`s.
+fn tick() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static CLOCK: AtomicU64 = AtomicU64::new(1);
+    CLOCK.fetch_add(1, Ordering::Relaxed)
+}
+
+/// The second window a style hides and shows (its `m_growWin`): the
+/// main menu's `WinGrowMarker`, or the window's own `Medium` or `Small`.
+fn grow_name(style: usize, name: &str) -> Option<String> {
+    match style {
+        MAIN_MENU_SCALE_UP => Some("WinGrowMarker".to_owned()),
+        MAIN_MENU_MEDIUM_SCALE_UP => Some(format!("{name}Medium")),
+        MAIN_MENU_SMALL_SCALE_DOWN => Some(format!("{name}Small")),
+        _ => None,
+    }
+}
 
 /// `FLASHTRANSITION_*`.
 mod flash {
@@ -77,8 +121,12 @@ struct Transition {
     forward: bool,
     finished: bool,
     draw_state: i32,
-    /// The last `winHide` it gave its window.
+    /// The last `winHide` it gave its window, and when.
     hidden: Option<bool>,
+    hidden_at: u64,
+    /// The last `winHide` it gave its grow window, and when.
+    grow_hidden: Option<bool>,
+    grow_hidden_at: u64,
 }
 
 impl Transition {
@@ -91,8 +139,15 @@ impl Transition {
     fn init(&mut self, sounds: &mut Vec<&'static str>) {
         self.draw_state = -1;
         self.hidden = None;
+        self.grow_hidden = None;
         match self.style {
-            FLASH | BUTTON_FLASH => {
+            FLASH
+            | BUTTON_FLASH
+            | WIN_FADE
+            | WIN_SCALE_UP
+            | MAIN_MENU_SCALE_UP
+            | MAIN_MENU_MEDIUM_SCALE_UP
+            | MAIN_MENU_SMALL_SCALE_DOWN => {
                 self.forward = false;
                 self.update(0, sounds);
                 self.finished = false;
@@ -110,7 +165,11 @@ impl Transition {
     fn reverse(&mut self) {
         self.finished = false;
         self.forward = false;
-        if !matches!(self.style, FLASH | BUTTON_FLASH | REVERSE_SOUND) {
+        if self.style == MAIN_MENU_MEDIUM_SCALE_UP {
+            self.hide(true);
+            self.hide_grow(true);
+        }
+        if !matches!(self.style, FLASH | BUTTON_FLASH | REVERSE_SOUND) && !lasting(self.style) {
             self.finished = true;
         }
     }
@@ -118,6 +177,7 @@ impl Transition {
     fn skip(&mut self, sounds: &mut Vec<&'static str>) {
         match self.style {
             FLASH | BUTTON_FLASH => self.update(self.length(), sounds),
+            s if lasting(s) => self.update(self.length(), sounds),
             REVERSE_SOUND if !self.finished => self.update(self.length(), sounds),
             _ => {}
         }
@@ -125,12 +185,23 @@ impl Transition {
 
     fn hide(&mut self, hidden: bool) {
         self.hidden = Some(hidden);
+        self.hidden_at = tick();
+    }
+
+    fn hide_grow(&mut self, hidden: bool) {
+        self.grow_hidden = Some(hidden);
+        self.grow_hidden_at = tick();
     }
 
     fn update(&mut self, frame: i32, sounds: &mut Vec<&'static str>) {
         match self.style {
             FLASH => self.update_flash(frame, sounds),
             BUTTON_FLASH => self.update_button_flash(frame, sounds),
+            WIN_FADE | WIN_SCALE_UP => self.update_fade_or_scale_up(frame, sounds),
+            MAIN_MENU_SCALE_UP => self.update_main_menu_scale_up(frame, sounds),
+            MAIN_MENU_MEDIUM_SCALE_UP | MAIN_MENU_SMALL_SCALE_DOWN => {
+                self.update_medium_or_small(frame, sounds)
+            }
             REVERSE_SOUND => {
                 // `REVERSESOUNDTRANSITION_FIRESOUND` falls into `_END`.
                 if frame == 0 && !self.forward {
@@ -144,6 +215,79 @@ impl Transition {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// `FadeTransition::update` and `ScaleUpTransition::update`: hidden
+    /// under the drawing between the ends, shown at the end forwards and
+    /// hidden at the start backwards.
+    fn update_fade_or_scale_up(&mut self, frame: i32, sounds: &mut Vec<&'static str>) {
+        self.draw_state = -1;
+        let end = self.length();
+        if frame == 0 {
+            if !self.forward {
+                self.hide(true);
+                self.finished = true;
+            }
+        } else if frame < end {
+            if self.style == WIN_SCALE_UP && frame == 1 && self.forward {
+                sounds.push("GUILogoMouseOver");
+            }
+            self.hide(true);
+            self.draw_state = frame;
+        } else if frame == end && self.forward {
+            self.hide(false);
+            self.finished = true;
+        }
+    }
+
+    /// `MainMenuScaleUpTransition::update`: the emblem grows into
+    /// `WinGrowMarker`, which shows at the end.
+    fn update_main_menu_scale_up(&mut self, frame: i32, sounds: &mut Vec<&'static str>) {
+        self.draw_state = -1;
+        let end = self.length();
+        if frame == 0 && !self.forward {
+            self.hide_grow(true);
+            self.finished = true;
+        } else if frame == end && self.forward {
+            self.hide(true);
+            self.hide_grow(false);
+            self.finished = true;
+        }
+        if frame == 1 {
+            sounds.push("GUILogoSelect");
+        }
+        if frame > 0 && frame < end {
+            self.hide(true);
+            self.hide_grow(true);
+            self.draw_state = frame;
+        }
+    }
+
+    /// `MainMenuMediumScaleUpTransition::update` and
+    /// `MainMenuSmallScaleDownTransition::update`: the window turns into
+    /// its `Medium` or `Small` one, which shows at the end; backwards the
+    /// window comes back.
+    fn update_medium_or_small(&mut self, frame: i32, sounds: &mut Vec<&'static str>) {
+        self.draw_state = -1;
+        let end = self.length();
+        if frame == 0 {
+            if !self.forward {
+                self.hide(false);
+                self.hide_grow(true);
+                self.finished = true;
+            }
+        } else if frame < end {
+            if self.style == MAIN_MENU_MEDIUM_SCALE_UP && frame == 1 && self.forward {
+                sounds.push("GUILogoMouseOver");
+            }
+            self.hide(true);
+            self.hide_grow(true);
+            self.draw_state = frame;
+        } else if frame == end && self.forward {
+            self.hide(true);
+            self.hide_grow(false);
+            self.finished = true;
         }
     }
 
@@ -234,6 +378,8 @@ impl Transition {
 struct Window {
     layout: String,
     name: String,
+    /// The style's second window ([`grow_name`]).
+    grow: Option<String>,
     delay: i32,
     transition: Transition,
 }
@@ -318,6 +464,15 @@ pub struct Handler {
     pub gradient: Option<ImageRef>,
     /// The sounds the transitions started since the last take.
     sounds: Vec<&'static str>,
+    /// The lasting `winHide`s before this are forgotten.
+    since: u64,
+    /// The callbacks' own `winHide`s of the lasting styles' windows:
+    /// layout, window, hidden, when.
+    direct: Vec<(String, String, bool, u64)>,
+    /// `winSetEnabledImage`s the styles' `init`s gave their grow windows:
+    /// layout, grow window, source window and its draw state (`DISABLED`
+    /// for `MAINMENUSCALEUP`, `ENABLED` for `MAINMENUSMALLSCALEDOWN`).
+    grow_images: Vec<(String, String, String, usize)>,
 }
 
 impl Handler {
@@ -337,6 +492,7 @@ impl Handler {
                             None => (String::new(), full),
                         };
                         Window {
+                            grow: grow_name(w.style, &name),
                             layout,
                             name,
                             delay: w.frame_delay,
@@ -356,6 +512,44 @@ impl Handler {
             groups,
             ..Handler::default()
         }
+    }
+
+    /// A group's `init`: each transition's, and the grow windows' images
+    /// its styles set.
+    fn init_group(
+        groups: &mut [Group],
+        grow_images: &mut Vec<(String, String, String, usize)>,
+        g: usize,
+        sounds: &mut Vec<&'static str>,
+    ) {
+        groups[g].init(sounds);
+        for w in &groups[g].windows {
+            let which = match w.transition.style {
+                MAIN_MENU_SCALE_UP => crate::wnd::DISABLED,
+                MAIN_MENU_SMALL_SCALE_DOWN => crate::wnd::ENABLED,
+                _ => continue,
+            };
+            let Some(grow) = &w.grow else { continue };
+            grow_images.retain(|(l, n, _, _)| !(l == &w.layout && n == grow));
+            grow_images.push((w.layout.clone(), grow.clone(), w.name.clone(), which));
+        }
+    }
+
+    /// A callback's `winHide` of a window the lasting styles own (the
+    /// main menu's `win->winHide(TRUE)` of the emblem a campaign button
+    /// grows).
+    pub fn hide_window(&mut self, layout: &str, name: &str, hidden: bool) {
+        self.direct
+            .push((layout.to_owned(), name.to_owned(), hidden, tick()));
+    }
+
+    /// The lasting styles' windows back to their script's hiding and
+    /// images, as a layout's init leaves them (`MainMenuInit` hides every
+    /// emblem and `WinGrowMarker`).
+    pub fn reset_windows(&mut self) {
+        self.since = tick();
+        self.direct.clear();
+        self.grow_images.clear();
     }
 
     fn find(&self, name: &str) -> Option<usize> {
@@ -409,7 +603,7 @@ impl Handler {
                 self.groups[c].skip(sounds);
                 self.current = found;
                 if let Some(g) = found {
-                    self.groups[g].init(sounds);
+                    Self::init_group(&mut self.groups, &mut self.grow_images, g, sounds);
                 }
                 return;
             }
@@ -420,13 +614,13 @@ impl Handler {
             }
             self.pending = found;
             if let Some(g) = found {
-                self.groups[g].init(sounds);
+                Self::init_group(&mut self.groups, &mut self.grow_images, g, sounds);
             }
             return;
         }
         self.current = found;
         if let Some(g) = found {
-            self.groups[g].init(sounds);
+            Self::init_group(&mut self.groups, &mut self.grow_images, g, sounds);
         }
     }
 
@@ -452,8 +646,8 @@ impl Handler {
         }
         self.current = g;
         if let Some(g) = g {
+            Self::init_group(&mut self.groups, &mut self.grow_images, g, sounds);
             let group = &mut self.groups[g];
-            group.init(sounds);
             group.skip(sounds);
             group.reverse();
         }
@@ -481,7 +675,6 @@ impl Handler {
     }
 
     /// `isFinished`.
-    #[cfg(test)]
     pub fn is_finished(&self) -> bool {
         self.current.is_none_or(|c| self.groups[c].finished())
     }
@@ -494,15 +687,65 @@ impl Handler {
     /// The `winHide`s of the running groups on `layout_name`'s windows,
     /// pending first and current over it: what the windows show while
     /// the transitions own them.
-    pub fn apply_hides(&self, layout_name: &str, layout: &mut Layout) {
+    pub fn apply_hides<'a>(&'a self, layout_name: &str, layout: &mut Layout) {
         for g in [self.pending, self.current].into_iter().flatten() {
             for w in &self.groups[g].windows {
-                if !w.layout.eq_ignore_ascii_case(layout_name) {
+                if !w.layout.eq_ignore_ascii_case(layout_name) || lasting(w.transition.style) {
                     continue;
                 }
                 if let Some(hidden) = w.transition.hidden {
                     layout.hide(&w.name, hidden);
                 }
+            }
+        }
+        // The lasting styles' latest `winHide` of each window.
+        let mut latest: Vec<(&'a str, bool, u64)> = Vec::new();
+        let since = self.since;
+        let put = |latest: &mut Vec<(&'a str, bool, u64)>,
+                   name: &'a str,
+                   hidden: Option<bool>,
+                   at: u64| {
+            let Some(hidden) = hidden.filter(|_| at > since) else {
+                return;
+            };
+            match latest
+                .iter_mut()
+                .find(|(n, _, _)| n.eq_ignore_ascii_case(name))
+            {
+                Some(e) if e.2 < at => *e = (name, hidden, at),
+                Some(_) => {}
+                None => latest.push((name, hidden, at)),
+            }
+        };
+        for g in &self.groups {
+            for w in &g.windows {
+                if !w.layout.eq_ignore_ascii_case(layout_name) || !lasting(w.transition.style) {
+                    continue;
+                }
+                let t = &w.transition;
+                put(&mut latest, w.name.as_str(), t.hidden, t.hidden_at);
+                if let Some(grow) = &w.grow {
+                    put(&mut latest, grow.as_str(), t.grow_hidden, t.grow_hidden_at);
+                }
+            }
+        }
+        for (l, name, hidden, at) in &self.direct {
+            if l.eq_ignore_ascii_case(layout_name) {
+                put(&mut latest, name.as_str(), Some(*hidden), *at);
+            }
+        }
+        for (name, hidden, _) in latest {
+            layout.hide(name, hidden);
+        }
+        for (l, grow, source, which) in &self.grow_images {
+            if !l.eq_ignore_ascii_case(layout_name) {
+                continue;
+            }
+            let image = layout
+                .find(source)
+                .and_then(|i| layout.window_image(i, *which));
+            if let (Some(image), Some(s)) = (image, layout.state_of(grow)) {
+                s.enabled_image = Some(image);
             }
         }
     }
@@ -727,5 +970,62 @@ mod tests {
         assert!(h.take_sounds().contains(&"GUITransitionFade"));
         assert_eq!(h.current, Some(2));
         assert!(!h.is_finished());
+    }
+
+    /// A layout of `MainMenu.wnd` holding one hidden window, `WinFactionUS`.
+    fn emblem_layout() -> Layout {
+        let mut l = Layout::default();
+        l.windows = crate::wnd::parse(
+            "WINDOW
+  WINDOWTYPE = USER;
+  SCREENRECT = UPPERLEFT: 0 0, BOTTOMRIGHT: 60 60, CREATIONRESOLUTION: 800 600;
+  NAME = \"MainMenu.wnd:WinFactionUS\";
+  STATUS = ENABLED+HIDDEN;
+END
+",
+        );
+        l.state = vec![crate::wnd::State::default(); l.windows.len()];
+        l
+    }
+
+    #[test]
+    fn a_fades_hide_outlasts_its_group_until_the_layout_is_reset() {
+        let window = |name: &str, style| TransitionWindow {
+            win_name: format!("MainMenu.wnd:{name}").into_bytes(),
+            style,
+            frame_delay: 0,
+        };
+        let groups = vec![
+            TransitionGroup {
+                name: b"MainMenuFactionUS".to_vec(),
+                fire_once: false,
+                windows: vec![window("WinFactionUS", WIN_FADE)],
+            },
+            TransitionGroup {
+                name: b"Other".to_vec(),
+                fire_once: true,
+                windows: vec![window("ButtonUSA", FLASH)],
+            },
+        ];
+        let mut h = Handler::new(&groups);
+        h.set_group("MainMenuFactionUS", false);
+        while !h.is_finished() {
+            h.update();
+        }
+        // The fade has shown the emblem; another group does not hide it.
+        h.set_group("Other", false);
+        let mut l = emblem_layout();
+        let i = l.find("WinFactionUS").unwrap();
+        h.apply_hides("MainMenu.wnd", &mut l);
+        assert_eq!(l.state[i].hidden, Some(false));
+        // A direct `winHide` is the latest word.
+        h.hide_window("MainMenu.wnd", "WinFactionUS", true);
+        h.apply_hides("MainMenu.wnd", &mut l);
+        assert_eq!(l.state[i].hidden, Some(true));
+        // `MainMenuInit` again: the script's hiding.
+        h.reset_windows();
+        let mut l = emblem_layout();
+        h.apply_hides("MainMenu.wnd", &mut l);
+        assert_eq!(l.state[i].hidden, None);
     }
 }

@@ -37,6 +37,7 @@
 //! chosen general's preview.
 
 pub(crate) mod lan_shell;
+mod skirmish_prefs;
 
 use crate::campaign::Campaigns;
 use crate::controlbar::ImageLoader;
@@ -321,6 +322,17 @@ pub struct Setup {
     transitions: crate::transitions::Handler,
     /// The drop-down the transitions last showed.
     drop_down: Option<DropDown>,
+    /// The main menu has been up: coming back to it runs `MainMenuInit`
+    /// again (`Shell::doPop`'s `runInit`).
+    main_shown: bool,
+    /// `Skirmish.ini` is read and written ([`Self::with_skirmish_preferences`]):
+    /// the player's own shell, not a test's.
+    skirmish_prefs: bool,
+    /// The single player drop-down's button under the mouse, by its
+    /// emblem's side (`MainMenuFaction<side>`), and the one whose emblem
+    /// waits for the transitions to finish (`showLogo`, `showSide`).
+    logo_hover: Option<&'static str>,
+    show_logo: Option<&'static str>,
     /// When the transitions last stepped and the part of a step owed.
     transition_clock: Option<(std::time::Instant, f32)>,
     /// Step the transitions once a draw (a scripted run's redraws), not
@@ -711,6 +723,10 @@ impl Setup {
             main,
             transitions,
             drop_down: None,
+            main_shown: false,
+            skirmish_prefs: false,
+            logo_hover: None,
+            show_logo: None,
             transition_clock: None,
             transitions_per_draw: false,
             options,
@@ -1030,8 +1046,17 @@ impl Setup {
             }
         }
         if let Some(m) = &mut self.map_select {
+            // `populateMapListbox`: a list of more than one column has the
+            // map's battle-honor star in column 0 (none without
+            // `SkirmishStats.ini`) and its name in the last column.
+            let pad = m
+                .find("ListboxMap")
+                .map_or(0, |i| m.windows[i].columns.len().saturating_sub(1));
             if let Some(s) = m.state_of("ListboxMap") {
-                s.items = labels;
+                s.items = labels
+                    .into_iter()
+                    .map(|(t, c)| (format!("{}{t}", "\t".repeat(pad)), c))
+                    .collect();
                 s.selected = Some(selected);
             }
             if let Some(s) = m.state_of("RadioButtonSystemMaps") {
@@ -1054,9 +1079,6 @@ impl Setup {
             main.hide("MapBorder3", !load_replay);
             main.hide("MapBorder4", !difficulty);
             main.hide("StaticTextSelectDifficulty", !difficulty);
-            for name in DIFFICULTY_FACTIONS {
-                main.hide(name, !(difficulty && name == self.faction_window));
-            }
         }
         self.sync_challenge();
         self.sync_lan();
@@ -1092,8 +1114,18 @@ impl Setup {
             _ => ("Training", "Training"),
         };
         let credits = self.screen == Screen::Credits;
+        let returning = was.is_none() && now.is_some() && self.main_shown;
+        self.main_shown |= now.is_some();
         let t = &mut self.transitions;
         match (was, now) {
+            // `MainMenuInit` once more (a pushed menu popped): the emblems
+            // and `WinGrowMarker` hidden, and `MainMenuUpdate`'s
+            // `MainMenuDefaultMenuLogoFade`, the logo fading back in with
+            // the buttons.
+            (None, Some(DropDown::Main)) if returning => {
+                t.reset_windows();
+                t.set_group("MainMenuDefaultMenuLogoFade", false);
+            }
             (Some(DropDown::Main), Some(DropDown::Single)) => {
                 t.remove("MainMenuDefaultMenu", false);
                 t.reverse("MainMenuDefaultMenuBack");
@@ -1134,6 +1166,14 @@ impl Setup {
                 t.set_group("MainMenuDefaultMenu", false);
             }
             (Some(DropDown::Single), Some(DropDown::Difficulty)) => {
+                // The campaign button's emblem: its grow (`setGroup`, done
+                // at once but for the challenge's) and the small one hidden.
+                let faction = format!("MainMenuFaction{side}");
+                t.set_group(&faction, false);
+                if side != "Training" {
+                    t.remove(&faction, true);
+                }
+                t.hide_window("MainMenu.wnd", &format!("WinFaction{side}"), true);
                 t.reverse(&format!("MainMenuSinglePlayerMenuBack{side}"));
                 t.set_group(&format!("MainMenuDifficultyMenu{side}"), false);
             }
@@ -1167,6 +1207,14 @@ impl Setup {
         };
         for _ in 0..steps {
             self.transitions.update();
+            // `MainMenuUpdate`: an emblem that waited grows once the
+            // transitions are done.
+            if self.transitions.is_finished() {
+                if let Some(side) = self.show_logo.take() {
+                    self.transitions
+                        .set_group(&format!("MainMenuFaction{side}"), false);
+                }
+            }
         }
         for sound in self.transitions.take_sounds() {
             self.sounds
@@ -1203,8 +1251,10 @@ impl Setup {
                 g.normal.map(|(r, _)| r)
             };
             s.picture = picture;
+            // "image size keeps changing, so it'll drive the window size
+            // directly": `winSetSize` in screen pixels, unscaled.
             if let Some((_, [w, _])) = g.normal {
-                s.size = Some([w as i32, w as i32]);
+                s.screen_size = Some([w as i32, w as i32]);
             }
         }
         let bio = self
@@ -1784,6 +1834,51 @@ impl Setup {
         if let Some(layout) = self.layout_mut() {
             layout.track(p, w, h);
         }
+        self.hover_main(p, w, h);
+    }
+
+    /// `MainMenuSystem`'s `GBM_MOUSE_ENTERING` and `GBM_MOUSE_LEAVING` on
+    /// the single player drop-down: a campaign, challenge or skirmish
+    /// button's emblem grows while the mouse is on it (`setGroup` and
+    /// `reverse` of `MainMenuFaction<side>`); while the transitions run
+    /// (`dontAllowTransitions`) the entering one waits (`showLogo`).
+    fn hover_main(&mut self, p: [f32; 2], w: f32, h: f32) {
+        if self.screen != (Screen::Main { single: true }) {
+            self.logo_hover = None;
+            self.show_logo = None;
+            return;
+        }
+        let now = self.main.as_ref().and_then(|m| {
+            let (i, _) = m.hit(p, w, h)?;
+            Some(match m.windows[i].name.as_str() {
+                "ButtonChallenge" => "Training",
+                "ButtonSkirmish" => "Skirmish",
+                "ButtonUSA" => "US",
+                "ButtonGLA" => "GLA",
+                "ButtonChina" => "China",
+                _ => return None,
+            })
+        });
+        if now == self.logo_hover {
+            return;
+        }
+        let busy = !self.transitions.is_finished();
+        if let Some(old) = self.logo_hover {
+            if busy {
+                self.show_logo = None;
+            } else {
+                self.transitions.reverse(&format!("MainMenuFaction{old}"));
+            }
+        }
+        if let Some(new) = now {
+            if busy {
+                self.show_logo = Some(new);
+            } else {
+                self.transitions
+                    .set_group(&format!("MainMenuFaction{new}"), false);
+            }
+        }
+        self.logo_hover = now;
     }
 
     /// A left click at `p` on a `w` by `h` window, down and up at once: the
@@ -1797,6 +1892,11 @@ impl Setup {
             self.answer_replay(false);
             return None;
         }
+        // The mouse is on the control before its button goes down
+        // (`GBM_MOUSE_ENTERING` comes first), even when a script jumps the
+        // cursor straight to the click.
+        self.hover_general(p, w, h);
+        self.hover_main(p, w, h);
         self.sync();
         self.select(p, w, h, true)
     }
@@ -1962,6 +2062,7 @@ impl Setup {
             (Screen::Main { .. }, "ButtonExit") => Some(Action::Quit),
             (Screen::Main { .. }, "ButtonOptions") => Some(Action::Options),
             (Screen::Options, "ButtonBack") => {
+                self.write_skirmish_preferences();
                 self.screen = Screen::Main { single: false };
                 None
             }
@@ -1970,7 +2071,10 @@ impl Setup {
                 self.screen = Screen::MapSelect;
                 None
             }
-            (Screen::Options, "ButtonStart") => self.start(),
+            (Screen::Options, "ButtonStart") => {
+                self.write_skirmish_preferences();
+                self.start()
+            }
             (Screen::Options, "CheckboxLimitSuperweapons") => {
                 self.superweapons_limited = !self.superweapons_limited;
                 None
@@ -2550,10 +2654,10 @@ fn folder_name(file: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn setup() -> Setup {
+    pub(crate) fn setup() -> Setup {
         let mut s = Setup::new(None, None, None, "FactionChina", "FactionGLA", 1, 7);
         s.maps = ["Alpha", "Bravo", "Tournament Desert"]
             .iter()

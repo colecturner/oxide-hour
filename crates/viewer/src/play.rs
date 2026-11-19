@@ -8566,7 +8566,7 @@ pub fn play(args: PlayArgs) -> io::Result<()> {
         if args.setup_flags {
             setup
         } else {
-            setup.with_retail_defaults()
+            setup.with_retail_defaults().with_skirmish_preferences()
         }
     });
     // The menus and the saved options, whose volumes the game's audio

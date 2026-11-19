@@ -350,6 +350,10 @@ pub struct State {
     pub position: Option<[i32; 2]>,
     /// `winSetSize` in the creation resolution, over the script's.
     pub size: Option<[i32; 2]>,
+    /// `winSetSize` after the layout was made, in screen pixels: what a
+    /// callback sets at run time (`ChallengeMenu`'s medallions take their
+    /// image's width), which the display does not scale.
+    pub screen_size: Option<[i32; 2]>,
     /// `GadgetComboBoxSetItemData`: each entry's value.
     pub item_data: Vec<i32>,
     /// `GadgetSliderSetPosition`.
@@ -634,6 +638,9 @@ impl Layout {
         }
         let x = (x0 as f32 * sx).trunc();
         let y = (y0 as f32 * sy).trunc();
+        if let Some([sw, sh]) = self.state[i].screen_size {
+            return [x, y, sw as f32, sh as f32];
+        }
         [
             x,
             y,
@@ -886,6 +893,18 @@ impl Layout {
             [1.0; 4],
         );
         true
+    }
+
+    /// `winGetEnabledImage(0)` (`winSetEnabledImage`'s over the script's)
+    /// or `winGetDisabledImage(0)`.
+    pub fn window_image(&self, i: usize, which: usize) -> Option<ImageRef> {
+        if which == ENABLED {
+            if let Some(image) = self.state[i].enabled_image {
+                return Some(image);
+            }
+        }
+        self.image(self.windows[i].draw[which].first())
+            .map(|(r, _)| r)
     }
 
     fn image(&self, d: Option<&Draw>) -> Option<(ImageRef, [f32; 2])> {
@@ -1449,6 +1468,15 @@ END
             state: vec![State::default(); n],
             ..Layout::default()
         }
+    }
+
+    #[test]
+    fn a_runtime_size_is_in_screen_pixels_whatever_the_resolution() {
+        let mut l = button_layout();
+        assert_eq!(l.rect(1, 1600.0, 1200.0), [200.0, 100.0, 400.0, 60.0]);
+        l.state[1].screen_size = Some([64, 64]);
+        // `winSetSize`: the place scales, the size does not.
+        assert_eq!(l.rect(1, 1600.0, 1200.0), [200.0, 100.0, 64.0, 64.0]);
     }
 
     const ON: [f32; 2] = [150.0, 60.0];
