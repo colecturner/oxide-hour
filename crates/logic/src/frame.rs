@@ -1193,8 +1193,27 @@ fn update_frame_with(
     crate::weapon::update_delayed_damage(list, ctx)?;
     update_victory(list, ctx)?;
     check_disabled_status(list, ctx)?;
+    announce_pathfinding_failover(list, ctx.frame);
     ctx.frame += 1;
     Ok(())
+}
+
+/// The message and cheer of `Pathfinder::forceCleanCells` (community
+/// `AIPathfind.cpp:116-122`), for a failover this frame: the community
+/// build prints the message, shows it in game and plays every player's
+/// `AllCheerSound`.
+fn announce_pathfinding_failover(list: &mut ObjectList, frame: u32) {
+    if !std::mem::take(&mut list.pathfinder.failover.announce) {
+        return;
+    }
+    eprintln!(
+        "A pathfinding crash was prevented at frame {frame}, now switching to the crash fixed pathfinding."
+    );
+    list.fx_events.push(crate::fx_events::FxEvent::MiscSoundAt {
+        field: "AllCheerSound",
+        position: None,
+        player: None,
+    });
 }
 
 /// The objects' part of one `GameLogic::update` without the replay hooks:

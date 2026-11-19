@@ -27,7 +27,8 @@
 //! the AI groups, the weapons' delayed damage and history, the objects
 //! waiting to be destroyed, every update module's wake frame, the upgrades
 //! looked up once, the supply sources of the players not in use, and
-//! (version 2) what the game changed of the terrain.
+//! (version 2) what the game changed of the terrain, and (version 3) the
+//! community pathfinding failover and the cells' own obstacles.
 //!
 //! The removed slots are not the saved game's: a removed object keeps
 //! none of its state, and nothing reads a removed slot's.
@@ -341,6 +342,7 @@ sx_struct!(PathfindCell {
     connect_layer,
     info,
     movement,
+    own,
 });
 
 sx_struct!(ZoneBlock {
@@ -403,7 +405,70 @@ sx_struct!(Pathfinder {
     layers,
     open_runs,
     movement_memo,
+    failover,
 });
+
+/// The cells' own obstacles and the failover travel in the world chunk's
+/// version 3 ([`xfer_failover`]), so a version 2 save still loads.
+impl Sx for crate::pathfind::CellOwn {
+    fn sx(&mut self, _: &mut dyn Xfer) -> io::Result<()> {
+        Ok(())
+    }
+}
+impl Blank for crate::pathfind::CellOwn {
+    fn blank() -> Self {
+        Self::default()
+    }
+}
+impl Sx for crate::pathfind::Failover {
+    fn sx(&mut self, _: &mut dyn Xfer) -> io::Result<()> {
+        Ok(())
+    }
+}
+impl Blank for crate::pathfind::Failover {
+    fn blank() -> Self {
+        Self::default()
+    }
+}
+
+/// Version 3: `s_useFixedPathfinding`, `s_forceCleanCells` and each
+/// cell's own obstacle and `m_blockedByAlly`, ground cells first, then
+/// each layer's. A version 2 save predates them: its cells take their
+/// obstacles from their infos (an obstacle that got no info is lost), and
+/// the retail pathfinding is still in use.
+fn xfer_failover(
+    xfer: &mut dyn Xfer,
+    pf: &mut Pathfinder,
+    world_version: iron_dunes_core::xfer::XferVersion,
+) -> io::Result<()> {
+    if world_version < 3 {
+        pf.failover = crate::pathfind::Failover::default();
+        for cell in &mut pf.cells {
+            if let Some(info) = cell.info {
+                cell.own.set_obstacle(
+                    info.obstacle,
+                    info.obstacle_is_fence,
+                    info.obstacle_is_transparent,
+                );
+            }
+        }
+        return Ok(());
+    }
+    xfer.xfer_bool(&mut pf.failover.use_fixed)?;
+    xfer.xfer_bool(&mut pf.failover.force_clean)?;
+    let (ground, layers) = (&mut pf.cells, &mut pf.layers);
+    let cells = ground
+        .iter_mut()
+        .chain(layers.iter_mut().flat_map(|l| l.cells.iter_mut()));
+    for cell in cells {
+        let (obstacle, bits) = cell.own.bytes();
+        for b in obstacle.iter_mut() {
+            xfer.xfer_unsigned_byte(b)?;
+        }
+        xfer.xfer_unsigned_byte(bits)?;
+    }
+    Ok(())
+}
 
 /// The open list's cost runs and the search's movement memo are derived
 /// data of one search, and no search is running when a game is saved or
@@ -439,13 +504,13 @@ impl Blank for crate::pathfind::search::MovementMemo {
     }
 }
 
-/// `CHUNK_IronDunesWorld` version 1; see the module's documentation.
+/// `CHUNK_IronDunesWorld` version 3; see the module's documentation.
 pub(crate) fn xfer_world(
     xfer: &mut dyn Xfer,
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
 ) -> io::Result<()> {
-    let world_version = version(xfer, 2)?;
+    let world_version = version(xfer, 3)?;
     let loading = xfer.mode() == XferMode::Load;
     let mut random = ctx.random.state();
     random.sx(xfer)?;
@@ -571,5 +636,6 @@ pub(crate) fn xfer_world(
             _ => return Err(invalid("the terrain is not the saved game's")),
         }
     }
+    xfer_failover(xfer, &mut list.pathfinder, world_version)?;
     Ok(())
 }

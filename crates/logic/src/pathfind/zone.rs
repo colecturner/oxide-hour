@@ -153,10 +153,8 @@ fn terrain(target: CellType, src: CellType) -> bool {
 }
 
 /// `crusherGround`: a fence's cell beside a clear one.
-fn crusher_ground(target: &PathfindCell, src: &PathfindCell) -> bool {
-    let fence = |c: &PathfindCell| {
-        c.kind == CellType::Obstacle && c.info.is_some_and(|i| i.obstacle_is_fence)
-    };
+fn crusher_ground(target: &PathfindCell, src: &PathfindCell, fixed: bool) -> bool {
+    let fence = |c: &PathfindCell| c.kind == CellType::Obstacle && c.is_obstacle_fence(fixed);
     (fence(target) && src.kind == CellType::Clear) || (fence(src) && target.kind == CellType::Clear)
 }
 
@@ -338,7 +336,7 @@ impl Pathfinder {
                     if is_ground_cliff(a, b) {
                         self.apply_block_zone((i, j), (k, l), &mut block.ground_cliff, first);
                     }
-                    if crusher_ground(cell, other) {
+                    if crusher_ground(cell, other, self.failover.use_fixed) {
                         self.apply_block_zone((i, j), (k, l), &mut block.crusher, first);
                     }
                 }
@@ -490,7 +488,12 @@ impl Pathfinder {
                         self.apply_zone((i, j), (k, l), &mut terrain_zones, max_zone);
                         ladder = false;
                     }
-                    if crusher_ground(&self.cells[self.at(i, j)], &self.cells[self.at(k, l)]) {
+                    let fixed = self.failover.use_fixed;
+                    if crusher_ground(
+                        &self.cells[self.at(i, j)],
+                        &self.cells[self.at(k, l)],
+                        fixed,
+                    ) {
                         self.apply_zone((i, j), (k, l), &mut crusher, max_zone);
                         ladder = false;
                     }

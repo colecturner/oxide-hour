@@ -99,7 +99,9 @@ impl MovementMemo {
 /// `TCheckMovementInfo`'s output.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) struct Movement {
-    ally_fixed_count: i32,
+    /// `allyFixedCount`: at most the cells a unit's radius covers, and
+    /// only its sign is asked, so 16 bits keep the cell at 64 bytes.
+    ally_fixed_count: u16,
     enemy_fixed: bool,
     ally_moving: bool,
     ally_goal: bool,
@@ -344,6 +346,7 @@ impl Pathfinder {
     /// `PathfindCell::startPathfind`: the first cell of a search, on the
     /// open list, costing what it is from the goal.
     fn start_pathfind(&mut self, at: usize, goal: Option<usize>) {
+        let fixed = self.failover.use_fixed;
         let total = goal.map_or(0, |goal| self.cost_to_goal(at, goal));
         let info = self.info_mut(at);
         info.next_open = Link::NONE;
@@ -351,7 +354,8 @@ impl Pathfinder {
         info.path_parent = Link::NONE;
         info.cost_so_far = 0;
         info.total_cost = total as u16;
-        info.open = true;
+        // The crash-fixed pathfinding puts the cell on its list after.
+        info.open = !fixed;
         info.closed = false;
     }
 
@@ -360,7 +364,10 @@ impl Pathfinder {
     fn put_on_sorted_open_list(&mut self, at: usize) {
         let cost = self.info(at).total_cost;
         let me = self.link(at);
-        match self.open_list {
+        // A head without an info, where both builds would crash reading
+        // its cost, is taken for an empty list (port-only).
+        let head = self.open_list.filter(|&h| self.c(h).info.is_some());
+        match head {
             None => {
                 self.open_runs.clear();
                 self.open_list = Some(at);
@@ -371,10 +378,16 @@ impl Pathfinder {
             Some(list) => {
                 // The runs place a cell as the walk does while they
                 // describe the list and the walk cannot reach its cap.
+                // The crash-fixed pathfinding's insertion sorts
+                // (`forwardInsertionSort` and `reverseInsertionSort`,
+                // community `PathfindCell.cpp:544-636`) place a cell after
+                // the last that costs no more, as the runs do, and have no
+                // cap.
+                let fixed = self.failover.use_fixed;
                 let walk = self.open_runs.stale()
-                    || self.open_runs.len() >= PATHFIND_CELLS_PER_FRAME as usize;
+                    || (!fixed && self.open_runs.len() >= PATHFIND_CELLS_PER_FRAME as usize);
                 let (last, c) = if walk {
-                    self.walk_open_list(cost)
+                    self.walk_open_list(cost, !fixed)
                 } else {
                     let last = self.open_runs.after(cost);
                     let c = match last {
@@ -382,7 +395,11 @@ impl Pathfinder {
                         None => Some(list),
                     };
                     #[cfg(debug_assertions)]
-                    assert_eq!((last, c), self.walk_open_list(cost), "the open list's runs");
+                    assert_eq!(
+                        (last, c),
+                        self.walk_open_list(cost, !fixed),
+                        "the open list's runs"
+                    );
                     (last, c)
                 };
                 match c {
@@ -421,14 +438,22 @@ impl Pathfinder {
     /// list that costs no more than `cost` (none for the head), and the
     /// cell after it (none for the end). It stops after
     /// `PATHFIND_CELLS_PER_FRAME` cells, and cuts a link to an info whose
-    /// cell has none, which retail would follow into a crash.
-    fn walk_open_list(&mut self, cost: u16) -> (Option<usize>, Option<usize>) {
+    /// cell has none, which retail would follow into a crash. Without
+    /// `retail`, the crash-fixed pathfinding's walk: no cap and no cut.
+    fn walk_open_list(&mut self, cost: u16, retail: bool) -> (Option<usize>, Option<usize>) {
         let (mut c, mut last, mut count) = (self.open_list, None, 0);
         while let Some(ci) = c {
-            if count >= PATHFIND_CELLS_PER_FRAME || self.info(ci).total_cost > cost {
+            // Past the head, a cell without an info is reached only by a
+            // crash-fixed list with a stale link, whose walk would crash:
+            // the port ends the list there.
+            let Some(info) = self.c(ci).info else {
+                c = None;
+                break;
+            };
+            if (retail && count >= PATHFIND_CELLS_PER_FRAME) || info.total_cost > cost {
                 break;
             }
-            if let Some(next) = self.info(ci).next_open.get() {
+            if let Some(next) = self.info(ci).next_open.get().filter(|_| retail) {
                 let dangling = self.pool.cell[next]
                     .get()
                     .is_none_or(|n| self.c(n).info.is_none());
@@ -450,6 +475,13 @@ impl Pathfinder {
             for cell in &mut self.cells {
                 cell.movement.stamp = 0;
             }
+        }
+        // `m_openList.reset(parentCell)`, or with the crash-fixed
+        // pathfinding `m_openList.reset()` and `putOnSortedOpenList`.
+        if self.failover.use_fixed {
+            self.open_list = None;
+            self.put_on_sorted_open_list(at);
+            return;
         }
         self.open_runs.clear();
         self.open_list = Some(at);
@@ -493,6 +525,26 @@ impl Pathfinder {
         self.info_mut(at).open = false;
     }
 
+    /// A search's next cell: the open list's head, off the list. A head
+    /// without an info, which a dangling link left there and both builds
+    /// would crash reading, ends the search after the switch to the
+    /// crash-fixed pathfinding (port-only: the community build catches a
+    /// head without an info only before `checkPathCost`'s insertion).
+    fn pop_open(&mut self) -> Option<usize> {
+        let head = self.open_list?;
+        if self.c(head).info.is_none() {
+            if !self.failover.use_fixed {
+                self.switch_to_fixed();
+            } else {
+                self.open_list = None;
+                self.open_runs.clear();
+            }
+            return None;
+        }
+        self.remove_from_open_list(head);
+        Some(head)
+    }
+
     /// `removeFromClosedList`.
     fn remove_from_closed_list(&mut self, at: usize) {
         self.closed_list = self.unlink(at, self.closed_list);
@@ -519,35 +571,162 @@ impl Pathfinder {
         self.closed_list = Some(at);
     }
 
-    /// `releaseOpenList` and `releaseClosedList`: each cell leaves the
-    /// list and gives back its info if it can. The count of cells.
-    fn release_list(&mut self, mut list: Option<usize>) -> i32 {
+    /// `releaseOpenList` (`open`) and `releaseClosedList`: each cell
+    /// leaves the list, losing the one list's flag, and gives back its
+    /// info if it can. The count of cells.
+    ///
+    /// A cell on the list without an info, where retail dereferences
+    /// null, switches to the crash-fixed pathfinding and stops the walk,
+    /// the cells to be cleaned once the list is let go (community
+    /// `PathfindCell.cpp:686-740`). Once switched, the community build
+    /// would dereference it; the port stops the walk there too.
+    fn release_list(&mut self, mut list: Option<usize>, open: bool) -> i32 {
         let mut count = 0;
         while let Some(at) = list {
             count += 1;
+            if self.c(at).info.is_none() {
+                if !self.failover.use_fixed {
+                    self.failover.use_fixed = true;
+                    self.failover.force_clean = true;
+                }
+                return count;
+            }
             list = self.next_open(at);
             let info = self.info_mut(at);
             info.next_open = Link::NONE;
             info.prev_open = Link::NONE;
-            info.open = false;
-            info.closed = false;
+            if open {
+                info.open = false;
+            } else {
+                info.closed = false;
+            }
             self.release(at);
         }
         count
     }
 
     /// `cleanOpenAndClosedLists`: the cells given back count toward the
-    /// frame's.
+    /// frame's. A list that switched to the crash-fixed pathfinding has
+    /// the cells cleaned once it is let go.
     fn clean_open_and_closed_lists(&mut self) {
         let mut count = 0;
         if let Some(open) = self.open_list.take() {
             self.open_runs.clear();
-            count += self.release_list(Some(open));
+            count += self.release_list(Some(open), true);
+        }
+        if self.failover.force_clean {
+            self.force_clean_cells();
+            self.failover.force_clean = false;
         }
         if let Some(closed) = self.closed_list.take() {
-            count += self.release_list(Some(closed));
+            count += self.release_list(Some(closed), false);
+        }
+        if self.failover.force_clean {
+            self.force_clean_cells();
+            self.failover.force_clean = false;
         }
         self.cumulative_cells_allocated += count;
+    }
+
+    /// The end of a search that keeps no cell of its own: retail gives
+    /// back the goal's info and cleans the lists; the crash-fixed
+    /// pathfinding cleans the lists, then gives back the last cell the
+    /// search took (`parentCell`) and the goal's.
+    fn end_search(&mut self, parent: usize, goal: usize) {
+        if !self.failover.use_fixed {
+            self.release(goal);
+            self.clean_open_and_closed_lists();
+        } else {
+            self.clean_open_and_closed_lists();
+            self.release(parent);
+            self.release(goal);
+        }
+    }
+
+    /// A hierarchical search out of infos for a bridge's cells, where
+    /// retail goes on into a crash: the switch to the crash-fixed
+    /// pathfinding, whose own search lets go of its lists and the goal's
+    /// info (community `AIPathfind.cpp:3860-3871`).
+    fn out_of_hierarchical_infos(&mut self, goal: usize) {
+        if !self.failover.use_fixed {
+            self.switch_to_fixed();
+        } else {
+            self.clean_open_and_closed_lists();
+            self.release(goal);
+        }
+    }
+
+    /// The end of a search that found its path at `parent`: retail gives
+    /// back its info and cleans the lists; the crash-fixed pathfinding
+    /// cleans the lists first.
+    fn end_found_search(&mut self, parent: usize) {
+        if !self.failover.use_fixed {
+            self.release(parent);
+            self.clean_open_and_closed_lists();
+        } else {
+            self.clean_open_and_closed_lists();
+            self.release(parent);
+        }
+    }
+
+    /// `s_useFixedPathfinding = true` and `forceCleanCells`, where a
+    /// search finds retail would go on into a crash.
+    fn switch_to_fixed(&mut self) {
+        self.failover.use_fixed = true;
+        self.force_clean_cells();
+    }
+
+    /// `Pathfinder::forceCleanCells` (community `AIPathfind.cpp:116-145`):
+    /// every info but the pool's last leaves its lists
+    /// (`forceCleanPathFindCellInfos`), the lists empty, and each ground
+    /// cell, row by row, loses an obstacle that got no info and gives back
+    /// its info if it can. The frame's end announces it.
+    fn force_clean_cells(&mut self) {
+        self.failover.announce = true;
+        let slots = self.pool.cell.len().saturating_sub(1);
+        for slot in 0..slots {
+            let info = self.slot_info_mut(slot);
+            info.next_open = Link::NONE;
+            info.prev_open = Link::NONE;
+            info.open = false;
+            info.closed = false;
+        }
+        self.open_list = None;
+        self.closed_list = None;
+        self.open_runs.clear();
+        let [hx, hy] = self.extent_hi;
+        for j in 0..=hy {
+            for i in 0..=hx {
+                let at = self.at(i, j);
+                let cell = &mut self.cells[at];
+                if cell.is_obstruction_invalid() {
+                    cell.clear_obstruction();
+                }
+                // By place, not by `release`: a search's start alias
+                // would name another cell.
+                if cell.info.is_some() {
+                    self.release_info_on(LAYER_GROUND, i, j);
+                }
+            }
+        }
+    }
+
+    /// `isBlockedByAlly`: the cell's own with the crash-fixed
+    /// pathfinding, else its info's.
+    fn is_blocked_by_ally(&self, at: usize) -> bool {
+        if self.failover.use_fixed {
+            return self.c(at).own.blocked_by_ally();
+        }
+        self.info(at).blocked_by_ally
+    }
+
+    /// `setBlockedByAlly`, where [`Self::is_blocked_by_ally`] reads.
+    fn set_blocked_by_ally(&mut self, at: usize, blocked: bool) {
+        if self.failover.use_fixed {
+            self.c_mut(at).own.set_blocked_by_ally(blocked);
+            return;
+        }
+        self.info_mut(at).blocked_by_ally = blocked;
     }
 
     /// `costToGoal`: ten a cell along the longer axis, five along the
@@ -568,8 +747,18 @@ impl Pathfinder {
     /// into a pinched cell, and more for each turn from the parent's own
     /// step.
     fn cost_so_far(&self, at: usize, parent: usize) -> u32 {
-        let prev = self.parent_of(parent).map(|p| self.xy(p));
+        let prev = self.prev_of(parent);
         self.cost_so_far_xy(at, self.xy(at), parent, self.xy(parent), prev)
+    }
+
+    /// The place of a parent's own parent for [`Self::cost_so_far`], none
+    /// for none or for one without an info, whose turn the community build
+    /// does not count, as retail would crash reading its place (community
+    /// `PathfindCell.cpp:913-920`).
+    fn prev_of(&self, parent: usize) -> Option<[i32; 2]> {
+        self.parent_of(parent)
+            .filter(|&p| self.c(p).info.is_some())
+            .map(|p| self.xy(p))
     }
 
     /// [`Self::cost_so_far`] with the [`Self::xy`] of the cell, of its
@@ -655,11 +844,12 @@ fn valid_movement_cell(
     ignore: ObjectId,
     crusher: bool,
     surfaces: u32,
+    fixed: bool,
 ) -> bool {
-    if is_obstacle_present(cell, ignore) {
+    if is_obstacle_present(cell, ignore, fixed) {
         return true;
     }
-    if crusher && cell.info.is_some_and(|i| i.obstacle_is_fence) {
+    if crusher && cell.is_obstacle_fence(fixed) {
         return true;
     }
     valid_surfaces_for_cell_type(cell.kind) & surfaces != 0
@@ -735,7 +925,7 @@ fn check_for_movement(
                 }
                 let unit_id = list.objects[unit].id;
                 if !allies[..ally_count].contains(&unit_id) {
-                    out.ally_fixed_count += 1;
+                    out.ally_fixed_count = out.ally_fixed_count.saturating_add(1);
                     if ally_count < 5 {
                         allies[ally_count] = unit_id;
                         ally_count += 1;
@@ -958,9 +1148,8 @@ pub(crate) fn is_view_blocked_by_obstacle(
     } else {
         pathfinder.cell_on(layer, end[0], end[1])
     };
-    let victim_cell_obstacle = victim_cell.map_or(INVALID_ID, |c| {
-        c.info.map_or(INVALID_ID, |info| info.obstacle)
-    });
+    let fixed = pathfinder.failover.use_fixed;
+    let victim_cell_obstacle = victim_cell.map_or(INVALID_ID, |c| c.obstacle_id(fixed));
     let container =
         |o: &crate::object::Object| o.contained_by.map_or(INVALID_ID, |c| list.objects[c].id);
     let ignored = [
@@ -987,8 +1176,10 @@ pub(crate) fn is_view_blocked_by_obstacle(
             return Ok(0);
         };
         if to.kind != CellType::Obstacle
-            || ignored.iter().any(|&id| is_obstacle_present(to, id))
-            || to.info.is_some_and(|info| info.obstacle_is_transparent)
+            || ignored
+                .iter()
+                .any(|&id| is_obstacle_present(to, id, pathfinder.failover.use_fixed))
+            || to.is_obstacle_transparent(fixed)
         {
             return Ok(0);
         }
@@ -1020,9 +1211,8 @@ pub(crate) fn is_view_blocked_by_obstacle_at_position(
     } else {
         pathfinder.cell_on(layer, end[0], end[1])
     };
-    let target_cell_obstacle = target_cell.map_or(INVALID_ID, |c| {
-        c.info.map_or(INVALID_ID, |info| info.obstacle)
-    });
+    let fixed = pathfinder.failover.use_fixed;
+    let target_cell_obstacle = target_cell.map_or(INVALID_ID, |c| c.obstacle_id(fixed));
     let container =
         |o: &crate::object::Object| o.contained_by.map_or(INVALID_ID, |c| list.objects[c].id);
     let ignored = [
@@ -1045,8 +1235,10 @@ pub(crate) fn is_view_blocked_by_obstacle_at_position(
             return Ok(0);
         };
         if to.kind != CellType::Obstacle
-            || ignored.iter().any(|&id| is_obstacle_present(to, id))
-            || to.info.is_some_and(|info| info.obstacle_is_transparent)
+            || ignored
+                .iter()
+                .any(|&id| is_obstacle_present(to, id, pathfinder.failover.use_fixed))
+            || to.is_obstacle_transparent(fixed)
         {
             return Ok(0);
         }
@@ -1096,7 +1288,7 @@ fn segment_intersects_tall_building(
         iterate_cells_along_line(&list.pathfinder, start, end, |_, cell| {
             let c = list.pathfinder.cell(cell[0], cell[1]);
             if let Some(c) = c.filter(|c| c.kind == CellType::Obstacle) {
-                let obstacle = c.info.map_or(INVALID_ID, |info| info.obstacle);
+                let obstacle = c.obstacle_id(list.pathfinder.failover.use_fixed);
                 if let Some(obj) = list.find(obstacle) {
                     let thing = &ctx.things.templates[list.objects[obj].template];
                     if kind_of!(thing, "AIRCRAFT_PATH_AROUND") {
@@ -1483,7 +1675,13 @@ pub(crate) fn is_line_passable(
         {
             return Ok(0);
         }
-        if !valid_movement_cell(cell, list.pathfinder.ignore_obstacle, s.crusher, s.surfaces) {
+        if !valid_movement_cell(
+            cell,
+            list.pathfinder.ignore_obstacle,
+            s.crusher,
+            s.surfaces,
+            list.pathfinder.failover.use_fixed,
+        ) {
             return Ok(1);
         }
         Ok(0)
@@ -1575,10 +1773,8 @@ pub(crate) fn find_closest_path(
     if pf.c(goal).zone == 0 && destination_layer == LAYER_WALL {
         return Ok(None);
     }
-    let obstacle_of = |at: usize| {
-        let cell = list.pathfinder.c(at);
-        cell.info.map_or(INVALID_ID, |i| i.obstacle)
-    };
+    let fixed = list.pathfinder.failover.use_fixed;
+    let obstacle_of = |at: usize| list.pathfinder.c(at).obstacle_id(fixed);
     let mut goal_on_obstacle = false;
     if pf.ignore_obstacle != INVALID_ID {
         if let Some(goal_obj) = list.find(pf.ignore_obstacle) {
@@ -1615,6 +1811,7 @@ pub(crate) fn find_closest_path(
         list.pathfinder.ignore_obstacle,
         s.crusher,
         surfaces,
+        list.pathfinder.failover.use_fixed,
     ) {
         list.pathfinder.is_tunneling = true;
     }
@@ -1641,6 +1838,9 @@ pub(crate) fn find_closest_path(
         return Ok(None);
     }
     if parent != goal && !pf.allocate(parent) {
+        if pf.failover.use_fixed {
+            pf.release(goal);
+        }
         return Ok(None);
     }
     pf.start_pathfind(parent, Some(goal));
@@ -1651,8 +1851,9 @@ pub(crate) fn find_closest_path(
     pf.closed_list = None;
     let mut count = 0;
     let mut found_goal = false;
-    while let Some(parent) = list.pathfinder.open_list {
-        list.pathfinder.remove_from_open_list(parent);
+    let mut last_parent = parent;
+    while let Some(parent) = list.pathfinder.pop_open() {
+        last_parent = parent;
         let parent_xy = list.pathfinder.xy(parent);
         let parent_layer = list.pathfinder.layer_of(parent);
         if parent == goal {
@@ -1669,9 +1870,15 @@ pub(crate) fn find_closest_path(
             list.pathfinder.is_tunneling = false;
             let path = build_actual_path(list, ctx, object, surfaces, from, goal, center, blocked)?;
             let pf = &mut list.pathfinder;
-            pf.release(parent);
-            pf.release(goal);
-            pf.clean_open_and_closed_lists();
+            if !pf.failover.use_fixed {
+                pf.release(parent);
+                pf.release(goal);
+                pf.clean_open_and_closed_lists();
+            } else {
+                pf.clean_open_and_closed_lists();
+                pf.release(parent);
+                pf.release(goal);
+            }
             return Ok(Some(path));
         }
         list.pathfinder.put_on_closed_list(parent);
@@ -1683,6 +1890,7 @@ pub(crate) fn find_closest_path(
                     list.pathfinder.ignore_obstacle,
                     s.crusher,
                     surfaces,
+                    list.pathfinder.failover.use_fixed,
                 ))
         {
             let mut dist_sqr = sqr_index_distance(goal_xy, parent_xy) as f32;
@@ -1724,15 +1932,12 @@ pub(crate) fn find_closest_path(
         raw_to[0] = x as f32 * PATHFIND_CELL_SIZE_F + PATHFIND_CELL_SIZE_F / 2.0;
         raw_to[1] = y as f32 * PATHFIND_CELL_SIZE_F + PATHFIND_CELL_SIZE_F / 2.0;
         let path = build_actual_path(list, ctx, object, surfaces, from, closest, center, blocked)?;
-        let pf = &mut list.pathfinder;
-        pf.release(goal);
-        pf.clean_open_and_closed_lists();
+        list.pathfinder.end_search(last_parent, goal);
         return Ok(Some(path));
     }
     let pf = &mut list.pathfinder;
     pf.is_tunneling = false;
-    pf.release(goal);
-    pf.clean_open_and_closed_lists();
+    pf.end_search(last_parent, goal);
     Ok(None)
 }
 
@@ -1850,10 +2055,15 @@ pub(crate) fn patch_path(
         start_node = node.prev.expect("a previous node");
     }
     if start_node == last {
-        // No open nodes.
+        // No open nodes. The crash-fixed pathfinding gives back the
+        // start's info and leaves the lists.
         let pf = &mut list.pathfinder;
         pf.start_alias = None;
-        pf.clean_open_and_closed_lists();
+        if !pf.failover.use_fixed {
+            pf.clean_open_and_closed_lists();
+        } else {
+            pf.release(parent);
+        }
         return Ok(None);
     }
     // Just using the goal cell for cost estimates.
@@ -1874,13 +2084,18 @@ pub(crate) fn patch_path(
     // cell left on the list reads its own indexes from now on, where the
     // original's info keeps the shifted ones.
     if !list.pathfinder.allocate(candidate) {
-        list.pathfinder.start_alias = None;
+        let pf = &mut list.pathfinder;
+        pf.start_alias = None;
+        if pf.failover.use_fixed {
+            pf.release(parent);
+        }
         return Ok(None);
     }
 
     let mut cell_count = 0;
-    while let Some(parent) = list.pathfinder.open_list {
-        list.pathfinder.remove_from_open_list(parent);
+    let mut last_parent = parent;
+    while let Some(parent) = list.pathfinder.pop_open() {
+        last_parent = parent;
         let xy = list.pathfinder.xy(parent);
         let parent_layer = list.pathfinder.layer_of(parent);
         let cell_center = adjust_coord_to_cell(list, ctx, xy, center, parent_layer)?;
@@ -1907,8 +2122,13 @@ pub(crate) fn patch_path(
             optimize(list, ctx, object, surfaces, &mut path, blocked)?;
             let pf = &mut list.pathfinder;
             pf.start_alias = None;
-            pf.release(parent);
-            pf.clean_open_and_closed_lists();
+            if !pf.failover.use_fixed {
+                pf.release(parent);
+                pf.clean_open_and_closed_lists();
+            } else {
+                pf.clean_open_and_closed_lists();
+                pf.release(parent);
+            }
             pf.release(candidate);
             return Ok(Some(path));
         }
@@ -1931,11 +2151,17 @@ pub(crate) fn patch_path(
     let pf = &mut list.pathfinder;
     pf.is_tunneling = false;
     pf.start_alias = None;
-    if !pf.on_list(candidate) {
-        // Not on one of the lists.
+    if !pf.failover.use_fixed {
+        if !pf.on_list(candidate) {
+            // Not on one of the lists.
+            pf.release(candidate);
+        }
+        pf.clean_open_and_closed_lists();
+    } else {
+        pf.clean_open_and_closed_lists();
+        pf.release(last_parent);
         pf.release(candidate);
     }
-    pf.clean_open_and_closed_lists();
     Ok(None)
 }
 
@@ -2037,8 +2263,13 @@ fn find_attack_path_inner(
             break;
         };
         let pf = &list.pathfinder;
-        if !valid_movement_cell(pf.c(cell), pf.ignore_obstacle, crusher, surfaces)
-            || !check_destination(list, ctx, object, xy, layer, radius, center)?
+        if !valid_movement_cell(
+            pf.c(cell),
+            pf.ignore_obstacle,
+            crusher,
+            surfaces,
+            pf.failover.use_fixed,
+        ) || !check_destination(list, ctx, object, xy, layer, radius, center)?
         {
             break;
         }
@@ -2119,15 +2350,22 @@ fn find_attack_path_inner(
     // `!victim` is always a view check; a victim high above the terrain needs
     // no view.
     let check_los = victim.is_none_or(|v| !is_significantly_above_terrain(list, ctx, v));
-    let release = |pf: &mut Pathfinder| {
-        if pf.c(goal).info.is_some() && !pf.on_list(goal) {
+    let release = |pf: &mut Pathfinder, parent: usize| {
+        if !pf.failover.use_fixed {
+            if pf.c(goal).info.is_some() && !pf.on_list(goal) {
+                pf.release(goal);
+            }
+            pf.clean_open_and_closed_lists();
+        } else {
+            pf.clean_open_and_closed_lists();
+            pf.release(parent);
             pf.release(goal);
         }
-        pf.clean_open_and_closed_lists();
     };
     let mut count = 0;
-    while let Some(mut parent) = list.pathfinder.open_list {
-        list.pathfinder.remove_from_open_list(parent);
+    let mut last_parent = start_cell;
+    while let Some(mut parent) = list.pathfinder.pop_open() {
+        last_parent = parent;
         let xy = list.pathfinder.xy(parent);
         let on = list.pathfinder.layer_of(parent);
         let cell_center = adjust_coord_to_cell(list, ctx, xy, center, on)?;
@@ -2179,7 +2417,7 @@ fn find_attack_path_inner(
                 }
                 let path =
                     build_actual_path(list, ctx, object, surfaces, from, parent, center, false)?;
-                release(&mut list.pathfinder);
+                release(&mut list.pathfinder, parent);
                 return Ok(Some(path));
             }
         }
@@ -2199,7 +2437,7 @@ fn find_attack_path_inner(
         }
     }
     list.pathfinder.is_tunneling = false;
-    release(&mut list.pathfinder);
+    release(&mut list.pathfinder, last_parent);
     Ok(None)
 }
 
@@ -2345,8 +2583,7 @@ fn find_hierarchical_path(
             pf.put_on_closed_list(parent);
             for end in [start_cell, to_cell] {
                 if !pf.allocate(end) {
-                    pf.clean_open_and_closed_lists();
-                    pf.release(goal);
+                    pf.out_of_hierarchical_infos(goal);
                     return Ok(None);
                 }
                 let cur_cost = pf.cost_to_hier_goal(end, parent);
@@ -2359,9 +2596,10 @@ fn find_hierarchical_path(
             }
         }
     }
-    while let Some(parent) = list.pathfinder.open_list {
+    let mut last_parent = parent;
+    while let Some(parent) = list.pathfinder.pop_open() {
+        last_parent = parent;
         let pf = &mut list.pathfinder;
-        pf.remove_from_open_list(parent);
         let [px, py] = pf.xy(parent);
         let parent_zone = if pf.layer_of(parent) == LAYER_GROUND {
             pf.block_zone(surfaces, crusher, px, py)
@@ -2411,8 +2649,7 @@ fn find_hierarchical_path(
                 };
                 if start_cell != parent {
                     if !pf.allocate(start_cell) {
-                        pf.clean_open_and_closed_lists();
-                        pf.release(goal);
+                        pf.out_of_hierarchical_infos(goal);
                         return Ok(None);
                     }
                     pf.set_parent(start_cell, parent);
@@ -2421,8 +2658,7 @@ fn find_hierarchical_path(
                     }
                 }
                 if !pf.allocate(to_cell) {
-                    pf.clean_open_and_closed_lists();
-                    pf.release(goal);
+                    pf.out_of_hierarchical_infos(goal);
                     return Ok(None);
                 }
                 let cur_cost = pf.cost_to_hier_goal(to_cell, start_cell);
@@ -2442,11 +2678,17 @@ fn find_hierarchical_path(
             list.pathfinder.is_tunneling = false;
             let path = build_hierarchical_path(list, ctx, from, goal)?;
             let pf = &mut list.pathfinder;
-            if pf.c(goal).info.is_some() && !pf.on_list(goal) {
+            if !pf.failover.use_fixed {
+                if pf.c(goal).info.is_some() && !pf.on_list(goal) {
+                    pf.release(goal);
+                }
+                pf.release(parent);
+                pf.clean_open_and_closed_lists();
+            } else {
+                pf.clean_open_and_closed_lists();
+                pf.release(parent);
                 pf.release(goal);
             }
-            pf.release(parent);
-            pf.clean_open_and_closed_lists();
             return Ok(Some(path));
         }
         let dist_sqr = (sqr_index_distance(cell, [px, py])) as f32;
@@ -2521,16 +2763,21 @@ fn find_hierarchical_path(
         list.pathfinder.is_tunneling = false;
         let path = build_hierarchical_path(list, ctx, from, closest)?;
         let pf = &mut list.pathfinder;
-        if pf.c(goal).info.is_some() && !pf.on_list(goal) {
+        if !pf.failover.use_fixed {
+            if pf.c(goal).info.is_some() && !pf.on_list(goal) {
+                pf.release(goal);
+            }
+            pf.clean_open_and_closed_lists();
+        } else {
+            pf.clean_open_and_closed_lists();
+            pf.release(last_parent);
             pf.release(goal);
         }
-        pf.clean_open_and_closed_lists();
         return Ok(Some(path));
     }
     let pf = &mut list.pathfinder;
     pf.is_tunneling = false;
-    pf.release(goal);
-    pf.clean_open_and_closed_lists();
+    pf.end_search(last_parent, goal);
     Ok(None)
 }
 
@@ -2703,7 +2950,7 @@ fn prepend_cells(
         let head = path.first().expect("a node");
         path.nodes[head].can_optimize = can_optimize;
         let pf = &mut list.pathfinder;
-        if pf.info(cell).blocked_by_ally {
+        if pf.is_blocked_by_ally(cell) {
             path.blocked_by_ally = true;
         }
         if let Some(p) = prev {
@@ -2713,6 +2960,14 @@ fn prepend_cells(
         cell = parent;
     }
     let pf = &mut list.pathfinder;
+    // A start reached through a dangling parent has no info, whose place
+    // retail would crash reading: the community build ends the path at
+    // the cell before it and switches to the crash-fixed pathfinding
+    // (community `AIPathfind.cpp:5311-5339`).
+    let switch = !pf.failover.use_fixed && pf.c(cell).info.is_none();
+    if switch {
+        cell = prev.unwrap_or(cell);
+    }
     let [x, y] = pf.xy(cell);
     let layer = pf.layer_of(cell);
     pf.set_passable(x, y, true);
@@ -2723,6 +2978,9 @@ fn prepend_cells(
     let head = path.nodes[path.first().expect("a node")].position;
     if from[0] != head[0] || from[1] != head[1] {
         path.prepend_node(from, layer);
+    }
+    if switch {
+        list.pathfinder.switch_to_fixed();
     }
     Ok(())
 }
@@ -2796,12 +3054,16 @@ fn internal_find_path(
     let mut zone2 = zones.effective_zone(surfaces, s.crusher, pf.c(goal).zone);
     if (layer == LAYER_WALL && zone1 == 0) || (destination_layer == LAYER_WALL && zone2 == 0) {
         // Retail returns here without releasing either cell, whose infos
-        // stay out of the pool (the community's fixed pathfinding releases
-        // them).
+        // stay out of the pool; the crash-fixed pathfinding releases them.
+        if pf.failover.use_fixed {
+            pf.release(goal);
+            pf.release(parent);
+        }
         return Ok(None);
     }
     // Into or out of a building, its terrain's zones.
-    if is_obstacle_present(pf.c(goal), pf.ignore_obstacle) || pf.is_tunneling {
+    if is_obstacle_present(pf.c(goal), pf.ignore_obstacle, pf.failover.use_fixed) || pf.is_tunneling
+    {
         zone2 = zones.effective_zone(surfaces, s.crusher, zones.effective_terrain_zone(zone2));
         zone1 = zones.effective_zone(surfaces, s.crusher, zones.effective_terrain_zone(zone1));
     }
@@ -2824,14 +3086,13 @@ fn internal_find_path(
     pf.start_pathfind(parent, Some(goal));
     pf.open_with(parent);
     pf.closed_list = None;
-    while let Some(parent) = list.pathfinder.open_list {
-        list.pathfinder.remove_from_open_list(parent);
+    let mut last_parent = parent;
+    while let Some(parent) = list.pathfinder.pop_open() {
+        last_parent = parent;
         if parent == goal {
             list.pathfinder.is_tunneling = false;
             let path = build_actual_path(list, ctx, object, surfaces, from, goal, center, false)?;
-            let pf = &mut list.pathfinder;
-            pf.release(parent);
-            pf.clean_open_and_closed_lists();
+            list.pathfinder.end_found_search(parent);
             return Ok(Some(path));
         }
         list.pathfinder.put_on_closed_list(parent);
@@ -2840,8 +3101,7 @@ fn internal_find_path(
     }
     let pf = &mut list.pathfinder;
     pf.is_tunneling = false;
-    pf.release(goal);
-    pf.clean_open_and_closed_lists();
+    pf.end_search(last_parent, goal);
     Ok(None)
 }
 
@@ -2916,7 +3176,13 @@ pub(crate) fn get_move_away_from_path(
     let pf = &mut list.pathfinder;
     pf.set_all_passable(true);
     let first = pf.on(layer, cell[0], cell[1]).expect("a clipped cell");
-    pf.is_tunneling = !valid_movement_cell(pf.c(first), pf.ignore_obstacle, s.crusher, surfaces);
+    pf.is_tunneling = !valid_movement_cell(
+        pf.c(first),
+        pf.ignore_obstacle,
+        s.crusher,
+        surfaces,
+        pf.failover.use_fixed,
+    );
     let mut info = Movement::default();
     if !check_for_movement(list, ctx, &s, layer, start, false, &mut info) || info.enemy_fixed {
         list.pathfinder.is_tunneling = true;
@@ -2942,8 +3208,9 @@ pub(crate) fn get_move_away_from_path(
     if other_center {
         box_half_width += PATHFIND_CELL_SIZE_F / 2.0;
     }
-    while let Some(parent) = list.pathfinder.open_list {
-        list.pathfinder.remove_from_open_list(parent);
+    let mut last_parent = first;
+    while let Some(parent) = list.pathfinder.pop_open() {
+        last_parent = parent;
         let parent_xy = list.pathfinder.xy(parent);
         let parent_layer = list.pathfinder.layer_of(parent);
         let at = adjust_coord_to_cell(list, ctx, parent_xy, center, parent_layer)?;
@@ -2962,8 +3229,7 @@ pub(crate) fn get_move_away_from_path(
             let path = build_actual_path(list, ctx, object, surfaces, from, parent, center, false)?;
             let pf = &mut list.pathfinder;
             pf.start_alias = None;
-            pf.release(parent);
-            pf.clean_open_and_closed_lists();
+            pf.end_found_search(parent);
             return Ok(Some(path));
         }
         list.pathfinder.put_on_closed_list(parent);
@@ -2974,6 +3240,9 @@ pub(crate) fn get_move_away_from_path(
     pf.start_alias = None;
     pf.is_tunneling = false;
     pf.clean_open_and_closed_lists();
+    if pf.failover.use_fixed {
+        pf.release(last_parent);
+    }
     Ok(None)
 }
 
@@ -3033,8 +3302,9 @@ pub(crate) fn find_safe_path(
     pf.closed_list = None;
     let mut cell_count = 0;
     let mut farthest_distance_sqr = 0.0;
-    while let Some(parent) = list.pathfinder.open_list {
-        list.pathfinder.remove_from_open_list(parent);
+    let mut last_parent = first;
+    while let Some(parent) = list.pathfinder.pop_open() {
+        last_parent = parent;
         let parent_xy = list.pathfinder.xy(parent);
         let parent_layer = list.pathfinder.layer_of(parent);
         let at = adjust_coord_to_cell(list, ctx, parent_xy, center, parent_layer)?;
@@ -3056,9 +3326,7 @@ pub(crate) fn find_safe_path(
         }
         if ok && check_destination(list, ctx, object, parent_xy, parent_layer, radius, center)? {
             let path = build_actual_path(list, ctx, object, surfaces, from, parent, center, false)?;
-            let pf = &mut list.pathfinder;
-            pf.release(parent);
-            pf.clean_open_and_closed_lists();
+            list.pathfinder.end_found_search(parent);
             return Ok(Some(path));
         }
         list.pathfinder.put_on_closed_list(parent);
@@ -3069,6 +3337,9 @@ pub(crate) fn find_safe_path(
     let pf = &mut list.pathfinder;
     pf.is_tunneling = false;
     pf.clean_open_and_closed_lists();
+    if pf.failover.use_fixed {
+        pf.release(last_parent);
+    }
     Ok(None)
 }
 
@@ -3118,7 +3389,7 @@ fn examine_neighboring_cells(
     // which the neighbors do not change.
     let parent_prev = {
         let pf = &list.pathfinder;
-        pf.parent_of(parent).map(|p| pf.xy(p))
+        pf.prev_of(parent)
     };
     let goal_xy = goal.map(|goal| list.pathfinder.xy(goal));
     for (i, delta) in DELTA.iter().enumerate() {
@@ -3156,10 +3427,16 @@ fn examine_neighboring_cells(
         }
         let mut movement_valid = true;
         let mut dozer_hack = false;
-        if !valid_movement_cell(pf.c(new), pf.ignore_obstacle, s.crusher, s.surfaces) {
+        if !valid_movement_cell(
+            pf.c(new),
+            pf.ignore_obstacle,
+            s.crusher,
+            s.surfaces,
+            pf.failover.use_fixed,
+        ) {
             movement_valid = false;
             if kind_of!(thing, "DOZER") && pf.c(new).kind == CellType::Obstacle {
-                let obstacle = pf.c(new).info.map_or(INVALID_ID, |i| i.obstacle);
+                let obstacle = pf.c(new).obstacle_id(pf.failover.use_fixed);
                 if let Some(obstacle) = list.find(obstacle) {
                     if relationship(list, ctx, s.object, obstacle) != Relationship::Enemies {
                         movement_valid = true;
@@ -3215,10 +3492,10 @@ fn examine_neighboring_cells(
         } else if pinched {
             new_cost += COST_ORTHOGONAL;
         }
-        pf.info_mut(new).blocked_by_ally = false;
+        pf.set_blocked_by_ally(new, false);
         if info.ally_fixed_count > 0 {
             if !can_path_through_units {
-                pf.info_mut(new).blocked_by_ally = true;
+                pf.set_blocked_by_ally(new, true);
             }
             new_cost += 3 * COST_DIAGONAL;
         }
@@ -3244,7 +3521,13 @@ fn examine_neighboring_cells(
             new_cost += 100 * COST_ORTHOGONAL;
         }
         if pf.is_tunneling
-            && !valid_movement_cell(pf.c(new), pf.ignore_obstacle, s.crusher, s.surfaces)
+            && !valid_movement_cell(
+                pf.c(new),
+                pf.ignore_obstacle,
+                s.crusher,
+                s.surfaces,
+                pf.failover.use_fixed,
+            )
         {
             new_cost += 10 * COST_ORTHOGONAL;
         }
@@ -3295,7 +3578,13 @@ fn examine_cell_on_line(
         }
         _ => (on(from), on(to)),
     };
-    if !valid_movement_cell(pf.c(at), pf.ignore_obstacle, s.crusher, s.surfaces) {
+    if !valid_movement_cell(
+        pf.c(at),
+        pf.ignore_obstacle,
+        s.crusher,
+        s.surfaces,
+        pf.failover.use_fixed,
+    ) {
         return 1;
     }
     if pf.layer_of(at) == LAYER_GROUND && !pf.is_passable(to[0], to[1]) {
@@ -3325,7 +3614,7 @@ fn examine_cell_on_line(
     if !pf.allocate_xy(at, at_xy) {
         return 1;
     }
-    pf.info_mut(at).blocked_by_ally = false;
+    pf.set_blocked_by_ally(at, false);
     let cost_remaining = cost_to_goal_xy(at_xy, goal_xy);
     if on_list && u32::from(pf.info(at).cost_so_far) <= new_cost {
         return 0;
@@ -3457,7 +3746,7 @@ fn clear_cell_for_diameter(
                 let cell = pf.c(at);
                 if cell.kind != CellType::Clear {
                     let fence = cell.kind == CellType::Obstacle
-                        && cell.info.is_some_and(|i| i.obstacle_is_fence);
+                        && cell.is_obstacle_fence(pf.failover.use_fixed);
                     if !fence || !crusher {
                         clear = false;
                     }
@@ -3522,8 +3811,8 @@ fn examine_ground_cell_on_line(
     }
     let cost = (f32::from(pf.info(from).cost_so_far) + 0.5 * COST_ORTHOGONAL as f32) as u32;
     let remaining = pf.cost_to_goal(at, goal);
+    pf.set_blocked_by_ally(at, false);
     let info = pf.info_mut(at);
-    info.blocked_by_ally = false;
     info.cost_so_far = cost as u16;
     info.total_cost = (cost + remaining) as u16;
     pf.set_parent(at, from);
@@ -3716,6 +4005,9 @@ pub fn find_ground_path(
         return Ok(None);
     }
     let Some(parent) = pf.on(from_layer, start[0], start[1]) else {
+        if pf.failover.use_fixed {
+            pf.release(goal);
+        }
         return Ok(None);
     };
     if parent != goal && !pf.allocate(parent) {
@@ -3736,16 +4028,15 @@ pub fn find_ground_path(
     // the goal cell, which takes the last cost worked out.
     let mut new_cost_so_far = 0u32;
     const ADJACENT: [usize; 5] = [0, 1, 2, 3, 0];
-    while let Some(parent) = list.pathfinder.open_list {
-        list.pathfinder.remove_from_open_list(parent);
+    let mut last_parent = parent;
+    while let Some(parent) = list.pathfinder.pop_open() {
+        last_parent = parent;
         if parent == goal {
             list.pathfinder.is_tunneling = false;
             let mut path = Path::default();
             prepend_cells(list, ctx, &mut path, from, goal, false)?;
             optimize_ground_path(list, ctx, crusher, &mut path, diameter)?;
-            let pf = &mut list.pathfinder;
-            pf.release(parent);
-            pf.clean_open_and_closed_lists();
+            list.pathfinder.end_found_search(parent);
             return Ok(Some(path));
         }
         list.pathfinder.put_on_closed_list(parent);
@@ -3803,7 +4094,7 @@ pub fn find_ground_path(
                     let penalty = 0.6 * ((diameter - clear) as u32 * COST_ORTHOGONAL) as f32;
                     new_cost_so_far = (new_cost_so_far as f32 + penalty) as u32;
                 }
-                pf.info_mut(new).blocked_by_ally = false;
+                pf.set_blocked_by_ally(new, false);
             }
             let pf = &mut list.pathfinder;
             let remaining = pf.cost_to_goal(new, goal);
@@ -3824,8 +4115,7 @@ pub fn find_ground_path(
     }
     let pf = &mut list.pathfinder;
     pf.is_tunneling = false;
-    pf.release(goal);
-    pf.clean_open_and_closed_lists();
+    pf.end_search(last_parent, goal);
     Ok(None)
 }
 
@@ -4002,7 +4292,13 @@ pub(crate) fn check_path_cost(
         pf.release(goal);
         return Ok(MAX_COST);
     }
-    if !valid_movement_cell(pf.c(parent), pf.ignore_obstacle, crusher, surfaces) {
+    if !valid_movement_cell(
+        pf.c(parent),
+        pf.ignore_obstacle,
+        crusher,
+        surfaces,
+        pf.failover.use_fixed,
+    ) {
         pf.release(parent);
         if parent != goal {
             pf.release(goal);
@@ -4013,14 +4309,25 @@ pub(crate) fn check_path_cost(
     pf.open_with(parent);
     pf.closed_list = None;
     let mut cell_count = 0;
-    while let Some(head) = pf.open_list {
+    while let Some(head) = pf.pop_open() {
         parent = head;
-        pf.remove_from_open_list(parent);
-        pf.put_on_closed_list(parent);
+        // Retail closes the cell before asking whether it is the goal;
+        // the crash-fixed pathfinding after.
+        let fixed = pf.failover.use_fixed;
+        if !fixed {
+            pf.put_on_closed_list(parent);
+        }
         if parent == goal {
             let cost = pf.info(parent).total_cost as i32;
+            pf.is_tunneling = false;
             pf.clean_open_and_closed_lists();
+            if fixed {
+                pf.release(parent);
+            }
             return Ok(cost);
+        }
+        if fixed {
+            pf.put_on_closed_list(parent);
         }
         if cell_count > MAX_CELL_COUNT {
             continue;
@@ -4038,7 +4345,13 @@ pub(crate) fn check_path_cost(
             if i >= 4 && !neighbor_flags[ADJACENT[i - 4]] && !neighbor_flags[ADJACENT[i - 3]] {
                 continue;
             }
-            if !valid_movement_cell(pf.c(new_cell), pf.ignore_obstacle, crusher, surfaces) {
+            if !valid_movement_cell(
+                pf.c(new_cell),
+                pf.ignore_obstacle,
+                crusher,
+                surfaces,
+                pf.failover.use_fixed,
+            ) {
                 continue;
             }
             neighbor_flags[i] = true;
@@ -4046,11 +4359,18 @@ pub(crate) fn check_path_cost(
                 // Out of cells for pathing. The lists stay as they are:
                 // the next search starts its own, and the cells left on
                 // these keep their infos, which `releaseInfo` refuses to
-                // give back while they are open or closed.
+                // give back while they are open or closed. The
+                // crash-fixed pathfinding lets go of them.
+                if pf.failover.use_fixed {
+                    pf.clean_open_and_closed_lists();
+                    pf.release(parent);
+                    pf.release(goal);
+                }
                 return Ok(cell_count);
             }
             cell_count += 1;
             let cost_so_far = pf.cost_so_far(new_cell, parent);
+            pf.set_blocked_by_ally(new_cell, false);
             if on_list && u32::from(pf.info(new_cell).cost_so_far) <= cost_so_far {
                 continue;
             }
@@ -4065,13 +4385,29 @@ pub(crate) fn check_path_cost(
             if pf.info(new_cell).open {
                 pf.remove_from_open_list(new_cell);
             }
+            // A head without an info, which a dangling link put on the
+            // open list and retail's insertion would crash on, switches to
+            // the crash-fixed pathfinding (community
+            // `AIPathfind.cpp:4808-4818`).
+            let headless = pf.open_list.is_some_and(|h| pf.c(h).info.is_none());
+            if !pf.failover.use_fixed && headless {
+                pf.switch_to_fixed();
+                return Ok(MAX_COST);
+            }
             pf.put_on_sorted_open_list(new_cell);
         }
     }
-    if pf.c(goal).info.is_some() && !pf.info(goal).closed && !pf.info(goal).open {
+    pf.is_tunneling = false;
+    if !pf.failover.use_fixed {
+        if pf.c(goal).info.is_some() && !pf.info(goal).closed && !pf.info(goal).open {
+            pf.release(goal);
+        }
+        pf.clean_open_and_closed_lists();
+    } else {
+        pf.clean_open_and_closed_lists();
+        pf.release(parent);
         pf.release(goal);
     }
-    pf.clean_open_and_closed_lists();
     Ok(MAX_COST)
 }
 
@@ -4661,6 +4997,53 @@ End
             assert_eq!(pf.open_list, Some(new1));
             assert_eq!(pf.info(new1).prev_open, Link::NONE);
             assert!(pf.open_runs.stale());
+        });
+    }
+
+    /// A closed list that reaches a cell whose info went back to the pool,
+    /// where retail dereferences null, switches to the crash-fixed
+    /// pathfinding (community `PathfindCell.cpp:720-735`): the lists are
+    /// let go, every cell gives back what it can, and an obstacle that got
+    /// no info is cleared (`AIPathfind.cpp:116-145`). The port panicked
+    /// reading the cell's info (b7 at frame 29974).
+    #[test]
+    fn a_closed_list_reaching_a_cell_without_an_info_switches_to_the_fixed_pathfinding() {
+        with_game(|list, ctx| {
+            build_map(list, ctx);
+            let pf = &mut list.pathfinder;
+            let cell = |pf: &Pathfinder, x| pf.on(LAYER_GROUND, x, 5).unwrap();
+            let [a, b, orphan] = [1, 2, 6].map(|x| cell(pf, x));
+            for at in [a, b] {
+                assert!(pf.allocate(at));
+            }
+            pf.put_on_closed_list(b);
+            pf.put_on_closed_list(a);
+            assert_eq!(pf.next_open(a), Some(b));
+            // b leaves without its neighbour knowing, and gives back its info.
+            let info = pf.info_mut(b);
+            (info.prev_open, info.next_open, info.closed) = (Link::NONE, Link::NONE, false);
+            pf.release(b);
+            assert!(pf.c(b).info.is_none());
+            // An obstacle that found no info left.
+            let [ox, oy] = pf.xy(orphan);
+            let o = pf.get(ox, oy);
+            o.kind = CellType::Obstacle;
+            o.own.set_obstacle(7, false, false);
+            pf.clean_open_and_closed_lists();
+            assert!(pf.failover.use_fixed);
+            assert!(!pf.failover.force_clean);
+            assert!(pf.failover.announce);
+            assert_eq!((pf.open_list, pf.closed_list), (None, None));
+            assert!(pf.c(a).info.is_none(), "the cleanup gives back a's info");
+            assert_eq!(pf.c(orphan).kind, CellType::Clear);
+            assert_eq!(pf.c(orphan).own.obstacle(), INVALID_ID);
+            // The crash-fixed pathfinding starts a search off its list.
+            assert!(pf.allocate(a));
+            pf.start_pathfind(a, None);
+            assert!(!pf.info(a).open);
+            pf.open_with(a);
+            assert!(pf.info(a).open);
+            assert_eq!(pf.open_list, Some(a));
         });
     }
 

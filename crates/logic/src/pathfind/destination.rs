@@ -198,7 +198,7 @@ pub fn check_destination(
                 return Ok(false);
             }
             if c.kind == CellType::Obstacle {
-                if is_obstacle_present(c, ignore) {
+                if is_obstacle_present(c, ignore, list.pathfinder.failover.use_fixed) {
                     continue;
                 }
                 return Ok(false);
@@ -245,7 +245,7 @@ fn check_destination_for_anyone(
                 return false;
             };
             if c.kind == CellType::Obstacle {
-                if is_obstacle_present(c, INVALID_ID) {
+                if is_obstacle_present(c, INVALID_ID, list.pathfinder.failover.use_fixed) {
                     continue;
                 }
                 return false;
@@ -335,10 +335,9 @@ pub(crate) fn adjust_to_landing_destination(
 }
 
 /// `PathfindCell::isObstaclePresent`: an obstacle cell of that object.
-pub(crate) fn is_obstacle_present(cell: &PathfindCell, id: ObjectId) -> bool {
-    id != INVALID_ID
-        && cell.kind == CellType::Obstacle
-        && cell.info.is_some_and(|i| i.obstacle == id)
+/// With the crash-fixed pathfinding (`fixed`), the cell's own obstacle.
+pub(crate) fn is_obstacle_present(cell: &PathfindCell, id: ObjectId, fixed: bool) -> bool {
+    id != INVALID_ID && cell.kind == CellType::Obstacle && cell.obstacle_id(fixed) == id
 }
 
 /// The zones must be known to compare them.
@@ -510,11 +509,11 @@ pub(crate) fn valid_movement_position(
     let Some(cell) = list.pathfinder.cell_on(layer, x, y) else {
         return false;
     };
-    if is_obstacle_present(cell, list.pathfinder.ignore_obstacle) {
+    let fixed = list.pathfinder.failover.use_fixed;
+    if is_obstacle_present(cell, list.pathfinder.ignore_obstacle, fixed) {
         return true;
     }
-    if crusher && cell.kind == CellType::Obstacle && cell.info.is_some_and(|i| i.obstacle_is_fence)
-    {
+    if crusher && cell.kind == CellType::Obstacle && cell.is_obstacle_fence(fixed) {
         return true;
     }
     valid_surfaces_for_cell_type(cell.kind) & surfaces != 0

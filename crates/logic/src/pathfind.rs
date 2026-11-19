@@ -243,6 +243,8 @@ pub struct PathfindCell {
     pub connect_layer: u8,
     /// The cell's info, from the pool.
     pub info: Option<CellInfo>,
+    /// The cell's own obstacle and `m_blockedByAlly`.
+    pub own: CellOwn,
     /// A search's `checkForMovement` answer for the cell (ground cells
     /// only; see [`search::MovementMemo`]).
     pub(crate) movement: MovementSlot,
@@ -277,6 +279,120 @@ impl PathfindCell {
     pub fn goal_unit(&self) -> ObjectId {
         self.info.map_or(INVALID_ID, |i| i.goal_unit)
     }
+
+    /// `getObstacleID`: the cell's own with the crash-fixed pathfinding
+    /// (`fixed`), else its info's.
+    pub fn obstacle_id(&self, fixed: bool) -> ObjectId {
+        if fixed {
+            return self.own.obstacle();
+        }
+        self.info.map_or(INVALID_ID, |i| i.obstacle)
+    }
+
+    /// `isObstacleFence`, as [`Self::obstacle_id`] chooses.
+    pub fn is_obstacle_fence(&self, fixed: bool) -> bool {
+        if fixed {
+            return self.own.is_fence();
+        }
+        self.info.is_some_and(|i| i.obstacle_is_fence)
+    }
+
+    /// `isObstacleTransparent`, as [`Self::obstacle_id`] chooses.
+    pub fn is_obstacle_transparent(&self, fixed: bool) -> bool {
+        if fixed {
+            return self.own.is_transparent();
+        }
+        self.info.is_some_and(|i| i.obstacle_is_transparent)
+    }
+
+    /// `isObstructionInvalid`: an obstacle that got no info, which the
+    /// failover's cleanup clears.
+    fn is_obstruction_invalid(&self) -> bool {
+        self.own.obstacle() != INVALID_ID
+            && self.info.is_none()
+            && matches!(self.kind, CellType::Obstacle | CellType::Impassable)
+    }
+
+    /// `clearObstruction`.
+    fn clear_obstruction(&mut self) {
+        self.kind = CellType::Clear;
+        self.own.set_obstacle(INVALID_ID, false, false);
+    }
+}
+
+/// The cell's own `m_obstacleID`, `m_obstacleIsFence`,
+/// `m_obstacleIsTransparent` and `m_blockedByAlly`. The community build
+/// (`RETAIL_COMPATIBLE_PATHFINDING_ALLOCATION`) keeps an obstacle in the
+/// cell's info as retail does, but also always in the cell, info or not,
+/// so the crash-fixed pathfinding it switches to can read them from the
+/// cell (community `PathfindCell.cpp:340-480`). Kept in bytes so the cell
+/// stays 64 bytes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CellOwn {
+    obstacle: [u8; 4],
+    bits: u8,
+}
+
+const OWN_FENCE: u8 = 1;
+const OWN_TRANSPARENT: u8 = 2;
+const OWN_BLOCKED_BY_ALLY: u8 = 4;
+
+impl CellOwn {
+    pub fn obstacle(&self) -> ObjectId {
+        ObjectId::from_le_bytes(self.obstacle)
+    }
+
+    pub fn is_fence(&self) -> bool {
+        self.bits & OWN_FENCE != 0
+    }
+
+    pub fn is_transparent(&self) -> bool {
+        self.bits & OWN_TRANSPARENT != 0
+    }
+
+    pub fn blocked_by_ally(&self) -> bool {
+        self.bits & OWN_BLOCKED_BY_ALLY != 0
+    }
+
+    pub(crate) fn set_obstacle(&mut self, id: ObjectId, fence: bool, transparent: bool) {
+        self.obstacle = id.to_le_bytes();
+        self.bits &= OWN_BLOCKED_BY_ALLY;
+        if fence {
+            self.bits |= OWN_FENCE;
+        }
+        if transparent {
+            self.bits |= OWN_TRANSPARENT;
+        }
+    }
+
+    pub(crate) fn set_blocked_by_ally(&mut self, blocked: bool) {
+        self.bits &= !OWN_BLOCKED_BY_ALLY;
+        if blocked {
+            self.bits |= OWN_BLOCKED_BY_ALLY;
+        }
+    }
+
+    /// The bytes a snapshot keeps.
+    pub(crate) fn bytes(&mut self) -> (&mut [u8; 4], &mut u8) {
+        (&mut self.obstacle, &mut self.bits)
+    }
+}
+
+/// `s_useFixedPathfinding` and `s_forceCleanCells`: the community build's
+/// switch from retail's pathfinding to its crash-fixed one, the first
+/// time a search reaches a state where retail would dereference a cell
+/// without an info. The switch is never undone until the next map
+/// (`Pathfinder::reset`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Failover {
+    /// `s_useFixedPathfinding`.
+    pub use_fixed: bool,
+    /// `s_forceCleanCells`: a released list found a cell without an
+    /// info, and the cells are to be cleaned once the list is let go.
+    pub force_clean: bool,
+    /// The cleanup ran this frame, and the frame's end announces it.
+    /// Never set between frames.
+    pub announce: bool,
 }
 
 /// The last cell of each cost on the sorted open list, and the cost each
@@ -496,6 +612,8 @@ pub struct Pathfinder {
     pub wall_height: f32,
     /// `m_layers`, by `PathfindLayerEnum`.
     pub layers: [layer::PathfindLayer; layer::LAYER_LAST + 1],
+    /// Whether the crash-fixed pathfinding has taken over.
+    pub failover: Failover,
 }
 
 /// `PATHFIND_QUEUE_LEN`: the ring of requests holds one fewer.
@@ -638,7 +756,15 @@ impl Pathfinder {
     }
 
     fn release_info_on(&mut self, on: u8, x: i32, y: i32) {
+        let fixed = self.failover.use_fixed;
         let cell = self.get_on(on, x, y);
+        // The crash-fixed pathfinding lets go of the parent first, so a
+        // start left holding its info links no stale parent.
+        if fixed {
+            if let Some(info) = &mut cell.info {
+                info.path_parent = Link::NONE;
+            }
+        }
         if cell.kind == CellType::Obstacle || cell.flags != CellFlags::NoUnits || cell.aircraft_goal
         {
             return;
@@ -656,8 +782,10 @@ impl Pathfinder {
     }
 
     /// `PathfindCell::setTypeAsObstacle`: only a clear or impassable cell
-    /// takes an obstacle; rubble makes it rubble. With no cell info left,
-    /// the cell is an obstacle all the same, but the call fails.
+    /// takes an obstacle; rubble makes it rubble. The cell keeps the
+    /// obstacle itself, and outside the crash-fixed pathfinding in an info
+    /// too: with no cell info left, the cell is an obstacle all the same,
+    /// but the call fails.
     fn set_type_as_obstacle(
         &mut self,
         x: i32,
@@ -665,12 +793,17 @@ impl Pathfinder {
         obstacle: &Footprint,
         is_fence: bool,
     ) -> bool {
+        let fixed = self.failover.use_fixed;
         let cell = self.get(x, y);
         if cell.kind != CellType::Clear && cell.kind != CellType::Impassable {
             return false;
         }
         if obstacle.is_rubble {
             cell.kind = CellType::Rubble;
+            cell.own.set_obstacle(INVALID_ID, false, false);
+            if fixed {
+                return true;
+            }
             if let Some(info) = &mut cell.info {
                 info.obstacle = INVALID_ID;
                 self.release_info(x, y);
@@ -678,6 +811,11 @@ impl Pathfinder {
             return true;
         }
         cell.kind = CellType::Obstacle;
+        cell.own
+            .set_obstacle(obstacle.id, is_fence, obstacle.is_transparent);
+        if fixed {
+            return true;
+        }
         if !self.allocate_info(x, y) {
             return false;
         }
@@ -699,11 +837,22 @@ impl Pathfinder {
 
     /// `PathfindCell::removeObstacle`: rubble clears; a cell holding the
     /// obstacle clears, giving up its info if nothing else needs it, and
-    /// its zone is to be filled again.
+    /// its zone is to be filled again. The crash-fixed pathfinding asks
+    /// the cell's own obstacle, the retail one the info's.
     fn remove_obstacle(&mut self, x: i32, y: i32, id: ObjectId) -> bool {
+        let fixed = self.failover.use_fixed;
         let cell = self.get(x, y);
         if cell.kind == CellType::Rubble {
             cell.kind = CellType::Clear;
+        }
+        if fixed {
+            if cell.own.obstacle() != id {
+                return false;
+            }
+            cell.kind = CellType::Clear;
+            cell.own.set_obstacle(INVALID_ID, false, false);
+            cell.zone = UNINITIALIZED_ZONE;
+            return true;
         }
         let Some(info) = &mut cell.info else {
             return false;
@@ -714,14 +863,19 @@ impl Pathfinder {
         cell.kind = CellType::Clear;
         info.obstacle = INVALID_ID;
         self.release_info(x, y);
-        self.get(x, y).zone = UNINITIALIZED_ZONE;
+        let cell = self.get(x, y);
+        cell.own.set_obstacle(INVALID_ID, false, false);
+        cell.zone = UNINITIALIZED_ZONE;
         true
     }
 
     /// `PathfindCell::setType`: a cell holding an obstacle stays one.
     fn set_type(&mut self, x: i32, y: i32, kind: CellType) {
+        let fixed = self.failover.use_fixed;
         let cell = self.get(x, y);
-        cell.kind = if cell.info.is_some_and(|i| i.obstacle != INVALID_ID) {
+        cell.kind = if (fixed && cell.own.obstacle() != INVALID_ID)
+            || cell.info.is_some_and(|i| i.obstacle != INVALID_ID)
+        {
             CellType::Obstacle
         } else {
             kind
