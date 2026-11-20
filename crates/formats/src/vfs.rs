@@ -19,8 +19,8 @@ mod builtin;
 mod pack;
 pub use builtin::BUILTIN;
 pub use pack::{
-    find_pack_start, pack_has_stock_view, pack_tail, PackStats, PACK_MAGIC, PACK_TAIL_MAGIC,
-    PACK_VERSION,
+    executable_image_end, find_pack_start, find_truncated_pack, pack_has_stock_view, pack_tail,
+    PackStats, TruncatedPack, PACK_MAGIC, PACK_TAIL_MAGIC, PACK_VERSION,
 };
 
 fn is_separator(byte: u8) -> bool {

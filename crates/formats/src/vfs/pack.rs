@@ -56,6 +56,9 @@ pub const PACK_VERSION: u32 = 1;
 const HEADER_SIZE: u64 = 32;
 const TAIL_SIZE: u64 = 16;
 const UNSTORED: u64 = u64::MAX;
+/// The most zero padding looked past between a program's image and its
+/// pack ([`find_truncated_pack`]).
+const MAX_IMAGE_PADDING: usize = 4096;
 const MAX_INDEX_BYTES: u64 = 256 * 1024 * 1024;
 /// Loose files a pack never takes: archives (mounted as archives already)
 /// and programs.
@@ -272,6 +275,185 @@ pub fn find_pack_start(file: &mut File) -> io::Result<Option<u64>> {
         }
     }
     Ok(None)
+}
+
+/// A program whose appended content pack was cut short: the pack's header
+/// follows the program's own image, but the tail that ends a whole one is
+/// gone (an interrupted copy, most often to a USB stick unplugged before
+/// its writes finished).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TruncatedPack {
+    /// Where the pack starts: the end of the program's image.
+    pub start: u64,
+    /// The file's length now.
+    pub len: u64,
+    /// The least length a whole program would have, when the pack's header
+    /// survived: its main index (and the stock index's size word) plus the
+    /// tail. The stock index's own bytes are not counted.
+    pub at_least: Option<u64>,
+}
+
+/// [`TruncatedPack`] for a program with no valid pack tail whose image is
+/// followed by a pack header; `None` for a whole program, a pack file, or a
+/// program with nothing appended (a `--no-pack` build).
+pub fn find_truncated_pack(file: &mut File) -> io::Result<Option<TruncatedPack>> {
+    if find_pack_start(file)?.is_some() {
+        return Ok(None);
+    }
+    let len = file.seek(SeekFrom::End(0))?;
+    let Some(image_end) = executable_image_end(file)? else {
+        return Ok(None);
+    };
+    // The linker may pad the image with zeros to its file alignment (a
+    // Windows program to 512 bytes) before the pack.
+    let mut gap = [0; MAX_IMAGE_PADDING];
+    file.seek(SeekFrom::Start(image_end))?;
+    let got = read_up_to(file, &mut gap)?;
+    let Some(padding) = gap[..got].iter().position(|&b| b != 0) else {
+        return Ok(None);
+    };
+    let start = image_end + padding as u64;
+    if start.saturating_add(PACK_MAGIC.len() as u64) > len {
+        return Ok(None);
+    }
+    let mut header = [0; HEADER_SIZE as usize];
+    file.seek(SeekFrom::Start(start))?;
+    let got = read_up_to(file, &mut header)?;
+    if got < PACK_MAGIC.len() || &header[..4] != PACK_MAGIC {
+        return Ok(None);
+    }
+    let at_least = (got == header.len()).then(|| {
+        let word = |at: usize| u64::from_le_bytes(header[at..at + 8].try_into().unwrap());
+        let index_end = word(8).saturating_add(word(16));
+        let stock = word(24);
+        let pack_end = if stock == 0 {
+            index_end
+        } else {
+            index_end.max(stock.saturating_add(8))
+        };
+        start.saturating_add(pack_end).saturating_add(TAIL_SIZE)
+    });
+    Ok(Some(TruncatedPack {
+        start,
+        len,
+        at_least,
+    }))
+}
+
+fn read_up_to(file: &mut File, buf: &mut [u8]) -> io::Result<usize> {
+    let mut got = 0;
+    while got < buf.len() {
+        match file.read(&mut buf[got..])? {
+            0 => break,
+            n => got += n,
+        }
+    }
+    Ok(got)
+}
+
+/// Where a Windows (PE) or Linux (ELF) program's own bytes end: the end of
+/// its last section's raw data, symbol table or headers. Anything after is
+/// appended (an overlay). `None` for other files.
+pub fn executable_image_end(file: &mut File) -> io::Result<Option<u64>> {
+    let len = file.seek(SeekFrom::End(0))?;
+    let mut head = [0; 64];
+    file.seek(SeekFrom::Start(0))?;
+    if read_up_to(file, &mut head)? < head.len() {
+        return Ok(None);
+    }
+    let end = if &head[..2] == b"MZ" {
+        pe_image_end(file, &head, len)?
+    } else if &head[..4] == b"\x7fELF" {
+        elf_image_end(file, &head, len)?
+    } else {
+        None
+    };
+    Ok(end.filter(|&end| end <= len))
+}
+
+fn read_at(file: &mut File, at: u64, buf: &mut [u8]) -> io::Result<bool> {
+    file.seek(SeekFrom::Start(at))?;
+    Ok(read_up_to(file, buf)? == buf.len())
+}
+
+fn pe_image_end(file: &mut File, head: &[u8; 64], len: u64) -> io::Result<Option<u64>> {
+    let pe = u64::from(u32::from_le_bytes(head[60..64].try_into().unwrap()));
+    // The signature and COFF file header.
+    let mut coff = [0; 24];
+    if pe.saturating_add(24) > len || !read_at(file, pe, &mut coff)? || &coff[..4] != b"PE\0\0" {
+        return Ok(None);
+    }
+    let sections = u64::from(u16::from_le_bytes([coff[6], coff[7]]));
+    let symbols_at = u64::from(u32::from_le_bytes(coff[12..16].try_into().unwrap()));
+    let symbols = u64::from(u32::from_le_bytes(coff[16..20].try_into().unwrap()));
+    let optional = u64::from(u16::from_le_bytes([coff[20], coff[21]]));
+    let table = pe.saturating_add(24).saturating_add(optional);
+    let mut end = table.saturating_add(sections * 40);
+    for k in 0..sections {
+        let mut section = [0; 40];
+        if !read_at(file, table.saturating_add(k * 40), &mut section)? {
+            return Ok(None);
+        }
+        let raw_size = u64::from(u32::from_le_bytes(section[16..20].try_into().unwrap()));
+        let raw_at = u64::from(u32::from_le_bytes(section[20..24].try_into().unwrap()));
+        if raw_size != 0 {
+            end = end.max(raw_at.saturating_add(raw_size));
+        }
+    }
+    // A COFF symbol table (18-byte records) and the string table after it,
+    // whose first word is its own size.
+    if symbols_at != 0 {
+        let strings_at = symbols_at.saturating_add(symbols.saturating_mul(18));
+        let mut size = [0; 4];
+        let strings = if read_at(file, strings_at, &mut size)? {
+            u64::from(u32::from_le_bytes(size)).max(4)
+        } else {
+            0
+        };
+        end = end.max(strings_at.saturating_add(strings));
+    }
+    Ok(Some(end))
+}
+
+fn elf_image_end(file: &mut File, head: &[u8; 64], len: u64) -> io::Result<Option<u64>> {
+    // 64-bit little-endian only, as the packages are.
+    if head[4] != 2 || head[5] != 1 {
+        return Ok(None);
+    }
+    let word = |at: usize| u64::from_le_bytes(head[at..at + 8].try_into().unwrap());
+    let half = |at: usize| u64::from(u16::from_le_bytes([head[at], head[at + 1]]));
+    let (ph_at, sh_at) = (word(32), word(40));
+    let (ph_size, ph_count) = (half(54), half(56));
+    let (sh_size, sh_count) = (half(58), half(60));
+    let mut end = ph_at
+        .saturating_add(ph_size * ph_count)
+        .max(sh_at.saturating_add(sh_size * sh_count));
+    if end > len {
+        return Ok(None);
+    }
+    for k in 0..ph_count {
+        let mut ph = [0; 56];
+        if ph_size < 56 || !read_at(file, ph_at.saturating_add(k * ph_size), &mut ph)? {
+            return Ok(None);
+        }
+        let at = u64::from_le_bytes(ph[8..16].try_into().unwrap());
+        let size = u64::from_le_bytes(ph[32..40].try_into().unwrap());
+        end = end.max(at.saturating_add(size));
+    }
+    for k in 0..sh_count {
+        let mut sh = [0; 64];
+        if sh_size < 64 || !read_at(file, sh_at.saturating_add(k * sh_size), &mut sh)? {
+            return Ok(None);
+        }
+        // SHT_NOBITS (.bss) holds no bytes in the file.
+        if u32::from_le_bytes(sh[4..8].try_into().unwrap()) == 8 {
+            continue;
+        }
+        let at = u64::from_le_bytes(sh[24..32].try_into().unwrap());
+        let size = u64::from_le_bytes(sh[32..40].try_into().unwrap());
+        end = end.max(at.saturating_add(size));
+    }
+    Ok(Some(end))
 }
 
 /// Whether the pack at `path` (a pack file or a program with one appended)

@@ -140,6 +140,19 @@ pub fn executable_pack(exe: &Path) -> Option<PathBuf> {
     }
 }
 
+/// When the program carries a content pack cut short (no `<exe>.idpk`
+/// beside it, and [`executable_pack`] finds none): where it starts and how
+/// long the program is against how long it should be.
+pub fn executable_pack_truncated(exe: &Path) -> Option<iron_dunes_formats::vfs::TruncatedPack> {
+    if exe.with_extension("idpk").is_file() {
+        return None;
+    }
+    let mut file = std::fs::File::open(exe).ok()?;
+    iron_dunes_formats::vfs::find_truncated_pack(&mut file)
+        .ok()
+        .flatten()
+}
+
 fn env_path(name: &str) -> Option<PathBuf> {
     std::env::var_os(name)
         .filter(|value| !value.is_empty())

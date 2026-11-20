@@ -13,7 +13,10 @@ the build you are given; what is left is what only people notice.
    `iron-dunes-linux --version` (or `iron-dunes.exe --version`): the
    version strings must be equal, and the files must match the
    `SHA256SUMS` you were given. The asset-free builds (`-nopack`) are the
-   only ones that may be passed on.
+   only ones that may be passed on. After copying a build (a full one is
+   about 3 GB), compare its size or `SHA256SUMS` line with the original,
+   and eject a USB stick and wait before unplugging it: a copy cut short
+   says its game content is incomplete instead of starting.
 3. **Start it.** Run the program with no arguments (double-click it, or run
    it from a terminal to see its messages). It finds Zero Hour in the Steam
    libraries, the retail installer's registry key or default folder, or a

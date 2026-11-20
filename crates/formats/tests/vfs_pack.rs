@@ -334,3 +334,153 @@ fn a_pack_holds_the_mod_and_the_stock_game() {
     assert!(FileSystem::open_pack_view(&plain_path, true).is_err());
     let _ = fs::remove_dir_all(&root);
 }
+
+/// With `IRON_DUNES_PACKAGED_PROGRAMS` naming built packages (paths split
+/// by the platform's separator), a copy of each cut 64 KiB into its pack
+/// is found cut short, with its pack where the whole one's tail says.
+#[test]
+fn a_cut_short_copy_of_a_packaged_program_is_found() {
+    use std::io::Read;
+    let Some(list) = std::env::var_os("IRON_DUNES_PACKAGED_PROGRAMS") else {
+        eprintln!("skipped: set IRON_DUNES_PACKAGED_PROGRAMS");
+        return;
+    };
+    let root = scratch("packaged");
+    for exe in std::env::split_paths(&list) {
+        let mut file = fs::File::open(&exe).unwrap();
+        let whole = file.metadata().unwrap().len();
+        let start = find_pack_start(&mut file).unwrap().expect("a pack");
+        assert_eq!(
+            iron_dunes_formats::vfs::find_truncated_pack(&mut file).unwrap(),
+            None
+        );
+        let mut head = Vec::new();
+        fs::File::open(&exe)
+            .unwrap()
+            .take(start + 65536)
+            .read_to_end(&mut head)
+            .unwrap();
+        let cut = root.join("cut");
+        fs::write(&cut, &head).unwrap();
+        let found =
+            iron_dunes_formats::vfs::find_truncated_pack(&mut fs::File::open(&cut).unwrap())
+                .unwrap()
+                .unwrap_or_else(|| panic!("{} cut short not found", exe.display()));
+        assert_eq!(found.start, start, "{}", exe.display());
+        let at_least = found.at_least.unwrap();
+        assert!(
+            at_least <= whole && at_least > whole / 2,
+            "{at_least} {whole}"
+        );
+    }
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// A minimal 64-bit little-endian ELF program `len` bytes long: its one
+/// program header covers the whole file.
+fn elf_program(len: usize) -> Vec<u8> {
+    let mut bytes = vec![0u8; len];
+    bytes[..4].copy_from_slice(b"\x7fELF");
+    bytes[4] = 2; // 64-bit
+    bytes[5] = 1; // little-endian
+    bytes[32..40].copy_from_slice(&64u64.to_le_bytes()); // e_phoff
+    bytes[54..56].copy_from_slice(&56u16.to_le_bytes()); // e_phentsize
+    bytes[56..58].copy_from_slice(&1u16.to_le_bytes()); // e_phnum
+    bytes[58..60].copy_from_slice(&64u16.to_le_bytes()); // e_shentsize
+    let ph = 64;
+    bytes[ph..ph + 4].copy_from_slice(&1u32.to_le_bytes()); // PT_LOAD
+    bytes[ph + 32..ph + 40].copy_from_slice(&(len as u64).to_le_bytes()); // p_filesz
+    bytes
+}
+
+/// A minimal PE program: one section whose raw data ends the file at `len`.
+fn pe_program(len: usize) -> Vec<u8> {
+    let mut bytes = vec![0u8; len];
+    bytes[..2].copy_from_slice(b"MZ");
+    bytes[60..64].copy_from_slice(&64u32.to_le_bytes());
+    bytes[64..68].copy_from_slice(b"PE\0\0");
+    bytes[70..72].copy_from_slice(&1u16.to_le_bytes()); // sections
+    let section = 64 + 24;
+    bytes[section + 16..section + 20].copy_from_slice(&((len - 512) as u32).to_le_bytes());
+    bytes[section + 20..section + 24].copy_from_slice(&512u32.to_le_bytes());
+    bytes
+}
+
+/// A program with a pack appended but its end cut off (an interrupted
+/// copy) is told apart from a whole one and from a program with nothing
+/// appended, with the least length a whole copy has.
+#[test]
+fn a_program_whose_pack_was_cut_short_is_found_with_its_whole_length() {
+    use iron_dunes_formats::vfs::{executable_image_end, find_truncated_pack, TruncatedPack};
+    let root = scratch("truncated");
+    let (game, base, _) = install(&root);
+    let mut out = Cursor::new(Vec::new());
+    FileSystem::open(&game, Some(&base))
+        .unwrap()
+        .write_pack(&mut out, &[])
+        .unwrap();
+    let pack = out.into_inner();
+    for (kind, program) in [("elf", elf_program(1000)), ("pe", pe_program(1536))] {
+        let exe = root.join(format!("program-{kind}"));
+        let open = || fs::File::open(&exe).unwrap();
+        // Nothing appended (a --no-pack build): its image is the file.
+        fs::write(&exe, &program).unwrap();
+        assert_eq!(
+            executable_image_end(&mut open()).unwrap(),
+            Some(program.len() as u64),
+            "{kind}"
+        );
+        assert_eq!(find_truncated_pack(&mut open()).unwrap(), None, "{kind}");
+        // Whole: the tail finds the pack, nothing is cut short.
+        let mut whole = program.clone();
+        whole.extend_from_slice(&pack);
+        whole.extend_from_slice(&pack_tail(program.len() as u64));
+        fs::write(&exe, &whole).unwrap();
+        assert_eq!(
+            find_pack_start(&mut open()).unwrap(),
+            Some(program.len() as u64)
+        );
+        assert_eq!(find_truncated_pack(&mut open()).unwrap(), None, "{kind}");
+        // Cut short anywhere past the pack's header: found, with a whole
+        // length no larger than the real one.
+        let middle = (program.len() + whole.len()) / 2;
+        for cut in [program.len() + 40, middle, whole.len() - 1] {
+            fs::write(&exe, &whole[..cut]).unwrap();
+            let found = find_truncated_pack(&mut open()).unwrap().expect(kind);
+            assert_eq!(found.start, program.len() as u64, "{kind}");
+            assert_eq!(found.len, cut as u64, "{kind}");
+            let at_least = found.at_least.expect(kind);
+            assert!(at_least <= whole.len() as u64, "{kind} {at_least}");
+            assert!(at_least > program.len() as u64 + 32, "{kind}");
+        }
+        // Cut inside the header: still found, the whole length unknown.
+        fs::write(&exe, &whole[..program.len() + 10]).unwrap();
+        assert_eq!(
+            find_truncated_pack(&mut open()).unwrap(),
+            Some(TruncatedPack {
+                start: program.len() as u64,
+                len: program.len() as u64 + 10,
+                at_least: None,
+            }),
+            "{kind}"
+        );
+        // Zero padding to the image's file alignment before the pack.
+        let mut padded = program.clone();
+        padded.extend_from_slice(&[0; 300]);
+        padded.extend_from_slice(&pack[..100]);
+        fs::write(&exe, &padded).unwrap();
+        assert_eq!(
+            find_truncated_pack(&mut open())
+                .unwrap()
+                .map(|found| found.start),
+            Some(program.len() as u64 + 300),
+            "{kind}"
+        );
+        // Other bytes after the image are not a pack.
+        let mut other = program.clone();
+        other.extend_from_slice(b"some signature or debug data");
+        fs::write(&exe, &other).unwrap();
+        assert_eq!(find_truncated_pack(&mut open()).unwrap(), None, "{kind}");
+    }
+    let _ = fs::remove_dir_all(&root);
+}

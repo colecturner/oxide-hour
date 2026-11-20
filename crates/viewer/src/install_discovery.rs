@@ -21,6 +21,11 @@
 //! Generals when it holds `INI.big` (any case). `IRON_DUNES_NO_DISCOVERY`
 //! turns the search off. The viewer's `main` calls [`apply_at_startup`];
 //! tests and tools never search, so they keep reading only the environment.
+//!
+//! Not in retail: a packaged program whose appended content pack was cut
+//! short (an interrupted copy) does not search either. Playing an installed
+//! game instead would quietly run the stock game in place of the pack's
+//! mod, so it says the program is incomplete ([`truncated_pack`]).
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -31,6 +36,42 @@ static SEARCHED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// Set when the startup search ran and found nothing.
 static NOT_FOUND: AtomicBool = AtomicBool::new(false);
+
+/// Set at startup when the program's own content pack is cut short.
+static TRUNCATED: Mutex<Option<iron_dunes_formats::vfs::TruncatedPack>> = Mutex::new(None);
+
+/// The program's content pack, when startup found it cut short.
+pub fn truncated_pack() -> Option<iron_dunes_formats::vfs::TruncatedPack> {
+    TRUNCATED.lock().ok().and_then(|t| *t)
+}
+
+/// What the window and the console say about a program whose content pack
+/// is cut short, a line an entry.
+pub fn truncated_pack_lines(
+    truncated: &iron_dunes_formats::vfs::TruncatedPack,
+    exe: &Path,
+) -> Vec<String> {
+    let mut lines = vec![
+        "THIS PROGRAM'S GAME CONTENT IS INCOMPLETE".to_owned(),
+        String::new(),
+        "The game's files are packed into the end of this program, and".to_owned(),
+        "that end is missing: the file was most likely cut short while".to_owned(),
+        "being copied (a USB stick unplugged before it finished writing).".to_owned(),
+        String::new(),
+        format!("Program: {}", exe.display()),
+    ];
+    match truncated.at_least {
+        Some(at_least) => lines.push(format!(
+            "It is {} bytes; a whole copy is more than {} bytes.",
+            truncated.len, at_least
+        )),
+        None => lines.push(format!("It is {} bytes, too short.", truncated.len)),
+    }
+    lines.push(String::new());
+    lines.push("Copy it again and compare its size, or its SHA256SUMS line, with".to_owned());
+    lines.push("the original. Eject a USB stick and wait before unplugging it.".to_owned());
+    lines
+}
 
 fn note_searched(place: String) {
     if let Ok(mut list) = SEARCHED.lock() {
@@ -53,6 +94,9 @@ pub fn search_failed() -> bool {
 /// What the window shows when the game's files cannot be read: why, and
 /// what to do, a line an entry.
 pub fn missing_game_lines() -> Vec<String> {
+    if let (Some(truncated), Ok(exe)) = (truncated_pack(), std::env::current_exe()) {
+        return truncated_pack_lines(&truncated, &exe);
+    }
     missing_game_lines_for(
         search_failed(),
         &searched(),
@@ -455,6 +499,22 @@ pub fn apply_at_startup() {
     if !needs_install(exe_pack.as_deref()) {
         return;
     }
+    // A program with its pack cut short: say so rather than play an
+    // installation's stock game in place of the pack's mod. A profile named
+    // on purpose (`--profile stock`) still searches.
+    if exe_pack.is_none() && profile.is_empty() && !env_set("IRON_DUNES_MOD_DIR") {
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(truncated) = iron_dunes_tools::headless::executable_pack_truncated(&exe) {
+                for line in truncated_pack_lines(&truncated, &exe) {
+                    eprintln!("install: {line}");
+                }
+                if let Ok(mut slot) = TRUNCATED.lock() {
+                    *slot = Some(truncated);
+                }
+                return;
+            }
+        }
+    }
     match discover() {
         Some(found) => {
             eprintln!(
@@ -583,6 +643,29 @@ mod tests {
         assert!(named
             .iter()
             .any(|l| l.contains("IRON_DUNES_INSTALL is /x.")));
+    }
+
+    #[test]
+    fn a_cut_short_program_says_it_is_incomplete_with_its_sizes() {
+        let truncated = iron_dunes_formats::vfs::TruncatedPack {
+            start: 36_012_544,
+            len: 1_500_000_000,
+            at_least: Some(2_958_000_000),
+        };
+        let lines = truncated_pack_lines(&truncated, Path::new("/d/iron-dunes.exe"));
+        assert_eq!(lines[0], "THIS PROGRAM'S GAME CONTENT IS INCOMPLETE");
+        assert!(lines.iter().any(|l| l.contains("/d/iron-dunes.exe")));
+        assert!(lines
+            .iter()
+            .any(|l| l.contains("1500000000 bytes") && l.contains("2958000000 bytes")));
+        assert!(lines.iter().any(|l| l.contains("USB stick")));
+        let unknown = iron_dunes_formats::vfs::TruncatedPack {
+            at_least: None,
+            ..truncated
+        };
+        assert!(truncated_pack_lines(&unknown, Path::new("x"))
+            .iter()
+            .any(|l| l.contains("too short")));
     }
 
     #[test]
