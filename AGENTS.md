@@ -1,8 +1,9 @@
 # Iron Dunes agent handoff
 
 Work only in this repository. Read README.md, docs/PORTING_PLAN.md (start with
-its Current milestone), the supervisor handoff `.handoff/HANDOFF.md` and the
-relevant sections of docs/COMPATIBILITY.md before choosing an implementation.
+its Current state), the supervisor handoff `.handoff/HANDOFF.md` and the
+topic files of docs/compatibility/ for the code you touch (the index is
+docs/COMPATIBILITY.md) before choosing an implementation.
 This is a faithful Rust port: inspect the pinned upstream symbols and community
 changes, preserve observable ordering and arithmetic, and compare reference
 traces. Never weaken expected results to make a port pass. Keep proprietary game
@@ -49,7 +50,9 @@ passed the local gate, and batch pushes. Record missing prerequisites or
 baseline failures.
 
 Every push carries its documentation. Behaviour that departs from the source
-gets a COMPATIBILITY.md note. If the batch changes anything the docs state
-(replay match counts, LAN stages, client checks, tools or capabilities),
-update README.md and docs/PORTING_PLAN.md (the milestone table, the current
-milestone and the progress log) in the same push.
+gets a numbered note in the matching docs/compatibility/ topic file and a row
+in the index table of docs/COMPATIBILITY.md. If the batch changes anything the
+docs state (replay match counts, LAN stages, client checks, tools or
+capabilities), update README.md, docs/DEVELOPING.md or docs/PLAYING.md as
+needed, and docs/PORTING_PLAN.md (the current state and the progress log) in
+the same push.
