@@ -1483,6 +1483,7 @@ where
                         summary.net.wait(cause, at.saturating_sub(since));
                     }
                     last_poll = Some((at, network.wait_cause()));
+                    summary.net.screen(screen_on(&network), at);
                     std::thread::sleep(options.idle_sleep);
                     continue;
                 }
@@ -1490,6 +1491,7 @@ where
                 if let Some((since, cause)) = last_poll.take() {
                     summary.net.wait(cause, at.saturating_sub(since));
                 }
+                summary.net.screen(screen_on(&network), at);
                 if let Some(since) = wait_start.take() {
                     let waited = at.saturating_sub(since);
                     summary.waited += waited;
@@ -2701,4 +2703,10 @@ pub fn run_soak(paths: &InstallPaths, test: &SelfTestOptions) -> io::Result<Self
     let started = Instant::now();
     let peers = run_selftest(paths, test)?;
     Ok(selftest_report(test, &peers, started.elapsed()))
+}
+
+/// Whether `network`'s disconnect screen is up, for soak measurements.
+fn screen_on(network: &iron_dunes_net::network::Network) -> bool {
+    network.connection_manager().disconnect_manager().state()
+        != iron_dunes_net::connection_manager::DisconnectState::ScreenOff
 }

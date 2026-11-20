@@ -323,3 +323,105 @@ fn the_disconnect_screen_comes_up_on_time() {
         }
     }
 }
+
+/// Two retail peers play, then `b`'s process dies for good. Returns the
+/// survivor, the clock when `b` died, and the clock now.
+fn survivor_of_a_dead_peer() -> (Peer, u64) {
+    let (mut a, port_a) = Peer::new(0, 0, NetProfile::Retail);
+    let (mut b, port_b) = Peer::new(1, 0, NetProfile::Retail);
+    let info = two_player_game([port_a, port_b]);
+    a.net.parse_user_list(&info, 0);
+    b.net.parse_user_list(&info, 1);
+    let mut now = 10_000u64;
+    while now < 20_000 {
+        a.step(now);
+        b.step(now);
+        now += 1;
+    }
+    drop(b);
+    (a, now)
+}
+
+/// Steps `a` from `now` until it removes slot 1 or `until`; returns the
+/// clock at the removal and when the disconnect screen last came up.
+fn step_until_removed(a: &mut Peer, mut now: u64, until: u64) -> Option<(u64, Option<u64>)> {
+    let mut screen_at = None;
+    while now < until {
+        a.net.update(
+            a.frame,
+            &mut vec![GameMessage::new(MSG_FRAME_TICK)],
+            Duration::from_millis(now),
+        );
+        if a.net.is_frame_data_ready() {
+            a.executed.push(a.net.take_frame_commands());
+            a.frame += 1;
+        }
+        for event in a.net.take_events() {
+            if event == NetEvent::DisconnectScreenOn {
+                a.screens += 1;
+                screen_at = Some(now);
+            }
+            if event == (NetEvent::SlotDisconnected { slot: 1 }) {
+                return Some((now, screen_at));
+            }
+        }
+        now += 1;
+    }
+    None
+}
+
+/// `DisconnectManager::updateDisconnectStatus`: a peer that never comes
+/// back is dropped `NetworkPlayerTimeoutTime` (60 s) after the screen came
+/// up (`turnOnScreen` resets every player's timeout), and the survivor's
+/// game goes on without it.
+#[test]
+fn a_dead_peer_times_out_after_the_player_timeout_and_the_game_goes_on() {
+    let (mut a, died) = survivor_of_a_dead_peer();
+    let (removed, screen_at) =
+        step_until_removed(&mut a, died, died + 80_000).expect("never timed out");
+    assert_eq!(a.screens, 1);
+    let screen_at = screen_at.expect("no disconnect screen");
+    // The screen comes up 5 s after the survivor's last frame (the frames
+    // already run ahead still run after the death)...
+    assert!(
+        (5_000..6_000).contains(&(screen_at - died)),
+        "screen {} ms after the death",
+        screen_at - died
+    );
+    // ...and the 60 s timeout runs from the screen.
+    let after = removed - screen_at;
+    assert!(
+        (60_000..60_050).contains(&after),
+        "removed {after} ms after the screen"
+    );
+    let frame = a.frame;
+    let mut now = removed + 1;
+    while now < removed + 2_000 {
+        a.step(now);
+        now += 1;
+    }
+    assert!(a.frame > frame + 30, "the survivor stopped at {}", a.frame);
+}
+
+/// `voteForPlayerDisconnect`: with two players the survivor's own vote is
+/// every vote needed (`getNumPlayers() - 1`), so the dead peer goes at once
+/// rather than after the timeout.
+#[test]
+fn a_vote_drops_a_dead_peer_before_its_timeout() {
+    let (mut a, died) = survivor_of_a_dead_peer();
+    // Wait for the screen, then vote for menu position 0 (slot 1).
+    let mut now = died;
+    while a.screens == 0 && now < died + 10_000 {
+        a.step(now);
+        now += 1;
+    }
+    assert_eq!(a.screens, 1, "no disconnect screen");
+    a.net.vote_for_player_disconnect(0);
+    let (removed, _) =
+        step_until_removed(&mut a, now, now + 5_000).expect("the vote dropped no one");
+    assert!(
+        removed - died < 10_000,
+        "removed {} ms after the death",
+        removed - died
+    );
+}

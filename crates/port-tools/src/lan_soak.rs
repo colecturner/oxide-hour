@@ -59,7 +59,14 @@ pub struct NetMeasure {
     /// Part of [`NetMeasure::wait_commands`]: waits that asked for a resend.
     pub wait_resend: Duration,
     /// Waiting with every command in, held by the disconnect manager.
+    /// This is not the disconnect screen: see [`NetMeasure::screen_time`].
     pub wait_disconnect: Duration,
+    /// Network-clock time the disconnect screen was up.
+    pub screen_time: Duration,
+    /// How many times the disconnect screen came up.
+    pub screens: u32,
+    /// The screen's state at the last poll: (network clock, up).
+    pub screen_last: Option<(Duration, bool)>,
     /// Run-ahead in frames on each frame run: (sum, min, max).
     pub run_ahead: (u64, u32, u32),
     /// The frame rate the packet router set, on each frame run: (sum, min).
@@ -113,6 +120,21 @@ impl NetMeasure {
             }
             WaitCause::Disconnect => self.wait_disconnect += delta,
         }
+    }
+
+    /// Notes the disconnect screen's state at network-clock time `at`.
+    pub(crate) fn screen(&mut self, on: bool, at: Duration) {
+        if let Some((since, was_on)) = self.screen_last {
+            if was_on {
+                self.screen_time += at.saturating_sub(since);
+            }
+            if on && !was_on {
+                self.screens += 1;
+            }
+        } else if on {
+            self.screens += 1;
+        }
+        self.screen_last = Some((at, on));
     }
 
     /// Samples the run-ahead and frame rate on a frame run.
@@ -1008,6 +1030,14 @@ pub fn report(soak: &SoakOptions, result: &SoakResult) -> String {
                 "      waited for: {}  (resend {:.1}s)",
                 waits.join(", "),
                 m.wait_resend.as_secs_f64(),
+            );
+        }
+        if m.screens > 0 {
+            let _ = writeln!(
+                text,
+                "      disconnect screen: up {} time(s), {:.1}s",
+                m.screens,
+                m.screen_time.as_secs_f64()
             );
         }
         if m.frame_resends > 0 {
