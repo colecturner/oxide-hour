@@ -1657,6 +1657,14 @@ fn fire_template(
             Some(v) => crate::physics::center_position(&list.objects[v]),
             None => victim_pos,
         };
+        // A stealthed, undetected, undisguised firer that is not a mine
+        // plays no fire FX for anyone but its controller unless the weapon
+        // `PlayFXWhenStealthed` ("pretend like we did the fx").
+        let firer = &list.objects[source];
+        let hidden_when_stealthed = firer.status & status_bit!("STEALTHED") != 0
+            && firer.status & (status_bit!("DETECTED") | status_bit!("DISGUISED")) == 0
+            && !kind_of!(&ctx.things.templates[firer.template], "MINE")
+            && !template.play_fx_when_stealthed;
         list.fx_events.push(crate::fx_events::FxEvent::WeaponFx {
             weapon: template.name_key,
             fx: fxs.get(vet).copied().flatten(),
@@ -1665,6 +1673,8 @@ fn fire_template(
             source_position: source_pos,
             target,
             projectile_detonation: shot.is_projectile_detonation,
+            hidden_when_stealthed,
+            player: crate::upgrade::controlling_player(list, ctx, source),
         });
     }
     let ocls = if shot.is_projectile_detonation {

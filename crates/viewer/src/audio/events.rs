@@ -54,6 +54,9 @@ pub enum FxGate {
     Pos,
     /// `doFXObj` on the object.
     Obj(ObjectId),
+    /// `doFXPos`, played only when the local player is this one (a
+    /// stealthed firer's fire FX).
+    OnlyFor(usize),
 }
 
 /// What a frame changed.
@@ -276,11 +279,22 @@ pub fn recorded_sounds(
             }
             // `handleWeaponFireFX` plays the list at the firer's drawable
             // (for a detonation, the projectile).
+            // A stealthed firer's list is heard only by its controller
+            // (`fireWeaponTemplate`'s "pretend like we did the fx").
             FxEvent::WeaponFx {
                 fx,
                 source_position,
+                hidden_when_stealthed,
+                player,
                 ..
-            } => fx_sounds(fx_lists, fx, source_position, None, FxGate::Pos, out),
+            } => {
+                let gate = if hidden_when_stealthed {
+                    FxGate::OnlyFor(player)
+                } else {
+                    FxGate::Pos
+                };
+                fx_sounds(fx_lists, fx, source_position, None, gate, out)
+            }
             // `TransitionDamageFX`'s `doFXPos`, heard at the object.
             FxEvent::TransitionFx { fx, position, .. } => {
                 fx_sounds(fx_lists, Some(fx), position, None, FxGate::Pos, out)
@@ -658,6 +672,43 @@ mod tests {
         recorded_sounds(&events, &store, &|_| None, &mut out);
         let gates: Vec<_> = out.iter().map(|t| t.gate).collect();
         assert_eq!(gates, [FxGate::Obj(42), FxGate::Pos, FxGate::None]);
+    }
+
+    /// `fireWeaponTemplate`: a stealthed, undetected firer's fire list
+    /// (a stealthed jet's point-defense laser) is heard only by its
+    /// controller; any other firer's is `doFXPos` at its drawable.
+    #[test]
+    fn a_stealthed_firers_fire_sound_is_only_its_controllers() {
+        let mut lists = FxListStore::default();
+        lists.lists.insert(
+            9,
+            FxList {
+                nuggets: vec![FxNugget::Sound(SoundFx {
+                    sound_name: b"PaladinPointDefenseLaserPulse".to_vec(),
+                })],
+            },
+        );
+        let fire = |hidden_when_stealthed| FxEvent::WeaponFx {
+            weapon: 1,
+            fx: Some(9),
+            source: 5,
+            slot: 0,
+            source_position: [1.0, 2.0, 3.0],
+            target: [4.0, 5.0, 6.0],
+            projectile_detonation: false,
+            hidden_when_stealthed,
+            player: 3,
+        };
+        let mut out = Vec::new();
+        recorded_sounds(&[fire(true), fire(false)], &lists, &|_| None, &mut out);
+        let got: Vec<_> = out.iter().map(|t| (t.at, t.gate)).collect();
+        assert_eq!(
+            got,
+            [
+                ([1.0, 2.0, 3.0], FxGate::OnlyFor(3)),
+                ([1.0, 2.0, 3.0], FxGate::Pos),
+            ]
+        );
     }
 
     /// `doDamageFX` on a victim the logic destroyed later in the frame

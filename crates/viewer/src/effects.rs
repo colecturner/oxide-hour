@@ -975,6 +975,8 @@ impl Effects {
                     source_position,
                     target,
                     projectile_detonation,
+                    hidden_when_stealthed,
+                    player,
                 } => {
                     let projectile_detonation = *projectile_detonation;
                     let Some(template) = ctx.weapons.get(*weapon) else {
@@ -1007,19 +1009,10 @@ impl Effects {
                     }
                     // A stealthed, undetected firer the viewer does not
                     // control shows nothing (but a mine, a disguised one or
-                    // a weapon marked `PlayFXWhenStealthed`).
-                    if let Some(i) = found {
-                        let o = &list.objects[i];
-                        let local = self.local_player == Some(owner(ctx, o));
-                        let mine = ctx.things.templates[o.template].kind_of & kind_bit("MINE") != 0;
-                        if !local
-                            && o.status & OBJECT_STATUS_STEALTHED != 0
-                            && o.status & (OBJECT_STATUS_DETECTED | OBJECT_STATUS_DISGUISED) == 0
-                            && !mine
-                            && !template.play_fx_when_stealthed
-                        {
-                            continue;
-                        }
+                    // a weapon marked `PlayFXWhenStealthed`), as it was
+                    // when it fired.
+                    if *hidden_when_stealthed && self.local_player != Some(*player) {
+                        continue;
                     }
                     let contact = is_contact_weapon(template.attack_range);
                     let at = match found {
@@ -2285,9 +2278,8 @@ fn track_width(
 
 /// `OBJECT_STATUS_STEALTHED`.
 const OBJECT_STATUS_STEALTHED: u128 = 1 << 16;
-/// `OBJECT_STATUS_DETECTED` and `OBJECT_STATUS_DISGUISED`.
+/// `OBJECT_STATUS_DETECTED`.
 const OBJECT_STATUS_DETECTED: u128 = 1 << 17;
-const OBJECT_STATUS_DISGUISED: u128 = 1 << 43;
 
 /// The body's damage state and the last damage's type (an active body's
 /// `getLastDamageInfo` is never null).

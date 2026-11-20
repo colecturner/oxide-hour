@@ -214,6 +214,9 @@ pub struct AudioEngine {
     local: Option<usize>,
     shroud_query: Option<filter::ShroudQuery>,
     view: Option<filter::View>,
+    /// Each object's `fogged_or_worse` for the local player at the end of
+    /// the last frame observed.
+    fogged: HashMap<ObjectId, bool>,
     eva: eva::Eva,
     eva_watch: eva::Watch,
     /// The options' system volumes once [`set_volumes`] gave them.
@@ -264,6 +267,7 @@ impl AudioEngine {
             local: None,
             shroud_query: None,
             view: None,
+            fogged: HashMap::new(),
             eva: eva::Eva::new(eva_infos),
             eva_watch: eva::Watch::default(),
             volumes: None,
@@ -732,20 +736,59 @@ impl AudioEngine {
             .tracker
             .observe(list, ctx, self.damage_fxs.as_ref(), audible);
         let client_fx = std::mem::take(&mut self.client_fx);
-        if audible {
-            events::client_fx_sounds(&client_fx, ctx.fx_lists, &mut sounds.triggers);
-        }
         if let Some(local) = self.local {
+            // The logic's FX lists and pings test the shroud as the frame's
+            // object updates see it, before its `PartitionManager::update`:
+            // the last frame's (the view and object statuses kept from it).
+            let before = self.view.take();
             self.view = Some(filter::View::from_logic(local, list, ctx));
+            let clear_before = |at: [f32; 3]| match (&self.shroud_query, &before) {
+                (Some(query), _) => query(at),
+                (None, Some(view)) => view.is_clear(at),
+                (None, None) => self.is_clear(at),
+            };
+            let fogged_before = |id: ObjectId| match self.fogged.get(&id) {
+                Some(&fogged) => Some(fogged),
+                None => list
+                    .find(id)
+                    .map(|i| crate::fog::fogged_or_worse(list, ctx, i, Some(local))),
+            };
             // `FXList::doFXPos` / `doFXObj`: a list the local player
             // cannot see plays none of its sounds.
             sounds.triggers.retain(|t| match t.gate {
                 events::FxGate::None => true,
-                events::FxGate::Pos => self.is_clear(t.at),
-                events::FxGate::Obj(id) => list
-                    .find(id)
-                    .is_none_or(|i| !crate::fog::fogged_or_worse(list, ctx, i, Some(local))),
+                events::FxGate::Pos => clear_before(t.at),
+                events::FxGate::OnlyFor(player) => player == local && clear_before(t.at),
+                // An object the logic destroyed later in the frame keeps
+                // the old rule (heard), which matches retail's logs; its
+                // cached status is not modelled.
+                events::FxGate::Obj(id) => {
+                    list.find(id).is_none() || fogged_before(id) != Some(true)
+                }
             });
+            // The ping's `getShroudedStatus(local) <= OBJECTSHROUD_PARTIAL_CLEAR`:
+            // any cell the detector covers is clear, not just its centre's.
+            sounds
+                .pings
+                .retain(|(_, object, _, _)| fogged_before(*object) == Some(false));
+            self.fogged = list
+                .registered
+                .iter()
+                .map(|&i| {
+                    let fogged = crate::fog::fogged_or_worse(list, ctx, i, Some(local));
+                    (list.objects[i].id, fogged)
+                })
+                .collect();
+        }
+        // The client's own lists (the tree buffer's) play during its
+        // update, after the logic's frame.
+        if audible {
+            let mut client = Vec::new();
+            events::client_fx_sounds(&client_fx, ctx.fx_lists, &mut client);
+            client.retain(|t| self.is_clear(t.at));
+            sounds.triggers.extend(client);
+        }
+        if let Some(local) = self.local {
             let misc = &self.bank.events.misc;
             let notices = self
                 .eva_watch
@@ -864,14 +907,10 @@ impl AudioEngine {
             }
         }
         // `StealthDetectorUpdate`'s ping: only for a local player the
-        // detector is not shrouded for (its cell, standing in for
-        // `getShroudedStatus <= OBJECTSHROUD_PARTIAL_CLEAR`) and, while it
-        // is stealthed, who owns it.
+        // detector is not shrouded for (tested in `observe_sounds`) and,
+        // while it is stealthed, who owns it.
         for (event, object, at, stealthed_owner) in &sounds.pings {
-            if self.local.is_some()
-                && ((stealthed_owner.is_some() && *stealthed_owner != self.local)
-                    || !self.is_clear(*at))
-            {
+            if self.local.is_some() && stealthed_owner.is_some() && *stealthed_owner != self.local {
                 continue;
             }
             if self.play_event_on(event, Some(*at), Some(*object)) != 0 {

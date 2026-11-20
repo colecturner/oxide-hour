@@ -206,8 +206,8 @@ fn target_of(list: &ObjectList, object: usize, module: usize) -> ObjectId {
 }
 
 /// `StickyBombUpdate::update`: it goes with a dead target. It stays on the
-/// ground by what cannot move, and rides on what can. The ping is only a sound,
-/// though its frame goes on.
+/// ground by what cannot move, and rides on what can. Each second it pings
+/// (its `UnitBombPing`, the audio's).
 pub(crate) fn update(
     list: &mut ObjectList,
     ctx: &mut NewObjectContext<'_>,
@@ -231,13 +231,23 @@ pub(crate) fn update(
         set_position(list, ctx, object, pos)?;
     }
     let now = ctx.frame;
+    let mut ping = false;
     if let ModuleState::StickyBomb {
         next_ping_frame, ..
     } = &mut list.objects[object].modules[module].state
     {
         if now >= *next_ping_frame {
             *next_ping_frame += LOGICFRAMES_PER_SECOND;
+            ping = true;
         }
+    }
+    // The "ping": the template's `UnitBombPing` following the bomb.
+    if ping {
+        let o = &list.objects[object];
+        let thing = &ctx.things.templates[o.template];
+        let id = o.id;
+        list.fx_events
+            .object_per_unit_sound(thing, b"UnitBombPing", id);
     }
     Ok(UPDATE_SLEEP_NONE)
 }

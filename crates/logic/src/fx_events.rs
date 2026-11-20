@@ -159,6 +159,12 @@ pub enum FxEvent {
         /// The victim's geometry centre, or the target position.
         target: [f32; 3],
         projectile_detonation: bool,
+        /// The firer is stealthed and neither detected nor disguised, not a
+        /// mine, and the weapon does not `PlayFXWhenStealthed`: a viewer
+        /// other than its controller gets no FX (`handled = TRUE`).
+        hidden_when_stealthed: bool,
+        /// The firer's controlling player (`isLocallyControlled`).
+        player: usize,
     },
     /// `LaserUpdate::initLaser` for a laser object the logic made
     /// (`Weapon::createLaser`, `AssistedTargetingUpdate::makeFeedbackLaser`):

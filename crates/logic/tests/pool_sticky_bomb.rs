@@ -194,6 +194,9 @@ Object MineCharge
   Behavior = StickyBombUpdate ModuleTag_Bomb
     OffsetZ = 5.0
   End
+  UnitSpecificSounds
+    UnitBombPing = TestBombTick
+  End
 End
 "#;
 
@@ -325,6 +328,39 @@ fn with_game(f: impl FnOnce(&mut ObjectList, &mut NewObjectContext<'_>, Ids)) {
             bomb: ids.bomb,
         },
     );
+}
+
+/// `StickyBombUpdate::update` plays the template's `UnitBombPing` on the
+/// bomb once a second, as its ping frame comes round.
+#[test]
+fn a_charge_pings_its_unit_bomb_ping_once_a_second() {
+    use iron_dunes_logic::fx_events::FxEvent;
+    with_game(|list, ctx, ids| {
+        let team = ctx.players.players[1].default_team;
+        let bomb = new_object(list, ctx, ids.bomb, team, 0).unwrap();
+        assert!(place_on_target(list, ctx, bomb, ids.truck, Some(ids.bomber)).unwrap());
+        let id = list.objects[bomb].id;
+        let mut pings = Vec::new();
+        for frame in 1..=95 {
+            ctx.frame = frame;
+            list.fx_events.clear();
+            update_objects(list, ctx).unwrap();
+            for e in &list.fx_events.0 {
+                if let FxEvent::Sound {
+                    event,
+                    object: Some(o),
+                    ..
+                } = e
+                {
+                    if *o == id && event.as_slice() == b"TestBombTick" {
+                        pings.push(frame);
+                    }
+                }
+            }
+        }
+        assert!(pings.len() >= 3, "{pings:?}");
+        assert!(pings.windows(2).all(|w| w[1] - w[0] == 30), "{pings:?}");
+    });
 }
 
 #[test]
