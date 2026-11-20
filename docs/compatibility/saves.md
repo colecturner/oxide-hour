@@ -224,3 +224,20 @@ TurretAI::xfer. It is now a real field
 and the port extras carry it. Saves change; CRCs and replay results
 do not. An earlier save of this build no longer loads, as with any
 layout change.
+
+### Note 535
+
+Retail never saves a player's `AcademyStats`: `Player::xfer` version 8 has no `m_academyStats`, and nothing calls
+`AcademyStats::xfer`. A retail load starts a new game first:
+`GameLogic::startNewGame` calls `ThePlayerList->newGame()`
+(`GameLogic.cpp:1492`) for a load too, and `Player::init` runs
+`getAcademyStats()->init( this )` (`Player.cpp:529`). So after a load the
+stats are fresh and count only what happens from then on.
+
+The port loads in place, into the running game. Before this fix it kept
+whatever stats the receiving game had, so a snapshot loaded into another
+game (the save test, LAN recovery) carried the wrong game's counts. Now
+`xfer_player` resets each loaded player's stats to `AcademyStats::new`
+(the port's `init`) after reading the player. The stats feed only the
+score screen's Tactical Analysis tip; `AcademyStats::crc` is empty, so no
+CRC changes. The save format is unchanged. See also [note 528](shell.md#note-528).

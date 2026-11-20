@@ -24,7 +24,7 @@ separately versioned ruleset. There is no community gameplay mode implemented ye
 
 - Each topic file below holds the notes for one part of the game. The first
   four hold the early findings, written by subsystem; the rest hold the
-  numbered notes 1-534, which were written in the order the replay work found
+  numbered notes 1-535, which were written in the order the replay work found
   them.
 - A numbered note keeps its number for good. Code comments, tests, commits and
   the [progress log](archive/progress-log.md) cite them as "note NNN". Find
@@ -156,4 +156,4 @@ Rows are tens; the column is the last digit.
 | 500 | [shell](compatibility/shell.md#note-500) | [audio](compatibility/audio.md#note-501) | [movement](compatibility/movement.md#note-502) | [ai-units](compatibility/ai-units.md#note-503) | [tectonyx](compatibility/tectonyx.md#note-504) | [determinism](compatibility/determinism.md#note-505) | [determinism](compatibility/determinism.md#note-506) | [rendering](compatibility/rendering.md#note-507) | [determinism](compatibility/determinism.md#note-508) | [audio](compatibility/audio.md#note-509) |
 | 510 | [rendering](compatibility/rendering.md#note-510) | [rendering](compatibility/rendering.md#note-511) | [audio](compatibility/audio.md#note-512) | [combat](compatibility/combat.md#note-513) | [rendering](compatibility/rendering.md#note-514) | [ai-states](compatibility/ai-states.md#note-515) | [objects](compatibility/objects.md#note-516) | [shell](compatibility/shell.md#note-517) | [rendering](compatibility/rendering.md#note-518) | [shell](compatibility/shell.md#note-519) |
 | 520 | [rendering](compatibility/rendering.md#note-520) | [rendering](compatibility/rendering.md#note-521) | [shell](compatibility/shell.md#note-522) | [rendering](compatibility/rendering.md#note-523) | [shell](compatibility/shell.md#note-524) | [rendering](compatibility/rendering.md#note-525) | [shell](compatibility/shell.md#note-526) | [pathfinding](compatibility/pathfinding.md#note-527) | [shell](compatibility/shell.md#note-528) | [pathfinding](compatibility/pathfinding.md#note-529) |
-| 530 | [tectonyx](compatibility/tectonyx.md#note-530) | [rendering](compatibility/rendering.md#note-531) | [pathfinding](compatibility/pathfinding.md#note-532) | [network](compatibility/network.md#note-533) | [shell](compatibility/shell.md#note-534) |  |  |  |  |  |
+| 530 | [tectonyx](compatibility/tectonyx.md#note-530) | [rendering](compatibility/rendering.md#note-531) | [pathfinding](compatibility/pathfinding.md#note-532) | [network](compatibility/network.md#note-533) | [shell](compatibility/shell.md#note-534) | [saves](compatibility/saves.md#note-535) |  |  |  |  |
