@@ -1212,14 +1212,6 @@ impl RejoinServer {
         Ok(())
     }
 
-    /// `(chunks queued for the socket, chunks)` of the session's snapshot
-    /// while it is being sent.
-    pub fn snapshot_progress(&self, session: u32) -> Option<(u32, u32)> {
-        let s = self.sessions.iter().find(|s| s.id == session)?;
-        let (bytes, next) = s.snapshot.as_ref()?;
-        Some((*next, chunk_count(bytes.len() as u32)))
-    }
-
     /// Refuses a request and closes the session.
     pub fn deny(&mut self, session: u32, reason: RejoinDeny) -> io::Result<()> {
         let result = self.session(session).and_then(|s| {

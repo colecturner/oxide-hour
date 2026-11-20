@@ -107,15 +107,6 @@ impl ConnectionCore {
         self.cut_serve.as_ref().and_then(|c| c.cut) == Some(next_frame)
     }
 
-    /// Port addition ([`crate::rejoin_cut`]): the agreed point of the cut
-    /// being served, once there is one.
-    pub fn rejoin_cut_point(&self, slot: u32) -> Option<u32> {
-        self.cut_serve
-            .as_ref()
-            .filter(|c| c.slot == slot && !c.served)
-            .and_then(|c| c.cut)
-    }
-
     /// Port addition ([`crate::rejoin_cut`]), serving survivor: gives up the
     /// cut of a rejoin that will not happen and lets everyone play on.
     pub fn cancel_rejoin_cut(&mut self) {

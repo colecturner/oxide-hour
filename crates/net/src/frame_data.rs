@@ -121,11 +121,6 @@ impl FrameData {
         self.command_list.as_ref()
     }
 
-    /// Mutable `getCommandList`.
-    pub fn command_list_mut(&mut self) -> Option<&mut NetCommandList> {
-        self.command_list.as_mut()
-    }
-
     /// `setFrameCommandCount`.
     pub fn set_frame_command_count(&mut self, count: u32) {
         self.frame_command_count = count;
@@ -242,11 +237,6 @@ impl FrameDataManager {
     /// `getFrameCommandList`.
     pub fn frame_command_list(&self, frame: u32) -> Option<&NetCommandList> {
         self.frame_data[index_of(frame)].command_list()
-    }
-
-    /// Mutable `getFrameCommandList`.
-    pub fn frame_command_list_mut(&mut self, frame: u32) -> Option<&mut NetCommandList> {
-        self.frame_data[index_of(frame)].command_list_mut()
     }
 
     /// `resetFrame`: clears the slot; when advancing, labels it with the

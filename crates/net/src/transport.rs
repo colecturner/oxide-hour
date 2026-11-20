@@ -271,11 +271,6 @@ impl Transport {
             .map(|addr| addr.port())
     }
 
-    /// Whether `init` has bound a socket (`m_udpsock != NULL`).
-    pub fn is_initialized(&self) -> bool {
-        self.socket.is_some()
-    }
-
     /// `Transport::update`: `doRecv` then `doSend`.
     ///
     /// Retail returns FALSE only when a half fails and `UDP::GetStatus` is

@@ -378,21 +378,6 @@ impl GameMessage {
         }
         runs
     }
-
-    /// The command a replay would record for this message on `frame`.
-    pub fn to_replay_command(&self, frame: u32) -> ReplayCommand {
-        ReplayCommand {
-            frame,
-            message_type: self.message_type,
-            player_index: self.player_index,
-            argument_types: self
-                .argument_type_runs()
-                .into_iter()
-                .map(|(data_type, count)| (data_type, count as u8))
-                .collect(),
-            arguments: self.wire_arguments().to_vec(),
-        }
-    }
 }
 
 impl From<&ReplayCommand> for GameMessage {

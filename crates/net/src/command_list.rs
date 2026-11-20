@@ -8,7 +8,7 @@
 //! order commands reach the game, so they are mirrored step by step over a
 //! `Vec`; the node pointer `m_lastMessageInserted` becomes an index.
 
-use crate::command::{NetCommandBody, NetCommandMsg, NetCommandType, SharedCommand};
+use crate::command::{NetCommandBody, NetCommandMsg, SharedCommand};
 
 /// `NetCommandRef`: a list node holding a shared message and the relay
 /// mask this particular copy is sent with.
@@ -440,13 +440,6 @@ impl NetCommandWrapperList {
     pub fn pending(&self) -> usize {
         self.nodes.len()
     }
-}
-
-/// Convenience used by tests and callers that only need types in order.
-pub fn command_types(list: &NetCommandList) -> Vec<NetCommandType> {
-    list.iter()
-        .map(|node| node.command.command_type())
-        .collect()
 }
 
 #[cfg(test)]

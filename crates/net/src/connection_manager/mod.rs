@@ -557,11 +557,6 @@ impl ConnectionCore {
         }
     }
 
-    /// The `GameSlot::lastFrameInGame` value the manager reads.
-    pub fn slot_last_frame_in_game(&self, slot: usize) -> u32 {
-        self.last_frame_in_game.get(slot).copied().unwrap_or(0)
-    }
-
     /// `isPacketRouter`.
     pub fn is_packet_router(&self) -> bool {
         self.local_slot == self.packet_router_slot
