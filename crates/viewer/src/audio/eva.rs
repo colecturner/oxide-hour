@@ -106,12 +106,14 @@ impl Eva {
         !self.checks.iter().any(|c| c.message == message)
     }
 
-    /// `messageShouldPlay` with `s_shouldPlayFuncs`: the first two
-    /// messages (`LOWPOWER` and, as retail's table has it,
-    /// `INSUFFICIENTFUNDS`) are `shouldPlayLowPower`; the rest
-    /// `shouldPlayGenericHandler`, which takes the flag down.
+    /// `messageShouldPlay` with `s_shouldPlayFuncs`: only the first
+    /// message, `LOWPOWER`, is `shouldPlayLowPower`; every other one,
+    /// `INSUFFICIENTFUNDS` included, is `shouldPlayGenericHandler`, which
+    /// takes the flag down (`Eva.cpp:104-160`; in the retail 1.04 binary
+    /// the table is `0x513c30` then 52 entries of `0x513c50` and a null).
+    /// A low-power player hears only the low-power warning.
     fn message_should_play(&mut self, message: usize, local: &LocalPlayer<'_>) -> bool {
-        if message < 2 {
+        if message == 0 {
             return !local.sufficient_power;
         }
         std::mem::take(&mut self.should_play[message])
@@ -876,8 +878,7 @@ mod tests {
         // Speech plays through FramesToExpire: the loss expires unheard.
         assert_eq!(eva.update(10, Some(local(true)), true), None);
         assert_eq!(eva.update(160, Some(local(true)), false), None);
-        // Low power needs no flag; INSUFFICIENTFUNDS shares its test but
-        // has no info here.
+        // Low power needs no flag.
         assert_eq!(
             eva.update(161, Some(local(false)), false),
             Some(b"LOWPOWER_A".to_vec())
@@ -889,6 +890,41 @@ mod tests {
             ..local(false)
         };
         assert_eq!(eva.update(5, Some(china), false), Some(Vec::new()));
+    }
+
+    /// Low power speaks the low-power warning only: insufficient funds is
+    /// the generic handler's, so it needs its flag, as when a build is
+    /// refused for money.
+    #[test]
+    fn low_power_never_says_insufficient_funds() {
+        let mut infos = infos();
+        infos.check_infos.push(EvaCheckInfo {
+            message: Some(message("INSUFFICIENTFUNDS")),
+            frames_between_checks: 300,
+            frames_to_expire: 150,
+            priority: 3,
+            side_sounds: vec![EvaSideSounds {
+                side: b"America".to_vec(),
+                sound_names: vec![b"INSUFFICIENTFUNDS_A".to_vec()],
+            }],
+        });
+        let mut eva = Eva::new(infos);
+        // Funds outrank low power, but without the flag only the
+        // low-power warning plays, now and after its wait.
+        assert_eq!(
+            eva.update(10, Some(local(false)), false),
+            Some(b"LOWPOWER_A".to_vec())
+        );
+        for frame in 11..2000 {
+            let said = eva.update(frame, Some(local(false)), false);
+            assert_ne!(said, Some(b"INSUFFICIENTFUNDS_A".to_vec()), "frame {frame}");
+        }
+        // Flagged, it plays.
+        eva.set_should_play(message("INSUFFICIENTFUNDS"));
+        assert_eq!(
+            eva.update(2000, Some(local(true)), false),
+            Some(b"INSUFFICIENTFUNDS_A".to_vec())
+        );
     }
 
     #[test]

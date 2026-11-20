@@ -196,6 +196,31 @@ fn unreserve_parking_door(list: &mut ObjectList, factory: usize, door: usize) {
     }
 }
 
+/// `ProductionUpdate::canQueueCreateUnit == CANMAKE_PARKING_PLACES_FULL`:
+/// every behavior of the factory with a parking interface, whether a
+/// parking place or a flight deck, answers for itself, and one that would
+/// reserve a door for `unit` while it has no space for it refuses. The
+/// control bar greys a build button on it (`getCommandAvailability`), and
+/// the queue refuses it.
+pub fn parking_places_full(
+    list: &ObjectList,
+    ctx: &NewObjectContext<'_>,
+    factory: usize,
+    unit: usize,
+) -> bool {
+    (0..list.objects[factory].modules.len()).any(|m| match module_data(list, ctx, factory, m) {
+        Some(ModuleData::ParkingPlaceBehavior(_)) => {
+            should_reserve_door_when_queued(ctx, unit)
+                && !has_available_space_for(list, ctx, factory, m, unit)
+        }
+        Some(ModuleData::FlightDeckBehavior(_)) => {
+            crate::flight_deck::should_reserve_door_when_queued()
+                && !crate::flight_deck::has_available_space_for(list, factory, m)
+        }
+        _ => false,
+    })
+}
+
 /// `ProductionUpdate::queueCreateUnit`: a factory scripts have disabled or
 /// unpowered (`BuildAssistant::canMakeUnit`) refuses first; then the player
 /// must be able to make the unit from a button here
@@ -228,25 +253,9 @@ pub(crate) fn queue_create_unit(
         unreachable!("a factory's module");
     };
     // `ProductionUpdate::canQueueCreateUnit`'s parking gate, before any
-    // money or queue change: every behavior with a parking interface,
-    // whether a parking place or a flight deck, answers for itself.
-    for m in 0..list.objects[factory].modules.len() {
-        match module_data(list, ctx, factory, m) {
-            Some(ModuleData::ParkingPlaceBehavior(_)) => {
-                if should_reserve_door_when_queued(ctx, unit)
-                    && !has_available_space_for(list, ctx, factory, m, unit)
-                {
-                    return false;
-                }
-            }
-            Some(ModuleData::FlightDeckBehavior(_))
-                if crate::flight_deck::should_reserve_door_when_queued()
-                    && !crate::flight_deck::has_available_space_for(list, factory, m) =>
-            {
-                return false;
-            }
-            _ => {}
-        }
+    // money or queue change.
+    if parking_places_full(list, ctx, factory, unit) {
+        return false;
     }
     if production(list, ctx, factory).map_or(0, |p| p.queue.len()) as i64
         >= i64::from(data.max_queue_entries)

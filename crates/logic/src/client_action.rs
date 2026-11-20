@@ -1194,8 +1194,13 @@ fn availability(
             if build_hidden(list, ctx, player, t) {
                 return Availability::Hidden;
             }
+            // `BuildAssistant::canMakeUnit`: `CANMAKE_MAXED_OUT_FOR_PLAYER`,
+            // `CANMAKE_PARKING_PLACES_FULL` (an airfield with every space
+            // taken or reserved) and `CANMAKE_NO_MONEY` grey the button.
+            // The script-disabled factory it answers first is hidden above.
             if queue_maxed
                 || !crate::client::is_possible_to_make_unit(list, ctx, object, t)
+                || crate::production::parking_places_full(list, ctx, object, t)
                 || money < i64::from(crate::client::cost_to_build(ctx, player, t))
             {
                 return Availability::Restricted;

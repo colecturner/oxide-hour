@@ -9,6 +9,7 @@ use iron_dunes_formats::ini::LoadType;
 use iron_dunes_logic::ai_player::new_map;
 use iron_dunes_logic::art::{ArtLibrary, Matrix3D};
 use iron_dunes_logic::body::BodyGlobals;
+use iron_dunes_logic::client_action::{command_availability, Availability};
 use iron_dunes_logic::frame::update_objects;
 use iron_dunes_logic::minefield::MinefieldGlobals;
 use iron_dunes_logic::module::ModuleState;
@@ -42,6 +43,26 @@ Object Airfield
       Model = AIRFIELD
     End
   End
+  Body = ActiveBody ModuleTag_Body
+    MaxHealth = 200
+    InitialHealth = 200
+  End
+  Behavior = ProductionUpdate ModuleTag_Production
+    MaxQueueEntries = 5
+  End
+  Behavior = ParkingPlaceBehavior ModuleTag_Parking
+    NumRows = 1
+    NumCols = 1
+    HasRunways = No
+  End
+  Geometry = BOX
+  GeometryMajorRadius = 30
+  GeometryMinorRadius = 20
+  GeometryHeight = 10
+End
+Object BuildingAirfield
+  KindOf = STRUCTURE IMMOBILE
+  CommandSet = BuildingAirfieldCommandSet
   Body = ActiveBody ModuleTag_Body
     MaxHealth = 200
     InitialHealth = 200
@@ -104,6 +125,13 @@ Object HeliFighter
   Geometry = CYLINDER
   GeometryMajorRadius = 5
   GeometryHeight = 4
+End
+CommandButton Command_ConstructFighter
+  Command = UNIT_BUILD
+  Object = Fighter
+End
+CommandSet BuildingAirfieldCommandSet
+  1 = Command_ConstructFighter
 End
 ";
 
@@ -553,4 +581,46 @@ fn airfield_art() -> RefCell<ArtLibrary> {
             .eq_ignore_ascii_case(b"Art\\W3D\\AIRFIELD.w3d")
             .then(|| w3d.clone()))
     }))
+}
+
+/// `getCommandAvailability`'s unit build: `canMakeUnit` answers
+/// `CANMAKE_PARKING_PLACES_FULL` while every space is taken or reserved
+/// (`ProductionUpdate::canQueueCreateUnit`), which greys the button, and
+/// the button comes back once a space frees.
+#[test]
+fn a_full_airfield_greys_its_jet_build_button() {
+    with_game(None, |list, ctx, team| {
+        let airfield = spawn(list, ctx, b"BuildingAirfield", team, [500.0, 500.0, 0.0]);
+        let module = parking_module(list, airfield);
+        build_by_update(list, ctx, airfield, module);
+        let fighter = ctx.things.find_index(b"Fighter").expect("a Fighter");
+        let button = ctx
+            .commands
+            .find_button(b"Command_ConstructFighter")
+            .expect("the build button");
+        // A script computer player builds no units of itself; let it.
+        for p in &mut ctx.players.players {
+            p.can_build_units = true;
+        }
+        assert_eq!(
+            command_availability(list, ctx, airfield, button),
+            Availability::Available
+        );
+
+        // The only space is held for a jet on its way out.
+        assert_eq!(
+            reserve_door_for_exit(list, ctx, airfield, module, fighter).unwrap(),
+            ParkingExitDoor::Door(0)
+        );
+        assert_eq!(
+            command_availability(list, ctx, airfield, button),
+            Availability::Restricted
+        );
+
+        unreserve_door_for_exit(list, airfield, module, ParkingExitDoor::Door(0));
+        assert_eq!(
+            command_availability(list, ctx, airfield, button),
+            Availability::Available
+        );
+    });
 }
