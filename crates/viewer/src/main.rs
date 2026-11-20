@@ -1,6 +1,40 @@
-//! `iron-dunes-viewer`: play a retail replay headless and draw it from
-//! above, piping the frames to `ffmpeg` (or writing PPM files), or watch it
-//! live in a window.
+//! `iron-dunes-viewer`: the game client. With no arguments (or `play`) it
+//! opens the game at its main menu; its other modes play a retail replay
+//! headless and draw it from above, piping the frames to `ffmpeg` (or
+//! writing PPM files), watch a replay live in a window (`watch`, `watch3d`),
+//! or run the headless checks (`context-test`, `draw-check`, `ui-dump`,
+//! the asset and build sweeps).
+//!
+//! # Map of the modules
+//!
+//! The game (`play`) runs on two threads: the window thread draws and
+//! takes input, the logic thread runs the simulation and hands the window
+//! a snapshot each frame (see [`play`]'s own docs).
+//!
+//! - **Start-up:** `install_discovery` (finding the Zero Hour install),
+//!   `mod_choice` (stock or ShockWave), `display_mode`, `profile_args`,
+//!   `crash` (crash and stop reports).
+//! - **Shell:** [`setup`] (main menu, skirmish setup, map list, campaigns
+//!   and the Generals' Challenge, load screens; `setup::lan_shell` for the
+//!   LAN lobby and game options), `campaign` (`TheCampaignManager`),
+//!   `menus` (options, exit), `save_menu`, `replay_menu`, `credits`,
+//!   `transitions` and `wnd` (retail's `.wnd` layouts).
+//! - **The game:** [`play`] (the logic thread, snapshots, input, camera,
+//!   overlays and screens) and `save_play` (saving and loading a game).
+//! - **In-game UI:** [`controlbar`] in its frame (`chrome`), `generals`
+//!   (generals' powers), `hud`, `radar`, `diplomacy`, `observer` (the
+//!   observer's control bar), `score` and `endgame`, `script_ui`,
+//!   `mouse_tip`, `cursor`, `placement` and `context` (what a click
+//!   means), `select_rules` and `picking`.
+//! - **World drawing:** [`watch3d`] (the drawn objects and
+//!   [`watch3d::PlayScene`], shared by `play` and the `watch3d` mode),
+//!   [`models`] (W3D models), `animate`, [`effects`], `particles` and
+//!   `w3d_particles`, `terrain3d`, `roads`, `trees`, `shadow`, `decals`,
+//!   `fog` (what the local player sees), `snow`, `water_tracks` and
+//!   [`render3d`] (the wgpu renderer).
+//! - **Sound:** `audio`, `play_audio`, `responses` (unit voices).
+//! - **Checks:** `context_test`, `asset_sweep`, `model_sweep`,
+//!   `build_sweep`.
 
 mod anim2d;
 mod animate;
